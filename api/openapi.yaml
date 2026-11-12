@@ -15999,7 +15999,7 @@ components:
       minProperties: 1
       description: >-
         关键帧的增量写法，按 clear → delete → set 应用，通道删空后不再存储。每条路径按所在单元计入并发
-        （摆放类 object:<id>，摄像机 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧，
+        （摆放类 object:<id>，摄像机与骨骼 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧，
         否则 400（details.missing）。
       properties:
         clear:
@@ -16351,7 +16351,7 @@ components:
     CreativeSceneObject:
       type: object
       additionalProperties: false
-      description: 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
+      description: 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
       required:
       - id
       - kind
@@ -16397,6 +16397,8 @@ components:
           $ref: '#/components/schemas/CreativeSceneModelRef'
         material_slots:
           $ref: '#/components/schemas/CreativeSceneMaterialSlots'
+        pose:
+          $ref: '#/components/schemas/CreativeScenePose'
         light:
           $ref: '#/components/schemas/CreativeSceneLight'
         camera:
@@ -16405,6 +16407,41 @@ components:
           $ref: '#/components/schemas/CreativeSceneVolume'
         animation:
           $ref: '#/components/schemas/CreativeSceneAnimation'
+    CreativeScenePose:
+      type: object
+      maxProperties: 512
+      description: >-
+        基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或
+        node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。
+        存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
+      additionalProperties:
+        $ref: '#/components/schemas/CreativeSceneBonePose'
+    CreativeSceneBonePose:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        rotation:
+          type: array
+          description: 单位四元数 [x, y, z, w]，长度与 1 的差 ≤ 1e-3。标准骨骼是标准空间里相对 T 姿势的旋转；node 键乘在节点的静止局部旋转之后。
+          minItems: 4
+          maxItems: 4
+          items: {type: number}
+        position:
+          type: array
+          description: 只允许在 hips 上：骨盆相对静止位置的位移，标准空间的米，每轴 ±100。
+          minItems: 3
+          maxItems: 3
+          items: {type: number, minimum: -100, maximum: 100}
+    CreativeScenePosePatch:
+      type: object
+      minProperties: 1
+      maxProperties: 512
+      description: 按骨骼合并：写到的骨骼按字段合并，null 让这根骨骼回到静止姿势，没写的骨骼不变。
+      additionalProperties:
+        nullable: true
+        allOf:
+        - $ref: '#/components/schemas/CreativeSceneBonePose'
     CreativeSceneVolume:
       type: object
       additionalProperties: false
@@ -16917,7 +16954,7 @@ components:
     CreativeSceneObjectUpdate:
       type: object
       additionalProperties: false
-      description: 省略的字段不改，至少改一项；同一物件在一个操作里只能出现一次。改摆放字段涉及 object:<id>，改内容字段涉及 object:<id>:content。primitive.params、light、camera、volume 按键合并，material_slots 整体替换；字段须与物件的 kind 相符。引用不存在的物件返回 400。
+      description: 省略的字段不改，至少改一项；同一物件在一个操作里只能出现一次。改摆放字段涉及 object:<id>，改内容字段涉及 object:<id>:content。primitive.params、light、camera、volume 按键合并，pose 按骨骼合并，material_slots 整体替换；字段须与物件的 kind 相符。引用不存在的物件返回 400。
       required:
       - object_id
       properties:
@@ -16946,6 +16983,8 @@ components:
               - $ref: '#/components/schemas/CreativeModelFaces'
         material_slots:
           $ref: '#/components/schemas/CreativeSceneMaterialSlots'
+        pose:
+          $ref: '#/components/schemas/CreativeScenePosePatch'
         light:
           $ref: '#/components/schemas/CreativeSceneLightPatch'
         camera:

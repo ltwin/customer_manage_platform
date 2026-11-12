@@ -7811,7 +7811,7 @@ export interface components {
             /** @enum {string} */
             interp?: "linear" | "constant";
         };
-        /** @description 关键帧的增量写法，按 clear → delete → set 应用，通道删空后不再存储。每条路径按所在单元计入并发 （摆放类 object:<id>，摄像机 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧， 否则 400（details.missing）。 */
+        /** @description 关键帧的增量写法，按 clear → delete → set 应用，通道删空后不再存储。每条路径按所在单元计入并发 （摆放类 object:<id>，摄像机与骨骼 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧， 否则 400（details.missing）。 */
         CreativeSceneAnimationPatch: {
             /** @description 删掉整条通道。 */
             clear?: string[];
@@ -7964,7 +7964,7 @@ export interface components {
             exposure_mode?: "ambient" | "manual";
             exposure_compensation?: number;
         };
-        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
+        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
         CreativeSceneObject: {
             id: string;
             /** @enum {string} */
@@ -7980,10 +7980,25 @@ export interface components {
             primitive?: components["schemas"]["CreativeScenePrimitive"];
             model?: components["schemas"]["CreativeSceneModelRef"];
             material_slots?: components["schemas"]["CreativeSceneMaterialSlots"];
+            pose?: components["schemas"]["CreativeScenePose"];
             light?: components["schemas"]["CreativeSceneLight"];
             camera?: components["schemas"]["CreativeSceneCamera"];
             volume?: components["schemas"]["CreativeSceneVolume"];
             animation?: components["schemas"]["CreativeSceneAnimation"];
+        };
+        /** @description 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。 */
+        CreativeScenePose: {
+            [key: string]: components["schemas"]["CreativeSceneBonePose"];
+        };
+        CreativeSceneBonePose: {
+            /** @description 单位四元数 [x, y, z, w]，长度与 1 的差 ≤ 1e-3。标准骨骼是标准空间里相对 T 姿势的旋转；node 键乘在节点的静止局部旋转之后。 */
+            rotation?: number[];
+            /** @description 只允许在 hips 上：骨盆相对静止位置的位移，标准空间的米，每轴 ±100。 */
+            position?: number[];
+        };
+        /** @description 按骨骼合并：写到的骨骼按字段合并，null 让这根骨骼回到静止姿势，没写的骨骼不变。 */
+        CreativeScenePosePatch: {
+            [key: string]: components["schemas"]["CreativeSceneBonePose"] | null;
         };
         /** @description 体积物件的介质：单位立方体（边长 1 m）或单位球（直径 1 m），由 transform 缩放，散射与吸收同 Blender 的 Volume Scatter、Volume Absorption。 写入时各字段可省略，缺省为 shape box、scatter_color #cccccc、scatter_density 0.1、anisotropy 0、absorption_color #cccccc、 absorption_density 0、edge_falloff 0.1、cast_shadow false；响应里总是带齐全部字段。update_objects 里按键合并，只改写到的字段。 每个场景最多 8 个体积物件。 */
         CreativeSceneVolume: {
@@ -8193,7 +8208,7 @@ export interface components {
             op: "update_objects";
             updates: components["schemas"]["CreativeSceneObjectUpdate"][];
         };
-        /** @description 省略的字段不改，至少改一项；同一物件在一个操作里只能出现一次。改摆放字段涉及 object:<id>，改内容字段涉及 object:<id>:content。primitive.params、light、camera、volume 按键合并，material_slots 整体替换；字段须与物件的 kind 相符。引用不存在的物件返回 400。 */
+        /** @description 省略的字段不改，至少改一项；同一物件在一个操作里只能出现一次。改摆放字段涉及 object:<id>，改内容字段涉及 object:<id>:content。primitive.params、light、camera、volume 按键合并，pose 按骨骼合并，material_slots 整体替换；字段须与物件的 kind 相符。引用不存在的物件返回 400。 */
         CreativeSceneObjectUpdate: {
             object_id: string;
             name?: string;
@@ -8206,6 +8221,7 @@ export interface components {
                 faces?: components["schemas"]["CreativeModelFaces"] | null;
             };
             material_slots?: components["schemas"]["CreativeSceneMaterialSlots"];
+            pose?: components["schemas"]["CreativeScenePosePatch"];
             light?: components["schemas"]["CreativeSceneLightPatch"];
             camera?: components["schemas"]["CreativeSceneCamera"];
             volume?: components["schemas"]["CreativeSceneVolume"];
