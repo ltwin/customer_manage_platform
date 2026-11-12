@@ -43,7 +43,8 @@ type updateObjectsOp struct {
 
 // objectUpdate changes only what it carries: placement fields are replaced,
 // primitive.params, light, camera and volume are merged by key (mergeLight,
-// mergeCamera, mergeVolume), and material_slots is replaced whole.
+// mergeCamera, mergeVolume), pose by bone (mergePose), and material_slots is
+// replaced whole.
 type objectUpdate struct {
 	ObjectID      string                   `json:"object_id"`
 	Name          *string                  `json:"name,omitempty"`
@@ -52,6 +53,7 @@ type objectUpdate struct {
 	Locked        *bool                    `json:"locked,omitempty"`
 	Primitive     *primitivePatch          `json:"primitive,omitempty"`
 	MaterialSlots *map[string]MaterialSlot `json:"material_slots,omitempty"`
+	Pose          posePatch                `json:"pose,omitempty"`
 	Light         *lightPatch              `json:"light,omitempty"`
 	Camera        *Camera                  `json:"camera,omitempty"`
 	Volume        *Volume                  `json:"volume,omitempty"`
@@ -234,6 +236,12 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 			if err := writeSlots(op.Objects[j].MaterialSlots, fmt.Sprintf("objects[%d].material_slots", j)); err != nil {
 				return nil, err
 			}
+			if o := op.Objects[j]; o.Pose != nil && o.Kind != KindModelInstance {
+				return nil, invalidAt(fmt.Sprintf("objects[%d].pose", j), "只有模型实例能有姿态")
+			}
+			if err := validatePose(op.Objects[j].Pose, fmt.Sprintf("objects[%d].pose", j)); err != nil {
+				return nil, err
+			}
 			for path := range op.Objects[j].Animation {
 				if channelByPath[path] == nil {
 					return nil, invalidAt(fmt.Sprintf("objects[%d].animation", j), "%s 不能打关键帧", path)
@@ -249,6 +257,11 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 		for j, u := range op.Updates {
 			if u.MaterialSlots != nil {
 				if err := writeSlots(*u.MaterialSlots, fmt.Sprintf("updates[%d].material_slots", j)); err != nil {
+					return nil, err
+				}
+			}
+			if u.Pose != nil {
+				if err := checkPosePatch(u.Pose, fmt.Sprintf("updates[%d].pose", j)); err != nil {
 					return nil, err
 				}
 			}
@@ -468,7 +481,7 @@ func (u objectUpdate) placement() bool {
 }
 
 func (u objectUpdate) content() bool {
-	return u.Primitive != nil || u.MaterialSlots != nil || u.Light != nil || u.Camera != nil || u.Volume != nil || u.keys(true)
+	return u.Primitive != nil || u.MaterialSlots != nil || u.Pose != nil || u.Light != nil || u.Camera != nil || u.Volume != nil || u.keys(true)
 }
 
 func (u objectUpdate) keys(content bool) bool {
@@ -560,6 +573,12 @@ func (op *updateObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 		}
 		if u.MaterialSlots != nil {
 			o.MaterialSlots = *u.MaterialSlots
+		}
+		if u.Pose != nil {
+			if o.Kind != KindModelInstance {
+				return invalid("物件 %s 不是模型实例，不能有姿态", o.ID)
+			}
+			o.Pose = mergePose(o.Pose, u.Pose)
 		}
 		if u.Light != nil {
 			if o.Light == nil {

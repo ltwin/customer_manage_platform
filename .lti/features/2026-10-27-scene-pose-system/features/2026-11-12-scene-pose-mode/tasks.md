@@ -3,7 +3,7 @@
 ## 1. 后端：存储、通道与兼容检查
 
 - [x] 1.1 OpenAPI 与生成物：`CreativeScenePose`、`CreativeSceneBonePose`，对象与 `update_objects` 的 `pose`（更新里值可为 `null`）。worktree 里直接跑 `oapi-codegen` 与 `npm run generate`。完成判据：`go build ./...` 与前端 `tsc -b` 通过
-- [ ] 1.2 `pose.go`（`Pose`、`BonePose`、`validatePose`、`normalizePose`、`mergePose`）与 `model.go:Object.Pose`、`validateObject`、`ops.go:objectUpdate` 的合并、`restore.go`。先写测试：键规则（标准骨骼名要人形映射、`node:` 下标在骨架里、`position` 只在 `hips`、512 键上限）、长度偏差 1e-3 的拒绝、归一化与 w ≥ 0、小数位、静止项去掉、`null` 重置一根骨骼、空 `pose` 去掉字段
+- [x] 1.2 `pose.go`（`Pose`、`BonePose`、`validatePose`、`normalizePose`、`mergePose`）与 `model.go:Object.Pose`、`validateObject`、`ops.go:objectUpdate` 的合并、`restore.go`。先写测试：键规则（标准骨骼名要人形映射、`node:` 下标在骨架里、`position` 只在 `hips`、512 键上限）、长度偏差 1e-3 的拒绝、归一化与 w ≥ 0、小数位、静止项去掉、`null` 重置一根骨骼、空 `pose` 去掉字段
 - [ ] 1.3 骨骼通道：`channels.json` 三行路径模板与 `rig` 列（`Makefile` 复制到前端），`channelOf` 按模板解析、`loadChannels` 一致性检查、`validateAnimation` 只许 `model_instance`；`keyframe_eval_gen.py` 加骨骼用例并再生成向量；`EvaluateAt` 克隆 `Pose` 并写入通道值；`fingerprint.go` 计入求值后的 `Pose`（省略空值，已有场景指纹不变的测试，AC-12）。先写测试，Go 读共用向量全绿
 - [ ] 1.4 `checkPoses` 与 `type.go:sceneType.Apply`：只查这批改到的实例，新旧模型各读一次（含内置模型），按 design 的判定表（无骨架、非人形、关节不在骨架、指纹变化）返回 400 `validation_failed` 与最多 50 条 `details.incompatible`。先写测试：男女素体互换通过（AC-9）、换到非人形骨架未清除时 400、同批清除时通过、未改模型的实例不读
 
