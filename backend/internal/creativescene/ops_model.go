@@ -1,12 +1,14 @@
 package creativescene
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
@@ -30,6 +32,10 @@ type opEnv struct {
 	order    []string                            // refs in batch order
 	held     map[string]bool                     // revisions the current snapshot references
 	verified map[string]bool                     // existing revisions checked this batch
+
+	// posesCleared is what set_instance_model's drop_incompatible_pose
+	// removed, for the receipt.
+	posesCleared []PoseConflict
 }
 
 // newOpEnv prepares the operations of a batch on cur; the batch produces the
@@ -137,8 +143,30 @@ func (env *opEnv) resolve(m *ModelRef) error {
 // document layer would report that as a type contract violation), and returns
 // the receipt's models.
 func (env *opEnv) finish(s Scene) (map[string]json.RawMessage, error) {
+	out := map[string]json.RawMessage{}
+	if len(env.posesCleared) > 0 {
+		type cleared struct {
+			ObjectID string `json:"object_id"`
+			Key      string `json:"key"`
+		}
+		list := make([]cleared, 0, len(env.posesCleared))
+		for _, c := range env.posesCleared {
+			list = append(list, cleared{c.ObjectID, c.Key})
+		}
+		slices.SortStableFunc(list, func(a, b cleared) int {
+			return cmp.Or(strings.Compare(a.ObjectID, b.ObjectID), strings.Compare(a.Key, b.Key))
+		})
+		raw, err := json.Marshal(list)
+		if err != nil {
+			return nil, err
+		}
+		out["poses_cleared"] = raw
+	}
 	if len(env.refs) == 0 {
-		return nil, nil
+		if len(out) == 0 {
+			return nil, nil
+		}
+		return out, nil
 	}
 	type committed struct {
 		ContentID         string `json:"content_id"`
@@ -160,7 +188,8 @@ func (env *opEnv) finish(s Scene) (map[string]json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]json.RawMessage{"models": raw}, nil
+	out["models"] = raw
+	return out, nil
 }
 
 // commitModelOp writes the complete form of a model from two consumed staged
@@ -376,6 +405,10 @@ type setInstanceModelOp struct {
 	MaterialSlots *map[string]MaterialSlot `json:"material_slots,omitempty"`
 	Scope         string                   `json:"scope,omitempty"`
 	ObjectIDs     []string                 `json:"object_ids,omitempty"`
+	// DropIncompatiblePose removes, from each target, the pose keys and bone
+	// channels the new model cannot take (api: 场景模型命令, Epic revision
+	// v11): a unit appears once a batch, so a separate update could not.
+	DropIncompatiblePose bool `json:"drop_incompatible_pose,omitempty"`
 }
 
 func (op *setInstanceModelOp) checkScope() error {
@@ -453,12 +486,26 @@ func (op *setInstanceModelOp) apply(env *opEnv, s *Scene, c *changeSet) error {
 	if err := env.resolve(&model); err != nil {
 		return err
 	}
+	var rigOf func(*ModelRef) poseRig
+	if op.DropIncompatiblePose {
+		refs := []*ModelRef{&model}
+		for _, id := range ids {
+			refs = append(refs, s.Objects[byID[id]].Model)
+		}
+		if rigOf, err = readPoseRigs(env.ctx, env.tx, refs); err != nil {
+			return err
+		}
+	}
 	for _, id := range ids {
 		m := model
 		o := &s.Objects[byID[id]]
+		prev := o.Model
 		o.Model = &m
 		if op.MaterialSlots != nil {
 			o.MaterialSlots = maps.Clone(*op.MaterialSlots)
+		}
+		if rigOf != nil {
+			env.posesCleared = append(env.posesCleared, dropIncompatiblePose(o, prev, rigOf)...)
 		}
 		c.change(contentUnit(id))
 	}

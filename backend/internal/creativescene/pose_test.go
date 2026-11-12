@@ -1,7 +1,11 @@
 package creativescene_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -151,5 +155,119 @@ func TestBoneChannels(t *testing.T) {
 				t.Fatalf("err %v, want a validation error", err)
 			}
 		})
+	}
+}
+
+func poseConflicts(t *testing.T, err error) *creativescene.PoseIncompatibleError {
+	t.Helper()
+	var e *creativescene.PoseIncompatibleError
+	if !errors.As(err, &e) || !errors.Is(err, creativeops.ErrValidation) {
+		t.Fatalf("err %v, want a pose incompatibility", err)
+	}
+	return e
+}
+
+func swapModel(id string, model map[string]any) op {
+	return op{"op": "set_instance_model", "object_id": id, "model": model}
+}
+
+// api: 场景时间线命令「姿态与模型的兼容」: checked after the batch, never
+// cleared by the server.
+func TestPoseCompatibility(t *testing.T) {
+	useTestBodies(t)
+	f := setup(t)
+	doc := createScene(t, f.a)
+	her, pillar := objectID(1), objectID(2)
+	o := posedBody(her, 1, map[string]any{
+		"leftUpperArm": map[string]any{"rotation": []float64{0, 0, 0.5, 0.866025}},
+		"node:3":       map[string]any{"rotation": []float64{0.5, 0, 0, 0.866025}},
+	})
+	o["animation"] = map[string]any{"pose.head.rotation": map[string]any{"keys": []any{map[string]any{"frame": 0, "value": []float64{0, 0.5, 0, 0.866025}}}}}
+	addObjects(t, f.a, doc, o)
+	placed := newPillar(t, f, doc, pillar, 2)
+
+	// The two bodies are both humanoid on one skeleton: everything stays.
+	v := readScene(t, f.a, doc)
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(her)), Operations: []any{swapModel(her, map[string]any{"builtin": testMale})}})
+	v = readScene(t, f.a, doc)
+	if got := v.object(t, her); len(got.Pose) != 2 || len(got.Animation) != 1 {
+		t.Fatalf("after the swap %+v %+v", got.Pose, got.Animation)
+	}
+
+	// A model without a skeleton takes none of it, and the server says what.
+	toPillar := swapModel(her, map[string]any{"content_revision_id": placed.ContentRevisionID})
+	_, err := send(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(her)), Operations: []any{toPillar}})
+	e := poseConflicts(t, err)
+	want := []creativescene.PoseConflict{{ObjectID: her, Key: "leftUpperArm"}, {ObjectID: her, Key: "node:3"}, {ObjectID: her, Key: "pose.head.rotation"}}
+	if !reflect.DeepEqual(e.Incompatible, want) || e.Field != "operations[0].model" {
+		t.Fatalf("incompatible %+v at %s", e.Incompatible, e.Field)
+	}
+	if after := readScene(t, f.a, doc); after.Revision != v.Revision {
+		t.Fatal("a refused batch changed the scene")
+	}
+
+	// Asked to, the swap drops what the model cannot take and says what.
+	toPillar["drop_incompatible_pose"] = true
+	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(her)), Operations: []any{toPillar}})
+	var cleared []struct {
+		ObjectID string `json:"object_id"`
+		Key      string `json:"key"`
+	}
+	if err := json.Unmarshal(res.Extra["poses_cleared"], &cleared); err != nil || len(cleared) != 3 || cleared[0].Key != "leftUpperArm" || cleared[2].Key != "pose.head.rotation" {
+		t.Fatalf("poses_cleared %s: %v", res.Extra["poses_cleared"], err)
+	}
+	if got := readScene(t, f.a, doc).object(t, her); got.Pose != nil || got.Animation != nil || got.Model.ContentRevisionID != placed.ContentRevisionID {
+		t.Fatalf("after the swap that dropped the pose %+v", got)
+	}
+
+	// A node the skeleton does not have is refused where it is written.
+	other := objectID(3)
+	addObjects(t, f.a, doc, body(other, 3, testFemale))
+	v = readScene(t, f.a, doc)
+	_, err = send(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(other)), Operations: []any{
+		op{"op": "update_objects", "updates": []any{op{"object_id": other, "pose": map[string]any{"node:9999": map[string]any{"rotation": []float64{0, 0, 1, 0}}}}}},
+	}})
+	if e := poseConflicts(t, err); e.Field != "operations[0].updates[0].pose.node:9999" {
+		t.Fatalf("field %s", e.Field)
+	}
+}
+
+// A swap between skeletons of different fingerprints ends node keys, while
+// standard bones carry over.
+func TestPoseNodeKeysEndWithTheSkeleton(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "builtin_models.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catalog map[string]any
+	if err := json.Unmarshal(raw, &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range catalog["models"].([]any) {
+		skeleton := m.(map[string]any)["manifest"].(map[string]any)["skeleton"].(map[string]any)
+		skeleton["fingerprint"] = fmt.Sprintf("s1-%016d", i)
+	}
+	raw, _ = json.Marshal(catalog)
+	creativescene.UseBuiltinModelsForTest(t, raw)
+	f := setup(t)
+	doc := createScene(t, f.a)
+	her := objectID(1)
+	addObjects(t, f.a, doc, posedBody(her, 1, map[string]any{
+		"leftUpperArm": map[string]any{"rotation": []float64{0, 0, 0.5, 0.866025}},
+		"node:3":       map[string]any{"rotation": []float64{0.5, 0, 0, 0.866025}},
+	}))
+	v := readScene(t, f.a, doc)
+	toMale := swapModel(her, map[string]any{"builtin": testMale})
+	_, err = send(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(her)), Operations: []any{toMale}})
+	if e := poseConflicts(t, err); !reflect.DeepEqual(e.Incompatible, []creativescene.PoseConflict{{ObjectID: her, Key: "node:3"}}) {
+		t.Fatalf("incompatible %+v", e.Incompatible)
+	}
+	toMale["drop_incompatible_pose"] = true
+	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(her)), Operations: []any{toMale}})
+	if string(res.Extra["poses_cleared"]) != `[{"object_id":"`+her+`","key":"node:3"}]` {
+		t.Fatalf("poses_cleared %s", res.Extra["poses_cleared"])
+	}
+	if got := readScene(t, f.a, doc).object(t, her).Pose; len(got) != 1 || got["leftUpperArm"].Rotation == nil {
+		t.Fatalf("pose after the swap %+v", got)
 	}
 }

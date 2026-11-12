@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
@@ -107,6 +108,7 @@ func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 	if err := env.verifyExisting(ops); err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
+	before := slices.Clone(s.Objects)
 	c := newChangeSet()
 	for _, op := range ops {
 		if err := op.apply(env, &s, c); err != nil {
@@ -126,6 +128,9 @@ func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 		}
 	}
 	if err := Validate(s); err != nil {
+		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
+	}
+	if err := checkPoses(ctx, tx, before, s, c.changed, ops); err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
 	if err := checkShotKeys(s, c.keyed); err != nil {

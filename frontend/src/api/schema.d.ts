@@ -5156,10 +5156,18 @@ export interface components {
             image_index?: number;
             content_revision_id?: string;
         };
-        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativeShotKeysDetails"] | components["schemas"]["CreativeUploadDetails"];
+        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativeShotKeysDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"];
         /** @description 有通道的属性在这些分镜帧上缺少关键帧（data: 场景时间线「分镜帧必有关键帧」），最多 50 项。 首次创建通道、新建或复制分镜、挪动或删除分镜时，调用方须在同一批里写全关键帧。 */
         CreativeShotKeysDetails: {
             missing: components["schemas"]["CreativeShotKeyGap"][];
+        };
+        /** @description 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 调用方在同一批里用 pose: {骨骼: null} 和 animation.clear 清掉它们，服务端不隐式删除。最多 50 项；field 指向第一处的来源。 */
+        CreativePoseIncompatibleDetails: {
+            field: string;
+            incompatible: {
+                object_id: string;
+                key: string;
+            }[];
         };
         CreativeShotKeyGap: {
             object_id: string;
@@ -8320,6 +8328,8 @@ export interface components {
              */
             scope: "this" | "all_instances";
             object_ids?: string[];
+            /** @description scene-pose-system 子项 4（修订 v11），缺省 false：为 true 时，换模型后去掉每个目标实例里新模型接不住的 pose 键和骨骼通道，回执的 poses_cleared 列出去掉了什么。 不带时，留下不兼容的姿态会返回 400（CreativePoseIncompatibleDetails）。男、女素体互换时什么都不去掉。 */
+            drop_incompatible_pose?: boolean;
         };
         /** @description 单元 → 该单元最后一次改动时的文档修订号；meta 是标题。 */
         CreativeDocumentUnitRevisions: {
@@ -8568,6 +8578,11 @@ export interface components {
                     content_revision_id: string;
                 };
             };
+            /** @description 场景的 set_instance_model 带 drop_incompatible_pose 且去掉了内容时才有：按物件、键排序。key 是 pose 的键或骨骼通道的路径。随幂等回执重放。 */
+            poses_cleared?: {
+                object_id: string;
+                key: string;
+            }[];
         };
         CreativeDocumentConflict: {
             /** @description 冲突的单元；整份恢复冲突时为 "*"，两个值都是文档修订号。 */

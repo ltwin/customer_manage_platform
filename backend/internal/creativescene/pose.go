@@ -1,6 +1,7 @@
 package creativescene
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -8,6 +9,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativeglb"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
 // Pose is a model instance's base pose (data: 场景文档「姿态」): each key, a
@@ -217,4 +222,234 @@ func quatLength(q []float64) float64 {
 
 func allFinite(v []float64) bool {
 	return !slices.ContainsFunc(v, func(x float64) bool { return !finite(x) })
+}
+
+// PoseConflict is a pose key, or a bone channel's path, that an instance's
+// model cannot take.
+type PoseConflict struct {
+	ObjectID string
+	Key      string
+}
+
+// PoseIncompatibleError is a batch that leaves a model instance with pose
+// keys or bone channels its model does not have (api: 场景时间线命令「姿态与
+// 模型的兼容」). Field is where the first one came from in the batch.
+type PoseIncompatibleError struct {
+	Incompatible []PoseConflict
+	Field        string
+	message      string
+}
+
+func (e *PoseIncompatibleError) Error() string {
+	return creativeops.ErrValidation.Error() + ": " + e.message
+}
+func (e *PoseIncompatibleError) Unwrap() error         { return creativeops.ErrValidation }
+func (e *PoseIncompatibleError) PublicMessage() string { return e.message }
+
+const maxConflictsReported = 50
+
+// poseRig is what of a model the pose keys depend on; known is false when
+// the model could not be read, which other checks report.
+type poseRig struct {
+	known       bool
+	skeleton    bool
+	humanoid    bool
+	joints      map[int]bool
+	fingerprint string
+}
+
+func newPoseRig(m *creativeglb.Manifest, rig *Rig) poseRig {
+	r := poseRig{known: true}
+	if m == nil || m.Skeleton == nil {
+		return r
+	}
+	r.skeleton, r.fingerprint = true, m.Skeleton.Fingerprint
+	r.humanoid = rig != nil && len(rig.Humanoid) > 0
+	r.joints = make(map[int]bool, len(m.Skeleton.Joints))
+	for _, j := range m.Skeleton.Joints {
+		r.joints[j.Node] = true
+	}
+	return r
+}
+
+// takes says whether the model has bone; a node key also needs the skeleton
+// it was written for, which a model swap to another fingerprint ends.
+func (r poseRig) takes(bone string, swapped bool) bool {
+	if !r.skeleton {
+		return false
+	}
+	if n, node := poseNode(bone); node {
+		return r.joints[n] && !swapped
+	}
+	return r.humanoid
+}
+
+// checkPoses runs after the batch over the model instances whose content it
+// changed and that have a pose or bone channels: each key must suit the
+// model the instance has now. It removes nothing: set_instance_model's
+// drop_incompatible_pose is how a caller asks for that. before is the
+// objects as the batch found them.
+func checkPoses(ctx context.Context, tx store.TxAccountScope, before []Object, s Scene, changed map[string]bool, ops []sceneOp) error {
+	old := make(map[string]*ModelRef, len(before))
+	for _, o := range before {
+		old[o.ID] = o.Model
+	}
+	var check []Object
+	var refs []*ModelRef
+	for _, o := range s.Objects {
+		if o.Kind != KindModelInstance || o.Model == nil || !changed[contentUnit(o.ID)] || len(poseKeys(o)) == 0 {
+			continue
+		}
+		check = append(check, o)
+		refs = append(refs, o.Model, old[o.ID])
+	}
+	if len(check) == 0 {
+		return nil
+	}
+	rigOf, err := readPoseRigs(ctx, tx, refs)
+	if err != nil {
+		return err
+	}
+	var bad []PoseConflict
+	for _, o := range check {
+		for _, k := range incompatibleKeys(o, old[o.ID], rigOf) {
+			bad = append(bad, PoseConflict{ObjectID: o.ID, Key: k.key})
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	first := bad[0]
+	return &PoseIncompatibleError{
+		Incompatible: bad[:min(len(bad), maxConflictsReported)],
+		Field:        conflictField(ops, first),
+		message:      fmt.Sprintf("物件 %s 的姿态与它的模型不兼容（%s 等 %d 处）：换模型时给 set_instance_model 带上 drop_incompatible_pose: true 去掉它们", first.ObjectID, first.Key, len(bad)),
+	}
+}
+
+// dropIncompatiblePose removes from o, whose model was prev until now, the
+// pose keys and bone channels its model cannot take, and returns them.
+func dropIncompatiblePose(o *Object, prev *ModelRef, rigOf func(*ModelRef) poseRig) []PoseConflict {
+	keys := incompatibleKeys(*o, prev, rigOf)
+	if len(keys) == 0 {
+		return nil
+	}
+	// The maps may be shared with the scene as the batch found it.
+	o.Pose, o.Animation = maps.Clone(o.Pose), maps.Clone(o.Animation)
+	var out []PoseConflict
+	for _, k := range keys {
+		if k.key == k.bone {
+			delete(o.Pose, k.key)
+		} else {
+			delete(o.Animation, k.key)
+		}
+		out = append(out, PoseConflict{ObjectID: o.ID, Key: k.key})
+	}
+	if len(o.Pose) == 0 {
+		o.Pose = nil
+	}
+	if len(o.Animation) == 0 {
+		o.Animation = nil
+	}
+	return out
+}
+
+// incompatibleKeys are o's pose keys and bone channels its model cannot
+// take; prev is the model it had before, which ends node keys when the
+// skeleton differs. Nothing is reported for a model that cannot be read.
+func incompatibleKeys(o Object, prev *ModelRef, rigOf func(*ModelRef) poseRig) []poseKey {
+	r := rigOf(o.Model)
+	if !r.known {
+		return nil
+	}
+	swapped := false
+	if prev != nil && *prev != *o.Model {
+		p := rigOf(prev)
+		swapped = !p.known || p.fingerprint != r.fingerprint
+	}
+	var out []poseKey
+	for _, k := range poseKeys(o) {
+		if !r.takes(k.bone, swapped) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// readPoseRigs reads the listed models, nil ones skipped, in one query and
+// gives each one's poseRig; built-in models come from the catalog.
+func readPoseRigs(ctx context.Context, tx store.TxAccountScope, refs []*ModelRef) (func(*ModelRef) poseRig, error) {
+	var ids []string
+	for _, m := range refs {
+		if m != nil && m.ContentRevisionID != "" && !slices.Contains(ids, m.ContentRevisionID) {
+			ids = append(ids, m.ContentRevisionID)
+		}
+	}
+	views, err := readModelsInTx(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return func(m *ModelRef) poseRig {
+		if b, ok := builtinModels.byID[m.Builtin]; ok && m.Builtin != "" {
+			return newPoseRig(&b.Manifest, b.Rig)
+		}
+		if v, ok := views[m.ContentRevisionID]; ok && v.Usable {
+			return newPoseRig(v.Manifest, v.Rig)
+		}
+		return poseRig{}
+	}, nil
+}
+
+type poseKey struct {
+	// key is the pose key, or the bone channel's path; bone is the pose key
+	// either way.
+	key, bone string
+}
+
+// poseKeys are o's pose keys and then its bone channels, each sorted.
+func poseKeys(o Object) []poseKey {
+	var out []poseKey
+	for _, k := range slices.Sorted(maps.Keys(o.Pose)) {
+		out = append(out, poseKey{k, k})
+	}
+	for _, path := range slices.Sorted(maps.Keys(o.Animation)) {
+		if spec := lookupChannel(path); spec != nil && spec.rig != "" {
+			out = append(out, poseKey{path, spec.bone})
+		}
+	}
+	return out
+}
+
+// conflictField is where in the batch c came from: the last model swap of
+// its object, else the last write of the key.
+func conflictField(ops []sceneOp, c PoseConflict) string {
+	var swap, write string
+	for i, op := range ops {
+		switch op := op.(type) {
+		case *setInstanceModelOp:
+			if op.ObjectID == c.ObjectID || op.Scope == "all_instances" && slices.Contains(op.ObjectIDs, c.ObjectID) {
+				swap = fmt.Sprintf("operations[%d].model", i)
+			}
+		case *updateObjectsOp:
+			for j, u := range op.Updates {
+				switch {
+				case u.ObjectID != c.ObjectID:
+				case u.Pose[c.Key] != nil:
+					write = fmt.Sprintf("operations[%d].updates[%d].pose.%s", i, j, c.Key)
+				case u.Animation != nil && slices.Contains(u.Animation.paths(), c.Key):
+					write = fmt.Sprintf("operations[%d].updates[%d].animation", i, j)
+				}
+			}
+		case *addObjectsOp:
+			for j, o := range op.Objects {
+				if o.ID == c.ObjectID {
+					write = fmt.Sprintf("operations[%d].objects[%d]", i, j)
+				}
+			}
+		}
+	}
+	if swap != "" {
+		return swap
+	}
+	return write
 }

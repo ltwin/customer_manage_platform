@@ -2726,6 +2726,15 @@ type CreativeMaterialSlotDetails struct {
 	SlotId   string `json:"slot_id"`
 }
 
+// CreativePoseIncompatibleDetails 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 调用方在同一批里用 pose: {骨骼: null} 和 animation.clear 清掉它们，服务端不隐式删除。最多 50 项；field 指向第一处的来源。
+type CreativePoseIncompatibleDetails struct {
+	Field        string `json:"field"`
+	Incompatible []struct {
+		Key      string `json:"key"`
+		ObjectId string `json:"object_id"`
+	} `json:"incompatible"`
+}
+
 // CreativeRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 type CreativeRevision = string
 
@@ -4677,6 +4686,32 @@ func (t *ErrorDetails) FromCreativeShotKeysDetails(v CreativeShotKeysDetails) er
 
 // MergeCreativeShotKeysDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativeShotKeysDetails
 func (t *ErrorDetails) MergeCreativeShotKeysDetails(v CreativeShotKeysDetails) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativePoseIncompatibleDetails returns the union data inside the ErrorDetails as a CreativePoseIncompatibleDetails
+func (t ErrorDetails) AsCreativePoseIncompatibleDetails() (CreativePoseIncompatibleDetails, error) {
+	var body CreativePoseIncompatibleDetails
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativePoseIncompatibleDetails overwrites any union data inside the ErrorDetails as the provided CreativePoseIncompatibleDetails
+func (t *ErrorDetails) FromCreativePoseIncompatibleDetails(v CreativePoseIncompatibleDetails) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativePoseIncompatibleDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativePoseIncompatibleDetails
+func (t *ErrorDetails) MergeCreativePoseIncompatibleDetails(v CreativePoseIncompatibleDetails) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
