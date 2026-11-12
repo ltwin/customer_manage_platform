@@ -626,6 +626,9 @@ func baseValue(o Object, spec *channelSpec) (json.RawMessage, error) {
 	if spec.camera && o.Camera == nil {
 		return nil, invalid("物件 %s 不是摄像机", o.ID)
 	}
+	if b, ok := spec.field(&o).(*boneField); ok {
+		return json.Marshal(b.get())
+	}
 	return json.Marshal(reflect.ValueOf(spec.field(&o)).Elem().Interface())
 }
 

@@ -12,11 +12,15 @@ export type ChannelSpec = {
   path: string;
   unit: "placement" | "content";
   camera_only: boolean;
+  /** Set on bone channels: humanoid or skeleton. */
+  rig?: "humanoid" | "skeleton";
   sample: Sample;
 };
 
-export const channelSpecs: readonly ChannelSpec[] =
-  list as unknown as ChannelSpec[];
+const rows = list as unknown as ChannelSpec[];
+
+/** The fixed paths; bone channel rows are templates, resolved by channelOf. */
+export const channelSpecs: readonly ChannelSpec[] = rows.filter((c) => !c.rig);
 
 const byPath = new Map(channelSpecs.map((c) => [c.path, c]));
 

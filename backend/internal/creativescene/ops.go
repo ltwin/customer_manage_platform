@@ -100,18 +100,18 @@ func (p animationPatch) check(at string) error {
 		return invalidAt(at, "animation 至少写一项：clear、delete 或 set")
 	}
 	for i, path := range p.Clear {
-		if channelByPath[path] == nil {
+		if lookupChannel(path) == nil {
 			return invalidAt(fmt.Sprintf("%s.clear[%d]", at, i), "%s 不能打关键帧", path)
 		}
 	}
 	for i, d := range p.Delete {
-		if channelByPath[d.Path] == nil {
+		if lookupChannel(d.Path) == nil {
 			return invalidAt(fmt.Sprintf("%s.delete[%d].path", at, i), "%s 不能打关键帧", d.Path)
 		}
 	}
 	written := make(map[keyFrame]bool, len(p.Set))
 	for i, w := range p.Set {
-		if channelByPath[w.Path] == nil {
+		if lookupChannel(w.Path) == nil {
 			return invalidAt(fmt.Sprintf("%s.set[%d].path", at, i), "%s 不能打关键帧", w.Path)
 		}
 		if written[keyFrame{w.Path, w.Frame}] {
@@ -243,7 +243,7 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 				return nil, err
 			}
 			for path := range op.Objects[j].Animation {
-				if channelByPath[path] == nil {
+				if lookupChannel(path) == nil {
 					return nil, invalidAt(fmt.Sprintf("objects[%d].animation", j), "%s 不能打关键帧", path)
 				}
 			}
@@ -489,7 +489,7 @@ func (u objectUpdate) keys(content bool) bool {
 		return false
 	}
 	return slices.ContainsFunc(u.Animation.paths(), func(p string) bool {
-		spec := channelByPath[p]
+		spec := lookupChannel(p)
 		return spec != nil && spec.content == content
 	})
 }

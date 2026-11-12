@@ -116,3 +116,40 @@ func TestPoseRefused(t *testing.T) {
 		})
 	}
 }
+
+// Bone channels are content-unit channels of model instances only.
+func TestBoneChannels(t *testing.T) {
+	useTestBodies(t)
+	f := setup(t)
+	doc := createScene(t, f.a)
+	her, cube := objectID(1), objectID(2)
+	addObjects(t, f.a, doc, body(her, 1, testFemale), box(cube, nil, 2))
+	v := readScene(t, f.a, doc)
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(her)), Operations: []any{
+		animate(her, sets(keyAt("pose.leftUpperArm.rotation", 0, []float64{0, 0, 0.5, 0.8660254}), keyAt("pose.hips.position", 0, []float64{0, 0.1, 0}))),
+	}})
+	after := readScene(t, f.a, doc)
+	if after.UnitRevs[placement(her)] != v.UnitRevs[placement(her)] || after.UnitRevs[content(her)] == v.UnitRevs[content(her)] {
+		t.Fatalf("units %v → %v: bone channels are the content unit's", v.UnitRevs, after.UnitRevs)
+	}
+	if got := string(after.object(t, her).Animation["pose.leftUpperArm.rotation"].Keys[0].Value); got != "[0,0,0.5,0.866025]" {
+		t.Fatalf("stored key %s", got)
+	}
+	for name, tc := range map[string]struct {
+		id, path string
+		value    any
+	}{
+		"on a primitive":        {cube, "pose.head.rotation", []float64{0, 0, 0, 1}},
+		"not a bone":            {her, "pose.tail.rotation", []float64{0, 0, 0, 1}},
+		"position off the hips": {her, "pose.spine.position", []float64{0, 0, 0}},
+		"not unit":              {her, "pose.head.rotation", []float64{0, 0, 0, 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := readScene(t, f.a, doc)
+			_, err := send(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(tc.id)), Operations: []any{animate(tc.id, sets(keyAt(tc.path, 0, tc.value)))}})
+			if !errors.Is(err, creativeops.ErrValidation) {
+				t.Fatalf("err %v, want a validation error", err)
+			}
+		})
+	}
+}

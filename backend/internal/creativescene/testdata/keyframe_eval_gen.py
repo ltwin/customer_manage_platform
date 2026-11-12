@@ -57,7 +57,29 @@ out = []
 for name, kind, keys, frames in cases:
     out.append({"name": name, "kind": kind, "keys": keys,
                 "expect": [{"frame": f, "value": sample(kind, keys, f)} for f in frames]})
-doc = {"note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。改规则时先改这里。",
-       "tolerance": 1e-9, "cases": out}
+
+def evaluate_pose(base, animation, frame):
+    """A model instance's pose at frame: each bone channel's value over the
+    base pose's field, rest where neither has one (scene-pose-system 子项 4)."""
+    pose = {bone: dict(entry) for bone, entry in base.items()}
+    for path in sorted(animation):
+        bone, field = path[len("pose."):].rsplit(".", 1)
+        value = sample("vector" if field == "position" else "quaternion", animation[path], frame)
+        if value is not None:
+            pose.setdefault(bone, {})[field] = value
+    return pose
+
+pose_cases = [
+    ("骨骼旋转通道球面插值", {}, {"pose.leftUpperArm.rotation": [k(0, [0, 0, 0, 1]), k(10, [0, 0, h, h])]}, [0, 5, 10]),
+    ("hips 只有位移通道", {"hips": {"rotation": [0, h, 0, h]}}, {"pose.hips.position": [k(0, [0, 0, 0]), k(4, [0.4, -0.2, 0])]}, [2, 4]),
+    ("基础姿态与通道混合", {"head": {"rotation": [h, 0, 0, h]}, "node:5": {"rotation": [0, 0, h, h]}},
+     {"pose.node:5.rotation": [k(0, [0, 0, 0, 1], "constant"), k(6, [0, 1, 0, 0])], "pose.leftHand.rotation": [k(3, [0, 0, h, h])]}, [0, 5, 6]),
+]
+pose_out = []
+for name, base, animation, frames in pose_cases:
+    pose_out.append({"name": name, "pose": base, "animation": {p: {"keys": keys} for p, keys in animation.items()},
+                     "expect": [{"frame": f, "pose": evaluate_pose(base, animation, f)} for f in frames]})
+doc = {"note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。pose_cases 是模型实例按帧求值后的姿态：骨骼通道覆盖基础姿态的同名字段。改规则时先改这里。",
+       "tolerance": 1e-9, "cases": out, "pose_cases": pose_out}
 json.dump(doc, open(sys.argv[1], "w"), ensure_ascii=False, indent=1)
 open(sys.argv[1], "a").write("\n")

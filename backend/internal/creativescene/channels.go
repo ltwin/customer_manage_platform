@@ -9,6 +9,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
@@ -18,7 +19,10 @@ import (
 // Keyframe channels and shot markers (data: 场景时间线). An object's animation
 // maps a channel path to keyframes of one property; channels.json is the
 // whitelist of paths, which unit each lives in, which objects may have it and
-// how it is sampled (patterns: 关键帧求值). Bone channels join it in child 4.
+// how it is sampled (patterns: 关键帧求值). Bone channels (scene-pose-system
+// child 4) are rows with a rig: pose.<bone> stands for any standard bone and
+// pose.node:<index> for any node index, so they are resolved by boneChannel
+// rather than listed.
 //
 // channelsJSON is the only copy of the list; make generate copies it to the
 // frontend, which routes edits and draws key states from it.
@@ -60,9 +64,57 @@ type channelSpec struct {
 	// camera limits the channel to camera objects.
 	camera bool
 	sample sampleKind
+	// rig is humanoid or skeleton for a bone channel, which only a model
+	// instance may have; bone is its pose key and position says which field.
+	rig      string
+	bone     string
+	position bool
 	// field points at the base field the channel's value lands in. For a
-	// camera channel o.Camera is set (channelOf checks the kind first).
+	// camera channel o.Camera is set (channelOf checks the kind first). A
+	// bone channel's is a *boneField.
 	field func(o *Object) any
+}
+
+const (
+	rigHumanoid = "humanoid"
+	rigSkeleton = "skeleton"
+	posePrefix  = "pose."
+)
+
+// boneField is a bone channel's base field: one field of a pose entry, which
+// a map does not let a pointer reach. set needs *pose to be the object's own
+// map, not one it shares with another scene.
+type boneField struct {
+	pose     *Pose
+	bone     string
+	position bool
+}
+
+// get is the base value: the entry's field, or rest when it has none.
+func (b *boneField) get() []float64 {
+	e := (*b.pose)[b.bone]
+	switch {
+	case b.position && e.Position != nil:
+		return e.Position
+	case b.position:
+		return []float64{0, 0, 0}
+	case e.Rotation != nil:
+		return e.Rotation
+	}
+	return []float64{0, 0, 0, 1}
+}
+
+func (b *boneField) set(v []float64) {
+	if *b.pose == nil {
+		*b.pose = Pose{}
+	}
+	e := (*b.pose)[b.bone]
+	if b.position {
+		e.Position = v
+	} else {
+		e.Rotation = v
+	}
+	(*b.pose)[b.bone] = e
 }
 
 // channelFields are the base fields of channels.json, by path.
@@ -91,6 +143,7 @@ func loadChannels() map[string]*channelSpec {
 		Path       string `json:"path"`
 		Unit       string `json:"unit"`
 		CameraOnly bool   `json:"camera_only"`
+		Rig        string `json:"rig"`
 		Sample     string `json:"sample"`
 	}
 	if err := json.Unmarshal(channelsJSON, &list); err != nil {
@@ -101,25 +154,80 @@ func loadChannels() map[string]*channelSpec {
 		"quaternion": sampleQuaternion, "discrete": sampleDiscrete,
 	}
 	m := make(map[string]*channelSpec, len(list))
+	bones := maps.Clone(boneTemplates)
 	for _, c := range list {
 		sample, ok := samples[c.Sample]
+		if c.Rig != "" {
+			// A bone row is one boneChannel resolves, on the content unit.
+			want, known := bones[c.Path]
+			if !known || want.rig != c.Rig || want.sample != sample || c.Unit != "content" || c.CameraOnly {
+				panic(fmt.Sprintf("creativescene: channels.json: bad bone entry %q", c.Path))
+			}
+			delete(bones, c.Path)
+			continue
+		}
 		field := channelFields[c.Path]
 		if !ok || field == nil || (c.Unit != "placement" && c.Unit != "content") {
 			panic(fmt.Sprintf("creativescene: channels.json: bad entry %q", c.Path))
 		}
 		m[c.Path] = &channelSpec{path: c.Path, content: c.Unit == "content", camera: c.CameraOnly, sample: sample, field: field}
 	}
-	if len(m) != len(channelFields) {
+	if len(m) != len(channelFields) || len(bones) != 0 {
 		panic("creativescene: channels.json and channelFields differ")
 	}
 	return m
 }
 
+// boneTemplates are the bone rows boneChannel knows; loadChannels checks
+// channels.json lists exactly these.
+var boneTemplates = map[string]struct {
+	rig    string
+	sample sampleKind
+}{
+	"pose.<bone>.rotation":       {rigHumanoid, sampleQuaternion},
+	"pose.hips.position":         {rigHumanoid, sampleVector},
+	"pose.node:<index>.rotation": {rigSkeleton, sampleQuaternion},
+}
+
+// lookupChannel is the spec of any whitelisted path, bone channels included,
+// whatever the object; nil when the path is not one.
+func lookupChannel(path string) *channelSpec {
+	if c := channelByPath[path]; c != nil {
+		return c
+	}
+	return boneChannel(path)
+}
+
+// boneChannel resolves pose.<bone>.rotation, pose.hips.position and
+// pose.node:<index>.rotation, the index without leading zeros.
+func boneChannel(path string) *channelSpec {
+	rest, ok := strings.CutPrefix(path, posePrefix)
+	if !ok {
+		return nil
+	}
+	spec := &channelSpec{path: path, content: true}
+	switch bone, ok := strings.CutSuffix(rest, ".rotation"); {
+	case ok && humanoidBoneSet[bone]:
+		spec.rig, spec.bone, spec.sample = rigHumanoid, bone, sampleQuaternion
+	case ok:
+		if _, node := poseNode(bone); !node {
+			return nil
+		}
+		spec.rig, spec.bone, spec.sample = rigSkeleton, bone, sampleQuaternion
+	case rest == hipsBone+".position":
+		spec.rig, spec.bone, spec.sample, spec.position = rigHumanoid, hipsBone, sampleVector, true
+	default:
+		return nil
+	}
+	spec.field = func(o *Object) any { return &boneField{pose: &o.Pose, bone: spec.bone, position: spec.position} }
+	return spec
+}
+
 // channelOf is the spec of path on an object of kind, or nil when the path
 // is not animatable there.
 func channelOf(path, kind string) *channelSpec {
-	c := channelByPath[path]
-	if c == nil || (c.camera && kind != KindCamera) {
+	c := lookupChannel(path)
+	if c == nil || (c.camera && kind != KindCamera) || (c.rig != "" && kind != KindModelInstance) {
 		return nil
 	}
 	return c
@@ -129,7 +237,7 @@ func channelOf(path, kind string) *channelSpec {
 func unitChannels(o Object, content bool) map[string]Channel {
 	out := make(map[string]Channel, len(o.Animation))
 	for path, ch := range o.Animation {
-		if spec := channelByPath[path]; spec != nil && spec.content == content {
+		if spec := lookupChannel(path); spec != nil && spec.content == content {
 			out[path] = ch
 		}
 	}
@@ -171,8 +279,30 @@ func completeAnimation(o *Object) {
 			if spec.sample == sampleQuaternion {
 				k.Value = normalizedQuaternion(k.Value)
 			}
+			if spec.rig != "" {
+				k.Value = roundedBoneValue(k.Value, spec.position)
+			}
 		}
 	}
+}
+
+// roundedBoneValue stores a bone key to the decimals of data: 场景文档「姿态」:
+// 6 for a quaternion, already normalized, 5 for an offset. Unlike the base
+// pose it keeps the quaternion's sign, which slerp between keys relies on.
+func roundedBoneValue(raw json.RawMessage, position bool) json.RawMessage {
+	var v []float64
+	if json.Unmarshal(raw, &v) != nil || !allFinite(v) {
+		return raw
+	}
+	scale := poseRotationScale
+	if position {
+		scale = posePositionScale
+	}
+	out, err := json.Marshal(roundAll(v, scale))
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func normalizedQuaternion(raw json.RawMessage) json.RawMessage {
@@ -265,7 +395,9 @@ func validateAnimation(o *Object) (int, error) {
 		keys := o.Animation[path].Keys
 		spec := channelOf(path, o.Kind)
 		switch {
-		case spec == nil && channelByPath[path] != nil:
+		case spec == nil && lookupChannel(path) != nil && lookupChannel(path).rig != "":
+			return 0, invalid("物件 %s：%s 只有模型实例能打关键帧", o.ID, path)
+		case spec == nil && lookupChannel(path) != nil:
 			return 0, invalid("物件 %s：%s 只有摄像机能打关键帧", o.ID, path)
 		case spec == nil:
 			return 0, invalid("物件 %s：%s 不能打关键帧", o.ID, path)
@@ -303,6 +435,7 @@ func checkKey(o *Object, spec *channelSpec, k Key) error {
 	}
 	c := *o
 	c.Animation = nil
+	c.Pose = maps.Clone(c.Pose)
 	if c.Camera != nil {
 		cam := *c.Camera
 		c.Camera = &cam
@@ -310,6 +443,9 @@ func checkKey(o *Object, spec *channelSpec, k Key) error {
 	// A discrete set decodes the raw value as is, whatever the channel.
 	if err := setSample(spec.field(&c), sampleDiscrete, []Key{k}, k.Frame); err != nil {
 		return errors.New("值的类型与属性不符")
+	}
+	if spec.rig != "" {
+		return validateBonePose(spec.bone, c.Pose[spec.bone])
 	}
 	if spec.camera {
 		return validateCamera(*c.Camera)
