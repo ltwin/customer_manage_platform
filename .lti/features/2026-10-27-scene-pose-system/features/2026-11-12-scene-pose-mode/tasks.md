@@ -5,7 +5,7 @@
 - [x] 1.1 OpenAPI 与生成物：`CreativeScenePose`、`CreativeSceneBonePose`，对象与 `update_objects` 的 `pose`（更新里值可为 `null`）。worktree 里直接跑 `oapi-codegen` 与 `npm run generate`。完成判据：`go build ./...` 与前端 `tsc -b` 通过
 - [x] 1.2 `pose.go`（`Pose`、`BonePose`、`validatePose`、`normalizePose`、`mergePose`）与 `model.go:Object.Pose`、`validateObject`、`ops.go:objectUpdate` 的合并、`restore.go`。先写测试：键规则（标准骨骼名要人形映射、`node:` 下标在骨架里、`position` 只在 `hips`、512 键上限）、长度偏差 1e-3 的拒绝、归一化与 w ≥ 0、小数位、静止项去掉、`null` 重置一根骨骼、空 `pose` 去掉字段
 - [x] 1.3 骨骼通道：`channels.json` 三行路径模板与 `rig` 列（`Makefile` 复制到前端），`channelOf` 按模板解析、`loadChannels` 一致性检查、`validateAnimation` 只许 `model_instance`；`keyframe_eval_gen.py` 加骨骼用例并再生成向量；`EvaluateAt` 克隆 `Pose` 并写入通道值；`fingerprint.go` 计入求值后的 `Pose`（省略空值，已有场景指纹不变的测试，AC-12）。先写测试，Go 读共用向量全绿
-- [ ] 1.4 `checkPoses` 与 `type.go:sceneType.Apply`：只查这批改到的实例，新旧模型各读一次（含内置模型），按 design 的判定表（无骨架、非人形、关节不在骨架、指纹变化）返回 400 `validation_failed` 与最多 50 条 `details.incompatible`。先写测试：男女素体互换通过（AC-9）、换到非人形骨架未清除时 400、同批清除时通过、未改模型的实例不读
+- [ ] 1.4 `checkPoses` 与 `type.go:sceneType.Apply`：只查这批改到的实例，在命令事务里一次读新旧模型（含内置模型），按 design 的判定表（无骨架、非人形、关节不在骨架、指纹变化）返回 400 `validation_failed` 与最多 50 条 `details.incompatible`（OpenAPI 与 HTTP 映射）；`set_instance_model` 的 `drop_incompatible_pose` 去掉不兼容的内容并在回执列出 `poses_cleared`（Epic 修订 v11）。先写测试：男女素体互换通过（AC-9）、换到无骨架模型不带开关时 400 并指出字段、带开关时通过并列出去掉的内容、指纹不同时只去掉 `node:` 键
 
 ## 2. 前端：数据、求值与渲染
 
@@ -25,8 +25,8 @@
 
 ## 5. 换模型与助手
 
-- [ ] 5.1 换模型：`pose/compat.ts`（与 Go 同一张判定表）与 `modelEdits.ts`，换模型时在同一批命令里写出清除，并提示摄影师；`SceneEditor.tsx` 接入。先写测试：两侧判定一致的表驱动用例；Cmd+Z 恢复原模型和原姿态（AC-9）
-- [ ] 5.2 助手：`agent.go` 的 `ObjectView.Pose`、`objectView`、`AgentEditInTx` 的 `clearIncompatiblePoses`、`EditResult.PosesCleared`；`creativeagent/scene_tools.go` 的说明（骨骼通道只能清除、`poses_cleared`）。先写测试：`read_scene` 带姿态与骨骼通道、指定分镜时为求值结果（AC-13）；换模型时自动补清除
+- [ ] 5.1 换模型：`modelEdits.ts` 发出的 `set_instance_model` 带 `drop_incompatible_pose`，按回执的 `poses_cleared` 更新投影并提示摄影师；`SceneEditor.tsx` 接入。先写测试：投影按 `poses_cleared` 去掉键和通道；Cmd+Z 恢复原模型和原姿态（AC-9）
+- [ ] 5.2 助手：`agent.go` 的 `ObjectView.Pose`、`objectView`、`AgentEditInTx` 给 `set_instance_model` 补 `drop_incompatible_pose`、`EditResult.PosesCleared` 取自回执；`creativeagent/scene_tools.go` 的说明（骨骼通道只能清除、`poses_cleared`）。先写测试：`read_scene` 带姿态与骨骼通道、指定分镜时为求值结果（AC-13）；换模型时补上开关并转述 `poses_cleared`
 
 ## 6. 拖动时的追踪层
 

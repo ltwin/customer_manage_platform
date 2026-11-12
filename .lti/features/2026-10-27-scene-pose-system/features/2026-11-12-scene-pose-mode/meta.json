@@ -1,12 +1,12 @@
 {
   "uid": "b74f9e10-ec62-43c4-8f75-b94958e52d46",
-  "revision": 5,
+  "revision": 7,
   "id": "scene-pose-mode",
   "kind": "feature",
   "assurance": "governed",
   "epic": "scene-pose-system",
   "designBinding": {
-    "version": 10,
+    "version": 11,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -44,12 +44,13 @@
       "data:场景时间线",
       "api:场景时间线命令",
       "data:场景文档",
-      "glossary:姿态"
+      "glossary:姿态",
+      "api:场景模型命令"
     ]
   },
   "state": "in-progress",
   "createdAt": "2026-11-12T11:34:31.058Z",
-  "updatedAt": "2026-11-12T13:09:12.341Z",
+  "updatedAt": "2026-11-12T13:54:00.982Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -60,16 +61,29 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-11-12T13:07:12.885Z",
-      "contentHash": "f1c7eaa06f41c56a"
+      "at": "2026-11-12T13:54:00.530Z",
+      "contentHash": "be89a008cd73d7f7"
     },
     "design": {
       "by": "samson",
-      "at": "2026-11-12T13:07:12.885Z",
-      "contentHash": "45dcc494c1192f5d"
+      "at": "2026-11-12T13:54:00.530Z",
+      "contentHash": "6274ff9dc7bf8e09"
     }
   },
-  "approvalHistory": [],
+  "approvalHistory": [
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:07:12.885Z",
+      "contentHash": "f1c7eaa06f41c56a",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:07:12.885Z",
+      "contentHash": "45dcc494c1192f5d",
+      "role": "design"
+    }
+  ],
   "revisions": [],
   "baseline": {
     "commit": "3b2ab7fd6b1e891f1db81ff7d4cb6a6a3724635e",

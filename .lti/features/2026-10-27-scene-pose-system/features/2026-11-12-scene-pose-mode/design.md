@@ -243,11 +243,12 @@ sequenceDiagram
   - `updateKeys` 与 `changedPart` 加入 `pose`，只比较写到的骨骼。
   - `contentKeys` 加入 `pose`，撤销补丁（`undo.ts:patchFor`）自然恢复整个 `pose`。
   - `intents.ts:mergeUpdate` 合并两次 `pose` 时按骨骼合并，后写的覆盖。
-- **换模型**（`modelEdits.ts` 与属性栏的换模型入口）：
-  - 发出 `set_instance_model` 前，用新模型的 `rig` 和骨架指纹算出不兼容的键，算法与服务端相同（`pose/compat.ts`）。
-  - 同一批里写 `update_objects.pose: {键: null}`，以及 `animation.clear`（不兼容的骨骼路径）。
-  - 提示「换成 X 后去掉了 N 根骨骼的姿态和 M 条骨骼通道，撤销可以找回」。
-  - 男、女素体互换时都有人形映射，什么也不清。
+- **换模型**（`modelEdits.ts` 与属性栏的换模型入口，Epic 修订 v11）：
+  - 编辑器发出的 `set_instance_model` 一律带 `drop_incompatible_pose: true`，不在前端重算判定表。
+  - 本地投影先只换模型；收到响应后，按 `poses_cleared` 从投影里去掉这些键和通道，与服务端快照一致。
+  - `poses_cleared` 非空时提示「换成 X 后去掉了 N 根骨骼的姿态和 M 条骨骼通道，撤销可以找回」。
+  - 撤销补丁按内容单元恢复原模型、原姿态和骨骼通道。
+  - 男、女素体互换时都有人形映射、骨架指纹也相同，什么也不去掉。
 
 ### 求值与渲染
 
@@ -342,8 +343,14 @@ stateDiagram-v2
     | k 是 `node:i`，本批换了模型，且新旧骨架指纹不同 | 不兼容 |
     | 其他 | 兼容 |
 
-  - **结果**：有不兼容时返回 400 `validation_failed`。`details.incompatible` 列出 `[{object_id, key}]`，最多 50 项；`details.field` 指向第一处。服务端不删除任何内容。
-  - **读取量**：每批两次批量读，与模型个数无关。
+  - **结果**：有不兼容时返回 400 `validation_failed`（`PoseIncompatibleError`）。`details.incompatible` 列出 `[{object_id, key}]`，`key` 是 `pose` 的键或骨骼通道的路径，最多 50 项；`details.field` 指向第一处的来源：换模型的 `operations[i].model`，否则写入它的位置。
+  - **读取量**：每批一次批量读（新旧修订一起），在命令的事务里读（`readModelsInTx`），能读到本批 `derive_model` 写的修订，与模型个数无关。
+- **换模型时去掉**（`ops_model.go:setInstanceModelOp`，Epic 修订 v11）：
+  - `drop_incompatible_pose: true` 时，`apply` 换完模型后对每个目标实例按同一张判定表（`poseRig.takes`）去掉不兼容的 `pose` 键和骨骼通道，记进 `opEnv` 的 `posesCleared`。
+  - 判定所需的模型在 `apply` 里用同一个 `readModelsInTx` 读，内置模型查清单。
+  - `env.finish` 把 `posesCleared` 放进回执的 `poses_cleared`，按物件、键排序；没有去掉任何内容时省略。
+  - 之后的 `checkPoses` 照常运行，此时这些实例已经兼容。
+  - 底座不允许一个单元在一批里出现两次，这就是不能另写 `update_objects` 清除的原因。
 - **恢复**：`restore.go` 复制内容单元字段时加上 `Pose`。
 - **大小**：沿用 512 KiB 快照上限和 20000 个关键帧的总数上限，骨骼通道不另设上限（Epic v9）。AC-10 实测。
 
@@ -358,9 +365,9 @@ stateDiagram-v2
   - 工具层 schema（`creativeagent/scene_tool_schema.go`）不加 `pose`。
   - `animation.clear` 照旧是路径数组，可以写骨骼路径，由服务端白名单校验。
   - 工具说明（`scene_tools.go`）补一句：「骨骼通道只能清除，摆姿态还不支持」。
-- **助手换模型**：
-  - `AgentEditInTx` 在 `resolveSlots` 之后新增 `clearIncompatiblePoses`。它遇到 `set_instance_model` 时，按上面的判定算出不兼容的键，在同一批里追加一个 `update_objects`（`pose: {键: null}` 加上 `animation.clear`）。
-  - 结果新增 `PosesCleared []string`（物件 ID）。工具把它告诉助手，助手再转告摄影师。
+- **助手换模型**（Epic 修订 v11）：
+  - `AgentEditInTx` 预处理操作时，给每个 `set_instance_model` 补上 `drop_incompatible_pose: true`（与 `fillBuiltinMaterials` 补材质同一处）。
+  - 结果新增 `PosesCleared`，取自回执的 `poses_cleared`。工具把它告诉助手，助手再转告摄影师。
 
 ## 局部设计与偏差
 
@@ -374,6 +381,7 @@ stateDiagram-v2
   - 所以在层的打包格式上直接自底向上重算包围盒。逻辑只有「叶子取三角形包围盒、内节点取两个子节点的并集」，单元测试与 three-mesh-bvh 的 refit 结果逐节点比对。
 - **D5 路径模板进通道清单**：骨骼路径不在 TS 或 Go 里各写一份特判，而是放进共用的 `channels.json`。`loadChannels` 的一致性检查同样覆盖它们。
 - **D6 兼容检查只看改到的实例**：每批只读涉及的模型，不扫描全场景。没被这批改到的实例，在它们上一次写入时已经检查过。
+- **D8 判定表只在服务端**（Epic 修订 v11）：换模型时由服务端按调用方的开关去掉不兼容的内容，编辑器和助手都不维护第二份判定表，原计划的 `pose/compat.ts` 和 `clearIncompatiblePoses` 不再需要。
   - 例外：模型修订被回收不会改变它的骨架，所以不会出现「没写入却变得不兼容」的情况。
 - **D7 测试入口保留为覆盖层**：子项 3 的 e2e 依赖 `__scenePose`。保留这个入口，用于不需要服务端的渲染测试；新的 e2e 走真实命令。
 - **没有偏离 Epic v9 的地方**；D1 是补充。
@@ -383,14 +391,16 @@ stateDiagram-v2
 - **契约状态**：扩展。全部来自 Epic v9 绑定的四个条目，本子项完整交付，没有局部契约（不写本 Feature 的 `contracts.md`）。
   - `data: 场景时间线`：骨骼通道的白名单、规则、大小。
   - `api: 场景时间线命令`：`add_objects` 和 `update_objects` 的 `pose` 字段、兼容规则、400 的条件。
+  - `api: 场景模型命令`：`set_instance_model` 的 `drop_incompatible_pose` 与回执的 `poses_cleared`（修订 v11）。
   - `data: 场景文档`：`objects[].pose`；内容单元包含 `pose`；指纹。
   - `glossary: 姿态`。
 - **OpenAPI**（`api/openapi.yaml`，改完运行生成器，Go 和 TS 的生成物一起提交）：
   - 新增 `CreativeScenePose`、`CreativeSceneBonePose`；
   - `CreativeSceneObject` 加 `pose`；
   - `CreativeSceneObjectUpdate` 加 `pose`，值可以为 `null`；
-  - 400 的 `details` 加 `incompatible` 的说明。
-- **助手工具**：`read_scene` 的物件多了 `pose`；`edit_scene` 的结果多了 `poses_cleared`。这些是工具协议的内部扩展，不在公开契约里。
+  - 400 的 `details` 加 `CreativePoseIncompatibleDetails`（`field`、`incompatible`）；
+  - `set_instance_model` 加 `drop_incompatible_pose`，回执加 `poses_cleared`（`api: 场景模型命令`，修订 v11）。
+- **助手工具**：`read_scene` 的物件多了 `pose`；`edit_scene` 的结果多了 `poses_cleared`（转述服务端回执）。这些是工具协议的内部扩展，不在公开契约里。
 - **兼容**：
   - 旧场景没有 `pose`，画面和指纹都不变。
   - 前后端同一版本上线，回滚只做前向修复（Epic v9 已写明）。
@@ -409,7 +419,10 @@ stateDiagram-v2
 | `backend/internal/creativescene/channels.go:validateAnimation` | 修改 | 骨骼路径校验，`kind` 只能是 `model_instance` |
 | `backend/internal/creativescene/model.go:Object` | 修改 | `Pose` 字段 |
 | `backend/internal/creativescene/model.go:validateObject` | 修改 | 调 `validatePose` |
-| `backend/internal/creativescene/pose.go` | 新增 | `Pose`、`BonePose`、`validatePose`、`normalizePose`、`mergePose`、`checkPoses`、`incompatibleKeys` |
+| `backend/internal/creativescene/pose.go` | 新增 | `Pose`、`BonePose`、`validatePose`、`normalizePose`、`mergePose`、`checkPoses`、`poseRig`、`dropIncompatiblePose`、`PoseIncompatibleError` |
+| `backend/internal/creativescene/ops_model.go:setInstanceModelOp` | 修改 | `drop_incompatible_pose`，换模型后去掉不兼容的内容并记录 |
+| `backend/internal/creativescene/models.go:readModelsInTx` | 新增 | 命令事务里读模型 |
+| `backend/internal/platform/httpapi/creative_documents.go:creativeDocumentError` | 修改 | `PoseIncompatibleError` → 400 与 `details.incompatible` |
 | `backend/internal/creativescene/ops.go:objectUpdate` | 修改 | `Pose` 字段与合并 |
 | `backend/internal/creativescene/type.go:sceneType.Apply` | 修改 | 调 `checkPoses` |
 | `backend/internal/creativescene/evaluate.go:EvaluateAt` | 修改 | 克隆 `Pose`，写入骨骼通道 |
@@ -419,7 +432,7 @@ stateDiagram-v2
 | `backend/internal/creativescene/testdata/keyframe_eval.json` | 生成 | 共用测试向量 |
 | `backend/internal/creativescene/agent.go:ObjectView` | 修改 | `Pose` |
 | `backend/internal/creativescene/agent.go:objectView` | 修改 | 填 `Pose` |
-| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | `clearIncompatiblePoses` |
+| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | 给 `set_instance_model` 补 `drop_incompatible_pose` |
 | `backend/internal/creativescene/agent.go:EditResult` | 修改 | `PosesCleared` |
 | `backend/internal/creativeagent/scene_tools.go` | 修改 | 工具说明：骨骼通道只能清除；`poses_cleared` |
 | `frontend/src/creative-scene/modes/modes.ts` | 新增 | `modesFor`、模式切换 |
@@ -436,7 +449,6 @@ stateDiagram-v2
 | `frontend/src/creative-scene/pose/clipboard.ts` | 新增 | 复制、粘贴、镜像粘贴 |
 | `frontend/src/creative-scene/pose/clear.ts` | 新增 | Alt+R、Alt+G |
 | `frontend/src/creative-scene/pose/live.ts` | 新增 | 实时值 store |
-| `frontend/src/creative-scene/pose/compat.ts` | 新增 | 不兼容键的判定（与 Go 同表） |
 | `frontend/src/creative-scene/pose/names.ts` | 新增 | 骨骼中文名 |
 | `frontend/src/creative-scene/pose/PosePanel.tsx` | 新增 | 属性栏的骨骼列表 |
 | `frontend/src/creative-scene/rig/poseEdit.ts` | 新增 | 反向换算（世界旋转 → q_b / 节点旋转） |
@@ -454,7 +466,7 @@ stateDiagram-v2
 | `frontend/src/creative-scene/state/apply.ts:contentKeys` | 修改 | 加 `pose` |
 | `frontend/src/creative-scene/state/apply.ts:changedPart` | 修改 | `pose` |
 | `frontend/src/creative-scene/state/intents.ts:mergeUpdate` | 修改 | `pose` 按骨骼合并 |
-| `frontend/src/creative-scene/modelEdits.ts` | 修改 | 换模型时附带清除 |
+| `frontend/src/creative-scene/modelEdits.ts` | 修改 | 换模型时带 `drop_incompatible_pose`，按 `poses_cleared` 更新投影并提示 |
 | `frontend/src/creative-scene/render/trace/capacity.ts` | 修改 | `REFIT_TRIANGLES` |
 | `frontend/src/creative-scene/render/trace/collect.ts` | 修改 | 实时状态的键冻结、`liveVersion`、剔除 |
 | `frontend/src/creative-scene/render/trace/base.ts:sync` | 修改 | 发起 refit；松手后的切换 |
@@ -478,7 +490,7 @@ stateDiagram-v2
 | AC-6 分镜与关键帧 | `timeline` 单元测试：骨骼路径的 S1–S4、新建与复制分镜、已改未记录；e2e `pose-shots`：三分镜、按分镜导出，检查只有分镜 2 过时（读导出状态） |
 | AC-7 基础姿态 | e2e `pose-base`：摆姿态、刷新、第二个页面同步、Cmd+Z |
 | AC-8 拖动与收敛 | e2e `pose-drag-trace`（一次一个场景：贴墙、镜面、自遮挡），读 `gpuTestHooks.poseDrag` 记录每帧耗时；拖动中截图比对视口与镜中、墙面区域，松手后与导出图比对；用 30 万三角形的夹具检查剔除路径；截图交 owner 判断观感（[[render-quality-over-performance]]）。单元测试：`refitSegment` 与 three-mesh-bvh refit 逐节点比对，代理的 `sources` 映射 |
-| AC-9 换模型 | Go 测试 `checkPoses` 的决策表（人形→人形、人形→非人形、`node:` 指纹相同和不同、不带骨架）；TS `pose/compat.ts` 用同一组用例；e2e：女素体换男素体保留姿态，换 RobotExpressive 后清除并提示，Cmd+Z 恢复 |
+| AC-9 换模型 | Go 测试 `checkPoses` 的决策表（人形→人形、人形→非人形、`node:` 指纹相同和不同、不带骨架），以及 `drop_incompatible_pose` 去掉的内容与 `poses_cleared`；e2e：女素体换男素体保留姿态，换 RobotExpressive 后去掉并提示，Cmd+Z 恢复 |
 | AC-10 快照大小 | Go 测试：构造 3 个人形 × 15 个分镜 × 全部标准骨骼的通道，应用成功，记录快照字节数，写进验收记录 |
 | AC-11 非人形 | e2e `pose-node`：RobotExpressive 进姿态模式，R 旋转一根骨骼，检查存成 `node:` 键；G 和 Ctrl+Shift+V 提示不可用 |
 | AC-12 旧场景不变 | Go 测试：没有 `pose` 的快照在本次前后的指纹相同（固定夹具）；共用测试向量的旧用例不变；e2e 打开子项 3 的夹具场景，导出状态不变 |
