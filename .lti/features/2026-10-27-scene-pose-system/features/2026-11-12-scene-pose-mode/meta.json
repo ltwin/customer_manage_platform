@@ -1,6 +1,6 @@
 {
   "uid": "b74f9e10-ec62-43c4-8f75-b94958e52d46",
-  "revision": 4,
+  "revision": 5,
   "id": "scene-pose-mode",
   "kind": "feature",
   "assurance": "governed",
@@ -47,9 +47,9 @@
       "glossary:姿态"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-11-12T11:34:31.058Z",
-  "updatedAt": "2026-11-12T13:07:13.186Z",
+  "updatedAt": "2026-11-12T13:09:12.341Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -71,8 +71,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "3b2ab7fd6b1e891f1db81ff7d4cb6a6a3724635e",
+    "at": "2026-11-12T13:09:11.283Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "7673c70c0b826963277f76798204d831cb27741a66daedb42c10e394a7564e6f"
+    },
+    "preExisting": [
+      ".lti/snapshots/7673c70c0b826963277f76798204d831cb27741a66daedb42c10e394a7564e6f.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }
