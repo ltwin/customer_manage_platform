@@ -1,12 +1,12 @@
 {
   "uid": "b74f9e10-ec62-43c4-8f75-b94958e52d46",
-  "revision": 7,
+  "revision": 8,
   "id": "scene-pose-mode",
   "kind": "feature",
   "assurance": "governed",
   "epic": "scene-pose-system",
   "designBinding": {
-    "version": 11,
+    "version": 12,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -45,12 +45,13 @@
       "api:场景时间线命令",
       "data:场景文档",
       "glossary:姿态",
-      "api:场景模型命令"
+      "api:场景模型命令",
+      "patterns:标准人形骨骼"
     ]
   },
   "state": "in-progress",
   "createdAt": "2026-11-12T11:34:31.058Z",
-  "updatedAt": "2026-11-12T13:54:00.982Z",
+  "updatedAt": "2026-11-13T09:46:34.997Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -58,18 +59,7 @@
       "broad-impact"
     ]
   },
-  "approvals": {
-    "proposal": {
-      "by": "samson",
-      "at": "2026-11-12T13:54:00.530Z",
-      "contentHash": "be89a008cd73d7f7"
-    },
-    "design": {
-      "by": "samson",
-      "at": "2026-11-12T13:54:00.530Z",
-      "contentHash": "6274ff9dc7bf8e09"
-    }
-  },
+  "approvals": {},
   "approvalHistory": [
     {
       "by": "samson",
@@ -81,6 +71,18 @@
       "by": "samson",
       "at": "2026-11-12T13:07:12.885Z",
       "contentHash": "45dcc494c1192f5d",
+      "role": "design"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:54:00.530Z",
+      "contentHash": "be89a008cd73d7f7",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:54:00.530Z",
+      "contentHash": "6274ff9dc7bf8e09",
       "role": "design"
     }
   ],

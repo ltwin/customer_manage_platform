@@ -44,6 +44,8 @@
 2. 位移：每轴不超过 ±100 m，保留 5 位小数。
 3. 等于静止姿势的字段去掉：单位四元数、零位移。一项没有字段了，这一项就去掉；`pose` 为空就去掉这个字段。
 
+**静止姿势**（Epic 修订 v12）：标准骨骼的 `rotation` 是相对模型自身静止姿势的 p_b，套用时换成 q_b = r_b · p_b（`patterns: 标准人形骨骼`）。所以单位四元数、零位移、没写的骨骼都是静止姿势，三者等价，上面第 3 条去掉的正是这些项。r_b 由编辑器在 `prepare` 时从静止骨架算出（`rig/retarget.ts`），服务端不需要。
+
 **来源**：w ≥ 0 这一步是本次起草时补的，owner 批准时决定写进契约（Epic 修订 v10）。这一步不改变求值结果，只让同一个旋转只有一种存法。骨骼通道的关键帧不做这一步，因为 slerp 要靠相邻关键帧的符号走最短弧，现有的 `normalizedQuaternion` 照旧。
 
 ### 业务规则
@@ -157,20 +159,24 @@ sequenceDiagram
 
 ### FK
 
+- **空间**（方案评审）：换算公式都在模型根空间里（`retarget.ts`）。模态在场景世界空间里交互，进出换算时经实例根的世界矩阵 M_root 转换，不把世界矩阵直接代进公式。
 - **复用 `transform/modal.ts`**：
-  - 每根选中的骨骼是一个 `Target`：`world` 取骨骼节点的世界矩阵，`parentWorld` 取父节点的世界矩阵。
+  - 每根选中的骨骼是一个 `Target`：`world` 取骨骼节点的世界矩阵，`parentWorld` 取父节点的世界矩阵。模态只负责给出世界空间里的旋转增量。
   - `startModal('rotate', targets, …)` 原样使用。X / Y / Z 锁轴、两次切到局部轴、数字输入、Shift 精调、右键或 Esc 取消，都沿用物件变换。
   - 局部轴就是骨骼节点的世界轴，与 Blender 姿态模式的局部轴一致。
   - 只允许 R。按 S 提示「骨骼不能缩放」。G 见 IK。
-- **反向换算**（`rig/poseEdit.ts`）：把模态给出的新世界旋转 W′ 换回存储值。
-  - **人形骨骼**：由 `patterns: 标准人形骨骼` 的套用公式 W = F · G(b) · F⁻¹ · T(n) 解出：
+- **反向换算**（`rig/poseEdit.ts`）：把模态给出的世界旋转增量换回存储值。
+  - **进根空间**：模态给出世界空间的增量 ΔR（绕世界轴 a 转 θ）。轴用 M_root 线性部分的逆转置换进根空间并归一化，a_root = normalize(L⁻ᵀ · a)，得到根空间增量 ΔR_root；骨骼在根空间的新旋转 W′ = ΔR_root · W。局部轴模式下，轴直接取骨骼在根空间的轴，不经世界空间。这样实例整体旋转、父组旋转、非均匀缩放都不会把零增量算成非零。
+  - **人形骨骼**：由 `patterns: 标准人形骨骼` 的套用公式 W = F · G(b) · F⁻¹ · T(n)（W 为根空间旋转）解出：
     - G′(b) = F⁻¹ · W′ · T(n)⁻¹ · F
-    - q_b′ = G(parent)⁻¹ · G′(b)
+    - q_b′ = G(parent)⁻¹ · G′(b)，存储值 p_b′ = r_b⁻¹ · q_b′（Epic 修订 v12）
     - G(parent) 取标准骨骼链上父骨骼的累积旋转。缺失的骨骼照常累积，与正向换算一致。
-  - **`node:` 键**：rotation′ = 静止局部旋转⁻¹ · (父节点世界旋转⁻¹ · W′)。
+  - **`node:` 键**：rotation′ = 静止局部旋转⁻¹ · (父节点根空间旋转⁻¹ · W′)。
   - **多选时**按父子顺序依次换算：先写父骨骼，再按更新后的父骨骼求子骨骼的 G(parent)。这样父子同选同转时，子骨骼相对父骨骼不动，与 Blender 的结果相同。
 - **约束**：VRM 约束驱动的辅助骨不可选，它们由约束求值。
-- **验证**：正向和反向换算互逆。单元测试用随机姿态在素体、Mixamo、VRM 三类骨架上往返，误差 < 1e-5。
+- **验证**：
+  - 正向和反向换算互逆。单元测试用随机姿态在素体、Mixamo、VRM 三类骨架上往返，误差 < 1e-5。
+  - 夹具：实例绕 Y 转 90°、放在旋转过的父组下、带非均匀缩放 (1, 2, 0.5)。零增量写出的存储值不变；绕局部轴转 30° 后，骨骼在根空间相对父骨骼转过 30°；骨盆位移见下。
 
 ### 四肢 IK
 
@@ -191,8 +197,9 @@ sequenceDiagram
   - **写回**：上臂、前臂各求一次从旧朝向到新朝向的旋转（同时对齐骨骼方向和弯曲平面，不额外扭转），乘到它们的世界旋转上，再经 FK 的反向换算写成 q_b。
   - 手（脚）的局部旋转不变，随前臂转，与 Blender 的 Auto IK 相同。
 - **记录**：结果只有这两根骨骼的旋转，与 FK 写法相同。IK 目标和极向量不存储。
+- **按 I 时带上 IK 链**（方案评审）：自动关键帧关闭时，IK 改的是上臂、前臂的基础值（各自记下修改前的值，Epic「首次插帧的基线」），而选中的是手。所以 `pose/state.ts` 记下每个末端的 IK 链：IK 拖动确认后，把这次实际改到的骨骼记为这个末端的「IK 改动」。按 I 时，路径取选中骨骼，再加上选中末端的「IK 改动」里仍是已改未记录的骨骼，都按 S1（没有通道）或在这一帧写关键帧（已有通道）。基线失效时这份记录一起丢弃。
 - **骨盆位移**：
-  - G 拖动 `hips` 时，世界位移 Δ 换成标准空间：p = F⁻¹ · R_root⁻¹ · Δ / s，其中 R_root 是实例根的世界旋转，s 是实例的缩放。
+  - G 拖动 `hips` 时，世界位移 Δ 先用实例根世界矩阵线性部分的逆换进根空间，Δ_root = L⁻¹ · Δ（含逐轴缩放），再换成标准空间：p = F⁻¹ · Δ_root。夹具同上：非均匀缩放下，世界里拖动的距离与骨盆在画面上移动的距离一致。
   - 写到 `pose.hips.position`。
 
 ### 复制、镜像粘贴与清除
@@ -202,7 +209,7 @@ sequenceDiagram
   - 人形与 `node:` 之间不互贴，提示「剪贴板的骨骼与这个角色对不上」。
   - `node:` 键只在骨架指纹相同时粘贴。
 - **Ctrl+Shift+V**（只限人形）：
-  - 左右骨骼名互换。旋转取 `patterns: 标准人形骨骼` 的镜像 (x, −y, −z, w)，骨盆位移取 (−x, y, z)。
+  - 左右骨骼名互换。旋转先换成 q_b = r_b · p_b，取 `patterns: 标准人形骨骼` 的镜像 (x, −y, −z, w)，再用目标骨骼的 r 换回 p（Epic 修订 v12）；骨盆位移取 (−x, y, z)。
   - 写到镜像后对应的骨骼上，这些骨骼不必是选中的。这与 Blender 的「镜像粘贴到对侧」一致：选中左臂复制，再选中右臂镜像粘贴，结果相同。
 - **Alt+R**：选中骨骼的旋转清回静止。
   - 没有通道的骨骼写 `pose: {键: null}`；如果它还有 `position`，只去掉 `rotation`。
@@ -226,12 +233,14 @@ sequenceDiagram
   - `channelOf(path, kind)` 先查静态路径，再按模板解析。
   - `channelPaths(kind)` 保持只返回静态路径。新增 `objectPaths(o)`，返回静态路径，加上 `o.animation` 里已有的骨骼路径，再加 `o.pose` 里有值的骨骼路径。
   - `baseValue` / `withBaseValue` 增加 `pose` 分支：读写 `o.pose?.[键]?.rotation ?? [0,0,0,1]`，`position` 缺省为 `[0,0,0]`；写回时套用上面的规范化规则。
+- **单元归属**（方案评审）：`channels.ts:inContentUnit` / `channelUnit` 改为经 `channelOf` 的模板解析，骨骼路径归内容单元，与 Go 相同。求值、并发单元（`expected`）和撤销补丁都用同一个解析。
 - **`timeline/keys.ts`**：
   - `written(shown, u)` 改为遍历 `objectPaths`，并加入 `u.pose` 的键。
+  - `baseFields(o, next)` 加 `pose`：只发出变了的骨骼（按骨骼合并，静止的写 `null`）。`firstKey`（S1 把基础值改回修改前的值）和 `clearChannel`（S5 把基础值写成当前帧的值）都靠它，所以骨骼通道的首次插帧和清除动画也会写出正确的基础姿态。
   - `withBase` 和 `routeEdit` 不改结构，靠 `channels.ts` 识别骨骼路径。
   - **基础值的更新**：`routeEdit` 生成的 `update_objects.pose` 只含这次改到的骨骼（按骨骼合并），不发整份 `pose`。
 - **I / Alt+I**：
-  - 姿态模式下，I 调用 `insertKeys(paths)`。路径为选中骨骼的 `pose.<键>.rotation`；选中 `hips` 时再加 `pose.hips.position`。没有选中骨骼时提示「先选中骨骼」。
+  - 姿态模式下，I 调用 `insertKeys(paths)`。路径为选中骨骼的 `pose.<键>.rotation`，加上 IK 链里已改未记录的骨骼（见「四肢 IK」）；选中 `hips` 时再加 `pose.hips.position`。没有选中骨骼时提示「先选中骨骼」。
   - 首次建通道时按 S1 补齐其他分镜（`firstKey`）。
   - Alt+I 同理，作用于选中骨骼。
   - 物体模式下的 I 维持现在的 `transformPaths`。
@@ -244,8 +253,9 @@ sequenceDiagram
   - `contentKeys` 加入 `pose`，撤销补丁（`undo.ts:patchFor`）自然恢复整个 `pose`。
   - `intents.ts:mergeUpdate` 合并两次 `pose` 时按骨骼合并，后写的覆盖。
 - **换模型**（`modelEdits.ts` 与属性栏的换模型入口，Epic 修订 v11）：
+  - **入口**（方案评审）：属性栏现在只能在男、女素体之间互换。带骨骼的模型实例的属性栏加「替换模型」，打开资产库的模型选择，可以选内置素体或账号导入的模型；选中后发 `set_instance_model`（`scope: "this"`）。
   - 编辑器发出的 `set_instance_model` 一律带 `drop_incompatible_pose: true`，不在前端重算判定表。
-  - 本地投影先只换模型；收到响应后，按 `poses_cleared` 从投影里去掉这些键和通道，与服务端快照一致。
+  - **回执进会话**（方案评审）：`state/sync.ts:confirmed` 在推进 base、重放排队操作之前，把 `poses_cleared` 套到确认后的投影上（与 `models` 的占位 ID 换真 ID 同一处），撤销、重做补丁（`undo.ts:record`）都从套用后的状态生成。只在属性栏收到回执后删除的话，重做补丁会按原命令重算，短暂显示已被服务端去掉的姿态。
   - `poses_cleared` 非空时提示「换成 X 后去掉了 N 根骨骼的姿态和 M 条骨骼通道，撤销可以找回」。
   - 撤销补丁按内容单元恢复原模型、原姿态和骨骼通道。
   - 男、女素体互换时都有人形映射、骨架指纹也相同，什么也不去掉。
@@ -255,11 +265,13 @@ sequenceDiagram
 - **求值**（`timeline/evaluate.ts:evaluateObject`）：
   - 按 `channelOf` 认出骨骼通道，用 `withBaseValue` 写回求值后的 `pose`。
   - 结果对象的 `pose` 包含所有有值的骨骼，渲染端只读它。
-  - Go `evaluate.go:EvaluateAt` 同理：先克隆 `o.Pose`（与克隆 `Camera` 一样，不改输入），再按通道写入。
+  - Go `evaluate.go:EvaluateAt` 同理：先克隆 `o.Pose`（与克隆 `Camera` 一样，不改输入），再按通道写入，最后按存储规则规范化（`normalizePose`：归一化、取 w ≥ 0、限定小数位、去掉静止项）。TS 求值同样规范化。这样某一帧取静止值的骨骼与没有姿态等价，按 S1 给其他分镜补的静止关键帧不改变它们的指纹（AC-6，Epic 修订 v12）。
   - 共用测试向量 `testdata/keyframe_eval.json` 加三组骨骼通道用例：旋转通道 slerp、`hips` 只有位移通道、基础姿态与通道混合。由 `keyframe_eval_gen.py` 生成，两端都跑。
 - **渲染**：
   - `objects/SkinnedModel.tsx` 的姿态来源改为 props 里求值后物件的 `pose`，再叠加 `pose/live.ts` 的实时值。
-  - `rig/pose.ts` 新增 `poseFromScene(pose)`，把场景姿态换成换算层的输入：人形骨骼的四元数、`hips` 的位移、`node:` 的旋转。
+  - `rig/pose.ts` 新增 `poseFromScene(pose, prepared)`，把场景姿态换成换算层的输入：人形骨骼的 q_b = r_b · p_b（没写的骨骼取 r_b），`hips` 的位移，`node:` 的旋转。
+  - `rig/retarget.ts:prepare` 增加 `restQ`（每根标准骨骼的 r_b），按 patterns 的 G_rest 公式算出。单元测试：所有骨骼取 q_b = r_b 时，素体、Mixamo、VRM 三类骨架的每个映射节点与静止姿势的局部旋转相差 < 1e-6。
+  - 物件没有姿态时仍走 `pose(p, null)` 的静止路径，旧场景逐位不变（AC-12）。
   - `rig/pose.ts:pose()` 扩展为同时处理骨盆位移（`standardOffset` 已有标准空间的换算）和 `node:` 旋转。
   - `testPoses` / `__scenePose` 保留，只在 `__sceneTest` 下作为最上层的覆盖，生产路径不再读它。
   - 姿态哈希 `rig/skin.ts:poseHash` 改为对上面合成后的完整输入取哈希，追踪层和静态几何缓存的键随之变化。
@@ -290,8 +302,9 @@ stateDiagram-v2
   - 在 `render/trace/capacity.ts` 定义，`SkinnedModel` 与追踪层共用。
 - **实时 refit**：
   1. **CPU 蒙皮写入已有数组**。`SkinnedModel` 每帧调用 `rig/skin.ts:skinInto(part, root, geometry)`，把结果写进同一个 `BufferGeometry` 的 position 和 normal（不新建几何），并递增 `userData.posed.version`。法线沿用 `staticGeometry` 的余子式算法。
-  2. **段的键冻结**。`render/trace/collect.ts` 遇到 `posed.live` 时，`Traced.key` 保持拖动开始时的键，另带 `liveVersion`。
-  3. **base 发起 refit**。`render/trace/base.ts:sync` 发现某个已提交键的 `liveVersion` 变了，就对两份精度调用 `TraceLayer.refitSegment(key, positions, normals)`。
+  2. **独占的临时段**（方案评审）。几何缓存和追踪段按 `模型#部件#姿态哈希` 共享，两个同姿态的实例引用同一段，不能原地改写。拖动开始时，被拖的实例复制一份自己的几何（`rig/skin.ts`），在两份精度里各复制出一个临时段，键为 `live:<实例 ID>#<部件>`；`render/trace/collect.ts` 遇到 `posed.live` 时用这个键，另带 `liveVersion`。其他实例仍引用原来的共享段，不受影响。
+  3. **base 发起 refit**。`render/trace/base.ts:sync` 发现临时段的 `liveVersion` 变了，就对两份精度调用 `TraceLayer.refitSegment(key, positions, normals)`。
+  - **结束时的切换**：确认后，实例的键换成新姿态的共享键，worker 建好之前继续用临时段（迟到也一样）；新段提交的那一帧切过去，释放临时段和复制的几何。取消时立刻换回原来的共享键并释放。拖动中实例被删除、换模型或文档重载，同样释放。
   4. **`layer.ts:refitSegment` 的步骤**：
      - 在层的 CPU 数组里改写这个段的顶点：xyz 和编码后的法线。
      - 自底向上重算这个段各个根的节点包围盒。拓扑和三角形顺序不变，只改包围盒。
@@ -361,10 +374,10 @@ stateDiagram-v2
   - 指定分镜时这个场景是求值后的结果（`sceneAtShot`），所以姿态就是这一帧的值。
   - `Animated` 已经列出通道路径，骨骼通道自然包含在内。
   - 姿态计入 `fit` 的预算：一个角色最多约 60 个键，约 3 KB；超出预算时按现有的收窄规则省略。
-- **写入**：
-  - 工具层 schema（`creativeagent/scene_tool_schema.go`）不加 `pose`。
-  - `animation.clear` 照旧是路径数组，可以写骨骼路径，由服务端白名单校验。
-  - 工具说明（`scene_tools.go`）补一句：「骨骼通道只能清除，摆姿态还不支持」。
+- **写入**（方案评审：写入边界和 S5 都在运行时保证，不只靠 schema）：
+  - 工具层 schema（`creativeagent/scene_tool_schema.go`）不加 `pose`。`AgentEditInTx` 遇到 `add_objects` 或 `update_objects` 带 `pose` 时直接拒绝，提示「摆姿态还不支持」。
+  - `animation.clear` 照旧是路径数组，可以写骨骼路径。清除骨骼通道时按 S5 不跳变：`AgentEditInTx` 在同一个更新项里补上 `pose: {骨骼: 取值帧的值}`（`hips.position` 同理），取值帧是这次指定的分镜（`shot`）。没有指定分镜而要清除骨骼通道时报错，提示指定分镜。补上的 `pose` 与清除写在同一个更新项、同一个内容单元里。
+  - 工具说明（`scene_tools.go`）补一句：「骨骼通道只能清除（要指定分镜，清除后各分镜都停在这个分镜的姿态），摆姿态还不支持」。
 - **助手换模型**（Epic 修订 v11）：
   - `AgentEditInTx` 预处理操作时，给每个 `set_instance_model` 补上 `drop_incompatible_pose: true`（与 `fillBuiltinMaterials` 补材质同一处）。
   - 结果新增 `PosesCleared`，取自回执的 `poses_cleared`。工具把它告诉助手，助手再转告摄影师。
@@ -381,6 +394,8 @@ stateDiagram-v2
   - 所以在层的打包格式上直接自底向上重算包围盒。逻辑只有「叶子取三角形包围盒、内节点取两个子节点的并集」，单元测试与 three-mesh-bvh 的 refit 结果逐节点比对。
 - **D5 路径模板进通道清单**：骨骼路径不在 TS 或 Go 里各写一份特判，而是放进共用的 `channels.json`。`loadChannels` 的一致性检查同样覆盖它们。
 - **D6 兼容检查只看改到的实例**：每批只读涉及的模型，不扫描全场景。没被这批改到的实例，在它们上一次写入时已经检查过。
+- **D9 场景姿态相对静止姿势**（Epic 修订 v12）：存储值 p_b 相对模型静止姿势，换算层用 q_b = r_b · p_b。单位值即静止，服务端规范化与指纹不需要模型的静止骨架。
+- **D10 拖动用独占的临时段**：共享的几何和追踪段不原地改写，代价是拖动开始时复制一个角色的几何和两份精度的段。
 - **D8 判定表只在服务端**（Epic 修订 v11）：换模型时由服务端按调用方的开关去掉不兼容的内容，编辑器和助手都不维护第二份判定表，原计划的 `pose/compat.ts` 和 `clearIncompatiblePoses` 不再需要。
   - 例外：模型修订被回收不会改变它的骨架，所以不会出现「没写入却变得不兼容」的情况。
 - **D7 测试入口保留为覆盖层**：子项 3 的 e2e 依赖 `__scenePose`。保留这个入口，用于不需要服务端的渲染测试；新的 e2e 走真实命令。
@@ -425,23 +440,25 @@ stateDiagram-v2
 | `backend/internal/platform/httpapi/creative_documents.go:creativeDocumentError` | 修改 | `PoseIncompatibleError` → 400 与 `details.incompatible` |
 | `backend/internal/creativescene/ops.go:objectUpdate` | 修改 | `Pose` 字段与合并 |
 | `backend/internal/creativescene/type.go:sceneType.Apply` | 修改 | 调 `checkPoses` |
-| `backend/internal/creativescene/evaluate.go:EvaluateAt` | 修改 | 克隆 `Pose`，写入骨骼通道 |
+| `backend/internal/creativescene/evaluate.go:EvaluateAt` | 修改 | 克隆 `Pose`，写入骨骼通道，规范化求值结果 |
 | `backend/internal/creativescene/fingerprint.go` | 修改 | 求值后的 `Pose` 计入（核对克隆与 omitempty） |
 | `backend/internal/creativescene/restore.go` | 修改 | 内容单元带 `Pose` |
 | `backend/internal/creativescene/testdata/keyframe_eval_gen.py` | 修改 | 骨骼通道用例 |
 | `backend/internal/creativescene/testdata/keyframe_eval.json` | 生成 | 共用测试向量 |
 | `backend/internal/creativescene/agent.go:ObjectView` | 修改 | `Pose` |
 | `backend/internal/creativescene/agent.go:objectView` | 修改 | 填 `Pose` |
-| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | 给 `set_instance_model` 补 `drop_incompatible_pose` |
+| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | 给 `set_instance_model` 补 `drop_incompatible_pose`；拒绝直接写 `pose`；清除骨骼通道时补上取值帧的 `pose` |
 | `backend/internal/creativescene/agent.go:EditResult` | 修改 | `PosesCleared` |
 | `backend/internal/creativeagent/scene_tools.go` | 修改 | 工具说明：骨骼通道只能清除；`poses_cleared` |
 | `frontend/src/creative-scene/modes/modes.ts` | 新增 | `modesFor`、模式切换 |
 | `frontend/src/creative-scene/modes/ModeWheel.tsx` | 新增 | 轮盘与手势状态机 |
 | `frontend/src/creative-scene/input/keymap.ts:bindings` | 修改 | Tab → `mode-wheel`；`pose` 上下文；姿态模式的 R、G、I、Alt+I、Alt+R、Alt+G、Ctrl+C、Ctrl+V、Ctrl+Shift+V、A、Alt+A |
 | `frontend/src/creative-scene/state/sceneStore.ts:EditorState` | 修改 | `mode`、`poseMode` |
-| `frontend/src/creative-scene/SceneEditor.tsx` | 修改 | Tab 分支改为轮盘；姿态模式的动作分派；换模型时写出清除 |
+| `frontend/src/creative-scene/SceneEditor.tsx` | 修改 | Tab 分支改为轮盘；姿态模式的动作分派；属性栏「替换模型」入口 |
+| `frontend/src/creative-scene/state/sync.ts:confirmed` | 修改 | 把 `poses_cleared` 套进确认后的投影 |
+| `frontend/src/creative-scene/state/undo.ts:record` | 修改 | 撤销、重做补丁从套用回执后的状态生成 |
 | `frontend/src/creative-scene/Viewport.tsx` | 修改 | 顶栏模式下拉；姿态模式的指针拾取与拖动 |
-| `frontend/src/creative-scene/pose/state.ts` | 新增 | 选择、进入与退出 |
+| `frontend/src/creative-scene/pose/state.ts` | 新增 | 选择、进入与退出；每个末端的 IK 改动 |
 | `frontend/src/creative-scene/pose/BoneOverlay.tsx` | 新增 | 骨骼显示 |
 | `frontend/src/creative-scene/pose/pick.ts` | 新增 | 屏幕空间拾取 |
 | `frontend/src/creative-scene/pose/fk.ts` | 新增 | 骨骼的 `Target`、模态结果 → 存储值 |
@@ -453,12 +470,14 @@ stateDiagram-v2
 | `frontend/src/creative-scene/pose/PosePanel.tsx` | 新增 | 属性栏的骨骼列表 |
 | `frontend/src/creative-scene/rig/poseEdit.ts` | 新增 | 反向换算（世界旋转 → q_b / 节点旋转） |
 | `frontend/src/creative-scene/rig/pose.ts:pose` | 修改 | 骨盆位移、`node:` 旋转 |
-| `frontend/src/creative-scene/rig/pose.ts:poseFromScene` | 新增 | 场景姿态 → 换算输入 |
+| `frontend/src/creative-scene/rig/pose.ts:poseFromScene` | 新增 | 场景姿态 → 换算输入（q_b = r_b · p_b） |
+| `frontend/src/creative-scene/rig/retarget.ts:prepare` | 修改 | 算出每根标准骨骼的 r_b（`restQ`） |
 | `frontend/src/creative-scene/rig/pose.ts:testPoses` | 修改 | 只在测试下作为覆盖层 |
-| `frontend/src/creative-scene/rig/skin.ts:skinInto` | 新增 | 写入已有数组的 CPU 蒙皮 |
+| `frontend/src/creative-scene/rig/skin.ts:skinInto` | 新增 | 写入拖动实例独占的几何的 CPU 蒙皮 |
 | `frontend/src/creative-scene/rig/skin.ts:poseHash` | 修改 | 对合成后的完整输入取哈希 |
 | `frontend/src/creative-scene/objects/SkinnedModel.tsx` | 修改 | 姿态来源；实时状态；按预算 refit 或剔除 |
-| `frontend/src/creative-scene/timeline/channels.ts` | 修改 | 模板解析、`objectPaths`、`baseValue` / `withBaseValue` 的 `pose` 分支、骨骼路径的中文标签 |
+| `frontend/src/creative-scene/timeline/channels.ts` | 修改 | 模板解析、`inContentUnit` / `channelUnit` 认骨骼路径、`objectPaths`、`baseValue` / `withBaseValue` 的 `pose` 分支、骨骼路径的中文标签 |
+| `frontend/src/creative-scene/timeline/keys.ts:baseFields` | 修改 | 加 `pose`，供 `firstKey` 和 `clearChannel` 写基础姿态 |
 | `frontend/src/creative-scene/timeline/keys.ts:written` | 修改 | 遍历 `objectPaths` |
 | `frontend/src/creative-scene/timeline/keys.ts:routeEdit` | 修改 | 基础值的更新按骨骼合并 |
 | `frontend/src/creative-scene/timeline/evaluate.ts:evaluateObject` | 修改 | 骨骼通道 |
@@ -483,18 +502,18 @@ stateDiagram-v2
 | 验收 | 验证方式 |
 |---|---|
 | AC-1 模式轮盘 | 单元测试覆盖 `modesFor` 的决策表与手势状态机（按住指向松开、按住不指向松开、轻按常亮后点选或再按 Tab、失焦）；e2e 用例 `pose-mode-wheel`：素体按住指向进姿态、按住不指向松开不切换、轻按常亮后点选、方块进编辑、不支持的项不显示 |
-| AC-2 FK | 单元测试：`rig/poseEdit.ts` 正反换算往返（素体、Mixamo、VRM），父子同选；e2e `pose-fk`：选左前臂 R Z Z 90 回车后，读手的世界位置与预期一致；右键取消；Cmd+Z 一步 |
+| AC-2 FK | 单元测试：`rig/poseEdit.ts` 正反换算往返（素体、Mixamo、VRM），父子同选；实例旋转 90°、旋转父组、非均匀缩放的夹具上零增量不变、局部轴转 30° 正确、骨盆位移与拖动距离一致；只摆一根骨骼时其余骨骼保持静止（与 `pose(p, null)` 相同）；e2e `pose-fk`：选左前臂 R Z Z 90 回车后，读手的世界位置与预期一致；右键取消；Cmd+Z 一步 |
 | AC-3 IK | 单元测试 `solveTwoBone`：可达、不可达伸直、弯曲平面保持、目标在肩上的退化情况；e2e `pose-ik`：拖右手，检查肩位置不变、肘在原平面内，刷新后不变 |
 | AC-4 镜像 | 单元测试：镜像粘贴在素体（男、女）和 Mixamo 夹具上，左右对称骨骼的世界方向互为镜像；e2e 在女素体上走一遍 |
 | AC-5 清除 | 单元测试：Alt+R 和 Alt+G 生成的编辑（有通道与没有通道两种）；e2e 合进 `pose-fk` |
-| AC-6 分镜与关键帧 | `timeline` 单元测试：骨骼路径的 S1–S4、新建与复制分镜、已改未记录；e2e `pose-shots`：三分镜、按分镜导出，检查只有分镜 2 过时（读导出状态） |
+| AC-6 分镜与关键帧 | `timeline` 单元测试：骨骼路径的 S1–S4、新建与复制分镜、已改未记录；e2e `pose-shots`：三分镜、按分镜导出，检查只有分镜 2 过时（读导出状态）；分镜 2 拖手按 I，分镜 1、3 保持原样（上臂已有通道、前臂没有通道两种）；首次插帧后新建分镜取原默认姿态。单元测试：骨骼路径归内容单元；`firstKey`、`clearChannel` 写出的基础姿态。Go 测试：分镜补静止关键帧后其他分镜的指纹不变 |
 | AC-7 基础姿态 | e2e `pose-base`：摆姿态、刷新、第二个页面同步、Cmd+Z |
-| AC-8 拖动与收敛 | e2e `pose-drag-trace`（一次一个场景：贴墙、镜面、自遮挡），读 `gpuTestHooks.poseDrag` 记录每帧耗时；拖动中截图比对视口与镜中、墙面区域，松手后与导出图比对；用 30 万三角形的夹具检查剔除路径；截图交 owner 判断观感（[[render-quality-over-performance]]）。单元测试：`refitSegment` 与 three-mesh-bvh refit 逐节点比对，代理的 `sources` 映射 |
-| AC-9 换模型 | Go 测试 `checkPoses` 的决策表（人形→人形、人形→非人形、`node:` 指纹相同和不同、不带骨架），以及 `drop_incompatible_pose` 去掉的内容与 `poses_cleared`；e2e：女素体换男素体保留姿态，换 RobotExpressive 后去掉并提示，Cmd+Z 恢复 |
+| AC-8 拖动与收敛 | e2e `pose-drag-trace`（一次一个场景：贴墙、镜面、自遮挡），读 `gpuTestHooks.poseDrag` 记录每帧耗时；拖动中截图比对视口与镜中、墙面区域，松手后与导出图比对；用 30 万三角形的夹具检查剔除路径；截图交 owner 判断观感（[[render-quality-over-performance]]）。单元测试：`refitSegment` 与 three-mesh-bvh refit 逐节点比对，代理的 `sources` 映射。两个同姿态的素体站在镜前，只拖其中一个，另一个的倒影和间接光不变；取消、确认、worker 迟到时临时段的切换与释放 |
+| AC-9 换模型 | Go 测试 `checkPoses` 的决策表（人形→人形、人形→非人形、`node:` 指纹相同和不同、不带骨架），以及 `drop_incompatible_pose` 去掉的内容与 `poses_cleared`；e2e 走属性栏「替换模型」：女素体换男素体保留姿态；换 RobotExpressive 后去掉并提示，撤销恢复、重做再去掉，刷新后与服务端一致。单元测试：`confirmed` 套用 `poses_cleared` 后的投影与重做补丁 |
 | AC-10 快照大小 | Go 测试：构造 3 个人形 × 15 个分镜 × 全部标准骨骼的通道，应用成功，记录快照字节数，写进验收记录 |
 | AC-11 非人形 | e2e `pose-node`：RobotExpressive 进姿态模式，R 旋转一根骨骼，检查存成 `node:` 键；G 和 Ctrl+Shift+V 提示不可用 |
 | AC-12 旧场景不变 | Go 测试：没有 `pose` 的快照在本次前后的指纹相同（固定夹具）；共用测试向量的旧用例不变；e2e 打开子项 3 的夹具场景，导出状态不变 |
-| AC-13 助手读取 | Go 测试 `AgentReadInTx`：带姿态和骨骼通道的场景，不指定分镜返回基础姿态，指定分镜返回求值结果；`Animated` 含骨骼路径 |
+| AC-13 助手读取 | Go 测试 `AgentReadInTx`：带姿态和骨骼通道的场景，不指定分镜返回基础姿态，指定分镜返回求值结果；`Animated` 含骨骼路径。`AgentEditInTx`：直接写 `pose` 被拒绝；指定分镜清除抬臂通道后各分镜都停在这个分镜的姿态（S5）；不指定分镜清除骨骼通道报错 |
 
 - **共用不变量**：P1 由共用测试向量保证，两端都跑。P8 由现有的 `checkShotKeys` 覆盖骨骼路径，补一条测试。
 - **回归面**：
