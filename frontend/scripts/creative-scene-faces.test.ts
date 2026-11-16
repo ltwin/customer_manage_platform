@@ -853,12 +853,12 @@ test('one assignment is one batch: update_objects for a builtin, derive_model an
   // Alone: a new revision of the same content.
   assert.deepEqual(assignOps(a, faces, forkPlan([a], 'sobj_a', 'ccnt_1', false)), [
     { op: 'derive_model', ref: 'faces', from_revision_id: 'ccrv_1', faces, base_content_id: 'ccnt_1' },
-    { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this' },
+    { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this', drop_incompatible_pose: true },
   ])
   // Shared, this one only: a model of its own; the other instance is not named.
   const only = assignOps(a, faces, forkPlan([a, b], 'sobj_a', 'ccnt_1', false))
   assert.deepEqual(only[0], { op: 'derive_model', ref: 'faces', from_revision_id: 'ccrv_1', faces })
-  assert.deepEqual(only[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this' })
+  assert.deepEqual(only[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this', drop_incompatible_pose: true })
   // Shared, all of them.
-  assert.deepEqual(assignOps(a, faces, forkPlan([a, b], 'sobj_a', 'ccnt_1', true))[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'all_instances', object_ids: ['sobj_a', 'sobj_b'] })
+  assert.deepEqual(assignOps(a, faces, forkPlan([a, b], 'sobj_a', 'ccnt_1', true))[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'all_instances', object_ids: ['sobj_a', 'sobj_b'], drop_incompatible_pose: true })
 })

@@ -6,7 +6,8 @@ import { fileTitle } from '../../creative-canvas/editor/fileImport.ts'
 import { uploadFile, type MediaCapabilities, type UploadProgress } from '../../creative-canvas/editor/media.ts'
 import { blank, type LibraryQuery } from '../../creative-canvas/assets/query.ts'
 import { useAssetList } from '../../creative-canvas/assets/useLibrary.ts'
-import { builtinSlot, filterBuiltin, type BuiltinMaterial } from '../../creative-canvas/assets/builtin.ts'
+import { builtinModelThumbnail, builtinSlot, filterBuiltin, filterBuiltinModels, type BuiltinMaterial } from '../../creative-canvas/assets/builtin.ts'
+import type { BuiltinModel } from '../models/catalog.ts'
 import { assetMaterial } from '../../creative-canvas/viewer/modelInfo.ts'
 
 type CanvasSnapshot = components['schemas']['CreativeCanvasSnapshot']
@@ -71,6 +72,55 @@ export function MaterialPicker({ title, onPick, onClose }: { title: string; onPi
         />
       ) : (
         <BuiltinAssets onPick={(m) => onPick({ title: m.label, slot: builtinSlot(m.id) })} />
+      )}
+    </PickerDialog>
+  )
+}
+
+/** What 替换模型 picked: a built-in model or one of the account's model assets. */
+export type PickedModel = { kind: 'builtin'; model: BuiltinModel } | { kind: 'asset'; asset: LibraryAsset }
+
+/**
+ * Picks the model an instance changes to (scene-pose-mode design「换模型」
+ * 「入口」): a built-in body or one of the account's model assets; the edit
+ * is the caller's.
+ */
+export function ModelPicker({ title, onPick, onClose }: { title: string; onPick: (picked: PickedModel) => void; onClose: () => void }) {
+  const [source, setSource] = useState<'builtin' | 'mine'>('builtin')
+  const [text, setText] = useState('')
+  const builtin = filterBuiltinModels(text)
+  return (
+    <PickerDialog title={title} onClose={onClose}>
+      <div className="cc-scene-image-tabs" role="tablist" aria-label="模型来源">
+        {(['builtin', 'mine'] as const).map((s) => (
+          <button key={s} type="button" role="tab" aria-selected={source === s} className={source === s ? 'is-active' : ''} onClick={() => setSource(s)}>
+            {s === 'mine' ? '我的' : '内置'}
+          </button>
+        ))}
+      </div>
+      {source === 'mine' ? (
+        <LibraryAssets kind="model" onPick={(asset) => onPick({ kind: 'asset', asset })} />
+      ) : (
+        <>
+          <label className="cc-scene-field">
+            <span>搜索</span>
+            <input type="search" aria-label="搜索内置模型" placeholder="搜索名称、品类" value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
+          {!builtin.length ? (
+            <p>没有符合条件的内置模型</p>
+          ) : (
+            <div className="cc-scene-assets-grid cc-scene-image-grid" role="listbox" aria-label="内置模型">
+              {builtin.map((m) => (
+                <button key={m.id} type="button" role="option" aria-selected={false} className="cc-scene-asset" aria-label={m.label} title={m.label} data-builtin-model={m.id} onClick={() => onPick({ kind: 'builtin', model: m })}>
+                  <span className="cc-scene-asset-thumb">
+                    <img src={builtinModelThumbnail(m.id)} alt="" draggable={false} />
+                  </span>
+                  <span className="cc-scene-asset-name">{m.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </PickerDialog>
   )
@@ -162,17 +212,39 @@ function PickerDialog({ title, onClose, children }: { title: string; onClose: ()
 function ImageGrid<T>({ label, kind, items, onPick }: { label: string; kind: string; items: { key: string; value: T; title: string; content: Parameters<typeof MediaFigure>[0]['content'] }[]; onPick: (value: T) => void }) {
   return (
     <div className="cc-scene-assets-grid cc-scene-image-grid" role="listbox" aria-label={label}>
-      {items.map((i) => (
-        <button key={i.key} type="button" role="option" aria-selected={false} className="cc-scene-asset" aria-label={i.title} title={i.title} onClick={() => onPick(i.value)}>
-          <MediaFigure content={i.content} kind={kind} title={i.title} className="cc-scene-asset-thumb" />
-          <span className="cc-scene-asset-name">{i.title}</span>
-        </button>
-      ))}
+      {items.map((i) =>
+        kind === 'model' ? (
+          // A model's thumbnail has a retry button of its own: the card is no button, as in the asset panel.
+          <div
+            key={i.key}
+            role="option"
+            aria-selected={false}
+            tabIndex={0}
+            className="cc-scene-asset"
+            aria-label={i.title}
+            title={i.title}
+            onClick={() => onPick(i.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return
+              e.preventDefault()
+              onPick(i.value)
+            }}
+          >
+            <MediaFigure content={i.content} kind={kind} title={i.title} className="cc-scene-asset-thumb" />
+            <span className="cc-scene-asset-name">{i.title}</span>
+          </div>
+        ) : (
+          <button key={i.key} type="button" role="option" aria-selected={false} className="cc-scene-asset" aria-label={i.title} title={i.title} onClick={() => onPick(i.value)}>
+            <MediaFigure content={i.content} kind={kind} title={i.title} className="cc-scene-asset-thumb" />
+            <span className="cc-scene-asset-name">{i.title}</span>
+          </button>
+        ),
+      )}
     </div>
   )
 }
 
-const noun = { image: '图片', material: '材质' } as const
+const noun = { image: '图片', material: '材质', model: '模型' } as const
 
 function LibraryAssets({ kind, onPick }: { kind: keyof typeof noun; onPick: (asset: LibraryAsset) => void }) {
   const [text, setText] = useState('')

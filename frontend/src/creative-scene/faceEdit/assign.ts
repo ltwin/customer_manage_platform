@@ -101,6 +101,8 @@ export function assignOps(object: SceneObject, faces: Faces | null, fork: Fork):
       model: { ref: derivedRef },
       scope: fork.scope,
       ...(fork.scope === 'all_instances' ? { object_ids: fork.objectIDs } : {}),
+      // As every model change the editor sends (scene-pose-mode「换模型」); a derived model keeps its skeleton, so nothing goes.
+      drop_incompatible_pose: true,
     },
   ]
 }

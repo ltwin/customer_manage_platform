@@ -1,5 +1,6 @@
 import type {
   AnimationPatch,
+  CommandReceipt,
   ObjectUpdate,
   Scene,
   SceneEnvironment,
@@ -400,6 +401,29 @@ export function applyOp(state: SceneState, op: WireOp): SceneState {
       }
     }
   }
+}
+
+/** A receipt's poses_cleared: the pose keys and bone channels the server took off each object (Epic 修订 v11). */
+export type PosesCleared = NonNullable<CommandReceipt['poses_cleared']>
+
+/** state with what a model change's receipt cleared taken off: a pose key, or a bone channel by its path. */
+export function clearPoses(state: SceneState, cleared: PosesCleared): SceneState {
+  if (!cleared.length) return state
+  const byObject = new Map<string, string[]>()
+  for (const c of cleared) byObject.set(c.object_id, [...(byObject.get(c.object_id) ?? []), c.key])
+  const objects = state.scene.objects.map((o) => {
+    const keys = byObject.get(o.id)
+    if (!keys) return o
+    const pose = { ...o.pose }
+    const animation = { ...o.animation }
+    for (const k of keys) {
+      if (k.startsWith('pose.')) delete animation[k]
+      else delete pose[k]
+    }
+    const { pose: _p, animation: _a, ...rest } = o
+    return { ...rest, ...(Object.keys(pose).length ? { pose } : {}), ...(Object.keys(animation).length ? { animation } : {}) }
+  })
+  return { ...state, scene: { ...state.scene, objects } }
 }
 
 /**

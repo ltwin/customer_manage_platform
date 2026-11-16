@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { Box3, Euler, Matrix4, PerspectiveCamera, Quaternion, Ray, Vector3 } from 'three'
-import { applyOps, unitChannels, withUnitChannels } from '../src/creative-scene/state/apply.ts'
+import { applyOps, clearPoses, unitChannels, withUnitChannels } from '../src/creative-scene/state/apply.ts'
 import { evaluateAt } from '../src/creative-scene/timeline/evaluate.ts'
 import { completeSky } from '../src/creative-scene/world/physicalSky.ts'
 import { documentAzimuth, sunVector } from '../src/creative-scene/world/astro.ts'
@@ -499,6 +499,7 @@ class SceneServer {
     const beforeUnits = this.objectUnits()
     let changed
     let restoredFrom = null
+    let posesCleared = []
     if (ops[0]?.op === 'restore_units') {
       restoredFrom = ops[0].from_revision
       const after = this.restoreUnits(ops[0])
@@ -506,7 +507,18 @@ class SceneServer {
       this.scene = after.scene
       changed = [...ops[0].units]
     } else {
-      const after = applyOps({ ...before, scene: { ...before.scene, timeline: before.scene.timeline ?? { fps: 24, markers: [] } } }, committed.ops)
+      let after = applyOps({ ...before, scene: { ...before.scene, timeline: before.scene.timeline ?? { fps: 24, markers: [] } } }, committed.ops)
+      // set_instance_model with drop_incompatible_pose (scene-pose-mode, Epic 修订 v11), as checkPoses has it for these
+      // fixtures: onto a humanoid the standard bones stay and node: keys go; onto a model without one the standard bones go.
+      for (const op of committed.ops.filter((o) => o.op === 'set_instance_model' && o.drop_incompatible_pose)) {
+        const humanoid = !!op.model.builtin || !!this.models.get(op.model.content_revision_id)?.rig?.humanoid
+        const o = after.scene.objects.find((x) => x.id === op.object_id)
+        const goes = (key) => (humanoid ? key.startsWith('node:') : !key.startsWith('node:'))
+        for (const key of Object.keys(o?.pose ?? {})) if (goes(key)) posesCleared.push({ object_id: op.object_id, key })
+        for (const path of Object.keys(o?.animation ?? {})) if (path.startsWith('pose.') && goes(path.split('.')[1])) posesCleared.push({ object_id: op.object_id, key: path })
+      }
+      posesCleared.sort((a, b) => a.object_id.localeCompare(b.object_id) || a.key.localeCompare(b.key))
+      after = clearPoses(after, posesCleared)
       const missing = shotKeyGaps(after.scene)
       if (missing.length) return [400, { error: { code: 'validation_failed', message: '分镜帧上缺关键帧', details: { missing } } }]
       this.title = after.title
@@ -524,6 +536,7 @@ class SceneServer {
     this.history.push(this.record(changed, removed, restoredFrom))
     const receipt = { revision: String(this.revision), changed_units: changed, annotated_units: [], removed_units: removed, reset_required: false }
     if (Object.keys(committed.models).length) receipt.models = committed.models
+    if (posesCleared.length) receipt.poses_cleared = posesCleared
     this.receipts.set(body.operation_id, receipt)
     this.commands.push({ ...body, receipt })
     return [200, receipt]
@@ -1431,7 +1444,7 @@ await check('C6 copy semantics: a placed model changes only in this scene; editi
     await saved(page)
     const [commit, set] = server.commands.at(-1).payload.operations
     assert.equal(commit.op, 'commit_model')
-    assert.deepEqual(set, { op: 'set_instance_model', object_id: id, model: { ref: commit.ref }, scope: 'this' })
+    assert.deepEqual(set, { op: 'set_instance_model', object_id: id, model: { ref: commit.ref }, scope: 'this', drop_incompatible_pose: true })
     const forked = server.object(id).model.content_revision_id
     assert.notEqual(forked, rev)
     return { commit, content: server.models.get(forked).content_id }
@@ -1618,7 +1631,7 @@ await check('face edit: + 新槽位 and 指定 is one revision, its material ano
   assert.equal(derive.from_revision_id, rev)
   assert.equal(derive.base_content_id, undefined, 'this one only: a model of its own')
   assert.deepEqual(Object.keys(derive.faces.meshes[0].assign), ['face_1'])
-  assert.deepEqual(set, { op: 'set_instance_model', object_id: a, model: { ref: derive.ref }, scope: 'this' })
+  assert.deepEqual(set, { op: 'set_instance_model', object_id: a, model: { ref: derive.ref }, scope: 'this', drop_incompatible_pose: true })
   const assigned = server.object(a).model.content_revision_id
   assert.notEqual(assigned, rev)
   assert.equal(server.object(b).model.content_revision_id, rev, '柱 B keeps its model')
@@ -2487,7 +2500,7 @@ await check('a parameter change rebakes into a new revision; Cmd+Z and redo swit
   assert.equal(commit.base_content_id, server.models.get(rev).content_id, 'an unshared model gets a new revision of the same content')
   assert.equal(commit.generator.params.height, 5)
   assert.equal(commit.manifest.bounds.max[1], 5, 'the bake used the new height')
-  assert.deepEqual(set, { op: 'set_instance_model', object_id: pillar, model: { ref: commit.ref }, scope: 'this' })
+  assert.deepEqual(set, { op: 'set_instance_model', object_id: pillar, model: { ref: commit.ref }, scope: 'this', drop_incompatible_pose: true })
   assert.deepEqual(Object.keys(server.commands[0].payload.expected), [content(pillar)])
   const next = server.object(pillar).model.content_revision_id
   assert.notEqual(next, rev)
@@ -12879,6 +12892,10 @@ const markGLB = Buffer.from(characterGLB(characters.ubc_male, ubcRig.humanoid.le
 const markRev = 'ccrv_posedmark'
 const markModel = { content_id: 'ccnt_posedmark', glb: markGLB, generator: { language: 'imported', mount: 'floor' }, manifest: inspect(markGLB), name_hint: '素体', rig: ubcRig }
 const markSummary = { content_id: markModel.content_id, usable: true, manifest: markModel.manifest, generator: markModel.generator, name_hint: markModel.name_hint, faces: null, rig: ubcRig }
+// RobotExpressive's skeleton with no humanoid mapping: what 替换模型 takes a body's pose off for (scene-pose-mode AC-9).
+const robotGLB = Buffer.from(characterGLB(characters.robot_expressive, rigVectors.skeletons.robot_expressive.joints[0].node, 0.15))
+const robotRev = 'ccrv_robot'
+const robotModel = { content_id: 'ccnt_robot', glb: robotGLB, generator: { language: 'imported', mount: 'floor' }, manifest: inspect(robotGLB), name_hint: '机器人' }
 // The left arm turned forward.
 const raisedArm = { leftUpperArm: [0, Math.sin(-Math.PI / 4), 0, Math.cos(Math.PI / 4)] }
 const posedBody = gid('body')
@@ -15867,6 +15884,50 @@ await check('pose-mirror: the left upper arm turned, copied and pasted mirrored 
   const right = dir(after.rightUpperArm.world, after.rightLowerArm.world)
   assert.ok(Math.hypot(left[0] - dir(before.leftUpperArm.world, before.leftLowerArm.world)[0], left[1] - dir(before.leftUpperArm.world, before.leftLowerArm.world)[1]) > 0.1, 'the left arm turned')
   assert.ok(Math.hypot(right[0] + left[0], right[1] - left[1], right[2] - left[2]) < 0.01, `mirrored: ${right} vs ${left}`)
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-swap: 替换模型 onto a robot takes the body’s pose off and says so; Cmd+Z brings it back, redo takes it off again; reloaded as the server has it (AC-9)', async () => {
+  const server = new SceneServer()
+  const bent = [0, Math.sin(-0.3), 0, Math.cos(-0.3)]
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [{ ...posedScene().objects[0], pose: { leftLowerArm: { rotation: bent } } }] }
+  server.models.set(markRev, markModel)
+  server.models.set(robotRev, robotModel)
+  server.listAsset(robotRev, '机器人')
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const body = () => server.scene.objects.find((o) => o.id === posedBody)
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.getByRole('button', { name: '替换模型…' }).click()
+  const dialog = page.getByRole('dialog', { name: /替换「素体」的模型/ })
+  await dialog.getByRole('tab', { name: '我的' }).click()
+  const sent = server.commands.length
+  await dialog.getByRole('option', { name: '机器人' }).click()
+  await waitFor(() => server.commands.length === sent + 1, 'one command')
+  const op = server.commands.at(-1).payload.operations[0]
+  assert.equal(op.op, 'set_instance_model')
+  assert.equal(op.drop_incompatible_pose, true)
+  assert.deepEqual(op.model, { content_revision_id: robotRev })
+  assert.deepEqual(server.commands.at(-1).receipt.poses_cleared, [{ object_id: posedBody, key: 'leftLowerArm' }])
+  await waitFor(async () => /换成机器人后去掉了1 根骨骼的姿态，撤销可以找回/.test(await hint()), 'the notice')
+  assert.equal(body().pose, undefined)
+
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press(`${mod}+KeyZ`)
+  await waitFor(() => body().model.content_revision_id === markRev && !!body().pose?.leftLowerArm, 'Cmd+Z: the body and its pose back')
+  await saved(page)
+  await page.keyboard.press(`${mod}+Shift+KeyZ`)
+  await waitFor(() => body().model.content_revision_id === robotRev && !body().pose, 'redo: the robot, no pose')
+
+  await page.reload()
+  await page.locator('.cc-scene-editor canvas').waitFor({ timeout: 20_000 })
+  await page.getByRole('treeitem', { name: /素体|机器人/ }).click()
+  // As the server has it: a robot has no humanoid pose to show in pose mode's list.
+  await page.getByRole('button', { name: '替换模型…' }).waitFor()
+  assert.equal(body().pose, undefined)
   assert.deepEqual(errors, [])
   await context.close()
 })

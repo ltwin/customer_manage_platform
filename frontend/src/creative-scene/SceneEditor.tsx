@@ -95,6 +95,7 @@ import { ModeWheel } from './modes/ModeWheel.tsx'
 import { clickBone, keyPaths, selectAllBones, withIK } from './pose/state.ts'
 import { copyBones, pasteBones, pasteMirrored, poseClipboard } from './pose/clipboard.ts'
 import { clearHipsOffset, clearRotations } from './pose/clear.ts'
+import { ModelPicker, type PickedModel } from './panels/LibraryPicker.tsx'
 import type { PosePatch } from './pose/stored.ts'
 import { bonesOf } from './pose/pick.ts'
 import { PosePanel } from './pose/PosePanel.tsx'
@@ -263,6 +264,9 @@ export default function SceneEditor({
   /** A built-in textured material dragged from the asset panel (C5c2): the slot it writes. */
   const [builtinDrag, setBuiltinDrag] = useState<{ title: string; slot: MaterialSlot } | null>(null)
   const [builtinModelDrag, setBuiltinModelDrag] = useState<BuiltinModel | null>(null)
+  // 替换模型: the instance whose model is being picked; and per instance, the name of the model it was last changed to, for the receipt's notice.
+  const [replacing, setReplacing] = useState<string | null>(null)
+  const replacedTo = useRef(new Map<string, string>())
   const [recentAssets, setRecentAssets] = useState(() => readRecent(storage(), currentAccount()))
   const [assetFocus, setAssetFocus] = useState(0)
   // 导入模型（GLB）：place 为 true 时导入后放进场景（「添加 > 导入模型…」），否则只进资产库。
@@ -339,6 +343,17 @@ export default function SceneEditor({
         const { baseline } = ui.getState()
         const next = forgetUnits(baseline, units)
         if (next !== baseline) ui.setState({ baseline: next })
+      },
+      // A model change took poses off: say how much, and that Cmd+Z brings them back.
+      confirmed: (_, receipt) => {
+        const cleared = receipt.poses_cleared ?? []
+        if (!cleared.length) return
+        const ids = [...new Set(cleared.map((c) => c.object_id))]
+        const bones = cleared.filter((c) => !c.key.startsWith('pose.')).length
+        const channels = cleared.length - bones
+        const to = ids.length === 1 ? (replacedTo.current.get(ids[0]) ?? '新模型') : '新模型'
+        const parts = [bones ? `${bones} 根骨骼的姿态` : '', channels ? `${channels} 条骨骼通道` : ''].filter(Boolean).join('和')
+        ui.setState({ notice: `换成${to}后去掉了${parts}，撤销可以找回` })
       },
     })
     return () => {
@@ -1071,9 +1086,38 @@ export default function SceneEditor({
    */
   const swapBuiltin = (o: SceneObject, to: BuiltinModel) => {
     const from = o.model?.builtin ? builtinModel(o.model.builtin) : undefined
-    const ops: WireOp[] = [{ op: 'set_instance_model', object_id: o.id, model: { builtin: to.id }, material_slots: structuredClone(to.materials), scope: 'this' }]
+    const ops: WireOp[] = [{ op: 'set_instance_model', object_id: o.id, model: { builtin: to.id }, material_slots: structuredClone(to.materials), scope: 'this', drop_incompatible_pose: true }]
     if (from && o.name === from.label) ops.push({ op: 'update_objects', updates: [{ object_id: o.id, name: to.label }] })
     if (edit(ops, `换成${to.label}（「${o.name || '物件'}」）`)) select([o.id])
+  }
+  /**
+   * 替换模型 (scene-pose-mode design「换模型」): a skeleton's instance onto a
+   * built-in body or a model asset, with that model's materials; the server
+   * drops the pose keys and bone channels the new model cannot hold, and the
+   * receipt says which (poses_cleared). An instance still named after its
+   * model takes the new one's name. One edit, undone whole.
+   */
+  const replaceModel = (o: SceneObject, picked: PickedModel) => {
+    let model: NonNullable<SceneObject['model']>
+    let slots: NonNullable<SceneObject['material_slots']>
+    let name: string
+    if (picked.kind === 'builtin') {
+      model = { builtin: picked.model.id }
+      slots = structuredClone(picked.model.materials)
+      name = picked.model.label
+    } else {
+      const m = dragModel(picked.asset)
+      if (!m) return notify('这个模型不可用')
+      modelCache.remember(m.revision, m.summary)
+      model = { content_revision_id: m.revision }
+      slots = assetMaterials(picked.asset)
+      name = picked.asset.title
+    }
+    const from = o.model?.builtin ? builtinModel(o.model.builtin)?.label : modelOf(o)?.name_hint
+    const ops: WireOp[] = [{ op: 'set_instance_model', object_id: o.id, model, material_slots: slots, scope: 'this', drop_incompatible_pose: true }]
+    if (from && o.name === from && name !== o.name) ops.push({ op: 'update_objects', updates: [{ object_id: o.id, name }] })
+    replacedTo.current.set(o.id, name)
+    if (edit(ops, `替换模型为${name}（「${o.name || '物件'}」）`)) select([o.id])
   }
   /** Picks a GLB for 导入模型; place puts the imported asset into the scene as well. */
   const pickModel = (place: boolean) => {
@@ -1852,6 +1896,11 @@ export default function SceneEditor({
                   {shownActive?.kind === 'model_instance' && shownBuiltin && (
                     <BuiltinModelInfo key={shownActive.id} entry={shownBuiltin} readOnly={readOnly} onSwap={(to) => swapBuiltin(shownActive, to)} />
                   )}
+                  {shownActive?.kind === 'model_instance' && modesFor(shownActive, modelOf(shownActive)).includes('pose') && (
+                    <button type="button" className="btn cc-scene-replace-model" disabled={readOnly} title="换成内置素体或资产库里的模型；新模型接不住的姿态会去掉，撤销可以找回" onClick={() => setReplacing(shownActive.id)}>
+                      替换模型…
+                    </button>
+                  )}
                   {shownActive?.kind === 'model_instance' && shownModel && builtinOf(shownModel) === null && !isImported(models[shownModel]?.generator) && (
                     <ModelParams
                       key={shownActive.id}
@@ -2110,6 +2159,18 @@ export default function SceneEditor({
             if (modelImport.place) placeImported(result.asset_id)
           }}
           onClose={() => setModelImport(null)}
+        />
+      )}
+      {replacing && byID.get(replacing) && (
+        <ModelPicker
+          title={`替换「${byID.get(replacing)!.name || '物件'}」的模型`}
+          onPick={(picked) => {
+            const o = byID.get(replacing)
+            setReplacing(null)
+            if (o) replaceModel(o, picked)
+            root.current?.focus({ preventScroll: true })
+          }}
+          onClose={() => setReplacing(null)}
         />
       )}
       {confirmRestore && u.preview && (

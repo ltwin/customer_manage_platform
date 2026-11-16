@@ -27,7 +27,7 @@
 
 ## 5. 换模型与助手
 
-- [ ] 5.1 换模型：属性栏「替换模型」入口（资产库选内置素体或导入的模型）；`modelEdits.ts` 发出的 `set_instance_model` 带 `drop_incompatible_pose`；`state/sync.ts:confirmed` 把 `poses_cleared` 套进确认后的投影，`undo.ts:record` 从套用后的状态生成撤销、重做补丁；提示摄影师。先写测试：投影与重做补丁按 `poses_cleared` 去掉键和通道；Cmd+Z 恢复原模型和原姿态、重做再去掉（AC-9）
+- [x] 5.1 换模型：属性栏「替换模型」入口（资产库选内置素体或导入的模型）；`modelEdits.ts` 发出的 `set_instance_model` 带 `drop_incompatible_pose`；`state/sync.ts:confirmed` 把 `poses_cleared` 套进确认后的投影，`undo.ts:record` 从套用后的状态生成撤销、重做补丁；提示摄影师。先写测试：投影与重做补丁按 `poses_cleared` 去掉键和通道；Cmd+Z 恢复原模型和原姿态、重做再去掉（AC-9）
 - [ ] 5.2 助手：`agent.go` 的 `ObjectView.Pose`、`objectView`、`AgentEditInTx` 给 `set_instance_model` 补 `drop_incompatible_pose`、`EditResult.PosesCleared` 取自回执；`creativeagent/scene_tools.go` 的说明（骨骼通道只能清除、`poses_cleared`）。先写测试：`read_scene` 带姿态与骨骼通道、指定分镜时为求值结果（AC-13）；换模型时补上开关并转述 `poses_cleared`
 
 ## 6. 拖动时的追踪层
