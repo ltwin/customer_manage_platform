@@ -8712,12 +8712,12 @@ window.__posed = async (scene, rev, glb64, summary, objectID, pose, cameras, sid
   const THREE = await import('three');
   const { positionToView } = await import('/src/creative-scene/space.ts');
   const { modelCache } = await import('/src/creative-scene/models/cache.ts');
-  const { setPose, poseOf, posableOf, posedGeometries, skeletonBounds } = await import('/src/creative-scene/rig/pose.ts');
+  const { setPose, posingFor, posableOf, posedGeometries, skeletonBounds } = await import('/src/creative-scene/rig/pose.ts');
   modelCache.register(rev, { glb: Uint8Array.from(atob(glb64), (c) => c.charCodeAt(0)).buffer, summary });
   const parts = await modelCache.load(rev, null);
   setPose(objectID, pose);
   const p = posableOf(parts.skeleton.template, summary.rig, summary.manifest.skeleton);
-  const held = posedGeometries(p, rev, parts.skeleton.rest, poseOf(objectID));
+  const held = posedGeometries(p, rev, parts.skeleton.rest, posingFor(objectID, undefined, p.prepared));
   const mark = skeletonBounds(p, held.geometries).getCenter(new THREE.Vector3()).toArray();
   held.release();
   const image = [mark[0], 2 * mirrorY - mark[1], mark[2]];
@@ -10302,7 +10302,7 @@ await check('skinned 6.3 evidence: the bodies in the real-time GI and the lit ex
     const bvhURL = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).find((n) => /three-mesh-bvh\.js/.test(n)))
     const cpu = async (key, glbB64, summary, n = 9) => page.evaluate(async ([key, glbB64, summary, bvhURL, n]) => {
       const { ModelCache } = await import('/src/creative-scene/models/cache.ts')
-      const { posableOf, pose, poseOf, setPose } = await import('/src/creative-scene/rig/pose.ts')
+      const { posableOf, pose, posingFor, setPose } = await import('/src/creative-scene/rig/pose.ts')
       const { staticGeometry } = await import('/src/creative-scene/rig/skin.ts')
       const { MeshBVH } = await import(bvhURL)
       // The near-limit file stays in the page (window.__nearLimit): too big to pass about.
@@ -10318,7 +10318,7 @@ await check('skinned 6.3 evidence: the bodies in the real-time GI and the lit ex
         const a = (i + 1) * 0.07
         // As __scenePose.set takes it: the arrays made rotations.
         setPose('timing', { leftUpperArm: [0, 0, Math.sin(-a), Math.cos(a)], rightLowerArm: [0, Math.sin(a), 0, Math.cos(a)] })
-        const q = poseOf('timing')
+        const q = posingFor('timing', undefined, p.prepared)
         t = performance.now()
         pose(p, q)
         runs.pose.push(performance.now() - t)

@@ -128,7 +128,7 @@ function ObjectNode({ object: o, tree }: { object: SceneObject; tree: Tree }) {
           <PrimitiveMesh builtin={o.primitive.builtin} params={o.primitive.params} faces={o.primitive.faces ?? null} edge={edge} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}
         {o.kind === 'model_instance' && modelKey(o.model) && (
-          <ModelMesh revision={modelKey(o.model)!} summary={summaryOf(models, o.model)} edge={edge} objectId={o.id} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
+          <ModelMesh revision={modelKey(o.model)!} summary={summaryOf(models, o.model)} edge={edge} objectId={o.id} pose={o.pose} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}
         {tree.lit && o.kind === 'light' && o.light && <SceneLight light={o.light} warm={tree.warmLights} casts={tree.shadows.get(o.id) === 'on'} />}
         {helpers && o.kind === 'light' && <LightIcon light={o.light} edge={edge} />}

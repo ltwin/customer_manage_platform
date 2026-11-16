@@ -7,7 +7,7 @@ import { modelCache, type SceneModel } from '../models/cache.ts'
 import { summaryOf } from '../models/catalog.ts'
 import { modelKey } from '../models/key.ts'
 import { ev100, type ViewerExposure } from '../world/exposure.ts'
-import { poseOf, posableOf, posedGeometries, skeletonBounds } from '../rig/pose.ts'
+import { poseOf, posableOf, posedGeometries, posingFor, skeletonBounds } from '../rig/pose.ts'
 import { docToView, positionToView, type Quat, type Vec3 } from '../space.ts'
 
 // Where render_view's and the export's camera stands. Everything here is in
@@ -171,12 +171,13 @@ function viewpointFraming(v: NonNullable<RenderRequest['viewpoint']>, side: numb
  * rest, or before the model is loaded: the manifest's bounds are the rest's.
  */
 function posedBounds(o: SceneObject, models: Readonly<Record<string, SceneModel>>): Box3 | null {
-  const q = poseOf(o.id)
   const key = modelKey(o.model)
-  const parts = q && key ? modelCache.peek(key) : null
+  const parts = key && (o.pose || poseOf(o.id)) ? modelCache.peek(key) : null
   if (!parts?.skeleton || !key) return null
   const summary = summaryOf(models, o.model)
   const p = posableOf(parts.skeleton.template, summary?.rig, summary?.manifest?.skeleton ?? undefined)
+  const q = posingFor(o.id, o.pose, p.prepared)
+  if (!q) return null
   const held = posedGeometries(p, key, parts.skeleton.rest, q)
   try {
     const box = skeletonBounds(p, held.geometries)

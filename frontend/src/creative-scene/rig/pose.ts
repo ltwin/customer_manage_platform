@@ -1,20 +1,58 @@
-import { Box3, Matrix4, Mesh, Quaternion, SkinnedMesh, type BufferGeometry, type Object3D } from 'three'
+import { Box3, Matrix4, Mesh, Quaternion, SkinnedMesh, Vector3, type BufferGeometry, type Object3D } from 'three'
 import { createStore } from 'zustand/vanilla'
 import type { components } from '../../api/schema'
 import { isHumanBone } from './bones.ts'
 import { bindConstraints, jointParents, resetConstraints, runConstraints, type BoundConstraint } from './constraints.ts'
-import { apply, prepare, type Mapping, type Pose, type Prepared } from './retarget.ts'
+import { apply, offsetHips, prepare, type Mapping, type Pose, type Prepared } from './retarget.ts'
 import { poseHash, staticGeometries, staticGeometry, traceKeyOf } from './skin.ts'
 import { instantiate, type SkeletonInstance, type SkeletonTemplate } from './template.ts'
 
-// The current pose of each skinned object (design「领域模型与业务规则」): until
-// bone channels (scene-pose-system 子项 4) there are two, the rest by default
-// and a test pose the e2e sets in the editor's memory by object ID, neither in
-// the snapshot nor the undo history. Every drawing path reads it from here,
-// so the viewport, the world-space layer, bounds and exports agree.
+// The current pose of each skinned object: the scene's (data: 场景文档「姿态」,
+// evaluated at the frame shown), turned into what posing an instance takes
+// (poseFromScene). Under __sceneTest a test pose the e2e sets by object ID
+// goes over it. Every drawing path reads it from here, so the viewport, the
+// world-space layer, bounds and exports agree.
 
 type Rig = components['schemas']['CreativeModelRig']
 type Skeleton = components['schemas']['CreativeModelSkeleton']
+type ScenePose = NonNullable<components['schemas']['CreativeSceneObject']['pose']>
+
+/**
+ * What pose() puts on an instance: each standard bone's q_b (patterns: 标准人形
+ * 骨骼, a change from the T pose; null leaves them at rest), the hips' offset
+ * in standard space, and node index → a rotation after the node's rest one.
+ */
+export type Posing = { bones: Pose | null; hips: Vector3 | null; nodes: ReadonlyMap<number, Quaternion> }
+
+/** A pose of standard bones alone, as the e2e and tests write them. */
+export const posingOf = (bones: Pose): Posing => ({ bones, hips: null, nodes: new Map() })
+
+/**
+ * The scene's pose as pose() takes it: a standard bone's stored p_b becomes
+ * q_b = r_b · p_b, the bones it leaves out r_b (Epic revision v12); null when
+ * the model can show none of it, which is the rest. Standard keys need the
+ * humanoid's preparation; node keys do not.
+ */
+export function poseFromScene(scene: ScenePose | undefined, prepared: Prepared | null): Posing | null {
+  if (!scene) return null
+  const p = new Map<string, Quaternion>()
+  let hips: Vector3 | null = null
+  const nodes = new Map<number, Quaternion>()
+  for (const [key, b] of Object.entries(scene)) {
+    if (key.startsWith('node:')) {
+      if (b.rotation) nodes.set(Number(key.slice(5)), new Quaternion().fromArray(b.rotation).normalize())
+    } else if (prepared && isHumanBone(key)) {
+      if (b.rotation) p.set(key, new Quaternion().fromArray(b.rotation).normalize())
+      if (key === 'hips' && b.position) hips = new Vector3().fromArray(b.position)
+    }
+  }
+  const bones = prepared && p.size ? Object.fromEntries([...prepared.restQ].map(([b, r]) => [b, p.has(b) ? r.clone().multiply(p.get(b)!) : r.clone()])) : null
+  return bones || hips || nodes.size ? { bones, hips, nodes } : null
+}
+
+/** Whether q moves anything on p: what p cannot take is left out. */
+const moves = (p: Posable, q: Posing | null): q is Posing =>
+  !!q && (((!!q.bones || !!q.hips) && !!p.prepared) || [...q.nodes.keys()].some((i) => p.instance.nodes.has(i)))
 
 /** A pose as the e2e writes it: standard bone → [x, y, z, w]. */
 export type PoseInput = Readonly<Record<string, readonly [number, number, number, number]>>
@@ -38,8 +76,14 @@ export function setPose(objectId: string, input: PoseInput | null) {
   testPoses.setState({ ...rest, [objectId]: pose }, true)
 }
 
-/** The object's current pose; null is its rest. */
+/** The object's test pose; null when the e2e set none. */
 export const poseOf = (objectId: string): Pose | null => testPoses.getState()[objectId] ?? null
+
+/** What an object is posed in: its test pose, if any, over the scene's. */
+export function posingFor(objectId: string | undefined, scene: ScenePose | undefined, prepared: Prepared | null): Posing | null {
+  const test = objectId ? poseOf(objectId) : null
+  return test ? posingOf(test) : poseFromScene(scene, prepared)
+}
 
 // The e2e fixture page sets __sceneTest before the editor loads (render/gpu.ts).
 if ((globalThis as { __sceneTest?: boolean }).__sceneTest === true) Object.assign(globalThis, { __scenePose: { set: setPose } })
@@ -62,29 +106,35 @@ export type Posable = {
   mapping: Mapping
   prepared: Prepared | null
   constraints: readonly BoundConstraint[]
-  /** The mapped bones' rest rotations, to go back to. */
-  rest: ReadonlyMap<Object3D, Quaternion>
+  /** Every node's rest rotation and position, to go back to. */
+  rest: ReadonlyMap<Object3D, { quaternion: Quaternion; position: Vector3 }>
 }
 
 /** A fresh instance (at rest) made posable. */
 export function posable(instance: SkeletonInstance, rig: Rig | undefined, skeleton: Skeleton, prepared: Prepared | null): Posable {
   const mapping = mappingOf(rig, instance.nodes)
   const constraints = bindConstraints(rig?.constraints ?? [], jointParents(skeleton), (i) => instance.nodes.get(i)!, instance.root)
-  const rest = new Map(Object.values(mapping).map((o) => [o!, o!.quaternion.clone()]))
+  const rest = new Map([...instance.nodes.values()].map((o) => [o, { quaternion: o.quaternion.clone(), position: o.position.clone() }]))
   return { instance, mapping, prepared, constraints, rest }
 }
 
 /**
  * Puts a pose on the instance (patterns: 标准人形骨骼「求值顺序」: the pose,
- * then the node constraints) and updates its world matrices. null, or a model
- * that cannot take a standard pose, is the rest: no constraint runs there, so
- * it is the model as stored.
+ * then the node constraints) and updates its world matrices. Node keys go
+ * first, after each node's rest rotation; a mapped node then takes its
+ * standard bone's rotation. null, or nothing the model can take, is the
+ * rest: no constraint runs there, so it is the model as stored.
  */
-export function pose(p: Posable, q: Pose | null) {
+export function pose(p: Posable, q: Posing | null) {
   resetConstraints(p.constraints)
-  for (const [o, r] of p.rest) o.quaternion.copy(r)
-  if (q && p.prepared) {
-    apply(p.prepared, p.instance.root, p.mapping, q)
+  for (const [o, r] of p.rest) {
+    o.quaternion.copy(r.quaternion)
+    o.position.copy(r.position)
+  }
+  if (moves(p, q)) {
+    for (const [i, r] of q.nodes) p.instance.nodes.get(i)?.quaternion.multiply(r)
+    if (p.prepared && q.bones) apply(p.prepared, p.instance.root, p.mapping, q.bones)
+    if (p.prepared && q.hips && p.mapping.hips) offsetHips(p.prepared, p.instance.root, p.mapping.hips, q.hips)
     p.instance.root.updateWorldMatrix(true, true)
     runConstraints(p.constraints)
   }
@@ -119,9 +169,9 @@ export type Held = { geometries: ReadonlyMap<string, BufferGeometry>; release():
  * in it, by part id (rig/skin.ts): rest, the model's rest geometries as
  * loaded; any other pose, the cache's under its trace key, held till release.
  */
-export function posedGeometries(p: Posable, modelKey: string, rest: ReadonlyMap<string, BufferGeometry>, q: Pose | null): Held {
+export function posedGeometries(p: Posable, modelKey: string, rest: ReadonlyMap<string, BufferGeometry>, q: Posing | null): Held {
   pose(p, q)
-  const hash = q && p.prepared ? poseHash(q) : 'rest'
+  const hash = moves(p, q) ? poseHash(q) : 'rest'
   if (hash === 'rest') return { geometries: rest, release: () => {} }
   const keys = p.instance.skinned.map((part) => traceKeyOf(modelKey, part, hash))
   const geometries = new Map(p.instance.skinned.map((part, i) => [part.id, staticGeometries.acquire(keys[i], () => staticGeometry(part, p.instance.root))]))

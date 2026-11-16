@@ -7,7 +7,7 @@ import { onGeometry, resolvePart } from '../materials/resolve.ts'
 import { useSlotMaterial } from '../materials/useSlotMaterial.ts'
 import { renderPolicy } from '../materials/principled.ts'
 import { raycastPosed } from '../placement/raycast.ts'
-import { posableOf, posedGeometries, rigKey, testPoses } from '../rig/pose.ts'
+import { posableOf, posedGeometries, poseFromScene, posingOf, rigKey, testPoses } from '../rig/pose.ts'
 import type { Posed } from '../rig/skin.ts'
 import type { SceneObject } from '../api.ts'
 import { Outline } from './Outline.tsx'
@@ -15,7 +15,8 @@ import { disposeEdges, edgesOf, hiddenMaterial, wireColor } from './wireframe.ts
 
 // A skinned model's skeleton, drawn by one instance (design「带骨骼的模型怎样
 // 加载和绘制」): a clone of the model's template with a skeleton of its own,
-// in the object's current pose (rig/pose.ts), its skinned meshes drawn by
+// in the object's pose at the frame shown (rig/pose.ts; a test pose over
+// it under __sceneTest), its skinned meshes drawn by
 // three's GPU skinning. What does not draw on the GPU reads the same pose's
 // static geometry in the model root's space, set on each skinned mesh's
 // userData.posed: the world-space layer (render/trace/collect.ts), picking
@@ -23,6 +24,7 @@ import { disposeEdges, edgesOf, hiddenMaterial, wireColor } from './wireframe.ts
 // riding joints are ordinary meshes moving with them.
 
 type Slots = NonNullable<SceneObject['material_slots']>
+type ScenePose = NonNullable<SceneObject['pose']>
 
 /** How the instance draws: clay, a ghost being placed, wireframe, or its slots' materials. */
 export type SkinLook = { kind: 'clay' | 'ghost' | 'wire' } | { kind: 'slots'; slots: Slots; hints: ReadonlyMap<string, string | undefined> }
@@ -31,8 +33,8 @@ type Drawn = { mesh: Mesh; part: ModelMeshPart; skinned: boolean; id: string | n
 
 const noRaycast = () => {}
 
-/** objectId: whose pose it takes; none for a ghost, at rest. */
-export function SkinnedModel({ modelKey, skeleton, summary, objectId, look, edge, clay, ghost }: { modelKey: string; skeleton: ModelSkeleton; summary: SceneModel | undefined; objectId?: string; look: SkinLook; edge: string | null; clay: Material; ghost: Material }) {
+/** objectId: whose test pose goes over pose, the object's evaluated one; neither for a ghost, at rest. */
+export function SkinnedModel({ modelKey, skeleton, summary, objectId, pose, look, edge, clay, ghost }: { modelKey: string; skeleton: ModelSkeleton; summary: SceneModel | undefined; objectId?: string; pose?: ScenePose; look: SkinLook; edge: string | null; clay: Material; ghost: Material }) {
   // A model's rig never changes, but a summary may come without it first (placed from an asset) and with it after.
   const rig = rigKey(summary?.rig)
   const p = useMemo(
@@ -49,7 +51,14 @@ export function SkinnedModel({ modelKey, skeleton, summary, objectId, look, edge
     })
     return out
   }, [p])
-  const q = useStore(testPoses, (s) => (objectId ? (s[objectId] ?? null) : null))
+  const test = useStore(testPoses, (s) => (objectId ? (s[objectId] ?? null) : null))
+  // An evaluated pose is a new object each frame; its content is what counts.
+  const poseKey = JSON.stringify(pose ?? null)
+  const q = useMemo(
+    () => (test ? posingOf(test) : poseFromScene(pose, p.prepared)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pose by its content (poseKey)
+    [test, poseKey, p],
+  )
   const [geometries, setGeometries] = useState<ReadonlyMap<string, BufferGeometry>>(skeleton.rest)
   const invalidate = useThree((s) => s.invalidate)
   useLayoutEffect(() => {

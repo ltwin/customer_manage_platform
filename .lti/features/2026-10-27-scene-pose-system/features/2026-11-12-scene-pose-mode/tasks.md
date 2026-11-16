@@ -12,7 +12,7 @@
 ## 2. 前端：数据、求值与渲染
 
 - [x] 2.1 前端数据与求值：`timeline/channels.ts` 模板解析、`inContentUnit` / `channelUnit` 认骨骼路径、`objectPaths`、`baseValue` / `withBaseValue` 的 `pose` 分支与骨骼中文标签（`pose/names.ts`）；`keys.ts:written`、`routeEdit` 按骨骼合并、`baseFields` 加 `pose`（`firstKey`、`clearChannel` 用）；`evaluate.ts` 求值后规范化；`evaluate.ts:evaluateObject` 骨骼通道；`state/apply.ts` 的 `updateObject`（与 Go 同一套规范化）、`contentKeys`、`changedPart`；`intents.ts:mergeUpdate`。先写测试：共用向量的骨骼用例前后端一致；本地投影与服务端快照逐字节一致；S1–S6 编辑语义对骨骼通道成立（新建、复制、挪动、删除分镜）；骨骼路径归内容单元；首次插帧后新建分镜取原默认姿态
-- [ ] 2.2 姿态求值与渲染：`rig/retarget.ts:prepare` 算出 r_b；`rig/pose.ts` 的 `poseFromScene`（q_b = r_b · p_b）、`pose()` 支持骨盆位移与 `node:` 旋转，`testPoses` 只作测试覆盖层；`rig/skin.ts` 的 `poseHash` 覆盖合成后的输入、新增 `skinInto`；`SkinnedModel.tsx` 以场景姿态为来源。完成判据：单元测试覆盖骨盆位移与 `node:` 键，所有骨骼取 r_b 时与静止姿势一致，只摆一根骨骼时其余不动；子项 3 的蒙皮 e2e 不回归
+- [x] 2.2 姿态求值与渲染：`rig/retarget.ts:prepare` 算出 r_b；`rig/pose.ts` 的 `poseFromScene`（q_b = r_b · p_b）、`pose()` 支持骨盆位移与 `node:` 旋转，`testPoses` 只作测试覆盖层；`rig/skin.ts` 的 `poseHash` 覆盖合成后的输入、新增 `skinInto`；`SkinnedModel.tsx` 以场景姿态为来源。完成判据：单元测试覆盖骨盆位移与 `node:` 键，所有骨骼取 r_b 时与静止姿势一致，只摆一根骨骼时其余不动；子项 3 的蒙皮 e2e 不回归
 
 ## 3. 前端：模式轮盘
 
