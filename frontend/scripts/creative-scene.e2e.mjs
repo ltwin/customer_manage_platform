@@ -15672,7 +15672,7 @@ await check('pose-mode-wheel: held Tab pointed at 姿态模式 enters it, bones 
   await context.close()
 })
 
-await check('pose-fk: R on the selected bones, 30 typed and Enter, is one scene edit of their pose; one Cmd+Z takes it back (AC-2, AC-7)', async () => {
+await check('pose-fk: R on the selected bones, 30 typed and Enter, is one scene edit of their pose; one Cmd+Z takes it back; Alt+R clears in one edit (AC-2, AC-5, AC-7)', async () => {
   const server = new SceneServer()
   server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [posedScene().objects[0]] }
   server.models.set(markRev, markModel)
@@ -15713,6 +15713,17 @@ await check('pose-fk: R on the selected bones, 30 typed and Enter, is one scene 
   await page.keyboard.press(`${mod}+KeyZ`)
   await waitFor(() => !body().pose, 'one Cmd+Z takes the whole turn back')
   assert.equal(server.commands.length, sent + 2)
+
+  // Alt+R (AC-5): turned again, the selected bones' rotations go back to rest in one edit, one Cmd+Z away.
+  await page.keyboard.press(`${mod}+Shift+KeyZ`)
+  await waitFor(() => !!body().pose?.hips, 'redone')
+  await page.keyboard.press('Alt+KeyR')
+  await waitFor(() => server.commands.length === sent + 4, 'Alt+R is one command')
+  const cleared = server.commands.at(-1).payload.operations[0].updates[0].pose
+  assert.equal(cleared.hips, null, JSON.stringify(cleared))
+  await waitFor(() => !body().pose, 'the pose at rest')
+  await page.keyboard.press(`${mod}+KeyZ`)
+  await waitFor(() => !!body().pose?.hips, 'one Cmd+Z brings it back')
   assert.deepEqual(errors, [])
   await context.close()
 })
@@ -15802,6 +15813,60 @@ await check('pose-ik: dragging the selected left hand bends the arm by IK; the s
   await page.locator('.cc-scene-editor canvas').waitFor({ timeout: 20_000 })
   await enter()
   await check('reloaded')
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-mirror: the left upper arm turned, copied and pasted mirrored lands on the right, pointing as the left does in a mirror (AC-4)', async () => {
+  const server = new SceneServer()
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [posedScene().objects[0]] }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+  const body = () => server.scene.objects.find((o) => o.id === posedBody)
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Digit1')
+  await page.keyboard.press('Period')
+  await sleep(800)
+  const { x, y } = await viewportCenter(page)
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  let last = null
+  await waitFor(async () => {
+    const b = await bones()
+    const still = !!(b && last && Math.hypot(b.leftUpperArm.screen[0] - last[0], b.leftUpperArm.screen[1] - last[1]) < 0.1)
+    last = b?.leftUpperArm.screen ?? null
+    await sleep(200)
+    return still
+  }, 'the bones are drawn and still')
+  const before = await bones()
+  const along = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  await page.mouse.click(...along(before.leftUpperArm.screen, before.leftLowerArm.screen, 0.5))
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent().catch(() => '')) === '左上臂', 'the left upper arm picked')
+  // Paste with nothing copied says so.
+  await page.keyboard.press(`${mod}+KeyV`)
+  await waitFor(async () => /剪贴板里没有姿态/.test(await hint()), 'nothing to paste')
+  const sent = server.commands.length
+  await page.keyboard.press('KeyR')
+  await page.keyboard.type('40')
+  await page.keyboard.press('Enter')
+  await waitFor(() => !!body().pose?.leftUpperArm, 'the arm turned')
+  await page.keyboard.press(`${mod}+KeyC`)
+  await waitFor(async () => /已复制 1 根骨骼/.test(await hint()), 'copied')
+  await page.keyboard.press(`${mod}+Shift+KeyV`)
+  await waitFor(() => server.commands.length === sent + 2, 'the mirrored paste is one command')
+  assert.deepEqual(Object.keys(server.commands.at(-1).payload.operations[0].updates[0].pose), ['rightUpperArm'])
+  await waitFor(() => !!body().pose?.rightUpperArm, 'stored')
+  await sleep(300)
+  const after = await bones()
+  const dir = (a, b) => { const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; const l = Math.hypot(...d); return d.map((v) => v / l) }
+  const left = dir(after.leftUpperArm.world, after.leftLowerArm.world)
+  const right = dir(after.rightUpperArm.world, after.rightLowerArm.world)
+  assert.ok(Math.hypot(left[0] - dir(before.leftUpperArm.world, before.leftLowerArm.world)[0], left[1] - dir(before.leftUpperArm.world, before.leftLowerArm.world)[1]) > 0.1, 'the left arm turned')
+  assert.ok(Math.hypot(right[0] + left[0], right[1] - left[1], right[2] - left[2]) < 0.01, `mirrored: ${right} vs ${left}`)
   assert.deepEqual(errors, [])
   await context.close()
 })

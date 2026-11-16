@@ -679,21 +679,22 @@ export function keyStateOf(
 }
 
 /**
- * Alt+I off the shots: each channel's key at frame goes; a channel left
- * without keys goes with it. A shot's keys stay (P8): null says so, for
- * 「清除动画」 instead.
+ * Alt+I off the shots: each channel's key at frame goes (of paths, when
+ * given: pose mode's bones); a channel left without keys goes with it. A
+ * shot's keys stay (P8): null says so, for 「清除动画」 instead.
  */
 export function deleteKeysAt(
   scene: Scene,
   ids: readonly string[],
   frame: number,
+  paths?: readonly string[],
 ): SceneOperation[] | null {
   if (scene.timeline.markers.some((m) => m.frame === frame)) return null;
   const items: ObjectUpdate[] = [];
   for (const id of ids) {
     const o = scene.objects.find((x) => x.id === id);
     const del = Object.entries(o?.animation ?? {})
-      .filter(([, ch]) => ch.keys.some((k) => k.frame === frame))
+      .filter(([path, ch]) => (!paths || paths.includes(path)) && ch.keys.some((k) => k.frame === frame))
       .map(([path]) => ({ path, frame }));
     if (o && del.length)
       items.push({ object_id: o.id, animation: { delete: del } });

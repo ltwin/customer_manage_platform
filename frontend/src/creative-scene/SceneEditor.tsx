@@ -92,7 +92,10 @@ import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insert
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
-import { clickBone, selectAllBones, withIK } from './pose/state.ts'
+import { clickBone, keyPaths, selectAllBones, withIK } from './pose/state.ts'
+import { copyBones, pasteBones, pasteMirrored, poseClipboard } from './pose/clipboard.ts'
+import { clearHipsOffset, clearRotations } from './pose/clear.ts'
+import type { PosePatch } from './pose/stored.ts'
 import { bonesOf } from './pose/pick.ts'
 import { PosePanel } from './pose/PosePanel.tsx'
 import { shownPosables } from './rig/pose.ts'
@@ -500,6 +503,65 @@ export default function SceneEditor({
     const p = pm && shownPosables.getState()[pm.objectID]
     if (!pm) return
     ui.setState({ poseMode: { ...pm, selected: next(pm.selected, p ? bonesOf(p).map((b) => b.key) : []) } })
+  }
+  /** Pose mode's object: as stored, as the frame shows it, and what its skeleton is (pose/clipboard.ts). */
+  const posing = () => {
+    const pm = ui.getState().poseMode
+    const o = pm && byID.get(pm.objectID)
+    const p = pm && shownPosables.getState()[pm.objectID]
+    if (!pm || !o || !p) return null
+    return { pm, o, shown: shownObjects.find((x) => x.id === pm.objectID) ?? o, target: { prepared: p.prepared, fingerprint: p.skeleton.fingerprint } }
+  }
+  /** One edit of the posed object's bones; nothing changed says so. */
+  const editBones = (objectID: string, pose: PosePatch, text: string) => {
+    if (!edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text)) notify('骨骼的姿态没有变化')
+  }
+  const copyPose = () => {
+    const c = posing()
+    if (!c) return
+    if (!c.pm.selected.length) return notify('先选中骨骼')
+    copyBones(c.shown.pose, c.pm.selected, c.target)
+    notify(`已复制 ${c.pm.selected.length} 根骨骼的姿态`)
+  }
+  const pastePose = (mirror: boolean) => {
+    const c = posing()
+    if (!c) return
+    const clip = poseClipboard()
+    if (!clip) return notify('剪贴板里没有姿态：先选中骨骼按 Ctrl+C')
+    if (!mirror && !c.pm.selected.length) return notify('先选中骨骼')
+    const r = mirror ? pasteMirrored(clip, c.target) : pasteBones(clip, c.pm.selected, c.target)
+    if (!r) return notify('选中的骨骼不在剪贴板里')
+    if ('error' in r) return notify(r.error)
+    editBones(c.o.id, r.pose, mirror ? '镜像粘贴姿态' : '粘贴姿态')
+  }
+  /** Alt+R (rotation) and Alt+G (the hips' offset) on the selected bones (pose/clear.ts). */
+  const clearBones = (rotation: boolean) => {
+    const c = posing()
+    if (!c) return
+    if (!c.pm.selected.length) return notify('先选中骨骼')
+    const patch = rotation ? clearRotations(c.o, c.pm.selected) : clearHipsOffset(c.o, c.pm.selected)
+    if (!patch) return notify('只有骨盆有位移：选中骨盆再按 Alt+G')
+    editBones(c.o.id, patch, rotation ? '清除骨骼旋转' : '清除骨盆位移')
+  }
+  /** I in pose mode: the selected bones, and what a selected end's IK changed and is not keyed yet. */
+  const insertBoneKeys = () => {
+    const pm = ui.getState().poseMode
+    if (!pm) return
+    if (!pm.selected.length) return notify('先选中骨骼')
+    const t = ui.getState()
+    const id = pm.objectID
+    insertKeysOn([id], keyPaths(pm, (path) => t.unkeyed[id]?.[path] !== undefined || t.baseline[id]?.[path] !== undefined))
+  }
+  /** Alt+I in pose mode: the selected bones' keys at the frame. */
+  const deleteBoneKeys = () => {
+    const sc = storedScene()
+    const pm = ui.getState().poseMode
+    if (!sc || !pm) return
+    if (!pm.selected.length) return notify('先选中骨骼')
+    const ops = deleteKeysAt(sc, [pm.objectID], ui.getState().frame, keyPaths(pm, () => false))
+    if (!ops) return notify('分镜帧上的关键帧不能单独删除：在属性栏右键选「清除动画」')
+    if (!ops.length) return notify('选中的骨骼在当前帧没有关键帧')
+    writeKeys(ops, '删除骨骼的关键帧')
   }
   /** A bone's key state at the frame for its outline: a key here on either of its channels, or a channel. */
   const boneKeyState = (key: string): BoneKeyState => {
@@ -1246,6 +1308,7 @@ export default function SceneEditor({
       case 'clear-location':
       case 'clear-rotation':
       case 'clear-scale': {
+        if (u.poseMode) return editing && clearBones(action === 'clear-rotation')
         const what = action === 'clear-location' ? 'location' : action === 'clear-rotation' ? 'rotation' : 'scale'
         const op = editing ? clearOp(shownObjects, movable(), what) : null
         if (op?.op === 'update_objects')
@@ -1325,9 +1388,16 @@ export default function SceneEditor({
       case 'save':
         return notify('场景会自动保存，不需要手动保存')
       case 'insert-keyframe':
+        if (u.poseMode) return editing && insertBoneKeys()
         return editing && insertKeysOn(selected)
       case 'delete-keyframe':
+        if (u.poseMode) return editing && deleteBoneKeys()
         return editing && deleteKeysHere()
+      case 'pose-copy':
+        return copyPose()
+      case 'pose-paste':
+      case 'pose-paste-mirror':
+        return editing && pastePose(action === 'pose-paste-mirror')
       case 'mode-wheel': {
         const r = root.current?.getBoundingClientRect()
         const at = pointer.current ?? (r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: 0 })

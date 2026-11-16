@@ -65,6 +65,9 @@ export type Action =
   | 'select-less'
   | 'insert-keyframe'
   | 'delete-keyframe'
+  | 'pose-copy'
+  | 'pose-paste'
+  | 'pose-paste-mirror'
 
 export type Group = '导航' | '选择' | '变换' | '编辑' | '面编辑' | '姿态模式' | '时间线' | '视图' | '通用'
 
@@ -145,6 +148,13 @@ export const bindings: readonly Binding[] = [
   { codes: ['KeyR'], contexts: pose, action: 'rotate', label: '旋转选中的骨骼', group: '姿态模式' },
   { codes: ['KeyG'], contexts: pose, action: 'grab', label: '拖动手、脚（IK）或骨盆', group: '姿态模式' },
   { codes: ['KeyS'], contexts: pose, action: 'scale', label: 'S 不缩放骨骼', group: '姿态模式' },
+  { codes: ['KeyR'], mods: { alt: true }, contexts: pose, action: 'clear-rotation', label: '选中骨骼的旋转清回静止', group: '姿态模式' },
+  { codes: ['KeyG'], mods: { alt: true }, contexts: pose, action: 'clear-location', label: '清除骨盆位移', group: '姿态模式' },
+  { codes: ['KeyC'], mods: { mod: true }, contexts: pose, action: 'pose-copy', label: '复制选中骨骼的姿态', group: '姿态模式' },
+  { codes: ['KeyV'], mods: { mod: true }, contexts: pose, action: 'pose-paste', label: '粘贴姿态到选中的骨骼', group: '姿态模式' },
+  { codes: ['KeyV'], mods: { mod: true, shift: true }, contexts: pose, action: 'pose-paste-mirror', label: '镜像粘贴到对侧（人形）', group: '姿态模式' },
+  { codes: ['KeyI'], contexts: pose, action: 'insert-keyframe', label: '给选中骨骼插入关键帧', group: '姿态模式' },
+  { codes: ['KeyI'], mods: { alt: true }, contexts: pose, action: 'delete-keyframe', label: '删除选中骨骼在当前帧的关键帧', group: '姿态模式' },
   { codes: ['KeyL'], contexts: faceEdit, action: 'select-linked-pick', label: '加选指针下相连的部分', group: '面编辑' },
   { codes: ['KeyL'], mods: { mod: true }, contexts: faceEdit, action: 'select-linked', label: '选择相连（选区所在的整个部分）', group: '面编辑' },
   { codes: ['NumpadAdd'], mods: { mod: true }, contexts: faceEdit, action: 'select-more', label: '扩展选区（相邻面片）', group: '面编辑' },
