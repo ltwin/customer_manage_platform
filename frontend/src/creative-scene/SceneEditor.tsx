@@ -92,6 +92,12 @@ import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insert
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
+import { clickBone, selectAllBones } from './pose/state.ts'
+import { bonesOf } from './pose/pick.ts'
+import { PosePanel } from './pose/PosePanel.tsx'
+import { shownPosables } from './rig/pose.ts'
+import { poseChannel } from './timeline/channels.ts'
+import type { BoneKeyState } from './pose/BoneOverlay.tsx'
 import './scene.css'
 
 /** The properties area's tabs, in Blender's order. */
@@ -487,6 +493,20 @@ export default function SceneEditor({
     window.addEventListener('blur', blur)
     return () => window.removeEventListener('blur', blur)
   })
+
+  /** A selection command in pose mode over the bones drawn (pose/pick.ts). */
+  const selectBones = (next: (sel: readonly string[], drawn: readonly string[]) => readonly string[]) => {
+    const pm = ui.getState().poseMode
+    const p = pm && shownPosables.getState()[pm.objectID]
+    if (!pm) return
+    ui.setState({ poseMode: { ...pm, selected: next(pm.selected, p ? bonesOf(p).map((b) => b.key) : []) } })
+  }
+  /** A bone's key state at the frame for its outline: a key here on either of its channels, or a channel. */
+  const boneKeyState = (key: string): BoneKeyState => {
+    const o = u.poseMode && byID.get(u.poseMode.objectID)
+    const states = o ? [poseChannel(key), poseChannel(key, true)].map((path) => keyStateOf(o, path, u.frame, {})) : []
+    return states.includes('key') ? 'key' : states.includes('animated') ? 'animated' : undefined
+  }
 
   /** A selection command in face edit, once the meshes are ready. */
   const selectFaces = (next: (sel: FaceSelection, meshes: readonly EditMesh[]) => FaceSelection) => {
@@ -1232,9 +1252,11 @@ export default function SceneEditor({
       }
       case 'select-all':
         if (u.faceEdit) return selectFaces((_, meshes) => selectAllFaces(meshes))
+        if (u.poseMode) return selectBones((sel, drawn) => selectAllBones(sel, drawn))
         return ui.setState({ selection: selectAll(objects, u.selection) })
       case 'deselect-all':
         if (u.faceEdit) return selectFaces(() => ({}))
+        if (u.poseMode) return selectBones(() => [])
         return ui.setState({ selection: emptySelection })
       case 'select-invert':
         if (u.faceEdit) return selectFaces(invertFaces)
@@ -1477,7 +1499,10 @@ export default function SceneEditor({
       const count = selectedCount(u.faceEdit.selected)
       return `${count ? `已选 ${count} 个三角形 · ` : ''}单击选面片 · 拖动框选 · Shift 加选 · L 选相连 · A 全选 · Esc 清空选区 · Tab 切换模式`
     }
-    if (u.poseMode) return 'Esc 清空骨骼选区 · Tab 切换模式'
+    if (u.poseMode) {
+      const count = u.poseMode.selected.length
+      return `${count ? `已选 ${count} 根骨骼 · ` : ''}单击选骨骼 · Shift 加选 · A 全选 · Alt+A 全不选 · Esc 清空选区 · Tab 切换模式`
+    }
     if (s.trashed) return '场景在回收站，请先恢复后再编辑'
     if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${modesHere().length > 1 ? ' · Tab 模式轮盘' : ''}`
     return '左键选择 · 拖动框选 · 中键环绕（Alt+左键） · Shift+A 添加'
@@ -1685,6 +1710,9 @@ export default function SceneEditor({
                   }
                   save={onSaveModel ? { blocked: saveBlocked, run: saveModel } : undefined}
                 >
+                  {u.poseMode && shownActive?.id === u.poseMode.objectID && (
+                    <PosePanel shown={shownActive} selected={u.poseMode.selected} keyState={(path) => keyStateOf(byID.get(shownActive.id) ?? shownActive, path, u.frame, u.unkeyed)} />
+                  )}
                   {shownActive && (shownActive.kind === 'primitive' || shownActive.kind === 'model_instance') && (
                     <MaterialSlots
                       key={`slots:${shownActive.id}`}
@@ -1805,6 +1833,8 @@ export default function SceneEditor({
                 onDropMaterial={dropMaterial}
                 faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
                 onFacePick={facePick}
+                onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
+                boneKeyState={boneKeyState}
                 onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
               />
               {!u.preview && s.view && (

@@ -20,7 +20,7 @@
 
 ## 4. 前端：姿态模式
 
-- [ ] 4.1 进入、骨骼显示与选择：`sceneStore` 的 `mode`、`poseMode`；`pose/state.ts`、`BoneOverlay.tsx`、`pick.ts`（12 px 屏幕空间拾取）、A / Alt+A、Shift 加选；`PosePanel.tsx` 列出选中骨骼并按现有配色标关键帧状态；姿态模式下其他物件不可选
+- [x] 4.1 进入、骨骼显示与选择：`sceneStore` 的 `mode`、`poseMode`；`pose/state.ts`、`BoneOverlay.tsx`、`pick.ts`（12 px 屏幕空间拾取）、A / Alt+A、Shift 加选；`PosePanel.tsx` 列出选中骨骼并按现有配色标关键帧状态；姿态模式下其他物件不可选
 - [ ] 4.2 FK：`rig/poseEdit.ts` 反向换算（在模型根空间里，经实例根矩阵进出；标准骨骼存 p_b、`node:` 键，父先于子）与 `pose/fk.ts` 接入 `transform/modal.ts` 的 R 模态（锁轴、局部轴、数值输入、取消）；`pose/live.ts` 拖动时的实时值，确认时写一条场景修改。先写测试：换算往返误差、父子同选与 Blender 结果一致、实例旋转与父组旋转及非均匀缩放的夹具；Cmd+Z 只撤销一次（AC-2、AC-7、AC-11）
 - [ ] 4.3 IK 与骨盆：`pose/ik.ts` 的 `solveTwoBone`、`pose/state.ts` 记下每个末端的 IK 改动（弯曲平面在拖动开始时固定、够不着时伸直、手保持局部旋转）与骨盆位移（经实例根的逆矩阵，含逐轴缩放）；手、脚按 G 或直接拖动，`hips` 按 G 移动，其他骨骼提示只能旋转。先写测试：可达、不可达、贴近伸直时不抖（AC-3）；分镜 2 拖手按 I 后分镜 1、3 不变
 - [ ] 4.4 剪贴板与清除：`pose/clipboard.ts` 复制、粘贴、镜像粘贴（人形）；`pose/clear.ts` 的 Alt+R、Alt+G；I / Alt+I 给选中骨骼插入、删除关键帧。先写测试：镜像经 q_b 换算的四元数与位移公式、左右骨骼对应（AC-4、AC-5、AC-6）

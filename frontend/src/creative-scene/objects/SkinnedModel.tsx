@@ -7,7 +7,7 @@ import { onGeometry, resolvePart } from '../materials/resolve.ts'
 import { useSlotMaterial } from '../materials/useSlotMaterial.ts'
 import { renderPolicy } from '../materials/principled.ts'
 import { raycastPosed } from '../placement/raycast.ts'
-import { posableOf, posedGeometries, poseFromScene, posingOf, rigKey, testPoses } from '../rig/pose.ts'
+import { posableOf, posedGeometries, poseFromScene, posingOf, rigKey, showPosable, testPoses } from '../rig/pose.ts'
 import type { Posed } from '../rig/skin.ts'
 import type { SceneObject } from '../api.ts'
 import { Outline } from './Outline.tsx'
@@ -59,6 +59,8 @@ export function SkinnedModel({ modelKey, skeleton, summary, objectId, pose, look
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pose by its content (poseKey)
     [test, poseKey, p],
   )
+  // Pose mode draws and picks the bones of the instance on screen.
+  useEffect(() => (objectId ? showPosable(objectId, p) : undefined), [objectId, p])
   const [geometries, setGeometries] = useState<ReadonlyMap<string, BufferGeometry>>(skeleton.rest)
   const invalidate = useThree((s) => s.invalidate)
   useLayoutEffect(() => {

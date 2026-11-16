@@ -66,7 +66,7 @@ export type Action =
   | 'insert-keyframe'
   | 'delete-keyframe'
 
-export type Group = '导航' | '选择' | '变换' | '编辑' | '面编辑' | '时间线' | '视图' | '通用'
+export type Group = '导航' | '选择' | '变换' | '编辑' | '面编辑' | '姿态模式' | '时间线' | '视图' | '通用'
 
 /** Modifiers must match exactly; an omitted one must not be held. */
 export type Mods = { mod?: boolean; shift?: boolean; alt?: boolean }
@@ -110,8 +110,8 @@ export const bindings: readonly Binding[] = [
   { codes: ['KeyG'], mods: { mod: true, alt: true }, contexts: idle, action: 'ungroup', label: '取消编组', group: '编辑' },
   { codes: ['KeyP'], mods: { mod: true }, contexts: idle, action: 'parent', label: '设置父级（挂到活动物件下）', group: '编辑' },
   { codes: ['KeyP'], mods: { alt: true }, contexts: idle, action: 'clear-parent', label: '清除父级', group: '编辑' },
-  { codes: ['KeyA'], contexts: editing, action: 'select-all', label: '全选', group: '选择' },
-  { codes: ['KeyA'], mods: { alt: true }, contexts: editing, action: 'deselect-all', label: '取消全选', group: '选择' },
+  { codes: ['KeyA'], contexts: modes, action: 'select-all', label: '全选', group: '选择' },
+  { codes: ['KeyA'], mods: { alt: true }, contexts: modes, action: 'deselect-all', label: '取消全选', group: '选择' },
   { codes: ['KeyI'], mods: { mod: true }, contexts: editing, action: 'select-invert', label: '反选', group: '选择' },
   { codes: ['KeyW'], contexts: idle, action: 'toggle-tool', label: '切换框选 / 调整', group: '选择' },
   { codes: ['KeyT'], contexts: viewing, action: 'toggle-toolbar', label: '工具栏', group: '视图' },
@@ -176,6 +176,8 @@ export const gestures: readonly Gesture[] = [
   { keys: '右键', label: '菜单；变换中为取消', group: '编辑' },
   { keys: '左键单击', label: '选中一块平面（面片）', group: '面编辑' },
   { keys: 'Shift + 单击', label: '加选 / 取消面片', group: '面编辑' },
+  { keys: '左键单击', label: '选中骨骼（12 px 以内最近的一根）', group: '姿态模式' },
+  { keys: 'Shift + 单击', label: '加选 / 设为活动 / 取消骨骼', group: '姿态模式' },
   { keys: '左键拖动', label: '框选看得见的面片（Shift 加选，Ctrl 减选）', group: '面编辑' },
 ]
 

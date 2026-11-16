@@ -106,6 +106,9 @@ export type Posable = {
   mapping: Mapping
   prepared: Prepared | null
   constraints: readonly BoundConstraint[]
+  /** The model's skeleton summary and its constrained nodes, which pose mode leaves out (design「约束」). */
+  skeleton: Skeleton
+  constrained: ReadonlySet<number>
   /** Every node's rest rotation and position, to go back to. */
   rest: ReadonlyMap<Object3D, { quaternion: Quaternion; position: Vector3 }>
 }
@@ -115,7 +118,7 @@ export function posable(instance: SkeletonInstance, rig: Rig | undefined, skelet
   const mapping = mappingOf(rig, instance.nodes)
   const constraints = bindConstraints(rig?.constraints ?? [], jointParents(skeleton), (i) => instance.nodes.get(i)!, instance.root)
   const rest = new Map([...instance.nodes.values()].map((o) => [o, { quaternion: o.quaternion.clone(), position: o.position.clone() }]))
-  return { instance, mapping, prepared, constraints, rest }
+  return { instance, mapping, prepared, constraints, skeleton, constrained: new Set((rig?.constraints ?? []).map((c) => c.node)), rest }
 }
 
 /**
@@ -159,6 +162,18 @@ export function posableOf(t: SkeletonTemplate, rig: Rig | undefined, skeleton: S
   const key = rigKey(rig)
   if (!byRig.has(key)) byRig.set(key, prepareTemplate(t, rig))
   return posable(instantiate(t), rig, skeleton ?? noSkeleton, byRig.get(key)!)
+}
+
+/** The posable each drawn instance poses, by object ID (objects/SkinnedModel.tsx): what pose mode draws and picks bones on. */
+export const shownPosables = createStore<Readonly<Record<string, Posable>>>(() => ({}))
+
+/** Registers what object id is drawn with; the returned function takes it back, if it is still that one. */
+export function showPosable(id: string, p: Posable): () => void {
+  shownPosables.setState({ ...shownPosables.getState(), [id]: p }, true)
+  return () => {
+    const { [id]: now, ...rest } = shownPosables.getState()
+    if (now === p) shownPosables.setState(rest, true)
+  }
 }
 
 /** Posed geometries, held from the cache until released. */

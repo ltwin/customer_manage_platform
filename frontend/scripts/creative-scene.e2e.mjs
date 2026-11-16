@@ -10141,7 +10141,7 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   await page.locator('.cc-scene-editor').focus()
   await page.keyboard.press('Tab')
   // The wheel offers no edit mode on a body, only object and pose mode.
-  await page.locator('.cc-scene-wheel').waitFor()
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'attached' })
   assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'pose'], 'no edit mode on a body')
   await page.keyboard.press('Escape')
 
@@ -15561,6 +15561,115 @@ await check('transparent background: 4K and 8K lossless PNG with depth of field 
   } finally {
     await gpu.close()
   }
+})
+
+// --- pose mode (scene-pose-mode): SCENE_E2E_ONLY='pose-mode-wheel' runs one ------------------------------------------
+
+await check('pose-mode-wheel: held Tab pointed at 姿态模式 enters it, bones drawn; let go at the centre or tapped and Tab again changes nothing; a click picks a bone; other objects are not picked', async () => {
+  const server = new SceneServer()
+  const box = gid('posebox')
+  server.scene = {
+    ...posedScene(),
+    render: { mode: 'clay' },
+    objects: [
+      posedScene().objects[0],
+      { id: box, kind: 'primitive', name: '方块', parent_id: null, order: 2, transform: { ...identity(), position: [1.2, 0, 0] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: {} }, material_slots: {} },
+    ],
+  }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mode = () => page.locator('.cc-scene-mode').textContent().catch(() => null)
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Period')
+  await sleep(800)
+  const { x, y } = await viewportCenter(page)
+
+  // Held, pointed up, let go: pose mode, and the wheel had no edit mode.
+  await page.mouse.move(x, y)
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.down('Tab')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'attached' })
+  assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'pose'])
+  await page.mouse.move(x, y - 90, { steps: 4 })
+  assert.equal(await page.locator('.cc-scene-wheel-item[data-hover]').getAttribute('data-mode'), 'pose', 'pointing lights it')
+  await sleep(300)
+  await page.keyboard.up('Tab')
+  await waitFor(async () => /^姿态模式：素体/.test((await mode()) ?? ''), 'the status bar shows pose mode')
+  assert.equal(await page.locator('.cc-scene-wheel').count(), 0)
+  assert.equal(await page.getByRole('combobox', { name: '模式' }).inputValue(), 'pose', 'the header says so too')
+
+  // Held and let go at the centre: no switch. Tapped, it stays lit; Tab again closes it.
+  await page.mouse.move(x, y)
+  await page.keyboard.down('Tab')
+  await sleep(300)
+  await page.keyboard.up('Tab')
+  assert.equal(await page.locator('.cc-scene-wheel').count(), 0)
+  assert.match((await mode()) ?? '', /^姿态模式/)
+  await page.keyboard.press('Tab')
+  await page.locator('.cc-scene-wheel[data-phase="lit"]').waitFor({ state: 'attached' })
+  await page.keyboard.press('KeyA')
+  assert.ok(!/已选/.test(await hint()), 'an open wheel takes the other keys')
+  await page.keyboard.press('Tab')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'detached' })
+  assert.match((await mode()) ?? '', /^姿态模式/)
+
+  // A selects every bone, drawn light blue; a click on one picks it alone.
+  await page.keyboard.press('KeyA')
+  await waitFor(async () => /已选 \d+ 根骨骼/.test(await hint()), 'A selects the bones')
+  const all = Number(/已选 (\d+) 根骨骼/.exec(await hint())[1])
+  assert.ok(all >= 15, `${all} bones drawn`)
+  await sleep(300)
+  const canvas = await page.locator('.cc-scene-viewport canvas').boundingBox()
+  const png = await page.screenshot({ clip: canvas })
+  if (process.env.SCENE_E2E_SHOTS) await writeFile(`${process.env.SCENE_E2E_SHOTS}/pose-mode-bones.png`, png)
+  const blue = await page.evaluate(async (src) => {
+    const img = await new Promise((resolve) => { const i = new Image(); i.onload = () => resolve(i); i.src = src })
+    const c = document.createElement('canvas')
+    c.width = img.width
+    c.height = img.height
+    const g = c.getContext('2d')
+    g.drawImage(img, 0, 0)
+    const d = g.getImageData(0, 0, c.width, c.height).data
+    // The selected bones' light blue (lines a pixel wide, blended with what is behind), away from the edges and
+    // the axis widget's blue at the top right.
+    for (let py = 40; py < c.height - 40; py++)
+      for (let px = 40; px < c.width - 40; px++) {
+        if (px > c.width - 160 && py < 160) continue
+        const i = 4 * (py * c.width + px)
+        if (d[i + 2] > 175 && d[i + 2] - d[i] > 40 && d[i + 1] > d[i]) return { x: px * img.width / c.width, y: py * img.height / c.height }
+      }
+    return null
+  }, `data:image/png;base64,${png.toString('base64')}`)
+  assert.ok(blue, 'selected bones are drawn light blue')
+  await page.mouse.click(canvas.x + blue.x, canvas.y + blue.y)
+  await waitFor(async () => /已选 1 根骨骼/.test(await hint()), 'a click on a bone selects it alone')
+  assert.equal(await page.locator('.cc-scene-bones li').count(), 1, 'the properties list it')
+  await page.keyboard.press('KeyA')
+  await page.keyboard.press('Alt+KeyA')
+  await waitFor(async () => !/已选/.test(await hint()), 'Alt+A selects none')
+
+  // The box is not picked in pose mode.
+  const sent = server.commands.length
+  await page.getByRole('treeitem', { name: /素体/ }).waitFor()
+  await page.mouse.click(x + Math.min(240, canvas.width / 2 - 20), y)
+  assert.equal(await page.getByRole('treeitem', { name: /方块/ }).getAttribute('aria-selected'), 'false', 'the box stays unselected')
+  assert.match((await mode()) ?? '', /^姿态模式/)
+  assert.equal(server.commands.length, sent, 'selecting bones saves nothing')
+
+  // Out by the wheel; the box's wheel has edit mode, no pose mode.
+  await chooseMode(page, 'object')
+  await waitFor(async () => (await page.locator('.cc-scene-mode').count()) === 0, 'back in object mode')
+  await page.getByRole('treeitem', { name: /方块/ }).click()
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('Tab')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'attached' })
+  assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'edit'])
+  await page.keyboard.press('Escape')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+  await context.close()
 })
 
 await browser.close()

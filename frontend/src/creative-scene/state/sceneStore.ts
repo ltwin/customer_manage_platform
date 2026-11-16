@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla'
 import type { Scene } from '../api.ts'
 import type { FaceEdit } from '../faceEdit/state.ts'
 import { closedWheel, type Mode, type Wheel } from '../modes/modes.ts'
+import type { PoseMode } from '../pose/state.ts'
 import type { Context } from '../input/keymap.ts'
 import type { SceneModel } from '../models/cache.ts'
 import type { Device, DevicePreference } from '../input/navigation.ts'
@@ -60,8 +61,6 @@ export type Backend = { kind: 'webgpu' | 'webgl2'; compatibility: boolean }
 
 /** A revision from the history list, with the models its snapshot names. */
 export type Preview = { revision: string; scene: Scene; models: Record<string, SceneModel> }
-
-export type PoseMode = { objectID: string; selected: readonly string[] }
 
 export type EditorUI = {
   selection: Selection
