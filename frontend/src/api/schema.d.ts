@@ -7999,7 +7999,7 @@ export interface components {
             [key: string]: components["schemas"]["CreativeSceneBonePose"];
         };
         CreativeSceneBonePose: {
-            /** @description 单位四元数 [x, y, z, w]，长度与 1 的差 ≤ 1e-3。标准骨骼是标准空间里相对 T 姿势的旋转；node 键乘在节点的静止局部旋转之后。 */
+            /** @description 单位四元数 [x, y, z, w]，长度与 1 的差 ≤ 1e-3。标准骨骼是相对模型自身静止姿势的旋转 p_b（套用时 q_b = r_b · p_b，单位四元数即静止姿势）；node 键乘在节点的静止局部旋转之后。 */
             rotation?: number[];
             /** @description 只允许在 hips 上：骨盆相对静止位置的位移，标准空间的米，每轴 ±100。 */
             position?: number[];

@@ -17,6 +17,7 @@ import {
   type WireOp,
 } from './apply.ts'
 import { inContentUnit } from '../timeline/channels.ts'
+import { restPosition, restRotation, type PosePatch } from '../pose/stored.ts'
 
 /** A revision, "does not exist", or "whatever this local intent produces". */
 export type ExpectedRev = string | null | { after: string }
@@ -255,7 +256,25 @@ export function mergeUpdate(a: ObjectUpdate, b: ObjectUpdate): ObjectUpdate {
   const set = a.animation?.set && b.animation?.set
     ? [...a.animation.set.filter((k) => !b.animation!.set!.some((l) => l.path === k.path && l.frame === k.frame)), ...b.animation.set]
     : undefined
-  return { ...a, ...b, ...(primitive ? { primitive } : {}), ...(set ? { animation: { set } } : {}) }
+  return { ...a, ...b, ...(primitive ? { primitive } : {}), ...(set ? { animation: { set } } : {}), ...(a.pose && b.pose ? { pose: mergePosePatches(a.pose, b.pose) } : {}) }
+}
+
+/**
+ * Two pose writes as one, by bone: b's fields over a's, b's null resetting
+ * the bone, and a's null spelled out at rest so b's field lands on it.
+ */
+function mergePosePatches(a: PosePatch, b: PosePatch): PosePatch {
+  const out: PosePatch = { ...a }
+  for (const [key, later] of Object.entries(b)) {
+    const was = out[key]
+    if (later === null || was === undefined) {
+      out[key] = later
+      continue
+    }
+    const base = was ?? { rotation: [...restRotation], ...(key === 'hips' ? { position: [...restPosition] } : {}) }
+    out[key] = { ...base, ...later }
+  }
+  return out
 }
 
 const onlyUpdate = (i: Intent) =>

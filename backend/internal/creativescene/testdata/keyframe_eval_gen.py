@@ -112,7 +112,32 @@ pose_out = []
 for name, base, animation, frames in pose_cases:
     pose_out.append({"name": name, "pose": base, "animation": {p: {"keys": keys} for p, keys in animation.items()},
                      "expect": [{"frame": f, "pose": evaluate_pose(base, animation, f)} for f in frames]})
-doc = {"note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。pose_cases 是模型实例按帧求值后的姿态：骨骼通道覆盖基础姿态的同名字段。改规则时先改这里。",
-       "tolerance": 1e-9, "cases": out, "pose_cases": pose_out}
+def merge_pose(base, patch):
+    """update_objects' pose on a stored one: written bones merge by field, a
+    null one goes back to rest; the result in the stored form, keys sorted,
+    None when nothing is left."""
+    pose = {bone: dict(entry) for bone, entry in base.items()}
+    for bone, entry in patch.items():
+        if entry is None:
+            pose.pop(bone, None)
+        else:
+            pose.setdefault(bone, {}).update(entry)
+    out = normalize_pose(pose)
+    return {bone: out[bone] for bone in sorted(out)} or None
+
+store_cases = [
+    ("按字段合并，位移保留 5 位小数", {"hips": {"rotation": [0, 0.707107, 0, 0.707107]}},
+     {"hips": {"position": [0.1234567, 0, -0.0000001]}}),
+    ("null 让骨骼回到静止姿势", {"head": {"rotation": [0.258819, 0, 0, 0.965926]}, "leftHand": {"rotation": [0, 0, 0.5, 0.866025]}},
+     {"head": None}),
+    ("归一化、取 w ≥ 0、去掉静止项，键按字典序", {"spine": {"rotation": [0.1, 0, 0, 0.994987]}},
+     {"neck": {"rotation": [0, 0, 0, -1]}, "chest": {"rotation": [0, 0, -0.50025, -0.866458]}, "upperChest": {"rotation": [0, -1, 0, 0]}}),
+    ("w 为 0 时第一个非零分量取正", {}, {"node:12": {"rotation": [-0.8, 0, 0.6, 0]}, "jaw": {"rotation": [0, -0.6, 0.8, 0]}}),
+    ("全部回到静止姿势时去掉字段", {"hips": {"position": [0.1, 0, 0]}}, {"hips": {"position": [0, 0, 0]}}),
+]
+store_out = [{"name": name, "pose": base, "patch": patch, "expect": merge_pose(base, patch)} for name, base, patch in store_cases]
+
+doc = {"note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。pose_cases 是模型实例按帧求值后的姿态：骨骼通道覆盖基础姿态的同名字段。pose_store_cases 是 update_objects 的 pose 合并到已存姿态后的存储形态，两端须逐值相等（不用容差），键按字典序，null 表示没有姿态。改规则时先改这里。",
+       "tolerance": 1e-9, "cases": out, "pose_cases": pose_out, "pose_store_cases": store_out}
 json.dump(doc, open(sys.argv[1], "w"), ensure_ascii=False, indent=1)
 open(sys.argv[1], "a").write("\n")

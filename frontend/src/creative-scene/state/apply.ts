@@ -12,6 +12,7 @@ import { builtinSpec, defaultParams, topologyChanged } from '../builtins/catalog
 import { sameTransform, worldOf } from './world.ts'
 import { completeSky } from '../world/physicalSky.ts'
 import { channelOf, inContentUnit } from '../timeline/channels.ts'
+import { mergePose, normalizePose, roundedKey, withPose } from '../pose/stored.ts'
 import { cameraDefaults } from './cameraDefaults.ts'
 
 export { cameraDefaults }
@@ -57,6 +58,7 @@ export const contentKeys = [
   'light',
   'camera',
   'volume',
+  'pose',
 ] as const
 
 /** Splits an object unit name; null for any other unit. */
@@ -88,7 +90,8 @@ export function subtree(objects: readonly SceneObject[], ids: Iterable<string>):
 
 /** Fills missing primitive params and volume fields with their defaults, as the server does. */
 export function completeObject(added: SceneObject): SceneObject {
-  const o = added.animation ? withAnimation(added, added.animation) : added
+  const animated = added.animation ? withAnimation(added, added.animation) : added
+  const o = animated.pose ? withPose(animated, normalizePose(animated.pose)) : animated
   if (o.volume) return { ...o, volume: { ...volumeDefaults, ...o.volume } }
   if (!o.primitive) return o
   return {
@@ -108,11 +111,15 @@ const normalized = (q: unknown) => {
   return n > 0 ? (q as number[]).map((x) => x / n) : q
 }
 
+/** A bone key's value to the stored decimals, its sign kept (the server's roundedBoneValue). */
+const roundedBone = (v: unknown, position: boolean) =>
+  Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? roundedKey(v as number[], position) : v
+
 /**
  * o with these channels, completed as the server's completeAnimation does: a
- * key without interp takes linear, a discrete one constant, and quaternions
- * are stored normalised. Channels without keys are dropped, and an empty
- * animation is not stored.
+ * key without interp takes linear, a discrete one constant, quaternions are
+ * stored normalised and bone keys to the pose's decimals. Channels without
+ * keys are dropped, and an empty animation is not stored.
  */
 function withAnimation(o: SceneObject, channels: Animation): SceneObject {
   const animation: Animation = {}
@@ -120,11 +127,14 @@ function withAnimation(o: SceneObject, channels: Animation): SceneObject {
     if (!ch.keys.length) continue
     const spec = channelOf(path, o.kind)
     animation[path] = {
-      keys: ch.keys.map((k) => ({
-        ...k,
-        interp: k.interp ?? (spec?.sample === 'discrete' ? 'constant' : 'linear'),
-        ...(spec?.sample === 'quaternion' ? { value: normalized(k.value) } : {}),
-      })),
+      keys: ch.keys.map((k) => {
+        const value = spec?.sample === 'quaternion' ? normalized(k.value) : k.value
+        return {
+          ...k,
+          interp: k.interp ?? (spec?.sample === 'discrete' ? 'constant' : 'linear'),
+          ...(spec?.sample === 'quaternion' || spec?.rig ? { value: spec.rig ? roundedBone(value, spec.sample === 'vector') : value } : {}),
+        }
+      }),
     }
   }
   const { animation: _, ...rest } = o
@@ -289,7 +299,8 @@ export function updateObject(o: SceneObject, u: ObjectUpdate, areaScale: { befor
   if (u.light && o.light) next.light = mergeLight(o.light, u.light, areaScale.before, areaScale.after) ?? o.light
   if (u.camera && o.camera) next.camera = { ...cameraDefaults, ...o.camera, ...u.camera }
   if (u.volume && o.volume) next.volume = mergeVolume(o.volume, u.volume)
-  return u.animation ? patchAnimation(next, u.animation) : next
+  const merged = u.pose && o.kind === 'model_instance' ? withPose(next, mergePose(o.pose, u.pose)) : next
+  return u.animation ? patchAnimation(merged, u.animation) : merged
 }
 
 export function applyOp(state: SceneState, op: WireOp): SceneState {
@@ -498,6 +509,14 @@ function changedPart(o: SceneObject, u: ObjectUpdate): ObjectUpdate | null {
     }
   }
   // An animation patch stays whole: its clear, delete and set read as one.
+  // Only the bones that would change, each as written: the pose merges by bone.
+  if (u.pose && o.kind === 'model_instance') {
+    const pose = Object.fromEntries(Object.entries(u.pose).filter(([key, b]) => !sameValue(mergePose(o.pose, { [key]: b })?.[key], o.pose?.[key])))
+    if (Object.keys(pose).length) {
+      out.pose = pose
+      any = true
+    }
+  }
   if (u.animation && !sameValue(patchAnimation(o, u.animation).animation, o.animation)) {
     out.animation = u.animation
     any = true

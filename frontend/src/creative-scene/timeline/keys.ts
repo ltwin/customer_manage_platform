@@ -9,12 +9,22 @@ import type {
 } from "../api.ts";
 import {
   baseValue,
+  bonePath,
   channelOf,
-  channelPaths,
   inContentUnit,
+  objectPaths,
+  poseChannel,
   withBaseValue,
   type ChannelSpec,
 } from "./channels.ts";
+import {
+  canonicalQuaternion,
+  restPosition,
+  restRotation,
+  roundedKey,
+  type BonePose,
+  type PosePatch,
+} from "../pose/stored.ts";
 import {
   evaluateObject,
   sampleKeys,
@@ -106,7 +116,35 @@ function baseFields(o: SceneObject, next: SceneObject): Partial<ObjectUpdate> {
     ),
   );
   if (Object.keys(camera).length) out.camera = camera;
+  const pose = posePatch(o, next);
+  if (pose) out.pose = pose;
   return out;
+}
+
+/**
+ * The bones of next's pose that differ from o's, as update_objects merges
+ * them: a bone gone written null, a field gone written at rest.
+ */
+function posePatch(o: SceneObject, next: SceneObject): PosePatch | undefined {
+  const out: PosePatch = {};
+  const keys = new Set([
+    ...Object.keys(o.pose ?? {}),
+    ...Object.keys(next.pose ?? {}),
+  ]);
+  for (const key of [...keys].sort()) {
+    const was = o.pose?.[key];
+    const now = next.pose?.[key];
+    if (JSON.stringify(was) === JSON.stringify(now)) continue;
+    if (!now) {
+      out[key] = null;
+      continue;
+    }
+    const b: BonePose = { ...now };
+    if (was?.rotation && !now.rotation) b.rotation = [...restRotation];
+    if (was?.position && !now.position) b.position = [...restPosition];
+    out[key] = b;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** A value written at frame, and the value from before the change for a property without a channel yet. */
@@ -318,19 +356,48 @@ function without(
   return Object.keys(left).length ? { ...rest, [id]: left } : rest;
 }
 
+/** The bone values u's pose writes, by path: a null bone back at rest. */
+function poseWrites(u: ObjectUpdate): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  for (const [key, b] of Object.entries(u.pose ?? {})) {
+    if (b === null || b.rotation)
+      out.set(poseChannel(key), b?.rotation ?? [...restRotation]);
+    if (key === "hips" && (b === null || b.position))
+      out.set(poseChannel(key, true), b?.position ?? [...restPosition]);
+  }
+  return out;
+}
+
+/** A bone value as the pose would store it, for comparing with what an object shows. */
+function storedBoneValue(path: string, value: number[]): number[] {
+  return bonePath(path)?.position
+    ? roundedKey(value, true)
+    : canonicalQuaternion(value);
+}
+
 /** The keyable values u writes that differ from what shown shows. */
 function written(shown: SceneObject, u: ObjectUpdate): Map<string, unknown> {
   const out = new Map<string, unknown>();
-  for (const path of channelPaths(shown.kind)) {
+  const bones = poseWrites(u);
+  const paths = new Set([...objectPaths(shown), ...bones.keys()]);
+  for (const path of paths) {
+    if (!channelOf(path, shown.kind)) continue;
     const [head, field] = path.split(".");
+    const bone = bones.get(path);
     const value =
-      head === "transform"
-        ? u.transform?.[field as keyof NonNullable<ObjectUpdate["transform"]>]
-        : head === "visible"
-          ? u.visible
-          : u.camera?.[field as keyof NonNullable<ObjectUpdate["camera"]>];
-    if (value !== undefined && !same(value, baseValue(shown, path)))
-      out.set(path, value);
+      head === "pose"
+        ? bone
+        : head === "transform"
+          ? u.transform?.[
+              field as keyof NonNullable<ObjectUpdate["transform"]>
+            ]
+          : head === "visible"
+            ? u.visible
+            : u.camera?.[field as keyof NonNullable<ObjectUpdate["camera"]>];
+    if (value === undefined) continue;
+    const shownValue = baseValue(shown, path);
+    const now = bone ? storedBoneValue(path, bone) : value;
+    if (!same(now, shownValue)) out.set(path, value);
   }
   return out;
 }
@@ -354,6 +421,8 @@ function withBase(
     const { transform: _, ...rest } = u;
     return same(transform, o.transform) ? rest : { ...rest, transform };
   }
+  const bone = bonePath(path);
+  if (bone) return withBaseBone(u, o, bone.key, bone.position, value);
   const camera: Record<string, unknown> = { ...u.camera };
   delete camera[field];
   const { camera: _, ...rest } = u;
@@ -361,6 +430,37 @@ function withBase(
     ? camera
     : { ...camera, [field]: value };
   return Object.keys(keep).length ? { ...rest, camera: keep } : rest;
+}
+
+/**
+ * withBase for one bone's field: a null bone is first spelled out at rest,
+ * so its other field keeps what it wrote.
+ */
+function withBaseBone(
+  u: ObjectUpdate,
+  o: SceneObject,
+  key: string,
+  position: boolean,
+  value: unknown,
+): ObjectUpdate {
+  const field = position ? "position" : "rotation";
+  const written = u.pose?.[key];
+  const b: BonePose =
+    written === null
+      ? {
+          rotation: [...restRotation],
+          ...(key === "hips" ? { position: [...restPosition] } : {}),
+        }
+      : { ...written };
+  delete b[field];
+  const path = poseChannel(key, position);
+  if (!same(storedBoneValue(path, value as number[]), baseValue(o, path)))
+    b[field] = value as number[];
+  const { [key]: _, ...others } = u.pose ?? {};
+  const pose: PosePatch =
+    b.rotation || b.position ? { ...others, [key]: b } : others;
+  const { pose: __, ...rest } = u;
+  return Object.keys(pose).length ? { ...rest, pose } : rest;
 }
 
 /**
@@ -399,6 +499,10 @@ export function routeEdit(
         for (const path of transformPaths)
           if (o.animation?.[path])
             next = withBase(next, o, path, baseValue(o, path));
+      // So are the bones with channels.
+      for (const path of poseWrites(u).keys())
+        if (o.animation?.[path])
+          next = withBase(next, o, path, baseValue(o, path));
       const set: NonNullable<AnimationPatch["set"]> = [];
       for (const [path, value] of written(shown, u)) {
         const keyed = !!o.animation?.[path];

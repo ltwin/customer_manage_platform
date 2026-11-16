@@ -41,6 +41,31 @@ func TestPoseVectors(t *testing.T) {
 	}
 }
 
+// The shared vectors' pose_store_cases: a pose merged as update_objects
+// does, in the stored form the editor's projection must equal value for
+// value (data: 场景文档「姿态」).
+func TestPoseStoreVectors(t *testing.T) {
+	var doc struct {
+		Cases []struct {
+			Name   string    `json:"name"`
+			Pose   Pose      `json:"pose"`
+			Patch  posePatch `json:"patch"`
+			Expect Pose      `json:"expect"`
+		} `json:"pose_store_cases"`
+	}
+	readJSON(t, "keyframe_eval.json", &doc)
+	if len(doc.Cases) == 0 {
+		t.Fatal("no store cases")
+	}
+	for _, c := range doc.Cases {
+		got, _ := json.Marshal(mergePose(c.Pose, c.Patch))
+		want, _ := json.Marshal(c.Expect)
+		if string(got) != string(want) {
+			t.Errorf("%s: got %s, want %s", c.Name, got, want)
+		}
+	}
+}
+
 func samePose(a, b Pose, tol float64) bool {
 	near := func(x, y []float64) bool {
 		if len(x) != len(y) {
