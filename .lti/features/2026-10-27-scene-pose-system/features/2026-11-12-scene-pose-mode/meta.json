@@ -1,6 +1,6 @@
 {
   "uid": "b74f9e10-ec62-43c4-8f75-b94958e52d46",
-  "revision": 8,
+  "revision": 9,
   "id": "scene-pose-mode",
   "kind": "feature",
   "assurance": "governed",
@@ -51,7 +51,7 @@
   },
   "state": "in-progress",
   "createdAt": "2026-11-12T11:34:31.058Z",
-  "updatedAt": "2026-11-13T09:46:34.997Z",
+  "updatedAt": "2026-11-16T03:46:56.538Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -59,7 +59,18 @@
       "broad-impact"
     ]
   },
-  "approvals": {},
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-11-16T03:46:56.058Z",
+      "contentHash": "5ce148f3392e4ada"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-11-16T03:46:56.058Z",
+      "contentHash": "6d2487c452fd279f"
+    }
+  },
   "approvalHistory": [
     {
       "by": "samson",
