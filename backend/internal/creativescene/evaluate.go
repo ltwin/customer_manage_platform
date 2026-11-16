@@ -40,6 +40,9 @@ func EvaluateAt(s Scene, frame int) Scene {
 			// not expected; the base value then stands.
 			_ = setSample(spec.field(o), spec.sample, ch.Keys, frame)
 		}
+		// In the stored form, so a bone keyed at rest reads, and
+		// fingerprints, as one without a pose (Epic revision v12).
+		o.Pose = normalizePose(o.Pose)
 	}
 	return s
 }

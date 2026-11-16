@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
@@ -269,5 +270,80 @@ func TestPoseNodeKeysEndWithTheSkeleton(t *testing.T) {
 	}
 	if got := readScene(t, f.a, doc).object(t, her).Pose; len(got) != 1 || got["leftUpperArm"].Rotation == nil {
 		t.Fatalf("pose after the swap %+v", got)
+	}
+}
+
+// AC-14: the assistant writes a pose like any other property, at a shot or
+// for every shot; AC-6: the rest keys S1 puts at the other shots leave their
+// fingerprints as they were.
+func TestAssistantPoses(t *testing.T) {
+	useTestBodies(t)
+	f := setup(t)
+	doc := createScene(t, f.a)
+	cam, her := objectID(1), objectID(2)
+	addObjects(t, f.a, doc, camera(cam, 1), body(her, 2, testFemale))
+	a := shotAgent{t: t, scope: f.a, doc: doc}
+	res := a.mustEdit("", addShot("回头", cam), addShot("拔剑", cam), addShot("收剑", cam))
+	one, two, three := res.AddedShots[0], res.AddedShots[1], res.AddedShots[2]
+	frames := map[string]int{}
+	for _, m := range readScene(t, f.a, doc).Scene.Timeline.Markers {
+		frames[m.ID] = m.Frame
+	}
+	poseAt := func(shot string) creativescene.Pose {
+		t.Helper()
+		s := readScene(t, f.a, doc).Scene
+		for _, o := range creativescene.EvaluateAt(s, frames[shot]).Objects {
+			if o.ID == her {
+				return o.Pose
+			}
+		}
+		t.Fatal("no body")
+		return nil
+	}
+	print := func(shot string) string {
+		t.Helper()
+		fp, ok := creativescene.Fingerprint(creativescene.EvaluateAt(readScene(t, f.a, doc).Scene, frames[shot]), cam, creativescene.PassLit)
+		if !ok {
+			t.Fatal("no camera")
+		}
+		return fp
+	}
+	beforeOne, beforeThree := print(one), print(three)
+
+	raised := []float64{0, 0, 0.5, 0.866025}
+	a.mustEdit(two, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": raised}}}}})
+	if got := poseAt(two)["leftUpperArm"].Rotation; !reflect.DeepEqual(got, raised) {
+		t.Fatalf("shot 2 arm %v", got)
+	}
+	if poseAt(one) != nil || poseAt(three) != nil {
+		t.Fatalf("other shots posed: %v %v", poseAt(one), poseAt(three))
+	}
+	if stored := readScene(t, f.a, doc).object(t, her); stored.Pose != nil || len(stored.Animation["pose.leftUpperArm.rotation"].Keys) != 3 {
+		t.Fatalf("stored %+v %+v", stored.Pose, stored.Animation)
+	}
+	if print(one) != beforeOne || print(three) != beforeThree {
+		t.Fatal("the rest keys at shots 1 and 3 changed their fingerprints")
+	}
+
+	// Without a shot the pose is every shot's; a keyed bone is refused there.
+	tilted := []float64{0.258819, 0, 0, 0.965926}
+	a.mustEdit("", op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"head": map[string]any{"rotation": tilted}}}}})
+	for _, shot := range []string{one, two, three} {
+		if got := poseAt(shot)["head"].Rotation; !reflect.DeepEqual(got, tilted) {
+			t.Fatalf("head at %s: %v", shot, got)
+		}
+	}
+	if _, err := a.edit("", op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": tilted}}}}}); !errors.Is(err, creativeops.ErrValidation) || !strings.Contains(publicMessage(err), "pose.leftUpperArm.rotation") {
+		t.Fatalf("base write to a keyed bone: %v", err)
+	}
+
+	// Cleared with the pose to stay in (S5), every shot shows shot 2's arm.
+	a.mustEdit("", op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her,
+		"pose":      map[string]any{"leftUpperArm": map[string]any{"rotation": raised}},
+		"animation": map[string]any{"clear": []any{"pose.leftUpperArm.rotation"}}}}})
+	for _, shot := range []string{one, two, three} {
+		if got := poseAt(shot)["leftUpperArm"].Rotation; !reflect.DeepEqual(got, raised) {
+			t.Fatalf("arm at %s after the clear: %v", shot, got)
+		}
 	}
 }

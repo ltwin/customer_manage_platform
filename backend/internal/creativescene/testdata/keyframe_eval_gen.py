@@ -58,22 +58,55 @@ for name, kind, keys, frames in cases:
     out.append({"name": name, "kind": kind, "keys": keys,
                 "expect": [{"frame": f, "value": sample(kind, keys, f)} for f in frames]})
 
+def rounded(x, scale):
+    """Rounds half away from zero, as Go's math.Round; never -0."""
+    r = math.copysign(math.floor(abs(x) * scale + 0.5), x) / scale
+    return r + 0.0 if r != 0 else 0.0
+
+def normalize_pose(pose):
+    """The stored form (data: 场景文档「姿态」): unit quaternions to 6 decimals
+    on the half with w > 0 (or, when w is 0, the first non-zero of x, y, z
+    positive), offsets to 5, whatever is at rest left out."""
+    out = {}
+    for bone, entry in pose.items():
+        e = {}
+        if "rotation" in entry:
+            q = entry["rotation"]
+            n = math.sqrt(sum(c * c for c in q))
+            q = [rounded(c / n, 1e6) for c in q]
+            lead = next((c for c in (q[3], q[0], q[1], q[2]) if c != 0), 0)
+            if lead < 0:
+                q = [0.0 if c == 0 else -c for c in q]
+            if q != [0, 0, 0, 1]:
+                e["rotation"] = q
+        if "position" in entry:
+            v = [rounded(c, 1e5) for c in entry["position"]]
+            if any(c != 0 for c in v):
+                e["position"] = v
+        if e:
+            out[bone] = e
+    return out
+
 def evaluate_pose(base, animation, frame):
     """A model instance's pose at frame: each bone channel's value over the
-    base pose's field, rest where neither has one (scene-pose-system 子项 4)."""
+    base pose's field, rest where neither has one, then put in the stored
+    form so a bone keyed at rest reads as one without a pose
+    (scene-pose-system 子项 4, Epic 修订 v12)."""
     pose = {bone: dict(entry) for bone, entry in base.items()}
     for path in sorted(animation):
         bone, field = path[len("pose."):].rsplit(".", 1)
         value = sample("vector" if field == "position" else "quaternion", animation[path], frame)
         if value is not None:
             pose.setdefault(bone, {})[field] = value
-    return pose
+    return normalize_pose(pose)
 
 pose_cases = [
     ("骨骼旋转通道球面插值", {}, {"pose.leftUpperArm.rotation": [k(0, [0, 0, 0, 1]), k(10, [0, 0, h, h])]}, [0, 5, 10]),
     ("hips 只有位移通道", {"hips": {"rotation": [0, h, 0, h]}}, {"pose.hips.position": [k(0, [0, 0, 0]), k(4, [0.4, -0.2, 0])]}, [2, 4]),
-    ("基础姿态与通道混合", {"head": {"rotation": [h, 0, 0, h]}, "node:5": {"rotation": [0, 0, h, h]}},
+    ("基础姿态与通道混合", {"head": {"rotation": [0.707107, 0, 0, 0.707107]}, "node:5": {"rotation": [0, 0, 0.707107, 0.707107]}},
      {"pose.node:5.rotation": [k(0, [0, 0, 0, 1], "constant"), k(6, [0, 1, 0, 0])], "pose.leftHand.rotation": [k(3, [0, 0, h, h])]}, [0, 5, 6]),
+    ("静止关键帧与没有姿态等价，求值结果取 w ≥ 0", {}, {"pose.head.rotation": [k(0, [0, 0, 0, 1]), k(10, [0, 0, 0, -1])],
+     "pose.leftHand.rotation": [k(0, [0, 0, -h, -h])], "pose.hips.position": [k(0, [0.0000001, 0, 0])]}, [0, 5, 10]),
 ]
 pose_out = []
 for name, base, animation, frames in pose_cases:

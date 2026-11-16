@@ -38,7 +38,10 @@ func sceneEditOperation() *schema.ParameterInfo {
 			"material_slots": object(nil), "primitive": primitive,
 		}
 	}
+	pose := object(nil)
+	pose.Desc = "姿态（只限带骨骼的 model_instance）：骨骼 → {rotation?[4], position?[3]}，null 回到静止。update_objects 按骨骼合并"
 	add, update := placement(), placement()
+	add["pose"], update["pose"] = pose, pose
 	add["id"] = &schema.ParameterInfo{Type: schema.String, Desc: "省略则由服务端分配"}
 	add["kind"] = &schema.ParameterInfo{Type: schema.String, Required: true, Enum: []string{"primitive", "light", "camera", "group", "model_instance", "volume"}}
 	add["parent_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "分组 ID，根级省略"}
