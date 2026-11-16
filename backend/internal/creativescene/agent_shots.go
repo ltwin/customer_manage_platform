@@ -644,8 +644,8 @@ func writtenChannels(u objectUpdate) map[string]json.RawMessage {
 func poseChannels(p posePatch) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 	for bone, b := range p {
-		switch {
-		case b == nil:
+		switch b {
+		case nil:
 			out[posePrefix+bone+".rotation"] = mustJSON([]float64{0, 0, 0, 1})
 			if bone == hipsBone {
 				out[posePrefix+bone+".position"] = mustJSON([]float64{0, 0, 0})

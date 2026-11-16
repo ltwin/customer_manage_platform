@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -345,5 +346,64 @@ func TestAssistantPoses(t *testing.T) {
 		if got := poseAt(shot)["leftUpperArm"].Rotation; !reflect.DeepEqual(got, raised) {
 			t.Fatalf("arm at %s after the clear: %v", shot, got)
 		}
+	}
+}
+
+// AC-13: read_scene shows a model instance's pose, the base one without a
+// shot and the one the shot shows with it; its bone channels are among the
+// animated properties.
+func TestAssistantReadsPoses(t *testing.T) {
+	useTestBodies(t)
+	f := setup(t)
+	doc := createScene(t, f.a)
+	cam, her := objectID(1), objectID(2)
+	tilted := []float64{0.258819, 0, 0, 0.965926}
+	addObjects(t, f.a, doc, camera(cam, 1), posedBody(her, 2, map[string]any{"head": map[string]any{"rotation": tilted}}))
+	a := shotAgent{t: t, scope: f.a, doc: doc}
+	res := a.mustEdit("", addShot("回头", cam), addShot("拔剑", cam))
+	one, two := res.AddedShots[0], res.AddedShots[1]
+	raised := []float64{0, 0, 0.5, 0.866025}
+	a.mustEdit(two, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": raised}}}}})
+
+	base := a.object("", her)
+	if !reflect.DeepEqual(base.Pose, creativescene.Pose{"head": {Rotation: tilted}}) {
+		t.Fatalf("base pose %+v", base.Pose)
+	}
+	if !slices.Contains(base.Animated, "pose.leftUpperArm.rotation") {
+		t.Fatalf("animated %v", base.Animated)
+	}
+	if got := a.object(two, her).Pose; !reflect.DeepEqual(got, creativescene.Pose{"head": {Rotation: tilted}, "leftUpperArm": {Rotation: raised}}) {
+		t.Fatalf("pose at shot 2 %+v", got)
+	}
+	if got := a.object(one, her).Pose; !reflect.DeepEqual(got, creativescene.Pose{"head": {Rotation: tilted}}) {
+		t.Fatalf("pose at shot 1 %+v", got)
+	}
+}
+
+// The assistant's model change drops the pose the new model cannot hold, as
+// the editor's does, and the result says what went (Epic 修订 v11).
+func TestAssistantSwapDropsPose(t *testing.T) {
+	useTestBodies(t)
+	f := setup(t)
+	doc := createScene(t, f.a)
+	her, pillar := objectID(1), objectID(2)
+	addObjects(t, f.a, doc, posedBody(her, 1, map[string]any{"leftUpperArm": map[string]any{"rotation": []float64{0, 0, 0.5, 0.866025}}}))
+	placed := newPillar(t, f, doc, pillar, 2)
+	a := shotAgent{t: t, scope: f.a, doc: doc}
+
+	// Between the bodies nothing goes.
+	if res := a.mustEdit("", swapModel(her, map[string]any{"builtin": testMale})); res.PosesCleared != nil {
+		t.Fatalf("body to body cleared %+v", res.PosesCleared)
+	}
+	res := a.mustEdit("", swapModel(her, map[string]any{"content_revision_id": placed.ContentRevisionID}))
+	if want := []creativescene.PoseConflict{{ObjectID: her, Key: "leftUpperArm"}}; !reflect.DeepEqual(res.PosesCleared, want) {
+		t.Fatalf("poses cleared %+v", res.PosesCleared)
+	}
+	if got := readScene(t, f.a, doc).object(t, her); got.Pose != nil || got.Model.ContentRevisionID != placed.ContentRevisionID {
+		t.Fatalf("after the swap %+v", got)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil || !strings.Contains(string(raw), `"poses_cleared":[{"object_id":"`+her+`","key":"leftUpperArm"}]`) {
+		t.Fatalf("result %s: %v", raw, err)
 	}
 }

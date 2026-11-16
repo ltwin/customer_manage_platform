@@ -145,15 +145,8 @@ func (env *opEnv) resolve(m *ModelRef) error {
 func (env *opEnv) finish(s Scene) (map[string]json.RawMessage, error) {
 	out := map[string]json.RawMessage{}
 	if len(env.posesCleared) > 0 {
-		type cleared struct {
-			ObjectID string `json:"object_id"`
-			Key      string `json:"key"`
-		}
-		list := make([]cleared, 0, len(env.posesCleared))
-		for _, c := range env.posesCleared {
-			list = append(list, cleared{c.ObjectID, c.Key})
-		}
-		slices.SortStableFunc(list, func(a, b cleared) int {
+		list := slices.Clone(env.posesCleared)
+		slices.SortStableFunc(list, func(a, b PoseConflict) int {
 			return cmp.Or(strings.Compare(a.ObjectID, b.ObjectID), strings.Compare(a.Key, b.Key))
 		})
 		raw, err := json.Marshal(list)

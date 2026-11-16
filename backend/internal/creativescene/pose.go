@@ -2,6 +2,7 @@ package creativescene
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -227,8 +228,8 @@ func allFinite(v []float64) bool {
 // PoseConflict is a pose key, or a bone channel's path, that an instance's
 // model cannot take.
 type PoseConflict struct {
-	ObjectID string
-	Key      string
+	ObjectID string `json:"object_id"`
+	Key      string `json:"key"`
 }
 
 // PoseIncompatibleError is a batch that leaves a model instance with pose
@@ -452,4 +453,28 @@ func conflictField(ops []sceneOp, c PoseConflict) string {
 		return swap
 	}
 	return write
+}
+
+// withDropIncompatiblePose has every set_instance_model the assistant sends drop
+// the pose the new model cannot hold, as the editor's do (scene-pose-mode
+// design「助手换模型」): the receipt's poses_cleared says what went, for the
+// assistant to pass on. An operation that says otherwise is left as it is.
+func withDropIncompatiblePose(ops []json.RawMessage) ([]json.RawMessage, error) {
+	out := slices.Clone(ops)
+	for i, raw := range ops {
+		var op map[string]json.RawMessage
+		var name string
+		if json.Unmarshal(raw, &op) != nil || json.Unmarshal(op["op"], &name) != nil || name != "set_instance_model" {
+			continue
+		}
+		if _, set := op["drop_incompatible_pose"]; set {
+			continue
+		}
+		op["drop_incompatible_pose"] = json.RawMessage("true")
+		var err error
+		if out[i], err = json.Marshal(op); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

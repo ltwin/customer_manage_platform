@@ -152,6 +152,7 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"姿态 pose（带骨骼的模型实例，含素体）：键是标准人形骨骼名（hips、spine、chest、upperChest、neck、head、left/right 的 Shoulder、UpperArm、LowerArm、Hand、UpperLeg、LowerLeg、Foot、Toes 及手指），没有人形映射的骨架用 node:<节点下标>；" +
 				"rotation 是标准空间（Y 上，角色面朝 +Z，左手边 +X）里相对这个模型静止姿势的单位四元数 [x,y,z,w]，[0,0,0,1] 即静止；position 只用于 hips，是骨盆位移（米）；null 让这根骨骼回到静止。" +
 				"带 shot 时写到的骨骼只改这个分镜；清除骨骼通道（路径 pose.<骨骼>.rotation、pose.hips.position）时在同一项写上要停在的 pose，画面不跳。" +
+				"read_scene 的 pose 不带 shot 是基础姿态，带 shot 是该分镜的姿态。set_instance_model 换成接不住原姿态的模型时去掉接不住的骨骼和通道，结果 poses_cleared 列出 {object_id, key}，有就告诉创作者（可撤销找回）。" +
 				"摆好摄像机后先用 render_view 按摄像机回看确认构图，再用 export_shots 导出。新模型用 write_model。基础体（原点在底面中心）：" + creativescene.BuiltinCatalog(),
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"document_id":       doc,
