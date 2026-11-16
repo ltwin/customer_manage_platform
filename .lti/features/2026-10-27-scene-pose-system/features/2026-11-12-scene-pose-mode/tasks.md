@@ -7,7 +7,7 @@
 - [x] 1.3 骨骼通道：`channels.json` 三行路径模板与 `rig` 列（`Makefile` 复制到前端），`channelOf` 按模板解析、`loadChannels` 一致性检查、`validateAnimation` 只许 `model_instance`；`keyframe_eval_gen.py` 加骨骼用例并再生成向量；`EvaluateAt` 克隆 `Pose` 并写入通道值；`fingerprint.go` 计入求值后的 `Pose`（省略空值，已有场景指纹不变的测试，AC-12）。先写测试，Go 读共用向量全绿
 - [x] 1.4 `checkPoses` 与 `type.go:sceneType.Apply`：只查这批改到的实例，在命令事务里一次读新旧模型（含内置模型），按 design 的判定表（无骨架、非人形、关节不在骨架、指纹变化）返回 400 `validation_failed` 与最多 50 条 `details.incompatible`（OpenAPI 与 HTTP 映射）；`set_instance_model` 的 `drop_incompatible_pose` 去掉不兼容的内容并在回执列出 `poses_cleared`（Epic 修订 v11）。先写测试：男女素体互换通过（AC-9）、换到无骨架模型不带开关时 400 并指出字段、带开关时通过并列出去掉的内容、指纹不同时只去掉 `node:` 键
 
-- [ ] 1.5 方案评审补充（Epic 修订 v12）：`EvaluateAt` 求值后按存储规则规范化姿态，分镜补静止关键帧后其他分镜指纹不变；`AgentEditInTx` 拒绝直接写 `pose`，清除骨骼通道时在同一更新项补上取值分镜的 `pose`（S5），没指定分镜报错；`creativeagent/scene_tools.go` 说明。先写测试
+- [ ] 1.5 方案评审补充（Epic 修订 v12）：`EvaluateAt` 求值后按存储规则规范化姿态，分镜补静止关键帧后其他分镜指纹不变；助手写姿态（owner 2026-11-15 开放）：工具 schema 加 `pose`，`writtenChannels` 列出骨骼路径，指定分镜时 `keyAtShot` 按 S1 打帧、不指定时改基础姿态（有通道时报错）；清除骨骼通道时在同一更新项补上取值分镜的 `pose`（S5），没指定分镜报错；`creativeagent/scene_tools.go` 说明。先写测试
 
 ## 2. 前端：数据、求值与渲染
 

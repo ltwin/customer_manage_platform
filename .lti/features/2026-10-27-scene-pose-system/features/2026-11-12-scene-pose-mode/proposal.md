@@ -40,14 +40,14 @@ Epic `scene-pose-system` 的目标是「姿态可以精准编辑、跨角色复�
   - 每批命令应用后检查换模型带来的不兼容；`set_instance_model` 带 `drop_incompatible_pose` 时去掉不兼容的部分。
   - Go 求值器支持骨骼路径；渲染指纹按求值后的 `pose` 计入。
 - **换模型**：带骨骼的角色在属性栏可以「替换模型」，从资产库选内置素体或导入的模型。男、女素体互换时姿态保留。换成没有人形映射或骨架不同的模型时，换模型的命令带上 `drop_incompatible_pose`，由服务端在同一个操作里去掉不兼容的姿态并列出，编辑器据此提示（Epic 修订 v11）。
-- **助手**：`read_scene` 返回姿态和骨骼通道；写姿态留给子项 6，在那之前工具层对骨骼通道只支持清除动画。
+- **助手**：`read_scene` 返回姿态和骨骼通道；`edit_scene` 可以直接写 `pose`（owner 2026-11-15 开放），规则与其他属性相同：不指定分镜改基础姿态，指定分镜写进这一帧的关键帧。按关节语义摆出好姿态、参考姿态库、回看自检留给子项 6。
 - **交付的契约**（`epic bind --deliver`）：`data: 场景时间线`、`api: 场景时间线命令`、`data: 场景文档`、`glossary: 姿态`、`api: 场景模型命令`（修订 v11）。
 
 不做：
 
 - 脊柱等多段 IK；
 - 姿态库（子项 5）；
-- 助手摆姿态（子项 6）；
+- 助手按关节语义摆姿态、参考姿态库与回看自检（子项 6；本次只开放直接写 `pose`）；
 - 动画播放和曲线编辑；
 - 手腕大角度扭转的优化（Epic 未决事项「后续」）。
 
@@ -94,6 +94,7 @@ Epic `scene-pose-system` 的目标是「姿态可以精准编辑、跨角色复�
 - **AC-11 非人形骨架**：WHEN 在按非人形骨架导入的 RobotExpressive 上进姿态模式，THEN 可以选中并用 R 旋转它的骨骼，姿态按节点存储；没有 IK 和镜像粘贴。
 - **AC-12 旧场景不变**：GIVEN 本次上线前建的场景，WHEN 打开它，THEN 画面和导出图的过时状态都不变（Epic A8）。
 - **AC-13 助手读取**：WHEN 助手 `read_scene` 一个有姿态的场景，THEN 能看到各角色的姿态和骨骼通道；WHEN 指定分镜读取，THEN 姿态是这一帧的求值结果。
+- **AC-14 助手写姿态**：WHEN 助手不指定分镜给女素体写 `pose`，THEN 所有分镜都变；WHEN 指定分镜 2 写抬臂，THEN 只有分镜 2 抬臂，分镜 1、3 不变；WHEN 指定分镜清除抬臂的骨骼通道，THEN 各分镜都停在这个分镜的姿态，画面不跳。
 
 ## Impact
 
@@ -106,7 +107,7 @@ Epic `scene-pose-system` 的目标是「姿态可以精准编辑、跨角色复�
   - 状态投影：`state/apply.ts`；
   - 面编辑的入口改为从轮盘进入。
 - **后端** `backend/internal/creativescene`：`pose` 字段与骨骼通道的校验；兼容检查；求值器的骨骼路径；指纹。
-- **助手** `backend/internal/creativeagent`：`read_scene` 的姿态输出、骨骼通道只能清除。
+- **助手** `backend/internal/creativeagent`：`read_scene` 的姿态输出；`edit_scene` 写 `pose` 与按分镜展开；清除骨骼通道按 S5。
 - **契约**：`data: 场景时间线`、`api: 场景时间线命令`、`data: 场景文档`、`glossary: 姿态`（Epic v9），`api: 场景模型命令`（Epic v11），OpenAPI 加 `pose` 与 `drop_incompatible_pose`。
 - **规格** `creative/scene`：
   - 新增「姿态模式」；

@@ -20,7 +20,7 @@
   - 前后端求值、渲染指纹、拖动时的追踪层；
   - 服务端校验与兼容检查；
   - 助手读取姿态。
-- **不在本次**：姿态库和跨角色套用（子项 5）、助手写姿态（子项 6）。
+- **不在本次**：姿态库和跨角色套用（子项 5）、助手按关节语义摆姿态与回看自检（子项 6；本次只开放直接写 `pose`，owner 2026-11-15）。
 
 ## 领域模型与业务规则
 
@@ -79,7 +79,7 @@
 | `render/trace/` | 段的原地 refit（原始精度和代理）；拖动期间剔除；松手后重建 | 姿态 |
 | `state/` | `pose` 字段的投影、合并、撤销补丁 | — |
 | Go `creativescene` | `pose` 与骨骼通道的校验、规范化、合并；兼容检查；求值；指纹；恢复 | 换算（只在 TS） |
-| Go `creativeagent` / `creativescene/agent.go` | `read_scene` 返回姿态；助手换模型时由工具层写出清除 | 助手写姿态（子项 6） |
+| Go `creativeagent` / `creativescene/agent.go` | `read_scene` 返回姿态；`edit_scene` 写 `pose` 与按分镜展开；助手换模型时带上开关 | 按关节语义摆姿态（子项 6） |
 
 ### 主流程：一次 FK 旋转（没有通道的骨骼）
 
@@ -374,10 +374,14 @@ stateDiagram-v2
   - 指定分镜时这个场景是求值后的结果（`sceneAtShot`），所以姿态就是这一帧的值。
   - `Animated` 已经列出通道路径，骨骼通道自然包含在内。
   - 姿态计入 `fit` 的预算：一个角色最多约 60 个键，约 3 KB；超出预算时按现有的收窄规则省略。
-- **写入**（方案评审：写入边界和 S5 都在运行时保证，不只靠 schema）：
-  - 工具层 schema（`creativeagent/scene_tool_schema.go`）不加 `pose`。`AgentEditInTx` 遇到 `add_objects` 或 `update_objects` 带 `pose` 时直接拒绝，提示「摆姿态还不支持」。
+- **写入**（owner 2026-11-15：现在就开放写姿态，子项 6 再优化）：
+  - 工具层 schema（`creativeagent/scene_tool_schema.go`）的 `add_objects`、`update_objects` 加 `pose`，外形同场景命令：标准骨骼名或 `node:<下标>` → `{rotation, position}`，`null` 回到静止。
+  - 分镜语义沿用现有的展开（`agent_shots.go`）：`writtenChannels` 把 `pose` 里写到的每根骨骼列成路径 `pose.<键>.rotation`、`pose.hips.position`（`null` 取静止值）。
+    - 不指定分镜：改基础姿态；骨骼已有通道时按「助手写入规则」报错（`refuseKeyedBaseWrites`）。
+    - 指定分镜：`keyAtShot` 把这些骨骼写成这一帧的关键帧，没有通道的按 S1 给其他分镜补修改前的值，再从更新项的 `pose` 里去掉它们。
+  - 工具说明写清数值含义：旋转是标准空间里相对这个模型静止姿势的四元数，单位四元数即静止；`hips.position` 是骨盆位移（米）。怎样按关节语义写出好的姿态、回看自检，留给子项 6。
   - `animation.clear` 照旧是路径数组，可以写骨骼路径。清除骨骼通道时按 S5 不跳变：`AgentEditInTx` 在同一个更新项里补上 `pose: {骨骼: 取值帧的值}`（`hips.position` 同理），取值帧是这次指定的分镜（`shot`）。没有指定分镜而要清除骨骼通道时报错，提示指定分镜。补上的 `pose` 与清除写在同一个更新项、同一个内容单元里。
-  - 工具说明（`scene_tools.go`）补一句：「骨骼通道只能清除（要指定分镜，清除后各分镜都停在这个分镜的姿态），摆姿态还不支持」。
+  - 工具说明（`scene_tools.go`）补上：写姿态的外形与数值含义；清除骨骼通道要指定分镜，清除后各分镜都停在这个分镜的姿态。
 - **助手换模型**（Epic 修订 v11）：
   - `AgentEditInTx` 预处理操作时，给每个 `set_instance_model` 补上 `drop_incompatible_pose: true`（与 `fillBuiltinMaterials` 补材质同一处）。
   - 结果新增 `PosesCleared`，取自回执的 `poses_cleared`。工具把它告诉助手，助手再转告摄影师。
@@ -447,7 +451,9 @@ stateDiagram-v2
 | `backend/internal/creativescene/testdata/keyframe_eval.json` | 生成 | 共用测试向量 |
 | `backend/internal/creativescene/agent.go:ObjectView` | 修改 | `Pose` |
 | `backend/internal/creativescene/agent.go:objectView` | 修改 | 填 `Pose` |
-| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | 给 `set_instance_model` 补 `drop_incompatible_pose`；拒绝直接写 `pose`；清除骨骼通道时补上取值帧的 `pose` |
+| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | 给 `set_instance_model` 补 `drop_incompatible_pose`；清除骨骼通道时补上取值帧的 `pose` |
+| `backend/internal/creativescene/agent_shots.go:writtenChannels` | 修改 | `pose` 的骨骼列成路径，`keyAtShot` 从更新项里去掉已打帧的骨骼 |
+| `backend/internal/creativeagent/scene_tool_schema.go` | 修改 | `add_objects`、`update_objects` 加 `pose` |
 | `backend/internal/creativescene/agent.go:EditResult` | 修改 | `PosesCleared` |
 | `backend/internal/creativeagent/scene_tools.go` | 修改 | 工具说明：骨骼通道只能清除；`poses_cleared` |
 | `frontend/src/creative-scene/modes/modes.ts` | 新增 | `modesFor`、模式切换 |
@@ -513,7 +519,8 @@ stateDiagram-v2
 | AC-10 快照大小 | Go 测试：构造 3 个人形 × 15 个分镜 × 全部标准骨骼的通道，应用成功，记录快照字节数，写进验收记录 |
 | AC-11 非人形 | e2e `pose-node`：RobotExpressive 进姿态模式，R 旋转一根骨骼，检查存成 `node:` 键；G 和 Ctrl+Shift+V 提示不可用 |
 | AC-12 旧场景不变 | Go 测试：没有 `pose` 的快照在本次前后的指纹相同（固定夹具）；共用测试向量的旧用例不变；e2e 打开子项 3 的夹具场景，导出状态不变 |
-| AC-13 助手读取 | Go 测试 `AgentReadInTx`：带姿态和骨骼通道的场景，不指定分镜返回基础姿态，指定分镜返回求值结果；`Animated` 含骨骼路径。`AgentEditInTx`：直接写 `pose` 被拒绝；指定分镜清除抬臂通道后各分镜都停在这个分镜的姿态（S5）；不指定分镜清除骨骼通道报错 |
+| AC-13 助手读取 | Go 测试 `AgentReadInTx`：带姿态和骨骼通道的场景，不指定分镜返回基础姿态，指定分镜返回求值结果；`Animated` 含骨骼路径。`AgentEditInTx`：不指定分镜写 `pose` 改基础姿态；指定分镜写 `pose` 按 S1 打关键帧，其他分镜不变；不指定分镜改有通道的骨骼报错；指定分镜清除抬臂通道后各分镜都停在这个分镜的姿态（S5）；不指定分镜清除骨骼通道报错 |
+| AC-14 助手写姿态 | Go 测试 `AgentEditInTx`：不指定分镜写 `pose` 改基础姿态；指定分镜写入按 S1 打关键帧，其他分镜不变；有通道时不指定分镜写入报错；指定分镜清除骨骼通道后各分镜停在这个分镜的姿态 |
 
 - **共用不变量**：P1 由共用测试向量保证，两端都跑。P8 由现有的 `checkShotKeys` 覆盖骨骼路径，补一条测试。
 - **回归面**：
