@@ -92,7 +92,7 @@ import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insert
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
-import { clickBone, selectAllBones } from './pose/state.ts'
+import { clickBone, selectAllBones, withIK } from './pose/state.ts'
 import { bonesOf } from './pose/pick.ts'
 import { PosePanel } from './pose/PosePanel.tsx'
 import { shownPosables } from './rig/pose.ts'
@@ -664,11 +664,14 @@ export default function SceneEditor({
   const transform = (mode: Mode) => {
     const pm = ui.getState().poseMode
     if (pm) {
-      // Pose mode: R turns the selected bones; G is for hands, feet and the hips (IK), S does nothing.
+      // Pose mode: R turns the selected bones; G drags the active one, a hand or foot by IK or the hips; S does nothing.
       if (mode === 'scale') return notify('骨骼不能缩放')
       if (!pm.selected.length) return notify('先选中骨骼')
-      if (mode === 'grab') return notify('这根骨骼只能旋转（R）；拖动手或脚用 IK')
-      if (!handle.current?.startBoneTransform(pm.objectID, pm.selected)) notify('选中的骨骼不能旋转')
+      if (mode === 'grab') {
+        if (!handle.current?.startBoneTransform(pm.objectID, pm.selected, 'grab')) notify('这根骨骼只能旋转（R）；拖动手或脚用 IK')
+        return
+      }
+      if (!handle.current?.startBoneTransform(pm.objectID, pm.selected, 'rotate')) notify('选中的骨骼不能旋转')
       return
     }
     const ids = movable()
@@ -1843,7 +1846,12 @@ export default function SceneEditor({
                 faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
                 onFacePick={facePick}
                 onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
-                onPoseCommit={(id, rotations, text) => edit([{ op: 'update_objects', updates: [{ object_id: id, pose: Object.fromEntries(Object.entries(rotations).map(([k, rotation]) => [k, { rotation }])) }] }], text)}
+                onPoseCommit={(id, pose, text, ikEnd) => {
+                  if (!edit([{ op: 'update_objects', updates: [{ object_id: id, pose }] }], text) || !ikEnd) return
+                  // The bones this drag changed go along when the hand or foot is keyed (design「按 I 时带上 IK 链」).
+                  const pm = ui.getState().poseMode
+                  if (pm?.objectID === id) ui.setState({ poseMode: withIK(pm, ikEnd, Object.keys(pose)) })
+                }}
                 boneKeyState={boneKeyState}
                 onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
               />

@@ -15717,6 +15717,95 @@ await check('pose-fk: R on the selected bones, 30 typed and Enter, is one scene 
   await context.close()
 })
 
+await check('pose-ik: dragging the selected left hand bends the arm by IK; the shoulder stays, the elbow keeps its bend plane, the hand follows the pointer; reloaded the same (AC-3)', async () => {
+  const server = new SceneServer()
+  // The forearm bent a little, so the arm has a bend plane (the left hand is the one the mark sits on, framed by Period).
+  const bent = [0, Math.sin(-0.3), 0, Math.cos(-0.3)]
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [{ ...posedScene().objects[0], pose: { leftLowerArm: { rotation: bent } } }] }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const unit = (a) => { const l = Math.hypot(...a); return a.map((x) => x / l) }
+  const enter = async () => {
+    await page.getByRole('treeitem', { name: /素体/ }).click()
+    await page.keyboard.press('Period')
+    await sleep(800)
+    const { x, y } = await viewportCenter(page)
+    await page.mouse.move(x, y)
+    await chooseMode(page, 'pose')
+    // Drawn, posed and the view come to rest: the hand stays put a while.
+    let last = null
+    await waitFor(async () => {
+      const b = await bones()
+      const still = !!(b && last && Math.hypot(b.leftHand.screen[0] - last[0], b.leftHand.screen[1] - last[1]) < 0.1)
+      last = b?.leftHand.screen ?? null
+      await sleep(200)
+      return still
+    }, 'the bones are drawn and still')
+  }
+  await enter()
+  const before = await bones()
+  const S = before.leftUpperArm.world
+  const E0 = before.leftLowerArm.world
+  const W0 = before.leftHand.world
+  const n = unit(cross(sub(E0, S), sub(W0, E0)))
+  // Clicked a little along a bone, not on the joint its parent shares.
+  const along = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  const [hx, hy] = along(before.leftHand.screen, before.leftMiddleProximal.screen, 0.3)
+  await page.mouse.click(hx, hy)
+  await waitFor(async () => /已选 1 根骨骼/.test(await hint()), 'a click picks the hand')
+  assert.equal(await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent(), '左手')
+
+  // G on a bone that is no hand or foot says so.
+  const sent = server.commands.length
+  await page.mouse.click(...along(before.leftLowerArm.screen, before.leftHand.screen, 0.5))
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent()) === '左前臂', 'the forearm picked')
+  await page.keyboard.press('KeyG')
+  await waitFor(async () => /只能旋转/.test(await hint()), 'G on the forearm: rotate only')
+  await page.mouse.click(hx, hy)
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent()) === '左手', 'the hand picked again')
+
+  // Dragged: one command, the upper arm and forearm only, confirmed on release.
+  const to = [hx - 40, hy - 30]
+  await page.mouse.move(hx, hy)
+  await page.mouse.down()
+  await page.mouse.move(to[0], to[1], { steps: 8 })
+  await page.mouse.up()
+  await waitFor(() => server.commands.length === sent + 1, 'one command')
+  const op = server.commands.at(-1).payload.operations[0]
+  assert.equal(op.op, 'update_objects')
+  assert.deepEqual(Object.keys(op.updates[0].pose).sort(), ['leftLowerArm', 'leftUpperArm'], JSON.stringify(op.updates[0].pose))
+  const check = async (when) => {
+    const after = await bones()
+    const d = (a, b) => Math.hypot(...sub(a, b))
+    assert.ok(d(after.leftUpperArm.world, S) < 1e-4, `${when}: the shoulder stays`)
+    assert.ok(d(after.leftHand.world, W0) > 0.01, `${when}: the hand moved`)
+    const want = [before.leftHand.screen[0] + to[0] - hx, before.leftHand.screen[1] + to[1] - hy]
+    assert.ok(Math.hypot(after.leftHand.screen[0] - want[0], after.leftHand.screen[1] - want[1]) < 3, `${when}: the hand moved with the pointer: ${after.leftHand.screen} vs ${want}`)
+    // The new bend plane is the old one turned to take the new reach: its normal is the old normal's part across it.
+    const E = after.leftLowerArm.world
+    const W = after.leftHand.world
+    const dir = unit(sub(W, S))
+    const kept = unit(sub(n, dir.map((x) => x * dot(n, dir))))
+    const m = unit(cross(sub(E, S), sub(W, E)))
+    assert.ok(dot(m, kept) > 0.999, `${when}: the elbow keeps its bend plane and side (${dot(m, kept)})`)
+  }
+  await check('dragged')
+  await waitFor(() => !!server.scene.objects[0].pose?.leftUpperArm, 'stored')
+
+  await page.reload()
+  await page.locator('.cc-scene-editor canvas').waitFor({ timeout: 20_000 })
+  await enter()
+  await check('reloaded')
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
 await browser.close()
 await rm(fixture, { force: true })
 await rm(canvasFixture, { force: true })

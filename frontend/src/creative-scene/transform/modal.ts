@@ -62,6 +62,8 @@ export type Evaluation = {
   values: number[]
   /** A rotation's turn per target, about a world-space axis, radians; what pose mode maps onto bones (rig/poseEdit.ts). */
   turns?: { axis: Vector3; angle: number }[]
+  /** A grab's move per target, world space; what pose mode's IK and hips take (pose/ik.ts). */
+  moves?: Vector3[]
 }
 
 const minScale = 0.001
@@ -255,7 +257,7 @@ function grab(s: ModalState, p: Vector2, c: Constraint, typed: (number | null)[]
     const world = new Matrix4().makeTranslation(deltas[i].x, deltas[i].y, deltas[i].z).multiply(t.world)
     return toLocal(t, world, { scale: localScale(t) })
   })
-  return { state: s, results, values }
+  return { state: s, results, values, moves: deltas }
 }
 
 function rotate(s: ModalState, p: Vector2, c: Constraint, typed: (number | null)[] | null, step: number | null): Evaluation {

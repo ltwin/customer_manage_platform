@@ -413,6 +413,8 @@ export const gpuTestHooks = {
   traceHits: null as ((width?: number, turn?: [number, number, number]) => Promise<HitReport | null>) | null,
   /** The viewport's area lights' faces and their icons' outlines, each as its world half width and height, metres (scene-area-light AC-S2-1; Viewport.tsx LookView, e2e only). */
   areaFaces: null as (() => { lights: number[][]; outlines: number[][] }) | null,
+  /** Pose mode's bones as drawn: each head's world position and its point on screen, pixels (scene-pose-mode; Viewport.tsx Controller, e2e only); null outside pose mode. */
+  poseBones: null as (() => Record<string, { world: number[]; screen: number[] }> | null) | null,
 }
 // The e2e fixture page sets __sceneTest before the editor loads, and __sceneGPUHooks for switches the viewport's device is made with (?gpu=…).
 const fixture = globalThis as { __sceneTest?: boolean; __sceneGPUHooks?: Partial<typeof gpuTestHooks> }
