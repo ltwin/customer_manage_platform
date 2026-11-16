@@ -76,7 +76,7 @@ import { assetMaterial } from '../creative-canvas/viewer/modelInfo.ts'
 import { materialEntry } from './materials/catalog.ts'
 import { openScene } from './session.ts'
 import { cameraDefaults, localContent, localRevision, type WireOp } from './state/apply.ts'
-import { atFrame, contextOf, createEditorStore, writeAutoKey, displayModes, displayOf, tabAfterSelection, toggleWireframe, type MenuKind, type PropertiesTab } from './state/sceneStore.ts'
+import { atFrame, contextOf, createEditorStore, modeOf, writeAutoKey, displayModes, displayOf, tabAfterSelection, toggleWireframe, type MenuKind, type PropertiesTab } from './state/sceneStore.ts'
 import { UndoStack } from './state/undo.ts'
 import type { LocalTransform, Mode } from './transform/modal.ts'
 import { materialTarget, saveTarget, whenShown, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
@@ -90,6 +90,8 @@ import { evaluateAt, withUnkeyedScene } from './timeline/evaluate.ts'
 import { channelLabel } from './timeline/channels.ts'
 import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insertKeys, keyStateOf, moveShot, nextShotFrame, onlyInShot, pruneEdits, removeShot, routeEdit, shotTitle } from './timeline/keys.ts'
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
+import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
+import { ModeWheel } from './modes/ModeWheel.tsx'
 import './scene.css'
 
 /** The properties area's tabs, in Blender's order. */
@@ -244,6 +246,8 @@ export default function SceneEditor({
     return capture.current(signal)
   }, [])
   const root = useRef<HTMLElement>(null)
+  /** Where the pointer last was over the editor: Tab's wheel opens round it. */
+  const pointer = useRef<{ x: number; y: number } | null>(null)
   const [confirmRestore, setConfirmRestore] = useState(false)
   // The asset panel: the model being dragged out of it, the models last placed, and asks to focus its search.
   const [libraryDrag, setLibraryDrag] = useState<LibraryAsset | null>(null)
@@ -444,6 +448,46 @@ export default function SceneEditor({
       ui.setState({ faceEdit: { ...fe, source, selected: {} }, ...(selectedCount(fe.selected) ? { notice: '物件内容变了，面选区已清空' } : {}) })
     }
   })
+  // Pose mode lasts while its object is there, active, and has a skeleton (design「编辑器状态」).
+  useEffect(() => {
+    const pm = u.poseMode
+    if (!pm) return
+    const o = byID.get(pm.objectID)
+    const reason = u.preview ? '正在预览历史版本' : readOnly ? '场景只读' : !o ? '物件已删除' : !modesFor(o, modelOf(o)).includes('pose') ? '模型没有骨架' : u.selection.active !== pm.objectID ? '' : null
+    if (reason !== null) ui.setState({ poseMode: null, ...(reason ? { notice: `已退出姿态模式：${reason}` } : {}) })
+  })
+
+  /** The modes the active object has; a read-only scene stays in object mode. */
+  const modesHere = (): EditorMode[] => (readOnly || u.preview ? ['object'] : modesFor(active ?? undefined, modelOf(active ?? undefined)))
+
+  /** Into mode on the active object, from the wheel or the header; what blocks it says why. */
+  const switchMode = (mode: EditorMode) => {
+    const now = ui.getState()
+    if (mode === modeOf(now)) return
+    if (mode === 'object') return ui.setState({ faceEdit: null, poseMode: null })
+    if (readOnly || now.preview) return notify(now.preview ? '正在预览历史版本，不能切换模式' : '场景只读，不能切换模式')
+    if (mode === 'edit') {
+      const reason = faceEditBlock(active ?? undefined, usableModel(active ?? undefined), modelOf(active ?? undefined))
+      const source = active && faceSource(active, modelOf(active))
+      if (reason || !active || !source) return notify(reason ?? '不能面编辑')
+      return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, poseMode: null, popup: null })
+    }
+    if (!active || !modesFor(active, modelOf(active)).includes('pose')) return notify('先选中一个带骨骼的角色，再进入姿态模式')
+    ui.setState({ poseMode: { objectID: active.id, selected: [] }, faceEdit: null, popup: null })
+  }
+
+  /** One event on Tab's wheel; a mode it picks is entered. */
+  const stepWheel = (e: WheelEvent) => {
+    const { wheel, enter } = wheelStep(ui.getState().wheel, e)
+    ui.setState({ wheel })
+    if (enter) switchMode(enter)
+  }
+  useEffect(() => {
+    const blur = () => stepWheel({ kind: 'blur' })
+    window.addEventListener('blur', blur)
+    return () => window.removeEventListener('blur', blur)
+  })
+
   /** A selection command in face edit, once the meshes are ready. */
   const selectFaces = (next: (sel: FaceSelection, meshes: readonly EditMesh[]) => FaceSelection) => {
     const fe = ui.getState().faceEdit
@@ -1250,13 +1294,10 @@ export default function SceneEditor({
         return editing && insertKeysOn(selected)
       case 'delete-keyframe':
         return editing && deleteKeysHere()
-      case 'face-edit': {
-        if (u.faceEdit) return ui.setState({ faceEdit: null })
-        if (!editing) return
-        const reason = faceEditBlock(active ?? undefined, usableModel(active ?? undefined), modelOf(active ?? undefined))
-        const source = active && faceSource(active, modelOf(active))
-        if (reason || !active || !source) return notify(reason ?? '不能面编辑')
-        return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, popup: null })
+      case 'mode-wheel': {
+        const r = root.current?.getBoundingClientRect()
+        const at = pointer.current ?? (r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: 0 })
+        return stepWheel({ kind: 'tab-down', pointer: at, modes: modesHere(), now: performance.now() })
       }
       case 'face-transform':
         return notify('面编辑只给面分配材质，不移动、旋转、缩放；要改形状，请改模型代码或参数')
@@ -1268,8 +1309,9 @@ export default function SceneEditor({
         const target = escapeTarget({ modal: false, menu: !!u.popup || u.sheet, preview: !!u.preview, selection: selected.length > 0 })
         if (target === 'close-menu') ui.setState({ popup: null, sheet: false })
         else if (target === 'exit-preview') ui.setState({ preview: null })
-        // In face edit Esc clears the faces, not the object: Tab leaves.
+        // In face edit and pose mode Esc clears the faces or bones, not the object: the wheel leaves.
         else if (u.faceEdit) ui.setState({ faceEdit: { ...u.faceEdit, selected: {} } })
+        else if (u.poseMode) ui.setState({ poseMode: { ...u.poseMode, selected: [] } })
         else if (target === 'deselect') ui.setState({ selection: emptySelection })
         return
       }
@@ -1282,7 +1324,15 @@ export default function SceneEditor({
     e.stopPropagation()
     if (typing(e.nativeEvent)) return
     const native = e.nativeEvent
-    // Tab on a panel's control still moves focus; over the viewport it is face edit.
+    // While the wheel is open it takes the keys: Tab again or Esc closes it, the rest do nothing.
+    if (ui.getState().wheel.phase !== 'closed') {
+      e.preventDefault()
+      if (native.repeat) return
+      if (native.code === 'Tab') stepWheel({ kind: 'tab-down', pointer: pointer.current ?? { x: 0, y: 0 }, modes: modesHere(), now: performance.now() })
+      else if (native.code === 'Escape') stepWheel({ kind: 'escape' })
+      return
+    }
+    // Tab on a panel's control still moves focus; over the viewport it is the mode wheel.
     if (native.code === 'Tab' && native.target !== root.current) return
     if (modifierKeys.has(native.code)) handle.current?.modifiers(native)
     const context = contextOf(ui.getState())
@@ -1295,6 +1345,7 @@ export default function SceneEditor({
   const onKeyUp = (e: ReactKeyboardEvent) => {
     if (screenshotOpen) return
     e.stopPropagation()
+    if (e.nativeEvent.code === 'Tab') stepWheel({ kind: 'tab-up', now: performance.now() })
     if (modifierKeys.has(e.nativeEvent.code)) handle.current?.modifiers(e.nativeEvent)
   }
   // Enter in a field or a closed popup drops focus on the page body, where
@@ -1424,10 +1475,11 @@ export default function SceneEditor({
     if (u.faceEdit) {
       if (faceMeshes?.state !== 'ready') return '正在准备面编辑…'
       const count = selectedCount(u.faceEdit.selected)
-      return `${count ? `已选 ${count} 个三角形 · ` : ''}单击选面片 · 拖动框选 · Shift 加选 · L 选相连 · A 全选 · Esc 清空选区 · Tab 退出`
+      return `${count ? `已选 ${count} 个三角形 · ` : ''}单击选面片 · 拖动框选 · Shift 加选 · L 选相连 · A 全选 · Esc 清空选区 · Tab 切换模式`
     }
+    if (u.poseMode) return 'Esc 清空骨骼选区 · Tab 切换模式'
     if (s.trashed) return '场景在回收站，请先恢复后再编辑'
-    if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${active && !faceEditBlock(active, true, modelOf(active)) ? ' · Tab 面编辑' : ''}`
+    if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${modesHere().length > 1 ? ' · Tab 模式轮盘' : ''}`
     return '左键选择 · 拖动框选 · 中键环绕（Alt+左键） · Shift+A 添加'
   })()
   const deviceText = `导航：${u.device === 'auto' ? `${u.guessed === 'trackpad' ? '触控板' : '鼠标'}（自动）` : u.device === 'trackpad' ? '触控板' : '鼠标'}`
@@ -1444,11 +1496,32 @@ export default function SceneEditor({
   }
 
   return (
-    <section ref={root} tabIndex={-1} className="cc-maximized-document cc-surface cc-scene-editor" aria-label="3D 场景编辑" onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={onBlur} onPointerDownCapture={onPointerDown}>
+    <section
+      ref={root}
+      tabIndex={-1}
+      className="cc-maximized-document cc-surface cc-scene-editor"
+      aria-label="3D 场景编辑"
+      onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
+      onBlur={onBlur}
+      onPointerDownCapture={onPointerDown}
+      onPointerMove={(e) => {
+        pointer.current = { x: e.clientX, y: e.clientY }
+      }}
+    >
       <header>
         <Box size={18} />
         <h2>{shown && s.base ? (s.view?.title ?? s.base.title) : '3D 场景'}</h2>
         <MenuBar onOpen={(menu, x, y) => openMenu(menu, x, y)} disabled={(menu) => readOnly && menu !== 'view'} />
+        {shown && s.base && (
+          <select className="cc-scene-modeselect" aria-label="模式" title={`模式 · ${shortcutFor('mode-wheel', mac)}`} value={modeOf(u)} onChange={(e) => switchMode(e.target.value as EditorMode)}>
+            {modesHere().map((m) => (
+              <option key={m} value={m}>
+                {modeLabels[m]}
+              </option>
+            ))}
+          </select>
+        )}
         <div className="cc-scene-shading" role="group" aria-label="显示模式">
           {displayModes.map((d) => (
             <button key={d.mode} className="btn" aria-pressed={display === d.mode} onClick={() => ui.setState({ display: d.mode })} title={`${d.label} · ${shortcutFor('display-menu', mac)}`}>
@@ -1759,7 +1832,7 @@ export default function SceneEditor({
                   }}
                 />
               )}
-              <StatusBar mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : ''} hint={hint} status={s.status} notice={u.notice} device={deviceText} activity={activity} />
+              <StatusBar mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''} hint={hint} status={s.status} notice={u.notice} device={deviceText} activity={activity} />
               <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />
             </div>
             {u.code && !u.history && (
@@ -1930,6 +2003,7 @@ export default function SceneEditor({
           onCancel={() => setConfirmRestore(false)}
         />
       )}
+      <ModeWheel wheel={u.wheel} current={modeOf(u)} onMove={(p) => stepWheel({ kind: 'move', pointer: p })} onClick={(p) => stepWheel({ kind: 'click', pointer: p })} />
     </section>
   )
 }

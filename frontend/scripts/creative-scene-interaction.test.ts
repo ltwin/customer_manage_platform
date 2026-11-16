@@ -58,10 +58,14 @@ test('contexts decide what a key means', () => {
 })
 
 // scene-face-materials 5.1: face edit is a context of its own.
-test('face edit: Tab in and out, G / R / S say why they do nothing, viewing keys still work', () => {
-  assert.equal(action(key('Tab')), 'face-edit')
-  assert.equal(action(key('Tab'), 'faceedit'), 'face-edit')
+test('face edit: Tab opens the mode wheel, G / R / S say why they do nothing, viewing keys still work', () => {
+  // scene-pose-mode: Tab is the mode wheel in every mode, face edit one of them.
+  for (const context of ['idle', 'faceedit', 'pose'] as const) assert.equal(action(key('Tab'), context), 'mode-wheel', context)
   assert.equal(action(key('Tab'), 'preview'), null, 'a preview is read-only')
+  assert.equal(action(key('Tab'), 'menu'), null, 'an open wheel takes its keys itself')
+  assert.equal(action(key('KeyG'), 'pose'), null, 'pose mode moves no objects')
+  assert.equal(action(key('Digit7'), 'pose'), 'view-top')
+  assert.equal(action(key('KeyZ', { metaKey: true }), 'pose'), 'undo')
   for (const code of ['KeyG', 'KeyR', 'KeyS']) assert.equal(action(key(code), 'faceedit'), 'face-transform')
   assert.equal(action(key('KeyX'), 'faceedit'), null, 'objects are not deleted from face edit')
   assert.equal(action(key('Digit7'), 'faceedit'), 'view-top')

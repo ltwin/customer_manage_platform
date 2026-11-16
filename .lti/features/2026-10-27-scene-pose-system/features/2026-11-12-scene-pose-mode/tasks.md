@@ -16,7 +16,7 @@
 
 ## 3. 前端：模式轮盘
 
-- [ ] 3.1 `modes/modes.ts`（`modesFor` 决策表、模式切换）与 `modes/ModeWheel.tsx`（手势状态机：按住指向松开进入、按住不指向松开不切换、轻按常亮后点选或再按 Tab 关闭、Esc、失焦；不支持的模式不显示，方向固定）；`keymap.ts` 的 Tab 改为 `mode-wheel`、删除 `face-edit` 动作；`SceneEditor.tsx` Tab 分支；`faceEdit/state.ts` 由模式切换进入与退出；`Viewport.tsx` 顶栏模式下拉。先写单元测试（决策表、状态机各分支）；面编辑的 e2e 改为从轮盘进入后逐个重跑通过
+- [x] 3.1 `modes/modes.ts`（`modesFor` 决策表、模式切换）与 `modes/ModeWheel.tsx`（手势状态机：按住指向松开进入、按住不指向松开不切换、轻按常亮后点选或再按 Tab 关闭、Esc、失焦；不支持的模式不显示，方向固定）；`keymap.ts` 的 Tab 改为 `mode-wheel`、删除 `face-edit` 动作；`SceneEditor.tsx` Tab 分支；`faceEdit/state.ts` 由模式切换进入与退出；`Viewport.tsx` 顶栏模式下拉。先写单元测试（决策表、状态机各分支）；面编辑的 e2e 改为从轮盘进入后逐个重跑通过
 
 ## 4. 前端：姿态模式
 

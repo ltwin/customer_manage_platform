@@ -897,6 +897,20 @@ async function addBox(page, server) {
 // SCENE_E2E_SHOTS=<dir> saves screenshots at the main steps for a look.
 const shot = (page, name) => process.env.SCENE_E2E_SHOTS && page.screenshot({ path: `${process.env.SCENE_E2E_SHOTS}/${name}.png` })
 
+/**
+ * Into mode by Tab's wheel (scene-pose-mode): a tap keeps it lit, then a click
+ * on the item. The wheel's layer takes the pointer, so the click goes by
+ * position rather than to the item.
+ */
+async function chooseMode(page, mode) {
+  await page.keyboard.press('Tab')
+  const item = page.locator(`.cc-scene-wheel-item[data-mode="${mode}"]`)
+  await item.waitFor()
+  const b = await item.boundingBox()
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'detached' })
+}
+
 const results = []
 const only = process.env.SCENE_E2E_ONLY
 async function check(name, fn) {
@@ -1456,7 +1470,7 @@ await check('C6 copy semantics: a placed model changes only in this scene; editi
 })
 
 // scene-face-materials 5.1: Tab enters face edit on the active object; a click picks a flat patch.
-await check('face edit: Tab on a box, a click selects one side (two triangles), Shift+click takes it out, G says why not, Tab leaves', async () => {
+await check('face edit: the wheel’s edit mode on a box, a click selects one side (two triangles), Shift+click takes it out, G says why not, object mode leaves', async () => {
   const server = new SceneServer()
   const { context, page, errors } = await open(server)
   await addBox(page, server)
@@ -1466,7 +1480,7 @@ await check('face edit: Tab on a box, a click selects one side (two triangles), 
   const { x, y } = await viewportCenter(page)
   const onBox = { x: x + 30, y }
   const hint = () => page.locator('.cc-scene-hint').textContent()
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   await waitFor(async () => /^面编辑：方块/.test((await page.locator('.cc-scene-mode').textContent()) ?? ''), 'the status bar shows face edit')
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   const commands = server.commands.length
@@ -1498,7 +1512,7 @@ await check('face edit: Tab on a box, a click selects one side (two triangles), 
   await page.keyboard.press('KeyG')
   await waitFor(async () => /不移动、旋转、缩放/.test(await hint()), 'G says faces are not moved')
   assert.equal(server.commands.length, commands, 'face edit selection sends nothing')
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'object')
   await waitFor(async () => (await page.locator('.cc-scene-mode').count()) === 0, 'Tab leaves face edit')
 
   assert.deepEqual(errors, [])
@@ -1522,7 +1536,7 @@ await check('face edit: a box drag selects only the sides in sight; A, Ctrl+I, L
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
   const hint = () => page.locator('.cc-scene-hint').textContent()
   const count = async () => Number(/已选 (\d+) 个三角形/.exec((await hint()) ?? '')?.[1] ?? 0)
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   const commands = server.commands.length
 
@@ -1587,7 +1601,7 @@ await check('face edit: + 新槽位 and 指定 is one revision, its material ano
   await sleep(800)
   const { x, y } = await viewportCenter(page)
   await page.mouse.click(x, y)
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   await page.mouse.click(x, y)
   await waitFor(async () => /已选 \d+ 个三角形/.test(await hint()), 'a patch of the pillar')
@@ -5178,7 +5192,7 @@ await check('AC-8 faces: saved to the library with its faces, the thumbnail spli
 
   // Face edit there: the shaft back to stone is a revision of new content, not the asset's.
   await page.mouse.click(x, y)
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   const hint = () => page.locator('.cc-scene-hint').textContent()
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   await page.mouse.click(x, y)
@@ -5632,7 +5646,7 @@ await check('face edit on the GPU: in and out twice, a click tints a side you ca
       // A click in the viewport hands it the keys.
       await page.mouse.click(onPillar.x, onPillar.y)
       for (const round of [1, 2]) {
-        await page.keyboard.press('Tab')
+        await chooseMode(page, 'edit')
         await waitFor(async () => /单击选面片/.test(await hint()), `${engine}: face edit ready (${round})`)
         const bare = round === 1 && (await settledShot(page, box))
         await page.mouse.click(onPillar.x, onPillar.y)
@@ -5645,7 +5659,7 @@ await check('face edit on the GPU: in and out twice, a click tints a side you ca
         }
         await page.mouse.click(onPillar.x, onPillar.y + 40)
         await sleep(800)
-        await page.keyboard.press('Tab')
+        await chooseMode(page, 'object')
         await waitFor(async () => (await page.locator('.cc-scene-mode').count()) === 0, `${engine}: Tab leaves (${round})`)
       }
       await sleep(500)
@@ -10126,7 +10140,10 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   if (await save.count()) assert.ok(await save.isDisabled(), 'not saved to the library')
   await page.locator('.cc-scene-editor').focus()
   await page.keyboard.press('Tab')
-  await page.getByText('带骨骼的模型和内置模型不能面编辑', { exact: false }).waitFor()
+  // The wheel offers no edit mode on a body, only object and pose mode.
+  await page.locator('.cc-scene-wheel').waitFor()
+  assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'pose'], 'no edit mode on a body')
+  await page.keyboard.press('Escape')
 
   // Its body slot changed, then 换成男素体: the male body with his materials, renamed; one Cmd+Z back to hers as changed.
   const slot = page.getByLabel('槽位 body')

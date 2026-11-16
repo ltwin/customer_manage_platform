@@ -2,7 +2,7 @@
 // is the only source for the dispatcher, the status bar, menu shortcut labels
 // and the shortcut sheet, so what is shown always matches what happens.
 
-export type Context = 'idle' | 'modal' | 'boxselect' | 'menu' | 'preview' | 'faceedit'
+export type Context = 'idle' | 'modal' | 'boxselect' | 'menu' | 'preview' | 'faceedit' | 'pose'
 
 export type Action =
   | 'add-menu'
@@ -57,7 +57,7 @@ export type Action =
   | 'plane-z'
   | 'confirm'
   | 'cancel'
-  | 'face-edit'
+  | 'mode-wheel'
   | 'face-transform'
   | 'select-linked-pick'
   | 'select-linked'
@@ -84,9 +84,10 @@ export type Binding = {
 export type Gesture = { keys: string; label: string; group: Group }
 
 const idle: Context[] = ['idle']
-// Face edit looks around, undoes and opens panels as object mode does.
-const viewing: Context[] = ['idle', 'preview', 'faceedit']
+// Face edit and pose mode look around, undo and open panels as object mode does.
+const viewing: Context[] = ['idle', 'preview', 'faceedit', 'pose']
 const editing: Context[] = ['idle', 'faceedit']
+const modes: Context[] = ['idle', 'faceedit', 'pose']
 const faceEdit: Context[] = ['faceedit']
 const modal: Context[] = ['modal']
 
@@ -130,12 +131,13 @@ export const bindings: readonly Binding[] = [
   { codes: ['Backquote'], contexts: viewing, action: 'view-menu', label: '视图菜单', group: '视图' },
   { codes: ['KeyZ'], contexts: viewing, action: 'display-menu', label: '显示模式', group: '视图' },
   { codes: ['KeyZ'], mods: { shift: true }, contexts: viewing, action: 'toggle-wireframe', label: '切换线框', group: '视图' },
-  { codes: ['KeyZ'], mods: { mod: true }, contexts: editing, action: 'undo', label: '撤销', group: '通用' },
-  { codes: ['KeyZ'], mods: { mod: true, shift: true }, contexts: editing, action: 'redo', label: '重做', group: '通用' },
-  { codes: ['KeyS'], mods: { mod: true }, contexts: ['idle', 'modal', 'boxselect', 'menu', 'preview', 'faceedit'], action: 'save', label: '保存（自动）', group: '通用' },
+  { codes: ['KeyZ'], mods: { mod: true }, contexts: modes, action: 'undo', label: '撤销', group: '通用' },
+  { codes: ['KeyZ'], mods: { mod: true, shift: true }, contexts: modes, action: 'redo', label: '重做', group: '通用' },
+  { codes: ['KeyS'], mods: { mod: true }, contexts: ['idle', 'modal', 'boxselect', 'menu', 'preview', 'faceedit', 'pose'], action: 'save', label: '保存（自动）', group: '通用' },
   { codes: ['Slash'], mods: { shift: true }, contexts: viewing, action: 'shortcuts', label: '快捷键速查', group: '通用' },
-  { codes: ['Escape'], contexts: ['idle', 'boxselect', 'menu', 'preview', 'faceedit'], action: 'escape', label: '取消 / 退出', group: '通用' },
-  { codes: ['Tab'], contexts: editing, action: 'face-edit', label: '进入 / 退出面编辑（活动的模型实例或基础体）', group: '面编辑' },
+  { codes: ['Escape'], contexts: ['idle', 'boxselect', 'menu', 'preview', 'faceedit', 'pose'], action: 'escape', label: '取消 / 退出', group: '通用' },
+  // Blender's pie: held, point and let go; tapped, it stays lit for a click.
+  { codes: ['Tab'], contexts: modes, action: 'mode-wheel', label: '模式轮盘：按住指向松开，或轻按后点选（物体 / 编辑 / 姿态）', group: '通用' },
   // Faces are given materials here, never moved: shape is the model code's (AI 原生，不做网格编辑).
   { codes: ['KeyG', 'KeyR', 'KeyS'], contexts: faceEdit, action: 'face-transform', label: 'G / R / S 不移动面：形状由模型代码决定', group: '面编辑' },
   { codes: ['KeyL'], contexts: faceEdit, action: 'select-linked-pick', label: '加选指针下相连的部分', group: '面编辑' },

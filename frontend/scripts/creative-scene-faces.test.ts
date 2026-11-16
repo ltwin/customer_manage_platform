@@ -610,7 +610,7 @@ test('face edit enters only an unlocked, visible model instance or builtin', asy
   const model = { ...base, kind: 'model_instance', model: { content_revision_id: 'ccrv_a' } } as never
   assert.equal(faceEditBlock(box, true), null)
   assert.equal(faceEditBlock(model, true), null)
-  assert.equal(faceEditBlock(undefined, true), '先选中一个模型实例或基础体，再按 Tab 进入面编辑')
+  assert.equal(faceEditBlock(undefined, true), '先选中一个模型实例或基础体，再从 Tab 模式轮盘进入编辑模式')
   assert.equal(faceEditBlock({ ...base, kind: 'light', light: { type: 'point' } } as never, true), '面编辑只用于模型实例和基础体')
   assert.equal(faceEditBlock({ ...(box as object), locked: true } as never, true), '物件已锁定，解锁后才能面编辑')
   assert.equal(faceEditBlock({ ...(box as object), visible: false } as never, true), '物件已隐藏，显示后才能面编辑')
