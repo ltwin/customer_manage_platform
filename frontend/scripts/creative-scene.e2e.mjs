@@ -549,7 +549,7 @@ class SceneServer {
         else {
           // An object unit is its fields and the channels it holds (backend restore.go).
           const inContent = unit.endsWith(':content')
-          if (inContent) Object.assign(now, { primitive: was.primitive, model: was.model, material_slots: was.material_slots, light: was.light, camera: was.camera, volume: was.volume })
+          if (inContent) Object.assign(now, { primitive: was.primitive, model: was.model, material_slots: was.material_slots, light: was.light, camera: was.camera, volume: was.volume, pose: was.pose })
           else Object.assign(now, { name: was.name, transform: was.transform, visible: was.visible, locked: was.locked })
           objects = objects.map((o) => (o.id === id ? withUnitChannels(o, inContent, unitChannels(was, inContent)) : o))
         }
@@ -15668,6 +15668,51 @@ await check('pose-mode-wheel: held Tab pointed at 姿态模式 enters it, bones 
   assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'edit'])
   await page.keyboard.press('Escape')
   await page.locator('.cc-scene-wheel').waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-fk: R on the selected bones, 30 typed and Enter, is one scene edit of their pose; one Cmd+Z takes it back (AC-2, AC-7)', async () => {
+  const server = new SceneServer()
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [posedScene().objects[0]] }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Period')
+  await sleep(800)
+  const { x, y } = await viewportCenter(page)
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  await waitFor(async () => /^姿态模式/.test((await page.locator('.cc-scene-mode').textContent()) ?? ''), 'pose mode')
+  await page.keyboard.press('KeyR')
+  await waitFor(async () => /先选中骨骼/.test(await hint()), 'R without bones says so')
+  await page.keyboard.press('KeyS')
+  await waitFor(async () => /骨骼不能缩放/.test(await hint()), 'S says bones do not scale')
+  await page.keyboard.press('KeyA')
+  await waitFor(async () => /已选 \d+ 根骨骼/.test(await hint()), 'A selects the bones')
+  const sent = server.commands.length
+  await page.mouse.move(x + 80, y)
+  await page.keyboard.press('KeyR')
+  await waitFor(async () => /^旋转/.test((await page.locator('.cc-scene-mode, .cc-scene-hint').allTextContents()).join(' ').trim()) || (await hint()).includes('旋转'), 'the modal runs')
+  await page.keyboard.type('30')
+  await page.keyboard.press('Enter')
+  await waitFor(() => server.commands.length === sent + 1, 'one command')
+  const ops = server.commands.at(-1).payload.operations
+  assert.equal(ops.length, 1)
+  assert.equal(ops[0].op, 'update_objects')
+  // Every bone turned together: the children keep their place on their parents, as in Blender, so only the hips change.
+  const written = ops[0].updates[0].pose
+  assert.deepEqual(Object.keys(written ?? {}), ['hips'], `the bones' pose written: ${JSON.stringify(written)}`)
+  assert.ok(written.hips.rotation?.length === 4 && !written.hips.position)
+  const body = () => server.scene.objects.find((o) => o.id === posedBody)
+  await waitFor(() => !!body().pose, 'stored')
+  assert.ok(/^姿态模式/.test((await page.locator('.cc-scene-mode').textContent()) ?? ''), 'still in pose mode')
+  await page.keyboard.press(`${mod}+KeyZ`)
+  await waitFor(() => !body().pose, 'one Cmd+Z takes the whole turn back')
+  assert.equal(server.commands.length, sent + 2)
   assert.deepEqual(errors, [])
   await context.close()
 })

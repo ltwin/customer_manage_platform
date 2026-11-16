@@ -40,7 +40,7 @@ export type Prepared = {
 }
 
 /** o's matrix in root's space: its own and its ancestors' below root. */
-function inRoot(root: Object3D, o: Object3D): Matrix4 {
+export function inRoot(root: Object3D, o: Object3D): Matrix4 {
   const m = new Matrix4()
   for (let a: Object3D | null = o; a && a !== root; a = a.parent) {
     a.updateMatrix()
@@ -51,7 +51,8 @@ function inRoot(root: Object3D, o: Object3D): Matrix4 {
 
 const posIn = (root: Object3D, o: Object3D) => new Vector3().setFromMatrixPosition(inRoot(root, o))
 
-function quatIn(root: Object3D, o: Object3D): Quaternion {
+/** o's rotation in root's space. */
+export function quatIn(root: Object3D, o: Object3D): Quaternion {
   const q = new Quaternion()
   inRoot(root, o).decompose(new Vector3(), q, new Vector3())
   return q

@@ -11,6 +11,7 @@ import { posableOf, posedGeometries, poseFromScene, posingOf, rigKey, showPosabl
 import type { Posed } from '../rig/skin.ts'
 import type { SceneObject } from '../api.ts'
 import { Outline } from './Outline.tsx'
+import { livePose, withLive } from '../pose/live.ts'
 import { disposeEdges, edgesOf, hiddenMaterial, wireColor } from './wireframe.ts'
 
 // A skinned model's skeleton, drawn by one instance (design「带骨骼的模型怎样
@@ -52,10 +53,13 @@ export function SkinnedModel({ modelKey, skeleton, summary, objectId, pose, look
     return out
   }, [p])
   const test = useStore(testPoses, (s) => (objectId ? (s[objectId] ?? null) : null))
+  // A bone edit in progress shows over the pose (pose/live.ts).
+  const live = useStore(livePose, (s) => (objectId && s?.objectID === objectId ? s : null))
+  const shown = withLive(pose, objectId, live)
   // An evaluated pose is a new object each frame; its content is what counts.
-  const poseKey = JSON.stringify(pose ?? null)
+  const poseKey = JSON.stringify(shown ?? null)
   const q = useMemo(
-    () => (test ? posingOf(test) : poseFromScene(pose, p.prepared)),
+    () => (test ? posingOf(test) : poseFromScene(shown, p.prepared)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pose by its content (poseKey)
     [test, poseKey, p],
   )

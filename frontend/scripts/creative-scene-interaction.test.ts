@@ -63,7 +63,9 @@ test('face edit: Tab opens the mode wheel, G / R / S say why they do nothing, vi
   for (const context of ['idle', 'faceedit', 'pose'] as const) assert.equal(action(key('Tab'), context), 'mode-wheel', context)
   assert.equal(action(key('Tab'), 'preview'), null, 'a preview is read-only')
   assert.equal(action(key('Tab'), 'menu'), null, 'an open wheel takes its keys itself')
-  assert.equal(action(key('KeyG'), 'pose'), null, 'pose mode moves no objects')
+  // In pose mode G / R / S are the bones' (scene-pose-mode 4.2): R turns them, G is IK's, S says no.
+  for (const [code, a] of [['KeyR', 'rotate'], ['KeyG', 'grab'], ['KeyS', 'scale']] as const) assert.equal(action(key(code), 'pose'), a, code)
+  assert.equal(action(key('KeyX'), 'pose'), null, 'objects are not deleted from pose mode')
   assert.equal(action(key('Digit7'), 'pose'), 'view-top')
   assert.equal(action(key('KeyZ', { metaKey: true }), 'pose'), 'undo')
   for (const code of ['KeyG', 'KeyR', 'KeyS']) assert.equal(action(key(code), 'faceedit'), 'face-transform')

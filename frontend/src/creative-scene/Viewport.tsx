@@ -74,7 +74,9 @@ import { SceneAreaLight } from './render/lightModel/lights.ts'
 import { FaceOverlay } from './faceEdit/FaceOverlay.tsx'
 import { BoneOverlay, type BoneKeyState } from './pose/BoneOverlay.tsx'
 import { boneSegments, bonesOf, pickBone } from './pose/pick.ts'
-import { shownPosables } from './rig/pose.ts'
+import { posingFor, shownPosables } from './rig/pose.ts'
+import { beginBoneEdit, boneValues, type BoneEdit } from './pose/fk.ts'
+import { livePose } from './pose/live.ts'
 import { boxTriangles, meshWorld, pickTriangle, type EditMesh } from './faceEdit/meshes.ts'
 import { FrameCapture, type CaptureViewport } from './screenshot.ts'
 
@@ -87,6 +89,8 @@ export type ModalAction =
 export type ViewportHandle = {
   /** Starts G / R / S on these objects; false when there is nothing to move. */
   startTransform(mode: Mode, ids: string[], options?: { held?: string; label?: string }): boolean
+  /** R on pose mode's selected bones of objectID (pose/fk.ts); false when none can turn. */
+  startBoneTransform(objectID: string, keys: readonly string[]): boolean
   modalAction(action: ModalAction): void
   /** Typed digits during a transform; false when the key is not numeric input. */
   modalNumeric(e: { code: string; shiftKey: boolean }): boolean
@@ -143,6 +147,8 @@ export type ViewportProps = {
   onPick(id: string | null, shift: boolean): void
   onBox(ids: string[], mode: 'set' | 'add' | 'subtract'): void
   onCommit(results: LocalTransform[], label: string, held: string | null): void
+  /** A bone edit confirmed: the stored rotations of objectID's bones, one scene edit. */
+  onPoseCommit?(objectID: string, rotations: Record<string, number[]>, label: string): void
   onCancelHeld(held: string): void
   onContextMenu(x: number, y: number, objectID: string | null): void
   onDragging(dragging: boolean): void
@@ -484,6 +490,9 @@ type ModalRun = {
   label: string
   mods: Modifiers
   last: { results: LocalTransform[]; values: number[] } | null
+  /** R on bones: what it turns, and the stored rotations it gives them so far. */
+  bones?: BoneEdit
+  rotations?: Record<string, number[]>
 }
 
 function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool: Tool }) {
@@ -597,6 +606,15 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       const e = evaluate(m.state, pointer.current, m.mods)
       m.state = e.state
       m.last = { results: e.results, values: e.values }
+      if (m.bones) {
+        // The bones show their new rotations over the pose; the instance is posed again from them.
+        const rotations = boneValues(m.bones, e)
+        m.rotations = rotations
+        livePose.setState({ objectID: m.bones.objectID, pose: Object.fromEntries(Object.entries(rotations).map(([k, rotation]) => [k, { rotation }])) }, true)
+        latest.current.ui.setState({ modal: status(m) })
+        invalidate()
+        return
+      }
       for (const r of e.results) {
         const n = node(r.id)
         if (!n) continue
@@ -614,6 +632,12 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       latest.current.ui.setState({ modal: null })
       latest.current.onDragging(false)
       const changed = m.last && !unchanged(m.state.targets, m.last.results)
+      if (m.bones) {
+        if (commit && changed && m.rotations) latest.current.onPoseCommit?.(m.bones.objectID, m.rotations, m.label)
+        livePose.setState(null, true)
+        invalidate()
+        return
+      }
       if (commit && m.last && (changed || m.held)) latest.current.onCommit(m.last.results, m.label, m.held)
       else {
         for (const [id, o] of m.originals) {
@@ -650,6 +674,29 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       run()
       return true
     }
+    /** R on bones: the modal over the bones' nodes, its turn mapped back to stored values (pose/fk.ts). */
+    const beginBones = (objectID: string, keys: readonly string[]) => {
+      if (modal.current) return false
+      const p = shownPosables.getState()[objectID]
+      const o = latest.current.scene.objects.find((x) => x.id === objectID)
+      if (!p || !o) return false
+      scene.updateMatrixWorld(true)
+      const started = beginBoneEdit(objectID, p, posingFor(objectID, o.pose, p.prepared), keys)
+      if (!started) return false
+      modal.current = {
+        state: startModal('rotate', started.targets, pointer.current.clone(), view),
+        originals: new Map(),
+        dragConfirm: false,
+        held: null,
+        label: `旋转 ${started.targets.length} 根骨骼`,
+        mods: { snap: false, shift: false },
+        last: null,
+        bones: started.edit,
+      }
+      latest.current.onDragging(true)
+      run()
+      return true
+    }
     /** Navigating by hand leaves the camera view, from where it looks now. */
     const leaveCameraView = () => {
       if (latest.current.ui.getState().cameraView) latest.current.ui.setState({ cameraView: null, viewBack: null })
@@ -663,12 +710,15 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
 
     latest.current.handle.current = {
       startTransform: (mode, ids, options) => begin(mode, ids, options),
+      startBoneTransform: (objectID, keys) => beginBones(objectID, keys),
       modalAction: (action) => {
         const m = modal.current
         if (!m) return
         if (action === 'confirm') return finish(true)
         if (action === 'cancel') return finish(false)
         if (action === 'grab' || action === 'rotate' || action === 'scale') {
+          // Bones only turn here.
+          if (m.bones) return
           if (m.state.mode !== action) m.state = switchMode(m.state, action, pointer.current)
         } else {
           const axis = (['x', 'y', 'z'].indexOf(action.slice(-1)) as Axis)

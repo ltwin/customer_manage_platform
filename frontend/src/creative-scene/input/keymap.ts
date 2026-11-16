@@ -89,6 +89,7 @@ const viewing: Context[] = ['idle', 'preview', 'faceedit', 'pose']
 const editing: Context[] = ['idle', 'faceedit']
 const modes: Context[] = ['idle', 'faceedit', 'pose']
 const faceEdit: Context[] = ['faceedit']
+const pose: Context[] = ['pose']
 const modal: Context[] = ['modal']
 
 export const bindings: readonly Binding[] = [
@@ -140,6 +141,10 @@ export const bindings: readonly Binding[] = [
   { codes: ['Tab'], contexts: modes, action: 'mode-wheel', label: '模式轮盘：按住指向松开，或轻按后点选（物体 / 编辑 / 姿态）', group: '通用' },
   // Faces are given materials here, never moved: shape is the model code's (AI 原生，不做网格编辑).
   { codes: ['KeyG', 'KeyR', 'KeyS'], contexts: faceEdit, action: 'face-transform', label: 'G / R / S 不移动面：形状由模型代码决定', group: '面编辑' },
+  // Bones turn (R); G is the hands', feet's and hips' (IK, 骨盆位移); S says bones do not scale.
+  { codes: ['KeyR'], contexts: pose, action: 'rotate', label: '旋转选中的骨骼', group: '姿态模式' },
+  { codes: ['KeyG'], contexts: pose, action: 'grab', label: '拖动手、脚（IK）或骨盆', group: '姿态模式' },
+  { codes: ['KeyS'], contexts: pose, action: 'scale', label: 'S 不缩放骨骼', group: '姿态模式' },
   { codes: ['KeyL'], contexts: faceEdit, action: 'select-linked-pick', label: '加选指针下相连的部分', group: '面编辑' },
   { codes: ['KeyL'], mods: { mod: true }, contexts: faceEdit, action: 'select-linked', label: '选择相连（选区所在的整个部分）', group: '面编辑' },
   { codes: ['NumpadAdd'], mods: { mod: true }, contexts: faceEdit, action: 'select-more', label: '扩展选区（相邻面片）', group: '面编辑' },

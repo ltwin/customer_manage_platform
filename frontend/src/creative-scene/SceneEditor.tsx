@@ -662,6 +662,15 @@ export default function SceneEditor({
   }
 
   const transform = (mode: Mode) => {
+    const pm = ui.getState().poseMode
+    if (pm) {
+      // Pose mode: R turns the selected bones; G is for hands, feet and the hips (IK), S does nothing.
+      if (mode === 'scale') return notify('骨骼不能缩放')
+      if (!pm.selected.length) return notify('先选中骨骼')
+      if (mode === 'grab') return notify('这根骨骼只能旋转（R）；拖动手或脚用 IK')
+      if (!handle.current?.startBoneTransform(pm.objectID, pm.selected)) notify('选中的骨骼不能旋转')
+      return
+    }
     const ids = movable()
     if (!ids.length) return notify(selected.length ? '锁定的物件不能变换，先在属性栏解锁' : '先选中物件')
     handle.current?.startTransform(mode, ids, { label: label(mode === 'grab' ? '移动' : mode === 'rotate' ? '旋转' : '缩放', ids) })
@@ -1834,6 +1843,7 @@ export default function SceneEditor({
                 faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
                 onFacePick={facePick}
                 onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
+                onPoseCommit={(id, rotations, text) => edit([{ op: 'update_objects', updates: [{ object_id: id, pose: Object.fromEntries(Object.entries(rotations).map(([k, rotation]) => [k, { rotation }])) }] }], text)}
                 boneKeyState={boneKeyState}
                 onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
               />

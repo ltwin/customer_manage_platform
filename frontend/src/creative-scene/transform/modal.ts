@@ -60,6 +60,8 @@ export type Evaluation = {
   results: LocalTransform[]
   /** What the status bar shows: metres, degrees or a factor, per axis. */
   values: number[]
+  /** A rotation's turn per target, about a world-space axis, radians; what pose mode maps onto bones (rig/poseEdit.ts). */
+  turns?: { axis: Vector3; angle: number }[]
 }
 
 const minScale = 0.001
@@ -267,6 +269,7 @@ function rotate(s: ModalState, p: Vector2, c: Constraint, typed: (number | null)
   if (step) degrees = snapTo(degrees, step)
   const fromTyped = typed?.[0] != null
   if (fromTyped) degrees = typed![0]!
+  const turns: { axis: Vector3; angle: number }[] = []
   const results = s.targets.map((t) => {
     let axis: Vector3
     let sign = 1
@@ -276,6 +279,7 @@ function rotate(s: ModalState, p: Vector2, c: Constraint, typed: (number | null)
       if (!fromTyped && axis.dot(toViewer) < 0) sign = -1
     } else axis = toViewer.clone()
     const angle = (sign * degrees * Math.PI) / 180
+    turns.push({ axis: axis.clone(), angle })
     const rot = new Matrix4().makeRotationAxis(axis, angle)
     const world = new Matrix4()
       .makeTranslation(s.pivot.x, s.pivot.y, s.pivot.z)
@@ -284,7 +288,7 @@ function rotate(s: ModalState, p: Vector2, c: Constraint, typed: (number | null)
       .multiply(t.world)
     return toLocal(t, world, { scale: localScale(t) })
   })
-  return { state, results, values: [degrees] }
+  return { state, results, values: [degrees], turns }
 }
 
 function scale(s: ModalState, p: Vector2, c: Constraint, typed: (number | null)[] | null, step: number | null): Evaluation {
