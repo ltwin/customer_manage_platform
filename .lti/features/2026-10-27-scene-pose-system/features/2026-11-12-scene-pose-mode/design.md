@@ -380,8 +380,8 @@ stateDiagram-v2
     - 不指定分镜：改基础姿态；骨骼已有通道时按「助手写入规则」报错（`refuseKeyedBaseWrites`）。
     - 指定分镜：`keyAtShot` 把这些骨骼写成这一帧的关键帧，没有通道的按 S1 给其他分镜补修改前的值，再从更新项的 `pose` 里去掉它们。
   - 工具说明写清数值含义：旋转是标准空间里相对这个模型静止姿势的四元数，单位四元数即静止；`hips.position` 是骨盆位移（米）。怎样按关节语义写出好的姿态、回看自检，留给子项 6。
-  - `animation.clear` 照旧是路径数组，可以写骨骼路径。清除骨骼通道时按 S5 不跳变：`AgentEditInTx` 在同一个更新项里补上 `pose: {骨骼: 取值帧的值}`（`hips.position` 同理），取值帧是这次指定的分镜（`shot`）。没有指定分镜而要清除骨骼通道时报错，提示指定分镜。补上的 `pose` 与清除写在同一个更新项、同一个内容单元里。
-  - 工具说明（`scene_tools.go`）补上：写姿态的外形与数值含义；清除骨骼通道要指定分镜，清除后各分镜都停在这个分镜的姿态。
+  - `animation.clear` 照旧是路径数组，可以写骨骼路径，沿用现有的清除规则：单独提交、不带分镜，基础值由助手在同一个更新项里写好（S5，与变换、摄像机相同）。助手能写 `pose` 以后，清除骨骼通道时同一项写上 `pose: {骨骼: 要停在的值}`，画面就不会跳；`pose` 与清除在同一个内容单元，不会一批改两次。
+  - 工具说明（`scene_tools.go`）补上：写姿态的外形与数值含义；清除骨骼通道时在同一项写上要停在的姿态（先按分镜 `read_scene` 取值）。
 - **助手换模型**（Epic 修订 v11）：
   - `AgentEditInTx` 预处理操作时，给每个 `set_instance_model` 补上 `drop_incompatible_pose: true`（与 `fillBuiltinMaterials` 补材质同一处）。
   - 结果新增 `PosesCleared`，取自回执的 `poses_cleared`。工具把它告诉助手，助手再转告摄影师。
@@ -451,7 +451,7 @@ stateDiagram-v2
 | `backend/internal/creativescene/testdata/keyframe_eval.json` | 生成 | 共用测试向量 |
 | `backend/internal/creativescene/agent.go:ObjectView` | 修改 | `Pose` |
 | `backend/internal/creativescene/agent.go:objectView` | 修改 | 填 `Pose` |
-| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | 给 `set_instance_model` 补 `drop_incompatible_pose`；清除骨骼通道时补上取值帧的 `pose` |
+| `backend/internal/creativescene/agent.go:AgentEditInTx` | 修改 | 给 `set_instance_model` 补 `drop_incompatible_pose`；接受 `pose` |
 | `backend/internal/creativescene/agent_shots.go:writtenChannels` | 修改 | `pose` 的骨骼列成路径，`keyAtShot` 从更新项里去掉已打帧的骨骼 |
 | `backend/internal/creativeagent/scene_tool_schema.go` | 修改 | `add_objects`、`update_objects` 加 `pose` |
 | `backend/internal/creativescene/agent.go:EditResult` | 修改 | `PosesCleared` |
@@ -519,8 +519,8 @@ stateDiagram-v2
 | AC-10 快照大小 | Go 测试：构造 3 个人形 × 15 个分镜 × 全部标准骨骼的通道，应用成功，记录快照字节数，写进验收记录 |
 | AC-11 非人形 | e2e `pose-node`：RobotExpressive 进姿态模式，R 旋转一根骨骼，检查存成 `node:` 键；G 和 Ctrl+Shift+V 提示不可用 |
 | AC-12 旧场景不变 | Go 测试：没有 `pose` 的快照在本次前后的指纹相同（固定夹具）；共用测试向量的旧用例不变；e2e 打开子项 3 的夹具场景，导出状态不变 |
-| AC-13 助手读取 | Go 测试 `AgentReadInTx`：带姿态和骨骼通道的场景，不指定分镜返回基础姿态，指定分镜返回求值结果；`Animated` 含骨骼路径。`AgentEditInTx`：不指定分镜写 `pose` 改基础姿态；指定分镜写 `pose` 按 S1 打关键帧，其他分镜不变；不指定分镜改有通道的骨骼报错；指定分镜清除抬臂通道后各分镜都停在这个分镜的姿态（S5）；不指定分镜清除骨骼通道报错 |
-| AC-14 助手写姿态 | Go 测试 `AgentEditInTx`：不指定分镜写 `pose` 改基础姿态；指定分镜写入按 S1 打关键帧，其他分镜不变；有通道时不指定分镜写入报错；指定分镜清除骨骼通道后各分镜停在这个分镜的姿态 |
+| AC-13 助手读取 | Go 测试 `AgentReadInTx`：带姿态和骨骼通道的场景，不指定分镜返回基础姿态，指定分镜返回求值结果；`Animated` 含骨骼路径。`AgentEditInTx`：不指定分镜写 `pose` 改基础姿态；指定分镜写 `pose` 按 S1 打关键帧，其他分镜不变；不指定分镜改有通道的骨骼报错 |
+| AC-14 助手写姿态 | Go 测试 `AgentEditInTx`：不指定分镜写 `pose` 改基础姿态；指定分镜写入按 S1 打关键帧，其他分镜不变；有通道时不指定分镜写入报错；清除抬臂通道并同项写入分镜 2 的值后，各分镜都停在这个姿态（S5） |
 
 - **共用不变量**：P1 由共用测试向量保证，两端都跑。P8 由现有的 `checkShotKeys` 覆盖骨骼路径，补一条测试。
 - **回归面**：
