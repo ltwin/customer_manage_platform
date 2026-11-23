@@ -63,46 +63,41 @@ def rounded(x, scale):
     r = math.copysign(math.floor(abs(x) * scale + 0.5), x) / scale
     return r + 0.0 if r != 0 else 0.0
 
-def normalize_pose(pose):
-    """The stored form (data: 场景文档「姿态」): unit quaternions to 6 decimals
-    on the half with w > 0 (or, when w is 0, the first non-zero of x, y, z
-    positive), offsets to 5, whatever is at rest left out."""
-    out = {}
-    for bone, entry in pose.items():
-        e = {}
-        if "rotation" in entry:
-            q = entry["rotation"]
-            n = math.sqrt(sum(c * c for c in q))
-            q = [rounded(c / n, 1e6) for c in q]
-            lead = next((c for c in (q[3], q[0], q[1], q[2]) if c != 0), 0)
-            if lead < 0:
-                q = [0.0 if c == 0 else -c for c in q]
-            if q != [0, 0, 0, 1]:
-                e["rotation"] = q
-        if "position" in entry:
-            v = [rounded(c, 1e5) for c in entry["position"]]
-            if any(c != 0 for c in v):
-                e["position"] = v
-        if e:
-            out[bone] = e
-    return out
+def normalize_field(field, value):
+    if field == "rotation":
+        n = math.sqrt(sum(c * c for c in value))
+        q = [rounded(c / n, 1e6) for c in value]
+        lead = next((c for c in (q[3], q[0], q[1], q[2]) if c != 0), 0)
+        if lead < 0:
+            q = [0.0 if c == 0 else -c for c in q]
+        return None if q == [0, 0, 0, 1] else q
+    v = [rounded(c, 1e5) for c in value]
+    return v if any(c != 0 for c in v) else None
 
 def evaluate_pose(base, animation, frame):
     """A model instance's pose at frame: each bone channel's value over the
-    base pose's field, rest where neither has one, then put in the stored
-    form so a bone keyed at rest reads as one without a pose
-    (scene-pose-system 子项 4, Epic 修订 v12)."""
+    base pose's field (already in stored form), rest where neither has one.
+    Only channel-written fields are normalized so untouched base bones are
+    never re-rounded (scene-pose-system 子项 4, Epic 修订 v12)."""
     pose = {bone: dict(entry) for bone, entry in base.items()}
     for path in sorted(animation):
         bone, field = path[len("pose."):].rsplit(".", 1)
         value = sample("vector" if field == "position" else "quaternion", animation[path], frame)
-        if value is not None:
-            pose.setdefault(bone, {})[field] = value
-    return normalize_pose(pose)
+        if value is None:
+            continue
+        cur = pose.setdefault(bone, {})
+        norm = normalize_field(field, value)
+        if norm is None:
+            cur.pop(field, None)
+        else:
+            cur[field] = norm
+        if not cur:
+            pose.pop(bone, None)
+    return {bone: pose[bone] for bone in sorted(pose)}
 
 pose_cases = [
     ("骨骼旋转通道球面插值", {}, {"pose.leftUpperArm.rotation": [k(0, [0, 0, 0, 1]), k(10, [0, 0, h, h])]}, [0, 5, 10]),
-    ("hips 只有位移通道", {"hips": {"rotation": [0, h, 0, h]}}, {"pose.hips.position": [k(0, [0, 0, 0]), k(4, [0.4, -0.2, 0])]}, [2, 4]),
+    ("hips 只有位移通道", {"hips": {"rotation": [0, 0.707107, 0, 0.707107]}}, {"pose.hips.position": [k(0, [0, 0, 0]), k(4, [0.4, -0.2, 0])]}, [2, 4]),
     ("基础姿态与通道混合", {"head": {"rotation": [0.707107, 0, 0, 0.707107]}, "node:5": {"rotation": [0, 0, 0.707107, 0.707107]}},
      {"pose.node:5.rotation": [k(0, [0, 0, 0, 1], "constant"), k(6, [0, 1, 0, 0])], "pose.leftHand.rotation": [k(3, [0, 0, h, h])]}, [0, 5, 6]),
     ("静止关键帧与没有姿态等价，求值结果取 w ≥ 0", {}, {"pose.head.rotation": [k(0, [0, 0, 0, 1]), k(10, [0, 0, 0, -1])],
@@ -114,16 +109,23 @@ for name, base, animation, frames in pose_cases:
                      "expect": [{"frame": f, "pose": evaluate_pose(base, animation, f)} for f in frames]})
 def merge_pose(base, patch):
     """update_objects' pose on a stored one: written bones merge by field, a
-    null one goes back to rest; the result in the stored form, keys sorted,
-    None when nothing is left."""
+    null one goes back to rest; only written fields are normalized so stored
+    bones are never re-rounded, keys sorted, None when nothing is left."""
     pose = {bone: dict(entry) for bone, entry in base.items()}
     for bone, entry in patch.items():
         if entry is None:
             pose.pop(bone, None)
-        else:
-            pose.setdefault(bone, {}).update(entry)
-    out = normalize_pose(pose)
-    return {bone: out[bone] for bone in sorted(out)} or None
+            continue
+        cur = pose.setdefault(bone, {})
+        for field, value in entry.items():
+            norm = normalize_field(field, value)
+            if norm is None:
+                cur.pop(field, None)
+            else:
+                cur[field] = norm
+        if not cur:
+            pose.pop(bone, None)
+    return {bone: pose[bone] for bone in sorted(pose)} or None
 
 store_cases = [
     ("按字段合并，位移保留 5 位小数", {"hips": {"rotation": [0, 0.707107, 0, 0.707107]}},
@@ -134,6 +136,8 @@ store_cases = [
      {"neck": {"rotation": [0, 0, 0, -1]}, "chest": {"rotation": [0, 0, -0.50025, -0.866458]}, "upperChest": {"rotation": [0, -1, 0, 0]}}),
     ("w 为 0 时第一个非零分量取正", {}, {"node:12": {"rotation": [-0.8, 0, 0.6, 0]}, "jaw": {"rotation": [0, -0.6, 0.8, 0]}}),
     ("全部回到静止姿势时去掉字段", {"hips": {"position": [0.1, 0, 0]}}, {"hips": {"position": [0, 0, 0]}}),
+    ("边界四元数只规范化一次，未改动的旧骨骼不漂移", {"leftUpperArm": {"rotation": [0.009026, -0.025573, 0.012937, 0.999549]}},
+     {"rightUpperArm": {"rotation": [0.00902564849544323, -0.025572670737089156, 0.012936762843468633, 0.9995485062505675]}}),
 ]
 store_out = [{"name": name, "pose": base, "patch": patch, "expect": merge_pose(base, patch)} for name, base, patch in store_cases]
 

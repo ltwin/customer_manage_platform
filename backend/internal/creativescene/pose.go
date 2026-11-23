@@ -8,7 +8,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativeglb"
@@ -53,14 +52,22 @@ var humanoidBoneSet = func() map[string]bool {
 }()
 
 // poseNode is the node index a node:<index> key names, written without
-// leading zeros so one bone has one key; ok is false for any other key.
+// leading zeros or signs so one bone has one key (matching TS /^node:(0|[1-9][0-9]{0,5})$/);
+// ok is false for any other key.
 func poseNode(key string) (int, bool) {
 	digits, ok := strings.CutPrefix(key, poseNodePrefix)
-	if !ok || digits == "" || len(digits) > 6 || digits != "0" && digits[0] == '0' {
+	if !ok || digits == "" || len(digits) > 6 || (len(digits) > 1 && digits[0] == '0') {
 		return 0, false
 	}
-	n, err := strconv.Atoi(digits)
-	return n, err == nil && n >= 0
+	n := 0
+	for i := 0; i < len(digits); i++ {
+		c := digits[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
 }
 
 func validPoseKey(key string) bool {
@@ -135,7 +142,8 @@ func validatePose(p Pose, at string) error {
 	return nil
 }
 
-// mergePose applies patch to p, which it does not change.
+// mergePose applies patch to p, which it does not change. Only fields written
+// by patch are normalized so already-stored bones are never re-rounded.
 func mergePose(p Pose, patch posePatch) Pose {
 	out := maps.Clone(p)
 	if out == nil {
@@ -148,14 +156,29 @@ func mergePose(p Pose, patch posePatch) Pose {
 		}
 		cur := out[key]
 		if b.Rotation != nil {
-			cur.Rotation = b.Rotation
+			if q := canonicalQuaternion(b.Rotation); !slices.Equal(q, []float64{0, 0, 0, 1}) {
+				cur.Rotation = q
+			} else {
+				cur.Rotation = nil
+			}
 		}
 		if b.Position != nil {
-			cur.Position = b.Position
+			if v := roundAll(b.Position, posePositionScale); slices.ContainsFunc(v, func(x float64) bool { return x != 0 }) {
+				cur.Position = v
+			} else {
+				cur.Position = nil
+			}
 		}
-		out[key] = cur
+		if cur.Rotation != nil || cur.Position != nil {
+			out[key] = cur
+		} else {
+			delete(out, key)
+		}
 	}
-	return normalizePose(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // normalizePose gives a pose its one stored form: quaternions unit length

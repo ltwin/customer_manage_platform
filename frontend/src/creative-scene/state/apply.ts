@@ -108,13 +108,24 @@ export type Animation = NonNullable<SceneObject['animation']>
 
 const normalized = (q: unknown) => {
   if (!Array.isArray(q) || q.length !== 4) return q
-  const n = Math.hypot(...(q as number[]))
-  return n > 0 ? (q as number[]).map((x) => x / n) : q
+  const [x, y, z, w] = q as number[]
+  const n = Math.sqrt(x * x + y * y + z * z + w * w)
+  return n > 0 ? [x / n, y / n, z / n, w / n] : q
 }
 
 /** A bone key's value to the stored decimals, its sign kept (the server's roundedBoneValue). */
 const roundedBone = (v: unknown, position: boolean) =>
   Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? roundedKey(v as number[], position) : v
+
+/** Completes one newly written key (matching the server's completeKey). */
+function completeKey(spec: ReturnType<typeof channelOf>, k: Animation[string]['keys'][number]) {
+  const value = spec?.sample === 'quaternion' ? normalized(k.value) : k.value
+  return {
+    ...k,
+    interp: k.interp ?? (spec?.sample === 'discrete' ? 'constant' : 'linear'),
+    ...(spec?.sample === 'quaternion' || spec?.rig ? { value: spec.rig ? roundedBone(value, spec.sample === 'vector') : value } : {}),
+  }
+}
 
 /**
  * o with these channels, completed as the server's completeAnimation does: a
@@ -127,22 +138,17 @@ function withAnimation(o: SceneObject, channels: Animation): SceneObject {
   for (const [path, ch] of Object.entries(channels)) {
     if (!ch.keys.length) continue
     const spec = channelOf(path, o.kind)
-    animation[path] = {
-      keys: ch.keys.map((k) => {
-        const value = spec?.sample === 'quaternion' ? normalized(k.value) : k.value
-        return {
-          ...k,
-          interp: k.interp ?? (spec?.sample === 'discrete' ? 'constant' : 'linear'),
-          ...(spec?.sample === 'quaternion' || spec?.rig ? { value: spec.rig ? roundedBone(value, spec.sample === 'vector') : value } : {}),
-        }
-      }),
-    }
+    animation[path] = { keys: ch.keys.map((k) => completeKey(spec, k)) }
   }
   const { animation: _, ...rest } = o
   return Object.keys(animation).length ? { ...rest, animation } : rest
 }
 
-/** As the server's animationPatch.apply: clear, then delete, then set, each key by its frame. */
+/**
+ * As the server's animationPatch.apply: clear, then delete, then set, each
+ * key by its frame. Only newly set keys are normalized so already-stored bone
+ * quaternions are never re-rounded.
+ */
 export function patchAnimation(o: SceneObject, patch: AnimationPatch): SceneObject {
   const animation: Animation = { ...o.animation }
   for (const path of patch.clear ?? []) delete animation[path]
@@ -150,11 +156,14 @@ export function patchAnimation(o: SceneObject, patch: AnimationPatch): SceneObje
     const ch = animation[d.path]
     if (ch) animation[d.path] = { keys: ch.keys.filter((k) => k.frame !== d.frame) }
   }
-  for (const { path, ...key } of patch.set ?? []) {
+  for (const { path, ...raw } of patch.set ?? []) {
+    const key = completeKey(channelOf(path, o.kind), raw)
     const keys = (animation[path]?.keys ?? []).filter((k) => k.frame !== key.frame)
     animation[path] = { keys: [...keys, key].sort((a, b) => a.frame - b.frame) }
   }
-  return withAnimation(o, animation)
+  for (const [path, ch] of Object.entries(animation)) if (!ch.keys.length) delete animation[path]
+  const { animation: _, ...rest } = o
+  return Object.keys(animation).length ? { ...rest, animation } : rest
 }
 
 /** o's channels in one unit: the placement unit's (transform, visible) or the content unit's (camera). */

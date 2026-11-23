@@ -330,6 +330,7 @@ export function Viewport(props: ViewportProps) {
             highlighted={props.highlighted}
             placeholders={props.placeholders}
             helpers={showOverlays}
+            interactive={!props.readOnly}
             warmLights
             through={cameraView}
             display={display}

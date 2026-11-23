@@ -489,7 +489,7 @@ func decodeScene(p creativecontent.Payload) (Scene, error) {
 	completeTimeline(&s)
 	for i := range s.Objects {
 		canonicalNumbers(&s.Objects[i])
-		completeAnimation(&s.Objects[i])
+		completeAnimationInterps(&s.Objects[i])
 		if c := s.Objects[i].Camera; c != nil {
 			// Stored before the mode existed, a camera was exposed by hand (W2).
 			completeCamera(c, ExposureManual)
@@ -519,7 +519,6 @@ func canonicalNumbers(o *Object) {
 			}
 		}
 	}
-	o.Pose = normalizePose(o.Pose)
 }
 
 func encodeScene(s Scene) (creativedocument.Snapshot, error) {

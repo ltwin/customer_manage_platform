@@ -92,7 +92,7 @@ import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insert
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
-import { clickBone, keyPaths, selectAllBones, withIK } from './pose/state.ts'
+import { clickBone, keyPaths, prunePoseMode, selectAllBones, withIK } from './pose/state.ts'
 import { copyBones, pasteBones, pasteMirrored, poseClipboard } from './pose/clipboard.ts'
 import { clearHipsOffset, clearRotations } from './pose/clear.ts'
 import { ModelPicker, type PickedModel } from './panels/LibraryPicker.tsx'
@@ -477,8 +477,14 @@ export default function SceneEditor({
     const pm = u.poseMode
     if (!pm) return
     const o = byID.get(pm.objectID)
-    const reason = u.preview ? '正在预览历史版本' : readOnly ? '场景只读' : !o ? '物件已删除' : !modesFor(o, modelOf(o)).includes('pose') ? '模型没有骨架' : u.selection.active !== pm.objectID ? '' : null
-    if (reason !== null) ui.setState({ poseMode: null, ...(reason ? { notice: `已退出姿态模式：${reason}` } : {}) })
+    const model = o && modelOf(o)
+    const reason = u.preview ? '正在预览历史版本' : readOnly ? '场景只读' : !o ? '物件已删除' : !modesFor(o, model).includes('pose') ? '模型没有骨架' : u.selection.active !== pm.objectID ? '' : null
+    if (reason !== null) {
+      ui.setState({ poseMode: null, ...(reason ? { notice: `已退出姿态模式：${reason}` } : {}) })
+      return
+    }
+    const next = prunePoseMode(pm, modelKey(o!.model) ?? undefined, model)
+    if (next !== pm) ui.setState({ poseMode: next })
   })
 
   /** The modes the active object has; a read-only scene stays in object mode. */
@@ -497,7 +503,17 @@ export default function SceneEditor({
       return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, poseMode: null, popup: null })
     }
     if (!active || !modesFor(active, modelOf(active)).includes('pose')) return notify('先选中一个带骨骼的角色，再进入姿态模式')
-    ui.setState({ poseMode: { objectID: active.id, selected: [] }, faceEdit: null, popup: null })
+    const activeModel = modelOf(active)
+    ui.setState({
+      poseMode: {
+        objectID: active.id,
+        selected: [],
+        model: modelKey(active.model) ?? undefined,
+        fingerprint: activeModel?.manifest?.skeleton?.fingerprint,
+      },
+      faceEdit: null,
+      popup: null,
+    })
   }
 
   /** One event on Tab's wheel; a mode it picks is entered. */
@@ -527,9 +543,16 @@ export default function SceneEditor({
     if (!pm || !o || !p) return null
     return { pm, o, shown: shownObjects.find((x) => x.id === pm.objectID) ?? o, target: { prepared: p.prepared, fingerprint: p.skeleton.fingerprint } }
   }
+  /** One edit of the posed object's bones: true when ops were sent or timeline unkeyed/baseline state recorded the change. */
+  const applyPoseEdit = (objectID: string, pose: PosePatch, text: string): boolean => {
+    const before = ui.getState()
+    const sent = edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text)
+    const after = ui.getState()
+    return !!sent || after.unkeyed !== before.unkeyed || after.baseline !== before.baseline
+  }
   /** One edit of the posed object's bones; nothing changed says so. */
   const editBones = (objectID: string, pose: PosePatch, text: string) => {
-    if (!edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text)) notify('骨骼的姿态没有变化')
+    if (!applyPoseEdit(objectID, pose, text)) notify('骨骼的姿态没有变化')
   }
   const copyPose = () => {
     const c = posing()
@@ -560,8 +583,11 @@ export default function SceneEditor({
   }
   /** I in pose mode: the selected bones, and what a selected end's IK changed and is not keyed yet. */
   const insertBoneKeys = () => {
-    const pm = ui.getState().poseMode
-    if (!pm) return
+    const raw = ui.getState().poseMode
+    if (!raw) return
+    const o = byID.get(raw.objectID)
+    const pm = o ? prunePoseMode(raw, modelKey(o.model) ?? undefined, modelOf(o)) : raw
+    if (pm !== raw) ui.setState({ poseMode: pm })
     if (!pm.selected.length) return notify('先选中骨骼')
     const t = ui.getState()
     const id = pm.objectID
@@ -1837,7 +1863,12 @@ export default function SceneEditor({
                   save={onSaveModel ? { blocked: saveBlocked, run: saveModel } : undefined}
                 >
                   {u.poseMode && shownActive?.id === u.poseMode.objectID && (
-                    <PosePanel shown={shownActive} selected={u.poseMode.selected} keyState={(path) => keyStateOf(byID.get(shownActive.id) ?? shownActive, path, u.frame, u.unkeyed)} />
+                    <PosePanel
+                      shown={shownActive}
+                      selected={prunePoseMode(u.poseMode, modelKey(shownActive.model) ?? undefined, shownModel ? models[shownModel] : undefined).selected}
+                      keyState={(path) => keyStateOf(byID.get(shownActive.id) ?? shownActive, path, u.frame, u.unkeyed)}
+                      onKeyMenu={!readOnly && !u.preview ? (path, x, y) => ui.setState({ popup: { kind: 'key', x, y, id: shownActive.id, path } }) : undefined}
+                    />
                   )}
                   {shownActive && (shownActive.kind === 'primitive' || shownActive.kind === 'model_instance') && (
                     <MaterialSlots
@@ -1966,7 +1997,7 @@ export default function SceneEditor({
                 onFacePick={facePick}
                 onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
                 onPoseCommit={(id, pose, text, ikEnd) => {
-                  if (!edit([{ op: 'update_objects', updates: [{ object_id: id, pose }] }], text) || !ikEnd) return
+                  if (!applyPoseEdit(id, pose, text) || !ikEnd) return
                   // The bones this drag changed go along when the hand or foot is keyed (design「按 I 时带上 IK 链」).
                   const pm = ui.getState().poseMode
                   if (pm?.objectID === id) ui.setState({ poseMode: withIK(pm, ikEnd, Object.keys(pose)) })

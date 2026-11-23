@@ -7,6 +7,7 @@ import { ClusteredBVH } from 'three-mesh-bvh/src/webgpu/ClusteredBVH.js'
 import { appendBVHData, getMaxNodeDepth } from 'three-mesh-bvh/src/webgpu/utils/packBVHBufferUtils.js'
 import type { Segment } from './build.worker.ts'
 import { EXTRA_WORDS } from './cache.ts'
+import { encodeNormal, NONE } from './normals.ts'
 import { SPARE, type LayerSize } from './capacity.ts'
 import type { TSLNode } from '../../materials/patterns.ts'
 
@@ -123,10 +124,12 @@ export type Placed = {
   depth: number
   /** Whether it has extras (Segment.extras). */
   extra: boolean
+  /** A proxy's vertices' numbers in its source geometry (Segment.sources), for refitSegment. */
+  sources: Uint32Array | null
 }
 
 /** An instance in the top level: where it is, which segment it draws, and the material row of each of its roots. */
-export type Instance = { matrixWorld: Matrix4; segment: string; rows: readonly number[] }
+export type Instance = { matrixWorld: Matrix4; segment: string; rows: readonly number[]; visible?: boolean }
 
 /** A storage node of the layer's: its value is swapped for a larger buffer when the layer grows. */
 export type StorageNode = TSLNode
@@ -398,11 +401,145 @@ export class TraceLayer extends BVHComputeData {
       bounds.push(s.nodes.slice(base * NODE_WORDS, (base + 1) * NODE_WORDS).buffer)
       base += n
     }
-    this.placed.set(key, { nodes: { start: nodeStart, count: s.nodes.length / NODE_WORDS }, index: { start: indexStart, count: s.index.length }, vertices: { start: vertexStart, count: vertices }, rootBases, bounds, groups: s.rootGroups, depth: s.depth, extra: s.extras !== null })
+    this.placed.set(key, { nodes: { start: nodeStart, count: s.nodes.length / NODE_WORDS }, index: { start: indexStart, count: s.index.length }, vertices: { start: vertexStart, count: vertices }, rootBases, bounds, groups: s.rootGroups, depth: s.depth, extra: s.extras !== null, sources: s.sources ?? null })
     this.queue(this.nodes, at * NODE_WORDS, s.nodes.length)
     this.queue(this.index, indexStart, s.index.length)
     this.queue(this.vertices, vertexStart * words, vertices * words)
     if (s.extras) this.queue(this.extras, vertexStart * EXTRA_WORDS, vertices * EXTRA_WORDS)
+  }
+
+  /**
+   * Copies an existing segment into an exclusive key of its own
+   * (scene-pose-mode design「拖动时的追踪层」: a dragged instance gets a
+   * private live segment so siblings sharing fromKey stay untouched when
+   * refitSegment mutates it). False when fromKey is absent or arrays dropped.
+   */
+  cloneSegment(fromKey: string, toKey: string, leaves = this.standIns.length): boolean {
+    if (this.placed.has(toKey)) return true
+    if (this.dropped) return false
+    const src = this.placed.get(fromKey)
+    if (!src) return false
+    this.reserve({ nodes: src.nodes.count, indices: src.index.count, vertices: src.vertices.count }, leaves, src.extra)
+    const nodeStart = this.space.nodes.take(src.nodes.count)!
+    const indexStart = this.space.index.take(src.index.count)!
+    const vertexStart = this.space.vertices.take(src.vertices.count)!
+    const tlas = this.capacity.tlasNodes
+    const n32 = this.nodes.array as Uint32Array
+    const n16 = new Uint16Array(n32.buffer)
+    const srcAt = tlas + src.nodes.start
+    const dstAt = tlas + nodeStart
+    n32.copyWithin(dstAt * NODE_WORDS, srcAt * NODE_WORDS, (srcAt + src.nodes.count) * NODE_WORDS)
+    const dt = (indexStart - src.index.start) / 3
+    if (dt !== 0) {
+      for (let i = 0; i < src.nodes.count; i++) if (n16[(dstAt + i) * 16 + 15] === 0xffff) n32[(dstAt + i) * NODE_WORDS + 6] += dt
+    }
+    const index = this.index.array as Uint32Array
+    const dv = vertexStart - src.vertices.start
+    for (let i = 0; i < src.index.count; i++) index[indexStart + i] = index[src.index.start + i] + dv
+    const words = this.struct.getLength()
+    const vertices = this.vertices.array as Uint32Array
+    vertices.copyWithin(vertexStart * words, src.vertices.start * words, (src.vertices.start + src.vertices.count) * words)
+    if (src.extra) {
+      const extras = this.extras.array as Uint32Array
+      extras.copyWithin(vertexStart * EXTRA_WORDS, src.vertices.start * EXTRA_WORDS, (src.vertices.start + src.vertices.count) * EXTRA_WORDS)
+    }
+    const dn = nodeStart - src.nodes.start
+    this.placed.set(toKey, {
+      nodes: { start: nodeStart, count: src.nodes.count },
+      index: { start: indexStart, count: src.index.count },
+      vertices: { start: vertexStart, count: src.vertices.count },
+      rootBases: src.rootBases.map((b) => b + dn),
+      bounds: src.bounds.map((b) => b.slice(0)),
+      groups: [...src.groups],
+      depth: src.depth,
+      extra: src.extra,
+      sources: src.sources,
+    })
+    this.queue(this.nodes, dstAt * NODE_WORDS, src.nodes.count * NODE_WORDS)
+    this.queue(this.index, indexStart, src.index.count)
+    this.queue(this.vertices, vertexStart * words, src.vertices.count * words)
+    if (src.extra) this.queue(this.extras, vertexStart * EXTRA_WORDS, src.vertices.count * EXTRA_WORDS)
+    return true
+  }
+
+  /**
+   * A segment's geometry moved under it, its triangles as they were
+   * (scene-pose-mode design「拖动时的追踪层」: a bone drag skins the same
+   * mesh again every frame). positions and normals are the source
+   * geometry's, xyz a vertex; a proxy reads its own vertices from them by
+   * its sources. The vertices are written again, each root's nodes refit
+   * from the leaves up (the topology kept, only the bounds change), and
+   * both ranges queued for upload. The top level is refit by refitTop, once
+   * for all the segments refit in a frame. False when the segment is not in
+   * the layer or the layer has dropped its arrays.
+   */
+  refitSegment(key: string, positions: Float32Array, normals: Float32Array | null): boolean {
+    const p = this.placed.get(key)
+    if (!p || this.dropped) return false
+    const words = this.struct.getLength()
+    const f32 = new Float32Array((this.vertices.array as Uint32Array).buffer)
+    const { start, count } = p.vertices
+    for (let v = 0; v < count; v++) {
+      const from = p.sources ? p.sources[v] : v
+      const at = (start + v) * words
+      const x = positions[3 * from]
+      const y = positions[3 * from + 1]
+      const z = positions[3 * from + 2]
+      f32[at] = x
+      f32[at + 1] = y
+      f32[at + 2] = z
+      f32[at + 3] = normals ? encodeNormal(normals[3 * from], normals[3 * from + 1], normals[3 * from + 2]) : NONE
+    }
+    const n32 = this.nodes.array as Uint32Array
+    const n16 = new Uint16Array(n32.buffer)
+    const nf = new Float32Array(n32.buffer)
+    const index = this.index.array as Uint32Array
+    // Post-order over a root's tree: a leaf's box of its triangles' vertices, an inner node's of its children's.
+    const refit = (node: number) => {
+      const o = node * NODE_WORDS
+      let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
+      if (n16[node * 16 + 15] === 0xffff) {
+        const first = n32[o + 6]
+        const triangles = n16[node * 16 + 14]
+        for (let i = first * 3, end = (first + triangles) * 3; i < end; i++) {
+          const at = index[i] * words
+          const x = f32[at], y = f32[at + 1], z = f32[at + 2]
+          if (x < minX) minX = x
+          if (y < minY) minY = y
+          if (z < minZ) minZ = z
+          if (x > maxX) maxX = x
+          if (y > maxY) maxY = y
+          if (z > maxZ) maxZ = z
+        }
+      } else {
+        const left = node + 1
+        const right = node + n32[o + 6]
+        refit(left)
+        refit(right)
+        for (const c of [left * NODE_WORDS, right * NODE_WORDS]) {
+          minX = Math.min(minX, nf[c]); minY = Math.min(minY, nf[c + 1]); minZ = Math.min(minZ, nf[c + 2])
+          maxX = Math.max(maxX, nf[c + 3]); maxY = Math.max(maxY, nf[c + 4]); maxZ = Math.max(maxZ, nf[c + 5])
+        }
+      }
+      nf[o] = minX; nf[o + 1] = minY; nf[o + 2] = minZ
+      nf[o + 3] = maxX; nf[o + 4] = maxY; nf[o + 5] = maxZ
+    }
+    p.rootBases.forEach((base, r) => {
+      refit(base)
+      // The top level reads each root's bounds from here (setInstances' getBVH).
+      new Uint32Array(p.bounds[r]).set(n32.subarray(base * NODE_WORDS, (base + 1) * NODE_WORDS))
+    })
+    this.queue(this.vertices, start * words, count * words)
+    this.queue(this.nodes, (this.capacity.tlasNodes + p.nodes.start) * NODE_WORDS, p.nodes.count * NODE_WORDS)
+    return true
+  }
+
+  /** The top level refit over its instances' bounds as they are now (after refitSegment), its nodes queued. */
+  refitTop() {
+    if (!this.top) return
+    this.top.refit()
+    appendBVHData(this.top, null, 0, (this.nodes.array as Uint32Array<ArrayBuffer>).buffer)
+    this.queue(this.nodes, 0, this.top._roots.reduce((n, r) => n + r.byteLength / 4 / NODE_WORDS, 0) * NODE_WORDS)
   }
 
   /** A segment no instance draws: its ranges go back to be used again. */
@@ -492,6 +629,7 @@ export class TraceLayer extends BVHComputeData {
     this.standIns = instances.map((i) => {
       // A mesh to the clustered tree (it collects meshes), not one three draws.
       const o = Object.assign(new Object3D(), { isMesh: true, rows: i.rows, segment: i.segment })
+      o.visible = i.visible !== false
       o.matrixWorld.copy(i.matrixWorld)
       o.matrixWorldAutoUpdate = false
       return o
@@ -537,6 +675,17 @@ export class TraceLayer extends BVHComputeData {
     appendBVHData(this.top, null, 0, (this.nodes.array as Uint32Array<ArrayBuffer>).buffer)
     this.queue(this.nodes, 0, this.top._roots.reduce((n, r) => n + r.byteLength / 4 / NODE_WORDS, 0) * NODE_WORDS)
     this.writeTransforms(moved.map((m) => this.standIns[m.at]))
+  }
+
+  /** Toggles instances' transform visible words in place without rebuilding the top level (over-budget pose drag culling). */
+  setVisible(changes: readonly { at: number; visible: boolean }[]) {
+    if (!this.top || changes.length === 0) return
+    const touched: Object3D[] = []
+    for (const c of changes) {
+      this.standIns[c.at].visible = c.visible
+      touched.push(this.standIns[c.at])
+    }
+    this.writeTransforms(touched)
   }
 
   private writeTransforms(moved: Object3D[] | null) {

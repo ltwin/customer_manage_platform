@@ -2726,7 +2726,7 @@ type CreativeMaterialSlotDetails struct {
 	SlotId   string `json:"slot_id"`
 }
 
-// CreativePoseIncompatibleDetails 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 调用方在同一批里用 pose: {骨骼: null} 和 animation.clear 清掉它们，服务端不隐式删除。最多 50 项；field 指向第一处的来源。
+// CreativePoseIncompatibleDetails 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 换模型时给 set_instance_model 带上 drop_incompatible_pose: true 由服务端在同一操作里去掉不兼容内容，并从回执的 poses_cleared 读取被清除项；直接写姿态或骨骼通道时请修正不兼容的键。最多 50 项；field 指向第一处的来源。
 type CreativePoseIncompatibleDetails struct {
 	Field        string `json:"field"`
 	Incompatible []struct {

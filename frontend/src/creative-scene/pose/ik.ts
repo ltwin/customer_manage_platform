@@ -60,18 +60,30 @@ function frameTurn(x: Vector3, n: Vector3, x2: Vector3, n2: Vector3): Quaternion
  * The two-bone solution for the end at target: the turns of the upper and
  * lower bones (to put on their rotations in the limb's space) and where the
  * mid and end joints land. Out of reach the limb stretches toward the
- * target, just short of straight so it never flips; the elbow stays on the
- * side it bent to.
+ * target, just short of straight so it never flips; the bend plane normal is
+ * swing-transported from the initial reach direction to the target direction
+ * so crossing ±c.normal stays smooth instead of flipping 180°.
  */
 export function solveTwoBone(c: TwoBone, target: Vector3): { upper: Quaternion; lower: Quaternion; mid: Vector3; end: Vector3 } {
   const a = c.upper
   const b = c.lower
+  const span0 = c.end.clone().sub(c.root)
+  const dir0 = span0.length() > 1e-6 ? span0.normalize() : c.mid.clone().sub(c.root).normalize()
   const toTarget = target.clone().sub(c.root)
   const reach = toTarget.length()
   // The target on the shoulder points nowhere: keep the way the limb pointed.
-  const dir = reach > 1e-9 ? toTarget.divideScalar(reach) : (acrossOf(c.end.clone().sub(c.root), c.normal) ?? c.mid.clone().sub(c.root).normalize())
+  const dir = reach > 1e-9 ? toTarget.divideScalar(reach) : dir0.clone()
   const d = Math.min(Math.max(reach, Math.abs(a - b) + 1e-4), a + b - 1e-4)
-  const normal = acrossOf(c.normal, dir) ?? across(dir)
+  // Minimal-rotation transport of the bend plane from dir0 to dir: exact for
+  // in-plane moves (zero twist) and continuous across ±c.normal; only the
+  // antipode dir ≈ -dir0 falls back to keeping c.normal in the orthogonal plane.
+  let normal: Vector3
+  if (dir0.dot(dir) > -1 + 1e-6) {
+    const transported = c.normal.clone().applyQuaternion(new Quaternion().setFromUnitVectors(dir0, dir))
+    normal = acrossOf(transported, dir) ?? across(dir)
+  } else {
+    normal = acrossOf(c.normal, dir) ?? across(dir)
+  }
   const side = dir.clone().cross(normal)
   const cos = Math.min(1, Math.max(-1, (a * a + d * d - b * b) / (2 * a * d)))
   const sin = Math.sqrt(1 - cos * cos)

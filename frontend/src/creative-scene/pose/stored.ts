@@ -32,7 +32,7 @@ export const roundedKey = (v: readonly number[], position: boolean) =>
  * when w is 0, the first non-zero of x, y, z positive.
  */
 export function canonicalQuaternion(q: readonly number[]): number[] {
-  const n = Math.hypot(q[0], q[1], q[2], q[3]);
+  const n = Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
   const out = rounded(
     q.map((x) => x / n),
     rotationScale,
@@ -45,6 +45,15 @@ export function canonicalQuaternion(q: readonly number[]): number[] {
 
 const atRest = (v: readonly number[], rest: readonly number[]) =>
   v.every((x, i) => x === rest[i]);
+
+/** Normalizes one bone's field into its stored form, or undefined when it is at rest. */
+export function normalizeBoneField(
+  value: readonly number[],
+  position: boolean,
+): number[] | undefined {
+  const v = position ? rounded(value, positionScale) : canonicalQuaternion(value);
+  return atRest(v, position ? restPosition : restRotation) ? undefined : v;
+}
 
 /** One bone's stored entry, or undefined when it is at rest. */
 export function normalizeBone(b: BonePose | undefined): BonePose | undefined {
@@ -72,7 +81,11 @@ export function normalizePose(p: Pose | undefined): Pose | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** p with patch merged in by bone and field, a null bone back at rest; p is not changed. */
+/**
+ * p with patch merged in by bone and field, a null bone back at rest; p is
+ * not changed. Only fields written by patch are normalized so already-stored
+ * bones are never re-rounded (matching Go's mergePose).
+ */
 export function mergePose(
   p: Pose | undefined,
   patch: PosePatch,
@@ -83,13 +96,23 @@ export function mergePose(
       delete out[key];
       continue;
     }
-    out[key] = {
-      ...out[key],
-      ...(b.rotation ? { rotation: b.rotation } : {}),
-      ...(b.position ? { position: b.position } : {}),
-    };
+    const cur: BonePose = { ...out[key] };
+    if (b.rotation) {
+      const q = normalizeBoneField(b.rotation, false);
+      if (q) cur.rotation = q;
+      else delete cur.rotation;
+    }
+    if (b.position) {
+      const v = normalizeBoneField(b.position, true);
+      if (v) cur.position = v;
+      else delete cur.position;
+    }
+    if (cur.rotation || cur.position) out[key] = cur;
+    else delete out[key];
   }
-  return normalizePose(out);
+  const keys = Object.keys(out);
+  if (!keys.length) return undefined;
+  return Object.fromEntries(keys.sort().map((k) => [k, out[k]]));
 }
 
 /** o with pose as its base pose, the field left out when there is none. */

@@ -33,13 +33,15 @@ export const posingOf = (bones: Pose): Posing => ({ bones, hips: null, nodes: ne
  * the model can show none of it, which is the rest. Standard keys need the
  * humanoid's preparation; node keys do not.
  */
+const nodePoseKey = /^node:(0|[1-9][0-9]{0,5})$/
+
 export function poseFromScene(scene: ScenePose | undefined, prepared: Prepared | null): Posing | null {
   if (!scene) return null
   const p = new Map<string, Quaternion>()
   let hips: Vector3 | null = null
   const nodes = new Map<number, Quaternion>()
   for (const [key, b] of Object.entries(scene)) {
-    if (key.startsWith('node:')) {
+    if (nodePoseKey.test(key)) {
       if (b.rotation) nodes.set(Number(key.slice(5)), new Quaternion().fromArray(b.rotation).normalize())
     } else if (prepared && isHumanBone(key)) {
       if (b.rotation) p.set(key, new Quaternion().fromArray(b.rotation).normalize())

@@ -1,9 +1,9 @@
-import { Box3, type Matrix4, type Mesh, type Scene } from 'three'
+import { Box3, type BufferGeometry, type Matrix4, type Mesh, type Scene } from 'three'
 import type { WebGPURenderer } from 'three/webgpu'
 import { textureKeys, type TextureKey } from '../../materials/images.ts'
 import { slotOf } from '../../materials/instances.ts'
 import { backgroundTicker } from '../../host/ticker.ts'
-import { gpuTestHooks, type SceneGPU } from '../gpu.ts'
+import { endPoseDragFrame, gpuTestHooks, recordPoseRefit, type SceneGPU } from '../gpu.ts'
 import type { Segment } from './build.worker.ts'
 import { BUDGET, BYTES_PER_TRIANGLE, SPARE, buildsOriginal, epsilonAt, levelFor, tierOf } from './capacity.ts'
 import { collectLights, collectMeshes, type Slot, type Traced } from './collect.ts'
@@ -107,12 +107,14 @@ class Precision {
   readonly arrived = new Map<string, { geometry: string; segment: Segment }>()
   /** The segment in the layer each geometry is traced with. */
   readonly current = new Map<string, string>()
+  /** Exclusive live segments for dragged skinned meshes, held until the confirmed pose commits or the drag cancels / mesh leaves. */
+  readonly live = new Map<Mesh, { key: string; source: string; version: number; vertices: number; geometry: BufferGeometry }>()
   /** A segment did not fit the device (CapacityError): no more commits till the scene changes. */
   blocked = false
   /** Which layer this is, over the page's life. */
   readonly serial = ++layers
-  /** The top level's meshes, in setInstances' order, with the segment each drew, where it stands (Traced.matrixWorld) and its matrix then. */
-  order: { mesh: Mesh; segment: string; matrixWorld: Matrix4; matrix: number[] }[] = []
+  /** The top level's meshes, in setInstances' order, with the segment each drew, where it stands (Traced.matrixWorld), its matrix then, and its visibility. */
+  order: { mesh: Mesh; segment: string; matrixWorld: Matrix4; matrix: number[]; visible: boolean }[] = []
 
   constructor(kind: Kind, maxBinding: number, release: (attribute: object) => void) {
     this.kind = kind
@@ -127,8 +129,11 @@ class Precision {
   }
 }
 
-/** A traced mesh as the last sync saw it: what it drew where, and its world bounds. */
-type Placed = { geometry: unknown; matrix: number[]; box: Box3; ground: boolean }
+/** A traced mesh as the last sync saw it: what it drew where, its world bounds, and its live drag state. */
+type Placed = { geometry: unknown; matrix: number[]; box: Box3; ground: boolean; version: number | undefined; culled: boolean }
+
+/** The shared geometry key tracked in p.current / geometries (live refit keeps its pre-drag source pinned). */
+const sourceKey = (t: Traced) => (t.live && !t.live.culled ? t.live.source : t.key)
 
 /** The builtin ground's geometries (builtins/geometry.ts traceKey). */
 const isGround = (t: Traced) => t.key.startsWith('builtin:ground@')
@@ -384,28 +389,40 @@ export class TraceBase {
     }
     const mapsChanged = this.maps.update(texturesOf(traced))
     if (this.restyle(traced, mapsChanged)) this.lightingVersion++
-    const geometries = new Map(traced.map((t) => [t.key, t.triangles]))
+    const geometries = new Map(traced.map((t) => [sourceKey(t), t.triangles]))
     this.geometries = geometries
     const total = [...geometries.values()].reduce((n, x) => n + x, 0)
     // The proxies always (the probes trace them), the original when it may fit.
     const proxy = this.precision('proxy')
     const original = this.wantsOriginal(total) ? this.precision('original') : null
     this.updateLevels(traced)
-    for (const p of [original, proxy]) if (p) for (const t of traced) this.ask(p, t)
+    for (const p of [original, proxy]) if (p) for (const t of traced) if (!(t.live && !t.live.culled)) this.ask(p, t)
     let commitMs = 0
     let committed = false
+    let refittedProbes = false
+    let dragRefitted = false
+    let dragRefitMs = 0
     for (const p of Object.values(this.precisions)) {
       const waiting = p.arrived.size
       commitMs += this.commit(p, geometries)
       if (this.precisions[p.kind] !== p) continue
+      const tRefit = performance.now()
+      const { refitted, drag } = this.syncLive(p, traced)
       if (this.served(p) && p.arrived.size < waiting) {
         // An edit's segments in a layer the viewport draws: it draws again, and the probes gather again where they trace it.
         this.redraw?.()
         committed ||= p === this.probing
       }
-      this.instances(p, traced, changed)
+      this.instances(p, traced, changed, refitted)
+      if (refitted) refittedProbes ||= p === this.probing
+      if (drag) {
+        dragRefitted = true
+        dragRefitMs += performance.now() - tRefit
+      }
     }
-    this.track(traced, committed)
+    if (dragRefitted) recordPoseRefit(dragRefitMs)
+    else endPoseDragFrame()
+    this.track(traced, committed || refittedProbes)
     if (this.tables.setLights(collectLights(this.scene), this.scene)) this.lightingVersion++
     this.judge(geometries, total)
     this.report(geometries)
@@ -501,13 +518,15 @@ export class TraceBase {
     for (const t of traced) {
       const was = this.placedAt.get(t.mesh)
       const m = t.matrixWorld.elements
-      if (was && was.geometry === t.geometry && was.matrix.every((v, i) => v === m[i])) {
+      const version = t.live?.version
+      const culled = t.live?.culled === true
+      if (was && was.geometry === t.geometry && was.version === version && was.culled === culled && was.matrix.every((v, i) => v === m[i])) {
         next.set(t.mesh, was)
         continue
       }
       if (!t.geometry.boundingBox) t.geometry.computeBoundingBox()
       const box = t.geometry.boundingBox!.clone().applyMatrix4(t.matrixWorld)
-      next.set(t.mesh, { geometry: t.geometry, matrix: [...m], box, ground: isGround(t) })
+      next.set(t.mesh, { geometry: t.geometry, matrix: [...m], box, ground: isGround(t), version, culled })
       if (was) this.edited.union(was.box)
       this.edited.union(box)
       changed = true
@@ -537,7 +556,10 @@ export class TraceBase {
   /** Each geometry's proxy level, by the largest scale an instance of it has; a finer level asks for a new build. */
   private updateLevels(traced: readonly Traced[]) {
     const need = new Map<string, number>()
-    for (const t of traced) need.set(t.key, Math.max(need.get(t.key) ?? -Infinity, levelFor(t.matrixWorld.getMaxScaleOnAxis())))
+    for (const t of traced) {
+      const key = sourceKey(t)
+      need.set(key, Math.max(need.get(key) ?? -Infinity, levelFor(t.matrixWorld.getMaxScaleOnAxis())))
+    }
     for (const [key, level] of need) if ((this.levels.get(key) ?? -Infinity) < level) this.levels.set(key, level)
   }
 
@@ -550,7 +572,8 @@ export class TraceBase {
   private leaves(p: Precision): number {
     let n = 0
     for (const t of this.traced) {
-      const segment = this.segmentOf(p, t.key)
+      const held = p.live.get(t.mesh)
+      const segment = held ? held.key : this.segmentOf(p, sourceKey(t))
       n += p.arrived.get(segment)?.segment.roots.length ?? p.layer.placed.get(segment)?.rootBases.length ?? 1
     }
     return n
@@ -624,27 +647,122 @@ export class TraceBase {
     this.precision(kind)
   }
 
+  /**
+   * Maintains exclusive live segments for bone drags in precision p
+   * (scene-pose-mode design「拖动时的追踪层」): clones from the pre-drag
+   * shared segment when a drag starts, refits in place as live.version
+   * advances, holds the live segment after confirm until the worker's
+   * rebuilt shared segment commits into p.current, and releases on cancel,
+   * commit, culling, dropped arrays, or mesh removal.
+   */
+  private syncLive(p: Precision, traced: readonly Traced[]): { refitted: boolean; drag: boolean } {
+    const byMesh = new Map(traced.map((t) => [t.mesh, t]))
+    let refitted = false
+    let drag = false
+    for (const [mesh, entry] of [...p.live]) {
+      const t = byMesh.get(mesh)
+      if (!t || t.live?.culled || p.layer.dropped || (t.live && entry.key !== t.key)) {
+        p.layer.release(entry.key)
+        p.live.delete(mesh)
+        continue
+      }
+      if (!t.live) {
+        if (p.current.has(t.key)) {
+          p.layer.release(entry.key)
+          p.live.delete(mesh)
+          continue
+        }
+        // Confirmed drag awaiting worker rebuild: keep tracing entry.key, refitting once if final geometry advanced.
+        if (t.geometry.attributes.position.count !== entry.vertices) {
+          p.layer.release(entry.key)
+          p.live.delete(mesh)
+          continue
+        }
+        if (t.geometry !== entry.geometry) {
+          const positions = t.geometry.attributes.position.array as Float32Array
+          const normals = (t.geometry.attributes.normal?.array as Float32Array | undefined) ?? null
+          if (p.layer.refitSegment(entry.key, positions, normals)) {
+            entry.geometry = t.geometry
+            refitted = true
+          }
+        }
+      }
+    }
+    if (p.layer.dropped) return { refitted, drag }
+    for (const t of traced) {
+      if (!t.live || t.live.culled) continue
+      let entry = p.live.get(t.mesh)
+      if (entry && entry.vertices !== t.geometry.attributes.position.count) {
+        p.layer.release(entry.key)
+        p.live.delete(t.mesh)
+        entry = undefined
+      }
+      if (!entry) {
+        const src = p.current.get(t.live.source)
+        if (!src) continue
+        try {
+          if (!p.layer.cloneSegment(src, t.key, this.leaves(p))) continue
+        } catch (e) {
+          if (!(e instanceof CapacityError)) throw e
+          p.blocked = true
+          continue
+        }
+        entry = { key: t.key, source: t.live.source, version: -1, vertices: t.geometry.attributes.position.count, geometry: t.geometry }
+        p.live.set(t.mesh, entry)
+      } else {
+        entry.source = t.live.source
+      }
+      if (entry.geometry !== t.geometry || entry.version !== t.live.version) {
+        const positions = t.geometry.attributes.position.array as Float32Array
+        const normals = (t.geometry.attributes.normal?.array as Float32Array | undefined) ?? null
+        if (p.layer.refitSegment(entry.key, positions, normals)) {
+          entry.version = t.live.version
+          entry.geometry = t.geometry
+          refitted = true
+          drag = true
+        }
+      }
+    }
+    return { refitted, drag }
+  }
+
   /** On a frame with nothing to commit, a fragmented layer is compacted (S1 design「收集与比对」). */
   private tidy(p: Precision): number {
-    if (!this.incremental || p.building.size > 0 || p.layer.fragmentation <= tidyPast) return 0
+    if (!this.incremental || p.layer.dropped || p.building.size > 0 || p.layer.fragmentation <= tidyPast) return 0
     const started = performance.now()
     p.layer.compact()
     return performance.now() - started
   }
 
-  /** The top level over the traced meshes in the layer: laid again when they or their segments changed, else refit where they moved. */
-  private instances(p: Precision, traced: readonly Traced[], changed: boolean) {
+  /** The top level over the traced meshes in the layer: laid again when they or their segments changed, else refit where they moved or refitted. */
+  private instances(p: Precision, traced: readonly Traced[], changed: boolean, refitted: boolean) {
     // A precision that fills lays its top level once, when everything is in.
     if (this.filling(p) && (p.building.size > 0 || p.arrived.size > 0)) return
-    const live: { t: Traced; row: number; segment: string }[] = []
+    const live: { t: Traced; row: number; segment: string; visible: boolean }[] = []
     traced.forEach((t, i) => {
-      const segment = p.current.get(t.key)
-      if (segment !== undefined) live.push({ t, row: this.firstRow[i], segment })
+      const held = p.live.get(t.mesh)
+      if (t.live && !t.live.culled) {
+        if (held && !p.layer.dropped) {
+          live.push({ t, row: this.firstRow[i], segment: held.key, visible: true })
+        } else if (p.layer.dropped) {
+          const seg = p.current.get(t.live.source)
+          if (seg !== undefined) live.push({ t, row: this.firstRow[i], segment: seg, visible: false })
+        }
+        return
+      }
+      const segment = p.current.get(t.key) ?? (held && !p.layer.dropped ? held.key : undefined)
+      if (segment === undefined) return
+      live.push({ t, row: this.firstRow[i], segment, visible: t.live?.culled !== true })
     })
     const same = !changed && !p.layer.needsTop && live.length === p.order.length && live.every((l, i) => p.order[i].mesh === l.t.mesh && p.order[i].segment === l.segment)
     if (!same) {
       // Each root drawn with its own group's slot (one material: its one slot).
-      const instances: Instance[] = live.map((l) => ({ matrixWorld: l.t.matrixWorld, segment: l.segment, rows: p.layer.placed.get(l.segment)!.groups.map((g) => l.row + Math.min(g, l.t.slots.length - 1)) }))
+      const instances: Instance[] = live.map((l) => ({
+        matrixWorld: l.t.matrixWorld,
+        segment: l.segment,
+        rows: p.layer.placed.get(l.segment)!.groups.map((g) => l.row + Math.min(g, l.t.slots.length - 1)),
+        visible: l.visible,
+      }))
       try {
         p.layer.setInstances(instances)
       } catch (e) {
@@ -654,17 +772,25 @@ export class TraceBase {
         p.blocked = true
         return
       }
-      p.order = live.map((l) => ({ mesh: l.t.mesh, segment: l.segment, matrixWorld: l.t.matrixWorld, matrix: l.t.matrixWorld.toArray() }))
+      p.order = live.map((l) => ({ mesh: l.t.mesh, segment: l.segment, matrixWorld: l.t.matrixWorld, matrix: l.t.matrixWorld.toArray(), visible: l.visible }))
       return
     }
     const moved: { at: number; matrixWorld: Matrix4 }[] = []
+    const visChanged: { at: number; visible: boolean }[] = []
     p.order.forEach((o, at) => {
+      const l = live[at]
+      if (o.visible !== l.visible) {
+        o.visible = l.visible
+        visChanged.push({ at, visible: l.visible })
+      }
       const m = o.matrixWorld.elements
       if (o.matrix.every((v, i) => v === m[i])) return
       o.matrix = o.matrixWorld.toArray()
       moved.push({ at, matrixWorld: o.matrixWorld })
     })
-    p.layer.move(moved)
+    if (moved.length > 0) p.layer.move(moved)
+    else if (refitted) p.layer.refitTop()
+    if (visChanged.length > 0) p.layer.setVisible(visChanged)
   }
 
   /**

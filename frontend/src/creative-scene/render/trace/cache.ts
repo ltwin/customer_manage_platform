@@ -15,8 +15,10 @@ import type { Segment } from './build.worker.ts'
  * root's group with it (S1 design A13). 3: the colours become the extras,
  * with the UVs, and a proxy of a geometry with UVs keeps them (C5c1). 4: the
  * builtins' UVs turned over to read glTF's way (builtins/geometry.ts uvFromTop).
+ * 5: a proxy keeps its vertices' sources, for a bone drag's refit
+ * (scene-pose-mode).
  */
-export const BUILDER_VERSION = 4
+export const BUILDER_VERSION = 5
 /** Words a vertex in Segment.extras (build.worker.ts): colour, u, v. */
 export const EXTRA_WORDS = 3
 
@@ -69,7 +71,7 @@ export function evictions(entries: readonly Entry[], bytes: number, cap: number,
   return drop
 }
 
-export const segmentBytes = (s: Segment) => s.nodes.byteLength + s.index.byteLength + s.vertices.byteLength + (s.extras?.byteLength ?? 0)
+export const segmentBytes = (s: Segment) => s.nodes.byteLength + s.index.byteLength + s.vertices.byteLength + (s.extras?.byteLength ?? 0) + (s.sources?.byteLength ?? 0)
 
 /** What a write needs to know first, read while the build runs. */
 export type Room = { entries: Entry[]; free: number }

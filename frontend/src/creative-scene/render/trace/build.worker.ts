@@ -79,6 +79,13 @@ export type Segment = {
   triangles: number
   /** The triangles of the geometry it was built from (BuildJob.triangles). */
   source: number
+  /**
+   * A proxy's each vertex's number in the geometry it was built from (the
+   * simplifier's compaction undone), for a refit to read its new place
+   * (scene-pose-mode design「代理精度」); none for the original, whose
+   * vertices are the geometry's in its order.
+   */
+  sources: Uint32Array | null
 }
 
 export type BuildReply = { id: number; segment: Segment; cached: boolean; ms: number } | { id: number; need: true } | { id: number; error: string }
@@ -211,7 +218,7 @@ export function keepsUVs(g: GeometryData, source: Uint32Array, kept: Uint32Array
  * A geometry with UVs simplifies with them as attributes, and a group whose
  * UVs then stray past the tolerance stays as it is (keepsUVs).
  */
-export function simplify(g: GeometryData, index: Uint32Array, groups: Groups, epsilon: number, weights = uvWeights(epsilon)): { g: GeometryData; index: Uint32Array; groups: Groups } {
+export function simplify(g: GeometryData, index: Uint32Array, groups: Groups, epsilon: number, weights = uvWeights(epsilon)): { g: GeometryData; index: Uint32Array; groups: Groups; sources: Uint32Array } {
   const parts = groups.map(({ start, count }) => {
     const source = index.subarray(start, start + count)
     if (!g.uvs) return MeshoptSimplifier.simplify(source, g.positions, 3, 0, epsilon, flags)[0]
@@ -235,15 +242,17 @@ export function simplify(g: GeometryData, index: Uint32Array, groups: Groups, ep
   const normals = g.normals ? new Float32Array(unique * 3) : null
   const colors = g.colors ? new Float32Array(unique * g.colorSize) : null
   const uvs = g.uvs ? new Float32Array(unique * 2) : null
+  const sources = new Uint32Array(unique)
   for (let v = 0; v < remap.length; v++) {
     const to = remap[v]
     if (to === 0xffffffff) continue
+    sources[to] = v
     positions.set(g.positions.subarray(3 * v, 3 * v + 3), 3 * to)
     normals?.set(g.normals!.subarray(3 * v, 3 * v + 3), 3 * to)
     colors?.set(g.colors!.subarray(g.colorSize * v, g.colorSize * (v + 1)), g.colorSize * to)
     uvs?.set(g.uvs!.subarray(2 * v, 2 * v + 2), 2 * to)
   }
-  return { g: { ...g, positions, normals, colors, uvs }, index: kept, groups: out }
+  return { g: { ...g, positions, normals, colors, uvs }, index: kept, groups: out, sources }
 }
 
 /** The segment of a geometry: its BVH built (the index reordered as it goes) and packed. */
@@ -254,8 +263,9 @@ export function buildSegment(job: Pick<BuildJob, 'build' | 'epsilon'> & { geomet
   const triangles = Math.floor(source.length / 3)
   const asked = g.groups.length > 0 ? g.groups : [{ start: 0, count: source.length }]
   let { index, groups, kept } = byGroup(source, asked, asked.map((_, k) => k))
+  let sources: Uint32Array | null = null
   if (job.build.kind === 'proxy') {
-    ;({ g, index, groups } = simplify(g, index, groups, job.epsilon))
+    ;({ g, index, groups, sources } = simplify(g, index, groups, job.epsilon))
     // A group simplified to nothing has no root.
     ;({ index, groups, kept } = byGroup(index, groups, kept))
   }
@@ -294,10 +304,11 @@ export function buildSegment(job: Pick<BuildJob, 'build' | 'epsilon'> & { geomet
     depth: Math.max(...bvh._roots.map((r) => getMaxNodeDepth(r))),
     triangles: index.length / 3,
     source: triangles,
+    sources,
   }
 }
 
-const transfers = (s: Segment): Transferable[] => [s.nodes.buffer, s.index.buffer, s.vertices.buffer, ...(s.extras ? [s.extras.buffer] : [])] as Transferable[]
+const transfers = (s: Segment): Transferable[] => [s.nodes.buffer, s.index.buffer, s.vertices.buffer, ...(s.extras ? [s.extras.buffer] : []), ...(s.sources ? [s.sources.buffer] : [])] as Transferable[]
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 

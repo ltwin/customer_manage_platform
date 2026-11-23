@@ -144,6 +144,9 @@ func (p animationPatch) apply(o *Object) {
 	for _, w := range p.Set {
 		keys := anim[w.Path].Keys
 		k := Key{Frame: w.Frame, Value: w.Value, Interp: w.Interp}
+		if spec := channelOf(w.Path, o.Kind); spec != nil {
+			completeKey(spec, &k)
+		}
 		if i, found := at(keys, w.Frame); found {
 			keys[i] = k
 		} else {
@@ -156,8 +159,11 @@ func (p animationPatch) apply(o *Object) {
 			delete(anim, path)
 		}
 	}
-	o.Animation = anim
-	completeAnimation(o)
+	if len(anim) == 0 {
+		o.Animation = nil
+	} else {
+		o.Animation = anim
+	}
 }
 
 // primitivePatch merges params by key and replaces faces whole; faces written
@@ -464,6 +470,9 @@ func (op *addObjectsOp) apply(env *opEnv, s *Scene, c *changeSet) error {
 		}
 		if o.Volume != nil {
 			completeVolume(o.Volume)
+		}
+		if o.Pose != nil {
+			o.Pose = normalizePose(o.Pose)
 		}
 		canonicalNumbers(&o)
 		completeAnimation(&o)

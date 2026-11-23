@@ -45,16 +45,29 @@ export function poseHash(pose: Posing | null): string {
   return Array.from(sum.subarray(0, 8), (x) => x.toString(16).padStart(2, '0')).join('')
 }
 
+/** A bone drag in progress on this skinned mesh (scene-pose-mode design「拖动时的追踪层」). */
+export type LivePosed = {
+  /** Exclusive segment key during drag: live:<objectID>#<partID>. */
+  key: string
+  /** Incremented each frame skinInto writes new vertices into geometry. */
+  version: number
+  /** True when the character's skinned triangles exceed REFIT_TRIANGLES: culled from trace layers during drag. */
+  culled: boolean
+}
+
 /**
  * What a skinned mesh is traced and picked as, on its userData.posed, set by
  * the model drawing it (objects/SkinnedModel.tsx): its static geometry in the
  * current pose, in the model root's space, and that root, whose world matrix
  * places it. Unset while the pose is being worked out.
  */
-export type Posed = { geometry: BufferGeometry; root: Object3D }
+export type Posed = { geometry: BufferGeometry; root: Object3D; live?: LivePosed }
 
 /** The world-space layer's key for a part in a pose: <model key>#n<node>p<primitive>#<pose hash>. */
 export const traceKeyOf = (modelKey: string, part: SkinnedPart, hash: string) => `${modelKey}#${part.id}#${hash}`
+
+/** The world-space layer's exclusive key for a part during a bone drag: live:<objectID>#<partID>. */
+export const liveTraceKey = (objectID: string, partID: string) => `live:${objectID}#${partID}`
 
 type Attribute = BufferAttribute | InterleavedBufferAttribute
 
@@ -158,6 +171,30 @@ export function skinInto(part: SkinnedPart, root: Object3D, out: SkinTarget) {
       outTangent[i * 4 + 3] = tangent[i * 4 + 3]
     }
   }
+}
+
+/**
+ * An exclusive geometry for a bone drag's per-frame skinInto: its own
+ * position, normal and tangent arrays, sharing the other attributes and index
+ * with the source, and keeping base's traceKey so the trace layer knows which
+ * shared segment to clone its live segment from.
+ */
+export function liveGeometry(part: SkinnedPart, base: BufferGeometry): { geometry: BufferGeometry; target: SkinTarget } {
+  const src = part.mesh.geometry
+  const target = skinTarget(part)
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(target.position, 3))
+  if (target.normal) geometry.setAttribute('normal', new BufferAttribute(target.normal, 3))
+  else if (base.attributes.normal) geometry.setAttribute('normal', new BufferAttribute(new Float32Array(target.position.length), 3))
+  if (target.tangent) geometry.setAttribute('tangent', new BufferAttribute(target.tangent, 4))
+  for (const [name, a] of Object.entries(src.attributes)) {
+    if (!['position', 'normal', 'tangent', 'skinIndex', 'skinWeight'].includes(name)) geometry.setAttribute(name, shareOf(a))
+  }
+  if (src.index) geometry.setIndex(shareOf(src.index))
+  for (const g of src.groups) geometry.addGroup(g.start, g.count, g.materialIndex)
+  geometry.setDrawRange(src.drawRange.start, src.drawRange.count)
+  if (typeof base.userData.traceKey === 'string') geometry.userData.traceKey = base.userData.traceKey
+  return { geometry, target }
 }
 
 /** The part's mesh skinned at its skeleton's current state, in root's space, as a geometry of its own (skinInto). */

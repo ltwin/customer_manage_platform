@@ -55,6 +55,15 @@ export function buildsOriginal(triangles: number, budget: number): boolean {
   return triangles * BYTES_PER_TRIANGLE * SPARE <= SKIP_ORIGINAL * budget
 }
 
+/**
+ * The skinned triangles of one character, all its parts together, up to
+ * which a bone drag refits the layer's segments every frame
+ * (scene-pose-mode design「拖动时的追踪层」「AC-8 实测」: 20k/50k/80k measured
+ * 2.44/4.65/7.02 ms on M4 Pro WebGPU); past it the character is left out of
+ * the layer while dragged.
+ */
+export const REFIT_TRIANGLES = 60_000
+
 /** The error a proxy may make where it is drawn (Epic ε_probe, 3 mm), in metres. */
 export const EPSILON_PROBE = 0.003
 /** The proxy level an instance scaled by s needs: each level √2 finer, so that ε / √2^level ≤ ε / s (design「构建、缓存与提交」). */

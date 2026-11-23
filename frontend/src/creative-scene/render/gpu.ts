@@ -415,6 +415,39 @@ export const gpuTestHooks = {
   areaFaces: null as (() => { lights: number[][]; outlines: number[][] }) | null,
   /** Pose mode's bones as drawn: each head's world position and its point on screen, pixels (scene-pose-mode; Viewport.tsx Controller, e2e only); null outside pose mode. */
   poseBones: null as (() => Record<string, { world: number[]; screen: number[] }> | null) | null,
+  /** Bone drag refit timings (scene-pose-mode AC-8): cumulative ms over refitted frames. */
+  poseDrag: { frames: 0, skinMs: 0, refitMs: 0, uploadMs: 0 } as { frames: number; skinMs: number; refitMs: number; uploadMs: number },
+  /** Refit triangle cap override for AC-8 benchmarking; null uses capacity.ts REFIT_TRIANGLES. */
+  refitTriangles: null as number | null,
+}
+
+let pendingPoseSkinMs = 0
+let poseDragUploading = false
+
+/** Records CPU skinning time for the current bone drag frame (objects/SkinnedModel.tsx). */
+export function recordPoseSkin(ms: number) {
+  pendingPoseSkinMs += ms
+}
+
+/** Records a refitted drag frame's BVH refit time and arms trace buffer upload timing (render/trace/base.ts). */
+export function recordPoseRefit(ms: number) {
+  const d = gpuTestHooks.poseDrag
+  d.frames++
+  d.skinMs += pendingPoseSkinMs
+  pendingPoseSkinMs = 0
+  d.refitMs += ms
+  poseDragUploading = true
+  if ((import.meta as { env?: { DEV?: boolean } }).env?.DEV && d.frames % 60 === 0) {
+    console.info(
+      `[poseDrag] ${d.frames} frames — avg skin ${(d.skinMs / d.frames).toFixed(2)} ms, refit ${(d.refitMs / d.frames).toFixed(2)} ms, upload ${(d.uploadMs / d.frames).toFixed(2)} ms`,
+    )
+  }
+}
+
+/** Clears pending bone drag timing state on non-refit frames or drag end. */
+export function endPoseDragFrame() {
+  poseDragUploading = false
+  pendingPoseSkinMs = 0
 }
 // The e2e fixture page sets __sceneTest before the editor loads, and __sceneGPUHooks for switches the viewport's device is made with (?gpu=…).
 const fixture = globalThis as { __sceneTest?: boolean; __sceneGPUHooks?: Partial<typeof gpuTestHooks> }
@@ -563,6 +596,16 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
       createCompute(pipeline, bindings, promises)
       const name = pipeline.computeProgram.name ?? ''
       if (name.startsWith('probe_')) computes.set(name, pipeline)
+    }
+    const uploader = renderer.backend as unknown as { updateAttribute?(attribute: { name?: string }): void }
+    if (typeof uploader.updateAttribute === 'function') {
+      const updateAttribute = uploader.updateAttribute.bind(uploader)
+      uploader.updateAttribute = (attribute) => {
+        if (!poseDragUploading || !attribute?.name?.startsWith('trace_')) return updateAttribute(attribute)
+        const t0 = performance.now()
+        updateAttribute(attribute)
+        gpuTestHooks.poseDrag.uploadMs += performance.now() - t0
+      }
     }
   }
   const errorListeners = new Set<(message: string) => void>()

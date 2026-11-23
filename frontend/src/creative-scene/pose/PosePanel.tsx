@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react'
 import { Euler, MathUtils, Quaternion } from 'three'
 import type { SceneObject } from '../api.ts'
 import type { KeyState } from '../timeline/keys.ts'
@@ -15,7 +16,22 @@ const degrees = (q: readonly number[]) => {
 }
 
 /** shown: the object as the viewport shows it at the frame (evaluated, changes not yet keyed over it). */
-export function PosePanel({ shown, selected, keyState }: { shown: SceneObject; selected: readonly string[]; keyState: (path: string) => KeyState | undefined }) {
+export function PosePanel({
+  shown,
+  selected,
+  keyState,
+  onKeyMenu,
+}: {
+  shown: SceneObject
+  selected: readonly string[]
+  keyState: (path: string) => KeyState | undefined
+  onKeyMenu?: (path: string, x: number, y: number) => void
+}) {
+  const openMenu = (path: string) => (e: MouseEvent) => {
+    if (!onKeyMenu) return
+    e.preventDefault()
+    onKeyMenu(path, e.clientX, e.clientY)
+  }
   return (
     <section className="cc-scene-bones" aria-label="选中的骨骼">
       <h3>骨骼</h3>
@@ -30,11 +46,21 @@ export function PosePanel({ shown, selected, keyState }: { shown: SceneObject; s
             return (
               <li key={key} data-active={i === 0 || undefined}>
                 <span className="cc-scene-bones-name">{boneName(key)}</span>
-                <span data-key={keyState(rotation)} title="旋转（相对静止姿势，XYZ 欧拉角）">
+                <span
+                  data-key={keyState(rotation)}
+                  data-path={rotation}
+                  title="旋转（相对静止姿势，XYZ 欧拉角；右键插入关键帧或清除动画）"
+                  onContextMenu={openMenu(rotation)}
+                >
                   {degrees(b?.rotation ?? [0, 0, 0, 1])}
                 </span>
                 {key === 'hips' && (
-                  <span data-key={keyState(position)} title="骨盆位移（m）">
+                  <span
+                    data-key={keyState(position)}
+                    data-path={position}
+                    title="骨盆位移（m；右键插入关键帧或清除动画）"
+                    onContextMenu={openMenu(position)}
+                  >
                     {(b?.position ?? [0, 0, 0]).map((x) => x.toFixed(3)).join(' · ')} m
                   </span>
                 )}

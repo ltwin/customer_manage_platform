@@ -117,6 +117,41 @@ func (b *boneField) set(v []float64) {
 	(*b.pose)[b.bone] = e
 }
 
+// normalizeWritten normalizes only this bone field in place (dropping rest values
+// and empty pose entries) so EvaluateAt never re-rounds untouched base bones.
+func (b *boneField) normalizeWritten() {
+	if *b.pose == nil {
+		return
+	}
+	e, ok := (*b.pose)[b.bone]
+	if !ok {
+		return
+	}
+	if b.position {
+		if e.Position != nil {
+			if r := roundAll(e.Position, posePositionScale); slices.ContainsFunc(r, func(x float64) bool { return x != 0 }) {
+				e.Position = r
+			} else {
+				e.Position = nil
+			}
+		}
+	} else if e.Rotation != nil {
+		if q := canonicalQuaternion(e.Rotation); !slices.Equal(q, []float64{0, 0, 0, 1}) {
+			e.Rotation = q
+		} else {
+			e.Rotation = nil
+		}
+	}
+	if e.Rotation != nil || e.Position != nil {
+		(*b.pose)[b.bone] = e
+	} else {
+		delete(*b.pose, b.bone)
+	}
+	if len(*b.pose) == 0 {
+		*b.pose = nil
+	}
+}
+
 // channelFields are the base fields of channels.json, by path.
 var channelFields = map[string]func(o *Object) any{
 	"transform.position":           func(o *Object) any { return &o.Transform.Position },
@@ -255,6 +290,23 @@ func completeTimeline(s *Scene) {
 	}
 }
 
+// completeKey fills a newly written key's default interp and normalizes/rounds
+// quaternion and bone values once so stored keys are never re-rounded later.
+func completeKey(spec *channelSpec, k *Key) {
+	if k.Interp == "" {
+		k.Interp = interpLinear
+		if spec.sample == sampleDiscrete {
+			k.Interp = interpConstant
+		}
+	}
+	if spec.sample == sampleQuaternion {
+		k.Value = normalizedQuaternion(k.Value)
+	}
+	if spec.rig != "" {
+		k.Value = roundedBoneValue(k.Value, spec.position)
+	}
+}
+
 // completeAnimation fills the interp a key leaves out (linear, constant for
 // a discrete channel) and stores quaternion keys normalized; one too far off
 // unit length is left for Validate to refuse.
@@ -269,18 +321,29 @@ func completeAnimation(o *Object) {
 			continue
 		}
 		for i := range ch.Keys {
-			k := &ch.Keys[i]
-			if k.Interp == "" {
-				k.Interp = interpLinear
+			completeKey(spec, &ch.Keys[i])
+		}
+	}
+}
+
+// completeAnimationInterps fills only missing interps when decoding stored
+// snapshots so already-rounded bone quaternions are not re-normalized.
+func completeAnimationInterps(o *Object) {
+	if len(o.Animation) == 0 {
+		o.Animation = nil
+		return
+	}
+	for path, ch := range o.Animation {
+		spec := channelOf(path, o.Kind)
+		if spec == nil {
+			continue
+		}
+		for i := range ch.Keys {
+			if ch.Keys[i].Interp == "" {
+				ch.Keys[i].Interp = interpLinear
 				if spec.sample == sampleDiscrete {
-					k.Interp = interpConstant
+					ch.Keys[i].Interp = interpConstant
 				}
-			}
-			if spec.sample == sampleQuaternion {
-				k.Value = normalizedQuaternion(k.Value)
-			}
-			if spec.rig != "" {
-				k.Value = roundedBoneValue(k.Value, spec.position)
 			}
 		}
 	}

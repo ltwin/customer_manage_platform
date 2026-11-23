@@ -3,7 +3,7 @@ import type { SceneObject } from "../api.ts";
 import { cameraDefaults } from "../state/cameraDefaults.ts";
 import { isHumanBone } from "../rig/bones.ts";
 import {
-  normalizeBone,
+  normalizeBoneField,
   restPosition,
   restRotation,
   type BonePose,
@@ -159,11 +159,16 @@ export function withBaseValue(
     case "pose": {
       const bone = bonePath(path);
       if (!bone) return o;
-      const b = normalizeBone({
-        ...o.pose?.[bone.key],
-        [bone.position ? "position" : "rotation"]: value as number[],
-      });
-      return withBone(o, bone.key, b);
+      const cur: BonePose = { ...o.pose?.[bone.key] };
+      const field = bone.position ? "position" : "rotation";
+      const normalized = normalizeBoneField(value as number[], bone.position);
+      if (normalized) cur[field] = normalized;
+      else delete cur[field];
+      return withBone(
+        o,
+        bone.key,
+        cur.rotation || cur.position ? cur : undefined,
+      );
     }
   }
   return o;

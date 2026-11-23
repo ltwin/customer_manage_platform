@@ -178,6 +178,19 @@ test("a merged pose is the server's stored form, value for value and in key orde
     },
   ]);
   assert.deepEqual(stored(added.scene).pose, { head: { rotation: [0, 0, 0.5, 0.866025] } });
+
+  // Boundary quaternion whose second normalize+round would drift w from 0.999549 to 0.999548:
+  // must stay at the first-pass value when other bones or fields are merged later.
+  const boundary = [0.00902564849544323, -0.025572670737089156, 0.012936762843468633, 0.9995485062505675];
+  const want = [0.009026, -0.025573, 0.012937, 0.999549];
+  const step1 = applyOps(scene([]), [
+    { op: "update_objects", updates: [{ object_id: her, pose: { leftUpperArm: { rotation: boundary } } }] },
+  ]);
+  assert.deepEqual(stored(step1.scene).pose?.leftUpperArm?.rotation, want);
+  const step2 = applyOps(step1, [
+    { op: "update_objects", updates: [{ object_id: her, pose: { head: { rotation: tilted } } }] },
+  ]);
+  assert.deepEqual(stored(step2.scene).pose?.leftUpperArm?.rotation, want, "untouched bone never re-rounded on subsequent merge");
 });
 
 test("bone paths resolve on a model instance only, in its content unit", () => {
@@ -195,6 +208,10 @@ test("bone paths resolve on a model instance only, in its content unit", () => {
     "pose.leftArm.rotation",
     "pose.spine.position",
     "pose.node:01.rotation",
+    "pose.node:+3.rotation",
+    "pose.node:-0.rotation",
+    "pose.node:+0.rotation",
+    "pose.node:-1.rotation",
     "pose.node:3.position",
     "pose.node:.rotation",
     "pose.hips",

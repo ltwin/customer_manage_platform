@@ -32,9 +32,9 @@
 
 ## 6. 拖动时的追踪层
 
-- [ ] 6.1 refit 与剔除：`capacity.ts` 的 `REFIT_TRIANGLES`；拖动实例独占的几何与临时段（`live:<实例>#<部件>`）及确认、取消、worker 迟到时的切换与释放；`build.worker.ts` 的代理段带 `sources`、`cache.ts` 的 `BUILDER_VERSION` 升到 5；`TraceLayer.refitSegment`；`collect.ts` 的键冻结、`liveVersion` 与超预算剔除；`base.ts:sync` 发起 refit、松手后在重建提交前沿用 refit 的结果；`gpuTestHooks.poseDrag` 计时。先写测试：refit 后的包围盒与 three-mesh-bvh 重建的结果一致（含代理段）；两个同姿态实例只拖一个，另一个的段不变
-- [ ] 6.2 预算实测：用 2 万、5 万、8 万三角形的角色测 `poseDrag`，以主线程每帧 ≤ 8 ms 定预算，结果写进 design「AC-8 实测」；e2e `pose-drag-trace` 覆盖贴墙、镜面、自遮挡三个场景并截图给 owner 判断（AC-8）
+- [x] 6.1 refit 与剔除：`capacity.ts` 的 `REFIT_TRIANGLES`；拖动实例独占的几何与临时段（`live:<实例>#<部件>`）及确认、取消、worker 迟到时的切换与释放；`build.worker.ts` 的代理段带 `sources`、`cache.ts` 的 `BUILDER_VERSION` 升到 5；`TraceLayer.refitSegment`；`collect.ts` 的键冻结、`liveVersion` 与超预算剔除；`base.ts:sync` 发起 refit、松手后在重建提交前沿用 refit 的结果；`gpuTestHooks.poseDrag` 计时。先写测试：refit 后的包围盒与 three-mesh-bvh 重建的结果一致（含代理段）；两个同姿态实例只拖一个，另一个的段不变
+- [x] 6.2 预算实测：用 2 万、5 万、8 万三角形的角色测 `poseDrag`，以主线程每帧 ≤ 8 ms 定预算，结果写进 design「AC-8 实测」；e2e `pose-drag-trace` 覆盖贴墙、镜面、自遮挡三个场景并截图给 owner 判断（AC-8）
 
 ## 7. 验收
 
-- [ ] 7.1 e2e 逐个运行（`SCENE_E2E_ONLY`，Vite 端口 5199）：`pose-mode-wheel`、`pose-fk`、`pose-ik`、`pose-shots`、`pose-base`、`pose-node`；AC-10 快照大小的测试记录实测值；AC-12 旧场景的画面与过时状态不变
+- [x] 7.1 e2e 逐个运行（`SCENE_E2E_ONLY`，Vite 端口 5199）：`pose-mode-wheel`、`pose-fk`、`pose-ik`、`pose-shots`、`pose-base`、`pose-node`；AC-10 快照大小的测试记录实测值；AC-12 旧场景的画面与过时状态不变

@@ -49,6 +49,8 @@ type Props = {
   placeholders?: readonly Placeholder[]
   /** Viewport-only markers, outlines and placeholders. */
   helpers?: boolean
+  /** Interactive viewport tree: false for offscreen export / render_view so live drag poses and skeleton registry stay isolated. */
+  interactive?: boolean
   /** The interactive viewport warms new lights before drawing them. */
   warmLights?: boolean
   /** The camera the viewport looks through; its own frustum would be in the way. */
@@ -85,7 +87,7 @@ function grouped<T>(items: readonly T[], key: (item: T) => string | null): Map<s
   return out
 }
 
-export function SceneObjects({ scene, models, selected, active, highlighted = none, placeholders = noPlaceholders, helpers = true, warmLights = false, through = null, display = 'solid' }: Props) {
+export function SceneObjects({ scene, models, selected, active, highlighted = none, placeholders = noPlaceholders, helpers = true, interactive = true, warmLights = false, through = null, display = 'solid' }: Props) {
   const childrenOf = useMemo(() => {
     const byParent = grouped(scene.objects, (o) => o.parent_id)
     for (const list of byParent.values()) list.sort((a, b) => a.order - b.order)
@@ -97,7 +99,7 @@ export function SceneObjects({ scene, models, selected, active, highlighted = no
     return grouped(helpers ? placeholders : noPlaceholders, (p) => (p.parentID && ids.has(p.parentID) ? p.parentID : null))
   }, [helpers, placeholders, scene.objects])
   const shadows = useMemo(() => selectShadowCasters(scene), [scene])
-  const tree: Tree = { scene, childrenOf, placeholdersOf, models, selected, active, highlighted, helpers, warmLights, through, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
+  const tree: Tree = { scene, childrenOf, placeholdersOf, models, selected, active, highlighted, helpers, interactive, warmLights, through, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
   // A texture's image arrives after its material draws with the placeholder (materials/images.ts): draw again.
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => onImageShown(invalidate), [invalidate])
@@ -128,7 +130,7 @@ function ObjectNode({ object: o, tree }: { object: SceneObject; tree: Tree }) {
           <PrimitiveMesh builtin={o.primitive.builtin} params={o.primitive.params} faces={o.primitive.faces ?? null} edge={edge} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}
         {o.kind === 'model_instance' && modelKey(o.model) && (
-          <ModelMesh revision={modelKey(o.model)!} summary={summaryOf(models, o.model)} edge={edge} objectId={o.id} pose={o.pose} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
+          <ModelMesh revision={modelKey(o.model)!} summary={summaryOf(models, o.model)} edge={edge} objectId={o.id} pose={o.pose} interactive={tree.interactive} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}
         {tree.lit && o.kind === 'light' && o.light && <SceneLight light={o.light} warm={tree.warmLights} casts={tree.shadows.get(o.id) === 'on'} />}
         {helpers && o.kind === 'light' && <LightIcon light={o.light} edge={edge} />}

@@ -6,7 +6,7 @@ import { parseModelGLB } from '../src/creative-scene/sandbox/gltf.ts'
 import { instantiate, templateOf } from '../src/creative-scene/rig/template.ts'
 import { posable, prepareTemplate } from '../src/creative-scene/rig/pose.ts'
 import { boneSegments, bonesOf, pickBone } from '../src/creative-scene/pose/pick.ts'
-import { activeBone, clickBone, selectAllBones } from '../src/creative-scene/pose/state.ts'
+import { activeBone, clickBone, prunePoseMode, selectAllBones, type PoseMode } from '../src/creative-scene/pose/state.ts'
 import { boneName } from '../src/creative-scene/pose/names.ts'
 import { characterGLB, characters } from './fixtures/rig/glb.ts'
 import type { Skeleton } from '../src/creative-scene/rig/humanoid.ts'
@@ -81,4 +81,42 @@ test('another skeleton draws its joints as node keys, parents first', async () =
   assert.equal(neck.parent, 'node:10')
   assert.equal(neck.tail, p.instance.nodes.get(12))
   assert.ok(neck.head instanceof Object3D)
+})
+
+test('prunePoseMode keeps compatible bones on humanoid swap and drops stale bones on incompatible rig swap', () => {
+  const female = {
+    rig: { humanoid: { hips: 0, spine: 1, leftHand: 2, leftIndexProximal: 3 } },
+    manifest: { skeleton: { joints: [{ node: 0 }, { node: 1 }, { node: 2 }, { node: 3 }], fingerprint: 'fp-female' } },
+  }
+  const male = {
+    rig: { humanoid: { hips: 0, spine: 1, leftHand: 2 } },
+    manifest: { skeleton: { joints: [{ node: 0 }, { node: 1 }, { node: 2 }], fingerprint: 'fp-male' } },
+  }
+  const robotA = {
+    manifest: { skeleton: { joints: [{ node: 0 }, { node: 1 }, { node: 2 }], fingerprint: 'fp-robot-a' } },
+  }
+  const robotB = {
+    manifest: { skeleton: { joints: [{ node: 0 }, { node: 1 }, { node: 2 }], fingerprint: 'fp-robot-b' } },
+  }
+
+  const pm: PoseMode = {
+    objectID: 'sobj_x',
+    selected: ['hips', 'leftHand', 'leftIndexProximal'],
+    ik: { leftHand: ['leftUpperArm', 'leftLowerArm'] },
+    model: 'builtin:female',
+    fingerprint: 'fp-female',
+  }
+  assert.equal(prunePoseMode(pm, 'builtin:female', female), pm, 'unchanged model keeps reference')
+
+  const toMale = prunePoseMode(pm, 'builtin:male', male)
+  assert.deepEqual(toMale.selected, ['hips', 'leftHand'], 'keeps mapped bones present on male, drops unmapped finger')
+  assert.equal(toMale.ik, undefined, 'clears stale IK record on model swap')
+
+  const toRobot = prunePoseMode(pm, 'rev_robot_a', robotA)
+  assert.deepEqual(toRobot.selected, [], 'humanoid → non-humanoid drops all humanoid bones')
+  assert.equal(toRobot.ik, undefined)
+
+  const onRobotA: PoseMode = { objectID: 'sobj_x', selected: ['node:1', 'node:2'], model: 'rev_robot_a', fingerprint: 'fp-robot-a' }
+  const toRobotB = prunePoseMode(onRobotA, 'rev_robot_b', robotB)
+  assert.deepEqual(toRobotB.selected, [], 'non-humanoid swap with different fingerprint drops node keys even when indices overlap')
 })

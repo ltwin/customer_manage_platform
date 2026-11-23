@@ -11,6 +11,60 @@ export type PoseMode = {
   selected: readonly string[]
   /** Per end (hand, foot), the bones its last IK drag changed (design「按 I 时带上 IK 链」). */
   ik?: Readonly<Record<string, readonly string[]>>
+  /** The model key the selection was made on, so a model swap clears stale IK records. */
+  model?: string
+  /** The skeleton fingerprint the selection was made on, so swapping non-humanoid skeletons drops old node:<index> keys. */
+  fingerprint?: string
+}
+
+/** The rig fields of a model summary needed to keep poseMode's selection compatible after a model swap. */
+export type PoseModelRig = {
+  rig?: { humanoid?: Readonly<Record<string, number>> | null; constraints?: readonly { node: number }[] | null } | null
+  manifest?: { skeleton?: { joints: readonly { node: number }[]; fingerprint: string } | null } | null
+}
+
+/**
+ * Keeps poseMode's selected bones and IK records valid for model after a swap:
+ * humanoid → humanoid keeps mapped bones present on the new model; humanoid ↔
+ * non-humanoid or non-humanoid with a different skeleton fingerprint drops
+ * incompatible keys; any model change clears stale IK records. Returns pm
+ * unchanged when nothing needs updating.
+ */
+export function prunePoseMode(pm: PoseMode, modelKey: string | undefined, model: PoseModelRig | undefined): PoseMode {
+  const skeleton = model?.manifest?.skeleton
+  const fingerprint = skeleton?.fingerprint
+  const humanoid = model?.rig?.humanoid
+  const hasHumanoid = !!humanoid && Object.keys(humanoid).length > 0
+  const constrained = new Set((model?.rig?.constraints ?? []).map((c) => c.node))
+  const modelChanged = modelKey !== undefined && pm.model !== undefined && modelKey !== pm.model
+  const fingerprintChanged = !hasHumanoid && !!pm.fingerprint && !!fingerprint && pm.fingerprint !== fingerprint
+
+  let valid: Set<string> | null = null
+  if (hasHumanoid) {
+    valid = new Set(Object.entries(humanoid).filter(([, n]) => !constrained.has(n)).map(([b]) => b))
+  } else if (skeleton) {
+    valid = new Set(skeleton.joints.filter((j) => !constrained.has(j.node)).map((j) => `node:${j.node}`))
+  }
+
+  const nextSelected = fingerprintChanged
+    ? []
+    : valid
+      ? pm.selected.filter((k) => valid.has(k))
+      : pm.selected
+  const selectedChanged = nextSelected.length !== pm.selected.length
+  const dropIK = modelChanged || fingerprintChanged || selectedChanged
+  const nextIK = dropIK ? undefined : pm.ik
+  const nextModel = modelKey ?? pm.model
+  const nextFingerprint = fingerprint ?? pm.fingerprint
+
+  if (!selectedChanged && nextIK === pm.ik && nextModel === pm.model && nextFingerprint === pm.fingerprint) return pm
+  return {
+    objectID: pm.objectID,
+    selected: selectedChanged ? nextSelected : pm.selected,
+    ...(nextIK ? { ik: nextIK } : {}),
+    ...(nextModel !== undefined ? { model: nextModel } : {}),
+    ...(nextFingerprint !== undefined ? { fingerprint: nextFingerprint } : {}),
+  }
 }
 
 /** The active bone: the last selected, or null. */

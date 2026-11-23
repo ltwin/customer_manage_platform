@@ -110,7 +110,7 @@ func TestBoneChannelPaths(t *testing.T) {
 			t.Errorf("%s keyed on something other than a model instance", path)
 		}
 	}
-	for _, path := range []string{"pose.leftArm.rotation", "pose.spine.position", "pose.node:01.rotation", "pose.node:3.position", "pose.node:.rotation", "pose.hips", "pose"} {
+	for _, path := range []string{"pose.leftArm.rotation", "pose.spine.position", "pose.node:01.rotation", "pose.node:+3.rotation", "pose.node:-0.rotation", "pose.node:+0.rotation", "pose.node:-1.rotation", "pose.node:3.position", "pose.node:.rotation", "pose.hips", "pose"} {
 		if spec := channelOf(path, KindModelInstance); spec != nil {
 			t.Errorf("%s resolved to %+v", path, spec)
 		}

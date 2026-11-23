@@ -61,10 +61,11 @@ test('reachable: the end lands on the target, the bones keep their lengths, the 
   near(s.end, target, 1e-9, 'end on target')
   assert.ok(Math.abs(s.mid.distanceTo(S) - c.upper) < 1e-9)
   assert.ok(Math.abs(s.end.distanceTo(s.mid) - c.lower) < 1e-9)
-  // The plane through the shoulder and target nearest the old one: its normal is the old normal's part across the reach.
+  // The bend plane is swing-transported from the initial reach direction to dir.
+  const dir0 = W.clone().sub(S).normalize()
   const dir = target.clone().normalize()
-  const n = c.normal.clone().addScaledVector(dir, -c.normal.dot(dir)).normalize()
-  assert.ok(Math.abs(s.mid.clone().sub(S).dot(n)) < 1e-9, 'the elbow in the plane')
+  const n = c.normal.clone().applyQuaternion(new Quaternion().setFromUnitVectors(dir0, dir)).normalize()
+  assert.ok(Math.abs(s.mid.clone().sub(S).dot(n)) < 1e-9, 'the elbow in the transported plane')
   assert.ok(s.mid.clone().sub(S).dot(dir.clone().cross(n)) > 0, 'on the side it bent to')
   // The turns take the old bones to the new.
   near(E.clone().sub(S).applyQuaternion(s.upper), s.mid.clone().sub(S), 1e-9, 'upper turn')
@@ -73,6 +74,23 @@ test('reachable: the end lands on the target, the bones keep their lengths, the 
   const inPlane = solveTwoBone(c, new Vector3(0.4, 0.1, 0))
   near(c.normal.clone().applyQuaternion(inPlane.upper), c.normal, 1e-9, 'upper untwisted')
   near(c.normal.clone().applyQuaternion(inPlane.lower), c.normal, 1e-9, 'lower untwisted')
+})
+
+test('crossing ±c.normal stays continuous without flipping the elbow', () => {
+  // Unit-length upper and lower bones bent in XY (normal = +Z); crossing ±Z must not jump √3 ≈ 1.732.
+  const root = new Vector3(0, 0, 0)
+  const mid = new Vector3(0.5, -Math.sqrt(3) / 2, 0)
+  const end = new Vector3(1, 0, 0)
+  const unitLimb = twoBone(root, mid, end, new Vector3(1, 0, 0))
+  for (const z of [1, -1]) {
+    const a = solveTwoBone(unitLimb, new Vector3(0.001, 0, z))
+    const b = solveTwoBone(unitLimb, new Vector3(-0.001, 0, z))
+    assert.ok(a.mid.distanceTo(b.mid) < 0.01, `elbow flipped across z=${z}: jump=${a.mid.distanceTo(b.mid)}`)
+    assert.ok(Math.abs(a.mid.distanceTo(root) - 1) < 1e-9)
+    assert.ok(Math.abs(b.end.distanceTo(b.mid) - 1) < 1e-9)
+    near(a.end, new Vector3(0.001, 0, z), 1e-9, `end a at z=${z}`)
+    near(b.end, new Vector3(-0.001, 0, z), 1e-9, `end b at z=${z}`)
+  }
 })
 
 test('out of reach the limb stretches toward the target, just short of straight; near straight it does not jump', () => {

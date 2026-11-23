@@ -40,6 +40,13 @@ export type Traced = {
   /** A group's each when the mesh draws a material a geometry group (a root finds its own by build.worker.ts rootGroups); else the one. */
   slots: Slot[]
   triangles: number
+  /**
+   * Present while this skinned mesh is in a live bone drag (rig/skin.ts LivePosed):
+   * source is the pre-drag shared geometry key to clone the exclusive live segment from,
+   * version increments each frame skinInto writes new vertices, and culled marks an
+   * over-budget character whose transform visible word is written 0.
+   */
+  live?: { source: string; version: number; culled: boolean }
 }
 
 /** A skinned mesh traces its posed geometry by its model root (rig/skin.ts Posed); without one it is left out, never traced in another pose. */
@@ -101,17 +108,22 @@ export function collectMeshes(scene: Object3D, slotOf: SlotOf): Traced[] {
         parts.set(id, part + 1)
         const traceKey = g.userData.traceKey
         const grouped = Array.isArray(mesh.material)
+        const suffix = grouped ? '+groups' : ''
+        const baseKey = `${typeof traceKey === 'string' ? traceKey : `uuid:${g.uuid}`}${suffix}`
+        const live = posed?.live
+        const refit = live !== undefined && !live.culled
         out.push({
           mesh,
           objectID: id,
           part,
           geometry: g,
           matrixWorld: posed ? posed.root.matrixWorld : mesh.matrixWorld,
-          key: `${typeof traceKey === 'string' ? traceKey : `uuid:${g.uuid}`}${grouped ? '+groups' : ''}`,
-          cacheable: typeof traceKey === 'string',
+          key: refit ? `${live.key}${suffix}` : baseKey,
+          cacheable: !refit && typeof traceKey === 'string',
           grouped,
           slots,
           triangles: trianglesOf(g),
+          ...(live ? { live: { source: baseKey, version: live.version, culled: live.culled } } : {}),
         })
       }
     }

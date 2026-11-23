@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useStore } from 'zustand'
 import { Mesh, SkinnedMesh, type BufferGeometry, type Material } from 'three'
@@ -7,12 +7,15 @@ import { onGeometry, resolvePart } from '../materials/resolve.ts'
 import { useSlotMaterial } from '../materials/useSlotMaterial.ts'
 import { renderPolicy } from '../materials/principled.ts'
 import { raycastPosed } from '../placement/raycast.ts'
-import { posableOf, posedGeometries, poseFromScene, posingOf, rigKey, showPosable, testPoses } from '../rig/pose.ts'
-import type { Posed } from '../rig/skin.ts'
+import { posableOf, pose as applyPose, posedGeometries, poseFromScene, posingOf, rigKey, showPosable, testPoses, type Held } from '../rig/pose.ts'
+import { liveGeometry, liveTraceKey, skinInto, type Posed, type SkinTarget } from '../rig/skin.ts'
+import { disposePieceViews } from '../render/pieces.ts'
+import { REFIT_TRIANGLES } from '../render/trace/capacity.ts'
+import { endPoseDragFrame, gpuTestHooks, recordPoseSkin } from '../render/gpu.ts'
 import type { SceneObject } from '../api.ts'
 import { Outline } from './Outline.tsx'
 import { livePose, withLive } from '../pose/live.ts'
-import { disposeEdges, edgesOf, hiddenMaterial, wireColor } from './wireframe.ts'
+import { disposeEdges, edgesOf, hiddenMaterial, liveEdgesOf, wireColor, type LiveEdges } from './wireframe.ts'
 
 // A skinned model's skeleton, drawn by one instance (design「带骨骼的模型怎样
 // 加载和绘制」): a clone of the model's template with a skeleton of its own,
@@ -34,8 +37,11 @@ type Drawn = { mesh: Mesh; part: ModelMeshPart; skinned: boolean; id: string | n
 
 const noRaycast = () => {}
 
-/** objectId: whose test pose goes over pose, the object's evaluated one; neither for a ghost, at rest. */
-export function SkinnedModel({ modelKey, skeleton, summary, objectId, pose, look, edge, clay, ghost }: { modelKey: string; skeleton: ModelSkeleton; summary: SceneModel | undefined; objectId?: string; pose?: ScenePose; look: SkinLook; edge: string | null; clay: Material; ghost: Material }) {
+/** Monotonic across drag sessions so back-to-back drags never reuse an earlier live version. */
+let nextLiveVersion = 0
+
+/** objectId: whose pose is drawn; interactive: false for offscreen shots/preview so livePose and shownPosables stay isolated. */
+export function SkinnedModel({ modelKey, skeleton, summary, objectId, pose, interactive = true, look, edge, clay, ghost }: { modelKey: string; skeleton: ModelSkeleton; summary: SceneModel | undefined; objectId?: string; pose?: ScenePose; interactive?: boolean; look: SkinLook; edge: string | null; clay: Material; ghost: Material }) {
   // A model's rig never changes, but a summary may come without it first (placed from an asset) and with it after.
   const rig = rigKey(summary?.rig)
   const p = useMemo(
@@ -53,40 +59,145 @@ export function SkinnedModel({ modelKey, skeleton, summary, objectId, pose, look
     return out
   }, [p])
   const test = useStore(testPoses, (s) => (objectId ? (s[objectId] ?? null) : null))
-  // A bone edit in progress shows over the pose (pose/live.ts).
-  const live = useStore(livePose, (s) => (objectId && s?.objectID === objectId ? s : null))
-  const shown = withLive(pose, objectId, live)
+  // A bone edit in progress shows over the pose only in the interactive viewport (pose/live.ts).
+  const live = useStore(livePose, (s) => (interactive && objectId && s?.objectID === objectId ? s : null))
   // An evaluated pose is a new object each frame; its content is what counts.
-  const poseKey = JSON.stringify(shown ?? null)
-  const q = useMemo(
-    () => (test ? posingOf(test) : poseFromScene(shown, p.prepared)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pose by its content (poseKey)
-    [test, poseKey, p],
+  const basePoseKey = JSON.stringify(pose ?? null)
+  const baseQ = useMemo(
+    () => (test ? posingOf(test) : poseFromScene(pose, p.prepared)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pose by its content (basePoseKey)
+    [test, basePoseKey, p],
   )
-  // Pose mode draws and picks the bones of the instance on screen.
-  useEffect(() => (objectId ? showPosable(objectId, p) : undefined), [objectId, p])
+  const dragging = live !== null && !test && !!objectId
+  const wire = look.kind === 'wire'
+  const shown = dragging ? withLive(pose, objectId, live) : pose
+  const livePoseKey = JSON.stringify(shown ?? null)
+  const liveQ = useMemo(
+    () => (dragging ? poseFromScene(shown, p.prepared) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pose by its content (livePoseKey)
+    [dragging, livePoseKey, p],
+  )
+  const skinnedTriangles = useMemo(
+    () =>
+      p.instance.skinned.reduce((n, s) => {
+        const g = s.mesh.geometry
+        return n + Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3)
+      }, 0),
+    [p],
+  )
+  const refit = skinnedTriangles <= (gpuTestHooks.refitTriangles ?? REFIT_TRIANGLES)
+  // Pose mode draws and picks the bones of the interactive viewport instance on screen.
+  useEffect(() => (interactive && objectId ? showPosable(objectId, p) : undefined), [interactive, objectId, p])
   const [geometries, setGeometries] = useState<ReadonlyMap<string, BufferGeometry>>(skeleton.rest)
+  const [wireGeometries, setWireGeometries] = useState<ReadonlyMap<string, BufferGeometry> | null>(null)
+  const baseHeldRef = useRef<Held | null>(null)
+  const dragRef = useRef<Map<string, { geometry: BufferGeometry; target: SkinTarget }> | null>(null)
+  const wireRef = useRef<Map<string, LiveEdges> | null>(null)
   const invalidate = useThree((s) => s.invalidate)
+
+  // Committed pose static geometries: held in the shared cache until pose, model or skeleton changes.
   useLayoutEffect(() => {
-    const held = posedGeometries(p, modelKey, skeleton.rest, q)
+    const held = posedGeometries(p, modelKey, skeleton.rest, baseQ)
+    baseHeldRef.current = held
     for (const s of p.instance.skinned) s.mesh.userData.posed = { geometry: held.geometries.get(s.id)!, root: p.instance.root } satisfies Posed
     setGeometries(held.geometries)
     invalidate()
     return () => {
+      baseHeldRef.current = null
       for (const s of p.instance.skinned) delete s.mesh.userData.posed
       held.release()
     }
-  }, [p, modelKey, skeleton, q, invalidate])
+  }, [p, modelKey, skeleton, baseQ, invalidate])
+
+  // Exclusive live buffers for the duration of a bone drag (scene-pose-mode design「拖动时的追踪层」).
+  useLayoutEffect(() => {
+    if (!dragging) return
+    const held = baseHeldRef.current
+    if (!held) return
+    const session = refit || wire ? new Map(p.instance.skinned.map((s) => [s.id, liveGeometry(s, held.geometries.get(s.id)!)])) : null
+    const wireSession = wire ? new Map(p.instance.skinned.map((s) => [s.id, liveEdgesOf(held.geometries.get(s.id)!)])) : null
+    dragRef.current = session
+    wireRef.current = wireSession
+    if (wireSession) setWireGeometries(new Map([...wireSession].map(([id, w]) => [id, w.geometry])))
+    return () => {
+      dragRef.current = null
+      wireRef.current = null
+      if (wireSession) {
+        setWireGeometries(null)
+        for (const w of wireSession.values()) w.dispose()
+      }
+      if (session) {
+        for (const { geometry } of session.values()) {
+          disposePieceViews(geometry)
+          geometry.dispose()
+        }
+      }
+      endPoseDragFrame()
+      // If the committed pose did not change (cancel or unchanged confirm), restore skeleton and posed geometries.
+      const still = baseHeldRef.current
+      if (still) {
+        applyPose(p, baseQ)
+        for (const s of p.instance.skinned) s.mesh.userData.posed = { geometry: still.geometries.get(s.id)!, root: p.instance.root } satisfies Posed
+        invalidate()
+      }
+    }
+  }, [dragging, refit, wire, p, objectId, baseQ, modelKey, skeleton, invalidate])
+
+  // Per-frame bone drag: pose the GPU skeleton, then CPU-skin into exclusive arrays (within budget or wireframe) or mark culled.
+  useLayoutEffect(() => {
+    if (!dragging || !objectId) return
+    const held = baseHeldRef.current
+    if (!held) return
+    applyPose(p, liveQ)
+    const session = dragRef.current
+    const wireSession = wireRef.current
+    if (refit && session) {
+      const t0 = performance.now()
+      const version = ++nextLiveVersion
+      for (const s of p.instance.skinned) {
+        const entry = session.get(s.id)
+        if (!entry) continue
+        skinInto(s, p.instance.root, entry.target)
+        if (!entry.target.normal && entry.geometry.attributes.normal) entry.geometry.computeVertexNormals()
+        entry.geometry.computeBoundingBox()
+        wireSession?.get(s.id)?.update(entry.target.position)
+        s.mesh.userData.posed = {
+          geometry: entry.geometry,
+          root: p.instance.root,
+          live: { key: liveTraceKey(objectId, s.id), version, culled: false },
+        } satisfies Posed
+      }
+      recordPoseSkin(performance.now() - t0)
+    } else {
+      if (wireSession && session) {
+        for (const s of p.instance.skinned) {
+          const entry = session.get(s.id)
+          if (!entry) continue
+          skinInto(s, p.instance.root, entry.target)
+          wireSession.get(s.id)?.update(entry.target.position)
+        }
+      }
+      for (const s of p.instance.skinned) {
+        s.mesh.userData.posed = {
+          geometry: held.geometries.get(s.id)!,
+          root: p.instance.root,
+          live: { key: liveTraceKey(objectId, s.id), version: 0, culled: true },
+        } satisfies Posed
+      }
+    }
+    invalidate()
+  }, [dragging, refit, wire, p, liveQ, objectId, baseQ, modelKey, skeleton, invalidate])
   const root = p.instance.root
   return (
     <>
       <primitive object={root} />
       {drawn.map((d, i) => {
         const geometry = d.id !== null ? geometries.get(d.id) : undefined
+        const liveWire = d.skinned && d.id !== null ? wireGeometries?.get(d.id) : undefined
         return (
           <Skin key={i} drawn={d} look={look} clay={clay} ghost={ghost}>
             {edge && look.kind !== 'ghost' && look.kind !== 'wire' && (d.skinned ? createPortal(<Outline color={edge} geometry={geometry} />, root) : createPortal(<Outline color={edge} />, d.mesh))}
-            {look.kind === 'wire' && createPortal(<Edges geometry={d.skinned ? geometry! : d.mesh.geometry} color={edge ?? wireColor} rest={!d.skinned || geometry === skeleton.rest.get(d.id!)} />, d.skinned ? root : d.mesh)}
+            {look.kind === 'wire' && createPortal(<Edges geometry={d.skinned ? geometry! : d.mesh.geometry} live={liveWire} color={edge ?? wireColor} rest={!d.skinned || geometry === skeleton.rest.get(d.id!)} />, d.skinned ? root : d.mesh)}
           </Skin>
         )
       })}
@@ -129,12 +240,12 @@ function Dress({ drawn: { mesh, part, skinned }, material, shadows, pickable, ch
   return <>{children}</>
 }
 
-/** A mesh's edges in wireframe; rest: the edges of a geometry the model keeps, freed with it; a pose's are freed here. */
-function Edges({ geometry, color, rest }: { geometry: BufferGeometry; color: string; rest: boolean }) {
+/** A mesh's edges in wireframe; live replaces them during a bone drag; rest edges are kept by the model. */
+function Edges({ geometry, live, color, rest }: { geometry: BufferGeometry; live?: BufferGeometry; color: string; rest: boolean }) {
   const edges = useMemo(() => edgesOf(geometry), [geometry])
   useEffect(() => (rest ? undefined : () => disposeEdges(geometry)), [geometry, rest])
   return (
-    <lineSegments geometry={edges} raycast={noRaycast}>
+    <lineSegments geometry={live ?? edges} raycast={noRaycast} frustumCulled={!live}>
       <lineBasicMaterial color={color} />
     </lineSegments>
   )

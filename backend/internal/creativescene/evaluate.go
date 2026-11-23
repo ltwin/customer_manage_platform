@@ -38,11 +38,16 @@ func EvaluateAt(s Scene, frame int) Scene {
 			}
 			// Stored keys are validated, so a value that fails to decode is
 			// not expected; the base value then stands.
-			_ = setSample(spec.field(o), spec.sample, ch.Keys, frame)
+			field := spec.field(o)
+			if err := setSample(field, spec.sample, ch.Keys, frame); err == nil {
+				if bf, ok := field.(*boneField); ok && len(ch.Keys) > 0 {
+					bf.normalizeWritten()
+				}
+			}
 		}
-		// In the stored form, so a bone keyed at rest reads, and
-		// fingerprints, as one without a pose (Epic revision v12).
-		o.Pose = normalizePose(o.Pose)
+		if len(o.Pose) == 0 {
+			o.Pose = nil
+		}
 	}
 	return s
 }
