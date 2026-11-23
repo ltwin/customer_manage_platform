@@ -1,6 +1,6 @@
 {
   "uid": "b74f9e10-ec62-43c4-8f75-b94958e52d46",
-  "revision": 14,
+  "revision": 15,
   "id": "scene-pose-mode",
   "kind": "feature",
   "assurance": "governed",
@@ -51,7 +51,21 @@
   },
   "state": "closed",
   "createdAt": "2026-11-12T11:34:31.058Z",
-  "updatedAt": "2026-11-23T10:02:26.863Z",
+  "updatedAt": "2026-11-23T11:32:02.737Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-11-23T11:32:02.617Z",
+    "summary": "合并 feat/scene-pose-mode 到 develop（f1a4a602）并通过主检出全量 make check-merge。",
+    "method": "manual",
+    "limitations": "未在 develop 主检出重跑浏览器 WebGPU E2E 与 test-ops（scripts/deploy/Dockerfile 未变更）；分支上已通过全量真机 WebGPU E2E（pose-audit-fixes/pose-shots/pose-drag-trace/pose-ik/pose-swap/pose-base/pose-drag-budget），主检出已通过全量 make check-merge（前后端 build、golangci-lint、oxlint、generate-check、1206 前端单测与后端全包 go test ./...）。",
+    "sourceCommit": "6d6564a2ae5211832f4261f50dad9b0ff99ef87e",
+    "targetCommit": "f1a4a60225b477f3bfeb7eade05cce7b949c44c0",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "f21b9480ca6afecc4be7cf5cc3beaafaf8874133a50b8dc36dea2def601a76e3"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "trust-boundary",
