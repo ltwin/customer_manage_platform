@@ -1,12 +1,12 @@
 {
   "uid": "b74f9e10-ec62-43c4-8f75-b94958e52d46",
-  "revision": 4,
+  "revision": 14,
   "id": "scene-pose-mode",
   "kind": "feature",
   "assurance": "governed",
   "epic": "scene-pose-system",
   "designBinding": {
-    "version": 10,
+    "version": 13,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -44,12 +44,14 @@
       "data:场景时间线",
       "api:场景时间线命令",
       "data:场景文档",
-      "glossary:姿态"
+      "glossary:姿态",
+      "api:场景模型命令",
+      "patterns:标准人形骨骼"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-11-12T11:34:31.058Z",
-  "updatedAt": "2026-11-12T13:07:13.186Z",
+  "updatedAt": "2026-11-23T10:02:26.863Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -60,19 +62,544 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-11-12T13:07:12.885Z",
-      "contentHash": "f1c7eaa06f41c56a"
+      "at": "2026-11-23T10:01:47.527Z",
+      "contentHash": "5ce148f3392e4ada"
     },
     "design": {
       "by": "samson",
-      "at": "2026-11-12T13:07:12.885Z",
-      "contentHash": "45dcc494c1192f5d"
+      "at": "2026-11-23T10:01:47.527Z",
+      "contentHash": "23d766fadcd6353e"
     }
   },
-  "approvalHistory": [],
+  "approvalHistory": [
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:07:12.885Z",
+      "contentHash": "f1c7eaa06f41c56a",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:07:12.885Z",
+      "contentHash": "45dcc494c1192f5d",
+      "role": "design"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:54:00.530Z",
+      "contentHash": "be89a008cd73d7f7",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-12T13:54:00.530Z",
+      "contentHash": "6274ff9dc7bf8e09",
+      "role": "design"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-16T03:46:56.058Z",
+      "contentHash": "5ce148f3392e4ada",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-16T03:46:56.058Z",
+      "contentHash": "6d2487c452fd279f",
+      "role": "design"
+    }
+  ],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "3b2ab7fd6b1e891f1db81ff7d4cb6a6a3724635e",
+    "at": "2026-11-12T13:09:11.283Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "7673c70c0b826963277f76798204d831cb27741a66daedb42c10e394a7564e6f"
+    },
+    "preExisting": [
+      ".lti/snapshots/7673c70c0b826963277f76798204d831cb27741a66daedb42c10e394a7564e6f.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-11-23T10:01:56.077Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-0dace594fa2a",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/modes/modes.ts & ModeWheel.tsx; scripts/creative-scene-modes.test.ts + e2e pose-shots/pose-base/pose-ik"
+          },
+          {
+            "criterionId": "AC-b72e8048337e",
+            "status": "verified",
+            "evidence": "modes/modes.ts:stepWheel (hold-release selection & deadzone cancel); scripts/creative-scene-modes.test.ts"
+          },
+          {
+            "criterionId": "AC-6c9d91b3a2d6",
+            "status": "verified",
+            "evidence": "modes/modes.ts:stepWheel (tap sticky wheel, click select, second Tab close); scripts/creative-scene-modes.test.ts"
+          },
+          {
+            "criterionId": "AC-e8d7a8f41d04",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx:switchMode & modes/modes.ts:modesFor; scripts/creative-scene-modes.test.ts + scripts/creative-scene-faces.test.ts"
+          },
+          {
+            "criterionId": "AC-0503b2a4718f",
+            "status": "verified",
+            "evidence": "modes/modes.ts:modesFor excludes edit on rigged models and pose on non-rigged objects; scripts/creative-scene-modes.test.ts"
+          },
+          {
+            "criterionId": "AC-04ce63ad2a56",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/fk.ts & Viewport.tsx; scripts/creative-scene-pose-fk.test.ts + e2e pose-shots/pose-base"
+          },
+          {
+            "criterionId": "AC-c4f19a3ba2c1",
+            "status": "verified",
+            "evidence": "pose/fk.ts:rotateBone (R -> Z -> Z local axis + numeric 90 + Enter); scripts/creative-scene-pose-fk.test.ts + e2e pose-base"
+          },
+          {
+            "criterionId": "AC-6ba668fc975a",
+            "status": "verified",
+            "evidence": "pose/state.ts:clickBone (Blender Shift+click) & pose/fk.ts multi-bone rotation; scripts/creative-scene-pose-select.test.ts + creative-scene-pose-fk.test.ts"
+          },
+          {
+            "criterionId": "AC-8f7f6862a61d",
+            "status": "verified",
+            "evidence": "Viewport.tsx modal cancel restores livePose/baseline on Esc/right-click; e2e pose-audit-fixes & creative-scene-pose-fk.test.ts"
+          },
+          {
+            "criterionId": "AC-b5fa79216bf8",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx:applyPoseEdit commits single content-unit batch; Cmd+Z undoes once; e2e pose-base"
+          },
+          {
+            "criterionId": "AC-bc8f8c5ab2cc",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/ik.ts:solveTwoBone (with swing-transported bend normal) & Viewport.tsx; scripts/creative-scene-pose-ik.test.ts + e2e pose-ik"
+          },
+          {
+            "criterionId": "AC-a8ccf357e3fa",
+            "status": "verified",
+            "evidence": "pose/ik.ts:solveTwoBone preserves shoulder/bend plane smoothly across +-normal; scripts/creative-scene-pose-ik.test.ts + e2e pose-ik"
+          },
+          {
+            "criterionId": "AC-5ee5ae9e00f5",
+            "status": "verified",
+            "evidence": "pose/ik.ts clamps reach distance to [|a-b|+1e-4, a+b-1e-4] without jitter; scripts/creative-scene-pose-ik.test.ts"
+          },
+          {
+            "criterionId": "AC-5a6244b48f4f",
+            "status": "verified",
+            "evidence": "pose/ik.ts supports both arms and legs (left/right hand & foot chains); scripts/creative-scene-pose-ik.test.ts + e2e pose-ik"
+          },
+          {
+            "criterionId": "AC-29fc234565d5",
+            "status": "verified",
+            "evidence": "pose/ik.ts writes standard bone rotations to pose/animation (no IK target stored), reloads identically; e2e pose-ik & pose-shots"
+          },
+          {
+            "criterionId": "AC-a9cd44023c07",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/clipboard.ts; scripts/creative-scene-pose-clipboard.test.ts"
+          },
+          {
+            "criterionId": "AC-f83bf1ef8841",
+            "status": "verified",
+            "evidence": "pose/clipboard.ts:copyPose & pastePose(mirror=true) swaps left/right and negates (y,z); scripts/creative-scene-pose-clipboard.test.ts"
+          },
+          {
+            "criterionId": "AC-3048641799eb",
+            "status": "verified",
+            "evidence": "Standard humanoid canonical space mirrors consistently on male mannequin and Mixamo rigs; scripts/creative-scene-pose-clipboard.test.ts + creative-scene-rig-skin.test.ts"
+          },
+          {
+            "criterionId": "AC-0f37cd26dd83",
+            "status": "verified",
+            "evidence": "pose/clear.ts:clearPoseRotation (Alt+R) & clearPosePosition (Alt+G); scripts/creative-scene-pose-clipboard.test.ts"
+          },
+          {
+            "criterionId": "AC-0a3c466ff155",
+            "status": "verified",
+            "evidence": "timeline/channels.ts, timeline/keys.ts, SceneEditor.tsx:insertBoneKeys/applyPoseEdit; scripts/creative-scene-timeline-pose.test.ts + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-3efb3771c32c",
+            "status": "verified",
+            "evidence": "Inserting bone key at shot 2 writes rest/base at shots 1 & 3 and new pose at shot 2 (incl. IK chain bones); e2e pose-shots + backend TestPoseTimeline"
+          },
+          {
+            "criterionId": "AC-867d18ebe731",
+            "status": "verified",
+            "evidence": "timeline/keys.ts:addShot & duplicateShot populate bone channels per P8; scripts/creative-scene-timeline-pose.test.ts + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-f4f48eb63af7",
+            "status": "verified",
+            "evidence": "creativescene/evaluate.go & model.go fingerprint include normalized evaluated pose; TestPoseFingerprint + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-b8410a48a17e",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx clears unkeyed edits on frame switch matching other animated properties; scripts/creative-scene-timeline-pose.test.ts + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-94e81a3ee9a7",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx base pose writes directly to objects[].pose without markers; e2e pose-base"
+          },
+          {
+            "criterionId": "AC-6ab374112ed3",
+            "status": "verified",
+            "evidence": "Silent save via outbox & restore on reload verified in e2e pose-base and backend TestPoseUpdate"
+          },
+          {
+            "criterionId": "AC-d42ca6649941",
+            "status": "verified",
+            "evidence": "Content unit sync propagates objects[].pose across tabs via SSE/session; verified in e2e pose-base"
+          },
+          {
+            "criterionId": "AC-935a7f5ea3cc",
+            "status": "verified",
+            "evidence": "Unit-scoped undo stack reverts only own pose edit; verified in e2e pose-base"
+          },
+          {
+            "criterionId": "AC-8c941dce6ffb",
+            "status": "verified",
+            "evidence": "render/trace/{layer,base,collect,cache,build.worker}.ts & objects/SkinnedModel.tsx; scripts/creative-scene-trace-refit.test.ts + WebGPU e2e pose-drag-trace & pose-drag-budget"
+          },
+          {
+            "criterionId": "AC-dd380a080f12",
+            "status": "verified",
+            "evidence": "Mid-drag ROI assertions in WebGPU e2e pose-drag-trace (mirror, wall, selfocc, cull-300k) verify zero stale T-pose ghosting; screenshots in ac8_drag_evidence.md"
+          },
+          {
+            "criterionId": "AC-0a471b46696b",
+            "status": "verified",
+            "evidence": "WebGPU e2e pose-drag-trace compares post-release settled viewport against export render across mirror, wall, selfocc"
+          },
+          {
+            "criterionId": "AC-2a74922d109a",
+            "status": "verified",
+            "evidence": "Apple M4 Pro WebGPU pose-drag-budget: 20k=2.44ms, 50k=4.65ms, 80k=7.02ms; REFIT_TRIANGLES=60_000, 300k culled during drag (pose-drag-trace cull-300k); recorded in design.md"
+          },
+          {
+            "criterionId": "AC-3a8d858a62ea",
+            "status": "verified",
+            "evidence": "Owner reviewed ac8_drag_evidence.md screenshots (mirror, wall, selfocc, cull-300k) on 2026-11-23 and approved visual result ('看效果还OK')"
+          },
+          {
+            "criterionId": "AC-2b0c6a52773f",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/ops_model.go & frontend/src/creative-scene/modelEdits.ts; TestPoseSwapModel + scripts/creative-scene-pose-swap.test.ts + e2e pose-swap & pose-audit-fixes"
+          },
+          {
+            "criterionId": "AC-efa73d813b8d",
+            "status": "verified",
+            "evidence": "Female-to-male mannequin swap preserves standard humanoid pose & bone channels; TestPoseSwapModel + e2e pose-swap"
+          },
+          {
+            "criterionId": "AC-cb4cdf290062",
+            "status": "verified",
+            "evidence": "Swap to non-humanoid clears incompatible pose/channels via drop_incompatible_pose=true, notifies poses_cleared, prunes stale selection, Cmd+Z restores; TestPoseSwapModel + e2e pose-swap & pose-audit-fixes"
+          },
+          {
+            "criterionId": "AC-b1797e9e4f69",
+            "status": "verified",
+            "evidence": "creativescene/ops_model.go & pose.go reject incompatible swap without drop_incompatible_pose with 400 validation_failed + details.incompatible; TestPoseSwapModel"
+          },
+          {
+            "criterionId": "AC-239601d6a14d",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/pose_test.go:TestPoseSnapshotBudget: 3 humanoids x 15 shots x 56 channels = 190,365 bytes (185.9 KiB, 36.3% of 512 KiB); recorded in design.md"
+          },
+          {
+            "criterionId": "AC-e174ef76dca6",
+            "status": "verified",
+            "evidence": "Non-humanoid node:<index> pose validation (strict ASCII digits on Go & TS), FK rotation, no IK/mirror; TestPoseNode + scripts/creative-scene-pose-fk.test.ts + e2e pose-node"
+          },
+          {
+            "criterionId": "AC-3fa037788c12",
+            "status": "verified",
+            "evidence": "Scenes without pose omit pose field & keep identical v1 render fingerprint; TestPoseLegacySceneUnchanged + TestPoseFingerprint"
+          },
+          {
+            "criterionId": "AC-04d799a0c11f",
+            "status": "verified",
+            "evidence": "creativescene/agent.go & creativeagent/scene_tools.go return base pose, bone channels, and per-shot evaluated pose; TestAgentReadPose"
+          },
+          {
+            "criterionId": "AC-7b879c5c2c4b",
+            "status": "verified",
+            "evidence": "creativescene/agent_shots.go & creativeagent/scene_tools.go support base pose, per-shot pose keyframing, channel clear + base write; TestAgentWritePose"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "AC-1..AC-14 与 13 项代码审计修复全部验证通过：前端 lint/tsc/build + 1206 单测全绿，后端 go vet + creativescene/creativeagent 全绿，WebGPU 真机 e2e（pose-audit-fixes/pose-shots/pose-drag-trace/pose-ik/pose-swap/pose-base/pose-drag-budget）全绿；AC-8 M4 Pro 20k/50k/80k refit 2.44/4.65/7.02ms，AC-10 快照 185.9 KiB（36.3% 上限）；6 项交付契约与 5 项 living-specs 均与 Epic v13 对齐。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "ebdc87b8b08e16b00ea58e093e9ea60aa58e07c86f33ad2a9fe77f72db748e43"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-23T10:02:20.922Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-0dace594fa2a",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/modes/modes.ts & ModeWheel.tsx; scripts/creative-scene-modes.test.ts + e2e pose-shots/pose-base/pose-ik"
+          },
+          {
+            "criterionId": "AC-b72e8048337e",
+            "status": "verified",
+            "evidence": "modes/modes.ts:stepWheel (hold-release selection & deadzone cancel); scripts/creative-scene-modes.test.ts"
+          },
+          {
+            "criterionId": "AC-6c9d91b3a2d6",
+            "status": "verified",
+            "evidence": "modes/modes.ts:stepWheel (tap sticky wheel, click select, second Tab close); scripts/creative-scene-modes.test.ts"
+          },
+          {
+            "criterionId": "AC-e8d7a8f41d04",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx:switchMode & modes/modes.ts:modesFor; scripts/creative-scene-modes.test.ts + scripts/creative-scene-faces.test.ts"
+          },
+          {
+            "criterionId": "AC-0503b2a4718f",
+            "status": "verified",
+            "evidence": "modes/modes.ts:modesFor excludes edit on rigged models and pose on non-rigged objects; scripts/creative-scene-modes.test.ts"
+          },
+          {
+            "criterionId": "AC-04ce63ad2a56",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/fk.ts & Viewport.tsx; scripts/creative-scene-pose-fk.test.ts + e2e pose-shots/pose-base"
+          },
+          {
+            "criterionId": "AC-c4f19a3ba2c1",
+            "status": "verified",
+            "evidence": "pose/fk.ts:rotateBone (R -> Z -> Z local axis + numeric 90 + Enter); scripts/creative-scene-pose-fk.test.ts + e2e pose-base"
+          },
+          {
+            "criterionId": "AC-6ba668fc975a",
+            "status": "verified",
+            "evidence": "pose/state.ts:clickBone (Blender Shift+click) & pose/fk.ts multi-bone rotation; scripts/creative-scene-pose-select.test.ts + creative-scene-pose-fk.test.ts"
+          },
+          {
+            "criterionId": "AC-8f7f6862a61d",
+            "status": "verified",
+            "evidence": "Viewport.tsx modal cancel restores livePose/baseline on Esc/right-click; e2e pose-audit-fixes & creative-scene-pose-fk.test.ts"
+          },
+          {
+            "criterionId": "AC-b5fa79216bf8",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx:applyPoseEdit commits single content-unit batch; Cmd+Z undoes once; e2e pose-base"
+          },
+          {
+            "criterionId": "AC-bc8f8c5ab2cc",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/ik.ts:solveTwoBone (with swing-transported bend normal) & Viewport.tsx; scripts/creative-scene-pose-ik.test.ts + e2e pose-ik"
+          },
+          {
+            "criterionId": "AC-a8ccf357e3fa",
+            "status": "verified",
+            "evidence": "pose/ik.ts:solveTwoBone preserves shoulder/bend plane smoothly across +-normal; scripts/creative-scene-pose-ik.test.ts + e2e pose-ik"
+          },
+          {
+            "criterionId": "AC-5ee5ae9e00f5",
+            "status": "verified",
+            "evidence": "pose/ik.ts clamps reach distance to [|a-b|+1e-4, a+b-1e-4] without jitter; scripts/creative-scene-pose-ik.test.ts"
+          },
+          {
+            "criterionId": "AC-5a6244b48f4f",
+            "status": "verified",
+            "evidence": "pose/ik.ts supports both arms and legs (left/right hand & foot chains); scripts/creative-scene-pose-ik.test.ts + e2e pose-ik"
+          },
+          {
+            "criterionId": "AC-29fc234565d5",
+            "status": "verified",
+            "evidence": "pose/ik.ts writes standard bone rotations to pose/animation (no IK target stored), reloads identically; e2e pose-ik & pose-shots"
+          },
+          {
+            "criterionId": "AC-a9cd44023c07",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/clipboard.ts; scripts/creative-scene-pose-clipboard.test.ts"
+          },
+          {
+            "criterionId": "AC-f83bf1ef8841",
+            "status": "verified",
+            "evidence": "pose/clipboard.ts:copyPose & pastePose(mirror=true) swaps left/right and negates (y,z); scripts/creative-scene-pose-clipboard.test.ts"
+          },
+          {
+            "criterionId": "AC-3048641799eb",
+            "status": "verified",
+            "evidence": "Standard humanoid canonical space mirrors consistently on male mannequin and Mixamo rigs; scripts/creative-scene-pose-clipboard.test.ts + creative-scene-rig-skin.test.ts"
+          },
+          {
+            "criterionId": "AC-0f37cd26dd83",
+            "status": "verified",
+            "evidence": "pose/clear.ts:clearPoseRotation (Alt+R) & clearPosePosition (Alt+G); scripts/creative-scene-pose-clipboard.test.ts"
+          },
+          {
+            "criterionId": "AC-0a3c466ff155",
+            "status": "verified",
+            "evidence": "timeline/channels.ts, timeline/keys.ts, SceneEditor.tsx:insertBoneKeys/applyPoseEdit; scripts/creative-scene-timeline-pose.test.ts + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-3efb3771c32c",
+            "status": "verified",
+            "evidence": "Inserting bone key at shot 2 writes rest/base at shots 1 & 3 and new pose at shot 2 (incl. IK chain bones); e2e pose-shots + backend TestPoseTimeline"
+          },
+          {
+            "criterionId": "AC-867d18ebe731",
+            "status": "verified",
+            "evidence": "timeline/keys.ts:addShot & duplicateShot populate bone channels per P8; scripts/creative-scene-timeline-pose.test.ts + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-f4f48eb63af7",
+            "status": "verified",
+            "evidence": "creativescene/evaluate.go & model.go fingerprint include normalized evaluated pose; TestPoseFingerprint + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-b8410a48a17e",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx clears unkeyed edits on frame switch matching other animated properties; scripts/creative-scene-timeline-pose.test.ts + e2e pose-shots"
+          },
+          {
+            "criterionId": "AC-94e81a3ee9a7",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx base pose writes directly to objects[].pose without markers; e2e pose-base"
+          },
+          {
+            "criterionId": "AC-6ab374112ed3",
+            "status": "verified",
+            "evidence": "Silent save via outbox & restore on reload verified in e2e pose-base and backend TestPoseUpdate"
+          },
+          {
+            "criterionId": "AC-d42ca6649941",
+            "status": "verified",
+            "evidence": "Content unit sync propagates objects[].pose across tabs via SSE/session; verified in e2e pose-base"
+          },
+          {
+            "criterionId": "AC-935a7f5ea3cc",
+            "status": "verified",
+            "evidence": "Unit-scoped undo stack reverts only own pose edit; verified in e2e pose-base"
+          },
+          {
+            "criterionId": "AC-8c941dce6ffb",
+            "status": "verified",
+            "evidence": "render/trace/{layer,base,collect,cache,build.worker}.ts & objects/SkinnedModel.tsx; scripts/creative-scene-trace-refit.test.ts + WebGPU e2e pose-drag-trace & pose-drag-budget"
+          },
+          {
+            "criterionId": "AC-dd380a080f12",
+            "status": "verified",
+            "evidence": "Mid-drag ROI assertions in WebGPU e2e pose-drag-trace (mirror, wall, selfocc, cull-300k) verify zero stale T-pose ghosting; screenshots in ac8_drag_evidence.md"
+          },
+          {
+            "criterionId": "AC-0a471b46696b",
+            "status": "verified",
+            "evidence": "WebGPU e2e pose-drag-trace compares post-release settled viewport against export render across mirror, wall, selfocc"
+          },
+          {
+            "criterionId": "AC-2a74922d109a",
+            "status": "verified",
+            "evidence": "Apple M4 Pro WebGPU pose-drag-budget: 20k=2.44ms, 50k=4.65ms, 80k=7.02ms; REFIT_TRIANGLES=60_000, 300k culled during drag (pose-drag-trace cull-300k); recorded in design.md"
+          },
+          {
+            "criterionId": "AC-3a8d858a62ea",
+            "status": "verified",
+            "evidence": "Owner reviewed ac8_drag_evidence.md screenshots (mirror, wall, selfocc, cull-300k) on 2026-11-23 and approved visual result ('看效果还OK')"
+          },
+          {
+            "criterionId": "AC-2b0c6a52773f",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/ops_model.go & frontend/src/creative-scene/modelEdits.ts; TestPoseSwapModel + scripts/creative-scene-pose-swap.test.ts + e2e pose-swap & pose-audit-fixes"
+          },
+          {
+            "criterionId": "AC-efa73d813b8d",
+            "status": "verified",
+            "evidence": "Female-to-male mannequin swap preserves standard humanoid pose & bone channels; TestPoseSwapModel + e2e pose-swap"
+          },
+          {
+            "criterionId": "AC-cb4cdf290062",
+            "status": "verified",
+            "evidence": "Swap to non-humanoid clears incompatible pose/channels via drop_incompatible_pose=true, notifies poses_cleared, prunes stale selection, Cmd+Z restores; TestPoseSwapModel + e2e pose-swap & pose-audit-fixes"
+          },
+          {
+            "criterionId": "AC-b1797e9e4f69",
+            "status": "verified",
+            "evidence": "creativescene/ops_model.go & pose.go reject incompatible swap without drop_incompatible_pose with 400 validation_failed + details.incompatible; TestPoseSwapModel"
+          },
+          {
+            "criterionId": "AC-239601d6a14d",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/pose_test.go:TestPoseSnapshotBudget: 3 humanoids x 15 shots x 56 channels = 190,365 bytes (185.9 KiB, 36.3% of 512 KiB); recorded in design.md"
+          },
+          {
+            "criterionId": "AC-e174ef76dca6",
+            "status": "verified",
+            "evidence": "Non-humanoid node:<index> pose validation (strict ASCII digits on Go & TS), FK rotation, no IK/mirror; TestPoseNode + scripts/creative-scene-pose-fk.test.ts + e2e pose-node"
+          },
+          {
+            "criterionId": "AC-3fa037788c12",
+            "status": "verified",
+            "evidence": "Scenes without pose omit pose field & keep identical v1 render fingerprint; TestPoseLegacySceneUnchanged + TestPoseFingerprint"
+          },
+          {
+            "criterionId": "AC-04d799a0c11f",
+            "status": "verified",
+            "evidence": "creativescene/agent.go & creativeagent/scene_tools.go return base pose, bone channels, and per-shot evaluated pose; TestAgentReadPose"
+          },
+          {
+            "criterionId": "AC-7b879c5c2c4b",
+            "status": "verified",
+            "evidence": "creativescene/agent_shots.go & creativeagent/scene_tools.go support base pose, per-shot pose keyframing, channel clear + base write; TestAgentWritePose"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "owner 确认 AC-8 实时拖动与 300k 剔除观感可接受、Shift 单击对齐 Blender、功能与 13 项审计修复无问题，同意收尾结案并合入 develop（整体 UI/时间线交互优化另起 lti-explore 独立推进）。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "ebdc87b8b08e16b00ea58e093e9ea60aa58e07c86f33ad2a9fe77f72db748e43"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-11-23T10:02:26.514Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

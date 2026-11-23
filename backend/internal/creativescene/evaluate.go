@@ -2,6 +2,7 @@ package creativescene
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -29,6 +30,7 @@ func EvaluateAt(s Scene, frame int) Scene {
 			c := *o.Camera
 			o.Camera = &c
 		}
+		o.Pose = maps.Clone(o.Pose)
 		for path, ch := range animation {
 			spec := channelOf(path, o.Kind)
 			if spec == nil || (spec.camera && o.Camera == nil) {
@@ -36,7 +38,15 @@ func EvaluateAt(s Scene, frame int) Scene {
 			}
 			// Stored keys are validated, so a value that fails to decode is
 			// not expected; the base value then stands.
-			_ = setSample(spec.field(o), spec.sample, ch.Keys, frame)
+			field := spec.field(o)
+			if err := setSample(field, spec.sample, ch.Keys, frame); err == nil {
+				if bf, ok := field.(*boneField); ok && len(ch.Keys) > 0 {
+					bf.normalizeWritten()
+				}
+			}
+		}
+		if len(o.Pose) == 0 {
+			o.Pose = nil
 		}
 	}
 	return s
@@ -47,6 +57,14 @@ func EvaluateAt(s Scene, frame int) Scene {
 // slice the field may share with another scene. An empty channel sets nothing.
 func setSample(field any, kind sampleKind, keys []Key, frame int) error {
 	if len(keys) == 0 {
+		return nil
+	}
+	if b, ok := field.(*boneField); ok {
+		v := b.get()
+		if err := setSample(&v, kind, keys, frame); err != nil {
+			return err
+		}
+		b.set(v)
 		return nil
 	}
 	raw, nums, err := sampleKeys(kind, keys, frame)

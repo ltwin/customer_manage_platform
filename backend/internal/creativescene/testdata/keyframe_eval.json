@@ -1,5 +1,5 @@
 {
- "note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。改规则时先改这里。",
+ "note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。pose_cases 是模型实例按帧求值后的姿态：骨骼通道覆盖基础姿态的同名字段。pose_store_cases 是 update_objects 的 pose 合并到已存姿态后的存储形态，两端须逐值相等（不用容差），键按字典序，null 表示没有姿态。改规则时先改这里。",
  "tolerance": 1e-09,
  "cases": [
   {
@@ -535,6 +535,618 @@
      "value": null
     }
    ]
+  }
+ ],
+ "pose_cases": [
+  {
+   "name": "骨骼旋转通道球面插值",
+   "pose": {},
+   "animation": {
+    "pose.leftUpperArm.rotation": {
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        0,
+        0,
+        0,
+        1
+       ],
+       "interp": "linear"
+      },
+      {
+       "frame": 10,
+       "value": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+       ],
+       "interp": "linear"
+      }
+     ]
+    }
+   },
+   "expect": [
+    {
+     "frame": 0,
+     "pose": {}
+    },
+    {
+     "frame": 5,
+     "pose": {
+      "leftUpperArm": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.382683,
+        0.92388
+       ]
+      }
+     }
+    },
+    {
+     "frame": 10,
+     "pose": {
+      "leftUpperArm": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.707107,
+        0.707107
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "hips 只有位移通道",
+   "pose": {
+    "hips": {
+     "rotation": [
+      0,
+      0.707107,
+      0,
+      0.707107
+     ]
+    }
+   },
+   "animation": {
+    "pose.hips.position": {
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        0,
+        0,
+        0
+       ],
+       "interp": "linear"
+      },
+      {
+       "frame": 4,
+       "value": [
+        0.4,
+        -0.2,
+        0
+       ],
+       "interp": "linear"
+      }
+     ]
+    }
+   },
+   "expect": [
+    {
+     "frame": 2,
+     "pose": {
+      "hips": {
+       "rotation": [
+        0,
+        0.707107,
+        0,
+        0.707107
+       ],
+       "position": [
+        0.2,
+        -0.1,
+        0.0
+       ]
+      }
+     }
+    },
+    {
+     "frame": 4,
+     "pose": {
+      "hips": {
+       "rotation": [
+        0,
+        0.707107,
+        0,
+        0.707107
+       ],
+       "position": [
+        0.4,
+        -0.2,
+        0.0
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "基础姿态与通道混合",
+   "pose": {
+    "head": {
+     "rotation": [
+      0.707107,
+      0,
+      0,
+      0.707107
+     ]
+    },
+    "node:5": {
+     "rotation": [
+      0,
+      0,
+      0.707107,
+      0.707107
+     ]
+    }
+   },
+   "animation": {
+    "pose.node:5.rotation": {
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        0,
+        0,
+        0,
+        1
+       ],
+       "interp": "constant"
+      },
+      {
+       "frame": 6,
+       "value": [
+        0,
+        1,
+        0,
+        0
+       ],
+       "interp": "linear"
+      }
+     ]
+    },
+    "pose.leftHand.rotation": {
+     "keys": [
+      {
+       "frame": 3,
+       "value": [
+        0,
+        0,
+        0.7071067811865476,
+        0.7071067811865476
+       ],
+       "interp": "linear"
+      }
+     ]
+    }
+   },
+   "expect": [
+    {
+     "frame": 0,
+     "pose": {
+      "head": {
+       "rotation": [
+        0.707107,
+        0,
+        0,
+        0.707107
+       ]
+      },
+      "leftHand": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.707107,
+        0.707107
+       ]
+      }
+     }
+    },
+    {
+     "frame": 5,
+     "pose": {
+      "head": {
+       "rotation": [
+        0.707107,
+        0,
+        0,
+        0.707107
+       ]
+      },
+      "leftHand": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.707107,
+        0.707107
+       ]
+      }
+     }
+    },
+    {
+     "frame": 6,
+     "pose": {
+      "head": {
+       "rotation": [
+        0.707107,
+        0,
+        0,
+        0.707107
+       ]
+      },
+      "leftHand": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.707107,
+        0.707107
+       ]
+      },
+      "node:5": {
+       "rotation": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "静止关键帧与没有姿态等价，求值结果取 w ≥ 0",
+   "pose": {},
+   "animation": {
+    "pose.head.rotation": {
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        0,
+        0,
+        0,
+        1
+       ],
+       "interp": "linear"
+      },
+      {
+       "frame": 10,
+       "value": [
+        0,
+        0,
+        0,
+        -1
+       ],
+       "interp": "linear"
+      }
+     ]
+    },
+    "pose.leftHand.rotation": {
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        0,
+        0,
+        -0.7071067811865476,
+        -0.7071067811865476
+       ],
+       "interp": "linear"
+      }
+     ]
+    },
+    "pose.hips.position": {
+     "keys": [
+      {
+       "frame": 0,
+       "value": [
+        1e-07,
+        0,
+        0
+       ],
+       "interp": "linear"
+      }
+     ]
+    }
+   },
+   "expect": [
+    {
+     "frame": 0,
+     "pose": {
+      "leftHand": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.707107,
+        0.707107
+       ]
+      }
+     }
+    },
+    {
+     "frame": 5,
+     "pose": {
+      "leftHand": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.707107,
+        0.707107
+       ]
+      }
+     }
+    },
+    {
+     "frame": 10,
+     "pose": {
+      "leftHand": {
+       "rotation": [
+        0.0,
+        0.0,
+        0.707107,
+        0.707107
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "pose_store_cases": [
+  {
+   "name": "按字段合并，位移保留 5 位小数",
+   "pose": {
+    "hips": {
+     "rotation": [
+      0,
+      0.707107,
+      0,
+      0.707107
+     ]
+    }
+   },
+   "patch": {
+    "hips": {
+     "position": [
+      0.1234567,
+      0,
+      -1e-07
+     ]
+    }
+   },
+   "expect": {
+    "hips": {
+     "rotation": [
+      0,
+      0.707107,
+      0,
+      0.707107
+     ],
+     "position": [
+      0.12346,
+      0.0,
+      0.0
+     ]
+    }
+   }
+  },
+  {
+   "name": "null 让骨骼回到静止姿势",
+   "pose": {
+    "head": {
+     "rotation": [
+      0.258819,
+      0,
+      0,
+      0.965926
+     ]
+    },
+    "leftHand": {
+     "rotation": [
+      0,
+      0,
+      0.5,
+      0.866025
+     ]
+    }
+   },
+   "patch": {
+    "head": null
+   },
+   "expect": {
+    "leftHand": {
+     "rotation": [
+      0,
+      0,
+      0.5,
+      0.866025
+     ]
+    }
+   }
+  },
+  {
+   "name": "归一化、取 w ≥ 0、去掉静止项，键按字典序",
+   "pose": {
+    "spine": {
+     "rotation": [
+      0.1,
+      0,
+      0,
+      0.994987
+     ]
+    }
+   },
+   "patch": {
+    "neck": {
+     "rotation": [
+      0,
+      0,
+      0,
+      -1
+     ]
+    },
+    "chest": {
+     "rotation": [
+      0,
+      0,
+      -0.50025,
+      -0.866458
+     ]
+    },
+    "upperChest": {
+     "rotation": [
+      0,
+      -1,
+      0,
+      0
+     ]
+    }
+   },
+   "expect": {
+    "chest": {
+     "rotation": [
+      0.0,
+      0.0,
+      0.5,
+      0.866025
+     ]
+    },
+    "spine": {
+     "rotation": [
+      0.1,
+      0,
+      0,
+      0.994987
+     ]
+    },
+    "upperChest": {
+     "rotation": [
+      0.0,
+      1.0,
+      0.0,
+      0.0
+     ]
+    }
+   }
+  },
+  {
+   "name": "w 为 0 时第一个非零分量取正",
+   "pose": {},
+   "patch": {
+    "node:12": {
+     "rotation": [
+      -0.8,
+      0,
+      0.6,
+      0
+     ]
+    },
+    "jaw": {
+     "rotation": [
+      0,
+      -0.6,
+      0.8,
+      0
+     ]
+    }
+   },
+   "expect": {
+    "jaw": {
+     "rotation": [
+      0.0,
+      0.6,
+      -0.8,
+      0.0
+     ]
+    },
+    "node:12": {
+     "rotation": [
+      0.8,
+      0.0,
+      -0.6,
+      0.0
+     ]
+    }
+   }
+  },
+  {
+   "name": "全部回到静止姿势时去掉字段",
+   "pose": {
+    "hips": {
+     "position": [
+      0.1,
+      0,
+      0
+     ]
+    }
+   },
+   "patch": {
+    "hips": {
+     "position": [
+      0,
+      0,
+      0
+     ]
+    }
+   },
+   "expect": null
+  },
+  {
+   "name": "边界四元数只规范化一次，未改动的旧骨骼不漂移",
+   "pose": {
+    "leftUpperArm": {
+     "rotation": [
+      0.009026,
+      -0.025573,
+      0.012937,
+      0.999549
+     ]
+    }
+   },
+   "patch": {
+    "rightUpperArm": {
+     "rotation": [
+      0.00902564849544323,
+      -0.025572670737089156,
+      0.012936762843468633,
+      0.9995485062505675
+     ]
+    }
+   },
+   "expect": {
+    "leftUpperArm": {
+     "rotation": [
+      0.009026,
+      -0.025573,
+      0.012937,
+      0.999549
+     ]
+    },
+    "rightUpperArm": {
+     "rotation": [
+      0.009026,
+      -0.025573,
+      0.012937,
+      0.999549
+     ]
+    }
+   }
   }
  ]
 }

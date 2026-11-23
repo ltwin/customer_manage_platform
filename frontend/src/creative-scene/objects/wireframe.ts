@@ -122,3 +122,85 @@ export function disposeEdges(geometry: BufferGeometry) {
   edges.get(geometry)?.dispose()
   edges.delete(geometry)
 }
+
+/**
+ * Live wireframe edges for a skinned mesh during a bone drag: extracts the
+ * feature-edge vertex index pairs once at drag start (same 30° dihedral rule
+ * as EdgesGeometry) and copies updated skinned vertex positions into a
+ * pre-allocated LineSegments geometry each frame without rebuilding topology.
+ */
+export type LiveEdges = {
+  readonly geometry: BufferGeometry
+  update(positions: Float32Array): void
+  dispose(): void
+}
+
+const thresholdDot = Math.cos((thresholdDeg * Math.PI) / 180)
+
+export function liveEdgesOf(base: BufferGeometry): LiveEdges {
+  const pos = base.attributes.position
+  const index = base.index
+  const corners = index ? index.count : pos.count
+  const { ids } = weld(pos.count, (v, out) => {
+    out[0] = Math.trunc(pos.getX(v) * cornerGrid)
+    out[1] = Math.trunc(pos.getY(v) * cornerGrid)
+    out[2] = Math.trunc(pos.getZ(v) * cornerGrid)
+  })
+  const vertexOf = (c: number) => (index ? index.getX(c) : c)
+  const seen = new Map<string, { a: number; b: number; nx: number; ny: number; nz: number } | null>()
+  const pairs: number[] = []
+  for (let c = 0; c + 2 < corners; c += 3) {
+    const v0 = vertexOf(c)
+    const v1 = vertexOf(c + 1)
+    const v2 = vertexOf(c + 2)
+    const x0 = pos.getX(v0), y0 = pos.getY(v0), z0 = pos.getZ(v0)
+    const ux = pos.getX(v1) - x0, uy = pos.getY(v1) - y0, uz = pos.getZ(v1) - z0
+    const wx = pos.getX(v2) - x0, wy = pos.getY(v2) - y0, wz = pos.getZ(v2) - z0
+    let nx = uy * wz - uz * wy
+    let ny = uz * wx - ux * wz
+    let nz = ux * wy - uy * wx
+    const len = Math.hypot(nx, ny, nz)
+    if (len < 1e-12) continue
+    nx /= len
+    ny /= len
+    nz /= len
+    const tri: readonly [number, number][] = [[v0, v1], [v1, v2], [v2, v0]]
+    for (const [a, b] of tri) {
+      const wa = ids[a]!
+      const wb = ids[b]!
+      if (wa === wb) continue
+      const key = wa < wb ? `${wa}:${wb}` : `${wb}:${wa}`
+      const prev = seen.get(key)
+      if (prev === undefined) {
+        seen.set(key, { a, b, nx, ny, nz })
+      } else if (prev !== null) {
+        if (prev.nx * nx + prev.ny * ny + prev.nz * nz <= thresholdDot) pairs.push(prev.a, prev.b)
+        seen.set(key, null)
+      }
+    }
+  }
+  for (const edge of seen.values()) if (edge) pairs.push(edge.a, edge.b)
+  const indices = new Uint32Array(pairs)
+  const data = new Float32Array(indices.length * 3)
+  const attr = new BufferAttribute(data, 3)
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', attr)
+  const update = (positions: Float32Array) => {
+    for (let i = 0; i < indices.length; i++) {
+      const v = indices[i]! * 3
+      const o = i * 3
+      data[o] = positions[v]!
+      data[o + 1] = positions[v + 1]!
+      data[o + 2] = positions[v + 2]!
+    }
+    attr.needsUpdate = true
+    geometry.boundingBox = null
+    geometry.boundingSphere = null
+  }
+  update(pos.array as Float32Array)
+  return {
+    geometry,
+    update,
+    dispose: () => geometry.dispose(),
+  }
+}

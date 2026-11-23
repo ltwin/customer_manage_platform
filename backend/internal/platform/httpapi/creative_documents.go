@@ -195,8 +195,16 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 	var limit *creativedocument.LimitError
 	var empty *creativescene.SlotEmptyError
 	var gaps *creativescene.ShotKeysError
+	var poses *creativescene.PoseIncompatibleError
 	var upload *creativescene.UploadUnavailableError
 	switch {
+	case errors.As(err, &poses):
+		var details ErrorDetails
+		if e := details.FromCreativePoseIncompatibleDetails(poseDetails(poses)); e != nil {
+			abortError(c, 500, CodeInternal, "内部错误")
+			return true
+		}
+		abortErrorWithTypedDetails(c, 400, CodeValidationFailed, poses.PublicMessage(), details)
 	case errors.As(err, &gaps):
 		var details ErrorDetails
 		if e := details.FromCreativeShotKeysDetails(shotKeysDetails(gaps.Missing)); e != nil {
@@ -264,6 +272,17 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 		return false
 	}
 	return true
+}
+
+func poseDetails(e *creativescene.PoseIncompatibleError) CreativePoseIncompatibleDetails {
+	d := CreativePoseIncompatibleDetails{Field: e.Field}
+	for _, x := range e.Incompatible {
+		d.Incompatible = append(d.Incompatible, struct {
+			Key      string `json:"key"`
+			ObjectId string `json:"object_id"`
+		}{Key: x.Key, ObjectId: x.ObjectID})
+	}
+	return d
 }
 
 func shotKeysDetails(gaps []creativescene.ShotKeyGap) CreativeShotKeysDetails {

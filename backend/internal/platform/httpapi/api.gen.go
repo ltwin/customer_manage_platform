@@ -6315,6 +6315,12 @@ type CreativeDocumentCommandResult struct {
 		ContentId         string `json:"content_id"`
 		ContentRevisionId string `json:"content_revision_id"`
 	} `json:"models,omitempty"`
+
+	// PosesCleared 场景的 set_instance_model 带 drop_incompatible_pose 且去掉了内容时才有：按物件、键排序。key 是 pose 的键或骨骼通道的路径。随幂等回执重放。
+	PosesCleared *[]struct {
+		Key      string `json:"key"`
+		ObjectId string `json:"object_id"`
+	} `json:"poses_cleared,omitempty"`
 	RemovedUnits  []string `json:"removed_units"`
 	ResetRequired bool     `json:"reset_required"`
 
@@ -7470,6 +7476,15 @@ type CreativeOperationReceipt struct {
 // CreativeOperationReceiptHttpStatus defines model for CreativeOperationReceipt.HttpStatus.
 type CreativeOperationReceiptHttpStatus int
 
+// CreativePoseIncompatibleDetails 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 换模型时给 set_instance_model 带上 drop_incompatible_pose: true 由服务端在同一操作里去掉不兼容内容，并从回执的 poses_cleared 读取被清除项；直接写姿态或骨骼通道时请修正不兼容的键。最多 50 项；field 指向第一处的来源。
+type CreativePoseIncompatibleDetails struct {
+	Field        string `json:"field"`
+	Incompatible []struct {
+		Key      string `json:"key"`
+		ObjectId string `json:"object_id"`
+	} `json:"incompatible"`
+}
+
 // CreativeProject defines model for CreativeProject.
 type CreativeProject struct {
 	Archived bool `json:"archived"`
@@ -7690,6 +7705,15 @@ type CreativeSceneAmbient struct {
 
 // CreativeSceneAnimation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 摆放类路径（transform.*、visible）属于 object:<id>，摄像机路径属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 type CreativeSceneAnimation map[string]CreativeSceneChannel
+
+// CreativeSceneBonePose defines model for CreativeSceneBonePose.
+type CreativeSceneBonePose struct {
+	// Position 只允许在 hips 上：骨盆相对静止位置的位移，标准空间的米，每轴 ±100。
+	Position *[]float32 `json:"position,omitempty"`
+
+	// Rotation 单位四元数 [x, y, z, w]，长度与 1 的差 ≤ 1e-3。标准骨骼是相对模型自身静止姿势的旋转 p_b（套用时 q_b = r_b · p_b，单位四元数即静止姿势）；node 键乘在节点的静止局部旋转之后。
+	Rotation *[]float32 `json:"rotation,omitempty"`
+}
 
 // CreativeSceneCamera 写入时各字段可省略，缺省为 focal_mm 35、sensor_mm [36, 24]、aspect "3:2"、near 0.1、far 1000、label 空、 depth_of_field false、f_stop 2.8、focus 10、focus_object_id 空、iso 100、shutter_s 0.00025、exposure_mode ambient、exposure_compensation 0； 响应里总是带齐（旧快照在读取时补齐，没有 exposure_mode 的旧摄像机补 manual）。 near、far 同 three.js PerspectiveCamera（米），朝物件局部 −Z 看。视场角按画面长边对应传感器长边： tan(fov/2) = max(sensor_mm) / (2·focal_mm) / max(画幅宽高比, 1)，fov 为 three.js 的垂直视场角。 update_objects 里只改写到的字段。
 type CreativeSceneCamera struct {
@@ -8182,7 +8206,7 @@ type CreativeSceneNight struct {
 	StarsTemperatureK *float32 `json:"stars_temperature_k,omitempty"`
 }
 
-// CreativeSceneObject 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
+// CreativeSceneObject 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
 type CreativeSceneObject struct {
 	// Animation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 摆放类路径（transform.*、visible）属于 object:<id>，摄像机路径属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 	Animation *CreativeSceneAnimation `json:"animation,omitempty"`
@@ -8207,10 +8231,13 @@ type CreativeSceneObject struct {
 	Order int `json:"order"`
 
 	// ParentId null 为根；父对象必须是 group，不能成环。
-	ParentId  nullable.Nullable[string] `json:"parent_id"`
-	Primitive *CreativeScenePrimitive   `json:"primitive,omitempty"`
-	Transform CreativeSceneTransform    `json:"transform"`
-	Visible   bool                      `json:"visible"`
+	ParentId nullable.Nullable[string] `json:"parent_id"`
+
+	// Pose 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
+	Pose      *CreativeScenePose      `json:"pose,omitempty"`
+	Primitive *CreativeScenePrimitive `json:"primitive,omitempty"`
+	Transform CreativeSceneTransform  `json:"transform"`
+	Visible   bool                    `json:"visible"`
 
 	// Volume 体积物件的介质：单位立方体（边长 1 m）或单位球（直径 1 m），由 transform 缩放，散射与吸收同 Blender 的 Volume Scatter、Volume Absorption。 写入时各字段可省略，缺省为 shape box、scatter_color #cccccc、scatter_density 0.1、anisotropy 0、absorption_color #cccccc、 absorption_density 0、edge_falloff 0.1、cast_shadow false；响应里总是带齐全部字段。update_objects 里按键合并，只改写到的字段。 每个场景最多 8 个体积物件。
 	Volume *CreativeSceneVolume `json:"volume,omitempty"`
@@ -8224,6 +8251,9 @@ type CreativeSceneParams map[string]interface{}
 
 // CreativeScenePass defines model for CreativeScenePass.
 type CreativeScenePass string
+
+// CreativeScenePose 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
+type CreativeScenePose map[string]CreativeSceneBonePose
 
 // CreativeScenePrimitive defines model for CreativeScenePrimitive.
 type CreativeScenePrimitive struct {
@@ -13523,6 +13553,32 @@ func (t *ErrorDetails) FromCreativeShotKeysDetails(v CreativeShotKeysDetails) er
 
 // MergeCreativeShotKeysDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativeShotKeysDetails
 func (t *ErrorDetails) MergeCreativeShotKeysDetails(v CreativeShotKeysDetails) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativePoseIncompatibleDetails returns the union data inside the ErrorDetails as a CreativePoseIncompatibleDetails
+func (t ErrorDetails) AsCreativePoseIncompatibleDetails() (CreativePoseIncompatibleDetails, error) {
+	var body CreativePoseIncompatibleDetails
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativePoseIncompatibleDetails overwrites any union data inside the ErrorDetails as the provided CreativePoseIncompatibleDetails
+func (t *ErrorDetails) FromCreativePoseIncompatibleDetails(v CreativePoseIncompatibleDetails) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativePoseIncompatibleDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativePoseIncompatibleDetails
+func (t *ErrorDetails) MergeCreativePoseIncompatibleDetails(v CreativePoseIncompatibleDetails) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

@@ -64,7 +64,12 @@ function slerp(
   return n === 0 ? [0, 0, 0, 1] : q.map((x) => x / n);
 }
 
-/** o at frame: each channel's value written into its base field, animation left out. */
+/**
+ * o at frame: each channel's value written into its base field, animation
+ * left out. Bone values land in the pose's stored form (withBaseValue), so
+ * a bone keyed at rest reads as one without a pose, as the server's
+ * EvaluateAt.
+ */
 export function evaluateObject(o: SceneObject, frame: number): SceneObject {
   const { animation, ...base } = o;
   if (!animation) return o;

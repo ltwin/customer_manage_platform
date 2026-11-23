@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { Box3, Euler, Matrix4, PerspectiveCamera, Quaternion, Ray, Vector3 } from 'three'
-import { applyOps, unitChannels, withUnitChannels } from '../src/creative-scene/state/apply.ts'
+import { applyOps, clearPoses, unitChannels, withUnitChannels } from '../src/creative-scene/state/apply.ts'
 import { evaluateAt } from '../src/creative-scene/timeline/evaluate.ts'
 import { completeSky } from '../src/creative-scene/world/physicalSky.ts'
 import { documentAzimuth, sunVector } from '../src/creative-scene/world/astro.ts'
@@ -499,6 +499,7 @@ class SceneServer {
     const beforeUnits = this.objectUnits()
     let changed
     let restoredFrom = null
+    let posesCleared = []
     if (ops[0]?.op === 'restore_units') {
       restoredFrom = ops[0].from_revision
       const after = this.restoreUnits(ops[0])
@@ -506,7 +507,18 @@ class SceneServer {
       this.scene = after.scene
       changed = [...ops[0].units]
     } else {
-      const after = applyOps({ ...before, scene: { ...before.scene, timeline: before.scene.timeline ?? { fps: 24, markers: [] } } }, committed.ops)
+      let after = applyOps({ ...before, scene: { ...before.scene, timeline: before.scene.timeline ?? { fps: 24, markers: [] } } }, committed.ops)
+      // set_instance_model with drop_incompatible_pose (scene-pose-mode, Epic 修订 v11), as checkPoses has it for these
+      // fixtures: onto a humanoid the standard bones stay and node: keys go; onto a model without one the standard bones go.
+      for (const op of committed.ops.filter((o) => o.op === 'set_instance_model' && o.drop_incompatible_pose)) {
+        const humanoid = !!op.model.builtin || !!this.models.get(op.model.content_revision_id)?.rig?.humanoid
+        const o = after.scene.objects.find((x) => x.id === op.object_id)
+        const goes = (key) => (humanoid ? key.startsWith('node:') : !key.startsWith('node:'))
+        for (const key of Object.keys(o?.pose ?? {})) if (goes(key)) posesCleared.push({ object_id: op.object_id, key })
+        for (const path of Object.keys(o?.animation ?? {})) if (path.startsWith('pose.') && goes(path.split('.')[1])) posesCleared.push({ object_id: op.object_id, key: path })
+      }
+      posesCleared.sort((a, b) => a.object_id.localeCompare(b.object_id) || a.key.localeCompare(b.key))
+      after = clearPoses(after, posesCleared)
       const missing = shotKeyGaps(after.scene)
       if (missing.length) return [400, { error: { code: 'validation_failed', message: '分镜帧上缺关键帧', details: { missing } } }]
       this.title = after.title
@@ -524,6 +536,7 @@ class SceneServer {
     this.history.push(this.record(changed, removed, restoredFrom))
     const receipt = { revision: String(this.revision), changed_units: changed, annotated_units: [], removed_units: removed, reset_required: false }
     if (Object.keys(committed.models).length) receipt.models = committed.models
+    if (posesCleared.length) receipt.poses_cleared = posesCleared
     this.receipts.set(body.operation_id, receipt)
     this.commands.push({ ...body, receipt })
     return [200, receipt]
@@ -549,7 +562,7 @@ class SceneServer {
         else {
           // An object unit is its fields and the channels it holds (backend restore.go).
           const inContent = unit.endsWith(':content')
-          if (inContent) Object.assign(now, { primitive: was.primitive, model: was.model, material_slots: was.material_slots, light: was.light, camera: was.camera, volume: was.volume })
+          if (inContent) Object.assign(now, { primitive: was.primitive, model: was.model, material_slots: was.material_slots, light: was.light, camera: was.camera, volume: was.volume, pose: was.pose })
           else Object.assign(now, { name: was.name, transform: was.transform, visible: was.visible, locked: was.locked })
           objects = objects.map((o) => (o.id === id ? withUnitChannels(o, inContent, unitChannels(was, inContent)) : o))
         }
@@ -896,6 +909,20 @@ async function addBox(page, server) {
 
 // SCENE_E2E_SHOTS=<dir> saves screenshots at the main steps for a look.
 const shot = (page, name) => process.env.SCENE_E2E_SHOTS && page.screenshot({ path: `${process.env.SCENE_E2E_SHOTS}/${name}.png` })
+
+/**
+ * Into mode by Tab's wheel (scene-pose-mode): a tap keeps it lit, then a click
+ * on the item. The wheel's layer takes the pointer, so the click goes by
+ * position rather than to the item.
+ */
+async function chooseMode(page, mode) {
+  await page.keyboard.press('Tab')
+  const item = page.locator(`.cc-scene-wheel-item[data-mode="${mode}"]`)
+  await item.waitFor()
+  const b = await item.boundingBox()
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'detached' })
+}
 
 const results = []
 const only = process.env.SCENE_E2E_ONLY
@@ -1417,7 +1444,7 @@ await check('C6 copy semantics: a placed model changes only in this scene; editi
     await saved(page)
     const [commit, set] = server.commands.at(-1).payload.operations
     assert.equal(commit.op, 'commit_model')
-    assert.deepEqual(set, { op: 'set_instance_model', object_id: id, model: { ref: commit.ref }, scope: 'this' })
+    assert.deepEqual(set, { op: 'set_instance_model', object_id: id, model: { ref: commit.ref }, scope: 'this', drop_incompatible_pose: true })
     const forked = server.object(id).model.content_revision_id
     assert.notEqual(forked, rev)
     return { commit, content: server.models.get(forked).content_id }
@@ -1456,7 +1483,7 @@ await check('C6 copy semantics: a placed model changes only in this scene; editi
 })
 
 // scene-face-materials 5.1: Tab enters face edit on the active object; a click picks a flat patch.
-await check('face edit: Tab on a box, a click selects one side (two triangles), Shift+click takes it out, G says why not, Tab leaves', async () => {
+await check('face edit: the wheel’s edit mode on a box, a click selects one side (two triangles), Shift+click takes it out, G says why not, object mode leaves', async () => {
   const server = new SceneServer()
   const { context, page, errors } = await open(server)
   await addBox(page, server)
@@ -1466,7 +1493,7 @@ await check('face edit: Tab on a box, a click selects one side (two triangles), 
   const { x, y } = await viewportCenter(page)
   const onBox = { x: x + 30, y }
   const hint = () => page.locator('.cc-scene-hint').textContent()
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   await waitFor(async () => /^面编辑：方块/.test((await page.locator('.cc-scene-mode').textContent()) ?? ''), 'the status bar shows face edit')
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   const commands = server.commands.length
@@ -1498,7 +1525,7 @@ await check('face edit: Tab on a box, a click selects one side (two triangles), 
   await page.keyboard.press('KeyG')
   await waitFor(async () => /不移动、旋转、缩放/.test(await hint()), 'G says faces are not moved')
   assert.equal(server.commands.length, commands, 'face edit selection sends nothing')
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'object')
   await waitFor(async () => (await page.locator('.cc-scene-mode').count()) === 0, 'Tab leaves face edit')
 
   assert.deepEqual(errors, [])
@@ -1522,7 +1549,7 @@ await check('face edit: a box drag selects only the sides in sight; A, Ctrl+I, L
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
   const hint = () => page.locator('.cc-scene-hint').textContent()
   const count = async () => Number(/已选 (\d+) 个三角形/.exec((await hint()) ?? '')?.[1] ?? 0)
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   const commands = server.commands.length
 
@@ -1587,7 +1614,7 @@ await check('face edit: + 新槽位 and 指定 is one revision, its material ano
   await sleep(800)
   const { x, y } = await viewportCenter(page)
   await page.mouse.click(x, y)
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   await page.mouse.click(x, y)
   await waitFor(async () => /已选 \d+ 个三角形/.test(await hint()), 'a patch of the pillar')
@@ -1604,7 +1631,7 @@ await check('face edit: + 新槽位 and 指定 is one revision, its material ano
   assert.equal(derive.from_revision_id, rev)
   assert.equal(derive.base_content_id, undefined, 'this one only: a model of its own')
   assert.deepEqual(Object.keys(derive.faces.meshes[0].assign), ['face_1'])
-  assert.deepEqual(set, { op: 'set_instance_model', object_id: a, model: { ref: derive.ref }, scope: 'this' })
+  assert.deepEqual(set, { op: 'set_instance_model', object_id: a, model: { ref: derive.ref }, scope: 'this', drop_incompatible_pose: true })
   const assigned = server.object(a).model.content_revision_id
   assert.notEqual(assigned, rev)
   assert.equal(server.object(b).model.content_revision_id, rev, '柱 B keeps its model')
@@ -2473,7 +2500,7 @@ await check('a parameter change rebakes into a new revision; Cmd+Z and redo swit
   assert.equal(commit.base_content_id, server.models.get(rev).content_id, 'an unshared model gets a new revision of the same content')
   assert.equal(commit.generator.params.height, 5)
   assert.equal(commit.manifest.bounds.max[1], 5, 'the bake used the new height')
-  assert.deepEqual(set, { op: 'set_instance_model', object_id: pillar, model: { ref: commit.ref }, scope: 'this' })
+  assert.deepEqual(set, { op: 'set_instance_model', object_id: pillar, model: { ref: commit.ref }, scope: 'this', drop_incompatible_pose: true })
   assert.deepEqual(Object.keys(server.commands[0].payload.expected), [content(pillar)])
   const next = server.object(pillar).model.content_revision_id
   assert.notEqual(next, rev)
@@ -5178,7 +5205,7 @@ await check('AC-8 faces: saved to the library with its faces, the thumbnail spli
 
   // Face edit there: the shaft back to stone is a revision of new content, not the asset's.
   await page.mouse.click(x, y)
-  await page.keyboard.press('Tab')
+  await chooseMode(page, 'edit')
   const hint = () => page.locator('.cc-scene-hint').textContent()
   await waitFor(async () => /单击选面片/.test(await hint()), 'face edit ready')
   await page.mouse.click(x, y)
@@ -5632,7 +5659,7 @@ await check('face edit on the GPU: in and out twice, a click tints a side you ca
       // A click in the viewport hands it the keys.
       await page.mouse.click(onPillar.x, onPillar.y)
       for (const round of [1, 2]) {
-        await page.keyboard.press('Tab')
+        await chooseMode(page, 'edit')
         await waitFor(async () => /单击选面片/.test(await hint()), `${engine}: face edit ready (${round})`)
         const bare = round === 1 && (await settledShot(page, box))
         await page.mouse.click(onPillar.x, onPillar.y)
@@ -5645,7 +5672,7 @@ await check('face edit on the GPU: in and out twice, a click tints a side you ca
         }
         await page.mouse.click(onPillar.x, onPillar.y + 40)
         await sleep(800)
-        await page.keyboard.press('Tab')
+        await chooseMode(page, 'object')
         await waitFor(async () => (await page.locator('.cc-scene-mode').count()) === 0, `${engine}: Tab leaves (${round})`)
       }
       await sleep(500)
@@ -8712,12 +8739,12 @@ window.__posed = async (scene, rev, glb64, summary, objectID, pose, cameras, sid
   const THREE = await import('three');
   const { positionToView } = await import('/src/creative-scene/space.ts');
   const { modelCache } = await import('/src/creative-scene/models/cache.ts');
-  const { setPose, poseOf, posableOf, posedGeometries, skeletonBounds } = await import('/src/creative-scene/rig/pose.ts');
+  const { setPose, posingFor, posableOf, posedGeometries, skeletonBounds } = await import('/src/creative-scene/rig/pose.ts');
   modelCache.register(rev, { glb: Uint8Array.from(atob(glb64), (c) => c.charCodeAt(0)).buffer, summary });
   const parts = await modelCache.load(rev, null);
   setPose(objectID, pose);
   const p = posableOf(parts.skeleton.template, summary.rig, summary.manifest.skeleton);
-  const held = posedGeometries(p, rev, parts.skeleton.rest, poseOf(objectID));
+  const held = posedGeometries(p, rev, parts.skeleton.rest, posingFor(objectID, undefined, p.prepared));
   const mark = skeletonBounds(p, held.geometries).getCenter(new THREE.Vector3()).toArray();
   held.release();
   const image = [mark[0], 2 * mirrorY - mark[1], mark[2]];
@@ -10126,7 +10153,10 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   if (await save.count()) assert.ok(await save.isDisabled(), 'not saved to the library')
   await page.locator('.cc-scene-editor').focus()
   await page.keyboard.press('Tab')
-  await page.getByText('带骨骼的模型和内置模型不能面编辑', { exact: false }).waitFor()
+  // The wheel offers no edit mode on a body, only object and pose mode.
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'attached' })
+  assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'pose'], 'no edit mode on a body')
+  await page.keyboard.press('Escape')
 
   // Its body slot changed, then 换成男素体: the male body with his materials, renamed; one Cmd+Z back to hers as changed.
   const slot = page.getByLabel('槽位 body')
@@ -10302,7 +10332,7 @@ await check('skinned 6.3 evidence: the bodies in the real-time GI and the lit ex
     const bvhURL = await page.evaluate(() => performance.getEntriesByType('resource').map((e) => e.name).find((n) => /three-mesh-bvh\.js/.test(n)))
     const cpu = async (key, glbB64, summary, n = 9) => page.evaluate(async ([key, glbB64, summary, bvhURL, n]) => {
       const { ModelCache } = await import('/src/creative-scene/models/cache.ts')
-      const { posableOf, pose, poseOf, setPose } = await import('/src/creative-scene/rig/pose.ts')
+      const { posableOf, pose, posingFor, setPose } = await import('/src/creative-scene/rig/pose.ts')
       const { staticGeometry } = await import('/src/creative-scene/rig/skin.ts')
       const { MeshBVH } = await import(bvhURL)
       // The near-limit file stays in the page (window.__nearLimit): too big to pass about.
@@ -10318,7 +10348,7 @@ await check('skinned 6.3 evidence: the bodies in the real-time GI and the lit ex
         const a = (i + 1) * 0.07
         // As __scenePose.set takes it: the arrays made rotations.
         setPose('timing', { leftUpperArm: [0, 0, Math.sin(-a), Math.cos(a)], rightLowerArm: [0, Math.sin(a), 0, Math.cos(a)] })
-        const q = poseOf('timing')
+        const q = posingFor('timing', undefined, p.prepared)
         t = performance.now()
         pose(p, q)
         runs.pose.push(performance.now() - t)
@@ -12862,6 +12892,10 @@ const markGLB = Buffer.from(characterGLB(characters.ubc_male, ubcRig.humanoid.le
 const markRev = 'ccrv_posedmark'
 const markModel = { content_id: 'ccnt_posedmark', glb: markGLB, generator: { language: 'imported', mount: 'floor' }, manifest: inspect(markGLB), name_hint: '素体', rig: ubcRig }
 const markSummary = { content_id: markModel.content_id, usable: true, manifest: markModel.manifest, generator: markModel.generator, name_hint: markModel.name_hint, faces: null, rig: ubcRig }
+// RobotExpressive's skeleton with no humanoid mapping: what 替换模型 takes a body's pose off for (scene-pose-mode AC-9).
+const robotGLB = Buffer.from(characterGLB(characters.robot_expressive, rigVectors.skeletons.robot_expressive.joints[0].node, 0.15))
+const robotRev = 'ccrv_robot'
+const robotModel = { content_id: 'ccnt_robot', glb: robotGLB, generator: { language: 'imported', mount: 'floor' }, manifest: inspect(robotGLB), name_hint: '机器人' }
 // The left arm turned forward.
 const raisedArm = { leftUpperArm: [0, Math.sin(-Math.PI / 4), 0, Math.cos(Math.PI / 4)] }
 const posedBody = gid('body')
@@ -15544,6 +15578,1214 @@ await check('transparent background: 4K and 8K lossless PNG with depth of field 
   } finally {
     await gpu.close()
   }
+})
+
+// --- pose mode (scene-pose-mode): SCENE_E2E_ONLY='pose-mode-wheel' runs one ------------------------------------------
+
+await check('pose-mode-wheel: held Tab pointed at 姿态模式 enters it, bones drawn; let go at the centre or tapped and Tab again changes nothing; a click picks a bone; other objects are not picked', async () => {
+  const server = new SceneServer()
+  const box = gid('posebox')
+  server.scene = {
+    ...posedScene(),
+    render: { mode: 'clay' },
+    objects: [
+      posedScene().objects[0],
+      { id: box, kind: 'primitive', name: '方块', parent_id: null, order: 2, transform: { ...identity(), position: [1.2, 0, 0] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: {} }, material_slots: {} },
+    ],
+  }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mode = () => page.locator('.cc-scene-mode').textContent().catch(() => null)
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Period')
+  await sleep(800)
+  const { x, y } = await viewportCenter(page)
+
+  // Held, pointed up, let go: pose mode, and the wheel had no edit mode.
+  await page.mouse.move(x, y)
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.down('Tab')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'attached' })
+  assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'pose'])
+  await page.mouse.move(x, y - 90, { steps: 4 })
+  assert.equal(await page.locator('.cc-scene-wheel-item[data-hover]').getAttribute('data-mode'), 'pose', 'pointing lights it')
+  await sleep(300)
+  await page.keyboard.up('Tab')
+  await waitFor(async () => /^姿态模式：素体/.test((await mode()) ?? ''), 'the status bar shows pose mode')
+  assert.equal(await page.locator('.cc-scene-wheel').count(), 0)
+  assert.equal(await page.getByRole('combobox', { name: '模式' }).inputValue(), 'pose', 'the header says so too')
+
+  // Held and let go at the centre: no switch. Tapped, it stays lit; Tab again closes it.
+  await page.mouse.move(x, y)
+  await page.keyboard.down('Tab')
+  await sleep(300)
+  await page.keyboard.up('Tab')
+  assert.equal(await page.locator('.cc-scene-wheel').count(), 0)
+  assert.match((await mode()) ?? '', /^姿态模式/)
+  await page.keyboard.press('Tab')
+  await page.locator('.cc-scene-wheel[data-phase="lit"]').waitFor({ state: 'attached' })
+  await page.keyboard.press('KeyA')
+  assert.ok(!/已选/.test(await hint()), 'an open wheel takes the other keys')
+  await page.keyboard.press('Tab')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'detached' })
+  assert.match((await mode()) ?? '', /^姿态模式/)
+
+  // A selects every bone, drawn light blue; a click on one picks it alone.
+  await page.keyboard.press('KeyA')
+  await waitFor(async () => /已选 \d+ 根骨骼/.test(await hint()), 'A selects the bones')
+  const all = Number(/已选 (\d+) 根骨骼/.exec(await hint())[1])
+  assert.ok(all >= 15, `${all} bones drawn`)
+  await sleep(300)
+  const canvas = await page.locator('.cc-scene-viewport canvas').boundingBox()
+  const png = await page.screenshot({ clip: canvas })
+  if (process.env.SCENE_E2E_SHOTS) await writeFile(`${process.env.SCENE_E2E_SHOTS}/pose-mode-bones.png`, png)
+  const blue = await page.evaluate(async (src) => {
+    const img = await new Promise((resolve) => { const i = new Image(); i.onload = () => resolve(i); i.src = src })
+    const c = document.createElement('canvas')
+    c.width = img.width
+    c.height = img.height
+    const g = c.getContext('2d')
+    g.drawImage(img, 0, 0)
+    const d = g.getImageData(0, 0, c.width, c.height).data
+    // The selected bones' light blue (lines a pixel wide, blended with what is behind), away from the edges and
+    // the axis widget's blue at the top right.
+    for (let py = 40; py < c.height - 40; py++)
+      for (let px = 40; px < c.width - 40; px++) {
+        if (px > c.width - 160 && py < 160) continue
+        const i = 4 * (py * c.width + px)
+        if (d[i + 2] > 175 && d[i + 2] - d[i] > 40 && d[i + 1] > d[i]) return { x: px * img.width / c.width, y: py * img.height / c.height }
+      }
+    return null
+  }, `data:image/png;base64,${png.toString('base64')}`)
+  assert.ok(blue, 'selected bones are drawn light blue')
+  await page.mouse.click(canvas.x + blue.x, canvas.y + blue.y)
+  await waitFor(async () => /已选 1 根骨骼/.test(await hint()), 'a click on a bone selects it alone')
+  assert.equal(await page.locator('.cc-scene-bones li').count(), 1, 'the properties list it')
+  await page.keyboard.press('KeyA')
+  await page.keyboard.press('Alt+KeyA')
+  await waitFor(async () => !/已选/.test(await hint()), 'Alt+A selects none')
+
+  // The box is not picked in pose mode.
+  const sent = server.commands.length
+  await page.getByRole('treeitem', { name: /素体/ }).waitFor()
+  await page.mouse.click(x + Math.min(240, canvas.width / 2 - 20), y)
+  assert.equal(await page.getByRole('treeitem', { name: /方块/ }).getAttribute('aria-selected'), 'false', 'the box stays unselected')
+  assert.match((await mode()) ?? '', /^姿态模式/)
+  assert.equal(server.commands.length, sent, 'selecting bones saves nothing')
+
+  // Out by the wheel; the box's wheel has edit mode, no pose mode.
+  await chooseMode(page, 'object')
+  await waitFor(async () => (await page.locator('.cc-scene-mode').count()) === 0, 'back in object mode')
+  await page.getByRole('treeitem', { name: /方块/ }).click()
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('Tab')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'attached' })
+  assert.deepEqual(await page.locator('.cc-scene-wheel-item').evaluateAll((items) => items.map((i) => i.dataset.mode)), ['object', 'edit'])
+  await page.keyboard.press('Escape')
+  await page.locator('.cc-scene-wheel').waitFor({ state: 'detached' })
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-fk: R on the selected bones, 30 typed and Enter, is one scene edit of their pose; one Cmd+Z takes it back; Alt+R clears in one edit (AC-2, AC-5, AC-7)', async () => {
+  const server = new SceneServer()
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [posedScene().objects[0]] }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Period')
+  await sleep(800)
+  const { x, y } = await viewportCenter(page)
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  await waitFor(async () => /^姿态模式/.test((await page.locator('.cc-scene-mode').textContent()) ?? ''), 'pose mode')
+  await page.keyboard.press('KeyR')
+  await waitFor(async () => /先选中骨骼/.test(await hint()), 'R without bones says so')
+  await page.keyboard.press('KeyS')
+  await waitFor(async () => /骨骼不能缩放/.test(await hint()), 'S says bones do not scale')
+  await page.keyboard.press('KeyA')
+  await waitFor(async () => /已选 \d+ 根骨骼/.test(await hint()), 'A selects the bones')
+  const sent = server.commands.length
+  await page.mouse.move(x + 80, y)
+  await page.keyboard.press('KeyR')
+  await waitFor(async () => /^旋转/.test((await page.locator('.cc-scene-mode, .cc-scene-hint').allTextContents()).join(' ').trim()) || (await hint()).includes('旋转'), 'the modal runs')
+  await page.keyboard.type('30')
+  await page.keyboard.press('Enter')
+  await waitFor(() => server.commands.length === sent + 1, 'one command')
+  const ops = server.commands.at(-1).payload.operations
+  assert.equal(ops.length, 1)
+  assert.equal(ops[0].op, 'update_objects')
+  // Every bone turned together: the children keep their place on their parents, as in Blender, so only the hips change.
+  const written = ops[0].updates[0].pose
+  assert.deepEqual(Object.keys(written ?? {}), ['hips'], `the bones' pose written: ${JSON.stringify(written)}`)
+  assert.ok(written.hips.rotation?.length === 4 && !written.hips.position)
+  const body = () => server.scene.objects.find((o) => o.id === posedBody)
+  await waitFor(() => !!body().pose, 'stored')
+  assert.ok(/^姿态模式/.test((await page.locator('.cc-scene-mode').textContent()) ?? ''), 'still in pose mode')
+  await page.keyboard.press(`${mod}+KeyZ`)
+  await waitFor(() => !body().pose, 'one Cmd+Z takes the whole turn back')
+  assert.equal(server.commands.length, sent + 2)
+
+  // Alt+R (AC-5): turned again, the selected bones' rotations go back to rest in one edit, one Cmd+Z away.
+  await page.keyboard.press(`${mod}+Shift+KeyZ`)
+  await waitFor(() => !!body().pose?.hips, 'redone')
+  await page.keyboard.press('Alt+KeyR')
+  await waitFor(() => server.commands.length === sent + 4, 'Alt+R is one command')
+  const cleared = server.commands.at(-1).payload.operations[0].updates[0].pose
+  assert.equal(cleared.hips, null, JSON.stringify(cleared))
+  await waitFor(() => !body().pose, 'the pose at rest')
+  await page.keyboard.press(`${mod}+KeyZ`)
+  await waitFor(() => !!body().pose?.hips, 'one Cmd+Z brings it back')
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-ik: dragging the selected left hand bends the arm by IK; the shoulder stays, the elbow keeps its bend plane, the hand follows the pointer; reloaded the same (AC-3)', async () => {
+  const server = new SceneServer()
+  // The forearm bent a little, so the arm has a bend plane (the left hand is the one the mark sits on, framed by Period).
+  const bent = [0, Math.sin(-0.3), 0, Math.cos(-0.3)]
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [{ ...posedScene().objects[0], pose: { leftLowerArm: { rotation: bent } } }] }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const unit = (a) => { const l = Math.hypot(...a); return a.map((x) => x / l) }
+  const enter = async () => {
+    await page.getByRole('treeitem', { name: /素体/ }).click()
+    await page.keyboard.press('Period')
+    await sleep(800)
+    const { x, y } = await viewportCenter(page)
+    await page.mouse.move(x, y)
+    await chooseMode(page, 'pose')
+    // Drawn, posed and the view come to rest: the hand stays put a while.
+    let last = null
+    await waitFor(async () => {
+      const b = await bones()
+      const still = !!(b && last && Math.hypot(b.leftHand.screen[0] - last[0], b.leftHand.screen[1] - last[1]) < 0.1)
+      last = b?.leftHand.screen ?? null
+      await sleep(200)
+      return still
+    }, 'the bones are drawn and still')
+  }
+  await enter()
+  const before = await bones()
+  const S = before.leftUpperArm.world
+  const E0 = before.leftLowerArm.world
+  const W0 = before.leftHand.world
+  const n = unit(cross(sub(E0, S), sub(W0, E0)))
+  // Clicked a little along a bone, not on the joint its parent shares.
+  const along = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  const [hx, hy] = along(before.leftHand.screen, before.leftMiddleProximal.screen, 0.3)
+  await page.mouse.click(hx, hy)
+  await waitFor(async () => /已选 1 根骨骼/.test(await hint()), 'a click picks the hand')
+  assert.equal(await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent(), '左手')
+
+  // G on a bone that is no hand or foot says so.
+  const sent = server.commands.length
+  await page.mouse.click(...along(before.leftLowerArm.screen, before.leftHand.screen, 0.5))
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent()) === '左前臂', 'the forearm picked')
+  await page.keyboard.press('KeyG')
+  await waitFor(async () => /只能旋转/.test(await hint()), 'G on the forearm: rotate only')
+  await page.mouse.click(hx, hy)
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent()) === '左手', 'the hand picked again')
+
+  // Dragged: one command, the upper arm and forearm only, confirmed on release.
+  const to = [hx - 40, hy - 30]
+  await page.mouse.move(hx, hy)
+  await page.mouse.down()
+  await page.mouse.move(to[0], to[1], { steps: 8 })
+  await page.mouse.up()
+  await waitFor(() => server.commands.length === sent + 1, 'one command')
+  const op = server.commands.at(-1).payload.operations[0]
+  assert.equal(op.op, 'update_objects')
+  assert.deepEqual(Object.keys(op.updates[0].pose).sort(), ['leftLowerArm', 'leftUpperArm'], JSON.stringify(op.updates[0].pose))
+  const check = async (when) => {
+    const after = await bones()
+    const d = (a, b) => Math.hypot(...sub(a, b))
+    assert.ok(d(after.leftUpperArm.world, S) < 1e-4, `${when}: the shoulder stays`)
+    assert.ok(d(after.leftHand.world, W0) > 0.01, `${when}: the hand moved`)
+    const want = [before.leftHand.screen[0] + to[0] - hx, before.leftHand.screen[1] + to[1] - hy]
+    assert.ok(Math.hypot(after.leftHand.screen[0] - want[0], after.leftHand.screen[1] - want[1]) < 3, `${when}: the hand moved with the pointer: ${after.leftHand.screen} vs ${want}`)
+    // The new bend plane is the old one turned to take the new reach: its normal is the old normal's part across it.
+    const E = after.leftLowerArm.world
+    const W = after.leftHand.world
+    const dir = unit(sub(W, S))
+    const kept = unit(sub(n, dir.map((x) => x * dot(n, dir))))
+    const m = unit(cross(sub(E, S), sub(W, E)))
+    assert.ok(dot(m, kept) > 0.999, `${when}: the elbow keeps its bend plane and side (${dot(m, kept)})`)
+  }
+  await check('dragged')
+  await waitFor(() => !!server.scene.objects[0].pose?.leftUpperArm, 'stored')
+
+  await page.reload()
+  await page.locator('.cc-scene-editor canvas').waitFor({ timeout: 20_000 })
+  await enter()
+  await check('reloaded')
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-mirror: the left upper arm turned, copied and pasted mirrored lands on the right, pointing as the left does in a mirror (AC-4)', async () => {
+  const server = new SceneServer()
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [posedScene().objects[0]] }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+  const body = () => server.scene.objects.find((o) => o.id === posedBody)
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Digit1')
+  await page.keyboard.press('Period')
+  await sleep(800)
+  const { x, y } = await viewportCenter(page)
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  let last = null
+  await waitFor(async () => {
+    const b = await bones()
+    const still = !!(b && last && Math.hypot(b.leftUpperArm.screen[0] - last[0], b.leftUpperArm.screen[1] - last[1]) < 0.1)
+    last = b?.leftUpperArm.screen ?? null
+    await sleep(200)
+    return still
+  }, 'the bones are drawn and still')
+  const before = await bones()
+  const along = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  await page.mouse.click(...along(before.leftUpperArm.screen, before.leftLowerArm.screen, 0.5))
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent().catch(() => '')) === '左上臂', 'the left upper arm picked')
+  // Paste with nothing copied says so.
+  await page.keyboard.press(`${mod}+KeyV`)
+  await waitFor(async () => /剪贴板里没有姿态/.test(await hint()), 'nothing to paste')
+  const sent = server.commands.length
+  await page.keyboard.press('KeyR')
+  await page.keyboard.type('40')
+  await page.keyboard.press('Enter')
+  await waitFor(() => !!body().pose?.leftUpperArm, 'the arm turned')
+  await page.keyboard.press(`${mod}+KeyC`)
+  await waitFor(async () => /已复制 1 根骨骼/.test(await hint()), 'copied')
+  await page.keyboard.press(`${mod}+Shift+KeyV`)
+  await waitFor(() => server.commands.length === sent + 2, 'the mirrored paste is one command')
+  assert.deepEqual(Object.keys(server.commands.at(-1).payload.operations[0].updates[0].pose), ['rightUpperArm'])
+  await waitFor(() => !!body().pose?.rightUpperArm, 'stored')
+  await sleep(300)
+  const after = await bones()
+  const dir = (a, b) => { const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; const l = Math.hypot(...d); return d.map((v) => v / l) }
+  const left = dir(after.leftUpperArm.world, after.leftLowerArm.world)
+  const right = dir(after.rightUpperArm.world, after.rightLowerArm.world)
+  assert.ok(Math.hypot(left[0] - dir(before.leftUpperArm.world, before.leftLowerArm.world)[0], left[1] - dir(before.leftUpperArm.world, before.leftLowerArm.world)[1]) > 0.1, 'the left arm turned')
+  assert.ok(Math.hypot(right[0] + left[0], right[1] - left[1], right[2] - left[2]) < 0.01, `mirrored: ${right} vs ${left}`)
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-swap: 替换模型 onto a robot takes the body’s pose off and says so; Cmd+Z brings it back, redo takes it off again; reloaded as the server has it (AC-9)', async () => {
+  const server = new SceneServer()
+  const bent = [0, Math.sin(-0.3), 0, Math.cos(-0.3)]
+  server.scene = { ...posedScene(), render: { mode: 'clay' }, objects: [{ ...posedScene().objects[0], pose: { leftLowerArm: { rotation: bent } } }] }
+  server.models.set(markRev, markModel)
+  server.models.set(robotRev, robotModel)
+  server.listAsset(robotRev, '机器人')
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const body = () => server.scene.objects.find((o) => o.id === posedBody)
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.getByRole('button', { name: '替换模型…' }).click()
+  const dialog = page.getByRole('dialog', { name: /替换「素体」的模型/ })
+  await dialog.getByRole('tab', { name: '我的' }).click()
+  const sent = server.commands.length
+  await dialog.getByRole('option', { name: '机器人' }).click()
+  await waitFor(() => server.commands.length === sent + 1, 'one command')
+  const op = server.commands.at(-1).payload.operations[0]
+  assert.equal(op.op, 'set_instance_model')
+  assert.equal(op.drop_incompatible_pose, true)
+  assert.deepEqual(op.model, { content_revision_id: robotRev })
+  assert.deepEqual(server.commands.at(-1).receipt.poses_cleared, [{ object_id: posedBody, key: 'leftLowerArm' }])
+  await waitFor(async () => /换成机器人后去掉了1 根骨骼的姿态，撤销可以找回/.test(await hint()), 'the notice')
+  assert.equal(body().pose, undefined)
+
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press(`${mod}+KeyZ`)
+  await waitFor(() => body().model.content_revision_id === markRev && !!body().pose?.leftLowerArm, 'Cmd+Z: the body and its pose back')
+  await saved(page)
+  await page.keyboard.press(`${mod}+Shift+KeyZ`)
+  await waitFor(() => body().model.content_revision_id === robotRev && !body().pose, 'redo: the robot, no pose')
+
+  await page.reload()
+  await page.locator('.cc-scene-editor canvas').waitFor({ timeout: 20_000 })
+  await page.getByRole('treeitem', { name: /素体|机器人/ }).click()
+  // As the server has it: a robot has no humanoid pose to show in pose mode's list.
+  await page.getByRole('button', { name: '替换模型…' }).waitFor()
+  assert.equal(body().pose, undefined)
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+// --- scene-pose-mode AC-8: drag refit budget benchmark & trace correctness (wall, mirror, self-occlusion, 300k cull) ---
+
+const xbotPath = new URL('./fixtures/rig/characters/Xbot.glb', import.meta.url)
+
+/** Converts Xbot.glb into a validated imported model at a target triangle tier: 20k, 50k, 80k, or 300k. */
+async function buildXbotVariant(page, tier) {
+  const b64 = readFileSync(xbotPath).toString('base64')
+  const res = await page.evaluate(async ([glbB64, tier]) => {
+    const { parseImport } = await import('/src/creative-scene/import/parse.ts')
+    const { convert } = await import('/src/creative-scene/import/convert.ts')
+    const { writeGLB, writtenRig } = await import('/src/creative-scene/import/write.ts')
+    const bytes = Uint8Array.from(atob(glbB64), (c) => c.charCodeAt(0)).buffer
+    const parsed = await parseImport(bytes, { draco: () => { throw new Error('unexpected draco') } })
+    const conv = convert(parsed, { centerToFloor: true })
+    const meshes = []
+    parsed.scene.traverse((o) => { if (o.isSkinnedMesh) meshes.push(o) })
+    meshes.sort((a, b) => a.geometry.index.count - b.geometry.index.count)
+    const [, large] = meshes
+    const cloneTris = (mesh, copies) => {
+      const src = mesh.geometry
+      const n = src.getAttribute('position').count
+      const BufferAttribute = src.index.constructor
+      const g = new src.constructor()
+      for (const [name, a] of Object.entries(src.attributes)) {
+        const arr = new a.array.constructor(a.array.length * copies)
+        for (let k = 0; k < copies; k++) arr.set(a.array, k * a.array.length)
+        if (name === 'position') for (let k = 1; k < copies; k++) for (let i = 0; i < n; i++) arr[(k * n + i) * 3 + 2] += k * 1e-4
+        g.setAttribute(name, new BufferAttribute(arr, a.itemSize, a.normalized))
+      }
+      const index = new Uint32Array(src.index.count * copies)
+      for (let k = 0; k < copies; k++) for (let i = 0; i < src.index.count; i++) index[k * src.index.count + i] = src.index.array[i] + k * n
+      g.setIndex(new BufferAttribute(index, 1))
+      mesh.geometry = g
+    }
+    if (tier === '20k') large.removeFromParent()
+    else if (tier === '80k') cloneTris(large, 2)
+    else if (tier === '300k') cloneTris(large, 10)
+    const rig = parsed.rig
+    const humanoid = rig.detection.humanoid
+    const tracked = Object.values(humanoid).map((i) => rig.objects.get(i))
+    const written = await writeGLB(parsed.scene, tracked)
+    const outRig = writtenRig({ humanoid }, rig.objects, written.nodes)
+    const u8 = new Uint8Array(written.glb)
+    let bin = ''
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000))
+    const vertices = meshes.filter((m) => m.parent).reduce((s, m) => s + m.geometry.getAttribute('position').count, 0)
+    return {
+      b64: btoa(bin),
+      manifest: written.manifest,
+      rig: outRig,
+      slots: [...conv.slots.keys()],
+      triangles: written.manifest.triangles,
+      vertices,
+    }
+  }, [b64, tier])
+  return {
+    glb: Buffer.from(res.b64, 'base64'),
+    manifest: res.manifest,
+    rig: res.rig,
+    slots: res.slots,
+    triangles: res.triangles,
+    vertices: res.vertices,
+  }
+}
+
+/** Measures mean per-channel RGB difference and fraction of pixels differing by > threshold between two encoded images. */
+async function compareImages(page, bufA, mimeA, bufB, mimeB, region = [0, 0, 1, 1], threshold = 16) {
+  return page.evaluate(async ([a, b, region, threshold]) => {
+    const load = (src) => new Promise((resolve, reject) => {
+      const i = new Image()
+      i.onload = () => resolve(i)
+      i.onerror = reject
+      i.src = src
+    })
+    const [ia, ib] = await Promise.all([load(a), load(b)])
+    const w = Math.min(ia.width, ib.width, 640)
+    const h = Math.round((w * ia.height) / ia.width)
+    const draw = (img) => {
+      const c = document.createElement('canvas')
+      c.width = w
+      c.height = h
+      c.getContext('2d').drawImage(img, 0, 0, w, h)
+      return c.getContext('2d').getImageData(0, 0, w, h).data
+    }
+    const da = draw(ia)
+    const db = draw(ib)
+    const x0 = Math.floor(region[0] * w), y0 = Math.floor(region[1] * h)
+    const x1 = Math.ceil(region[2] * w), y1 = Math.ceil(region[3] * h)
+    let sum = 0, over = 0, count = 0
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = 4 * (y * w + x)
+        const d = (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2])) / 3
+        sum += d
+        if (d > threshold) over++
+        count++
+      }
+    }
+    return { mean: sum / Math.max(1, count), overShare: over / Math.max(1, count), w, h }
+  }, [`data:${mimeA};base64,${bufA.toString('base64')}`, `data:${mimeB};base64,${bufB.toString('base64')}`, region, threshold])
+}
+
+await check('pose-drag-budget: AC-8 real browser poseDrag timings at 20k, 50k, 80k triangles under real-time GI', async () => {
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const out = process.env.SCENE_E2E_EVIDENCE
+  const resultsTable = []
+  try {
+    // Convert all three tiers once on a blank helper page.
+    const builderCtx = await gpu.newContext()
+    const builderPage = await builderCtx.newPage()
+    await builderPage.goto(`${base}/.scene-editor-qa.html`)
+    const variants = {}
+    for (const tier of ['20k', '50k', '80k']) variants[tier] = await buildXbotVariant(builderPage, tier)
+    await builderCtx.close()
+
+    for (const tier of ['20k', '50k', '80k']) {
+      const v = variants[tier]
+      const rev = `ccrv_xbot_${tier}`
+      const charID = gid(`xbot${tier}`)
+      const camID = gid(`cam${tier}`)
+      const slots = Object.fromEntries(v.slots.map((s) => [s, { preset: 'principled@1', params: { color: '#d45a3c', roughness: 0.55, metalness: 0 } }]))
+      const server = new SceneServer()
+      server.models.set(rev, { content_id: `ccnt_xbot_${tier}`, glb: v.glb, generator: { language: 'imported', mount: 'floor' }, manifest: v.manifest, name_hint: `角色${tier}`, rig: v.rig })
+      server.scene = {
+        environment: { sky: { kind: 'procedural', sun_elevation_deg: 35, sun_azimuth_deg: 135, turbidity: 3 }, ambient: { color: '#ffffff', intensity: 0.35 }, fog: null },
+        render: { mode: 'lit', exposure_ev: 0, engine: 'realtime_gi', resolution: '2k', exposure_ev100: 15, exposure_mode: 'ambient', exposure_compensation: 0 },
+        objects: [
+          { id: gid('floor'), kind: 'primitive', name: '地面', parent_id: null, order: 1, transform: { ...identity(), position: [0, -0.01, 0] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 8, height: 0.02, depth: 8 } }, material_slots: { main: { preset: 'principled@1', params: { color: '#b8b2a8', roughness: 0.7 } } } },
+          { id: gid('mirror'), kind: 'primitive', name: '镜墙', parent_id: null, order: 2, transform: { ...identity(), position: [0, 1.2, -1.0] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 3.6, height: 2.4, depth: 0.02 } }, material_slots: { main: { preset: 'principled@1', params: { color: '#ffffff', metalness: 1, roughness: 0.02 } } } },
+          { id: charID, kind: 'model_instance', name: '角色', parent_id: null, order: 3, transform: identity(), visible: true, locked: false, model: { content_revision_id: rev }, material_slots: slots },
+          cameraObject(camID, '机位', 4, { focal_mm: 32, exposure_mode: 'manual', exposure_compensation: 0 }, [0.3, 1.15, 3.2]),
+        ],
+      }
+      server.history[0] = server.record(['*'], [], null)
+      const { context, page, errors } = await open(server, {
+        context: await gpu.newContext({ viewport: { width: 1280, height: 820 } }),
+        query: '?gpu=refitTriangles:120000',
+      })
+      await page.getByRole('treeitem', { name: /机位/ }).click()
+      await page.keyboard.press('Digit0')
+      await shading(page, '最终渲染')
+      await sleep(1500)
+      await waitFor(async () => page.evaluate(() => {
+        const g = window.__sceneGPU
+        const s = g.traceStats
+        return g.compiling === 0 && s?.state === 'ready' && s.pending === 0 && g.viewportFrames >= g.viewportSettle
+      }), `${tier}: GI converged`, 120_000)
+
+      await page.getByRole('treeitem', { name: /角色/ }).click()
+      const { x, y } = await viewportCenter(page)
+      await page.mouse.move(x, y)
+      await chooseMode(page, 'pose')
+      const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+      await waitFor(async () => !!(await bones())?.leftUpperArm, `${tier}: bones ready`)
+      const b = await bones()
+      const clickAt = [
+        (b.leftUpperArm.screen[0] + b.leftLowerArm.screen[0]) / 2,
+        (b.leftUpperArm.screen[1] + b.leftLowerArm.screen[1]) / 2,
+      ]
+      await page.mouse.click(clickAt[0], clickAt[1])
+      await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent().catch(() => '')) === '左上臂', `${tier}: arm picked`)
+
+      // Start R drag, warm up 2 frames (cloneSegment on frame 1), reset stats, then drag across 32 animation frames.
+      await page.mouse.move(x + 80, y)
+      await page.keyboard.press('KeyR')
+      await page.mouse.move(x + 90, y - 10)
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+      await page.evaluate(() => { window.__sceneGPU.poseDrag = { frames: 0, skinMs: 0, refitMs: 0, uploadMs: 0 } })
+      for (let i = 0; i < 32; i++) {
+        const angle = (i / 32) * Math.PI * 0.7
+        await page.mouse.move(x + 90 * Math.cos(angle), y - 90 * Math.sin(angle))
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+      }
+      const d = await page.evaluate(() => ({ ...window.__sceneGPU.poseDrag }))
+      await page.keyboard.press('Escape')
+      assert.ok(d.frames >= 10, `${tier}: expected >=10 refit frames, got ${d.frames}`)
+      const row = {
+        tier,
+        triangles: v.triangles,
+        vertices: v.vertices,
+        frames: d.frames,
+        skinMs: +(d.skinMs / d.frames).toFixed(2),
+        refitMs: +(d.refitMs / d.frames).toFixed(2),
+        uploadMs: +(d.uploadMs / d.frames).toFixed(2),
+        totalMs: +((d.skinMs + d.refitMs + d.uploadMs) / d.frames).toFixed(2),
+      }
+      resultsTable.push(row)
+      console.log(`  poseDrag ${tier} (${v.triangles} tris, ${v.vertices} verts): ${row.frames} frames | skin ${row.skinMs} ms | refit ${row.refitMs} ms | upload ${row.uploadMs} ms | total ${row.totalMs} ms`)
+      assert.deepEqual(errors, [], errors.join('\n').slice(0, 1000))
+      await context.close()
+    }
+    if (out) {
+      await mkdir(out, { recursive: true })
+      await writeFile(`${out}/pose-drag-budget.json`, `${JSON.stringify({ machine: machineInfo(), chromium: gpu.version(), rows: resultsTable }, null, 2)}\n`)
+    }
+  } finally {
+    await gpu.close()
+  }
+})
+
+await check('pose-drag-trace: AC-8 drag refit in mirror, wall, self-occlusion scenes (viewport vs export) and 300k over-budget culling', async () => {
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const out = process.env.SCENE_E2E_EVIDENCE
+  if (out) await mkdir(out, { recursive: true })
+  try {
+    const builderCtx = await gpu.newContext()
+    const builderPage = await builderCtx.newPage()
+    await builderPage.goto(`${base}/.scene-editor-qa.html`)
+    const char50k = await buildXbotVariant(builderPage, '50k')
+    const char300k = await buildXbotVariant(builderPage, '300k')
+    await builderCtx.close()
+
+    const roiCompare = async (page, restBuf, dragBuf, settledBuf, box) =>
+      page.evaluate(async ([rUrl, dUrl, sUrl, [bx0, by0, bx1, by1]]) => {
+        const load = (src) => new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = src })
+        const [ri, di, si] = await Promise.all([load(rUrl), load(dUrl), load(sUrl)])
+        const w = ri.width, h = ri.height
+        const pixels = (img) => {
+          const c = document.createElement('canvas')
+          c.width = w; c.height = h
+          const ctx = c.getContext('2d')
+          ctx.drawImage(img, 0, 0, w, h)
+          return ctx.getImageData(0, 0, w, h).data
+        }
+        const [r, d, s] = [pixels(ri), pixels(di), pixels(si)]
+        const x0 = Math.floor(bx0 * w), y0 = Math.floor(by0 * h), x1 = Math.floor(bx1 * w), y1 = Math.floor(by1 * h)
+        let redR = 0, redD = 0, redS = 0, diffRD = 0, diffDS = 0, rgR = 0, rgD = 0, rgS = 0, n = 0
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            const i = (y * w + x) * 4
+            const rr = r[i], rg = r[i + 1], rb = r[i + 2]
+            const dr = d[i], dg = d[i + 1], db = d[i + 2]
+            const sr = s[i], sg = s[i + 1], sb = s[i + 2]
+            if (rr > 100 && rr > rg * 1.4 && rr > rb * 1.4) redR++
+            if (dr > 100 && dr > dg * 1.4 && dr > db * 1.4) redD++
+            if (sr > 100 && sr > sg * 1.4 && sr > sb * 1.4) redS++
+            diffRD += (Math.abs(rr - dr) + Math.abs(rg - dg) + Math.abs(rb - db)) / 3
+            diffDS += (Math.abs(sr - dr) + Math.abs(sg - dg) + Math.abs(sb - db)) / 3
+            rgR += rr - rg; rgD += dr - dg; rgS += sr - sg
+            n++
+          }
+        }
+        return { redR, redD, redS, diffRD: diffRD / n, diffDS: diffDS / n, rgR: rgR / n, rgD: rgD / n, rgS: rgS / n }
+      }, [
+        `data:image/png;base64,${restBuf.toString('base64')}`,
+        `data:image/png;base64,${dragBuf.toString('base64')}`,
+        `data:image/png;base64,${settledBuf.toString('base64')}`,
+        box,
+      ])
+
+    const runScene = async ({ name, variant, color, objects, camPos, camRot, boneName, dragDelta, expectCull, runExport, checkDrag }) => {
+      const rev = `ccrv_ac8_${name}`
+      const charID = gid(`char_${name}`)
+      const camID = gid(`cam_${name}`)
+      const slots = Object.fromEntries(variant.slots.map((s) => [s, { preset: 'principled@1', params: { color, roughness: 0.6, metalness: 0 } }]))
+      const server = new SceneServer()
+      server.models.set(rev, { content_id: `ccnt_ac8_${name}`, glb: variant.glb, generator: { language: 'imported', mount: 'floor' }, manifest: variant.manifest, name_hint: '角色', rig: variant.rig })
+      server.scene = {
+        environment: { sky: { kind: 'procedural', sun_elevation_deg: 32, sun_azimuth_deg: 125, turbidity: 3 }, ambient: { color: '#ffffff', intensity: 0.25 }, fog: null },
+        render: { mode: 'lit', exposure_ev: 0, engine: 'realtime_gi', resolution: '2k', exposure_ev100: 15, exposure_mode: 'ambient', exposure_compensation: 0 },
+        objects: [
+          { id: gid('floor'), kind: 'primitive', name: '地面', parent_id: null, order: 1, transform: { ...identity(), position: [0, -0.01, 0] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 10, height: 0.02, depth: 10 } }, material_slots: { main: { preset: 'principled@1', params: { color: '#c8c3ba', roughness: 0.75 } } } },
+          ...objects,
+          { id: charID, kind: 'model_instance', name: '角色', parent_id: null, order: 10, transform: identity(), visible: true, locked: false, model: { content_revision_id: rev }, material_slots: slots },
+          { ...cameraObject(camID, '机位', 11, { focal_mm: 32, exposure_mode: 'manual', exposure_compensation: 0 }, camPos), ...(camRot ? { transform: { position: camPos, rotation: camRot, scale: [1, 1, 1] } } : {}) },
+        ],
+      }
+      server.history[0] = server.record(['*'], [], null)
+      const { context, page, errors } = await open(server, {
+        context: await gpu.newContext({ viewport: { width: 1280, height: 820 } }),
+        query: '?host=1',
+      })
+      await page.getByRole('treeitem', { name: /机位/ }).click()
+      await page.keyboard.press('Digit0')
+      const frame = page.locator('.cc-scene-camframe')
+      await frame.waitFor()
+      const fb = await frame.boundingBox()
+      const clip = { x: Math.round(fb.x), y: Math.round(fb.y), width: Math.round(fb.width), height: Math.round(fb.height) }
+      await shading(page, '最终渲染')
+      await sleep(1500)
+      const converged = (v) => page.evaluate((v) => {
+        const g = window.__sceneGPU
+        const s = g.traceStats
+        return g.compiling === 0 && s?.state === 'ready' && s.pending === 0 && s.geometryVersion > v && g.viewportFrames >= g.viewportSettle
+      }, v)
+      await waitFor(async () => (await converged(-1)) || (await page.evaluate(() => window.__sceneGPU.invalidateViewport?.()), false), `${name}: initial GI converged`, 120_000)
+      await page.keyboard.press('Escape')
+      await sleep(200)
+      const restPng = await settledShot(page, clip)
+      if (out) await writeFile(`${out}/pose-drag-${name}-rest.png`, restPng)
+
+      // Enter pose mode, select bone, start R drag, hold mid-drag!
+      await page.getByRole('treeitem', { name: /角色/ }).click()
+      const { x, y } = await viewportCenter(page)
+      await page.mouse.move(x, y)
+      await chooseMode(page, 'pose')
+      const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+      await waitFor(async () => !!(await bones())?.[boneName], `${name}: bone ${boneName} visible`)
+      const b = await bones()
+      const childMap = { leftUpperArm: 'leftLowerArm', rightUpperArm: 'rightLowerArm', leftLowerArm: 'leftHand' }
+      const child = childMap[boneName]
+      const pick = [(b[boneName].screen[0] + b[child].screen[0]) / 2, (b[boneName].screen[1] + b[child].screen[1]) / 2]
+      await page.mouse.click(pick[0], pick[1])
+      await waitFor(async () => /已选 1 根骨骼/.test(await page.locator('.cc-scene-hint').textContent()), `${name}: bone selected`)
+
+      const builtBefore = await page.evaluate(() => window.__sceneGPU.traceStats?.built ?? 0)
+      const gvBeforeDrag = await page.evaluate(() => window.__sceneGPU.traceStats?.geometryVersion ?? 0)
+      await page.evaluate(() => { window.__sceneGPU.poseDrag = { frames: 0, skinMs: 0, refitMs: 0, uploadMs: 0 } })
+      await page.mouse.move(x + 90, y)
+      await page.keyboard.press('KeyR')
+      for (let i = 1; i <= 12; i++) {
+        await page.mouse.move(x + 90 + (dragDelta[0] * i) / 12, y + (dragDelta[1] * i) / 12)
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+      }
+      // Hold mid-drag for several GI frames so mirror & probes reflect the dragged state!
+      for (let i = 0; i < 12; i++) {
+        await page.evaluate(() => { window.__sceneGPU.invalidateViewport?.() })
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+      }
+      const dragStats = await page.evaluate(() => ({
+        poseDrag: { ...window.__sceneGPU.poseDrag },
+        trace: window.__sceneGPU.traceStats,
+      }))
+      const dragPng = await page.screenshot({ clip })
+      if (out) await writeFile(`${out}/pose-drag-${name}-dragging.png`, dragPng)
+      if (expectCull) {
+        assert.equal(dragStats.poseDrag.frames, 0, `${name}: over-budget character must NOT refit during drag`)
+      } else {
+        assert.ok(dragStats.poseDrag.frames >= 4, `${name}: expected refit frames during drag, got ${dragStats.poseDrag.frames}`)
+      }
+      assert.equal(dragStats.trace.built, builtBefore, `${name}: no worker rebuild while dragging`)
+      assert.ok(dragStats.trace.geometryVersion > gvBeforeDrag, `${name}: geometryVersion advanced during drag`)
+
+      // Confirm drag, exit pose mode, deselect, wait for worker rebuild + GI settle!
+      const gvBeforeConfirm = dragStats.trace.geometryVersion
+      await page.keyboard.press('Enter')
+      await chooseMode(page, 'object')
+      await page.keyboard.press('Escape')
+      await waitFor(async () => (await converged(gvBeforeConfirm - 1)) || (await page.evaluate(() => window.__sceneGPU.invalidateViewport?.()), false), `${name}: post-release GI settled`, 120_000)
+      const settledPng = await settledShot(page, clip)
+      if (out) await writeFile(`${out}/pose-drag-${name}-settled.png`, settledPng)
+
+      // Compare rest vs settled, AND verify mid-drag pixels directly in scene-specific ROIs (AC-8: no old-pose ghosting).
+      const restVsSettled = await compareImages(page, restPng, 'image/png', settledPng, 'image/png')
+      assert.ok(restVsSettled.mean > 0.3, `${name}: pose change must visibly change image (mean ${restVsSettled.mean.toFixed(2)})`)
+      if (checkDrag) await checkDrag(page, restPng, dragPng, settledPng)
+
+      let exportDiff = null
+      if (runExport) {
+        await waitFor(() => server.claims.length > 0, `${name}: host claims`, 15_000)
+        const id = `csj_ac8_${name}`
+        server.claimable = [{ id, document_id: DOC, kind: 'render_view', request: { camera_object_id: camID, mode: 'lit' }, attempt: 0, claim_token: `tok_${name}`, lease_until: '2100-01-01T00:00:00Z', deadline: '2100-01-01T00:00:00Z' }]
+        await page.evaluate(() => window.__invalidate())
+        await waitFor(() => server.completes.some((c) => c.id === id), `${name}: lit export done`, 180_000)
+        const done = server.completes.find((c) => c.id === id).payload
+        assert.equal(done.outcome, 'succeeded', JSON.stringify(done.error))
+        const exportJpg = server.uploadBytes.get(done.render.image_upload_id)
+        if (out) await writeFile(`${out}/pose-drag-${name}-export.jpg`, exportJpg)
+        exportDiff = await compareImages(page, settledPng, 'image/png', exportJpg, 'image/jpeg')
+        assert.ok(exportDiff.mean < 14, `${name}: settled viewport should match lit export (mean diff ${exportDiff.mean.toFixed(2)})`)
+      }
+      console.log(`  AC-8 ${name}: tris=${variant.triangles} dragFrames=${dragStats.poseDrag.frames} restVsSettled=${restVsSettled.mean.toFixed(2)}${exportDiff ? ` settledVsExport=${exportDiff.mean.toFixed(2)}` : ''}`)
+      assert.deepEqual(errors, [], errors.join('\n').slice(0, 1000))
+      await context.close()
+    }
+
+    // 1. Mirror reflection: character standing before a floor-to-ceiling mirror wall, raising left arm high.
+    await runScene({
+      name: 'mirror',
+      variant: char50k,
+      color: '#d94832',
+      objects: [
+        { id: gid('mirrorwall'), kind: 'primitive', name: '镜墙', parent_id: null, order: 2, transform: { ...identity(), position: [0, 0, -0.75] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 3.4, height: 2.6, depth: 0.04 } }, material_slots: { main: { preset: 'principled@1', params: { color: '#ffffff', metalness: 1, roughness: 0.02 } } } },
+      ],
+      camPos: [0.55, 1.15, 2.8],
+      boneName: 'leftUpperArm',
+      dragDelta: [-90, -140],
+      expectCull: false,
+      runExport: true,
+      checkDrag: async (page, restPng, dragPng, settledPng) => {
+        // Reflected raised arm region (pure mirror, clear of foreground character & bone overlay): must appear mid-drag!
+        const raised = await roiCompare(page, restPng, dragPng, settledPng, [0.43, 0.21, 0.52, 0.36])
+        assert.ok(raised.redD > raised.redR * 1.8 && raised.redD > 800, `mirror mid-drag reflected raised arm missing: ${JSON.stringify(raised)}`)
+        assert.ok(raised.diffDS < 9 && raised.diffDS < raised.diffRD * 0.4, `mirror mid-drag reflected raised arm lags settled: ${JSON.stringify(raised)}`)
+        // Old horizontal T-pose arm ghost region: zero red ghost mid-drag!
+        const ghost = await roiCompare(page, restPng, dragPng, settledPng, [0.47, 0.36, 0.60, 0.44])
+        assert.ok(ghost.redR > 800 && ghost.redD < 50 && ghost.diffDS < 4, `mirror mid-drag left old T-pose ghost: ${JSON.stringify(ghost)}`)
+      },
+    })
+
+    // 2. Wall bounce: bright vermilion character close in front of a floor-to-ceiling matte white wall.
+    await runScene({
+      name: 'wall',
+      variant: char50k,
+      color: '#e02818',
+      objects: [
+        { id: gid('whitewall'), kind: 'primitive', name: '白墙', parent_id: null, order: 2, transform: { ...identity(), position: [0, 0, -0.38] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 4.5, height: 2.6, depth: 0.06 } }, material_slots: { main: { preset: 'principled@1', params: { color: '#f5f5f5', roughness: 0.9 } } } },
+      ],
+      camPos: [0.45, 1.15, 2.6],
+      boneName: 'leftUpperArm',
+      dragDelta: [-90, -140],
+      expectCull: false,
+      runExport: true,
+      checkDrag: async (page, restPng, dragPng, settledPng) => {
+        // Pure white wall beside raised arm (zero character pixels): indirect red bounce must already shift mid-drag!
+        const bounce = await roiCompare(page, restPng, dragPng, settledPng, [0.49, 0.14, 0.62, 0.32])
+        assert.ok(bounce.redD === 0 && bounce.diffRD > 0.35 && bounce.diffDS < bounce.diffRD * 0.55, `wall mid-drag indirect bounce did not update: ${JSON.stringify(bounce)}`)
+        assert.ok(bounce.rgD > bounce.rgR + 0.25, `wall mid-drag warm bounce shift missing: ${JSON.stringify(bounce)}`)
+        // Old T-pose arm wall region: cleared mid-drag with no old shadow/red ghost.
+        const oldWall = await roiCompare(page, restPng, dragPng, settledPng, [0.50, 0.36, 0.68, 0.46])
+        assert.ok(oldWall.redR > 300 && oldWall.redD < 30 && oldWall.diffDS < 2, `wall mid-drag left old-arm ghost: ${JSON.stringify(oldWall)}`)
+      },
+    })
+
+    // 3. Self-occlusion: close-up of upper body & face, arm raised close to head/face.
+    await runScene({
+      name: 'selfocc',
+      variant: char50k,
+      color: '#e0c4b0',
+      objects: [],
+      camPos: [0.15, 1.38, 1.65],
+      boneName: 'leftUpperArm',
+      dragDelta: [-110, -130],
+      expectCull: false,
+      runExport: true,
+      checkDrag: async (page, restPng, dragPng, settledPng) => {
+        const oldArm = await roiCompare(page, restPng, dragPng, settledPng, [0.52, 0.33, 0.82, 0.48])
+        assert.ok(oldArm.diffRD > 10 && oldArm.diffDS < 3, `selfocc mid-drag old-arm zone did not update: ${JSON.stringify(oldArm)}`)
+        const headZone = await roiCompare(page, restPng, dragPng, settledPng, [0.30, 0.05, 0.52, 0.32])
+        assert.ok(headZone.diffRD > 1.2 && headZone.diffDS < headZone.diffRD * 0.7, `selfocc mid-drag head occlusion did not update: ${JSON.stringify(headZone)}`)
+      },
+    })
+
+    // 4. Over-budget culling (~300k triangles): culled from mirror during drag, returns after release.
+    await runScene({
+      name: 'cull-300k',
+      variant: char300k,
+      color: '#d94832',
+      objects: [
+        { id: gid('mirrorwall300'), kind: 'primitive', name: '镜墙', parent_id: null, order: 2, transform: { ...identity(), position: [0, 0, -0.75] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 3.4, height: 2.6, depth: 0.04 } }, material_slots: { main: { preset: 'principled@1', params: { color: '#ffffff', metalness: 1, roughness: 0.02 } } } },
+      ],
+      camPos: [0.55, 1.15, 2.8],
+      boneName: 'leftUpperArm',
+      dragDelta: [-90, -140],
+      expectCull: true,
+      runExport: false,
+      checkDrag: async (page, restPng, dragPng, settledPng) => {
+        // Pure mirror torso/legs region: present at rest, culled (>85% gone) mid-drag, restored after release!
+        const torso = await roiCompare(page, restPng, dragPng, settledPng, [0.39, 0.52, 0.44, 0.82])
+        assert.ok(torso.redR > 1500 && torso.redD < torso.redR * 0.15 && torso.redS > 1500, `cull-300k mirror torso must cull mid-drag and return: ${JSON.stringify(torso)}`)
+        // Old horizontal T-pose arm ghost region: zero red ghost mid-drag!
+        const ghost = await roiCompare(page, restPng, dragPng, settledPng, [0.47, 0.36, 0.60, 0.44])
+        assert.ok(ghost.redR > 800 && ghost.redD < 50, `cull-300k left old T-pose ghost mid-drag: ${JSON.stringify(ghost)}`)
+      },
+    })
+  } finally {
+    await gpu.close()
+  }
+})
+
+await check('pose-shots: AC-6 bone keyframes per shot, new/duplicate shot, unkeyed discard, IK+I chain, per-shot export', async () => {
+  const server = new SceneServer()
+  const cam = gid('pscam')
+  const m1 = markerOf(1, 0, cam, '分镜 1')
+  const m2 = markerOf(2, 10, cam, '分镜 2')
+  const m3 = markerOf(3, 20, cam, '分镜 3')
+  server.scene = {
+    ...posedScene(),
+    render: { mode: 'clay' },
+    timeline: { markers: [m1, m2, m3] },
+    objects: [
+      { ...posedScene().objects[0], pose: { leftLowerArm: { rotation: [0, -0.247404, 0, 0.968912] } } },
+      cameraObject(cam, '机位', 2, { focal_mm: 24, exposure_mode: 'manual', exposure_compensation: 0 }, [0.45, 1.45, 3.0]),
+    ],
+  }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server, { query: '?export=1' })
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+  const along = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  const evalPose = (frame) => evaluateAt(server.scene, frame).objects.find((o) => o.id === posedBody)?.pose
+
+  await goTo(page, '分镜 2')
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Digit1')
+  await page.keyboard.press('Period')
+  await sleep(600)
+  const { x, y } = await viewportCenter(page)
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  let last = null
+  await waitFor(async () => {
+    const b = await bones()
+    const still = !!(b && last && Math.hypot(b.leftUpperArm.screen[0] - last[0], b.leftUpperArm.screen[1] - last[1]) < 0.2)
+    last = b?.leftUpperArm.screen ?? null
+    await sleep(150)
+    return still
+  }, 'bones ready')
+
+  // Rotate leftUpperArm in shot 2, then press I (S1 fills shots 1 and 3 with pre-edit rest).
+  const b0 = await bones()
+  await page.mouse.click(...along(b0.leftUpperArm.screen, b0.leftLowerArm.screen, 0.5))
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent().catch(() => '')) === '左上臂', 'leftUpperArm picked')
+  await command(page, server, async () => {
+    await page.keyboard.press('KeyR')
+    await page.keyboard.type('45')
+    await page.keyboard.press('Enter')
+  }, 'rotate arm in shot 2')
+  await command(page, server, () => page.keyboard.press('KeyI'), 'key leftUpperArm')
+  assert.equal(evalPose(0)?.leftUpperArm, undefined, 'shot 1 keeps rest leftUpperArm')
+  assert.ok(evalPose(10)?.leftUpperArm?.rotation, 'shot 2 has raised leftUpperArm')
+  assert.equal(evalPose(20)?.leftUpperArm, undefined, 'shot 3 keeps rest leftUpperArm')
+
+  // New shot takes default state (rest); duplicate shot 2 keeps raised arm.
+  await command(page, server, () => page.getByRole('button', { name: '新建分镜' }).click(), 'new shot 4')
+  assert.equal(evalPose(30)?.leftUpperArm, undefined, 'new shot 4 takes default rest arm')
+  await goTo(page, '分镜 2')
+  await command(page, server, () => page.getByRole('button', { name: '复制分镜' }).click(), 'duplicate shot 2')
+  assert.deepEqual(evalPose(40)?.leftUpperArm, evalPose(10)?.leftUpperArm, 'duplicated shot 5 keeps shot 2 pose')
+
+  // Unkeyed edit on keyed bone in shot 2 is not saved and discarded on shot switch.
+  await goTo(page, '分镜 2')
+  await sleep(300)
+  const sentBefore = server.commands.length
+  const armShot2Before = structuredClone(evalPose(10).leftUpperArm)
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('KeyR')
+  await page.keyboard.type('20')
+  await page.keyboard.press('Enter')
+  await sleep(200)
+  assert.equal(server.commands.length, sentBefore, 'unkeyed edit on keyed bone does not save')
+  await goTo(page, '分镜 1')
+  await goTo(page, '分镜 2')
+  assert.deepEqual(evalPose(10).leftUpperArm, armShot2Before, 'unkeyed edit discarded after shot switch')
+
+  // IK drag leftHand in shot 2 + I keys both leftUpperArm (existing channel) and leftLowerArm (new channel via S1), leaving shots 1 & 3 unchanged.
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('Period')
+  let lastHand = null
+  await waitFor(async () => {
+    const b = await bones()
+    const still = !!(b && lastHand && Math.hypot(b.leftHand.screen[0] - lastHand[0], b.leftHand.screen[1] - lastHand[1]) < 0.2)
+    lastHand = b?.leftHand.screen ?? null
+    await sleep(150)
+    return still
+  }, 'hand framed')
+  const b1 = await bones()
+  const [hx, hy] = along(b1.leftHand.screen, b1.leftMiddleProximal.screen, 0.3)
+  await page.mouse.click(hx, hy)
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent().catch(() => '')) === '左手', 'leftHand picked')
+  const lowerBefore1 = structuredClone(evalPose(0).leftLowerArm)
+  const lowerBefore3 = structuredClone(evalPose(20).leftLowerArm)
+  await page.mouse.move(hx, hy)
+  await page.mouse.down()
+  await page.mouse.move(hx - 35, hy - 25, { steps: 6 })
+  await page.mouse.up()
+  await sleep(200)
+  await command(page, server, () => page.keyboard.press('KeyI'), 'key IK chain with I')
+  const anim = server.scene.objects.find((o) => o.id === posedBody).animation
+  assert.ok(anim['pose.leftUpperArm.rotation'], 'leftUpperArm channel present')
+  assert.ok(anim['pose.leftLowerArm.rotation'], 'leftLowerArm channel added by IK+I')
+  assert.deepEqual(evalPose(0).leftLowerArm, lowerBefore1, 'shot 1 forearm unchanged after IK+I')
+  assert.deepEqual(evalPose(20).leftLowerArm, lowerBefore3, 'shot 3 forearm unchanged after IK+I')
+
+  // Audit #1: with autoKey OFF and BOTH leftUpperArm & leftLowerArm already keyed, dragging leftHand and pressing I
+  // must save both upper & lower arm rotations (not only leftHand) so switching shots and returning preserves the pose.
+  const upperBefore2nd = structuredClone(evalPose(10).leftUpperArm.rotation)
+  const lowerBefore2nd = structuredClone(evalPose(10).leftLowerArm.rotation)
+  const b2 = await bones()
+  const [hx2, hy2] = along(b2.leftHand.screen, b2.leftMiddleProximal.screen, 0.3)
+  await page.mouse.move(hx2, hy2)
+  await page.mouse.down()
+  await page.mouse.move(hx2 - 30, hy2 - 35, { steps: 6 })
+  await page.mouse.up()
+  await sleep(200)
+  await command(page, server, () => page.keyboard.press('KeyI'), 'key IK chain when both arm bones already have channels')
+  const upperAfter2nd = structuredClone(evalPose(10).leftUpperArm.rotation)
+  const lowerAfter2nd = structuredClone(evalPose(10).leftLowerArm.rotation)
+  assert.notDeepEqual(upperAfter2nd, upperBefore2nd, 'leftUpperArm key updated by IK+I when already keyed')
+  assert.notDeepEqual(lowerAfter2nd, lowerBefore2nd, 'leftLowerArm key updated by IK+I when already keyed')
+  await goTo(page, '分镜 1')
+  await goTo(page, '分镜 2')
+  assert.deepEqual(evalPose(10).leftUpperArm.rotation, upperAfter2nd, 'leftUpperArm preserved after shot round-trip')
+  assert.deepEqual(evalPose(10).leftLowerArm.rotation, lowerAfter2nd, 'leftLowerArm preserved after shot round-trip')
+
+  // Per-shot export: shot 2 picture differs from shot 1 and shot 3.
+  await page.locator('.cc-scene-editor').focus()
+  await chooseMode(page, 'object')
+  await page.keyboard.press('Escape')
+  const dialog = page.getByRole('dialog', { name: '导出分镜' })
+  const expBefore = server.exports.length
+  await page.getByRole('button', { name: '导出' }).first().click()
+  await dialog.waitFor()
+  await dialog.getByLabel('线稿').uncheck()
+  await dialog.getByRole('button', { name: '导出' }).click()
+  await waitFor(() => server.exports.length === expBefore + 1, 'pose shots exported', 180_000)
+  const imgs = server.exports.at(-1).payload.shots.map((s) => server.uploadBytes.get(s.images[0].upload_id))
+  assert.equal(imgs.length, 5)
+  const d12 = await pixelDiff(page, imgs[0], imgs[1])
+  const d13 = await pixelDiff(page, imgs[0], imgs[2])
+  assert.ok(d12 > 0.0002, `shot 2 differs from shot 1 (${d12})`)
+  assert.ok(d13 < 0.0002, `shot 1 and shot 3 match (${d13})`)
+  await dialog.getByRole('button', { name: '留在编辑器' }).click()
+  await waitFor(async () => /已导出/.test(await hint()), 'export notice')
+
+  // Audit #3: staying in the editor after export must keep the viewport skeleton registered so pose mode works again.
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.locator('.cc-scene-editor').focus()
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  await waitFor(async () => Object.keys((await bones()) ?? {}).length > 10, 'bones still available after export')
+
+  // Audit #8: right-clicking a keyed bone rotation in PosePanel offers 「清除动画」 and clears the channel cleanly.
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('KeyA')
+  const rotField = page.locator('.cc-scene-bones [data-path="pose.leftUpperArm.rotation"]')
+  await rotField.waitFor()
+  await rotField.scrollIntoViewIfNeeded()
+  await rotField.click({ button: 'right' })
+  const clearItem = page.getByRole('menuitem', { name: '清除动画' })
+  await clearItem.waitFor()
+  assert.equal(await clearItem.isDisabled(), false, '清除动画 enabled for keyed bone')
+  await command(page, server, () => clearItem.click(), 'clear bone animation from PosePanel context menu')
+  assert.equal(server.scene.objects.find((o) => o.id === posedBody).animation?.['pose.leftUpperArm.rotation'], undefined, 'bone channel cleared')
+  assert.deepEqual(server.scene.objects.find((o) => o.id === posedBody).pose?.leftUpperArm?.rotation, upperAfter2nd, 'base pose keeps shot 2 rotation after clear')
+
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-base: AC-7 base pose without shots silent-saves, syncs to second tab, survives reload, and Cmd+Z undoes only own edit', async () => {
+  const server = new SceneServer()
+  const box = gid('pbbox')
+  server.scene = {
+    ...posedScene(),
+    render: { mode: 'clay' },
+    objects: [
+      posedScene().objects[0],
+      { id: box, kind: 'primitive', name: '布景箱', parent_id: null, order: 2, transform: { ...identity(), position: [1.5, 0, 0] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: {} }, material_slots: {} },
+    ],
+  }
+  server.models.set(markRev, markModel)
+  server.history[0] = server.record(['*'], [], null)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const tabA = await open(server)
+  const tabB = await open(server)
+  const body = () => server.scene.objects.find((o) => o.id === posedBody)
+
+  const enterPose = async (p) => {
+    await p.getByRole('treeitem', { name: /素体/ }).click()
+    await p.keyboard.press('Digit1')
+    await p.keyboard.press('Period')
+    await sleep(600)
+    const { x, y } = await viewportCenter(p)
+    await p.mouse.move(x, y)
+    await chooseMode(p, 'pose')
+    await waitFor(async () => !!(await p.evaluate(() => window.__sceneGPU.poseBones?.()))?.leftUpperArm, 'bones ready')
+  }
+  await enterPose(tabA.page)
+  await enterPose(tabB.page)
+  const beforeB = await tabB.page.evaluate(() => window.__sceneGPU.poseBones?.().leftHand.world)
+
+  // Pose leftUpperArm in tab A: silent save + sync to tab B.
+  const bA = await tabA.page.evaluate(() => window.__sceneGPU.poseBones?.())
+  await tabA.page.mouse.click((bA.leftUpperArm.screen[0] + bA.leftLowerArm.screen[0]) / 2, (bA.leftUpperArm.screen[1] + bA.leftLowerArm.screen[1]) / 2)
+  await waitFor(async () => (await tabA.page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent().catch(() => '')) === '左上臂', 'tab A picked arm')
+  await command(tabA.page, server, async () => {
+    await tabA.page.keyboard.press('KeyR')
+    await tabA.page.keyboard.type('50')
+    await tabA.page.keyboard.press('Enter')
+  }, 'tab A poses arm')
+  await saved(tabA.page)
+  assert.ok(body().pose?.leftUpperArm?.rotation, 'saved to server')
+
+  await tabB.page.evaluate(() => window.__invalidate())
+  await waitFor(async () => {
+    const afterB = await tabB.page.evaluate(() => window.__sceneGPU.poseBones?.()?.leftHand?.world)
+    return !!(afterB && Math.hypot(afterB[0] - beforeB[0], afterB[1] - beforeB[1], afterB[2] - beforeB[2]) > 0.05)
+  }, 'tab B syncs the new pose')
+
+  // Tab B makes an independent edit on the box; Tab A Cmd+Z undoes ONLY Tab A's pose edit.
+  await chooseMode(tabB.page, 'object')
+  await tabB.page.getByRole('treeitem', { name: /布景箱/ }).click()
+  await command(tabB.page, server, async () => {
+    await tabB.page.locator('.cc-scene-editor').focus()
+    await tabB.page.keyboard.press('KeyG')
+    await tabB.page.keyboard.press('KeyX')
+    await tabB.page.keyboard.type('1')
+    await tabB.page.keyboard.press('Enter')
+  }, 'tab B moves box')
+  await saved(tabB.page)
+  const boxX = server.scene.objects.find((o) => o.id === box).transform.position[0]
+  assert.ok(Math.abs(boxX - 2.5) < 0.01, `box moved to ${boxX}`)
+
+  await tabA.page.evaluate(() => window.__invalidate())
+  await sleep(200)
+  await tabA.page.locator('.cc-scene-editor').focus()
+  await command(tabA.page, server, () => tabA.page.keyboard.press(`${mod}+KeyZ`), 'tab A undo own pose')
+  assert.equal(body().pose, undefined, 'tab A pose undone')
+  assert.ok(Math.abs(server.scene.objects.find((o) => o.id === box).transform.position[0] - 2.5) < 0.01, 'tab B box move kept')
+
+  // Redo, reload tab A, verify pose persists.
+  await command(tabA.page, server, () => tabA.page.keyboard.press(`${mod}+Shift+KeyZ`), 'tab A redo pose')
+  await saved(tabA.page)
+  await tabA.page.reload()
+  await tabA.page.locator('.cc-scene-editor canvas').waitFor({ timeout: 20_000 })
+  await enterPose(tabA.page)
+  const reloadedHand = await tabA.page.evaluate(() => window.__sceneGPU.poseBones?.().leftHand.world)
+  assert.ok(Math.hypot(reloadedHand[0] - beforeB[0], reloadedHand[1] - beforeB[1], reloadedHand[2] - beforeB[2]) > 0.05, 'pose persists after reload')
+
+  assert.deepEqual(tabA.errors, [])
+  assert.deepEqual(tabB.errors, [])
+  await tabA.context.close()
+  await tabB.context.close()
+})
+
+await check('pose-node: AC-11 non-humanoid robot skeleton rotates into node:<idx> key; G and mirror paste report unsupported', async () => {
+  const server = new SceneServer()
+  const botID = gid('nodebot')
+  server.scene = {
+    ...posedScene(),
+    render: { mode: 'clay' },
+    objects: [
+      { id: botID, kind: 'model_instance', name: '机器人', parent_id: null, order: 1, transform: identity(), visible: true, locked: false, model: { content_revision_id: robotRev }, material_slots: {} },
+    ],
+  }
+  server.models.set(robotRev, robotModel)
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server)
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const bot = () => server.scene.objects.find((o) => o.id === botID)
+
+  await page.getByRole('treeitem', { name: /机器人/ }).click()
+  await page.keyboard.press('Period')
+  await sleep(600)
+  const { x, y } = await viewportCenter(page)
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  await waitFor(async () => /^姿态模式：机器人/.test((await page.locator('.cc-scene-mode').textContent()) ?? ''), 'robot pose mode')
+  const bones = await page.evaluate(() => window.__sceneGPU.poseBones?.())
+  const keys = Object.keys(bones ?? {})
+  assert.ok(keys.length > 0 && keys.every((k) => /^node:\d+$/.test(k)), `non-humanoid keys: ${keys.slice(0, 5)}`)
+
+  // Select all, then rotate 30°: stored under node:<idx> keys.
+  await page.keyboard.press('KeyA')
+  await waitFor(async () => /已选 \d+ 根骨骼/.test(await hint()), 'all robot bones selected')
+  await command(page, server, async () => {
+    await page.keyboard.press('KeyR')
+    await page.keyboard.type('30')
+    await page.keyboard.press('Enter')
+  }, 'rotate robot bone')
+  const storedKeys = Object.keys(bot().pose ?? {})
+  assert.ok(storedKeys.length > 0 && storedKeys.every((k) => /^node:\d+$/.test(k)), `stored node keys: ${JSON.stringify(storedKeys)}`)
+
+  // G reports rotate-only; Ctrl+Shift+V reports humanoid-only.
+  await page.keyboard.press('KeyG')
+  await waitFor(async () => /只能旋转/.test(await hint()), 'G unsupported on non-humanoid')
+  await page.keyboard.press(`${mod}+KeyC`)
+  await waitFor(async () => /已复制/.test(await hint()), 'copied node pose')
+  await page.keyboard.press(`${mod}+Shift+KeyV`)
+  await waitFor(async () => /镜像粘贴只用于人形角色/.test(await hint()), 'mirror paste unsupported on non-humanoid')
+
+  await command(page, server, () => page.keyboard.press(`${mod}+KeyZ`), 'undo robot rotate')
+  assert.equal(bot().pose, undefined, 'reverted cleanly')
+  assert.deepEqual(errors, [])
+  await context.close()
+})
+
+await check('pose-audit-fixes: render_view ignores uncommitted live pose, wireframe updates mid-drag, model swap clears stale bone selection', async () => {
+  const camID = gid('auditcam')
+  const server = new SceneServer()
+  server.scene = {
+    ...posedScene(),
+    render: { mode: 'clay' },
+    objects: [
+      posedScene().objects[0],
+      cameraObject(camID, '机位', 2, { focal_mm: 32, exposure_mode: 'manual', exposure_compensation: 0 }, [0.3, 1.15, 2.7]),
+    ],
+  }
+  server.models.set(markRev, markModel)
+  server.models.set(robotRev, robotModel)
+  server.listAsset(robotRev, '机器人')
+  server.history[0] = server.record(['*'], [], null)
+  const { context, page, errors } = await open(server, { query: '?host=1' })
+  const hint = () => page.locator('.cc-scene-hint').textContent()
+  const bones = () => page.evaluate(() => window.__sceneGPU.poseBones?.())
+
+  await page.getByRole('treeitem', { name: /素体/ }).click()
+  await page.keyboard.press('Digit1')
+  await page.keyboard.press('Period')
+  await sleep(600)
+  const { x, y } = await viewportCenter(page)
+  await page.mouse.move(x, y)
+  await chooseMode(page, 'pose')
+  await waitFor(async () => !!(await bones())?.leftUpperArm, 'humanoid bones visible')
+
+  // Audit #2: background render_view during an uncommitted R drag must match post-Escape render_view (zero live-pose leak).
+  const b0 = await bones()
+  await page.mouse.click((b0.leftUpperArm.screen[0] + b0.leftLowerArm.screen[0]) / 2, (b0.leftUpperArm.screen[1] + b0.leftLowerArm.screen[1]) / 2)
+  await waitFor(async () => (await page.locator('.cc-scene-bones li .cc-scene-bones-name').textContent().catch(() => '')) === '左上臂', 'leftUpperArm selected')
+  await page.keyboard.press('KeyR')
+  await page.keyboard.type('75')
+  await sleep(250)
+  await waitFor(() => server.claims.length > 0, 'host claims active', 15_000)
+  const shootView = async (id) => {
+    server.claimable = [{ id, document_id: DOC, kind: 'render_view', request: { camera_object_id: camID, mode: 'clay' }, attempt: 0, claim_token: `tok_${id}`, lease_until: '2100-01-01T00:00:00Z', deadline: '2100-01-01T00:00:00Z' }]
+    await page.evaluate(() => window.__invalidate())
+    await waitFor(() => server.completes.some((c) => c.id === id), `render_view ${id}`, 60_000)
+    const done = server.completes.find((c) => c.id === id).payload
+    assert.equal(done.outcome, 'succeeded', JSON.stringify(done.error))
+    return server.uploadBytes.get(done.render.image_upload_id)
+  }
+  const duringDragJpg = await shootView('csj_audit_live_1')
+  await page.keyboard.press('Escape')
+  await sleep(250)
+  const afterEscJpg = await shootView('csj_audit_live_2')
+  const leakDiff = await compareImages(page, duringDragJpg, 'image/jpeg', afterEscJpg, 'image/jpeg')
+  assert.ok(leakDiff.mean < 0.5, `render_view leaked uncommitted drag pose (mean diff ${leakDiff.mean.toFixed(2)})`)
+
+  // Audit #6: wireframe shading updates character silhouette live during an uncommitted bone drag.
+  await shading(page, '线框')
+  await sleep(300)
+  const canvasBox = await page.locator('.cc-scene-viewport canvas').boundingBox()
+  const wireClip = { x: Math.round(canvasBox.x), y: Math.round(canvasBox.y), width: Math.round(canvasBox.width), height: Math.round(canvasBox.height) }
+  const wireBefore = await page.screenshot({ clip: wireClip })
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('KeyR')
+  await page.keyboard.type('60')
+  for (let i = 0; i < 4; i++) await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+  const wireDuring = await page.screenshot({ clip: wireClip })
+  await page.keyboard.press('Escape')
+  const wireDiff = await compareImages(page, wireBefore, 'image/png', wireDuring, 'image/png')
+  assert.ok(wireDiff.mean > 0.25, `wireframe silhouette did not update during drag (mean diff ${wireDiff.mean.toFixed(2)})`)
+
+  // Audit #7: selecting all humanoid bones and swapping to a non-humanoid robot clears stale selection and blocks old-channel I writes.
+  await shading(page, '白模')
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('KeyA')
+  await waitFor(async () => (await page.locator('.cc-scene-bones li').count()) > 10, 'all humanoid bones selected')
+  await page.getByRole('button', { name: '替换模型…' }).click()
+  const dialog = page.getByRole('dialog', { name: /替换「素体」的模型/ })
+  await dialog.getByRole('tab', { name: '我的' }).click()
+  await dialog.getByRole('option', { name: '机器人' }).click()
+  await waitFor(async () => (await page.locator('.cc-scene-bones li').count()) === 0, 'stale humanoid bones cleared after swapping to robot')
+  const sentBeforeI = server.commands.length
+  await page.locator('.cc-scene-editor').focus()
+  await page.keyboard.press('KeyI')
+  await waitFor(async () => /先选中骨骼/.test(await hint()), 'I reports no bones selected instead of sending stale humanoid channels')
+  assert.equal(server.commands.length, sentBeforeI, 'no invalid pose.hips.rotation command sent')
+
+  assert.deepEqual(errors, [])
+  await context.close()
 })
 
 await browser.close()

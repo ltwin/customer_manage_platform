@@ -272,8 +272,8 @@ func completeRenderSettings(r *Render) {
 }
 
 // Object is one node of the scene tree. Placement (name, transform, visible,
-// locked) and content (primitive, model, material_slots, light, camera) are
-// separate units; parent_id and order belong to the objects unit. A volume's
+// locked) and content (primitive, model, material_slots, pose, light, camera)
+// are separate units; parent_id and order belong to the objects unit. A volume's
 // content is volume (W5).
 type Object struct {
 	ID            string                  `json:"id"`
@@ -287,6 +287,7 @@ type Object struct {
 	Primitive     *Primitive              `json:"primitive,omitempty"`
 	Model         *ModelRef               `json:"model,omitempty"`
 	MaterialSlots map[string]MaterialSlot `json:"material_slots,omitempty"`
+	Pose          Pose                    `json:"pose,omitempty"`
 	Light         *Light                  `json:"light,omitempty"`
 	Camera        *Camera                 `json:"camera,omitempty"`
 	Volume        *Volume                 `json:"volume,omitempty"`
@@ -488,7 +489,7 @@ func decodeScene(p creativecontent.Payload) (Scene, error) {
 	completeTimeline(&s)
 	for i := range s.Objects {
 		canonicalNumbers(&s.Objects[i])
-		completeAnimation(&s.Objects[i])
+		completeAnimationInterps(&s.Objects[i])
 		if c := s.Objects[i].Camera; c != nil {
 			// Stored before the mode existed, a camera was exposed by hand (W2).
 			completeCamera(c, ExposureManual)
@@ -667,8 +668,10 @@ func requireFields(raw json.RawMessage, t reflect.Type, path string, nullable bo
 		if err := json.Unmarshal(raw, &items); err != nil {
 			return err
 		}
+		// A pose patch's null bone goes back to rest.
+		_, nullItems := reflect.Zero(t).Interface().(interface{ nullableItems() })
 		for k, item := range items {
-			if err := requireFields(item, t.Elem(), path+"."+k, freeForm(t.Elem())); err != nil {
+			if err := requireFields(item, t.Elem(), path+"."+k, freeForm(t.Elem()) || nullItems); err != nil {
 				return err
 			}
 		}
@@ -856,13 +859,13 @@ func validateObject(o *Object) error {
 	if err := validateTransform(o.Transform); err != nil {
 		return err
 	}
-	content := map[string]bool{"primitive": o.Primitive != nil, "model": o.Model != nil, "light": o.Light != nil, "camera": o.Camera != nil, "volume": o.Volume != nil, "material_slots": len(o.MaterialSlots) > 0}
+	content := map[string]bool{"primitive": o.Primitive != nil, "model": o.Model != nil, "light": o.Light != nil, "camera": o.Camera != nil, "volume": o.Volume != nil, "material_slots": len(o.MaterialSlots) > 0, "pose": len(o.Pose) > 0}
 	var allowed []string
 	switch o.Kind {
 	case KindPrimitive:
 		allowed = []string{"primitive", "material_slots"}
 	case KindModelInstance:
-		allowed = []string{"model", "material_slots"}
+		allowed = []string{"model", "material_slots", "pose"}
 	case KindLight:
 		allowed = []string{"light"}
 	case KindCamera:
@@ -893,6 +896,9 @@ func validateObject(o *Object) error {
 		return validateSlots(o.MaterialSlots)
 	case KindModelInstance:
 		if err := validateModelRef(o.Model); err != nil {
+			return err
+		}
+		if err := validatePose(o.Pose, "pose"); err != nil {
 			return err
 		}
 		return validateSlots(o.MaterialSlots)

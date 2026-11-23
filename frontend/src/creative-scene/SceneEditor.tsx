@@ -76,7 +76,7 @@ import { assetMaterial } from '../creative-canvas/viewer/modelInfo.ts'
 import { materialEntry } from './materials/catalog.ts'
 import { openScene } from './session.ts'
 import { cameraDefaults, localContent, localRevision, type WireOp } from './state/apply.ts'
-import { atFrame, contextOf, createEditorStore, writeAutoKey, displayModes, displayOf, tabAfterSelection, toggleWireframe, type MenuKind, type PropertiesTab } from './state/sceneStore.ts'
+import { atFrame, contextOf, createEditorStore, modeOf, writeAutoKey, displayModes, displayOf, tabAfterSelection, toggleWireframe, type MenuKind, type PropertiesTab } from './state/sceneStore.ts'
 import { UndoStack } from './state/undo.ts'
 import type { LocalTransform, Mode } from './transform/modal.ts'
 import { materialTarget, saveTarget, whenShown, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
@@ -90,6 +90,18 @@ import { evaluateAt, withUnkeyedScene } from './timeline/evaluate.ts'
 import { channelLabel } from './timeline/channels.ts'
 import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insertKeys, keyStateOf, moveShot, nextShotFrame, onlyInShot, pruneEdits, removeShot, routeEdit, shotTitle } from './timeline/keys.ts'
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
+import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
+import { ModeWheel } from './modes/ModeWheel.tsx'
+import { clickBone, keyPaths, prunePoseMode, selectAllBones, withIK } from './pose/state.ts'
+import { copyBones, pasteBones, pasteMirrored, poseClipboard } from './pose/clipboard.ts'
+import { clearHipsOffset, clearRotations } from './pose/clear.ts'
+import { ModelPicker, type PickedModel } from './panels/LibraryPicker.tsx'
+import type { PosePatch } from './pose/stored.ts'
+import { bonesOf } from './pose/pick.ts'
+import { PosePanel } from './pose/PosePanel.tsx'
+import { shownPosables } from './rig/pose.ts'
+import { poseChannel } from './timeline/channels.ts'
+import type { BoneKeyState } from './pose/BoneOverlay.tsx'
 import './scene.css'
 
 /** The properties area's tabs, in Blender's order. */
@@ -244,12 +256,17 @@ export default function SceneEditor({
     return capture.current(signal)
   }, [])
   const root = useRef<HTMLElement>(null)
+  /** Where the pointer last was over the editor: Tab's wheel opens round it. */
+  const pointer = useRef<{ x: number; y: number } | null>(null)
   const [confirmRestore, setConfirmRestore] = useState(false)
   // The asset panel: the model being dragged out of it, the models last placed, and asks to focus its search.
   const [libraryDrag, setLibraryDrag] = useState<LibraryAsset | null>(null)
   /** A built-in textured material dragged from the asset panel (C5c2): the slot it writes. */
   const [builtinDrag, setBuiltinDrag] = useState<{ title: string; slot: MaterialSlot } | null>(null)
   const [builtinModelDrag, setBuiltinModelDrag] = useState<BuiltinModel | null>(null)
+  // 替换模型: the instance whose model is being picked; and per instance, the name of the model it was last changed to, for the receipt's notice.
+  const [replacing, setReplacing] = useState<string | null>(null)
+  const replacedTo = useRef(new Map<string, string>())
   const [recentAssets, setRecentAssets] = useState(() => readRecent(storage(), currentAccount()))
   const [assetFocus, setAssetFocus] = useState(0)
   // 导入模型（GLB）：place 为 true 时导入后放进场景（「添加 > 导入模型…」），否则只进资产库。
@@ -326,6 +343,17 @@ export default function SceneEditor({
         const { baseline } = ui.getState()
         const next = forgetUnits(baseline, units)
         if (next !== baseline) ui.setState({ baseline: next })
+      },
+      // A model change took poses off: say how much, and that Cmd+Z brings them back.
+      confirmed: (_, receipt) => {
+        const cleared = receipt.poses_cleared ?? []
+        if (!cleared.length) return
+        const ids = [...new Set(cleared.map((c) => c.object_id))]
+        const bones = cleared.filter((c) => !c.key.startsWith('pose.')).length
+        const channels = cleared.length - bones
+        const to = ids.length === 1 ? (replacedTo.current.get(ids[0]) ?? '新模型') : '新模型'
+        const parts = [bones ? `${bones} 根骨骼的姿态` : '', channels ? `${channels} 条骨骼通道` : ''].filter(Boolean).join('和')
+        ui.setState({ notice: `换成${to}后去掉了${parts}，撤销可以找回` })
       },
     })
     return () => {
@@ -444,6 +472,145 @@ export default function SceneEditor({
       ui.setState({ faceEdit: { ...fe, source, selected: {} }, ...(selectedCount(fe.selected) ? { notice: '物件内容变了，面选区已清空' } : {}) })
     }
   })
+  // Pose mode lasts while its object is there, active, and has a skeleton (design「编辑器状态」).
+  useEffect(() => {
+    const pm = u.poseMode
+    if (!pm) return
+    const o = byID.get(pm.objectID)
+    const model = o && modelOf(o)
+    const reason = u.preview ? '正在预览历史版本' : readOnly ? '场景只读' : !o ? '物件已删除' : !modesFor(o, model).includes('pose') ? '模型没有骨架' : u.selection.active !== pm.objectID ? '' : null
+    if (reason !== null) {
+      ui.setState({ poseMode: null, ...(reason ? { notice: `已退出姿态模式：${reason}` } : {}) })
+      return
+    }
+    const next = prunePoseMode(pm, modelKey(o!.model) ?? undefined, model)
+    if (next !== pm) ui.setState({ poseMode: next })
+  })
+
+  /** The modes the active object has; a read-only scene stays in object mode. */
+  const modesHere = (): EditorMode[] => (readOnly || u.preview ? ['object'] : modesFor(active ?? undefined, modelOf(active ?? undefined)))
+
+  /** Into mode on the active object, from the wheel or the header; what blocks it says why. */
+  const switchMode = (mode: EditorMode) => {
+    const now = ui.getState()
+    if (mode === modeOf(now)) return
+    if (mode === 'object') return ui.setState({ faceEdit: null, poseMode: null })
+    if (readOnly || now.preview) return notify(now.preview ? '正在预览历史版本，不能切换模式' : '场景只读，不能切换模式')
+    if (mode === 'edit') {
+      const reason = faceEditBlock(active ?? undefined, usableModel(active ?? undefined), modelOf(active ?? undefined))
+      const source = active && faceSource(active, modelOf(active))
+      if (reason || !active || !source) return notify(reason ?? '不能面编辑')
+      return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, poseMode: null, popup: null })
+    }
+    if (!active || !modesFor(active, modelOf(active)).includes('pose')) return notify('先选中一个带骨骼的角色，再进入姿态模式')
+    const activeModel = modelOf(active)
+    ui.setState({
+      poseMode: {
+        objectID: active.id,
+        selected: [],
+        model: modelKey(active.model) ?? undefined,
+        fingerprint: activeModel?.manifest?.skeleton?.fingerprint,
+      },
+      faceEdit: null,
+      popup: null,
+    })
+  }
+
+  /** One event on Tab's wheel; a mode it picks is entered. */
+  const stepWheel = (e: WheelEvent) => {
+    const { wheel, enter } = wheelStep(ui.getState().wheel, e)
+    ui.setState({ wheel })
+    if (enter) switchMode(enter)
+  }
+  useEffect(() => {
+    const blur = () => stepWheel({ kind: 'blur' })
+    window.addEventListener('blur', blur)
+    return () => window.removeEventListener('blur', blur)
+  })
+
+  /** A selection command in pose mode over the bones drawn (pose/pick.ts). */
+  const selectBones = (next: (sel: readonly string[], drawn: readonly string[]) => readonly string[]) => {
+    const pm = ui.getState().poseMode
+    const p = pm && shownPosables.getState()[pm.objectID]
+    if (!pm) return
+    ui.setState({ poseMode: { ...pm, selected: next(pm.selected, p ? bonesOf(p).map((b) => b.key) : []) } })
+  }
+  /** Pose mode's object: as stored, as the frame shows it, and what its skeleton is (pose/clipboard.ts). */
+  const posing = () => {
+    const pm = ui.getState().poseMode
+    const o = pm && byID.get(pm.objectID)
+    const p = pm && shownPosables.getState()[pm.objectID]
+    if (!pm || !o || !p) return null
+    return { pm, o, shown: shownObjects.find((x) => x.id === pm.objectID) ?? o, target: { prepared: p.prepared, fingerprint: p.skeleton.fingerprint } }
+  }
+  /** One edit of the posed object's bones: true when ops were sent or timeline unkeyed/baseline state recorded the change. */
+  const applyPoseEdit = (objectID: string, pose: PosePatch, text: string): boolean => {
+    const before = ui.getState()
+    const sent = edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text)
+    const after = ui.getState()
+    return !!sent || after.unkeyed !== before.unkeyed || after.baseline !== before.baseline
+  }
+  /** One edit of the posed object's bones; nothing changed says so. */
+  const editBones = (objectID: string, pose: PosePatch, text: string) => {
+    if (!applyPoseEdit(objectID, pose, text)) notify('骨骼的姿态没有变化')
+  }
+  const copyPose = () => {
+    const c = posing()
+    if (!c) return
+    if (!c.pm.selected.length) return notify('先选中骨骼')
+    copyBones(c.shown.pose, c.pm.selected, c.target)
+    notify(`已复制 ${c.pm.selected.length} 根骨骼的姿态`)
+  }
+  const pastePose = (mirror: boolean) => {
+    const c = posing()
+    if (!c) return
+    const clip = poseClipboard()
+    if (!clip) return notify('剪贴板里没有姿态：先选中骨骼按 Ctrl+C')
+    if (!mirror && !c.pm.selected.length) return notify('先选中骨骼')
+    const r = mirror ? pasteMirrored(clip, c.target) : pasteBones(clip, c.pm.selected, c.target)
+    if (!r) return notify('选中的骨骼不在剪贴板里')
+    if ('error' in r) return notify(r.error)
+    editBones(c.o.id, r.pose, mirror ? '镜像粘贴姿态' : '粘贴姿态')
+  }
+  /** Alt+R (rotation) and Alt+G (the hips' offset) on the selected bones (pose/clear.ts). */
+  const clearBones = (rotation: boolean) => {
+    const c = posing()
+    if (!c) return
+    if (!c.pm.selected.length) return notify('先选中骨骼')
+    const patch = rotation ? clearRotations(c.o, c.pm.selected) : clearHipsOffset(c.o, c.pm.selected)
+    if (!patch) return notify('只有骨盆有位移：选中骨盆再按 Alt+G')
+    editBones(c.o.id, patch, rotation ? '清除骨骼旋转' : '清除骨盆位移')
+  }
+  /** I in pose mode: the selected bones, and what a selected end's IK changed and is not keyed yet. */
+  const insertBoneKeys = () => {
+    const raw = ui.getState().poseMode
+    if (!raw) return
+    const o = byID.get(raw.objectID)
+    const pm = o ? prunePoseMode(raw, modelKey(o.model) ?? undefined, modelOf(o)) : raw
+    if (pm !== raw) ui.setState({ poseMode: pm })
+    if (!pm.selected.length) return notify('先选中骨骼')
+    const t = ui.getState()
+    const id = pm.objectID
+    insertKeysOn([id], keyPaths(pm, (path) => t.unkeyed[id]?.[path] !== undefined || t.baseline[id]?.[path] !== undefined))
+  }
+  /** Alt+I in pose mode: the selected bones' keys at the frame. */
+  const deleteBoneKeys = () => {
+    const sc = storedScene()
+    const pm = ui.getState().poseMode
+    if (!sc || !pm) return
+    if (!pm.selected.length) return notify('先选中骨骼')
+    const ops = deleteKeysAt(sc, [pm.objectID], ui.getState().frame, keyPaths(pm, () => false))
+    if (!ops) return notify('分镜帧上的关键帧不能单独删除：在属性栏右键选「清除动画」')
+    if (!ops.length) return notify('选中的骨骼在当前帧没有关键帧')
+    writeKeys(ops, '删除骨骼的关键帧')
+  }
+  /** A bone's key state at the frame for its outline: a key here on either of its channels, or a channel. */
+  const boneKeyState = (key: string): BoneKeyState => {
+    const o = u.poseMode && byID.get(u.poseMode.objectID)
+    const states = o ? [poseChannel(key), poseChannel(key, true)].map((path) => keyStateOf(o, path, u.frame, {})) : []
+    return states.includes('key') ? 'key' : states.includes('animated') ? 'animated' : undefined
+  }
+
   /** A selection command in face edit, once the meshes are ready. */
   const selectFaces = (next: (sel: FaceSelection, meshes: readonly EditMesh[]) => FaceSelection) => {
     const fe = ui.getState().faceEdit
@@ -598,6 +765,18 @@ export default function SceneEditor({
   }
 
   const transform = (mode: Mode) => {
+    const pm = ui.getState().poseMode
+    if (pm) {
+      // Pose mode: R turns the selected bones; G drags the active one, a hand or foot by IK or the hips; S does nothing.
+      if (mode === 'scale') return notify('骨骼不能缩放')
+      if (!pm.selected.length) return notify('先选中骨骼')
+      if (mode === 'grab') {
+        if (!handle.current?.startBoneTransform(pm.objectID, pm.selected, 'grab')) notify('这根骨骼只能旋转（R）；拖动手或脚用 IK')
+        return
+      }
+      if (!handle.current?.startBoneTransform(pm.objectID, pm.selected, 'rotate')) notify('选中的骨骼不能旋转')
+      return
+    }
     const ids = movable()
     if (!ids.length) return notify(selected.length ? '锁定的物件不能变换，先在属性栏解锁' : '先选中物件')
     handle.current?.startTransform(mode, ids, { label: label(mode === 'grab' ? '移动' : mode === 'rotate' ? '旋转' : '缩放', ids) })
@@ -933,9 +1112,38 @@ export default function SceneEditor({
    */
   const swapBuiltin = (o: SceneObject, to: BuiltinModel) => {
     const from = o.model?.builtin ? builtinModel(o.model.builtin) : undefined
-    const ops: WireOp[] = [{ op: 'set_instance_model', object_id: o.id, model: { builtin: to.id }, material_slots: structuredClone(to.materials), scope: 'this' }]
+    const ops: WireOp[] = [{ op: 'set_instance_model', object_id: o.id, model: { builtin: to.id }, material_slots: structuredClone(to.materials), scope: 'this', drop_incompatible_pose: true }]
     if (from && o.name === from.label) ops.push({ op: 'update_objects', updates: [{ object_id: o.id, name: to.label }] })
     if (edit(ops, `换成${to.label}（「${o.name || '物件'}」）`)) select([o.id])
+  }
+  /**
+   * 替换模型 (scene-pose-mode design「换模型」): a skeleton's instance onto a
+   * built-in body or a model asset, with that model's materials; the server
+   * drops the pose keys and bone channels the new model cannot hold, and the
+   * receipt says which (poses_cleared). An instance still named after its
+   * model takes the new one's name. One edit, undone whole.
+   */
+  const replaceModel = (o: SceneObject, picked: PickedModel) => {
+    let model: NonNullable<SceneObject['model']>
+    let slots: NonNullable<SceneObject['material_slots']>
+    let name: string
+    if (picked.kind === 'builtin') {
+      model = { builtin: picked.model.id }
+      slots = structuredClone(picked.model.materials)
+      name = picked.model.label
+    } else {
+      const m = dragModel(picked.asset)
+      if (!m) return notify('这个模型不可用')
+      modelCache.remember(m.revision, m.summary)
+      model = { content_revision_id: m.revision }
+      slots = assetMaterials(picked.asset)
+      name = picked.asset.title
+    }
+    const from = o.model?.builtin ? builtinModel(o.model.builtin)?.label : modelOf(o)?.name_hint
+    const ops: WireOp[] = [{ op: 'set_instance_model', object_id: o.id, model, material_slots: slots, scope: 'this', drop_incompatible_pose: true }]
+    if (from && o.name === from && name !== o.name) ops.push({ op: 'update_objects', updates: [{ object_id: o.id, name }] })
+    replacedTo.current.set(o.id, name)
+    if (edit(ops, `替换模型为${name}（「${o.name || '物件'}」）`)) select([o.id])
   }
   /** Picks a GLB for 导入模型; place puts the imported asset into the scene as well. */
   const pickModel = (place: boolean) => {
@@ -1170,6 +1378,7 @@ export default function SceneEditor({
       case 'clear-location':
       case 'clear-rotation':
       case 'clear-scale': {
+        if (u.poseMode) return editing && clearBones(action === 'clear-rotation')
         const what = action === 'clear-location' ? 'location' : action === 'clear-rotation' ? 'rotation' : 'scale'
         const op = editing ? clearOp(shownObjects, movable(), what) : null
         if (op?.op === 'update_objects')
@@ -1188,9 +1397,11 @@ export default function SceneEditor({
       }
       case 'select-all':
         if (u.faceEdit) return selectFaces((_, meshes) => selectAllFaces(meshes))
+        if (u.poseMode) return selectBones((sel, drawn) => selectAllBones(sel, drawn))
         return ui.setState({ selection: selectAll(objects, u.selection) })
       case 'deselect-all':
         if (u.faceEdit) return selectFaces(() => ({}))
+        if (u.poseMode) return selectBones(() => [])
         return ui.setState({ selection: emptySelection })
       case 'select-invert':
         if (u.faceEdit) return selectFaces(invertFaces)
@@ -1247,16 +1458,20 @@ export default function SceneEditor({
       case 'save':
         return notify('场景会自动保存，不需要手动保存')
       case 'insert-keyframe':
+        if (u.poseMode) return editing && insertBoneKeys()
         return editing && insertKeysOn(selected)
       case 'delete-keyframe':
+        if (u.poseMode) return editing && deleteBoneKeys()
         return editing && deleteKeysHere()
-      case 'face-edit': {
-        if (u.faceEdit) return ui.setState({ faceEdit: null })
-        if (!editing) return
-        const reason = faceEditBlock(active ?? undefined, usableModel(active ?? undefined), modelOf(active ?? undefined))
-        const source = active && faceSource(active, modelOf(active))
-        if (reason || !active || !source) return notify(reason ?? '不能面编辑')
-        return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, popup: null })
+      case 'pose-copy':
+        return copyPose()
+      case 'pose-paste':
+      case 'pose-paste-mirror':
+        return editing && pastePose(action === 'pose-paste-mirror')
+      case 'mode-wheel': {
+        const r = root.current?.getBoundingClientRect()
+        const at = pointer.current ?? (r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 0, y: 0 })
+        return stepWheel({ kind: 'tab-down', pointer: at, modes: modesHere(), now: performance.now() })
       }
       case 'face-transform':
         return notify('面编辑只给面分配材质，不移动、旋转、缩放；要改形状，请改模型代码或参数')
@@ -1268,8 +1483,9 @@ export default function SceneEditor({
         const target = escapeTarget({ modal: false, menu: !!u.popup || u.sheet, preview: !!u.preview, selection: selected.length > 0 })
         if (target === 'close-menu') ui.setState({ popup: null, sheet: false })
         else if (target === 'exit-preview') ui.setState({ preview: null })
-        // In face edit Esc clears the faces, not the object: Tab leaves.
+        // In face edit and pose mode Esc clears the faces or bones, not the object: the wheel leaves.
         else if (u.faceEdit) ui.setState({ faceEdit: { ...u.faceEdit, selected: {} } })
+        else if (u.poseMode) ui.setState({ poseMode: { ...u.poseMode, selected: [] } })
         else if (target === 'deselect') ui.setState({ selection: emptySelection })
         return
       }
@@ -1282,7 +1498,15 @@ export default function SceneEditor({
     e.stopPropagation()
     if (typing(e.nativeEvent)) return
     const native = e.nativeEvent
-    // Tab on a panel's control still moves focus; over the viewport it is face edit.
+    // While the wheel is open it takes the keys: Tab again or Esc closes it, the rest do nothing.
+    if (ui.getState().wheel.phase !== 'closed') {
+      e.preventDefault()
+      if (native.repeat) return
+      if (native.code === 'Tab') stepWheel({ kind: 'tab-down', pointer: pointer.current ?? { x: 0, y: 0 }, modes: modesHere(), now: performance.now() })
+      else if (native.code === 'Escape') stepWheel({ kind: 'escape' })
+      return
+    }
+    // Tab on a panel's control still moves focus; over the viewport it is the mode wheel.
     if (native.code === 'Tab' && native.target !== root.current) return
     if (modifierKeys.has(native.code)) handle.current?.modifiers(native)
     const context = contextOf(ui.getState())
@@ -1295,6 +1519,7 @@ export default function SceneEditor({
   const onKeyUp = (e: ReactKeyboardEvent) => {
     if (screenshotOpen) return
     e.stopPropagation()
+    if (e.nativeEvent.code === 'Tab') stepWheel({ kind: 'tab-up', now: performance.now() })
     if (modifierKeys.has(e.nativeEvent.code)) handle.current?.modifiers(e.nativeEvent)
   }
   // Enter in a field or a closed popup drops focus on the page body, where
@@ -1424,10 +1649,14 @@ export default function SceneEditor({
     if (u.faceEdit) {
       if (faceMeshes?.state !== 'ready') return '正在准备面编辑…'
       const count = selectedCount(u.faceEdit.selected)
-      return `${count ? `已选 ${count} 个三角形 · ` : ''}单击选面片 · 拖动框选 · Shift 加选 · L 选相连 · A 全选 · Esc 清空选区 · Tab 退出`
+      return `${count ? `已选 ${count} 个三角形 · ` : ''}单击选面片 · 拖动框选 · Shift 加选 · L 选相连 · A 全选 · Esc 清空选区 · Tab 切换模式`
+    }
+    if (u.poseMode) {
+      const count = u.poseMode.selected.length
+      return `${count ? `已选 ${count} 根骨骼 · ` : ''}单击选骨骼 · Shift 加选 · A 全选 · Alt+A 全不选 · Esc 清空选区 · Tab 切换模式`
     }
     if (s.trashed) return '场景在回收站，请先恢复后再编辑'
-    if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${active && !faceEditBlock(active, true, modelOf(active)) ? ' · Tab 面编辑' : ''}`
+    if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${modesHere().length > 1 ? ' · Tab 模式轮盘' : ''}`
     return '左键选择 · 拖动框选 · 中键环绕（Alt+左键） · Shift+A 添加'
   })()
   const deviceText = `导航：${u.device === 'auto' ? `${u.guessed === 'trackpad' ? '触控板' : '鼠标'}（自动）` : u.device === 'trackpad' ? '触控板' : '鼠标'}`
@@ -1444,11 +1673,32 @@ export default function SceneEditor({
   }
 
   return (
-    <section ref={root} tabIndex={-1} className="cc-maximized-document cc-surface cc-scene-editor" aria-label="3D 场景编辑" onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={onBlur} onPointerDownCapture={onPointerDown}>
+    <section
+      ref={root}
+      tabIndex={-1}
+      className="cc-maximized-document cc-surface cc-scene-editor"
+      aria-label="3D 场景编辑"
+      onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
+      onBlur={onBlur}
+      onPointerDownCapture={onPointerDown}
+      onPointerMove={(e) => {
+        pointer.current = { x: e.clientX, y: e.clientY }
+      }}
+    >
       <header>
         <Box size={18} />
         <h2>{shown && s.base ? (s.view?.title ?? s.base.title) : '3D 场景'}</h2>
         <MenuBar onOpen={(menu, x, y) => openMenu(menu, x, y)} disabled={(menu) => readOnly && menu !== 'view'} />
+        {shown && s.base && (
+          <select className="cc-scene-modeselect" aria-label="模式" title={`模式 · ${shortcutFor('mode-wheel', mac)}`} value={modeOf(u)} onChange={(e) => switchMode(e.target.value as EditorMode)}>
+            {modesHere().map((m) => (
+              <option key={m} value={m}>
+                {modeLabels[m]}
+              </option>
+            ))}
+          </select>
+        )}
         <div className="cc-scene-shading" role="group" aria-label="显示模式">
           {displayModes.map((d) => (
             <button key={d.mode} className="btn" aria-pressed={display === d.mode} onClick={() => ui.setState({ display: d.mode })} title={`${d.label} · ${shortcutFor('display-menu', mac)}`}>
@@ -1612,6 +1862,14 @@ export default function SceneEditor({
                   }
                   save={onSaveModel ? { blocked: saveBlocked, run: saveModel } : undefined}
                 >
+                  {u.poseMode && shownActive?.id === u.poseMode.objectID && (
+                    <PosePanel
+                      shown={shownActive}
+                      selected={prunePoseMode(u.poseMode, modelKey(shownActive.model) ?? undefined, shownModel ? models[shownModel] : undefined).selected}
+                      keyState={(path) => keyStateOf(byID.get(shownActive.id) ?? shownActive, path, u.frame, u.unkeyed)}
+                      onKeyMenu={!readOnly && !u.preview ? (path, x, y) => ui.setState({ popup: { kind: 'key', x, y, id: shownActive.id, path } }) : undefined}
+                    />
+                  )}
                   {shownActive && (shownActive.kind === 'primitive' || shownActive.kind === 'model_instance') && (
                     <MaterialSlots
                       key={`slots:${shownActive.id}`}
@@ -1668,6 +1926,11 @@ export default function SceneEditor({
                   {shownActive?.kind === 'model_instance' && shownModel && isImported(models[shownModel]?.generator) && <ImportedModelInfo source={models[shownModel]?.import} />}
                   {shownActive?.kind === 'model_instance' && shownBuiltin && (
                     <BuiltinModelInfo key={shownActive.id} entry={shownBuiltin} readOnly={readOnly} onSwap={(to) => swapBuiltin(shownActive, to)} />
+                  )}
+                  {shownActive?.kind === 'model_instance' && modesFor(shownActive, modelOf(shownActive)).includes('pose') && (
+                    <button type="button" className="btn cc-scene-replace-model" disabled={readOnly} title="换成内置素体或资产库里的模型；新模型接不住的姿态会去掉，撤销可以找回" onClick={() => setReplacing(shownActive.id)}>
+                      替换模型…
+                    </button>
                   )}
                   {shownActive?.kind === 'model_instance' && shownModel && builtinOf(shownModel) === null && !isImported(models[shownModel]?.generator) && (
                     <ModelParams
@@ -1732,6 +1995,14 @@ export default function SceneEditor({
                 onDropMaterial={dropMaterial}
                 faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
                 onFacePick={facePick}
+                onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
+                onPoseCommit={(id, pose, text, ikEnd) => {
+                  if (!applyPoseEdit(id, pose, text) || !ikEnd) return
+                  // The bones this drag changed go along when the hand or foot is keyed (design「按 I 时带上 IK 链」).
+                  const pm = ui.getState().poseMode
+                  if (pm?.objectID === id) ui.setState({ poseMode: withIK(pm, ikEnd, Object.keys(pose)) })
+                }}
+                boneKeyState={boneKeyState}
                 onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
               />
               {!u.preview && s.view && (
@@ -1759,7 +2030,7 @@ export default function SceneEditor({
                   }}
                 />
               )}
-              <StatusBar mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : ''} hint={hint} status={s.status} notice={u.notice} device={deviceText} activity={activity} />
+              <StatusBar mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''} hint={hint} status={s.status} notice={u.notice} device={deviceText} activity={activity} />
               <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />
             </div>
             {u.code && !u.history && (
@@ -1921,6 +2192,18 @@ export default function SceneEditor({
           onClose={() => setModelImport(null)}
         />
       )}
+      {replacing && byID.get(replacing) && (
+        <ModelPicker
+          title={`替换「${byID.get(replacing)!.name || '物件'}」的模型`}
+          onPick={(picked) => {
+            const o = byID.get(replacing)
+            setReplacing(null)
+            if (o) replaceModel(o, picked)
+            root.current?.focus({ preventScroll: true })
+          }}
+          onClose={() => setReplacing(null)}
+        />
+      )}
       {confirmRestore && u.preview && (
         <ConfirmDialog
           title={`恢复到第 ${u.preview.revision} 版`}
@@ -1930,6 +2213,7 @@ export default function SceneEditor({
           onCancel={() => setConfirmRestore(false)}
         />
       )}
+      <ModeWheel wheel={u.wheel} current={modeOf(u)} onMove={(p) => stepWheel({ kind: 'move', pointer: p })} onClick={(p) => stepWheel({ kind: 'click', pointer: p })} />
     </section>
   )
 }

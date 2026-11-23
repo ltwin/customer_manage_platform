@@ -610,7 +610,7 @@ test('face edit enters only an unlocked, visible model instance or builtin', asy
   const model = { ...base, kind: 'model_instance', model: { content_revision_id: 'ccrv_a' } } as never
   assert.equal(faceEditBlock(box, true), null)
   assert.equal(faceEditBlock(model, true), null)
-  assert.equal(faceEditBlock(undefined, true), '先选中一个模型实例或基础体，再按 Tab 进入面编辑')
+  assert.equal(faceEditBlock(undefined, true), '先选中一个模型实例或基础体，再从 Tab 模式轮盘进入编辑模式')
   assert.equal(faceEditBlock({ ...base, kind: 'light', light: { type: 'point' } } as never, true), '面编辑只用于模型实例和基础体')
   assert.equal(faceEditBlock({ ...(box as object), locked: true } as never, true), '物件已锁定，解锁后才能面编辑')
   assert.equal(faceEditBlock({ ...(box as object), visible: false } as never, true), '物件已隐藏，显示后才能面编辑')
@@ -853,12 +853,12 @@ test('one assignment is one batch: update_objects for a builtin, derive_model an
   // Alone: a new revision of the same content.
   assert.deepEqual(assignOps(a, faces, forkPlan([a], 'sobj_a', 'ccnt_1', false)), [
     { op: 'derive_model', ref: 'faces', from_revision_id: 'ccrv_1', faces, base_content_id: 'ccnt_1' },
-    { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this' },
+    { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this', drop_incompatible_pose: true },
   ])
   // Shared, this one only: a model of its own; the other instance is not named.
   const only = assignOps(a, faces, forkPlan([a, b], 'sobj_a', 'ccnt_1', false))
   assert.deepEqual(only[0], { op: 'derive_model', ref: 'faces', from_revision_id: 'ccrv_1', faces })
-  assert.deepEqual(only[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this' })
+  assert.deepEqual(only[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'this', drop_incompatible_pose: true })
   // Shared, all of them.
-  assert.deepEqual(assignOps(a, faces, forkPlan([a, b], 'sobj_a', 'ccnt_1', true))[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'all_instances', object_ids: ['sobj_a', 'sobj_b'] })
+  assert.deepEqual(assignOps(a, faces, forkPlan([a, b], 'sobj_a', 'ccnt_1', true))[1], { op: 'set_instance_model', object_id: 'sobj_a', model: { ref: 'faces' }, scope: 'all_instances', object_ids: ['sobj_a', 'sobj_b'], drop_incompatible_pose: true })
 })

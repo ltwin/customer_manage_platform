@@ -184,6 +184,8 @@ export class ModelEdits {
           model: { ref },
           scope: fork.scope,
           ...(fork.scope === 'all_instances' ? { object_ids: fork.objectIDs } : {}),
+          // Every model change the editor sends lets the server drop a pose the new model cannot hold (scene-pose-mode「换模型」).
+          drop_incompatible_pose: true,
         },
       ],
       // The source content may have been a placeholder; the baseline kept it current.

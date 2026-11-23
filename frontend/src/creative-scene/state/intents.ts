@@ -2,6 +2,7 @@ import type { CommandReceipt, ObjectUpdate, SceneObject } from '../api.ts'
 import {
   applyOps,
   applyPatch,
+  clearPoses,
   contentKeys,
   contentUnit,
   instanceTargets,
@@ -12,11 +13,13 @@ import {
   subtree,
   updateObject,
   withModelRevisions,
+  type PosesCleared,
   type ProjectionPatch,
   type SceneState,
   type WireOp,
 } from './apply.ts'
 import { inContentUnit } from '../timeline/channels.ts'
+import { restPosition, restRotation, type PosePatch } from '../pose/stored.ts'
 
 /** A revision, "does not exist", or "whatever this local intent produces". */
 export type ExpectedRev = string | null | { after: string }
@@ -51,6 +54,12 @@ export type Intent = {
    * restore the hierarchy.
    */
   inverse?: Extract<WireOp, { op: 'reparent_objects' }>
+  /**
+   * Confirmed only: what the receipt says the server cleared off the poses
+   * (a model change with drop_incompatible_pose), applied after the ops so
+   * the base and the undo and redo steps hold what the server holds.
+   */
+  posesCleared?: PosesCleared
 }
 
 export type UnitRevs = Record<string, string>
@@ -143,9 +152,9 @@ export function removedUnits(intent: Intent, before: SceneState): string[] {
 
 /** Shows an intent; its own committed models appear under placeholders. */
 export function applyIntent(state: SceneState, intent: Intent): SceneState {
-  return intent.projection
-    ? applyPatch(state, intent.projection)
-    : applyOps(state, withModelRevisions(intent.ops, (ref) => localRevision(intent.id, ref)))
+  if (intent.projection) return applyPatch(state, intent.projection)
+  const after = applyOps(state, withModelRevisions(intent.ops, (ref) => localRevision(intent.id, ref)))
+  return intent.posesCleared ? clearPoses(after, intent.posesCleared) : after
 }
 
 export type ReceiptModels = NonNullable<CommandReceipt['models']>
@@ -199,9 +208,10 @@ export function resolveModelIDs(intent: Intent, owner: string, models: ReceiptMo
   })
 }
 
-/** A confirmed intent as the server applied it: its {ref}s are real revisions. */
-export function asConfirmed(intent: Intent, models: ReceiptModels): Intent {
-  return { ...intent, ops: withModelRevisions(intent.ops, (ref) => models[ref]?.content_revision_id ?? localRevision(intent.id, ref)) }
+/** A confirmed intent as the server applied it: its {ref}s are real revisions, what it cleared off the poses kept. */
+export function asConfirmed(intent: Intent, models: ReceiptModels, posesCleared?: PosesCleared): Intent {
+  const ops = withModelRevisions(intent.ops, (ref) => models[ref]?.content_revision_id ?? localRevision(intent.id, ref))
+  return { ...intent, ops, ...(posesCleared?.length ? { posesCleared } : {}) }
 }
 
 /** The view: every intent that is not blocked, in queue order, over base. */
@@ -255,7 +265,25 @@ export function mergeUpdate(a: ObjectUpdate, b: ObjectUpdate): ObjectUpdate {
   const set = a.animation?.set && b.animation?.set
     ? [...a.animation.set.filter((k) => !b.animation!.set!.some((l) => l.path === k.path && l.frame === k.frame)), ...b.animation.set]
     : undefined
-  return { ...a, ...b, ...(primitive ? { primitive } : {}), ...(set ? { animation: { set } } : {}) }
+  return { ...a, ...b, ...(primitive ? { primitive } : {}), ...(set ? { animation: { set } } : {}), ...(a.pose && b.pose ? { pose: mergePosePatches(a.pose, b.pose) } : {}) }
+}
+
+/**
+ * Two pose writes as one, by bone: b's fields over a's, b's null resetting
+ * the bone, and a's null spelled out at rest so b's field lands on it.
+ */
+function mergePosePatches(a: PosePatch, b: PosePatch): PosePatch {
+  const out: PosePatch = { ...a }
+  for (const [key, later] of Object.entries(b)) {
+    const was = out[key]
+    if (later === null || was === undefined) {
+      out[key] = later
+      continue
+    }
+    const base = was ?? { rotation: [...restRotation], ...(key === 'hips' ? { position: [...restPosition] } : {}) }
+    out[key] = { ...base, ...later }
+  }
+  return out
 }
 
 const onlyUpdate = (i: Intent) =>

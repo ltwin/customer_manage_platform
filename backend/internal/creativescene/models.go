@@ -331,14 +331,31 @@ type modelView struct {
 // readModels reads the listed revisions in the caller's snapshot with a fixed
 // number of queries, however many models there are.
 func readModels(ctx context.Context, tx store.ReadTxAccountScope, ids []string) (map[string]modelView, error) {
-	out := make(map[string]modelView, len(ids))
 	if len(ids) == 0 {
-		return out, nil
+		return map[string]modelView{}, nil
 	}
 	batch, err := creativecontent.ReadDisplayBatch(ctx, tx, ids)
 	if err != nil {
 		return nil, err
 	}
+	return modelViews(ids, batch), nil
+}
+
+// readModelsInTx is readModels inside a command, which sees the revisions
+// the batch wrote.
+func readModelsInTx(ctx context.Context, tx store.TxAccountScope, ids []string) (map[string]modelView, error) {
+	if len(ids) == 0 {
+		return map[string]modelView{}, nil
+	}
+	batch, err := creativecontent.ReadDisplayBatchInTx(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return modelViews(ids, batch), nil
+}
+
+func modelViews(ids []string, batch map[string]creativecontent.DisplayResult) map[string]modelView {
+	out := make(map[string]modelView, len(ids))
 	for _, id := range ids {
 		res := batch[id]
 		v := modelView{ContentID: res.Revision.ContentID}
@@ -354,7 +371,7 @@ func readModels(ctx context.Context, tx store.ReadTxAccountScope, ids []string) 
 		}
 		out[id] = v
 	}
-	return out, nil
+	return out
 }
 
 // validateModelRef is the stored-snapshot check of a model instance's model.

@@ -465,6 +465,9 @@ type ObjectView struct {
 	Slots  []creativecontent.Slot `json:"slots,omitempty"`
 	Light  *LightView             `json:"light,omitempty"`
 	Camera *Camera                `json:"camera,omitempty"`
+	// Pose is a model instance's pose (data: 场景文档「姿态」): the base pose,
+	// or at a shot the pose the shot shows, as the scene read is evaluated.
+	Pose Pose `json:"pose,omitempty"`
 	// Animated are the properties keyed by shot (data: 场景时间线).
 	Animated []string `json:"animated,omitempty"`
 }
@@ -527,7 +530,7 @@ func placedModelsInTx(ctx context.Context, tx store.TxAccountScope, ids []string
 
 // objectView is an object in detail; shadows are the scene's shadowStates.
 func objectView(o Object, models map[string]placedModel, shadows map[string]string) ObjectView {
-	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, MaterialSlots: o.MaterialSlots, Camera: o.Camera}
+	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Pose: o.Pose}
 	if o.Light != nil {
 		v.Light = &LightView{Light: *o.Light, Shadow: shadows[o.ID]}
 	}
@@ -959,6 +962,10 @@ type EditResult struct {
 	// AddedShots are the ids of the shots add_shot made, in order.
 	AddedShots     []string `json:"added_shots,omitempty"`
 	AddedObjectIDs []string `json:"added_object_ids,omitempty"`
+	// PosesCleared are the pose keys and bone channels a model change took off
+	// because the new model cannot hold them (the receipt's poses_cleared,
+	// Epic 修订 v11): for the assistant to tell the photographer.
+	PosesCleared []PoseConflict `json:"poses_cleared,omitempty"`
 }
 
 // maxListedEntries bounds the lists an edit or revert result carries; counts
@@ -1057,6 +1064,9 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	if in.Operations, err = fillBuiltinMaterials(in.Operations); err != nil {
 		return nil, err
 	}
+	if in.Operations, err = withDropIncompatiblePose(in.Operations); err != nil {
+		return nil, err
+	}
 	if in.Operations, err = resolveSlots(ctx, tx, in.Operations, scene); err != nil {
 		return nil, err
 	}
@@ -1110,6 +1120,11 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	}
 	changed := changedObjects(append(slices.Clone(written.ChangedUnits), written.RemovedUnits...))
 	out := EditResult{WrittenRevision: int64(written.Revision), ChangedObjects: changed[:min(len(changed), maxListedEntries)], ChangedCount: len(changed), AddedShots: added, AddedObjectIDs: addedObjects}
+	if raw, ok := written.Extra["poses_cleared"]; ok {
+		if err := json.Unmarshal(raw, &out.PosesCleared); err != nil {
+			return nil, err
+		}
+	}
 	if out.FacesCleared, err = clearedFaces(ctx, tx, in.DocumentID, scene, in.Operations); err != nil {
 		return nil, err
 	}

@@ -1,5 +1,6 @@
 import type {
   AnimationPatch,
+  CommandReceipt,
   ObjectUpdate,
   Scene,
   SceneEnvironment,
@@ -12,6 +13,7 @@ import { builtinSpec, defaultParams, topologyChanged } from '../builtins/catalog
 import { sameTransform, worldOf } from './world.ts'
 import { completeSky } from '../world/physicalSky.ts'
 import { channelOf, inContentUnit } from '../timeline/channels.ts'
+import { mergePose, normalizePose, roundedKey, withPose } from '../pose/stored.ts'
 import { cameraDefaults } from './cameraDefaults.ts'
 
 export { cameraDefaults }
@@ -57,6 +59,7 @@ export const contentKeys = [
   'light',
   'camera',
   'volume',
+  'pose',
 ] as const
 
 /** Splits an object unit name; null for any other unit. */
@@ -88,7 +91,8 @@ export function subtree(objects: readonly SceneObject[], ids: Iterable<string>):
 
 /** Fills missing primitive params and volume fields with their defaults, as the server does. */
 export function completeObject(added: SceneObject): SceneObject {
-  const o = added.animation ? withAnimation(added, added.animation) : added
+  const animated = added.animation ? withAnimation(added, added.animation) : added
+  const o = animated.pose ? withPose(animated, normalizePose(animated.pose)) : animated
   if (o.volume) return { ...o, volume: { ...volumeDefaults, ...o.volume } }
   if (!o.primitive) return o
   return {
@@ -104,34 +108,47 @@ export type Animation = NonNullable<SceneObject['animation']>
 
 const normalized = (q: unknown) => {
   if (!Array.isArray(q) || q.length !== 4) return q
-  const n = Math.hypot(...(q as number[]))
-  return n > 0 ? (q as number[]).map((x) => x / n) : q
+  const [x, y, z, w] = q as number[]
+  const n = Math.sqrt(x * x + y * y + z * z + w * w)
+  return n > 0 ? [x / n, y / n, z / n, w / n] : q
+}
+
+/** A bone key's value to the stored decimals, its sign kept (the server's roundedBoneValue). */
+const roundedBone = (v: unknown, position: boolean) =>
+  Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? roundedKey(v as number[], position) : v
+
+/** Completes one newly written key (matching the server's completeKey). */
+function completeKey(spec: ReturnType<typeof channelOf>, k: Animation[string]['keys'][number]) {
+  const value = spec?.sample === 'quaternion' ? normalized(k.value) : k.value
+  return {
+    ...k,
+    interp: k.interp ?? (spec?.sample === 'discrete' ? 'constant' : 'linear'),
+    ...(spec?.sample === 'quaternion' || spec?.rig ? { value: spec.rig ? roundedBone(value, spec.sample === 'vector') : value } : {}),
+  }
 }
 
 /**
  * o with these channels, completed as the server's completeAnimation does: a
- * key without interp takes linear, a discrete one constant, and quaternions
- * are stored normalised. Channels without keys are dropped, and an empty
- * animation is not stored.
+ * key without interp takes linear, a discrete one constant, quaternions are
+ * stored normalised and bone keys to the pose's decimals. Channels without
+ * keys are dropped, and an empty animation is not stored.
  */
 function withAnimation(o: SceneObject, channels: Animation): SceneObject {
   const animation: Animation = {}
   for (const [path, ch] of Object.entries(channels)) {
     if (!ch.keys.length) continue
     const spec = channelOf(path, o.kind)
-    animation[path] = {
-      keys: ch.keys.map((k) => ({
-        ...k,
-        interp: k.interp ?? (spec?.sample === 'discrete' ? 'constant' : 'linear'),
-        ...(spec?.sample === 'quaternion' ? { value: normalized(k.value) } : {}),
-      })),
-    }
+    animation[path] = { keys: ch.keys.map((k) => completeKey(spec, k)) }
   }
   const { animation: _, ...rest } = o
   return Object.keys(animation).length ? { ...rest, animation } : rest
 }
 
-/** As the server's animationPatch.apply: clear, then delete, then set, each key by its frame. */
+/**
+ * As the server's animationPatch.apply: clear, then delete, then set, each
+ * key by its frame. Only newly set keys are normalized so already-stored bone
+ * quaternions are never re-rounded.
+ */
 export function patchAnimation(o: SceneObject, patch: AnimationPatch): SceneObject {
   const animation: Animation = { ...o.animation }
   for (const path of patch.clear ?? []) delete animation[path]
@@ -139,11 +156,14 @@ export function patchAnimation(o: SceneObject, patch: AnimationPatch): SceneObje
     const ch = animation[d.path]
     if (ch) animation[d.path] = { keys: ch.keys.filter((k) => k.frame !== d.frame) }
   }
-  for (const { path, ...key } of patch.set ?? []) {
+  for (const { path, ...raw } of patch.set ?? []) {
+    const key = completeKey(channelOf(path, o.kind), raw)
     const keys = (animation[path]?.keys ?? []).filter((k) => k.frame !== key.frame)
     animation[path] = { keys: [...keys, key].sort((a, b) => a.frame - b.frame) }
   }
-  return withAnimation(o, animation)
+  for (const [path, ch] of Object.entries(animation)) if (!ch.keys.length) delete animation[path]
+  const { animation: _, ...rest } = o
+  return Object.keys(animation).length ? { ...rest, animation } : rest
 }
 
 /** o's channels in one unit: the placement unit's (transform, visible) or the content unit's (camera). */
@@ -289,7 +309,8 @@ export function updateObject(o: SceneObject, u: ObjectUpdate, areaScale: { befor
   if (u.light && o.light) next.light = mergeLight(o.light, u.light, areaScale.before, areaScale.after) ?? o.light
   if (u.camera && o.camera) next.camera = { ...cameraDefaults, ...o.camera, ...u.camera }
   if (u.volume && o.volume) next.volume = mergeVolume(o.volume, u.volume)
-  return u.animation ? patchAnimation(next, u.animation) : next
+  const merged = u.pose && o.kind === 'model_instance' ? withPose(next, mergePose(o.pose, u.pose)) : next
+  return u.animation ? patchAnimation(merged, u.animation) : merged
 }
 
 export function applyOp(state: SceneState, op: WireOp): SceneState {
@@ -389,6 +410,29 @@ export function applyOp(state: SceneState, op: WireOp): SceneState {
       }
     }
   }
+}
+
+/** A receipt's poses_cleared: the pose keys and bone channels the server took off each object (Epic 修订 v11). */
+export type PosesCleared = NonNullable<CommandReceipt['poses_cleared']>
+
+/** state with what a model change's receipt cleared taken off: a pose key, or a bone channel by its path. */
+export function clearPoses(state: SceneState, cleared: PosesCleared): SceneState {
+  if (!cleared.length) return state
+  const byObject = new Map<string, string[]>()
+  for (const c of cleared) byObject.set(c.object_id, [...(byObject.get(c.object_id) ?? []), c.key])
+  const objects = state.scene.objects.map((o) => {
+    const keys = byObject.get(o.id)
+    if (!keys) return o
+    const pose = { ...o.pose }
+    const animation = { ...o.animation }
+    for (const k of keys) {
+      if (k.startsWith('pose.')) delete animation[k]
+      else delete pose[k]
+    }
+    const { pose: _p, animation: _a, ...rest } = o
+    return { ...rest, ...(Object.keys(pose).length ? { pose } : {}), ...(Object.keys(animation).length ? { animation } : {}) }
+  })
+  return { ...state, scene: { ...state.scene, objects } }
 }
 
 /**
@@ -498,6 +542,14 @@ function changedPart(o: SceneObject, u: ObjectUpdate): ObjectUpdate | null {
     }
   }
   // An animation patch stays whole: its clear, delete and set read as one.
+  // Only the bones that would change, each as written: the pose merges by bone.
+  if (u.pose && o.kind === 'model_instance') {
+    const pose = Object.fromEntries(Object.entries(u.pose).filter(([key, b]) => !sameValue(mergePose(o.pose, { [key]: b })?.[key], o.pose?.[key])))
+    if (Object.keys(pose).length) {
+      out.pose = pose
+      any = true
+    }
+  }
   if (u.animation && !sameValue(patchAnimation(o, u.animation).animation, o.animation)) {
     out.animation = u.animation
     any = true

@@ -29,10 +29,18 @@ export type Prepared = {
   tPose: ReadonlyMap<string, Quaternion>
   /** How far the T correction turned each bone, in degrees (the hand's roll as "<bone> roll"). */
   corrected: Readonly<Record<string, number>>
+  /**
+   * Every standard bone's r_b, its rest as a q_b (Epic revision v12): with
+   * q_b = r_b for all, apply gives the model's rest. Identity for bones the
+   * character lacks and those the T correction left alone.
+   */
+  restQ: ReadonlyMap<string, Quaternion>
+  /** Where the hips are at rest, in root space: a pose's hips offset moves them from here. */
+  hipsRest: Vector3
 }
 
 /** o's matrix in root's space: its own and its ancestors' below root. */
-function inRoot(root: Object3D, o: Object3D): Matrix4 {
+export function inRoot(root: Object3D, o: Object3D): Matrix4 {
   const m = new Matrix4()
   for (let a: Object3D | null = o; a && a !== root; a = a.parent) {
     a.updateMatrix()
@@ -43,7 +51,8 @@ function inRoot(root: Object3D, o: Object3D): Matrix4 {
 
 const posIn = (root: Object3D, o: Object3D) => new Vector3().setFromMatrixPosition(inRoot(root, o))
 
-function quatIn(root: Object3D, o: Object3D): Quaternion {
+/** o's rotation in root's space. */
+export function quatIn(root: Object3D, o: Object3D): Quaternion {
   const q = new Quaternion()
   inRoot(root, o).decompose(new Vector3(), q, new Vector3())
   return q
@@ -156,6 +165,7 @@ export function prepare(root: Object3D, m: Mapping): Prepared | null {
   if (checkGeometry(root, m).problem) return null
   const facing = facingOf(root, m)!
   const rest = new Map(humanBones.flatMap((b) => (m[b] ? [[m[b], m[b].quaternion.clone()] as const] : [])))
+  const restIn = new Map(humanBones.flatMap((b) => (m[b] ? [[b, quatIn(root, m[b])] as const] : [])))
   const corrected: Record<string, number> = {}
   for (const b of correctedBones) {
     const n = m[b]
@@ -177,7 +187,28 @@ export function prepare(root: Object3D, m: Mapping): Prepared | null {
   }
   const tPose = new Map(humanBones.flatMap((b) => (m[b] ? [[b, quatIn(root, m[b])] as const] : [])))
   for (const [o, q] of rest) o.quaternion.copy(q)
-  return { facing, tPose, corrected }
+  return { facing, tPose, corrected, restQ: restRotations(facing, restIn, tPose), hipsRest: posIn(root, m.hips!) }
+}
+
+/**
+ * r_b (patterns: 标准人形骨骼, Epic revision v12): G_rest(b) = F⁻¹ · R(n) ·
+ * T(n)⁻¹ · F for a mapped bone, R(n) its rotation in root space at rest; a
+ * bone the character lacks takes its parent's. r_hips = G_rest(hips), r_b =
+ * G_rest(parent)⁻¹ · G_rest(b).
+ */
+function restRotations(facing: Quaternion, rest: ReadonlyMap<string, Quaternion>, tPose: ReadonlyMap<string, Quaternion>): Map<string, Quaternion> {
+  const facingInv = facing.clone().invert()
+  const g = new Map<string, Quaternion>()
+  const out = new Map<string, Quaternion>()
+  for (const b of humanBones) {
+    const parent = standardParent.get(b)
+    const up = parent ? g.get(parent)! : new Quaternion()
+    const r = rest.get(b)
+    const gb = r ? facingInv.clone().multiply(r).multiply(tPose.get(b)!.clone().invert()).multiply(facing) : up.clone()
+    g.set(b, gb)
+    out.set(b, up.clone().invert().multiply(gb).normalize())
+  }
+  return out
 }
 
 /**
@@ -212,4 +243,15 @@ export const turn = (axis: readonly [number, number, number], deg: number) =>
 /** Where p is from origin in standard space: F⁻¹ · (p − origin), both in root space. */
 export function standardOffset(p: Prepared, root: Object3D, at: Object3D, origin: Object3D): Vector3 {
   return posIn(root, at).sub(posIn(root, origin)).applyQuaternion(p.facing.clone().invert())
+}
+
+/**
+ * Moves the hips by offset from where they are at rest: offset in standard
+ * space, metres at the model's size, F turning it into root space; the
+ * node's parent as it is now.
+ */
+export function offsetHips(p: Prepared, root: Object3D, hips: Object3D, offset: Vector3) {
+  const at = offset.clone().applyQuaternion(p.facing).add(p.hipsRest)
+  const parent = hips.parent && hips.parent !== root ? inRoot(root, hips.parent).invert() : new Matrix4()
+  hips.position.copy(at.applyMatrix4(parent))
 }

@@ -42,6 +42,7 @@ import {
   switchMode,
   unchanged,
   type Axis,
+  type Evaluation,
   type LocalTransform,
   type ModalState,
   type Mode,
@@ -72,6 +73,13 @@ import { guides as allGuides, type Guide } from './state/sceneStore.ts'
 import { cameraDefaults } from './state/apply.ts'
 import { SceneAreaLight } from './render/lightModel/lights.ts'
 import { FaceOverlay } from './faceEdit/FaceOverlay.tsx'
+import { BoneOverlay, type BoneKeyState } from './pose/BoneOverlay.tsx'
+import { boneSegments, bonesOf, pickBone } from './pose/pick.ts'
+import { posingFor, shownPosables } from './rig/pose.ts'
+import { beginBoneEdit, boneValues } from './pose/fk.ts'
+import { beginHips, beginIK, hipsValue, ikChains, ikValues } from './pose/ik.ts'
+import { boneName } from './pose/names.ts'
+import { livePose } from './pose/live.ts'
 import { boxTriangles, meshWorld, pickTriangle, type EditMesh } from './faceEdit/meshes.ts'
 import { FrameCapture, type CaptureViewport } from './screenshot.ts'
 
@@ -84,6 +92,11 @@ export type ModalAction =
 export type ViewportHandle = {
   /** Starts G / R / S on these objects; false when there is nothing to move. */
   startTransform(mode: Mode, ids: string[], options?: { held?: string; label?: string }): boolean
+  /**
+   * Pose mode's bones of objectID: R turns them (pose/fk.ts); G drags the
+   * last, a hand or foot by IK or the hips (pose/ik.ts). False when none can.
+   */
+  startBoneTransform(objectID: string, keys: readonly string[], mode: 'rotate' | 'grab'): boolean
   modalAction(action: ModalAction): void
   /** Typed digits during a transform; false when the key is not numeric input. */
   modalNumeric(e: { code: string; shiftKey: boolean }): boolean
@@ -140,6 +153,8 @@ export type ViewportProps = {
   onPick(id: string | null, shift: boolean): void
   onBox(ids: string[], mode: 'set' | 'add' | 'subtract'): void
   onCommit(results: LocalTransform[], label: string, held: string | null): void
+  /** A bone edit confirmed: the stored values of objectID's bones, one scene edit; ikEnd the hand or foot an IK drag moved. */
+  onPoseCommit?(objectID: string, pose: BoneValues, label: string, ikEnd?: string): void
   onCancelHeld(held: string): void
   onContextMenu(x: number, y: number, objectID: string | null): void
   onDragging(dragging: boolean): void
@@ -157,9 +172,14 @@ export type ViewportProps = {
   onFacePick?(hit: { key: string; triangle: number } | null, shift: boolean): void
   /** A box drag in face edit: the triangles it caught, by mesh (faceEdit/meshes.ts boxTriangles). */
   onFaceBox?(caught: Record<string, number[]>, mode: 'set' | 'add' | 'subtract'): void
+  /** A click in pose mode: the bone under it (pose/pick.ts), or nothing. */
+  onBonePick?(key: string | null, shift: boolean): void
+  /** Pose mode's bones as the timeline has them at the frame, for their outlines. */
+  boneKeyState?(key: string): BoneKeyState
 }
 
 const noneSelected: ReadonlySet<string> = new Set()
+const noKeyState = (): BoneKeyState => undefined
 
 const { ACTION } = CameraControlsImpl
 /** The free view's field of view; the camera view widens it to frame a camera. */
@@ -180,6 +200,9 @@ export function Viewport(props: ViewportProps) {
   const modal = useStore(props.ui, (s) => s.modal)
   const faceEdit = useStore(props.ui, (s) => s.faceEdit)
   const showOverlays = useStore(props.ui, (s) => s.showOverlays)
+  const poseMode = useStore(props.ui, (s) => s.poseMode)
+  // Face edit and pose mode work inside one object: no object outline, no gizmo.
+  const inside = !!faceEdit || !!poseMode
   const selected = useMemo(() => new Set(selection.selected), [selection.selected])
   const wrap = useRef<HTMLDivElement>(null)
   const r = box && wrap.current ? wrap.current.getBoundingClientRect() : null
@@ -302,11 +325,12 @@ export function Viewport(props: ViewportProps) {
           <SceneObjects
             scene={props.scene}
             models={props.models}
-            selected={faceEdit ? noneSelected : selected}
-            active={faceEdit ? null : selection.active}
+            selected={inside ? noneSelected : selected}
+            active={inside ? null : selection.active}
             highlighted={props.highlighted}
             placeholders={props.placeholders}
             helpers={showOverlays}
+            interactive={!props.readOnly}
             warmLights
             through={cameraView}
             display={display}
@@ -318,7 +342,8 @@ export function Viewport(props: ViewportProps) {
           <ViewKeeper initial={props.camera} onChange={props.onCamera} />
           <CameraViewRig scene={props.scene} ui={props.ui} />
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
-          {showOverlays && !props.readOnly && !modal && !faceEdit && ['move', 'rotate', 'scale'].includes(tool) && (
+          {showOverlays && poseMode && <BoneOverlay objectID={poseMode.objectID} selected={poseMode.selected} keyState={props.boneKeyState ?? noKeyState} />}
+          {showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
             <Gizmo tool={tool} scene={props.scene} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
           {showOverlays && <AxisGizmo />}
@@ -472,7 +497,15 @@ type ModalRun = {
   label: string
   mods: Modifiers
   last: { results: LocalTransform[]; values: number[] } | null
+  /** On bones: whose, the stored values the modal's evaluation gives them, the end an IK drag moves; and the values so far. */
+  bones?: { objectID: string; values(e: Evaluation): BoneValues; ikEnd?: string }
+  pose?: BoneValues
 }
+
+/** Bones' stored values by pose key, as a scene edit writes them. */
+type BoneValues = Record<string, { rotation?: number[]; position?: number[] }>
+
+const rotationsOf = (r: Record<string, number[]>): BoneValues => Object.fromEntries(Object.entries(r).map(([k, rotation]) => [k, { rotation }]))
 
 function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool: Tool }) {
   const { camera, scene, gl, invalidate } = useThree()
@@ -534,6 +567,23 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       return null
     }
     const node = (id: string) => scene.getObjectByName(id) ?? null
+    /** Pose mode's bone under a point, on screen (pose/pick.ts). */
+    const boneAt = (x: number, y: number): string | null => {
+      const pm = latest.current.ui.getState().poseMode
+      const posable = pm && shownPosables.getState()[pm.objectID]
+      if (!posable) return null
+      posable.instance.root.updateWorldMatrix(true, true)
+      const segments = boneSegments(bonesOf(posable)).map((b) => ({ key: b.key, head: view.toScreen(b.head), tail: view.toScreen(b.tail) }))
+      return pickBone(segments, { x, y })
+    }
+    if (sceneTest)
+      gpuTestHooks.poseBones = () => {
+        const pm = latest.current.ui.getState().poseMode
+        const posable = pm && shownPosables.getState()[pm.objectID]
+        if (!posable) return null
+        posable.instance.root.updateWorldMatrix(true, true)
+        return Object.fromEntries(boneSegments(bonesOf(posable)).map((b) => [b.key, { world: b.head.toArray(), screen: view.toScreen(b.head).toArray() }]))
+      }
     /** The face-edit triangle under a point: the nearest hit over the object's meshes, other objects not in the way. */
     const faceAt = (x: number, y: number): { key: string; triangle: number } | null => {
       const p = latest.current
@@ -576,6 +626,14 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       const e = evaluate(m.state, pointer.current, m.mods)
       m.state = e.state
       m.last = { results: e.results, values: e.values }
+      if (m.bones) {
+        // The bones show their new values over the pose; the instance is posed again from them.
+        m.pose = m.bones.values(e)
+        livePose.setState({ objectID: m.bones.objectID, pose: m.pose }, true)
+        latest.current.ui.setState({ modal: status(m) })
+        invalidate()
+        return
+      }
       for (const r of e.results) {
         const n = node(r.id)
         if (!n) continue
@@ -593,6 +651,12 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       latest.current.ui.setState({ modal: null })
       latest.current.onDragging(false)
       const changed = m.last && !unchanged(m.state.targets, m.last.results)
+      if (m.bones) {
+        if (commit && changed && m.pose) latest.current.onPoseCommit?.(m.bones.objectID, m.pose, m.label, m.bones.ikEnd)
+        livePose.setState(null, true)
+        invalidate()
+        return
+      }
       if (commit && m.last && (changed || m.held)) latest.current.onCommit(m.last.results, m.label, m.held)
       else {
         for (const [id, o] of m.originals) {
@@ -629,6 +693,45 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       run()
       return true
     }
+    /**
+     * Bones: R the modal over the selected bones' nodes, its turn mapped back
+     * to stored values (pose/fk.ts); G over the last, a hand or foot solved by
+     * IK or the hips moved (pose/ik.ts).
+     */
+    const beginBones = (objectID: string, keys: readonly string[], mode: 'rotate' | 'grab', dragConfirm = false) => {
+      if (modal.current) return false
+      const p = shownPosables.getState()[objectID]
+      const o = latest.current.scene.objects.find((x) => x.id === objectID)
+      if (!p || !o) return false
+      scene.updateMatrixWorld(true)
+      const posing = posingFor(objectID, o.pose, p.prepared)
+      const end = keys.at(-1)
+      let started: { targets: Target[]; label: string; bones: NonNullable<ModalRun['bones']> } | null = null
+      if (mode === 'rotate') {
+        const r = beginBoneEdit(objectID, p, posing, keys)
+        if (r) started = { targets: r.targets, label: `旋转 ${r.targets.length} 根骨骼`, bones: { objectID, values: (e) => rotationsOf(boneValues(r.edit, e)) } }
+      } else if (end === 'hips') {
+        const r = beginHips(objectID, p, posing)
+        if (r) started = { targets: r.targets, label: '移动骨盆', bones: { objectID, values: (e) => ({ hips: { position: hipsValue(r.edit, e) } }) } }
+      } else if (end && ikChains[end]) {
+        const r = beginIK(objectID, p, posing, end)
+        if (r) started = { targets: r.targets, label: `拖动${boneName(end)}`, bones: { objectID, values: (e) => rotationsOf(ikValues(r.edit, e)), ikEnd: end } }
+      }
+      if (!started) return false
+      modal.current = {
+        state: startModal(mode, started.targets, pointer.current.clone(), view),
+        originals: new Map(),
+        dragConfirm,
+        held: null,
+        label: started.label,
+        mods: { snap: false, shift: false },
+        last: null,
+        bones: started.bones,
+      }
+      latest.current.onDragging(true)
+      run()
+      return true
+    }
     /** Navigating by hand leaves the camera view, from where it looks now. */
     const leaveCameraView = () => {
       if (latest.current.ui.getState().cameraView) latest.current.ui.setState({ cameraView: null, viewBack: null })
@@ -642,12 +745,15 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
 
     latest.current.handle.current = {
       startTransform: (mode, ids, options) => begin(mode, ids, options),
+      startBoneTransform: (objectID, keys, mode) => beginBones(objectID, keys, mode),
       modalAction: (action) => {
         const m = modal.current
         if (!m) return
         if (action === 'confirm') return finish(true)
         if (action === 'cancel') return finish(false)
         if (action === 'grab' || action === 'rotate' || action === 'scale') {
+          // Bones keep the modal they began with: R turns, G is IK's or the hips'.
+          if (m.bones) return
           if (m.state.mode !== action) m.state = switchMode(m.state, action, pointer.current)
         } else {
           const axis = (['x', 'y', 'z'].indexOf(action.slice(-1)) as Axis)
@@ -773,7 +879,8 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       },
     }
 
-    let down: { x: number; y: number; button: number; shift: boolean; mod: boolean; objectID: string | null; dragging: boolean } | null = null
+    // bone: in pose mode, a selected hand or foot pressed on, which a drag takes by IK.
+    let down: { x: number; y: number; button: number; shift: boolean; mod: boolean; objectID: string | null; dragging: boolean; bone?: string } | null = null
 
     const onPointerDown = (e: PointerEvent) => {
       pointer.current.set(e.clientX, e.clientY)
@@ -805,9 +912,12 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       if (e.button === 0 && !e.altKey) {
         if (gizmo.current?.axis) return
         if (p.readOnly) return
-        // Face edit picks triangles on release; objects are not picked or dragged.
-        const objectID = p.ui.getState().faceEdit ? null : objectAt(e.clientX, e.clientY)
+        // Face edit picks triangles and pose mode bones on release; objects are not picked or dragged.
+        const pm = p.ui.getState().poseMode
+        const objectID = p.ui.getState().faceEdit || pm ? null : objectAt(e.clientX, e.clientY)
+        const bone = pm ? boneAt(e.clientX, e.clientY) : null
         down = { x: e.clientX, y: e.clientY, button: 0, shift: e.shiftKey, mod: p.mac ? e.metaKey : e.ctrlKey, objectID, dragging: false }
+        if (pm && bone && pm.selected.includes(bone) && ikChains[bone]) down.bone = bone
         el.setPointerCapture(e.pointerId)
       } else if (e.button === 2) {
         down = { x: e.clientX, y: e.clientY, button: 2, shift: e.shiftKey, mod: false, objectID: null, dragging: false }
@@ -832,6 +942,20 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         return
       }
       const p = latest.current
+      // Pose mode has no box select; a selected hand or foot dragged is IK, confirmed on release (Auto IK).
+      const pm = p.ui.getState().poseMode
+      if (pm) {
+        if (!down.dragging && down.bone) {
+          pointer.current.set(down.x, down.y)
+          beginBones(pm.objectID, [down.bone], 'grab', true)
+          pointer.current.set(e.clientX, e.clientY)
+          run()
+          down = null
+          return
+        }
+        down.dragging = true
+        return
+      }
       if (!down.dragging) {
         down.dragging = true
         if (p.tool === 'tweak' && down.objectID) {
@@ -886,8 +1010,9 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       if (d.button === 0) {
         if (p.ui.getState().boxing) finishBox(e, d)
         else if (!d.dragging && p.ui.getState().faceEdit) p.onFacePick?.(faceAt(e.clientX, e.clientY), d.shift)
+        else if (!d.dragging && p.ui.getState().poseMode) p.onBonePick?.(boneAt(e.clientX, e.clientY), d.shift)
         else if (!d.dragging) p.onPick(d.objectID, d.shift)
-      } else if (d.button === 2 && !d.dragging && !p.ui.getState().faceEdit) {
+      } else if (d.button === 2 && !d.dragging && !p.ui.getState().faceEdit && !p.ui.getState().poseMode) {
         p.onContextMenu(e.clientX, e.clientY, objectAt(e.clientX, e.clientY))
       }
     }

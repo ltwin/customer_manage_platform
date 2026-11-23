@@ -1,6 +1,8 @@
 import { createStore } from 'zustand/vanilla'
 import type { Scene } from '../api.ts'
 import type { FaceEdit } from '../faceEdit/state.ts'
+import { closedWheel, type Mode, type Wheel } from '../modes/modes.ts'
+import type { PoseMode } from '../pose/state.ts'
 import type { Context } from '../input/keymap.ts'
 import type { SceneModel } from '../models/cache.ts'
 import type { Device, DevicePreference } from '../input/navigation.ts'
@@ -114,8 +116,12 @@ export type EditorUI = {
   display: DisplayMode | null
   /** Where Shift+Z goes back to from wireframe. */
   wireBack: DisplayMode
-  /** Tab's face edit on the active object (faceEdit/state.ts); not saved with the view. */
+  /** Edit mode's face edit on the active object (faceEdit/state.ts); not saved with the view. */
   faceEdit: FaceEdit | null
+  /** Pose mode on a model with a skeleton: its object, and the bones selected, the last the active one; not saved with the view. */
+  poseMode: PoseMode | null
+  /** Tab's mode wheel (modes/modes.ts). */
+  wheel: Wheel
   /** The timeline's current frame: the viewport shows the scene evaluated there. */
   frame: number
   /** 已改未记录: values of keyed properties changed here without a key, by object and path; never saved. */
@@ -186,6 +192,8 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     display: saved?.display ?? null,
     wireBack: saved?.wireBack ?? 'solid',
     faceEdit: null,
+    poseMode: null,
+    wheel: closedWheel,
     frame: 0,
     unkeyed: {},
     autoKey: readAutoKey(),
@@ -223,6 +231,11 @@ export function contextOf(ui: EditorUI): Context {
   if (ui.popup || ui.exporting) return 'menu'
   if (ui.boxing) return 'boxselect'
   if (ui.preview) return 'preview'
+  if (ui.wheel.phase !== 'closed') return 'menu'
   if (ui.faceEdit) return 'faceedit'
+  if (ui.poseMode) return 'pose'
   return 'idle'
 }
+
+/** The mode the editor is in: edit mode is face edit. */
+export const modeOf = (ui: Pick<EditorUI, 'faceEdit' | 'poseMode'>): Mode => (ui.faceEdit ? 'edit' : ui.poseMode ? 'pose' : 'object')

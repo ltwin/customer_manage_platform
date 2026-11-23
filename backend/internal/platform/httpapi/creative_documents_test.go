@@ -429,6 +429,28 @@ func TestCreativeSceneDocumentHTTP(t *testing.T) {
 		t.Fatalf("missing details %s", w.Body.String())
 	}
 
+	// A pose the model cannot take comes back as details.incompatible.
+	body := boxObject("sobj_B00000000000000000001", 9)
+	body["kind"] = "model_instance"
+	delete(body, "primitive")
+	body["model"] = map[string]any{"builtin": "body_female@1"}
+	body["material_slots"] = map[string]any{}
+	body["pose"] = map[string]any{"node:9999": map[string]any{"rotation": []float64{0, 0, 1, 0}}}
+	w = post(token, base+"/commands", map[string]any{"expected": map[string]any{"objects": "2"}, "operations": []any{map[string]any{"op": "add_objects", "objects": []any{body}}}})
+	want("pose the model cannot take", w, 400, "validation_failed")
+	var poses struct {
+		Error struct {
+			Details struct {
+				Field        string              `json:"field"`
+				Incompatible []map[string]string `json:"incompatible"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &poses); err != nil || poses.Error.Details.Field != "operations[0].objects[0]" ||
+		len(poses.Error.Details.Incompatible) != 1 || poses.Error.Details.Incompatible[0]["key"] != "node:9999" {
+		t.Fatalf("incompatible details %s", w.Body.String())
+	}
+
 	cameras := make([]any, 33)
 	for i := range cameras {
 		c := boxObject(fmt.Sprintf("sobj_C%020d", i), 10+i)

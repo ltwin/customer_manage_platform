@@ -37,8 +37,8 @@ type Slots = NonNullable<SceneObject['material_slots']>
 
 /** slots: the instance's material slots in the material looks, null for clay. */
 /** boundsWhileLoading: a ghost outlines the manifest's bounds until its GLB is in, instead of drawing nothing. */
-/** objectId: the scene object it draws, whose pose a skinned model takes. */
-export function ModelMesh({ revision, summary, edge, objectId, ghost = false, wire = false, slots = null, boundsWhileLoading = false }: { revision: string; summary: SceneModel | undefined; edge: string | null; objectId?: string; ghost?: boolean; wire?: boolean; slots?: Slots | null; boundsWhileLoading?: boolean }) {
+/** objectId, pose: the scene object it draws and its pose at the frame shown, which a skinned model takes. */
+export function ModelMesh({ revision, summary, edge, objectId, pose, interactive = true, ghost = false, wire = false, slots = null, boundsWhileLoading = false }: { revision: string; summary: SceneModel | undefined; edge: string | null; objectId?: string; pose?: SceneObject['pose']; interactive?: boolean; ghost?: boolean; wire?: boolean; slots?: Slots | null; boundsWhileLoading?: boolean }) {
   const usable = summary?.usable !== false
   // A model already in the cache draws from the first frame (an offscreen
   // screenshot renders exactly once).
@@ -65,7 +65,7 @@ export function ModelMesh({ revision, summary, edge, objectId, ghost = false, wi
   const hints = new Map((summary?.manifest?.slots ?? []).map((x) => [x.id, x.hint]))
   const look: SkinLook = ghost ? { kind: 'ghost' } : wire ? { kind: 'wire' } : slots ? { kind: 'slots', slots, hints } : { kind: 'clay' }
   const skeleton = loaded.parts.skeleton && (
-    <SkinnedModel key={loaded.revision} modelKey={loaded.revision} skeleton={loaded.parts.skeleton} summary={summary} objectId={ghost ? undefined : objectId} look={look} edge={edge} clay={clayMaterial} ghost={ghostMaterial} />
+    <SkinnedModel key={loaded.revision} modelKey={loaded.revision} skeleton={loaded.parts.skeleton} summary={summary} objectId={ghost ? undefined : objectId} pose={ghost ? undefined : pose} interactive={interactive && !ghost} look={look} edge={edge} clay={clayMaterial} ghost={ghostMaterial} />
   )
   if (wire && !ghost)
     return (

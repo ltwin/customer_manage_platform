@@ -2,7 +2,7 @@
 // is the only source for the dispatcher, the status bar, menu shortcut labels
 // and the shortcut sheet, so what is shown always matches what happens.
 
-export type Context = 'idle' | 'modal' | 'boxselect' | 'menu' | 'preview' | 'faceedit'
+export type Context = 'idle' | 'modal' | 'boxselect' | 'menu' | 'preview' | 'faceedit' | 'pose'
 
 export type Action =
   | 'add-menu'
@@ -57,7 +57,7 @@ export type Action =
   | 'plane-z'
   | 'confirm'
   | 'cancel'
-  | 'face-edit'
+  | 'mode-wheel'
   | 'face-transform'
   | 'select-linked-pick'
   | 'select-linked'
@@ -65,8 +65,11 @@ export type Action =
   | 'select-less'
   | 'insert-keyframe'
   | 'delete-keyframe'
+  | 'pose-copy'
+  | 'pose-paste'
+  | 'pose-paste-mirror'
 
-export type Group = '导航' | '选择' | '变换' | '编辑' | '面编辑' | '时间线' | '视图' | '通用'
+export type Group = '导航' | '选择' | '变换' | '编辑' | '面编辑' | '姿态模式' | '时间线' | '视图' | '通用'
 
 /** Modifiers must match exactly; an omitted one must not be held. */
 export type Mods = { mod?: boolean; shift?: boolean; alt?: boolean }
@@ -84,10 +87,12 @@ export type Binding = {
 export type Gesture = { keys: string; label: string; group: Group }
 
 const idle: Context[] = ['idle']
-// Face edit looks around, undoes and opens panels as object mode does.
-const viewing: Context[] = ['idle', 'preview', 'faceedit']
+// Face edit and pose mode look around, undo and open panels as object mode does.
+const viewing: Context[] = ['idle', 'preview', 'faceedit', 'pose']
 const editing: Context[] = ['idle', 'faceedit']
+const modes: Context[] = ['idle', 'faceedit', 'pose']
 const faceEdit: Context[] = ['faceedit']
+const pose: Context[] = ['pose']
 const modal: Context[] = ['modal']
 
 export const bindings: readonly Binding[] = [
@@ -109,8 +114,8 @@ export const bindings: readonly Binding[] = [
   { codes: ['KeyG'], mods: { mod: true, alt: true }, contexts: idle, action: 'ungroup', label: '取消编组', group: '编辑' },
   { codes: ['KeyP'], mods: { mod: true }, contexts: idle, action: 'parent', label: '设置父级（挂到活动物件下）', group: '编辑' },
   { codes: ['KeyP'], mods: { alt: true }, contexts: idle, action: 'clear-parent', label: '清除父级', group: '编辑' },
-  { codes: ['KeyA'], contexts: editing, action: 'select-all', label: '全选', group: '选择' },
-  { codes: ['KeyA'], mods: { alt: true }, contexts: editing, action: 'deselect-all', label: '取消全选', group: '选择' },
+  { codes: ['KeyA'], contexts: modes, action: 'select-all', label: '全选', group: '选择' },
+  { codes: ['KeyA'], mods: { alt: true }, contexts: modes, action: 'deselect-all', label: '取消全选', group: '选择' },
   { codes: ['KeyI'], mods: { mod: true }, contexts: editing, action: 'select-invert', label: '反选', group: '选择' },
   { codes: ['KeyW'], contexts: idle, action: 'toggle-tool', label: '切换框选 / 调整', group: '选择' },
   { codes: ['KeyT'], contexts: viewing, action: 'toggle-toolbar', label: '工具栏', group: '视图' },
@@ -130,14 +135,26 @@ export const bindings: readonly Binding[] = [
   { codes: ['Backquote'], contexts: viewing, action: 'view-menu', label: '视图菜单', group: '视图' },
   { codes: ['KeyZ'], contexts: viewing, action: 'display-menu', label: '显示模式', group: '视图' },
   { codes: ['KeyZ'], mods: { shift: true }, contexts: viewing, action: 'toggle-wireframe', label: '切换线框', group: '视图' },
-  { codes: ['KeyZ'], mods: { mod: true }, contexts: editing, action: 'undo', label: '撤销', group: '通用' },
-  { codes: ['KeyZ'], mods: { mod: true, shift: true }, contexts: editing, action: 'redo', label: '重做', group: '通用' },
-  { codes: ['KeyS'], mods: { mod: true }, contexts: ['idle', 'modal', 'boxselect', 'menu', 'preview', 'faceedit'], action: 'save', label: '保存（自动）', group: '通用' },
+  { codes: ['KeyZ'], mods: { mod: true }, contexts: modes, action: 'undo', label: '撤销', group: '通用' },
+  { codes: ['KeyZ'], mods: { mod: true, shift: true }, contexts: modes, action: 'redo', label: '重做', group: '通用' },
+  { codes: ['KeyS'], mods: { mod: true }, contexts: ['idle', 'modal', 'boxselect', 'menu', 'preview', 'faceedit', 'pose'], action: 'save', label: '保存（自动）', group: '通用' },
   { codes: ['Slash'], mods: { shift: true }, contexts: viewing, action: 'shortcuts', label: '快捷键速查', group: '通用' },
-  { codes: ['Escape'], contexts: ['idle', 'boxselect', 'menu', 'preview', 'faceedit'], action: 'escape', label: '取消 / 退出', group: '通用' },
-  { codes: ['Tab'], contexts: editing, action: 'face-edit', label: '进入 / 退出面编辑（活动的模型实例或基础体）', group: '面编辑' },
+  { codes: ['Escape'], contexts: ['idle', 'boxselect', 'menu', 'preview', 'faceedit', 'pose'], action: 'escape', label: '取消 / 退出', group: '通用' },
+  // Blender's pie: held, point and let go; tapped, it stays lit for a click.
+  { codes: ['Tab'], contexts: modes, action: 'mode-wheel', label: '模式轮盘：按住指向松开，或轻按后点选（物体 / 编辑 / 姿态）', group: '通用' },
   // Faces are given materials here, never moved: shape is the model code's (AI 原生，不做网格编辑).
   { codes: ['KeyG', 'KeyR', 'KeyS'], contexts: faceEdit, action: 'face-transform', label: 'G / R / S 不移动面：形状由模型代码决定', group: '面编辑' },
+  // Bones turn (R); G is the hands', feet's and hips' (IK, 骨盆位移); S says bones do not scale.
+  { codes: ['KeyR'], contexts: pose, action: 'rotate', label: '旋转选中的骨骼', group: '姿态模式' },
+  { codes: ['KeyG'], contexts: pose, action: 'grab', label: '拖动手、脚（IK）或骨盆', group: '姿态模式' },
+  { codes: ['KeyS'], contexts: pose, action: 'scale', label: 'S 不缩放骨骼', group: '姿态模式' },
+  { codes: ['KeyR'], mods: { alt: true }, contexts: pose, action: 'clear-rotation', label: '选中骨骼的旋转清回静止', group: '姿态模式' },
+  { codes: ['KeyG'], mods: { alt: true }, contexts: pose, action: 'clear-location', label: '清除骨盆位移', group: '姿态模式' },
+  { codes: ['KeyC'], mods: { mod: true }, contexts: pose, action: 'pose-copy', label: '复制选中骨骼的姿态', group: '姿态模式' },
+  { codes: ['KeyV'], mods: { mod: true }, contexts: pose, action: 'pose-paste', label: '粘贴姿态到选中的骨骼', group: '姿态模式' },
+  { codes: ['KeyV'], mods: { mod: true, shift: true }, contexts: pose, action: 'pose-paste-mirror', label: '镜像粘贴到对侧（人形）', group: '姿态模式' },
+  { codes: ['KeyI'], contexts: pose, action: 'insert-keyframe', label: '给选中骨骼插入关键帧', group: '姿态模式' },
+  { codes: ['KeyI'], mods: { alt: true }, contexts: pose, action: 'delete-keyframe', label: '删除选中骨骼在当前帧的关键帧', group: '姿态模式' },
   { codes: ['KeyL'], contexts: faceEdit, action: 'select-linked-pick', label: '加选指针下相连的部分', group: '面编辑' },
   { codes: ['KeyL'], mods: { mod: true }, contexts: faceEdit, action: 'select-linked', label: '选择相连（选区所在的整个部分）', group: '面编辑' },
   { codes: ['NumpadAdd'], mods: { mod: true }, contexts: faceEdit, action: 'select-more', label: '扩展选区（相邻面片）', group: '面编辑' },
@@ -174,6 +191,8 @@ export const gestures: readonly Gesture[] = [
   { keys: '右键', label: '菜单；变换中为取消', group: '编辑' },
   { keys: '左键单击', label: '选中一块平面（面片）', group: '面编辑' },
   { keys: 'Shift + 单击', label: '加选 / 取消面片', group: '面编辑' },
+  { keys: '左键单击', label: '选中骨骼（12 px 以内最近的一根）', group: '姿态模式' },
+  { keys: 'Shift + 单击', label: '加选 / 设为活动 / 取消骨骼', group: '姿态模式' },
   { keys: '左键拖动', label: '框选看得见的面片（Shift 加选，Ctrl 减选）', group: '面编辑' },
 ]
 

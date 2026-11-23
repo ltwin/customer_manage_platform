@@ -57,7 +57,91 @@ out = []
 for name, kind, keys, frames in cases:
     out.append({"name": name, "kind": kind, "keys": keys,
                 "expect": [{"frame": f, "value": sample(kind, keys, f)} for f in frames]})
-doc = {"note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。改规则时先改这里。",
-       "tolerance": 1e-9, "cases": out}
+
+def rounded(x, scale):
+    """Rounds half away from zero, as Go's math.Round; never -0."""
+    r = math.copysign(math.floor(abs(x) * scale + 0.5), x) / scale
+    return r + 0.0 if r != 0 else 0.0
+
+def normalize_field(field, value):
+    if field == "rotation":
+        n = math.sqrt(sum(c * c for c in value))
+        q = [rounded(c / n, 1e6) for c in value]
+        lead = next((c for c in (q[3], q[0], q[1], q[2]) if c != 0), 0)
+        if lead < 0:
+            q = [0.0 if c == 0 else -c for c in q]
+        return None if q == [0, 0, 0, 1] else q
+    v = [rounded(c, 1e5) for c in value]
+    return v if any(c != 0 for c in v) else None
+
+def evaluate_pose(base, animation, frame):
+    """A model instance's pose at frame: each bone channel's value over the
+    base pose's field (already in stored form), rest where neither has one.
+    Only channel-written fields are normalized so untouched base bones are
+    never re-rounded (scene-pose-system 子项 4, Epic 修订 v12)."""
+    pose = {bone: dict(entry) for bone, entry in base.items()}
+    for path in sorted(animation):
+        bone, field = path[len("pose."):].rsplit(".", 1)
+        value = sample("vector" if field == "position" else "quaternion", animation[path], frame)
+        if value is None:
+            continue
+        cur = pose.setdefault(bone, {})
+        norm = normalize_field(field, value)
+        if norm is None:
+            cur.pop(field, None)
+        else:
+            cur[field] = norm
+        if not cur:
+            pose.pop(bone, None)
+    return {bone: pose[bone] for bone in sorted(pose)}
+
+pose_cases = [
+    ("骨骼旋转通道球面插值", {}, {"pose.leftUpperArm.rotation": [k(0, [0, 0, 0, 1]), k(10, [0, 0, h, h])]}, [0, 5, 10]),
+    ("hips 只有位移通道", {"hips": {"rotation": [0, 0.707107, 0, 0.707107]}}, {"pose.hips.position": [k(0, [0, 0, 0]), k(4, [0.4, -0.2, 0])]}, [2, 4]),
+    ("基础姿态与通道混合", {"head": {"rotation": [0.707107, 0, 0, 0.707107]}, "node:5": {"rotation": [0, 0, 0.707107, 0.707107]}},
+     {"pose.node:5.rotation": [k(0, [0, 0, 0, 1], "constant"), k(6, [0, 1, 0, 0])], "pose.leftHand.rotation": [k(3, [0, 0, h, h])]}, [0, 5, 6]),
+    ("静止关键帧与没有姿态等价，求值结果取 w ≥ 0", {}, {"pose.head.rotation": [k(0, [0, 0, 0, 1]), k(10, [0, 0, 0, -1])],
+     "pose.leftHand.rotation": [k(0, [0, 0, -h, -h])], "pose.hips.position": [k(0, [0.0000001, 0, 0])]}, [0, 5, 10]),
+]
+pose_out = []
+for name, base, animation, frames in pose_cases:
+    pose_out.append({"name": name, "pose": base, "animation": {p: {"keys": keys} for p, keys in animation.items()},
+                     "expect": [{"frame": f, "pose": evaluate_pose(base, animation, f)} for f in frames]})
+def merge_pose(base, patch):
+    """update_objects' pose on a stored one: written bones merge by field, a
+    null one goes back to rest; only written fields are normalized so stored
+    bones are never re-rounded, keys sorted, None when nothing is left."""
+    pose = {bone: dict(entry) for bone, entry in base.items()}
+    for bone, entry in patch.items():
+        if entry is None:
+            pose.pop(bone, None)
+            continue
+        cur = pose.setdefault(bone, {})
+        for field, value in entry.items():
+            norm = normalize_field(field, value)
+            if norm is None:
+                cur.pop(field, None)
+            else:
+                cur[field] = norm
+        if not cur:
+            pose.pop(bone, None)
+    return {bone: pose[bone] for bone in sorted(pose)} or None
+
+store_cases = [
+    ("按字段合并，位移保留 5 位小数", {"hips": {"rotation": [0, 0.707107, 0, 0.707107]}},
+     {"hips": {"position": [0.1234567, 0, -0.0000001]}}),
+    ("null 让骨骼回到静止姿势", {"head": {"rotation": [0.258819, 0, 0, 0.965926]}, "leftHand": {"rotation": [0, 0, 0.5, 0.866025]}},
+     {"head": None}),
+    ("归一化、取 w ≥ 0、去掉静止项，键按字典序", {"spine": {"rotation": [0.1, 0, 0, 0.994987]}},
+     {"neck": {"rotation": [0, 0, 0, -1]}, "chest": {"rotation": [0, 0, -0.50025, -0.866458]}, "upperChest": {"rotation": [0, -1, 0, 0]}}),
+    ("w 为 0 时第一个非零分量取正", {}, {"node:12": {"rotation": [-0.8, 0, 0.6, 0]}, "jaw": {"rotation": [0, -0.6, 0.8, 0]}}),
+    ("全部回到静止姿势时去掉字段", {"hips": {"position": [0.1, 0, 0]}}, {"hips": {"position": [0, 0, 0]}}),
+    ("边界四元数只规范化一次，未改动的旧骨骼不漂移", {"leftUpperArm": {"rotation": [0.009026, -0.025573, 0.012937, 0.999549]}},
+     {"rightUpperArm": {"rotation": [0.00902564849544323, -0.025572670737089156, 0.012936762843468633, 0.9995485062505675]}}),
+]
+store_out = [{"name": name, "pose": base, "patch": patch, "expect": merge_pose(base, patch)} for name, base, patch in store_cases]
+
+doc = {"note": "patterns: 关键帧求值 的共用测试向量；由 Python 参考实现生成，Go 与 TS 求值器都必须逐项通过（数值容差 1e-9）。value 为 null 表示通道不给值，保留基础值。pose_cases 是模型实例按帧求值后的姿态：骨骼通道覆盖基础姿态的同名字段。pose_store_cases 是 update_objects 的 pose 合并到已存姿态后的存储形态，两端须逐值相等（不用容差），键按字典序，null 表示没有姿态。改规则时先改这里。",
+       "tolerance": 1e-9, "cases": out, "pose_cases": pose_out, "pose_store_cases": store_out}
 json.dump(doc, open(sys.argv[1], "w"), ensure_ascii=False, indent=1)
 open(sys.argv[1], "a").write("\n")

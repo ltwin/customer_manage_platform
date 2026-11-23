@@ -7,7 +7,7 @@ import { parseModelGLB } from '../src/creative-scene/sandbox/gltf.ts'
 import { instantiate, templateOf, type SkeletonTemplate } from '../src/creative-scene/rig/template.ts'
 import { characterGLB, characters, glbOf, globals, inverses, quat, type NodeJSON } from './fixtures/rig/glb.ts'
 import { measure, poseHash, staticGeometry, StaticGeometryCache, traceKeyOf } from '../src/creative-scene/rig/skin.ts'
-import { pose, posable, poseOf, prepareTemplate, setPose, testPoses } from '../src/creative-scene/rig/pose.ts'
+import { pose, posable, poseOf, posingFor, posingOf, prepareTemplate, setPose, testPoses } from '../src/creative-scene/rig/pose.ts'
 import { standardOffset, turn } from '../src/creative-scene/rig/retarget.ts'
 import type { Skeleton } from '../src/creative-scene/rig/humanoid.ts'
 
@@ -166,16 +166,24 @@ test('the template keeps what rides the joints and leaves the static meshes to t
 
 test('the pose hash names what the pose turns', () => {
   const a = { leftHand: turn([1, 0, 0], 30), spine: turn([0, 1, 0], 10) }
+  const hash = (bones: Parameters<typeof posingOf>[0]) => poseHash(posingOf(bones))
   assert.equal(poseHash(null), 'rest')
-  assert.equal(poseHash(a), poseHash({ spine: a.spine, leftHand: a.leftHand }))
-  assert.equal(poseHash(a), poseHash({ ...a, head: new Quaternion() }), 'identity rotations do not count')
-  assert.equal(poseHash(a), poseHash({ ...a, leftHand: a.leftHand.clone().set(-a.leftHand.x, -a.leftHand.y, -a.leftHand.z, -a.leftHand.w) }), 'q and −q')
+  assert.equal(hash(a), hash({ spine: a.spine, leftHand: a.leftHand }))
+  assert.equal(hash(a), hash({ ...a, head: new Quaternion() }), 'identity rotations do not count')
+  assert.equal(hash(a), hash({ ...a, leftHand: a.leftHand.clone().set(-a.leftHand.x, -a.leftHand.y, -a.leftHand.z, -a.leftHand.w) }), 'q and −q')
   const nudged = a.leftHand.clone()
   nudged.x += 4e-7
-  assert.equal(poseHash(a), poseHash({ ...a, leftHand: nudged }), 'six decimals')
-  assert.notEqual(poseHash(a), poseHash({ leftHand: a.leftHand }))
-  assert.notEqual(poseHash({}), 'rest', 'the T pose is not the rest')
-  assert.match(poseHash(a), /^[0-9a-f]{16}$/)
+  assert.equal(hash(a), hash({ ...a, leftHand: nudged }), 'six decimals')
+  assert.notEqual(hash(a), hash({ leftHand: a.leftHand }))
+  assert.notEqual(hash({}), 'rest', 'the T pose is not the rest')
+  assert.match(hash(a), /^[0-9a-f]{16}$/)
+  // The hips' offset and the node rotations count too; no standard bones is not the T pose.
+  const moved = { ...posingOf(a), hips: new Vector3(0, -0.1, 0) }
+  assert.notEqual(poseHash(moved), hash(a))
+  assert.equal(poseHash(moved), poseHash({ ...moved, hips: new Vector3(0, -0.100001, 0) }), 'five decimals')
+  const node = (q: Quaternion) => ({ bones: null, hips: null, nodes: new Map([[4, q]]) })
+  assert.notEqual(poseHash(node(turn([0, 0, 1], 20))), hash({}))
+  assert.equal(poseHash(node(new Quaternion())), poseHash({ bones: null, hips: null, nodes: new Map() }), 'an identity node turns nothing')
 })
 
 /** A geometry of n bytes of positions. */
@@ -270,7 +278,7 @@ test('a test pose moves the skin of every instance the same way, and null is the
     return { i, p }
   }
   const [one, two] = [instance(3, 1), instance(-6, 4)]
-  for (const { p } of [one, two]) pose(p, poseOf('obj_a'))
+  for (const { p } of [one, two]) pose(p, posingFor('obj_a', undefined, prepared))
   const [a, b] = [one, two].map(({ i }) => positions(staticGeometry(i.skinned[0], i.root)))
   assert.ok(a.every((x, k) => Math.abs(x - b[k]) < 1e-5))
   assert.ok(a.some((x, k) => Math.abs(x - rest[k]) > 0.1), 'the hand moved')
@@ -286,11 +294,11 @@ test('a test pose moves the skin of every instance the same way, and null is the
   // Back to rest: the stored model, exactly.
   setPose('obj_a', null)
   assert.equal(poseOf('obj_a'), null)
-  pose(one.p, poseOf('obj_a'))
+  pose(one.p, posingFor('obj_a', undefined, prepared))
   assert.ok(positions(staticGeometry(one.i.skinned[0], one.i.root)).every((x, k) => Math.abs(x - rest[k]) < 1e-6))
   // A model with no humanoid mapping takes no standard pose.
   const plain = posable(instantiate(t), undefined, skeleton, prepareTemplate(t, undefined))
-  pose(plain, { leftUpperArm: turn([0, 1, 0], -90) })
+  pose(plain, posingOf({ leftUpperArm: turn([0, 1, 0], -90) }))
   assert.ok(positions(staticGeometry(plain.instance.skinned[0], plain.instance.root)).every((x, k) => Math.abs(x - rest[k]) < 1e-6))
   testPoses.setState({}, true)
 })
@@ -348,10 +356,10 @@ test('only a posed instance’s trace keys change; instances in one pose share i
   const b = posableOf(template, xbotRig, skeleton)
   const c = posableOf(template, xbotRig, skeleton)
   assert.notEqual(a.instance.root, b.instance.root)
-  const raised = { leftUpperArm: turn([0, 1, 0], -90) }
+  const raised = posingOf({ leftUpperArm: turn([0, 1, 0], -90) })
   const atRest = posedGeometries(a, 'rev_x', rest, null)
   const posed = posedGeometries(b, 'rev_x', rest, raised)
-  const again = posedGeometries(c, 'rev_x', rest, { leftUpperArm: turn([0, 1, 0], -90) })
+  const again = posedGeometries(c, 'rev_x', rest, posingOf({ leftUpperArm: turn([0, 1, 0], -90) }))
   const id = template.skinned[0].id
   assert.equal(atRest.geometries, rest)
   assert.equal(posed.geometries.get(id)!.userData.traceKey, `rev_x#${id}#${poseHash(raised)}`)
@@ -514,11 +522,102 @@ test('framing a posed skinned mesh takes its current pose\'s bounds, not the box
   const restBox = frame()
   // The box three keeps would be computed once, here, and kept.
   for (const s of p.instance.skinned) (s.mesh as SkinnedMesh).computeBoundingBox()
-  const raised = at({ leftUpperArm: turn([0, 1, 0], -90) })
+  const raised = at(posingOf({ leftUpperArm: turn([0, 1, 0], -90) }))
   const raisedBox = frame()
   assert.ok(!raisedBox.equals(restBox), 'the bounds moved with the arm')
   const expected = skeletonBounds(p, raised.geometries).applyMatrix4(p.instance.root.matrixWorld)
   assert.ok(near(raisedBox.min.toArray(), expected.min.toArray()) && near(raisedBox.max.toArray(), expected.max.toArray()))
   rest.release()
   raised.release()
+})
+
+// --- The scene's pose (scene-pose-mode task 2.2) ------------------------------
+
+import { poseFromScene } from '../src/creative-scene/rig/pose.ts'
+
+/** A skeleton's humanoid case of the shared vectors, posable with what its scene pose is. */
+async function humanoid(name: string) {
+  const rig = { humanoid: vectors.cases.find((c) => c.name === `${name}: 穿刺①/素体检查的映射`)!.rig.humanoid }
+  const t = await template(characterGLB(characters[name], rig.humanoid.leftHand))
+  const prepared = prepareTemplate(t, rig)
+  assert.ok(prepared, name)
+  const p = posable(instantiate(t), rig, vectors.skeletons[name], prepared)
+  const rest = new Map([...Object.entries(p.mapping)].map(([b, o]) => [b, o!.quaternion.clone()]))
+  return { t, p, prepared, rest }
+}
+
+/** How far apart two rotations are, component by component, q and −q alike: a GLB's rest rotations are not exactly unit, which angleTo reads as a turn. */
+const apart = (a: Quaternion, b: Quaternion) => {
+  const d = (s: number) => Math.max(...[a.x - s * b.x, a.y - s * b.y, a.z - s * b.z, a.w - s * b.w].map(Math.abs))
+  return Math.min(d(1), d(-1))
+}
+
+/** The bones whose local rotation differs from their rest by more than 1e-6. */
+const turned = (p: { mapping: Record<string, Object3D | undefined> }, rest: ReadonlyMap<string, Quaternion>) =>
+  [...rest].filter(([b, q]) => apart(p.mapping[b]!.quaternion, q) > 1e-6).map(([b]) => b)
+
+test('with every q_b = r_b each skeleton stands at rest (Epic revision v12)', async () => {
+  for (const name of ['xbot', 'michelle', 'vrm1_twist', 'vrm0_girl', 'ubc_male', 'ubc_female']) {
+    const { p, prepared, rest } = await humanoid(name)
+    pose(p, posingOf(Object.fromEntries(prepared.restQ)))
+    assert.deepEqual(turned(p, rest), [], name)
+    // So is a scene pose of only rest entries, and a bone written at rest.
+    pose(p, poseFromScene({ head: { rotation: [0, 0, 0, 1] } }, prepared))
+    assert.deepEqual(turned(p, rest), [], `${name}: a bone at rest`)
+  }
+})
+
+test('a scene pose turns the bones it writes and leaves the others at rest', async () => {
+  const { t, p, prepared, rest } = await humanoid('xbot')
+  const bent = turn([0, 0, 1], 40).toArray() as number[]
+  const q = poseFromScene({ leftLowerArm: { rotation: bent } }, prepared)
+  assert.ok(q?.bones)
+  pose(p, q)
+  assert.deepEqual(turned(p, rest), ['leftLowerArm'])
+  // The bone turned by p_b from its rest, about the parent's standard axes as its rest has them.
+  const restPositions = positions(staticGeometry(t.skinned[0], t.root))
+  assert.ok(positions(staticGeometry(p.instance.skinned[0], p.instance.root)).some((x, k) => Math.abs(x - restPositions[k]) > 0.05), 'the hand moved')
+  // The test pose goes over the scene's.
+  setPose('obj_scene', { leftUpperArm: turn([0, 1, 0], -90).toArray() as [number, number, number, number] })
+  const over = posingFor('obj_scene', { leftLowerArm: { rotation: bent } }, prepared)
+  assert.deepEqual(Object.keys(over?.bones ?? {}), ['leftUpperArm'], 'the scene pose is not under it')
+  setPose('obj_scene', null)
+  assert.equal(posingFor('obj_scene', undefined, prepared), null, 'no pose: the rest')
+  testPoses.setState({}, true)
+})
+
+test('the hips offset moves the hips by it in standard space, at the model size', async () => {
+  const { p, prepared, rest } = await humanoid('ubc_female')
+  const hips = p.mapping.hips!
+  const at = () => {
+    p.instance.root.updateMatrixWorld(true)
+    return new Vector3().setFromMatrixPosition(hips.matrixWorld).applyMatrix4(p.instance.root.matrixWorld.clone().invert())
+  }
+  const before = at()
+  pose(p, poseFromScene({ hips: { position: [0.1, -0.2, 0.3] } }, prepared))
+  assert.deepEqual(turned(p, rest), [], 'no bone turns')
+  const moved = at().sub(before).applyQuaternion(prepared.facing.clone().invert())
+  assert.ok(near(moved.toArray(), [0.1, -0.2, 0.3], 1e-6), `${moved.toArray()}`)
+  pose(p, null)
+  assert.ok(near(at().toArray(), before.toArray(), 1e-12), 'back at rest')
+})
+
+test('a node key turns its node after its rest rotation, on any skeleton', async () => {
+  const skeleton = vectors.skeletons.robot_expressive
+  const t = await template(characterGLB(characters.robot_expressive, 12, 0.2))
+  const p = posable(instantiate(t), undefined, skeleton, null)
+  const neck = p.instance.nodes.get(11)!
+  const restNeck = neck.quaternion.clone()
+  const rest = positions(staticGeometry(t.skinned[0], t.root))
+  const nod = turn([1, 0, 0], 30)
+  const q = poseFromScene({ 'node:11': { rotation: nod.toArray() as number[] }, head: { rotation: turn([0, 1, 0], 20).toArray() as number[] } }, null)
+  assert.ok(q && !q.bones, 'no humanoid mapping: the standard key is left out')
+  const held = posedGeometries(p, 'rev_robot', new Map(), q)
+  assert.ok(apart(neck.quaternion, restNeck.clone().multiply(nod)) < 1e-12)
+  assert.ok(positions(held.geometries.get(t.skinned[0].id)!).some((x, k) => Math.abs(x - rest[k]) > 0.01), 'the head moved with the neck')
+  held.release()
+  pose(p, null)
+  assert.ok(apart(neck.quaternion, restNeck) === 0)
+  assert.equal(poseFromScene({ head: { rotation: turn([0, 1, 0], 20).toArray() as number[] } }, null), null, 'nothing the model can take: the rest')
+  staticGeometries.clear()
 })

@@ -447,7 +447,7 @@ export class SceneSession {
     // Placeholders of this intent's models become real IDs everywhere before
     // the base moves on, so neither the base nor the undo steps keep them.
     const models = receipt.models ?? {}
-    const own = asConfirmed(intent, models)
+    const own = asConfirmed(intent, models, receipt.poses_cleared)
     const rest = resolveAfter(queue.filter((i) => i.id !== id), id, receipt.revision).map((i) => resolveModelIDs(i, id, models))
     this.settleBaselines(id, receipt.revision, models)
     const r = revision(receipt.revision)

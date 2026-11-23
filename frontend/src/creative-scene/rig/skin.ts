@@ -2,7 +2,8 @@ import { BufferAttribute, BufferGeometry, Matrix4, type InterleavedBufferAttribu
 import { MeshBVH } from 'three-mesh-bvh'
 import { disposePieceViews } from '../render/pieces.ts'
 import { sha256 } from '../models/sha256.ts'
-import type { Pose } from './retarget.ts'
+import type { Quaternion } from 'three'
+import type { Posing } from './pose.ts'
 import type { SkinnedPart } from './template.ts'
 
 // The static geometry of a skinned primitive in a pose (design「带骨骼的模型
@@ -13,22 +14,45 @@ import type { SkinnedPart } from './template.ts'
 // it (the world-space layer, picking, outlines) pairs it with the instance's
 // root matrix. Normals take the inverse transpose of the same blend.
 
-/** The pose's hash for cache keys: "rest" for none; otherwise its non-identity rotations by bone name, 6 decimals. */
-export function poseHash(pose: Pose | null): string {
+/** A rotation as hashed: 6 decimals, the half with w ≥ 0 (q and −q are one rotation); null for the identity. */
+function hashed(q: Quaternion | undefined): string | null {
+  if (!q) return null
+  const sign = q.w < 0 ? -1 : 1
+  const xyzw = [q.x, q.y, q.z, q.w].map((c) => (sign * c).toFixed(6).replace(/^-(0\.0+)$/, '$1')).join(',')
+  return xyzw === '0.000000,0.000000,0.000000,1.000000' ? null : xyzw
+}
+
+/**
+ * The pose's hash for cache keys: "rest" for none; otherwise of all it puts
+ * on the instance, identity rotations left out: the standard bones' q_b by
+ * name ("T" marks that there are any, so the T pose is not the rest), the
+ * hips' offset to 5 decimals, the node rotations by index.
+ */
+export function poseHash(pose: Posing | null): string {
   if (!pose) return 'rest'
-  const text = Object.keys(pose)
-    .sort()
-    .flatMap((b) => {
-      const q = pose[b]
-      if (!q) return []
-      // q and −q are the same rotation.
-      const sign = q.w < 0 ? -1 : 1
-      const xyzw = [q.x, q.y, q.z, q.w].map((c) => (sign * c).toFixed(6).replace(/^-(0\.0+)$/, '$1'))
-      return xyzw.join(',') === '0.000000,0.000000,0.000000,1.000000' ? [] : [`${b}:${xyzw.join(',')}`]
-    })
-    .join(';')
+  const { bones } = pose
+  const parts = bones ? ['T', ...Object.keys(bones).sort().flatMap((b) => {
+    const xyzw = hashed(bones[b])
+    return xyzw ? [`${b}:${xyzw}`] : []
+  })] : []
+  if (pose.hips) parts.push(`hips@${pose.hips.toArray().map((c) => c.toFixed(5).replace(/^-(0\.0+)$/, '$1')).join(',')}`)
+  for (const i of [...pose.nodes.keys()].sort((a, b) => a - b)) {
+    const xyzw = hashed(pose.nodes.get(i))
+    if (xyzw) parts.push(`node:${i}:${xyzw}`)
+  }
+  const text = parts.join(';')
   const sum = sha256(new TextEncoder().encode(text))
   return Array.from(sum.subarray(0, 8), (x) => x.toString(16).padStart(2, '0')).join('')
+}
+
+/** A bone drag in progress on this skinned mesh (scene-pose-mode design「拖动时的追踪层」). */
+export type LivePosed = {
+  /** Exclusive segment key during drag: live:<objectID>#<partID>. */
+  key: string
+  /** Incremented each frame skinInto writes new vertices into geometry. */
+  version: number
+  /** True when the character's skinned triangles exceed REFIT_TRIANGLES: culled from trace layers during drag. */
+  culled: boolean
 }
 
 /**
@@ -37,10 +61,13 @@ export function poseHash(pose: Pose | null): string {
  * current pose, in the model root's space, and that root, whose world matrix
  * places it. Unset while the pose is being worked out.
  */
-export type Posed = { geometry: BufferGeometry; root: Object3D }
+export type Posed = { geometry: BufferGeometry; root: Object3D; live?: LivePosed }
 
 /** The world-space layer's key for a part in a pose: <model key>#n<node>p<primitive>#<pose hash>. */
 export const traceKeyOf = (modelKey: string, part: SkinnedPart, hash: string) => `${modelKey}#${part.id}#${hash}`
+
+/** The world-space layer's exclusive key for a part during a bone drag: live:<objectID>#<partID>. */
+export const liveTraceKey = (objectID: string, partID: string) => `live:${objectID}#${partID}`
 
 type Attribute = BufferAttribute | InterleavedBufferAttribute
 
@@ -76,13 +103,23 @@ function flatOf(g: BufferGeometry): Flat {
   return flat
 }
 
+/** Arrays a skinned part is written into: its vertices' positions, normals and tangents, as the source has them. */
+export type SkinTarget = { position: Float32Array; normal: Float32Array | null; tangent: Float32Array | null }
+
+/** Arrays the size of the part's source attributes, for skinInto. */
+export function skinTarget(part: SkinnedPart): SkinTarget {
+  const { position, normal, tangent } = flatOf(part.mesh.geometry)
+  return { position: new Float32Array(position.length), normal: normal && new Float32Array(normal.length), tangent: tangent && new Float32Array(tangent.length) }
+}
+
 /**
- * The part's mesh skinned at its skeleton's current state, in root's space.
- * The world matrices of root and the joints must be up to date. Each vertex
- * blends the 3 × 4 it needs of its joints' matrices; normals take the inverse
- * transpose of the blend's 3 × 3, tangents the 3 × 3 itself, both normalized.
+ * The part's mesh skinned at its skeleton's current state, in root's space,
+ * written into out (skinTarget's arrays). The world matrices of root and the
+ * joints must be up to date. Each vertex blends the 3 × 4 it needs of its
+ * joints' matrices; normals take the inverse transpose of the blend's 3 × 3,
+ * tangents the 3 × 3 itself, both normalized.
  */
-export function staticGeometry(part: SkinnedPart, root: Object3D): BufferGeometry {
+export function skinInto(part: SkinnedPart, root: Object3D, out: SkinTarget) {
   const { geometry: src, skeleton } = part.mesh
   const toRoot = root.matrixWorld.clone().invert()
   const joint = new Matrix4()
@@ -93,9 +130,7 @@ export function staticGeometry(part: SkinnedPart, root: Object3D): BufferGeometr
   })
   const { position, normal, tangent, joints, weights } = flatOf(src)
   const count = position.length / 3
-  const outPosition = new Float32Array(count * 3)
-  const outNormal = normal ? new Float32Array(count * 3) : null
-  const outTangent = tangent ? new Float32Array(count * 4) : null
+  const { position: outPosition, normal: outNormal, tangent: outTangent } = out
   for (let i = 0; i < count; i++) {
     // Column-major, the bottom row left out: e0 e1 e2 | e4 e5 e6 | e8 e9 e10 | e12 e13 e14.
     let e0 = 0, e1 = 0, e2 = 0, e4 = 0, e5 = 0, e6 = 0, e8 = 0, e9 = 0, e10 = 0, e12 = 0, e13 = 0, e14 = 0
@@ -136,6 +171,37 @@ export function staticGeometry(part: SkinnedPart, root: Object3D): BufferGeometr
       outTangent[i * 4 + 3] = tangent[i * 4 + 3]
     }
   }
+}
+
+/**
+ * An exclusive geometry for a bone drag's per-frame skinInto: its own
+ * position, normal and tangent arrays, sharing the other attributes and index
+ * with the source, and keeping base's traceKey so the trace layer knows which
+ * shared segment to clone its live segment from.
+ */
+export function liveGeometry(part: SkinnedPart, base: BufferGeometry): { geometry: BufferGeometry; target: SkinTarget } {
+  const src = part.mesh.geometry
+  const target = skinTarget(part)
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(target.position, 3))
+  if (target.normal) geometry.setAttribute('normal', new BufferAttribute(target.normal, 3))
+  else if (base.attributes.normal) geometry.setAttribute('normal', new BufferAttribute(new Float32Array(target.position.length), 3))
+  if (target.tangent) geometry.setAttribute('tangent', new BufferAttribute(target.tangent, 4))
+  for (const [name, a] of Object.entries(src.attributes)) {
+    if (!['position', 'normal', 'tangent', 'skinIndex', 'skinWeight'].includes(name)) geometry.setAttribute(name, shareOf(a))
+  }
+  if (src.index) geometry.setIndex(shareOf(src.index))
+  for (const g of src.groups) geometry.addGroup(g.start, g.count, g.materialIndex)
+  geometry.setDrawRange(src.drawRange.start, src.drawRange.count)
+  if (typeof base.userData.traceKey === 'string') geometry.userData.traceKey = base.userData.traceKey
+  return { geometry, target }
+}
+
+/** The part's mesh skinned at its skeleton's current state, in root's space, as a geometry of its own (skinInto). */
+export function staticGeometry(part: SkinnedPart, root: Object3D): BufferGeometry {
+  const src = part.mesh.geometry
+  const { position: outPosition, normal: outNormal, tangent: outTangent } = skinTarget(part)
+  skinInto(part, root, { position: outPosition, normal: outNormal, tangent: outTangent })
   const out = new BufferGeometry()
   out.setAttribute('position', new BufferAttribute(outPosition, 3))
   if (outNormal) out.setAttribute('normal', new BufferAttribute(outNormal, 3))

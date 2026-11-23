@@ -149,6 +149,10 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"update_shot{id, name?, frame?, camera_object_id?}（改帧号时画面跟着走）；remove_shot{id}；这三项要单独提交，不能和 shot 参数同用，可以几项一起。" +
 				"带 shot（分镜 ID）提交时，update_objects 写到的上述属性只改这个分镜，其他分镜不变（look_at 和改挂按这个分镜里的位置算）；add_objects 的条目写 only_in_shot:true 时物件只在这个分镜出现（人片、道具）。" +
 				"不带 shot 时改的是所有分镜共用的布景；写到 read_scene 里 animated 列出的属性会被拒绝，要所有分镜一致先用 update_objects 的 animation:{clear:[路径]} 清除动画。" +
+				"姿态 pose（带骨骼的模型实例，含素体）：键是标准人形骨骼名（hips、spine、chest、upperChest、neck、head、left/right 的 Shoulder、UpperArm、LowerArm、Hand、UpperLeg、LowerLeg、Foot、Toes 及手指），没有人形映射的骨架用 node:<节点下标>；" +
+				"rotation 是标准空间（Y 上，角色面朝 +Z，左手边 +X）里相对这个模型静止姿势的单位四元数 [x,y,z,w]，[0,0,0,1] 即静止；position 只用于 hips，是骨盆位移（米）；null 让这根骨骼回到静止。" +
+				"带 shot 时写到的骨骼只改这个分镜；清除骨骼通道（路径 pose.<骨骼>.rotation、pose.hips.position）时在同一项写上要停在的 pose，画面不跳。" +
+				"read_scene 的 pose 不带 shot 是基础姿态，带 shot 是该分镜的姿态。set_instance_model 换成接不住原姿态的模型时去掉接不住的骨骼和通道，结果 poses_cleared 列出 {object_id, key}，有就告诉创作者（可撤销找回）。" +
 				"摆好摄像机后先用 render_view 按摄像机回看确认构图，再用 export_shots 导出。新模型用 write_model。基础体（原点在底面中心）：" + creativescene.BuiltinCatalog(),
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"document_id":       doc,

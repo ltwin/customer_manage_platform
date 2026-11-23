@@ -531,9 +531,24 @@ func keyAtShot(item map[string]json.RawMessage, u objectUpdate, o, shown Object,
 		}
 		p.Set = append(p.Set, keyWrite{Path: path, Frame: frame, Value: value})
 	}
-	// The written fields go into keys, never into the default state.
+	// The written fields go into keys, never into the default state. A bone
+	// whose channels the object cannot have stays, for the command to refuse.
 	delete(item, "transform")
 	delete(item, "visible")
+	if u.Pose != nil {
+		var pose map[string]json.RawMessage
+		_ = json.Unmarshal(item["pose"], &pose)
+		for bone := range u.Pose {
+			if !slices.ContainsFunc(slices.Collect(maps.Keys(poseChannels(posePatch{bone: u.Pose[bone]}))), func(p string) bool { return channelOf(p, o.Kind) == nil }) {
+				delete(pose, bone)
+			}
+		}
+		if len(pose) == 0 {
+			delete(item, "pose")
+		} else {
+			item["pose"] = mustJSON(pose)
+		}
+	}
 	if u.Camera != nil {
 		var cam map[string]json.RawMessage
 		_ = json.Unmarshal(item["camera"], &cam)
@@ -607,6 +622,9 @@ func writtenChannels(u objectUpdate) map[string]json.RawMessage {
 		o.Transform = *u.Transform
 	}
 	out := map[string]json.RawMessage{}
+	for path, value := range poseChannels(u.Pose) {
+		out[path] = value
+	}
 	for path, spec := range channelByPath {
 		switch {
 		case spec.camera && u.Camera == nil, path == "visible" && u.Visible == nil, strings.HasPrefix(path, "transform.") && u.Transform == nil:
@@ -621,10 +639,36 @@ func writtenChannels(u objectUpdate) map[string]json.RawMessage {
 	return out
 }
 
+// poseChannels are the bone channels a pose write sets, as values: a null
+// bone is rest, rotation and, on the hips, position.
+func poseChannels(p posePatch) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	for bone, b := range p {
+		switch b {
+		case nil:
+			out[posePrefix+bone+".rotation"] = mustJSON([]float64{0, 0, 0, 1})
+			if bone == hipsBone {
+				out[posePrefix+bone+".position"] = mustJSON([]float64{0, 0, 0})
+			}
+		default:
+			if b.Rotation != nil {
+				out[posePrefix+bone+".rotation"] = mustJSON(b.Rotation)
+			}
+			if b.Position != nil {
+				out[posePrefix+bone+".position"] = mustJSON(b.Position)
+			}
+		}
+	}
+	return out
+}
+
 // baseValue is o's value of the property spec keys, as JSON.
 func baseValue(o Object, spec *channelSpec) (json.RawMessage, error) {
 	if spec.camera && o.Camera == nil {
 		return nil, invalid("物件 %s 不是摄像机", o.ID)
+	}
+	if b, ok := spec.field(&o).(*boneField); ok {
+		return json.Marshal(b.get())
 	}
 	return json.Marshal(reflect.ValueOf(spec.field(&o)).Elem().Interface())
 }

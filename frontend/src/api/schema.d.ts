@@ -5156,10 +5156,18 @@ export interface components {
             image_index?: number;
             content_revision_id?: string;
         };
-        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativeShotKeysDetails"] | components["schemas"]["CreativeUploadDetails"];
+        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativeShotKeysDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"];
         /** @description 有通道的属性在这些分镜帧上缺少关键帧（data: 场景时间线「分镜帧必有关键帧」），最多 50 项。 首次创建通道、新建或复制分镜、挪动或删除分镜时，调用方须在同一批里写全关键帧。 */
         CreativeShotKeysDetails: {
             missing: components["schemas"]["CreativeShotKeyGap"][];
+        };
+        /** @description 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 换模型时给 set_instance_model 带上 drop_incompatible_pose: true 由服务端在同一操作里去掉不兼容内容，并从回执的 poses_cleared 读取被清除项；直接写姿态或骨骼通道时请修正不兼容的键。最多 50 项；field 指向第一处的来源。 */
+        CreativePoseIncompatibleDetails: {
+            field: string;
+            incompatible: {
+                object_id: string;
+                key: string;
+            }[];
         };
         CreativeShotKeyGap: {
             object_id: string;
@@ -7811,7 +7819,7 @@ export interface components {
             /** @enum {string} */
             interp?: "linear" | "constant";
         };
-        /** @description 关键帧的增量写法，按 clear → delete → set 应用，通道删空后不再存储。每条路径按所在单元计入并发 （摆放类 object:<id>，摄像机 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧， 否则 400（details.missing）。 */
+        /** @description 关键帧的增量写法，按 clear → delete → set 应用，通道删空后不再存储。每条路径按所在单元计入并发 （摆放类 object:<id>，摄像机与骨骼 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧， 否则 400（details.missing）。 */
         CreativeSceneAnimationPatch: {
             /** @description 删掉整条通道。 */
             clear?: string[];
@@ -7964,7 +7972,7 @@ export interface components {
             exposure_mode?: "ambient" | "manual";
             exposure_compensation?: number;
         };
-        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
+        /** @description 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。 */
         CreativeSceneObject: {
             id: string;
             /** @enum {string} */
@@ -7980,10 +7988,25 @@ export interface components {
             primitive?: components["schemas"]["CreativeScenePrimitive"];
             model?: components["schemas"]["CreativeSceneModelRef"];
             material_slots?: components["schemas"]["CreativeSceneMaterialSlots"];
+            pose?: components["schemas"]["CreativeScenePose"];
             light?: components["schemas"]["CreativeSceneLight"];
             camera?: components["schemas"]["CreativeSceneCamera"];
             volume?: components["schemas"]["CreativeSceneVolume"];
             animation?: components["schemas"]["CreativeSceneAnimation"];
+        };
+        /** @description 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。 */
+        CreativeScenePose: {
+            [key: string]: components["schemas"]["CreativeSceneBonePose"];
+        };
+        CreativeSceneBonePose: {
+            /** @description 单位四元数 [x, y, z, w]，长度与 1 的差 ≤ 1e-3。标准骨骼是相对模型自身静止姿势的旋转 p_b（套用时 q_b = r_b · p_b，单位四元数即静止姿势）；node 键乘在节点的静止局部旋转之后。 */
+            rotation?: number[];
+            /** @description 只允许在 hips 上：骨盆相对静止位置的位移，标准空间的米，每轴 ±100。 */
+            position?: number[];
+        };
+        /** @description 按骨骼合并：写到的骨骼按字段合并，null 让这根骨骼回到静止姿势，没写的骨骼不变。 */
+        CreativeScenePosePatch: {
+            [key: string]: components["schemas"]["CreativeSceneBonePose"] | null;
         };
         /** @description 体积物件的介质：单位立方体（边长 1 m）或单位球（直径 1 m），由 transform 缩放，散射与吸收同 Blender 的 Volume Scatter、Volume Absorption。 写入时各字段可省略，缺省为 shape box、scatter_color #cccccc、scatter_density 0.1、anisotropy 0、absorption_color #cccccc、 absorption_density 0、edge_falloff 0.1、cast_shadow false；响应里总是带齐全部字段。update_objects 里按键合并，只改写到的字段。 每个场景最多 8 个体积物件。 */
         CreativeSceneVolume: {
@@ -8193,7 +8216,7 @@ export interface components {
             op: "update_objects";
             updates: components["schemas"]["CreativeSceneObjectUpdate"][];
         };
-        /** @description 省略的字段不改，至少改一项；同一物件在一个操作里只能出现一次。改摆放字段涉及 object:<id>，改内容字段涉及 object:<id>:content。primitive.params、light、camera、volume 按键合并，material_slots 整体替换；字段须与物件的 kind 相符。引用不存在的物件返回 400。 */
+        /** @description 省略的字段不改，至少改一项；同一物件在一个操作里只能出现一次。改摆放字段涉及 object:<id>，改内容字段涉及 object:<id>:content。primitive.params、light、camera、volume 按键合并，pose 按骨骼合并，material_slots 整体替换；字段须与物件的 kind 相符。引用不存在的物件返回 400。 */
         CreativeSceneObjectUpdate: {
             object_id: string;
             name?: string;
@@ -8206,6 +8229,7 @@ export interface components {
                 faces?: components["schemas"]["CreativeModelFaces"] | null;
             };
             material_slots?: components["schemas"]["CreativeSceneMaterialSlots"];
+            pose?: components["schemas"]["CreativeScenePosePatch"];
             light?: components["schemas"]["CreativeSceneLightPatch"];
             camera?: components["schemas"]["CreativeSceneCamera"];
             volume?: components["schemas"]["CreativeSceneVolume"];
@@ -8304,6 +8328,8 @@ export interface components {
              */
             scope: "this" | "all_instances";
             object_ids?: string[];
+            /** @description scene-pose-system 子项 4（修订 v11），缺省 false：为 true 时，换模型后去掉每个目标实例里新模型接不住的 pose 键和骨骼通道，回执的 poses_cleared 列出去掉了什么。 不带时，留下不兼容的姿态会返回 400（CreativePoseIncompatibleDetails）。男、女素体互换时什么都不去掉。 */
+            drop_incompatible_pose?: boolean;
         };
         /** @description 单元 → 该单元最后一次改动时的文档修订号；meta 是标题。 */
         CreativeDocumentUnitRevisions: {
@@ -8552,6 +8578,11 @@ export interface components {
                     content_revision_id: string;
                 };
             };
+            /** @description 场景的 set_instance_model 带 drop_incompatible_pose 且去掉了内容时才有：按物件、键排序。key 是 pose 的键或骨骼通道的路径。随幂等回执重放。 */
+            poses_cleared?: {
+                object_id: string;
+                key: string;
+            }[];
         };
         CreativeDocumentConflict: {
             /** @description 冲突的单元；整份恢复冲突时为 "*"，两个值都是文档修订号。 */
