@@ -1,0 +1,57 @@
+{
+  "uid": "934001a0-842f-406c-8de0-9e22fca73ac7",
+  "revision": 4,
+  "id": "scene-timeline-foundation",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-editor-ux-redesign",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "patterns:关键帧求值",
+      "data:场景时间线",
+      "api:场景时间线命令"
+    ],
+    "delivers": [
+      "patterns:关键帧求值",
+      "data:场景时间线",
+      "api:场景时间线命令"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-11-24T08:50:58.903Z",
+  "updatedAt": "2026-11-24T11:24:50.157Z",
+  "risk": {
+    "factors": [
+      "concurrency",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-11-24T11:24:49.753Z",
+      "contentHash": "a2ed4a3fcee471b8"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-11-24T11:24:49.753Z",
+      "contentHash": "97437e4ab25949c5"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

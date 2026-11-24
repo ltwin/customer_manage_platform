@@ -17,12 +17,12 @@
     - 按通道采样类型用 `u` 计算插值结果：
       - `number` / `vector`：数值和数组逐分量线性插值 `a + (b - a) * u`。
       - `quaternion`：点积为负时先把右值取反（走最短路径），再按 `u` 做球面线性插值并归一化；夹角小于 `1e-6` 弧度时退化为线性插值后归一化。
-      - `color`（`#rrggbb`）：解析为 sRGB 三通道整数 `[0, 255]`，每通道按 `clamp(floor(ca + (cb - ca) * u + 0.5), 0, 255)` 四舍五入并格式化为小写 `#rrggbb`。
+      - `color`（`#rrggbb`）：解析左右关键帧颜色（大小写不敏感的 6 位十六进制 `#rrggbb`）为 sRGB 三通道整数 `[0, 255]`，每通道按 `clamp(floor(ca + (cb - ca) * u + 0.5), 0, 255)` 四舍五入并格式化为小写 `#rrggbb`；仅在两键之间插值时格式化为小写，命中关键帧、端点外推或 `constant` 保持时原样返回所存字符串（避免破坏既有大写十六进制颜色场景的渲染指纹）。
       - `time_hhmm`（`"HH:MM"`，`00:00`…`23:59`）：换算为当日分钟整数 `m = hour * 60 + minute`（`0…1439`），按 `clamp(floor(ma + (mb - ma) * u + 0.5), 0, 1439)` 四舍五入并格式化回两位 `"HH:MM"`。
   - 求值覆盖两层通道，且不改写输入快照：
     - 场景级通道 `scene.animation`（`environment.*`、`render.*`）写回求值结果的 `scene.environment` / `scene.render`；求值后若 `environment.fog != null` 且 `fog.far <= fog.near`，确定性钳位 `fog.far = fog.near + 0.001`。
     - 物件级通道 `objects[].animation` 写回对应物件的基础字段（骨骼通道写回 `pose` 后按 `data: 场景文档`「姿态」规范化）。
-    - 求值后的场景去掉 `timeline`、`scene.animation` 和各物件的 `animation`，基础值保留在原快照中但不参与该帧。
+    - 求值后的场景（Go `EvaluateAt` 与 TS `evaluateAt` 两端均如此）去掉 `timeline`、`scene.animation` 和各物件的 `animation`，基础值保留在原快照中但不参与该帧；前端面板从存储快照读取时间线元数据，共用测试向量直接比对完整求值输出并断言三处元数据均已剥离。
   - 求值结果的使用方：渲染、导出、渲染指纹、助手按分镜读取。不要在别处另写插值。
 - 为什么：服务端按求值结果算渲染指纹，编辑器按求值结果播放与出图，两边差一点就会误报过时或导出与视口不一致。规则很小，在 Go 与 TS 各实现一份并用共用测试向量锁死，比引入跨端运行时简单可靠；颜色采用 sRGB 逐通道整数四舍五入、时刻采用分钟四舍五入，避免跨平台 `pow` 浮点尾数引发的 1 LSB 指纹漂移。
 - 不适用于：手调贝塞尔控制柄和曲线编辑（后续加 `interp = "bezier"` 时扩展本条）；蒙皮后的顶点不由求值器计算，求值器只给出骨骼通道的值。
@@ -59,7 +59,7 @@
 | `objects[].animation` | object，键为物件级通道路径 | 否 | 缺省 `{}`；没有通道时存储时去掉这个字段 |
 | `animation.<path>.keys[]` | array，1…1000 项 | 是 | 帧号严格递增；没有关键帧的通道不存储 |
 | `keys[].frame` | integer 0…100000 | 是 | — |
-| `keys[].value` | 按路径的类型 | 是 | 约束与对应的基础值字段相同；四元数写入时长度与 1 的差 ≤ 1e-3，存储时归一化；颜色 `#rrggbb` 存储时规范化为小写 |
+| `keys[].value` | 按路径的类型 | 是 | 约束与对应的基础值字段相同；四元数写入时长度与 1 的差 ≤ 1e-3，存储时归一化；颜色遵循既有 `^#[0-9a-fA-F]{6}$` 正则并原样存储（与基础颜色字段一致，不强制改写大小写，确保分镜隔离锚定历史场景时不改变其他分镜渲染指纹） |
 | `keys[].interp` | `"constant"` \| `"linear"` \| `"ease_in"` \| `"ease_out"` \| `"ease_in_out"` | 否 | 连续属性（`number`、`vector`、`quaternion`、`color`、`time_hhmm`）缺省 `linear`，离散属性只允许并缺省 `constant`；存储时补齐 |
 
 可动画的路径白名单（唯一真源 `backend/internal/creativescene/channels.json`，经 `make generate` 同步至前端）：
@@ -110,9 +110,9 @@
 - **规则**（取代原不变量 P8）：通道只要有 `1…1000` 个帧号严格递增且值合法的关键帧即合法，**不再强制要求在每个分镜帧上都有直接关键帧**。任意帧均可自由插入、移动、复制、删除关键帧。
 - **求值与渲染**：每个分镜标记（`timeline.markers[]`）表示一个命名采样帧与绑定摄像机；渲染、渲染指纹、导出和助手按分镜读取统一调用 `EvaluateAt(scene, marker.frame)`（见 `patterns: 关键帧求值`）。即使通道在某分镜帧上无直接关键帧，其值也由前后关键帧插值或首尾端点钳位确定性得出。
 - **协作辅助语义（由客户端/助手层提供，服务端不强拦）**：
-  - **「只改当前分镜」隔离保护**：助手 `edit_scene(shot=S)` 以及编辑器在分镜帧首次为无通道属性打帧时，在写入目标帧的同时自动比对其他所有已命名分镜的求值结果，凡会被首尾外推或区间插值波及的其他分镜帧自动同批锚定其修改前的求值结果，确保其他分镜画面与渲染指纹 100% 不变；
-  - **「自由过渡」编辑**：摄影师在摄影表自由插/删/挪帧、在非分镜帧打帧或助手按自由帧号写过渡动画时，不自动补锚点；若通道在某分镜帧上无直接关键帧，编辑器时间线仅呈现温和的插值点标记，不报错、不阻拦写入；
-  - 编辑器在新建/复制分镜、拖动分镜标记（分镜联动关键帧开关）时，由前端按需同批生成关键帧写入或挪动。
+  - **「只改当前分镜」隔离保护与并发读依赖**：助手 `edit_scene(shot=S)` 以及编辑器在分镜帧首次为无通道属性打帧（或开启自动关键帧在分镜帧写入）时，在写入目标帧的同时自动比对其他所有已命名分镜的求值结果，凡会被首尾外推或区间插值波及的其他分镜帧自动同批锚定其修改前的求值结果，确保其他分镜画面与渲染指纹 100% 不变；此类分镜隔离写入携带 `animation.marker_id` 并在 `expected` 中附带计算时的 `timeline` 修订号作为**只读依赖**，防止并发挪镜/增删分镜导致关键帧落到过期帧号（见 `api: 场景时间线命令`）；
+  - **「自由过渡」编辑**：摄影师在摄影表自由插/删/挪帧、在非分镜帧打帧或助手按自由帧号写过渡动画时，不自动补锚点、不携带 `marker_id`、仅校验被写属性自身单元；若通道在某分镜帧上无直接关键帧，编辑器时间线仅呈现温和的插值点标记，不报错、不阻拦写入；
+  - **分镜增删改与联动挪镜**：编辑器与助手在新建/复制/删除分镜或联动挪动分镜（`linkKeys = true` / `update_shot`）时，仅搬移或删除**源分镜帧上已存在的直接关键帧**（搬移到目标帧时若目标帧该通道已有自由关键帧，则由被搬移的分镜关键帧替换）；源分镜帧上没有直接关键帧的纯插值通道**不补造关键帧**，在新帧位置按求值规则自然重新采样（并保留目标帧该通道原有自由关键帧）。非联动挪动分镜（`linkKeys = false`）仅修改 `marker.frame`，不改动任何关键帧。
 
 ### 单元
 - `timeline` 单元存 `scene.timeline` 的全部内容（含 `fps`、`range`、`markers`）。
@@ -169,6 +169,7 @@
 
 | 字段 | 类型 | 必传 | 说明与约束 |
 |---|---|---|---|
+| `marker_id` | `string`（`smk_<21 位 nanoid>`） | 否 | **分镜隔离写入只读依赖守卫**：仅「只改当前分镜」作用域写入（编辑器分镜帧隔离打帧、`onlyInShot`、助手 `edit_scene(shot=S)`）携带，自由帧写入省略。存在时：① `expected` 必须额外携带计算时的 `timeline` 单元修订号，服务端在文档行锁内校验其未过期，过期返回 409 `creative_document_conflict`（`conflicts` 含 `unit: "timeline"`），调用方重读最新快照按分镜新位置重算后重试；② 该分镜必须存在于当前 `scene.timeline.markers` 且 `set` 至少包含该分镜当前帧号，且同批不得与 `set_timeline` 混用；③ **`timeline` 仅为只读依赖：提交成功后不推进 `unit_revs.timeline`，也不将 `timeline` 写入 `changed_units`、`annotated_units`、`removed_units` 或 `RunChanges`** |
 | `clear` | `string[]` | 否 | 删除整条通道；路径须在对应范围白名单内 |
 | `delete` | `Array<{path: string, frame: int}>` | 否 | 删除该帧的关键帧，帧上无关键帧时忽略 |
 | `set` | `Array<{path: string, frame: int, value: any, interp?: string}>` | 否 | 按帧插入或覆盖；同一路径同一帧在一项内只能写一次；`interp` 为 `constant` \| `linear` \| `ease_in` \| `ease_out` \| `ease_in_out`（省略按属性连续性补 `linear` 或 `constant`） |
@@ -183,9 +184,9 @@
 
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |
 |---|---|---|---|
-| 400 | `validation_failed` | `set_timeline` 缺少所有字段或 `range` 不满足 `0 <= start < end <= 100000`；标记 ID 重复或格式不对、帧号重复或越界、`camera_object_id` 不指向摄像机；`set_environment`/`set_render` 缺少 `environment`/`render` 与 `animation` 或 `animation` 写了非本单元前缀路径；通道路径不在白名单、与物件 `kind`/`light.type`/`sky.kind`/`fog` 不兼容（含切换灯光/天空类型或关雾后未在同批 `clear` 旧通道）；关键帧帧号不递增、越界、值越界、四元数长度偏差超 `1e-3`、离散属性写了非 `constant` 插值或写了未知 `interp`；`focus_object_id` 关键帧不可对焦；`expected` 缺少涉及单元；姿态不兼容（`details.incompatible` 同既有规则）。`details.field` 指出字段路径（例如 `operations[0].animation.set[0].value`）。**原 P8 缺帧拒绝（`details.missing`）已移除** | 修正后重新提交，不可原样重试 |
+| 400 | `validation_failed` | `set_timeline` 缺少所有字段或 `range` 不满足 `0 <= start < end <= 100000`；标记 ID 重复或格式不对、帧号重复或越界、`camera_object_id` 不指向摄像机；`set_environment`/`set_render` 缺少 `environment`/`render` 与 `animation` 或 `animation` 写了非本单元前缀路径；`animation.marker_id` 格式不对、对应分镜不存在、`set` 不含该分镜帧、与 `set_timeline` 混用或 `expected` 缺少 `timeline`；通道路径不在白名单、与物件 `kind`/`light.type`/`sky.kind`/`fog` 不兼容（含切换灯光/天空类型或关雾后未在同批 `clear` 旧通道）；关键帧帧号不递增、越界、值越界、四元数长度偏差超 `1e-3`、离散属性写了非 `constant` 插值或写了未知 `interp`；`focus_object_id` 关键帧不可对焦；`expected` 缺少涉及单元；姿态不兼容（`details.incompatible` 同既有规则）。`details.field` 指出字段路径（例如 `operations[0].animation.set[0].value`）。**原 P8 缺帧拒绝（`details.missing`）已移除** | 修正后重新提交，不可原样重试 |
 | 404 | `not_found` | 场景不存在或不属于当前账号 | 关闭编辑视图 |
-| 409 | `creative_document_conflict` | 任一涉及单元的 `rev` 与 `expected` 不符，`details.conflicts` 同现有规则 | 重读最新修订后重新应用 |
+| 409 | `creative_document_conflict` | 任一涉及单元（含 `animation.marker_id` 声明的只读依赖 `timeline`）的 `rev` 与 `expected` 不符，`details.conflicts` 同现有规则 | 重读最新修订后按新状态重算（如仅 `timeline` 冲突且目标分镜仍在则自动按新帧号重算隔离关键帧）或交冲突界面处理 |
 | 409 | `creative_state_conflict` | 场景在回收站 | 先恢复场景 |
 | 409 | `idempotency_conflict` | 同一 `Idempotency-Key` 用于不同请求体 | 核对原回执或更换幂等键 |
 | 413 | `creative_size_limit` | 分镜 > 200、单通道关键帧 > 1000、全场景关键帧（含 `scene.animation`）> 20000，或应用后快照 > 512 KiB；`details.limit` 给出触发的上限 | 减少分镜或关键帧 |
@@ -303,4 +304,4 @@
 ### 兼容与变更
 - `set_environment`、`set_render`、`set_timeline` 与 `update_objects` 的扩展均向后兼容既有请求体；旧客户端发送的请求仍完全合法。
 - 移除服务端 P8（`details.missing`）校验属于放宽校验约束，对既有客户端与存量场景无破坏。
-- OpenAPI 更新 `CreativeSceneDocument`（加可选 `animation`）、`CreativeSceneTimeline`（加可选 `range`）、`CreativeSceneKey.interp`（扩展至 5 档枚举）、`CreativeSceneSetEnvironment` / `CreativeSceneSetRender`（均允许可选 `animation` 且本体可选，由 `minProperties` 保证至少写一项）及 `CreativeSceneSetTimeline`（加可选 `range`），并移除未再使用的 `CreativeShotKeysDetails`，经 `make generate` 同步生成物；前后端同一版本上线。
+- OpenAPI 更新 `CreativeScene`（加可选 `animation`）、`CreativeSceneTimeline`（加可选 `range`）、`CreativeSceneKey.interp`（扩展至 5 档枚举）、`CreativeSceneAnimationPatch`（加可选 `marker_id` 只读依赖守卫）、`CreativeSceneSetEnvironment` / `CreativeSceneSetRender`（均允许可选 `animation` 且本体可选，由 `minProperties` 保证至少写一项）及 `CreativeSceneSetTimeline`（加可选 `range`），并移除未再使用的 `CreativeShotKeysDetails` / `CreativeShotKeyGap`，经 `make generate` 同步生成物；前后端同一版本上线。
