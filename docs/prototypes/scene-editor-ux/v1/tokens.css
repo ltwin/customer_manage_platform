@@ -1,0 +1,98 @@
+/* 3D 场景编辑器交互原型 v1 · 设计 Token（严格继承创意空间 v6 暗房中性体系 + Blender 关键帧语义） */
+:root {
+  color-scheme: dark;
+  /* 表面层级：近黑中性，靠亮度与 1px 细线区分，不用玻璃模糊 */
+  --bg: #0b0b0c;
+  --s0: #101012;
+  --s1: #151516;
+  --s2: #1b1b1d;
+  --s3: #252527;
+  --s4: #2f2f32;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-2: rgba(255, 255, 255, 0.12);
+  --line-3: rgba(255, 255, 255, 0.22);
+
+  /* 文字层级 */
+  --fg: #ededee;
+  --fg-2: #a1a1a7;
+  --fg-3: #6d6d73;
+
+  /* 语义色（白色为主操作色，琥珀为运行态/活动态/助手高亮） */
+  --primary: #f4f4f5;
+  --on-primary: #0b0b0c;
+  --run: #e2a453;
+  --run-bg: rgba(226, 164, 83, 0.16);
+  --ok: #7bcf9b;
+  --danger: #ef7a70;
+  --rec: #e5534b;
+  --playhead: #5b9cf5;
+
+  /* Blender 关键帧经典三色语义 */
+  --kf-key: #d6b43c;
+  --kf-key-bg: rgba(214, 180, 60, 0.24);
+  --kf-anim: #5b9a4a;
+  --kf-anim-bg: rgba(91, 154, 74, 0.22);
+  --kf-dirty: #f28c28;
+  --kf-dirty-bg: rgba(242, 140, 40, 0.24);
+
+  /* 3D 坐标轴 */
+  --axis-x: #e06c75;
+  --axis-y: #7ec67b;
+  --axis-z: #61afef;
+
+  /* 模式标识 */
+  --mode-object: #a1a1a7;
+  --mode-pose: #e2a453;
+  --mode-face: #6ea8fe;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r: 10px;
+  --r-lg: 14px;
+  --shadow: 0 0 0 1px var(--line-2), 0 16px 40px -12px rgba(0, 0, 0, 0.72),
+    0 2px 8px rgba(0, 0, 0, 0.4);
+  --font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Segoe UI', sans-serif;
+  --mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* 布局可变尺寸（支持拖拽实时调整） */
+  --topbar-h: 40px;
+  --statusbar-h: 26px;
+  --tpanel-w: 40px;
+  --left-w: 320px;
+  --outliner-ratio: 35%;
+  --bottom-h: 268px;
+  --agent-w: 392px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 12.5px/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: 0; padding: 0; }
+button:disabled { opacity: 0.38; cursor: not-allowed; }
+:focus-visible { outline: 1.5px solid var(--primary); outline-offset: 1px; }
+[hidden] { display: none !important; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--s4); border-radius: 7px; }
+::-webkit-scrollbar-thumb:hover { background: #3f3f45; }
+
+.i { display: inline-flex; width: 15px; height: 15px; flex: none; align-items: center; justify-content: center; }
+.i svg { width: 100%; height: 100%; }
+kbd {
+  font: 10.5px var(--mono);
+  color: var(--fg-3);
+  padding: 1px 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--s1);
+}

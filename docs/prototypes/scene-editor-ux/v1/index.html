@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0b0c" />
+    <title>3D 场景编辑器 · AI-Native × Blender 交互原型 v1</title>
+    <link rel="stylesheet" href="tokens.css?v=20261124-8" />
+    <link rel="stylesheet" href="editor.css?v=20261124-8" />
+  </head>
+  <body>
+    <div id="app" class="app" data-mode="object">
+      <!-- 1. 应用顶栏（文档级操作） -->
+      <header class="topbar" aria-label="文档顶栏">
+        <div class="topbar-left">
+          <button class="btn btn-ghost" id="btn-back" title="返回创意画布">
+            <span class="i" data-icon="arrow-left"></span>画布
+          </button>
+          <span class="topbar-sep"></span>
+          <span class="doc-title">
+            <span class="i" data-icon="box"></span>
+            红叶庭院 · Cosplay 分镜场景
+          </span>
+          <span class="proto-badge">UX 原型 v1</span>
+          <span class="save-pill" id="save-pill">
+            <span class="dot"></span><span id="save-text">已自动保存</span>
+          </span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn-icon" id="btn-toggle-t" title="切换左侧工具条 (T)" aria-pressed="true">
+            <span class="i" data-icon="panel-left"></span>
+          </button>
+          <button class="btn-icon" id="btn-toggle-left" title="切换大纲与属性栏" aria-pressed="true">
+            <span class="i" data-icon="sidebar"></span>
+          </button>
+          <button class="btn-icon" id="btn-toggle-n" title="切换视口 N-Panel 精调浮条 (N)" aria-pressed="false">
+            <span class="i" data-icon="sliders"></span>
+          </button>
+          <span class="topbar-sep"></span>
+          <button class="btn-icon" id="btn-undo" title="撤销 (⌘Z)">
+            <span class="i" data-icon="undo"></span>
+          </button>
+          <button class="btn-icon" id="btn-redo" title="重做 (⇧⌘Z)">
+            <span class="i" data-icon="redo"></span>
+          </button>
+          <button class="btn btn-ghost" id="btn-history" title="历史版本">
+            <span class="i" data-icon="history"></span>历史
+          </button>
+          <button class="btn btn-ghost" id="btn-screenshot" title="截取当前视口，可下载或导出到画布">
+            <span class="i" data-icon="camera"></span>截图
+          </button>
+          <button class="btn btn-primary" id="btn-export" title="按分镜导出到画布">
+            <span class="i" data-icon="download"></span>导出分镜
+          </button>
+          <button class="btn-icon" id="btn-shortcuts" title="快捷键速查 (?)">
+            <span class="i" data-icon="help"></span>
+          </button>
+          <span class="topbar-sep"></span>
+          <button class="btn btn-agent" id="btn-agent" aria-pressed="true" title="展开/收起右侧 AI 助手（视口平滑让位）">
+            <span class="agent-dot"></span>✦ 助手
+          </button>
+        </div>
+      </header>
+
+      <!-- 2. 主工作区：左工具条 + 左大纲/竖排属性 + 中视口/底工作台 + 右 AI 助手 -->
+      <main class="workspace" id="workspace">
+        <!-- 2A. 随模式变化的 T-Panel 工具条 -->
+        <aside class="tpanel" id="tpanel" aria-label="模式工具条"></aside>
+
+        <!-- 2B. 左侧大纲 + Blender 竖排图标属性栏 -->
+        <aside class="left-dock" id="left-dock" aria-label="大纲与属性">
+          <section class="outliner-pane" id="outliner-pane" aria-label="场景大纲">
+            <div class="pane-head">
+              <span class="pane-title">大纲</span>
+              <input class="pane-search" id="outliner-search" placeholder="筛选物件…" aria-label="筛选大纲物件" />
+              <button class="btn-icon" id="btn-add-obj" title="添加物件 (Shift+A)" style="width:22px;height:22px">
+                <span class="i" data-icon="plus"></span>
+              </button>
+            </div>
+            <div class="outliner-list" id="outliner-list"></div>
+          </section>
+
+          <div class="splitter-h" id="split-outliner" title="拖动调整大纲与属性比例"></div>
+
+          <section class="props-shell" aria-label="属性检查器">
+            <nav class="props-rail" id="props-rail" aria-label="属性分类"></nav>
+            <div class="props-body" id="props-body"></div>
+          </section>
+        </aside>
+
+        <div class="splitter-v" id="split-left" title="拖动调整左侧栏宽度"></div>
+
+        <!-- 2C. 中间列：3D 视口 + 底部工作台 -->
+        <div class="center-col">
+          <section class="viewport-section" aria-label="3D 视口">
+            <div class="vp-header" id="vp-header">
+              <div class="vp-header-group">
+                <button class="mode-select" id="btn-mode" title="切换模式 (Tab 轮盘)">
+                  <span class="mdot"></span>
+                  <span id="mode-label">物体模式</span>
+                  <span class="i" data-icon="chevron-down" style="width:12px;height:12px"></span>
+                </button>
+                <div class="vp-header-group" id="vp-menus"></div>
+              </div>
+
+              <span class="vp-header-spacer"></span>
+
+              <div class="vp-header-group">
+                <button class="btn-icon" id="btn-camview" title="进入/退出绑定相机视图 (0)" aria-pressed="false" style="width:26px;height:26px">
+                  <span class="i" data-icon="video"></span>
+                </button>
+                <button class="btn-icon" id="btn-overlay" title="显示/隐藏骨骼与辅助叠加层" aria-pressed="true" style="width:26px;height:26px">
+                  <span class="i" data-icon="layers"></span>
+                </button>
+                <div class="shading-pills" id="shading-pills" role="group" aria-label="视口着色">
+                  <button data-shading="wire" aria-pressed="false" title="线框 (Z)">线框</button>
+                  <button data-shading="clay" aria-pressed="false" title="白模 (Z)">白模</button>
+                  <button data-shading="material" aria-pressed="false" title="材质预览 (Z)">材质</button>
+                  <button data-shading="rendered" aria-pressed="true" title="最终渲染 (Z)">渲染</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="vp-stage" id="vp-stage">
+              <canvas id="vp-canvas"></canvas>
+              <div class="vp-marquee" id="vp-marquee" hidden></div>
+              <div class="vp-drop-hint" id="vp-drop-hint" hidden></div>
+              <div class="vp-hud-tl" id="vp-hud"></div>
+              <aside class="npanel" id="npanel" hidden aria-label="视口 N-Panel 精调"></aside>
+            </div>
+          </section>
+
+          <div class="splitter-h" id="split-bottom" title="拖动调整底部工作区高度"></div>
+
+          <!-- 3. 底部可调高工作区：时间线/摄影表 + 资产浏览器 + 姿态架预留 -->
+          <section class="bottom-dock" id="bottom-dock" aria-label="底部工作台">
+            <div class="bottom-bar" id="bottom-bar">
+              <div class="bottom-tabs" role="tablist">
+                <button class="bottom-tab" data-btab="timeline" role="tab" aria-selected="true">
+                  <span class="i" data-icon="film"></span>时间线 / 摄影表
+                </button>
+                <button class="bottom-tab" data-btab="assets" role="tab" aria-selected="false">
+                  <span class="i" data-icon="grid"></span>资产浏览器
+                </button>
+                <button class="bottom-tab" data-btab="poses" role="tab" aria-selected="false">
+                  <span class="i" data-icon="person"></span>姿态架<span class="soon">子项 5</span>
+                </button>
+              </div>
+
+              <div class="bottom-right">
+                <button class="toggle-chip is-compact-hide" id="btn-dope-mode" aria-pressed="true" title="切换汇总条 / 摄影表通道树">摄影表</button>
+                <button class="toggle-chip is-compact-hide" id="btn-link-shot" aria-pressed="true" title="拖动分镜标记时联动该帧关键帧（关闭可单独移动分镜采样点）">分镜联动</button>
+                <button class="toggle-chip is-compact-hide" id="btn-follow-cam" aria-pressed="true" title="播放或切分镜时自动切到绑定摄像机">跟相机</button>
+                <button class="btn-icon bottom-more-btn" id="btn-bottom-more" title="更多时间线选项（摄影表 / 分镜联动 / 跟相机）" style="width:24px;height:24px">⋯</button>
+                <button class="btn btn-sm" id="btn-new-shot" title="在当前帧新建分镜标记">+ 分镜</button>
+                <button class="btn-icon" id="btn-min-bottom" title="最小化/展开底部面板" style="width:24px;height:24px">
+                  <span class="i" data-icon="chevron-down"></span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 第二行：独立播放与帧区间传输条（即使右侧助手展开，所有控件也零裁切） -->
+            <div class="bottom-subbar" id="transport">
+              <div class="transport">
+                <button class="rec-btn" id="btn-autokey" aria-pressed="true" title="自动关键帧（改值自动打帧）">
+                  <span class="rdot"></span>
+                </button>
+                <span class="topbar-sep"></span>
+                <button class="btn-icon" id="btn-prev-shot" title="上一分镜" style="width:24px;height:24px">
+                  <span class="i" data-icon="skip-back"></span>
+                </button>
+                <button class="btn-icon" id="btn-prev-kf" title="上一关键帧" style="width:24px;height:24px">
+                  <span class="i" data-icon="chevron-left"></span>
+                </button>
+                <button class="btn-icon play-btn" id="btn-play" aria-pressed="false" title="播放 / 暂停 (Space)" style="width:26px;height:24px">
+                  <span class="i" data-icon="play"></span>
+                </button>
+                <button class="btn-icon" id="btn-next-kf" title="下一关键帧" style="width:24px;height:24px">
+                  <span class="i" data-icon="chevron-right"></span>
+                </button>
+                <button class="btn-icon" id="btn-next-shot" title="下一分镜" style="width:24px;height:24px">
+                  <span class="i" data-icon="skip-forward"></span>
+                </button>
+                <label class="frame-box" title="当前帧（可直接输入）">
+                  <input id="input-frame" type="number" min="0" max="240" value="0" />
+                  <span>f</span>
+                </label>
+              </div>
+              <div class="transport-right">
+                <label class="frame-box" title="播放起止区间">
+                  <span>起</span><input id="input-start" type="number" min="0" max="240" value="0" style="width:28px" />
+                  <span>止</span><input id="input-end" type="number" min="1" max="240" value="80" style="width:28px" />
+                </label>
+              </div>
+            </div>
+
+            <div class="bottom-body" id="bottom-body"></div>
+          </section>
+        </div>
+
+        <!-- 4. 右侧 AI-Native 助手专道 -->
+        <aside class="agent-dock" id="agent-dock" aria-label="AI 创作助手">
+          <div class="agent-head">
+            <div>
+              <h3><span style="color:var(--run)">✦</span> 创作助手 <span class="proto-badge">原型演示</span></h3>
+              <small>与画布共用会话 · 支持改前对比与逐项局部恢复</small>
+            </div>
+            <button class="btn-icon" id="btn-close-agent" title="收起助手">
+              <span class="i" data-icon="x"></span>
+            </button>
+          </div>
+          <div class="agent-feed" id="agent-feed"></div>
+          <div class="agent-demos">
+            <span class="agent-demos-title">预设模拟案例（静态原型 · 按真实契约参数演示）：</span>
+            <button class="agent-demo-btn" data-demo="backlight">1. 只改分镜 2：暖色逆光 860cd + 抬左臂（1/3 镜不变）</button>
+            <button class="agent-demo-btn" data-demo="freekf">2. 在第 45 帧插自由过渡缓动帧（无 P8 报错）</button>
+            <button class="agent-demo-btn" data-demo="sunset">3. 让世界太阳从 0f 到 60f 渐落黄昏</button>
+          </div>
+          <form class="agent-composer" id="agent-form">
+            <input id="agent-input" placeholder="静态原型演示（请点击上方预设案例体验完整联动）…" />
+            <button type="submit" class="btn btn-primary" style="height:32px;padding:0 12px">发送</button>
+          </form>
+        </aside>
+      </main>
+
+      <!-- 5. 底部状态栏 -->
+      <footer class="statusbar" id="statusbar">
+        <span class="status-mode" id="status-mode">物体模式</span>
+        <span class="status-draft" id="status-draft" hidden></span>
+        <span class="status-hint" id="status-hint">左键选择 · 拖动框选 · 中键环绕（Alt+左键） · 右键菜单 · Tab 模式轮盘 · Space 播放</span>
+        <div class="status-meta">
+          <span id="status-kf-count">12 关键帧</span>
+          <button class="status-nav-btn" id="status-nav" type="button" title="点击切换导航设备（自动 / 鼠标 / 触控板），也可在「视图」菜单中切换">导航：鼠标（自动）▾</button>
+          <span>24 fps</span>
+          <span>WebGPU</span>
+        </div>
+      </footer>
+    </div>
+
+    <!-- 浮层挂载点 -->
+    <div id="popup-root"></div>
+    <div id="wheel-root"></div>
+    <div id="modal-root"></div>
+    <div id="drag-pill" class="drag-pill" hidden></div>
+    <div id="toast" class="toast" hidden></div>
+
+    <script type="module" src="app.mjs?v=20261124-8"></script>
+  </body>
+</html>
