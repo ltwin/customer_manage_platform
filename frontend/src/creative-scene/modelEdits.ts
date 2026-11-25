@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { components } from '../api/schema'
 import type { Upload } from '../creative-canvas/editor/media.ts'
-import type { Scene, SceneObject } from './api.ts'
+import type { EvaluatedScene, SceneObject } from './api.ts'
 import { nextOrder } from './editing.ts'
 import { bake, type BakeDeps, type Compiled } from './host/bake.ts'
 import { newIntentID, newObjectID } from './ids.ts'
@@ -60,7 +60,7 @@ export type Fork = { baseContentID?: string; scope: 'this' | 'all_instances'; ob
  * The scene as the viewport shows it while bakes wait to be queued: those
  * instances draw the fresh GLB. Nothing else (outliner, saving) sees this.
  */
-export function withPreviews(scene: Scene, previews: Readonly<Record<string, string>>): Scene {
+export function withPreviews<S extends EvaluatedScene>(scene: S, previews: Readonly<Record<string, string>>): S {
   if (!Object.keys(previews).length) return scene
   return {
     ...scene,

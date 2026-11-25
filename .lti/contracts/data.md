@@ -1132,10 +1132,10 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 ## 场景时间线
 
 ### 用途与存储角色
-- **用途**：扩展 `data: 场景文档`，记录分镜标记和物件属性的关键帧通道。一个场景因此可以有多个分镜，每个分镜的物件位置、可见性、摄像机参数和角色姿态可以不同，没有通道的属性所有分镜共用。
-- **存储**：与场景文档相同，位于快照载荷（`schema_version = 1`）内：`scene.timeline` 在新单元 `timeline` 内；`objects[].animation` 按属性归入物件现有的两个单元（见下「单元」）。不新增表或列。
+- **用途**：扩展 `data: 场景文档`，记录分镜标记、播放区间、场景级环境/曝光关键帧通道和物件属性关键帧通道。一个场景因此可以既承载多分镜构图切换，也支持任意帧自由插帧与实时动画过渡预览，没有通道的属性所有帧共用基础值。
+- **存储**：与场景文档相同，位于快照载荷（`schema_version = 1`）内：`scene.timeline` 在 `timeline` 单元内；`scene.animation` 按路径前缀归入 `environment` 和 `render` 单元；`objects[].animation` 按属性归入物件现有的两个单元（见下「单元」）。不新增表、列或并发单元。
 - **角色**：权威主数据。按帧求值的结果是派生量，不落库（`patterns: 关键帧求值`）。
-- **所有权**：只有 `creativescene` 经场景命令写入（`api: ADD 场景时间线命令`），写入者是摄影师（编辑器）或助手（`edit_scene`）。读取方是编辑器、渲染端、渲染指纹和助手工具。
+- **所有权**：只有 `creativescene` 经场景命令写入（`api: 场景时间线命令`），写入者是摄影师（编辑器）或助手（`edit_scene`）。读取方是编辑器、渲染端、渲染指纹和助手工具。
 
 ### 结构与身份
 
@@ -1144,103 +1144,106 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 | 路径 | 类型 / 约束 | 必须 | 缺省 / 说明 |
 |---|---|---|---|
 | `scene.timeline` | object | 否 | 读取没有这个字段的快照时补 `{fps: 24, markers: []}` |
-| `timeline.fps` | integer 1…120 | 是 | 24。本 Epic 只用于时间线面板的刻度显示，不影响静态分镜的渲染；以后的动画播放按它换算时间 |
+| `timeline.fps` | integer 1…120 | 是 | 24。用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态分镜导出 |
+| `timeline.range` | `{start: integer, end: integer}` 或省略 | 否 | 编辑器播放循环起止帧区间；约束 `0 <= start < end <= 100000`。旧快照省略此字段，读取不强制补齐，由编辑器按分镜与关键帧范围推算显示 |
 | `timeline.markers[]` | array，≤ 200 | 是 | 按 `frame` 升序存储（服务端写入时排序） |
 | `markers[].id` | string，`smk_<21 位 nanoid>` | 是 | 客户端生成，场景内唯一，删除后不复用（同物件 ID 的规则） |
 | `markers[].name` | string ≤ 80 字符 | 是 | 可为空串；界面上为空时显示「分镜 N」（按帧序编号） |
 | `markers[].frame` | integer 0…100000 | 是 | **场景内不重复** |
 | `markers[].camera_object_id` | string，物件 ID 或 `""` | 是 | 写入时非空就必须指向修改后场景里 `kind = camera` 的物件；之后摄像机被删除不算违反契约，这个分镜视为「未绑定摄像机」，不能导出或回看，编辑器和助手工具都会提示 |
 
-`objects[].animation`：
+`scene.animation` 与 `objects[].animation` 共用通道结构：
 
 | 路径 | 类型 / 约束 | 必须 | 缺省 / 说明 |
 |---|---|---|---|
-| `objects[].animation` | object，键为通道路径 | 否 | 缺省 `{}`；没有通道时存储时去掉这个字段 |
+| `scene.animation` | object，键为场景级通道路径 | 否 | 缺省 `{}`；没有通道时存储时去掉这个字段 |
+| `objects[].animation` | object，键为物件级通道路径 | 否 | 缺省 `{}`；没有通道时存储时去掉这个字段 |
 | `animation.<path>.keys[]` | array，1…1000 项 | 是 | 帧号严格递增；没有关键帧的通道不存储 |
 | `keys[].frame` | integer 0…100000 | 是 | — |
-| `keys[].value` | 按路径的类型 | 是 | 约束与对应的基础值字段相同；四元数写入时长度与 1 的差 ≤ 1e-3，存储时归一化 |
-| `keys[].interp` | `"linear"` \| `"constant"` | 否 | 连续属性缺省 `linear`，离散属性只允许并缺省 `constant`；存储时补齐 |
+| `keys[].value` | 按路径的类型 | 是 | 约束与对应的基础值字段相同；四元数写入时长度与 1 的差 ≤ 1e-3，存储时归一化；颜色遵循既有 `^#[0-9a-fA-F]{6}$` 正则并原样存储（与基础颜色字段一致，不强制改写大小写，确保分镜隔离锚定历史场景时不改变其他分镜渲染指纹） |
+| `keys[].interp` | `"constant"` \| `"linear"` \| `"ease_in"` \| `"ease_out"` \| `"ease_in_out"` | 否 | 连续属性（`number`、`vector`、`quaternion`、`color`、`time_hhmm`）缺省 `linear`，离散属性只允许并缺省 `constant`；存储时补齐 |
 
-可动画的路径（白名单；以后的灯光和环境属性经 Epic 修订加入）：
+可动画的路径白名单（唯一真源 `backend/internal/creativescene/channels.json`，经 `make generate` 同步至前端）：
 
-| 路径 | 物件 | 值 | 类别 | 所在单元 |
-|---|---|---|---|---|
-| `transform.position` | 全部 | `[x, y, z]`，同 `transform.position` | 连续 | `object:<id>` |
-| `transform.rotation` | 全部 | `[x, y, z, w]` 单位四元数 | 连续（球面插值） | `object:<id>` |
-| `transform.scale` | 全部 | `[x, y, z]`，同 `transform.scale` | 连续 | `object:<id>` |
-| `visible` | 全部 | boolean | 离散 | `object:<id>` |
-| `camera.focal_mm` | `camera` | 同 `objects[].camera` | 连续 | `object:<id>:content` |
-| `camera.f_stop`、`camera.focus` | `camera` | 同上 | 连续 | `object:<id>:content` |
-| `camera.exposure_compensation`、`camera.iso`、`camera.shutter_s` | `camera` | 同 `data: 摄像机曝光` | 连续 | `object:<id>:content` |
-| `camera.sensor_mm`、`camera.aspect`、`camera.depth_of_field`、`camera.focus_object_id`、`camera.exposure_mode` | `camera` | 同上 | 离散 | `object:<id>:content` |
-| `pose.<标准骨骼名>.rotation` | `model_instance`，模型有人形映射 | `[x, y, z, w]` 单位四元数，同 `objects[].pose`（scene-pose-system 子项 4） | 连续（球面插值） | `object:<id>:content` |
-| `pose.hips.position` | 同上 | `[x, y, z]` 米，同 `objects[].pose` 的 `hips.position` | 连续 | `object:<id>:content` |
-| `pose.node:<节点下标>.rotation` | `model_instance`，模型带骨架 | 单位四元数，同 `objects[].pose` | 连续（球面插值） | `object:<id>:content` |
+**场景级通道（`scene.animation`）**：
 
-- 路径不在白名单里，或者与物件的 `kind` 不符（例如方块写 `camera.focal_mm`），返回 400 并指出路径。
-- `camera.focus_object_id` 的关键帧值按基础值的规则校验：写入时非空就必须指向修改后场景里的 `primitive`、`model_instance` 或 `group`，且不是摄像机自己。
-- `near`、`far`、`label` 和物件的名称、锁定、父级、顺序、模型、材质槽都不能打关键帧（Epic design 不变量 P4）。
-- **骨骼通道**（scene-pose-system 子项 4）：
-  - 基础值是 `objects[].pose` 里这根骨骼的同名字段（`data: 场景文档`「姿态」）；没有这一项时为单位四元数或零位移，也就是静止姿势。
-  - 路径里的骨骼按 `objects[].pose` 的键规则校验：标准骨骼名要求模型有人形映射（不要求这根骨骼在映射里），`node:<下标>` 要求下标是模型骨架摘要里的关节，`position` 只在 `hips` 上。
-  - 关键帧的值按 `objects[].pose` 的规则存储：四元数归一化后保留 6 位小数，位移保留 5 位小数；四元数不统一 w 的符号（修订 v10）。
-  - 实例换模型后，通道与 `objects[].pose` 一样要和新模型兼容；不兼容的由换模型的操作按调用方的要求去掉（`drop_incompatible_pose`，`api: 场景时间线命令`「交互规则」）。
+| 路径 | 适用条件 | 值与采样类别 | 所在单元 |
+|---|---|---|---|
+| `environment.sky.sun_elevation_deg` | `sky.kind` 为 `procedural` 或 `physical` | number −10…90（`number`） | `environment` |
+| `environment.sky.sun_azimuth_deg` | `sky.kind` 为 `procedural` 或 `physical` | number 0…360（`number`） | `environment` |
+| `environment.sky.local_time` | `sky.kind = physical` | `"HH:MM"` 00:00…23:59（`time_hhmm`） | `environment` |
+| `environment.ambient.color` | 全部天空类型（`physical` 下保存但不生效） | `#rrggbb`（`color`） | `environment` |
+| `environment.ambient.intensity` | 全部天空类型（`physical` 下保存但不生效） | number 0…10（`number`） | `environment` |
+| `environment.fog.color` | `environment.fog != null` | `#rrggbb`（`color`） | `environment` |
+| `environment.fog.near` | `environment.fog != null` | number `> 0` 且有限（`number`） | `environment` |
+| `environment.fog.far` | `environment.fog != null` | number `> 0` 且有限（`number`；求值若 `far <= near` 钳位 `near + 0.001`） | `environment` |
+| `render.exposure_ev` | 全部天空类型（`physical` 下保存但不生效） | number −10…10（`number`） | `render` |
+| `render.exposure_ev100` | 全部天空类型（非 `physical` 下保存但不生效） | number −10…20（`number`） | `render` |
+| `render.exposure_compensation` | 全部天空类型（非 `physical` 下保存但不生效） | number −5…5（`number`） | `render` |
 
-### 分镜帧必有关键帧
-- **规则**（Epic design 不变量 P8）：一个属性只要有通道，它在每个分镜的帧上都必须有关键帧。分镜的画面因此只由关键帧决定，不受外推和插值影响；分镜之外的帧可以另有关键帧。
-- **检查时机**：服务端在每批命令应用后检查，不满足时整批拒绝（400）。检查范围如下：
-  - 本批写到的通道（`add_objects` 带的 `animation`，`update_objects` 的 `animation`）。
-  - 本批改了 `timeline.markers` 时，检查全部通道。
-  - `restore` 和 `restore_units` 不检查：恢复部分单元后可能出现缺口。
-- **缺口的处理**：求值仍按 `patterns: 关键帧求值` 进行，结果有定义。读取方要提示缺口：编辑器在时间线上标出缺口，助手的 `read_scene` 在结果里列出「通道 × 分镜」的缺口。之后对这条通道或分镜列表的写入，要连同补齐缺口一起提交。
-- **由调用方在同一批里写全的操作**（Epic design「编辑语义」S1–S6），服务端不隐式补帧：
-  - 首次创建通道（在任意一帧）：其他每个分镜的帧写修改前的值，基础值保持修改前的值。
-  - 新建分镜：每条通道在新帧写基础值。复制分镜：每条通道在新帧写被复制分镜的求值结果。
-  - 改分镜帧号：每条通道的关键帧随分镜挪到新帧。
-  - 删除分镜：删掉每条通道在这一帧的关键帧。
-  - 添加只属于当前分镜的物件：基础值 `visible = false`，`visible` 通道在当前分镜为 `true`，其他分镜为 `false`。
+**物件级通道（`objects[].animation`）**：
+
+| 路径 | 物件与适用条件 | 值与采样类别 | 所在单元 |
+|---|---|---|---|
+| `transform.position` | 全部 | `[x, y, z]`，同 `transform.position`（`vector`） | `object:<id>` |
+| `transform.rotation` | 全部 | `[x, y, z, w]` 单位四元数（`quaternion`） | `object:<id>` |
+| `transform.scale` | 全部 | `[x, y, z]`，同 `transform.scale`（`vector`） | `object:<id>` |
+| `visible` | 全部 | boolean（`discrete`） | `object:<id>` |
+| `camera.focal_mm`、`camera.f_stop`、`camera.focus` | `camera` | 同 `objects[].camera`（`number`） | `object:<id>:content` |
+| `camera.exposure_compensation`、`camera.iso`、`camera.shutter_s` | `camera` | 同 `data: 摄像机曝光`（`number`） | `object:<id>:content` |
+| `camera.sensor_mm`、`camera.aspect`、`camera.depth_of_field`、`camera.focus_object_id`、`camera.exposure_mode` | `camera` | 同上（`discrete`） | `object:<id>:content` |
+| `light.intensity` | `light`（全部灯光类型） | number `0…1000`；`light.type = area` 时 `0…100000`（`number`） | `object:<id>:content` |
+| `light.color` | `light`（全部灯光类型） | `#rrggbb`（`color`） | `object:<id>:content` |
+| `light.distance` | `light`，`type` 为 `point` 或 `spot` | number `≥ 0` 且有限（`number`） | `object:<id>:content` |
+| `light.angle` | `light`，`type = spot` | number `0 < angle ≤ π/2`（`number`） | `object:<id>:content` |
+| `light.penumbra` | `light`，`type = spot` | number `0…1`（`number`） | `object:<id>:content` |
+| `pose.<标准骨骼名>.rotation` | `model_instance`，模型有人形映射 | `[x, y, z, w]` 单位四元数，同 `objects[].pose`（`quaternion`） | `object:<id>:content` |
+| `pose.hips.position` | 同上 | `[x, y, z]` 米，同 `objects[].pose` 的 `hips.position`（`vector`） | `object:<id>:content` |
+| `pose.node:<节点下标>.rotation` | `model_instance`，模型带骨架 | 单位四元数，同 `objects[].pose`（`quaternion`） | `object:<id>:content` |
+
+- 路径不在白名单里、与 `scene` / 物件 `kind` 不符、与当前 `light.type` / `sky.kind` / `fog` 不兼容，或关键帧值越界，返回 400 并指出路径。
+- 切换 `light.type`、`sky.kind` 或关闭雾（`fog = null`）时，快照不得保留新状态下不兼容的通道；调用方须在同一次 `update_objects` / `set_environment` 操作里经 `animation.clear` 清除不兼容通道，否则返回 400。
+- `camera.focus_object_id` 的关键帧值按基础值规则校验：写入时非空须指向修改后场景里的 `primitive`、`model_instance` 或 `group`，且不是摄像机自己。
+- `near`、`far`、`label`、物件的名称/锁定/父级/顺序/模型/材质槽、以及未列入上表的场景设置不能打关键帧。
+- **骨骼通道**：基础值、校验、小数位（四元数保留 6 位且保留符号供最短弧 slerp、位移保留 5 位）与 `set_instance_model` 的 `drop_incompatible_pose` 规则不变。
+
+### 自由关键帧与分镜标记
+- **规则**（取代原不变量 P8）：通道只要有 `1…1000` 个帧号严格递增且值合法的关键帧即合法，**不再强制要求在每个分镜帧上都有直接关键帧**。任意帧均可自由插入、移动、复制、删除关键帧。
+- **求值与渲染**：每个分镜标记（`timeline.markers[]`）表示一个命名采样帧与绑定摄像机；渲染、渲染指纹、导出和助手按分镜读取统一调用 `EvaluateAt(scene, marker.frame)`（见 `patterns: 关键帧求值`）。即使通道在某分镜帧上无直接关键帧，其值也由前后关键帧插值或首尾端点钳位确定性得出。
+- **协作辅助语义（由客户端/助手层提供，服务端不强拦）**：
+  - **「只改当前分镜」隔离保护与并发读依赖**：助手 `edit_scene(shot=S)` 以及编辑器在分镜帧首次为无通道属性打帧（或开启自动关键帧在分镜帧写入）时，在写入目标帧的同时自动比对其他所有已命名分镜的求值结果，凡会被首尾外推或区间插值波及的其他分镜帧自动同批锚定其修改前的求值结果，确保其他分镜画面与渲染指纹 100% 不变；此类分镜隔离写入携带 `animation.marker_id` 并在 `expected` 中附带计算时的 `timeline` 修订号作为**只读依赖**，防止并发挪镜/增删分镜导致关键帧落到过期帧号（见 `api: 场景时间线命令`）；
+  - **「自由过渡」编辑**：摄影师在摄影表自由插/删/挪帧、在非分镜帧打帧或助手按自由帧号写过渡动画时，不自动补锚点、不携带 `marker_id`、仅校验被写属性自身单元；若通道在某分镜帧上无直接关键帧，编辑器时间线仅呈现温和的插值点标记，不报错、不阻拦写入；
+  - **分镜增删改与联动挪镜**：编辑器与助手在新建/复制/删除分镜或联动挪动分镜（`linkKeys = true` / `update_shot`）时，仅搬移或删除**源分镜帧上已存在的直接关键帧**（搬移到目标帧时若目标帧该通道已有自由关键帧，则由被搬移的分镜关键帧替换）；源分镜帧上没有直接关键帧的纯插值通道**不补造关键帧**，在新帧位置按求值规则自然重新采样（并保留目标帧该通道原有自由关键帧）。非联动挪动分镜（`linkKeys = false`）仅修改 `marker.frame`，不改动任何关键帧。
 
 ### 单元
-- 新增单元 `timeline`，存 `scene.timeline` 的全部内容。
-- 通道不新增单元，归入它的属性原来所在的单元：
-  - 摆放类路径（`transform.*`、`visible`）在 `object:<id>`。
-  - 摄像机路径在 `object:<id>:content`。
-  - 改通道与改同一属性的基础值按同一单元做并发控制。
-  - 这样每个物件仍然只占两个单元，单元总数（上限 4096）只多一个 `timeline`。
+- `timeline` 单元存 `scene.timeline` 的全部内容（含 `fps`、`range`、`markers`）。
+- 通道不新增单元，归入对应基础属性所在单元：
+  - 场景级 `environment.*` 路径归入 `environment` 单元；
+  - 场景级 `render.*` 路径归入 `render` 单元；
+  - 物件摆放类路径（`transform.*`、`visible`）归入 `object:<id>`；
+  - 物件内容类路径（`camera.*`、`light.*`、`pose.*`）归入 `object:<id>:content`。
+- 改通道与改同一属性的基础值在同一单元做并发控制；单元总数（上限 4096）保持不变。
 
 ### 客户端任务的分镜字段
-`data: 场景客户端任务` 的现有请求外形不变，增加以下可选字段。本节定义它们，那一节的修改由 `creative-mcp-server` 的子项负责，两边不互相改写正文：
-
-- `render_view`：
-  - 新增第四种选择方式 `{marker_id}`：按这个分镜的帧求值，用它绑定的摄像机渲染，画幅取这台摄像机在这一帧的 `aspect`。
-  - 分镜不存在或未绑定摄像机时，工具直接返回错误、不建任务。
-  - `depth_of_field = true` 可以与 `marker_id` 一起用，条件是这台摄像机在这一帧求值后 `depth_of_field` 为 `true`。
-  - 其他三种方式（`camera_object_id`、`viewpoint`、`preset`）增加可选的 `frame`（integer 0…100000，缺省 0），按这一帧求值。
-- `export_shots`：
-  - 新增 `marker_ids`（数组，不重复，与 `camera_object_ids` 二选一）。
-  - 工具没指定时：场景有分镜就取全部分镜（按帧序），没有分镜就照旧取全部摄像机。
-  - 有分镜未绑定摄像机时，工具直接返回错误、不建任务，并列出这些分镜。
-  - 结果的 `nodes[]` 增加 `marker_id`（按摄像机导出时为 null）。
+`render_view`（`marker_id`、`frame`）与 `export_shots`（`marker_ids`、`nodes[].marker_id`）的字段外形与规则保持不变，求值均走新版 `patterns: 关键帧求值`（包含场景级环境/曝光与灯光通道、5 档插值）。
 
 ### 访问模式与保证
-- **写**：按 `api: ADD 场景时间线命令` 的规则在文档行锁内校验并应用，与其他场景命令同一事务。由应用保证：
-  - 标记 ID 唯一、帧号不重复、摄像机引用合法。
-  - 通道路径在白名单内并与 `kind` 相符。
-  - 关键帧帧号严格递增，值合法。
-  - 分镜帧必有关键帧（检查范围见上）。
-  - 全场景关键帧总数 ≤ 20000（初始值，子项 1 实测后调整），快照仍 ≤ 512 KiB。骨骼通道不另设上限：三个人形角色、十五个分镜、每根标准骨骼都打关键帧时约 2500 个关键帧、140 KB（scene-pose-system 子项 4 验收时实测）。
-- **读**：读取场景时随快照原样返回；服务端解码时补齐 `timeline` 的缺省值和 `interp`。
+- **写**：按 `api: 场景时间线命令` 在文档行锁内校验并应用，与其他场景命令同一事务。由应用保证：
+  - 标记 ID 唯一、帧号不重复、摄像机引用合法；`range`（如提供）满足 `0 <= start < end <= 100000`。
+  - 通道路径在白名单内，并与 `scene` / 物件 `kind` / 当前 `light.type` / `sky.kind` / `fog` 状态兼容。
+  - 关键帧帧号严格递增、插值枚举合法、值域合法。
+  - 全场景关键帧总数（`scene.animation` 与 `objects[].animation` 合计）≤ 20000，快照仍 ≤ 512 KiB。
+- **读**：读取场景时随快照原样返回；服务端解码时补齐 `timeline` 缺省值与各通道关键帧缺省 `interp`。
 - **求值**：按 `patterns: 关键帧求值`。渲染指纹、导出放置和助手读取在服务端求值；编辑器和渲染端在浏览器里求值。
-- **删除**：删除物件时，它的通道随物件一起删除；被删的摄像机仍可能被分镜引用（见上）。
-- **恢复**：`restore` 和 `restore_units` 按单元恢复：`timeline` 单元恢复分镜标记；物件单元恢复时，这个单元里的通道一起恢复。
+- **删除**：删除物件时，它的通道随物件一起删除；被删的摄像机仍可能被分镜引用。
+- **恢复**：`restore` 和 `restore_units` 按单元恢复：`timeline` 单元恢复分镜标记与播放区间；`environment` 单元恢复环境及 `scene.animation` 中的 `environment.*` 通道；`render` 单元恢复渲染设置及 `scene.animation` 中的 `render.*` 通道；物件单元恢复时，该单元对应的通道一起恢复。
 
 ### 生命周期与演进
-- 不迁移：没有 `timeline` 和 `animation` 就是没有分镜、没有通道，求值结果就是现在的快照，画面和渲染指纹都不变。
-- 前后端同一版本上线：旧编辑器不认识这两个字段，`update_objects` 整体替换不会丢失它们（字段不在旧编辑器写的键里），但旧编辑器会按基础值显示有通道的物件，与新编辑器不一致。回滚到不认识它们的后端会读取失败，只做前向修复（同修订 v17）。
-- scene-pose-system 子项 4：白名单加入骨骼通道 `pose.*`。不迁移：已有场景没有骨骼通道。旧编辑器不认识这些路径，按基础值显示姿态，前后端同一版本上线，回滚只做前向修复。
+- 不迁移：无 `scene.animation`、`timeline.range`、仅含 `linear`/`constant` 的存量快照直接可读，求值结果、画面与渲染指纹完全不变。
+- 前后端同一版本上线：旧后端不认识 `scene.animation`、`timeline.range`、新增 `light.*` 路径和 `ease_*` 插值，写入后的修订仅做前向修复（与既有策略一致）。
 - 后续：
-  - `interp = "bezier"`（动画播放和曲线编辑时加）。
-  - 灯光、天空、雾的通道。
+  - `interp = "bezier"` 及曲线控制柄（Graph Editor 时扩展）；
+  - 材质参数动画通道；
   - 密集动画拆出快照存储。
 
 ## 角色卡

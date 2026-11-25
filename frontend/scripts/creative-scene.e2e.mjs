@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { Box3, Euler, Matrix4, PerspectiveCamera, Quaternion, Ray, Vector3 } from 'three'
-import { applyOps, clearPoses, unitChannels, withUnitChannels } from '../src/creative-scene/state/apply.ts'
+import { applyOps, applyPatch, clearPoses, sceneUnitChannels, unitChannels, withUnitChannels } from '../src/creative-scene/state/apply.ts'
 import { evaluateAt } from '../src/creative-scene/timeline/evaluate.ts'
 import { completeSky } from '../src/creative-scene/world/physicalSky.ts'
 import { documentAzimuth, sunVector } from '../src/creative-scene/world/astro.ts'
@@ -132,20 +132,10 @@ const canonical = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object
 const served = (scene) => {
   const out = structuredClone(scene)
   out.environment.sky = completeSky(out.environment.sky)
-  out.render = { ...out.render, transparent_background: out.render.transparent_background ?? false }
+  out.render = { exposure_ev100: 15, exposure_mode: 'ambient', exposure_compensation: 0, transparent_background: false, ...out.render }
   out.timeline ??= { fps: 24, markers: [] }
   return out
 }
-
-/** P8 (backend checkShotKeys): every channel keyed at every shot; the gaps as details.missing lists them. */
-const shotKeyGaps = (scene) =>
-  (scene.timeline?.markers ?? []).flatMap((m) =>
-    scene.objects.flatMap((o) =>
-      Object.entries(o.animation ?? {})
-        .filter(([, ch]) => !ch.keys.some((k) => k.frame === m.frame))
-        .map(([path]) => ({ object_id: o.id, path, marker_id: m.id, frame: m.frame })),
-    ),
-  )
 
 /** One scene document with revisions, conflict checks and trash. */
 class SceneServer {
@@ -485,6 +475,13 @@ class SceneServer {
     const { payload } = body
     const ops = payload.operations
     if (ops[0]?.op === 'restore') return this.restoreWhole(body, payload.expected_revision, ops[0].revision)
+    const guarded = ops.flatMap((op) => op.op === 'update_objects' ? op.updates.map((u) => u.animation) : [op.animation])
+      .filter((patch) => patch && Object.hasOwn(patch, 'marker_id'))
+    const invalid = (message) => [400, { error: { code: 'validation_failed', message } }]
+    if (guarded.some(({ marker_id }) => typeof marker_id !== 'string' || !/^smk_[A-Za-z0-9_-]{21}$/.test(marker_id)))
+      return invalid('分镜 ID 不合法')
+    if (guarded.length && (!Object.hasOwn(payload.expected, 'timeline') || ops.some((op) => op.op === 'set_timeline')))
+      return invalid('按分镜写入须校验时间线修订，且不能同时写入时间线')
     const conflicts = []
     for (const [unit, rev] of Object.entries(payload.expected)) {
       const current = this.unitRevs[unit] ?? null
@@ -493,6 +490,11 @@ class SceneServer {
     if (conflicts.length && process.env.SCENE_E2E_DEBUG) console.log('CONFLICT', JSON.stringify(payload), JSON.stringify(conflicts))
     if (conflicts.length)
       return [409, { error: { code: 'creative_document_conflict', message: '文档已被修改', details: { conflicts } } }]
+    for (const patch of guarded) {
+      const marker = this.scene.timeline?.markers.find((m) => m.id === patch.marker_id)
+      if (!marker || !patch.set?.some((key) => key.frame === marker.frame))
+        return invalid('按分镜写入须包含该分镜当前帧')
+    }
     const committed = this.commitModels(ops)
     if (committed.error) return committed.error
     const before = { title: this.title, scene: this.scene }
@@ -519,8 +521,6 @@ class SceneServer {
       }
       posesCleared.sort((a, b) => a.object_id.localeCompare(b.object_id) || a.key.localeCompare(b.key))
       after = clearPoses(after, posesCleared)
-      const missing = shotKeyGaps(after.scene)
-      if (missing.length) return [400, { error: { code: 'validation_failed', message: '分镜帧上缺关键帧', details: { missing } } }]
       this.title = after.title
       this.scene = after.scene
       changed = changedUnits({ ops: committed.ops }, before)
@@ -546,12 +546,16 @@ class SceneServer {
     assert.ok(source, `restore from unknown revision ${op.from_revision}`)
     let objects = structuredClone(this.scene.objects)
     let { environment, render } = this.scene
+    const sceneChannels = {}
     let timeline = this.scene.timeline ?? { fps: 24, markers: [] }
     let title = this.title
     for (const unit of op.units) {
       if (unit === 'meta') title = source.title
-      else if (unit === 'environment') environment = source.scene.environment
-      else if (unit === 'render') render = source.scene.render
+      else if (unit === 'environment' || unit === 'render') {
+        if (unit === 'environment') environment = source.scene.environment
+        else render = source.scene.render
+        sceneChannels[unit] = sceneUnitChannels(source.scene, unit)
+      }
       else if (unit === 'timeline') timeline = source.scene.timeline
       else if (unit.startsWith('object:')) {
         const id = unit.split(':')[1]
@@ -568,7 +572,7 @@ class SceneServer {
         }
       }
     }
-    return { title, scene: { ...this.scene, environment, render, timeline, objects } }
+    return applyPatch({ title, scene: { ...this.scene, environment, render, timeline, objects } }, { put: [], fields: {}, removed: [], sceneChannels })
   }
   restoreWhole(body, expected, revision) {
     if (expected !== String(this.revision))
@@ -14492,6 +14496,27 @@ async function moveX(page, n) {
   for (const key of ['KeyG', 'KeyX', `Digit${n}`, 'Enter']) await page.keyboard.press(key)
 }
 
+await check('timeline command stub rejects malformed marker IDs', () => {
+  const server = new SceneServer()
+  const marker = markerOf(1, 0)
+  timelineScene(server, [marker])
+  for (const marker_id of ['', null, 'smk_a', 'smk_01234567890123456789!']) {
+    const [status, body] = server.command({
+      operation_id: `invalid_marker_${marker_id}`,
+      payload: {
+        expected: { render: '1', timeline: '1' },
+        operations: [{
+          op: 'set_render',
+          animation: { marker_id, set: [{ path: 'render.exposure_ev', frame: 0, value: 1 }] },
+        }],
+      },
+    })
+    assert.equal(status, 400)
+    assert.equal(body.error.message, '分镜 ID 不合法')
+  }
+  assert.equal(server.revision, 1)
+})
+
 await check('timeline AC-1: three shots in frame order; a click goes to the shot through its camera; reopened the same', async () => {
   const server = new SceneServer()
   timelineScene(server)
@@ -14537,7 +14562,7 @@ await check('timeline AC-2: moved in shot 2 then I, or moved with 自动关键�
   }
 })
 
-await check('timeline AC-2b: I between two shots is accepted and leaves both shots as they were', async () => {
+await check('timeline AC-2b: I between two shots inserts only one free key', async () => {
   const server = new SceneServer()
   timelineScene(server, [markerOf(1, 0), markerOf(2, 10)])
   const { context, page, errors } = await open(server)
@@ -14547,11 +14572,58 @@ await check('timeline AC-2b: I between two shots is accepted and leaves both sho
   assert.match(await page.locator('.cc-scene-timeline-frame').textContent(), /第 5 帧/)
   await page.getByRole('treeitem', { name: /主体/ }).click()
   await command(page, server, () => page.keyboard.press('KeyI'), 'I at frame 5')
-  assert.deepEqual(server.object(subject).animation['transform.position'].keys.map((k) => k.frame), [0, 5, 10])
+  assert.deepEqual(server.object(subject).animation['transform.position'].keys.map((k) => k.frame), [5])
+  assert.equal(server.commands.at(-1).payload.expected.timeline, undefined)
   assert.deepEqual([0, 10].map((f) => xAt(server, subject, f)), [0, 0])
-  assert.match(await page.locator('.cc-scene-status').textContent(), /其他分镜也采用了这个值/)
   assert.deepEqual(errors, [])
   await context.close()
+})
+
+await check('timeline environment I and Alt+I with empty selection', async () => {
+  const server = new SceneServer()
+  const sun = 'environment.sky.sun_elevation_deg'
+  timelineScene(server, [markerOf(1, 0), markerOf(2, 30), markerOf(3, 60)])
+  const { context, page, errors } = await open(server)
+  try {
+    await page.getByRole('tab', { name: '环境', exact: true }).click()
+    assert.equal(await page.getByLabel('自动关键帧').isChecked(), false)
+    const height = page.getByRole('spinbutton', { name: '太阳高度（°）' })
+    const slider = page.getByRole('slider', { name: '太阳高度（°）' })
+    await goTo(page, '分镜 2')
+    await command(page, server, async () => {
+      await height.fill('12')
+      await height.press('Enter')
+    }, 'adjust the sun')
+    await command(page, server, () => slider.press('KeyI'), 'key from the environment slider')
+    const keyed = server.commands.at(-1)
+    assert.equal(keyed.payload.expected.timeline, '1')
+    assert.equal(keyed.payload.operations[0].animation.marker_id, markerOf(2, 30).id)
+    assert.deepEqual(keyed.receipt.changed_units, ['environment'])
+    assert.equal(server.unitRevs.timeline, '1')
+    assert.deepEqual(server.scene.animation[sun].keys.map((key) => key.value), [35, 12, 35])
+    for (const reload of [false, true]) {
+      if (reload) {
+        await page.reload()
+        await viewportReady(page)
+        await page.getByRole('tab', { name: '环境', exact: true }).click()
+      }
+      for (const [shot, value] of [['分镜 1', '35'], ['分镜 2', '12'], ['分镜 3', '35']]) {
+        await goTo(page, shot)
+        await waitFor(async () => (await height.inputValue()) === value, `${shot} sun height`)
+      }
+    }
+    await goTo(page, '分镜 2')
+    await command(page, server, () => slider.press('Alt+KeyI'), 'delete the shot key')
+    assert.deepEqual(server.scene.animation[sun].keys.map((key) => key.frame), [0, 60])
+    await height.fill('18')
+    await height.press('Enter')
+    await page.getByRole('button', { name: '物件', exact: true }).click()
+    await command(page, server, () => page.getByRole('menuitem', { name: /插入关键帧/ }).click(), 'key via the menu with an empty selection')
+    assert.deepEqual(server.scene.animation[sun].keys.map((key) => key.value), [35, 18, 35])
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
 })
 
 await check('timeline AC-3: a copy of shot 2 is shot 2 and changes on its own; a new shot takes the default state without another shot\'s card', async () => {

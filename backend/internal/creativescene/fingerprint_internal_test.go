@@ -1,9 +1,11 @@
 package creativescene
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -138,6 +140,134 @@ func payloadOf(sky, render, camera string) creativecontent.Payload {
 }
 
 const pinnedCamera = "sobj_000000000000000000001"
+
+func TestRotationAnchorKeepsReloadedFingerprint(t *testing.T) {
+	const path = "transform.rotation"
+	const protected, target = 19, 55
+	s := pinnedScene(t, `{"mode":"lit"}`)
+	s.Timeline.Markers = []Marker{marker(1, protected, pinnedCamera), marker(2, target, pinnedCamera)}
+	originalKeys := []Key{
+		key(0, `[0,0,0,1]`, interpLinear),
+		key(60, `[0,0,0.04198765308904786,0.9991181296463766]`, interpLinear),
+	}
+	s.Objects[0].Animation = map[string]Channel{path: {Keys: originalKeys}}
+	before := EvaluateAt(s, protected)
+	q := before.Objects[0].Transform.Rotation
+	if w := quat(q).normalize()[3]; w == q[3] || math.Float64bits(w) != math.Float64bits(q[3])+1 {
+		t.Fatalf("fixture must drift by one ULP in w on renormalization: %.17g → %.17g", q[3], w)
+	}
+
+	spec := lookupChannel(path)
+	base, err := baseValue(s.Objects[0], spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := mustJSON([]float64{0, 1, 0, 0})
+	anchors, err := isolateShotKeys(originalKeys, base, spec, s.Timeline.Markers, target, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(anchors) != 2 || anchors[0].Frame != protected || anchors[1].Frame != target {
+		t.Fatalf("want protected and target keys at %d and %d, got %+v", protected, target, anchors)
+	}
+	var patch animationPatch
+	for _, k := range anchors {
+		patch.Set = append(patch.Set, keyWrite{Path: path, Frame: k.Frame, Value: k.Value, Interp: k.Interp})
+	}
+	patch.apply(&s.Objects[0])
+	if err := Validate(s); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := encodeScene(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := decodeScene(encoded.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := EvaluateAt(reloaded, protected)
+	if got, want := mustJSON(after.Objects[0].Transform.Rotation), mustJSON(q); !bytes.Equal(got, want) {
+		t.Errorf("reloaded frame %d rotation = %s, want %s", protected, got, want)
+	}
+	for _, pass := range Passes {
+		want, okBefore := Fingerprint(before, pinnedCamera, pass)
+		got, okAfter := Fingerprint(after, pinnedCamera, pass)
+		if !okBefore || !okAfter || got != want {
+			t.Errorf("reloaded frame %d %s fingerprint = %q, want %q", protected, pass, got, want)
+		}
+	}
+	if got := mustJSON(EvaluateAt(reloaded, target).Objects[0].Transform.Rotation); !bytes.Equal(got, edit) {
+		t.Errorf("reloaded frame %d rotation = %s, want %s", target, got, edit)
+	}
+}
+
+func TestFingerprintIsolatedShotAnimation(t *testing.T) {
+	raw := payloadOf(proceduralSky, `{"mode":"lit"}`, `{}`)
+	raw.Scene = bytes.Replace(raw.Scene, []byte(`"type":"point","intensity":50`),
+		[]byte(`"type":"spot","intensity":50,"color":"#AABBCC","angle":0.7330382858376184`), 1)
+	base, err := decodeScene(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const first, second, third = 0, 30, 60
+	base.Timeline.Markers = []Marker{marker(1, first, pinnedCamera), marker(2, second, pinnedCamera), marker(3, third, pinnedCamera)}
+	anchors := func(before, after string) Channel {
+		return Channel{Keys: []Key{key(first, before, interpLinear), key(second, after, interpLinear), key(third, before, interpLinear)}}
+	}
+	for _, tc := range []struct {
+		name  string
+		light map[string]Channel
+		scene map[string]Channel
+	}{
+		{name: "historical light color", light: map[string]Channel{
+			"light.color": anchors(`"#AABBCC"`, `"#ffd29b"`),
+		}},
+		{name: "spot angle", light: map[string]Channel{
+			"light.angle": anchors("0.7330382858376184", "1.0471975511965976"),
+		}},
+		{name: "sun elevation", scene: map[string]Channel{
+			"environment.sky.sun_elevation_deg": anchors("35", "12"),
+		}},
+		{name: "render exposure", scene: map[string]Channel{
+			"render.exposure_ev": anchors("0", "2"),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edited := base
+			edited.Objects = slices.Clone(base.Objects)
+			edited.Objects[1].Animation = tc.light
+			edited.Animation = tc.scene
+			if err := Validate(edited); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := encodeScene(edited)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := decodeScene(stored.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []int{first, second, third} {
+				before, after := EvaluateAt(base, f), EvaluateAt(reloaded, f)
+				if f != second {
+					if *after.Objects[1].Light.Color != "#AABBCC" || !bytes.Equal(sceneJSON(t, before), sceneJSON(t, after)) {
+						t.Errorf("evaluated scene changed at frame %d", f)
+					}
+				}
+				for _, pass := range Passes {
+					a, okA := Fingerprint(before, pinnedCamera, pass)
+					b, okB := Fingerprint(after, pinnedCamera, pass)
+					wantChange := f == second && pass == PassLit
+					if !okA || !okB || (a != b) != wantChange {
+						t.Errorf("frame %d, %s: %s to %s, want change %v", f, pass, a, b, wantChange)
+					}
+				}
+			}
+		})
+	}
+}
 
 // The fingerprints of pinnedScene at exposure 0 on the workbench. beforeW1
 // were taken before W1 (scene-display-look) gave clay the fixed studio light

@@ -1,7 +1,7 @@
 import { ApiError } from '../../api/transport.ts'
 import type { components } from '../../api/schema'
 import type { Generated, Upload, UploadProgress } from '../../creative-canvas/editor/media.ts'
-import type { Scene, SceneDocument } from '../api.ts'
+import type { EvaluatedScene, SceneDocument } from '../api.ts'
 import { DeviceLostError, ShotTimeout } from '../render/gpu.ts'
 import { TraceNotReady } from '../render/trace/base.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
@@ -88,7 +88,7 @@ const uploadConcurrency = 2
  * share one mounted scene and its acceleration structures, two cameras at
  * one moment for instance.
  */
-export function shotSceneKey(scene: Scene): string {
+export function shotSceneKey(scene: EvaluatedScene): string {
   const { resolution: _, ...render } = scene.render
   const byID = new Map(scene.objects.map((o) => [o.id, o]))
   const carrying = new Set<string>()
@@ -102,11 +102,11 @@ export function shotSceneKey(scene: Scene): string {
 }
 
 /** One picture's subject: a camera at frame 0, or a shot at its frame through its camera. */
-type Target = { id: string; label: string; camera: string; marker?: string; scene: Scene; key: string; framing: Framing }
+type Target = { id: string; label: string; camera: string; marker?: string; scene: EvaluatedScene; key: string; framing: Framing }
 
 /** The plan's targets, in its order; the reason when one cannot be drawn. */
 function targetsOf(doc: SceneDocument, plan: ExportPlan, longSide: number): Target[] | { error: string } {
-  const evaluated = new Map<number, { scene: Scene; key: string }>()
+  const evaluated = new Map<number, { scene: EvaluatedScene; key: string }>()
   const at = (frame: number) => {
     let e = evaluated.get(frame)
     if (!e) {
@@ -139,10 +139,12 @@ function targetsOf(doc: SceneDocument, plan: ExportPlan, longSide: number): Targ
   return out
 }
 
+type RenderDocument = Omit<SceneDocument, 'scene'> & { scene: EvaluatedScene }
+
 export type RenderDeps = {
   read(documentID: string): Promise<SceneDocument>
-  loadModels(doc: SceneDocument): Promise<void>
-  open(doc: SceneDocument, look: Look): Promise<Shooter>
+  loadModels(doc: RenderDocument): Promise<void>
+  open(doc: RenderDocument, look: Look): Promise<Shooter>
   now?(): number
   /** Resolves after ms; a timer by default. */
   sleep?(ms: number): Promise<void>

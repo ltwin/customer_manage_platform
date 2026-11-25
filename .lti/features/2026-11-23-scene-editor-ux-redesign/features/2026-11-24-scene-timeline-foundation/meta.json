@@ -1,6 +1,6 @@
 {
   "uid": "934001a0-842f-406c-8de0-9e22fca73ac7",
-  "revision": 4,
+  "revision": 9,
   "id": "scene-timeline-foundation",
   "kind": "feature",
   "assurance": "governed",
@@ -27,9 +27,9 @@
       "api:场景时间线命令"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-11-24T08:50:58.903Z",
-  "updatedAt": "2026-11-24T11:24:50.157Z",
+  "updatedAt": "2026-11-25T03:21:21.547Z",
   "risk": {
     "factors": [
       "concurrency",
@@ -50,8 +50,189 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "9b51306d0805c891e4438027a775801e73b76ad9",
+    "at": "2026-11-24T11:25:54.217Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "1d83ab71f44f8920f97b46107773ab8109d9b265253291ce5dfc760a5add8056"
+    },
+    "preExisting": [
+      ".lti/snapshots/1d83ab71f44f8920f97b46107773ab8109d9b265253291ce5dfc760a5add8056.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-11-24T13:26:01.008Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-5f1a2d90f265",
+            "status": "verified",
+            "evidence": "Go TestTimeline* / TestCreativeSceneDocumentHTTP (httpapi) + TS creative-scene-timeline-keys.test.ts / creative-scene-timeline-editing.test.ts 验证单帧写入、分镜帧 Alt+I 自由删键、第 5 帧非分镜帧单键落盘（0f/10f 外推取新值）、联动挪动纯插值分镜不补键并保留目标帧自由键、越界与 1000/20000 键上限 400/413，且全仓零残留 ShotKeysError/CreativeShotKeysDetails。"
+          },
+          {
+            "criterionId": "AC-112c379e8fcc",
+            "status": "verified",
+            "evidence": "Go TestAssistantIsolatesShotLightingAndEnvironment / TestAssistantRejectsGlobalFieldChangesAtShot / TestFingerprintIsolatedShotAnimation (-race -count=2) + TS creative-scene-timeline-keys.test.ts / creative-scene-timeline-editing.test.ts 验证三镜聚光 42°/60°/42°、历史 #AABBCC 保留原样且第 1/3 镜 EvaluateAt 与 Fingerprint 逐字节不变、带 shot 混写 cast_shadow/sky.kind/render.engine/remove_objects 整批 400 拒绝、空选区停「环境」页签关自动关键帧调太阳高度按 I → 切镜重载三镜为 35°/12°/35°。"
+          },
+          {
+            "criterionId": "AC-42d98fe73711",
+            "status": "verified",
+            "evidence": "Go TestKeyframeVectors / BenchmarkEvaluateAtLimits (0.178–0.277 ms/op < 5 ms) + TS creative-scene-timeline.test.ts 均逐项通过新版 keyframe_eval.json（含 5 档缓动、color #AABBCC 保留与插值小写、time_hhmm、4 组 scene_cases 与 fog.far <= fog.near 钳位 near+0.001），显式断言剥离 timeline/scene.animation/objects[].animation 且不改输入；make generate-check 零漂移。"
+          },
+          {
+            "criterionId": "AC-17cd2bb29015",
+            "status": "verified",
+            "evidence": "Go TestTimelineRejects* / TestTimeline* + TS creative-scene-timeline-editing.test.ts 验证点光写 light.angle、聚光 1480 越界、天空/无雾不兼容通道及切换 light.type/sky.kind/关雾未同批 animation.clear 返回 400，同批 clear（含前端 routeEdit 自动附带清理）单次原子成功。"
+          },
+          {
+            "criterionId": "AC-8503e2e17dcc",
+            "status": "verified",
+            "evidence": "Go TestTimelineCommandMarkerUnits / TestCreativeSceneDocumentHTTP / TestRestoreSceneAnimation / TestRunChanges + TS creative-scene-timeline-state.test.ts 验证 marker_id 只读依赖在 timeline 过期时返 409、Tab A 自动重读重算到 40f 且 changed_units/RunChanges 不含 timeline 且 unit_revs.timeline 不推进、删镜走冲突提示、自由帧不受影响；set_timeline.range 读写与 null 清除；restore_units 与 UndoStack 仅回退 environment 而不影响 render.* 通道；实际改 timeline 时 RunChanges 返回「时间线」。"
+          },
+          {
+            "criterionId": "AC-f4945e13577b",
+            "status": "verified",
+            "evidence": "Go TestAssistantWritesFreeTransitions / TestTimelineDecode* / TestEvaluationKeepsOldFingerprints / TestFingerprintIsolatedShotAnimation 验证助手不带 shot 写 5 档缓动自由过渡、改已动画基础值被拒、以及不含 scene.animation/timeline.range 或含历史大写 #AABBCC 的存量旧快照读取、求值与既有指纹 100% 不变。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "全部 10/10 任务完成并通过分层门禁：make generate-check 零漂移；make check-go 通过 httpapi(36s)、creativescene(45s)、creativeagent(147s) 三包零 lint 告警且 creativescene -race -count=2 全绿(22.7s)；前端 npm run lint 零错误、tsc -b && vite build 通过(1.48s)、时间线相关 54/54 及全仓 1219/1219 单测全绿（注：unrelated creative-scene-maps.test.ts 10 项断言均在 30ms 内通过但存在既有 120s fetchTimeoutMs 等待未等待退出；Playwright e2e 按 AGENTS.md 需真实运行环境未执行，语法校验通过）。53 个改动文件全部落在设计挂载点内（unplanned=0），全仓废弃 P8 符号零残留，契约与 Living Spec 均匹配。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "a7d1cfa7af4f14738766380d391c02739bc7581d696ba8a0fa4c5172333b5ef1"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-11-25T02:26:40.170Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-5f1a2d90f265",
+            "status": "verified",
+            "evidence": "Go TestTimeline* / TestAssistant* / TestCreativeSceneDocumentHTTP (httpapi) + TS creative-scene-timeline-keys.test.ts / creative-scene-timeline-editing.test.ts 验证单帧写入、分镜帧 Alt+I 自由删键、第 5 帧非分镜帧单键落盘（0f/10f 外推取新值）、联动挪动纯插值分镜不补键并保留目标帧自由键、复制/新建分镜保护源镜与既有插值分镜（0f=0/100f=10，15f 复制到 25f 后 15f 保持 1.5 且指纹不变）、越界与 1000/20000 键上限 400/413，且全仓零残留 ShotKeysError/CreativeShotKeysDetails。"
+          },
+          {
+            "criterionId": "AC-112c379e8fcc",
+            "status": "verified",
+            "evidence": "Go TestAssistantIsolatesShotLightingAndEnvironment / TestAssistantRejectsGlobalFieldChangesAtShot / TestFingerprintIsolatedShotAnimation / TestRotationAnchorKeepsReloadedFingerprint (-race -count=2) + TS creative-scene-timeline-keys.test.ts / creative-scene-timeline-editing.test.ts 验证三镜聚光 42°/60°/42°、历史 #AABBCC 保留原样、旋转补锚消除二次归一化 1 ULP 漂移且落盘重读后第 1/3 镜与 19f 渲染指纹逐字节不变；助手 only_in_shot 为全部分镜写显式可见性键并在挪镜/删镜/建镜/复制后严格只在目标分镜可见；环境编辑路由不把 clampFog 派生的 fog.far 写回全片（保持 10/20.001/10）；带 shot 混写全局字段或关雾态扁平 fog.color 均返回 400 无 panic；空选区停「环境」页签关自动关键帧调太阳高度按 I → 切镜重载三镜为 35°/12°/35°。"
+          },
+          {
+            "criterionId": "AC-42d98fe73711",
+            "status": "verified",
+            "evidence": "Go TestKeyframeVectors / BenchmarkEvaluateAtLimits (0.178–0.277 ms/op < 5 ms) + TS creative-scene-timeline.test.ts 均逐项通过新版 keyframe_eval.json（含 5 档缓动、color #AABBCC 保留与插值小写、time_hhmm、4 组 scene_cases 与 fog.far <= fog.near 钳位 near+0.001），显式断言剥离 timeline/scene.animation/objects[].animation 且不改输入；make generate-check 零漂移。"
+          },
+          {
+            "criterionId": "AC-17cd2bb29015",
+            "status": "verified",
+            "evidence": "Go TestTimelineRejects* / TestTimelineLightAnimationTypeSwitch + TS creative-scene-timeline-editing.test.ts 验证点光写 light.angle、聚光 1480 越界、天空/无雾不兼容通道（含助手 requiresFog 校验与空指针防线）及切换 light.type/sky.kind/关雾未同批 animation.clear 返回 400；切换灯型（如默认面光源 10000 cd/m² 切点光）前后端均同步按面积换算并限幅整条 light.intensity 关键帧轨（625 cd / 上限 1000 cd）且保留原 interp，单次原子成功。"
+          },
+          {
+            "criterionId": "AC-8503e2e17dcc",
+            "status": "verified",
+            "evidence": "Go TestTimelineMarkerReadDependency / TestCreativeSceneDocumentHTTP / TestRestoreSceneAnimation / TestRunChanges + TS creative-scene-timeline-state.test.ts 验证 marker_id 只读依赖在 timeline 过期时返 409、显式传空串或 null 的 marker_id 返回 400 不绕过 expected.timeline；Tab A 自动重读重算到 40f 且 changed_units/RunChanges 不含 timeline 且 unit_revs.timeline 不推进；属性冲突后手动「重新应用我的修改」从最新场景基础值重建受保护分镜并剥离过期基础值还原（4/7/4 而非 2/7/2），同时保留纯 timeline 自动重算对 autoKey=off+I 基线还原语义；删镜走冲突提示、自由帧不受影响；set_timeline.range 读写与 null 清除；restore_units 与 UndoStack 按单元隔离恢复。"
+          },
+          {
+            "criterionId": "AC-f4945e13577b",
+            "status": "verified",
+            "evidence": "Go TestAssistantWritesFreeTransitions / TestTimelineDecode* / TestEvaluationKeepsOldFingerprints / TestFingerprintIsolatedShotAnimation / TestRotationAnchorKeepsReloadedFingerprint 验证助手不带 shot 写 5 档缓动自由过渡、改已动画基础值被拒、以及不含 scene.animation/timeline.range 或含历史大写 #AABBCC 的存量旧快照读取、求值与既有指纹 100% 不变。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "全部 8 项独立代码审计问题（4 P1 + 4 P2）均已完成修复并补齐落盘重读渲染指纹与组合操作回归测试：复制/新建分镜隔离保护既有分镜、环境路由不回写派生 fog.far、属性冲突后手动重应用从最新场景基础值重建并剥离过期基础还原（同时保留纯 timeline 自动重算基线语义）、助手 only_in_shot 为全部分镜写显式可见性键、前后端切换灯型同步按面积换算并限幅 light.intensity 关键帧轨、消除四元数二次归一化 1 ULP 漂移并经 encode/decode 重读验证指纹不变、助手补齐 requiresFog/扁平键/空指针防线、animationPatch.marker_id 改指针严格拒绝空串与 null。全量受影响后端包（creativescene 65.4s、-race -count=2 28.2s、httpapi 35.4s、creativeagent 152.9s 全部 0 issues）、make generate-check 零漂移、前端 lint（0 errors）/ build / 1,228 项单测（含 63/63 时间线测试）均全绿。未覆盖项：与本变更无关的既有 creative-scene-maps.test.ts（10/10 断言 30ms 通过，因既有 images.ts 120s fetchTimeoutMs 退出缓慢）；creative-scene.e2e.mjs 仅做语法与桩校验；make check-merge 待主工作区合并时执行。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "2ac4d3dd4fc57fe8769f5797ca9005e2bfb192784dc399f1929bc9cefb2901e4"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-25T03:21:16.449Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-5f1a2d90f265",
+            "status": "verified",
+            "evidence": "Go TestTimeline* / TestAssistant* / TestCreativeSceneDocumentHTTP (httpapi) + TS creative-scene-timeline-keys.test.ts / creative-scene-timeline-editing.test.ts 验证单帧写入、分镜帧 Alt+I 自由删键、第 5 帧非分镜帧单键落盘（0f/10f 外推取新值）、联动挪动纯插值分镜不补键并保留目标帧自由键、复制/新建分镜保护源镜与既有插值分镜（0f=0/100f=10，15f 复制到 25f 后 15f 保持 1.5 且指纹不变）、越界与 1000/20000 键上限 400/413，且全仓零残留 ShotKeysError/CreativeShotKeysDetails。"
+          },
+          {
+            "criterionId": "AC-112c379e8fcc",
+            "status": "verified",
+            "evidence": "Go TestAssistantIsolatesShotLightingAndEnvironment / TestAssistantRejectsGlobalFieldChangesAtShot / TestFingerprintIsolatedShotAnimation / TestRotationAnchorKeepsReloadedFingerprint (-race -count=2) + TS creative-scene-timeline-keys.test.ts / creative-scene-timeline-editing.test.ts 验证三镜聚光 42°/60°/42°、历史 #AABBCC 保留原样、旋转补锚消除二次归一化 1 ULP 漂移且落盘重读后第 1/3 镜与 19f 渲染指纹逐字节不变；助手 only_in_shot 为全部分镜写显式可见性键并在挪镜/删镜/建镜/复制后严格只在目标分镜可见；环境编辑路由不把 clampFog 派生的 fog.far 写回全片（保持 10/20.001/10）；带 shot 混写全局字段或关雾态扁平 fog.color 均返回 400 无 panic；空选区停「环境」页签关自动关键帧调太阳高度按 I → 切镜重载三镜为 35°/12°/35°。"
+          },
+          {
+            "criterionId": "AC-42d98fe73711",
+            "status": "verified",
+            "evidence": "Go TestKeyframeVectors / BenchmarkEvaluateAtLimits (0.178–0.277 ms/op < 5 ms) + TS creative-scene-timeline.test.ts 均逐项通过新版 keyframe_eval.json（含 5 档缓动、color #AABBCC 保留与插值小写、time_hhmm、4 组 scene_cases 与 fog.far <= fog.near 钳位 near+0.001），显式断言剥离 timeline/scene.animation/objects[].animation 且不改输入；make generate-check 零漂移。"
+          },
+          {
+            "criterionId": "AC-17cd2bb29015",
+            "status": "verified",
+            "evidence": "Go TestTimelineRejects* / TestTimelineLightAnimationTypeSwitch + TS creative-scene-timeline-editing.test.ts 验证点光写 light.angle、聚光 1480 越界、天空/无雾不兼容通道（含助手 requiresFog 校验与空指针防线）及切换 light.type/sky.kind/关雾未同批 animation.clear 返回 400；切换灯型（如默认面光源 10000 cd/m² 切点光）前后端均同步按面积换算并限幅整条 light.intensity 关键帧轨（625 cd / 上限 1000 cd）且保留原 interp，单次原子成功。"
+          },
+          {
+            "criterionId": "AC-8503e2e17dcc",
+            "status": "verified",
+            "evidence": "Go TestTimelineMarkerReadDependency / TestCreativeSceneDocumentHTTP / TestRestoreSceneAnimation / TestRunChanges + TS creative-scene-timeline-state.test.ts 验证 marker_id 只读依赖在 timeline 过期时返 409、显式传空串或 null 的 marker_id 返回 400 不绕过 expected.timeline；Tab A 自动重读重算到 40f 且 changed_units/RunChanges 不含 timeline 且 unit_revs.timeline 不推进；属性冲突后手动「重新应用我的修改」从最新场景基础值重建受保护分镜并剥离过期基础值还原（4/7/4 而非 2/7/2），同时保留纯 timeline 自动重算对 autoKey=off+I 基线还原语义；删镜走冲突提示、自由帧不受影响；set_timeline.range 读写与 null 清除；restore_units 与 UndoStack 按单元隔离恢复。"
+          },
+          {
+            "criterionId": "AC-f4945e13577b",
+            "status": "verified",
+            "evidence": "Go TestAssistantWritesFreeTransitions / TestTimelineDecode* / TestEvaluationKeepsOldFingerprints / TestFingerprintIsolatedShotAnimation / TestRotationAnchorKeepsReloadedFingerprint 验证助手不带 shot 写 5 档缓动自由过渡、改已动画基础值被拒、以及不含 scene.animation/timeline.range 或含历史大写 #AABBCC 的存量旧快照读取、求值与既有指纹 100% 不变。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner 验收通过：复用第 2 轮技术验收快照（2ac4d3dd...），确认全部 6 条 AC 满足、8 项代码审计缺陷已修复并补齐落盘重读指纹与组合操作回归、全量受影响后端/前端与生成物门禁全绿，批准结案并合入 develop。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "2ac4d3dd4fc57fe8769f5797ca9005e2bfb192784dc399f1929bc9cefb2901e4"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-11-25T03:21:21.220Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

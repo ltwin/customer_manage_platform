@@ -49,13 +49,18 @@ func sceneEditOperation() *schema.ParameterInfo {
 	add["model"] = model
 	add["only_in_shot"] = boolean()
 	update["object_id"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "read_scene 返回的物件 ID"}
-	update["animation"] = object(map[string]*schema.ParameterInfo{"clear": array(str())})
+	animation := object(map[string]*schema.ParameterInfo{
+		"clear":  array(str()),
+		"delete": array(object(nil)),
+		"set":    array(object(nil)),
+	})
+	update["animation"] = animation
 
 	return object(map[string]*schema.ParameterInfo{
 		"op":      {Type: schema.String, Required: true, Enum: []string{"add_objects", "update_objects", "remove_objects", "reparent_objects", "set_environment", "set_render", "set_instance_model", "add_shot", "update_shot", "remove_shot", "revert_run"}},
 		"objects": array(object(add)), "updates": array(object(update)), "object_ids": array(str()),
 		"moves": array(object(nil)), "create_groups": array(object(nil)), "remove_groups": array(str()),
-		"environment": object(nil), "render": object(nil),
+		"environment": object(nil), "render": object(nil), "animation": animation,
 		"object_id": str(), "scope": str(), "model": model, "material_slots": object(nil),
 		"id": str(), "name": str(), "frame": {Type: schema.Integer}, "camera_object_id": str(), "copy_from": str(),
 		"run_id": str(),

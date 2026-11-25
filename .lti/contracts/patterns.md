@@ -176,18 +176,30 @@ export default function build({ params, THREE, lib, rng }) {
 ## 关键帧求值
 
 - 约定：
-  - 场景按帧求值只有一套规则，Go（`backend/internal/creativescene` 的求值器）与 TS（`frontend/src/creative-scene` 的求值器）各实现一份，两端跑同一份测试向量：`backend/internal/creativescene/testdata/keyframe_eval.json`，由 `make generate` 复制到前端，`make generate-check` 比对漂移。改规则时先改测试向量。
+  - 场景按帧求值只有一套规则，Go（`backend/internal/creativescene/evaluate.go`）与 TS（`frontend/src/creative-scene/timeline/evaluate.ts`）各实现一份，两端跑同一份测试向量：`backend/internal/creativescene/testdata/keyframe_eval.json`（由 `testdata/keyframe_eval_gen.py` 生成），由 `make generate` 复制到前端 `frontend/src/creative-scene/timeline/keyframe_eval.gen.json`，`make generate-check` 比对漂移。改规则时先改生成脚本与测试向量。
   - 帧号是非负整数。通道的关键帧按帧号严格递增。
-  - 帧在第一个关键帧之前时取第一个关键帧的值，在最后一个关键帧之后时取最后一个的值。
-  - 帧落在两个关键帧之间时，按左边关键帧的 `interp` 计算：
-    - `constant` 取左值。
-    - `linear`：数值和数组逐分量线性插值，t = (帧 − 左帧) / (右帧 − 左帧)；四元数在点积为负时先把右值取反（走最短路径），再做球面线性插值，结果归一化。两个四元数夹角小于 1e-6 弧度时退化为线性插值后归一化。
-  - 离散属性（布尔、枚举、字符串和 `aspect`、`sensor_mm`、`focus_object_id`）只允许 `constant`。
-  - 求值不改写快照：有通道的属性以求值结果为准，基础值保留但不参与这一帧。
-  - 求值结果的使用方：渲染、导出、渲染指纹、助手读取。不要在别处另写插值。
-- 为什么：服务端按求值结果算渲染指纹，编辑器按求值结果出图，两边差一点就会误报过时或导出与视口不一致。规则很小，与 manifest 算法一样在两端各实现一份，比在服务端引入 JS 运行时简单。
-- 不适用于：贝塞尔插值和曲线编辑（后续加 `interp = "bezier"` 时扩展本条）；蒙皮后的顶点不由求值器计算，求值器只给出骨骼通道的值。
-- 例子：子项 1 交付后补充求值器所在的文件和符号。
+  - 帧在第一个关键帧之前时取第一个关键帧的值，在最后一个关键帧之后时取最后一个的值；命中某关键帧帧号时直接取该关键帧的值。
+  - 帧落在两个相邻关键帧 `a`（左）与 `b`（右）之间时，按左边关键帧 `a.interp` 计算：
+    - 离散属性（`discrete`：布尔、枚举、字符串及 `aspect`、`sensor_mm`、`focus_object_id`）只允许 `constant`，直接取左值。
+    - `a.interp == "constant"` 直接取左值。
+    - 其余 4 档先计算线性进度 `t = (frame - a.frame) / (b.frame - a.frame)`（`0 < t < 1`），再映射缓动因子 `u`：
+      - `linear`：`u = t`
+      - `ease_in`：`u = t^3`
+      - `ease_out`：`u = 1 - (1 - t)^3`
+      - `ease_in_out`：`t < 0.5` 时 `u = 4 * t^3`，否则 `u = 1 - ((-2 * t + 2)^3) / 2`
+    - 按通道采样类型用 `u` 计算插值结果：
+      - `number` / `vector`：数值和数组逐分量线性插值 `a + (b - a) * u`。
+      - `quaternion`：点积为负时先把右值取反（走最短路径），再按 `u` 做球面线性插值并归一化；夹角小于 `1e-6` 弧度时退化为线性插值后归一化。
+      - `color`（`#rrggbb`）：解析左右关键帧颜色（大小写不敏感的 6 位十六进制 `#rrggbb`）为 sRGB 三通道整数 `[0, 255]`，每通道按 `clamp(floor(ca + (cb - ca) * u + 0.5), 0, 255)` 四舍五入并格式化为小写 `#rrggbb`；仅在两键之间插值时格式化为小写，命中关键帧、端点外推或 `constant` 保持时原样返回所存字符串（避免破坏既有大写十六进制颜色场景的渲染指纹）。
+      - `time_hhmm`（`"HH:MM"`，`00:00`…`23:59`）：换算为当日分钟整数 `m = hour * 60 + minute`（`0…1439`），按 `clamp(floor(ma + (mb - ma) * u + 0.5), 0, 1439)` 四舍五入并格式化回两位 `"HH:MM"`。
+  - 求值覆盖两层通道，且不改写输入快照：
+    - 场景级通道 `scene.animation`（`environment.*`、`render.*`）写回求值结果的 `scene.environment` / `scene.render`；求值后若 `environment.fog != null` 且 `fog.far <= fog.near`，确定性钳位 `fog.far = fog.near + 0.001`。
+    - 物件级通道 `objects[].animation` 写回对应物件的基础字段（骨骼通道写回 `pose` 后按 `data: 场景文档`「姿态」规范化）。
+    - 求值后的场景（Go `EvaluateAt` 与 TS `evaluateAt` 两端均如此）去掉 `timeline`、`scene.animation` 和各物件的 `animation`，基础值保留在原快照中但不参与该帧；前端面板从存储快照读取时间线元数据，共用测试向量直接比对完整求值输出并断言三处元数据均已剥离。
+  - 求值结果的使用方：渲染、导出、渲染指纹、助手按分镜读取。不要在别处另写插值。
+- 为什么：服务端按求值结果算渲染指纹，编辑器按求值结果播放与出图，两边差一点就会误报过时或导出与视口不一致。规则很小，在 Go 与 TS 各实现一份并用共用测试向量锁死，比引入跨端运行时简单可靠；颜色采用 sRGB 逐通道整数四舍五入、时刻采用分钟四舍五入，避免跨平台 `pow` 浮点尾数引发的 1 LSB 指纹漂移。
+- 不适用于：手调贝塞尔控制柄和曲线编辑（后续加 `interp = "bezier"` 时扩展本条）；蒙皮后的顶点不由求值器计算，求值器只给出骨骼通道的值。
+- 例子：`backend/internal/creativescene/evaluate.go`（`EvaluateAt` / `sampleKeys`）与 `frontend/src/creative-scene/timeline/evaluate.ts`（`evaluateAt` / `sampleKeys`），测试向量在 `backend/internal/creativescene/testdata/keyframe_eval.json`。
 
 ## 角色卡展开为生成参考
 

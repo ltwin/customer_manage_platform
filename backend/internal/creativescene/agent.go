@@ -409,6 +409,7 @@ type SceneRead struct {
 	Revision    int64       `json:"revision"`
 	Environment Environment `json:"environment"`
 	Render      Render      `json:"render"`
+	Animated    []string    `json:"animated,omitempty"`
 	// Sun and Moon are where a physical sky placed by location puts the sun
 	// and the moon (sun.go, moon.go).
 	Sun                   *SunReport        `json:"sun,omitempty"`
@@ -422,18 +423,16 @@ type SceneRead struct {
 	CodeOmitted           []string          `json:"code_omitted,omitempty"`
 	ChangesSinceLastWrite *ChangeSummary    `json:"changes_since_last_write"`
 	Note                  string            `json:"note,omitempty"`
-	// Timeline lists the shots, AtShot is the shot the objects are read at,
-	// and ShotKeyGaps are keyed properties missing a key at some shot (P8),
-	// which the next write to them or to the shots must fill.
-	Timeline    *TimelineView `json:"timeline,omitempty"`
-	AtShot      string        `json:"at_shot,omitempty"`
-	ShotKeyGaps []ShotKeyGap  `json:"shot_key_gaps,omitempty"`
+	// Timeline lists the shots and AtShot is the shot the objects are read at.
+	Timeline *TimelineView `json:"timeline,omitempty"`
+	AtShot   string        `json:"at_shot,omitempty"`
 }
 
-// TimelineView is the shots as the assistant reads them, in frame order.
+// TimelineView lists the shots in frame order and the optional playback range.
 type TimelineView struct {
-	Shots []ShotView `json:"shots"`
-	Note  string     `json:"note"`
+	Shots []ShotView  `json:"shots"`
+	Range *FrameRange `json:"range,omitempty"`
+	Note  string      `json:"note"`
 }
 
 // ShotView is one shot; CameraName is empty when it has no camera to shoot
@@ -468,7 +467,7 @@ type ObjectView struct {
 	// Pose is a model instance's pose (data: 场景文档「姿态」): the base pose,
 	// or at a shot the pose the shot shows, as the scene read is evaluated.
 	Pose Pose `json:"pose,omitempty"`
-	// Animated are the properties keyed by shot (data: 场景时间线).
+	// Animated lists the properties with keyframes (data: 场景时间线).
 	Animated []string `json:"animated,omitempty"`
 }
 
@@ -593,14 +592,14 @@ func sceneAtShot(s Scene, shot string) (Scene, error) {
 	return EvaluateAt(s, s.Timeline.Markers[i].Frame), nil
 }
 
-// timelineView is s's shots, nil when it has none.
+// timelineView describes the timeline when a shot or playback range exists.
 func timelineView(s Scene) *TimelineView {
-	if len(s.Timeline.Markers) == 0 {
+	if s.Timeline == nil || len(s.Timeline.Markers) == 0 && s.Timeline.Range == nil {
 		return nil
 	}
 	idx := indexObjects(s.Objects)
-	v := &TimelineView{Shots: make([]ShotView, 0, len(s.Timeline.Markers)),
-		Note: "每个分镜是时间线上的一帧，从它绑定的摄像机拍。animated 里的属性按分镜记了关键帧：不带 shot 读到的是默认状态（新建分镜取它），带 shot 读那个分镜的样子；写这些属性要带 shot。"}
+	v := &TimelineView{Shots: make([]ShotView, 0, len(s.Timeline.Markers)), Range: s.Timeline.Range,
+		Note: "每个分镜是时间线上的一帧，从绑定的摄像机拍。animated 列出有关键帧的物件（含灯光）、环境和曝光属性。带 shot 读取该分镜，省略则读取基础值。带 shot 的编辑保护其他分镜，自由过渡用不带 shot 的 animation 按帧写入。"}
 	for i, m := range s.Timeline.Markers {
 		sv := ShotView{ID: m.ID, Name: markerTitle(*s.Timeline, i), Frame: m.Frame, CameraObjectID: m.CameraObjectID}
 		if j, ok := idx[m.CameraObjectID]; ok && s.Objects[j].Kind == KindCamera {
@@ -646,7 +645,7 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	}
 	out := SceneRead{DocumentID: in.DocumentID, Title: cur.Title, Revision: cur.Revision,
 		Environment: scene.Environment, Render: scene.Render, Sun: sunReport(scene.Environment.Sky), Moon: moonReport(scene.Environment.Sky), ObjectCount: len(scene.Objects), Objects: []ObjectView{},
-		Timeline: timelineView(stored), AtShot: in.Shot, ShotKeyGaps: shotKeyGaps(stored, shotScope{all: true}, maxGapsReported)}
+		Animated: slices.Sorted(maps.Keys(stored.Animation)), Timeline: timelineView(stored), AtShot: in.Shot}
 	listed := scene.Objects
 	if len(in.ObjectIDs) > 0 {
 		idx := indexObjects(scene.Objects)
@@ -914,6 +913,8 @@ func describeConflict(ctx context.Context, tx store.TxAccountScope, cur creative
 				e.Current = now.Environment
 			case unitRender:
 				e.Current = now.Render
+			case unitTimeline:
+				e.Current = timelineView(now)
 			case creativedocument.MetaUnit:
 				e.Current = cur.Title
 			}
@@ -1030,7 +1031,13 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 		if why, ok := opsNotForTheAssistant[head.Op]; ok {
 			return nil, invalid("第 %d 个操作 %s 不可用：%s", i+1, head.Op, why)
 		}
-		if head.Op == "set_environment" && head.Environment != nil && head.Environment.Sky.Kind == "hdri" {
+		if in.Shot != "" {
+			switch head.Op {
+			case "remove_objects", "reparent_objects", "set_instance_model", "derive_model", "revert_run":
+				return nil, invalid("%s 是全局操作，影响全部分镜，请不带 shot 单独提交", head.Op)
+			}
+		}
+		if in.Shot == "" && head.Op == "set_environment" && head.Environment != nil && head.Environment.Sky.Kind == "hdri" {
 			return nil, invalid("第 %d 个操作：暂无内置 HDRI，请用程序化天空（procedural）、物理天空（physical）或纯色（color）", i+1)
 		}
 		if slices.Contains(opsOnTheObjectList, head.Op) {
@@ -1074,6 +1081,11 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	// shot shows it.
 	shown, err := sceneAtShot(scene, in.Shot)
 	if err != nil {
+		// A shot deleted since the baseline is also a timeline conflict.
+		conflict, baselineErr := checkBaseline(ctx, tx, cur, in.BasedOn, in.RunID, []string{unitTimeline})
+		if baselineErr != nil || conflict != nil {
+			return conflict, baselineErr
+		}
 		return nil, err
 	}
 	var addedObjects []string
@@ -1088,7 +1100,7 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	}
 	// Before the baseline check, so it covers every unit the keys touch.
 	var added []string
-	if in.Operations, added, err = expandShots(in.Operations, scene, in.Shot); err != nil {
+	if in.Operations, added, err = expandShots(in.Operations, scene, shown, in.Shot); err != nil {
 		return nil, err
 	}
 	if in.Operations, err = completeAgentTransforms(in.Operations, scene); err != nil {
@@ -1098,13 +1110,25 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 		return nil, err
 	}
 	actor := creativedocument.Actor{Kind: "agent", RunID: &in.RunID}
-	touched, err := sceneType{}.Touched(ctx, tx, cur, actor, in.Operations)
-	if err != nil {
-		return nil, err
+	var touched []string
+	if len(in.Operations) > 0 {
+		touched, err = sceneType{}.Touched(ctx, tx, cur, actor, in.Operations)
+		if err != nil {
+			return nil, err
+		}
 	}
-	conflict, err := checkBaseline(ctx, tx, cur, in.BasedOn, in.RunID, touched)
+	baselineUnits := touched
+	if in.Shot != "" && !slices.Contains(touched, unitTimeline) {
+		// only_in_shot embeds visibility keys in add_objects, which has no
+		// animation patch to declare this dependency.
+		baselineUnits = append(slices.Clone(touched), unitTimeline)
+	}
+	conflict, err := checkBaseline(ctx, tx, cur, in.BasedOn, in.RunID, baselineUnits)
 	if err != nil || conflict != nil {
 		return conflict, err
+	}
+	if len(in.Operations) == 0 {
+		return nil, invalid("该分镜没有实际改动，请填写要修改的动画属性")
 	}
 	expected := make(map[string]*creativeops.Revision, len(touched))
 	for _, u := range touched {
@@ -1128,7 +1152,7 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	if out.FacesCleared, err = clearedFaces(ctx, tx, in.DocumentID, scene, in.Operations); err != nil {
 		return nil, err
 	}
-	if sky := writtenSky(in.Operations, kinds); sky != nil {
+	if sky := writtenSky(in.Operations); sky != nil {
 		out.Sun, out.Moon = sunReport(*sky), moonReport(*sky)
 	}
 	return out, nil
@@ -1177,13 +1201,13 @@ func readableImages(ctx context.Context, tx store.TxAccountScope, in EditInput, 
 
 // writtenSky is the sky, completed, that the last set_environment of a
 // written edit stored; nil when the edit left the environment.
-func writtenSky(ops []json.RawMessage, kinds []string) *Sky {
-	for i := len(kinds) - 1; i >= 0; i-- {
-		if kinds[i] != "set_environment" {
+func writtenSky(ops []json.RawMessage) *Sky {
+	for i := len(ops) - 1; i >= 0; i-- {
+		var op setEnvironmentOp
+		if json.Unmarshal(ops[i], &op) != nil || op.Op != "set_environment" || op.Environment == nil {
 			continue
 		}
-		var op setEnvironmentOp
-		if json.Unmarshal(ops[i], &op) != nil || completeSky(&op.Environment.Sky) != nil {
+		if completeSky(&op.Environment.Sky) != nil {
 			return nil
 		}
 		return &op.Environment.Sky

@@ -5156,11 +5156,7 @@ export interface components {
             image_index?: number;
             content_revision_id?: string;
         };
-        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativeShotKeysDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"];
-        /** @description 有通道的属性在这些分镜帧上缺少关键帧（data: 场景时间线「分镜帧必有关键帧」），最多 50 项。 首次创建通道、新建或复制分镜、挪动或删除分镜时，调用方须在同一批里写全关键帧。 */
-        CreativeShotKeysDetails: {
-            missing: components["schemas"]["CreativeShotKeyGap"][];
-        };
+        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"];
         /** @description 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 换模型时给 set_instance_model 带上 drop_incompatible_pose: true 由服务端在同一操作里去掉不兼容内容，并从回执的 poses_cleared 读取被清除项；直接写姿态或骨骼通道时请修正不兼容的键。最多 50 项；field 指向第一处的来源。 */
         CreativePoseIncompatibleDetails: {
             field: string;
@@ -5168,12 +5164,6 @@ export interface components {
                 object_id: string;
                 key: string;
             }[];
-        };
-        CreativeShotKeyGap: {
-            object_id: string;
-            path: string;
-            marker_id: string;
-            frame: number;
         };
         /** @description 读不到的内置贴图或内置模型文件名（creative_texture_unavailable、creative_model_file_unavailable）。 */
         CreativeSceneTextureDetails: {
@@ -7781,18 +7771,26 @@ export interface components {
             /** @description 带骨骼的模型的人形映射与节点约束；没有骨架或没有 rig 时省略。 */
             rig?: components["schemas"]["CreativeModelRig"];
         };
+        /** @description 场景快照。可选的 animation 保存场景级 environment.* 和 render.* 关键帧通道，分别归入 environment 和 render 单元。 */
         CreativeScene: {
             environment: components["schemas"]["CreativeSceneEnvironment"];
             render: components["schemas"]["CreativeSceneRender"];
             timeline: components["schemas"]["CreativeSceneTimeline"];
+            animation?: components["schemas"]["CreativeSceneAnimation"];
             objects: components["schemas"]["CreativeSceneObject"][];
         };
-        /** @description 分镜标记（data: 场景时间线），单元 timeline。读取没有这个字段的旧快照时补 {fps: 24, markers: []}。 */
+        /** @description 时间线设置和分镜标记（data: 场景时间线），归入 timeline 单元。读取没有时间线的旧快照时补 {fps: 24, markers: []}。 播放区间省略时，编辑器按分镜和关键帧的范围推算显示。 */
         CreativeSceneTimeline: {
-            /** @description 只用于时间线面板的刻度显示，不影响静态分镜的渲染 */
+            /** @description 用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态分镜导出。缺省 24。 */
             fps: number;
+            range?: components["schemas"]["CreativeSceneFrameRange"];
             /** @description 按 frame 升序存储（写入时服务端排序），帧号不重复。 */
             markers: components["schemas"]["CreativeSceneMarker"][];
+        };
+        /** @description 编辑器循环播放的起止帧，须满足 0 <= start < end <= 100000。 */
+        CreativeSceneFrameRange: {
+            start: number;
+            end: number;
         };
         CreativeSceneMarker: {
             /** @description 客户端生成，场景内唯一，删除后不复用 */
@@ -7803,7 +7801,7 @@ export interface components {
             /** @description 物件 ID 或空串。写入时非空就必须指向 kind = camera 的物件；之后摄像机被删除时，这个分镜视为未绑定摄像机，不能导出或回看。 */
             camera_object_id: string;
         };
-        /** @description 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 摆放类路径（transform.*、visible）属于 object:<id>，摄像机路径属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。 */
+        /** @description 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。 */
         CreativeSceneAnimation: {
             [key: string]: components["schemas"]["CreativeSceneChannel"];
         };
@@ -7817,10 +7815,12 @@ export interface components {
             /** @description 类型和范围同对应的基础值字段（数值、数组、布尔或字符串）；四元数存储时归一化。 */
             value: unknown;
             /** @enum {string} */
-            interp?: "linear" | "constant";
+            interp?: "constant" | "linear" | "ease_in" | "ease_out" | "ease_in_out";
         };
-        /** @description 关键帧的增量写法，按 clear → delete → set 应用，通道删空后不再存储。每条路径按所在单元计入并发 （摆放类 object:<id>，摄像机与骨骼 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧， 否则 400（details.missing）。 */
+        /** @description 关键帧增量至少带 clear、delete、set 之一，按 clear → delete → set 应用。通道删空后不再存储。 场景级 environment.*、render.* 分别归入 environment、render 单元。物件的 transform.*、visible 归入 object:<id>， camera.*、light.*、pose.* 归入 object:<id>:content。 可在任意帧增删改关键帧，分镜按所在帧采样。自由关键帧写入省略 marker_id。 */
         CreativeSceneAnimationPatch: {
+            /** @description 分镜隔离写入的 timeline 只读依赖守卫。expected.timeline 须提供计算隔离关键帧时的修订号，服务端校验过期时返回 409。 分镜须存在，set 须包含该分镜当前帧，且同批不得包含 set_timeline。 成功后 unit_revs.timeline 不推进，timeline 不进入 changed_units、annotated_units、removed_units 或 RunChanges。 */
+            marker_id?: string;
             /** @description 删掉整条通道。 */
             clear?: string[];
             /** @description 删掉这一帧的关键帧，帧上没有关键帧时忽略。 */
@@ -7835,7 +7835,7 @@ export interface components {
                 /** @description 类型和范围同对应的基础值字段 */
                 value: unknown;
                 /** @enum {string} */
-                interp?: "linear" | "constant";
+                interp?: "constant" | "linear" | "ease_in" | "ease_out" | "ease_in_out";
             }[];
         };
         CreativeSceneEnvironment: {
@@ -8187,7 +8187,7 @@ export interface components {
         };
         /** @description 场景类型的操作，放在 CreativeDocumentCommandPayload.operations 里提交；通用的 rename、restore、restore_units 见 CreativeDocumentOperation。批量操作的条目上限与物件上限一致（2000）。 */
         CreativeSceneOperation: components["schemas"]["CreativeSceneAddObjects"] | components["schemas"]["CreativeSceneUpdateObjects"] | components["schemas"]["CreativeSceneRemoveObjects"] | components["schemas"]["CreativeSceneReparentObjects"] | components["schemas"]["CreativeSceneSetEnvironment"] | components["schemas"]["CreativeSceneSetRender"] | components["schemas"]["CreativeSceneCommitModel"] | components["schemas"]["CreativeSceneDeriveModel"] | components["schemas"]["CreativeSceneSetInstanceModel"] | components["schemas"]["CreativeSceneSetTimeline"];
-        /** @description 涉及 timeline。按键合并：fps 可省略；markers 写了就整体替换分镜列表，写入时绑定的摄像机须存在且 kind = camera。已有文档首次写 timeline 时 expected 为 null。 */
+        /** @description 涉及 timeline，按键合并且至少写一项。提供 markers 时整体替换分镜列表，绑定的摄像机须存在且 kind = camera。 省略 range 时保留已有播放区间，传 null 时清除。已有文档首次写 timeline 时 expected.timeline 为 null。 */
         CreativeSceneSetTimeline: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -8196,6 +8196,8 @@ export interface components {
             op: "set_timeline";
             timeline: {
                 fps?: number;
+                /** @description 播放区间，null 表示清除。 */
+                range?: components["schemas"]["CreativeSceneFrameRange"] | null;
                 markers?: components["schemas"]["CreativeSceneMarker"][];
             };
         };
@@ -8263,21 +8265,25 @@ export interface components {
             /** @description 同时替换该物件的局部变换；调用方据此保持世界位置，服务端照写。 */
             transform?: components["schemas"]["CreativeSceneTransform"];
         };
+        /** @description 涉及 environment。至少提供 environment 或 animation。两者都提供时，先整体替换 environment，再应用仅含 environment.* 路径的 animation。 切换天空类型或关闭雾时，可在同一操作用 animation.clear 清除不兼容通道。 */
         CreativeSceneSetEnvironment: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             op: "set_environment";
-            environment: components["schemas"]["CreativeSceneEnvironment"];
+            environment?: components["schemas"]["CreativeSceneEnvironment"];
+            animation?: components["schemas"]["CreativeSceneAnimationPatch"];
         };
+        /** @description 涉及 render。至少提供 render 或 animation。两者都提供时，先按键合并 render，再应用仅含 render.* 路径的 animation。 */
         CreativeSceneSetRender: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             op: "set_render";
-            render: components["schemas"]["CreativeSceneRenderPatch"];
+            render?: components["schemas"]["CreativeSceneRenderPatch"];
+            animation?: components["schemas"]["CreativeSceneAnimationPatch"];
         };
         /** @description 消费两个就绪的暂存上传（GLB 与 PNG 缩略图），写入完整形态的模型内容；不改场景单元，本批之后的操作用 ref 引用它（每个 ref 都必须被引用）。一批 commit_model 与 derive_model 合计最多 16 个。manifest 须与服务端从 GLB 算出的一致。 */
         CreativeSceneCommitModel: {

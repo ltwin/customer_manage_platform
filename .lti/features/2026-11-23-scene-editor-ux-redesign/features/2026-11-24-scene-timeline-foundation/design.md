@@ -182,6 +182,7 @@ OpenAPI / channels.json / keyframe_eval_gen.py
 | `backend/internal/creativescene/agent.go` | 修改 | `SceneRead` 移除 `ShotKeyGaps`、增场景级 `Animated`、`TimelineView` 增可选 `Range`；`writtenSky` 兼容仅含 `animation` 的 `set_environment`；`AgentEditInTx` 带 `shot` 时 `checkBaseline` 校验 `unitTimeline`、`describeConflict` 补 `unitTimeline` |
 | `backend/internal/creativescene/agent_shots.go` | 修改 | 实现 `isolateShotKeys`（写入 `marker_id`）；`edit_scene(shot=S)` 严格全局 diff 拒写（忽略未变回传字段、拒绝真实改动全局字段与全局操作）；`shotWork` 同步场景通道并明确联动挪镜规则；放行不带 `shot` 的自由过渡写入；扩展 `refuseKeyedBaseWrites` |
 | `backend/internal/platform/httpapi/creative_documents.go` | 修改 | 移除 `ShotKeysError` 分支与 `shotKeysDetails` |
+| `backend/internal/platform/httpapi/creative_documents_test.go` | 修改 | 移除旧 P8 `details.missing` 400 断言，替换为自由关键帧 200 及 `marker_id` 过期 `timeline` 409 HTTP 校验 |
 | `backend/internal/creativeagent/scene_tools.go` | 修改 | 更新 `read_scene` / `edit_scene` 工具说明（去 `shot_key_gaps`，增灯光/环境/曝光通道、5 档插值、分镜隔离禁改全局字段与自由过渡说明） |
 | `backend/internal/creativeagent/scene_tool_schema.go` | 修改 | 扩展 `update_objects[].animation`、`set_environment.animation`、`set_render.animation` schema |
 | `api/openapi.yaml` | 修改 | 扩展 `CreativeScene`、`CreativeSceneTimeline`、`CreativeSceneKey`、`CreativeSceneAnimationPatch`（加可选 `marker_id`）、`CreativeSceneSetTimeline`、`CreativeSceneSetEnvironment`、`CreativeSceneSetRender`，移除 `CreativeShotKeysDetails` 与 `CreativeShotKeyGap` |
@@ -219,6 +220,7 @@ OpenAPI / channels.json / keyframe_eval_gen.py
 | `frontend/scripts/creative-scene-timeline-keys.test.ts` | 修改 | 移除 P8 强断言，覆盖非分镜帧单帧落键、`isolateShotKeys`（含 `42°/60°/42°`、历史 `#AABBCC`、已有自由帧）、联动挪镜纯插值重采样与目标帧自由键规则、自由删帧 |
 | `frontend/scripts/creative-scene-timeline-editing.test.ts` | 修改 | 覆盖灯光/场景通道路由、切换类型自动清不兼容通道、空选区在「环境」页签关闭自动关键帧改太阳高度按 `I` 并切镜重载、以及 `resolveKeyTargets` |
 | `frontend/scripts/creative-scene-timeline-state.test.ts` | 修改 | 覆盖双标签页并发挪镜（409 `timeline` 自动重读重算到新帧且 `changed_units` 不含 `timeline`、删镜交冲突提示）、自由帧不受 `timeline` 影响、`set_environment`/`set_render` 折叠与 `UndoStack` 场景通道隔离恢复 |
+| `frontend/scripts/creative-scene-timeline-pose.test.ts` | 修改 | 移除旧 P8 `write()` 强断言（所有分镜帧必须有直接键），改为校验分镜隔离后其他分镜的骨骼求值保持原状 |
 | `frontend/scripts/creative-scene.e2e.mjs` | 修改 | 测试桩 `SceneServer` 移除旧 P8 `shotKeyGaps` 400 校验，补充 `marker_id` 只读依赖校验与非 `changed_units` 行为 |
 
 ## 验证与交付

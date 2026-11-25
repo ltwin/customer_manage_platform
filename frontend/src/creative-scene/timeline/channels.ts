@@ -1,5 +1,6 @@
 import list from "./channels.gen.json" with { type: "json" };
-import type { SceneObject } from "../api.ts";
+import type { EvaluatedScene, Scene, SceneEnvironment, SceneObject, SceneRender } from "../api.ts";
+import { physicalSkyDefaults } from "../world/physicalSky.ts";
 import { cameraDefaults } from "../state/cameraDefaults.ts";
 import { isHumanBone } from "../rig/bones.ts";
 import {
@@ -15,23 +16,40 @@ import { boneName } from "../pose/names.ts";
 // backend/internal/creativescene/channels.json; the server validates against
 // the same file. A channel lives in the unit of the base field it keys.
 
-export type Sample = "number" | "vector" | "quaternion" | "discrete";
+export const SCENE_TARGET = "__scene__";
+export type Sample = "number" | "vector" | "quaternion" | "discrete" | "color" | "time_hhmm";
+export type SceneUnit = "environment" | "render";
 
-export type ChannelSpec = {
-  path: string;
+type Light = NonNullable<SceneObject["light"]>;
+type Sky = SceneEnvironment["sky"];
+type Channel = { path: string; sample: Sample };
+
+export type ChannelSpec = Channel & {
+  scope?: "object";
   unit: "placement" | "content";
   camera_only: boolean;
   /** Set on bone channels: humanoid or skeleton. */
   rig?: "humanoid" | "skeleton";
-  sample: Sample;
+  light_types?: readonly Light["type"][];
 };
 
-const rows = list as unknown as ChannelSpec[];
+type SceneChannelSpec = Channel & {
+  scope: "scene";
+  unit: SceneUnit;
+  sky_kinds?: readonly Sky["kind"][];
+  requires_fog?: boolean;
+};
 
-/** The fixed paths; bone channel rows are templates, resolved by channelOf. */
+const catalog = list as (ChannelSpec | SceneChannelSpec)[];
+const rows = catalog.filter((c) => c.scope !== "scene");
+
+/** The fixed object paths; bone rows are templates resolved by channelOf. */
 export const channelSpecs: readonly ChannelSpec[] = rows.filter((c) => !c.rig);
 
 const byPath = new Map(channelSpecs.map((c) => [c.path, c]));
+const sceneByPath = new Map(
+  catalog.filter((c) => c.scope === "scene").map((c) => [c.path, c]),
+);
 const templates = new Map(
   rows.filter((c) => c.rig).map((c) => [c.path, c]),
 );
@@ -78,18 +96,46 @@ function lookupChannel(path: string): ChannelSpec | undefined {
 }
 
 /** The spec of path on an object of kind, or undefined when it cannot be keyed there. */
-export function channelOf(path: string, kind: string): ChannelSpec | undefined {
+export function channelOf(
+  path: string,
+  kind: string,
+  lightType?: Light["type"],
+): ChannelSpec | undefined {
   const spec = lookupChannel(path);
   if (!spec || (spec.camera_only && kind !== "camera")) return undefined;
-  return spec.rig && kind !== "model_instance" ? undefined : spec;
+  if (spec.rig && kind !== "model_instance") return undefined;
+  if (spec.light_types && (kind !== "light" || (lightType && !spec.light_types.includes(lightType))))
+    return undefined;
+  return spec;
 }
 
 /** The paths an object of kind can key, in the list's order. */
-export function channelPaths(kind: string): string[] {
-  return channelSpecs
-    .filter((c) => !c.camera_only || kind === "camera")
-    .map((c) => c.path);
+export function channelPaths(kind: string, lightType?: Light["type"]): string[] {
+  return channelSpecs.filter((c) => channelOf(c.path, kind, lightType)).map((c) => c.path);
 }
+
+export const lookupSceneChannel = (path: string) => sceneByPath.get(path);
+
+export function sceneChannelOf(path: string, scene: EvaluatedScene): SceneChannelSpec | undefined {
+  const spec = lookupSceneChannel(path);
+  if (spec?.sky_kinds && !spec.sky_kinds.includes(scene.environment.sky.kind)) return undefined;
+  if (spec?.requires_fog && !scene.environment.fog) return undefined;
+  return spec;
+}
+
+export const sceneChannelUnit = (path: string): SceneUnit | undefined => lookupSceneChannel(path)?.unit;
+
+export const sceneChannelPaths = (scene: EvaluatedScene): string[] =>
+  [...sceneByPath.keys()].filter((path) => sceneChannelOf(path, scene));
+
+export const incompatibleObjectChannels = (o: SceneObject): string[] =>
+  Object.keys(o.animation ?? {}).filter((path) => {
+    const spec = channelOf(path, o.kind, o.light?.type);
+    return !spec || (spec.light_types && !o.light);
+  });
+
+export const incompatibleSceneChannels = (scene: Scene): string[] =>
+  Object.keys(scene.animation ?? {}).filter((path) => !sceneChannelOf(path, scene));
 
 /**
  * The paths o can key or has: the fixed ones, then its bone channels and
@@ -103,7 +149,7 @@ export function objectPaths(o: SceneObject): string[] {
     if (b.rotation) bones.add(poseChannel(key));
     if (b.position) bones.add(poseChannel(key, true));
   }
-  return [...channelPaths(o.kind), ...[...bones].sort()];
+  return [...channelPaths(o.kind, o.light?.type), ...[...bones].sort()];
 }
 
 /** Whether path's channel lives in the content unit rather than the placement one. */
@@ -114,6 +160,26 @@ export const inContentUnit = (path: string) =>
 export function channelUnit(id: string, path: string): string {
   return inContentUnit(path) ? `object:${id}:content` : `object:${id}`;
 }
+
+export const lightDefaults: Required<Omit<Light, "type">> = {
+  color: "#ffffff",
+  intensity: 1,
+  cast_shadow: false,
+  distance: 0,
+  decay: 2,
+  angle: Math.PI / 3,
+  penumbra: 0,
+  // data: 光源尺寸: a point or spot light"s radius, a directional light"s angular diameter (the sun"s).
+  radius_m: 0.1,
+  angular_diameter_deg: 0.545,
+  // data: 面光源: a 0.25 m square.
+  shape: "rectangle",
+  width: 0.25,
+  height: 0.25,
+};
+/** The defaults the server stores for a light of type: an area light"s intensity a luminance, 10000 cd/m² (data: 面光源). */
+export const lightDefaultsOf = (type: Light["type"]): Required<Omit<Light, "type">> =>
+  type === "area" ? { ...lightDefaults, intensity: 10000 } : lightDefaults;
 
 /** o's base value of path; undefined when o has no such field. */
 export function baseValue(o: SceneObject, path: string): unknown {
@@ -131,6 +197,10 @@ export function baseValue(o: SceneObject, path: string): unknown {
         ? (b?.position ?? restPosition)
         : (b?.rotation ?? restRotation);
     }
+    case "light":
+      return o.light
+        ? o.light[field as keyof Light] ?? lightDefaultsOf(o.light.type)[field as keyof Omit<Light, "type">]
+        : undefined;
     case "camera":
       // A camera stores its fields complete; one just added here may not yet.
       return o.camera
@@ -154,6 +224,8 @@ export function withBaseValue(
       return { ...o, transform: { ...o.transform, [field]: value } };
     case "visible":
       return { ...o, visible: value as boolean };
+    case "light":
+      return o.light ? { ...o, light: { ...o.light, [field]: value } } : o;
     case "camera":
       return o.camera ? { ...o, camera: { ...o.camera, [field]: value } } : o;
     case "pose": {
@@ -172,6 +244,36 @@ export function withBaseValue(
     }
   }
   return o;
+}
+
+/** The base field of a scene channel, including defaults used by the editor. */
+export function sceneBaseValue(scene: EvaluatedScene, path: string): unknown {
+  const [head, field, name] = path.split(".");
+  if (head === "render") return scene.render[field as keyof SceneRender];
+  if (head !== "environment") return undefined;
+  const { sky, ambient, fog } = scene.environment;
+  switch (field) {
+    case "sky":
+      return sky[name as keyof Sky] ?? (sky.kind === "physical" ? physicalSkyDefaults[name as keyof typeof physicalSkyDefaults] : undefined);
+    case "ambient":
+      return ambient[name as keyof typeof ambient];
+    case "fog":
+      return fog?.[name as keyof NonNullable<typeof fog>];
+    default:
+      return undefined;
+  }
+}
+
+/** Replace just the base field and its containing structures. */
+export function withSceneBaseValue<S extends EvaluatedScene>(scene: S, path: string, value: unknown): S {
+  const [head, field, name] = path.split(".");
+  if (head === "render") return { ...scene, render: { ...scene.render, [field]: value } };
+  const { environment } = scene;
+  if (head !== "environment" || (field !== "sky" && field !== "ambient" && field !== "fog"))
+    return scene;
+  const section = environment[field];
+  if (!section) return scene;
+  return { ...scene, environment: { ...environment, [field]: { ...section, [name]: value } } };
 }
 
 /**
@@ -214,6 +316,22 @@ const labels: Record<string, string> = {
   "camera.depth_of_field": "景深",
   "camera.focus_object_id": "对焦物件",
   "camera.exposure_mode": "曝光模式",
+  "light.intensity": "灯光强度",
+  "light.color": "灯光颜色",
+  "light.distance": "灯光截断距离",
+  "light.angle": "光锥角",
+  "light.penumbra": "光锥边缘柔化",
+  "environment.sky.sun_elevation_deg": "太阳高度",
+  "environment.sky.sun_azimuth_deg": "太阳方位",
+  "environment.sky.local_time": "当地时刻",
+  "environment.ambient.color": "环境光颜色",
+  "environment.ambient.intensity": "环境光强度",
+  "environment.fog.color": "雾颜色",
+  "environment.fog.near": "雾起始距离",
+  "environment.fog.far": "雾结束距离",
+  "render.exposure_ev": "曝光补偿",
+  "render.exposure_ev100": "手动曝光（EV100）",
+  "render.exposure_compensation": "环境测光补偿",
 };
 
 /** How the editor names a channel's property, for example 「焦距」 or 「左上臂旋转」. */

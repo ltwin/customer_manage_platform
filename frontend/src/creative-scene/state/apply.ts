@@ -3,6 +3,7 @@ import type {
   CommandReceipt,
   ObjectUpdate,
   Scene,
+  SceneAnimation,
   SceneEnvironment,
   SceneObject,
   SceneOperation,
@@ -12,11 +13,11 @@ import type {
 import { builtinSpec, defaultParams, topologyChanged } from '../builtins/catalog.ts'
 import { sameTransform, worldOf } from './world.ts'
 import { completeSky } from '../world/physicalSky.ts'
-import { channelOf, inContentUnit } from '../timeline/channels.ts'
+import { channelOf, inContentUnit, lightDefaults, lightDefaultsOf, lookupSceneChannel, sceneChannelUnit, type Sample, type SceneUnit } from '../timeline/channels.ts'
 import { mergePose, normalizePose, roundedKey, withPose } from '../pose/stored.ts'
 import { cameraDefaults } from './cameraDefaults.ts'
 
-export { cameraDefaults }
+export { cameraDefaults, lightDefaults, lightDefaultsOf }
 
 // The client's copy of the server's operation semantics, used only to show
 // edits before their receipt. Anything the server would reject is skipped
@@ -43,6 +44,7 @@ export type ProjectionPatch = {
   removed: string[]
   /** For objects that stay, each listed unit's channels (unitChannels), replacing what that unit has. */
   channels?: Record<string, { placement?: Animation; content?: Animation }>
+  sceneChannels?: Partial<Record<SceneUnit, Animation>>
   environment?: SceneEnvironment
   render?: SceneRender
   timeline?: Timeline
@@ -104,26 +106,33 @@ export function completeObject(added: SceneObject): SceneObject {
   }
 }
 
-export type Animation = NonNullable<SceneObject['animation']>
+export type Animation = SceneAnimation
 
 const normalized = (q: unknown) => {
   if (!Array.isArray(q) || q.length !== 4) return q
   const [x, y, z, w] = q as number[]
   const n = Math.sqrt(x * x + y * y + z * z + w * w)
-  return n > 0 ? [x / n, y / n, z / n, w / n] : q
+  return n > 0 && Math.abs(n - 1) > 1e-14 ? [x / n, y / n, z / n, w / n] : q
 }
 
 /** A bone key's value to the stored decimals, its sign kept (the server's roundedBoneValue). */
 const roundedBone = (v: unknown, position: boolean) =>
   Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? roundedKey(v as number[], position) : v
 
+type KeySpec = ReturnType<typeof channelOf> | ReturnType<typeof lookupSceneChannel>
+
+/** A key's stored value, also used when simulating shot isolation. */
+export function completeKeyValue(value: unknown, sample: Sample | undefined, bone: boolean): unknown {
+  const normalizedValue = sample === 'quaternion' ? normalized(value) : value
+  return bone ? roundedBone(normalizedValue, sample === 'vector') : normalizedValue
+}
+
 /** Completes one newly written key (matching the server's completeKey). */
-function completeKey(spec: ReturnType<typeof channelOf>, k: Animation[string]['keys'][number]) {
-  const value = spec?.sample === 'quaternion' ? normalized(k.value) : k.value
+function completeKey(spec: KeySpec, k: Animation[string]['keys'][number]) {
   return {
     ...k,
     interp: k.interp ?? (spec?.sample === 'discrete' ? 'constant' : 'linear'),
-    ...(spec?.sample === 'quaternion' || spec?.rig ? { value: spec.rig ? roundedBone(value, spec.sample === 'vector') : value } : {}),
+    value: completeKeyValue(k.value, spec?.sample, !!(spec && 'rig' in spec && spec.rig)),
   }
 }
 
@@ -150,20 +159,38 @@ function withAnimation(o: SceneObject, channels: Animation): SceneObject {
  * quaternions are never re-rounded.
  */
 export function patchAnimation(o: SceneObject, patch: AnimationPatch): SceneObject {
-  const animation: Animation = { ...o.animation }
+  return withChannels(o, editChannels(o.animation, patch, (path) => channelOf(path, o.kind, o.light?.type)))
+}
+
+function editChannels(
+  channels: Animation | undefined,
+  patch: AnimationPatch,
+  specOf: (path: string) => KeySpec,
+): Animation {
+  const animation: Animation = { ...channels }
   for (const path of patch.clear ?? []) delete animation[path]
   for (const d of patch.delete ?? []) {
     const ch = animation[d.path]
     if (ch) animation[d.path] = { keys: ch.keys.filter((k) => k.frame !== d.frame) }
   }
   for (const { path, ...raw } of patch.set ?? []) {
-    const key = completeKey(channelOf(path, o.kind), raw)
+    const key = completeKey(specOf(path), raw)
     const keys = (animation[path]?.keys ?? []).filter((k) => k.frame !== key.frame)
     animation[path] = { keys: [...keys, key].sort((a, b) => a.frame - b.frame) }
   }
   for (const [path, ch] of Object.entries(animation)) if (!ch.keys.length) delete animation[path]
-  const { animation: _, ...rest } = o
-  return Object.keys(animation).length ? { ...rest, animation } : rest
+  return animation
+}
+
+function withChannels<S extends Scene | SceneObject>(target: S, animation: Animation): S {
+  if (Object.keys(animation).length) return { ...target, animation }
+  const next = { ...target }
+  delete next.animation
+  return next
+}
+
+export function sceneUnitChannels(scene: Scene, unit: SceneUnit): Animation {
+  return Object.fromEntries(Object.entries(scene.animation ?? {}).filter(([path]) => sceneChannelUnit(path) === unit))
 }
 
 /** o's channels in one unit: the placement unit's (transform, visible) or the content unit's (camera). */
@@ -186,25 +213,6 @@ const lightFields: Record<Light['type'], readonly LightField[]> = {
   spot: ['color', 'intensity', 'cast_shadow', 'distance', 'decay', 'angle', 'penumbra', 'radius_m'],
   area: ['color', 'intensity', 'cast_shadow', 'shape', 'width', 'height'],
 }
-export const lightDefaults: Required<Omit<Light, 'type'>> = {
-  color: '#ffffff',
-  intensity: 1,
-  cast_shadow: false,
-  distance: 0,
-  decay: 2,
-  angle: Math.PI / 3,
-  penumbra: 0,
-  // data: 光源尺寸: a point or spot light's radius, a directional light's angular diameter (the sun's).
-  radius_m: 0.1,
-  angular_diameter_deg: 0.545,
-  // data: 面光源: a 0.25 m square.
-  shape: 'rectangle',
-  width: 0.25,
-  height: 0.25,
-}
-/** The defaults the server stores for a light of type: an area light's intensity a luminance, 10000 cd/m² (data: 面光源). */
-export const lightDefaultsOf = (type: Light['type']): Required<Omit<Light, 'type'>> => (type === 'area' ? { ...lightDefaults, intensity: 10000 } : lightDefaults)
-
 /** The top of a light type's intensity: an area light's luminance, cd/m², the others' 1000. */
 export const maxLightIntensity = (type: Light['type']) => (type === 'area' ? 100000 : 1000)
 
@@ -322,23 +330,27 @@ export function applyOp(state: SceneState, op: WireOp): SceneState {
       return state
     // A physical sky is stored complete, as the server's completeSky does.
     case 'set_environment':
-      return { ...state, scene: { ...scene, environment: { ...op.environment, sky: completeSky(op.environment.sky) } } }
-    // Merged by key, as the server does: writing the mode keeps the exposure.
-    case 'set_render':
-      return { ...state, scene: { ...scene, render: { ...scene.render, ...op.render } } }
+    case 'set_render': {
+      let next = scene
+      if (op.op === 'set_environment' && op.environment)
+        next = { ...next, environment: { ...op.environment, sky: completeSky(op.environment.sky) } }
+      if (op.op === 'set_render' && op.render)
+        next = { ...next, render: { ...next.render, ...op.render } }
+      if (op.animation)
+        next = withChannels(next, editChannels(next.animation, op.animation, lookupSceneChannel))
+      return { ...state, scene: next }
+    }
     // Merged by key; markers are stored by frame, as the server sorts them.
     case 'set_timeline': {
-      const { fps, markers } = op.timeline
-      return {
-        ...state,
-        scene: {
-          ...scene,
-          timeline: {
-            fps: fps ?? scene.timeline.fps,
-            markers: markers ? [...markers].sort((a, b) => a.frame - b.frame) : scene.timeline.markers,
-          },
-        },
+      const { fps, markers, range } = op.timeline
+      const timeline = {
+        ...scene.timeline,
+        fps: fps ?? scene.timeline.fps,
+        markers: markers ? [...markers].sort((a, b) => a.frame - b.frame) : scene.timeline.markers,
       }
+      if (range === null) delete timeline.range
+      else if (range !== undefined) timeline.range = range
+      return { ...state, scene: { ...scene, timeline } }
     }
     case 'add_objects': {
       const present = new Set(scene.objects.map((o) => o.id))
@@ -492,16 +504,22 @@ export function applyPatch(state: SceneState, patch: ProjectionPatch): SceneStat
   )
   for (const o of put.values())
     objects.push({ ...o, parent_id: o.parent_id && groups.has(o.parent_id) ? o.parent_id : null })
-  return {
-    ...state,
-    scene: {
-      ...state.scene,
-      objects,
-      environment: patch.environment ?? state.scene.environment,
-      render: patch.render ?? state.scene.render,
-      timeline: patch.timeline ?? state.scene.timeline,
-    },
+  let scene: Scene = {
+    ...state.scene,
+    objects,
+    environment: patch.environment ?? state.scene.environment,
+    render: patch.render ?? state.scene.render,
+    timeline: patch.timeline ?? state.scene.timeline,
   }
+  if (patch.sceneChannels) {
+    const animation = { ...scene.animation }
+    for (const path of Object.keys(animation)) {
+      const unit = sceneChannelUnit(path)
+      if (unit && patch.sceneChannels[unit]) delete animation[path]
+    }
+    scene = withChannels(scene, { ...animation, ...patch.sceneChannels.environment, ...patch.sceneChannels.render })
+  }
+  return { ...state, scene }
 }
 
 export function applyOps(state: SceneState, ops: readonly WireOp[]): SceneState {
@@ -580,10 +598,8 @@ export function withoutNoops(ops: readonly WireOp[], state: SceneState): WireOp[
       kept = updates.length ? { ...op, updates } : null
     } else if (op.op === 'rename') {
       if (op.title === probe.title) kept = null
-    } else if (op.op === 'set_environment') {
-      if (sameValue(op.environment, probe.scene.environment)) kept = null
-    } else if (op.op === 'set_render') {
-      if (sameValue({ ...probe.scene.render, ...op.render }, probe.scene.render)) kept = null
+    } else if (op.op === 'set_environment' || op.op === 'set_render') {
+      if (sameValue(applyOp(probe, op).scene, probe.scene)) kept = null
     } else if (op.op === 'set_timeline') {
       if (sameValue(applyOp(probe, op).scene.timeline, probe.scene.timeline)) kept = null
     } else if (op.op === 'reparent_objects') {

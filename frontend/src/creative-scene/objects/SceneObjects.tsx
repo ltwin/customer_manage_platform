@@ -4,7 +4,7 @@ import { EdgeLines } from './EdgeLines.tsx'
 import { Outline } from './Outline.tsx'
 import { BufferGeometry, Float32BufferAttribute, Line, LineBasicMaterial, MeshStandardMaterial, Vector3 } from 'three'
 import type { Placeholder } from '../agentActivity.ts'
-import type { Scene, SceneObject } from '../api.ts'
+import type { EvaluatedScene, SceneObject } from '../api.ts'
 import { primitiveGeometry } from '../builtins/geometry.ts'
 import { aspectOf, sharpRange, verticalFov } from '../cameraOptics.ts'
 import { cameraFraming } from '../host/framing.ts'
@@ -38,7 +38,7 @@ import { WireMesh } from './WireMesh.tsx'
 
 
 type Props = {
-  scene: Scene
+  scene: EvaluatedScene
   /** Summaries of the models the scene names, by content revision. */
   models: Readonly<Record<string, SceneModel>>
   selected: ReadonlySet<string>
@@ -68,7 +68,7 @@ type Tree = Required<Omit<Props, 'scene' | 'placeholders' | 'through' | 'display
   shadows: ReadonlyMap<string, ShadowState>
   /** Material preview and rendered draw slots' materials; the rest is clay. */
   materials: boolean
-  scene: Scene
+  scene: EvaluatedScene
   childrenOf: Map<string, SceneObject[]>
   placeholdersOf: Map<string, Placeholder[]>
 }
@@ -342,7 +342,7 @@ function RadiusRing({ radius, color }: { radius: number; color: string }) {
  * cross where it focuses and, with depth of field on, ticks where the sharp
  * range starts and ends.
  */
-function CameraFrustum({ scene, object, edge }: { scene: Scene; object: SceneObject; edge: string | null }) {
+function CameraFrustum({ scene, object, edge }: { scene: EvaluatedScene; object: SceneObject; edge: string | null }) {
   const camera = { ...cameraDefaults, ...object.camera }
   const { aspect, focal_mm: focal, sensor_mm: sensor, depth_of_field: dof, f_stop: fStop } = camera
   // Where it focuses depends on where the focus object is: the same answer the export gets.

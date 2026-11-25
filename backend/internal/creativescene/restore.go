@@ -107,10 +107,12 @@ func restoreUnits(old, cur Scene, units []string) (Scene, creativedocument.Chang
 	next.Objects = slices.Clone(cur.Objects)
 	if r.environment {
 		next.Environment = old.Environment
+		restoreSceneChannels(&next, old, unitEnvironment)
 		c.change(unitEnvironment)
 	}
 	if r.render {
 		next.Render = old.Render
+		restoreSceneChannels(&next, old, unitRender)
 		c.change(unitRender)
 	}
 	if r.timeline {
@@ -152,6 +154,19 @@ func restoreUnits(old, cur Scene, units []string) (Scene, creativedocument.Chang
 		return Scene{}, creativedocument.Changes{}, err
 	}
 	return next, c.result(), nil
+}
+
+func restoreSceneChannels(s *Scene, src Scene, unit string) {
+	anim := sceneUnitChannels(src, unit)
+	for path, ch := range s.Animation {
+		if spec := lookupSceneChannel(path); spec == nil || spec.unit != unit {
+			anim[path] = ch
+		}
+	}
+	if len(anim) == 0 {
+		anim = nil
+	}
+	s.Animation = anim
 }
 
 // restoreChannels puts back the channels of o that live in one of its units

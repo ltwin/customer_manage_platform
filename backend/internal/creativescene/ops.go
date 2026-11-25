@@ -1,6 +1,8 @@
 package creativescene
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,12 +62,13 @@ type objectUpdate struct {
 	Animation     *animationPatch          `json:"animation,omitempty"`
 }
 
-// animationPatch edits an object's channels incrementally (api: 场景时间线命令),
+// animationPatch edits object or scene channels incrementally (api: 场景时间线命令),
 // applied clear, then delete, then set. A channel left without keys goes.
 type animationPatch struct {
-	Clear  []string   `json:"clear,omitempty"`
-	Delete []keyFrame `json:"delete,omitempty"`
-	Set    []keyWrite `json:"set,omitempty"`
+	MarkerID *string    `json:"marker_id,omitempty"`
+	Clear    []string   `json:"clear,omitempty"`
+	Delete   []keyFrame `json:"delete,omitempty"`
+	Set      []keyWrite `json:"set,omitempty"`
 }
 
 type keyFrame struct {
@@ -93,47 +96,75 @@ func (p animationPatch) paths() []string {
 	return out
 }
 
-// check refuses a path outside the whitelist, naming where it was written;
-// whether it suits the object is Validate's.
-func (p animationPatch) check(at string) error {
+func (p animationPatch) checkObject(at string) error {
+	return p.check(at, func(path string) bool { return lookupChannel(path) != nil })
+}
+
+func (p animationPatch) checkScene(at, unit string) error {
+	return p.check(at, func(path string) bool {
+		spec := lookupSceneChannel(path)
+		return spec != nil && spec.unit == unit
+	})
+}
+
+// check validates the patch shape. Compatibility with the resulting scene
+// is checked by Validate, after base fields and channels have been applied.
+func (p animationPatch) check(at string, allowed func(string) bool) error {
+	if p.MarkerID != nil && !markerIDPattern.MatchString(*p.MarkerID) {
+		return invalidAt(at+".marker_id", "分镜 ID %q 须为 smk_ 加 21 位字母、数字、_ 或 -", *p.MarkerID)
+	}
 	if len(p.Clear) == 0 && len(p.Delete) == 0 && len(p.Set) == 0 {
 		return invalidAt(at, "animation 至少写一项：clear、delete 或 set")
 	}
 	for i, path := range p.Clear {
-		if lookupChannel(path) == nil {
+		if !allowed(path) {
 			return invalidAt(fmt.Sprintf("%s.clear[%d]", at, i), "%s 不能打关键帧", path)
 		}
 	}
 	for i, d := range p.Delete {
-		if lookupChannel(d.Path) == nil {
+		if !allowed(d.Path) {
 			return invalidAt(fmt.Sprintf("%s.delete[%d].path", at, i), "%s 不能打关键帧", d.Path)
+		}
+		if d.Frame < 0 || d.Frame > maxFrame {
+			return invalidAt(fmt.Sprintf("%s.delete[%d].frame", at, i), "帧号须在 0…%d 之间", maxFrame)
 		}
 	}
 	written := make(map[keyFrame]bool, len(p.Set))
 	for i, w := range p.Set {
-		if lookupChannel(w.Path) == nil {
+		if !allowed(w.Path) {
 			return invalidAt(fmt.Sprintf("%s.set[%d].path", at, i), "%s 不能打关键帧", w.Path)
 		}
-		if written[keyFrame{w.Path, w.Frame}] {
+		if w.Frame < 0 || w.Frame > maxFrame {
+			return invalidAt(fmt.Sprintf("%s.set[%d].frame", at, i), "帧号须在 0…%d 之间", maxFrame)
+		}
+		key := keyFrame{Path: w.Path, Frame: w.Frame}
+		if written[key] {
 			return invalidAt(fmt.Sprintf("%s.set[%d]", at, i), "%s 第 %d 帧写了两次", w.Path, w.Frame)
 		}
-		written[keyFrame{w.Path, w.Frame}] = true
+		written[key] = true
 	}
 	return nil
 }
 
-// apply edits o's channels; interp left out and quaternions are completed
-// as when stored.
 func (p animationPatch) apply(o *Object) {
-	anim := make(map[string]Channel, len(o.Animation))
-	for path, ch := range o.Animation {
+	// The light type can still change later in update_objects.
+	o.Animation = p.applyChannels(o.Animation, lookupChannel)
+}
+
+func (p animationPatch) applyScene(s *Scene) {
+	s.Animation = p.applyChannels(s.Animation, lookupSceneChannel)
+}
+
+func (p animationPatch) applyChannels(current map[string]Channel, lookup func(string) *channelSpec) map[string]Channel {
+	anim := make(map[string]Channel, len(current))
+	for path, ch := range current {
 		anim[path] = Channel{Keys: slices.Clone(ch.Keys)}
 	}
 	for _, path := range p.Clear {
 		delete(anim, path)
 	}
 	at := func(keys []Key, frame int) (int, bool) {
-		return slices.BinarySearchFunc(keys, frame, func(k Key, f int) int { return k.Frame - f })
+		return slices.BinarySearchFunc(keys, frame, func(k Key, f int) int { return cmp.Compare(k.Frame, f) })
 	}
 	for _, d := range p.Delete {
 		keys := anim[d.Path].Keys
@@ -144,7 +175,7 @@ func (p animationPatch) apply(o *Object) {
 	for _, w := range p.Set {
 		keys := anim[w.Path].Keys
 		k := Key{Frame: w.Frame, Value: w.Value, Interp: w.Interp}
-		if spec := channelOf(w.Path, o.Kind); spec != nil {
+		if spec := lookup(w.Path); spec != nil {
 			completeKey(spec, &k)
 		}
 		if i, found := at(keys, w.Frame); found {
@@ -160,10 +191,9 @@ func (p animationPatch) apply(o *Object) {
 		}
 	}
 	if len(anim) == 0 {
-		o.Animation = nil
-	} else {
-		o.Animation = anim
+		return nil
 	}
+	return anim
 }
 
 // primitivePatch merges params by key and replaces faces whole; faces written
@@ -198,13 +228,15 @@ type move struct {
 }
 
 type setEnvironmentOp struct {
-	Op          string      `json:"op"`
-	Environment Environment `json:"environment"`
+	Op          string          `json:"op"`
+	Environment *Environment    `json:"environment,omitempty"`
+	Animation   *animationPatch `json:"animation,omitempty"`
 }
 
 type setRenderOp struct {
-	Op     string      `json:"op"`
-	Render renderPatch `json:"render"`
+	Op        string          `json:"op"`
+	Render    *renderPatch    `json:"render,omitempty"`
+	Animation *animationPatch `json:"animation,omitempty"`
 }
 
 // setTimelineOp merges by key; markers, when written, replace the whole
@@ -215,8 +247,9 @@ type setTimelineOp struct {
 }
 
 type timelinePatch struct {
-	FPS     *int      `json:"fps,omitempty"`
-	Markers *[]Marker `json:"markers,omitempty"`
+	FPS     *int            `json:"fps,omitempty"`
+	Markers *[]Marker       `json:"markers,omitempty"`
+	Range   json.RawMessage `json:"range,omitempty" nullable:"true"`
 }
 
 func decodeOp(raw json.RawMessage) (sceneOp, error) {
@@ -272,7 +305,7 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 				}
 			}
 			if u.Animation != nil {
-				if err := u.Animation.check(fmt.Sprintf("updates[%d].animation", j)); err != nil {
+				if err := u.Animation.checkObject(fmt.Sprintf("updates[%d].animation", j)); err != nil {
 					return nil, err
 				}
 			}
@@ -305,15 +338,29 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 		return &op, nil
 	case "set_environment":
 		var op setEnvironmentOp
-		return &op, decodeInput(raw, &op)
+		if err := decodeInput(raw, &op); err != nil {
+			return nil, err
+		}
+		if op.Environment == nil && op.Animation == nil {
+			return nil, invalid("set_environment 至少写一项：environment 或 animation")
+		}
+		if op.Animation != nil {
+			return &op, op.Animation.checkScene("animation", unitEnvironment)
+		}
+		return &op, nil
 	case "set_render":
 		var op setRenderOp
 		if err := decodeInput(raw, &op); err != nil {
 			return nil, err
 		}
-		r := op.Render
-		if r.Mode == nil && r.ExposureEV == nil && r.Engine == nil && r.Resolution == nil && r.TransparentBackground == nil && r.ExposureEV100 == nil && r.ExposureMode == nil && r.ExposureCompensation == nil {
+		if op.Render == nil && op.Animation == nil {
+			return nil, invalid("set_render 至少写一项：render 或 animation")
+		}
+		if r := op.Render; r != nil && *r == (renderPatch{}) {
 			return nil, invalid("render 至少写一项：mode、exposure_ev、engine、resolution、transparent_background、exposure_ev100、exposure_mode 或 exposure_compensation")
+		}
+		if op.Animation != nil {
+			return &op, op.Animation.checkScene("animation", unitRender)
 		}
 		return &op, nil
 	case "set_timeline":
@@ -321,8 +368,8 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 		if err := decodeInput(raw, &op); err != nil {
 			return nil, err
 		}
-		if op.Timeline.FPS == nil && op.Timeline.Markers == nil {
-			return nil, invalid("timeline 至少写一项：fps 或 markers")
+		if op.Timeline.FPS == nil && op.Timeline.Markers == nil && len(op.Timeline.Range) == 0 {
+			return nil, invalid("timeline 至少写一项：fps、markers 或 range")
 		}
 		return &op, nil
 	case "commit_model":
@@ -387,10 +434,8 @@ type changeSet struct {
 	// focus lists the cameras whose focus_object_id the batch wrote; Apply
 	// checks their targets against the scene after the whole batch.
 	focus map[string]bool
-	// markers is whether the batch wrote the shot list, keyed the channels
-	// it wrote; Apply checks P8 over them (checkShotKeys).
+	// markers records writes that need their camera bindings checked.
 	markers bool
-	keyed   shotScope
 }
 
 func newChangeSet() *changeSet {
@@ -403,12 +448,8 @@ func (c *changeSet) change(units ...string) {
 	}
 }
 
-// animated records the channels of o the batch wrote.
-func (c *changeSet) animated(objectID string, paths []string) {
-	if len(paths) == 0 {
-		return
-	}
-	c.keyed.add(objectID, paths...)
+// recordAnimatedFocus tracks cameras whose focus keys were written.
+func (c *changeSet) recordAnimatedFocus(objectID string, paths []string) {
 	if slices.Contains(paths, "camera.focus_object_id") {
 		c.focus[objectID] = true
 	}
@@ -476,7 +517,7 @@ func (op *addObjectsOp) apply(env *opEnv, s *Scene, c *changeSet) error {
 		}
 		canonicalNumbers(&o)
 		completeAnimation(&o)
-		c.animated(o.ID, slices.Collect(maps.Keys(o.Animation)))
+		c.recordAnimatedFocus(o.ID, slices.Collect(maps.Keys(o.Animation)))
 		s.Objects = append(s.Objects, o)
 		c.change(unitObjects, placementUnit(o.ID), contentUnit(o.ID))
 	}
@@ -536,10 +577,9 @@ func (op *updateObjectsOp) touched(_ Scene, byID map[string]int) ([]string, erro
 
 func (op *updateObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 	byID := indexObjects(s.Objects)
-	// A light turned to or from an area light keeps its equivalent luminous
-	// intensity: the old area at the world scale before this update, the new
-	// at the scale after (mergeLight), so lights merge once every transform
-	// here is written.
+	// Retained intensities use the old area at the world scale before the
+	// update and the new area at the scale after. Merge lights once all
+	// transforms in the batch are written.
 	var before []Object
 	var lights []objectUpdate
 	for _, u := range op.Updates {
@@ -614,22 +654,40 @@ func (op *updateObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 		}
 		if u.Animation != nil {
 			u.Animation.apply(o)
-			c.animated(o.ID, u.Animation.paths())
+			c.recordAnimatedFocus(o.ID, u.Animation.paths())
 		}
 		canonicalNumbers(o)
 		c.change(u.units()...)
 	}
 	for _, u := range lights {
 		o := &s.Objects[byID[u.ObjectID]]
+		prev := *o.Light
 		b, a := 1.0, 1.0
-		if convertsArea(*o.Light, *u.Light) {
+		if convertsArea(prev, *u.Light) {
 			b, a = worldAreaScale(before, o.ID), worldAreaScale(s.Objects, o.ID)
 		}
-		l, err := mergeLight(*o.Light, *u.Light, b, a)
+		l, err := mergeLight(prev, *u.Light, b, a)
 		if err != nil {
 			return invalid("物件 %s：%v", o.ID, err)
 		}
 		o.Light = &l
+		const intensityPath = "light.intensity"
+		track, ok := o.Animation[intensityPath]
+		if l.Type == prev.Type || !ok || (u.Animation != nil && slices.Contains(u.Animation.paths(), intensityPath)) {
+			continue
+		}
+		for i := range track.Keys {
+			k := &track.Keys[i]
+			var value *float64
+			if err := json.Unmarshal(k.Value, &value); err != nil || value == nil {
+				return invalid("物件 %s：通道 %s 第 %d 帧的强度须为数值", o.ID, intensityPath, k.Frame)
+			}
+			raw, err := json.Marshal(convertLightIntensity(prev, l, b, a, *value))
+			if err != nil {
+				return invalid("物件 %s：通道 %s 第 %d 帧换算后的强度须为有限数", o.ID, intensityPath, k.Frame)
+			}
+			k.Value = raw
+		}
 	}
 	return nil
 }
@@ -768,7 +826,7 @@ func (op *reparentObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 	for _, g := range op.CreateGroups {
 		canonicalNumbers(&g)
 		completeAnimation(&g)
-		c.animated(g.ID, slices.Collect(maps.Keys(g.Animation)))
+		c.recordAnimatedFocus(g.ID, slices.Collect(maps.Keys(g.Animation)))
 		s.Objects = append(s.Objects, g)
 		c.change(placementUnit(g.ID), contentUnit(g.ID))
 	}
@@ -812,11 +870,16 @@ func (op *setEnvironmentOp) touched(Scene, map[string]int) ([]string, error) {
 
 // apply replaces the environment whole; a physical sky is stored complete.
 func (op *setEnvironmentOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
-	env := op.Environment
-	if err := completeSky(&env.Sky); err != nil {
-		return err
+	if op.Environment != nil {
+		env := *op.Environment
+		if err := completeSky(&env.Sky); err != nil {
+			return err
+		}
+		s.Environment = env
 	}
-	s.Environment = env
+	if op.Animation != nil {
+		op.Animation.applyScene(s)
+	}
 	c.change(unitEnvironment)
 	return nil
 }
@@ -825,35 +888,43 @@ func (op *setRenderOp) touched(Scene, map[string]int) ([]string, error) {
 	return []string{unitRender}, nil
 }
 
-// apply merges by key: writing only the mode keeps the exposure.
 func (op *setRenderOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
-	p := op.Render
-	if p.Mode != nil {
-		s.Render.Mode = *p.Mode
+	if op.Render != nil {
+		op.Render.apply(&s.Render)
 	}
-	if p.ExposureEV != nil {
-		s.Render.ExposureEV = *p.ExposureEV
-	}
-	if p.Engine != nil {
-		s.Render.Engine = *p.Engine
-	}
-	if p.Resolution != nil {
-		s.Render.Resolution = *p.Resolution
-	}
-	if p.TransparentBackground != nil {
-		s.Render.TransparentBackground = *p.TransparentBackground
-	}
-	if p.ExposureEV100 != nil {
-		s.Render.ExposureEV100 = *p.ExposureEV100
-	}
-	if p.ExposureMode != nil {
-		s.Render.ExposureMode = *p.ExposureMode
-	}
-	if p.ExposureCompensation != nil {
-		s.Render.ExposureCompensation = *p.ExposureCompensation
+	if op.Animation != nil {
+		op.Animation.applyScene(s)
 	}
 	c.change(unitRender)
 	return nil
+}
+
+// apply merges by key: writing only the mode keeps the exposure.
+func (p *renderPatch) apply(r *Render) {
+	if p.Mode != nil {
+		r.Mode = *p.Mode
+	}
+	if p.ExposureEV != nil {
+		r.ExposureEV = *p.ExposureEV
+	}
+	if p.Engine != nil {
+		r.Engine = *p.Engine
+	}
+	if p.Resolution != nil {
+		r.Resolution = *p.Resolution
+	}
+	if p.TransparentBackground != nil {
+		r.TransparentBackground = *p.TransparentBackground
+	}
+	if p.ExposureEV100 != nil {
+		r.ExposureEV100 = *p.ExposureEV100
+	}
+	if p.ExposureMode != nil {
+		r.ExposureMode = *p.ExposureMode
+	}
+	if p.ExposureCompensation != nil {
+		r.ExposureCompensation = *p.ExposureCompensation
+	}
 }
 
 func (op *setTimelineOp) touched(Scene, map[string]int) ([]string, error) {
@@ -869,7 +940,23 @@ func (op *setTimelineOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 		t.Markers = slices.Clone(*op.Timeline.Markers)
 		slices.SortStableFunc(t.Markers, func(a, b Marker) int { return a.Frame - b.Frame })
 		c.markers = true
-		c.keyed.all = true
+	}
+	if raw := op.Timeline.Range; len(raw) > 0 {
+		t.Range = nil
+		if !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			var r FrameRange
+			if err := decodeInput(raw, &r); err != nil {
+				var field *creativeops.FieldError
+				if errors.As(err, &field) && field.Path != "" {
+					return invalidAt("timeline.range."+field.Path, "播放区间：%s", field.PublicMessage())
+				}
+				return invalidAt("timeline.range", "播放区间须提供整数 start 和 end")
+			}
+			if err := validateFrameRange(&r); err != nil {
+				return err
+			}
+			t.Range = &r
+		}
 	}
 	s.Timeline = &t
 	c.change(unitTimeline)

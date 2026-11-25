@@ -1,4 +1,4 @@
-import type { CommandReceipt, ObjectUpdate, SceneObject } from '../api.ts'
+import type { AnimationPatch, CommandReceipt, ObjectUpdate, SceneObject } from '../api.ts'
 import {
   applyOps,
   applyPatch,
@@ -18,6 +18,7 @@ import {
   type SceneState,
   type WireOp,
 } from './apply.ts'
+import type { ShotEdit } from '../timeline/keys.ts'
 import { inContentUnit } from '../timeline/channels.ts'
 import { restPosition, restRotation, type PosePatch } from '../pose/stored.ts'
 
@@ -48,6 +49,8 @@ export type Intent = {
   merge?: string
   /** How prompts name this edit, for example 「移动 3 个物件」. */
   label: string
+  /** The values and marker needed to rebuild a shot edit after a timeline conflict. */
+  shotEdit?: ShotEdit
   /**
    * A grouping edit's way back, worked out from the snapshot it was made
    * on: its undo step replays this instead of restoring units, which cannot
@@ -73,7 +76,7 @@ const animationPaths = (u: ObjectUpdate) => {
   return a ? [...(a.clear ?? []), ...(a.delete ?? []).map((d) => d.path), ...(a.set ?? []).map((k) => k.path)] : []
 }
 
-/** The units one operation must name in expected, mirroring the server. */
+/** The units an operation writes. */
 export function touchedUnits(op: WireOp, state: SceneState): string[] {
   switch (op.op) {
     case 'rename':
@@ -117,6 +120,15 @@ export function touchedUnits(op: WireOp, state: SceneState): string[] {
     case 'set_instance_model':
       return instanceTargets(op).map(contentUnit)
   }
+}
+
+/** A shot-scoped patch checks the timeline revision without writing the unit. */
+export function expectedUnits(op: WireOp, state: SceneState): string[] {
+  const written = touchedUnits(op, state)
+  const guarded = op.op === 'update_objects'
+    ? op.updates.some((u) => u.animation?.marker_id)
+    : (op.op === 'set_environment' || op.op === 'set_render') && op.animation?.marker_id
+  return guarded ? [...new Set([...written, 'timeline'])] : written
 }
 
 /** The units an intent advances: what it touches plus new objects' units. */
@@ -247,25 +259,40 @@ export function expectedFor(
   return out
 }
 
-const onlySets = (u: ObjectUpdate) => !u.animation || (!u.animation.clear?.length && !u.animation.delete?.length)
+const onlySets = (a: AnimationPatch | undefined) => !a?.clear?.length && !a?.delete?.length
 
-/**
- * Whether b can fold into a. Animation patches fold only when both only set
- * keys: the server runs clear, then delete, then set, so folding a set and a
- * later clear would run the clear first.
- */
-const foldable = (a: ObjectUpdate, b: ObjectUpdate) => onlySets(a) && onlySets(b)
+/** Folding must preserve clear/delete/set order and a single timeline dependency. */
+const foldable = (a: AnimationPatch | undefined, b: AnimationPatch | undefined) =>
+  onlySets(a) && onlySets(b) && a?.marker_id === b?.marker_id
+
+function mergeAnimation(a: AnimationPatch | undefined, b: AnimationPatch | undefined): AnimationPatch | undefined {
+  if (!a || !b) return b ?? a
+  const latest = b.set ?? []
+  const set = [...(a.set ?? []).filter((k) => !latest.some((l) => l.path === k.path && l.frame === k.frame)), ...latest]
+  return { ...a, ...b, ...(set.length ? { set } : {}) }
+}
+
+function mergeShotEdits(a: ShotEdit | undefined, b: ShotEdit | undefined): ShotEdit | undefined {
+  if (!a || !b) return b ?? a
+  const entries = [...a.entries]
+  for (const later of b.entries) {
+    const i = entries.findIndex((e) => e.id === later.id && e.path === later.path)
+    if (i < 0) entries.push(later)
+    else entries[i] = { ...entries[i], value: later.value }
+  }
+  return { ...a, entries }
+}
+
+const compatibleShotEdits = (a: Intent, b: Intent) =>
+  a.shotEdit?.markerID === b.shotEdit?.markerID && a.shotEdit?.kind === b.shotEdit?.kind
 
 export function mergeUpdate(a: ObjectUpdate, b: ObjectUpdate): ObjectUpdate {
   const primitive =
     a.primitive && b.primitive
       ? { params: { ...a.primitive.params, ...b.primitive.params } }
       : (b.primitive ?? a.primitive)
-  // Keys of both, b's where both write a path at the same frame.
-  const set = a.animation?.set && b.animation?.set
-    ? [...a.animation.set.filter((k) => !b.animation!.set!.some((l) => l.path === k.path && l.frame === k.frame)), ...b.animation.set]
-    : undefined
-  return { ...a, ...b, ...(primitive ? { primitive } : {}), ...(set ? { animation: { set } } : {}), ...(a.pose && b.pose ? { pose: mergePosePatches(a.pose, b.pose) } : {}) }
+  const animation = mergeAnimation(a.animation, b.animation)
+  return { ...a, ...b, ...(primitive ? { primitive } : {}), ...(animation ? { animation } : {}), ...(a.pose && b.pose ? { pose: mergePosePatches(a.pose, b.pose) } : {}) }
 }
 
 /**
@@ -320,7 +347,7 @@ export function enqueue(
             [...ids].every((id) => op.objects.some((o) => o.id === id)),
         ),
     )
-    if (owner >= 0) {
+    if (owner >= 0 && !update.updates.some((u) => u.animation?.marker_id)) {
       const byID = new Map(update.updates.map((u) => [u.object_id, u]))
       const rewritten = queue.map((i, n) =>
         n !== owner
@@ -348,12 +375,13 @@ export function enqueue(
     if (tail && tailUpdate) {
       const tailIDs = new Set(tailUpdate.updates.map((u) => u.object_id))
       const latest = new Map(update.updates.map((u) => [u.object_id, u]))
-      const folds = tailUpdate.updates.every((u) => foldable(u, latest.get(u.object_id) ?? u))
+      const folds = compatibleShotEdits(tail, next) && tailUpdate.updates.every((u) => foldable(u.animation, latest.get(u.object_id)?.animation))
       if (folds && tailIDs.size === ids.size && [...ids].every((id) => tailIDs.has(id))) {
         const merged: Intent = {
           ...tail,
           label: next.label,
           expected: { ...next.expected, ...tail.expected },
+          shotEdit: mergeShotEdits(tail.shotEdit, next.shotEdit),
           ops: [
             {
               op: 'update_objects',
@@ -369,17 +397,29 @@ export function enqueue(
   const tail = queue.at(-1)
   if (setting && tail && next.merge !== undefined && tail.merge === next.merge && !tail.held && tail.state === 'pending') {
     const before = onlySetting(tail)
-    if (before?.op === setting.op) {
-      // The environment is written whole, so the latest wins; the render merges by key.
-      const op: WireOp = before.op === 'set_render' && setting.op === 'set_render' ? { op: 'set_render', render: { ...before.render, ...setting.render } } : setting
-      const merged: Intent = { ...tail, label: next.label, expected: { ...next.expected, ...tail.expected }, ops: [op] }
+    if (before?.op === setting.op && foldable(before.animation, setting.animation) && compatibleShotEdits(tail, next)) {
+      const animation = mergeAnimation(before.animation, setting.animation)
+      const op: WireOp = before.op === 'set_render' && setting.op === 'set_render'
+        ? {
+            op: 'set_render',
+            ...(before.render || setting.render ? { render: { ...before.render, ...setting.render } } : {}),
+            ...(animation ? { animation } : {}),
+          }
+        : { ...before, ...setting, ...(animation ? { animation } : {}) }
+      const merged: Intent = {
+        ...tail,
+        label: next.label,
+        expected: { ...next.expected, ...tail.expected },
+        ops: [op],
+        shotEdit: mergeShotEdits(tail.shotEdit, next.shotEdit),
+      }
       return { queue: [...queue.slice(0, -1), merged], holder: tail.id }
     }
   }
   return { queue: [...queue, next], holder: next.id }
 }
 
-/** The environment panel's edits: one set_environment or set_render. */
+/** One environment or render operation, including animation-only edits. */
 const onlySetting = (i: Intent) => {
   const op = !i.projection && i.ops.length === 1 ? i.ops[0] : null
   return op && (op.op === 'set_environment' || op.op === 'set_render') ? op : null

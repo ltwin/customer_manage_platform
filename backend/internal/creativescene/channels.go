@@ -1,6 +1,7 @@
 package creativescene
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -16,10 +17,10 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 )
 
-// Keyframe channels and shot markers (data: 场景时间线). An object's animation
-// maps a channel path to keyframes of one property; channels.json is the
-// whitelist of paths, which unit each lives in, which objects may have it and
-// how it is sampled (patterns: 关键帧求值). Bone channels (scene-pose-system
+// Keyframe channels and shot markers (data: 场景时间线). Scene and object
+// animation maps channel paths to keyframes. channels.json lists the paths,
+// their units, compatibility and sampling (patterns: 关键帧求值).
+// Bone channels (scene-pose-system
 // child 4) are rows with a rig: pose.<bone> stands for any standard bone and
 // pose.node:<index> for any node index, so they are resolved by boneChannel
 // rather than listed.
@@ -38,9 +39,20 @@ const (
 	maxChannelKeys = 1000
 	maxSceneKeys   = 20000
 
-	interpLinear   = "linear"
-	interpConstant = "constant"
+	interpConstant  = "constant"
+	interpLinear    = "linear"
+	interpEaseIn    = "ease_in"
+	interpEaseOut   = "ease_out"
+	interpEaseInOut = "ease_in_out"
 )
+
+func validInterp(interp string) bool {
+	switch interp {
+	case interpConstant, interpLinear, interpEaseIn, interpEaseOut, interpEaseInOut:
+		return true
+	}
+	return false
+}
 
 var markerIDPattern = regexp.MustCompile(`^smk_[A-Za-z0-9_-]{21}$`)
 
@@ -54,6 +66,8 @@ const (
 	// sampleDiscrete values only step: booleans, enums, strings and arrays
 	// read as a whole such as sensor_mm.
 	sampleDiscrete
+	sampleColor
+	sampleTimeHHMM
 )
 
 type channelSpec struct {
@@ -72,7 +86,13 @@ type channelSpec struct {
 	// field points at the base field the channel's value lands in. For a
 	// camera channel o.Camera is set (channelOf checks the kind first). A
 	// bone channel's is a *boneField.
-	field func(o *Object) any
+	field      func(o *Object) any
+	lightTypes []string
+	// Scene channels write a field of the environment or render unit.
+	unit        string
+	sceneField  func(s *Scene) any
+	skyKinds    []string
+	requiresFog bool
 }
 
 const (
@@ -169,17 +189,40 @@ var channelFields = map[string]func(o *Object) any{
 	"camera.depth_of_field":        func(o *Object) any { return &o.Camera.DepthOfField },
 	"camera.focus_object_id":       func(o *Object) any { return &o.Camera.FocusObjectID },
 	"camera.exposure_mode":         func(o *Object) any { return &o.Camera.ExposureMode },
+	"light.intensity":              func(o *Object) any { return &o.Light.Intensity },
+	"light.color":                  func(o *Object) any { return &o.Light.Color },
+	"light.distance":               func(o *Object) any { return &o.Light.Distance },
+	"light.angle":                  func(o *Object) any { return &o.Light.Angle },
+	"light.penumbra":               func(o *Object) any { return &o.Light.Penumbra },
 }
 
-var channelByPath = loadChannels()
+var sceneChannelFields = map[string]func(s *Scene) any{
+	"environment.sky.sun_elevation_deg": func(s *Scene) any { return &s.Environment.Sky.SunElevationDeg },
+	"environment.sky.sun_azimuth_deg":   func(s *Scene) any { return &s.Environment.Sky.SunAzimuthDeg },
+	"environment.sky.local_time":        func(s *Scene) any { return &s.Environment.Sky.LocalTime },
+	"environment.ambient.color":         func(s *Scene) any { return &s.Environment.Ambient.Color },
+	"environment.ambient.intensity":     func(s *Scene) any { return &s.Environment.Ambient.Intensity },
+	"environment.fog.color":             func(s *Scene) any { return &s.Environment.Fog.Color },
+	"environment.fog.near":              func(s *Scene) any { return &s.Environment.Fog.Near },
+	"environment.fog.far":               func(s *Scene) any { return &s.Environment.Fog.Far },
+	"render.exposure_ev":                func(s *Scene) any { return &s.Render.ExposureEV },
+	"render.exposure_ev100":             func(s *Scene) any { return &s.Render.ExposureEV100 },
+	"render.exposure_compensation":      func(s *Scene) any { return &s.Render.ExposureCompensation },
+}
 
-func loadChannels() map[string]*channelSpec {
+var channelByPath, sceneChannelByPath = loadChannels()
+
+func loadChannels() (map[string]*channelSpec, map[string]*channelSpec) {
 	var list []struct {
-		Path       string `json:"path"`
-		Unit       string `json:"unit"`
-		CameraOnly bool   `json:"camera_only"`
-		Rig        string `json:"rig"`
-		Sample     string `json:"sample"`
+		Path        string   `json:"path"`
+		Scope       string   `json:"scope"`
+		Unit        string   `json:"unit"`
+		CameraOnly  bool     `json:"camera_only"`
+		Rig         string   `json:"rig"`
+		Sample      string   `json:"sample"`
+		LightTypes  []string `json:"light_types"`
+		SkyKinds    []string `json:"sky_kinds"`
+		RequiresFog bool     `json:"requires_fog"`
 	}
 	if err := json.Unmarshal(channelsJSON, &list); err != nil {
 		panic(fmt.Sprintf("creativescene: channels.json: %v", err))
@@ -187,11 +230,33 @@ func loadChannels() map[string]*channelSpec {
 	samples := map[string]sampleKind{
 		"number": sampleNumber, "vector": sampleVector,
 		"quaternion": sampleQuaternion, "discrete": sampleDiscrete,
+		"color": sampleColor, "time_hhmm": sampleTimeHHMM,
 	}
-	m := make(map[string]*channelSpec, len(list))
+	objects := make(map[string]*channelSpec, len(channelFields))
+	scene := make(map[string]*channelSpec, len(sceneChannelFields))
 	bones := maps.Clone(boneTemplates)
 	for _, c := range list {
 		sample, ok := samples[c.Sample]
+		if !ok {
+			panic(fmt.Sprintf("creativescene: channels.json: bad sample for %q", c.Path))
+		}
+		if c.Scope == "scene" {
+			field := sceneChannelFields[c.Path]
+			if field == nil || scene[c.Path] != nil || (c.Unit != unitEnvironment && c.Unit != unitRender) ||
+				!strings.HasPrefix(c.Path, c.Unit+".") || c.Rig != "" || c.CameraOnly || len(c.LightTypes) > 0 ||
+				c.RequiresFog != strings.HasPrefix(c.Path, "environment.fog.") ||
+				(len(c.SkyKinds) > 0) != strings.HasPrefix(c.Path, "environment.sky.") ||
+				slices.ContainsFunc(c.SkyKinds, func(k string) bool { return k != "procedural" && k != SkyPhysical }) {
+				panic(fmt.Sprintf("creativescene: channels.json: bad scene entry %q", c.Path))
+			}
+			scene[c.Path] = &channelSpec{path: c.Path, sample: sample, unit: c.Unit, sceneField: field, skyKinds: c.SkyKinds, requiresFog: c.RequiresFog}
+			continue
+		}
+		if c.Scope != "" || c.RequiresFog || len(c.SkyKinds) > 0 ||
+			(len(c.LightTypes) > 0) != strings.HasPrefix(c.Path, "light.") ||
+			slices.ContainsFunc(c.LightTypes, func(t string) bool { return lightFields[t] == nil }) {
+			panic(fmt.Sprintf("creativescene: channels.json: bad object entry %q", c.Path))
+		}
 		if c.Rig != "" {
 			// A bone row is one boneChannel resolves, on the content unit.
 			want, known := bones[c.Path]
@@ -202,15 +267,17 @@ func loadChannels() map[string]*channelSpec {
 			continue
 		}
 		field := channelFields[c.Path]
-		if !ok || field == nil || (c.Unit != "placement" && c.Unit != "content") {
+		if field == nil || objects[c.Path] != nil || (c.Unit != "placement" && c.Unit != "content") ||
+			c.CameraOnly != strings.HasPrefix(c.Path, "camera.") ||
+			(c.Unit == "content") != (c.CameraOnly || len(c.LightTypes) > 0) {
 			panic(fmt.Sprintf("creativescene: channels.json: bad entry %q", c.Path))
 		}
-		m[c.Path] = &channelSpec{path: c.Path, content: c.Unit == "content", camera: c.CameraOnly, sample: sample, field: field}
+		objects[c.Path] = &channelSpec{path: c.Path, content: c.Unit == "content", camera: c.CameraOnly, sample: sample, field: field, lightTypes: c.LightTypes}
 	}
-	if len(m) != len(channelFields) || len(bones) != 0 {
-		panic("creativescene: channels.json and channelFields differ")
+	if len(objects) != len(channelFields) || len(scene) != len(sceneChannelFields) || len(bones) != 0 {
+		panic("creativescene: channels.json and channel field tables differ")
 	}
-	return m
+	return objects, scene
 }
 
 // boneTemplates are the bone rows boneChannel knows; loadChannels checks
@@ -231,6 +298,18 @@ func lookupChannel(path string) *channelSpec {
 		return c
 	}
 	return boneChannel(path)
+}
+
+func lookupSceneChannel(path string) *channelSpec { return sceneChannelByPath[path] }
+
+func sceneUnitChannels(s Scene, unit string) map[string]Channel {
+	out := make(map[string]Channel, len(s.Animation))
+	for path, ch := range s.Animation {
+		if spec := lookupSceneChannel(path); spec != nil && spec.unit == unit {
+			out[path] = ch
+		}
+	}
+	return out
 }
 
 // boneChannel resolves pose.<bone>.rotation, pose.hips.position and
@@ -262,7 +341,8 @@ func boneChannel(path string) *channelSpec {
 // is not animatable there.
 func channelOf(path, kind string) *channelSpec {
 	c := lookupChannel(path)
-	if c == nil || (c.camera && kind != KindCamera) || (c.rig != "" && kind != KindModelInstance) {
+	if c == nil || (c.camera && kind != KindCamera) || (c.rig != "" && kind != KindModelInstance) ||
+		(len(c.lightTypes) > 0 && kind != KindLight) {
 		return nil
 	}
 	return c
@@ -290,15 +370,19 @@ func completeTimeline(s *Scene) {
 	}
 }
 
-// completeKey fills a newly written key's default interp and normalizes/rounds
-// quaternion and bone values once so stored keys are never re-rounded later.
-func completeKey(spec *channelSpec, k *Key) {
+func completeKeyInterp(spec *channelSpec, k *Key) {
 	if k.Interp == "" {
 		k.Interp = interpLinear
 		if spec.sample == sampleDiscrete {
 			k.Interp = interpConstant
 		}
 	}
+}
+
+// completeKey fills a newly written key's default interp and normalizes/rounds
+// quaternion and bone values once so stored keys are never re-rounded later.
+func completeKey(spec *channelSpec, k *Key) {
+	completeKeyInterp(spec, k)
 	if spec.sample == sampleQuaternion {
 		k.Value = normalizedQuaternion(k.Value)
 	}
@@ -339,11 +423,16 @@ func completeAnimationInterps(o *Object) {
 			continue
 		}
 		for i := range ch.Keys {
-			if ch.Keys[i].Interp == "" {
-				ch.Keys[i].Interp = interpLinear
-				if spec.sample == sampleDiscrete {
-					ch.Keys[i].Interp = interpConstant
-				}
+			completeKeyInterp(spec, &ch.Keys[i])
+		}
+	}
+}
+
+func completeSceneAnimationInterps(s *Scene) {
+	for path, ch := range s.Animation {
+		if spec := lookupSceneChannel(path); spec != nil {
+			for i := range ch.Keys {
+				completeKeyInterp(spec, &ch.Keys[i])
 			}
 		}
 	}
@@ -374,7 +463,10 @@ func normalizedQuaternion(raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	n := math.Sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3])
-	if !finite(n) || math.Abs(n-1) > quaternionSlack {
+	deviation := math.Abs(n - 1)
+	// A sampled unit quaternion can land a few ULPs from unit length.
+	// Keep its exact components so a stored anchor preserves the fingerprint.
+	if !finite(n) || deviation <= 1e-14 || deviation > quaternionSlack {
 		return raw
 	}
 	out, err := json.Marshal([]float64{q[0] / n, q[1] / n, q[2] / n, q[3] / n})
@@ -392,6 +484,9 @@ func validateTimeline(t *Timeline) error {
 	}
 	if t.FPS < 1 || t.FPS > maxFPS {
 		return invalid("时间线帧率 fps 须在 1…%d 之间", maxFPS)
+	}
+	if err := validateFrameRange(t.Range); err != nil {
+		return err
 	}
 	if len(t.Markers) > maxMarkers {
 		return &creativedocument.LimitError{Limit: maxMarkers, Message: fmt.Sprintf("分镜不能超过 %d 个", maxMarkers)}
@@ -424,6 +519,13 @@ func validateTimeline(t *Timeline) error {
 	return nil
 }
 
+func validateFrameRange(r *FrameRange) error {
+	if r != nil && (r.Start < 0 || r.Start >= r.End || r.End > maxFrame) {
+		return invalidAt("timeline.range", "播放区间须满足 0 ≤ start < end ≤ %d", maxFrame)
+	}
+	return nil
+}
+
 // checkMarkerCameras is run when the markers are written: each bound camera
 // must be a camera of the scene after the write. One deleted later leaves
 // its marker unbound, which is not a violation.
@@ -449,168 +551,188 @@ func checkMarkerCameras(s *Scene) error {
 	return nil
 }
 
-// validateAnimation checks o's channels and returns how many keys they hold.
-// A key's value is checked by putting it into a copy of the object and
-// running the base field's own validation, so each range rule lives once.
+// validateAnimation checks object channel compatibility and counts its keys.
 func validateAnimation(o *Object) (int, error) {
 	total := 0
 	for _, path := range slices.Sorted(maps.Keys(o.Animation)) {
-		keys := o.Animation[path].Keys
-		spec := channelOf(path, o.Kind)
+		spec := lookupChannel(path)
 		switch {
-		case spec == nil && lookupChannel(path) != nil && lookupChannel(path).rig != "":
-			return 0, invalid("物件 %s：%s 只有模型实例能打关键帧", o.ID, path)
-		case spec == nil && lookupChannel(path) != nil:
-			return 0, invalid("物件 %s：%s 只有摄像机能打关键帧", o.ID, path)
 		case spec == nil:
 			return 0, invalid("物件 %s：%s 不能打关键帧", o.ID, path)
-		case len(keys) == 0:
-			return 0, invalid("物件 %s：通道 %s 没有关键帧，没有关键帧的通道应删除", o.ID, path)
-		case len(keys) > maxChannelKeys:
-			return 0, &creativedocument.LimitError{Limit: maxChannelKeys, Message: fmt.Sprintf("物件 %s 的通道 %s 有 %d 个关键帧，一条通道不能超过 %d 个", o.ID, path, len(keys), maxChannelKeys)}
+		case spec.rig != "" && o.Kind != KindModelInstance:
+			return 0, invalid("物件 %s：%s 只有模型实例能打关键帧", o.ID, path)
+		case spec.camera && o.Kind != KindCamera:
+			return 0, invalid("物件 %s：%s 只有摄像机能打关键帧", o.ID, path)
+		case len(spec.lightTypes) > 0:
+			if o.Kind != KindLight {
+				return 0, invalid("物件 %s：%s 只有灯光能打关键帧", o.ID, path)
+			}
+			lightType := "未设置"
+			if o.Light != nil {
+				lightType = o.Light.Type
+			}
+			if o.Light == nil || !slices.Contains(spec.lightTypes, lightType) {
+				return 0, invalid("物件 %s 的灯光类型 %q 与通道 %s 不兼容，请在同一次更新的 animation.clear 中清除该通道", o.ID, lightType, path)
+			}
 		}
-		for i, k := range keys {
-			if err := checkKey(o, spec, k); err != nil {
-				return 0, invalid("物件 %s：通道 %s 第 %d 帧：%v", o.ID, path, k.Frame, err)
-			}
-			if i > 0 && k.Frame <= keys[i-1].Frame {
-				return 0, invalid("物件 %s：通道 %s 的关键帧须按帧号严格递增（第 %d 帧在第 %d 帧之后）", o.ID, path, k.Frame, keys[i-1].Frame)
-			}
+		keys := o.Animation[path].Keys
+		if err := validateChannelKeys("物件 "+o.ID, spec, keys, func(k Key) error {
+			return checkObjectKey(o, spec, k)
+		}); err != nil {
+			return 0, err
 		}
 		total += len(keys)
 	}
 	return total, nil
 }
 
-func checkKey(o *Object, spec *channelSpec, k Key) error {
-	if k.Frame < 0 || k.Frame > maxFrame {
-		return fmt.Errorf("帧号须在 0…%d 之间", maxFrame)
+func validateSceneAnimation(s *Scene) (int, error) {
+	total := 0
+	for _, path := range slices.Sorted(maps.Keys(s.Animation)) {
+		spec := lookupSceneChannel(path)
+		if spec == nil {
+			return 0, invalid("场景：%s 不能打关键帧", path)
+		}
+		if err := checkSceneChannelCompat(*s, spec, true /* withClearHint */); err != nil {
+			return 0, err
+		}
+		keys := s.Animation[path].Keys
+		if err := validateChannelKeys("场景", spec, keys, func(k Key) error {
+			return checkSceneKey(s, spec, k)
+		}); err != nil {
+			return 0, err
+		}
+		total += len(keys)
+	}
+	return total, nil
+}
+
+func checkSceneChannelCompat(s Scene, spec *channelSpec, withClearHint bool) error {
+	var hint string
+	if withClearHint {
+		hint = "，请在同一次更新的 animation.clear 中清除该通道"
 	}
 	switch {
-	case k.Interp != interpLinear && k.Interp != interpConstant:
-		return errors.New("插值 interp 须为 linear 或 constant")
-	case k.Interp == interpLinear && spec.sample == sampleDiscrete:
+	case len(spec.skyKinds) > 0 && !slices.Contains(spec.skyKinds, s.Environment.Sky.Kind):
+		return invalid("天空类型 %q 与通道 %s 不兼容%s", s.Environment.Sky.Kind, spec.path, hint)
+	case spec.requiresFog && s.Environment.Fog == nil:
+		return invalid("场景未开启雾，不能使用通道 %s%s", spec.path, hint)
+	default:
+		return nil
+	}
+}
+
+func validateChannelKeys(target string, spec *channelSpec, keys []Key, checkValue func(Key) error) error {
+	switch {
+	case len(keys) == 0:
+		return invalid("%s：通道 %s 没有关键帧，没有关键帧的通道应删除", target, spec.path)
+	case len(keys) > maxChannelKeys:
+		return &creativedocument.LimitError{Limit: maxChannelKeys, Message: fmt.Sprintf("%s的通道 %s 有 %d 个关键帧，一条通道不能超过 %d 个", target, spec.path, len(keys), maxChannelKeys)}
+	}
+	for i, k := range keys {
+		if err := checkKeyShape(spec, k); err != nil {
+			return invalid("%s：通道 %s 第 %d 帧：%v", target, spec.path, k.Frame, err)
+		}
+		if i > 0 && k.Frame <= keys[i-1].Frame {
+			return invalid("%s：通道 %s 的关键帧须按帧号严格递增（第 %d 帧在第 %d 帧之后）", target, spec.path, k.Frame, keys[i-1].Frame)
+		}
+		if err := checkValue(k); err != nil {
+			message := err.Error()
+			var public creativeops.Public
+			if errors.As(err, &public) {
+				message = public.PublicMessage()
+			}
+			return invalid("%s：通道 %s 第 %d 帧：%s", target, spec.path, k.Frame, message)
+		}
+	}
+	return nil
+}
+
+func checkKeyShape(spec *channelSpec, k Key) error {
+	switch {
+	case k.Frame < 0 || k.Frame > maxFrame:
+		return fmt.Errorf("帧号须在 0…%d 之间", maxFrame)
+	case !validInterp(k.Interp):
+		return errors.New("插值 interp 须为 constant、linear、ease_in、ease_out 或 ease_in_out")
+	case k.Interp != interpConstant && spec.sample == sampleDiscrete:
 		return errors.New("这个属性不能插值，interp 只能用 constant")
-	case len(k.Value) == 0 || string(k.Value) == "null":
+	case len(k.Value) == 0 || bytes.Equal(bytes.TrimSpace(k.Value), []byte("null")):
 		return errors.New("缺少值")
-	case spec.camera && o.Camera == nil:
-		return errors.New("缺少 camera")
 	}
-	c := *o
-	c.Animation = nil
-	c.Pose = maps.Clone(c.Pose)
-	if c.Camera != nil {
-		cam := *c.Camera
-		c.Camera = &cam
+	switch spec.sample {
+	case sampleColor:
+		var color string
+		if json.Unmarshal(k.Value, &color) != nil || !colorPattern.MatchString(color) {
+			return errors.New("颜色须为 #rrggbb")
+		}
+	case sampleTimeHHMM:
+		var clock string
+		if json.Unmarshal(k.Value, &clock) != nil || !localTimePattern.MatchString(clock) {
+			return errors.New("当地时刻须为 00:00…23:59 的 HH:MM")
+		}
 	}
-	// A discrete set decodes the raw value as is, whatever the channel.
-	if err := setSample(spec.field(&c), sampleDiscrete, []Key{k}, k.Frame); err != nil {
+	return nil
+}
+
+// checkObjectKey and checkSceneKey put one key into a copy, then validate it
+// against the same bounds as the base field.
+func checkObjectKey(o *Object, spec *channelSpec, k Key) error {
+	copyOf := *o
+	switch {
+	case spec.camera:
+		if o.Camera == nil {
+			return errors.New("缺少 camera")
+		}
+		camera := *o.Camera
+		copyOf.Camera = &camera
+	case len(spec.lightTypes) > 0:
+		if o.Light == nil {
+			return errors.New("缺少 light")
+		}
+		light := *o.Light
+		copyOf.Light = &light
+	case spec.rig != "":
+		copyOf.Pose = maps.Clone(o.Pose)
+	}
+	if err := setSample(spec.field(&copyOf), sampleDiscrete, []Key{k}, k.Frame); err != nil {
 		return errors.New("值的类型与属性不符")
 	}
-	if spec.rig != "" {
-		return validateBonePose(spec.bone, c.Pose[spec.bone])
-	}
-	if spec.camera {
-		return validateCamera(*c.Camera)
-	}
-	return validateTransform(c.Transform)
-}
-
-// shotScope is what checkShotKeys looks at: the channels a batch wrote, by
-// object and path, or every channel once the markers changed.
-type shotScope struct {
-	all      bool
-	channels map[string]map[string]bool
-}
-
-func (sc *shotScope) add(objectID string, paths ...string) {
-	if sc.channels == nil {
-		sc.channels = map[string]map[string]bool{}
-	}
-	if sc.channels[objectID] == nil {
-		sc.channels[objectID] = map[string]bool{}
-	}
-	for _, p := range paths {
-		sc.channels[objectID][p] = true
+	switch {
+	case spec.rig != "":
+		return validateBonePose(spec.bone, copyOf.Pose[spec.bone])
+	case spec.camera:
+		return validateCamera(*copyOf.Camera)
+	case len(spec.lightTypes) > 0:
+		return validateLight(*copyOf.Light)
+	default:
+		return validateTransform(copyOf.Transform)
 	}
 }
 
-func (sc shotScope) has(objectID, path string) bool {
-	return sc.all || sc.channels[objectID][path]
-}
-
-// maxGapsReported caps details.missing.
-const maxGapsReported = 50
-
-// ShotKeyGap is a keyed property with no key at a shot's frame (P8).
-type ShotKeyGap struct {
-	ObjectID string `json:"object_id"`
-	Path     string `json:"path"`
-	MarkerID string `json:"marker_id"`
-	Frame    int    `json:"frame"`
-}
-
-// ShotKeysError refuses a batch that leaves a keyed property without a key
-// at some shot's frame; Missing is details.missing. It matches
-// creativeops.ErrValidation.
-type ShotKeysError struct {
-	Missing []ShotKeyGap
-	message string
-}
-
-func (e *ShotKeysError) Error() string         { return creativeops.ErrValidation.Error() + ": " + e.message }
-func (e *ShotKeysError) Unwrap() error         { return creativeops.ErrValidation }
-func (e *ShotKeysError) PublicMessage() string { return e.message }
-
-// checkShotKeys is P8 (data: 场景时间线「分镜帧必有关键帧」) over scope.
-// Restores do not run it: bringing back some units may leave gaps.
-func checkShotKeys(s Scene, scope shotScope) error {
-	if !scope.all && len(scope.channels) == 0 {
+func checkSceneKey(s *Scene, spec *channelSpec, k Key) error {
+	if spec.requiresFog && s.Environment.Fog == nil {
+		return errors.New("场景未开启雾")
+	}
+	// Fog distances are independent channels. EvaluateAt clamps crossings.
+	if spec.path == "environment.fog.near" || spec.path == "environment.fog.far" {
+		var distance float64
+		if json.Unmarshal(k.Value, &distance) != nil || !finite(distance) || distance <= 0 {
+			return errors.New("雾的距离须为有限数且大于 0")
+		}
 		return nil
 	}
-	gaps := shotKeyGaps(s, scope, maxGapsReported)
-	if len(gaps) == 0 {
-		return nil
+	copyOf := *s
+	if spec.requiresFog {
+		fog := *s.Environment.Fog
+		copyOf.Environment.Fog = &fog
 	}
-	g := gaps[0]
-	msg := fmt.Sprintf("物件 %s 的 %s 在%s（第 %d 帧）上缺少关键帧", g.ObjectID, g.Path, markerLabel(*s.Timeline, g.MarkerID), g.Frame)
-	if len(gaps) > 1 {
-		msg += fmt.Sprintf("，共 %d 处", len(gaps))
-		if len(gaps) == maxGapsReported {
-			msg += "以上"
-		}
+	if err := setSample(spec.sceneField(&copyOf), sampleDiscrete, []Key{k}, k.Frame); err != nil {
+		return errors.New("值的类型与属性不符")
 	}
-	return &ShotKeysError{Missing: gaps, message: msg + "。有通道的属性在每个分镜的帧上都须有关键帧"}
-}
-
-// shotKeyGaps lists, up to limit, the shots whose frame a channel in scope
-// has no key at, in object, path and frame order.
-func shotKeyGaps(s Scene, scope shotScope, limit int) []ShotKeyGap {
-	if s.Timeline == nil || len(s.Timeline.Markers) == 0 {
-		return nil
+	if spec.unit == unitRender {
+		return validateRender(copyOf.Render)
 	}
-	var gaps []ShotKeyGap
-	for _, o := range s.Objects {
-		if !scope.all && scope.channels[o.ID] == nil {
-			continue
-		}
-		for _, path := range slices.Sorted(maps.Keys(o.Animation)) {
-			if !scope.has(o.ID, path) {
-				continue
-			}
-			keys := o.Animation[path].Keys
-			for _, m := range s.Timeline.Markers {
-				if _, found := slices.BinarySearchFunc(keys, m.Frame, func(k Key, f int) int { return k.Frame - f }); found {
-					continue
-				}
-				gaps = append(gaps, ShotKeyGap{ObjectID: o.ID, Path: path, MarkerID: m.ID, Frame: m.Frame})
-				if len(gaps) == limit {
-					return gaps
-				}
-			}
-		}
-	}
-	return gaps
+	return validateEnvironment(copyOf.Environment)
 }
 
 // markerTitle is how the editor names marker i: its name, or 分镜 N by

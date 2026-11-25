@@ -1,5 +1,5 @@
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three'
-import type { Scene, SceneObject } from '../api.ts'
+import type { EvaluatedScene, SceneObject } from '../api.ts'
 import { primitiveGeometry } from '../builtins/geometry.ts'
 import { aspectOf, clampFocus, fullFrame, verticalFov, type DepthOfField } from '../cameraOptics.ts'
 import { cameraDefaults } from '../state/apply.ts'
@@ -82,7 +82,7 @@ const vec = (v: Vector3): Vec3 => [v.x, v.y, v.z]
 const quat = (q: Quaternion): Quat => [q.x, q.y, q.z, q.w]
 
 /** The camera for a render request, or why there is none. */
-export function framingFor(scene: Scene, models: Readonly<Record<string, SceneModel>>, request: RenderRequest, side = longSide): Framing | { error: string } {
+export function framingFor(scene: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, request: RenderRequest, side = longSide): Framing | { error: string } {
   if (request.camera_object_id) return cameraFraming(scene, request.camera_object_id, side)
   if (request.viewpoint) return viewpointFraming(request.viewpoint, side)
   if (request.preset && request.preset in presets) return presetFraming(scene, models, request.preset, side)
@@ -101,7 +101,7 @@ function viewMatrix(objects: ReadonlyMap<string, SceneObject>, o: SceneObject): 
   return m
 }
 
-export function cameraFraming(scene: Scene, id: string, side = longSide): Framing | { error: string } {
+export function cameraFraming(scene: EvaluatedScene, id: string, side = longSide): Framing | { error: string } {
   const objects = new Map(scene.objects.map((o) => [o.id, o]))
   const o = objects.get(id)
   if (!o || o.kind !== 'camera' || !o.camera) return { error: `摄像机 ${id} 已不在场景里` }
@@ -192,7 +192,7 @@ function posedBounds(o: SceneObject, models: Readonly<Record<string, SceneModel>
 }
 
 /** World bounds of what the scene draws, in view space; the ground, groups, lights and cameras do not count. */
-export function sceneBounds(scene: Scene, models: Readonly<Record<string, SceneModel>>): Box3 {
+export function sceneBounds(scene: EvaluatedScene, models: Readonly<Record<string, SceneModel>>): Box3 {
   const objects = new Map(scene.objects.map((o) => [o.id, o]))
   const bounds = new Box3()
   for (const o of scene.objects) {
@@ -214,7 +214,7 @@ export function sceneBounds(scene: Scene, models: Readonly<Record<string, SceneM
   return bounds.isEmpty() ? emptyBounds.clone() : bounds
 }
 
-function presetFraming(scene: Scene, models: Readonly<Record<string, SceneModel>>, preset: Preset, side: number): Framing {
+function presetFraming(scene: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, preset: Preset, side: number): Framing {
   const { toward, up } = presets[preset]
   const bounds = sceneBounds(scene, models)
   const center = bounds.getCenter(new Vector3())

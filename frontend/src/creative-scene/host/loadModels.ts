@@ -1,4 +1,4 @@
-import type { Scene } from '../api.ts'
+import type { EvaluatedScene } from '../api.ts'
 import { modelCache, type SceneModel } from '../models/cache.ts'
 import { builtinModel, summaryOf } from '../models/catalog.ts'
 import { builtinOf, modelKey } from '../models/key.ts'
@@ -14,7 +14,7 @@ import { shownIn } from '../objects/shadowBudget.ts'
  * place of the body is not the picture asked for, and a retry later draws it.
  * Hidden, or in a hidden group, it is not in the picture and stops nothing.
  */
-export async function loadModels(scene: Scene, models: Readonly<Record<string, SceneModel>>): Promise<void> {
+export async function loadModels(scene: EvaluatedScene, models: Readonly<Record<string, SceneModel>>): Promise<void> {
   const keys = new Map(scene.objects.flatMap((o) => {
     const key = modelKey(o.model)
     const summary = summaryOf(models, o.model)

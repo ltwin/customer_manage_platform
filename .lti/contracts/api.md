@@ -1654,107 +1654,163 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 ## 场景时间线命令
 
 ### 用途与调用
-- **用途**：编辑分镜标记、物件的关键帧通道和角色的基础姿态。
+- **用途**：编辑分镜标记、播放区间、场景级关键帧通道、物件关键帧通道和角色基础姿态。
 - **消费者**：前端场景编辑器（outbox）；助手工具 `edit_scene` 经同一领域命令，不经 HTTP。
-- **调用**：与 `api: 提交场景命令` 同一端点和外层（`POST /api/v1/creative/documents/{id}/commands`，`Idempotency-Key` 必填）。本条目新增一个操作 `set_timeline`，并给 `add_objects`、`update_objects` 增加 `animation` 字段和 `pose` 字段（scene-pose-system 子项 4）。外壳规则不变：整批原子、按单元乐观并发、每个单元在一批里最多出现一次。
-- **权限**：同 `api: 提交场景命令`。
+- **调用**：与 `api: 提交场景命令` 同一端点和外层（`POST /api/v1/creative/documents/{id}/commands`，`Idempotency-Key` 必填，`application/json`）。外壳规则不变：整批原子、按单元乐观并发、每个单元在一批里最多出现一次。
+- **权限**：场景属于当前账号，且不在回收站（同 `api: 提交场景命令`）。
 
 ### 请求
 
-新增操作：
+`operations[]` 中与时间线和动画相关的操作与字段扩展：
 
-| op | 字段 | 涉及单元 |
-|---|---|---|
-| `set_timeline` | `timeline`：按键合并。`fps` 可省略；`markers` 可省略，写了就整体替换整个分镜列表（元素外形见 `data: ADD 场景时间线`） | `timeline` |
-
-现有操作的新字段：
-
-| op | 新字段 | 规则 | 涉及单元 |
+| op | 字段 | 规则 | 涉及单元 |
 |---|---|---|---|
-| `add_objects` | `objects[].animation` | 完整的通道对象，外形与校验见数据契约。用于复制带动画的物件、撤销删除 | 同 `add_objects` |
-| `update_objects` | `updates[].animation` | `{clear?: [path], delete?: [{path, frame}], set?: [{path, frame, value, interp?}]}`，至少一项。按 `clear` → `delete` → `set` 的顺序应用：`clear` 删掉整条通道；`delete` 删掉这一帧的关键帧，帧上没有关键帧时忽略；`set` 按帧覆盖或插入。通道删空后不再存储。同一项里可以同时改基础值，例如删掉最后一个关键帧时，把基础值写成删除时这一帧的求值结果 | 每条路径按数据契约的「所在单元」：摆放类路径涉及 `object:<id>`，摄像机路径和骨骼路径涉及 `object:<id>:content`；与同一项里的基础值改动合并计算 |
-| `add_objects` | `objects[].pose` | 完整的基础姿态，外形与校验见 `data: 场景文档`「姿态」。用于复制摆好姿势的角色、撤销删除 | 同 `add_objects` |
-| `update_objects` | `updates[].pose` | 按骨骼合并：`{<骨骼>: {rotation?, position?} \| null}`，至少一个键。写到的骨骼按字段合并；`null` 让这根骨骼回到静止姿势（去掉这一项）；没写的骨骼不变。姿态模式的「清除旋转」「清除位移」就是写单位四元数、零位移或 `null` | `object:<id>:content` |
+| `set_timeline` | `timeline`：按键合并，至少写一项：`fps`（integer 1…120）、`markers`（整体替换分镜列表，服务端按 `frame` 升序存储）、`range`（`{start, end}` 或 `null` 清除播放区间） | 一批内 `set_timeline` 最多一个 | `timeline` |
+| `set_environment` | `environment`（可选，整体替换环境，同 `api: 提交场景命令`）；`animation`（可选，`AnimationPatch`，仅允许 `environment.*` 路径）；二者至少写一项 | 同时携带时先应用 `environment` 再应用 `animation`，可在切换 `sky.kind` 或关雾时同批 `clear` 不兼容通道，或在清通道时同批回写基础值 | `environment` |
+| `set_render` | `render`（可选，按键合并渲染设置，同 `api: 提交场景命令`）；`animation`（可选，`AnimationPatch`，仅允许 `render.*` 路径）；二者至少写一项 | 同时携带时先应用 `render` 再应用 `animation`，可在清通道时同批回写基础值 | `render` |
+| `add_objects` | `objects[].animation`（完整通道对象）；`objects[].pose`（完整基础姿态） | 外形与校验见 `data: 场景时间线` 与 `data: 场景文档`；用于复制带动画或姿态的物件、撤销删除 | 同 `add_objects` |
+| `update_objects` | `updates[].animation`（`AnimationPatch`）；`updates[].pose`（按骨骼合并：`{<骨骼>: {rotation?, position?} \| null}`） | `AnimationPatch` 见下；同一项可同时改基础值（含切换 `light.type` 并 `clear` 旧灯光通道） | 摆放类路径涉及 `object:<id>`；`camera.*`、`light.*`、`pose.*` 涉及 `object:<id>:content`；与同一项基础值改动合并计算 |
 
-- 首次创建通道、新建分镜、复制分镜、改分镜帧号、删除分镜、添加只属于当前分镜的物件，都由编辑器和助手的工具层在同一批里写全（`data: ADD 场景时间线`「分镜帧必有关键帧」），例如 `set_timeline` 加上 `update_objects` 的 `animation`。服务端不隐式补帧，只检查结果。
-- 一批里 `set_timeline` 最多一个（`timeline` 单元只能出现一次）。
-- 姿态的基础值与骨骼通道走同一套编辑语义：骨骼没有通道时改 `pose`，所有分镜都变；有通道时在分镜帧上写 `animation`（Epic design「编辑语义」）。
+`AnimationPatch` 嵌套结构（用于 `update_objects`、`set_environment`、`set_render`）：
+
+| 字段 | 类型 | 必传 | 说明与约束 |
+|---|---|---|---|
+| `marker_id` | `string`（`smk_<21 位 nanoid>`） | 否 | **分镜隔离写入只读依赖守卫**：仅「只改当前分镜」作用域写入（编辑器分镜帧隔离打帧、`onlyInShot`、助手 `edit_scene(shot=S)`）携带，自由帧写入省略。存在时：① `expected` 必须额外携带计算时的 `timeline` 单元修订号，服务端在文档行锁内校验其未过期，过期返回 409 `creative_document_conflict`（`conflicts` 含 `unit: "timeline"`），调用方重读最新快照按分镜新位置重算后重试；② 该分镜必须存在于当前 `scene.timeline.markers` 且 `set` 至少包含该分镜当前帧号，且同批不得与 `set_timeline` 混用；③ **`timeline` 仅为只读依赖：提交成功后不推进 `unit_revs.timeline`，也不将 `timeline` 写入 `changed_units`、`annotated_units`、`removed_units` 或 `RunChanges`** |
+| `clear` | `string[]` | 否 | 删除整条通道；路径须在对应范围白名单内 |
+| `delete` | `Array<{path: string, frame: int}>` | 否 | 删除该帧的关键帧，帧上无关键帧时忽略 |
+| `set` | `Array<{path: string, frame: int, value: any, interp?: string}>` | 否 | 按帧插入或覆盖；同一路径同一帧在一项内只能写一次；`interp` 为 `constant` \| `linear` \| `ease_in` \| `ease_out` \| `ease_in_out`（省略按属性连续性补 `linear` 或 `constant`） |
+
+- `AnimationPatch` 至少包含 `clear`、`delete`、`set` 之一，严格按 `clear → delete → set` 顺序应用；通道删空后自动从快照移除。
+- **不再要求在分镜帧补齐关键帧**：调用方可在任意帧自由增删改关键帧，不再因分镜帧无直接关键帧被服务端拒绝。
 
 ### 成功响应
-与 `api: 提交场景命令` 相同：回执 `revision`、`changed_units`、`annotated_units`、`removed_units`、`reset_required`。不增加字段。
+200（同一 `Idempotency-Key` 相同请求回放原回执），外形与 `api: 提交场景命令` 完全相同：`revision`、`changed_units`、`annotated_units`、`removed_units`、`reset_required`（均必返，无新增字段）。
 
 ### 失败响应
+
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |
 |---|---|---|---|
-| 400 | `validation_failed` | 有通道的属性在某个分镜帧上缺少关键帧（`details.missing` 列出 `[{object_id, path, marker_id, frame}]`，最多 50 项）；标记 ID 重复或格式不对、帧号重复或越界、`camera_object_id` 不指向摄像机；通道路径不在白名单或与物件 `kind` 不符；关键帧帧号不递增、值越界、四元数长度偏差过大、离散属性写了 `linear`；`focus_object_id` 的关键帧值不可对焦；`expected` 缺少新字段涉及的单元。姿态（子项 4）：`pose` 或骨骼通道写在不带骨架的物件上、标准骨骼名不在列表里或模型没有人形映射、`node:` 下标不是关节、`position` 写在 `hips` 以外、一项一个字段都没有；本批之后有模型实例的姿态或骨骼通道与它的模型不兼容，通常是 `set_instance_model` 换了模型而没有带 `drop_incompatible_pose`（`details.incompatible` 列出 `[{object_id, key}]`，`key` 是 `pose` 的键或骨骼通道的路径，最多 50 项）。`details.field` 指出字段路径，例如 `operations[0].updates[2].animation.set[1].value` | 修正，不可原样重试 |
-| 404 | `not_found` | 同 `api: 提交场景命令` | 同左 |
-| 409 | `creative_document_conflict` | 任一单元的 `rev` 与 `expected` 不符，`details.conflicts` 同现有规则 | 重读后重新应用 |
+| 400 | `validation_failed` | `set_timeline` 缺少所有字段或 `range` 不满足 `0 <= start < end <= 100000`；标记 ID 重复或格式不对、帧号重复或越界、`camera_object_id` 不指向摄像机；`set_environment`/`set_render` 缺少 `environment`/`render` 与 `animation` 或 `animation` 写了非本单元前缀路径；`animation.marker_id` 格式不对、对应分镜不存在、`set` 不含该分镜帧、与 `set_timeline` 混用或 `expected` 缺少 `timeline`；通道路径不在白名单、与物件 `kind`/`light.type`/`sky.kind`/`fog` 不兼容（含切换灯光/天空类型或关雾后未在同批 `clear` 旧通道）；关键帧帧号不递增、越界、值越界、四元数长度偏差超 `1e-3`、离散属性写了非 `constant` 插值或写了未知 `interp`；`focus_object_id` 关键帧不可对焦；`expected` 缺少涉及单元；姿态不兼容（`details.incompatible` 同既有规则）。`details.field` 指出字段路径（例如 `operations[0].animation.set[0].value`）。**原 P8 缺帧拒绝（`details.missing`）已移除** | 修正后重新提交，不可原样重试 |
+| 404 | `not_found` | 场景不存在或不属于当前账号 | 关闭编辑视图 |
+| 409 | `creative_document_conflict` | 任一涉及单元（含 `animation.marker_id` 声明的只读依赖 `timeline`）的 `rev` 与 `expected` 不符，`details.conflicts` 同现有规则 | 重读最新修订后按新状态重算（如仅 `timeline` 冲突且目标分镜仍在则自动按新帧号重算隔离关键帧）或交冲突界面处理 |
 | 409 | `creative_state_conflict` | 场景在回收站 | 先恢复场景 |
-| 413 | `creative_size_limit` | 分镜超过 200 个、单个通道超过 1000 个关键帧、全场景关键帧超过 20000 个，或应用后快照 > 512 KiB；`details.limit` 给出触发的上限 | 减少分镜或关键帧 |
+| 409 | `idempotency_conflict` | 同一 `Idempotency-Key` 用于不同请求体 | 核对原回执或更换幂等键 |
+| 413 | `creative_size_limit` | 分镜 > 200、单通道关键帧 > 1000、全场景关键帧（含 `scene.animation`）> 20000，或应用后快照 > 512 KiB；`details.limit` 给出触发的上限 | 减少分镜或关键帧 |
 
 ### 交互规则
-- **原子性、幂等、并发**：同 `api: 提交场景命令`。
-- **姿态与模型的兼容**（子项 4）：每批应用后，每个模型实例的 `pose` 和骨骼通道都要与它当时的模型兼容：
-  - 标准骨骼名的键和路径要求模型有人形映射。
-  - `node:<下标>` 要求下标是关节；本批用 `set_instance_model` 换了模型、而新旧骨架指纹不同时，这些键和路径不再有效。
-  - 不兼容的不会被悄悄去掉：调用方换模型时在 `set_instance_model` 上带 `drop_incompatible_pose: true`，由这个操作去掉新模型接不住的键和通道，响应的 `poses_cleared` 列出去掉了什么（`api: 场景模型命令`，修订 v11）。不带这个开关就返回 400。编辑器和助手的工具层换模型时都带上它，并按 `poses_cleared` 提示摄影师哪些姿态被去掉。
-  - 修订 v11 之前这里要求调用方在同一批里另写 `update_objects` 清除，但换模型和清除都写同一个内容单元，底座不允许一个单元在一批里出现两次，所以改为换模型操作自带的开关。
-  - 内置男、女素体之间互换时都有人形映射，姿态和骨骼通道原样保留。
-- 不适用：分页、异步、限流（沿用全局请求体上限）。
+- **原子性、幂等、并发**：同 `api: 提交场景命令`；整批全成或全败。
+- **姿态与模型的兼容**：同既有规则（`set_instance_model` 带 `drop_incompatible_pose: true` 清理不兼容姿态与骨骼通道并在 `poses_cleared` 返回）。
+- **与助手 `read_scene` / `edit_scene` 的协同**：`read_scene` 移除 `shot_key_gaps`；`edit_scene` 支持在分镜或指定帧写入灯光与场景级环境/曝光通道及 5 档 `interp`。
+- **不适用**：分页、异步任务、独立限流（沿用全局请求体上限）。
 
 ### 调用示例
 
-场景已有分镜「回头」（第 0 帧）。新建分镜「拔剑」（第 10 帧），并在这一镜把主体往前挪：主体的位置原来没有通道，所以按首次创建通道的规则，第 0 帧写修改前的位置（即基础值 `[0, 0, -1.2]`），第 10 帧写新位置：
+示例 1（自由关键帧 + 场景级环境/曝光 + 灯光 5 档缓动 + 播放区间，单批原子提交）：给分镜外的第 15 帧与第 60 帧为轮廓灯强度、太阳高度和曝光打 `ease_in_out` 关键帧，并设置播放区间 `0…80`：
 
 ```json
-{"operation_id": "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718", "client_created_at": "2026-11-10T09:00:00Z",
- "payload": {
-   "expected": {"timeline": "3", "object:sobj_Body7xQ2mN9pL4tR6vW8yZ": "5"},
-   "operations": [
-     {"op": "set_timeline", "timeline": {"markers": [
-       {"id": "smk_A1b2C3d4E5f6G7h8I9j0K", "name": "回头", "frame": 0, "camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ"},
-       {"id": "smk_L1m2N3o4P5q6R7s8T9u0V", "name": "拔剑", "frame": 10, "camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ"}]}},
-     {"op": "update_objects", "updates": [
-       {"object_id": "sobj_Body7xQ2mN9pL4tR6vW8yZ",
-        "animation": {"set": [{"path": "transform.position", "frame": 0, "value": [0, 0, -1.2]},
-                              {"path": "transform.position", "frame": 10, "value": [0.4, 0, -1.2]}]}}]}]}}
+{
+  "operation_id": "2c8e1f4a-9b3d-4e70-a112-6f9c8d0e1a23",
+  "client_created_at": "2026-11-24T09:00:00Z",
+  "payload": {
+    "expected": {
+      "timeline": "3",
+      "environment": "5",
+      "render": "2",
+      "object:sobj_Light7xQ2mN9pL4tR6vW8y:content": "4"
+    },
+    "operations": [
+      {
+        "op": "set_timeline",
+        "timeline": { "range": { "start": 0, "end": 80 } }
+      },
+      {
+        "op": "set_environment",
+        "animation": {
+          "set": [
+            { "path": "environment.sky.sun_elevation_deg", "frame": 0, "value": 32, "interp": "ease_in_out" },
+            { "path": "environment.sky.sun_elevation_deg", "frame": 60, "value": 4, "interp": "linear" }
+          ]
+        }
+      },
+      {
+        "op": "set_render",
+        "animation": {
+          "set": [
+            { "path": "render.exposure_ev", "frame": 0, "value": 0, "interp": "ease_in_out" },
+            { "path": "render.exposure_ev", "frame": 60, "value": 1.8, "interp": "linear" }
+          ]
+        }
+      },
+      {
+        "op": "update_objects",
+        "updates": [
+          {
+            "object_id": "sobj_Light7xQ2mN9pL4tR6vW8y",
+            "animation": {
+              "set": [
+                { "path": "light.intensity", "frame": 15, "value": 180, "interp": "ease_in_out" },
+                { "path": "light.color", "frame": 15, "value": "#ffd29b", "interp": "ease_out" }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
+成功响应（200）：
+
 ```json
-{"revision": "42", "changed_units": ["timeline", "object:sobj_Body7xQ2mN9pL4tR6vW8yZ"], "annotated_units": [], "removed_units": [], "reset_required": false}
+{
+  "revision": "43",
+  "changed_units": [
+    "environment",
+    "object:sobj_Light7xQ2mN9pL4tR6vW8y:content",
+    "render",
+    "timeline"
+  ],
+  "annotated_units": [],
+  "removed_units": [],
+  "reset_required": false
+}
 ```
 
+示例 2（失败 400 — 聚光切换为点光时未同批清除 `light.angle` 通道）：
+
 ```json
-{"error": {"code": "validation_failed", "message": "transform.position 在分镜「回头」（第 0 帧）上缺少关键帧",
-  "details": {"missing": [{"object_id": "sobj_Body7xQ2mN9pL4tR6vW8yZ", "path": "transform.position", "marker_id": "smk_A1b2C3d4E5f6G7h8I9j0K", "frame": 0}]}}}
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "物件 sobj_Light7xQ2mN9pL4tR6vW8y：点光（point）不支持通道 light.angle，请在同一次更新的 animation.clear 中清除",
+    "details": {
+      "field": "operations[0].updates[0].light.type"
+    }
+  }
+}
 ```
 
-姿态示例（子项 4）：场景有分镜「回头」（第 0 帧）和「拔剑」（第 10 帧），女素体的左上臂还没有通道。在「拔剑」里用姿态模式把它抬起并打关键帧：按首次创建通道的规则，第 0 帧写修改前的值（基础姿态里没有这根骨骼，即单位四元数），第 10 帧写新值；同一项里把手肘的基础姿态清回静止：
+示例 3（失败 409 — 场景环境单元已被助手修改）：
 
 ```json
-{"operation_id": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f70819", "client_created_at": "2026-11-13T09:00:00Z",
- "payload": {
-   "expected": {"object:sobj_Body7xQ2mN9pL4tR6vW8yZ:content": "7"},
-   "operations": [
-     {"op": "update_objects", "updates": [
-       {"object_id": "sobj_Body7xQ2mN9pL4tR6vW8yZ",
-        "pose": {"leftLowerArm": null},
-        "animation": {"set": [{"path": "pose.leftUpperArm.rotation", "frame": 0, "value": [0, 0, 0, 1]},
-                              {"path": "pose.leftUpperArm.rotation", "frame": 10, "value": [0, 0, 0.5, 0.866025]}]}}]}]}}
-```
-
-同一写法用在没有人形映射的机器人模型上：
-
-```json
-{"error": {"code": "validation_failed", "message": "物件「机器人」的模型没有人形映射，不能写标准骨骼的姿态",
-  "details": {"field": "operations[0].updates[0].pose.leftUpperArm", "incompatible": [{"object_id": "sobj_Robot2xQ9mN4pL7tR1vW3", "key": "leftUpperArm"}]}}}
+{
+  "error": {
+    "code": "creative_document_conflict",
+    "message": "文档已被修改",
+    "details": {
+      "conflicts": [
+        { "unit": "environment", "expected_rev": "5", "current_rev": "6" }
+      ]
+    }
+  }
+}
 ```
 
 ### 兼容与变更
-- 只增加操作和可选字段，旧客户端不会发送它们。
-- `update_objects` 的 `animation` 是增量写法，不整体替换。旧编辑器改基础值时不会碰到已有的通道。
-- 回滚到不认识这些操作的后端会返回 400，前端同一版本上线。
-- 子项 4：`pose` 字段和骨骼路径只是追加。`update_objects` 的 `pose` 按骨骼合并，旧编辑器不写它，也不会碰到已有的姿态。前后端同一版本上线。
+- `set_environment`、`set_render`、`set_timeline` 与 `update_objects` 的扩展均向后兼容既有请求体；旧客户端发送的请求仍完全合法。
+- 移除服务端 P8（`details.missing`）校验属于放宽校验约束，对既有客户端与存量场景无破坏。
+- OpenAPI 更新 `CreativeScene`（加可选 `animation`）、`CreativeSceneTimeline`（加可选 `range`）、`CreativeSceneKey.interp`（扩展至 5 档枚举）、`CreativeSceneAnimationPatch`（加可选 `marker_id` 只读依赖守卫）、`CreativeSceneSetEnvironment` / `CreativeSceneSetRender`（均允许可选 `animation` 且本体可选，由 `minProperties` 保证至少写一项）及 `CreativeSceneSetTimeline`（加可选 `range`），并移除未再使用的 `CreativeShotKeysDetails` / `CreativeShotKeyGap`，经 `make generate` 同步生成物；前后端同一版本上线。
 
 ## 导入模型到资产库
 
