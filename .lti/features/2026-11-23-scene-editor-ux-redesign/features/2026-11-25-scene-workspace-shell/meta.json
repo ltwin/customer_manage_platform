@@ -1,0 +1,52 @@
+{
+  "uid": "b20684e0-c16b-492d-9fc9-e73bd05359f6",
+  "revision": 2,
+  "id": "scene-workspace-shell",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-editor-ux-redesign",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "patterns:关键帧求值",
+      "data:场景时间线",
+      "api:场景时间线命令"
+    ],
+    "delivers": []
+  },
+  "state": "approved",
+  "createdAt": "2026-11-25T03:47:32.575Z",
+  "updatedAt": "2026-11-25T06:17:47.135Z",
+  "risk": {
+    "factors": [
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-11-25T06:17:46.778Z",
+      "contentHash": "1f1dc5c02d8a11ce"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-11-25T06:17:46.778Z",
+      "contentHash": "d3794223f5712743"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
