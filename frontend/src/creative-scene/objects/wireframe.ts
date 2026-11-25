@@ -1,9 +1,9 @@
-import { BufferAttribute, BufferGeometry, EdgesGeometry, MeshBasicMaterial } from 'three'
+import { BufferAttribute, BufferGeometry, EdgesGeometry, Float32BufferAttribute, MeshBasicMaterial } from 'three'
 import { weld } from '../models/weld.ts'
 import { perPiece } from '../render/pieces.ts'
 
-// The wireframe shading (Blender's X-ray wireframe): meshes are not drawn but
-// still picked, and each geometry shows its outline edges. Edges are worked
+// Wireframe shading draws and picks the outline edges of each geometry. The
+// hidden meshes supply surfaces for placement. Edges are worked
 // out once per geometry, so instances of one model share them. Edges and the
 // selection outline's shell are made per piece of a merged model geometry
 // (render/pieces.ts): where two parts touch, the edges show as before.
@@ -13,7 +13,7 @@ export const wireColor = '#c9c6bf'
 /** Edges between faces bending more than this show; smooth curves stay clean. */
 const thresholdDeg = 30
 
-/** Not drawn, still hit by the pick ray (three.js checks the object, not the material). */
+/** Hides the mesh from rendering while keeping its geometry available to surface queries. */
 export const hiddenMaterial = new MeshBasicMaterial({ visible: false })
 
 const edges = new WeakMap<BufferGeometry, BufferGeometry>()
@@ -115,6 +115,23 @@ function creasedShell(g: BufferGeometry): BufferGeometry {
     normals[3 * c + 2] = z * inv
   }
   return new BufferGeometry().setAttribute('position', new BufferAttribute(p, 3)).setAttribute('normal', new BufferAttribute(normals, 3))
+}
+
+/** Builds a spot light's wireframe cone outline from the tip at the light to the rim along local −Z. */
+export function spotConeGeometry(angle: number, slant = 0.6): BufferGeometry {
+  const segments = 16
+  const radius = slant * Math.sin(angle)
+  const z = -slant * Math.cos(angle)
+  const rim = Array.from({ length: segments }, (_, i) => {
+    const theta = (i / segments) * Math.PI * 2
+    return [radius * Math.cos(theta), radius * Math.sin(theta), z]
+  })
+  const positions: number[] = []
+  for (let i = 0; i < segments; i++) {
+    const point = rim[i]
+    positions.push(0, 0, 0, ...point, ...point, ...rim[(i + 1) % segments])
+  }
+  return new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3))
 }
 
 /** Frees a geometry's edges along with the geometry. */

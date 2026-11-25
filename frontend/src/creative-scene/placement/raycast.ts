@@ -11,22 +11,51 @@ import type { Posed } from '../rig/skin.ts'
 // geometry, not by mesh: a mesh keeps its key when its geometry changes
 // (glass made opaque draws the merged geometry, a new revision its parts).
 
+/**
+ * Runs three-mesh-bvh's acceleratedRaycast without letting it rescale a finite
+ * raycaster.far through a potentially sheared world matrix; far-plane clipping
+ * is then enforced in world space.
+ */
+function raycastBVH(mesh: Mesh, raycaster: Raycaster, intersects: Intersection[]) {
+  const far = raycaster.far
+  if (!Number.isFinite(far)) {
+    acceleratedRaycast.call(mesh, raycaster, intersects)
+    return
+  }
+  const found: Intersection[] = []
+  raycaster.far = Infinity
+  try {
+    acceleratedRaycast.call(mesh, raycaster, found)
+  } finally {
+    raycaster.far = far
+  }
+  for (const hit of found) if (hit.distance <= far) intersects.push(hit)
+}
+
+function acceleratedWorldRaycast(this: Mesh, raycaster: Raycaster, intersects: Intersection[]) {
+  raycastBVH(this, raycaster, intersects)
+}
+
 export function accelerateModels(root: Object3D, isModel: (objectID: string) => boolean) {
+  function accelerate(node: Object3D, model: Object3D) {
+    if ((node !== model && typeof node.userData?.objectID === 'string') ||
+        node.userData?.noAccelerate === true || node.name.startsWith('placeholder:')) return
+    // The outline's shell and edge lines on the aside layer pick nothing.
+    if (node instanceof Mesh && node.layers.isEnabled(0)) {
+      if (node instanceof SkinnedMesh) {
+        // Picked by its posed geometry (raycastPosed), which takes the BVH.
+        const posed = node.userData.posed as Posed | undefined
+        if (posed) posed.geometry.boundsTree ??= new MeshBVH(posed.geometry, { indirect: true })
+      } else {
+        node.geometry.boundsTree ??= new MeshBVH(node.geometry, { indirect: true })
+        if (node.raycast === Mesh.prototype.raycast) node.raycast = acceleratedWorldRaycast
+      }
+    }
+    for (const child of node.children) accelerate(child, model)
+  }
   root.traverse((node) => {
     const id: unknown = node.userData?.objectID
-    if (typeof id !== 'string' || !isModel(id)) return
-    node.traverse((m) => {
-      // Not the outline's shell or edge lines on the aside layer: they pick nothing.
-      if (!(m instanceof Mesh) || !m.layers.isEnabled(0)) return
-      if (m instanceof SkinnedMesh) {
-        // Picked by its posed geometry (raycastPosed), which takes the BVH.
-        const posed = m.userData.posed as Posed | undefined
-        if (posed) posed.geometry.boundsTree ??= new MeshBVH(posed.geometry, { indirect: true })
-        return
-      }
-      m.geometry.boundsTree ??= new MeshBVH(m.geometry, { indirect: true })
-      m.raycast = acceleratedRaycast
-    })
+    if (typeof id === 'string' && isModel(id)) accelerate(node, node)
   })
 }
 
@@ -38,6 +67,10 @@ export function accelerateModels(root: Object3D, isModel: (objectID: string) => 
  * picks it.
  */
 export function raycastPieces(this: Mesh, raycaster: Raycaster, intersects: Intersection[]) {
+  if ((this.geometry as { boundsTree?: MeshBVH }).boundsTree) {
+    raycastBVH(this, raycaster, intersects)
+    return
+  }
   const geometry = this.geometry
   try {
     for (const view of pieceViews(geometry)) {
@@ -68,7 +101,8 @@ export function raycastPosed(this: Mesh, raycaster: Raycaster, intersects: Inter
   proxy.matrixWorld.copy(posed.root.matrixWorld)
   const found: Intersection[] = []
   try {
-    ;((posed.geometry as { boundsTree?: MeshBVH }).boundsTree ? acceleratedRaycast : Mesh.prototype.raycast).call(proxy, raycaster, found)
+    if ((posed.geometry as { boundsTree?: MeshBVH }).boundsTree) raycastBVH(proxy, raycaster, found)
+    else Mesh.prototype.raycast.call(proxy, raycaster, found)
   } finally {
     // Not holding on to a geometry the cache may free.
     proxy.geometry = empty

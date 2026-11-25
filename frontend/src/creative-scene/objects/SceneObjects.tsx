@@ -24,8 +24,9 @@ import { Volume } from './Volume.tsx'
 import { onImageShown } from '../materials/images.ts'
 import { resolvePart, resolveSlot } from '../materials/resolve.ts'
 import { ASIDE_LAYER } from '../render/sceneRenderer.ts'
-import { disposeEdges } from './wireframe.ts'
+import { disposeEdges, spotConeGeometry } from './wireframe.ts'
 import { WireMesh } from './WireMesh.tsx'
+import { pickLinesRaycast } from './pickLines.ts'
 
 // Draws the scene tree. Every object is a group named by its ID (picking and
 // transforms find it by name); hiding an object hides only its own drawing,
@@ -238,21 +239,13 @@ const coneSlant = 0.6
  */
 function LightIcon({ light, edge }: { light: SceneObject['light']; edge: string | null }) {
   const color = edge ?? light?.color ?? '#ffffff'
-  const angle = light?.angle ?? lightDefaults.angle
-  const height = coneSlant * Math.cos(angle)
   return (
     <group>
       <mesh layers={ASIDE_LAYER}>
         <sphereGeometry args={[0.15, 16, 8]} />
         <meshBasicMaterial color={color} />
       </mesh>
-      {light?.type === 'spot' && (
-        // three's cone points +Y from its middle; turned to −Z with the tip at the light.
-        <mesh layers={ASIDE_LAYER} position={[0, 0, -height / 2]} rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[coneSlant * Math.sin(angle), height, 16, 1, true]} />
-          <meshBasicMaterial color={color} wireframe />
-        </mesh>
-      )}
+      {light?.type === 'spot' && <SpotCone angle={light.angle ?? lightDefaults.angle} color={color} />}
       {light?.type === 'directional' && (
         <mesh layers={ASIDE_LAYER} position={[0, 0, -0.4]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.02, 0.02, 0.5, 6]} />
@@ -262,6 +255,17 @@ function LightIcon({ light, edge }: { light: SceneObject['light']; edge: string 
       {light && light.type !== 'directional' && lightSize(light) > 0 && <RadiusRing radius={lightSize(light)} color={color} />}
       {light?.type === 'area' && <AreaOutline light={light} color={color} />}
     </group>
+  )
+}
+
+/** The spot's cone outline, from the tip at the light to the rim along local −Z. */
+function SpotCone({ angle, color }: { angle: number; color: string }) {
+  const geometry = useMemo(() => spotConeGeometry(angle, coneSlant), [angle])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  return (
+    <lineSegments layers={ASIDE_LAYER} geometry={geometry} raycast={pickLinesRaycast}>
+      <lineBasicMaterial color={color} />
+    </lineSegments>
   )
 }
 
@@ -385,14 +389,14 @@ function CameraFrustum({ scene, object, edge }: { scene: EvaluatedScene; object:
   useEffect(() => () => marks.dispose(), [marks])
   return (
     <group>
-      <lineSegments layers={ASIDE_LAYER} geometry={geometry}>
+      <lineSegments layers={ASIDE_LAYER} geometry={geometry} raycast={pickLinesRaycast}>
         <lineBasicMaterial color={edge ?? '#3b3b3b'} />
       </lineSegments>
       <lineSegments layers={ASIDE_LAYER} geometry={marks} raycast={noRaycast}>
         <lineBasicMaterial color={edge ?? (dof ? '#c2410c' : '#3b3b3b')} />
       </lineSegments>
-      {/* An invisible body so the frustum can be clicked. */}
-      <mesh layers={ASIDE_LAYER} position={[0, 0, -0.3]}>
+      {/* Keeps narrow box-select centered on the frustum body without blocking click rays. */}
+      <mesh layers={ASIDE_LAYER} position={[0, 0, -0.3]} raycast={noRaycast}>
         <boxGeometry args={[0.3, 0.3, 0.6]} />
         <meshBasicMaterial visible={false} />
       </mesh>
@@ -421,7 +425,7 @@ export function GhostModel({ revision, position, rotation = upright, summary, ou
 
 /** Groups draw nothing; while selected they show their axes. */
 function GroupMarker() {
-  return <axesHelper layers={ASIDE_LAYER} args={[0.5]} />
+  return <axesHelper layers={ASIDE_LAYER} args={[0.5]} raycast={noRaycast} />
 }
 
 const emptyCross = (() => {
@@ -431,21 +435,16 @@ const emptyCross = (() => {
   return g
 })()
 
+const emptyMarkerData = { preferOnTie: true }
+
 /**
- * A group without children is an empty (空物体): an always-shown cross with
- * a body to click, as Blender's plain axes. With children it is an ordinary
- * group again.
+ * A group without children is an empty (空物体): an always-shown, pickable
+ * cross, as Blender's plain axes. With children it is an ordinary group again.
  */
 function EmptyMarker({ edge }: { edge: string | null }) {
   return (
-    <group>
-      <lineSegments layers={ASIDE_LAYER} geometry={emptyCross}>
-        <lineBasicMaterial color={edge ?? '#5b5b5b'} />
-      </lineSegments>
-      <mesh layers={ASIDE_LAYER}>
-        <sphereGeometry args={[0.15, 8, 6]} />
-        <meshBasicMaterial visible={false} />
-      </mesh>
-    </group>
+    <lineSegments layers={ASIDE_LAYER} geometry={emptyCross} raycast={pickLinesRaycast} userData={emptyMarkerData}>
+      <lineBasicMaterial color={edge ?? '#5b5b5b'} />
+    </lineSegments>
   )
 }

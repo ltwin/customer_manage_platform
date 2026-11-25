@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { EdgeLines } from './EdgeLines.tsx'
 import { Outline } from './Outline.tsx'
-import { DoubleSide, MeshStandardMaterial } from 'three'
+import { BoxGeometry, DoubleSide, EdgesGeometry, LineBasicMaterial, MeshStandardMaterial } from 'three'
 import { modelCache, type ModelParts, type SceneModel } from '../models/cache.ts'
 import { clay, unavailableGrey } from './look.ts'
 import { WireMesh } from './WireMesh.tsx'
@@ -12,6 +12,7 @@ import { raycastPieces } from '../placement/raycast.ts'
 import { pieceViews } from '../render/pieces.ts'
 import { SkinnedModel, type SkinLook } from './SkinnedModel.tsx'
 import type { SceneObject } from '../api.ts'
+import { pickLinesRaycast } from './pickLines.ts'
 
 // A model instance. Every instance of a revision draws the same cached
 // geometries in clay; the module's own materials only name slots. Until the
@@ -71,7 +72,7 @@ export function ModelMesh({ revision, summary, edge, objectId, pose, interactive
     return (
       <group>
         {loaded.parts.meshes.map((m, i) => (
-          <WireMesh key={i} geometry={m.geometry} edge={edge} raycast={raycastPieces} />
+          <WireMesh key={i} geometry={m.geometry} edge={edge} slot={m.slot} raycast={raycastPieces} />
         ))}
         {skeleton}
       </group>
@@ -106,6 +107,8 @@ export function ModelMesh({ revision, summary, edge, objectId, pose, interactive
 }
 
 const fallback = { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] }
+const unitBoxEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1))
+const hiddenLineMaterial = new LineBasicMaterial({ visible: false })
 
 type Bounds = NonNullable<SceneModel['manifest']>['bounds']
 
@@ -116,11 +119,13 @@ function BoundsBox({ bounds = fallback, edge, unavailable = false, ghost = false
     return { center, size }
   }, [bounds])
   return (
-    <mesh position={center} material={unavailable ? unavailableMaterial : undefined} {...(ghost ? { raycast: noRaycast } : {})}>
+    <mesh position={center} material={unavailable ? unavailableMaterial : undefined} {...(!unavailable || ghost ? { raycast: noRaycast, userData: { noAccelerate: true } } : {})}>
       <boxGeometry args={size} />
-      {/* Loading: invisible but still clickable, with its edges drawn. */}
       {!unavailable && <meshBasicMaterial visible={false} />}
       {unavailable ? edge && <Outline color={edge} /> : <EdgeLines color={edge ?? '#8a8780'} />}
+      {!unavailable && !ghost && (
+        <lineSegments geometry={unitBoxEdges} scale={size} material={hiddenLineMaterial} raycast={pickLinesRaycast} />
+      )}
     </mesh>
   )
 }

@@ -1,13 +1,12 @@
-import type { BufferGeometry, Mesh } from 'three'
+import { Mesh, type BufferGeometry } from 'three'
+import { pickLinesRaycast, surfaceOnlyRaycast } from './pickLines.ts'
 import { edgesOf, hiddenMaterial, wireColor } from './wireframe.ts'
 
-const noRaycast = () => {}
-
-/** A mesh in wireframe: its edges, in the selection colour when selected; the mesh itself only for picking (raycast as SlotMesh's). */
-export function WireMesh({ geometry, edge, raycast }: { geometry: BufferGeometry; edge: string | null; raycast?: Mesh['raycast'] }) {
+/** Wireframe edges handle selection. The hidden mesh provides bounds and surfaces for placement. */
+export function WireMesh({ geometry, edge, slot, raycast }: { geometry: BufferGeometry; edge: string | null; slot?: string | null; raycast?: Mesh['raycast'] }) {
   return (
-    <mesh geometry={geometry} material={hiddenMaterial} {...(raycast ? { raycast } : {})}>
-      <lineSegments geometry={edgesOf(geometry)} raycast={noRaycast}>
+    <mesh geometry={geometry} material={hiddenMaterial} raycast={surfaceOnlyRaycast(raycast ?? Mesh.prototype.raycast)} {...(slot ? { userData: { slot } } : {})}>
+      <lineSegments geometry={edgesOf(geometry)} raycast={pickLinesRaycast}>
         <lineBasicMaterial color={edge ?? wireColor} />
       </lineSegments>
     </mesh>
