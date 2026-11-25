@@ -1,6 +1,6 @@
 {
   "uid": "934001a0-842f-406c-8de0-9e22fca73ac7",
-  "revision": 9,
+  "revision": 10,
   "id": "scene-timeline-foundation",
   "kind": "feature",
   "assurance": "governed",
@@ -29,7 +29,21 @@
   },
   "state": "closed",
   "createdAt": "2026-11-24T08:50:58.903Z",
-  "updatedAt": "2026-11-25T03:21:21.547Z",
+  "updatedAt": "2026-11-25T03:37:31.863Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-11-25T03:37:31.758Z",
+    "summary": "主工作区 develop（ffafbb68）已 --no-ff 合入 feature/scene-timeline-foundation（f4b1c866），make check-merge 全绿通过（creativescene 45.7s / creativeagent 193.6s / httpapi 55.8s / 全量前端单测与零漂移校验）。",
+    "method": "manual",
+    "limitations": "仓库未在 .lti/config.yaml 配置自动 checks 钩子，已在主工作区 develop 手工执行完整 make check-merge 全绿通过（build、lint、generate-check、全量前端单测、全仓 Go 测试；真浏览器 E2E 需运行态与真实账号未运行）。",
+    "sourceCommit": "f4b1c8669c1c258a930b7a1962a7c0ee1de9c719",
+    "targetCommit": "ffafbb68334a4a4e22bb68779b8d1bdb7fe5b61b",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "c883595afdb3dcbc22ebe686900d631438af014bc924057c8ac4efe35e10f483"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "concurrency",
