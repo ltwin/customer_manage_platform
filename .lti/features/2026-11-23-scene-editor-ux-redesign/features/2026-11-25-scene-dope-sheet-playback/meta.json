@@ -1,0 +1,53 @@
+{
+  "uid": "5f964f1a-82c1-41b1-bac7-1bdcdd91e255",
+  "revision": 2,
+  "id": "scene-dope-sheet-playback",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-editor-ux-redesign",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "patterns:关键帧求值",
+      "data:场景时间线",
+      "api:场景时间线命令"
+    ],
+    "delivers": []
+  },
+  "state": "approved",
+  "createdAt": "2026-11-25T10:02:37.925Z",
+  "updatedAt": "2026-11-25T10:46:53.982Z",
+  "risk": {
+    "factors": [
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-11-25T10:46:53.623Z",
+      "contentHash": "e19c8aa891452e91"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-11-25T10:46:53.623Z",
+      "contentHash": "bb5f1096c233684c"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
