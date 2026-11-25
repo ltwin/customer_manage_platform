@@ -977,8 +977,8 @@ func TestScopedSceneExportLargePNG(t *testing.T) {
 		}
 	}
 
-	img := image.NewNRGBA(image.Rect(0, 0, 4096, 2048))
-	img.SetNRGBA(2048, 1024, color.NRGBA{R: 200, A: 255})
+	img := image.NewNRGBA(image.Rect(0, 0, 5600, 2800))
+	img.SetNRGBA(2800, 1400, color.NRGBA{R: 200, A: 255})
 	var body bytes.Buffer
 	encoder := png.Encoder{CompressionLevel: png.NoCompression}
 	if err := encoder.Encode(&body, img); err != nil {
@@ -1053,7 +1053,7 @@ func TestScopedSceneExportLargePNG(t *testing.T) {
 	f.drain(t, f.a)
 	reader := f.svc.GenerationReaderFor(f.a)
 	meta, err := reader.ResolveGenerationMedia(ctx, originalReference(t, f.db, "media-a", *upload.ContentRevisionID))
-	if err != nil || meta.Width == nil || *meta.Width != 4096 || meta.Height == nil || *meta.Height != 2048 {
+	if err != nil || meta.Width == nil || *meta.Width != 5600 || meta.Height == nil || *meta.Height != 2800 {
 		t.Fatalf("large png facts after probe: %+v %v", meta, err)
 	}
 }

@@ -9,7 +9,7 @@ import { ImportRejected, type ImageMIME, type SourceImage } from './parse.ts'
 
 export type ImageLimits = { maxBytes: number; maxPixels: number; maxEdge: number }
 
-export const defaultImageLimits: Readonly<ImageLimits> = Object.freeze({ maxBytes: 25 * 1024 * 1024, maxPixels: 8192 * 8192, maxEdge: 12000 })
+export const defaultImageLimits: Readonly<ImageLimits> = Object.freeze({ maxBytes: 50 * 1024 * 1024, maxPixels: 10240 * 10240, maxEdge: 20000 })
 
 export const maxImages = 64
 

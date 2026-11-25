@@ -26,7 +26,7 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		ImageMaxBytes:        25 << 20,
+		ImageMaxBytes:        50 << 20,
 		SceneExportMaxBytes:  320 << 20,
 		AVMaxBytes:           250 << 20,
 		PartSize:             8 << 20,
@@ -37,8 +37,8 @@ func DefaultConfig() Config {
 		TicketTTL:            10 * time.Minute,
 		ReadPinTTL:           120 * time.Second,
 		QuotaLimitBytes:      20 << 30,
-		MaxImageEdge:         12000,
-		MaxImagePixels:       8192 * 8192, // the 3D scene's 8K square export
+		MaxImageEdge:         20000,
+		MaxImagePixels:       10240 * 10240,
 		DisplayMaxEdge:       1600,
 		FFProbe:              "ffprobe",
 		MaxProbeDuration:     60 * time.Second,

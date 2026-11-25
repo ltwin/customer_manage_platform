@@ -11,7 +11,7 @@ const (
 	qualityMax = 100
 	// The public crop contract has a fixed hard ceiling. A deployment may
 	// enforce smaller image limits, which admission and capabilities share.
-	maxCropEdge = 12000
+	maxCropEdge = 20000
 )
 
 type Capabilities struct {

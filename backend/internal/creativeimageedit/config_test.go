@@ -43,8 +43,8 @@ func TestDisabledAPILeavesGCConfigAlone(t *testing.T) {
 }
 
 func TestCropBoundsDoNotOverflow(t *testing.T) {
-	for _, crop := range []Crop{{Left: math.MaxInt, Width: 2, Height: 2}, {Top: math.MaxInt, Width: 2, Height: 2}, {Width: math.MaxInt, Height: 2}, {Width: 2, Height: math.MaxInt}, {Left: 11999, Width: 2, Height: 2}} {
-		if cropFits(crop, 12000, 12000) {
+	for _, crop := range []Crop{{Left: math.MaxInt, Width: 2, Height: 2}, {Top: math.MaxInt, Width: 2, Height: 2}, {Width: math.MaxInt, Height: 2}, {Width: 2, Height: math.MaxInt}, {Left: maxCropEdge - 1, Width: 2, Height: 2}} {
+		if cropFits(crop, maxCropEdge, maxCropEdge) {
 			t.Fatalf("accepted %+v", crop)
 		}
 		req := Request{Mime: "image/png", Action: ActionCrop, Crop: crop}
@@ -52,7 +52,7 @@ func TestCropBoundsDoNotOverflow(t *testing.T) {
 			t.Fatalf("codec accepted %+v", crop)
 		}
 	}
-	if !cropFits(Crop{Width: 12000, Height: 12000}, 12000, 12000) {
+	if !cropFits(Crop{Width: maxCropEdge, Height: maxCropEdge}, maxCropEdge, maxCropEdge) {
 		t.Fatal("edge rejected")
 	}
 }
