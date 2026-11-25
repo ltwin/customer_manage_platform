@@ -6,7 +6,7 @@ import { meshPart, type ModelMeshPart, type ModelSkeleton, type SceneModel } fro
 import { onGeometry, resolvePart } from '../materials/resolve.ts'
 import { useSlotMaterial } from '../materials/useSlotMaterial.ts'
 import { renderPolicy } from '../materials/principled.ts'
-import { raycastPosed } from '../placement/raycast.ts'
+import { raycastPieces, raycastPosed } from '../placement/raycast.ts'
 import { posableOf, pose as applyPose, posedGeometries, poseFromScene, posingOf, rigKey, showPosable, testPoses, type Held } from '../rig/pose.ts'
 import { liveGeometry, liveTraceKey, skinInto, type Posed, type SkinTarget } from '../rig/skin.ts'
 import { disposePieceViews } from '../render/pieces.ts'
@@ -15,6 +15,7 @@ import { endPoseDragFrame, gpuTestHooks, recordPoseSkin } from '../render/gpu.ts
 import type { SceneObject } from '../api.ts'
 import { Outline } from './Outline.tsx'
 import { livePose, withLive } from '../pose/live.ts'
+import { pickLinesRaycast, surfaceOnlyRaycast } from './pickLines.ts'
 import { disposeEdges, edgesOf, hiddenMaterial, liveEdgesOf, wireColor, type LiveEdges } from './wireframe.ts'
 
 // A skinned model's skeleton, drawn by one instance (design「带骨骼的模型怎样
@@ -210,7 +211,7 @@ function Skin({ drawn, look, clay, ghost, children }: { drawn: Drawn; look: Skin
   if (look.kind === 'slots') return <SlotSkin drawn={drawn} slots={look.slots} hints={look.hints}>{children}</SlotSkin>
   const material = look.kind === 'clay' ? clay : look.kind === 'ghost' ? ghost : hiddenMaterial
   return (
-    <Dress drawn={drawn} material={material} shadows={look.kind === 'clay'} pickable={look.kind !== 'ghost'}>
+    <Dress drawn={drawn} material={material} shadows={look.kind === 'clay'} pick={look.kind === 'ghost' ? 'none' : look.kind === 'wire' ? 'surface' : 'full'}>
       {children}
     </Dress>
   )
@@ -220,23 +221,24 @@ function SlotSkin({ drawn, slots, hints, children }: { drawn: Drawn; slots: Slot
   const resolved = resolvePart(drawn.part, slots, hints).material
   const material = useSlotMaterial(onGeometry(resolved, 'uv' in drawn.mesh.geometry.attributes), true)
   return (
-    <Dress drawn={drawn} material={material} shadows={!renderPolicy(resolved).seeThrough} pickable>
+    <Dress drawn={drawn} material={material} shadows={!renderPolicy(resolved).seeThrough} pick="full">
       {children}
     </Dress>
   )
 }
 
 /** Puts the material on the mesh, as SlotMesh and ModelMesh draw theirs. */
-function Dress({ drawn: { mesh, part, skinned }, material, shadows, pickable, children }: { drawn: Drawn; material: Material; shadows: boolean; pickable: boolean; children?: ReactNode }) {
+function Dress({ drawn: { mesh, part, skinned }, material, shadows, pick, children }: { drawn: Drawn; material: Material; shadows: boolean; pick: 'full' | 'surface' | 'none'; children?: ReactNode }) {
   useLayoutEffect(() => {
     mesh.material = material
     mesh.castShadow = shadows
     mesh.receiveShadow = shadows
     mesh.userData.slot = part.slot
-    mesh.raycast = !pickable ? noRaycast : skinned ? raycastPosed : Mesh.prototype.raycast
+    const raycast = skinned ? raycastPosed : raycastPieces
+    mesh.raycast = pick === 'none' ? noRaycast : pick === 'surface' ? surfaceOnlyRaycast(raycast) : raycast
     // three's bounds are the rest skin's: a pose may leave them.
     if (skinned) mesh.frustumCulled = false
-  }, [mesh, part, skinned, material, shadows, pickable])
+  }, [mesh, part, skinned, material, shadows, pick])
   return <>{children}</>
 }
 
@@ -245,7 +247,7 @@ function Edges({ geometry, live, color, rest }: { geometry: BufferGeometry; live
   const edges = useMemo(() => edgesOf(geometry), [geometry])
   useEffect(() => (rest ? undefined : () => disposeEdges(geometry)), [geometry, rest])
   return (
-    <lineSegments geometry={live ?? edges} raycast={noRaycast} frustumCulled={!live}>
+    <lineSegments geometry={live ?? edges} raycast={pickLinesRaycast} frustumCulled={!live}>
       <lineBasicMaterial color={color} />
     </lineSegments>
   )

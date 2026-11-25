@@ -57,6 +57,7 @@ import { expandByPieces } from './render/pieces.ts'
 import type { Ghost } from './modelEdits.ts'
 import type { Placeholder } from './agentActivity.ts'
 import { GhostModel, SceneObjects } from './objects/SceneObjects.tsx'
+import { aimRaycaster, firstPickableObject } from './objects/pickLines.ts'
 import { Lighting } from './objects/Lighting.tsx'
 import { effectiveEngine, engineOf } from './render/engines.ts'
 import { frameExposure } from './render/litLook.ts'
@@ -531,9 +532,14 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
     // Light icons, camera frustums and empties are drawn on the aside layer (objects/SceneObjects.tsx).
     raycaster.layers.enable(ASIDE_LAYER)
     const rect = () => el.getBoundingClientRect()
-    const ndc = (x: number, y: number) => {
+    const ndc = (x: number, y: number, r = rect()) =>
+      new Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1)
+    const aimRay = (coords: Vector2, size: { width: number; height: number }, surfaceOnly: boolean) => {
+      aimRaycaster(raycaster, camera, coords, size, surfaceOnly)
+    }
+    const aimAt = (x: number, y: number, surfaceOnly: boolean) => {
       const r = rect()
-      return new Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1)
+      aimRay(ndc(x, y, r), r, surfaceOnly)
     }
     const view: View = {
       ray: (p) => {
@@ -558,13 +564,9 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       return null
     }
     const objectAt = (x: number, y: number): string | null => {
-      raycaster.setFromCamera(ndc(x, y), camera)
+      aimAt(x, y, false)
       const byID = objectsByID()
-      for (const hit of raycaster.intersectObjects(scene.children, true)) {
-        const id = objectOf(hit.object)
-        if (id && canPick(byID.get(id))) return id
-      }
-      return null
+      return firstPickableObject(raycaster.intersectObjects(scene.children, true), objectOf, (id) => canPick(byID.get(id)))
     }
     const node = (id: string) => scene.getObjectByName(id) ?? null
     /** Pose mode's bone under a point, on screen (pose/pick.ts). */
@@ -592,6 +594,8 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       if (!n || !p.faceMeshes) return null
       const world = meshWorld(n)
       raycaster.setFromCamera(ndc(x, y), camera)
+      raycaster.near = 0
+      raycaster.far = Infinity
       let best: { key: string; triangle: number; distance: number } | null = null
       for (const m of p.faceMeshes) {
         const hit = pickTriangle(raycaster, m, world)
@@ -813,7 +817,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       surfaceAt: (at) => {
         const r = rect()
         if (at.x < r.left || at.x > r.right || at.y < r.top || at.y > r.bottom) return null
-        raycaster.setFromCamera(ndc(at.x, at.y), camera)
+        aimRay(ndc(at.x, at.y, r), r, true)
         const byID = objectsByID()
         accelerateModels(scene, (id) => byID.get(id)?.kind === 'model_instance')
         for (const hit of raycaster.intersectObjects(scene.children, true)) {
@@ -831,7 +835,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         const hits: Hit[] = []
         let ray: Ray | null = null
         if (at && at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom) {
-          raycaster.setFromCamera(ndc(at.x, at.y), camera)
+          aimRay(ndc(at.x, at.y, r), r, true)
           const byID = objectsByID()
           const surface = (id: string | null) => {
             const o = id ? byID.get(id) : undefined
@@ -851,12 +855,13 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         return snap({ hits, ray, mount: model.mount, bounds: model.bounds, fallback: positionToDoc([t.x, t.y, 0]) })
       },
       centrePoint: () => {
-        raycaster.setFromCamera(new Vector2(0, 0), camera)
+        aimRay(new Vector2(0, 0), rect(), true)
         const byID = objectsByID()
         for (const hit of raycaster.intersectObjects(scene.children, true)) {
           // A volume's bounds are lines in the air: a new object lands on what is behind them.
           const id = objectOf(hit.object)
-          if (id && byID.get(id)?.kind !== 'volume') return positionToDoc(hit.point.toArray())
+          const o = id ? byID.get(id) : undefined
+          if (o && o.visible && o.kind !== 'volume') return positionToDoc(hit.point.toArray())
         }
         const ahead = camera.getWorldPosition(new Vector3()).addScaledVector(camera.getWorldDirection(new Vector3()), 3)
         return positionToDoc(ahead.toArray())
