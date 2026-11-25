@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import type { ModelGenerator } from '../api.ts'
 import { NumberField } from './Properties.tsx'
 
@@ -67,14 +68,18 @@ function ModelParamField({ name, spec, value, disabled, onCommit }: { name: stri
     )
   if (spec.type === 'enum')
     return (
-      <label className="cc-scene-field">
+      <div className="cc-scene-field">
         <span>{label}</span>
-        <select value={String(value)} disabled={disabled} onChange={(e) => onCommit(e.target.value)}>
-          {(spec.options ?? []).map((o) => (
-            <option key={o}>{o}</option>
-          ))}
-        </select>
-      </label>
+        <DarkroomSelect
+          ariaLabel={label}
+          value={String(value)}
+          options={(spec.options ?? []).map((o) => ({ value: o, label: o }))}
+          disabled={disabled}
+          onChange={(option) => {
+            if (option !== String(value)) onCommit(option)
+          }}
+        />
+      </div>
     )
   if (spec.type === 'color')
     return (

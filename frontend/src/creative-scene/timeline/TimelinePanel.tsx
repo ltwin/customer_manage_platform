@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent } from "react";
+import { DarkroomSelect } from "../components/DarkroomSelect.tsx";
 import type { Marker, SceneObject, Timeline } from "../api.ts";
 import { shotTitle } from "./keys.ts";
 
@@ -152,23 +153,20 @@ export function TimelinePanel({
                 e.stopPropagation();
               }}
             />
-            <select
-              aria-label="分镜摄像机"
+            <DarkroomSelect
+              size="sm"
+              ariaLabel="分镜摄像机"
               value={current.camera_object_id}
+              options={[
+                { value: "", label: "未绑定摄像机" },
+                ...(current.camera_object_id && !cameras.some((c) => c.id === current.camera_object_id)
+                  ? [{ value: current.camera_object_id, label: "（已删除）", disabled: true }]
+                  : []),
+                ...cameras.map((c) => ({ value: c.id, label: c.name || "摄像机" })),
+              ]}
               disabled={readOnly}
-              onChange={(e) => onBind(current.id, e.target.value)}
-            >
-              <option value="">未绑定摄像机</option>
-              {current.camera_object_id &&
-                !cameras.some((c) => c.id === current.camera_object_id) && (
-                  <option value={current.camera_object_id}>（已删除）</option>
-                )}
-              {cameras.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name || "摄像机"}
-                </option>
-              ))}
-            </select>
+              onChange={(id) => onBind(current.id, id)}
+            />
           </>
         )}
         <span className="cc-scene-timeline-frame" aria-live="polite">

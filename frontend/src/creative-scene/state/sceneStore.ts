@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla'
-import type { Scene } from '../api.ts'
+import type { Scene, SceneObject } from '../api.ts'
 import type { FaceEdit } from '../faceEdit/state.ts'
-import { closedWheel, type Mode, type Wheel } from '../modes/modes.ts'
+import { closedWheel, modesFor, type Mode, type Wheel } from '../modes/modes.ts'
 import type { PoseMode } from '../pose/state.ts'
 import type { Context } from '../input/keymap.ts'
 import type { SceneModel } from '../models/cache.ts'
@@ -9,6 +9,7 @@ import type { Device, DevicePreference } from '../input/navigation.ts'
 import { emptySelection, type Selection } from '../input/selection.ts'
 import type { CameraView, SavedView } from '../viewState.ts'
 import type { TraceStatus } from '../render/trace/base.ts'
+import { promotePanel, type CompetingPanel } from '../layout.ts'
 
 // Editor UI state, never part of the document: what is selected, which tool
 // and panels are showing, open menus and prompts. The selection, tool,
@@ -37,7 +38,7 @@ export const displayModes: readonly { mode: DisplayMode; label: string }[] = [
 ]
 
 export type Popup =
-  | { kind: 'menu'; menu: MenuKind; x: number; y: number }
+  | { kind: 'menu'; menu: MenuKind; x: number; y: number; targetID?: string }
   | { kind: 'delete'; x: number; y: number; ids: string[] }
   | { kind: 'rename'; x: number; y: number; id: string }
   /** A property's key menu (Properties right-click): 插入关键帧, 清除动画. */
@@ -52,9 +53,28 @@ export type CodeTarget = ({ kind: 'new'; position: [number, number, number] } | 
 
 export type SidebarTab = 'outliner' | 'assets'
 
-/** The properties area's tabs, in Blender's order (R2 design「属性区选项卡」). */
-export type PropertiesTab = 'render' | 'environment' | 'object'
-export type SceneTab = Exclude<PropertiesTab, 'object'>
+export type SceneTab = 'render' | 'output' | 'environment'
+export type ObjectTab = 'object' | 'data' | 'pose' | 'material'
+export type PropertiesTab = SceneTab | ObjectTab
+export const isSceneTab = (tab: PropertiesTab): tab is SceneTab => tab === 'render' || tab === 'output' || tab === 'environment'
+export const isObjectTab = (tab: PropertiesTab): tab is ObjectTab => !isSceneTab(tab)
+
+export type BottomTab = 'timeline' | 'assets' | 'poses'
+export type TabAvailability = Record<ObjectTab, { enabled: boolean; reason?: string }>
+
+export function tabAvailability(active: SceneObject | undefined, model: SceneModel | undefined, faceEdit?: FaceEdit | null): TabAvailability {
+  const selectionHint = '选中物件后在这里调整'
+  const availability = (enabled: boolean, reason: string) => enabled ? { enabled } : { enabled, reason }
+  return {
+    object: availability(!!active, selectionHint),
+    data: availability(!!active && active.kind !== 'group', active ? '空组不包含物件数据' : selectionHint),
+    pose: availability(!!active && modesFor(active, model).includes('pose'), '选中带骨骼的角色可查看或编辑姿态'),
+    material: availability(
+      !!faceEdit || (!!active && (active.kind === 'primitive' || active.kind === 'model_instance')),
+      active ? '此物件类型不包含材质槽' : selectionHint,
+    ),
+  }
+}
 
 /** The viewport's renderer, for the render tab to show. */
 export type Backend = { kind: 'webgpu' | 'webgl2'; compatibility: boolean }
@@ -69,6 +89,10 @@ export type EditorUI = {
   sidebar: boolean
   /** What the sidebar's top half shows: the object list or the asset panel. */
   sidebarTab: SidebarTab
+  bottomOpen: boolean
+  bottomTab: BottomTab
+  panelOrder: CompetingPanel[]
+  lastOpened: CompetingPanel
   /** What the properties area shows; not saved with the view. */
   propertiesTab: PropertiesTab
   /** The scene tab last stayed on: clearing the selection goes back to it from the object tab. */
@@ -138,8 +162,41 @@ export type EditorUI = {
 
 const autoKeyKey = 'scene.autoKey'
 
+let scrubCommitDepth = 0
+
+export function runScrubCommit<T>(fn: () => T): T {
+  scrubCommitDepth += 1
+  try {
+    return fn()
+  } finally {
+    scrubCommitDepth -= 1
+  }
+}
+
+export function isScrubCommit(): boolean {
+  return scrubCommitDepth > 0
+}
+
+export type ScrubPreview = { startValue: number; lastPreview: number | null }
+
+export function isCurrentScrub(preview: ScrubPreview, value: number): boolean {
+  return value === preview.startValue || value === preview.lastPreview
+}
+
 /** Another frame or shot: changes waiting there for a key, and the baselines, are dropped (design「编辑分流」). */
 export const atFrame = (frame: number): Pick<EditorUI, 'frame' | 'unkeyed' | 'baseline'> => ({ frame, unkeyed: {}, baseline: {} })
+
+export function frameNavigation(state: EditorUI, frame: number, camera?: string | null): Partial<EditorUI> | null {
+  if (state.preview || (frame === state.frame && !camera)) return null
+  return {
+    ...(frame !== state.frame ? atFrame(frame) : {}),
+    ...(camera ? { cameraView: camera, lastCamera: camera } : {}),
+  }
+}
+
+export function prioritizePanel(state: Pick<EditorUI, 'panelOrder'>, panel: CompetingPanel): Pick<EditorUI, 'panelOrder' | 'lastOpened'> {
+  return { panelOrder: promotePanel(state.panelOrder, panel), lastOpened: panel }
+}
 
 export function readAutoKey(): boolean {
   try {
@@ -158,12 +215,16 @@ export function writeAutoKey(on: boolean) {
 }
 
 export function createEditorStore(device: DevicePreference, saved: SavedView | null = null) {
-  return createStore<EditorUI>(() => ({
+  const store = createStore<EditorUI>(() => ({
     selection: saved?.selection ?? emptySelection,
     tool: saved?.tool ?? 'box',
     toolbar: saved?.toolbar ?? true,
     sidebar: saved?.sidebar ?? true,
     sidebarTab: saved?.sidebarTab ?? 'outliner',
+    bottomOpen: saved?.bottomOpen ?? true,
+    bottomTab: saved?.bottomTab ?? (saved?.sidebarTab === 'assets' ? 'assets' : 'timeline'),
+    panelOrder: ['left', 'agent', 'drawer'],
+    lastOpened: 'left',
     propertiesTab: 'environment',
     sceneTab: 'environment',
     backend: null,
@@ -199,17 +260,42 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     autoKey: readAutoKey(),
     baseline: {},
   }))
+
+  // The existing editor passes both tab fields with the broader PropertiesTab
+  // type. Keep that caller working while keeping the remembered scene tab valid.
+  type Patch = Partial<EditorUI> | { propertiesTab: PropertiesTab; sceneTab: PropertiesTab }
+  function setState(...args:
+    | [next: Patch | ((state: EditorUI) => Partial<EditorUI>), replace?: false]
+    | [next: EditorUI | ((state: EditorUI) => EditorUI), replace: true]
+  ) {
+    if (args[1]) return store.setState(args[0], true)
+    const next = args[0]
+    if (typeof next === 'function') return store.setState(next)
+    const { sceneTab, ...patch } = next
+    store.setState(sceneTab && isSceneTab(sceneTab) ? { ...patch, sceneTab } : patch)
+  }
+  return { ...store, setState }
 }
 
 /**
  * The properties tab once the selection changes (R2 design「属性区选项卡」):
  * selecting where nothing was selected shows the object; clearing the
- * selection from the object tab goes back to the scene tab last stayed on.
- * A tab picked by hand stays until the next such change.
+ * selection from an object tab goes back to the last scene tab. Switching
+ * objects keeps the current tab when the new object supports it.
  */
-export function tabAfterSelection(ui: Pick<EditorUI, 'propertiesTab' | 'sceneTab'>, had: boolean, has: boolean): PropertiesTab {
+export function tabAfterSelection(
+  ui: Pick<EditorUI, 'propertiesTab' | 'sceneTab'>,
+  had: boolean,
+  has: boolean,
+  active?: SceneObject,
+  model?: SceneModel,
+  faceEdit?: FaceEdit | null,
+): PropertiesTab {
   if (!had && has) return 'object'
-  if (had && !has && ui.propertiesTab === 'object') return ui.sceneTab
+  if (had && isObjectTab(ui.propertiesTab)) {
+    if (!has) return ui.sceneTab
+    if (active && !tabAvailability(active, model, faceEdit)[ui.propertiesTab].enabled) return 'object'
+  }
   return ui.propertiesTab
 }
 

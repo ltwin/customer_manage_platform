@@ -1,5 +1,7 @@
 import { BoxSelect, Move, MousePointer2, Rotate3d, Scaling } from 'lucide-react'
+import { OverflowMenu } from '../components/OverflowMenu.tsx'
 import type { Tool } from '../state/sceneStore.ts'
+import type { MenuItem } from './ContextMenu.tsx'
 
 const tools: { tool: Tool; label: string; hint: string; icon: typeof Move }[] = [
   { tool: 'box', label: '框选', hint: '左键拖动框选（W 切换）', icon: BoxSelect },
@@ -9,9 +11,11 @@ const tools: { tool: Tool; label: string; hint: string; icon: typeof Move }[] = 
   { tool: 'scale', label: '缩放', hint: '显示缩放手柄', icon: Scaling },
 ]
 
-export function Toolbar({ tool, onTool, disabled }: { tool: Tool; onTool: (t: Tool) => void; disabled: boolean }) {
+export type ToolbarProps = { tool: Tool; onTool: (t: Tool) => void; disabled: boolean }
+
+export function Toolbar({ tool, onTool, disabled, compact }: ToolbarProps & { compact?: boolean }) {
   return (
-    <div className="cc-scene-toolbar" role="toolbar" aria-label="工具">
+    <div className={`cc-scene-toolbar${compact ? ' is-compact' : ''}`} role="toolbar" aria-label="工具">
       {tools.map(({ tool: t, label, hint, icon: Icon }) => (
         <button key={t} className={t === tool ? 'is-active' : ''} aria-pressed={t === tool} title={`${label} · ${hint}`} aria-label={label} disabled={disabled && t !== 'box'} onClick={() => onTool(t)}>
           <Icon size={18} />
@@ -19,4 +23,18 @@ export function Toolbar({ tool, onTool, disabled }: { tool: Tool; onTool: (t: To
       ))}
     </div>
   )
+}
+
+/** The same tools remain reachable when the side rail yields its space. */
+export function ToolbarOverflow({ tool, onTool, disabled, preceding }: ToolbarProps & { preceding: MenuItem[] }) {
+  const entries = tools.map(({ tool: t, label }) => ({
+    label,
+    checked: tool === t,
+    disabled: disabled && t !== 'box',
+    run: () => onTool(t),
+  }))
+  return <OverflowMenu
+    label="更多视口操作"
+    items={preceding.length ? [...preceding, 'separator', { section: '视口工具' }, ...entries] : entries}
+  />
 }

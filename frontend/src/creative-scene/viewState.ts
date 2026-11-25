@@ -1,5 +1,5 @@
 import type { Selection } from './input/selection.ts'
-import { displayModes, guides as allGuides, type DisplayMode, type EditorUI, type Guide, type SidebarTab, type Tool } from './state/sceneStore.ts'
+import { displayModes, guides as allGuides, type BottomTab, type DisplayMode, type EditorUI, type Guide, type SidebarTab, type Tool } from './state/sceneStore.ts'
 
 // What the photographer was looking at when they left a scene: the camera,
 // the selection, the tool and the panels. It is kept per account and scene
@@ -20,6 +20,8 @@ export type SavedView = {
   sidebar: boolean
   /** Views saved before the asset panel lack it: the object list. */
   sidebarTab?: SidebarTab
+  bottomOpen?: boolean
+  bottomTab?: BottomTab
   history: boolean
   /** The camera 0 goes to; views saved before cameras had it lack it. */
   lastCamera?: string | null
@@ -59,13 +61,18 @@ export function parseView(v: unknown): SavedView | null {
   if (active !== null && (typeof active !== 'string' || !selected.includes(active))) return null
   if (!tools.includes(o.tool as Tool)) return null
   if (typeof o.toolbar !== 'boolean' || typeof o.sidebar !== 'boolean' || typeof o.history !== 'boolean') return null
+  const sidebarTab = o.sidebarTab === 'assets' ? 'assets' : 'outliner'
+  const bottomTab = o.bottomTab === 'timeline' || o.bottomTab === 'assets' || o.bottomTab === 'poses'
+    ? o.bottomTab : sidebarTab === 'assets' ? 'assets' : 'timeline'
   return {
     camera: o.camera === null ? null : parseCamera(o.camera),
     selection: { selected: selected as string[], active: active as string | null },
     tool: o.tool as Tool,
     toolbar: o.toolbar,
     sidebar: o.sidebar,
-    sidebarTab: o.sidebarTab === 'assets' ? 'assets' : 'outliner',
+    sidebarTab,
+    bottomOpen: typeof o.bottomOpen === 'boolean' ? o.bottomOpen : true,
+    bottomTab,
     history: o.history,
     lastCamera: typeof o.lastCamera === 'string' ? o.lastCamera : null,
     guides: Array.isArray(o.guides) ? allGuides.filter((g) => (o.guides as unknown[]).includes(g)) : [],
@@ -103,10 +110,14 @@ export class ViewSaver {
     this.view = initial
   }
 
-  ui(s: Pick<EditorUI, 'selection' | 'tool' | 'toolbar' | 'sidebar' | 'sidebarTab' | 'history' | 'lastCamera' | 'guides' | 'showOverlays' | 'display' | 'wireBack'>) {
+  ui(s: Pick<EditorUI, 'selection' | 'tool' | 'toolbar' | 'sidebar' | 'sidebarTab' | 'history' | 'lastCamera' | 'guides' | 'showOverlays' | 'display' | 'wireBack'> &
+    Pick<SavedView, 'bottomOpen' | 'bottomTab'>) {
     const v = this.view
+    const bottomOpen = s.bottomOpen ?? v.bottomOpen
+    const bottomTab = s.bottomTab ?? v.bottomTab
     if (
       v.selection === s.selection && v.tool === s.tool && v.toolbar === s.toolbar && v.sidebar === s.sidebar && (v.sidebarTab ?? 'outliner') === s.sidebarTab && v.history === s.history &&
+      v.bottomOpen === bottomOpen && v.bottomTab === bottomTab &&
       v.lastCamera === s.lastCamera && v.guides === s.guides && (v.showOverlays ?? true) === s.showOverlays &&
       (v.display ?? null) === s.display && (v.wireBack ?? 'solid') === s.wireBack
     )
@@ -118,6 +129,8 @@ export class ViewSaver {
       toolbar: s.toolbar,
       sidebar: s.sidebar,
       sidebarTab: s.sidebarTab,
+      bottomOpen,
+      bottomTab,
       history: s.history,
       lastCamera: s.lastCamera,
       guides: s.guides,

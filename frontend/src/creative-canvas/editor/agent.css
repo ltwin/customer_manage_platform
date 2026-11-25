@@ -1501,3 +1501,35 @@
 .cc-agent-automatic {
   margin: 0 0 4px;
 }
+
+.cc-agent-panel[hidden] { display: none !important; }
+
+.cc-workspace:has(.cc-scene-editor) .cc-agent-launch { display: none; }
+.cc-workspace:has(.cc-scene-editor) .cc-agent-panel {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 392px;
+  border-radius: 0;
+  border-left: 1px solid var(--line-2);
+  box-shadow: none;
+}
+@media (max-width: 1439px) {
+  .cc-workspace:has(.cc-scene-editor) .cc-agent-panel { width: 368px; }
+}
+@media (max-width: 1199px) {
+  .cc-workspace:has(.cc-scene-editor) .cc-agent-panel { width: 360px; }
+}
+@media (max-width: 760px) {
+  .cc-workspace:has(.cc-scene-editor) .cc-agent-panel {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    height: 72dvh;
+    border-radius: var(--r-lg);
+    border-left: 0;
+    box-shadow: var(--shadow);
+  }
+}

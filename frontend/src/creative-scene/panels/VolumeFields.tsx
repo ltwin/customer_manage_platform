@@ -1,4 +1,5 @@
 import type { ObjectUpdate, SceneObject } from '../api.ts'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { volumeLabels } from '../editing.ts'
 import { volumeDefaults } from '../state/apply.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
@@ -44,16 +45,16 @@ export function VolumeFields({ object, readOnly, display, onVolume }: {
     <fieldset className="cc-scene-volume" disabled={readOnly} aria-label="体积">
       <legend>体积</legend>
       {display !== 'rendered' && <small>介质在「最终渲染」里显示，这里只有范围线框</small>}
-      <label className="cc-scene-field">
+      <div className="cc-scene-field">
         <span>形状</span>
-        <select aria-label="体积形状" value={v.shape} onChange={(e) => onVolume({ shape: e.target.value as Volume['shape'] }, `「${name}」改为${volumeLabels[e.target.value as keyof typeof volumeLabels]}`)}>
-          {(Object.keys(volumeLabels) as (keyof typeof volumeLabels)[]).map((s) => (
-            <option key={s} value={s}>
-              {volumeLabels[s]}
-            </option>
-          ))}
-        </select>
-      </label>
+        <DarkroomSelect
+          ariaLabel="体积形状"
+          value={v.shape ?? volumeDefaults.shape}
+          options={(Object.keys(volumeLabels) as (keyof typeof volumeLabels)[]).map((value) => ({ value, label: volumeLabels[value] }))}
+          disabled={readOnly}
+          onChange={(shape) => onVolume({ shape }, `「${name}」改为${volumeLabels[shape]}`)}
+        />
+      </div>
       <label className="cc-scene-field">
         <span>散射颜色</span>
         <input type="color" aria-label="散射颜色" value={v.scatter_color} onChange={(e) => set({ scatter_color: e.target.value }, '散射颜色', 'scatter_color')} />

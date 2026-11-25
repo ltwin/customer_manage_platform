@@ -1,9 +1,10 @@
 import type { ObjectUpdate, SceneObject } from '../api.ts'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { coneAngle, coneDegrees, lightLabels } from '../editing.ts'
 import { emittingArea, lightDefaultsOf, maxLightIntensity, mergeLight, worldAreaScale } from '../state/apply.ts'
 import type { ShadowState } from '../objects/shadowBudget.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
-import { NumberField } from './Properties.tsx'
+import { Keyed, NumberField } from './Properties.tsx'
 
 type Light = NonNullable<SceneObject['light']>
 type LightPatch = NonNullable<ObjectUpdate['light']>
@@ -38,28 +39,32 @@ export function LightFields({ object, objects, readOnly, display, shadow, onLigh
     <fieldset className="cc-scene-light" disabled={readOnly} aria-label="灯光">
       <legend>灯光</legend>
       {display !== 'rendered' && <small>灯光在「最终渲染」里生效</small>}
-      <label className="cc-scene-field">
+      <div className="cc-scene-field">
         <span>类型</span>
-        <select aria-label="灯光类型" value={l.type} onChange={(e) => retype(e.target.value as Light['type'])}>
-          {(Object.keys(lightLabels) as Light['type'][]).map((t) => (
-            <option key={t} value={t}>
-              {lightLabels[t]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="cc-scene-field">
-        <span>颜色</span>
-        <input type="color" aria-label="灯光颜色" value={l.color} onChange={(e) => set({ color: e.target.value }, '颜色', `${object.id}:light.color`)} />
-      </label>
-      <NumberField
-        label={l.type === 'directional' ? '强度' : l.type === 'area' ? '亮度（cd/m²）' : '强度（cd）'}
-        value={l.intensity}
-        step={l.type === 'directional' ? 0.1 : l.type === 'area' ? 100 : 1}
-        min={0}
-        max={maxLightIntensity(l.type)}
-        onCommit={(v) => set({ intensity: v }, l.type === 'area' ? '亮度' : '强度', `${object.id}:light.intensity`)}
-      />
+        <DarkroomSelect
+          ariaLabel="灯光类型"
+          value={l.type}
+          options={(Object.keys(lightLabels) as Light['type'][]).map((value) => ({ value, label: lightLabels[value] }))}
+          disabled={readOnly}
+          onChange={retype}
+        />
+      </div>
+      <Keyed path="light.color" label="灯光颜色" disabled={readOnly}>
+        <label className="cc-scene-field">
+          <span>颜色</span>
+          <input type="color" aria-label="灯光颜色" value={l.color} onChange={(e) => set({ color: e.target.value }, '颜色', `${object.id}:light.color`)} />
+        </label>
+      </Keyed>
+      <Keyed path="light.intensity" label={l.type === 'area' ? '亮度' : '强度'} disabled={readOnly}>
+        <NumberField
+          label={l.type === 'directional' ? '强度' : l.type === 'area' ? '亮度（cd/m²）' : '强度（cd）'}
+          value={l.intensity}
+          step={l.type === 'directional' ? 0.1 : l.type === 'area' ? 100 : 1}
+          min={0}
+          max={maxLightIntensity(l.type)}
+          onCommit={(v) => set({ intensity: v }, l.type === 'area' ? '亮度' : '强度', `${object.id}:light.intensity`)}
+        />
+      </Keyed>
       {l.type === 'area' && <small aria-label="等效发光强度">≈ {Math.round(l.intensity * emittingArea(l, areaScale))} cd</small>}
       <label className="cc-scene-field">
         <span>投射阴影</span>
@@ -79,27 +84,39 @@ export function LightFields({ object, objects, readOnly, display, shadow, onLigh
       )}
       {l.type === 'area' && (
         <>
-          <label className="cc-scene-field">
+          <div className="cc-scene-field">
             <span>形状</span>
-            <select aria-label="面光源形状" value={l.shape} onChange={(e) => onLight({ shape: e.target.value as NonNullable<Light['shape']> }, `「${name}」改为${e.target.value === 'ellipse' ? '椭圆' : '矩形'}`)}>
-              <option value="rectangle">矩形</option>
-              <option value="ellipse">椭圆</option>
-            </select>
-          </label>
+            <DarkroomSelect
+              ariaLabel="面光源形状"
+              value={l.shape ?? 'rectangle'}
+              options={[
+                { value: 'rectangle', label: '矩形' },
+                { value: 'ellipse', label: '椭圆' },
+              ]}
+              disabled={readOnly}
+              onChange={(shape) => onLight({ shape }, `「${name}」改为${shape === 'ellipse' ? '椭圆' : '矩形'}`)}
+            />
+          </div>
           <NumberField label="宽（m）" value={l.width} step={0.05} min={0.01} max={20} onCommit={(v) => set({ width: v }, '宽', `${object.id}:light.width`)} />
           <NumberField label="高（m）" value={l.height} step={0.05} min={0.01} max={20} onCommit={(v) => set({ height: v }, '高', `${object.id}:light.height`)} />
         </>
       )}
       {(l.type === 'point' || l.type === 'spot') && (
         <>
-          <NumberField label="距离（m，0 不截断）" value={l.distance} step={0.5} min={0} onCommit={(v) => set({ distance: v }, '距离', `${object.id}:light.distance`)} />
+          <Keyed path="light.distance" label="距离" disabled={readOnly}>
+            <NumberField label="距离（m，0 不截断）" value={l.distance} step={0.5} min={0} onCommit={(v) => set({ distance: v }, '距离', `${object.id}:light.distance`)} />
+          </Keyed>
           <NumberField label="衰减" value={l.decay} step={0.1} min={0} max={10} onCommit={(v) => set({ decay: v }, '衰减', `${object.id}:light.decay`)} />
         </>
       )}
       {l.type === 'spot' && (
         <>
-          <NumberField label="光锥角（°）" value={coneDegrees(l.angle)} step={1} min={1} max={180} onCommit={(v) => set({ angle: coneAngle(v) }, '光锥角', `${object.id}:light.angle`)} />
-          <NumberField label="柔化" value={l.penumbra} step={0.05} min={0} max={1} onCommit={(v) => set({ penumbra: v }, '柔化', `${object.id}:light.penumbra`)} />
+          <Keyed path="light.angle" label="光锥角" disabled={readOnly}>
+            <NumberField label="光锥角（°）" value={coneDegrees(l.angle)} step={1} min={1} max={180} onCommit={(v) => set({ angle: coneAngle(v) }, '光锥角', `${object.id}:light.angle`)} />
+          </Keyed>
+          <Keyed path="light.penumbra" label="柔化" disabled={readOnly}>
+            <NumberField label="柔化" value={l.penumbra} step={0.05} min={0} max={1} onCommit={(v) => set({ penumbra: v }, '柔化', `${object.id}:light.penumbra`)} />
+          </Keyed>
         </>
       )}
     </fieldset>

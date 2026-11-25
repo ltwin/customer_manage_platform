@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Blend, Box, Camera, CircleHelp, History, ImageDown, Minimize2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { Blend, Box, Camera, ChevronDown, ChevronUp, CircleHelp, Cloud, Film, Globe, History, ImageDown, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, PersonStanding, Redo2, Shapes, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { useStore } from 'zustand'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
@@ -18,7 +18,7 @@ import { ExportDialog, type ExportCompleted, type UnkeyedChoice } from './panels
 import { ScreenshotDialog } from './panels/ScreenshotDialog.tsx'
 import type { CaptureViewport } from './screenshot.ts'
 import { escapeTarget, handleKey, isMac, shortcutFor, typing, type Action } from './input/keymap.ts'
-import { readPreference, viewDirections, writePreference, type DevicePreference } from './input/navigation.ts'
+import { readPreference, resolveDevice, viewDirections, writePreference, type DevicePreference } from './input/navigation.ts'
 import { boxSelect, click, emptySelection, invertSelection, listClick, prune, selectAll, topmost } from './input/selection.ts'
 import { ContextMenu, type MenuItem } from './panels/ContextMenu.tsx'
 import { ConflictPrompt } from './panels/ConflictPrompt.tsx'
@@ -42,7 +42,7 @@ import {
 import { useFaceMeshes } from './faceEdit/useFaceMeshes.ts'
 import { newIntentID, newMarkerID } from './ids.ts'
 import { forkPlan, ModelEdits, sharingInstances, withPreviews } from './modelEdits.ts'
-import { modelCache, modelSummaries } from './models/cache.ts'
+import { modelCache, modelSummaries, type SceneModel } from './models/cache.ts'
 import { builtinModel, builtinModels, builtinSummaries, summaryOf, type BuiltinModel } from './models/catalog.ts'
 import { builtinKey, builtinOf, modelKey } from './models/key.ts'
 import type { SlotCount } from './models/faces.ts'
@@ -59,14 +59,19 @@ import ImportModelDialog from './import/ImportModelDialog.tsx'
 import { pushRecent, readRecent } from './library/recent.ts'
 import { EnvironmentPanel } from './panels/EnvironmentPanel.tsx'
 import { RenderPanel } from './panels/RenderPanel.tsx'
+import { OutputPanel } from './panels/OutputPanel.tsx'
+import { PoseShelfSlot } from './panels/PoseShelfSlot.tsx'
 import { LightFields } from './panels/LightFields.tsx'
 import { VolumeFields } from './panels/VolumeFields.tsx'
 import { MaterialSlots } from './panels/MaterialSlots.tsx'
 import { copyMaterials, slotsOf, type MaterialSlot } from './materials/slotEdits.ts'
-import { Properties } from './panels/Properties.tsx'
+import { Properties, type FieldKeys } from './panels/Properties.tsx'
 import { ShortcutSheet } from './panels/ShortcutSheet.tsx'
-import { StatusBar } from './panels/StatusBar.tsx'
+import { SceneSavePill, StatusBar } from './panels/StatusBar.tsx'
 import { Toolbar } from './panels/Toolbar.tsx'
+import { DarkroomSelect, hasOpenDarkroomSelect } from './components/DarkroomSelect.tsx'
+import { SplitHandle } from './components/SplitHandle.tsx'
+import { BOTTOM_HEIGHT_MAX, BOTTOM_HEIGHT_MIN, LEFT_WIDTH_MAX, LEFT_WIDTH_MIN, OUTLINER_RATIO_MAX, OUTLINER_RATIO_MIN, promotePanel, readLayout, resolveWorkspaceLayout, writeLayout, type SavedLayout } from './layout.ts'
 import type { SceneJobLauncher } from './host/launcher.ts'
 import { iframeFactory, SandboxHost } from './sandbox/host.ts'
 import { defaultModuleCode } from './sandbox/template.ts'
@@ -76,7 +81,7 @@ import { assetMaterial } from '../creative-canvas/viewer/modelInfo.ts'
 import { materialEntry } from './materials/catalog.ts'
 import { openScene } from './session.ts'
 import { cameraDefaults, localContent, localRevision, type WireOp } from './state/apply.ts'
-import { atFrame, contextOf, createEditorStore, modeOf, writeAutoKey, displayModes, displayOf, tabAfterSelection, toggleWireframe, type MenuKind, type PropertiesTab } from './state/sceneStore.ts'
+import { contextOf, createEditorStore, frameNavigation, isScrubCommit, modeOf, prioritizePanel, writeAutoKey, displayModes, displayOf, isSceneTab, tabAfterSelection, tabAvailability, toggleWireframe, type BottomTab, type MenuKind, type PropertiesTab } from './state/sceneStore.ts'
 import { UndoStack } from './state/undo.ts'
 import type { LocalTransform, Mode } from './transform/modal.ts'
 import { materialTarget, saveTarget, whenShown, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
@@ -87,8 +92,8 @@ import type { Placed } from './placement/snap.ts'
 import { selectShadowCasters } from './objects/shadowBudget.ts'
 import { newCameraExposure } from './world/exposure.ts'
 import { evaluateAt, withUnkeyedScene } from './timeline/evaluate.ts'
-import { SCENE_TARGET, channelLabel, sceneChannelUnit } from './timeline/channels.ts'
-import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insertKeys, keyStateOf, moveShot, nextShotFrame, onlyInShot, onlyInShotEdit, pruneEdits, removeShot, resolveKeyTargets, routeEdit, shotTitle, type ShotEdit } from './timeline/keys.ts'
+import { SCENE_TARGET, channelLabel } from './timeline/channels.ts'
+import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insertKeys, keyStateOf, keyTabScope, moveShot, nextShotFrame, objectKeyStatusAt, onlyInShot, onlyInShotEdit, pruneEdits, removeShot, resolveDeleteKeyTargets, resolveKeyTargets, routeEdit, sceneKeyStateOf, shotTitle, type ShotEdit } from './timeline/keys.ts'
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
@@ -105,11 +110,18 @@ import type { BoneKeyState } from './pose/BoneOverlay.tsx'
 import './scene.css'
 
 /** The properties area's tabs, in Blender's order. */
-const propertiesTabs: readonly [PropertiesTab, string][] = [
-  ['render', '渲染'],
-  ['environment', '环境'],
-  ['object', '物件'],
-]
+const propertiesTabs = {
+  render: { label: '渲染设置', icon: SlidersHorizontal },
+  output: { label: '输出与导出', icon: Film },
+  environment: { label: '世界环境', icon: Globe },
+  object: { label: '物件属性', icon: Box },
+  data: { label: '物件数据', icon: Box },
+  pose: { label: '骨骼姿态', icon: PersonStanding },
+  material: { label: '材质面板', icon: Palette },
+} satisfies Record<PropertiesTab, { label: string; icon: typeof Box }>
+const propertyOrder = Object.keys(propertiesTabs) as PropertiesTab[]
+const dataIcons = { camera: Camera, light: Lightbulb, volume: Cloud, model_instance: Shapes, primitive: Box, group: Box } as const
+const bottomTabs: readonly [BottomTab, string][] = [['timeline', '时间线'], ['assets', '资产浏览器'], ['poses', '姿态架']]
 
 function storage(): Storage | undefined {
   try {
@@ -198,6 +210,11 @@ export default function SceneEditor({
   onExported,
   onFocusExportedNodes,
   libraryTick = 0,
+  agentOpen,
+  onToggleAgent,
+  onAgentParkedChange,
+  agentState,
+  hostHolding,
 }: {
   documentID: string
   onClose: () => void
@@ -214,6 +231,11 @@ export default function SceneEditor({
   onFocusExportedNodes?: (nodeIDs: readonly string[]) => void
   /** Changes when the page wrote to the asset library; the asset panel reads it again. */
   libraryTick?: number
+  agentOpen?: boolean
+  onToggleAgent?: (next?: boolean) => void
+  onAgentParkedChange?: (parked: boolean) => void
+  agentState?: 'run' | 'wait'
+  hostHolding?: string | null
 }) {
   const session = useMemo(() => openScene(documentID), [documentID])
   // Attach and connect in effects, paired with their cleanup: StrictMode
@@ -236,6 +258,11 @@ export default function SceneEditor({
     return { saved, saver: new ViewSaver(storage(), key, initial) }
   }, [documentID])
   const ui = useMemo(() => createEditorStore(readPreference(storage()), view.saved), [view])
+  const previousAgentOpen = useRef(false)
+  useEffect(() => {
+    if (agentOpen && !previousAgentOpen.current) ui.setState((st) => prioritizePanel(st, 'agent'))
+    previousAgentOpen.current = !!agentOpen
+  }, [agentOpen, ui])
   const mac = useMemo(() => isMac(), [])
   // WebGPU or WebGL2 (render/probe.ts); null while asking.
   const [renderable, setRenderable] = useState<boolean | null>(null)
@@ -248,6 +275,47 @@ export default function SceneEditor({
   }, [])
   const s = useStore(session.store)
   const u = useStore(ui)
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
+  const [panelSizes, setPanelSizes] = useState(() => readLayout(storage()))
+  const body = useRef<HTMLDivElement>(null)
+  const [bodyHeight, setBodyHeight] = useState(() => Math.max(1, window.innerHeight - 66))
+  useEffect(() => {
+    const resize = () => setWindowWidth(window.innerWidth)
+    window.addEventListener('resize', resize)
+    resize()
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  useEffect(() => {
+    if (!body.current) return
+    const observer = new ResizeObserver(([entry]) => setBodyHeight(Math.max(1, entry.contentRect.height)))
+    observer.observe(body.current)
+    return () => observer.disconnect()
+  }, [])
+  const workspaceLayout = resolveWorkspaceLayout({
+    windowWidth,
+    toolbarWant: u.toolbar,
+    sidebarWant: u.sidebar,
+    leftWidthWant: panelSizes.leftWidth,
+    agentWant: !!agentOpen,
+    drawerKind: u.history ? 'history' : u.code ? 'code' : null,
+    panelOrder: agentOpen && !previousAgentOpen.current ? promotePanel(u.panelOrder, 'agent') : u.panelOrder,
+  })
+  const root = useRef<HTMLElement>(null)
+  const wasAgentParked = useRef(false)
+  useEffect(() => {
+    const parked = workspaceLayout.agentParked
+    if (parked && !wasAgentParked.current) {
+      const focused = document.activeElement
+      if (focused === document.body || focused === document.documentElement || focused?.closest('.cc-agent-panel')) {
+        root.current?.focus({ preventScroll: true })
+      }
+    }
+    wasAgentParked.current = parked
+    onAgentParkedChange?.(parked)
+  }, [workspaceLayout.agentParked, onAgentParkedChange])
+  useEffect(() => () => onAgentParkedChange?.(false), [onAgentParkedChange])
+  const resizePanel = (key: keyof SavedLayout, value: number) => setPanelSizes((sizes) => ({ ...sizes, [key]: value }))
+  const savePanel = (key: keyof SavedLayout, value: number) => writeLayout(storage(), { ...panelSizes, [key]: value })
   const handle = useRef<ViewportHandle | null>(null)
   const capture = useRef<CaptureViewport | null>(null)
   const [screenshotOpen, setScreenshotOpen] = useState(false)
@@ -255,7 +323,6 @@ export default function SceneEditor({
     if (!capture.current) return Promise.reject(new Error('视口尚未就绪，请稍后重试'))
     return capture.current(signal)
   }, [])
-  const root = useRef<HTMLElement>(null)
   /** Where the pointer last was over the editor: Tab's wheel opens round it. */
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const [confirmRestore, setConfirmRestore] = useState(false)
@@ -274,10 +341,11 @@ export default function SceneEditor({
   const importPlace = useRef(false)
   const [modelImport, setModelImport] = useState<{ file: File; place: boolean } | null>(null)
   const [importTick, setImportTick] = useState(0)
-  // The asset panel mounts on its first showing and then stays, hidden behind
-  // the outliner tab, so going back to it does not read the library again.
-  const [assetsSeen, setAssetsSeen] = useState(false)
-  if (!assetsSeen && u.sidebar && u.sidebarTab === 'assets') setAssetsSeen(true)
+  // Keep assets mounted once opened so switching tabs preserves the browser state.
+  const [assetsSeen, setAssetsSeen] = useState(() => u.bottomOpen && u.bottomTab === 'assets')
+  if (!assetsSeen && u.bottomOpen && u.bottomTab === 'assets') setAssetsSeen(true)
+  const [outputPicked, setOutputPicked] = useState<ReadonlySet<string> | null>(null)
+  const [exportInitialIDs, setExportInitialIDs] = useState<readonly string[]>()
   const exportAbort = useRef<AbortController | null>(null)
   const [exportRun, setExportRun] = useState<{
     busy: boolean
@@ -325,6 +393,10 @@ export default function SceneEditor({
   // The scene at the timeline's frame (design「求值放在哪里」): evaluated once per snapshot and frame, the unkeyed values
   // over it. Document structure and channels are read from s.view; what an edit computes from the picture, from shown.
   const stored: Scene | undefined = u.preview?.scene ?? s.view?.scene
+  const outlinerKeyStatus = useMemo(
+    () => stored ? objectKeyStatusAt(stored, u.frame, u.preview ? undefined : u.unkeyed) : undefined,
+    [stored, u.frame, u.preview, u.unkeyed],
+  )
   const evaluated = useMemo(() => stored && evaluateAt(stored, u.frame), [stored, u.frame])
   const shown = useMemo(() => evaluated && (u.preview ? evaluated : withUnkeyedScene(evaluated, u.unkeyed)), [evaluated, u.preview, u.unkeyed])
   const shownObjects = useMemo(() => shown?.objects ?? [], [shown])
@@ -379,19 +451,24 @@ export default function SceneEditor({
   const faceMeshes = useFaceMeshes(u.faceEdit, faceObject, modelOf(faceObject), modelCache)
   /** A model instance whose model can be drawn; anything else has no model to fail. */
   const usableModel = (o: SceneObject | undefined) => modelOf(o)?.usable !== false
-  const shownActive = (active && shownObjects.find((o) => o.id === active.id)) ?? null
+  const shownActive = shownObjects.find((o) => o.id === u.selection.active) ?? null
   const shownModel = modelKey(shownActive?.model)
   const shownBuiltin = shownModel ? builtinModel(builtinOf(shownModel) ?? '') : undefined
+  const activeModel = modelOf(active ?? undefined)
+  const tabAvail = tabAvailability(shownActive ?? undefined, modelOf(shownActive ?? undefined), u.faceEdit)
   // Selecting shows the object tab; clearing the selection goes back to the scene tab (R2「属性区选项卡」).
   const hasObject = !!shownActive || selected.length > 0
-  const hadObject = useRef(false)
+  const previousSelection = useRef<{ hasObject: boolean; activeID?: string }>({ hasObject: false })
   useEffect(() => {
-    const had = hadObject.current
-    hadObject.current = hasObject
+    const previous = previousSelection.current
+    const activeID = active?.id
+    if (previous.hasObject === hasObject && previous.activeID === activeID) return
+    previousSelection.current = { hasObject, activeID }
     const now = ui.getState()
-    const tab = tabAfterSelection(now, had, hasObject)
+    if (now.poseMode && now.poseMode.objectID === activeID && now.propertiesTab === 'pose') return
+    const tab = tabAfterSelection(now, previous.hasObject, hasObject, active ?? undefined, activeModel, now.faceEdit)
     if (tab !== now.propertiesTab) ui.setState({ propertiesTab: tab })
-  }, [hasObject, ui])
+  }, [hasObject, active, activeModel, ui])
   // Bakes waiting for their uploads show on their instances, in the viewport only.
   const drawn = useMemo(() => (shown && !u.preview ? withPreviews(shown, baking.previews) : shown), [shown, u.preview, baking.previews])
   const activity = Object.values(baking.status).some((x) => x.state === 'baking')
@@ -490,6 +567,18 @@ export default function SceneEditor({
   /** The modes the active object has; a read-only scene stays in object mode. */
   const modesHere = (): EditorMode[] => (readOnly || u.preview ? ['object'] : modesFor(active ?? undefined, modelOf(active ?? undefined)))
 
+  const poseEntry = (object: SceneObject, model: SceneModel | undefined) => ({
+    poseMode: {
+      objectID: object.id,
+      selected: [],
+      model: modelKey(object.model) ?? undefined,
+      fingerprint: model?.manifest?.skeleton?.fingerprint,
+    },
+    faceEdit: null,
+    popup: null,
+    propertiesTab: 'pose' as const,
+  })
+
   /** Into mode on the active object, from the wheel or the header; what blocks it says why. */
   const switchMode = (mode: EditorMode) => {
     const now = ui.getState()
@@ -500,20 +589,10 @@ export default function SceneEditor({
       const reason = faceEditBlock(active ?? undefined, usableModel(active ?? undefined), modelOf(active ?? undefined))
       const source = active && faceSource(active, modelOf(active))
       if (reason || !active || !source) return notify(reason ?? '不能面编辑')
-      return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, poseMode: null, popup: null })
+      return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, poseMode: null, popup: null, propertiesTab: 'material' })
     }
     if (!active || !modesFor(active, modelOf(active)).includes('pose')) return notify('先选中一个带骨骼的角色，再进入姿态模式')
-    const activeModel = modelOf(active)
-    ui.setState({
-      poseMode: {
-        objectID: active.id,
-        selected: [],
-        model: modelKey(active.model) ?? undefined,
-        fingerprint: activeModel?.manifest?.skeleton?.fingerprint,
-      },
-      faceEdit: null,
-      popup: null,
-    })
+    ui.setState(poseEntry(active, modelOf(active)))
   }
 
   /** One event on Tab's wheel; a mode it picks is entered. */
@@ -711,7 +790,8 @@ export default function SceneEditor({
     const routed = view ? routeEdit(view, ops, t) : { ops, unkeyed: t.unkeyed, baseline: t.baseline, shotEdit: undefined }
     if (routed.unkeyed !== t.unkeyed || routed.baseline !== t.baseline) ui.setState({ unkeyed: routed.unkeyed, baseline: routed.baseline })
     if (!routed.ops.length) return null
-    const out = session.edit(routed.ops, label, { ...options, shotEdit: routed.shotEdit ?? options?.shotEdit })
+    const nextOptions = isScrubCommit() ? { ...options, merge: undefined } : options
+    const out = session.edit(routed.ops, label, { ...nextOptions, shotEdit: routed.shotEdit ?? nextOptions?.shotEdit })
     if (out) warnAgent(editedObjects(routed.ops))
     return out
   }
@@ -750,9 +830,8 @@ export default function SceneEditor({
 
   const slotNamesOf = (o: SceneObject) => slotsOf(o, modelOf(o)).map((x) => x.slot)
   /** 复制材质到选中物件: one update of every target, one undo step. */
-  const copyMaterialsToSelected = () => {
-    if (!active) return
-    const updates = copyMaterials(objects, active.id, selected, slotNamesOf)
+  const copyMaterialsToSelected = (sourceID: string) => {
+    const updates = copyMaterials(objects, sourceID, selected, slotNamesOf)
     if (!updates.length) return notify('选中的物件没有对应的材质槽位')
     edit([{ op: 'update_objects', updates }], label('复制材质到', updates.map((x) => x.object_id)))
   }
@@ -871,12 +950,14 @@ export default function SceneEditor({
   const storedScene = () => session.state.view?.scene
   /** Another frame drops what waited for a key there. */
   const goToFrame = (frame: number) => {
-    if (frame !== ui.getState().frame) ui.setState(atFrame(frame))
+    const next = frameNavigation(ui.getState(), frame)
+    if (next) ui.setState(next)
   }
   /** A shot's frame, looking through its camera. */
   const goToShot = (m: Marker) => {
     const cam = m.camera_object_id && byID.get(m.camera_object_id)?.kind === 'camera' ? m.camera_object_id : null
-    ui.setState({ ...(m.frame !== ui.getState().frame ? atFrame(m.frame) : {}), ...(cam ? { cameraView: cam, lastCamera: cam } : {}) })
+    const next = frameNavigation(ui.getState(), m.frame, cam)
+    if (next) ui.setState(next)
   }
   /** The camera a new shot looks through: the one looked through, else the active one, else the last used, else the first. */
   const shotCamera = () => {
@@ -925,6 +1006,7 @@ export default function SceneEditor({
     const sc = storedScene()
     if (!sc) return
     const t = ui.getState()
+    if (keyTabScope(t.propertiesTab) === 'none') return notify('输出与导出页没有可动画属性')
     const targets = resolveKeyTargets(sc, t.selection.selected, t.propertiesTab, t.unkeyed, t.baseline)
     if (!targets) return notify('先选中物件，或切到环境/渲染面板再按 I')
     insertKeysOn(targets.ids, targets.paths)
@@ -934,18 +1016,51 @@ export default function SceneEditor({
     const sc = storedScene()
     if (!sc) return
     const t = ui.getState()
-    const unit = t.propertiesTab
-    const ids = unit === 'object' ? t.selection.selected : [SCENE_TARGET]
-    const paths = unit === 'object' ? undefined : Object.keys(sc.animation ?? {}).filter((p) => sceneChannelUnit(p) === unit)
-    const ops = deleteKeysAt(sc, ids, t.frame, paths)
-    if (!ops.length) return notify(unit === 'object' ? '选中的物件在当前帧没有关键帧' : '当前面板在这一帧没有关键帧')
-    writeKeys(ops, unit === 'object' ? label('删除关键帧', ids) : '删除场景关键帧')
+    const scope = keyTabScope(t.propertiesTab)
+    if (scope === 'none') return notify('输出与导出页没有可动画属性')
+    const emptyMessage = scope === 'object' ? '选中的物件在当前帧没有关键帧' : '当前面板在这一帧没有关键帧'
+    const targets = resolveDeleteKeyTargets(sc, t.selection.selected, t.propertiesTab)
+    if (!targets) return notify(emptyMessage)
+    const ops = deleteKeysAt(sc, targets.ids, t.frame, targets.paths)
+    if (!ops.length) return notify(emptyMessage)
+    writeKeys(ops, scope === 'object' ? label('删除关键帧', targets.ids) : '删除场景关键帧')
+  }
+  const deleteKey = (sc: Scene, id: string, path: string, frame: number) =>
+    writeKeys(deleteKeysAt(sc, [id], frame, [path]), id === SCENE_TARGET ? '删除场景关键帧' : label('删除关键帧', [id]))
+  const toggleKeyAt = (id: string, path: string) => {
+    const sc = storedScene()
+    if (!sc || readOnly) return
+    const { frame, unkeyed } = ui.getState()
+    const object = id === SCENE_TARGET ? undefined : sc.objects.find((o) => o.id === id)
+    const state = id === SCENE_TARGET ? sceneKeyStateOf(sc, path, frame, unkeyed)
+      : object && keyStateOf(object, path, frame, unkeyed)
+    if (state === 'key') deleteKey(sc, id, path, frame)
+    else insertKeysOn([id], [path])
+  }
+  const keyControls = (id: string): Omit<FieldKeys, 'state'> => ({
+    toggle: (path) => toggleKeyAt(id, path),
+    menu: (path, x, y) => {
+      if (!readOnly) ui.setState({ popup: { kind: 'key', x, y, id, path } })
+    },
+  })
+  const sceneKeys: FieldKeys | undefined = stored && !u.preview ? {
+    state: (path) => sceneKeyStateOf(stored, path, u.frame, u.unkeyed),
+    ...keyControls(SCENE_TARGET),
+  } : undefined
+  const objectKeys: FieldKeys | undefined = active && !u.preview ? {
+    state: (path) => keyStateOf(active, path, u.frame, u.unkeyed),
+    ...keyControls(active.id),
+  } : undefined
+  const openExport = (ids?: readonly string[]) => {
+    setExportInitialIDs(ids)
+    setExportRun({ busy: false, progress: null, error: '', completed: null })
+    ui.setState({ exporting: true })
   }
   /** 清除动画: the property keeps what it shows now, in every shot. */
   const clearAnimation = (id: string, path: string) => {
     const sc = storedScene()
     const t = ui.getState()
-    if (sc) writeKeys(clearChannel(sc, id, path, t.frame, t.unkeyed[id]?.[path]), `清除「${byID.get(id)?.name || '物件'}」的动画`)
+    if (sc) writeKeys(clearChannel(sc, id, path, t.frame, t.unkeyed[id]?.[path]), id === SCENE_TARGET ? '清除场景动画' : `清除「${byID.get(id)?.name || '物件'}」的动画`)
   }
   /** 只在当前分镜显示 (S6) for the selected objects. */
   const onlyInCurrentShot = () => {
@@ -1168,10 +1283,30 @@ export default function SceneEditor({
       () => notify('已导入资产库，但没能放进场景，可以从资产面板拖入'),
     )
   }
-  /** Shows the asset panel in the sidebar, its search box taking the keys. */
+  const toggleSidebar = () => {
+    if (!u.sidebar || workspaceLayout.leftAutoCollapsed) ui.setState((st) => ({ sidebar: true, ...prioritizePanel(st, 'left') }))
+    else ui.setState({ sidebar: false })
+  }
+  const toggleAgent = () => {
+    if (!agentOpen || workspaceLayout.agentParked) ui.setState((st) => prioritizePanel(st, 'agent'))
+    if (!agentOpen) onToggleAgent?.(true)
+    else if (!workspaceLayout.agentParked) onToggleAgent?.(false)
+  }
+  const toggleHistory = () => {
+    if (!u.history || workspaceLayout.drawerAutoHidden) {
+      ui.setState((st) => ({ history: true, code: null, preview: null, ...prioritizePanel(st, 'drawer') }))
+    } else ui.setState({ history: false, preview: null })
+  }
+  const toggleBottom = () => ui.setState((state) => ({ bottomOpen: !state.bottomOpen }))
+  /** Opens the asset browser and gives its search box the keys. */
   const showAssets = () => {
-    ui.setState({ sidebar: true, sidebarTab: 'assets' })
+    setAssetsSeen(true)
+    ui.setState({ bottomOpen: true, bottomTab: 'assets' })
     setAssetFocus((n) => n + 1)
+  }
+  const exitAssets = () => {
+    ui.setState({ bottomTab: 'timeline' })
+    root.current?.focus({ preventScroll: true })
   }
   const drag = useMemo(() => (libraryDrag ? dragModel(libraryDrag) : builtinModelDrag ? builtinDragModel(builtinModelDrag) : null), [libraryDrag, builtinModelDrag])
   /** A material asset or a built-in material being dragged from the asset panel: its slot, copied to where it is let go. */
@@ -1202,13 +1337,16 @@ export default function SceneEditor({
     const o = newPrimitive(builtin, point, objects)
     if (edit([{ op: 'add_objects', objects: [o] }], `添加「${o.name}」`)) select([o.id])
   }
-  const openMenu = (menu: MenuKind, x?: number, y?: number) => {
+  const openMenu = (menu: MenuKind, x?: number, y?: number, targetID?: string) => {
     const p = handle.current?.pointer() ?? { x: 200, y: 200 }
-    ui.setState({ popup: { kind: 'menu', menu, x: x ?? p.x, y: y ?? p.y } })
+    ui.setState({ popup: { kind: 'menu', menu, x: x ?? p.x, y: y ?? p.y, targetID } })
   }
   /** Opens the code panel in the history panel's place. */
   const openCode = (target: { kind: 'new'; position: [number, number, number] } | { kind: 'object'; id: string }) =>
-    ui.setState({ code: { ...target, opened: Date.now() }, history: false, preview: null })
+    ui.setState((st) => {
+      const same = st.code && st.code.kind === target.kind && (target.kind === 'new' || (st.code.kind === 'object' && st.code.id === target.id))
+      return { code: { ...target, opened: same ? st.code!.opened : Date.now() }, history: false, preview: null, ...prioritizePanel(st, 'drawer') }
+    })
   /** Regenerating gave up some face assignments (data: 模型内容「重新生成时」); undo brings them back. */
   const noticeDropped = (dropped: readonly SlotCount[]) => {
     const lost = dropped.filter((d) => d.triangles > 0)
@@ -1429,9 +1567,9 @@ export default function SceneEditor({
       case 'toggle-toolbar':
         return ui.setState({ toolbar: !u.toolbar })
       case 'toggle-sidebar':
-        return ui.setState({ sidebar: !u.sidebar })
+        return toggleSidebar()
       case 'toggle-assets':
-        return u.sidebar && u.sidebarTab === 'assets' ? ui.setState({ sidebarTab: 'outliner' }) : showAssets()
+        return u.bottomOpen && u.bottomTab === 'assets' ? exitAssets() : showAssets()
       case 'view-front':
       case 'view-back':
       case 'view-right':
@@ -1504,11 +1642,13 @@ export default function SceneEditor({
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (screenshotOpen) return
+    if (hasOpenDarkroomSelect()) return
     // Keys never reach the canvas behind the editor, matched or not.
     e.stopPropagation()
     const native = e.nativeEvent
     // Range controls accept timeline shortcuts while retaining focus. Text fields keep their editing keys.
-    const sceneSlider = native.code === 'KeyI' && !native.isComposing && ui.getState().propertiesTab !== 'object'
+    const scope = keyTabScope(ui.getState().propertiesTab)
+    const sceneSlider = native.code === 'KeyI' && !native.isComposing && scope !== 'none'
       && native.target instanceof HTMLInputElement && native.target.type === 'range'
     if (typing(native) && !sceneSlider) return
     // While the wheel is open it takes the keys: Tab again or Esc closes it, the rest do nothing.
@@ -1562,7 +1702,7 @@ export default function SceneEditor({
     run: () => run('insert-keyframe'),
   })
 
-  const menuItems = (menu: MenuKind, at?: { x: number; y: number }): MenuItem[] => {
+  const menuItems = (menu: MenuKind, at?: { x: number; y: number }, targetID?: string): MenuItem[] => {
     const none = !selected.length
     const k = (a: Action) => shortcutFor(a, mac)
     if (menu === 'add') {
@@ -1605,7 +1745,9 @@ export default function SceneEditor({
           : []),
       ]
     }
-    if (menu === 'object')
+    if (menu === 'object') {
+      const target = (targetID ? byID.get(targetID) : undefined) ?? active
+      const imported = isImported(modelOf(target ?? undefined)?.generator)
       return [
         { label: '复制', shortcut: k('duplicate'), disabled: none, run: () => run('duplicate') },
         { label: '删除', shortcut: k('delete-confirm'), disabled: none, run: () => remove(topmost(selected, objects)) },
@@ -1617,8 +1759,12 @@ export default function SceneEditor({
         { label: '清除位置', shortcut: k('clear-location'), disabled: none, run: () => run('clear-location') },
         { label: '清除旋转', shortcut: k('clear-rotation'), disabled: none, run: () => run('clear-rotation') },
         { label: '清除缩放', shortcut: k('clear-scale'), disabled: none, run: () => run('clear-scale') },
-        { label: '重命名', shortcut: k('rename'), disabled: !active, run: () => run('rename') },
-        { label: '复制材质到选中物件', disabled: !active || selected.length < 2 || !slotNamesOf(active).length, run: copyMaterialsToSelected },
+        { label: '重命名', shortcut: k('rename'), disabled: !target, run: () => {
+          if (!target || readOnly) return
+          const p = at ?? handle.current?.pointer() ?? { x: 200, y: 200 }
+          ui.setState({ popup: { kind: 'rename', x: p.x, y: p.y, id: target.id } })
+        } },
+        { label: '复制材质到选中物件', disabled: !target || selected.length < 2 || !slotNamesOf(target).length, run: () => target && copyMaterialsToSelected(target.id) },
         'separator',
         { label: '编组', shortcut: k('group'), disabled: none, run: () => run('group') },
         { label: '取消编组', shortcut: k('ungroup'), disabled: !selected.some((id) => byID.get(id)?.kind === 'group'), run: () => run('ungroup') },
@@ -1628,9 +1774,10 @@ export default function SceneEditor({
         insertKeyMenuItem(),
         { label: '只在当前分镜显示', disabled: none || !currentShot, hint: currentShot ? undefined : '先在时间线上跳到一个分镜', run: onlyInCurrentShot },
         'separator',
-        { label: '编辑代码', disabled: active?.kind !== 'model_instance' || isImported(modelOf(active ?? undefined)?.generator), hint: isImported(modelOf(active ?? undefined)?.generator) ? '导入的模型没有代码' : undefined, run: () => active && openCode({ kind: 'object', id: active.id }) },
+        { label: '编辑代码', disabled: target?.kind !== 'model_instance' || imported, hint: imported ? '导入的模型没有代码' : undefined, run: () => target && openCode({ kind: 'object', id: target.id }) },
         ...(onSaveModel ? [{ label: '存入资产库…', disabled: !!saveBlocked, hint: saveBlocked ?? undefined, run: saveModel }] : []),
       ]
+    }
     if (menu === 'display')
       return [
         { section: '显示模式' },
@@ -1658,15 +1805,15 @@ export default function SceneEditor({
       { label: '触控板', checked: u.device === 'trackpad', run: () => setDevice('trackpad') },
       'separator',
       { label: '显示工具栏', shortcut: k('toggle-toolbar'), checked: u.toolbar, run: () => run('toggle-toolbar') },
-      { label: '显示侧栏', shortcut: k('toggle-sidebar'), checked: u.sidebar, run: () => run('toggle-sidebar') },
-      { label: '资产面板', shortcut: k('toggle-assets'), checked: u.sidebar && u.sidebarTab === 'assets', run: () => run('toggle-assets') },
+      { label: '显示侧栏', shortcut: k('toggle-sidebar'), checked: workspaceLayout.leftWidth > 0, run: toggleSidebar },
+      { label: '资产浏览器', shortcut: k('toggle-assets'), checked: u.bottomOpen && u.bottomTab === 'assets', run: () => run('toggle-assets') },
     ]
   }
 
   const contextItems = (objectID: string | null, at: { x: number; y: number }): MenuItem[] => {
     if (!objectID) return [...menuItems('add', at), 'separator', insertKeyMenuItem()]
     // A disabled entry that says why stays: 「存入资产库」 explains what to wait for.
-    return menuItems('object').filter((i) => i === 'separator' || 'section' in i || !i.disabled || !!i.hint)
+    return menuItems('object', at, objectID).filter((i) => i === 'separator' || 'section' in i || !i.disabled || !!i.hint)
   }
 
   const hint = (() => {
@@ -1685,9 +1832,19 @@ export default function SceneEditor({
     }
     if (s.trashed) return '场景在回收站，请先恢复后再编辑'
     if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${modesHere().length > 1 ? ' · Tab 模式轮盘' : ''}`
-    return '左键选择 · 拖动框选 · 中键环绕（Alt+左键） · Shift+A 添加'
+    return resolveDevice(u.device, u.guessed) === 'trackpad'
+      ? '点按选择 · 拖动框选 · 双指环绕 · Shift+双指平移 · 捏合缩放 · Shift+A 添加'
+      : '左键选择 · 拖动框选 · 中键环绕（Alt+左键） · 滚轮缩放 · Shift+A 添加'
   })()
   const deviceText = `导航：${u.device === 'auto' ? `${u.guessed === 'trackpad' ? '触控板' : '鼠标'}（自动）` : u.device === 'trackpad' ? '触控板' : '鼠标'}`
+  const backendLabel = u.backend
+    ? `${u.backend.kind === 'webgpu' ? 'WebGPU' : 'WebGL2'}${u.backend.compatibility ? ' · 兼容模式' : ''}`
+    : undefined
+  const bindShot = (id: string, camera: string) => {
+    changeShot(id, { camera_object_id: camera }, '分镜换摄像机')
+    if (camera && currentShot?.id === id) ui.setState({ cameraView: camera, lastCamera: camera })
+  }
+  const setTool = (tool: typeof u.tool) => ui.setState({ tool })
 
   const restore = async () => {
     const preview = ui.getState().preview
@@ -1704,7 +1861,8 @@ export default function SceneEditor({
     <section
       ref={root}
       tabIndex={-1}
-      className="cc-maximized-document cc-surface cc-scene-editor"
+      className="cc-scene-editor"
+      style={{ '--scene-agent-width': `${workspaceLayout.agentWidth}px` } as CSSProperties}
       aria-label="3D 场景编辑"
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
@@ -1714,67 +1872,51 @@ export default function SceneEditor({
         pointer.current = { x: e.clientX, y: e.clientY }
       }}
     >
-      <header>
-        <Box size={18} />
-        <h2>{shown && s.base ? (s.view?.title ?? s.base.title) : '3D 场景'}</h2>
-        <MenuBar onOpen={(menu, x, y) => openMenu(menu, x, y)} disabled={(menu) => readOnly && menu !== 'view'} />
-        {shown && s.base && (
-          <select className="cc-scene-modeselect" aria-label="模式" title={`模式 · ${shortcutFor('mode-wheel', mac)}`} value={modeOf(u)} onChange={(e) => switchMode(e.target.value as EditorMode)}>
-            {modesHere().map((m) => (
-              <option key={m} value={m}>
-                {modeLabels[m]}
-              </option>
-            ))}
-          </select>
-        )}
-        <div className="cc-scene-shading" role="group" aria-label="显示模式">
-          {displayModes.map((d) => (
-            <button key={d.mode} className="btn" aria-pressed={display === d.mode} onClick={() => ui.setState({ display: d.mode })} title={`${d.label} · ${shortcutFor('display-menu', mac)}`}>
-              {d.label}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="btn cc-scene-overlays"
-          aria-label="显示叠加层"
-          aria-pressed={u.showOverlays}
-          title={u.showOverlays ? '隐藏叠加层' : '显示叠加层'}
-          onClick={() => ui.setState((s) => ({ showOverlays: !s.showOverlays }))}
-        >
-          <Blend size={16} />
-        </button>
-        <button className="btn" disabled={!shown || !renderable || !!u.modal} onClick={() => setScreenshotOpen(true)} title="截取当前视口，可下载或导出到画布">
-          <Camera size={16} />
-          视口截图
-        </button>
-        {canvasID && sceneNodeID && (
-          <button
-            className="btn"
-            disabled={readOnly}
-            onClick={() => {
-              setExportRun({ busy: false, progress: null, error: '', completed: null })
-              ui.setState({ exporting: true })
-            }}
-            title="导出分镜到画布"
-          >
-            <ImageDown size={16} />
-            导出
+      <header className="cc-scene-topbar">
+        <div className="cc-scene-topbar-title">
+          <button type="button" className="btn" aria-label="还原节点" title="还原节点" onClick={close}>
+            <Minimize2 size={15} /> <span>还原节点</span>
           </button>
-        )}
-        <button className="btn" aria-pressed={u.history} onClick={() => ui.setState({ history: !u.history, preview: null, code: null })} title="历史版本">
-          <History size={16} />
-          历史
-        </button>
-        <button className="btn" aria-label="快捷键速查" title={`快捷键速查 · ${shortcutFor('shortcuts', mac)}`} onClick={() => ui.setState({ sheet: !u.sheet })}>
-          <CircleHelp size={16} />
-        </button>
-        <button className="btn" onClick={close}>
-          <Minimize2 size={16} />
-          还原节点
-        </button>
+          <Box size={16} className="cc-scene-title-icon" />
+          <h2 title={s.view?.title ?? s.base?.title}>{s.view?.title ?? s.base?.title ?? '3D 场景'}</h2>
+          <SceneSavePill status={s.status} />
+          {hostHolding && <span className="cc-scene-host-pill" role="status" title={hostHolding}>{hostHolding}</span>}
+        </div>
+        <div className="cc-scene-topbar-actions">
+          <button type="button" className="btn" aria-label="切换侧栏" aria-pressed={workspaceLayout.leftWidth > 0} title={`切换侧栏 · ${shortcutFor('toggle-sidebar', mac)}`} onClick={toggleSidebar}>
+            <PanelLeft size={16} />
+          </button>
+          <button type="button" className="btn" aria-label="切换底部工作区" aria-pressed={u.bottomOpen} title="切换底部工作区" onClick={toggleBottom}>
+            <PanelBottom size={16} />
+          </button>
+          <button type="button" className="btn" aria-label="撤销" title={`仅撤销你的修改 · ${shortcutFor('undo', mac)}`} disabled={readOnly || !undo.canUndo} onClick={() => undo.undo()}>
+            <Undo2 size={16} />
+          </button>
+          <button type="button" className="btn" aria-label="重做" title={`仅重做你的修改 · ${shortcutFor('redo', mac)}`} disabled={readOnly || !undo.canRedo} onClick={() => undo.redo()}>
+            <Redo2 size={16} />
+          </button>
+          <button type="button" className="btn" aria-label="历史" aria-pressed={u.history && !workspaceLayout.drawerAutoHidden} title="历史版本" onClick={toggleHistory}>
+            <History size={16} /> <span>历史</span>
+          </button>
+          <button type="button" className="btn" aria-label="视口截图" disabled={!shown || !renderable || !!u.modal} title="截取当前视口，可下载或导出到画布" onClick={() => setScreenshotOpen(true)}>
+            <Camera size={16} /> <span>视口截图</span>
+          </button>
+          {canvasID && sceneNodeID && (
+            <button type="button" className="btn btn-primary" aria-label="导出" disabled={readOnly} title="导出分镜到画布" onClick={() => openExport()}>
+              <ImageDown size={16} /> <span>导出</span>
+            </button>
+          )}
+          <button type="button" className="btn" aria-label="快捷键速查" title={`快捷键速查 · ${shortcutFor('shortcuts', mac)}`} onClick={() => ui.setState({ sheet: !u.sheet })}>
+            <CircleHelp size={16} />
+          </button>
+          {onToggleAgent && (
+            <button type="button" className="btn cc-scene-agent-btn" aria-label="助手" aria-pressed={!!agentOpen && !workspaceLayout.agentParked} data-state={agentState} title="创作助手" onClick={toggleAgent}>
+              <span aria-hidden="true">✦</span> 助手
+            </button>
+          )}
+        </div>
       </header>
-      <div className="cc-scene-body">
+      <div ref={body} className="cc-scene-body">
         {renderable === false ? (
           <p role="alert" className="cc-scene-message">
             当前浏览器无法显示 3D 场景，请使用最新版 Chrome、Edge 或 Safari
@@ -1797,184 +1939,276 @@ export default function SceneEditor({
           </div>
         ) : (
           <>
-            {u.toolbar && <Toolbar tool={u.tool} disabled={readOnly} onTool={(tool) => ui.setState({ tool })} />}
-            {u.sidebar && (
-              <aside className="cc-scene-sidebar" aria-label="侧栏">
-                <div className="cc-scene-tabs" role="tablist" aria-label="侧栏内容">
-                  {(['outliner', 'assets'] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      role="tab"
-                      aria-selected={u.sidebarTab === tab}
-                      title={tab === 'assets' ? `资产 · ${shortcutFor('toggle-assets', mac)}` : '大纲'}
-                      onClick={() => (tab === 'assets' ? showAssets() : ui.setState({ sidebarTab: 'outliner' }))}
-                    >
-                      {tab === 'assets' ? '资产' : '大纲'}
-                    </button>
-                  ))}
-                </div>
-                {assetsSeen && (
-                  <AssetPanel
-                    refresh={libraryTick + importTick}
-                    hidden={u.sidebarTab !== 'assets'}
-                    recent={recentAssets}
+            {workspaceLayout.tpanelWidth > 0 && <Toolbar compact={workspaceLayout.tier !== 'wide'} tool={u.tool} disabled={readOnly} onTool={setTool} />}
+            {workspaceLayout.leftWidth > 0 && (
+              <aside className="cc-scene-sidebar" aria-label="侧栏" style={{ width: workspaceLayout.leftWidth }}>
+                <div className="cc-scene-outliner-pane" style={{ flexBasis: `${panelSizes.outlinerRatio * 100}%` }}>
+                  <Outliner
+                    objects={shown.objects}
+                    selection={u.selection}
+                    highlighted={u.preview ? noObjects : highlighted}
+                    keyStatus={outlinerKeyStatus}
                     readOnly={readOnly}
-                    focus={assetFocus}
-                    placeable={(asset) => (asset.kind === 'material' ? !asset.unavailable && !!assetMaterial(asset.content) : !!dragModel(asset))}
-                    onPlace={placeModels}
-                    onDrag={setLibraryDrag}
-                    onDragBuiltin={setBuiltinDrag}
-                    onPlaceBuiltinModel={(m) => placeBuiltin(m)}
-                    onDragBuiltinModel={setBuiltinModelDrag}
-                    onExit={() => root.current?.focus({ preventScroll: true })}
-                    onImport={() => pickModel(false)}
+                    onSelect={(id, mods, order) => ui.setState({ selection: listClick(u.selection, id, order, mods) })}
+                    onToggle={(id, field, value) => edit([{ op: 'update_objects', updates: [{ object_id: id, [field]: value }] }], `${value ? (field === 'visible' ? '显示' : '锁定') : field === 'visible' ? '隐藏' : '解锁'}「${byID.get(id)?.name || '物件'}」`)}
+                    onDrop={(moving, target, place) => drop(moving, target, place)}
+                    onRename={(id, name) => edit([{ op: 'update_objects', updates: [{ object_id: id, name }] }], '重命名')}
+                    onQuickAdd={(x, y) => openMenu('add', x, y)}
+                    onContextMenu={(id, x, y) => {
+                      if (!u.selection.selected.includes(id)) ui.setState({ selection: click(emptySelection, id, false) })
+                      openMenu(readOnly ? 'view' : 'object', x, y, id)
+                    }}
                   />
-                )}
-                {u.sidebarTab !== 'assets' && (
-                <Outliner
-                  objects={shown.objects}
-                  selection={u.selection}
-                  highlighted={u.preview ? noObjects : highlighted}
-                  readOnly={readOnly}
-                  onSelect={(id, mods, order) => ui.setState({ selection: listClick(u.selection, id, order, mods) })}
-                  onToggle={(id, field, value) => edit([{ op: 'update_objects', updates: [{ object_id: id, [field]: value }] }], `${value ? (field === 'visible' ? '显示' : '锁定') : field === 'visible' ? '隐藏' : '解锁'}「${byID.get(id)?.name || '物件'}」`)}
-                  onDrop={(moving, target, place) => drop(moving, target, place)}
+                </div>
+                <SplitHandle
+                  orientation="horizontal"
+                  ariaLabel="调整大纲高度"
+                  value={panelSizes.outlinerRatio * bodyHeight}
+                  min={OUTLINER_RATIO_MIN * bodyHeight}
+                  max={OUTLINER_RATIO_MAX * bodyHeight}
+                  onChange={(height) => resizePanel('outlinerRatio', height / bodyHeight)}
+                  onCommit={(height) => savePanel('outlinerRatio', height / bodyHeight)}
                 />
-                )}
-                <div className="cc-scene-tabs" role="tablist" aria-label="属性">
-                  {propertiesTabs.map(([tab, name]) => (
-                    <button key={tab} type="button" role="tab" aria-selected={u.propertiesTab === tab} onClick={() => ui.setState(tab === 'object' ? { propertiesTab: tab } : { propertiesTab: tab, sceneTab: tab })}>
-                      {name}
-                    </button>
-                  ))}
-                </div>
-                {u.propertiesTab === 'render' ? (
-                  <RenderPanel
-                    render={shown.render}
-                    backend={u.backend}
-                    trace={u.trace}
-                    warming={u.probesWarming}
-                    readOnly={readOnly}
-                    display={display}
-                    physical={shown.environment.sky.kind === 'physical'}
-                    onRender={(render, text, merge) => edit([{ op: 'set_render', render }], text, merge ? { merge } : undefined)}
-                  />
-                ) : u.propertiesTab === 'environment' ? (
-                  <EnvironmentPanel
-                    environment={shown.environment}
-                    readOnly={readOnly}
-                    display={display}
-                    onEnvironment={(environment, text, merge) => edit([{ op: 'set_environment', environment }], text, merge ? { merge } : undefined)}
-                  />
-                ) : (
-                <Properties
-                  object={shownActive}
-                  count={selected.length}
-                  readOnly={readOnly}
-                  model={shownModel ? models[shownModel] : undefined}
-                  modelFailed={!!shownModel && !!failedModels[shownModel]}
-                  onUpdate={(update: ObjectUpdate, text, merge) => {
-                    const cleared = clearingFaces(update, byID.get(update.object_id))
-                    if (edit([{ op: 'update_objects', updates: [cleared ?? update] }], text, merge ? { merge } : undefined) && cleared) notify('参数改变了面的划分，这个基础体的面分配已清空，撤销可以找回')
-                  }}
-                  objects={shown.objects}
-                  physical={shown.environment.sky.kind === 'physical'}
-                  focusDistance={shownActive?.kind === 'camera' ? focusOf(shown, shownActive.id) : undefined}
-                  picking={!!u.pickFocus && u.pickFocus === shownActive?.id}
-                  onPickFocus={() => shownActive && ui.setState({ pickFocus: u.pickFocus ? null : shownActive.id })}
-                  keys={
-                    active && !u.preview
-                      ? { state: (path) => keyStateOf(active, path, u.frame, u.unkeyed), menu: (path, x, y) => !readOnly && ui.setState({ popup: { kind: 'key', x, y, id: active.id, path } }) }
-                      : undefined
-                  }
-                  save={onSaveModel ? { blocked: saveBlocked, run: saveModel } : undefined}
-                >
-                  {u.poseMode && shownActive?.id === u.poseMode.objectID && (
-                    <PosePanel
-                      shown={shownActive}
-                      selected={prunePoseMode(u.poseMode, modelKey(shownActive.model) ?? undefined, shownModel ? models[shownModel] : undefined).selected}
-                      keyState={(path) => keyStateOf(byID.get(shownActive.id) ?? shownActive, path, u.frame, u.unkeyed)}
-                      onKeyMenu={!readOnly && !u.preview ? (path, x, y) => ui.setState({ popup: { kind: 'key', x, y, id: shownActive.id, path } }) : undefined}
-                    />
-                  )}
-                  {shownActive && (shownActive.kind === 'primitive' || shownActive.kind === 'model_instance') && (
-                    <MaterialSlots
-                      key={`slots:${shownActive.id}`}
-                      object={shownActive}
-                      model={shownModel ? models[shownModel] : undefined}
-                      objects={shown.objects}
-                      selected={selected}
-                      models={models}
-                      images={s.base?.images}
-                      canvasID={canvasID}
-                      readOnly={readOnly}
-                      display={display}
-                      storage={storage()}
-                      onUpdates={(updates, text, merge) => edit([{ op: 'update_objects', updates }], text, merge ? { merge } : undefined)}
-                      faces={
-                        u.faceEdit?.objectID === shownActive.id && faceMeshes?.state === 'ready' && !u.preview
-                          ? {
-                              selected: selectedCount(u.faceEdit.selected),
-                              added: u.faceEdit.added,
-                              shared: shownActive.kind === 'model_instance' ? sharingInstances(objects, shownActive.id).length : 0,
-                              assign: (slot, all) => void assignSlot(slot, all),
-                              select: (slot) => selectSlot(slot, true),
-                              deselect: (slot) => selectSlot(slot, false),
-                              add: addSlot,
+                <div className="cc-scene-props-shell">
+                  <div className="cc-scene-prop-rail" role="tablist" aria-label="属性" aria-orientation="vertical">
+                    {propertyOrder.map((tab) => {
+                      const { label, icon } = propertiesTabs[tab]
+                      const Icon = tab === 'data' && shownActive ? dataIcons[shownActive.kind] ?? icon : icon
+                      const reason = isSceneTab(tab) ? undefined : tabAvail[tab].reason
+                      return (
+                        <button
+                          key={tab}
+                          type="button"
+                          role="tab"
+                          aria-label={label}
+                          aria-selected={u.propertiesTab === tab}
+                          data-disabled={!!reason || undefined}
+                          title={reason ? `${label} · ${reason}` : label}
+                          onClick={() => ui.setState(isSceneTab(tab) ? { propertiesTab: tab, sceneTab: tab } : { propertiesTab: tab })}
+                        >
+                          <Icon size={16} />
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="cc-scene-props-content">
+                    <h3 className="cc-scene-props-title">{propertiesTabs[u.propertiesTab].label}</h3>
+                    {u.propertiesTab === 'render' && (
+                      <RenderPanel
+                        render={shown.render}
+                        backend={u.backend}
+                        trace={u.trace}
+                        warming={u.probesWarming}
+                        readOnly={readOnly}
+                        display={display}
+                        physical={shown.environment.sky.kind === 'physical'}
+                        keys={sceneKeys}
+                        onRender={(render, text, merge) => edit([{ op: 'set_render', render }], text, merge ? { merge } : undefined)}
+                      />
+                    )}
+                    {u.propertiesTab === 'output' && (
+                      <OutputPanel
+                        render={shown.render}
+                        markers={stored?.timeline.markers ?? []}
+                        cameras={shown.objects.filter((o) => o.kind === 'camera')}
+                        frame={u.frame}
+                        readOnly={readOnly}
+                        previewing={!!u.preview}
+                        canExport={!!(canvasID && sceneNodeID)}
+                        picked={outputPicked}
+                        onPickedChange={setOutputPicked}
+                        onRender={(render, text, merge) => edit([{ op: 'set_render', render }], text, merge ? { merge } : undefined)}
+                        onSelectShot={goToShot}
+                        onBindShot={bindShot}
+                        onOpenExport={openExport}
+                      />
+                    )}
+                    {u.propertiesTab === 'environment' && (
+                      <EnvironmentPanel
+                        environment={shown.environment}
+                        readOnly={readOnly}
+                        display={display}
+                        keys={sceneKeys}
+                        onEnvironment={(environment, text, merge) => edit([{ op: 'set_environment', environment }], text, merge ? { merge } : undefined)}
+                      />
+                    )}
+                    {(u.propertiesTab === 'object' || u.propertiesTab === 'data') && (
+                      <Properties
+                        section={u.propertiesTab}
+                        object={shownActive}
+                        count={selected.length}
+                        readOnly={readOnly}
+                        model={shownModel ? models[shownModel] : undefined}
+                        modelFailed={!!shownModel && !!failedModels[shownModel]}
+                        onUpdate={(update: ObjectUpdate, text, merge) => {
+                          const cleared = clearingFaces(update, byID.get(update.object_id))
+                          if (edit([{ op: 'update_objects', updates: [cleared ?? update] }], text, merge ? { merge } : undefined) && cleared) notify('参数改变了面的划分，这个基础体的面分配已清空，撤销可以找回')
+                        }}
+                        objects={shown.objects}
+                        physical={shown.environment.sky.kind === 'physical'}
+                        focusDistance={shownActive?.kind === 'camera' ? focusOf(shown, shownActive.id) : undefined}
+                        picking={!!u.pickFocus && u.pickFocus === shownActive?.id}
+                        onPickFocus={() => shownActive && ui.setState({ pickFocus: u.pickFocus ? null : shownActive.id })}
+                        keys={objectKeys}
+                        save={onSaveModel ? { blocked: saveBlocked, run: saveModel } : undefined}
+                      >
+                        {u.propertiesTab === 'data' && (
+                          <>
+                            {shownActive?.light && (
+                              <LightFields
+                                key={`light:${shownActive.id}`}
+                                object={{ ...shownActive, light: shownActive.light }}
+                                objects={shown.objects}
+                                readOnly={readOnly}
+                                display={display}
+                                shadow={selectShadowCasters(shown).get(shownActive.id)}
+                                onLight={(light, text, merge) => edit([{ op: 'update_objects', updates: [{ object_id: shownActive.id, light }] }], text, merge ? { merge } : undefined)}
+                              />
+                            )}
+                            {shownActive?.volume && (
+                              <VolumeFields
+                                key={`volume:${shownActive.id}`}
+                                object={{ ...shownActive, volume: shownActive.volume }}
+                                readOnly={readOnly}
+                                display={display}
+                                onVolume={(volume, text, merge) => edit([{ op: 'update_objects', updates: [{ object_id: shownActive.id, volume }] }], text, merge ? { merge } : undefined)}
+                              />
+                            )}
+                            {shownActive?.kind === 'model_instance' && shownModel && isImported(models[shownModel]?.generator) && <ImportedModelInfo source={models[shownModel]?.import} />}
+                            {shownActive?.kind === 'model_instance' && shownBuiltin && (
+                              <BuiltinModelInfo key={shownActive.id} entry={shownBuiltin} readOnly={readOnly} onSwap={(to) => swapBuiltin(shownActive, to)} />
+                            )}
+                            {shownActive?.kind === 'model_instance' && modesFor(shownActive, modelOf(shownActive)).includes('pose') && (
+                              <button type="button" className="btn cc-scene-replace-model" disabled={readOnly} title="换成内置素体或资产库里的模型；新模型接不住的姿态会去掉，撤销可以找回" onClick={() => setReplacing(shownActive.id)}>
+                                替换模型…
+                              </button>
+                            )}
+                            {shownActive?.kind === 'model_instance' && shownModel && builtinOf(shownModel) === null && !isImported(models[shownModel]?.generator) && (
+                              <ModelParams
+                                key={shownActive.id}
+                                generator={codeGenerator(models[shownModel]?.generator)}
+                                sharedWith={u.preview ? 0 : sharingInstances(objects, shownActive.id).length}
+                                readOnly={readOnly}
+                                onCommit={(params, all) => retune(shownActive, params, all)}
+                                onEditCode={() => openCode({ kind: 'object', id: shownActive.id })}
+                              />
+                            )}
+                          </>
+                        )}
+                      </Properties>
+                    )}
+                    {u.propertiesTab === 'pose' && (
+                      shownActive ? (
+                        <PosePanel
+                          shown={shownActive}
+                          inPoseMode={u.poseMode?.objectID === shownActive.id}
+                          canEnterPose={tabAvail.pose.enabled}
+                          readOnly={readOnly}
+                          selected={u.poseMode?.objectID === shownActive.id ? prunePoseMode(u.poseMode, shownModel ?? undefined, modelOf(shownActive)).selected : []}
+                          keyState={(path) => objectKeys?.state(path)}
+                          onEnterPose={() => switchMode('pose')}
+                          onExitPose={() => switchMode('object')}
+                          onKeyToggle={objectKeys?.toggle}
+                          onKeyMenu={readOnly ? undefined : objectKeys?.menu}
+                        />
+                      ) : <div className="cc-scene-props is-empty">{tabAvail.pose.reason}</div>
+                    )}
+                    {u.propertiesTab === 'material' && (
+                      shownActive && tabAvail.material.enabled ? (
+                        <div className="cc-scene-props">
+                          <MaterialSlots
+                            key={`slots:${shownActive.id}`}
+                            object={shownActive}
+                            model={shownModel ? models[shownModel] : undefined}
+                            objects={shown.objects}
+                            selected={selected}
+                            models={models}
+                            images={s.base?.images}
+                            canvasID={canvasID}
+                            readOnly={readOnly}
+                            display={display}
+                            storage={storage()}
+                            onUpdates={(updates, text, merge) => edit([{ op: 'update_objects', updates }], text, merge ? { merge } : undefined)}
+                            faces={
+                              u.faceEdit?.objectID === shownActive.id && faceMeshes?.state === 'ready' && !u.preview
+                                ? {
+                                    selected: selectedCount(u.faceEdit.selected),
+                                    added: u.faceEdit.added,
+                                    shared: shownActive.kind === 'model_instance' ? sharingInstances(objects, shownActive.id).length : 0,
+                                    assign: (slot, all) => void assignSlot(slot, all),
+                                    select: (slot) => selectSlot(slot, true),
+                                    deselect: (slot) => selectSlot(slot, false),
+                                    add: addSlot,
+                                  }
+                                : undefined
                             }
-                          : undefined
-                      }
-                      library={{
-                        dragging: draggedMaterial,
-                        save: onSaveModel ? { blocked: (slot) => materialBlocked(shownActive.id, slot), run: (slot) => saveMaterial(shownActive.id, slot) } : undefined,
-                      }}
-                    />
-                  )}
-                  {shownActive?.light && (
-                    <LightFields
-                      key={`light:${shownActive.id}`}
-                      object={{ ...shownActive, light: shownActive.light }}
-                      objects={shown.objects}
-                      readOnly={readOnly}
-                      display={display}
-                      shadow={selectShadowCasters(shown).get(shownActive.id)}
-                      onLight={(light, text, merge) => edit([{ op: 'update_objects', updates: [{ object_id: shownActive.id, light }] }], text, merge ? { merge } : undefined)}
-                    />
-                  )}
-                  {shownActive?.volume && (
-                    <VolumeFields
-                      key={`volume:${shownActive.id}`}
-                      object={{ ...shownActive, volume: shownActive.volume }}
-                      readOnly={readOnly}
-                      display={display}
-                      onVolume={(volume, text, merge) => edit([{ op: 'update_objects', updates: [{ object_id: shownActive.id, volume }] }], text, merge ? { merge } : undefined)}
-                    />
-                  )}
-                  {shownActive?.kind === 'model_instance' && shownModel && isImported(models[shownModel]?.generator) && <ImportedModelInfo source={models[shownModel]?.import} />}
-                  {shownActive?.kind === 'model_instance' && shownBuiltin && (
-                    <BuiltinModelInfo key={shownActive.id} entry={shownBuiltin} readOnly={readOnly} onSwap={(to) => swapBuiltin(shownActive, to)} />
-                  )}
-                  {shownActive?.kind === 'model_instance' && modesFor(shownActive, modelOf(shownActive)).includes('pose') && (
-                    <button type="button" className="btn cc-scene-replace-model" disabled={readOnly} title="换成内置素体或资产库里的模型；新模型接不住的姿态会去掉，撤销可以找回" onClick={() => setReplacing(shownActive.id)}>
-                      替换模型…
-                    </button>
-                  )}
-                  {shownActive?.kind === 'model_instance' && shownModel && builtinOf(shownModel) === null && !isImported(models[shownModel]?.generator) && (
-                    <ModelParams
-                      key={shownActive.id}
-                      generator={codeGenerator(models[shownModel]?.generator)}
-                      sharedWith={u.preview ? 0 : sharingInstances(objects, shownActive.id).length}
-                      readOnly={readOnly}
-                      onCommit={(params, all) => retune(shownActive, params, all)}
-                      onEditCode={() => openCode({ kind: 'object', id: shownActive.id })}
-                    />
-                  )}
-                </Properties>
+                            library={{
+                              dragging: draggedMaterial,
+                              save: onSaveModel ? { blocked: (slot) => materialBlocked(shownActive.id, slot), run: (slot) => saveMaterial(shownActive.id, slot) } : undefined,
+                            }}
+                          />
+                        </div>
+                      ) : <div className="cc-scene-props is-empty">{tabAvail.material.reason}</div>
+                    )}
+                  </div>
+                </div>
+                {workspaceLayout.tier !== 'narrow' && (
+                  <SplitHandle
+                    className="cc-scene-left-split"
+                    orientation="vertical"
+                    ariaLabel="调整侧栏宽度"
+                    value={panelSizes.leftWidth}
+                    min={LEFT_WIDTH_MIN}
+                    max={LEFT_WIDTH_MAX}
+                    onChange={(width) => resizePanel('leftWidth', width)}
+                    onCommit={(width) => savePanel('leftWidth', width)}
+                  />
                 )}
               </aside>
             )}
             <div className="cc-scene-main">
+              <div className="cc-scene-vp-header">
+                <DarkroomSelect
+                  size="sm"
+                  className="cc-scene-modeselect"
+                  ariaLabel="模式"
+                  title={`模式 · ${shortcutFor('mode-wheel', mac)}`}
+                  value={modeOf(u)}
+                  options={modesHere().map((mode) => ({ value: mode, label: modeLabels[mode] }))}
+                  onChange={switchMode}
+                />
+                <MenuBar
+                  compact={workspaceLayout.compactHeader}
+                  onOpen={openMenu}
+                  disabled={(menu) => readOnly && menu !== 'view'}
+                  toolbar={u.toolbar && !workspaceLayout.tpanelWidth ? { tool: u.tool, onTool: setTool, disabled: readOnly } : undefined}
+                />
+                <div className="cc-scene-vp-actions">
+                  <button type="button" className="btn" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={cameraView}>0</button>
+                  <button type="button" className="btn cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={u.showOverlays ? '隐藏叠加层' : '显示叠加层'} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
+                    <Blend size={16} />
+                  </button>
+                  {workspaceLayout.compactHeader ? (
+                    <DarkroomSelect
+                      size="sm"
+                      className="cc-scene-display-select"
+                      ariaLabel="显示模式"
+                      title={`显示模式 · ${shortcutFor('display-menu', mac)}`}
+                      value={display}
+                      options={displayModes.map(({ mode, label }) => ({ value: mode, label }))}
+                      onChange={(mode) => ui.setState({ display: mode })}
+                    />
+                  ) : (
+                    <div className="cc-scene-shading" role="group" aria-label="显示模式">
+                      {displayModes.map(({ mode, label }) => (
+                        <button key={mode} type="button" className="btn" aria-pressed={display === mode} title={`${label} · ${shortcutFor('display-menu', mac)}`} onClick={() => ui.setState({ display: mode })}>
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
               {u.preview && (
                 <div className="cc-scene-banner" role="status">
                   正在预览第 {u.preview.revision} 版 · 只读
@@ -1991,79 +2225,144 @@ export default function SceneEditor({
                   场景在回收站，请先在画布上恢复后再编辑
                 </div>
               )}
-              <ConflictPrompt groups={s.conflicts} trashed={s.trashed} onReapply={(id) => session.reapply(id)} onDiscard={(id) => session.discard(id)} />
-              <Viewport
-                capture={capture}
-                scene={drawn ?? shown}
-                models={models}
-                ghost={u.preview ? null : baking.ghost}
-                highlighted={u.preview ? noObjects : highlighted}
-                placeholders={u.preview ? undefined : placeholders}
-                readOnly={readOnly}
-                ui={ui}
-                mac={mac}
-                handle={handle}
-                camera={view.saved?.camera ?? null}
-                onCamera={(camera) => view.saver.camera(camera)}
-                onPick={(id, shift) => pickFocus(id) || ui.setState({ selection: click(ui.getState().selection, id, shift) })}
-                onBox={(ids, mode) => ui.setState({ selection: boxSelect(ui.getState().selection, ids, mode) })}
-                onCommit={(results: LocalTransform[], text, held) => {
-                  edit([transformOp(results)], text)
-                  if (held) session.release(held)
-                }}
-                onCancelHeld={(held) => session.release(held)}
-                onContextMenu={(x, y, objectID) => {
-                  if (objectID && !ui.getState().selection.selected.includes(objectID)) ui.setState({ selection: click(emptySelection, objectID, false) })
-                  ui.setState({ popup: { kind: 'menu', menu: objectID && !readOnly ? 'object' : readOnly ? 'view' : 'add', x, y } })
-                }}
-                onDragging={(dragging) => session.setDragging(dragging)}
-                libraryDrag={drag}
-                onDropModel={(placed) => (libraryDrag ? placeModel(libraryDrag, placed) : builtinModelDrag && placeBuiltin(builtinModelDrag, placed))}
-                materialDrag={!!draggedMaterial}
-                onDropMaterial={dropMaterial}
-                faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
-                onFacePick={facePick}
-                onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
-                onPoseCommit={(id, pose, text, ikEnd) => {
-                  if (!applyPoseEdit(id, pose, text) || !ikEnd) return
-                  // The bones this drag changed go along when the hand or foot is keyed (design「按 I 时带上 IK 链」).
-                  const pm = ui.getState().poseMode
-                  if (pm?.objectID === id) ui.setState({ poseMode: withIK(pm, ikEnd, Object.keys(pose)) })
-                }}
-                boneKeyState={boneKeyState}
-                onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
-              />
-              {!u.preview && s.view && (
-                <TimelinePanel
-                  timeline={s.view.scene.timeline}
-                  cameras={objects.filter((o) => o.kind === 'camera')}
-                  keys={activeKeys}
-                  frame={u.frame}
-                  autoKey={u.autoKey}
+              <div className="cc-scene-view-stage">
+                <ConflictPrompt groups={s.conflicts} trashed={s.trashed} onReapply={(id) => session.reapply(id)} onDiscard={(id) => session.discard(id)} />
+                <Viewport
+                  capture={capture}
+                  scene={drawn ?? shown}
+                  models={models}
+                  ghost={u.preview ? null : baking.ghost}
+                  highlighted={u.preview ? noObjects : highlighted}
+                  placeholders={u.preview ? undefined : placeholders}
                   readOnly={readOnly}
-                  onFrame={goToFrame}
-                  onShot={goToShot}
-                  onAdd={newShot}
-                  onDuplicate={copyShot}
-                  onRemove={deleteShot}
-                  onMove={moveShotTo}
-                  onRename={(id, name) => changeShot(id, { name }, '重命名分镜')}
-                  onBind={(id, camera) => {
-                    changeShot(id, { camera_object_id: camera }, '分镜换摄像机')
-                    if (camera && currentShot?.id === id) ui.setState({ cameraView: camera, lastCamera: camera })
+                  ui={ui}
+                  mac={mac}
+                  handle={handle}
+                  camera={view.saved?.camera ?? null}
+                  onCamera={(camera) => view.saver.camera(camera)}
+                  onPick={(id, shift) => pickFocus(id) || ui.setState({ selection: click(ui.getState().selection, id, shift) })}
+                  onBox={(ids, mode) => ui.setState({ selection: boxSelect(ui.getState().selection, ids, mode) })}
+                  onCommit={(results: LocalTransform[], text, held) => {
+                    edit([transformOp(results)], text)
+                    if (held) session.release(held)
                   }}
-                  onAutoKey={(on) => {
-                    writeAutoKey(on)
-                    ui.setState({ autoKey: on })
+                  onCancelHeld={(held) => session.release(held)}
+                  onContextMenu={(x, y, objectID) => {
+                    if (objectID && !ui.getState().selection.selected.includes(objectID)) ui.setState({ selection: click(emptySelection, objectID, false) })
+                    ui.setState({ popup: { kind: 'menu', menu: objectID && !readOnly ? 'object' : readOnly ? 'view' : 'add', x, y } })
                   }}
+                  onDragging={(dragging) => session.setDragging(dragging)}
+                  libraryDrag={drag}
+                  onDropModel={(placed) => (libraryDrag ? placeModel(libraryDrag, placed) : builtinModelDrag && placeBuiltin(builtinModelDrag, placed))}
+                  materialDrag={!!draggedMaterial}
+                  onDropMaterial={dropMaterial}
+                  faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
+                  onFacePick={facePick}
+                  onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
+                  onPoseCommit={(id, pose, text, ikEnd) => {
+                    if (!applyPoseEdit(id, pose, text) || !ikEnd) return
+                    // The bones this drag changed go along when the hand or foot is keyed (design「按 I 时带上 IK 链」).
+                    const pm = ui.getState().poseMode
+                    if (pm?.objectID === id) ui.setState({ poseMode: withIK(pm, ikEnd, Object.keys(pose)) })
+                  }}
+                  boneKeyState={boneKeyState}
+                  onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
                 />
-              )}
-              <StatusBar mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''} hint={hint} status={s.status} notice={u.notice} device={deviceText} activity={activity} />
-              <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />
+                <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />
+              </div>
+              <div className="cc-scene-bottom-shell">
+                {u.bottomOpen && (
+                  <SplitHandle
+                    orientation="horizontal"
+                    invert
+                    value={panelSizes.bottomHeight}
+                    min={BOTTOM_HEIGHT_MIN}
+                    max={BOTTOM_HEIGHT_MAX}
+                    ariaLabel="调整底部工作区高度"
+                    onChange={(height) => resizePanel('bottomHeight', height)}
+                    onCommit={(height) => savePanel('bottomHeight', height)}
+                  />
+                )}
+                <section className="cc-scene-bottom-dock" style={u.bottomOpen ? { height: panelSizes.bottomHeight } : undefined}>
+                  <header className="cc-scene-bottom-header">
+                    <div className="cc-scene-bottom-tabs" role="tablist" aria-label="底部工作区">
+                      {bottomTabs.map(([tab, label]) => (
+                        <button key={tab} type="button" role="tab" aria-selected={u.bottomTab === tab} title={tab === 'assets' ? `${label} · ${shortcutFor('toggle-assets', mac)}` : label} onClick={() => {
+                          if (tab === 'assets') showAssets()
+                          else ui.setState({ bottomTab: tab, bottomOpen: true })
+                        }}>{label}</button>
+                      ))}
+                    </div>
+                    <button type="button" className="btn" aria-label={u.bottomOpen ? '折叠底部工作区' : '展开底部工作区'} aria-expanded={u.bottomOpen} onClick={toggleBottom}>
+                      {u.bottomOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+                    </button>
+                  </header>
+                  <div className="cc-scene-bottom-body" hidden={!u.bottomOpen}>
+                    {u.bottomTab === 'timeline' && (!u.preview && s.view ? (
+                      <TimelinePanel
+                        timeline={s.view.scene.timeline}
+                        cameras={objects.filter((o) => o.kind === 'camera')}
+                        keys={activeKeys}
+                        frame={u.frame}
+                        autoKey={u.autoKey}
+                        readOnly={readOnly}
+                        onFrame={goToFrame}
+                        onShot={goToShot}
+                        onAdd={newShot}
+                        onDuplicate={copyShot}
+                        onRemove={deleteShot}
+                        onMove={moveShotTo}
+                        onRename={(id, name) => changeShot(id, { name }, '重命名分镜')}
+                        onBind={bindShot}
+                        onAutoKey={(on) => {
+                          writeAutoKey(on)
+                          ui.setState({ autoKey: on })
+                        }}
+                      />
+                    ) : <div className="cc-scene-bottom-empty">历史预览模式下时间线只读</div>)}
+                    {assetsSeen && (
+                      <AssetPanel
+                        refresh={libraryTick + importTick}
+                        hidden={u.bottomTab !== 'assets'}
+                        recent={recentAssets}
+                        readOnly={readOnly}
+                        focus={assetFocus}
+                        placeable={(asset) => (asset.kind === 'material' ? !asset.unavailable && !!assetMaterial(asset.content) : !!dragModel(asset))}
+                        onPlace={placeModels}
+                        onDrag={setLibraryDrag}
+                        onDragBuiltin={setBuiltinDrag}
+                        onPlaceBuiltinModel={(m) => placeBuiltin(m)}
+                        onDragBuiltinModel={setBuiltinModelDrag}
+                        onToggleAssets={exitAssets}
+                        onExit={() => root.current?.focus({ preventScroll: true })}
+                        onImport={() => pickModel(false)}
+                      />
+                    )}
+                    {u.bottomTab === 'poses' && (
+                      <PoseShelfSlot
+                        objects={shown.objects}
+                        selection={u.selection}
+                        models={models}
+                        readOnly={readOnly}
+                        onSelectObject={(id) => {
+                          const object = byID.get(id)
+                          const model = modelOf(object)
+                          const canPose = !readOnly && !ui.getState().preview && object && modesFor(object, model).includes('pose')
+                          ui.setState({
+                            selection: { selected: [id], active: id },
+                            ...(canPose ? poseEntry(object, model) : {}),
+                          })
+                        }}
+                      />
+                    )}
+                  </div>
+                </section>
+              </div>
             </div>
             {u.code && !u.history && (
               <CodePanel
                 key={u.code.opened}
+                hidden={workspaceLayout.drawerAutoHidden}
                 title={u.code.kind === 'new' ? '新建代码模型' : `「${byID.get(u.code.id)?.name || '代码模型'}」的代码`}
                 isNew={u.code.kind === 'new'}
                 loadCode={() => {
@@ -2080,6 +2379,7 @@ export default function SceneEditor({
             )}
             {u.history && (
               <HistoryPanel
+                hidden={workspaceLayout.drawerAutoHidden}
                 documentID={documentID}
                 revision={s.base.revision}
                 previewing={u.preview?.revision ?? null}
@@ -2090,11 +2390,23 @@ export default function SceneEditor({
           </>
         )}
       </div>
+      <StatusBar
+        mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''}
+        hint={hint}
+        status={s.status}
+        notice={u.notice}
+        device={deviceText}
+        devicePreference={u.device}
+        guessedDevice={u.guessed}
+        onDeviceChange={setDevice}
+        backendLabel={backendLabel}
+        activity={activity}
+      />
       {u.popup?.kind === 'menu' && (
         <ContextMenu
           x={u.popup.x}
           y={u.popup.y}
-          items={u.popup.menu === 'object' ? contextItems(active?.id ?? null, u.popup) : menuItems(u.popup.menu, u.popup)}
+          items={u.popup.menu === 'object' ? contextItems(u.popup.targetID ?? active?.id ?? null, u.popup) : menuItems(u.popup.menu, u.popup)}
           onClose={() => {
             ui.setState({ popup: null })
             root.current?.focus()
@@ -2107,9 +2419,14 @@ export default function SceneEditor({
           y={u.popup.y}
           items={(() => {
             const p = u.popup
+            const track = p.id === SCENE_TARGET ? stored?.animation?.[p.path] : byID.get(p.id)?.animation?.[p.path]
             return [
-              { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac), run: () => insertKeysOn([p.id], [p.path]) },
-              { label: '清除动画', disabled: !byID.get(p.id)?.animation?.[p.path], run: () => clearAnimation(p.id, p.path) },
+              { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac), disabled: readOnly, run: () => insertKeysOn([p.id], [p.path]) },
+              { label: '删除本帧关键帧', disabled: readOnly || !track?.keys.some((key) => key.frame === u.frame), run: () => {
+                const sc = storedScene()
+                if (sc) deleteKey(sc, p.id, p.path, ui.getState().frame)
+              } },
+              { label: '清除动画', disabled: readOnly || !track, run: () => clearAnimation(p.id, p.path) },
             ]
           })()}
           onClose={() => {
@@ -2157,6 +2474,7 @@ export default function SceneEditor({
       )}
       {u.exporting && (
         <ExportDialog
+          initialSelectedIDs={exportInitialIDs}
           cameras={objects.filter((o) => o.kind === 'camera')}
           shots={(s.view?.scene.timeline.markers ?? []).map((m, _i, all) => {
             const cam = byID.get(m.camera_object_id)

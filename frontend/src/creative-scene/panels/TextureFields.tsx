@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { MathUtils } from 'three'
 import { mediaTicket } from '../../creative-canvas/editor/media.ts'
 import { defaultAlphaCutoff } from '../materials/resolve.ts'
@@ -89,18 +90,14 @@ export function TextureFields({
                 </button>
               )}
               {map && isChannelInput(input) && (
-                <select
-                  aria-label={`${label}通道`}
+                <DarkroomSelect
+                  size="sm"
+                  ariaLabel={`${label}通道`}
                   value={(map as { channel?: Channel }).channel ?? 'r'}
+                  options={channels.map((value) => ({ value, label: value.toUpperCase() }))}
                   disabled={disabled}
-                  onChange={(e) => onEdit(`设置${label}通道`, (x) => withChannel(x, input, e.target.value as Channel))}
-                >
-                  {channels.map((c) => (
-                    <option key={c} value={c}>
-                      {c.toUpperCase()}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(channel) => onEdit(`设置${label}通道`, (x) => withChannel(x, input, channel))}
+                />
               )}
             </span>
             {why && (
@@ -113,13 +110,19 @@ export function TextureFields({
       })}
       {mapping && (
         <div className="cc-scene-slot-params" role="group" aria-label="映射">
-          <label className="cc-scene-field">
+          <div className="cc-scene-field">
             <span>映射方式</span>
-            <select value={mapping.kind ?? 'triplanar'} disabled={disabled} onChange={(e) => onEdit('设置贴图映射', (x) => withMapping(x, { kind: e.target.value as 'triplanar' | 'uv' }))}>
-              <option value="triplanar">三平面投影</option>
-              <option value="uv">模型 UV</option>
-            </select>
-          </label>
+            <DarkroomSelect
+              ariaLabel="映射方式"
+              value={mapping.kind ?? 'triplanar'}
+              options={[
+                { value: 'triplanar', label: '三平面投影' },
+                { value: 'uv', label: '模型 UV' },
+              ]}
+              disabled={disabled}
+              onChange={(kind) => onEdit('设置贴图映射', (x) => withMapping(x, { kind }))}
+            />
+          </div>
           {mapping.kind === 'uv' ? (
             <>
               {([0, 1] as const).map((k) => (
@@ -148,16 +151,16 @@ export function TextureFields({
         </div>
       )}
       <div className="cc-scene-slot-params" role="group" aria-label="透明">
-        <label className="cc-scene-field">
+        <div className="cc-scene-field">
           <span>透明方式</span>
-          <select value={alpha} disabled={disabled} onChange={(e) => onEdit('设置透明方式', (x) => withAlpha(x, e.target.value as AlphaMode))}>
-            {(['opaque', 'clip', 'blend'] as const).map((a) => (
-              <option key={a} value={a}>
-                {alphaLabel[a]}
-              </option>
-            ))}
-          </select>
-        </label>
+          <DarkroomSelect
+            ariaLabel="透明方式"
+            value={alpha}
+            options={(['opaque', 'clip', 'blend'] as const).map((value) => ({ value, label: alphaLabel[value] }))}
+            disabled={disabled}
+            onChange={(mode) => onEdit('设置透明方式', (x) => withAlpha(x, mode))}
+          />
+        </div>
         {alpha === 'clip' && (
           <NumberField label="裁切阈值" value={m.alpha_cutoff ?? defaultAlphaCutoff} step={0.05} min={0} max={1} disabled={disabled} onCommit={(v) => onEdit('调整裁切阈值', (x) => withAlpha(x, 'clip', v), `${slot}.alpha_cutoff`)} />
         )}

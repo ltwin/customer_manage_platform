@@ -13,6 +13,21 @@ import type { DisplayMode } from '../state/sceneStore.ts'
 /** A shot as the dialog lists it. */
 export type ExportShot = { id: string; title: string; bound: boolean; lensText?: string }
 
+export function exportableTargetIDs(shots: readonly ExportShot[], cameras: readonly SceneObject[]): string[] {
+  return shots.length > 0 ? shots.filter((s) => s.bound).map((s) => s.id) : cameras.map((c) => c.id)
+}
+
+export function intersectExportSelection(
+  selected: readonly string[] | ReadonlySet<string> | undefined,
+  shots: readonly ExportShot[],
+  cameras: readonly SceneObject[],
+): string[] {
+  const eligible = exportableTargetIDs(shots, cameras)
+  if (selected === undefined) return eligible
+  const picked = selected instanceof Set ? selected : new Set(selected)
+  return eligible.filter((id) => picked.has(id))
+}
+
 /** What to do with changes not keyed yet before exporting. */
 export type UnkeyedChoice = 'key' | 'discard'
 
@@ -126,6 +141,7 @@ function PassGlyph({ pass }: { pass: ExportPass }) {
 export function ExportDialog({
   cameras,
   shots = [],
+  initialSelectedIDs,
   unkeyed = [],
   display,
   resolution,
@@ -144,6 +160,7 @@ export function ExportDialog({
   cameras: readonly SceneObject[]
   /** The scene's shots in frame order; none for a scene exported by camera. */
   shots?: readonly ExportShot[]
+  initialSelectedIDs?: readonly string[]
   /** The changes waiting for a key, as the prompt names them. */
   unkeyed?: readonly string[]
   /** The view's shading when the dialog opened. */
@@ -165,7 +182,7 @@ export function ExportDialog({
   onClose: () => void
 }) {
   const byShot = shots.length > 0
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(byShot ? shots.filter((s) => s.bound).map((s) => s.id) : cameras.map((c) => c.id)))
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(intersectExportSelection(initialSelectedIDs, shots, cameras)))
   const [picked, setPicked] = useState<ReadonlySet<ExportPass>>(() => new Set(defaultPasses(display)))
   const [asking, setAsking] = useState(false)
   const [exportedIDs, setExportedIDs] = useState<ReadonlySet<string>>(() => new Set())
@@ -193,13 +210,13 @@ export function ExportDialog({
     }
   }, [completed])
 
-  const ids = byShot ? shots.filter((s) => s.bound && chosen.has(s.id)).map((s) => s.id) : cameras.filter((c) => chosen.has(c.id)).map((c) => c.id)
+  const ids = intersectExportSelection(chosen, shots, cameras)
   const kinds = passes.filter((p) => picked.has(p.pass)).map((p) => p.pass)
   const usesTransparent = transparentBackground === true && kinds.some((k) => k === 'clay' || k === 'lit')
   const { count, problem } = exportCount(ids.length, kinds.length, byShot)
   const plan: ExportPlan = byShot ? { cameraObjectIDs: [], markerIDs: ids, passes: kinds } : { cameraObjectIDs: ids, passes: kinds }
 
-  const allSelectable = useMemo(() => (byShot ? shots.filter((s) => s.bound).map((s) => s.id) : cameras.map((c) => c.id)), [byShot, shots, cameras])
+  const allSelectable = useMemo(() => exportableTargetIDs(shots, cameras), [shots, cameras])
   const selectedCount = ids.length
 
   const go = (choice?: UnkeyedChoice) => {

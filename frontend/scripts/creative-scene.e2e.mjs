@@ -75,12 +75,15 @@ function Editor({host}) {
   const [saving, setSaving] = useState(null);
   const [tick, setTick] = useState(0);
   const [notice, setNotice] = useState('');
+  const [agentOpen, setAgentOpen] = useState(false);
+  window.__setAgentOpen = setAgentOpen;
   window.__reopen = () => setOpen(true);
   const query = new URLSearchParams(location.search);
   const group = React.createElement('select', {name:'group'}, React.createElement('option', {value:''}, '不归类'), React.createElement('option', {value:'cgrp_qa'}, '柱子'));
   return open
     ? React.createElement(React.Fragment, null,
-        React.createElement(SceneEditor, {documentID:'${DOC}', host, onClose:()=>{window.__closed++; setOpen(false)}, ...(query.has('export') ? {canvasID:'ccv_qa', sceneNodeID:'cwnode_qa'} : {}), ...(query.has('library') ? {onSaveModel: setSaving, libraryTick: tick} : {}), ...(query.has('screenshot') ? {onPlaceScreenshot: placeScreenshot} : {})}),
+        React.createElement(SceneEditor, {documentID:'${DOC}', host, agentOpen, onToggleAgent: (next) => setAgentOpen((prev) => (typeof next === 'boolean' ? next : !prev)), onClose:()=>{window.__closed++; setOpen(false)}, ...(query.has('export') ? {canvasID:'ccv_qa', sceneNodeID:'cwnode_qa'} : {}), ...(query.has('library') ? {onSaveModel: setSaving, libraryTick: tick} : {}), ...(query.has('screenshot') ? {onPlaceScreenshot: placeScreenshot} : {})}),
+        agentOpen && React.createElement('aside', {className: 'cc-agent-panel', 'aria-label': '创作助手'}),
         saving && React.createElement(SaveModelDialog, {key: saving.target.objectID, request: saving, groupField: group, groupName: () => '柱子', onSaved: (n) => { setNotice(n); setTick((t) => t + 1) }, onClose: () => setSaving(null)}),
         notice && React.createElement('p', {id:'notice'}, notice))
     : React.createElement('p', {id:'closed'}, 'closed');
@@ -898,6 +901,27 @@ async function waitFor(check, message, timeout = 5000) {
 const saveText = (page) => page.locator('.cc-scene-save').textContent()
 const saved = (page) => waitFor(async () => (await saveText(page)) === '已保存', 'saved')
 
+/** Opens a DarkroomSelect combobox and clicks the matching option by value or { label }. */
+async function pickSelect(locator, target) {
+  await locator.click()
+  const popup = locator.page().locator('.cc-scene-select-popup')
+  await popup.waitFor()
+  const option = typeof target === 'object' && target !== null && 'label' in target
+    ? popup.getByRole('option', { name: target.label, exact: true })
+    : popup.locator(`[role="option"][data-value=${JSON.stringify(String(target))}]`)
+  await option.first().click()
+  await popup.waitFor({ state: 'detached' })
+}
+
+/** Reads the current value of a DarkroomSelect combobox. */
+const selectValue = (locator) => locator.getAttribute('data-value')
+
+/** Switches the 7-tab vertical properties rail to the named tab. */
+async function propTab(page, name) {
+  await page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name, exact: true }).click()
+}
+const focusEditor = (page) => page.locator('.cc-scene-editor').focus()
+
 async function addBox(page, server) {
   const before = server.commands.length
   const { x, y } = await viewportCenter(page)
@@ -1138,6 +1162,7 @@ await check('C6 save to library: the model with its materials, the card thumbnai
   server.seedInstance(pillar, first, 0, '柱', marble)
   const { context, page, errors } = await open(server, { query: '?library=1' })
   await page.getByRole('treeitem', { name: /柱/ }).click()
+  await propTab(page, '物件数据')
   const save = page.getByRole('button', { name: '存入资产库…' })
   const dialog = page.getByRole('dialog', { name: '存入个人资产库' })
   const title = dialog.getByRole('textbox', { name: '资产名称' })
@@ -1172,9 +1197,11 @@ await check('C6 save to library: the model with its materials, the card thumbnai
   assert.equal(server.assets.size, 1, 'the same model with the same materials is not saved twice')
 
   // Another material is another asset, its thumbnail in that material.
-  await page.getByLabel('stone 的材质').selectOption('wood@1')
+  await propTab(page, '材质面板')
+  await pickSelect(page.getByLabel('stone 的材质'), 'wood@1')
   await waitFor(() => server.object(pillar).material_slots.stone?.preset === 'wood@1', 'material')
   await saved(page)
+  await propTab(page, '物件数据')
   await save.click()
   await store.click()
   await notice('已存入资产库')
@@ -1199,9 +1226,11 @@ await check('C6 save to library: the model with its materials, the card thumbnai
   assert.equal(copyOf([...server.assets.values()][2]).materials.stone.preset, 'paint@1', 'the new materials are what was saved')
 
   // A thumbnail upload that expired is rendered and sent again, once, unasked.
-  await page.getByLabel('stone 的材质').selectOption('metal@1')
+  await propTab(page, '材质面板')
+  await pickSelect(page.getByLabel('stone 的材质'), 'metal@1')
   await waitFor(() => server.object(pillar).material_slots.stone?.preset === 'metal@1', 'metal')
   await saved(page)
+  await propTab(page, '物件数据')
   await save.click()
   server.expireThumbnail = true
   const before = server.saves.length
@@ -1215,7 +1244,7 @@ await check('C6 save to library: the model with its materials, the card thumbnai
   await context.close()
 })
 
-await check('asset panel: Shift+A 从资产库添加… opens the 资产 tab; search narrows; a click selects, a double click puts the model with its materials in, selected, one undo; the panel stays; Enter and 最近使用; Shift+F1', async () => {
+await check('asset panel: Shift+A 从资产库添加… opens 资产浏览器; search narrows; a click selects, a double click puts the model with its materials in, selected, one undo; the panel stays; Enter and 最近使用; Shift+F1', async () => {
   const server = new SceneServer()
   const marble = { stone: { preset: 'marble@1', params: { scale: 1 } } }
   const rev = server.libraryAsset(server.seedModel(), '哥特束柱', marble)
@@ -1227,7 +1256,7 @@ await check('asset panel: Shift+A 从资产库添加… opens the 资产 tab; se
   await page.getByRole('menuitem', { name: '从资产库添加…' }).click()
   const panel = page.locator('.cc-scene-assets')
   await panel.waitFor()
-  assert.equal(await page.getByRole('tab', { name: '资产' }).getAttribute('aria-selected'), 'true', 'the sidebar shows the asset tab')
+  assert.equal(await page.getByRole('tab', { name: '资产浏览器', exact: true }).getAttribute('aria-selected'), 'true', 'the bottom dock shows the asset browser')
   const search = panel.getByRole('searchbox', { name: '搜索模型' })
   await waitFor(() => search.evaluate((el) => el === document.activeElement), 'the search box takes the keys')
   await waitFor(() => server.assetQueries.some((q) => new URLSearchParams(q).get('kind') === 'model'), 'only models are listed')
@@ -1256,9 +1285,12 @@ await check('asset panel: Shift+A 从资产库添加… opens the 资产 tab; se
   assert.deepEqual(placed.material_slots, marble, 'the asset\'s materials come with it')
   assert.ok(close(placed.transform.position[1], 0, 1e-3), 'on the ground')
   assert(await panel.isVisible(), 'the panel stays open')
+  assert.ok(await page.locator('.cc-scene-editor').evaluate((editor) => document.activeElement === editor), 'placing returns focus to the editor')
+  await propTab(page, '物件数据')
   await page.locator('.cc-scene-model-info').filter({ hasText: '代码模型：柱' }).waitFor()
   await saved(page)
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await focusEditor(page)
   await page.keyboard.press(`${mod}+KeyZ`)
   await waitFor(() => !server.scene.objects.some((o) => o.id === placed.id), 'keys went back to the editor: one undo removes it')
 
@@ -1278,10 +1310,11 @@ await check('asset panel: Shift+A 从资产库添加… opens the 资产 tab; se
   await search.fill('石')
   await tile('哥特束柱').waitFor({ state: 'detached' })
   const queries = server.assetQueries.length
-  await page.getByRole('tab', { name: '大纲' }).click()
+  await page.getByRole('tab', { name: '时间线', exact: true }).click()
   const row = page.getByRole('treeitem', { name: /哥特束柱/ })
   await row.waitFor()
   assert.equal(await row.getAttribute('aria-selected'), 'true', 'the placed model is selected')
+  await focusEditor(page)
   await page.keyboard.press('Shift+F1')
   await panel.waitFor()
   await tile('石凳').waitFor()
@@ -1289,6 +1322,15 @@ await check('asset panel: Shift+A 从资产库添加… opens the 资产 tab; se
   await sleep(300)
   assert.equal(server.assetQueries.length, queries, 'switching tabs back does not read the library again')
   assert.deepEqual(server.assetReads, [])
+  await search.focus()
+  await page.keyboard.press('Shift+F1')
+  await panel.waitFor({ state: 'hidden' })
+  assert.equal(await page.getByRole('tab', { name: '时间线', exact: true }).getAttribute('aria-selected'), 'true')
+  assert.ok(await page.locator('.cc-scene-editor').evaluate((editor) => document.activeElement === editor), 'Shift+F1 from search returns focus to the editor')
+  await page.keyboard.press('Shift+F1')
+  await panel.waitFor()
+  assert.equal(await search.inputValue(), '石', 'Shift+F1 preserves the search across both switches')
+  await waitFor(() => search.evaluate((el) => el === document.activeElement), 'reopening focuses the search again')
   await page.keyboard.press('Escape') // clears the search
   await page.keyboard.press('Escape') // keys go back to the editor
   await page.keyboard.press('Shift+F1')
@@ -1347,10 +1389,10 @@ await check('asset panel selection: a click on the blank clears; Cmd/Ctrl adds; 
   assert.ok(xs[0] < xs[1] && xs[1] < xs[2], `in a row: ${xs}`)
   assert.ok(Math.abs(xs[0] + xs[2]) < 1e-6, 'centred')
   assert.ok(ops[0].objects.every((o) => close(o.transform.position[1], 0, 1e-3)), 'on the ground')
-  await page.getByRole('tab', { name: '大纲' }).click()
   for (const title of ['哥特束柱', '石凳', '方凳']) assert.equal(await page.getByRole('treeitem', { name: new RegExp(title) }).getAttribute('aria-selected'), 'true', `${title} selected`)
   await saved(page)
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  await focusEditor(page)
   await page.keyboard.press(`${mod}+KeyZ`)
   await waitFor(() => !server.scene.objects.some((o) => o.kind === 'model_instance'), 'one undo takes all three')
   assert.deepEqual(errors, [])
@@ -1392,7 +1434,7 @@ await check('C6 drag in: a floor model lands on a box top, the asset panel stays
   assert.ok(close(first.transform.position[1], 1, 1e-3), `stands on the block's top: ${first.transform.position}`)
   assert.deepEqual(first.transform.rotation, [0, 0, 0, 1], 'upright')
   assert(await panel.isVisible(), 'the panel stays open after a drag')
-  const second = await dropAt('石凳', { x: centre.x + 60, y: centre.y + 20 })
+  const second = await dropAt('石凳', { x: centre.x + 35, y: centre.y + 15 })
   assert.ok(close(second.transform.position[1], 1, 1e-3))
   assert.notDeepEqual(second.transform.position, first.transform.position, 'each lands where it was let go')
   assert.equal(server.commands.length, 2, 'one revision each')
@@ -1441,6 +1483,7 @@ await check('C6 copy semantics: a placed model changes only in this scene; editi
   /** Retunes the selected instance's height; returns the commit it sent and the content it got. */
   const retune = async (id, value) => {
     const before = server.commands.length
+    await propTab(page, '物件数据')
     const height = page.getByLabel('高度（m）', { exact: true })
     await height.fill(value)
     await height.press('Enter')
@@ -1456,7 +1499,8 @@ await check('C6 copy semantics: a placed model changes only in this scene; editi
   const first = await place()
 
   // A slot's material: the instance only.
-  await page.getByLabel('stone 的材质').selectOption('wood@1')
+  await propTab(page, '材质面板')
+  await pickSelect(page.getByLabel('stone 的材质'), 'wood@1')
   await waitFor(() => server.object(first.id).material_slots.stone?.preset === 'wood@1', 'material')
   await saved(page)
 
@@ -1494,7 +1538,7 @@ await check('face edit: the wheel’s edit mode on a box, a click selects one si
   // Framed, the box fills the middle of the view.
   await page.keyboard.press('Period')
   await sleep(800)
-  const { x, y } = await viewportCenter(page)
+  const { x, y, box } = await viewportCenter(page)
   const onBox = { x: x + 30, y }
   const hint = () => page.locator('.cc-scene-hint').textContent()
   await chooseMode(page, 'edit')
@@ -1522,7 +1566,7 @@ await check('face edit: the wheel’s edit mode on a box, a click selects one si
   await waitFor(async () => !/已选/.test(await hint()), 'Shift+click on a selected side takes it out')
   await page.mouse.click(onBox.x, onBox.y)
   await waitFor(async () => /已选 2 个三角形/.test(await hint()), 'selected again')
-  await page.mouse.click(x, y - 330)
+  await page.mouse.click(box.x + 20, box.y + 20)
   await waitFor(async () => !/已选/.test(await hint()), 'a click on nothing clears')
   assert.equal(await page.getByRole('treeitem', { name: /方块/ }).getAttribute('aria-selected'), 'true', 'the object stays selected')
 
@@ -1541,7 +1585,7 @@ await check('face edit: a box drag selects only the sides in sight; A, Ctrl+I, L
   const server = new SceneServer()
   const { context, page, errors } = await open(server)
   await addBox(page, server)
-  const { x, y } = await viewportCenter(page)
+  const { x, y, box } = await viewportCenter(page)
   // Framed, then turned to look from the top-front-right: three sides face the camera.
   await page.keyboard.press('Period')
   await sleep(800)
@@ -1558,11 +1602,12 @@ await check('face edit: a box drag selects only the sides in sight; A, Ctrl+I, L
   const commands = server.commands.length
 
   // The three sides behind are inside the box too, but hidden: not caught.
+  const halfHeight = Math.min(230, box.height / 2 - 8)
   const drag = async (mods = []) => {
     for (const m of mods) await page.keyboard.down(m)
-    await page.mouse.move(x - 260, y - 230)
+    await page.mouse.move(x - 260, y - halfHeight)
     await page.mouse.down()
-    await page.mouse.move(x + 260, y + 230, { steps: 8 })
+    await page.mouse.move(x + 260, y + halfHeight, { steps: 8 })
     await page.mouse.up()
     for (const m of mods) await page.keyboard.up(m)
   }
@@ -1583,7 +1628,7 @@ await check('face edit: a box drag selects only the sides in sight; A, Ctrl+I, L
   await waitFor(async () => (await count()) === 0, 'Alt+A clears')
   await page.mouse.click(x + 30, y)
   await waitFor(async () => (await count()) === 2, 'a click picks a side')
-  await page.getByRole('navigation', { name: '场景菜单' }).getByRole('button', { name: '选择' }).click()
+  await page.locator('.cc-scene-menubar').getByRole('button', { name: '选择', exact: true }).click()
   await page.getByRole('menuitem', { name: /反选/ }).click()
   await waitFor(async () => (await count()) === 10, 'the 选择 menu inverts as Ctrl+I does')
   assert.equal(server.commands.length, commands, 'selecting faces sends nothing')
@@ -1644,9 +1689,9 @@ await check('face edit: + 新槽位 and 指定 is one revision, its material ano
   await waitFor(async () => (await page.getByLabel('槽位 face_1').getByText('新槽位，指定后保存').count()) === 0, 'face_1 is a slot of the model now')
   await shot(page, 'face-edit-assigned')
 
-  const material = page.getByLabel('face_1 的材质')
-  const preset = await material.locator('option').nth(3).getAttribute('value')
-  await material.selectOption(preset)
+  const material = page.getByLabel('槽位 face_1')
+  const preset = 'concrete@1'
+  await pickSelect(material.getByRole('combobox', { name: 'face_1 的材质' }), preset)
   await waitFor(() => server.commands.length === 2, 'a second command for the material')
   assert.equal(server.object(a).material_slots.face_1.preset, preset)
   await saved(page)
@@ -1673,8 +1718,10 @@ await check('face edit: + 新槽位 and 指定 is one revision, its material ano
   // Reopened: the slot is there with its material, 柱 B as it was.
   ;({ context, page, errors } = await open(server))
   await page.getByRole('treeitem', { name: /柱 A/ }).click()
-  assert.equal(await page.getByLabel('face_1 的材质').inputValue(), preset)
+  await propTab(page, '材质面板')
+  assert.equal(await selectValue(page.getByLabel('face_1 的材质')), preset)
   await page.getByRole('treeitem', { name: /柱 B/ }).click()
+  await propTab(page, '材质面板')
   assert.equal(await page.getByLabel('槽位 face_1').count(), 0)
   assert.deepEqual(errors, [])
   await context.close()
@@ -1759,12 +1806,12 @@ await check('new objects go where the menu opened, not where its item is', async
   assert.deepEqual(viaMouse, viaKeyboard, 'the pointer travelling to the item does not move the spot')
 
   await page.mouse.click(x + 160, y + 90, { button: 'right' })
-  await page.getByRole('menuitem', { name: '球体' }).click()
+  await page.getByRole('menuitem', { name: '球体', exact: true }).click()
   await waitFor(() => server.commands.length === 3, 'context-menu add')
   const sphere = server.commands[2].payload.operations[0].objects[0].transform.position
   assert.ok(Math.hypot(sphere[0] - viaMouse[0], sphere[2] - viaMouse[2]) > 0.5, 'a right click elsewhere adds elsewhere')
 
-  await page.getByRole('button', { name: '添加' }).click()
+  await page.locator('.cc-scene-menubar').getByRole('button', { name: '添加', exact: true }).click()
   await page.getByRole('menuitem', { name: '圆柱' }).click()
   await waitFor(() => server.commands.length === 4, 'menu-bar add')
   const cylinder = server.commands[3].payload.operations[0].objects[0].transform.position
@@ -2204,6 +2251,7 @@ await check('properties commit 300 ms after typing stops; focusing alone writes 
   const server = new SceneServer()
   const { context, page, errors } = await open(server)
   const id = await addBox(page, server)
+  await propTab(page, '物件数据')
   const width = page.getByLabel('宽（m）')
   await width.click()
   await width.fill('3')
@@ -2216,6 +2264,7 @@ await check('properties commit 300 ms after typing stops; focusing alone writes 
   await sleep(400)
   assert.equal(server.commands.length, 2, 'Enter after the commit sends nothing more')
   // Rotation shows rounded degrees; focusing and leaving must not write them back.
+  await propTab(page, '物件属性')
   const rx = page.locator('.cc-scene-props fieldset').nth(1).locator('input').first()
   await rx.click()
   await page.getByLabel('名称').click()
@@ -2236,7 +2285,7 @@ await check('key boundaries: fields, Esc, Cmd/Ctrl+S, ?, nothing leaks to the pa
   })
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
   assert.match(await page.locator('.cc-scene-hint').textContent(), /G 移动 · R 旋转/)
-  await page.getByRole('button', { name: '物件' }).click()
+  await page.locator('.cc-scene-menubar').getByRole('button', { name: '物件', exact: true }).click()
   assert.equal(await page.getByRole('menuitem', { name: /复制/ }).locator('kbd').textContent(), process.platform === 'darwin' ? '⇧D' : 'Shift+D')
   await page.keyboard.press('Escape')
 
@@ -2326,7 +2375,7 @@ await check('trackpad swipes and pinches move the view at once, without a click'
   const server = new SceneServer()
   const { context, page, errors } = await open(server)
   await addBox(page, server)
-  await page.getByRole('button', { name: '视图' }).click()
+  await page.locator('.cc-scene-menubar').getByRole('button', { name: '视图', exact: true }).click()
   await page.getByRole('menuitem', { name: '触控板' }).click()
   const { x, y, box } = await viewportCenter(page)
   const view = () => page.screenshot({ clip: box })
@@ -2394,19 +2443,16 @@ await check('the editor makes room for the open assistant panel', async () => {
   const { context, page, errors } = await open(server)
   const editor = page.locator('.cc-scene-editor')
   const before = await editor.boundingBox()
-  await page.evaluate(() => {
-    const panel = document.createElement('aside')
-    panel.className = 'cc-agent-panel'
-    document.getElementById('root').appendChild(panel)
-  })
-  await sleep(100)
+  await page.evaluate(() => window.__setAgentOpen(true))
+  const agentWidth = () => editor.evaluate((el) => getComputedStyle(el).getPropertyValue('--scene-agent-width').trim())
+  await waitFor(async () => (await agentWidth()) === '368px', 'the assistant reserves 368 px')
   const after = await editor.boundingBox()
-  assert.ok(after.x + after.width <= 1280 - 380 - 24 + 1, `editor ends at ${after.x + after.width}`)
+  assert.ok(after.x + after.width <= 1280 - 368 + 1, `editor ends at ${after.x + after.width}`)
   assert.ok(after.width < before.width)
   await page.setViewportSize({ width: 700, height: 820 })
-  await sleep(100)
+  await waitFor(async () => (await agentWidth()) === '0px', 'the narrow assistant reserves no width')
   const narrow = await editor.boundingBox()
-  assert.ok(narrow.x + narrow.width >= 700 - 12 - 1, 'a bottom-sheet panel takes no width from the editor')
+  assert.ok(narrow.x + narrow.width >= 700 - 1, 'a bottom-sheet panel takes no width from the editor')
   assert.deepEqual(errors, [])
   await context.close()
 })
@@ -2481,6 +2527,7 @@ await check('a code model: 代码模型… then 生成 is one command at the men
 
   const again = await open(server)
   await again.page.getByRole('treeitem', { name: /代码模型/ }).click()
+  await propTab(again.page, '物件数据')
   await again.page.getByLabel('高度（m）', { exact: true }).waitFor()
   await sleep(500)
   assert.equal(await again.page.getByText('模型不可用').count(), 0, 'the saved model loads by ticket')
@@ -2495,6 +2542,7 @@ await check('a parameter change rebakes into a new revision; Cmd+Z and redo swit
   server.seedInstance(pillar, rev)
   const { context, page, errors } = await open(server)
   await page.getByRole('treeitem', { name: /柱/ }).click()
+  await propTab(page, '物件数据')
   const height = page.getByLabel('高度（m）', { exact: true })
   await height.fill('5')
   await height.press('Enter')
@@ -2520,6 +2568,7 @@ await check('a parameter change rebakes into a new revision; Cmd+Z and redo swit
   assert.equal(server.object(pillar).model.content_revision_id, next)
   await saved(page)
   await page.getByRole('treeitem', { name: /柱/ }).click()
+  await propTab(page, '物件数据')
   await waitFor(async () => (await page.getByLabel('高度（m）', { exact: true }).inputValue()) === '5', 'the panel shows the redone value')
 
   // Past the definition's max, the field sends the max.
@@ -2541,6 +2590,7 @@ await check('a shared model forks by default; 应用到全部 switches every ins
   server.seedInstance(c, rev, 2, '柱 C')
   const { context, page, errors } = await open(server)
   await page.getByRole('treeitem', { name: /柱 A/ }).click()
+  await propTab(page, '物件数据')
   await page.getByText('与 2 个实例共用').waitFor()
   const height = page.getByLabel('高度（m）', { exact: true })
   await height.fill('4')
@@ -2556,6 +2606,7 @@ await check('a shared model forks by default; 应用到全部 switches every ins
   await shot(page, 'model-forked')
 
   await page.getByRole('treeitem', { name: /柱 B/ }).click()
+  await propTab(page, '物件数据')
   await page.getByText('与 1 个实例共用').waitFor()
   await page.getByLabel('应用到全部').check()
   const heightB = page.getByLabel('高度（m）', { exact: true })
@@ -2584,6 +2635,7 @@ await check('someone else changing the model while it bakes and uploads: the sav
   await page.getByRole('treeitem', { name: /柱/ }).click()
   let release
   server.uploadHold = new Promise((resolve) => (release = resolve))
+  await propTab(page, '物件数据')
   const height = page.getByLabel('高度（m）', { exact: true })
   await height.fill('5')
   await height.press('Enter')
@@ -2614,6 +2666,7 @@ await check('a syntax error shows its line and changes nothing; new parameter de
   server.seedInstance(pillar, rev)
   const { context, page, errors } = await open(server)
   await page.getByRole('treeitem', { name: /柱/ }).click()
+  await propTab(page, '物件数据')
   await page.getByRole('button', { name: '编辑代码' }).click()
   let regenerate = await generateButton(page, '重新生成')
   assert.match(await codePanel(page).locator('.cm-content').textContent(), /export const params/, 'the model\'s own code is loaded')
@@ -2633,6 +2686,7 @@ await check('a syntax error shows its line and changes nothing; new parameter de
   assert.deepEqual(commit.generator.params_schema.width, { type: 'number', default: 1, min: 0.5, max: 3, unit: 'm', label: '宽度' })
   assert.equal(commit.generator.params.width, 1, 'a new parameter starts at its default')
   assert.equal(await page.locator('.cc-code-error-line').count(), 0)
+  await propTab(page, '物件数据')
   await page.getByLabel('宽度（m）', { exact: true }).waitFor({ timeout: 10_000 })
   assert.deepEqual(errors, [])
   await context.close()
@@ -2693,6 +2747,7 @@ await check('a model that cannot be shown is a grey block and says so', async ()
   server.seedInstance(objectID('broken'), missing, 1, '坏模型')
   const { context, page, errors } = await open(server)
   await page.getByRole('treeitem', { name: /已删模型/ }).click()
+  await propTab(page, '物件数据')
   await page.getByText('模型不可用').waitFor()
   await page.getByRole('treeitem', { name: /坏模型/ }).click()
   await page.getByText('模型不可用').waitFor({ timeout: 10_000 })
@@ -2918,12 +2973,21 @@ await check('viewport overlays: toggle helpers, capture the clean view and resto
     await toggle.click()
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
     await page.setViewportSize({ width: 1024, height: 820 })
-    await page.evaluate(() => {
-      const panel = document.createElement('aside')
-      panel.className = 'cc-agent-panel'
-      document.getElementById('root').appendChild(panel)
-    })
+    await page.evaluate(() => window.__setAgentOpen(true))
+    await page.getByRole('complementary', { name: '创作助手' }).waitFor({ state: 'attached' })
     const header = page.locator('.cc-scene-editor > header')
+    const assistantWidth = () => page.locator('.cc-scene-editor').evaluate((el) => getComputedStyle(el).getPropertyValue('--scene-agent-width').trim())
+    const visibleAssistant = page.getByRole('button', { name: '助手', exact: true, pressed: true })
+    const parkedAssistant = page.getByRole('button', { name: '助手', exact: true, pressed: false })
+    await visibleAssistant.waitFor()
+    assert.equal(await assistantWidth(), '360px', 'a newly opened assistant has priority')
+    assert.ok(await header.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'the toolbar fits beside the newly opened assistant')
+    await page.getByRole('button', { name: '切换侧栏', exact: true, pressed: false }).click()
+    await parkedAssistant.waitFor()
+    assert.equal(await assistantWidth(), '0px', 'the assistant yields to the left dock')
+    await parkedAssistant.click()
+    await visibleAssistant.waitFor()
+    assert.equal(await assistantWidth(), '360px', 'the assistant restores when clicked')
     assert.ok(await header.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'the toolbar fits beside the assistant')
     assert.deepEqual(errors, [])
   } finally { await context.close() }
@@ -3001,6 +3065,7 @@ await check('Add > 空物体 shows a marker; the camera focuses on it by 拾取,
   assert.deepEqual([empty.kind, empty.name], ['group', '空物体 1'])
   await saved(page)
   await page.getByRole('treeitem', { name: /机位/ }).click()
+  await propTab(page, '物件数据')
   const props = page.getByRole('group', { name: '摄像机' })
   await props.getByLabel('物件').check()
   await waitFor(() => server.commands.length === 2, 'focus by object')
@@ -3023,9 +3088,10 @@ await check('a sensor preset changes only sensor_mm and the equivalent focal len
   server.external([{ op: 'add_objects', objects: [cameraObject(cam, '机位', 1, { focal_mm: 35 })] }])
   const { context, page, errors } = await open(server)
   await page.getByRole('treeitem', { name: /机位/ }).click()
+  await propTab(page, '物件数据')
   const props = page.getByRole('group', { name: '摄像机' })
   await props.getByRole('button', { name: '更多' }).click()
-  await props.getByLabel('传感器预设').selectOption('APS-C')
+  await pickSelect(props.getByLabel('传感器预设'), 'APS-C')
   await waitFor(() => server.commands.length === 1, 'preset')
   assert.deepEqual(server.commands[0].payload.operations[0].updates[0].camera, { sensor_mm: [23.5, 15.6] })
   await saved(page)
@@ -3861,7 +3927,7 @@ function materialScene(server) {
   seed(server, [{ ...boxOf('box', 9, { position: [0, 0, 3] }, { width: 1, height: 1, depth: 1 }, { preset: 'wood@1', params: {} }), name: '箱' }])
 }
 const objectMenu = async (page, item) => {
-  await page.locator('.cc-scene-menubar').getByRole('button', { name: '物件' }).click()
+  await page.locator('.cc-scene-menubar').getByRole('button', { name: '物件', exact: true }).click()
   await page.getByRole('menuitem', { name: item }).click()
 }
 
@@ -3874,6 +3940,7 @@ await check('C5c1 panel: a base colour map from the library is one revision, UV 
   seed(server, [boxOf('方块', 5, { position: [0, 0.5, 0] }, { width: 1, height: 1, depth: 1 }, principledSlot({}))])
   const { context, page, errors } = await open(server, { query: '?export=1' })
   await page.getByRole('treeitem', { name: /方块/ }).click()
+  await propTab(page, '材质面板')
   // The only slot opens by itself.
   assert.equal(await page.getByLabel('槽位 main').locator('.cc-scene-slot-name').getAttribute('aria-expanded'), 'true')
   const fields = page.getByLabel('main 的贴图')
@@ -3891,7 +3958,7 @@ await check('C5c1 panel: a base colour map from the library is one revision, UV 
   assert.deepEqual(slot().mapping, { kind: 'triplanar', size_m: 1, rotation_deg: 0, normal_strength: 1 }, 'the first map brings the default mapping')
   assert.equal(await dialog.count(), 0, 'the picker closes')
 
-  await fields.getByLabel('映射方式').selectOption('uv')
+  await pickSelect(fields.getByLabel('映射方式'), 'uv')
   await waitFor(() => server.commands.length === 2, 'UV')
   await saved(page)
   assert.deepEqual(slot().mapping, { kind: 'uv', repeat: [1, 1], rotation_deg: 0, normal_strength: 1 })
@@ -3911,7 +3978,7 @@ await check('C5c1 panel: a base colour map from the library is one revision, UV 
   await base.getByRole('button', { name: '选择' }).waitFor()
 
   // Clip without a base colour map: only the opacity cuts.
-  await fields.getByLabel('透明方式').selectOption('clip')
+  await pickSelect(fields.getByLabel('透明方式'), 'clip')
   await waitFor(() => server.commands.length === 5, 'clip')
   assert.equal(slot().alpha_mode, 'clip')
   await fields.getByText('没有透明贴图，裁切只看不透明度').waitFor()
@@ -3963,6 +4030,7 @@ await check('glb-import AC-7: an emission map picked on a box is one revision, o
   seed(server, [boxOf('方块', 5, { position: [0, 0.5, 0] }, { width: 1, height: 1, depth: 1 }, principledSlot({ emissive: '#ffffff' }))])
   const { context, page, errors } = await open(server)
   await page.getByRole('treeitem', { name: /方块/ }).click()
+  await propTab(page, '材质面板')
   const glow = page.getByLabel('main 的贴图').getByLabel('自发光贴图')
   const slot = () => server.object(cube).material_slots.main
   await glow.getByRole('button', { name: '选择' }).click()
@@ -3995,6 +4063,7 @@ await check('C5c1 panel: a model without UVs set to UV mapping says it draws tri
   const { context, page, errors } = await open(server)
   const hint = page.getByText('这个模型没有 UV，按三平面显示')
   await page.getByRole('treeitem', { name: /无 UV 块/ }).click()
+  await propTab(page, '材质面板')
   await hint.waitFor()
   await page.getByRole('treeitem', { name: /方块/ }).click()
   await page.getByLabel('main 的贴图').waitFor()
@@ -4022,7 +4091,9 @@ await check('C5c1 material asset: 存为材质资产 saves the slot with its bal
   stock(one)
   seed(one, [box(slot)])
   const a = await open(one, { context, query: '?library=1' })
+  await a.page.getByRole('tab', { name: '资产浏览器', exact: true }).click()
   const original = await look(a.page)
+  await propTab(a.page, '材质面板')
   const save = a.page.getByLabel('槽位 main').getByRole('button', { name: '存为材质资产…' })
   const dialog = a.page.getByRole('dialog', { name: '存入个人资产库' })
   await save.click()
@@ -4050,8 +4121,8 @@ await check('C5c1 material asset: 存为材质资产 saves the slot with its bal
   two.images = one.images
   seed(two, [box(principledSlot({}))])
   const b = await open(two, { context })
+  await b.page.getByRole('tab', { name: '资产浏览器', exact: true }).click()
   await look(b.page)
-  await b.page.getByRole('tab', { name: '资产' }).click()
   const panel = b.page.locator('.cc-scene-assets')
   await panel.getByRole('tab', { name: '材质' }).click()
   const card = panel.getByRole('listbox', { name: '材质', exact: true }).getByRole('option', { name: '方块 · 原理化 BSDF' })
@@ -4071,6 +4142,7 @@ await check('C5c1 material asset: 存为材质资产 saves the slot with its bal
   await saved(b.page)
   assert.deepEqual(two.object(id).material_slots.main, principledSlot({}))
   // Let go on the slot in the properties.
+  await propTab(b.page, '材质面板')
   await card.dragTo(b.page.getByLabel('槽位 main'))
   await waitFor(() => two.commands.length === 3, 'dropped on the slot')
   await saved(b.page)
@@ -4093,6 +4165,7 @@ await check('C5c2 built-in: 内置 in the asset panel; dropped on the box it wri
   const id = gid('方块')
   seed(server, [boxOf('方块', 5, { position: [0, 0.5, 0] }, { width: 1, height: 1, depth: 1 }, principledSlot({}))])
   const { context, page, errors } = await open(server)
+  await page.getByRole('tab', { name: '资产浏览器', exact: true }).click()
   await page.getByRole('treeitem', { name: /方块/ }).click()
   await page.locator('.cc-scene-editor').focus()
   await page.keyboard.press('Period')
@@ -4100,7 +4173,6 @@ await check('C5c2 built-in: 内置 in the asset panel; dropped on the box it wri
   const { box: clip } = await viewportCenter(page)
   const plain = await settledShot(page, clip)
 
-  await page.getByRole('tab', { name: '资产' }).click()
   const panel = page.locator('.cc-scene-assets')
   await panel.getByRole('tab', { name: '材质', exact: true }).click()
   await panel.getByRole('tablist', { name: '材质来源' }).getByRole('tab', { name: '内置' }).click()
@@ -4124,12 +4196,18 @@ await check('C5c2 built-in: 内置 in the asset panel; dropped on the box it wri
   if (process.env.SCENE_E2E_SHOTS) for (const [name, png] of [['plain', plain], ['brick', brick]]) await writeFile(`${process.env.SCENE_E2E_SHOTS}/c5c2-${name}.png`, png)
 
   // The properties: the built-in's name and ball over the list, which lists no built-ins; mapping and alpha below, no texture inputs.
+  await propTab(page, '材质面板')
   const slot = page.getByLabel('槽位 main')
   await slot.getByLabel('main 的内置材质').getByText('红砖', { exact: true }).waitFor()
   const select = slot.getByRole('combobox', { name: 'main 的材质' })
-  assert.equal(await select.inputValue(), 'red_brick@1')
-  const options = await select.locator('option').allInnerTexts()
+  assert.equal(await selectValue(select), 'red_brick@1')
+  await select.click()
+  const popup = page.locator('.cc-scene-select-popup')
+  await popup.waitFor()
+  const options = await popup.getByRole('option').allInnerTexts()
   assert.ok(options.includes('内置材质') && !options.includes('红砖') && !options.includes('复合地板') && options.includes('原理化 BSDF'), options.join('|'))
+  await page.keyboard.press('Escape')
+  await popup.waitFor({ state: 'detached' })
   assert.equal(await slot.getByRole('group', { name: '基础色贴图' }).count(), 0, 'no texture inputs')
   const size = slot.getByRole('group', { name: '映射' }).getByLabel('尺寸（米）')
   assert.equal(await size.inputValue(), '1.4', 'the material’s own size')
@@ -4170,6 +4248,7 @@ await check('C5c2 built-in: not imported (503), the slot draws by its parameters
   await page.getByRole('treeitem', { name: /方块/ }).click()
   await shading(page, '材质预览')
   await waitFor(() => server.textureReads.length > 0, 'a read', 10_000)
+  await propTab(page, '材质面板')
   await page.getByLabel('槽位 main').getByText('内置贴图加载失败，暂按材质参数显示').waitFor({ timeout: 10_000 })
   await waitFor(() => server.claims.length > 0, 'the page claims', 10_000)
   server.claimable = [{ id: 'csj_builtin', document_id: DOC, kind: 'render_view', request: { camera_object_id: cam, mode: 'lit' }, attempt: 0, claim_token: 'tok_builtin', lease_until: '2100-01-01T00:00:00Z', deadline: '2100-01-01T00:00:00Z' }]
@@ -4280,7 +4359,8 @@ await check('AC-2: a material chosen with two boxes selected goes to both in one
   seed(server, [boxOf('b1', 5, { position: [-1, 0, 0] }, { width: 1, height: 1, depth: 1 }), boxOf('b2', 6, { position: [1, 0, 0] }, { width: 1, height: 1, depth: 1 })])
   const { context, page, errors } = await open(server)
   await pick(page, ['b1', 'b2'])
-  await page.getByLabel('main 的材质').selectOption('stone_brick@1')
+  await propTab(page, '材质面板')
+  await pickSelect(page.getByLabel('main 的材质'), 'stone_brick@1')
   await waitFor(() => server.commands.length === 1, 'set')
   await saved(page)
   const op = server.commands[0].payload.operations[0]
@@ -4301,12 +4381,14 @@ await check('AC-3: 复制材质 in one scene, 粘贴材质 on an object of anoth
   materialScene(one)
   const a = await open(one, { context })
   await a.page.getByRole('treeitem', { name: /柱 A/ }).click()
+  await propTab(a.page, '材质面板')
   await a.page.getByLabel('槽位 stone').getByRole('button', { name: '复制材质' }).click()
   await a.page.close()
   const two = new SceneServer()
   seed(two, [boxOf('other', 5, { position: [0, 0, 0] }, { width: 1, height: 1, depth: 1 })])
   const b = await open(two, { context })
   await b.page.getByRole('treeitem', { name: /other/ }).click()
+  await propTab(b.page, '材质面板')
   await b.page.getByLabel('槽位 main').getByRole('button', { name: '粘贴材质' }).click()
   await waitFor(() => two.commands.length === 1, 'paste')
   await saved(b.page)
@@ -4379,7 +4461,6 @@ async function solidDiff(page, a, b, min) {
 }
 const night = { sky: { kind: 'color', color: '#0b0c0e' }, ambient: { color: '#ffffff', intensity: 0 }, fog: null }
 const lightAt = (server, id) => server.object(id).light
-const focusEditor = (page) => page.locator('.cc-scene-editor').focus()
 
 /** The bounding box's width in pixels of where two screenshots differ by more than min, or 0. */
 async function differingWidth(page, a, b, min = 40) {
@@ -4417,6 +4498,7 @@ await check('light size: the radius and the angular diameter in the properties, 
   const { box } = await viewportCenter(page)
   await page.getByRole('treeitem', { name: /台灯/ }).click()
   const radius = page.getByLabel('半径（m，0 为硬影子）')
+  await propTab(page, '物件数据')
   assert.equal(await radius.inputValue(), '0.1')
   // The circle: where the picture with a 1 m radius differs from the one without, as wide at scale 1 and 3.
   const circleWidth = async (scale) => {
@@ -4444,6 +4526,7 @@ await check('light size: the radius and the angular diameter in the properties, 
   await saved(page)
   await page.getByRole('treeitem', { name: /主光/ }).click()
   const angular = page.getByLabel('角径（°，0 为硬影子）')
+  await propTab(page, '物件数据')
   assert.equal(await angular.inputValue(), '0.545')
   assert.equal(await angular.evaluate((e) => e.validity.valid), true, '0.545 is a valid value')
   await angular.fill('2.5')
@@ -4463,6 +4546,7 @@ await check('AC-4: Shift+A adds a spot above the pointer; a 30° cone stores π/
   server.scene.environment = structuredClone(night)
   seed(server, [boxOf('post', 5, { position: [0, 0, 0] }, { width: 0.4, height: 1, depth: 0.4 })])
   const { context, page, errors } = await open(server)
+  await page.getByRole('button', { name: '切换底部工作区', exact: true, pressed: true }).click()
   const { x, y, box } = await viewportCenter(page)
   await shading(page, '最终渲染')
   await page.mouse.move(x, y)
@@ -4483,6 +4567,7 @@ await check('AC-4: Shift+A adds a spot above the pointer; a 30° cone stores π/
   const wide = await lumaStats(page, await settledShot(page, box), lit)
   assert.ok(wide.bright > 0.01, `the spot lights the ground (${(wide.bright * 100).toFixed(2)}% lit)`)
 
+  await propTab(page, '物件数据')
   const cone = page.getByLabel('光锥角（°）')
   await cone.fill('30')
   await cone.press('Enter')
@@ -4497,7 +4582,7 @@ await check('AC-4: Shift+A adds a spot above the pointer; a 30° cone stores π/
   await shot(page, 'c5-spot-shadow')
   assert.ok(shadow.bright < narrow.bright * 0.8, `the post casts a shadow in the light (${(narrow.bright * 100).toFixed(2)}% → ${(shadow.bright * 100).toFixed(2)}% lit)`)
 
-  await page.getByLabel('灯光类型').selectOption('point')
+  await pickSelect(page.getByLabel('灯光类型'), 'point')
   await waitFor(() => lightAt(server, spot.id).type === 'point', 'to a point light')
   assert.deepEqual(lightAt(server, spot.id), { type: 'point', color: '#ffffff', intensity: spot.light.intensity, cast_shadow: true, distance: 0, decay: 2, radius_m: 0.1 })
   assert.equal(await page.getByLabel('光锥角（°）').count(), 0, 'the cone fields go')
@@ -4528,7 +4613,8 @@ await check('area light: Shift+A adds one; shape, width, undo; scaled, its outli
   const area = server.commands[0].payload.operations[0].objects[0]
   assert.deepEqual([area.kind, area.name, area.light.type, area.light.intensity], ['light', '面光源 1', 'area', 10000])
   await saved(page)
-  await page.getByLabel('面光源形状').selectOption('ellipse')
+  await propTab(page, '物件数据')
+  await pickSelect(page.getByLabel('面光源形状'), 'ellipse')
   await waitFor(() => lightAt(server, area.id).shape === 'ellipse', 'an ellipse')
   const width = page.getByLabel('宽（m）')
   await width.fill('1')
@@ -4548,7 +4634,7 @@ await check('area light: Shift+A adds one; shape, width, undo; scaled, its outli
     const near = (a, b) => a.length === 1 && b.length === 1 && a[0].every((v, i) => Math.abs(v - b[0][i]) < 1e-6)
     return near(lights, [[0.25, 0.125]]) && near(outlines, [[0.25, 0.125]])
   }, 'the outline and the face 0.5 × 0.25 m alike')
-  await page.getByLabel('灯光类型').selectOption('point')
+  await pickSelect(page.getByLabel('灯光类型'), 'point')
   await waitFor(() => lightAt(server, area.id).type === 'point', 'to a point light')
   // 10000 cd/m² over the ellipse π/4 × 0.5 × 0.25 m² as the world has it.
   const want = 10000 * (Math.PI / 4) * 0.25 * 0.25 * 2
@@ -4633,6 +4719,7 @@ await check('area light: adding one, making it cast and undoing both leave nothi
     await waitFor(() => server.commands.length === 4 * n - 3, 'add an area light')
     await compiled()
     await saved(page)
+    await propTab(page, '物件数据')
     await page.getByLabel('投射阴影').check()
     await waitFor(() => server.commands.length === 4 * n - 2, 'make it cast')
     await compiled()
@@ -4724,7 +4811,7 @@ await check('AC-5: a colour sky and fog show as set', async () => {
   seed(server, [boxOf('post', 5, { position: [0, 0, 0] }, { width: 0.4, height: 1.5, depth: 0.4 })])
   const { context, page, errors } = await open(server)
   const { box } = await viewportCenter(page)
-  await page.getByLabel('天空类型').selectOption('color')
+  await pickSelect(page.getByLabel('天空类型'), 'color')
   await waitFor(() => server.scene.environment.sky.kind === 'color', 'a colour sky')
   assert.deepEqual(server.scene.environment.sky, { kind: 'color', color: '#a7b6c6' }, 'only the colour sky\'s fields')
   await page.getByLabel('天空颜色').fill('#2050c0')
@@ -4800,7 +4887,7 @@ await check('AC-5: exposure +2 brightens the rendered view of a room lit by two 
   await shading(page, '最终渲染')
   const before = await lumaStats(page, await settledShot(page, box))
   // The exposure is on the render tab (R2).
-  await page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '渲染' }).click()
+  await propTab(page, '渲染设置')
   const ev = page.getByRole('spinbutton', { name: '曝光补偿（EV）' })
   await ev.fill('2')
   await ev.press('Enter')
@@ -4826,29 +4913,37 @@ await check('render tab: renderer, output resolution, exposure and backend; path
   seed(server, [boxOf('post', 5, { position: [0, 0, 0] }, { width: 0.4, height: 1.5, depth: 0.4 })])
   const { context, page, errors } = await open(server)
   const tabs = page.getByRole('tablist', { name: '属性' })
-  const tab = (name) => tabs.getByRole('tab', { name, exact: true })
-  const selectedTab = async () => (await tabs.getByRole('tab', { selected: true }).textContent())?.trim()
-  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['渲染', '环境', '物件'], 'Blender’s order')
-  assert.equal(await selectedTab(), '环境', 'nothing selected: the environment, as before')
+  const selectedTab = () => tabs.getByRole('tab', { selected: true }).getAttribute('aria-label')
+  assert.deepEqual(await tabs.getByRole('tab').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))),
+    ['渲染设置', '输出与导出', '世界环境', '物件属性', '物件数据', '骨骼姿态', '材质面板'], 'Blender’s order')
+  assert.equal(await selectedTab(), '世界环境', 'nothing selected: the environment, as before')
   assert.equal(await page.getByRole('spinbutton', { name: '曝光补偿（EV）' }).count(), 0, 'the exposure left the environment tab')
 
-  await tab('渲染').click()
+  await propTab(page, '渲染设置')
   const engine = page.getByRole('combobox', { name: '渲染器' })
-  assert.equal(await engine.inputValue(), 'workbench')
-  const planned = engine.locator('option', { hasText: '路径追踪 · 规划中' })
+  assert.equal(await selectValue(engine), 'workbench')
+  await engine.click()
+  const popup = page.locator('.cc-scene-select-popup')
+  await popup.waitFor()
+  const planned = popup.getByRole('option', { name: '路径追踪 · 规划中', exact: true })
   assert.equal(await planned.count(), 1)
-  assert.ok(await planned.evaluate((o) => o.disabled), 'path tracing is shown, not selectable')
+  assert.ok(await planned.isDisabled(), 'path tracing is shown, not selectable')
+  await page.keyboard.press('Escape')
+  await popup.waitFor({ state: 'detached' })
+  await propTab(page, '输出与导出')
   const resolution = page.getByRole('group', { name: '输出分辨率' })
   assert.deepEqual(await resolution.getByRole('button').allTextContents(), ['1K', '2K', '4K', '8K'])
   assert.equal(await resolution.getByRole('button', { name: '2K' }).getAttribute('aria-pressed'), 'true')
   await page.getByText('导出图长边 2048 px').waitFor()
+  await propTab(page, '渲染设置')
   // SwiftShader has no WebGPU adapter: the WebGL2 backend.
   await waitFor(async () => (await page.locator('output[aria-label="渲染后端"]').textContent()) === '兼容模式', 'the backend shown')
 
-  await engine.selectOption('realtime_gi')
+  await pickSelect(engine, 'realtime_gi')
   await waitFor(() => server.scene.render.engine === 'realtime_gi', 'renderer written')
   assert.deepEqual(server.commands.at(-1).payload.operations, [{ op: 'set_render', render: { engine: 'realtime_gi' } }], 'only the renderer is written')
   await page.getByText(/只计算画面里可见的表面/).waitFor()
+  await propTab(page, '输出与导出')
   await resolution.getByRole('button', { name: '8K' }).click()
   await waitFor(() => server.scene.render.resolution === '8k', 'resolution written')
   assert.deepEqual(server.commands.at(-1).payload.operations, [{ op: 'set_render', render: { resolution: '8k' } }])
@@ -4863,20 +4958,21 @@ await check('render tab: renderer, output resolution, exposure and backend; path
   await saved(page)
 
   // Selecting shows the object; clearing goes back to the render tab stayed on.
+  await propTab(page, '渲染设置')
   await page.getByRole('treeitem', { name: /post/ }).click()
-  await waitFor(async () => (await selectedTab()) === '物件', 'the object tab on selecting')
+  await waitFor(async () => (await selectedTab()) === '物件属性', 'the object tab on selecting')
   await focusEditor(page)
   await page.keyboard.press('Alt+KeyA')
-  await waitFor(async () => (await selectedTab()) === '渲染', 'back to the render tab')
+  await waitFor(async () => (await selectedTab()) === '渲染设置', 'back to the render tab')
   // A tab picked by hand stays while the selection holds, and clearing from it leaves it.
   await page.getByRole('treeitem', { name: /post/ }).click()
-  await waitFor(async () => (await selectedTab()) === '物件', 'the object tab again')
-  await tab('环境').click()
+  await waitFor(async () => (await selectedTab()) === '物件属性', 'the object tab again')
+  await propTab(page, '世界环境')
   await focusEditor(page)
   await page.keyboard.press('Alt+KeyA')
   await sleep(200)
-  assert.equal(await selectedTab(), '环境')
-  await tab('物件').click()
+  assert.equal(await selectedTab(), '世界环境')
+  await propTab(page, '物件属性')
   await page.getByText('选中物件后在这里调整').waitFor()
 
   // A revision from the history: every tab shows, read only.
@@ -4885,8 +4981,9 @@ await check('render tab: renderer, output resolution, exposure and backend; path
   await waitFor(async () => (await panel.locator('li').count()) >= 1, 'history items')
   await panel.locator('li button').last().click()
   await page.getByText(/正在预览第 1 版/).first().waitFor()
-  await tab('渲染').click()
+  await propTab(page, '渲染设置')
   assert.ok(await page.getByRole('combobox', { name: '渲染器' }).isDisabled(), 'read only in a preview')
+  await propTab(page, '输出与导出')
   assert.ok(await page.getByRole('group', { name: '输出分辨率' }).getByRole('button', { name: '4K' }).isDisabled())
   assert.deepEqual(errors, [])
   await context.close()
@@ -5007,6 +5104,7 @@ await check('AC-5 faces: an arch keeps them on 厚 and loses them on 门洞宽; 
   await field('厚（m）', '0.8')
   await waitFor(() => server.commands.length === 1, 'the depth change')
   assert.equal(server.commands[0].payload.operations[0].updates[0].primitive.faces, undefined, '厚 leaves the faces alone')
+  await propTab(page, '物件数据')
   assert.deepEqual(server.object(arch).primitive.faces.meshes[0].assign, { face_1: [[0, 6]] })
   await saved(page)
   await field('门洞宽（m）', '1.4')
@@ -5018,13 +5116,14 @@ await check('AC-5 faces: an arch keeps them on 厚 and loses them on 门洞宽; 
 
   // The model: 高度 moves the vertices only; a square shaft is another mesh, the base the same.
   await page.getByRole('treeitem', { name: /^柱/ }).click()
+  await propTab(page, '物件数据')
   await field('高度（m）', '4')
   await waitFor(() => server.commands.length === 3, 'the height rebake', 30_000)
   const tall = server.commands[2].payload.operations[0]
   assert.equal(tall.op, 'commit_model')
   assert.deepEqual(tall.faces.meshes.map((m) => m.path[1][0]), ['part:base', 'part:shaft'], '高度 keeps both')
   await saved(page)
-  await page.getByRole('combobox', { name: /^柱身/ }).selectOption('square')
+  await pickSelect(page.getByRole('combobox', { name: /^柱身/ }), 'square')
   await waitFor(() => server.commands.length === 4, 'the shaft rebake', 30_000)
   const square = server.commands[3].payload.operations[0]
   assert.deepEqual(square.faces.meshes, [{ ...templateMeshes.base, assign: { face_1: [[0, 4]] } }], 'the base kept, the shaft dropped')
@@ -5146,6 +5245,7 @@ await check('AC-4 faces: the same split in material preview, the rendered view, 
 
   // The asset thumbnail of the pillar.
   await page.getByRole('treeitem', { name: /分面柱/ }).click()
+  await propTab(page, '物件数据')
   await page.getByRole('button', { name: '存入资产库…' }).click()
   const save = page.getByRole('dialog', { name: '存入个人资产库' })
   await save.getByRole('button', { name: '存入', exact: true }).click()
@@ -5168,6 +5268,7 @@ await check('AC-8 faces: saved to the library with its faces, the thumbnail spli
   server.seedInstance(pillar, rev, 0, '柱', materials)
   let { context, page, errors } = await open(server, { query: '?library=1' })
   await page.getByRole('treeitem', { name: /柱/ }).click()
+  await propTab(page, '物件数据')
   await page.getByRole('button', { name: '存入资产库…' }).click()
   const dialog = page.getByRole('dialog', { name: '存入个人资产库' })
   await dialog.getByRole('button', { name: '存入', exact: true }).click()
@@ -5303,7 +5404,7 @@ await check('W1 clay: the sun, the sky, fog, ambient and a shadowing lamp change
 await check('W1 environment tab: outside the rendered view it says the environment shows there, and still edits', async () => {
   const server = new SceneServer()
   const { context, page, errors } = await open(server)
-  await page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '环境' }).click()
+  await propTab(page, '世界环境')
   const tab = page.getByRole('tabpanel', { name: '环境' })
   const hint = tab.getByText('环境在「最终渲染」里生效', { exact: true })
   for (const mode of ['白模', '材质预览', '线框']) {
@@ -7062,7 +7163,7 @@ async function physicalTab(edit) {
   const { box } = await viewportCenter(page)
   await page.mouse.move(1, 1)
   await shading(page, '最终渲染')
-  await page.getByRole('combobox', { name: '天空类型' }).selectOption('physical')
+  await pickSelect(page.getByRole('combobox', { name: '天空类型' }), 'physical')
   await waitFor(() => server.scene.environment.sky.kind === 'physical', 'the physical sky written')
   await saved(page)
   const settle = async () => {
@@ -7123,7 +7224,7 @@ await check('W2 environment tab: the physical sky with its defaults and today’
   await latitude.press('Enter')
   await waitFor(() => sky().latitude_deg === 30.5, 'latitude written')
   assert.equal(sky().place, '', 'the place is cleared')
-  await page.getByRole('combobox', { name: '时区' }).selectOption('Asia/Tokyo')
+  await pickSelect(page.getByRole('combobox', { name: '时区' }), 'Asia/Tokyo')
   await waitFor(() => sky().timezone === 'Asia/Tokyo', 'time zone written')
   assert.deepEqual(errors, [])
   await context.close()
@@ -7196,17 +7297,17 @@ await check('W2 environment tab: manual angles keep the picture, undo goes back 
   await waitFor(() => sky().sun_mode === 'location', 'back')
 
   const preset = page.getByRole('combobox', { name: '大气预设' })
-  assert.equal(await preset.inputValue(), 'clear')
-  await preset.selectOption('haze')
+  assert.equal(await selectValue(preset), 'clear')
+  await pickSelect(preset, 'haze')
   await waitFor(() => sky().dust_density === 12, 'haze written')
   assert.deepEqual([sky().altitude_m, sky().air_density, sky().ozone_density, sky().sun_strength], [0, 1, 1, 1], 'the four fields, not the sun')
-  await preset.selectOption('highland')
+  await pickSelect(preset, 'highland')
   await waitFor(() => sky().altitude_m === 4000 && sky().dust_density === 0.2, 'highland written')
   const dust = page.getByRole('spinbutton', { name: '尘埃密度' })
   await dust.fill('3')
   await dust.press('Enter')
   await waitFor(() => sky().dust_density === 3, 'dust written')
-  assert.equal(await preset.inputValue(), 'custom', 'custom once a field is changed')
+  assert.equal(await selectValue(preset), 'custom', 'custom once a field is changed')
   assert.deepEqual(errors, [])
   await context.close()
 })
@@ -7217,8 +7318,7 @@ const ev100Of = (c) => Math.log2((c.f_stop * c.f_stop) / c.shutter_s) - Math.log
 
 await check('W2 exposure controls: the default exposure moves the free view only; a camera added takes it, within a third of a stop, at 12 and at −5', async () => {
   const { server, context, page, errors, settle } = await physicalYard('physical-golden')
-  const tabs = page.getByRole('tablist', { name: '属性' })
-  await tabs.getByRole('tab', { name: '渲染', exact: true }).click()
+  await propTab(page, '渲染设置')
   assert.equal(await page.getByRole('spinbutton', { name: '曝光补偿（EV）' }).count(), 0, 'no compensation under a physical sky')
   await page.getByText(/晴天 15/).waitFor()
   const free = await settle()
@@ -7229,7 +7329,7 @@ await check('W2 exposure controls: the default exposure moves the free view only
   await page.keyboard.press('Digit0')
   const setDefault = async (ev) => {
     // Adding a camera selects it, which shows the object tab.
-    await tabs.getByRole('tab', { name: '渲染', exact: true }).click()
+    await propTab(page, '渲染设置')
     const field = page.getByRole('spinbutton', { name: '默认曝光（EV100）' })
     await field.fill(String(ev))
     await field.press('Enter')
@@ -7275,13 +7375,14 @@ await check('W2 exposure controls: a camera’s ISO, shutter and aperture with i
   const { server, context, page, errors } = await physicalYard('physical-noon')
   const camera = server.scene.objects.find((o) => o.kind === 'camera')
   await page.getByRole('treeitem', { name: /shot/ }).click()
+  await propTab(page, '物件数据')
   const exposure = page.getByRole('group', { name: '曝光', exact: true })
   assert.match(await exposure.getByRole('status', { name: 'EV100' }).textContent(), /15\.0/)
-  await exposure.getByRole('combobox', { name: 'ISO' }).selectOption('400')
+  await pickSelect(exposure.getByRole('combobox', { name: 'ISO' }), '400')
   await waitFor(() => server.object(camera.id).camera.iso === 400, 'ISO written')
-  await exposure.getByRole('combobox', { name: '快门' }).selectOption({ label: '1/500 s' })
+  await pickSelect(exposure.getByRole('combobox', { name: '快门' }), { label: '1/500 s' })
   await waitFor(() => server.object(camera.id).camera.shutter_s === 1 / 500, 'shutter written')
-  await exposure.getByRole('combobox', { name: '光圈' }).selectOption('8')
+  await pickSelect(exposure.getByRole('combobox', { name: '光圈' }), '8')
   await waitFor(() => server.object(camera.id).camera.f_stop === 8, 'aperture written with the depth of field off')
   // f/8 at 1/500 s, ISO 400: log₂(64 × 500) − 2 = 13.0.
   assert.match(await exposure.getByRole('status', { name: 'EV100' }).textContent(), /13\.0/)
@@ -7292,7 +7393,7 @@ await check('W2 exposure controls: a camera’s ISO, shutter and aperture with i
   await page.evaluate(() => window.__invalidate())
   await waitFor(async () => await exposure.evaluate((f) => f.disabled), 'the exposure group greyed')
   await exposure.getByText('只在物理天空下生效').waitFor()
-  await page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '渲染', exact: true }).click()
+  await propTab(page, '渲染设置')
   assert.ok(await page.getByRole('spinbutton', { name: '默认曝光（EV100）' }).isDisabled(), 'the default exposure greyed')
   assert.ok(await page.getByRole('spinbutton', { name: '曝光补偿（EV）' }).isEnabled(), 'the compensation as before')
   assert.deepEqual(errors, [])
@@ -7608,6 +7709,7 @@ await check('device loss: the asset card thumbnail drawn on a device that is los
   const { context, page, errors } = await open(server, { query: '?library=1' })
   await page.evaluate(() => window.__sceneGPU.loseNext('thumbnail', 0))
   await page.getByRole('treeitem', { name: /柱/ }).click()
+  await propTab(page, '物件数据')
   await page.getByRole('button', { name: '存入资产库…' }).click()
   const dialog = page.getByRole('dialog', { name: '存入个人资产库' })
   await dialog.getByRole('button', { name: '存入', exact: true }).click()
@@ -8255,6 +8357,7 @@ await check('W3 environment tab: the night sky’s switches, strengths and look;
 
   // A camera stored before the exposure modes reads as manual; switched to ambient metering it shows the compensation.
   await page.getByRole('treeitem', { name: /shot/ }).click()
+  await propTab(page, '物件数据')
   const exposure = page.getByRole('group', { name: '曝光', exact: true })
   const camera = server.scene.objects.find((o) => o.kind === 'camera')
   assert.equal(await exposure.getByRole('combobox', { name: 'ISO' }).count(), 1, 'manual: ISO and shutter')
@@ -8266,7 +8369,7 @@ await check('W3 environment tab: the night sky’s switches, strengths and look;
   await compensation.press('Enter')
   await waitFor(() => server.object(camera.id).camera.exposure_compensation === 1, 'the compensation written')
   await page.keyboard.press('Escape')
-  await page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '渲染', exact: true }).click()
+  await propTab(page, '渲染设置')
   const modes = page.getByRole('group', { name: '默认摄像机曝光' })
   assert.equal(await modes.getByRole('button', { name: '环境测光' }).getAttribute('aria-pressed'), 'true', 'the default camera on ambient metering')
   const fill = async (label, value) => {
@@ -8988,6 +9091,7 @@ await check('C5c1: shadow budget, the worst case: sun, a full set of casters, an
     assert.ok(mean > 30, `not black (mean ${mean.toFixed(1)})`)
     for (const [name, over] of [['s3', false], ['area', false], ['dir', true], ['bulb', true]]) {
       await page.getByRole('treeitem', { name: new RegExp(name) }).click()
+      await propTab(page, '物件数据')
       const notice = page.getByRole('group', { name: '灯光' }).getByText('阴影超出上限')
       assert.equal(await notice.count(), over ? 1 : 0, `${name}: ${over ? '' : 'not '}over the budget`)
     }
@@ -9022,6 +9126,7 @@ await check('C5c1: shadow budget, the fourth directional light casting is left o
     assert.ok(mostFragmentTextures(await page.evaluate(() => window.__wgsl)) <= 16)
     for (const [name, over] of [['d1', false], ['d2', true], ['d3', true]]) {
       await page.getByRole('treeitem', { name: new RegExp(name) }).click()
+      await propTab(page, '物件数据')
       assert.equal(await page.getByRole('group', { name: '灯光' }).getByText('阴影超出上限').count(), over ? 1 : 0, name)
     }
     assert.deepEqual(errors, [])
@@ -10111,12 +10216,12 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   server.builtinDir = dir
   const { context, page, errors } = await open(server)
   await shading(page, '材质预览')
-  const { box: clip } = await viewportCenter(page)
 
   // 内置 in the asset panel's models: the two bodies, dragged in where let go.
-  await page.getByRole('tab', { name: '资产' }).click()
+  await page.getByRole('tab', { name: '资产浏览器', exact: true }).click()
+  const { box: clip } = await viewportCenter(page)
   const panel = page.locator('.cc-scene-assets')
-  // 我的 has the import button and the filters beside the switch: the row wraps in a narrow sidebar.
+  // 我的 shows the import button and filters alongside the source tabs.
   if (process.env.SCENE_E2E_EVIDENCE) await panel.screenshot({ path: `${process.env.SCENE_E2E_EVIDENCE}/body-asset-panel-mine.png` })
   await panel.getByRole('tablist', { name: '模型来源' }).getByRole('tab', { name: '内置' }).click()
   const cards = panel.getByRole('listbox', { name: '内置模型' }).getByRole('option')
@@ -10139,7 +10244,6 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   // Drawn with its own textures: skin, not clay.
   const textures = new Set(JSON.parse(readFileSync(new URL('../src/creative-scene/materials.gen.json', import.meta.url), 'utf8')).materials.filter((m) => Object.values(female.materials).some((s) => s.preset === m.id)).flatMap((m) => m.files.map((f) => f.name)))
   await waitFor(() => [...textures].every((f) => server.textureReads.includes(f)), 'its textures are read', 30_000)
-  await page.getByRole('tab', { name: '大纲' }).click()
   await page.getByRole('treeitem', { name: /女素体/ }).click()
   await page.locator('.cc-scene-editor').focus()
   await page.keyboard.press('Period')
@@ -10150,6 +10254,7 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   assert.ok(skin > 0.05, 'drawn with its textures')
 
   // The properties: what it is and where from; no parameters, no face edit, no 存入资产库.
+  await propTab(page, '物件数据')
   const info = page.getByRole('group', { name: '内置模型' })
   await info.getByText('Quaternius · Universal Base Characters').waitFor()
   await page.locator('.cc-scene-model-info').filter({ hasText: '内置模型：女素体' }).waitFor()
@@ -10163,12 +10268,14 @@ await check('skinned AC-1: a body from 内置 in the asset panel and from 添加
   await page.keyboard.press('Escape')
 
   // Its body slot changed, then 换成男素体: the male body with his materials, renamed; one Cmd+Z back to hers as changed.
+  await propTab(page, '材质面板')
   const slot = page.getByLabel('槽位 body')
-  await slot.getByRole('combobox', { name: 'body 的材质' }).selectOption({ label: '原理化 BSDF' })
+  await pickSelect(slot.getByRole('combobox', { name: 'body 的材质' }), { label: '原理化 BSDF' })
   await waitFor(() => server.commands.length === 2, 'material changed')
   await saved(page)
   const changed = structuredClone(server.object(placed.id).material_slots)
   assert.notEqual(changed.body.preset, female.materials.body.preset)
+  await propTab(page, '物件数据')
   await info.getByRole('button', { name: '换成男素体' }).click()
   await waitFor(() => server.commands.length === 3, 'swapped')
   await saved(page)
@@ -10212,6 +10319,7 @@ await check('skinned AC-12: a body whose GLB is not imported is a grey block wit
   const { context, page, errors } = await open(server, { query: '?host=1' })
   await waitFor(() => server.modelReads.length > 0, 'a read', 10_000)
   await page.getByRole('treeitem', { name: /女素体/ }).click()
+  await propTab(page, '物件数据')
   await page.getByRole('group', { name: '内置模型' }).getByRole('alert').filter({ hasText: '文件暂时读不到' }).waitFor({ timeout: 10_000 })
   // The grey block stands in at the body's size; the box draws as ever.
   const { box: clip } = await viewportCenter(page)
@@ -10472,6 +10580,7 @@ if (process.env.SCENE_E2E_TRACE) await check('glb-import AC-1/AC-9: an imported 
     // AC-9: the property panel says where it came from, and has no parameters or code.
     await page.getByRole('treeitem', { name: /lantern/ }).click()
     const source = page.locator('.cc-scene-import-source')
+    await propTab(page, '物件数据')
     await source.getByText('lantern.glb').waitFor()
     await source.getByText('Lantern by QA, CC0').waitFor()
     assert.equal(await source.getByRole('link', { name: 'https://example.com/lantern' }).count(), 1)
@@ -10879,7 +10988,7 @@ if (process.env.SCENE_E2E_TRACE) await check('trace: 7.1, the render tab says wh
       referenceScene(server, 'mirror-board', realtimeGI)
       const { page, errors } = await open(server, { context, query: hooks === 'full' || hooks === 'proxy' ? '?export=1' : `?export=1&gpu=${hooks}` })
       await shading(page, '最终渲染')
-      await page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '渲染', exact: true }).click()
+      await propTab(page, '渲染设置')
       const panel = page.getByRole('tabpanel', { name: '渲染' })
       if (hooks === 'full' || hooks === 'proxy') {
         await traceReady(page, hooks)
@@ -12278,6 +12387,7 @@ await check('W5 editing: add a volume, a click inside it picks what is behind, i
   await saved(page)
 
   const volumeAt = () => server.object(added.id).volume
+  await propTab(page, '物件数据')
   const group = page.getByRole('group', { name: '体积' })
   const density = group.getByRole('spinbutton', { name: '散射密度' })
   await density.fill('0.5')
@@ -12634,8 +12744,8 @@ await check('renderer in effect: real-time GI converges in the rendered view and
     await sleep(500)
     assert.equal(await frames(), n, `${what}: stays at ${n}`)
   }
-  const engine = (value) => page.getByRole('combobox', { name: '渲染器' }).selectOption(value)
-  await page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '渲染' }).click()
+  const engine = (value) => pickSelect(page.getByRole('combobox', { name: '渲染器' }), value)
+  await propTab(page, '渲染设置')
   const look = {}
   for (const mode of ['线框', '材质预览', '白模', '最终渲染']) {
     await shading(page, mode)
@@ -12669,14 +12779,14 @@ await check('renderer in effect: real-time GI converges in the rendered view and
 
   // Another tab of the same scene follows; Cmd+Z takes the renderer back.
   const other = await open(server)
-  await other.page.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '渲染' }).click()
-  assert.equal(await other.page.getByRole('combobox', { name: '渲染器' }).inputValue(), 'realtime_gi', 'the other tab reads the renderer')
+  await propTab(other.page, '渲染设置')
+  assert.equal(await selectValue(other.page.getByRole('combobox', { name: '渲染器' })), 'realtime_gi', 'the other tab reads the renderer')
   await saved(page)
   await focusEditor(page)
   await page.keyboard.press(`${modKey}+KeyZ`)
   await waitFor(() => server.scene.render.engine === 'workbench', 'undo')
   await other.page.evaluate(() => window.__invalidate())
-  await waitFor(async () => (await other.page.getByRole('combobox', { name: '渲染器' }).inputValue()) === 'workbench', 'the other tab follows the undo')
+  await waitFor(async () => (await selectValue(other.page.getByRole('combobox', { name: '渲染器' }))) === 'workbench', 'the other tab follows the undo')
   assert.deepEqual(other.errors, [])
   await other.context.close()
   assert.deepEqual(errors, [])
@@ -14525,7 +14635,7 @@ await check('timeline AC-1: three shots in frame order; a click goes to the shot
   assert.deepEqual(server.scene.timeline.markers.map((m) => [m.frame, m.camera_object_id]), [[0, camA], [10, camA], [20, camA]])
   assert.deepEqual(await track(page).getByRole('button').allTextContents(), ['分镜 1', '分镜 2', '分镜 3'])
   await goTo(page, '分镜 2')
-  await command(page, server, () => page.getByLabel('分镜摄像机').selectOption({ label: '机位 B' }), 'bind shot 2 to camera B')
+  await command(page, server, () => pickSelect(page.getByRole('combobox', { name: '分镜摄像机' }), { label: '机位 B' }), 'bind shot 2 to camera B')
   const frame = page.locator('.cc-scene-camframe')
   await goTo(page, '分镜 1')
   await waitFor(async () => /机位 A/.test((await frame.textContent().catch(() => '')) ?? ''), 'through camera A')
@@ -14585,7 +14695,7 @@ await check('timeline environment I and Alt+I with empty selection', async () =>
   timelineScene(server, [markerOf(1, 0), markerOf(2, 30), markerOf(3, 60)])
   const { context, page, errors } = await open(server)
   try {
-    await page.getByRole('tab', { name: '环境', exact: true }).click()
+    await propTab(page, '世界环境')
     assert.equal(await page.getByLabel('自动关键帧').isChecked(), false)
     const height = page.getByRole('spinbutton', { name: '太阳高度（°）' })
     const slider = page.getByRole('slider', { name: '太阳高度（°）' })
@@ -14605,7 +14715,7 @@ await check('timeline environment I and Alt+I with empty selection', async () =>
       if (reload) {
         await page.reload()
         await viewportReady(page)
-        await page.getByRole('tab', { name: '环境', exact: true }).click()
+        await propTab(page, '世界环境')
       }
       for (const [shot, value] of [['分镜 1', '35'], ['分镜 2', '12'], ['分镜 3', '35']]) {
         await goTo(page, shot)
@@ -14617,7 +14727,7 @@ await check('timeline environment I and Alt+I with empty selection', async () =>
     assert.deepEqual(server.scene.animation[sun].keys.map((key) => key.frame), [0, 60])
     await height.fill('18')
     await height.press('Enter')
-    await page.getByRole('button', { name: '物件', exact: true }).click()
+    await page.locator('.cc-scene-menubar').getByRole('button', { name: '物件', exact: true }).click()
     await command(page, server, () => page.getByRole('menuitem', { name: /插入关键帧/ }).click(), 'key via the menu with an empty selection')
     assert.deepEqual(server.scene.animation[sun].keys.map((key) => key.value), [35, 18, 35])
     assert.deepEqual(errors, [])
@@ -14654,7 +14764,7 @@ await check('timeline AC-5: 只在当前分镜显示 keeps an object in shot 3 t
   const { context, page, errors } = await open(server)
   await goTo(page, '分镜 3')
   await page.getByRole('treeitem', { name: /墙/ }).click()
-  await page.locator('.cc-scene-menubar').getByRole('button', { name: '物件' }).click()
+  await page.locator('.cc-scene-menubar').getByRole('button', { name: '物件', exact: true }).click()
   await command(page, server, () => page.getByRole('menuitem', { name: '只在当前分镜显示' }).click(), 'only in shot 3')
   assert.deepEqual([0, 10, 20].map((f) => shownAt(server, wall, f).visible), [false, false, true])
   await command(page, server, () => page.getByRole('button', { name: '新建分镜' }).click(), 'new shot')
@@ -14676,6 +14786,7 @@ await check('timeline AC-6: 85 mm keyed in shot 1 leaves shot 2 at its focal len
   const { context, page, errors } = await open(server)
   await goTo(page, '分镜 1')
   await page.getByRole('treeitem', { name: /机位 A/ }).click()
+  await propTab(page, '物件数据')
   const focal = page.getByLabel('焦距（mm）')
   await command(page, server, async () => {
     await focal.fill('85')
@@ -14825,9 +14936,9 @@ await check('transparent background: UI toggle, undo, multi-tab sync, dialog lin
 
     const tabA = await open(server, { query: '?export=1', context: await gpu.newContext({ viewport: { width: 1280, height: 820 } }) })
     const tabB = await open(server, { context: await gpu.newContext({ viewport: { width: 1280, height: 820 } }) })
-    const renderTab = (p) => p.getByRole('tablist', { name: '属性' }).getByRole('tab', { name: '渲染', exact: true }).click()
-    await renderTab(tabA.page)
-    await renderTab(tabB.page)
+    const outputTab = (p) => propTab(p, '输出与导出')
+    await outputTab(tabA.page)
+    await outputTab(tabB.page)
     const toggleA = tabA.page.getByRole('checkbox', { name: '透明背景' })
     const toggleB = tabB.page.getByRole('checkbox', { name: '透明背景' })
     assert.equal(await toggleA.isChecked(), false, 'old scene opens with toggle off')
@@ -15604,7 +15715,7 @@ await check('transparent background: 4K and 8K lossless PNG with depth of field 
     }, [images.clay.bytes.toString('base64'), images.lit.bytes.toString('base64')])
     assert.deepEqual(decodedInfo, { clay: { w: 4096, h: 4096, skyMaxA: 0 }, lit: { w: 4096, h: 4096, skyMaxA: 0 } })
 
-    await page.getByRole('tab', { name: '渲染', exact: true }).click()
+    await propTab(page, '输出与导出')
     const resolutions = page.getByRole('group', { name: '输出分辨率' })
     await resolutions.getByRole('button', { name: '8K', exact: true }).click()
     await waitFor(() => server.scene.render.resolution === '8k', '8K settings saved')
@@ -15687,7 +15798,7 @@ await check('pose-mode-wheel: held Tab pointed at 姿态模式 enters it, bones 
   await page.keyboard.up('Tab')
   await waitFor(async () => /^姿态模式：素体/.test((await mode()) ?? ''), 'the status bar shows pose mode')
   assert.equal(await page.locator('.cc-scene-wheel').count(), 0)
-  assert.equal(await page.getByRole('combobox', { name: '模式' }).inputValue(), 'pose', 'the header says so too')
+  assert.equal(await selectValue(page.getByRole('combobox', { name: '模式' })), 'pose', 'the header says so too')
 
   // Held and let go at the centre: no switch. Tapped, it stays lit; Tab again closes it.
   await page.mouse.move(x, y)
@@ -15973,6 +16084,7 @@ await check('pose-swap: 替换模型 onto a robot takes the body’s pose off an
   const hint = () => page.locator('.cc-scene-hint').textContent()
   const body = () => server.scene.objects.find((o) => o.id === posedBody)
   await page.getByRole('treeitem', { name: /素体/ }).click()
+  await propTab(page, '物件数据')
   await page.getByRole('button', { name: '替换模型…' }).click()
   const dialog = page.getByRole('dialog', { name: /替换「素体」的模型/ })
   await dialog.getByRole('tab', { name: '我的' }).click()
@@ -15997,6 +16109,7 @@ await check('pose-swap: 替换模型 onto a robot takes the body’s pose off an
   await page.reload()
   await page.locator('.cc-scene-editor canvas').waitFor({ timeout: 20_000 })
   await page.getByRole('treeitem', { name: /素体|机器人/ }).click()
+  await propTab(page, '物件数据')
   // As the server has it: a robot has no humanoid pose to show in pose mode's list.
   await page.getByRole('button', { name: '替换模型…' }).waitFor()
   assert.equal(body().pose, undefined)
@@ -16845,10 +16958,13 @@ await check('pose-audit-fixes: render_view ignores uncommitted live pose, wirefr
   await page.locator('.cc-scene-editor').focus()
   await page.keyboard.press('KeyA')
   await waitFor(async () => (await page.locator('.cc-scene-bones li').count()) > 10, 'all humanoid bones selected')
+  await propTab(page, '物件数据')
   await page.getByRole('button', { name: '替换模型…' }).click()
   const dialog = page.getByRole('dialog', { name: /替换「素体」的模型/ })
   await dialog.getByRole('tab', { name: '我的' }).click()
   await dialog.getByRole('option', { name: '机器人' }).click()
+  await dialog.waitFor({ state: 'detached' })
+  await propTab(page, '骨骼姿态')
   await waitFor(async () => (await page.locator('.cc-scene-bones li').count()) === 0, 'stale humanoid bones cleared after swapping to robot')
   const sentBeforeI = server.commands.length
   await page.locator('.cc-scene-editor').focus()

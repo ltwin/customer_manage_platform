@@ -1,9 +1,10 @@
-import { useMemo, useState, type DragEvent } from 'react'
-import { Box, Camera, Cloud, Eye, EyeOff, Folder, Lightbulb, Lock, LockOpen, Shapes } from 'lucide-react'
+import { useMemo, useRef, useState, type DragEvent } from 'react'
+import { Box, Camera, Cloud, Eye, EyeOff, Folder, Lightbulb, Lock, LockOpen, Plus, Shapes, X } from 'lucide-react'
 import type { SceneObject } from '../api.ts'
 import { canDrop, draggedObjects, type DropPlace } from '../grouping.ts'
 import type { Selection } from '../input/selection.ts'
-import { outlineRows } from '../outlineRows.ts'
+import { filterOutlineRows, outlineRows } from '../outlineRows.ts'
+import type { KeyState } from '../timeline/keys.ts'
 
 const icon = { primitive: Box, model_instance: Shapes, light: Lightbulb, camera: Camera, group: Folder, volume: Cloud } as const
 
@@ -26,6 +27,10 @@ export function Outliner({
   onSelect,
   onToggle,
   onDrop,
+  keyStatus,
+  onRename,
+  onQuickAdd,
+  onContextMenu,
 }: {
   objects: readonly SceneObject[]
   selection: Selection
@@ -36,9 +41,17 @@ export function Outliner({
   onToggle: (id: string, field: 'visible' | 'locked', value: boolean) => void
   /** Rows dropped before, after or inside another row: a reparent keeping world positions. */
   onDrop: (moving: string[], target: string, place: DropPlace) => void
+  keyStatus?: ReadonlyMap<string, KeyState>
+  onRename?: (id: string, name: string) => void
+  onQuickAdd?: (x: number, y: number) => void
+  onContextMenu?: (id: string, x: number, y: number) => void
 }) {
   const list = useMemo(() => outlineRows(objects), [objects])
-  const order = list.map((r) => r.object.id)
+  const [query, setQuery] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const [rename, setRename] = useState<{ id: string; value: string } | null>(null)
+  const rows = useMemo(() => filterOutlineRows(list, query), [list, query])
+  const order = rows.map((r) => r.object.id)
   const [moving, setMoving] = useState<string[] | null>(null)
   const [over, setOver] = useState<{ id: string; place: DropPlace } | null>(null)
   const end = () => {
@@ -46,70 +59,143 @@ export function Outliner({
     setOver(null)
   }
   return (
-    <div className="cc-scene-outliner" role="tree" aria-label="物件列表">
-      {list.map(({ object: o, depth }) => {
-        const Icon = icon[o.kind as keyof typeof icon] ?? Box
-        const selected = selection.selected.includes(o.id)
-        return (
-          <div
-            key={o.id}
-            role="treeitem"
-            aria-selected={selected}
-            className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${over?.id === o.id ? `is-drop-${over.place}` : ''}`}
-            style={{ paddingLeft: 8 + depth * 14 }}
-            onClick={(e) => onSelect(o.id, { mod: e.metaKey || e.ctrlKey, shift: e.shiftKey }, order)}
-            draggable={!readOnly}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = 'move'
-              e.dataTransfer.setData('text/plain', o.id)
-              setMoving(draggedObjects(objects, selection, o.id))
-            }}
-            onDragOver={(e) => {
-              if (!moving) return
-              const place = placeAt(e, o.kind === 'group')
-              if (!canDrop(objects, moving, o.id, place)) {
-                if (over?.id === o.id) setOver(null)
-                return
-              }
+    <div className="cc-scene-outliner-wrap">
+      <header className="cc-scene-outliner-head">
+        <h3>大纲</h3>
+        <span title="物件总数">{objects.length}</span>
+        <div className="cc-scene-outliner-search">
+          <input
+            ref={search}
+            type="search"
+            aria-label="搜索物件"
+            placeholder="搜索物件…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
               e.preventDefault()
-              e.dataTransfer.dropEffect = 'move'
-              if (over?.id !== o.id || over.place !== place) setOver({ id: o.id, place })
+              if (query) setQuery('')
+              else e.currentTarget.blur()
             }}
-            onDragLeave={() => over?.id === o.id && setOver(null)}
-            onDrop={(e) => {
-              e.preventDefault()
-              const place = placeAt(e, o.kind === 'group')
-              if (moving && canDrop(objects, moving, o.id, place)) onDrop(moving, o.id, place)
-              end()
-            }}
-            onDragEnd={end}
-          >
-            <Icon size={14} />
-            <span className="cc-scene-row-name">{o.name || '未命名'}</span>
-            {highlighted.has(o.id) && <span className="cc-scene-row-agent">助手正在修改</span>}
-            <button
-              aria-label={o.visible ? '隐藏' : '显示'}
-              disabled={readOnly}
-              onClick={(e) => {
-                e.stopPropagation()
-                onToggle(o.id, 'visible', !o.visible)
+          />
+          {query && <button type="button" aria-label="清空物件搜索" onClick={() => {
+            setQuery('')
+            search.current?.focus()
+          }}><X size={12} /></button>}
+        </div>
+        {onQuickAdd && <button type="button" className="btn" aria-label="添加物件" title="添加物件" disabled={readOnly} onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          onQuickAdd(rect.right, rect.bottom + 4)
+        }}><Plus size={14} /></button>}
+      </header>
+      <div className="cc-scene-outliner" role="tree" aria-label="物件列表">
+        {rows.map(({ object: o, depth }) => {
+          const Icon = icon[o.kind as keyof typeof icon] ?? Box
+          const selected = selection.selected.includes(o.id)
+          const ks = keyStatus?.get(o.id)
+          const keyLabel = ks === 'key' ? '当前帧有关键帧' : ks === 'changed' ? '有未记录改动' : '有动画通道'
+          return (
+            <div
+              key={o.id}
+              role="treeitem"
+              aria-selected={selected}
+              aria-level={depth + 1}
+              className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${over?.id === o.id ? `is-drop-${over.place}` : ''}`}
+              style={{ paddingLeft: 8 + depth * 14 }}
+              onClick={(e) => onSelect(o.id, { mod: e.metaKey || e.ctrlKey, shift: e.shiftKey }, order)}
+              onContextMenu={(e) => {
+                if (!onContextMenu) return
+                e.preventDefault()
+                onContextMenu(o.id, e.clientX, e.clientY)
               }}
-            >
-              {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
-            </button>
-            <button
-              aria-label={o.locked ? '解锁' : '锁定'}
-              disabled={readOnly}
-              onClick={(e) => {
-                e.stopPropagation()
-                onToggle(o.id, 'locked', !o.locked)
+              draggable={!readOnly && rename?.id !== o.id}
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', o.id)
+                setMoving(draggedObjects(objects, selection, o.id))
               }}
+              onDragOver={(e) => {
+                if (!moving) return
+                const place = placeAt(e, o.kind === 'group')
+                if (!canDrop(objects, moving, o.id, place)) {
+                  if (over?.id === o.id) setOver(null)
+                  return
+                }
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                if (over?.id !== o.id || over.place !== place) setOver({ id: o.id, place })
+              }}
+              onDragLeave={() => over?.id === o.id && setOver(null)}
+              onDrop={(e) => {
+                e.preventDefault()
+                const place = placeAt(e, o.kind === 'group')
+                if (moving && canDrop(objects, moving, o.id, place)) onDrop(moving, o.id, place)
+                end()
+              }}
+              onDragEnd={end}
             >
-              {o.locked ? <Lock size={13} /> : <LockOpen size={13} />}
-            </button>
-          </div>
-        )
-      })}
+              <Icon size={14} />
+              {rename?.id === o.id && !readOnly ? (
+                <input
+                  className="cc-scene-row-name"
+                  aria-label="物件名称"
+                  maxLength={80}
+                  autoFocus
+                  value={rename.value}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.stopPropagation()}
+                  onContextMenu={(e) => e.stopPropagation()}
+                  onChange={(e) => setRename({ id: o.id, value: e.target.value })}
+                  onKeyDown={(e) => {
+                    e.stopPropagation()
+                    if (e.nativeEvent.isComposing) return
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      e.currentTarget.blur()
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setRename(null)
+                    }
+                  }}
+                  onBlur={(e) => {
+                    const next = e.currentTarget.value.trim()
+                    setRename(null)
+                    if (next !== (o.name || '')) onRename?.(o.id, next)
+                  }}
+                />
+              ) : (
+                <span className="cc-scene-row-name" onDoubleClick={!readOnly && onRename ? () => setRename({ id: o.id, value: o.name || '' }) : undefined}>
+                  {o.name || '未命名'}
+                </span>
+              )}
+              {ks && <span className="cc-scene-row-key" role="img" data-key={ks} aria-label={keyLabel} title={ks === 'animated' ? '其他帧有关键帧' : keyLabel} />}
+              {highlighted.has(o.id) && <span className="cc-scene-row-agent">助手正在修改</span>}
+              <button
+                aria-label={o.visible ? '隐藏' : '显示'}
+                disabled={readOnly}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggle(o.id, 'visible', !o.visible)
+                }}
+              >
+                {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+              </button>
+              <button
+                aria-label={o.locked ? '解锁' : '锁定'}
+                disabled={readOnly}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggle(o.id, 'locked', !o.locked)
+                }}
+              >
+                {o.locked ? <Lock size={13} /> : <LockOpen size={13} />}
+              </button>
+            </div>
+          )
+        })}
+        {query.trim() && !rows.length && <p className="cc-scene-outliner-empty" role="status">没有匹配的物件</p>}
+      </div>
     </div>
   )
 }

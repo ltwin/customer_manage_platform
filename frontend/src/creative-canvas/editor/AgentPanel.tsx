@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
@@ -226,6 +226,11 @@ export default function AgentPanel({
   canvasID,
   canvas,
   defaultOpen = false,
+  open: openProp,
+  onOpenChange,
+  parked,
+  onParkedBlur,
+  onStateChange,
   canvasFocus = null,
   editingSceneID = null,
 }: {
@@ -234,12 +239,24 @@ export default function AgentPanel({
   canvas?: api.Canvas | null
   // 从首页一句话开始进来时，面板直接打开。
   defaultOpen?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** Yield space in the scene editor while keeping the conversation mounted. */
+  parked?: boolean
+  onParkedBlur?: () => void
+  onStateChange?: (state: 'run' | 'wait' | undefined) => void
   // 画布上唯一选中的节点；没有或多选时为 null。
   canvasFocus?: string | null
   // 3D 编辑器开着：选中目标改看编辑器里的物件。
   editingSceneID?: string | null
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  const [localOpen, setLocalOpen] = useState(defaultOpen)
+  const isControlled = openProp !== undefined
+  const isOpen = isControlled ? openProp : localOpen
+  const setOpen = useCallback((next: boolean) => {
+    if (!isControlled) setLocalOpen(next)
+    onOpenChange?.(next)
+  }, [isControlled, onOpenChange])
   // Runs are followed for as long as this canvas is open, panel or no panel.
   useEffect(() => forgetRuns, [account, canvasID])
   const state = useAgentRuns((store) => {
@@ -249,6 +266,10 @@ export default function AgentPanel({
       ? 'wait'
       : undefined
   })
+  useEffect(() => {
+    onStateChange?.(state)
+    return () => onStateChange?.(undefined)
+  }, [state, onStateChange])
   return (
     <>
       <button
@@ -259,7 +280,7 @@ export default function AgentPanel({
       >
         <MessageCircle size={18} /> 创作助手
       </button>
-      {open && (
+      {isOpen && (
         <AgentConversation
           key={`${account}:${canvasID}`}
           account={account}
@@ -267,6 +288,8 @@ export default function AgentPanel({
           canvas={canvas}
           canvasFocus={canvasFocus}
           editingSceneID={editingSceneID}
+          parked={!!parked}
+          onParkedBlur={onParkedBlur}
           onClose={() => setOpen(false)}
         />
       )}
@@ -279,6 +302,8 @@ function AgentConversation({
   canvas,
   canvasFocus,
   editingSceneID,
+  parked,
+  onParkedBlur,
   onClose,
 }: {
   account: string
@@ -286,6 +311,8 @@ function AgentConversation({
   canvas?: api.Canvas | null
   canvasFocus: string | null
   editingSceneID: string | null
+  parked: boolean
+  onParkedBlur?: () => void
   onClose: () => void
 }) {
   const storageKey = agentPendingKey(account, canvasID)
@@ -293,6 +320,14 @@ function AgentConversation({
   const notice = useEgressConsent(account)
   const [egressOpen, setEgressOpen] = useState(false)
   const editor = useRef<PromptEditorHandle>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const active = document.activeElement
+    if (!parked || !(active instanceof HTMLElement) || !panelRef.current?.contains(active)) return
+    active.blur()
+    if (onParkedBlur) onParkedBlur()
+    else if (editingSceneID) document.querySelector<HTMLElement>('.cc-scene-editor')?.focus({ preventScroll: true })
+  }, [editingSceneID, onParkedBlur, parked])
   const loaded = useRef(false)
   const recalled = useRef('')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
@@ -1702,7 +1737,7 @@ function AgentConversation({
     return steerBlocked(item, runImageInput)
   }
   return (
-    <aside className="cc-agent-panel" aria-label="创作助手">
+    <aside ref={panelRef} className="cc-agent-panel" aria-label="创作助手" hidden={parked || undefined} aria-hidden={parked || undefined}>
       <header>
         {renaming !== null ? (
           <input
