@@ -1,6 +1,6 @@
 {
   "uid": "b20684e0-c16b-492d-9fc9-e73bd05359f6",
-  "revision": 8,
+  "revision": 9,
   "id": "scene-workspace-shell",
   "kind": "feature",
   "assurance": "governed",
@@ -25,7 +25,21 @@
   },
   "state": "closed",
   "createdAt": "2026-11-25T03:47:32.575Z",
-  "updatedAt": "2026-11-25T09:45:31.068Z",
+  "updatedAt": "2026-11-25T09:52:59.084Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-11-25T09:52:58.877Z",
+    "summary": "已以 --no-ff 合入 develop（d76adb98），主检出 make check-merge 一次性全绿；合并前已完成 gpt-6.2-astra 代码审查与全部 18 项问题修复及真实 Chromium 19/19 工作区外壳 E2E 与受影响既有 E2E 回归。",
+    "method": "manual",
+    "limitations": "项目未在 .lti/config.yaml 配置自动 LTI checks；已在主检出手动执行完整合并门禁 make check-merge（build、golangci-lint、oxlint、generate-check、1291 项前端单测、全量 Go 测试均一次性全绿），scripts/deploy/Dockerfile 与 develop 相同按 AGENTS.md 跳过 test-ops。",
+    "sourceCommit": "156def6fe78815da2de7c79d469fb26bf07abcfb",
+    "targetCommit": "d76adb98d76c8df7e8797124b8eaf6a3cf640c06",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "00835e381a8d44bccef37827bf3535a85c7377b4a28bd9cab5e373ded1a505b4"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "broad-impact"
