@@ -16,5 +16,21 @@
   { "path": "camera.exposure_mode", "unit": "content", "camera_only": true, "sample": "discrete" },
   { "path": "pose.<bone>.rotation", "unit": "content", "camera_only": false, "rig": "humanoid", "sample": "quaternion" },
   { "path": "pose.hips.position", "unit": "content", "camera_only": false, "rig": "humanoid", "sample": "vector" },
-  { "path": "pose.node:<index>.rotation", "unit": "content", "camera_only": false, "rig": "skeleton", "sample": "quaternion" }
+  { "path": "pose.node:<index>.rotation", "unit": "content", "camera_only": false, "rig": "skeleton", "sample": "quaternion" },
+  { "path": "light.intensity", "unit": "content", "camera_only": false, "light_types": ["directional", "point", "spot", "area"], "sample": "number" },
+  { "path": "light.color", "unit": "content", "camera_only": false, "light_types": ["directional", "point", "spot", "area"], "sample": "color" },
+  { "path": "light.distance", "unit": "content", "camera_only": false, "light_types": ["point", "spot"], "sample": "number" },
+  { "path": "light.angle", "unit": "content", "camera_only": false, "light_types": ["spot"], "sample": "number" },
+  { "path": "light.penumbra", "unit": "content", "camera_only": false, "light_types": ["spot"], "sample": "number" },
+  { "path": "environment.sky.sun_elevation_deg", "scope": "scene", "unit": "environment", "camera_only": false, "sky_kinds": ["procedural", "physical"], "sample": "number" },
+  { "path": "environment.sky.sun_azimuth_deg", "scope": "scene", "unit": "environment", "camera_only": false, "sky_kinds": ["procedural", "physical"], "sample": "number" },
+  { "path": "environment.sky.local_time", "scope": "scene", "unit": "environment", "camera_only": false, "sky_kinds": ["physical"], "sample": "time_hhmm" },
+  { "path": "environment.ambient.color", "scope": "scene", "unit": "environment", "camera_only": false, "sample": "color" },
+  { "path": "environment.ambient.intensity", "scope": "scene", "unit": "environment", "camera_only": false, "sample": "number" },
+  { "path": "environment.fog.color", "scope": "scene", "unit": "environment", "camera_only": false, "requires_fog": true, "sample": "color" },
+  { "path": "environment.fog.near", "scope": "scene", "unit": "environment", "camera_only": false, "requires_fog": true, "sample": "number" },
+  { "path": "environment.fog.far", "scope": "scene", "unit": "environment", "camera_only": false, "requires_fog": true, "sample": "number" },
+  { "path": "render.exposure_ev", "scope": "scene", "unit": "render", "camera_only": false, "sample": "number" },
+  { "path": "render.exposure_ev100", "scope": "scene", "unit": "render", "camera_only": false, "sample": "number" },
+  { "path": "render.exposure_compensation", "scope": "scene", "unit": "render", "camera_only": false, "sample": "number" }
 ]

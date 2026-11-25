@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
@@ -36,7 +37,7 @@ func referencedView(ctx context.Context, tx store.ReadTxAccountScope, scene any,
 }
 
 // completedScene is the stored snapshot as is, unless a camera, a light, the
-// render, a physical sky or the timeline predates one of its fields: then
+// render, a physical sky, the timeline or a scene key lacks a field: then
 // the snapshot is decoded, which completes it, so the response always
 // carries every field.
 // A physical sky's night (W3) and aerial perspective (W4) are each checked
@@ -51,8 +52,9 @@ func completedScene(p creativecontent.Payload) (any, []Object, error) {
 				AerialPerspective *json.RawMessage `json:"aerial_perspective"`
 			} `json:"sky"`
 		} `json:"environment"`
-		Timeline *json.RawMessage `json:"timeline"`
-		Objects  []Object         `json:"objects"`
+		Timeline  *json.RawMessage   `json:"timeline"`
+		Animation map[string]Channel `json:"animation"`
+		Objects   []Object           `json:"objects"`
 	}
 	if err := json.Unmarshal(p.Scene, &stored); err != nil {
 		return nil, nil, err
@@ -62,6 +64,9 @@ func completedScene(p creativecontent.Payload) (any, []Object, error) {
 		sky.Night != nil && nightComplete(*sky.Night) && sky.AerialPerspective != nil && aerialComplete(*sky.AerialPerspective))
 	for _, o := range stored.Objects {
 		complete = complete && (o.Camera == nil || cameraComplete(*o.Camera)) && (o.Light == nil || lightComplete(*o.Light))
+	}
+	for _, ch := range stored.Animation {
+		complete = complete && !slices.ContainsFunc(ch.Keys, func(k Key) bool { return k.Interp == "" })
 	}
 	if complete {
 		if stored.Render.TransparentBackground != nil {
@@ -117,6 +122,7 @@ func (r storedRender) complete() bool {
 func unitView(ctx context.Context, tx store.ReadTxAccountScope, s Scene, units []string) (json.RawMessage, error) {
 	var listed []Object
 	out := map[string]any{}
+	sceneAnim := map[string]Channel{}
 	hierarchy := false
 	fields := map[string]map[string]any{}
 	add := func(id string, kv map[string]any) {
@@ -132,9 +138,11 @@ func unitView(ctx context.Context, tx store.ReadTxAccountScope, s Scene, units [
 		switch u {
 		case unitEnvironment:
 			out[unitEnvironment] = s.Environment
+			maps.Copy(sceneAnim, sceneUnitChannels(s, u))
 			continue
 		case unitRender:
 			out[unitRender] = s.Render
+			maps.Copy(sceneAnim, sceneUnitChannels(s, u))
 			continue
 		case unitObjects:
 			hierarchy = true
@@ -162,6 +170,9 @@ func unitView(ctx context.Context, tx store.ReadTxAccountScope, s Scene, units [
 		}
 		maps.Copy(anim, unitChannels(o, content))
 		fields[id]["animation"] = anim
+	}
+	if len(sceneAnim) > 0 {
+		out["animation"] = sceneAnim
 	}
 	if hierarchy {
 		for _, o := range s.Objects {

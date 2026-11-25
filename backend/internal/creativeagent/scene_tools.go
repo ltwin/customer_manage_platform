@@ -70,22 +70,22 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 	case readSceneTool:
 		return &schema.ToolInfo{
 			Name: readSceneTool,
-			Desc: "读取场景的标题、环境、渲染设置和物件。" + sceneConventions + "模型实例带尺寸 bounds_m、参数和参数定义；导入的外部模型 imported 为 true，没有代码和参数。物件太多时只给名称、类型和位置，用 object_ids 分批读细节。" +
-				"revision 是之后写入的 based_on_revision；changes_since_last_write 是本会话上次写入后别人的改动。" +
-				"有分镜时带 timeline（分镜列表：id、name、frame、绑定的摄像机）；物件的 animated 列出按分镜记了关键帧的属性，不带 shot 读到的是它们的默认状态，带 shot 读那个分镜里的样子（at_shot）；shot_key_gaps 是某个分镜帧上缺关键帧的属性，下次写它们时一并补上。物理天空按地点和时间放太阳时带 sun（太阳参考）和 moon（月亮参考），字段见 edit_scene 说明。" +
-				"材质槽带贴图 maps、映射 mapping 和透明方式 alpha_mode（存储时已补齐缺省值）；模型 uv 为 false 表示有网格没有 UV，uv_fallback_slots 里选了 uv 映射的槽位因此按三平面显示；灯光带 shadow：on 投影、off 不投影（没开投影或灯被隐藏）、over_budget 开了投影但超出表面阴影上限（见 edit_scene 说明）。",
+			Desc: "读取场景的标题、环境、渲染设置和物件。" + sceneConventions + "模型实例带 bounds_m、参数及其定义。导入模型 imported 为 true，无代码和参数。物件多时只列名称、类型、位置，用 object_ids 查细节。" +
+				"写入基线取 revision。changes_since_last_write 列本会话上次写入后别人的改动。" +
+				"timeline.shots 列分镜 id、name、frame 和机位，timeline.range 为可选播放区间。animated 列有关键帧的属性，顶层列环境和曝光。带 shot 读分镜帧（at_shot），省略读基础值。物理天空按地点和时间放太阳时带 sun（太阳参考）和 moon（月亮参考）。" +
+				"材质槽带 maps、mapping、alpha_mode（已补默认值）。模型 uv 为 false 表示网格无 UV，uv_fallback_slots 列回退到三平面映射的槽位。灯光 shadow 为 on 时投影，off 时关闭或隐藏，over_budget 时超出阴影上限。",
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"document_id":  doc,
-				"shot":         str("分镜 ID：按这个分镜的样子读物件"),
+				"shot":         str("分镜 ID"),
 				"object_ids":   strs("只读这些物件的完整信息，最多 200 个"),
-				"include_code": strs("附上这些模型修订（model.content_revision_id）的代码，最多 3 个；导入的模型没有代码，不附"),
+				"include_code": strs("附 model.content_revision_id 对应的代码，最多 3 个。导入的模型无代码"),
 			}),
 		}, nil
 	case editSceneTool:
 		return &schema.ToolInfo{
 			Name: editSceneTool,
-			Desc: "按顺序执行一组场景修改，全部成功或全部不生效，产生一个可撤销的新修订。" + sceneConventions +
-				"基线之后别人改过同一内容时不写入，返回 status=conflict，带改动者、当前状态和新的 revision。操作：" +
+			Desc: "整批修改按序原子生效，产生一个可撤销的修订。" + sceneConventions +
+				"基线后若同一内容被别人改过，整批不写入，返回 status=conflict、改动者、当前状态和新 revision。" +
 				"add_objects{objects:[{kind:primitive|light|camera|group|model_instance|volume,name,transform?,parent_id?,id?,order?,visible?,locked?,material_slots?,primitive{builtin,params}|light|camera|volume|model{content_revision_id}|model{builtin}}]}。省略 id 自动分配，结果 added_object_ids 按输入顺序返回；省略 parent_id 为根级，order 为同级末尾，visible 为 true，locked 为 false，transform 默认原点、单位旋转和缩放。" +
 				"light 字段同 three.js：{type:directional|point|spot|area, color:\"#rrggbb\", intensity:0…1000（area 0…100000）, cast_shadow}，point 和 spot 另有 distance（米，0 不截断）、decay（默认 2），spot 再加 angle（弧度，光锥半角，≤π/2，默认 π/3）、penumbra（0…1，只管光锥边缘羽化）；" +
 				"光源尺寸同 Blender：point 和 spot 有 radius_m（发光球半径，0…10 米，默认 0.1，不随物件缩放），directional 有 angular_diameter_deg（角直径，0…30 度，默认 0.545）；尺寸越大、遮挡物离受光面越远，影子边缘越软，高光越大越柔，强度不变；写 0 是硬影子；" +
@@ -98,14 +98,14 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"体积物件（雾、烟、光束，同 Blender 的 Volume Scatter 加 Volume Absorption）kind:volume，volume{shape:box|sphere（边长或直径 1 m 的单位体，大小用 transform.scale）, scatter_color, scatter_density:0…100（每米）, anisotropy:-0.95…0.95（正值前向散射，逆光更亮）, absorption_color（透过后保留的颜色）, absorption_density:0…100, edge_falloff:0…1（边缘柔化，0 硬边）, cast_shadow（在被太阳、聚光、点光照到的表面上投影）}，均可省略（默认 box、#cccccc、0.1、0、#cccccc、0、0.1、false）；" +
 				"密度 0.05–0.3 是薄雾，2 以上是浓烟；每个场景最多 8 个；只在 lit 里看得到，clay 和线稿里没有；灯光照进体积才有光束，要看光束用 render_view 的 lit 回看。" +
 				"例（窗前的雾）：{kind:volume, transform:{position:[0,1.5,-2], rotation:[0,0,0,1], scale:[4,3,3]}, volume:{scatter_color:\"#e8e4dc\", scatter_density:0.3, anisotropy:0.6, edge_falloff:0.2}}。" +
-				"look_at:[x,y,z] 是世界坐标，写在物件条目上，与 camera、transform 同级。摄像机和灯光以 −Z、其他物件以 +Z 对准该点。新增物件使用 look_at 时须写 transform.position。look_at、yaw_deg、transform.rotation 三选一。yaw_deg 是水平朝向：绕父级 Y 轴转到这个角度（度，0 为默认朝向），替换原有旋转，俯仰和侧倾一并清掉，不是在现有朝向上再转。例：{kind:camera,name:\"主机位\",transform:{position:[3,2,4]},look_at:[0,1,0],camera:{focal_mm:50}}。父级同时移动时分两次提交。" +
-				"update_objects{updates:[{object_id, 只写要改的字段}]}，transform 也可仅给要改的分量（primitive.params、light、camera、volume 按键合并，只改写到的字段；light 改 type 时去掉新类型没有的字段；material_slots 按槽位合并，写 null 清除该槽位）；remove_objects{object_ids}（连同子物件）；" +
+				"look_at:[x,y,z] 为世界坐标，与 camera、transform 同级。摄像机和灯光以 −Z、其他物件以 +Z 对准目标。新增时用 look_at 须给 transform.position。look_at、yaw_deg、transform.rotation 三选一。yaw_deg 绕父级 Y 轴设绝对朝向（度，默认 0），清除俯仰和侧倾。例：{kind:camera,name:\"主机位\",transform:{position:[3,2,4]},look_at:[0,1,0],camera:{focal_mm:50}}。父级同时移动时分两次提交。" +
+				"update_objects{updates:[{object_id, 只写要改的字段}]}，transform 可按分量更新。primitive.params、light、camera、volume 按键合并。light 换 type 时去掉不适用字段。material_slots 按槽位合并，写 null 清除该槽位；remove_objects{object_ids}（连同子物件）；" +
 				"reparent_objects{moves:[{object_id, parent_id(分组或 null), order?}], create_groups?:[{id, name, parent_id, order?, transform?}], remove_groups?:[分组 ID]}：编组、取消编组和改挂，按新建→改挂→删除执行；" +
-				"改挂自动保持物件的世界位置，不要写 transform；省略 order 排到父级末尾；新分组省略 transform 时放在挂进它的物件的中点；删除的分组要先把子物件挂走；add_objects、remove_objects、reparent_objects 都改物件列表，一次修改里最多一个；" +
-				"set_environment{environment:{sky:{kind:procedural, sun_elevation_deg（0 地平线、90 天顶）, sun_azimuth_deg（0 朝 +Z、90 朝 +X）, turbidity}|{kind:physical, …见下}|{kind:color, color}（暂无内置 HDRI）, ambient:{color, intensity:0…10}, fog:{color, near, far}（three.js Fog，米）或 null}}（三项都要写；环境只作用于 lit）；" +
+				"改挂自动保持世界位置，省略 transform。order 默认父级末尾。新分组默认放在其子物件中点，删分组前须移走子物件。每批最多一个 add_objects、remove_objects 或 reparent_objects。" +
+				"set_environment{environment:{sky:{kind:procedural, sun_elevation_deg（0 地平线、90 天顶）, sun_azimuth_deg（0 朝 +Z、90 朝 +X）, turbidity}|{kind:physical, …见下}|{kind:color, color}（暂无内置 HDRI）, ambient:{color, intensity:0…10}, fog:{color, near, far}（three.js Fog，米）或 null}}（改基础环境时三项都要写；环境只作用于 lit）；" +
 				"set_render{render:{mode?:clay|lit, exposure_ev?:-10…10（物理天空以外的曝光补偿）, exposure_mode?:ambient|manual（物理天空下临时视点和预设取景的曝光模式，默认 ambient 环境测光）, exposure_compensation?:-5…5（它们环境测光的补偿）, exposure_ev100?:-10…20（它们手动曝光时的 EV100）, transparent_background?:bool, engine?:workbench|realtime_gi, resolution?:1k|2k|4k|8k}}（按键合并）；" +
 				"set_instance_model{object_id, model{content_revision_id}|model{builtin}, material_slots?（给出时按新模型的槽位重写这些实例的材质槽）, scope:this|all_instances, object_ids}。" +
-				"物理天空（真实的大气和太阳，调时间产生真实的光照变化）sky:{kind:physical, sun_mode:location（按地点和时间推算太阳）|manual（用 sun_elevation_deg、sun_azimuth_deg）, latitude_deg:-90…90, longitude_deg:-180…180（东经为正）, " +
+				"物理天空 sky:{kind:physical, sun_mode:location（按地点和时间推算太阳）|manual（指定 sun_elevation_deg、sun_azimuth_deg）, latitude_deg:-90…90, longitude_deg:-180…180（东经为正）, " +
 				"timezone（IANA 时区名，大小写与时区库一致，如 Asia/Shanghai、Europe/London；夏令时由时区处理）, place（显示用地名，≤80 字）, date:\"YYYY-MM-DD\"（必填）, local_time:\"HH:MM\"（当地时刻）, " +
 				"north_azimuth_deg:0…360（场景里正北的方位，与 sun_azimuth_deg 同一约定，默认 180 即 −Z 为北）, sun_elevation_deg:-10…90, sun_azimuth_deg（手动模式用）, altitude_m:0…20000（海拔，米）, air_density:0…10, dust_density:0…50, ozone_density:0…10, " +
 				"sun_disc:bool, sun_size_deg:0.1…10（太阳盘角直径，默认 0.545）, sun_strength:0…10（太阳亮度倍率）, sun_temperature_k:2000…12000（色温，6500 为原色，越低越暖）, " +
@@ -122,7 +122,7 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"要黄金时刻、蓝调时刻或某个太阳高度时，按它选 local_time；摆逆光（摄像机朝向太阳）、侧光机位时用 scene_azimuth_deg。观感仍用 render_view 的 lit 确认。" +
 				"月亮参考：同样的情况下结果带 moon：phase（new、waxing_crescent、first_quarter、waxing_gibbous、full、waning_gibbous、last_quarter、waning_crescent）、illumination（照亮比例 0…1）、elevation_deg、compass_deg、scene_azimuth_deg、moonrise、moonset，" +
 				"以及 previous_full_moon、next_full_moon、previous_new_moon、next_new_moon（当地日期）；「满月之夜」「新月看银河」先按它选 date，再写 local_time，月亮在天上时 elevation_deg > 0。" +
-				"资产库里的模型：search_assets 按 kind:model 查到后，用它的 content_revision_id 写 add_objects 的 model{content_revision_id}，并把 model 要点里的 materials 原样写进 material_slots（资产带的材质）；可放多个实例，都引用同一版模型；size_m 与 mount 见搜索结果的 model 要点；导入的外部模型 imported 为 true，没有代码和参数，read_asset 的 import 是原文件名和授权说明。" +
+				"资产模型用 search_assets 按 kind:model 查。add_objects 写 model{content_revision_id}，把 materials 原样写进 material_slots。可放多个实例引用同一版。size_m、mount 见 model 要点。导入模型 imported 为 true，无代码和参数，read_asset 的 import 含原文件名和授权。" +
 				"内置模型（男、女素体）：search_assets 用 source:builtin、kind:model 查，builtin_id 写进 model{builtin}；放入或换成它时不写 material_slots 就带上它自带的贴图材质，之后照常改 material_slots；不能用 write_model 替换。" +
 				"渲染方式：clay 是素模，用固定的工作室光（光从视角左上方照来，不投影，带环境光遮蔽，背景是中性灰），不受天空、太阳、环境光、雾和灯光物件影响，看几何、比例和构图；lit 是最终渲染：材质、灯光物件、天空当环境光照和反射、太阳、环境光、雾、阴影和环境光遮蔽，按 render.exposure_ev 曝光（档，只作用于 lit；物理天空下改为摄像机的环境测光或手动曝光，见建议曝光）。" +
 				"渲染器 render.engine 只作用于材质光照（lit 的导出与回看；白模和线稿总按工作台画）：workbench 是默认的工作台渲染；realtime_gi 是实时 GI，加入屏幕空间的间接光（墙面互相渗色）、反射和接触阴影，画面更接近成片，但回看和导出要多帧累积、更慢；path_tracing 还不能选。" +
@@ -144,20 +144,21 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"参考值：晴天 15、阴天 12–13、日落 9–12、蓝调时刻 5–8、城市夜景 3–5、月光 −3、银河 −7；render.exposure_ev100 只管临时视点和预设取景的手动曝光，不影响摄像机。" +
 				"其他天空用 exposure_ev：太阳高于 30° 为 0，15°–30° 为 +1，5°–15° 为 +2，日落前后 +2～+3；只有灯光的室内 0～+1。配好材质、打好光后用 render_view 的 mode:lit 回看，过暗或过曝调曝光。" +
 				"撤回改动：单独一项 {op:\"revert_run\", run_id:\"previous\"(本会话上次改过本场景的运行)|运行 ID, object_ids?}，不需要基线，之后被别人改过的跳过并列出。" +
-				"分镜：同一个布景里的多个镜头，每个分镜是时间线上的一帧，从绑定的摄像机拍；物件的 transform、visible 和摄像机的 focal_mm、sensor_mm、aspect、depth_of_field、f_stop、focus、focus_object_id、iso、shutter_s、exposure_mode、exposure_compensation 可以每个分镜不同。" +
-				"add_shot{id?（smk_+21 位，省略自动生成，结果 added_shots 返回）, name, frame?（省略为最后一个分镜之后 10 帧）, camera_object_id, copy_from?}：不带 copy_from 时新分镜取默认状态，带 copy_from 时与那个分镜完全相同；" +
-				"update_shot{id, name?, frame?, camera_object_id?}（改帧号时画面跟着走）；remove_shot{id}；这三项要单独提交，不能和 shot 参数同用，可以几项一起。" +
-				"带 shot（分镜 ID）提交时，update_objects 写到的上述属性只改这个分镜，其他分镜不变（look_at 和改挂按这个分镜里的位置算）；add_objects 的条目写 only_in_shot:true 时物件只在这个分镜出现（人片、道具）。" +
-				"不带 shot 时改的是所有分镜共用的布景；写到 read_scene 里 animated 列出的属性会被拒绝，要所有分镜一致先用 update_objects 的 animation:{clear:[路径]} 清除动画。" +
+				"物件动画通道有 transform、visible、pose、camera.{focal_mm,sensor_mm,aspect,depth_of_field,f_stop,focus,focus_object_id,iso,shutter_s,exposure_mode,exposure_compensation}、light.{intensity,color,distance,angle,penumbra}。" +
+				"场景通道有 environment.sky.{sun_elevation_deg,sun_azimuth_deg,local_time}、environment.ambient.{color,intensity}、environment.fog.{color,near,far}、render.{exposure_ev,exposure_ev100,exposure_compensation}。" +
+				"add_shot{id?,name,frame?,camera_object_id,copy_from?} 的 id 为 smk_+21 位，可自动生成（见 added_shots）。frame 默认末镜 +10，首镜为 0。有 copy_from 取源镜，否则取基础值。" +
+				"update_shot{id,name?,frame?,camera_object_id?} 改帧只搬直接关键帧，插值按新帧求值。remove_shot{id}。三种分镜操作可同批，禁与 shot、only_in_shot、animation 混用。" +
+				"update_objects、set_environment、set_render 带 shot 只改该镜通道并自动保护其余分镜，省略 shot 可用 animation 写自由过渡。未变的全局字段可回传。全局变更（如 light.cast_shadow、sky.kind、render.engine、删物件、改挂、换模型）须不带 shot 单独提交。add_objects 带 shot 时每项须 only_in_shot:true。" +
+				"animation 格式为 set:[{path,frame,value,interp?}]、delete:[{path,frame}]、clear:[路径]。frame 为整数，value 类型随 path，interp 可选 constant、linear、ease_in、ease_out、ease_in_out。改已动画的基础值须同项 clear。" +
 				"姿态 pose（带骨骼的模型实例，含素体）：键是标准人形骨骼名（hips、spine、chest、upperChest、neck、head、left/right 的 Shoulder、UpperArm、LowerArm、Hand、UpperLeg、LowerLeg、Foot、Toes 及手指），没有人形映射的骨架用 node:<节点下标>；" +
 				"rotation 是标准空间（Y 上，角色面朝 +Z，左手边 +X）里相对这个模型静止姿势的单位四元数 [x,y,z,w]，[0,0,0,1] 即静止；position 只用于 hips，是骨盆位移（米）；null 让这根骨骼回到静止。" +
-				"带 shot 时写到的骨骼只改这个分镜；清除骨骼通道（路径 pose.<骨骼>.rotation、pose.hips.position）时在同一项写上要停在的 pose，画面不跳。" +
-				"read_scene 的 pose 不带 shot 是基础姿态，带 shot 是该分镜的姿态。set_instance_model 换成接不住原姿态的模型时去掉接不住的骨骼和通道，结果 poses_cleared 列出 {object_id, key}，有就告诉创作者（可撤销找回）。" +
+				"清除骨骼通道（pose.<骨骼>.rotation、pose.hips.position）时，同项写入要保留的 pose。" +
+				"set_instance_model 会清除新模型不支持的骨骼姿态和通道。poses_cleared 列出 {object_id, key} 时告知创作者，可撤销恢复。" +
 				"摆好摄像机后先用 render_view 按摄像机回看确认构图，再用 export_shots 导出。新模型用 write_model。基础体（原点在底面中心）：" + creativescene.BuiltinCatalog(),
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"document_id":       doc,
 				"based_on_revision": {Type: schema.Integer, Desc: base.Desc + "；仅单独执行 revert_run 时可省略"},
-				"shot":              str("分镜 ID：把 update_objects 写到的可按分镜变化的属性只写进这个分镜"),
+				"shot":              str("分镜 ID，仅编辑该分镜"),
 				"operations":        {Type: schema.Array, Required: true, Desc: "1 到 50 项；每项按 op 只给对应字段", ElemInfo: sceneEditOperation()},
 			}),
 		}, nil

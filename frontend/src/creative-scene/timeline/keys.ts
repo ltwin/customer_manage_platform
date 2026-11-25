@@ -1,21 +1,34 @@
 import type {
   AnimationPatch,
+  EvaluatedScene,
   Key,
+  KeyInterp,
   Marker,
   ObjectUpdate,
   Scene,
   SceneObject,
   SceneOperation,
+  SceneTransform,
 } from "../api.ts";
 import {
+  SCENE_TARGET,
   baseValue,
   bonePath,
   channelOf,
+  channelUnit,
   inContentUnit,
+  incompatibleObjectChannels,
+  incompatibleSceneChannels,
   objectPaths,
   poseChannel,
+  sceneBaseValue,
+  sceneChannelOf,
+  sceneChannelPaths,
+  sceneChannelUnit,
   withBaseValue,
-  type ChannelSpec,
+  withSceneBaseValue,
+  type Sample,
+  type SceneUnit,
 } from "./channels.ts";
 import {
   canonicalQuaternion,
@@ -28,15 +41,23 @@ import {
 import {
   evaluateObject,
   sampleKeys,
+  shownAt,
   withUnkeyed,
   type PathValues,
 } from "./evaluate.ts";
-import { objectOfUnit, type WireOp } from "../state/apply.ts";
+import {
+  completeKeyValue,
+  convertedIntensity,
+  mergeLight,
+  objectOfUnit,
+  sameValue,
+  worldAreaScale,
+  type WireOp,
+} from "../state/apply.ts";
+import type { Intent } from "../state/intents.ts";
 
-// The editor's side of Epic design S1–S6: each shot or channel edit as the
-// one batch that keeps every channel keyed at every shot (P8); the server
-// only checks. The assistant's tool layer writes the same keys
-// (backend/internal/creativescene/agent_shots.go).
+// Shot keying preserves the samples of other named shots. Free-frame edits
+// leave other frames to interpolation, as in backend/creativescene/agent_shots.go.
 
 /** A shot's title: its name, or 「分镜 N」 by frame order, as the server's markerTitle. */
 export function shotTitle(markers: readonly Marker[], id: string): string {
@@ -68,31 +89,43 @@ const asPatch = (p: Patch): AnimationPatch => ({
 const updates = (items: ObjectUpdate[]): SceneOperation[] =>
   items.length ? [{ op: "update_objects", updates: items }] : [];
 
-/**
- * One update per object whose channels visit writes to, the channels
- * visited in object and path order so the keys come out the same every
- * time.
- */
-function eachChannel(
-  scene: Scene,
-  visit: (
-    o: SceneObject,
-    path: string,
-    spec: ChannelSpec,
-    keys: readonly Key[],
-    patch: Patch,
-  ) => void,
-): ObjectUpdate[] {
-  const out: ObjectUpdate[] = [];
+const sceneUnits = ["environment", "render"] as const;
+
+const objectSpec = (o: SceneObject, path: string) => {
+  const spec = channelOf(path, o.kind, o.light?.type);
+  return spec?.light_types && !o.light ? undefined : spec;
+};
+
+type Track = { path: string; keys: readonly Key[]; sample: Sample; base: unknown };
+type SceneSetting = Extract<SceneOperation, { op: "set_environment" | "set_render" }>;
+
+function sceneSetting(unit: SceneUnit, animation: AnimationPatch): SceneSetting {
+  return unit === "environment" ? { op: "set_environment", animation } : { op: "set_render", animation };
+}
+
+const nonempty = (p: Patch) => p.set.length || p.delete.length || p.clear.length;
+
+/** Visit existing object and scene tracks in path order, batching each written unit. */
+function eachChannel(scene: Scene, visit: (track: Track, patch: Patch) => void): SceneOperation[] {
+  const items: ObjectUpdate[] = [];
   for (const o of scene.objects) {
     if (!o.animation) continue;
     const patch = emptyPatch();
     for (const path of Object.keys(o.animation).sort()) {
-      const spec = channelOf(path, o.kind);
-      if (spec) visit(o, path, spec, o.animation[path].keys, patch);
+      const spec = objectSpec(o, path);
+      if (spec) visit({ path, keys: o.animation[path].keys, sample: spec.sample, base: baseValue(o, path) }, patch);
     }
-    if (patch.delete.length || patch.set.length)
-      out.push({ object_id: o.id, animation: asPatch(patch) });
+    if (nonempty(patch)) items.push({ object_id: o.id, animation: asPatch(patch) });
+  }
+  const out = updates(items);
+  for (const unit of sceneUnits) {
+    const patch = emptyPatch();
+    for (const path of Object.keys(scene.animation ?? {}).sort()) {
+      const spec = sceneChannelOf(path, scene);
+      if (spec?.unit !== unit) continue;
+      visit({ path, keys: scene.animation?.[path].keys ?? [], sample: spec.sample, base: sceneBaseValue(scene, path) }, patch);
+    }
+    if (nonempty(patch)) out.push(sceneSetting(unit, asPatch(patch)));
   }
   return out;
 }
@@ -108,14 +141,11 @@ function baseFields(o: SceneObject, next: SceneObject): Partial<ObjectUpdate> {
   if (JSON.stringify(next.transform) !== JSON.stringify(o.transform))
     out.transform = next.transform;
   if (next.visible !== o.visible) out.visible = next.visible;
-  const camera = Object.fromEntries(
-    Object.entries(next.camera ?? {}).filter(
-      ([k, v]) =>
-        JSON.stringify(v) !==
-        JSON.stringify(o.camera?.[k as keyof typeof o.camera]),
-    ),
-  );
-  if (Object.keys(camera).length) out.camera = camera;
+  for (const part of ["camera", "light"] as const) {
+    const previous: Record<string, unknown> = { ...o[part] };
+    const fields = Object.fromEntries(Object.entries(next[part] ?? {}).filter(([k, v]) => !sameValue(v, previous[k])));
+    if (Object.keys(fields).length) out[part] = fields;
+  }
   const pose = posePatch(o, next);
   if (pose) out.pose = pose;
   return out;
@@ -147,164 +177,183 @@ function posePatch(o: SceneObject, next: SceneObject): PosePatch | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** A value written at frame, and the value from before the change for a property without a channel yet. */
+/** A value written at frame, and the baseline for a property without a channel yet. */
 export type KeyWrite = { path: string; value: unknown; before: unknown };
+type ShotEntry = KeyWrite & { id: string; baseTransform?: SceneTransform };
+export type ShotEdit = {
+  markerID: string;
+  kind: "key" | "only_in_shot";
+  entries: ShotEntry[];
+};
 
-/**
- * I at frame (any frame, a shot's or not). A property with a channel gets
- * the key at frame. One without gets its first channel (S1): value at
- * frame, before at every other shot, and before as the base value, the
- * default state new shots take.
- */
-export function firstKey(
-  scene: Scene,
-  objectID: string,
-  frame: number,
-  writes: readonly KeyWrite[],
-): SceneOperation[] {
-  const o = scene.objects.find((x) => x.id === objectID);
-  if (!o) return [];
-  const patch = emptyPatch();
-  let base = o;
-  for (const w of writes) {
-    if (!channelOf(w.path, o.kind)) continue;
-    if (!o.animation?.[w.path]) {
-      for (const m of scene.timeline.markers)
-        if (m.frame !== frame)
-          patch.set.push({ path: w.path, frame: m.frame, value: w.before });
-      base = withBaseValue(base, w.path, w.before);
-    }
-    patch.set.push({ path: w.path, frame, value: w.value });
+const defaultInterp = (sample: Sample): KeyInterp => sample === "discrete" ? "constant" : "linear";
+
+export function isolateShotKeys(track: Track, markers: readonly Marker[], frame: number, value: unknown): Key[] {
+  const before = new Map<number, unknown>();
+  for (const m of markers) {
+    if (m.frame !== frame) before.set(m.frame, sampleKeys(track.sample, track.keys, m.frame) ?? track.base);
   }
-  if (!patch.set.length) return [];
-  return updates([
-    { object_id: o.id, ...baseFields(o, base), animation: asPatch(patch) },
-  ]);
+  const interp = defaultInterp(track.sample);
+  const bone = !!bonePath(track.path);
+  // Simulate stored keys and send raw values so bone keys are completed once.
+  const stored = (key: Key): Key => ({ ...key, value: completeKeyValue(key.value, track.sample, bone) });
+  const target = { frame, value, interp };
+  const writes: Key[] = [target];
+  let after = upsertKey(track.keys, stored(target));
+  for (const _ of markers) {
+    const count = writes.length;
+    for (const [at, want] of before) {
+      const now = sampleKeys(track.sample, after, at);
+      if (!sameValue(now, want)) {
+        const anchor = { frame: at, value: want, interp };
+        after = upsertKey(after, stored(anchor));
+        writes.push(anchor);
+        // A stored bone key can round the original sample. Anchor that frame only once.
+        before.delete(at);
+      }
+    }
+    if (writes.length === count) break;
+  }
+  return writes.sort((a, b) => a.frame - b.frame);
 }
 
-/** S2a: a new shot, every channel keyed there with its base value (the default state). */
+function upsertKey(keys: readonly Key[], key: Key): Key[] {
+  return [...keys.filter((k) => k.frame !== key.frame), key].sort((a, b) => a.frame - b.frame);
+}
+
+function keysFor(scene: Scene, frame: number, sample: Sample, keys: readonly Key[], w: KeyWrite, shot?: Marker): Patch["set"] {
+  const track = { path: w.path, keys, sample, base: w.before };
+  const set = shot
+    ? isolateShotKeys(track, scene.timeline.markers, frame, w.value)
+    : [{ frame, value: w.value, interp: defaultInterp(sample) }];
+  return set.map((k) => ({ path: w.path, ...k }));
+}
+
+function animationSet(previous: AnimationPatch | undefined, set: Patch["set"], shot?: Marker): AnimationPatch {
+  return {
+    ...previous,
+    ...(shot ? { marker_id: shot.id } : {}),
+    set: [...(previous?.set ?? []), ...set],
+  };
+}
+
+function keyObject(scene: Scene, o: SceneObject, frame: number, writes: readonly KeyWrite[], shot?: Marker): ObjectUpdate | undefined {
+  let base = o;
+  const set: Patch["set"] = [];
+  for (const w of writes) {
+    const spec = objectSpec(o, w.path);
+    if (!spec) continue;
+    const keys = o.animation?.[w.path]?.keys ?? [];
+    if (!keys.length && !sameValue(w.before, baseValue(o, w.path)))
+      base = withBaseValue(base, w.path, w.before);
+    set.push(...keysFor(scene, frame, spec.sample, keys, w, shot));
+  }
+  if (set.length) return { object_id: o.id, ...baseFields(o, base), animation: animationSet(undefined, set, shot) };
+}
+
+/** Key one object's fields at a free frame or isolate the shot at that frame. */
+export function firstKey(scene: Scene, objectID: string, frame: number, writes: readonly KeyWrite[]): SceneOperation[] {
+  const o = scene.objects.find((x) => x.id === objectID);
+  const shot = scene.timeline.markers.find((m) => m.frame === frame);
+  const update = o && keyObject(scene, o, frame, writes, shot);
+  return update ? updates([update]) : [];
+}
+
+/** A new shot starts with the base value of every existing track. */
 export function addShot(scene: Scene, shot: Marker): SceneOperation[] {
   return [
     withMarkers([...scene.timeline.markers, shot]),
-    ...updates(
-      eachChannel(scene, (o, path, _spec, _keys, patch) => {
-        patch.set.push({ path, frame: shot.frame, value: baseValue(o, path) });
-      }),
-    ),
+    ...eachChannel(scene, (track, patch) => {
+      const keys = isolateShotKeys(track, scene.timeline.markers, shot.frame, track.base);
+      patch.set.push(...keys.map((key) => ({ path: track.path, ...key })));
+    }),
   ];
 }
 
-/** S2b: a new shot exactly as shot from shows, the objects only in it included. */
-export function duplicateShot(
-  scene: Scene,
-  from: string,
-  shot: Marker,
-): SceneOperation[] {
+/** A duplicate samples the source shot, including tracks with no direct key there. */
+export function duplicateShot(scene: Scene, from: string, shot: Marker): SceneOperation[] {
   const source = scene.timeline.markers.find((m) => m.id === from);
   if (!source) return [];
   return [
     withMarkers([...scene.timeline.markers, shot]),
-    ...updates(
-      eachChannel(scene, (_o, path, spec, keys, patch) => {
-        patch.set.push({
-          path,
-          frame: shot.frame,
-          value: sampleKeys(spec.sample, keys, source.frame),
-        });
-      }),
-    ),
+    ...eachChannel(scene, (track, patch) => {
+      const value = sampleKeys(track.sample, track.keys, source.frame) ?? track.base;
+      const keys = isolateShotKeys(track, scene.timeline.markers, shot.frame, value);
+      patch.set.push(...keys.map((key) => ({ path: track.path, ...key })));
+    }),
   ];
 }
 
-/** S3: the shot to another frame, each channel's key there moving with it and replacing what that frame had. */
-export function moveShot(
-  scene: Scene,
-  id: string,
-  frame: number,
-): SceneOperation[] {
+export function moveShot(scene: Scene, id: string, frame: number, linkKeys = true): SceneOperation[] {
   const shot = scene.timeline.markers.find((m) => m.id === id);
   if (!shot || shot.frame === frame) return [];
   return [
-    withMarkers(
-      scene.timeline.markers.map((m) => (m.id === id ? { ...m, frame } : m)),
-    ),
-    ...updates(
-      eachChannel(scene, (_o, path, _spec, keys, patch) => {
-        const k = keys.find((x) => x.frame === shot.frame);
-        if (!k) return;
-        patch.delete.push({ path, frame: shot.frame });
-        patch.set.push({ path, frame, value: k.value, interp: k.interp });
-      }),
-    ),
+    withMarkers(scene.timeline.markers.map((m) => m.id === id ? { ...m, frame } : m)),
+    ...(linkKeys ? eachChannel(scene, ({ path, keys }, patch) => {
+      const k = keys.find((x) => x.frame === shot.frame);
+      if (!k) return;
+      patch.delete.push({ path, frame: shot.frame });
+      patch.set.push({ path, frame, value: k.value, interp: k.interp });
+    }) : []),
   ];
 }
 
-/** S4: the shot and each channel's key at its frame. */
 export function removeShot(scene: Scene, id: string): SceneOperation[] {
   const shot = scene.timeline.markers.find((m) => m.id === id);
   if (!shot) return [];
   return [
     withMarkers(scene.timeline.markers.filter((m) => m.id !== id)),
-    ...updates(
-      eachChannel(scene, (_o, path, _spec, keys, patch) => {
-        if (keys.some((k) => k.frame === shot.frame))
-          patch.delete.push({ path, frame: shot.frame });
-      }),
-    ),
+    ...eachChannel(scene, ({ path, keys }, patch) => {
+      if (keys.some((k) => k.frame === shot.frame)) patch.delete.push({ path, frame: shot.frame });
+    }),
   ];
 }
 
-/**
- * S5: no channel for path any more, its base value what frame shows, so
- * nothing jumps there; value, when given, is what the editor shows instead
- * (a change not keyed yet).
- */
-export function clearChannel(
-  scene: Scene,
-  objectID: string,
-  path: string,
-  frame: number,
-  value?: unknown,
-): SceneOperation[] {
-  const o = scene.objects.find((x) => x.id === objectID);
-  const ch = o?.animation?.[path];
-  const spec = o && channelOf(path, o.kind);
-  if (!o || !ch || !spec) return [];
-  const shown = withBaseValue(
-    o,
-    path,
-    value !== undefined ? value : sampleKeys(spec.sample, ch.keys, frame),
-  );
-  return updates([
-    { object_id: o.id, ...baseFields(o, shown), animation: { clear: [path] } },
-  ]);
+function renderField(scene: EvaluatedScene, path: string): Partial<Scene["render"]> {
+  return { [path.slice("render.".length)]: sceneBaseValue(scene, path) };
 }
 
-/**
- * S6 on an object already there: hidden by default and visible only at
- * shot, so a new shot leaves it out and a copy of shot takes it along.
- */
-export function onlyInShot(
-  scene: Scene,
-  objectID: string,
-  shot: string,
-): SceneOperation[] {
+/** Clear a track and hold the displayed value as the base for all frames. */
+export function clearChannel(scene: Scene, id: string, path: string, frame: number, value?: unknown): SceneOperation[] {
+  const animation = { clear: [path] };
+  if (id === SCENE_TARGET) {
+    const spec = sceneChannelOf(path, scene);
+    const ch = scene.animation?.[path];
+    if (!spec || !ch) return [];
+    const shown = withSceneBaseValue(scene, path, value ?? sceneBaseValue(shownAt(scene, frame, {}), path));
+    return spec.unit === "environment"
+      ? [{ op: "set_environment", environment: shown.environment, animation }]
+      : [{ op: "set_render", render: renderField(shown, path), animation }];
+  }
+  const o = scene.objects.find((x) => x.id === id);
+  if (!o || !o.animation?.[path] || !objectSpec(o, path)) return [];
+  const shown = withBaseValue(o, path, value ?? baseValue(evaluateObject(o, frame), path));
+  return updates([{ object_id: o.id, ...baseFields(o, shown), animation }]);
+}
+
+/** Hide the object by default, with visibility at just the selected shot. */
+export function onlyInShot(scene: Scene, objectID: string, markerID: string): SceneOperation[] {
   const o = scene.objects.find((x) => x.id === objectID);
-  if (!o || !scene.timeline.markers.some((m) => m.id === shot)) return [];
-  return updates([
-    {
-      object_id: o.id,
-      visible: false,
-      animation: {
-        ...(o.animation?.visible ? { clear: ["visible"] } : {}),
-        set: scene.timeline.markers.map((m) => ({
-          path: "visible",
-          frame: m.frame,
-          value: m.id === shot,
-        })),
-      },
+  if (!o || !scene.timeline.markers.some((m) => m.id === markerID)) return [];
+  return updates([{
+    object_id: o.id,
+    visible: false,
+    animation: {
+      marker_id: markerID,
+      ...(o.animation?.visible ? { clear: ["visible"] } : {}),
+      set: scene.timeline.markers.map((m) => ({ path: "visible", frame: m.frame, value: m.id === markerID })),
     },
-  ]);
+  }]);
+}
+
+export function onlyInShotEdit(scene: Scene, ids: readonly string[], markerID: string): ShotEdit {
+  return {
+    markerID,
+    kind: "only_in_shot",
+    entries: scene.objects.filter((o) => ids.includes(o.id)).map((o) => ({
+      id: o.id, path: "visible", before: o.visible, value: true,
+    })),
+  };
 }
 
 // --- the editor's edits (design「编辑分流」) ------------------------------
@@ -317,11 +366,15 @@ export type TimelineEdit = {
   baseline: PathValues;
 };
 
-const transformPaths = [
-  "transform.position",
-  "transform.rotation",
-  "transform.scale",
-];
+const transformFields = ["position", "rotation", "scale"] as const;
+const transformPaths = transformFields.map((field) => `transform.${field}`);
+
+function shotEntry(id: string, write: KeyWrite, object?: SceneObject): ShotEntry {
+  return {
+    id, ...write,
+    ...(object && transformPaths.includes(write.path) ? { baseTransform: object.transform } : {}),
+  };
+}
 
 /** Equal as stored values, numbers within float noise: a gizmo hands back what it did not move recomputed. */
 function same(a: unknown, b: unknown): boolean {
@@ -381,19 +434,17 @@ function written(shown: SceneObject, u: ObjectUpdate): Map<string, unknown> {
   const bones = poseWrites(u);
   const paths = new Set([...objectPaths(shown), ...bones.keys()]);
   for (const path of paths) {
-    if (!channelOf(path, shown.kind)) continue;
+    if (!objectSpec(shown, path)) continue;
     const [head, field] = path.split(".");
     const bone = bones.get(path);
-    const value =
-      head === "pose"
-        ? bone
-        : head === "transform"
-          ? u.transform?.[
-              field as keyof NonNullable<ObjectUpdate["transform"]>
-            ]
-          : head === "visible"
-            ? u.visible
-            : u.camera?.[field as keyof NonNullable<ObjectUpdate["camera"]>];
+    let value: unknown;
+    switch (head) {
+      case "pose": value = bone; break;
+      case "transform": value = u.transform?.[field as keyof SceneObject["transform"]]; break;
+      case "visible": value = u.visible; break;
+      case "light": value = u.light?.[field as keyof NonNullable<ObjectUpdate["light"]>]; break;
+      case "camera": value = u.camera?.[field as keyof NonNullable<ObjectUpdate["camera"]>]; break;
+    }
     if (value === undefined) continue;
     const shownValue = baseValue(shown, path);
     const now = bone ? storedBoneValue(path, bone) : value;
@@ -423,13 +474,12 @@ function withBase(
   }
   const bone = bonePath(path);
   if (bone) return withBaseBone(u, o, bone.key, bone.position, value);
-  const camera: Record<string, unknown> = { ...u.camera };
-  delete camera[field];
-  const { camera: _, ...rest } = u;
-  const keep = same(value, baseValue(o, path))
-    ? camera
-    : { ...camera, [field]: value };
-  return Object.keys(keep).length ? { ...rest, camera: keep } : rest;
+  const part = head === "light" ? "light" : "camera";
+  const fields: Record<string, unknown> = { ...u[part] };
+  delete fields[field];
+  const { [part]: _, ...rest } = u;
+  if (!same(value, baseValue(o, path))) fields[field] = value;
+  return Object.keys(fields).length ? { ...rest, [part]: fields } : rest;
 }
 
 /**
@@ -463,145 +513,374 @@ function withBaseBone(
   return Object.keys(pose).length ? { ...rest, pose } : rest;
 }
 
-/**
- * Routes the editor's ops by what the timeline says of each property they
- * write, against the stored scene. A property with a channel takes a key at
- * the frame with 自动关键帧 on, else the value waits unkeyed (no command). One
- * without a channel takes its first key (S1) with 自动关键帧 on and shots in
- * the scene; otherwise its base value changes in every shot, and the value
- * before is kept as the baseline for I. Everything else passes as it is.
- */
-export function routeEdit(
-  scene: Scene,
-  ops: readonly WireOp[],
-  t: TimelineEdit,
-): { ops: WireOp[]; unkeyed: PathValues; baseline: PathValues } {
+type Routed = { ops: WireOp[]; unkeyed: PathValues; baseline: PathValues; shotEdit?: ShotEdit };
+
+const editPaths = (id: string, unkeyed: PathValues, baseline: PathValues) =>
+  [...new Set([...Object.keys(unkeyed[id] ?? {}), ...Object.keys(baseline[id] ?? {})])];
+
+const withClear = (animation: AnimationPatch | undefined, paths: readonly string[]): AnimationPatch =>
+  ({ ...animation, clear: [...new Set([...(animation?.clear ?? []), ...paths])] });
+
+const writesPath = (animation: AnimationPatch | undefined, path: string) =>
+  animation?.clear?.includes(path) ||
+  animation?.delete?.some((key) => key.path === path) ||
+  animation?.set?.some((key) => key.path === path);
+
+/** Route property edits against the stored scene and the values shown at the current frame. */
+export function routeEdit(scene: Scene, ops: readonly WireOp[], t: TimelineEdit): Routed {
   const byID = new Map(scene.objects.map((o) => [o.id, o]));
   const markers = scene.timeline.markers;
+  const shot = markers.find((m) => m.frame === t.frame);
+  const entries: ShotEntry[] = [];
   let { unkeyed, baseline } = t;
   const out: WireOp[] = [];
+  const forget = (id: string, paths: readonly string[]) => {
+    unkeyed = without(unkeyed, id, paths);
+    baseline = without(baseline, id, paths);
+  };
+  const routeValue = (id: string, track: Track, value: unknown, set: Patch["set"], restore: (value: unknown) => void) => {
+    const { path, base, keys, sample } = track;
+    const keyed = keys.length > 0;
+    if (!keyed && !(t.autoKey && markers.length)) {
+      if (markers.length && baseline[id]?.[path] === undefined)
+        baseline = withValue(baseline, id, path, base);
+      return;
+    }
+    if (!t.autoKey) {
+      restore(base);
+      unkeyed = withValue(unkeyed, id, path, value);
+      return;
+    }
+    const before = keyed ? base : (baseline[id]?.[path] ?? base);
+    restore(before);
+    forget(id, [path]);
+    const entry = shotEntry(id, { path, value, before }, byID.get(id));
+    set.push(...keysFor(scene, t.frame, sample, keys, entry, shot));
+    if (shot) entries.push(entry);
+  };
+
   for (const op of ops) {
-    if (op.op !== "update_objects") {
+    if (op.op === "update_objects") {
+      const items: ObjectUpdate[] = [];
+      let afterObjects: SceneObject[] | undefined;
+      for (const u of op.updates) {
+        const o = byID.get(u.object_id);
+        if (!o) {
+          items.push(u);
+          continue;
+        }
+        const shown = withUnkeyed(evaluateObject(o, t.frame), unkeyed[o.id]);
+        let next = u;
+        const newType = u.light?.type;
+        const beforeLight = o.light;
+        const retyped = beforeLight && newType !== undefined && newType !== beforeLight.type;
+        if (retyped) {
+          if (!afterObjects) {
+            const transforms = new Map(op.updates.map((item) => [item.object_id, item.transform]));
+            afterObjects = scene.objects.map((object) => {
+              const transform = transforms.get(object.id);
+              return transform ? { ...object, transform } : object;
+            });
+          }
+          const beforeScale = worldAreaScale(scene.objects, o.id);
+          const afterScale = worldAreaScale(afterObjects, o.id);
+          const targetLight = mergeLight(beforeLight, { ...u.light, intensity: undefined }, beforeScale, afterScale)
+            ?? { ...beforeLight, type: newType };
+          const target = { ...o, light: targetLight };
+          const clear = incompatibleObjectChannels(target);
+          if (clear.length) next = { ...next, animation: withClear(next.animation, clear) };
+          forget(o.id, editPaths(o.id, unkeyed, baseline).filter((path) => !objectSpec(target, path)));
+          const path = "light.intensity";
+          const convert = (intensity: number) =>
+            convertedIntensity({ ...beforeLight, intensity }, { ...targetLight, intensity }, beforeScale, afterScale);
+          const track = o.animation?.[path];
+          if (track && !writesPath(u.animation, path)) {
+            const set = track.keys.map((key) => ({ ...key, path, value: convert(key.value as number) }));
+            next = { ...next, animation: animationSet(next.animation, set) };
+          }
+          if (!writesPath(u.animation, path) && u.light?.intensity !== undefined && shown.light) {
+            const shownScale = worldAreaScale(shownAt(scene, t.frame, unkeyed).objects, o.id);
+            const shownIntensity = mergeLight(shown.light, { ...u.light, intensity: undefined }, shownScale, shownScale)?.intensity;
+            if (same(u.light.intensity, shownIntensity))
+              next = { ...next, light: { ...u.light, intensity: targetLight.intensity } };
+          }
+          const draft = unkeyed[o.id]?.[path];
+          if (typeof draft === "number") unkeyed = withValue(unkeyed, o.id, path, convert(draft));
+          const previous = baseline[o.id]?.[path];
+          if (typeof previous === "number") baseline = withValue(baseline, o.id, path, convert(previous));
+        }
+        // Whole property updates can echo values evaluated from a channel.
+        const echoes = [...(u.transform ? transformPaths : []), ...poseWrites(u).keys()];
+        for (const part of ["light", "camera"] as const) {
+          if (part === "light" && retyped) continue;
+          for (const [field, value] of Object.entries(u[part] ?? {})) {
+            const path = `${part}.${field}`;
+            if (value !== undefined && objectSpec(o, path)) echoes.push(path);
+          }
+        }
+        for (const path of echoes)
+          if (o.animation?.[path] && !writesPath(u.animation, path))
+            next = withBase(next, o, path, baseValue(o, path));
+        const set: Patch["set"] = [];
+        for (const [path, value] of written(shown, u)) {
+          // Light type changes supply base settings, including unit conversion of intensity.
+          if ((retyped && path.startsWith("light.")) || writesPath(u.animation, path)) continue;
+          const spec = objectSpec(o, path);
+          if (!spec) continue;
+          routeValue(o.id, {
+            path, base: baseValue(o, path), keys: o.animation?.[path]?.keys ?? [], sample: spec.sample,
+          }, value, set, (before) => { next = withBase(next, o, path, before); });
+        }
+        if (set.length) next = { ...next, animation: animationSet(next.animation, set, shot) };
+        if (Object.keys(next).length > 1) items.push(next);
+      }
+      if (items.length) out.push({ ...op, updates: items });
+      continue;
+    }
+
+    if (op.op !== "set_environment" && op.op !== "set_render") {
       out.push(op);
       continue;
     }
-    const items: ObjectUpdate[] = [];
-    for (const u of op.updates) {
-      const o = byID.get(u.object_id);
-      if (!o) {
-        items.push(u);
-        continue;
-      }
-      const shown = withUnkeyed(evaluateObject(o, t.frame), unkeyed[o.id]);
-      // The transform is written whole: the parts with channels stay as stored.
-      let next = u;
-      if (u.transform)
-        for (const path of transformPaths)
-          if (o.animation?.[path])
-            next = withBase(next, o, path, baseValue(o, path));
-      // So are the bones with channels.
-      for (const path of poseWrites(u).keys())
-        if (o.animation?.[path])
-          next = withBase(next, o, path, baseValue(o, path));
-      const set: NonNullable<AnimationPatch["set"]> = [];
-      for (const [path, value] of written(shown, u)) {
-        const keyed = !!o.animation?.[path];
-        if (!keyed && !(t.autoKey && markers.length)) {
-          if (markers.length && baseline[o.id]?.[path] === undefined)
-            baseline = withValue(baseline, o.id, path, baseValue(o, path));
-          continue;
-        }
-        if (!t.autoKey) {
-          next = withBase(next, o, path, baseValue(o, path));
-          unkeyed = withValue(unkeyed, o.id, path, value);
-          continue;
-        }
-        if (keyed) {
-          next = withBase(next, o, path, baseValue(o, path));
-          unkeyed = without(unkeyed, o.id, [path]);
-        } else {
-          // S1; the base value goes back to the baseline, if any.
-          const before = baseline[o.id]?.[path] ?? baseValue(o, path);
-          next = withBase(next, o, path, before);
-          baseline = without(baseline, o.id, [path]);
-          for (const m of markers)
-            if (m.frame !== t.frame)
-              set.push({ path, frame: m.frame, value: before });
-        }
-        set.push({ path, frame: t.frame, value });
-      }
-      if (set.length)
-        next = {
-          ...next,
-          animation: {
-            ...next.animation,
-            set: [...(next.animation?.set ?? []), ...set],
-          },
-        };
-      if (Object.keys(next).length > 1) items.push(next);
+    const unit = op.op === "set_environment" ? "environment" : "render";
+    const shown = shownAt(scene, t.frame, unkeyed);
+    let next = op.op === "set_environment"
+      ? (op.environment ? { ...scene, environment: op.environment } : scene)
+      : (op.render ? { ...scene, render: { ...scene.render, ...op.render } } : scene);
+    let animation = op.animation;
+    if (op.op === "set_environment" && op.environment) {
+      const clear = incompatibleSceneChannels(next);
+      if (clear.length) animation = withClear(animation, clear);
+      forget(SCENE_TARGET, editPaths(SCENE_TARGET, unkeyed, baseline).filter((path) => !sceneChannelOf(path, next)));
     }
-    if (items.length) out.push({ ...op, updates: items });
+    const set: Patch["set"] = [];
+    const render: Record<string, unknown> = op.op === "set_render" ? { ...op.render } : {};
+    if (next !== scene) {
+      for (const path of sceneChannelPaths(next)) {
+        const spec = sceneChannelOf(path, scene);
+        if (spec?.unit !== unit || writesPath(op.animation, path)) continue;
+        const field = path.slice("render.".length);
+        if (op.op === "set_render" && !(field in render)) continue;
+        if (path.startsWith("environment.sky.") && next.environment.sky.kind !== scene.environment.sky.kind) continue;
+        const value = sceneBaseValue(next, path);
+        const base = sceneBaseValue(scene, path);
+        if (value === undefined) continue;
+        const restore = (before: unknown) => {
+          next = withSceneBaseValue(next, path, before);
+          if (unit !== "render") return;
+          if (same(before, base)) delete render[field];
+          else render[field] = before;
+        };
+        const keys = scene.animation?.[path]?.keys ?? [];
+        if (!same(value, sceneBaseValue(shown, path)))
+          routeValue(SCENE_TARGET, { path, base, keys, sample: spec.sample }, value, set, restore);
+        else if (!same(value, base)) restore(base);
+      }
+    }
+    if (set.length) animation = animationSet(animation, set, shot);
+    if (op.op === "set_environment") {
+      const environment = !sameValue(next.environment, scene.environment) ? next.environment : undefined;
+      if (environment || animation) out.push({ op: "set_environment", ...(environment ? { environment } : {}), ...(animation ? { animation } : {}) });
+    } else if (Object.keys(render).length || animation) {
+      out.push({ op: "set_render", ...(Object.keys(render).length ? { render } : {}), ...(animation ? { animation } : {}) });
+    }
   }
-  return { ops: out, unkeyed, baseline };
+  return {
+    ops: out, unkeyed, baseline,
+    ...(shot && entries.length ? { shotEdit: { markerID: shot.id, kind: "key", entries } } : {}),
+  };
 }
 
-/**
- * I at the frame on these objects: the paths given, else those changed here
- * (unkeyed or with a baseline), else the transform as Blender keys it. A
- * property with a channel takes its shown value at the frame; one without
- * its first key (firstKey), the other shots taking the baseline. adopted
- * says some other shot took the current value for want of a baseline
- * (「其他分镜也采用了这个值」).
- */
+/** I records the displayed values, restoring the baseline on newly keyed properties. */
 export function insertKeys(
   scene: Scene,
   ids: readonly string[],
   t: Omit<TimelineEdit, "autoKey">,
   paths?: readonly string[],
-): {
-  ops: WireOp[];
-  unkeyed: PathValues;
-  baseline: PathValues;
-  adopted: boolean;
-} {
+): Routed & { adopted: boolean } {
   let { unkeyed, baseline } = t;
   let adopted = false;
-  const updates: ObjectUpdate[] = [];
-  const others = scene.timeline.markers.some((m) => m.frame !== t.frame);
-  for (const id of ids) {
-    const o = scene.objects.find((x) => x.id === id);
-    if (!o) continue;
-    const changed = [
-      ...new Set([
-        ...Object.keys(unkeyed[id] ?? {}),
-        ...Object.keys(baseline[id] ?? {}),
-      ]),
-    ];
-    const keyed = (paths ?? (changed.length ? changed : transformPaths)).filter(
-      (p) => channelOf(p, o.kind),
-    );
-    const shown = withUnkeyed(evaluateObject(o, t.frame), unkeyed[id]);
-    const writes = keyed.map((path) => {
-      const before = baseline[id]?.[path];
-      if (!o.animation?.[path] && before === undefined && others)
-        adopted = true;
-      return {
-        path,
-        value: baseValue(shown, path),
-        before: before ?? baseValue(o, path),
-      };
-    });
-    for (const op of firstKey(scene, id, t.frame, writes))
-      if (op.op === "update_objects") updates.push(...op.updates);
+  const items: ObjectUpdate[] = [];
+  const settings: SceneSetting[] = [];
+  const entries: ShotEntry[] = [];
+  const shot = scene.timeline.markers.find((m) => m.frame === t.frame);
+  const others = !!shot && scene.timeline.markers.some((m) => m.frame !== t.frame);
+
+  const record = (id: string, track: Track, value: unknown, object?: SceneObject): ShotEntry => {
+    const before = baseline[id]?.[track.path];
+    if (!track.keys.length && before === undefined && others) adopted = true;
+    const entry = shotEntry(id, { path: track.path, value, before: before ?? track.base }, object);
+    if (shot) entries.push(entry);
+    return entry;
+  };
+  for (const id of new Set(ids)) {
+    const changed = editPaths(id, unkeyed, baseline);
+    const keyed: string[] = [];
+    if (id === SCENE_TARGET) {
+      let base = scene;
+      const shown = shownAt(scene, t.frame, unkeyed);
+      let render: Partial<Scene["render"]> = {};
+      for (const unit of sceneUnits) {
+        const set: Patch["set"] = [];
+        for (const path of new Set(paths ?? (changed.length ? changed : sceneChannelPaths(scene)))) {
+          const spec = sceneChannelOf(path, scene);
+          if (spec?.unit !== unit) continue;
+          const keys = scene.animation?.[path]?.keys ?? [];
+          const value = sceneBaseValue(shown, path);
+          if (value === undefined) continue;
+          const track = { path, keys, base: sceneBaseValue(scene, path), sample: spec.sample };
+          const entry = record(id, track, value);
+          set.push(...keysFor(scene, t.frame, spec.sample, keys, entry, shot));
+          if (!keys.length && !sameValue(entry.before, track.base)) {
+            base = withSceneBaseValue(base, path, entry.before);
+            if (unit === "render") render = { ...render, ...renderField(base, path) };
+          }
+          keyed.push(path);
+        }
+        if (!set.length) continue;
+        const animation = animationSet(undefined, set, shot);
+        if (unit === "environment") {
+          settings.push({ op: "set_environment", animation, ...(base.environment !== scene.environment ? { environment: base.environment } : {}) });
+        } else {
+          settings.push({ op: "set_render", animation, ...(Object.keys(render).length ? { render } : {}) });
+        }
+      }
+    } else {
+      const o = scene.objects.find((x) => x.id === id);
+      if (!o) continue;
+      const shown = withUnkeyed(evaluateObject(o, t.frame), unkeyed[id]);
+      const writes: KeyWrite[] = [];
+      for (const path of new Set(paths ?? (changed.length ? changed : transformPaths))) {
+        const spec = objectSpec(o, path);
+        const value = baseValue(shown, path);
+        if (!spec || value === undefined) continue;
+        writes.push(record(id, {
+          path, keys: o.animation?.[path]?.keys ?? [], base: baseValue(o, path), sample: spec.sample,
+        }, value, o));
+        keyed.push(path);
+      }
+      const item = keyObject(scene, o, t.frame, writes, shot);
+      if (item) items.push(item);
+    }
     unkeyed = without(unkeyed, id, keyed);
     baseline = without(baseline, id, keyed);
   }
   return {
-    ops: updates.length ? [{ op: "update_objects", updates }] : [],
-    unkeyed,
-    baseline,
-    adopted,
+    ops: [...updates(items), ...settings], unkeyed, baseline, adopted,
+    ...(shot && entries.length ? { shotEdit: { markerID: shot.id, kind: "key", entries } } : {}),
   };
+}
+
+export function resolveKeyTargets(
+  scene: Scene,
+  selected: readonly string[],
+  propertiesTab: "object" | SceneUnit,
+  unkeyed: PathValues,
+  baseline: PathValues,
+): { ids: string[]; paths?: string[] } | null {
+  const changed = editPaths(SCENE_TARGET, unkeyed, baseline);
+  if (propertiesTab === "object") {
+    if (selected.length) return { ids: [...selected] };
+    return changed.length ? { ids: [SCENE_TARGET], paths: changed } : null;
+  }
+  const paths = changed.filter((p) => sceneChannelUnit(p) === propertiesTab);
+  if (paths.length) return { ids: [SCENE_TARGET], paths };
+  if (propertiesTab === "environment") {
+    return { ids: [SCENE_TARGET], paths: sceneChannelPaths(scene).filter((p) => sceneChannelUnit(p) === "environment") };
+  }
+  const exposure = scene.environment.sky.kind !== "physical" ? "render.exposure_ev"
+    : scene.render.exposure_mode === "manual" ? "render.exposure_ev100" : "render.exposure_compensation";
+  return { ids: [SCENE_TARGET], paths: [exposure] };
+}
+
+/** Rebuild the guarded keys from the fresh timeline while keeping unrelated writes. */
+export function rebaseShotEdit(
+  scene: Scene,
+  intent: Intent,
+  options?: { latestBaseUnits?: ReadonlySet<string> },
+): Intent | null {
+  const edit = intent.shotEdit;
+  if (!edit) return null;
+  const shot = scene.timeline.markers.find((m) => m.id === edit.markerID);
+  if (!shot) return null;
+  const updatedEntries = new Map<ShotEntry, ShotEntry>();
+  const rebuild = (id: string, animation: AnimationPatch, unit?: SceneUnit, o?: SceneObject) => {
+    const paths = new Set(animation.set?.map((k) => k.path));
+    const entries = edit.entries.filter((e) => e.id === id && paths.has(e.path) && (!unit || sceneChannelUnit(e.path) === unit));
+    if (!entries.length) return undefined;
+    const rebuilt = new Set(entries.map((e) => e.path));
+    const set = (animation.set ?? []).filter((key) => !rebuilt.has(key.path));
+    const latestPaths: string[] = [];
+    let baseTransform: SceneTransform | undefined;
+    for (const entry of entries) {
+      const { path } = entry;
+      const spec = o ? objectSpec(o, path) : sceneChannelOf(path, scene);
+      if (!spec) return undefined;
+      const keys = (o ? o.animation : scene.animation)?.[path]?.keys ?? [];
+      const entryUnit = o ? channelUnit(id, path) : sceneChannelUnit(path);
+      let updated = entry;
+      if (entryUnit && options?.latestBaseUnits?.has(entryUnit)) {
+        updated = { ...entry, before: o ? baseValue(o, path) : sceneBaseValue(scene, path) };
+        if (o && entry.baseTransform) {
+          baseTransform ??= entry.baseTransform;
+          updated.baseTransform = o.transform;
+        }
+        updatedEntries.set(entry, updated);
+        latestPaths.push(path);
+      }
+      set.push(...keysFor(scene, shot.frame, spec.sample, keys, updated, shot));
+    }
+    return { animation: { ...animation, set, marker_id: shot.id }, latestPaths, baseTransform };
+  };
+
+  const ops: WireOp[] = [];
+  for (const op of intent.ops) {
+    if (op.op === "update_objects") {
+      const items: ObjectUpdate[] = [];
+      for (const u of op.updates) {
+        if (u.animation?.marker_id !== shot.id) {
+          items.push(u);
+          continue;
+        }
+        if (edit.kind === "only_in_shot") {
+          const [write] = onlyInShot(scene, u.object_id, shot.id);
+          if (write?.op !== "update_objects") return null;
+          items.push(...write.updates);
+          continue;
+        }
+        const o = scene.objects.find((x) => x.id === u.object_id);
+        const rebuilt = o && rebuild(u.object_id, u.animation, undefined, o);
+        if (!rebuilt) return null;
+        let next = u;
+        if (u.transform && rebuilt.baseTransform) {
+          const transform = { ...u.transform };
+          // The wire field is a full transform. Refresh sibling fields it only echoed.
+          for (const field of transformFields)
+            if (same(transform[field], rebuilt.baseTransform[field])) transform[field] = o.transform[field];
+          next = { ...next, transform };
+        }
+        for (const path of rebuilt.latestPaths) next = withBase(next, o, path, baseValue(o, path));
+        items.push({ ...next, animation: rebuilt.animation });
+      }
+      ops.push({ ...op, updates: items });
+    } else if ((op.op === "set_environment" || op.op === "set_render") && op.animation?.marker_id === shot.id) {
+      const rebuilt = rebuild(SCENE_TARGET, op.animation, op.op === "set_environment" ? "environment" : "render");
+      if (!rebuilt) return null;
+      const { animation, latestPaths } = rebuilt;
+      if (!latestPaths.length) {
+        ops.push({ ...op, animation });
+      } else if (op.op === "set_environment") {
+        ops.push({ op: "set_environment", animation });
+      } else {
+        const render = { ...op.render };
+        for (const path of latestPaths) delete render[path.slice("render.".length) as keyof typeof render];
+        ops.push({ op: "set_render", animation, ...(Object.keys(render).length ? { render } : {}) });
+      }
+    } else {
+      ops.push(op);
+    }
+  }
+  return { ...intent, ops, shotEdit: { ...edit, entries: edit.entries.map((entry) => updatedEntries.get(entry) ?? entry) } };
 }
 
 /**
@@ -616,28 +895,23 @@ export function pruneEdits(
   baseline: PathValues,
 ): { unkeyed: PathValues; baseline: PathValues } {
   const byID = new Map(scene.objects.map((o) => [o.id, o]));
-  const prune = (
-    values: PathValues,
-    gone: (o: SceneObject, path: string, value: unknown) => boolean,
-  ) => {
+  const prune = (values: PathValues, isBaseline: boolean) => {
     let out = values;
     for (const [id, paths] of Object.entries(values)) {
       const o = byID.get(id);
-      const drop = Object.entries(paths)
-        .filter(([path, value]) => !o || gone(o, path, value))
-        .map(([path]) => path);
+      const animation = id === SCENE_TARGET ? scene.animation : o?.animation;
+      const drop = Object.entries(paths).filter(([path, value]) => {
+        const spec = id === SCENE_TARGET ? sceneChannelOf(path, scene) : o && objectSpec(o, path);
+        if (!spec) return true;
+        const keyed = !!animation?.[path];
+        const base = o ? baseValue(o, path) : sceneBaseValue(scene, path);
+        return isBaseline ? keyed || same(base, value) : !keyed;
+      }).map(([path]) => path);
       if (drop.length) out = without(out, id, drop);
     }
     return out;
   };
-  return {
-    unkeyed: prune(unkeyed, (o, path) => !o.animation?.[path]),
-    baseline: prune(
-      baseline,
-      (o, path, value) =>
-        !!o.animation?.[path] || same(baseValue(o, path), value),
-    ),
-  };
+  return { unkeyed: prune(unkeyed, false), baseline: prune(baseline, true) };
 }
 
 /**
@@ -651,6 +925,10 @@ export function forgetUnits(
 ): PathValues {
   let out = values;
   for (const u of units) {
+    if (u === "environment" || u === "render") {
+      out = without(out, SCENE_TARGET, Object.keys(out[SCENE_TARGET] ?? {}).filter((p) => sceneChannelUnit(p) === u));
+      continue;
+    }
     const unit = objectOfUnit(u);
     const paths = unit && out[unit.id];
     if (paths)
@@ -672,32 +950,47 @@ export function keyStateOf(
   frame: number,
   unkeyed: PathValues,
 ): KeyState | undefined {
-  if (unkeyed[o.id]?.[path] !== undefined) return "changed";
-  const ch = o.animation?.[path];
+  return channelKeyState(o.id, o.animation, path, frame, unkeyed);
+}
+
+export function sceneKeyStateOf(scene: Scene, path: string, frame: number, unkeyed: PathValues): KeyState | undefined {
+  return channelKeyState(SCENE_TARGET, scene.animation, path, frame, unkeyed);
+}
+
+function channelKeyState(
+  id: string,
+  animation: Scene["animation"],
+  path: string,
+  frame: number,
+  unkeyed: PathValues,
+): KeyState | undefined {
+  if (unkeyed[id]?.[path] !== undefined) return "changed";
+  const ch = animation?.[path];
   if (!ch) return undefined;
   return ch.keys.some((k) => k.frame === frame) ? "key" : "animated";
 }
 
-/**
- * Alt+I off the shots: each channel's key at frame goes (of paths, when
- * given: pose mode's bones); a channel left without keys goes with it. A
- * shot's keys stay (P8): null says so, for 「清除动画」 instead.
- */
+/** Alt+I removes direct keys at any frame. An empty track disappears. */
 export function deleteKeysAt(
   scene: Scene,
   ids: readonly string[],
   frame: number,
   paths?: readonly string[],
-): SceneOperation[] | null {
-  if (scene.timeline.markers.some((m) => m.frame === frame)) return null;
-  const items: ObjectUpdate[] = [];
-  for (const id of ids) {
-    const o = scene.objects.find((x) => x.id === id);
-    const del = Object.entries(o?.animation ?? {})
+): SceneOperation[] {
+  const deletions = (animation: Scene["animation"]) =>
+    Object.entries(animation ?? {})
       .filter(([path, ch]) => (!paths || paths.includes(path)) && ch.keys.some((k) => k.frame === frame))
       .map(([path]) => ({ path, frame }));
-    if (o && del.length)
-      items.push({ object_id: o.id, animation: { delete: del } });
-  }
-  return updates(items);
+
+  const objectOps = updates(scene.objects.flatMap((o) => {
+    if (!ids.includes(o.id)) return [];
+    const del = deletions(o.animation);
+    return del.length ? [{ object_id: o.id, animation: { delete: del } }] : [];
+  }));
+  if (!ids.includes(SCENE_TARGET)) return objectOps;
+  const del = deletions(scene.animation);
+  return [...objectOps, ...sceneUnits.flatMap((unit) => {
+    const keys = del.filter(({ path }) => sceneChannelUnit(path) === unit);
+    return keys.length ? [sceneSetting(unit, { delete: keys })] : [];
+  })];
 }

@@ -53,15 +53,22 @@ type Scene struct {
 	Render      Render      `json:"render"`
 	// Timeline holds the shots (data: 场景时间线). Decoding fills it in, so a
 	// decoded scene always has one; EvaluateAt leaves it out.
-	Timeline *Timeline `json:"timeline,omitempty"`
-	Objects  []Object  `json:"objects"`
+	Timeline  *Timeline          `json:"timeline,omitempty"`
+	Animation map[string]Channel `json:"animation,omitempty"`
+	Objects   []Object           `json:"objects"`
 }
 
-// Timeline is the scene's shot markers, sorted by frame. fps only spaces the
-// timeline panel's ruler until playback exists.
+// Timeline holds shot markers in frame order and an optional playback range.
 type Timeline struct {
-	FPS     int      `json:"fps"`
-	Markers []Marker `json:"markers"`
+	FPS     int         `json:"fps"`
+	Markers []Marker    `json:"markers"`
+	Range   *FrameRange `json:"range,omitempty"`
+}
+
+// FrameRange is the start and end of the playback loop in frames.
+type FrameRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
 }
 
 // Marker is a shot: a frame the scene is evaluated at and the camera it is
@@ -180,10 +187,11 @@ type Render struct {
 // persistedScene and persistedRender omit transparent_background when false so
 // snapshots with transparent background disabled stay forward-compatible in DB.
 type persistedScene struct {
-	Environment Environment     `json:"environment"`
-	Render      persistedRender `json:"render"`
-	Timeline    *Timeline       `json:"timeline,omitempty"`
-	Objects     []Object        `json:"objects"`
+	Environment Environment        `json:"environment"`
+	Render      persistedRender    `json:"render"`
+	Timeline    *Timeline          `json:"timeline,omitempty"`
+	Animation   map[string]Channel `json:"animation,omitempty"`
+	Objects     []Object           `json:"objects"`
 }
 
 type persistedRender struct {
@@ -487,6 +495,7 @@ func decodeScene(p creativecontent.Payload) (Scene, error) {
 		return Scene{}, fmt.Errorf("%w: %w", ErrUnreadable, err)
 	}
 	completeTimeline(&s)
+	completeSceneAnimationInterps(&s)
 	for i := range s.Objects {
 		canonicalNumbers(&s.Objects[i])
 		completeAnimationInterps(&s.Objects[i])
@@ -526,10 +535,14 @@ func encodeScene(s Scene) (creativedocument.Snapshot, error) {
 	if s.Objects == nil {
 		s.Objects = []Object{}
 	}
+	if len(s.Animation) == 0 {
+		s.Animation = nil
+	}
 	raw, err := json.Marshal(persistedScene{
 		Environment: s.Environment,
 		Render:      persistedRender(s.Render),
 		Timeline:    s.Timeline,
+		Animation:   s.Animation,
 		Objects:     s.Objects,
 	})
 	if err != nil {
@@ -744,35 +757,18 @@ func Validate(s Scene) error {
 	if err := validateEnvironment(s.Environment); err != nil {
 		return err
 	}
-	if s.Render.Mode != "clay" && s.Render.Mode != "lit" {
-		return invalid("渲染模式须为 clay 或 lit")
-	}
-	if !in(s.Render.ExposureEV, -maxExposureEV, maxExposureEV) {
-		return invalid("曝光补偿须在 −%d…%d 档之间", maxExposureEV, maxExposureEV)
-	}
-	if s.Render.Engine != EngineWorkbench && s.Render.Engine != EngineRealtimeGI {
-		if s.Render.Engine == "path_tracing" {
-			return invalid("渲染器 engine 还不能选路径追踪（path_tracing），可选 workbench 或 realtime_gi")
-		}
-		return invalid("渲染器 engine 须为 workbench 或 realtime_gi")
-	}
-	if !slices.Contains(resolutions, s.Render.Resolution) {
-		return invalid("输出分辨率 resolution 须为 1k、2k、4k 或 8k")
-	}
-	if !in(s.Render.ExposureEV100, minExposureEV100, maxExposureEV100) {
-		return invalid("默认曝光 exposure_ev100 须在 %d…%d 之间", minExposureEV100, maxExposureEV100)
-	}
-	if s.Render.ExposureMode != ExposureAmbient && s.Render.ExposureMode != ExposureManual {
-		return invalid("默认摄像机的曝光模式 exposure_mode 须为 ambient 或 manual")
-	}
-	if !in(s.Render.ExposureCompensation, -maxExposureCompensation, maxExposureCompensation) {
-		return invalid("默认摄像机的曝光补偿 exposure_compensation 须在 −%d…%d 档之间", maxExposureCompensation, maxExposureCompensation)
+	if err := validateRender(s.Render); err != nil {
+		return err
 	}
 	if err := validateTimeline(s.Timeline); err != nil {
 		return err
 	}
+	totalKeys, err := validateSceneAnimation(&s)
+	if err != nil {
+		return err
+	}
 	byID := make(map[string]*Object, len(s.Objects))
-	cameras, volumes, keys := 0, 0, 0
+	cameras, volumes := 0, 0
 	for i := range s.Objects {
 		o := &s.Objects[i]
 		if !objectIDPattern.MatchString(o.ID) {
@@ -789,7 +785,7 @@ func Validate(s Scene) error {
 		if err != nil {
 			return err
 		}
-		keys += n
+		totalKeys += n
 		switch o.Kind {
 		case KindCamera:
 			cameras++
@@ -803,8 +799,8 @@ func Validate(s Scene) error {
 	if volumes > maxVolumes {
 		return creativeops.Explain(creativedocument.ErrSizeLimit, "体积物件不能超过 %d 个", maxVolumes)
 	}
-	if keys > maxSceneKeys {
-		return &creativedocument.LimitError{Limit: maxSceneKeys, Message: fmt.Sprintf("一个场景的关键帧不能超过 %d 个，现有 %d 个", maxSceneKeys, keys)}
+	if totalKeys > maxSceneKeys {
+		return &creativedocument.LimitError{Limit: maxSceneKeys, Message: fmt.Sprintf("一个场景的关键帧不能超过 %d 个，现有 %d 个", maxSceneKeys, totalKeys)}
 	}
 	if n := len(modelRefs(s.Objects)); n > maxSceneModels {
 		return creativeops.Explain(creativedocument.ErrSizeLimit, "一个场景引用的模型不能超过 %d 个，现有 %d 个", maxSceneModels, n)
@@ -813,6 +809,34 @@ func Validate(s Scene) error {
 		return &creativedocument.LimitError{Limit: maxSceneImages, Message: fmt.Sprintf("一个场景引用的不同图片不能超过 %d 张，现有 %d 张", maxSceneImages, n)}
 	}
 	return validateTree(s.Objects, byID)
+}
+
+func validateRender(r Render) error {
+	if r.Mode != "clay" && r.Mode != "lit" {
+		return invalid("渲染模式须为 clay 或 lit")
+	}
+	if !in(r.ExposureEV, -maxExposureEV, maxExposureEV) {
+		return invalid("曝光补偿须在 −%d…%d 档之间", maxExposureEV, maxExposureEV)
+	}
+	if r.Engine != EngineWorkbench && r.Engine != EngineRealtimeGI {
+		if r.Engine == "path_tracing" {
+			return invalid("渲染器 engine 还不能选路径追踪（path_tracing），可选 workbench 或 realtime_gi")
+		}
+		return invalid("渲染器 engine 须为 workbench 或 realtime_gi")
+	}
+	if !slices.Contains(resolutions, r.Resolution) {
+		return invalid("输出分辨率 resolution 须为 1k、2k、4k 或 8k")
+	}
+	if !in(r.ExposureEV100, minExposureEV100, maxExposureEV100) {
+		return invalid("默认曝光 exposure_ev100 须在 %d…%d 之间", minExposureEV100, maxExposureEV100)
+	}
+	if r.ExposureMode != ExposureAmbient && r.ExposureMode != ExposureManual {
+		return invalid("默认摄像机的曝光模式 exposure_mode 须为 ambient 或 manual")
+	}
+	if !in(r.ExposureCompensation, -maxExposureCompensation, maxExposureCompensation) {
+		return invalid("默认摄像机的曝光补偿 exposure_compensation 须在 −%d…%d 档之间", maxExposureCompensation, maxExposureCompensation)
+	}
+	return nil
 }
 
 func validateEnvironment(e Environment) error {
@@ -904,6 +928,11 @@ func validateObject(o *Object) error {
 		return validateSlots(o.MaterialSlots)
 	case KindLight:
 		if o.Light == nil {
+			for _, path := range slices.Sorted(maps.Keys(o.Animation)) {
+				if spec := lookupChannel(path); spec != nil && len(spec.lightTypes) > 0 {
+					return fmt.Errorf("缺少 light，灯光类型未设置，无法使用通道 %s，请在同一次更新的 animation.clear 中清除该通道", path)
+				}
+			}
 			return errors.New("缺少 light")
 		}
 		return validateLight(*o.Light)
@@ -1146,27 +1175,31 @@ func mergeLight(cur Light, p lightPatch, before, after float64) (Light, error) {
 		return Light{}, err
 	}
 	if next.Type != cur.Type && p.Intensity == nil {
-		v := *next.Intensity
-		switch {
-		case cur.Type == "area" && (next.Type == "point" || next.Type == "spot"):
-			v *= emittingArea(cur, before)
-		case next.Type == "area" && (cur.Type == "point" || cur.Type == "spot"):
-			// A width or height out of range is refused by validateLight.
-			if a := emittingArea(next, after); a > 0 {
-				v /= a
-			}
-		}
-		v = math.Min(v, maxLightIntensity(next.Type))
+		v := convertLightIntensity(cur, next, before, after, *next.Intensity)
 		next.Intensity = &v
 	}
 	return next, nil
 }
 
-// convertsArea reports whether p changes cur's type to or from an area light
-// without writing intensity, the change mergeLight needs the object's area
-// scale for.
+// convertLightIntensity converts a retained base value or key to the new light
+// type's units and range. before and after are the world area scales.
+func convertLightIntensity(cur, next Light, before, after, v float64) float64 {
+	switch {
+	case cur.Type == "area" && (next.Type == "point" || next.Type == "spot"):
+		v *= emittingArea(cur, before)
+	case next.Type == "area" && (cur.Type == "point" || cur.Type == "spot"):
+		// A width or height out of range is refused by validateLight.
+		if a := emittingArea(next, after); a > 0 {
+			v /= a
+		}
+	}
+	return math.Min(v, maxLightIntensity(next.Type))
+}
+
+// convertsArea reports whether the base intensity or its keys may need the
+// world area scale when p changes the light's type.
 func convertsArea(cur Light, p lightPatch) bool {
-	return p.Type != nil && *p.Type != cur.Type && p.Intensity == nil && (cur.Type == "area" || *p.Type == "area")
+	return p.Type != nil && *p.Type != cur.Type && (cur.Type == "area" || *p.Type == "area")
 }
 
 // completeCamera fills every field c leaves out (L3); a missing exposure

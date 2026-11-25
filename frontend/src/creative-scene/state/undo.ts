@@ -6,6 +6,7 @@ import {
   type ProjectionPatch,
   type SceneState,
   unitChannels,
+  sceneUnitChannels,
 } from './apply.ts'
 import { applyIntent, changedUnits, removedUnits, type Intent } from './intents.ts'
 import { rebaseReparent, type ReparentOp } from '../grouping.ts'
@@ -47,6 +48,8 @@ function patchFor(from: SceneState, to: SceneState, units: string[]): Projection
   for (const u of units) {
     if (u === 'environment') patch.environment = to.scene.environment
     if (u === 'render') patch.render = to.scene.render
+    if (u === 'environment' || u === 'render')
+      patch.sceneChannels = { ...patch.sceneChannels, [u]: sceneUnitChannels(to.scene, u) }
     if (u === 'timeline') patch.timeline = to.scene.timeline
     const unit = objectOfUnit(u)
     if (!unit) continue

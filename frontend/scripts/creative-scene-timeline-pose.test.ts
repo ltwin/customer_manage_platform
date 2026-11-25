@@ -108,18 +108,9 @@ function scene(markers: Marker[], o: SceneObject = body()): SceneState {
   };
 }
 
-/** Applies ops and checks every channel is keyed at every shot (P8). */
 function write(s: SceneState, ops: SceneOperation[]): SceneState {
   assert.ok(ops.length, "the rule wrote nothing");
-  const next = applyOps(s, ops);
-  for (const o of next.scene.objects)
-    for (const [path, ch] of Object.entries(o.animation ?? {}))
-      for (const m of next.scene.timeline.markers)
-        assert.ok(
-          ch.keys.some((k) => k.frame === m.frame),
-          `${path} @${m.frame}`,
-        );
-  return next;
+  return applyOps(s, ops);
 }
 
 const poseAt = (s: SceneState, frame: number) =>
@@ -281,6 +272,8 @@ test("S3, S4 and S5 on a bone channel", () => {
   const back = write(cleared, firstKey(cleared.scene, her, one.frame, [
     { path: "pose.hips.position", value: [0, 0, 0], before: [0, -0.2, 0] },
   ]));
+  assert.deepEqual(poseAt(back, two.frame)?.hips?.position, [0, -0.2, 0]);
+  assert.deepEqual(poseAt(back, three.frame)?.hips?.position, [0, -0.2, 0]);
   const rest = write(back, clearChannel(back.scene, her, "pose.hips.position", one.frame));
   assert.equal(stored(rest.scene).pose, undefined);
 });

@@ -6,12 +6,16 @@ import { invalidateReads } from '../creative-canvas/editor/readCache.ts'
 
 export type SceneDocument = components['schemas']['CreativeSceneDocument']
 export type Scene = components['schemas']['CreativeScene']
+export type EvaluatedScene = Omit<Scene, 'timeline' | 'animation'>
 export type SceneObject = components['schemas']['CreativeSceneObject']
 export type SceneTransform = components['schemas']['CreativeSceneTransform']
+export type FrameRange = components['schemas']['CreativeSceneFrameRange']
+export type SceneAnimation = components['schemas']['CreativeSceneAnimation']
 export type Timeline = components['schemas']['CreativeSceneTimeline']
 export type Marker = components['schemas']['CreativeSceneMarker']
 export type Channel = components['schemas']['CreativeSceneChannel']
 export type Key = components['schemas']['CreativeSceneKey']
+export type KeyInterp = NonNullable<Key['interp']>
 export type AnimationPatch = components['schemas']['CreativeSceneAnimationPatch']
 export type SceneEnvironment = components['schemas']['CreativeSceneEnvironment']
 export type SceneRender = components['schemas']['CreativeSceneRender']

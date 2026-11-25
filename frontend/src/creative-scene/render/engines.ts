@@ -1,4 +1,4 @@
-import type { Scene, SceneRender } from '../api.ts'
+import type { EvaluatedScene, SceneRender } from '../api.ts'
 import { lightHasSize } from '../state/apply.ts'
 
 // The renderers' constants and pure functions (R2 design「模块职责与协作」):
@@ -69,7 +69,7 @@ export const WORKBENCH_FRAMES = 16
  * a sun (procedural or physical, whose sun always has one). Read off the document, so an export's time limit
  * (host/exportShots.ts) and its shooter (host/render.ts) agree.
  */
-export function softShadowsIn(scene: Scene): boolean {
+export function softShadowsIn(scene: EvaluatedScene): boolean {
   const sky = scene.environment.sky.kind
   if (sky === 'procedural' || sky === 'physical') return true
   return scene.objects.some((o) => {

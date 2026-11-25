@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { createRoot, extend } from '@react-three/fiber'
 import * as THREE from 'three'
-import { readScene, type Scene, type SceneDocument } from '../api.ts'
+import { readScene, type EvaluatedScene, type SceneDocument } from '../api.ts'
 import type { SceneModel } from '../models/cache.ts'
 import { drawnFrames, effectiveEngine, engineOf, PROBE_WARMUP, softShadowsIn, traceWaitMs, type ImageType, type Use } from '../render/engines.ts'
 import { frameExposure } from '../render/litLook.ts'
@@ -92,7 +92,7 @@ export type Shooter = {
    * world-space layer packs again what changed and the next picture waits
    * for it as the first did; each picture's probes start afresh anyway.
    */
-  setScene(scene: Scene): Promise<void>
+  setScene(scene: EvaluatedScene): Promise<void>
   close(): void
 }
 
@@ -119,7 +119,7 @@ export async function renderView(documentID: string, request: RenderRequest, rea
   }
 }
 
-export async function shoot(scene: Scene, models: Readonly<Record<string, SceneModel>>, framing: Framing): Promise<Blob> {
+export async function shoot(scene: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, framing: Framing): Promise<Blob> {
   const shooter = await openShooter(scene, models)
   try {
     const image = await shooter.shoot(framing, { kind: 'clay', type: 'image/jpeg' })
@@ -140,7 +140,7 @@ export const SCENE_IMAGES_FAILED = '场景贴图不可用'
  * The scene's images, held for a lit picture (C5c1 design「等图片就绪」): only
  * the lit look draws materials, so clay and line art never wait on them.
  */
-async function holdImages(scene: Scene): Promise<ImageHold> {
+async function holdImages(scene: EvaluatedScene): Promise<ImageHold> {
   try {
     return await loadSceneImages(scene)
   } catch (err) {
@@ -149,7 +149,7 @@ async function holdImages(scene: Scene): Promise<ImageHold> {
 }
 
 /** Mounts the scene on a hidden canvas in a look; every shot moves one camera. Throws TraceNotReady as setLook. */
-export async function openShooter(first: Scene, models: Readonly<Record<string, SceneModel>>, look: Look = 'clay'): Promise<Shooter> {
+export async function openShooter(first: EvaluatedScene, models: Readonly<Record<string, SceneModel>>, look: Look = 'clay'): Promise<Shooter> {
   let scene = first
   // The night sky's stars and moon map first (W3 design「资源与确定性」): a picture without them would not be the scene.
   await loadNightAssets(scene).catch((err: unknown) => {

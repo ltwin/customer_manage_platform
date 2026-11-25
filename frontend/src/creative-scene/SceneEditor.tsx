@@ -5,7 +5,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
 import { discardCandidate, uploadGenerated, type Upload } from '../creative-canvas/editor/media.ts'
 import { activityText, AgentActivity, editedObjects, highlightedObjects, jobPlaceholders } from './agentActivity.ts'
-import { exportScene, readScene, type Marker, type ObjectUpdate, type Scene, type SceneObject } from './api.ts'
+import { exportScene, readScene, type EvaluatedScene, type Marker, type ObjectUpdate, type Scene, type SceneObject } from './api.ts'
 import { builtins } from './builtins/catalog.ts'
 import { clearSceneContext, setSceneContext } from './context.ts'
 import { clearParent, dropRows, groupSelection, parentToActive, ungroupSelection, type DropPlace } from './grouping.ts'
@@ -87,8 +87,8 @@ import type { Placed } from './placement/snap.ts'
 import { selectShadowCasters } from './objects/shadowBudget.ts'
 import { newCameraExposure } from './world/exposure.ts'
 import { evaluateAt, withUnkeyedScene } from './timeline/evaluate.ts'
-import { channelLabel } from './timeline/channels.ts'
-import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insertKeys, keyStateOf, moveShot, nextShotFrame, onlyInShot, pruneEdits, removeShot, routeEdit, shotTitle } from './timeline/keys.ts'
+import { SCENE_TARGET, channelLabel, sceneChannelUnit } from './timeline/channels.ts'
+import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insertKeys, keyStateOf, moveShot, nextShotFrame, onlyInShot, onlyInShotEdit, pruneEdits, removeShot, resolveKeyTargets, routeEdit, shotTitle, type ShotEdit } from './timeline/keys.ts'
 import { TimelinePanel } from './timeline/TimelinePanel.tsx'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
@@ -600,7 +600,6 @@ export default function SceneEditor({
     if (!sc || !pm) return
     if (!pm.selected.length) return notify('先选中骨骼')
     const ops = deleteKeysAt(sc, [pm.objectID], ui.getState().frame, keyPaths(pm, () => false))
-    if (!ops) return notify('分镜帧上的关键帧不能单独删除：在属性栏右键选「清除动画」')
     if (!ops.length) return notify('选中的骨骼在当前帧没有关键帧')
     writeKeys(ops, '删除骨骼的关键帧')
   }
@@ -709,10 +708,10 @@ export default function SceneEditor({
   const edit = (ops: WireOp[], label: string, options?: Parameters<typeof session.edit>[2]) => {
     const view = session.state.view?.scene
     const t = ui.getState()
-    const routed = view ? routeEdit(view, ops, t) : { ops, unkeyed: t.unkeyed, baseline: t.baseline }
+    const routed = view ? routeEdit(view, ops, t) : { ops, unkeyed: t.unkeyed, baseline: t.baseline, shotEdit: undefined }
     if (routed.unkeyed !== t.unkeyed || routed.baseline !== t.baseline) ui.setState({ unkeyed: routed.unkeyed, baseline: routed.baseline })
     if (!routed.ops.length) return null
-    const out = session.edit(routed.ops, label, options)
+    const out = session.edit(routed.ops, label, { ...options, shotEdit: routed.shotEdit ?? options?.shotEdit })
     if (out) warnAgent(editedObjects(routed.ops))
     return out
   }
@@ -863,9 +862,9 @@ export default function SceneEditor({
   }
   // --- the timeline (design「前端」) ----------------------------------------
   /** Shot and key commands already say what to key: they skip the edit routing. */
-  const writeKeys = (ops: WireOp[], label: string) => {
+  const writeKeys = (ops: WireOp[], label: string, shotEdit?: ShotEdit) => {
     if (readOnly || !ops.length) return null
-    const out = session.edit(ops, label)
+    const out = session.edit(ops, label, { shotEdit })
     if (out) warnAgent(editedObjects(ops))
     return out
   }
@@ -915,21 +914,32 @@ export default function SceneEditor({
   /** I, or 插入关键帧 on one property: what the frame shows becomes a key there. */
   const insertKeysOn = (ids: string[], paths?: string[]) => {
     const sc = storedScene()
-    if (!sc) return
-    if (!ids.length) return notify('先选中物件')
+    if (!sc || !ids.length) return
     const t = ui.getState()
     const r = insertKeys(sc, ids, t, paths)
     ui.setState({ unkeyed: r.unkeyed, baseline: r.baseline })
-    if (writeKeys(r.ops, label('插入关键帧', ids)) && r.adopted) notify('其他分镜也采用了这个值')
+    const text = ids.includes(SCENE_TARGET) ? '插入关键帧' : label('插入关键帧', ids)
+    if (writeKeys(r.ops, text, r.shotEdit) && r.adopted) notify('其他分镜也采用了这个值')
   }
-  /** Alt+I: off the shots, the selected objects' keys at the frame go. */
+  const insertCurrentKeys = () => {
+    const sc = storedScene()
+    if (!sc) return
+    const t = ui.getState()
+    const targets = resolveKeyTargets(sc, t.selection.selected, t.propertiesTab, t.unkeyed, t.baseline)
+    if (!targets) return notify('先选中物件，或切到环境/渲染面板再按 I')
+    insertKeysOn(targets.ids, targets.paths)
+  }
+  /** Alt+I removes direct keys for the active properties tab at the current frame. */
   const deleteKeysHere = () => {
     const sc = storedScene()
     if (!sc) return
-    const ops = deleteKeysAt(sc, selected, ui.getState().frame)
-    if (!ops) return notify('分镜帧上的关键帧不能单独删除：在属性栏右键选「清除动画」')
-    if (!ops.length) return notify('选中的物件在当前帧没有关键帧')
-    writeKeys(ops, label('删除关键帧', selected))
+    const t = ui.getState()
+    const unit = t.propertiesTab
+    const ids = unit === 'object' ? t.selection.selected : [SCENE_TARGET]
+    const paths = unit === 'object' ? undefined : Object.keys(sc.animation ?? {}).filter((p) => sceneChannelUnit(p) === unit)
+    const ops = deleteKeysAt(sc, ids, t.frame, paths)
+    if (!ops.length) return notify(unit === 'object' ? '选中的物件在当前帧没有关键帧' : '当前面板在这一帧没有关键帧')
+    writeKeys(ops, unit === 'object' ? label('删除关键帧', ids) : '删除场景关键帧')
   }
   /** 清除动画: the property keeps what it shows now, in every shot. */
   const clearAnimation = (id: string, path: string) => {
@@ -944,7 +954,7 @@ export default function SceneEditor({
     if (!sc || !shot) return notify('先跳到一个分镜')
     const ops = selected.flatMap((id) => onlyInShot(sc, id, shot.id))
     const updates = ops.flatMap((op) => (op.op === 'update_objects' ? op.updates : []))
-    if (updates.length) writeKeys([{ op: 'update_objects', updates }], label('只在当前分镜显示', selected))
+    if (updates.length) writeKeys([{ op: 'update_objects', updates }], label('只在当前分镜显示', selected), onlyInShotEdit(sc, selected, shot.id))
   }
   const currentShot = s.view?.scene.timeline.markers.find((m) => m.frame === u.frame)
   const activeKeys = useMemo(() => [...new Set(Object.values(active?.animation ?? {}).flatMap((ch) => ch.keys.map((k) => k.frame)))].sort((a, b) => a - b), [active])
@@ -1459,7 +1469,7 @@ export default function SceneEditor({
         return notify('场景会自动保存，不需要手动保存')
       case 'insert-keyframe':
         if (u.poseMode) return editing && insertBoneKeys()
-        return editing && insertKeysOn(selected)
+        return editing && insertCurrentKeys()
       case 'delete-keyframe':
         if (u.poseMode) return editing && deleteBoneKeys()
         return editing && deleteKeysHere()
@@ -1496,8 +1506,11 @@ export default function SceneEditor({
     if (screenshotOpen) return
     // Keys never reach the canvas behind the editor, matched or not.
     e.stopPropagation()
-    if (typing(e.nativeEvent)) return
     const native = e.nativeEvent
+    // Range controls accept timeline shortcuts while retaining focus. Text fields keep their editing keys.
+    const sceneSlider = native.code === 'KeyI' && !native.isComposing && ui.getState().propertiesTab !== 'object'
+      && native.target instanceof HTMLInputElement && native.target.type === 'range'
+    if (typing(native) && !sceneSlider) return
     // While the wheel is open it takes the keys: Tab again or Esc closes it, the rest do nothing.
     if (ui.getState().wheel.phase !== 'closed') {
       e.preventDefault()
@@ -1514,7 +1527,16 @@ export default function SceneEditor({
       e.preventDefault()
       return
     }
-    handleKey(native, context, mac, run)
+    handleKey(sceneSlider ? {
+      code: native.code,
+      metaKey: native.metaKey,
+      ctrlKey: native.ctrlKey,
+      shiftKey: native.shiftKey,
+      altKey: native.altKey,
+      repeat: native.repeat,
+      preventDefault: () => e.preventDefault(),
+      stopPropagation: () => e.stopPropagation(),
+    } : native, context, mac, run)
   }
   const onKeyUp = (e: ReactKeyboardEvent) => {
     if (screenshotOpen) return
@@ -1533,6 +1555,12 @@ export default function SceneEditor({
   const onPointerDown = (e: ReactPointerEvent) => {
     if (e.target instanceof HTMLCanvasElement) root.current?.focus({ preventScroll: true })
   }
+
+  const insertKeyMenuItem = (): MenuItem => ({
+    label: '插入关键帧',
+    shortcut: shortcutFor('insert-keyframe', mac),
+    run: () => run('insert-keyframe'),
+  })
 
   const menuItems = (menu: MenuKind, at?: { x: number; y: number }): MenuItem[] => {
     const none = !selected.length
@@ -1597,7 +1625,7 @@ export default function SceneEditor({
         { label: '设置父级', shortcut: k('parent'), disabled: active?.kind !== 'group' || selected.length < 2, run: () => run('parent') },
         { label: '清除父级', shortcut: k('clear-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id), run: () => run('clear-parent') },
         'separator',
-        { label: '插入关键帧', shortcut: k('insert-keyframe'), disabled: none, run: () => run('insert-keyframe') },
+        insertKeyMenuItem(),
         { label: '只在当前分镜显示', disabled: none || !currentShot, hint: currentShot ? undefined : '先在时间线上跳到一个分镜', run: onlyInCurrentShot },
         'separator',
         { label: '编辑代码', disabled: active?.kind !== 'model_instance' || isImported(modelOf(active ?? undefined)?.generator), hint: isImported(modelOf(active ?? undefined)?.generator) ? '导入的模型没有代码' : undefined, run: () => active && openCode({ kind: 'object', id: active.id }) },
@@ -1636,7 +1664,7 @@ export default function SceneEditor({
   }
 
   const contextItems = (objectID: string | null, at: { x: number; y: number }): MenuItem[] => {
-    if (!objectID) return menuItems('add', at)
+    if (!objectID) return [...menuItems('add', at), 'separator', insertKeyMenuItem()]
     // A disabled entry that says why stays: 「存入资产库」 explains what to wait for.
     return menuItems('object').filter((i) => i === 'separator' || 'section' in i || !i.disabled || !!i.hint)
   }
@@ -2137,7 +2165,7 @@ export default function SceneEditor({
             const lensText = bound && c ? `${Math.round(c.focal_mm ?? 50)}mm${c.depth_of_field && c.f_stop ? ` · f/${c.f_stop}` : ''}` : undefined
             return { id: m.id, title: shotTitle(all, m.id), bound, ...(lensText ? { lensText } : {}) }
           })}
-          unkeyed={Object.entries(u.unkeyed).flatMap(([id, paths]) => Object.keys(paths).map((p) => `「${byID.get(id)?.name || '物件'}」的${channelLabel(p)}`))}
+          unkeyed={Object.entries(u.unkeyed).flatMap(([id, paths]) => Object.keys(paths).map((p) => id === SCENE_TARGET ? `场景的${channelLabel(p)}` : `「${byID.get(id)?.name || '物件'}」的${channelLabel(p)}`))}
           display={display}
           resolution={shown?.render.resolution ?? '2k'}
           transparentBackground={shown?.render.transparent_background === true}
@@ -2240,7 +2268,7 @@ function RenamePopup({ x, y, name, onDone }: { x: number; y: number; name: strin
 }
 
 /** Where a camera focuses, as the export resolves it. */
-function focusOf(scene: Scene, id: string): number | undefined {
+function focusOf(scene: EvaluatedScene, id: string): number | undefined {
   const framing = cameraFraming(scene, id)
   return 'error' in framing ? undefined : framing.optics?.focusM
 }

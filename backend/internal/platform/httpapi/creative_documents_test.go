@@ -408,25 +408,32 @@ func TestCreativeSceneDocumentHTTP(t *testing.T) {
 		"operations": []any{map[string]any{"op": "update_objects", "updates": []any{map[string]any{"object_id": missing, "visible": false}}}}}), 400, "validation_failed")
 	want("command on another account's", post(other, base+"/commands", move("3")), 404, "not_found")
 
-	// P8: a keyed property must have a key at every shot's frame; the gaps come
-	// back as details.missing.
+	// A free key at frame 10 is valid even with a shot at frame 0.
+	const secondShot = "smk_000000000000000000002"
+	const keyedRevision = "4"
 	shots := map[string]any{"op": "set_timeline", "timeline": map[string]any{"markers": []any{
 		map[string]any{"id": "smk_000000000000000000001", "name": "", "frame": 0, "camera_object_id": ""},
-		map[string]any{"id": "smk_000000000000000000002", "name": "", "frame": 10, "camera_object_id": ""}}}}
-	keyed := map[string]any{"op": "update_objects", "updates": []any{map[string]any{"object_id": a, "animation": map[string]any{
-		"set": []any{map[string]any{"path": "transform.position", "frame": 10, "value": []float64{2, 0, -3}}}}}}}
-	w = post(token, base+"/commands", map[string]any{"expected": map[string]any{"timeline": "1", "object:" + a: "3"}, "operations": []any{shots, keyed}})
-	want("key missing at a shot", w, 400, "validation_failed")
-	var gaps struct {
-		Error struct {
-			Details struct {
-				Missing []map[string]any `json:"missing"`
-			} `json:"details"`
-		} `json:"error"`
+		map[string]any{"id": secondShot, "name": "", "frame": 10, "camera_object_id": ""}}}}
+	animation := map[string]any{"set": []any{map[string]any{"path": "transform.position", "frame": 10, "value": []float64{2, 0, -3}}}}
+	keyed := map[string]any{"op": "update_objects", "updates": []any{map[string]any{"object_id": a, "animation": animation}}}
+	want("free key at frame 10", post(token, base+"/commands", map[string]any{
+		"expected": map[string]any{"timeline": "1", "object:" + a: "3"}, "operations": []any{shots, keyed},
+	}), 200, "")
+
+	// A shot edit with a current placement revision still checks the timeline.
+	animation["marker_id"] = secondShot
+	w = post(token, base+"/commands", map[string]any{
+		"expected": map[string]any{"timeline": "1", "object:" + a: keyedRevision}, "operations": []any{keyed},
+	})
+	want("stale timeline for shot edit", w, 409, "creative_document_conflict")
+	var shotError docErr
+	if err := json.Unmarshal(w.Body.Bytes(), &shotError); err != nil || len(shotError.Error.Details.Conflicts) != 1 {
+		t.Fatalf("shot conflict details %s", w.Body.String())
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &gaps); err != nil || len(gaps.Error.Details.Missing) != 1 ||
-		gaps.Error.Details.Missing[0]["marker_id"] != "smk_000000000000000000001" || gaps.Error.Details.Missing[0]["frame"] != 0.0 {
-		t.Fatalf("missing details %s", w.Body.String())
+	conflict := shotError.Error.Details.Conflicts[0]
+	unit, current := conflict["unit"], conflict["current_rev"]
+	if unit == nil || *unit != "timeline" || current == nil || *current != keyedRevision {
+		t.Fatalf("shot conflict details %s", w.Body.String())
 	}
 
 	// A pose the model cannot take comes back as details.incompatible.
@@ -512,7 +519,7 @@ func TestCreativeSceneDocumentHTTP(t *testing.T) {
 	if v.TrashedAt == nil {
 		t.Fatalf("trashed read %s", w.Body.String())
 	}
-	want("command in trash", post(token, base+"/commands", move("3")), 409, "creative_state_conflict")
+	want("command in trash", post(token, base+"/commands", move(keyedRevision)), 409, "creative_state_conflict")
 	want("untrash", post(token, base+"/untrash", map[string]any{}), 200, "")
-	want("command after untrash", post(token, base+"/commands", move("3")), 200, "")
+	want("command after untrash", post(token, base+"/commands", move(keyedRevision)), 200, "")
 }

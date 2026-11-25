@@ -10,14 +10,6 @@ import (
 	"strings"
 )
 
-// Shots for the assistant (Epic design「助手写入规则」). edit_scene names a
-// shot and the tool layer writes every key S1–S6 need in the same batch, so
-// the scene command only checks them (P8), as it does for the editor. The
-// assistant says shot, as the photographer does; commands and data say
-// marker. Three operations exist only here and expand into set_timeline and
-// update_objects: add_shot (S2a, or S2b with copy_from), update_shot (S3)
-// and remove_shot (S4); an add_objects item may be only_in_shot (S6).
-
 // shotFrameStep is how far after the last shot a new one goes by default,
 // leaving frames between for animation later.
 const shotFrameStep = 10
@@ -46,24 +38,23 @@ var shotOps = []string{"add_shot", "update_shot", "remove_shot"}
 // expandShots turns the assistant's shot operations and its writes at shot
 // into scene commands, against s before the batch. It returns the ids of
 // the shots added.
-func expandShots(ops []json.RawMessage, s Scene, shot string) ([]json.RawMessage, []string, error) {
-	structural, keyed, cleared := false, shot != "", false
+func expandShots(ops []json.RawMessage, s, shown Scene, shot string) ([]json.RawMessage, []string, error) {
+	structural, scoped, animated := false, shot != "", false
 	byID := indexObjects(s.Objects)
 	for i, raw := range ops {
 		var head struct {
-			Op      string            `json:"op"`
-			Objects []json.RawMessage `json:"objects"`
-			Updates []json.RawMessage `json:"updates"`
-			Moves   []struct {
+			Op        string            `json:"op"`
+			Animation json.RawMessage   `json:"animation"`
+			Objects   []json.RawMessage `json:"objects"`
+			Updates   []json.RawMessage `json:"updates"`
+			Moves     []struct {
 				ObjectID string `json:"object_id"`
 			} `json:"moves"`
 		}
 		if json.Unmarshal(raw, &head) != nil {
 			continue // the scene command reports the shape
 		}
-		if slices.Contains(shotOps, head.Op) {
-			structural = true
-		}
+		structural = structural || slices.Contains(shotOps, head.Op)
 		// Keys are in the parent's space: under another parent every shot's
 		// position would jump.
 		for _, m := range head.Moves {
@@ -71,67 +62,97 @@ func expandShots(ops []json.RawMessage, s Scene, shot string) ([]json.RawMessage
 				return nil, nil, invalid("物件 %s 的位置、旋转或缩放按分镜记了关键帧，改挂会让各分镜里的位置跳变：先清除它的变换动画再改挂", m.ObjectID)
 			}
 		}
+		patches := []json.RawMessage{head.Animation}
 		for _, item := range slices.Concat(head.Objects, head.Updates) {
 			var fields map[string]json.RawMessage
 			if json.Unmarshal(item, &fields) != nil {
 				continue
 			}
-			// Clearing (S5) is the one animation write of the assistant's own.
-			if raw, ok := fields["animation"]; ok {
-				if head.Op != "update_objects" || !onlyClear(raw) {
-					return nil, nil, invalid("第 %d 个操作：animation 只能写 clear 清除动画；按分镜改属性用 shot，改分镜用 add_shot、update_shot、remove_shot", i+1)
+			for name, value := range fields {
+				if strings.EqualFold(name, "animation") {
+					patches = append(patches, value)
 				}
-				cleared = true
 			}
 			if _, ok := fields["only_in_shot"]; ok {
-				keyed = true
+				scoped = true
+			}
+		}
+		for _, raw := range patches {
+			if raw == nil {
+				continue
+			}
+			animated = true
+			if shot != "" {
+				return nil, nil, invalid("第 %d 个操作：animation 请不带 shot 单独提交", i+1)
+			}
+			if head.Op == "add_objects" {
+				return nil, nil, invalid("第 %d 个操作：新增物件后，用 update_objects 的 animation 写关键帧", i+1)
+			}
+			for name := range jsonFields(raw) {
+				if strings.EqualFold(name, "marker_id") {
+					return nil, nil, invalid("第 %d 个操作：自由关键帧不能携带 marker_id", i+1)
+				}
 			}
 		}
 	}
 	switch {
-	case cleared && (structural || shot != ""):
-		return nil, nil, invalid("清除动画改的是所有分镜共用的值，要单独提交：不带 shot，也不和 add_shot、update_shot、remove_shot 写在同一次修改里")
-	case structural && keyed:
-		return nil, nil, invalid("add_shot、update_shot、remove_shot 改分镜列表，要单独提交，不能和 shot 或 only_in_shot 写在同一次修改里")
-	case structural:
-		return expandShotList(ops, s)
+	case structural && (scoped || animated):
+		return nil, nil, invalid("add_shot、update_shot、remove_shot 改分镜列表，要单独提交，不能和 shot、only_in_shot 或 animation 写在同一次修改里")
 	case shot != "":
-		out, err := expandAtShot(ops, s, shot)
+		out, err := expandAtShot(ops, s, shown, shot)
 		return out, nil, err
 	}
-	return ops, nil, refuseKeyedBaseWrites(ops, s)
-}
-
-// onlyClear reports whether an animation write only clears channels.
-func onlyClear(raw json.RawMessage) bool {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return false
+	if err := refuseKeyedBaseWrites(ops, s); err != nil {
+		return nil, nil, err
 	}
-	_, ok := fields["clear"]
-	return ok && len(fields) == 1
+	if structural {
+		return expandShotList(ops, s)
+	}
+	return ops, nil, nil
 }
 
 // shotWork is the shot list and the channels as the shot operations of one
 // edit leave them, before they are written as commands.
 type shotWork struct {
-	scene    Scene
 	markers  []Marker
-	channels map[string]map[string][]Key // object id → path → keys
+	channels []shotChannel
 }
 
-func newShotWork(s Scene) *shotWork {
-	w := &shotWork{scene: s, markers: slices.Clone(s.Timeline.Markers), channels: map[string]map[string][]Key{}}
+type shotChannel struct {
+	target string // object ID or scene unit
+	spec   *channelSpec
+	base   json.RawMessage
+	before []Key
+	keys   []Key
+}
+
+func newShotWork(s Scene) (*shotWork, error) {
+	w := &shotWork{markers: slices.Clone(s.Timeline.Markers)}
 	for _, o := range s.Objects {
-		if len(o.Animation) == 0 {
-			continue
-		}
-		w.channels[o.ID] = map[string][]Key{}
-		for path, ch := range o.Animation {
-			w.channels[o.ID][path] = slices.Clone(ch.Keys)
+		for _, path := range slices.Sorted(maps.Keys(o.Animation)) {
+			spec := channelOf(path, o.Kind)
+			if spec == nil {
+				return nil, invalid("物件 %s 的 %s 不能打关键帧", o.ID, path)
+			}
+			base, err := baseValue(o, spec)
+			if err != nil {
+				return nil, err
+			}
+			keys := o.Animation[path].Keys
+			w.channels = append(w.channels, shotChannel{target: o.ID, spec: spec, base: base, before: keys, keys: slices.Clone(keys)})
 		}
 	}
-	return w
+	for _, path := range slices.Sorted(maps.Keys(s.Animation)) {
+		spec := lookupSceneChannel(path)
+		if spec == nil {
+			return nil, invalid("场景的 %s 不能打关键帧", path)
+		}
+		keys := s.Animation[path].Keys
+		w.channels = append(w.channels, shotChannel{
+			target: spec.unit, spec: spec, base: sceneBaseValue(s, spec), before: keys, keys: slices.Clone(keys),
+		})
+	}
+	return w, nil
 }
 
 func (w *shotWork) marker(id string) (int, error) {
@@ -152,28 +173,8 @@ func (w *shotWork) frameTaken(frame int, except string) error {
 	return nil
 }
 
-// eachChannel visits the channels in object and path order, so the keys
-// come out the same every time.
-func (w *shotWork) eachChannel(visit func(o Object, spec *channelSpec, keys *[]Key) error) error {
-	for _, o := range w.scene.Objects {
-		paths := w.channels[o.ID]
-		for _, path := range slices.Sorted(maps.Keys(paths)) {
-			keys := paths[path]
-			spec := channelOf(path, o.Kind)
-			if spec == nil {
-				continue
-			}
-			if err := visit(o, spec, &keys); err != nil {
-				return err
-			}
-			paths[path] = keys
-		}
-	}
-	return nil
-}
-
 func setKey(keys []Key, k Key) []Key {
-	i, found := slices.BinarySearchFunc(keys, k.Frame, func(x Key, f int) int { return x.Frame - f })
+	i, found := keyIndex(keys, k.Frame)
 	if found {
 		keys[i] = k
 		return keys
@@ -182,12 +183,16 @@ func setKey(keys []Key, k Key) []Key {
 }
 
 func deleteKey(keys []Key, frame int) ([]Key, Key, bool) {
-	i, found := slices.BinarySearchFunc(keys, frame, func(x Key, f int) int { return x.Frame - f })
+	i, found := keyIndex(keys, frame)
 	if !found {
 		return keys, Key{}, false
 	}
 	k := keys[i]
 	return slices.Delete(keys, i, i+1), k, true
+}
+
+func keyIndex(keys []Key, frame int) (int, bool) {
+	return slices.BinarySearchFunc(keys, frame, func(x Key, f int) int { return x.Frame - f })
 }
 
 func (w *shotWork) addShot(op addShotOp) (string, error) {
@@ -216,19 +221,26 @@ func (w *shotWork) addShot(op addShotOp) (string, error) {
 		}
 		from = w.markers[i].Frame
 	}
-	err := w.eachChannel(func(o Object, spec *channelSpec, keys *[]Key) error {
-		value, err := baseValue(o, spec)
+	for i := range w.channels {
+		ch := &w.channels[i]
+		value := ch.base
 		if from >= 0 {
-			value, err = sampledValue(spec, *keys, from)
+			var err error
+			value, err = evalChannel(ch.keys, ch.base, ch.spec, from)
+			if err != nil {
+				return "", err
+			}
 		}
+		keys, err := isolateShotKeys(ch.keys, ch.base, ch.spec, w.markers, frame, value)
 		if err != nil {
-			return err
+			return "", err
 		}
-		*keys = setKey(*keys, Key{Frame: frame, Value: value})
-		return nil
-	})
+		for _, k := range keys {
+			ch.keys = setKey(ch.keys, k)
+		}
+	}
 	w.markers = append(w.markers, Marker{ID: op.ID, Name: op.Name, Frame: frame, CameraObjectID: op.CameraObjectID})
-	return op.ID, err
+	return op.ID, nil
 }
 
 func (w *shotWork) updateShot(op updateShotOp) error {
@@ -249,18 +261,18 @@ func (w *shotWork) updateShot(op updateShotOp) error {
 	if err := w.frameTaken(*op.Frame, m.ID); err != nil {
 		return err
 	}
-	// S3: each channel's key at the shot moves with it.
+	// Move direct keys, leaving interpolated channels to sample at the new frame.
 	old, frame := m.Frame, *op.Frame
 	m.Frame = frame
-	return w.eachChannel(func(_ Object, _ *channelSpec, keys *[]Key) error {
-		var k Key
-		var found bool
-		if *keys, k, found = deleteKey(*keys, old); found {
+	for i := range w.channels {
+		ch := &w.channels[i]
+		keys, k, found := deleteKey(ch.keys, old)
+		if found {
 			k.Frame = frame
-			*keys = setKey(*keys, k)
+			ch.keys = setKey(keys, k)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (w *shotWork) removeShot(op removeShotOp) error {
@@ -271,33 +283,32 @@ func (w *shotWork) removeShot(op removeShotOp) error {
 	frame := w.markers[i].Frame
 	w.markers = slices.Delete(w.markers, i, i+1)
 	// S4: the keys at the shot go with it.
-	return w.eachChannel(func(_ Object, _ *channelSpec, keys *[]Key) error {
-		*keys, _, _ = deleteKey(*keys, frame)
-		return nil
-	})
+	for i := range w.channels {
+		ch := &w.channels[i]
+		ch.keys, _, _ = deleteKey(ch.keys, frame)
+	}
+	return nil
 }
 
-// patches are the animation writes that take each object's channels from
-// the scene's to the work's: keys gone are deleted, keys new or changed set.
+// patches collects the moved, added and deleted keys by object or scene unit.
 func (w *shotWork) patches() map[string]animationPatch {
 	out := map[string]animationPatch{}
-	for _, o := range w.scene.Objects {
-		var p animationPatch
-		for _, path := range slices.Sorted(maps.Keys(w.channels[o.ID])) {
-			was, now := o.Animation[path].Keys, w.channels[o.ID][path]
-			for _, k := range was {
-				if !slices.ContainsFunc(now, func(n Key) bool { return n.Frame == k.Frame }) {
-					p.Delete = append(p.Delete, keyFrame{Path: path, Frame: k.Frame})
-				}
+	for _, ch := range w.channels {
+		p := out[ch.target]
+		path := ch.spec.path
+		for _, k := range ch.before {
+			if _, found := keyIndex(ch.keys, k.Frame); !found {
+				p.Delete = append(p.Delete, keyFrame{Path: path, Frame: k.Frame})
 			}
-			for _, k := range now {
-				if !slices.ContainsFunc(was, func(x Key) bool { return x.Frame == k.Frame && bytes.Equal(x.Value, k.Value) && x.Interp == k.Interp }) {
-					p.Set = append(p.Set, keyWrite{Path: path, Frame: k.Frame, Value: k.Value, Interp: k.Interp})
-				}
+		}
+		for _, k := range ch.keys {
+			i, found := keyIndex(ch.before, k.Frame)
+			if !found || ch.before[i].Interp != k.Interp || !bytes.Equal(ch.before[i].Value, k.Value) {
+				p.Set = append(p.Set, keyWrite{Path: path, Frame: k.Frame, Value: k.Value, Interp: k.Interp})
 			}
 		}
 		if len(p.Delete) > 0 || len(p.Set) > 0 {
-			out[o.ID] = p
+			out[ch.target] = p
 		}
 	}
 	return out
@@ -307,7 +318,10 @@ func (w *shotWork) patches() map[string]animationPatch {
 // one set_timeline, where the first of them was, and the keys they moved,
 // merged into the batch's update_objects so each object unit is written once.
 func expandShotList(ops []json.RawMessage, s Scene) ([]json.RawMessage, []string, error) {
-	w := newShotWork(s)
+	w, err := newShotWork(s)
+	if err != nil {
+		return nil, nil, err
+	}
 	var added []string
 	out := make([]json.RawMessage, 0, len(ops)+1)
 	timelineAt := -1
@@ -353,7 +367,14 @@ func expandShotList(ops []json.RawMessage, s Scene) ([]json.RawMessage, []string
 		return nil, nil, err
 	}
 	out[timelineAt] = timeline
-	out, err = mergeAnimation(out, w.patches())
+	patches := w.patches()
+	for _, unit := range []string{unitEnvironment, unitRender} {
+		if p, ok := patches[unit]; ok {
+			out = mergeSceneAnimation(out, unit, p)
+			delete(patches, unit)
+		}
+	}
+	out, err = mergeAnimation(out, patches)
 	return out, added, err
 }
 
@@ -384,26 +405,25 @@ func mergeAnimation(ops []json.RawMessage, patches map[string]animationPatch) ([
 		}
 		return json.Unmarshal(raw, &head) == nil && head.Op == "update_objects"
 	})
-	op := map[string]any{"op": "update_objects", "updates": []any{}}
-	var items []map[string]any
+	op := map[string]json.RawMessage{"op": mustJSON("update_objects")}
+	var items []map[string]json.RawMessage
 	if at >= 0 {
-		var decoded struct {
-			Updates []map[string]any `json:"updates"`
-		}
-		if err := json.Unmarshal(ops[at], &decoded); err != nil {
+		if err := json.Unmarshal(ops[at], &op); err != nil {
 			return nil, err
 		}
-		items = decoded.Updates
+		if err := json.Unmarshal(op["updates"], &items); err != nil || len(items) == 0 || slices.ContainsFunc(items, func(it map[string]json.RawMessage) bool { return it == nil }) {
+			return nil, invalid("update_objects 的 updates 须为非空对象列表")
+		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(patches)) {
-		i := slices.IndexFunc(items, func(it map[string]any) bool { return it["object_id"] == id })
+		i := slices.IndexFunc(items, func(it map[string]json.RawMessage) bool { return jsonEqual(it["object_id"], mustJSON(id)) })
 		if i < 0 {
-			items = append(items, map[string]any{"object_id": id})
+			items = append(items, map[string]json.RawMessage{"object_id": mustJSON(id)})
 			i = len(items) - 1
 		}
-		items[i]["animation"] = patches[id]
+		items[i]["animation"] = mustJSON(patches[id])
 	}
-	op["updates"] = items
+	op["updates"] = mustJSON(items)
 	raw, err := json.Marshal(op)
 	if err != nil {
 		return nil, err
@@ -416,157 +436,390 @@ func mergeAnimation(ops []json.RawMessage, patches map[string]animationPatch) ([
 	return out, nil
 }
 
-// expandAtShot writes the batch's whitelisted fields into shot: a property
-// with a channel gets a key at the shot's frame, one without gets its first
-// channel (S1: the other shots keep the value from before, as does the
-// default state); a value the shot already shows is left alone. An
-// only_in_shot object is hidden everywhere but at the shot (S6).
-func expandAtShot(ops []json.RawMessage, s Scene, shot string) ([]json.RawMessage, error) {
+func mergeSceneAnimation(ops []json.RawMessage, unit string, patch animationPatch) []json.RawMessage {
+	kind := "set_" + unit
+	for i, raw := range ops {
+		var op map[string]json.RawMessage
+		if json.Unmarshal(raw, &op) == nil && jsonEqual(op["op"], mustJSON(kind)) {
+			op["animation"] = mustJSON(patch)
+			ops[i] = mustJSON(op)
+			return ops
+		}
+	}
+	return append(ops, mustJSON(map[string]any{"op": kind, "animation": patch}))
+}
+
+// expandAtShot rewrites scoped fields as animation patches against the locked
+// scene. Every surviving operation either writes isolated keys or adds a
+// shot-only object.
+func expandAtShot(ops []json.RawMessage, s, shown Scene, shot string) ([]json.RawMessage, error) {
 	mi := slices.IndexFunc(s.Timeline.Markers, func(m Marker) bool { return m.ID == shot })
 	if mi < 0 {
 		return nil, invalid("分镜 %s 不存在：read_scene 的 timeline 里列着现有的分镜", shot)
 	}
-	frame := s.Timeline.Markers[mi].Frame
-	shown := EvaluateAt(s, frame).Objects
+	target := s.Timeline.Markers[mi]
 	byID := indexObjects(s.Objects)
 	out := make([]json.RawMessage, 0, len(ops))
 	for _, raw := range ops {
-		var op map[string]json.RawMessage
-		var head struct {
-			Op string `json:"op"`
-		}
-		if json.Unmarshal(raw, &op) != nil || json.Unmarshal(raw, &head) != nil {
-			out = append(out, raw)
-			continue
-		}
-		key := map[string]string{"add_objects": "objects", "update_objects": "updates"}[head.Op]
-		var items []map[string]json.RawMessage
-		if key == "" || json.Unmarshal(op[key], &items) != nil {
-			out = append(out, raw)
-			continue
-		}
-		kept := items[:0]
-		for _, item := range items {
-			var err error
-			if head.Op == "add_objects" {
-				err = onlyInShot(item, s.Timeline.Markers, shot)
-			} else {
-				var u objectUpdate
-				_ = json.Unmarshal(mustJSON(item), &u)
-				if i, ok := byID[u.ObjectID]; ok {
-					err = keyAtShot(item, u, s.Objects[i], shown[i], s.Timeline.Markers, frame)
+		fields := jsonFields(raw)
+		var kind string
+		_ = json.Unmarshal(fields["op"], &kind)
+		switch kind {
+		case "add_objects", "update_objects":
+			key := "updates"
+			if kind == "add_objects" {
+				key = "objects"
+			}
+			var items []map[string]json.RawMessage
+			if json.Unmarshal(fields[key], &items) != nil || len(items) == 0 || len(items) > maxObjects {
+				return nil, invalid("%s 的 %s 须为非空对象列表，最多 %d 项", kind, key, maxObjects)
+			}
+			if len(fields) != 2 {
+				return nil, invalid("%s 只接受 op 和 %s", kind, key)
+			}
+			kept := items[:0]
+			seen := make(map[string]bool, len(items))
+			for _, item := range items {
+				if kind == "add_objects" {
+					if err := onlyInShot(item, s.Timeline.Markers, target); err != nil {
+						return nil, err
+					}
+					kept = append(kept, item)
+					continue
+				}
+				var id string
+				if json.Unmarshal(item["object_id"], &id) != nil || id == "" {
+					return nil, invalid("update_objects 的条目须有 object_id")
+				}
+				i, ok := byID[id]
+				if !ok {
+					return nil, invalid("物件 %s 不存在", id)
+				}
+				if seen[id] {
+					return nil, invalid("物件 %s 在 updates 中出现了两次", id)
+				}
+				seen[id] = true
+				patch, err := keyObjectAtShot(item, s.Objects[i], shown.Objects[i], s.Timeline.Markers, target)
+				if err != nil {
+					return nil, err
+				}
+				if len(patch.Set) > 0 {
+					kept = append(kept, map[string]json.RawMessage{"object_id": item["object_id"], "animation": mustJSON(patch)})
 				}
 			}
+			if len(kept) > 0 {
+				fields[key] = mustJSON(kept)
+				out = append(out, mustJSON(fields))
+			}
+		case "set_environment", "set_render":
+			unit := strings.TrimPrefix(kind, "set_")
+			if len(fields) != 2 || fields[unit] == nil {
+				return nil, invalid("%s 须填写 %s", kind, unit)
+			}
+			patch, err := keySettingsAtShot(fields[unit], s, shown, unit, target)
 			if err != nil {
 				return nil, err
 			}
-			if len(item) > 1 || head.Op == "add_objects" {
-				kept = append(kept, item)
+			if len(patch.Set) > 0 {
+				out = append(out, mustJSON(map[string]any{"op": kind, "animation": patch}))
 			}
+		default:
+			return nil, invalid("%s 不能按分镜修改，请不带 shot 单独提交", kind)
 		}
-		if len(kept) == 0 {
-			continue
-		}
-		op[key] = mustJSON(kept)
-		out = append(out, mustJSON(op))
 	}
 	return out, nil
 }
 
-// onlyInShot is S6 for one add_objects item.
-func onlyInShot(item map[string]json.RawMessage, markers []Marker, shot string) error {
-	raw, ok := item["only_in_shot"]
-	if !ok {
-		return nil
-	}
-	delete(item, "only_in_shot")
+func onlyInShot(item map[string]json.RawMessage, markers []Marker, target Marker) error {
 	var only bool
-	if json.Unmarshal(raw, &only) != nil {
+	if raw, ok := item["only_in_shot"]; ok && json.Unmarshal(raw, &only) != nil {
 		return invalid("only_in_shot 须为 true 或 false")
 	}
 	if !only {
-		return nil
+		return invalid("add_objects 未带 only_in_shot: true 是全局操作，影响全部分镜，请不带 shot 单独提交")
 	}
+	delete(item, "only_in_shot")
+	// A direct key moves with its shot, even when its value matches the previous key.
 	keys := make([]Key, 0, len(markers))
 	for _, m := range markers {
-		keys = append(keys, Key{Frame: m.Frame, Value: mustJSON(m.ID == shot), Interp: interpConstant})
+		keys = append(keys, Key{Frame: m.Frame, Value: mustJSON(m.ID == target.ID), Interp: interpConstant})
 	}
+	slices.SortFunc(keys, func(a, b Key) int { return a.Frame - b.Frame })
 	item["visible"] = mustJSON(false)
 	item["animation"] = mustJSON(map[string]Channel{"visible": {Keys: keys}})
 	return nil
 }
 
-// keyAtShot rewrites one update_objects item written at the shot at frame.
-// o is the object as stored, shown as the shot shows it.
-func keyAtShot(item map[string]json.RawMessage, u objectUpdate, o, shown Object, markers []Marker, frame int) error {
-	written := writtenChannels(u)
-	if len(written) == 0 {
-		return nil
+func globalShotField(path string) error {
+	return invalid("%s 是全局字段，影响全部分镜，请不带 shot 单独提交", path)
+}
+
+// collectShotFields records channel writes while checking all supplied global
+// fields against the stored values. Missing fields in a scoped edit stay put.
+func collectShotFields(input, stored map[string]json.RawMessage, prefix string, lookup func(string) *channelSpec, written map[string]json.RawMessage) error {
+	// Report a changed discriminator before fields specific to the new kind.
+	discriminator := ""
+	switch prefix {
+	case "environment.sky.":
+		discriminator = "kind"
+	case "light.":
+		discriminator = "type"
 	}
-	var p animationPatch
-	for _, path := range slices.Sorted(maps.Keys(written)) {
-		spec := channelOf(path, o.Kind)
-		if spec == nil {
-			continue // the scene command refuses what the object has not
+	if value, ok := input[discriminator]; discriminator != "" && ok && !jsonEqual(value, stored[discriminator]) {
+		return globalShotField(prefix + discriminator)
+	}
+	for _, name := range slices.Sorted(maps.Keys(input)) {
+		path := prefix + name
+		if strings.Contains(name, ".") {
+			return invalid("%s 字段名不合法", path)
 		}
-		value := written[path]
-		_, keyed := o.Animation[path]
-		now, err := baseValue(shown, spec)
-		if err != nil {
-			return err
-		}
-		if !keyed && jsonEqual(now, value) {
+		value, before := input[name], stored[name]
+		if lookup(path) != nil {
+			if bytes.Equal(value, []byte("null")) {
+				return invalid("%s 不能为 null", path)
+			}
+			written[path] = value
 			continue
 		}
-		if !keyed {
-			before, err := baseValue(o, spec)
-			if err != nil {
-				return err
-			}
-			for _, m := range markers {
-				if m.Frame != frame {
-					p.Set = append(p.Set, keyWrite{Path: path, Frame: m.Frame, Value: before})
+		switch path {
+		case "camera", "light", "volume", "environment.sky", "environment.ambient", "environment.fog", "environment.sky.night", "environment.sky.aerial_perspective":
+			fields, base := jsonFields(value), jsonFields(before)
+			if fields != nil && base != nil {
+				if err := collectShotFields(fields, base, path+".", lookup, written); err != nil {
+					return err
 				}
+				continue
 			}
 		}
-		p.Set = append(p.Set, keyWrite{Path: path, Frame: frame, Value: value})
-	}
-	// The written fields go into keys, never into the default state. A bone
-	// whose channels the object cannot have stays, for the command to refuse.
-	delete(item, "transform")
-	delete(item, "visible")
-	if u.Pose != nil {
-		var pose map[string]json.RawMessage
-		_ = json.Unmarshal(item["pose"], &pose)
-		for bone := range u.Pose {
-			if !slices.ContainsFunc(slices.Collect(maps.Keys(poseChannels(posePatch{bone: u.Pose[bone]}))), func(p string) bool { return channelOf(p, o.Kind) == nil }) {
-				delete(pose, bone)
-			}
+		if !jsonEqual(value, before) {
+			return globalShotField(path)
 		}
-		if len(pose) == 0 {
-			delete(item, "pose")
-		} else {
-			item["pose"] = mustJSON(pose)
-		}
-	}
-	if u.Camera != nil {
-		var cam map[string]json.RawMessage
-		_ = json.Unmarshal(item["camera"], &cam)
-		for path := range written {
-			if field, ok := strings.CutPrefix(path, "camera."); ok {
-				delete(cam, field)
-			}
-		}
-		if len(cam) == 0 {
-			delete(item, "camera")
-		} else {
-			item["camera"] = mustJSON(cam)
-		}
-	}
-	if len(p.Set) > 0 {
-		item["animation"] = mustJSON(p)
 	}
 	return nil
+}
+
+func jsonFields(raw json.RawMessage) map[string]json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	return fields
+}
+
+func keyObjectAtShot(item map[string]json.RawMessage, stored, shown Object, markers []Marker, target Marker) (animationPatch, error) {
+	var patch animationPatch
+	written := make(map[string]json.RawMessage)
+	fields := maps.Clone(item)
+	delete(fields, "object_id")
+	// The assistant can supply just one transform component. prepareAgentObjects
+	// has already checked its shape and resolved yaw, and look_at is now rotation.
+	for name, value := range jsonFields(fields["transform"]) {
+		written["transform."+name] = value
+	}
+	delete(fields, "transform")
+
+	if raw, ok := fields["pose"]; ok {
+		var pose posePatch
+		if err := decodeInput(raw, &pose); err != nil {
+			return patch, err
+		}
+		if err := checkPosePatch(pose, "pose"); err != nil {
+			return patch, err
+		}
+		maps.Copy(written, poseChannels(pose))
+		delete(fields, "pose")
+	}
+	if raw, ok := fields["primitive"]; ok {
+		if err := checkShotPrimitive(raw, stored); err != nil {
+			return patch, err
+		}
+		delete(fields, "primitive")
+	}
+	if raw, ok := fields["material_slots"]; ok {
+		// resolveSlots has already merged the supplied slots with storage.
+		slots := stored.MaterialSlots
+		if slots == nil {
+			slots = map[string]MaterialSlot{}
+		}
+		if !jsonEqual(raw, mustJSON(slots)) {
+			return patch, globalShotField("material_slots")
+		}
+		delete(fields, "material_slots")
+	}
+	base := stored
+	base.Animation = nil
+	if err := collectShotFields(fields, jsonFields(mustJSON(base)), "", lookupChannel, written); err != nil {
+		return patch, err
+	}
+	patch.MarkerID = &target.ID
+	for _, path := range slices.Sorted(maps.Keys(written)) {
+		spec := channelOf(path, stored.Kind)
+		if spec == nil {
+			return patch, invalid("物件 %s 的 %s 不能打关键帧", stored.ID, path)
+		}
+		if len(spec.lightTypes) > 0 && (stored.Light == nil || !slices.Contains(spec.lightTypes, stored.Light.Type)) {
+			return patch, invalid("物件 %s 的灯光类型与通道 %s 不兼容", stored.ID, path)
+		}
+		before, err := baseValue(stored, spec)
+		if err != nil {
+			return patch, err
+		}
+		current, err := baseValue(shown, spec)
+		if err != nil {
+			return patch, err
+		}
+		value := written[path]
+		if jsonEqual(current, value) {
+			continue
+		}
+		if err := validateShotKey(spec, target.Frame, value, func(k Key) error { return checkObjectKey(&stored, spec, k) }); err != nil {
+			return patch, err
+		}
+		if err := patch.isolate(spec, stored.Animation[path], before, value, markers, target.Frame); err != nil {
+			return patch, err
+		}
+	}
+	return patch, nil
+}
+
+func checkShotPrimitive(raw json.RawMessage, stored Object) error {
+	if stored.Primitive == nil {
+		return globalShotField("primitive")
+	}
+	fields := jsonFields(raw)
+	if fields == nil {
+		return globalShotField("primitive")
+	}
+	if builtin, ok := fields["builtin"]; ok {
+		if !jsonEqual(builtin, mustJSON(stored.Primitive.Builtin)) {
+			return globalShotField("primitive.builtin")
+		}
+		delete(fields, "builtin")
+	}
+	var patch primitivePatch
+	if err := decodeInput(mustJSON(fields), &patch); err != nil {
+		return err
+	}
+	b, err := lookupBuiltin(stored.Primitive.Builtin)
+	if err != nil {
+		return err
+	}
+	params, err := b.mergeParams(stored.Primitive.Params, patch.Params)
+	if err != nil || !jsonEqual(mustJSON(params), mustJSON(stored.Primitive.Params)) {
+		return globalShotField("primitive.params")
+	}
+	faces, err := nextPrimitiveFaces(b, stored.Primitive, params, patch.Faces)
+	if err != nil || !jsonEqual(mustJSON(faces), mustJSON(stored.Primitive.Faces)) {
+		return globalShotField("primitive.faces")
+	}
+	return nil
+}
+
+func keySettingsAtShot(raw json.RawMessage, stored, shown Scene, unit string, target Marker) (animationPatch, error) {
+	var patch animationPatch
+	fields := jsonFields(raw)
+	if len(fields) == 0 {
+		return patch, invalid("%s 须填写要修改的属性", unit)
+	}
+	var base any = stored.Environment
+	if unit == unitRender {
+		base = stored.Render
+	}
+	written := make(map[string]json.RawMessage)
+	if err := collectShotFields(fields, jsonFields(mustJSON(base)), unit+".", lookupSceneChannel, written); err != nil {
+		return patch, err
+	}
+	patch.MarkerID = &target.ID
+	for _, path := range slices.Sorted(maps.Keys(written)) {
+		spec := lookupSceneChannel(path)
+		if err := checkSceneChannelCompat(stored, spec, false /* withClearHint */); err != nil {
+			return patch, err
+		}
+		before, current := sceneBaseValue(stored, spec), sceneBaseValue(shown, spec)
+		value := written[path]
+		if jsonEqual(current, value) {
+			continue
+		}
+		if err := validateShotKey(spec, target.Frame, value, func(k Key) error { return checkSceneKey(&stored, spec, k) }); err != nil {
+			return patch, err
+		}
+		if err := patch.isolate(spec, stored.Animation[path], before, value, stored.Timeline.Markers, target.Frame); err != nil {
+			return patch, err
+		}
+	}
+	return patch, nil
+}
+
+func validateShotKey(spec *channelSpec, frame int, value json.RawMessage, checkValue func(Key) error) error {
+	k := Key{Frame: frame, Value: value}
+	completeKey(spec, &k)
+	if err := checkKeyShape(spec, k); err != nil {
+		return invalid("%s：%v", spec.path, err)
+	}
+	if err := checkValue(k); err != nil {
+		return invalid("%s：%v", spec.path, err)
+	}
+	return nil
+}
+
+func (p *animationPatch) isolate(spec *channelSpec, ch Channel, base, value json.RawMessage, markers []Marker, frame int) error {
+	keys, err := isolateShotKeys(ch.Keys, base, spec, markers, frame, value)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		p.Set = append(p.Set, keyWrite{Path: spec.path, Frame: k.Frame, Value: k.Value, Interp: k.Interp})
+	}
+	return nil
+}
+
+// isolateShotKeys returns only the target key and anchors needed to preserve
+// the other shots. Each new anchor can affect samples at unvisited frames,
+// so revisit the shots until all their samples agree with the original track.
+func isolateShotKeys(beforeKeys []Key, base json.RawMessage, spec *channelSpec, markers []Marker, targetFrame int, value json.RawMessage) ([]Key, error) {
+	before := make(map[int]json.RawMessage, len(markers))
+	for _, m := range markers {
+		if m.Frame == targetFrame {
+			continue
+		}
+		v, err := evalChannel(beforeKeys, base, spec, m.Frame)
+		if err != nil {
+			return nil, err
+		}
+		before[m.Frame] = v
+	}
+
+	target := Key{Frame: targetFrame, Value: value}
+	completeKey(spec, &target)
+	afterKeys := setKey(slices.Clone(beforeKeys), target)
+	writes := []Key{target}
+	for range markers {
+		n := len(writes)
+		for _, m := range markers {
+			want, ok := before[m.Frame]
+			if !ok {
+				continue
+			}
+			now, err := evalChannel(afterKeys, base, spec, m.Frame)
+			if err != nil {
+				return nil, err
+			}
+			if !jsonEqual(now, want) {
+				anchor := Key{Frame: m.Frame, Value: want, Interp: target.Interp}
+				completeKey(spec, &anchor)
+				afterKeys = setKey(afterKeys, anchor)
+				writes = append(writes, anchor)
+				// This frame now samples the stored anchor directly. Bone keys
+				// can round the sample, so comparing it again could add it twice.
+				delete(before, m.Frame)
+			}
+		}
+		if len(writes) == n {
+			break
+		}
+	}
+	slices.SortFunc(writes, func(a, b Key) int { return a.Frame - b.Frame })
+	return writes, nil
 }
 
 // refuseKeyedBaseWrites is the rule for writes without a shot: changing the
@@ -578,9 +831,12 @@ func refuseKeyedBaseWrites(ops []json.RawMessage, s Scene) error {
 	var keyed []string
 	for _, raw := range ops {
 		var op struct {
-			Op      string         `json:"op"`
-			Updates []objectUpdate `json:"updates"`
-			Objects []struct {
+			Op          string          `json:"op"`
+			Environment *Environment    `json:"environment"`
+			Render      *renderPatch    `json:"render"`
+			Animation   *animationPatch `json:"animation"`
+			Updates     []objectUpdate  `json:"updates"`
+			Objects     []struct {
 				OnlyInShot *bool `json:"only_in_shot"`
 			} `json:"objects"`
 		}
@@ -600,7 +856,7 @@ func refuseKeyedBaseWrites(ops []json.RawMessage, s Scene) error {
 			o, written := s.Objects[i], writtenChannels(u)
 			for _, path := range slices.Sorted(maps.Keys(written)) {
 				spec := channelOf(path, o.Kind)
-				if _, has := o.Animation[path]; !has || spec == nil || u.Animation != nil && slices.Contains(u.Animation.Clear, path) {
+				if !keepsChannel(o.Animation, u.Animation, path) || spec == nil {
 					continue
 				}
 				if base, err := baseValue(o, spec); err == nil && !jsonEqual(base, written[path]) {
@@ -608,11 +864,38 @@ func refuseKeyedBaseWrites(ops []json.RawMessage, s Scene) error {
 				}
 			}
 		}
+		next := s
+		var unit string
+		switch {
+		case op.Op == "set_environment" && op.Environment != nil:
+			unit = unitEnvironment
+			next.Environment = *op.Environment
+			if err := completeSky(&next.Environment.Sky); err != nil {
+				return err
+			}
+		case op.Op == "set_render" && op.Render != nil:
+			unit = unitRender
+			op.Render.apply(&next.Render)
+		default:
+			continue
+		}
+		for _, path := range slices.Sorted(maps.Keys(s.Animation)) {
+			spec := lookupSceneChannel(path)
+			if spec != nil && spec.unit == unit && keepsChannel(s.Animation, op.Animation, path) &&
+				!jsonEqual(sceneBaseValue(s, spec), sceneBaseValue(next, spec)) {
+				keyed = append(keyed, path)
+			}
+		}
 	}
 	if len(keyed) > 0 {
-		return invalid("这些属性按分镜记了关键帧，不指明 shot 改的是默认状态，各分镜仍按关键帧显示：%s。指定 shot 写进那个分镜；要所有分镜一致，先用 update_objects 的 animation:{clear:[路径]} 清除动画（基础值同时写成要的值）", strings.Join(keyed, "、"))
+		return invalid("这些属性已有关键帧：%s。请指定 shot 修改该分镜，或在同一操作中用 animation:{clear:[路径]} 清除动画并写入新的基础值", strings.Join(keyed, "、"))
 	}
 	return nil
+}
+
+func keepsChannel(channels map[string]Channel, patch *animationPatch, path string) bool {
+	_, exists := channels[path]
+	return exists && (patch == nil || !slices.Contains(patch.Clear, path))
 }
 
 // writtenChannels are the whitelisted properties u writes, as values.
@@ -627,6 +910,8 @@ func writtenChannels(u objectUpdate) map[string]json.RawMessage {
 	}
 	for path, spec := range channelByPath {
 		switch {
+		case len(spec.lightTypes) > 0:
+			continue
 		case spec.camera && u.Camera == nil, path == "visible" && u.Visible == nil, strings.HasPrefix(path, "transform.") && u.Transform == nil:
 			continue
 		}
@@ -635,6 +920,14 @@ func writtenChannels(u objectUpdate) map[string]json.RawMessage {
 			continue
 		}
 		out[path] = mustJSON(field.Interface())
+	}
+	if u.Light != nil {
+		for field, value := range jsonFields(mustJSON(u.Light)) {
+			path := "light." + field
+			if lookupChannel(path) != nil {
+				out[path] = value
+			}
+		}
 	}
 	return out
 }
@@ -667,14 +960,26 @@ func baseValue(o Object, spec *channelSpec) (json.RawMessage, error) {
 	if spec.camera && o.Camera == nil {
 		return nil, invalid("物件 %s 不是摄像机", o.ID)
 	}
+	if len(spec.lightTypes) > 0 && o.Light == nil {
+		return nil, invalid("物件 %s 不是灯光", o.ID)
+	}
 	if b, ok := spec.field(&o).(*boneField); ok {
 		return json.Marshal(b.get())
 	}
 	return json.Marshal(reflect.ValueOf(spec.field(&o)).Elem().Interface())
 }
 
-// sampledValue is a channel's value at frame, as JSON.
-func sampledValue(spec *channelSpec, keys []Key, frame int) (json.RawMessage, error) {
+func sceneBaseValue(s Scene, spec *channelSpec) json.RawMessage {
+	if spec.requiresFog && s.Environment.Fog == nil {
+		return mustJSON(nil)
+	}
+	return mustJSON(reflect.ValueOf(spec.sceneField(&s)).Elem().Interface())
+}
+
+func evalChannel(keys []Key, base json.RawMessage, spec *channelSpec, frame int) (json.RawMessage, error) {
+	if len(keys) == 0 {
+		return base, nil
+	}
 	raw, nums, err := sampleKeys(spec.sample, keys, frame)
 	switch {
 	case err != nil || nums == nil:
@@ -686,8 +991,11 @@ func sampledValue(spec *channelSpec, keys []Key, frame int) (json.RawMessage, er
 }
 
 func jsonEqual(a, b json.RawMessage) bool {
+	if len(a) > 0 && bytes.Equal(a, b) {
+		return true
+	}
 	var x, y any
-	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && bytes.Equal(mustJSON(x), mustJSON(y))
 }
 
 func mustJSON(v any) json.RawMessage {

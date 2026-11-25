@@ -27,7 +27,7 @@ import {
   type MeshBasicMaterial,
 } from 'three'
 import { SelectionBox } from 'three/addons/interactive/SelectionBox.js'
-import type { Scene, SceneObject } from './api.ts'
+import type { EvaluatedScene, SceneObject } from './api.ts'
 import { axisHeadAt, axisWidget, buttonActions, classifyWheel, orbitAngles, resolveDevice, wheelAction, type WheelSample } from './input/navigation.ts'
 import { pickable, topmost } from './input/selection.ts'
 import { displayOf, type DisplayMode, type EditorStore, type Tool } from './state/sceneStore.ts'
@@ -133,7 +133,7 @@ export type ViewportHandle = {
 export type DragModel = { assetID: string; revision: string; summary: SceneModel; mount: Mount; bounds: Bounds }
 
 export type ViewportProps = {
-  scene: Scene
+  scene: EvaluatedScene
   /** Summaries of the models the scene names, by content revision. */
   models: Readonly<Record<string, SceneModel>>
   /** A new code model being baked, drawn translucent where it will land. */
@@ -1095,7 +1095,7 @@ function Gizmo({
   onDragging,
 }: {
   tool: Tool
-  scene: Scene
+  scene: EvaluatedScene
   ids: string[]
   mac: boolean
   onCommit: ViewportProps['onCommit']
@@ -1200,7 +1200,7 @@ function Gizmo({
  * entered from. Editing the camera moves the view along. Roll is not
  * followed: the view keeps Z up.
  */
-function CameraViewRig({ scene, ui }: { scene: Scene; ui: EditorStore }) {
+function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }) {
   const id = useStore(ui, (s) => s.cameraView)
   const { camera, size, invalidate } = useThree()
   const controls = useThree((s) => s.controls) as CameraControlsImpl | null
@@ -1296,7 +1296,7 @@ function frameBox(size: Size, aspect: number) {
  * the gizmo is drawn on top, sharp. In wireframe there are no surfaces to
  * shade: the scene is drawn as it is.
  */
-function LookView({ scene, ui, grid, display, capture }: { scene: Scene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
+function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
   const wire = display === 'wireframe'
   const ortho = useStore(ui, (s) => s.ortho)
   const engine = effectiveEngine(engineOf(scene.render), display, !ortho)
@@ -1466,7 +1466,7 @@ let probeViewOf: { key: string; view: import('./render/trace/checks.ts').ProbeVi
  * named with its lens; composition guides inside it; and for a camera with
  * depth of field, the 景深预览 switch.
  */
-function CameraFrame({ scene, ui, id, size, showOverlays }: { scene: Scene; ui: EditorStore; id: string; size: Size; showOverlays: boolean }) {
+function CameraFrame({ scene, ui, id, size, showOverlays }: { scene: EvaluatedScene; ui: EditorStore; id: string; size: Size; showOverlays: boolean }) {
   const object = scene.objects.find((o) => o.id === id)
   const camera = { ...cameraDefaults, ...object?.camera }
   const { left, top, width, height } = frameBox(size, aspectOf(camera.aspect))

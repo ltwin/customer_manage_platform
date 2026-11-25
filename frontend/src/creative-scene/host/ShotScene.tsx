@@ -1,5 +1,5 @@
 import { Component, useEffect, type ReactNode } from 'react'
-import type { Scene } from '../api.ts'
+import type { EvaluatedScene } from '../api.ts'
 import type { SceneModel } from '../models/cache.ts'
 import { SceneObjects } from '../objects/SceneObjects.tsx'
 import { Lighting } from '../objects/Lighting.tsx'
@@ -12,7 +12,7 @@ import type { Look } from './render.ts'
 
 const nothingSelected: ReadonlySet<string> = new Set()
 
-type Props = { scene: Scene; models: Readonly<Record<string, SceneModel>>; look: Look; onCommit(): void; onError(err: unknown): void }
+type Props = { scene: EvaluatedScene; models: Readonly<Record<string, SceneModel>>; look: Look; onCommit(): void; onError(err: unknown): void }
 
 export function ShotScene({ scene, models, look, onCommit, onError }: Props) {
   // The viewport's solid or rendered shading.

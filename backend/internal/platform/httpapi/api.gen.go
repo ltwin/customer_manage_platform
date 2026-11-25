@@ -2566,14 +2566,23 @@ func (e CreativeSceneJobSummaryState) Valid() bool {
 
 // Defines values for CreativeSceneKeyInterp.
 const (
-	Constant CreativeSceneKeyInterp = "constant"
-	Linear   CreativeSceneKeyInterp = "linear"
+	Constant  CreativeSceneKeyInterp = "constant"
+	EaseIn    CreativeSceneKeyInterp = "ease_in"
+	EaseInOut CreativeSceneKeyInterp = "ease_in_out"
+	EaseOut   CreativeSceneKeyInterp = "ease_out"
+	Linear    CreativeSceneKeyInterp = "linear"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneKeyInterp enum.
 func (e CreativeSceneKeyInterp) Valid() bool {
 	switch e {
 	case Constant:
+		return true
+	case EaseIn:
+		return true
+	case EaseInOut:
+		return true
+	case EaseOut:
 		return true
 	case Linear:
 		return true
@@ -7678,13 +7687,15 @@ type CreativeSavePromptPayload struct {
 // CreativeSavePromptPayloadType defines model for CreativeSavePromptPayload.Type.
 type CreativeSavePromptPayloadType string
 
-// CreativeScene defines model for CreativeScene.
+// CreativeScene 场景快照。可选的 animation 保存场景级 environment.* 和 render.* 关键帧通道，分别归入 environment 和 render 单元。
 type CreativeScene struct {
+	// Animation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
+	Animation   *CreativeSceneAnimation  `json:"animation,omitempty"`
 	Environment CreativeSceneEnvironment `json:"environment"`
 	Objects     []CreativeSceneObject    `json:"objects"`
 	Render      CreativeSceneRender      `json:"render"`
 
-	// Timeline 分镜标记（data: 场景时间线），单元 timeline。读取没有这个字段的旧快照时补 {fps: 24, markers: []}。
+	// Timeline 时间线设置和分镜标记（data: 场景时间线），归入 timeline 单元。读取没有时间线的旧快照时补 {fps: 24, markers: []}。 播放区间省略时，编辑器按分镜和关键帧的范围推算显示。
 	Timeline CreativeSceneTimeline `json:"timeline"`
 }
 
@@ -7703,7 +7714,7 @@ type CreativeSceneAmbient struct {
 	Intensity float32            `json:"intensity"`
 }
 
-// CreativeSceneAnimation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 摆放类路径（transform.*、visible）属于 object:<id>，摄像机路径属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
+// CreativeSceneAnimation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 type CreativeSceneAnimation map[string]CreativeSceneChannel
 
 // CreativeSceneBonePose defines model for CreativeSceneBonePose.
@@ -7817,7 +7828,9 @@ type CreativeSceneDocument struct {
 	Models map[string]CreativeSceneModel `json:"models"`
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
-	Revision  CreativeRevision             `json:"revision"`
+	Revision CreativeRevision `json:"revision"`
+
+	// Scene 场景快照。可选的 animation 保存场景级 environment.* 和 render.* 关键帧通道，分别归入 environment 和 render 单元。
 	Scene     CreativeScene                `json:"scene"`
 	Title     string                       `json:"title"`
 	TrashedAt nullable.Nullable[time.Time] `json:"trashed_at"`
@@ -7915,6 +7928,12 @@ type CreativeSceneFog struct {
 	// Far 须大于 near。
 	Far  float32 `json:"far"`
 	Near float32 `json:"near"`
+}
+
+// CreativeSceneFrameRange 编辑器循环播放的起止帧，须满足 0 <= start < end <= 100000。
+type CreativeSceneFrameRange struct {
+	End   int `json:"end"`
+	Start int `json:"start"`
 }
 
 // CreativeSceneImage defines model for CreativeSceneImage.
@@ -8208,7 +8227,7 @@ type CreativeSceneNight struct {
 
 // CreativeSceneObject 摆放单元 object:<id> 管 name、transform、visible、locked；内容单元 object:<id>:content 管 primitive、model、material_slots、pose、light、camera、volume；parent_id 与 order 归 objects 单元。按 kind 必须有、也只能有对应的内容字段。animation 的通道归入它所键的属性所在的单元。
 type CreativeSceneObject struct {
-	// Animation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 摆放类路径（transform.*、visible）属于 object:<id>，摄像机路径属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
+	// Animation 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
 	Animation *CreativeSceneAnimation `json:"animation,omitempty"`
 
 	// Camera 写入时各字段可省略，缺省为 focal_mm 35、sensor_mm [36, 24]、aspect "3:2"、near 0.1、far 1000、label 空、 depth_of_field false、f_stop 2.8、focus 10、focus_object_id 空、iso 100、shutter_s 0.00025、exposure_mode ambient、exposure_compensation 0； 响应里总是带齐（旧快照在读取时补齐，没有 exposure_mode 的旧摄像机补 manual）。 near、far 同 three.js PerspectiveCamera（米），朝物件局部 −Z 看。视场角按画面长边对应传感器长边： tan(fov/2) = max(sensor_mm) / (2·focal_mm) / max(画幅宽高比, 1)，fov 为 three.js 的垂直视场角。 update_objects 里只改写到的字段。
@@ -8464,13 +8483,16 @@ type CreativeSceneTextureMaps struct {
 	Roughness *CreativeSceneChannelTexture `json:"roughness,omitempty"`
 }
 
-// CreativeSceneTimeline 分镜标记（data: 场景时间线），单元 timeline。读取没有这个字段的旧快照时补 {fps: 24, markers: []}。
+// CreativeSceneTimeline 时间线设置和分镜标记（data: 场景时间线），归入 timeline 单元。读取没有时间线的旧快照时补 {fps: 24, markers: []}。 播放区间省略时，编辑器按分镜和关键帧的范围推算显示。
 type CreativeSceneTimeline struct {
-	// Fps 只用于时间线面板的刻度显示，不影响静态分镜的渲染
+	// Fps 用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态分镜导出。缺省 24。
 	Fps int `json:"fps"`
 
 	// Markers 按 frame 升序存储（写入时服务端排序），帧号不重复。
 	Markers []CreativeSceneMarker `json:"markers"`
+
+	// Range 编辑器循环播放的起止帧，须满足 0 <= start < end <= 100000。
+	Range *CreativeSceneFrameRange `json:"range,omitempty"`
 }
 
 // CreativeSceneTransform defines model for CreativeSceneTransform.
@@ -8512,19 +8534,6 @@ type CreativeSceneVolumeShape string
 
 // CreativeSequence 非负BIGINT十进制字符串；不可转为JS Number。与 CreativeRevision 的区别是 0 合法：它表示「还没有记录」，而修订号为 0 表示一行从未写入过。
 type CreativeSequence = string
-
-// CreativeShotKeyGap defines model for CreativeShotKeyGap.
-type CreativeShotKeyGap struct {
-	Frame    int    `json:"frame"`
-	MarkerId string `json:"marker_id"`
-	ObjectId string `json:"object_id"`
-	Path     string `json:"path"`
-}
-
-// CreativeShotKeysDetails 有通道的属性在这些分镜帧上缺少关键帧（data: 场景时间线「分镜帧必有关键帧」），最多 50 项。 首次创建通道、新建或复制分镜、挪动或删除分镜时，调用方须在同一批里写全关键帧。
-type CreativeShotKeysDetails struct {
-	Missing []CreativeShotKeyGap `json:"missing"`
-}
 
 // CreativeStructureDeletePayload defines model for CreativeStructureDeletePayload.
 type CreativeStructureDeletePayload struct {
@@ -13527,32 +13536,6 @@ func (t *ErrorDetails) FromCreativeSceneTextureDetails(v CreativeSceneTextureDet
 
 // MergeCreativeSceneTextureDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativeSceneTextureDetails
 func (t *ErrorDetails) MergeCreativeSceneTextureDetails(v CreativeSceneTextureDetails) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsCreativeShotKeysDetails returns the union data inside the ErrorDetails as a CreativeShotKeysDetails
-func (t ErrorDetails) AsCreativeShotKeysDetails() (CreativeShotKeysDetails, error) {
-	var body CreativeShotKeysDetails
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromCreativeShotKeysDetails overwrites any union data inside the ErrorDetails as the provided CreativeShotKeysDetails
-func (t *ErrorDetails) FromCreativeShotKeysDetails(v CreativeShotKeysDetails) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeCreativeShotKeysDetails performs a merge with any union data inside the ErrorDetails, using the provided CreativeShotKeysDetails
-func (t *ErrorDetails) MergeCreativeShotKeysDetails(v CreativeShotKeysDetails) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

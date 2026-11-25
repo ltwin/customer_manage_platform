@@ -1,6 +1,7 @@
 package creativescene
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -23,11 +24,23 @@ func TestKeyframeVectors(t *testing.T) {
 				Value json.RawMessage `json:"value"`
 			} `json:"expect"`
 		} `json:"cases"`
+		SceneCases []struct {
+			Name   string `json:"name"`
+			Scene  Scene  `json:"scene"`
+			Expect []struct {
+				Frame int             `json:"frame"`
+				Scene json.RawMessage `json:"scene"`
+			} `json:"expect"`
+		} `json:"scene_cases"`
 	}
 	readJSON(t, "keyframe_eval.json", &doc)
+	if len(doc.Cases) == 0 || len(doc.SceneCases) == 0 {
+		t.Fatal("missing keyframe or scene vectors")
+	}
 	kinds := map[string]sampleKind{
 		"number": sampleNumber, "vector": sampleVector,
 		"quaternion": sampleQuaternion, "discrete": sampleDiscrete,
+		"color": sampleColor, "time_hhmm": sampleTimeHHMM,
 	}
 	for _, c := range doc.Cases {
 		kind, ok := kinds[c.Kind]
@@ -49,6 +62,12 @@ func TestKeyframeVectors(t *testing.T) {
 				if v != nil {
 					got = v
 				}
+			case sampleColor, sampleTimeHHMM:
+				var v *string
+				mustSet(t, &v, kind, c.Keys, e.Frame)
+				if v != nil {
+					got = *v
+				}
 			default:
 				var v any
 				mustSet(t, &v, kind, c.Keys, e.Frame)
@@ -58,6 +77,87 @@ func TestKeyframeVectors(t *testing.T) {
 				t.Errorf("%s @%d: got %v, want %s", c.Name, e.Frame, got, e.Value)
 			}
 		}
+	}
+	t.Run("pose_cases", TestPoseVectors)
+	t.Run("pose_store_cases", TestPoseStoreVectors)
+	for _, c := range doc.SceneCases {
+		t.Run(c.Name, func(t *testing.T) {
+			before := sceneJSON(t, c.Scene)
+			for _, e := range c.Expect {
+				t.Run(fmt.Sprintf("frame_%d", e.Frame), func(t *testing.T) {
+					got := sceneJSON(t, EvaluateAt(c.Scene, e.Frame))
+					var actual map[string]any
+					if err := json.Unmarshal(got, &actual); err != nil {
+						t.Fatal(err)
+					}
+					for _, field := range []string{"timeline", "animation"} {
+						if _, ok := actual[field]; ok {
+							t.Errorf("serialized scene contains %s", field)
+						}
+					}
+					if objects, ok := actual["objects"].([]any); ok {
+						for i, item := range objects {
+							if object, ok := item.(map[string]any); ok {
+								if _, present := object["animation"]; present {
+									t.Errorf("serialized objects[%d] contains animation", i)
+								}
+							}
+						}
+					}
+					var want map[string]any
+					if err := json.Unmarshal(e.Scene, &want); err != nil {
+						t.Fatal(err)
+					}
+					if !sameSceneValue(actual, want, doc.Tolerance) {
+						t.Errorf("got %s\nwant %s", got, e.Scene)
+					}
+					if after := sceneJSON(t, c.Scene); !bytes.Equal(before, after) {
+						t.Errorf("EvaluateAt changed the input:\n%s\n%s", before, after)
+					}
+				})
+			}
+		})
+	}
+}
+
+func sceneJSON(t *testing.T, scene Scene) []byte {
+	t.Helper()
+	raw, err := json.Marshal(scene)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func sameSceneValue(got, want any, tolerance float64) bool {
+	switch w := want.(type) {
+	case float64:
+		n, ok := got.(float64)
+		return ok && math.Abs(n-w) <= tolerance
+	case []any:
+		a, ok := got.([]any)
+		if !ok || len(a) != len(w) {
+			return false
+		}
+		for i := range w {
+			if !sameSceneValue(a[i], w[i], tolerance) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		m, ok := got.(map[string]any)
+		if !ok || len(m) != len(w) {
+			return false
+		}
+		for key, value := range w {
+			if g, exists := m[key]; !exists || !sameSceneValue(g, value, tolerance) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(got, want)
 	}
 }
 
@@ -72,7 +172,7 @@ func sameValue(got any, want json.RawMessage, kind sampleKind, tol float64) bool
 	if string(want) == "null" {
 		return got == nil
 	}
-	if kind == sampleDiscrete {
+	if kind == sampleDiscrete || kind == sampleColor || kind == sampleTimeHHMM {
 		var w any
 		_ = json.Unmarshal(want, &w)
 		return reflect.DeepEqual(got, w)

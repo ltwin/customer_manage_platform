@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,7 +15,7 @@ import (
 )
 
 // data: 场景时间线 and api: 场景时间线命令 through the command path: markers,
-// channels in their objects' units, P8 and restore.
+// channels in their respective units, concurrency and restore.
 
 func markerID(n int) string { return fmt.Sprintf("smk_%021d", n) }
 
@@ -64,15 +63,6 @@ func shotScene(t *testing.T, scope store.AccountScope) (doc, cam, subject string
 	return doc, cam, subject
 }
 
-func shotKeysError(t *testing.T, err error) *creativescene.ShotKeysError {
-	t.Helper()
-	var gaps *creativescene.ShotKeysError
-	if !errors.As(err, &gaps) || !errors.Is(err, creativeops.ErrValidation) {
-		t.Fatalf("want a P8 refusal, got %v", err)
-	}
-	return gaps
-}
-
 func TestTimelineMarkers(t *testing.T) {
 	f := setup(t)
 	doc, cam, subject := shotScene(t, f.a)
@@ -117,69 +107,57 @@ func publicMessage(err error) string {
 	return err.Error()
 }
 
-func TestShotKeysAreRequired(t *testing.T) {
+func TestTimelineFreeKeys(t *testing.T) {
 	f := setup(t)
 	doc, cam, subject := shotScene(t, f.a)
 	v := readScene(t, f.a, doc)
+	const path = "transform.position"
 
-	// A first key on shot 2 alone leaves shot 1 to extrapolation (P8).
-	_, err := send(t, f.a, batch{DocumentID: doc, Expected: v.expect(placement(subject)), Operations: []any{animate(subject, sets(keyAt("transform.position", 10, []float64{1, 0, 0})))}})
-	gaps := shotKeysError(t, err)
-	want := []creativescene.ShotKeyGap{{ObjectID: subject, Path: "transform.position", MarkerID: markerID(1), Frame: 0}}
-	if !reflect.DeepEqual(gaps.Missing, want) {
-		t.Fatalf("missing = %+v, want %+v", gaps.Missing, want)
-	}
-	if msg := gaps.PublicMessage(); !strings.Contains(msg, "分镜「镜 1」（第 0 帧）") {
-		t.Fatalf("message %q does not name the shot", msg)
-	}
-
-	// S1 written whole: shot 1 keeps the value before, shot 2 gets the new one;
-	// a key off the shots (frame 5) is fine.
-	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(placement(subject)), Operations: []any{animate(subject, sets(
-		keyAt("transform.position", 0, []float64{0, 0, 0}), keyAt("transform.position", 10, []float64{1, 0, 0}), keyAt("transform.position", 5, []float64{2, 0, 0})))}})
-	if !reflect.DeepEqual(res.ChangedUnits, []string{placement(subject)}) {
-		t.Fatalf("changed %v, want only the placement unit", res.ChangedUnits)
+	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(placement(subject)), Operations: []any{
+		animate(subject, sets(keyAt(path, 5, []float64{2, 0, 0}))),
+	}})
+	if !slices.Equal(res.ChangedUnits, []string{placement(subject)}) {
+		t.Fatalf("changed %v, want only placement", res.ChangedUnits)
 	}
 	v = readScene(t, f.a, doc)
-	keys := v.object(t, subject).Animation["transform.position"].Keys
-	if len(keys) != 3 || keys[1].Frame != 5 || keys[0].Interp != "linear" {
-		t.Fatalf("keys = %+v, want frames 0, 5, 10 with interp completed", keys)
+	keys := v.object(t, subject).Animation[path].Keys
+	if len(keys) != 1 || keys[0].Frame != 5 || keys[0].Interp != "linear" {
+		t.Fatalf("keys = %+v, want a single linear key at frame 5", keys)
+	}
+	for _, frame := range []int{0, 10} {
+		sampled := creativescene.EvaluateAt(v.Scene, frame)
+		if got := byID(sceneView{Scene: sampled})[subject].Transform.Position[0]; got != 2 {
+			t.Errorf("frame %d sample = %v, want 2", frame, got)
+		}
 	}
 
-	// A camera channel is in the content unit.
-	res = mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(cam)), Operations: []any{animate(cam, sets(keyAt("camera.focal_mm", 0, 35), keyAt("camera.focal_mm", 10, 85)))}})
-	if !reflect.DeepEqual(res.ChangedUnits, []string{content(cam)}) {
-		t.Fatalf("changed %v, want only the content unit", res.ChangedUnits)
-	}
-
-	// A new shot must bring keys for every channel (S2a), here only one of two.
-	v = readScene(t, f.a, doc)
-	expected := v.expect("timeline", placement(subject), content(cam))
-	_, err = send(t, f.a, batch{DocumentID: doc, Expected: expected, Operations: []any{
-		setMarkers(shotMarker(1, 0, cam), shotMarker(2, 10, cam), shotMarker(3, 20, cam)),
-		animate(subject, sets(keyAt("transform.position", 20, []float64{0, 0, 0}))),
+	// One key at a shot frame is enough. A new shot can be added without keys.
+	res = mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(cam)), Operations: []any{
+		animate(cam, sets(keyAt("camera.focal_mm", 10, 85))),
 	}})
-	if gaps := shotKeysError(t, err); len(gaps.Missing) != 1 || gaps.Missing[0].ObjectID != cam || gaps.Missing[0].Frame != 20 {
-		t.Fatalf("missing = %+v, want the camera's focal length at frame 20", gaps.Missing)
+	if !slices.Equal(res.ChangedUnits, []string{content(cam)}) {
+		t.Fatalf("changed %v, want only camera content", res.ChangedUnits)
 	}
-	mustSend(t, f.a, batch{DocumentID: doc, Expected: expected, Operations: []any{
-		setMarkers(shotMarker(1, 0, cam), shotMarker(2, 10, cam), shotMarker(3, 20, cam)),
-		animate(subject, sets(keyAt("transform.position", 20, []float64{0, 0, 0}))),
-		animate(cam, sets(keyAt("camera.focal_mm", 20, 35))),
-	}})
-
-	// S4: removing shot 2 drops its keys; leaving one behind is fine.
 	v = readScene(t, f.a, doc)
 	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline", placement(subject)), Operations: []any{
-		setMarkers(shotMarker(1, 0, cam), shotMarker(3, 20, cam)),
-		animate(subject, op{"delete": []any{op{"path": "transform.position", "frame": 10}}}),
+		setMarkers(shotMarker(1, 0, cam), shotMarker(2, 10, cam), shotMarker(3, 20, cam)),
+		animate(subject, sets(keyAt(path, 10, []float64{20, 0, 0}), keyAt(path, 20, []float64{8, 0, 0}))),
 	}})
-	// S5: clear removes the channel and the base value takes the shown one.
 	v = readScene(t, f.a, doc)
 	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(placement(subject)), Operations: []any{
-		op{"op": "update_objects", "updates": []any{op{"object_id": subject, "transform": at(2, 0, 0), "animation": op{"clear": []any{"transform.position"}}}}},
+		animate(subject, op{"delete": []any{op{"path": path, "frame": 10}}}),
 	}})
-	if o := readScene(t, f.a, doc).object(t, subject); o.Animation != nil || o.Transform.Position[0] != 2 {
+	v = readScene(t, f.a, doc)
+	keys = v.object(t, subject).Animation[path].Keys
+	sampled := creativescene.EvaluateAt(v.Scene, 10)
+	if got := byID(sceneView{Scene: sampled})[subject].Transform.Position[0]; len(keys) != 2 || keys[0].Frame != 5 || keys[1].Frame != 20 || got != 4 {
+		t.Fatalf("after deleting the shot key: keys %+v, sampled %v, want frames 5/20 and sample 4", keys, got)
+	}
+
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(placement(subject)), Operations: []any{
+		op{"op": "update_objects", "updates": []any{op{"object_id": subject, "transform": at(4, 0, 0), "animation": op{"clear": []any{path}}}}},
+	}})
+	if o := readScene(t, f.a, doc).object(t, subject); o.Animation != nil || o.Transform.Position[0] != 4 {
 		t.Fatalf("after clear: animation %v, position %v", o.Animation, o.Transform.Position)
 	}
 }
@@ -265,7 +243,7 @@ func TestRestoreTimelineUnits(t *testing.T) {
 	}
 
 	// Adding shot 3 with its keys, then undoing only the camera's placement,
-	// leaves a gap at frame 20: restores are not checked.
+	// leaves frame 20 to endpoint sampling for the restored position.
 	v := readScene(t, f.a, doc)
 	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline", placement(cam), content(cam)), Operations: []any{
 		setMarkers(shotMarker(1, 0, cam), shotMarker(2, 10, cam), shotMarker(3, 20, cam)),
@@ -279,5 +257,390 @@ func TestRestoreTimelineUnits(t *testing.T) {
 	mustRestore(t, f.a, doc, v.Revision, []string{"timeline"})
 	if got := readScene(t, f.a, doc).Scene.Timeline.Markers; len(got) != 2 {
 		t.Fatalf("markers %+v, want shots 1 and 2", got)
+	}
+}
+
+func TestTimelinePlaybackRange(t *testing.T) {
+	f := setup(t)
+	doc, _, _ := shotScene(t, f.a)
+	write := func(rangeValue any) op {
+		return op{"op": "set_timeline", "timeline": op{"range": rangeValue}}
+	}
+	v := readScene(t, f.a, doc)
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline"), Operations: []any{write(op{"start": 0, "end": 100000})}})
+	v = readScene(t, f.a, doc)
+	if got := v.Scene.Timeline.Range; got == nil || got.Start != 0 || got.End != 100000 || len(v.Scene.Timeline.Markers) != 2 {
+		t.Fatalf("timeline after range write: %+v, range %+v", v.Scene.Timeline, got)
+	}
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{name: "missing start", value: op{"end": 10}},
+		{name: "unknown field", value: op{"start": 0, "end": 10, "step": 2}},
+		{name: "equal endpoints", value: op{"start": 10, "end": 10}},
+		{name: "negative start", value: op{"start": -1, "end": 10}},
+		{name: "end above limit", value: op{"start": 0, "end": 100001}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := send(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline"), Operations: []any{write(tc.value)}})
+			wantErr(t, err, creativeops.ErrValidation)
+			if after := readScene(t, f.a, doc); after.Revision != v.Revision {
+				t.Fatal("invalid range made a revision")
+			}
+		})
+	}
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline"), Operations: []any{write(nil)}})
+	if after := readScene(t, f.a, doc).Scene.Timeline; after.Range != nil || after.FPS != 24 || len(after.Markers) != 2 {
+		t.Fatalf("timeline after null range: %+v", after)
+	}
+}
+
+func animateScene(unit string, patch op) op {
+	return op{"op": "set_" + unit, "animation": patch}
+}
+
+func TestTimelineSceneAnimationCommands(t *testing.T) {
+	f := setup(t)
+	doc, _, _ := shotScene(t, f.a)
+	const sun, fog, exposure = "environment.sky.sun_elevation_deg", "environment.fog.color", "render.exposure_ev"
+	v := readScene(t, f.a, doc)
+	withFog := v.Scene.Environment
+	withFog.Fog = &creativescene.Fog{Color: "#AABBCC", Near: 1, Far: 10}
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("environment"), Operations: []any{
+		op{"op": "set_environment", "environment": withFog},
+	}})
+	v = readScene(t, f.a, doc)
+	for _, tc := range []struct {
+		name string
+		op   op
+	}{
+		{name: "environment needs content or animation", op: op{"op": "set_environment"}},
+		{name: "render needs content or animation", op: op{"op": "set_render"}},
+		{name: "present render must contain a field", op: op{"op": "set_render", "render": op{}, "animation": sets(keyAt(exposure, 0, 2))}},
+		{name: "wrong set unit", op: animateScene("environment", sets(keyAt(exposure, 0, 2)))},
+		{name: "wrong clear unit", op: animateScene("render", op{"clear": []string{sun}})},
+		{name: "wrong delete unit", op: animateScene("environment", op{"delete": []op{{"path": exposure, "frame": 0}}})},
+		{name: "duplicate set key", op: animateScene("render", sets(keyAt(exposure, 0, 2), keyAt(exposure, 0, 3)))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := send(t, f.a, batch{DocumentID: doc, Expected: v.expect("environment", "render"), Operations: []any{tc.op}})
+			wantErr(t, err, creativeops.ErrValidation)
+		})
+	}
+	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("environment", "render"), Operations: []any{
+		animateScene("environment", sets(keyAt(sun, 0, 20), keyAt(fog, 0, "#112233"))),
+		animateScene("render", sets(keyAt(exposure, 0, 2))),
+	}})
+	if !slices.Equal(res.ChangedUnits, []string{"environment", "render"}) {
+		t.Fatalf("changed %v", res.ChangedUnits)
+	}
+	keyed := readScene(t, f.a, doc)
+	for _, tc := range []struct {
+		unit string
+		want []string
+	}{
+		{unit: "environment", want: []string{sun, fog}},
+		{unit: "render", want: []string{exposure}},
+	} {
+		raw, err := creativedocument.ReadRevision(t.Context(), f.a, doc, int64(keyed.Revision), []string{tc.unit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view struct {
+			View struct {
+				Scene struct {
+					Animation map[string]creativescene.Channel `json:"animation"`
+				} `json:"scene"`
+			} `json:"view"`
+		}
+		if err := json.Unmarshal(raw, &view); err != nil {
+			t.Fatal(err)
+		}
+		channels := view.View.Scene.Animation
+		if len(channels) != len(tc.want) {
+			t.Fatalf("%s unit view with wrong channels: %s", tc.unit, raw)
+		}
+		for _, path := range tc.want {
+			if len(channels[path].Keys) != 1 || channels[path].Keys[0].Interp != "linear" {
+				t.Fatalf("%s unit view missing completed channel %s: %s", tc.unit, path, raw)
+			}
+		}
+	}
+
+	newEnvironment := withFog
+	color := "#112233"
+	newEnvironment.Sky, newEnvironment.Fog = creativescene.Sky{Kind: "color", Color: &color}, nil
+	_, err := send(t, f.a, batch{DocumentID: doc, Expected: keyed.expect("environment"), Operations: []any{
+		op{"op": "set_environment", "environment": newEnvironment},
+	}})
+	wantErr(t, err, creativeops.ErrValidation)
+	if msg := publicMessage(err); !strings.Contains(msg, "animation.clear") {
+		t.Fatalf("missing cleanup hint: %s", msg)
+	}
+	if got := readScene(t, f.a, doc); got.Revision != keyed.Revision || len(got.Scene.Animation) != 3 {
+		t.Fatalf("refused operation changed the scene: %+v", got)
+	}
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: keyed.expect("environment", "render"), Operations: []any{
+		op{"op": "set_environment", "environment": newEnvironment, "animation": op{"clear": []string{sun, fog}}},
+		op{"op": "set_render", "render": op{"exposure_ev": -1}, "animation": sets(keyAt(exposure, 0, 3))},
+	}})
+	cleared := readScene(t, f.a, doc)
+	if cleared.Scene.Environment.Sky.Kind != "color" || cleared.Scene.Environment.Fog != nil || len(cleared.Scene.Animation) != 1 ||
+		cleared.Scene.Render.ExposureEV != -1 || string(cleared.Scene.Animation[exposure].Keys[0].Value) != "3" {
+		t.Fatalf("base and animation did not apply together: %+v", cleared.Scene)
+	}
+
+	mustRestore(t, f.a, doc, keyed.Revision, []string{"environment"})
+	restored := readScene(t, f.a, doc)
+	if restored.Scene.Environment.Sky.Kind != withFog.Sky.Kind || restored.Scene.Environment.Fog == nil ||
+		len(restored.Scene.Animation[sun].Keys) != 1 || len(restored.Scene.Animation[fog].Keys) != 1 ||
+		restored.Scene.Render.ExposureEV != -1 || string(restored.Scene.Animation[exposure].Keys[0].Value) != "3" ||
+		restored.UnitRevs["render"] != cleared.UnitRevs["render"] {
+		t.Fatalf("environment restore changed the wrong units: %+v", restored)
+	}
+}
+
+func TestTimelineLightAnimationTypeSwitch(t *testing.T) {
+	f := setup(t)
+	doc := createScene(t, f.a)
+	id := objectID(1)
+	addObjects(t, f.a, doc, withContent(id, "light", 1, op{"type": "point"}))
+	v := readScene(t, f.a, doc)
+	write := func(kind string, patch op) op {
+		u := op{"object_id": id, "light": op{"type": kind}}
+		if patch != nil {
+			u["animation"] = patch
+		}
+		return op{"op": "update_objects", "updates": []op{u}}
+	}
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(id)), Operations: []any{
+		write("spot", sets(keyAt("light.angle", 10, 1))),
+	}})
+	v = readScene(t, f.a, doc)
+	if light := v.object(t, id); light.Light.Type != "spot" || light.Animation["light.angle"].Keys[0].Interp != "linear" {
+		t.Fatalf("type and key did not merge: %+v", light)
+	}
+	_, err := send(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(id)), Operations: []any{write("point", nil)}})
+	wantErr(t, err, creativeops.ErrValidation)
+	if msg := publicMessage(err); !strings.Contains(msg, "light.angle") || !strings.Contains(msg, "animation.clear") || !strings.Contains(msg, id) {
+		t.Fatalf("wrong incompatibility message: %s", msg)
+	}
+	if got := readScene(t, f.a, doc).Revision; got != v.Revision {
+		t.Fatal("refused light switch made a revision")
+	}
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(id)), Operations: []any{
+		write("point", op{"clear": []string{"light.angle"}}),
+	}})
+	if light := readScene(t, f.a, doc).object(t, id); light.Light.Type != "point" || light.Animation != nil {
+		t.Fatalf("type switch did not clear the channel: %+v", light)
+	}
+}
+
+func TestTimelineLightIntensityKeysConvertOnTypeSwitch(t *testing.T) {
+	f := setup(t)
+	doc := createScene(t, f.a)
+	const path = "light.intensity"
+	track := func(values [2]float64) op {
+		start, end := keyAt(path, 0, values[0]), keyAt(path, 30, values[1])
+		start["interp"], end["interp"] = "ease_in_out", "constant"
+		return sets(start, end)
+	}
+	for i, tc := range []struct {
+		name        string
+		startType   string
+		base        float64
+		keys        [2]float64
+		beforeXY    float64
+		change      op
+		afterXY     float64
+		rewriteKeys *[2]float64
+		wantBase    float64
+		wantKeys    [2]float64
+	}{
+		{
+			name: "area to point", startType: "area", base: 10000, keys: [2]float64{10000, 8000},
+			change: op{"type": "point"}, wantBase: 625, wantKeys: [2]float64{625, 500},
+		},
+		{
+			name: "caps point intensity", startType: "area", base: 20000, keys: [2]float64{20000, 8000},
+			change: op{"type": "point"}, wantBase: 1000, wantKeys: [2]float64{1000, 500},
+		},
+		{
+			name: "point to area uses new world scale", startType: "point", base: 500, keys: [2]float64{500, 800},
+			change: op{"type": "area"}, afterXY: 2, wantBase: 2000, wantKeys: [2]float64{2000, 3200},
+		},
+		{
+			name: "caps area luminance", startType: "point", base: 800, keys: [2]float64{800, 250},
+			change: op{"type": "area", "width": 0.0625, "height": 0.0625}, wantBase: 100000, wantKeys: [2]float64{100000, 64000},
+		},
+		{
+			name:      "explicit base intensity still converts keys with old world scale",
+			startType: "area", base: 1000, keys: [2]float64{1000, 800}, beforeXY: 2,
+			change: op{"type": "point", "intensity": 300}, afterXY: 1, wantBase: 300, wantKeys: [2]float64{250, 200},
+		},
+		{
+			name: "supplied keys already use new units", startType: "area", base: 10000, keys: [2]float64{10000, 8000},
+			change: op{"type": "point"}, rewriteKeys: &[2]float64{320, 240}, wantBase: 625, wantKeys: [2]float64{320, 240},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := objectID(i + 1)
+			lamp := withContent(id, "light", i+1, op{"type": tc.startType, "intensity": tc.base})
+			scaled := func(xy float64) op {
+				tr := identity()
+				tr["scale"] = []float64{xy, xy, 1}
+				return tr
+			}
+			if tc.beforeXY != 0 {
+				lamp["transform"] = scaled(tc.beforeXY)
+			}
+			addObjects(t, f.a, doc, lamp)
+			v := readScene(t, f.a, doc)
+			mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(id)), Operations: []any{
+				animate(id, track(tc.keys)),
+			}})
+			v = readScene(t, f.a, doc)
+			update := op{"object_id": id, "light": tc.change}
+			if tc.afterXY != 0 {
+				update["transform"] = scaled(tc.afterXY)
+			}
+			if tc.rewriteKeys != nil {
+				update["animation"] = track(*tc.rewriteKeys)
+			}
+			mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect(content(id), placement(id)), Operations: []any{
+				op{"op": "update_objects", "updates": []op{update}},
+			}})
+			light := readScene(t, f.a, doc).object(t, id)
+			if light.Light.Type != tc.change["type"] || *light.Light.Intensity != tc.wantBase {
+				t.Errorf("base light = %s at %v, want %s at %v", light.Light.Type, *light.Light.Intensity, tc.change["type"], tc.wantBase)
+			}
+			keys := light.Animation[path].Keys
+			if len(keys) != len(tc.wantKeys) {
+				t.Fatalf("intensity keys = %+v, want two keys", keys)
+			}
+			for j, interp := range []string{"ease_in_out", "constant"} {
+				k := keys[j]
+				var value float64
+				if err := json.Unmarshal(k.Value, &value); err != nil {
+					t.Fatal(err)
+				}
+				if k.Frame != 30*j || k.Interp != interp || value != tc.wantKeys[j] {
+					t.Errorf("key %d = %v at frame %d with %s, want %v at frame %d with %s", j, value, k.Frame, k.Interp, tc.wantKeys[j], 30*j, interp)
+				}
+			}
+		})
+	}
+}
+
+func TestTimelineRejectsEmptyAndNullMarkerIDs(t *testing.T) {
+	f := setup(t)
+	doc, _, subject := shotScene(t, f.a)
+	before := readScene(t, f.a, doc)
+	for _, command := range []struct {
+		name, unit, field string
+		key               op
+		build             func(op) op
+	}{
+		{
+			name: "update_objects", unit: placement(subject), field: "updates[0].animation.marker_id",
+			key: keyAt("transform.position", 10, []float64{2, 0, 0}), build: func(p op) op { return animate(subject, p) },
+		},
+		{
+			name: "set_environment", unit: "environment", field: "animation.marker_id",
+			key: keyAt(sunPath, 10, 45), build: func(p op) op { return animateScene("environment", p) },
+		},
+		{
+			name: "set_render", unit: "render", field: "animation.marker_id",
+			key: keyAt(evPath, 10, 2), build: func(p op) op { return animateScene("render", p) },
+		},
+	} {
+		for _, id := range []struct {
+			name, message string
+			value         any
+		}{
+			{name: "empty string", message: "smk_", value: ""},
+			{name: "null", message: "不能为 null", value: nil},
+		} {
+			t.Run(command.name+"/"+id.name, func(t *testing.T) {
+				patch := sets(command.key)
+				patch["marker_id"] = id.value
+				_, err := send(t, f.a, batch{DocumentID: doc, Expected: before.expect(command.unit), Operations: []any{command.build(patch)}})
+				wantErr(t, err, creativeops.ErrValidation)
+				var field *creativeops.FieldError
+				if !errors.As(err, &field) || field.Path != command.field || !strings.Contains(field.PublicMessage(), id.message) {
+					t.Fatalf("error = %v, want validation at %s mentioning %q", err, command.field, id.message)
+				}
+				if got := readScene(t, f.a, doc).Revision; got != before.Revision {
+					t.Fatalf("invalid marker_id advanced revision from %v to %v", before.Revision, got)
+				}
+			})
+		}
+	}
+}
+
+func TestTimelineMarkerReadDependency(t *testing.T) {
+	f := setup(t)
+	doc, cam, subject := shotScene(t, f.a)
+	const placementPath = "transform.position"
+	write := func(id string, frame int) op {
+		p := sets(keyAt(placementPath, frame, []float64{2, 0, 0}))
+		p["marker_id"] = id
+		return animate(subject, p)
+	}
+	tabA := readScene(t, f.a, doc)
+	_, err := send(t, f.a, batch{DocumentID: doc, Expected: tabA.expect(placement(subject)), Operations: []any{write(markerID(2), 10)}})
+	wantErr(t, err, creativeops.ErrValidation)
+	if msg := publicMessage(err); !strings.Contains(msg, "expected 缺少单元 timeline") {
+		t.Fatalf("missing timeline expectation: %s", msg)
+	}
+	moved := setMarkers(shotMarker(1, 0, cam), shotMarker(2, 40, cam))
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: tabA.expect("timeline"), Operations: []any{moved}})
+	tabB := readScene(t, f.a, doc)
+	_, err = send(t, f.a, batch{DocumentID: doc, Expected: tabA.expect(placement(subject), "timeline"), Operations: []any{write(markerID(2), 10)}})
+	var conflict *creativedocument.ConflictError
+	if !errors.As(err, &conflict) || len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Unit != "timeline" {
+		t.Fatalf("stale shot edit = %v, want conflict only on timeline", err)
+	}
+
+	for _, tc := range []struct {
+		name, message string
+		ops           []any
+	}{
+		{name: "invalid marker ID", message: "smk_", ops: []any{write("smk_invalid", 40)}},
+		{name: "marker alone", message: "至少写一项", ops: []any{animate(subject, op{"marker_id": markerID(2)})}},
+		{name: "missing marker", message: "不存在", ops: []any{write(markerID(3), 40)}},
+		{name: "wrong frame", message: "须包含第 40 帧", ops: []any{write(markerID(2), 10)}},
+		{name: "timeline written in same batch", message: "不能与 set_timeline 同批", ops: []any{write(markerID(2), 40), moved}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := send(t, f.a, batch{DocumentID: doc, Expected: tabB.expect(placement(subject), "timeline"), Operations: tc.ops})
+			wantErr(t, err, creativeops.ErrValidation)
+			if msg := publicMessage(err); !strings.Contains(msg, tc.message) {
+				t.Fatalf("got %q, want %q", msg, tc.message)
+			}
+		})
+	}
+	if got := readScene(t, f.a, doc); got.Revision != tabB.Revision || len(got.object(t, subject).Animation) != 0 {
+		t.Fatalf("refused write changed the scene: %+v", got)
+	}
+	// This free-frame write still uses the revision observed before the move.
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: tabA.expect(placement(subject), "timeline"), Operations: []any{
+		animate(subject, sets(keyAt(placementPath, 5, []float64{1, 0, 0}))),
+	}})
+	latest := readScene(t, f.a, doc)
+	renderPatch := sets(keyAt("render.exposure_ev", 40, 1))
+	renderPatch["marker_id"] = markerID(2)
+	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: latest.expect(placement(subject), "render", "timeline"), Operations: []any{
+		write(markerID(2), 40), animateScene("render", renderPatch),
+	}})
+	if !slices.Equal(res.ChangedUnits, []string{placement(subject), "render"}) || slices.Contains(res.AnnotatedUnits, "timeline") ||
+		slices.Contains(res.RemovedUnits, "timeline") {
+		t.Fatalf("unexpected marker write receipt: %+v", res)
+	}
+	after := readScene(t, f.a, doc)
+	keys := after.object(t, subject).Animation[placementPath].Keys
+	if after.UnitRevs["timeline"] != tabB.UnitRevs["timeline"] || len(keys) != 2 || keys[0].Frame != 5 || keys[1].Frame != 40 {
+		t.Fatalf("expected unchanged timeline and keys at frames 5/40: revs %v, keys %+v", after.UnitRevs, keys)
 	}
 }

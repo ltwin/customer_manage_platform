@@ -1,21 +1,43 @@
 package creativescene
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 )
 
 // EvaluateAt is the scene as it stands at frame (patterns: 关键帧求值): every
 // channel's value written into its base field, with Animation and Timeline
-// left out. The result has the shape of a scene without a timeline, so the
-// render fingerprint, lensOf and the assistant's views take it unchanged; a
-// scene without channels comes back as it was, less its Timeline (A8). s is
-// not modified.
+// left out. Fields shared with the input snapshot are never mutated.
 func EvaluateAt(s Scene, frame int) Scene {
 	s.Timeline = nil
+	if len(s.Animation) > 0 {
+		if s.Environment.Fog != nil {
+			fog := *s.Environment.Fog
+			s.Environment.Fog = &fog
+		}
+		for path, ch := range s.Animation {
+			spec := lookupSceneChannel(path)
+			if spec == nil || (spec.requiresFog && s.Environment.Fog == nil) ||
+				(len(spec.skyKinds) > 0 && !slices.Contains(spec.skyKinds, s.Environment.Sky.Kind)) {
+				continue
+			}
+			// A malformed stored key leaves the base value in place.
+			_ = setSample(spec.sceneField(&s), spec.sample, ch.Keys, frame)
+		}
+	}
+	s.Animation = nil
+	if fog := s.Environment.Fog; fog != nil && fog.Far <= fog.Near {
+		clamped := *fog
+		clamped.Far = fog.Near + 0.001
+		s.Environment.Fog = &clamped
+	}
 	s.Objects = slices.Clone(s.Objects)
 	for i := range s.Objects {
 		o := &s.Objects[i]
@@ -24,16 +46,20 @@ func EvaluateAt(s Scene, frame int) Scene {
 		}
 		animation := o.Animation
 		o.Animation = nil
-		// Fields are replaced, never written through, so a copy of the camera
-		// keeps the input as it was.
+		// Make room for new field pointers without altering the input objects.
 		if o.Camera != nil {
 			c := *o.Camera
 			o.Camera = &c
 		}
+		if o.Light != nil {
+			l := *o.Light
+			o.Light = &l
+		}
 		o.Pose = maps.Clone(o.Pose)
 		for path, ch := range animation {
 			spec := channelOf(path, o.Kind)
-			if spec == nil || (spec.camera && o.Camera == nil) {
+			if spec == nil || (spec.camera && o.Camera == nil) ||
+				(len(spec.lightTypes) > 0 && (o.Light == nil || !slices.Contains(spec.lightTypes, o.Light.Type))) {
 				continue // Validate rejects it; nothing to show
 			}
 			// Stored keys are validated, so a value that fails to decode is
@@ -80,6 +106,8 @@ func setSample(field any, kind sampleKind, keys []Key, frame int) error {
 		return nil
 	}
 	switch p := field.(type) {
+	case *float64:
+		*p = nums[0]
 	case **float64:
 		v := nums[0]
 		*p = &v
@@ -90,9 +118,10 @@ func setSample(field any, kind sampleKind, keys []Key, frame int) error {
 }
 
 // sampleKeys is the value of a non-empty channel at frame: the left key's raw
-// value when it holds there unchanged, otherwise the interpolated numbers.
+// value when it holds there unchanged, otherwise interpolated numbers or
+// a JSON string for interpolated colors and times.
 func sampleKeys(kind sampleKind, keys []Key, frame int) (json.RawMessage, []float64, error) {
-	i, _ := slices.BinarySearchFunc(keys, frame, func(k Key, f int) int { return k.Frame - f })
+	i, _ := slices.BinarySearchFunc(keys, frame, func(k Key, f int) int { return cmp.Compare(k.Frame, f) })
 	switch {
 	case i < len(keys) && keys[i].Frame == frame:
 		return keys[i].Value, nil, nil
@@ -102,8 +131,14 @@ func sampleKeys(kind sampleKind, keys []Key, frame int) (json.RawMessage, []floa
 		return keys[i-1].Value, nil, nil
 	}
 	a, b := keys[i-1], keys[i]
-	if kind == sampleDiscrete || a.Interp == "constant" {
+	if kind == sampleDiscrete || a.Interp == interpConstant {
 		return a.Value, nil, nil
+	}
+	t := float64(frame-a.Frame) / float64(b.Frame-a.Frame)
+	u := easedProgress(a.Interp, t)
+	if kind == sampleColor || kind == sampleTimeHHMM {
+		raw, err := interpolateString(kind, a.Value, b.Value, u)
+		return raw, nil, err
 	}
 	va, err := decodeNumbers(a.Value)
 	if err != nil {
@@ -113,11 +148,62 @@ func sampleKeys(kind sampleKind, keys []Key, frame int) (json.RawMessage, []floa
 	if err != nil {
 		return nil, nil, err
 	}
-	t := float64(frame-a.Frame) / float64(b.Frame-a.Frame)
 	if kind == sampleQuaternion {
-		return nil, slerp(va, vb, t), nil
+		return nil, slerp(va, vb, u), nil
 	}
-	return nil, lerp(va, vb, t), nil
+	return nil, lerp(va, vb, u), nil
+}
+
+func easedProgress(interp string, t float64) float64 {
+	switch interp {
+	case interpEaseIn:
+		return t * t * t
+	case interpEaseOut:
+		u := 1 - t
+		return 1 - u*u*u
+	case interpEaseInOut:
+		if t < 0.5 {
+			return 4 * (t * t * t)
+		}
+		u := -2*t + 2
+		return 1 - (u*u*u)/2
+	default:
+		return t
+	}
+}
+
+func interpolateString(kind sampleKind, left, right json.RawMessage, u float64) (json.RawMessage, error) {
+	var a, b string
+	if err := json.Unmarshal(left, &a); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(right, &b); err != nil {
+		return nil, err
+	}
+	if kind == sampleTimeHHMM {
+		if !localTimePattern.MatchString(a) || !localTimePattern.MatchString(b) {
+			return nil, errors.New("当地时刻须为 00:00…23:59 的 HH:MM")
+		}
+		minutes := func(clock string) int {
+			return (int(clock[0]-'0')*10+int(clock[1]-'0'))*60 + int(clock[3]-'0')*10 + int(clock[4]-'0')
+		}
+		m := sampleRounded(minutes(a), minutes(b), u, 1439)
+		return json.Marshal(fmt.Sprintf("%02d:%02d", m/60, m%60))
+	}
+	if !colorPattern.MatchString(a) || !colorPattern.MatchString(b) {
+		return nil, errors.New("颜色须为 #rrggbb")
+	}
+	// colorPattern has already checked all six hex digits.
+	ca, _ := strconv.ParseUint(a[1:], 16, 24)
+	cb, _ := strconv.ParseUint(b[1:], 16, 24)
+	r := sampleRounded(int(ca>>16), int(cb>>16), u, 255)
+	g := sampleRounded(int(ca>>8&255), int(cb>>8&255), u, 255)
+	blue := sampleRounded(int(ca&255), int(cb&255), u, 255)
+	return json.Marshal(fmt.Sprintf("#%02x%02x%02x", r, g, blue))
+}
+
+func sampleRounded(a, b int, u float64, upper int) int {
+	return min(upper, max(0, int(math.Floor(float64(a)+float64(b-a)*u+0.5))))
 }
 
 // decodeNumbers reads a number as a one-element slice, an array as is.

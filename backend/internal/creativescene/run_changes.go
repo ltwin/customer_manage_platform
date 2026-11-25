@@ -387,7 +387,7 @@ func reparented(revisions []int64, history []creativedocument.HistoryRow, sceneA
 	return objects, found, nil
 }
 
-var unitLabels = map[string]string{unitEnvironment: "环境", unitRender: "渲染设置", creativedocument.MetaUnit: "标题", unitObjects: "层级结构"}
+var unitLabels = map[string]string{unitEnvironment: "环境", unitRender: "渲染设置", creativedocument.MetaUnit: "标题", unitObjects: "层级结构", unitTimeline: "时间线"}
 
 // planRunChanges is RunChanges over loaded history: one entry per changed
 // object or unit, each restorable from the state before the run's first write

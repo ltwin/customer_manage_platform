@@ -10781,22 +10781,8 @@ components:
         - $ref: "#/components/schemas/CreativeLimitDetails"
         - $ref: "#/components/schemas/CreativeMaterialSlotDetails"
         - $ref: "#/components/schemas/CreativeSceneTextureDetails"
-        - $ref: "#/components/schemas/CreativeShotKeysDetails"
         - $ref: "#/components/schemas/CreativePoseIncompatibleDetails"
         - $ref: "#/components/schemas/CreativeUploadDetails"
-
-    CreativeShotKeysDetails:
-      type: object
-      additionalProperties: false
-      required: [missing]
-      description: >-
-        有通道的属性在这些分镜帧上缺少关键帧（data: 场景时间线「分镜帧必有关键帧」），最多 50 项。
-        首次创建通道、新建或复制分镜、挪动或删除分镜时，调用方须在同一批里写全关键帧。
-      properties:
-        missing:
-          type: array
-          maxItems: 50
-          items: {$ref: "#/components/schemas/CreativeShotKeyGap"}
 
     CreativePoseIncompatibleDetails:
       type: object
@@ -10818,16 +10804,6 @@ components:
             properties:
               object_id: {type: string}
               key: {type: string}
-
-    CreativeShotKeyGap:
-      type: object
-      additionalProperties: false
-      required: [object_id, path, marker_id, frame]
-      properties:
-        object_id: {type: string}
-        path: {type: string}
-        marker_id: {type: string}
-        frame: {type: integer}
 
     CreativeSceneTextureDetails:
       type: object
@@ -15946,6 +15922,8 @@ components:
     CreativeScene:
       type: object
       additionalProperties: false
+      description: >-
+        场景快照。可选的 animation 保存场景级 environment.* 和 render.* 关键帧通道，分别归入 environment 和 render 单元。
       required:
       - environment
       - render
@@ -15958,6 +15936,8 @@ components:
           $ref: '#/components/schemas/CreativeSceneRender'
         timeline:
           $ref: '#/components/schemas/CreativeSceneTimeline'
+        animation:
+          $ref: '#/components/schemas/CreativeSceneAnimation'
         objects:
           type: array
           maxItems: 2000
@@ -15967,15 +15947,26 @@ components:
       type: object
       additionalProperties: false
       description: >-
-        分镜标记（data: 场景时间线），单元 timeline。读取没有这个字段的旧快照时补 {fps: 24, markers: []}。
+        时间线设置和分镜标记（data: 场景时间线），归入 timeline 单元。读取没有时间线的旧快照时补 {fps: 24, markers: []}。
+        播放区间省略时，编辑器按分镜和关键帧的范围推算显示。
       required: [fps, markers]
       properties:
-        fps: {type: integer, minimum: 1, maximum: 120, description: 只用于时间线面板的刻度显示，不影响静态分镜的渲染}
+        fps: {type: integer, minimum: 1, maximum: 120, description: 用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态分镜导出。缺省 24。}
+        range:
+          $ref: '#/components/schemas/CreativeSceneFrameRange'
         markers:
           type: array
           maxItems: 200
           description: 按 frame 升序存储（写入时服务端排序），帧号不重复。
           items: {$ref: '#/components/schemas/CreativeSceneMarker'}
+    CreativeSceneFrameRange:
+      type: object
+      additionalProperties: false
+      description: 编辑器循环播放的起止帧，须满足 0 <= start < end <= 100000。
+      required: [start, end]
+      properties:
+        start: {type: integer, minimum: 0, maximum: 100000}
+        end: {type: integer, minimum: 0, maximum: 100000}
     CreativeSceneMarker:
       type: object
       additionalProperties: false
@@ -15991,7 +15982,8 @@ components:
       type: object
       description: >-
         关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。
-        摆放类路径（transform.*、visible）属于 object:<id>，摄像机路径属于 object:<id>:content。
+        场景级 environment.*、render.* 路径分别属于 environment、render。
+        物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。
         有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。
       additionalProperties: {$ref: '#/components/schemas/CreativeSceneChannel'}
     CreativeSceneChannel:
@@ -16014,16 +16006,27 @@ components:
         frame: {type: integer, minimum: 0, maximum: 100000}
         value:
           description: 类型和范围同对应的基础值字段（数值、数组、布尔或字符串）；四元数存储时归一化。
-        interp: {type: string, enum: [linear, constant]}
+        interp: {type: string, enum: [constant, linear, ease_in, ease_out, ease_in_out]}
     CreativeSceneAnimationPatch:
       type: object
       additionalProperties: false
       minProperties: 1
+      not:
+        required: [marker_id]
+        maxProperties: 1
       description: >-
-        关键帧的增量写法，按 clear → delete → set 应用，通道删空后不再存储。每条路径按所在单元计入并发
-        （摆放类 object:<id>，摄像机与骨骼 object:<id>:content）。整批应用后，本批写到的通道在每个分镜帧上都须有关键帧，
-        否则 400（details.missing）。
+        关键帧增量至少带 clear、delete、set 之一，按 clear → delete → set 应用。通道删空后不再存储。
+        场景级 environment.*、render.* 分别归入 environment、render 单元。物件的 transform.*、visible 归入 object:<id>，
+        camera.*、light.*、pose.* 归入 object:<id>:content。
+        可在任意帧增删改关键帧，分镜按所在帧采样。自由关键帧写入省略 marker_id。
       properties:
+        marker_id:
+          type: string
+          pattern: '^smk_[A-Za-z0-9_-]{21}$'
+          description: >-
+            分镜隔离写入的 timeline 只读依赖守卫。expected.timeline 须提供计算隔离关键帧时的修订号，服务端校验过期时返回 409。
+            分镜须存在，set 须包含该分镜当前帧，且同批不得包含 set_timeline。
+            成功后 unit_revs.timeline 不推进，timeline 不进入 changed_units、annotated_units、removed_units 或 RunChanges。
         clear:
           type: array
           description: 删掉整条通道。
@@ -16049,7 +16052,7 @@ components:
               path: {type: string}
               frame: {type: integer, minimum: 0, maximum: 100000}
               value: {description: 类型和范围同对应的基础值字段}
-              interp: {type: string, enum: [linear, constant]}
+              interp: {type: string, enum: [constant, linear, ease_in, ease_out, ease_in_out]}
     CreativeSceneEnvironment:
       type: object
       additionalProperties: false
@@ -16921,7 +16924,9 @@ components:
     CreativeSceneSetTimeline:
       type: object
       additionalProperties: false
-      description: 涉及 timeline。按键合并：fps 可省略；markers 写了就整体替换分镜列表，写入时绑定的摄像机须存在且 kind = camera。已有文档首次写 timeline 时 expected 为 null。
+      description: >-
+        涉及 timeline，按键合并且至少写一项。提供 markers 时整体替换分镜列表，绑定的摄像机须存在且 kind = camera。
+        省略 range 时保留已有播放区间，传 null 时清除。已有文档首次写 timeline 时 expected.timeline 为 null。
       required: [op, timeline]
       properties:
         op:
@@ -16934,6 +16939,11 @@ components:
           minProperties: 1
           properties:
             fps: {type: integer, minimum: 1, maximum: 120}
+            range:
+              nullable: true
+              description: 播放区间，null 表示清除。
+              allOf:
+              - $ref: '#/components/schemas/CreativeSceneFrameRange'
             markers:
               type: array
               maxItems: 200
@@ -17086,9 +17096,11 @@ components:
     CreativeSceneSetEnvironment:
       type: object
       additionalProperties: false
-      required:
-      - op
-      - environment
+      required: [op]
+      minProperties: 2
+      description: >-
+        涉及 environment。至少提供 environment 或 animation。两者都提供时，先整体替换 environment，再应用仅含 environment.* 路径的 animation。
+        切换天空类型或关闭雾时，可在同一操作用 animation.clear 清除不兼容通道。
       properties:
         op:
           type: string
@@ -17096,12 +17108,15 @@ components:
           - set_environment
         environment:
           $ref: '#/components/schemas/CreativeSceneEnvironment'
+        animation:
+          $ref: '#/components/schemas/CreativeSceneAnimationPatch'
     CreativeSceneSetRender:
       type: object
       additionalProperties: false
-      required:
-      - op
-      - render
+      required: [op]
+      minProperties: 2
+      description: >-
+        涉及 render。至少提供 render 或 animation。两者都提供时，先按键合并 render，再应用仅含 render.* 路径的 animation。
       properties:
         op:
           type: string
@@ -17109,6 +17124,8 @@ components:
           - set_render
         render:
           $ref: '#/components/schemas/CreativeSceneRenderPatch'
+        animation:
+          $ref: '#/components/schemas/CreativeSceneAnimationPatch'
     CreativeSceneCommitModel:
       type: object
       additionalProperties: false
