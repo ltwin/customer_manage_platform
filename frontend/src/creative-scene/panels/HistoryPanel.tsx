@@ -9,7 +9,7 @@ const time = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'nu
 const actor: Record<string, string> = { photographer: '你', agent: '助手', system: '系统' }
 
 /** Revision groups; a click previews one read-only. */
-export function HistoryPanel({ documentID, revision, previewing, onPreview, onClose }: { documentID: string; revision: string; previewing: string | null; onPreview: (revision: string, scene: Scene, models: Record<string, SceneModel>) => void; onClose: () => void }) {
+export function HistoryPanel({ documentID, revision, previewing, hidden, onPreview, onClose }: { documentID: string; revision: string; previewing: string | null; hidden?: boolean; onPreview: (revision: string, scene: Scene, models: Record<string, SceneModel>) => void; onClose: () => void }) {
   const [items, setItems] = useState<RevisionItem[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -48,7 +48,7 @@ export function HistoryPanel({ documentID, revision, previewing, onPreview, onCl
   }
   const groups = groupRevisions(items)
   return (
-    <aside className="cc-scene-history" aria-label="历史版本">
+    <aside className="cc-scene-history" aria-label="历史版本" hidden={hidden || undefined}>
       <header>
         <h3>历史版本</h3>
         <button className="btn" aria-label="关闭历史版本" onClick={onClose}>

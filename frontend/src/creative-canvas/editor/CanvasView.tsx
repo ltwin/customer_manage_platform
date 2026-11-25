@@ -797,11 +797,11 @@ const nodeTypes = { content: Card },
 // 画布四周被资产库抽屉和助手面板挡住的边距（适应画布、定位节点共用）。
 function coveredInsets(stage: DOMRect): Insets {
   const library = document.getElementById('creative-library')
-  const agent = document.querySelector('.cc-agent-panel')
+  const agent = document.querySelector<HTMLElement>('.cc-agent-panel')
   return panelInsets(
     stage,
     library && !library.hidden ? library.getBoundingClientRect() : null,
-    agent ? agent.getBoundingClientRect() : null,
+    agent && !agent.hidden ? agent.getBoundingClientRect() : null,
   )
 }
 

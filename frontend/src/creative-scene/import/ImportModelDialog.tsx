@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import type { Group } from 'three'
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { currentAccount, send } from '../../creative-canvas/editor/api.ts'
@@ -360,13 +361,7 @@ export default function ImportModelDialog({
             </label>
             <label>
               贴附方式
-              <select className="input" name="mount" value={mount} disabled={!editable} onChange={(e) => setMount(e.target.value as NonNullable<Mount>)}>
-                {mounts.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
+              <DarkroomSelect ariaLabel="贴附方式" value={mount} options={mounts} disabled={!editable} onChange={setMount} />
             </label>
             <label className="cc-import-check">
               <input type="checkbox" name="origin" checked={origin} disabled={!editable} onChange={(e) => setOrigin(e.target.checked)} />

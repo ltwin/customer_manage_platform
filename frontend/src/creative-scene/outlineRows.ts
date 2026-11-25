@@ -21,3 +21,22 @@ export function outlineRows<T extends TreeObject>(objects: readonly T[]): Outlin
   walk('', 0)
   return out
 }
+
+export function filterOutlineRows<T extends TreeObject & { name?: string | null }>(
+  rows: readonly OutlineRow<T>[],
+  query: string,
+): OutlineRow<T>[] {
+  const term = query.trim().toLowerCase()
+  if (!term) return [...rows]
+  const byID = new Map(rows.map((row) => [row.object.id, row.object]))
+  const visible = new Set<string>()
+  for (const { object } of rows) {
+    if (!(object.name || '未命名').toLowerCase().includes(term)) continue
+    let ancestor: T | undefined = object
+    while (ancestor && !visible.has(ancestor.id)) {
+      visible.add(ancestor.id)
+      ancestor = byID.get(ancestor.parent_id ?? '')
+    }
+  }
+  return rows.filter(({ object }) => visible.has(object.id))
+}

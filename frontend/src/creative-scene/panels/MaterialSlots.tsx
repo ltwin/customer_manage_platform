@@ -5,6 +5,8 @@ import type { components } from '../../api/schema'
 import type { ObjectUpdate, SceneObject } from '../api.ts'
 import { builtinMaterial } from '../../creative-canvas/assets/builtin.ts'
 import type { ParamSpec } from '../builtins/catalog.ts'
+import { AccordionSection } from '../components/AccordionSection.tsx'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { builtinSource, materialCatalog, materialEntry, principledID } from '../materials/catalog.ts'
 import { imageStatus, textureSources, type TextureKey } from '../materials/images.ts'
 import { assignmentOf, readClipboard, setSlot, shownSlot, slotsOf, toPrincipled, writeClipboard, type MaterialSlot } from '../materials/slotEdits.ts'
@@ -22,6 +24,31 @@ type SceneImage = components['schemas']['CreativeSceneImage']
 
 const sourceLabel = { assigned: '', hint: '按提示', model: '模型自带', default: '默认', unknown: '未知材质' } as const
 const originLabel = '沿用原槽位'
+
+export type PrincipledParamGroup = {
+  readonly id: string
+  readonly title: string
+  readonly defaultOpen: boolean
+  readonly keys: readonly string[]
+}
+
+export const PRINCIPLED_PARAM_GROUPS: readonly PrincipledParamGroup[] = [
+  { id: 'base', title: '基础表面', defaultOpen: true, keys: ['color', 'metalness', 'roughness', 'ior', 'opacity'] },
+  { id: 'specular', title: '高光 Specular', defaultOpen: false, keys: ['specular_intensity', 'specular_color'] },
+  { id: 'transmission', title: '透射 Transmission', defaultOpen: false, keys: ['transmission', 'thickness'] },
+  { id: 'clearcoat', title: '涂层 Clearcoat', defaultOpen: false, keys: ['clearcoat', 'clearcoat_roughness'] },
+  { id: 'sheen', title: '光泽 Sheen（布料）', defaultOpen: false, keys: ['sheen', 'sheen_roughness', 'sheen_color'] },
+  { id: 'emission', title: '自发光 Emission', defaultOpen: false, keys: ['emissive', 'emissive_intensity'] },
+  { id: 'anisotropy', title: '各向异性与薄膜', defaultOpen: false, keys: ['anisotropy', 'anisotropy_rotation', 'iridescence', 'iridescence_thickness', 'vertex_color'] },
+]
+
+const groupedParamKeys = new Set(PRINCIPLED_PARAM_GROUPS.flatMap((group) => group.keys))
+
+export function isMaterialParamModified(spec: ParamSpec, value: unknown): boolean {
+  if (spec.type === 'number') return typeof value === 'number' && Math.abs(value - Number(spec.default)) > 1e-6
+  if (spec.type === 'color') return typeof value === 'string' && value.toLowerCase() !== String(spec.default).toLowerCase()
+  return value !== spec.default
+}
 
 /** What face edit adds to the section (design「面编辑与指定」); absent outside it. */
 export type FaceSlots = {
@@ -134,6 +161,7 @@ export function MaterialSlots({ object, model, objects, selected, models, images
     return shownSlot(o, s, s.faces ? originOf(o, slot) : null, constantsOf(o, slot))
   }
   const edit = (slot: string, label: string, next: (o: SceneObject, current: MaterialSlot | null) => MaterialSlot | null, merge?: string) => {
+    if (readOnly) return
     const updates = setSlot(objects, selected, object.id, slot, slotNames, next)
     if (updates.length) onUpdates(updates, label, merge)
   }
@@ -175,15 +203,15 @@ export function MaterialSlots({ object, model, objects, selected, models, images
     faces && (
       <>
         <div className="cc-scene-slot-tools" aria-label={`${slot} 的面`}>
-          <button type="button" className="btn" disabled={!faces.selected} title="把选中的面指定到这个槽位" onClick={() => assign(slot)}>
+          <button type="button" className="btn" disabled={readOnly || !faces.selected} title="把选中的面指定到这个槽位" onClick={() => assign(slot)}>
             指定
           </button>
           {saved && (
             <>
-              <button type="button" className="btn" title="选中这个槽位的面" onClick={() => faces.select(slot)}>
+              <button type="button" className="btn" disabled={readOnly} title="选中这个槽位的面" onClick={() => faces.select(slot)}>
                 选择
               </button>
-              <button type="button" className="btn" title="从选区里去掉这个槽位的面" onClick={() => faces.deselect(slot)}>
+              <button type="button" className="btn" disabled={readOnly} title="从选区里去掉这个槽位的面" onClick={() => faces.deselect(slot)}>
                 取消选择
               </button>
             </>
@@ -192,10 +220,10 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         {asking === slot && (
           <div className="cc-scene-shared" role="group" aria-label="共用模型">
             <span>与 {faces.shared} 个实例共用</span>
-            <button type="button" className="btn" onClick={() => (setAsking(null), faces.assign(slot, false))}>
+            <button type="button" className="btn" disabled={readOnly} onClick={() => (setAsking(null), faces.assign(slot, false))}>
               只改这个
             </button>
-            <button type="button" className="btn" onClick={() => (setAsking(null), faces.assign(slot, true))}>
+            <button type="button" className="btn" disabled={readOnly} onClick={() => (setAsking(null), faces.assign(slot, true))}>
               所有实例
             </button>
           </div>
@@ -203,7 +231,7 @@ export function MaterialSlots({ object, model, objects, selected, models, images
       </>
     )
   return (
-    <fieldset className="cc-scene-materials" disabled={readOnly} aria-label="材质">
+    <fieldset className="cc-scene-materials" aria-label="材质">
       <legend>材质</legend>
       {display !== 'preview' && display !== 'rendered' && <small>材质在「材质预览」和「最终渲染」里显示</small>}
       {notice && <small role="status">{notice}</small>}
@@ -219,6 +247,46 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         const builtin = entry?.kind === 'textured' ? builtinMaterial(current) : undefined
         const params = resolved.material.kind === 'unknown' ? {} : resolved.material.params
         const expanded = open === slot
+        const textureSlot = expanded && (entry?.kind === 'principled' || builtin)
+          ? (assignmentOf(resolved) ?? { preset: principledID, params: {} })
+          : null
+        const mapping = textureSlot?.mapping
+        const hasCustomMapping = !!mapping && (
+          mapping.kind === 'uv' ||
+          (mapping.size_m ?? 1) !== (entry?.size_m ?? 1) ||
+          (mapping.rotation_deg ?? 0) !== 0 ||
+          (mapping.normal_strength ?? 1) !== 1
+        )
+        const hasCustomTexturesOrAlpha = !!textureSlot && (
+          Object.keys(textureSlot.maps ?? {}).length > 0 ||
+          (textureSlot.alpha_mode ?? 'opaque') !== 'opaque' ||
+          hasCustomMapping
+        )
+        const paramEntries = expanded && entry ? Object.entries(entry.params) : []
+        const otherParams = paramEntries.filter(([key]) => !groupedParamKeys.has(key))
+        const renderParam = (key: string, spec: ParamSpec) => (
+          <ParamField
+            key={key}
+            name={key}
+            spec={inDegrees(key) ? degreeSpec(spec) : spec}
+            value={inDegrees(key) ? MathUtils.radToDeg(params[key] as number) : params[key]}
+            disabled={readOnly}
+            onCommit={(raw) => {
+              const v = inDegrees(key) ? MathUtils.degToRad(raw as number) : raw
+              edit(
+                slot,
+                `调整「${name}」材质`,
+                (o, cur) => {
+                  const base = cur ?? assignmentOf(drawn(o, slot))
+                  // Each object keeps its own material; one without this parameter stays as it is.
+                  if (!base || !materialEntry(base.preset)?.params[key]) return cur
+                  return { ...base, params: { ...(base.params ?? {}), [key]: v } }
+                },
+                `${object.id}:slot.${slot}.${key}`,
+              )
+            }}
+          />
+        )
         return (
           <div
             key={slot}
@@ -261,24 +329,24 @@ export function MaterialSlots({ object, model, objects, selected, models, images
               </div>
             )}
             {builtin && builtinUnusable(current) && <small role="status">{builtinUnusable(current)}</small>}
-            <label className="cc-scene-field">
+            <div className="cc-scene-field">
               <span>材质</span>
-              <select
-                aria-label={`${slot} 的材质`}
+              <DarkroomSelect
+                ariaLabel={`${slot} 的材质`}
                 value={entry ? current : ''}
-                onChange={(e) => edit(slot, `设置「${name}」材质`, () => ({ preset: e.target.value, params: {} }))}
-              >
-                {!entry && <option value="">未知材质（{assigned?.preset}）</option>}
-                {builtin && <option value={current}>内置材质</option>}
-                {materialCatalog.materials.filter((m) => m.kind !== 'textured').map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                disabled={readOnly}
+                options={[
+                  ...(!entry ? [{ value: '', label: `未知材质（${assigned?.preset}）`, disabled: true }] : []),
+                  ...(builtin ? [{ value: current, label: '内置材质' }] : []),
+                  ...materialCatalog.materials.filter((m) => m.kind !== 'textured').map((m) => ({ value: m.id, label: m.label })),
+                ]}
+                onChange={(preset) => {
+                  if (preset !== current) edit(slot, `设置「${name}」材质`, () => ({ preset, params: {} }))
+                }}
+              />
+            </div>
             <div className="cc-scene-slot-tools">
-              <button type="button" className="btn" title="复制这个槽位的材质" onClick={() => {
+              <button type="button" className="btn" disabled={readOnly} title="复制这个槽位的材质" onClick={() => {
                 // What is assigned goes as stored; a hinted or model material as it resolves.
                 const a = assigned ?? assignmentOf(resolved)
                 if (a) writeClipboard(storage, a)
@@ -286,7 +354,7 @@ export function MaterialSlots({ object, model, objects, selected, models, images
               }}>
                 复制材质
               </button>
-              <button type="button" className="btn" title="把复制的材质粘贴到这个槽位" onClick={() => {
+              <button type="button" className="btn" disabled={readOnly} title="把复制的材质粘贴到这个槽位" onClick={() => {
                 const m = readClipboard(storage)
                 if (!m) return setNotice('还没有复制材质')
                 edit(slot, `粘贴材质到「${name}」`, () => structuredClone(m))
@@ -300,14 +368,14 @@ export function MaterialSlots({ object, model, objects, selected, models, images
                     材质资产…
                   </button>
                   {library.save && (
-                    <button type="button" className="btn" title={library.save.blocked(slot) ?? '把这个槽位的材质存进资产库，可以用到别的场景'} disabled={!!library.save.blocked(slot)} onClick={() => library.save?.run(slot)}>
+                    <button type="button" className="btn" title={library.save.blocked(slot) ?? '把这个槽位的材质存进资产库，可以用到别的场景'} disabled={readOnly || !!library.save.blocked(slot)} onClick={() => library.save?.run(slot)}>
                       存为材质资产…
                     </button>
                   )}
                 </>
               )}
               {entry && entry.kind === 'pattern' && (
-                <button type="button" className="btn" onClick={() => {
+                <button type="button" className="btn" disabled={readOnly} onClick={() => {
                   const a = assignmentOf(resolved)
                   if (!a) return
                   const { slot: converted, lost } = toPrincipled(a)
@@ -318,54 +386,50 @@ export function MaterialSlots({ object, model, objects, selected, models, images
                 </button>
               )}
             </div>
-            {expanded && (entry?.kind === 'principled' || builtin) && (
-              <TextureFields
-                slot={slot}
-                m={assignmentOf(resolved) ?? { preset: principledID, params: {} }}
-                builtin={!!builtin}
-                hasUV={hasUV(slot)}
-                unusable={unusable}
-                canvasID={canvasID}
-                disabled={readOnly}
-                onEdit={(label, change, merge) =>
-                  edit(
-                    slot,
-                    `${label}（「${name}」）`,
-                    (o, cur) => {
-                      const base = cur ?? assignmentOf(drawn(o, slot))
-                      // A selected object with another material in this slot keeps it.
-                      return base && base.preset === current ? change(base) : cur
-                    },
-                    merge && `${object.id}:slot.${merge}`,
-                  )
-                }
-              />
+            {textureSlot && (
+              <AccordionSection title="PBR 贴图与映射" defaultOpen modified={hasCustomTexturesOrAlpha}>
+                <TextureFields
+                  slot={slot}
+                  m={textureSlot}
+                  builtin={!!builtin}
+                  hasUV={hasUV(slot)}
+                  unusable={unusable}
+                  canvasID={canvasID}
+                  disabled={readOnly}
+                  onEdit={(label, change, merge) =>
+                    edit(
+                      slot,
+                      `${label}（「${name}」）`,
+                      (o, cur) => {
+                        const base = cur ?? assignmentOf(drawn(o, slot))
+                        // A selected object with another material in this slot keeps it.
+                        return base && base.preset === current ? change(base) : cur
+                      },
+                      merge && `${object.id}:slot.${merge}`,
+                    )
+                  }
+                />
+              </AccordionSection>
             )}
             {expanded && entry && (
               <div className="cc-scene-slot-params">
-                {Object.entries(entry.params).map(([k, spec]) => (
-                  <ParamField
-                    key={k}
-                    name={k}
-                    spec={inDegrees(k) ? degreeSpec(spec) : spec}
-                    value={inDegrees(k) ? MathUtils.radToDeg(params[k] as number) : params[k]}
-                    disabled={readOnly}
-                    onCommit={(raw) => {
-                      const v = inDegrees(k) ? MathUtils.degToRad(raw as number) : raw
-                      edit(
-                        slot,
-                        `调整「${name}」材质`,
-                        (o, cur) => {
-                          const base = cur ?? assignmentOf(drawn(o, slot))
-                          // Each object keeps its own material; one without this parameter stays as it is.
-                          if (!base || !materialEntry(base.preset)?.params[k]) return cur
-                          return { ...base, params: { ...(base.params ?? {}), [k]: v } }
-                        },
-                        `${object.id}:slot.${slot}.${k}`,
+                {entry.kind === 'pattern' ? paramEntries.map(([key, spec]) => renderParam(key, spec)) : (
+                  <>
+                    {PRINCIPLED_PARAM_GROUPS.map(({ id, title, defaultOpen, keys }) => {
+                      const present = keys.filter((key) => Object.hasOwn(entry.params, key))
+                      return (
+                        <AccordionSection key={id} title={title} defaultOpen={defaultOpen} modified={present.some((key) => isMaterialParamModified(entry.params[key], params[key]))}>
+                          {present.map((key) => renderParam(key, entry.params[key]))}
+                        </AccordionSection>
                       )
-                    }}
-                  />
-                ))}
+                    })}
+                    {otherParams.length > 0 && (
+                      <AccordionSection title="其他参数" modified={otherParams.some(([key, spec]) => isMaterialParamModified(spec, params[key]))}>
+                        {otherParams.map(([key, spec]) => renderParam(key, spec))}
+                      </AccordionSection>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -381,11 +445,11 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         </div>
       ))}
       {faces && (
-        <button type="button" className="btn" title="新建一个槽位，再把选中的面指定过去" onClick={faces.add}>
+        <button type="button" className="btn" disabled={readOnly} title="新建一个槽位，再把选中的面指定过去" onClick={faces.add}>
           + 新槽位
         </button>
       )}
-      {choosing && (
+      {choosing && !readOnly && (
         <MaterialPicker
           title={`选择用到 ${choosing} 的材质`}
           onClose={() => setChoosing(null)}

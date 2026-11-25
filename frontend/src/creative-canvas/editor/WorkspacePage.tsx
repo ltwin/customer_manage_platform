@@ -69,6 +69,11 @@ type SceneEditorProps = {
   onExported?: (nodeIDs: readonly string[]) => void
   onFocusExportedNodes?: (nodeIDs: readonly string[]) => void
   libraryTick?: number
+  agentOpen?: boolean
+  onToggleAgent?: (next?: boolean) => void
+  onAgentParkedChange?: (parked: boolean) => void
+  agentState?: 'run' | 'wait'
+  hostHolding?: string | null
 }
 // three 和 R3F 只在打开场景时加载（AC-10）；加载失败给出关闭入口，不让画布卡住。
 const SceneEditor = lazy(() =>
@@ -209,6 +214,19 @@ function Workspace({ account }: { account: string }) {
   }, [previewScope])
   // 首页一句话开始进入画布时带着 openAgent，助手面板直接打开。
   const openAgent = (useLocation().state as { openAgent?: boolean } | null)?.openAgent === true
+  const [agentOpen, setAgentOpen] = useState(openAgent)
+  const [agentCanvasID, setAgentCanvasID] = useState(canvasID)
+  if (agentCanvasID !== canvasID) {
+    // Match the keyed conversation's initial open state when changing canvases.
+    setAgentCanvasID(canvasID)
+    setAgentOpen(openAgent)
+  }
+  const [agentParked, setAgentParked] = useState(false)
+  const [agentState, setAgentState] = useState<'run' | 'wait' | undefined>(undefined)
+  const editingScene = maximized?.typeKey === 'core.scene'
+  useEffect(() => {
+    if (!editingScene) setAgentParked(false)
+  }, [editingScene])
   // 资产库当前已载入的素材（结果网格与分组预览），供画布拖放与参考标题查找。
   const [assets, setAssets] = useState<api.Asset[]>([])
   const [referenceRequest, setReferenceRequest] = useState<{
@@ -257,6 +275,10 @@ function Workspace({ account }: { account: string }) {
   const [mutationLoading, setLoading] = useState(false)
   // The assistant's scene jobs run on this page, scene editor open or not.
   const sceneHost = useSceneHost(account)
+  const { holding, resumed } = sceneHost.state
+  const hostHolding = holding
+    ? `${resumed === holding.id ? '已继续助手的任务' : holding.kind === 'render_view' ? '助手正在用这个页面截图' : '助手正在用这个页面生成模型'}，关闭页面会中断`
+    : null
   const agentLive = useAgentRuns((store) =>
     Object.values(store.runs).some((view) => !!view && isActiveRun(view.run)),
   )
@@ -1289,9 +1311,14 @@ function Workspace({ account }: { account: string }) {
   }, [canvas?.project_name, canvasID])
   // v6 单键快捷键：V 选择 / H 平移 / T I O 新建文字、图片、视频（落在视口中心）。
   // 画布编辑走本机 outbox，不被资产库/项目请求占用的单通道阻塞。
-  const shortcutsLive = !!view && editable
+  const workspaceRef = useRef<HTMLElement>(null)
+  const focusSceneEditor = useCallback(() => {
+    workspaceRef.current?.querySelector<HTMLElement>('.cc-scene-editor')?.focus({ preventScroll: true })
+  }, [])
+  const shortcutsLive = !!view && editable && !editingScene
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
+      if (editingScene) return
       const t = e.target
       if (
         e.defaultPrevented ||
@@ -1321,7 +1348,7 @@ function Workspace({ account }: { account: string }) {
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [shortcutsLive])
+  }, [editingScene, shortcutsLive])
   const job = queue?.value.job
   const hasDraft = !!queue?.value.drafts[nodeKey]
   const needsRecovery = !!job && !queue?.busy && !loading
@@ -1348,6 +1375,7 @@ function Workspace({ account }: { account: string }) {
   )
   return (
     <main
+      ref={workspaceRef}
       style={{ '--shelf-width': `${libraryWidth}px` } as CSSProperties}
       className={`cc-workspace ${!canvasID ? 'is-library' : ''} ${libraryOpen ? 'has-library' : ''}`}
     >
@@ -1357,7 +1385,11 @@ function Workspace({ account }: { account: string }) {
           account={account}
           canvasID={canvasID}
           canvas={view}
-          defaultOpen={openAgent}
+          open={agentOpen}
+          onOpenChange={setAgentOpen}
+          parked={editingScene && agentParked}
+          onParkedBlur={focusSceneEditor}
+          onStateChange={setAgentState}
           canvasFocus={maximized ? null : selection.length === 1 ? selection[0] : null}
           editingSceneID={maximized?.typeKey === 'core.scene' ? maximized.id : null}
         />
@@ -1395,16 +1427,7 @@ function Workspace({ account }: { account: string }) {
             {saveStatusText[status]}
           </span>
         )}
-        {sceneHost.state.holding && (
-          <span className="cc-scene-host" role="status">
-            {sceneHost.state.resumed === sceneHost.state.holding.id
-              ? '已继续助手的任务'
-              : sceneHost.state.holding.kind === 'render_view'
-                ? '助手正在用这个页面截图'
-                : '助手正在用这个页面生成模型'}
-            ，关闭页面会中断
-          </span>
-        )}
+        {hostHolding && <span className="cc-scene-host" role="status">{hostHolding}</span>}
         {canvasID && <AgentConnectionBadge signal={canvas} />}
       </header>
       {projectMenu && activeProject && (
@@ -1950,6 +1973,11 @@ function Workspace({ account }: { account: string }) {
             canvasID={canvasID}
             sceneNodeID={maximized.nodeID}
             host={sceneHost.launcher}
+            agentOpen={agentOpen}
+            onToggleAgent={(next) => setAgentOpen((prev) => (typeof next === 'boolean' ? next : !prev))}
+            onAgentParkedChange={setAgentParked}
+            agentState={agentState}
+            hostHolding={hostHolding}
             onSaveModel={setSavingModel}
             onPlaceScreenshot={placeScreenshot}
             onExported={(nodeIDs) => {

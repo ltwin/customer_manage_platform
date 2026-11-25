@@ -55,6 +55,7 @@ import {
   type WireOp,
 } from "../state/apply.ts";
 import type { Intent } from "../state/intents.ts";
+import type { PropertiesTab } from "../state/sceneStore.ts";
 
 // Shot keying preserves the samples of other named shots. Free-frame edits
 // leave other frames to interpolation, as in backend/creativescene/agent_shots.go.
@@ -771,26 +772,48 @@ export function insertKeys(
   };
 }
 
+export type KeyTabScope = "object" | SceneUnit | "none";
+
+export function keyTabScope(tab: PropertiesTab): KeyTabScope {
+  if (tab === "output") return "none";
+  if (tab === "environment" || tab === "render") return tab;
+  return "object";
+}
+
 export function resolveKeyTargets(
   scene: Scene,
   selected: readonly string[],
-  propertiesTab: "object" | SceneUnit,
+  propertiesTab: PropertiesTab,
   unkeyed: PathValues,
   baseline: PathValues,
 ): { ids: string[]; paths?: string[] } | null {
+  const scope = keyTabScope(propertiesTab);
+  if (scope === "none") return null;
   const changed = editPaths(SCENE_TARGET, unkeyed, baseline);
-  if (propertiesTab === "object") {
+  if (scope === "object") {
     if (selected.length) return { ids: [...selected] };
     return changed.length ? { ids: [SCENE_TARGET], paths: changed } : null;
   }
-  const paths = changed.filter((p) => sceneChannelUnit(p) === propertiesTab);
+  const paths = changed.filter((p) => sceneChannelUnit(p) === scope);
   if (paths.length) return { ids: [SCENE_TARGET], paths };
-  if (propertiesTab === "environment") {
+  if (scope === "environment") {
     return { ids: [SCENE_TARGET], paths: sceneChannelPaths(scene).filter((p) => sceneChannelUnit(p) === "environment") };
   }
   const exposure = scene.environment.sky.kind !== "physical" ? "render.exposure_ev"
     : scene.render.exposure_mode === "manual" ? "render.exposure_ev100" : "render.exposure_compensation";
   return { ids: [SCENE_TARGET], paths: [exposure] };
+}
+
+export function resolveDeleteKeyTargets(
+  scene: Scene,
+  selected: readonly string[],
+  propertiesTab: PropertiesTab,
+): { ids: string[]; paths?: string[] } | null {
+  const scope = keyTabScope(propertiesTab);
+  if (scope === "none") return null;
+  if (scope === "object") return selected.length ? { ids: [...selected] } : null;
+  const paths = Object.keys(scene.animation ?? {}).filter((path) => sceneChannelUnit(path) === scope);
+  return paths.length ? { ids: [SCENE_TARGET], paths } : null;
 }
 
 /** Rebuild the guarded keys from the fresh timeline while keeping unrelated writes. */
@@ -943,6 +966,21 @@ export function forgetUnits(
 
 /** How the properties show path on o at frame (Blender's colours): keyed here, keyed elsewhere, or changed without a key. */
 export type KeyState = "key" | "animated" | "changed";
+
+/** Outliner status comes from the snapshot, before evaluation strips animation tracks. */
+export function objectKeyStatusAt(stored: Scene, frame: number, unkeyed?: PathValues): ReadonlyMap<string, KeyState> {
+  const status = new Map<string, KeyState>();
+  for (const object of stored.objects) {
+    if (Object.values(unkeyed?.[object.id] ?? {}).some((value) => value !== undefined)) {
+      status.set(object.id, "changed");
+      continue;
+    }
+    const channels = Object.values(object.animation ?? {});
+    if (channels.some(({ keys }) => keys.some((key) => key.frame === frame))) status.set(object.id, "key");
+    else if (channels.some(({ keys }) => keys.length > 0)) status.set(object.id, "animated");
+  }
+  return status;
+}
 
 export function keyStateOf(
   o: SceneObject,

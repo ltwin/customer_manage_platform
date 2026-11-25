@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react'
-import { ExternalLink, Grid2x2, Grid3x3, Search, Upload } from 'lucide-react'
+import { ExternalLink, Grid2x2, Grid3x3, Search, Upload, X } from 'lucide-react'
 import * as api from '../../creative-canvas/editor/api.ts'
 import { MediaFigure } from '../../creative-canvas/editor/MediaView.tsx'
 import { groupOptions } from '../../creative-canvas/editor/libraryState.ts'
@@ -12,6 +12,8 @@ import type { BuiltinModel } from '../models/catalog.ts'
 import { builtinKey } from '../models/key.ts'
 import type { LibraryAsset } from '../saveModel.ts'
 import { ContextMenu, type MenuItem } from './ContextMenu.tsx'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
+import { hideNativeDragPreview } from '../components/dragImage.ts'
 
 type Size = 'small' | 'large'
 type Kind = 'model' | 'material'
@@ -71,11 +73,12 @@ export function AssetPanel({
   onPlaceBuiltinModel,
   onDragBuiltinModel,
   onExit,
+  onToggleAssets,
   onImport,
 }: {
   /** Changes when the page wrote to the library (存入资产库); the lists are read again. */
   refresh: number
-  /** Another sidebar tab is showing. The panel stays mounted, so its lists, scroll and selection survive the switch. */
+  /** Another bottom tab is showing. The lists, scroll and selection survive the switch. */
   hidden: boolean
   /** Ids of the models last put into a scene here, newest first. */
   recent: readonly string[]
@@ -96,6 +99,7 @@ export function AssetPanel({
   onDragBuiltinModel: (model: BuiltinModel | null) => void
   /** Escape in an empty search box: keys go back to the editor. */
   onExit: () => void
+  onToggleAssets?: () => void
   /** 「导入模型」: picks a GLB and imports it into the library (scene-glb-import); without it the button is hidden. */
   onImport?: () => void
 }) {
@@ -243,6 +247,7 @@ export function AssetPanel({
         }}
         onDragStart={(e: DragEvent) => {
           if (!canPlace(a)) return e.preventDefault()
+          hideNativeDragPreview(e.dataTransfer)
           // One asset at a time: the viewport shows one ghost. It only checks the
           // id; which asset it is comes through onDrag, since the data cannot be
           // read during dragover.
@@ -306,6 +311,7 @@ export function AssetPanel({
       }}
       onDragStart={(e: DragEvent) => {
         if (readOnly) return e.preventDefault()
+        hideNativeDragPreview(e.dataTransfer)
         // Like a model asset's drag: the viewport checks the id; the entry comes through onDragBuiltinModel.
         e.dataTransfer.setData('application/creative-asset+json', JSON.stringify([{ id: builtinKey(m.id) }]))
         e.dataTransfer.effectAllowed = 'copy'
@@ -341,6 +347,7 @@ export function AssetPanel({
       }}
       onDragStart={(e: DragEvent) => {
         if (readOnly) return e.preventDefault()
+        hideNativeDragPreview(e.dataTransfer)
         // Like a material asset's drag; the slot it writes comes through onDragBuiltin.
         e.dataTransfer.setData('application/creative-asset+json', JSON.stringify([{ builtin_id: m.id }]))
         e.dataTransfer.effectAllowed = 'copy'
@@ -363,7 +370,7 @@ export function AssetPanel({
     <div className="cc-scene-assets" aria-label="资产" hidden={hidden}>
       <div className="cc-scene-assets-filters">
         <div className="cc-scene-assets-top">
-          <label className="cc-scene-assets-search">
+          <div className="cc-scene-assets-search">
             <Search size={14} aria-hidden="true" />
             <input
               ref={search}
@@ -373,13 +380,24 @@ export function AssetPanel({
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key !== 'Escape') return
+                if (e.nativeEvent.code === 'F1' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onToggleAssets?.()
+                  return
+                }
+                if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
                 e.preventDefault()
+                e.stopPropagation()
                 if (text) setText('')
                 else onExit()
               }}
             />
-          </label>
+            {text && <button type="button" aria-label="清空资产搜索" onClick={() => {
+              setText('')
+              search.current?.focus()
+            }}><X size={12} /></button>}
+          </div>
           <div className="cc-scene-assets-kinds" role="tablist" aria-label="资产种类">
             {(['model', 'material'] as const).map((k) => (
               <button
@@ -425,22 +443,14 @@ export function AssetPanel({
             ))}
           </div>
           {builtinView ? <span className="cc-scene-assets-fill" /> : <>
-          <select aria-label="分组" value={group} onChange={(e) => setGroup(e.target.value)}>
-            <option value="">全部分组</option>
-            {groupOptions(catalog?.groups ?? []).map((g) => (
-              <option key={g.value} value={g.value}>
-                {`${'　'.repeat(g.depth ?? 0)}${g.label}`}
-              </option>
-            ))}
-          </select>
-          <select aria-label="标签" value={tag} onChange={(e) => setTag(e.target.value)}>
-            <option value="">全部标签</option>
-            {(catalog?.tags ?? []).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+            <DarkroomSelect size="sm" ariaLabel="分组" value={group} onChange={setGroup} options={[
+              { value: '', label: '全部分组' },
+              ...groupOptions(catalog?.groups ?? []).map((g) => ({ value: g.value, label: g.label, indent: g.depth ?? 0 })),
+            ]} />
+            <DarkroomSelect size="sm" ariaLabel="标签" value={tag} onChange={setTag} options={[
+              { value: '', label: '全部标签' },
+              ...(catalog?.tags ?? []).map((t) => ({ value: t.id, label: t.name })),
+            ]} />
           </>}
           <span className="cc-scene-assets-size" role="group" aria-label="卡片大小">
             {(['small', 'large'] as const).map((s) => (

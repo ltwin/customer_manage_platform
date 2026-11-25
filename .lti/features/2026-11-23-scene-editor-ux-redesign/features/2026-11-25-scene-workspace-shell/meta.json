@@ -1,6 +1,6 @@
 {
   "uid": "b20684e0-c16b-492d-9fc9-e73bd05359f6",
-  "revision": 2,
+  "revision": 8,
   "id": "scene-workspace-shell",
   "kind": "feature",
   "assurance": "governed",
@@ -23,9 +23,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-11-25T03:47:32.575Z",
-  "updatedAt": "2026-11-25T06:17:47.135Z",
+  "updatedAt": "2026-11-25T09:45:31.068Z",
   "risk": {
     "factors": [
       "broad-impact"
@@ -45,8 +45,222 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "afbf1c4dc0d8d7a1521f89a6825a0139d629a2bf",
+    "at": "2026-11-25T06:18:20.358Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "b881cf7635f5f6313cc5027c8acebd5611fca8ea1916f46d13abaae2b953731f"
+    },
+    "preExisting": [
+      ".lti/snapshots/b881cf7635f5f6313cc5027c8acebd5611fca8ea1916f46d13abaae2b953731f.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-11-25T08:12:51.239Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-5c1e14ffd28c",
+            "status": "verified",
+            "evidence": "oxlint 0 errors, tsc -b + vite build 0 errors; 0 native <select> and 0 backdrop-filter in frontend/src/creative-scene/ (verified by rg and creative-scene-workspace-shell.test.ts source guard + Chromium DOM); 7 Principled BSDF groups covering all 21 params + OutputPanel/ExportDialog shared exportableTargetIDs & live convergence after camera deletion + Outliner direct/interpolated/history-preview key badges + DarkroomSelect keyboard guard (Delete/G/Cmd+Z blocked while open, restored on close) + unified 7-tab key scope (output zero writes, render/env/object/pose priority) all verified in creative-scene-workspace-shell.test.ts and real Chromium (verify_workspace_shell.mjs 9/9 + creative-scene.e2e.mjs render tab & pose-audit-fixes)."
+          },
+          {
+            "criterionId": "AC-bbd63e761ecf",
+            "status": "verified",
+            "evidence": "resolveWorkspaceLayout exhaustive unit matrix (1024..1600 x drawers x lastOpened) in creative-scene-workspace-shell.test.ts + real Chromium multi-width verification (verify_workspace_shell.mjs Layout matrix & P1-1): 1440+agent vp=696px (>=688px), 1440+agent+history vp=728px, 1440+agent+code vp=648px, 1280+agent+code vp=552px, 1200+code(last) vp=548px (agent parked & mounted), 1200+agent(last) vp=540px, 1024+agent vp=664px, 1024+left(last) vp=744px (agent parked), auto-restore on close/widen, 0 header overflow, 0 overlap; 1024px 2-round-trip assistant draft & two object groups ([['lamp_1','lamp_2'],['sofa','table']]) preserved in exact order in sent instruction_segments."
+          },
+          {
+            "criterionId": "AC-9ebc5a1520bc",
+            "status": "verified",
+            "evidence": "Real Chromium verification (verify_workspace_shell.mjs P2-3/P2-4 + creative-scene.e2e.mjs asset panel Shift+A & C6 drag in): double Shift+F1 from search input round-trips assets->timeline and restores editor focus (KeyA works immediately without clicking); AssetPanel stays mounted preserving search/filters; setDragImage hides native card ghost across all 3 drag sources; with showOverlays=false, <GhostModel> pixels are visible mid-drag and drop lands on box top y=1.000; PoseShelfSlot mounts in bottom poses tab with explicit target selection paradigm."
+          },
+          {
+            "criterionId": "AC-cdb109f4e884",
+            "status": "verified",
+            "evidence": "Real Chromium verification (verify_workspace_shell.mjs P1-2, P1-3, Legacy walkthrough + creative-scene.e2e.mjs W2 environment tab 4/4 consecutive runs): StatusBar clickable 3-mode DarkroomSelect syncs with View menu and dynamically switches trackpad/mouse idle gesture hint; NumberField slow scrub (>600ms) emits 0 commands mid-drag, 1 command on pointerup, single Cmd+Z returns exactly to 0, Esc & right-click cancel emit 0 commands and revert; keyboard typing 300ms debounce, render-phase prop sync, and unmount flush preserved; DarkroomSelect close restores focus and editor shortcuts."
+          },
+          {
+            "criterionId": "AC-873eaf6baf1c",
+            "status": "verified",
+            "evidence": "Full frontend unit suite (1265/1265 pass) + real Chromium E2E: creative-agent.e2e.mjs PASS, agent-scene-mention.e2e.mjs 20/20 PASS, 14 targeted creative-scene.e2e.mjs regressions PASS (render tab, editor makes room for assistant, asset panel Shift+A, C6 drag in, AC-2 material, AC-4 spot light, area light, AC-5 color sky/fog, W2 physical sky/GeoNames/timezone, W2 manual angles 4/4, W2 camera exposure ISO/shutter/aperture, timeline AC-1 shot camera rebind, transparent background multi-tab sync/undo, pose-audit-fixes), plus verify_workspace_shell.mjs 9/9 covering legacy-interactions.md scenarios 1, 2-first-half, 3-first-half, 4."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "全量前端构建/lint/1265项单测、creative-agent/agent-scene-mention E2E、14项受影响creative-scene回归及9项真实Chromium多宽度/8评审场景/旧交互走查全部通过；仅outlineRows.ts为抽离纯过滤函数的合理增补，零后端与共享契约改动，待Owner人工验收手感与7图标首用辨识度。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "887069a4b55ee254ddcb9d2ddeaa3d2b720ad981394b6ebee0d90c6161308ef6"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-11-25T08:30:21.466Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-5c1e14ffd28c",
+            "status": "verified",
+            "evidence": "oxlint 0 errors, tsc -b + vite build 0 errors; 0 native <select> and 0 backdrop-filter in frontend/src/creative-scene/ (verified by rg and creative-scene-workspace-shell.test.ts source guard + Chromium DOM); 7 Principled BSDF groups covering all 21 params + OutputPanel/ExportDialog shared exportableTargetIDs & live convergence after camera deletion + Outliner direct/interpolated/history-preview key badges + DarkroomSelect keyboard guard (Delete/G/Cmd+Z blocked while open, restored on close) + unified 7-tab key scope (output zero writes, render/env/object/pose priority) all verified in creative-scene-workspace-shell.test.ts and real Chromium (verify_workspace_shell.mjs 9/9 + creative-scene.e2e.mjs render tab & pose-audit-fixes)."
+          },
+          {
+            "criterionId": "AC-bbd63e761ecf",
+            "status": "verified",
+            "evidence": "resolveWorkspaceLayout exhaustive unit matrix (1024..1600 x drawers x lastOpened) in creative-scene-workspace-shell.test.ts + real Chromium multi-width verification (verify_workspace_shell.mjs Layout matrix & P1-1): 1440+agent vp=696px (>=688px), 1440+agent+history vp=728px, 1440+agent+code vp=648px, 1280+agent+code vp=552px, 1200+code(last) vp=548px (agent parked & mounted), 1200+agent(last) vp=540px, 1024+agent vp=664px, 1024+left(last) vp=744px (agent parked), auto-restore on close/widen, 0 header overflow, 0 overlap; 1024px 2-round-trip assistant draft & two object groups ([['lamp_1','lamp_2'],['sofa','table']]) preserved in exact order in sent instruction_segments."
+          },
+          {
+            "criterionId": "AC-9ebc5a1520bc",
+            "status": "verified",
+            "evidence": "Real Chromium verification (verify_workspace_shell.mjs P2-3/P2-4 + creative-scene.e2e.mjs asset panel Shift+A & C6 drag in): double Shift+F1 from search input round-trips assets->timeline and restores editor focus (KeyA works immediately without clicking); AssetPanel stays mounted preserving search/filters; setDragImage hides native card ghost across all 3 drag sources; with showOverlays=false, <GhostModel> pixels are visible mid-drag and drop lands on box top y=1.000; PoseShelfSlot mounts in bottom poses tab with explicit target selection paradigm."
+          },
+          {
+            "criterionId": "AC-cdb109f4e884",
+            "status": "verified",
+            "evidence": "Real Chromium verification (verify_workspace_shell.mjs P1-2, P1-3, Legacy walkthrough + creative-scene.e2e.mjs W2 environment tab 4/4 consecutive runs): StatusBar clickable 3-mode DarkroomSelect syncs with View menu and dynamically switches trackpad/mouse idle gesture hint; NumberField slow scrub (>600ms) emits 0 commands mid-drag, 1 command on pointerup, single Cmd+Z returns exactly to 0, Esc & right-click cancel emit 0 commands and revert; keyboard typing 300ms debounce, render-phase prop sync, and unmount flush preserved; DarkroomSelect close restores focus and editor shortcuts."
+          },
+          {
+            "criterionId": "AC-873eaf6baf1c",
+            "status": "verified",
+            "evidence": "Rebased cleanly onto develop 0fed3023 (wireframe hollow-pick fix, zero conflicts). Full frontend unit suite (1283/1283 pass, incl. 21/21 creative-scene-pick-lines.test.ts and 25/25 creative-scene-workspace-shell.test.ts), oxlint 0 errors, npm run build 0 errors. Real Chromium E2E: post-rebase verify_workspace_shell.mjs 9/9 PASS + creative-scene.e2e.mjs Viewport/drag/raycast regressions (C6 drag in, asset panel Shift+A, render tab, pose-audit-fixes) PASS; plus pre-rebase creative-agent.e2e.mjs PASS, agent-scene-mention.e2e.mjs 20/20 PASS, and all 14 targeted creative-scene.e2e.mjs regressions PASS covering legacy-interactions.md scenarios 1, 2-first-half, 3-first-half, 4."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "已无冲突 rebase 至最新 develop（0fed3023 线框空心区域穿透拾取修复），复跑 lint/build 0 错误、1283 项全量前端单测（含 21 项 creative-scene-pick-lines 与 25 项 workspace-shell）及真实 Chromium 9/9 工作区外壳验收与 4 项 Viewport/拖放 E2E 回归全绿，刷新技术验收快照待 Owner 实操体验。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "097955da9a30c6d66b487269eb8a35a0ce90ca64c995d4b2626bea0303c1d304"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-11-25T09:36:59.862Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-5c1e14ffd28c",
+            "status": "verified",
+            "evidence": "oxlint 0 errors, tsc -b + vite build 0 errors (ImportModelDialog chunk bundles DarkroomSelect.css for standalone /creative/library); 0 native <select>, 0 backdrop-filter, and 0 forbidden '用户' in frontend/src/creative-scene/; 7 Principled BSDF groups covering all 21 params (accordions inspectable in read-only history preview) + OutputPanel/ExportDialog shared exportableTargetIDs & live convergence after camera deletion + preview shot-jump guard preserving unkeyed/baseline + Outliner key badges & clicked-row context rename + DarkroomSelect keyboard guard & viewport dismissal click consumption + unified 7-tab key scope incl. object-tab range slider I/Alt+I verified in creative-scene-workspace-shell.test.ts and repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS)."
+          },
+          {
+            "criterionId": "AC-bbd63e761ecf",
+            "status": "verified",
+            "evidence": "resolveWorkspaceLayout exhaustive unit matrix (390 & 1024..1600 x drawers x panelOrder priority stack, incl. 1024px agent->left->history->close restoring left and 390px full-width fallback) in creative-scene-workspace-shell.test.ts + repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS): 1440+agent vp=696px (>=688px), 1440+agent+history vp=728px, 1440+agent+code vp=648px, 1280+agent+code vp=552px, 1200+code(last) vp=548px (agent parked & mounted), 1200+agent(last) vp=540px, 1024+agent vp=664px, 1024+left(last) vp=744px (agent parked, focus returned to .cc-scene-editor, WorkspacePage canvas shortcuts gated so I leaks 0 events), 1024px 2-round-trip assistant draft & two object groups ([['lamp_1','lamp_2'],['sofa','table']]) preserved in exact order."
+          },
+          {
+            "criterionId": "AC-9ebc5a1520bc",
+            "status": "verified",
+            "evidence": "Repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS) + creative-scene.e2e.mjs (asset panel Shift+A incl. direct Shift+F1 from search input, C6 drag in with all 15 original assertions intact): AssetPanel stays mounted preserving search/filters; setDragImage hides native card ghost across all 3 drag sources; with showOverlays=false, <GhostModel> pixels are visible mid-drag and drop lands on box top y=1.000; PoseShelfSlot enters pose mode on editable rigged characters and respects read-only guard."
+          },
+          {
+            "criterionId": "AC-cdb109f4e884",
+            "status": "verified",
+            "evidence": "Repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS) + creative-scene-workspace-shell.test.ts: StatusBar clickable 3-mode DarkroomSelect syncs with View menu and dynamically switches trackpad/mouse idle gesture hint; NumberField slow scrub (>600ms) emits 1 command on pointerup, two consecutive scrubs behind an in-flight save stay 2 separate undo steps (typing still coalesces), single 80px fast move retains displacement, Shift fine-tunes in 0.01 steps, external revision/read-only change mid-scrub cancels with 0 commits & restores latest value, Esc & right-click cancel emit 0 commits; DarkroomSelect close consumes dismissal click and restores focus & shortcuts."
+          },
+          {
+            "criterionId": "AC-873eaf6baf1c",
+            "status": "verified",
+            "evidence": "Rebased cleanly onto develop 0fed3023 and remediated all 18 gpt-6.2-astra review findings (4 P1 + 10 P2 + 4 E2E). Full frontend unit suite (1291/1291 pass, incl. 21/21 creative-scene-pick-lines.test.ts and 33/33 creative-scene-workspace-shell.test.ts), oxlint 0 errors, npm run build 0 errors. Real Chromium E2E: repo creative-scene-workspace-shell.e2e.mjs 19/19 PASS, creative-agent.e2e.mjs PASS, agent-scene-mention.e2e.mjs 20/20 PASS, creative-scene.e2e.mjs regressions PASS (AC-4 with restored wide.bright > 0.01, makes room for open assistant 1024px priority/yield/restore, asset panel Shift+A direct search-input round-trip, C6 drag in, new objects menu-bar add, key boundaries, render tab, all 3 W2 environment tab tests, pose-audit-fixes)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "已完成 gpt-6.2-astra（high）独立代码审查与全部 18 项问题（4 P1 + 10 P2 + 4 E2E）修复：oxlint/build 0 错误、1291 项全量前端单测全绿、仓库版 creative-scene-workspace-shell.e2e.mjs 19/19 全绿、creative-agent/agent-scene-mention 20/20 与 10 项受影响 creative-scene.e2e.mjs（含恢复 wide.bright > 0.01 的 AC-4、1024px 助手让位恢复、Shift+F1 搜索框直返、菜单栏添加定位等）全部通过；三份项目契约审查零违约，待 Owner 实操确认。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d0f66e7b10417ef6bed654661e04db2524e4957e2e7a404f292958d47190ae01"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-25T09:45:25.790Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-5c1e14ffd28c",
+            "status": "verified",
+            "evidence": "oxlint 0 errors, tsc -b + vite build 0 errors (ImportModelDialog chunk bundles DarkroomSelect.css for standalone /creative/library); 0 native <select>, 0 backdrop-filter, and 0 forbidden '用户' in frontend/src/creative-scene/; 7 Principled BSDF groups covering all 21 params (accordions inspectable in read-only history preview) + OutputPanel/ExportDialog shared exportableTargetIDs & live convergence after camera deletion + preview shot-jump guard preserving unkeyed/baseline + Outliner key badges & clicked-row context rename + DarkroomSelect keyboard guard & viewport dismissal click consumption + unified 7-tab key scope incl. object-tab range slider I/Alt+I verified in creative-scene-workspace-shell.test.ts and repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS)."
+          },
+          {
+            "criterionId": "AC-bbd63e761ecf",
+            "status": "verified",
+            "evidence": "resolveWorkspaceLayout exhaustive unit matrix (390 & 1024..1600 x drawers x panelOrder priority stack, incl. 1024px agent->left->history->close restoring left and 390px full-width fallback) in creative-scene-workspace-shell.test.ts + repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS): 1440+agent vp=696px (>=688px), 1440+agent+history vp=728px, 1440+agent+code vp=648px, 1280+agent+code vp=552px, 1200+code(last) vp=548px (agent parked & mounted), 1200+agent(last) vp=540px, 1024+agent vp=664px, 1024+left(last) vp=744px (agent parked, focus returned to .cc-scene-editor, WorkspacePage canvas shortcuts gated so I leaks 0 events), 1024px 2-round-trip assistant draft & two object groups ([['lamp_1','lamp_2'],['sofa','table']]) preserved in exact order."
+          },
+          {
+            "criterionId": "AC-9ebc5a1520bc",
+            "status": "verified",
+            "evidence": "Repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS) + creative-scene.e2e.mjs (asset panel Shift+A incl. direct Shift+F1 from search input, C6 drag in with all 15 original assertions intact): AssetPanel stays mounted preserving search/filters; setDragImage hides native card ghost across all 3 drag sources; with showOverlays=false, <GhostModel> pixels are visible mid-drag and drop lands on box top y=1.000; PoseShelfSlot enters pose mode on editable rigged characters and respects read-only guard."
+          },
+          {
+            "criterionId": "AC-cdb109f4e884",
+            "status": "verified",
+            "evidence": "Repo E2E creative-scene-workspace-shell.e2e.mjs (19/19 PASS) + creative-scene-workspace-shell.test.ts: StatusBar clickable 3-mode DarkroomSelect syncs with View menu and dynamically switches trackpad/mouse idle gesture hint; NumberField slow scrub (>600ms) emits 1 command on pointerup, two consecutive scrubs behind an in-flight save stay 2 separate undo steps (typing still coalesces), single 80px fast move retains displacement, Shift fine-tunes in 0.01 steps, external revision/read-only change mid-scrub cancels with 0 commits & restores latest value, Esc & right-click cancel emit 0 commits; DarkroomSelect close consumes dismissal click and restores focus & shortcuts."
+          },
+          {
+            "criterionId": "AC-873eaf6baf1c",
+            "status": "verified",
+            "evidence": "Rebased cleanly onto develop 0fed3023 and remediated all 18 gpt-6.2-astra review findings (4 P1 + 10 P2 + 4 E2E). Full frontend unit suite (1291/1291 pass, incl. 21/21 creative-scene-pick-lines.test.ts and 33/33 creative-scene-workspace-shell.test.ts), oxlint 0 errors, npm run build 0 errors. Real Chromium E2E: repo creative-scene-workspace-shell.e2e.mjs 19/19 PASS, creative-agent.e2e.mjs PASS, agent-scene-mention.e2e.mjs 20/20 PASS, creative-scene.e2e.mjs regressions PASS (AC-4 with restored wide.bright > 0.01, makes room for open assistant 1024px priority/yield/restore, asset panel Shift+A direct search-input round-trip, C6 drag in, new objects menu-bar add, key boundaries, render tab, all 3 W2 environment tab tests, pose-audit-fixes)."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner 验收通过，授权结案并合入 develop（已涵盖全部 18 项 gpt-6.2-astra 代码审查修复、1291 项单测及真实 Chromium 19/19 工作区外壳 E2E 与受影响既有 E2E 回归）。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d0f66e7b10417ef6bed654661e04db2524e4957e2e7a404f292958d47190ae01"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-11-25T09:45:30.709Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

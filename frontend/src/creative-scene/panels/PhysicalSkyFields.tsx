@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
 import type { Scene } from '../api.ts'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { withCity, withPreset, withSunMode } from '../editing.ts'
 import { moonIlluminated, moonPhaseName, moonTimes, physicalSun, skyInstant, sunAt, sunTimes, type MoonPhaseName, type Span } from '../world/astro.ts'
 import { presetOf, type PresetName } from '../world/atmosphere/constants.ts'
 import { loadCities, searchCities, type City, type CityTable } from '../world/cities.ts'
 import type { AerialPerspective, NightSky, PhysicalSky } from '../world/physicalSky.ts'
 import { Slider } from './EnvironmentPanel.tsx'
-import { NumberField } from './Properties.tsx'
+import { Keyed, NumberField } from './Properties.tsx'
 
 // The environment tab's physical sky (W2 design「编辑界面」): where the sun
 // is (a place and a time, or manual angles), north, the atmosphere and the
@@ -75,7 +76,7 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
   )
   const zones = useMemo(() => {
     const all = Intl.supportedValuesOf('timeZone')
-    return all.includes(sky.timezone) ? all : [sky.timezone, ...all]
+    return (all.includes(sky.timezone) ? all : [sky.timezone, ...all]).map((z) => ({ value: z, label: z }))
   }, [sky.timezone])
   const preset = presetOf(sky)
   const toManual = () => {
@@ -96,8 +97,12 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
         </div>
         {!location && (
           <>
-            <Slider label="太阳高度（°）" value={sky.sun_elevation_deg} min={-10} max={90} step={1} onCommit={(v) => setSky({ sun_elevation_deg: v }, '太阳高度', 'sun_elevation_deg')} />
-            <Slider label="太阳方位（°）" value={sky.sun_azimuth_deg} min={0} max={360} step={1} onCommit={(v) => setSky({ sun_azimuth_deg: v }, '太阳方位', 'sun_azimuth_deg')} />
+            <Keyed path="environment.sky.sun_elevation_deg" label="太阳高度（°）" disabled={readOnly}>
+              <Slider label="太阳高度（°）" value={sky.sun_elevation_deg} min={-10} max={90} step={1} onCommit={(v) => setSky({ sun_elevation_deg: v }, '太阳高度', 'sun_elevation_deg')} />
+            </Keyed>
+            <Keyed path="environment.sky.sun_azimuth_deg" label="太阳方位（°）" disabled={readOnly}>
+              <Slider label="太阳方位（°）" value={sky.sun_azimuth_deg} min={0} max={360} step={1} onCommit={(v) => setSky({ sun_azimuth_deg: v }, '太阳方位', 'sun_azimuth_deg')} />
+            </Keyed>
           </>
         )}
       </fieldset>
@@ -108,16 +113,17 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
             <CitySearch place={sky.place} onPick={(city) => onEnvironment(withCity(environment, city), `选择城市「${city.name}」`)} />
             <NumberField label="纬度（°）" value={sky.latitude_deg} step={0.01} min={-90} max={90} onCommit={(v) => setSky({ latitude_deg: v, place: '' }, '纬度', 'latitude_deg')} />
             <NumberField label="经度（°）" value={sky.longitude_deg} step={0.01} min={-180} max={180} onCommit={(v) => setSky({ longitude_deg: v, place: '' }, '经度', 'longitude_deg')} />
-            <label className="cc-scene-field">
+            <div className="cc-scene-field">
               <span>时区</span>
-              <select aria-label="时区" value={sky.timezone} onChange={(e) => setSky({ timezone: e.target.value }, '时区')}>
-                {zones.map((z) => (
-                  <option key={z} value={z}>
-                    {z}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <DarkroomSelect
+                ariaLabel="时区"
+                searchable
+                value={sky.timezone}
+                options={zones}
+                disabled={readOnly}
+                onChange={(timezone) => setSky({ timezone }, '时区')}
+              />
+            </div>
           </fieldset>
           <fieldset disabled={readOnly}>
             <legend>时间</legend>
@@ -125,12 +131,14 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
               <span>日期</span>
               <input type="date" aria-label="日期" min="1900-01-01" max="2100-12-31" value={sky.date} onChange={(e) => /^\d{4}-\d{2}-\d{2}$/.test(e.target.value) && setSky({ date: e.target.value }, '日期', 'date')} />
             </label>
-            <div className="cc-scene-slider">
-              <label className="cc-scene-field">
-                <span>当地时刻 {sky.local_time}</span>
-                <input type="range" aria-label="当地时刻" min={0} max={1439} step={1} value={minutesOf(sky.local_time)} onChange={(e) => setSky({ local_time: hhmmOf(Number(e.target.value)) }, '当地时刻', 'local_time')} />
-              </label>
-            </div>
+            <Keyed path="environment.sky.local_time" label="当地时刻" disabled={readOnly}>
+              <div className="cc-scene-slider">
+                <label className="cc-scene-field">
+                  <span>当地时刻 {sky.local_time}</span>
+                  <input type="range" aria-label="当地时刻" min={0} max={1439} step={1} value={minutesOf(sky.local_time)} onChange={(e) => setSky({ local_time: hhmmOf(Number(e.target.value)) }, '当地时刻', 'local_time')} />
+                </label>
+              </div>
+            </Keyed>
             <div className="cc-scene-sun-now">
               <span>
                 太阳高度 <output aria-label="太阳高度">{degrees(where.elevationDeg)}</output>
@@ -176,26 +184,21 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
       )}
       <fieldset disabled={readOnly}>
         <legend>大气</legend>
-        <label className="cc-scene-field">
+        <div className="cc-scene-field">
           <span>预设</span>
-          <select
-            aria-label="大气预设"
+          <DarkroomSelect
+            ariaLabel="大气预设"
             value={preset ?? 'custom'}
-            onChange={(e) => {
-              const name = e.target.value
-              if (name in presetNames) onEnvironment(withPreset(environment, name as PresetName), `大气改为${presetNames[name as PresetName]}`)
+            disabled={readOnly}
+            options={[
+              ...(Object.keys(presetNames) as PresetName[]).map((value) => ({ value, label: presetNames[value] })),
+              { value: 'custom', label: '自定义', disabled: true },
+            ]}
+            onChange={(name) => {
+              if (name !== 'custom' && name !== preset) onEnvironment(withPreset(environment, name), `大气改为${presetNames[name]}`)
             }}
-          >
-            {(Object.keys(presetNames) as PresetName[]).map((p) => (
-              <option key={p} value={p}>
-                {presetNames[p]}
-              </option>
-            ))}
-            <option value="custom" disabled>
-              自定义
-            </option>
-          </select>
-        </label>
+          />
+        </div>
         <NumberField label="海拔（m）" value={sky.altitude_m} step={100} min={0} max={20000} onCommit={(v) => setSky({ altitude_m: v }, '海拔', 'altitude_m')} />
         <NumberField label="空气密度" value={sky.air_density} step={0.1} min={0} max={10} onCommit={(v) => setSky({ air_density: v }, '空气密度', 'air_density')} />
         <NumberField label="尘埃密度" value={sky.dust_density} step={0.5} min={0} max={50} onCommit={(v) => setSky({ dust_density: v }, '尘埃密度', 'dust_density')} />

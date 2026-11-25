@@ -336,8 +336,8 @@ export function Viewport(props: ViewportProps) {
             through={cameraView}
             display={display}
           />
-          {showOverlays && props.ghost && <GhostModel revision={props.ghost.revision} position={props.ghost.position} summary={props.models[props.ghost.revision]} />}
-          {showOverlays && drag && dragAt && <GhostModel revision={drag.revision} position={dragAt.position} rotation={dragAt.rotation} summary={drag.summary} outline />}
+          {props.ghost && <GhostModel revision={props.ghost.revision} position={props.ghost.position} summary={props.models[props.ghost.revision]} />}
+          {drag && dragAt && <GhostModel revision={drag.revision} position={dragAt.position} rotation={dragAt.rotation} summary={drag.summary} outline />}
           <OrthoSwitch ortho={ortho} />
           <CameraControls makeDefault />
           <ViewKeeper initial={props.camera} onChange={props.onCamera} />

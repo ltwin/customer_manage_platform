@@ -1,4 +1,5 @@
 import { humanBones, requiredBones } from '../rig/bones.ts'
+import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import type { FileSkeleton } from '../rig/detect.ts'
 import { jointTree, type Humanoid } from './mapping.ts'
 
@@ -54,7 +55,10 @@ const groups: { title: string; bones: string[]; open: boolean }[] = [
 const required = new Set(requiredBones)
 
 export default function RigMapping({ skeleton, humanoid, onChange, disabled }: { skeleton: FileSkeleton; humanoid: Humanoid; onChange: (h: Record<string, number>) => void; disabled?: boolean }) {
-  const joints = jointTree(skeleton)
+  const options = [
+    { value: '', label: '（不指定）' },
+    ...jointTree(skeleton).map((j) => ({ value: String(j.node), label: j.name, indent: j.depth })),
+  ]
   const set = (b: string, value: string) => {
     const next: Record<string, number> = { ...humanoid }
     if (value === '') delete next[b]
@@ -73,14 +77,15 @@ export default function RigMapping({ skeleton, humanoid, onChange, disabled }: {
                 {required.has(b) && <span aria-label="必需"> *</span>}
                 <small className="cc-muted"> {b}</small>
               </span>
-              <select className="input" name={b} value={humanoid[b] ?? ''} disabled={disabled} onChange={(e) => set(b, e.target.value)}>
-                <option value="">（不指定）</option>
-                {joints.map((j) => (
-                  <option key={j.node} value={j.node}>
-                    {'　'.repeat(j.depth) + j.name}
-                  </option>
-                ))}
-              </select>
+              <DarkroomSelect
+                size="sm"
+                searchable
+                ariaLabel={boneLabel(b)}
+                value={humanoid[b] === undefined ? '' : String(humanoid[b])}
+                options={options}
+                disabled={disabled}
+                onChange={(v) => set(b, v)}
+              />
             </label>
           ))}
         </details>

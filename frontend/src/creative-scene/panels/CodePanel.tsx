@@ -7,7 +7,7 @@ import type { CodeEditor } from './codeEditor.ts'
 // history panel's place. The text is the panel's own until 「生成」: nothing
 // is saved by typing. A compile error marks its line.
 
-export function CodePanel({ title, isNew, loadCode, status, readOnly, onGenerate, onClose }: {
+export function CodePanel({ title, isNew, loadCode, status, readOnly, hidden, onGenerate, onClose }: {
   title: string
   /** A model not created yet: the button says 「生成」. */
   isNew: boolean
@@ -15,6 +15,7 @@ export function CodePanel({ title, isNew, loadCode, status, readOnly, onGenerate
   loadCode: () => Promise<string>
   status: EditStatus | undefined
   readOnly: boolean
+  hidden?: boolean
   onGenerate: (code: string) => void
   onClose: () => void
 }) {
@@ -53,7 +54,7 @@ export function CodePanel({ title, isNew, loadCode, status, readOnly, onGenerate
   const busy = status?.state === 'baking' || status?.state === 'uploading'
   const progress = status?.state === 'baking' ? '正在生成…' : status?.state === 'uploading' ? '正在保存模型…' : status?.state === 'queued' ? '已生成' : ''
   return (
-    <aside className="cc-scene-code" aria-label="代码">
+    <aside className="cc-scene-code" aria-label="代码" hidden={hidden || undefined}>
       <header>
         <Code size={16} />
         <h3>{title}</h3>

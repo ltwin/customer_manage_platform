@@ -522,6 +522,8 @@ test('the view is kept per account and scene and only a well-formed one comes ba
     toolbar: false,
     sidebar: true,
     sidebarTab: 'assets',
+    bottomOpen: false,
+    bottomTab: 'poses',
     history: true,
     lastCamera: 'sobj_cam',
     guides: ['thirds', 'diagonals'],
@@ -530,8 +532,16 @@ test('the view is kept per account and scene and only a well-formed one comes ba
     wireBack: 'preview',
   }
   assert.deepEqual(parseView(JSON.parse(JSON.stringify(view))), view)
-  const { lastCamera: _l, guides: _g, display: _d, wireBack: _w, sidebarTab: _t, showOverlays: _o, ...before } = view
-  assert.deepEqual(parseView(before), { ...before, sidebarTab: 'outliner', lastCamera: null, guides: [], showOverlays: true, display: null, wireBack: 'solid' }, 'older views use the defaults for newer controls')
+  const { lastCamera: _l, guides: _g, display: _d, wireBack: _w, sidebarTab: _t, bottomOpen: _b, bottomTab: _bt, showOverlays: _o, ...before } = view
+  const legacyDefaults = {
+    ...before, sidebarTab: 'outliner', bottomOpen: true, bottomTab: 'timeline',
+    lastCamera: null, guides: [], showOverlays: true, display: null, wireBack: 'solid',
+  }
+  assert.deepEqual(parseView(before), legacyDefaults, 'older views use the defaults for newer controls')
+  const legacyAssets = { ...before, sidebarTab: 'assets' }
+  const migratedAssets = { ...legacyDefaults, sidebarTab: 'assets', bottomTab: 'assets' }
+  assert.deepEqual(parseView(legacyAssets), migratedAssets)
+  assert.deepEqual(parseView({ ...legacyAssets, bottomOpen: 'false', bottomTab: 'unknown' }), migratedAssets)
   assert.equal(parseView({ ...view, showOverlays: 'false' })?.showOverlays, true)
   assert.equal(parseView({ ...view, display: 'xray' })?.display, null, 'an unknown shading leaves it to the scene')
   assert.deepEqual(parseView({ ...view, guides: ['thirds', 'spiral'] })?.guides, ['thirds'], 'unknown guides are dropped')
@@ -546,7 +556,8 @@ test('the view is kept per account and scene and only a well-formed one comes ba
   assert.equal(readView(storage, 'k'), null)
   const saver = new ViewSaver(storage, 'k', view)
   saver.camera({ position: [0, -5, 2], target: [0, 0, 0], ortho: false, zoom: 1 })
-  saver.ui({ selection: { selected: [], active: null }, tool: 'box', toolbar: true, sidebar: false, sidebarTab: 'outliner', history: false, lastCamera: null, guides: ['center'], showOverlays: true, display: 'wireframe', wireBack: 'rendered' })
+  const ui = { selection: { selected: [], active: null }, tool: 'box', toolbar: true, sidebar: false, sidebarTab: 'outliner', history: false, lastCamera: null, guides: ['center'], showOverlays: true, display: 'wireframe', wireBack: 'rendered' } satisfies Parameters<ViewSaver['ui']>[0]
+  saver.ui(ui)
   assert.equal(storage.getItem('k'), '{broken', 'writes wait a moment')
   saver.flush()
   assert.deepEqual(readView(storage, 'k'), {
@@ -556,6 +567,8 @@ test('the view is kept per account and scene and only a well-formed one comes ba
     toolbar: true,
     sidebar: false,
     sidebarTab: 'outliner',
+    bottomOpen: false,
+    bottomTab: 'poses',
     history: false,
     lastCamera: null,
     guides: ['center'],
@@ -563,9 +576,13 @@ test('the view is kept per account and scene and only a well-formed one comes ba
     display: 'wireframe',
     wireBack: 'rendered',
   })
+  saver.ui({ ...ui, bottomOpen: true, bottomTab: 'assets' })
+  saver.flush()
+  assert.equal(readView(storage, 'k')?.bottomOpen, true)
+  assert.equal(readView(storage, 'k')?.bottomTab, 'assets')
 })
 
-import { displayOf, tabAfterSelection, toggleWireframe } from '../src/creative-scene/state/sceneStore.ts'
+import { createEditorStore, displayOf, tabAfterSelection, toggleWireframe, type ObjectTab, type PropertiesTab, type SceneTab } from '../src/creative-scene/state/sceneStore.ts'
 
 test('the shading chosen here wins; until then the scene suggests it; Shift+Z goes to wireframe and back', () => {
   assert.equal(displayOf({ display: null }, { mode: 'lit' }), 'rendered')
@@ -585,14 +602,46 @@ test('models put in together stand in a row, gap apart, centred on the view', ()
   assert.ok(Math.abs(a! - 1 + 3.3) < 1e-9, 'the row is centred: left edge at -3.3')
 })
 
-test('the properties tab: selecting shows the object; clearing goes back to the scene tab stayed on, from the object tab only', () => {
-  const on = (propertiesTab: 'render' | 'environment' | 'object', sceneTab: 'render' | 'environment' = 'environment') => ({ propertiesTab, sceneTab })
-  assert.equal(tabAfterSelection(on('render', 'render'), false, true), 'object')
-  assert.equal(tabAfterSelection(on('object', 'render'), true, false), 'render')
-  assert.equal(tabAfterSelection(on('object'), true, false), 'environment')
-  // Picked by hand while selected: kept, and kept on clearing.
-  assert.equal(tabAfterSelection(on('environment', 'render'), true, false), 'environment')
-  // No change in whether something is selected: the tab stays.
-  assert.equal(tabAfterSelection(on('render', 'render'), true, true), 'render')
-  assert.equal(tabAfterSelection(on('render', 'render'), false, false), 'render')
+test('selection keeps scene tabs and returns from object tabs to the last scene tab', () => {
+  const on = (propertiesTab: PropertiesTab, sceneTab: SceneTab = 'output') => ({ propertiesTab, sceneTab })
+  const sceneTabs: SceneTab[] = ['render', 'output', 'environment']
+  for (const tab of sceneTabs) {
+    assert.equal(tabAfterSelection(on(tab), false, true), 'object')
+    assert.equal(tabAfterSelection(on(tab), true, false), tab)
+    assert.equal(tabAfterSelection(on(tab), true, true, so(1)), tab)
+    assert.equal(tabAfterSelection(on(tab), false, false), tab)
+  }
+  const objectTabs: ObjectTab[] = ['object', 'data', 'pose', 'material']
+  for (const tab of objectTabs) {
+    for (const sceneTab of sceneTabs) assert.equal(tabAfterSelection(on(tab, sceneTab), true, false), sceneTab)
+    assert.equal(tabAfterSelection(on(tab), true, true), tab, 'legacy callers can omit the active object')
+  }
+  const light = so(2, { kind: 'light' })
+  const group = so(3, { kind: 'group' })
+  const rigged = so(4, { kind: 'model_instance', model: { builtin: 'body' } })
+  assert.equal(tabAfterSelection(on('object'), true, true, group), 'object')
+  assert.equal(tabAfterSelection(on('data'), true, true, light), 'data')
+  assert.equal(tabAfterSelection(on('data'), true, true, group), 'object')
+  assert.equal(tabAfterSelection(on('pose'), true, true, light), 'object')
+  assert.equal(tabAfterSelection(on('pose'), true, true, rigged), 'pose')
+  assert.equal(tabAfterSelection(on('material'), true, true, so(1)), 'material')
+  assert.equal(tabAfterSelection(on('material'), true, true, light), 'object')
+})
+
+test('the editor initializes bottom dock preferences and keeps the remembered scene tab valid', () => {
+  const saved: SavedView = {
+    camera: null, selection: emptySelection, tool: 'box', toolbar: true, sidebar: true, history: false, sidebarTab: 'assets',
+  }
+  const initial = createEditorStore('auto').getState()
+  assert.equal(initial.bottomOpen, true)
+  assert.equal(initial.bottomTab, 'timeline')
+  assert.equal(initial.lastOpened, 'left')
+  assert.equal(createEditorStore('auto', saved).getState().bottomTab, 'assets')
+  const store = createEditorStore('auto', { ...saved, bottomOpen: false, bottomTab: 'poses' })
+  assert.equal(store.getState().bottomOpen, false)
+  assert.equal(store.getState().bottomTab, 'poses')
+  store.setState({ propertiesTab: 'output', sceneTab: 'output' })
+  store.setState({ propertiesTab: 'data', sceneTab: 'data' })
+  assert.equal(store.getState().propertiesTab, 'data')
+  assert.equal(store.getState().sceneTab, 'output')
 })
