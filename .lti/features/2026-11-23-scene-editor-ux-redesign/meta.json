@@ -1,10 +1,10 @@
 {
   "uid": "35adcaba-17d2-4747-81c9-d40ca4bb5ed4",
-  "revision": 6,
+  "revision": 7,
   "id": "scene-editor-ux-redesign",
   "title": "3D 场景编辑器工作区、Blender 范式交互与时间线重构",
   "createdAt": "2026-11-23T10:42:34.485Z",
-  "updatedAt": "2026-11-25T10:02:38.248Z",
+  "updatedAt": "2026-11-26T07:34:26.170Z",
   "state": "active",
   "designBaselines": [
     {
@@ -212,6 +212,11 @@
     {
       "uid": "5f964f1a-82c1-41b1-bac7-1bdcdd91e255",
       "changeId": "scene-dope-sheet-playback",
+      "dependsOnUids": []
+    },
+    {
+      "uid": "17f9cae2-d8d6-4194-a5e8-06f0e5d71221",
+      "changeId": "scene-mode-context-ux",
       "dependsOnUids": []
     }
   ],
