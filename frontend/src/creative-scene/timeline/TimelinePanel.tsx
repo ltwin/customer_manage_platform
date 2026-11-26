@@ -1,254 +1,984 @@
-import { useRef, useState, type PointerEvent } from "react";
-import { DarkroomSelect } from "../components/DarkroomSelect.tsx";
-import type { Marker, SceneObject, Timeline } from "../api.ts";
-import { shotTitle } from "./keys.ts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { Box, ChevronsDownUp, ChevronsLeft, ChevronsUpDown, ChevronDown, ChevronLeft, ChevronRight, Circle, Eye, EyeOff, Globe, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, TriangleAlert, Copy, Link2, PersonStanding, Video, X } from 'lucide-react'
+import { DarkroomSelect, hasOpenDarkroomSelect } from '../components/DarkroomSelect.tsx'
+import { OverflowMenu } from '../components/OverflowMenu.tsx'
+import { ContextMenu, type MenuItem } from '../panels/ContextMenu.tsx'
+import type { KeyInterp, Marker, Scene, SceneObject, SceneOperation } from '../api.ts'
+import type { DopeMode, PendingDraftGroup, PropertiesTab, StashedDrafts } from '../state/sceneStore.ts'
+import { adaptiveTicks, adjacentKeyFrame, adjacentShot, blocksTimelineShortcut, buildDopeTree, deleteSelectedKeys, duplicateKeys, duplicatePreview, effectiveRange, gestureZoomFactor, hitTestMarquee, keyID, MAX_TIMELINE_FRAME, moveKeys, setKeyInterp, zoomAroundFrame, type DopeChannelRow, type DopeGroupNode } from './dopeSheet.ts'
+import type { PathValues } from './evaluate.ts'
+import { shotTitle } from './keys.ts'
 
-// The timeline under the viewport (design「前端」): a frame ruler with the
-// shots on it, the current frame, the active object's keys and the auto-key
-// switch. Shots are static pictures, so there is no playback.
+type Range = { start: number; end: number }
+type Point = { x: number; y: number }
+type LaneKey = { id: string; frame: number; interp: KeyInterp }
+type Lane = {
+  id: string
+  label: string
+  depth: number
+  kind: 'summary' | DopeGroupNode['kind'] | 'channel'
+  channel?: DopeChannelRow
+  keys: LaneKey[]
+  byFrame: Map<number, LaneKey[]>
+}
+type Menu = Point & (
+  | { kind: 'shot' | 'rename' | 'bind'; marker: Marker }
+  | { kind: 'keys' | 'interp'; ids: string[]; channel?: DopeChannelRow }
+  | { kind: 'range' | 'zoom' }
+)
+type KeyMove = { kind: 'move' | 'duplicate'; ids: readonly string[]; origin: number; delta: number; pointer: boolean }
+type LanePress =
+  | { kind: 'key'; ids: readonly string[]; clickIDs?: readonly string[]; x: number; origin: number }
+  | { kind: 'box'; from: Point; mode: 'replace' | 'add' | 'subtract' }
+type Marquee = { x0: number; y0: number; x1: number; y1: number }
 
-const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+const rowHeight = 24
+const dragSlop = 3
+const interpOptions: readonly [KeyInterp, string][] = [
+  ['constant', '阶跃 (Constant)'],
+  ['linear', '线性 (Linear)'],
+  ['ease_in', '缓入 (Ease In)'],
+  ['ease_out', '缓出 (Ease Out)'],
+  ['ease_in_out', '缓入缓出 (Ease In Out)'],
+]
+const clampFrame = (n: number) => Math.max(0, Math.min(MAX_TIMELINE_FRAME, Math.round(n)))
+const signedFrames = (n: number) => `${n >= 0 ? '+' : ''}${n}f`
 
-/** Drags shorter than this are clicks. */
-const dragSlop = 3;
+function buildLanes(groups: readonly DopeGroupNode[], collapsed: ReadonlySet<string>, summary: boolean) {
+  const groupIDs: string[] = []
+  const rows: Lane[] = []
+  const lane = (id: string, label: string, depth: number, kind: Lane['kind'], keys: LaneKey[], channel?: DopeChannelRow): Lane => {
+    const byFrame = new Map<number, LaneKey[]>()
+    for (const key of keys) {
+      const at = byFrame.get(key.frame)
+      if (at) at.push(key)
+      else byFrame.set(key.frame, [key])
+    }
+    return { id, label, depth, kind, channel, keys, byFrame }
+  }
+  const visit = (node: DopeGroupNode | DopeChannelRow, depth: number, visible: boolean): LaneKey[] => {
+    if (node.kind === 'channel') {
+      const keys: LaneKey[] = node.keys.map((key) => ({
+        id: keyID(node.targetId, node.path, key.frame), frame: key.frame,
+        interp: node.sample === 'discrete' ? 'constant' : (key.interp ?? 'linear'),
+      }))
+      if (visible) rows.push(lane(node.key, node.label, depth, node.kind, keys, node))
+      return keys
+    }
+    groupIDs.push(node.id)
+    const index = rows.length
+    const keys = node.children.flatMap((child) => visit(child, depth + 1, visible && !collapsed.has(node.id)))
+    if (visible) rows.splice(index, 0, lane(node.id, node.label, depth, node.kind, keys))
+    return keys
+  }
+  const keys = groups.flatMap((group) => visit(group, 0, !summary))
+  return { rows: [lane('summary', '汇总', 0, 'summary', keys), ...rows], groupIDs }
+}
+
+function FrameInput({ label, frame, onCommit, disabled, autoFocus, onDone }: {
+  label: string
+  frame: number
+  onCommit: (frame: number) => void
+  disabled?: boolean
+  autoFocus?: boolean
+  onDone?: () => void
+}) {
+  return (
+    <input
+      className="cc-dope-frame-input"
+      type="number"
+      min={0}
+      max={MAX_TIMELINE_FRAME}
+      aria-label={label}
+      defaultValue={frame}
+      disabled={disabled}
+      autoFocus={autoFocus}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => {
+        const input = e.currentTarget
+        if (Number.isFinite(input.valueAsNumber) && clampFrame(input.valueAsNumber) !== frame) onCommit(clampFrame(input.valueAsNumber))
+        input.value = String(frame)
+        onDone?.()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.currentTarget.value = String(frame)
+        } else if (e.key !== 'Enter') return
+        e.preventDefault()
+        e.stopPropagation()
+        e.currentTarget.blur()
+      }}
+    />
+  )
+}
+
+function ShotName({ marker, title, readOnly, onRename, autoFocus, onDone }: {
+  marker: Marker; title: string; readOnly: boolean; onRename: (id: string, name: string) => void; autoFocus?: boolean; onDone?: () => void
+}) {
+  return (
+    <input
+      className="cc-scene-timeline-name"
+      aria-label="分镜名称"
+      defaultValue={marker.name}
+      placeholder={title}
+      maxLength={80}
+      disabled={readOnly}
+      autoFocus={autoFocus}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => {
+        if (e.currentTarget.value !== marker.name) onRename(marker.id, e.currentTarget.value)
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          if (e.key === 'Escape') e.currentTarget.value = marker.name
+          e.preventDefault()
+          e.stopPropagation()
+          e.currentTarget.blur()
+          onDone?.()
+        }
+      }}
+    />
+  )
+}
+
+export function PlaybackButton({ playing, onToggle, disabled }: { playing: boolean; onToggle: () => void; disabled?: boolean }) {
+  return (
+    <button
+      className="btn cc-dope-icon cc-dope-play"
+      type="button"
+      data-playback-toggle="true"
+      aria-label={playing ? '暂停播放' : '开始播放'}
+      aria-pressed={playing}
+      title={playing ? '暂停播放（Space）' : '开始播放（Space）'}
+      disabled={disabled}
+      onClick={onToggle}
+      onKeyDown={(e) => {
+        if (e.code !== 'Space') return
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.repeat) onToggle()
+      }}
+    >
+      {playing ? <Pause size={14} /> : <Play size={14} />}
+    </button>
+  )
+}
 
 export function TimelinePanel({
-  timeline,
-  cameras,
-  keys,
-  frame,
-  autoKey,
-  readOnly,
-  onFrame,
-  onShot,
-  onAdd,
-  onDuplicate,
-  onRemove,
-  onMove,
-  onRename,
-  onBind,
-  onAutoKey,
+  scene, cameras, selectedObjectIDs, propertiesTab, frame, playing, loop, followShotCamera, linkShotKeys, dopeMode,
+  autoKey, readOnly, unkeyed, stashedDrafts, pendingDrafts = [], mutedChannels, mac,
+  onFrame, onShot, onTogglePlay, onStopPlay, onLoopChange, onFollowShotCameraChange, onLinkShotKeysChange,
+  onDopeModeChange, onAutoKey, onRangeChange, onAdd, onDuplicate, onRemove, onMove, onRename, onBind, onToggleMute,
+  onClearChannel, onKeyOps, onNotify, onGlobalEscape,
+  savingDrafts = false, onCommitCurrentFrame, onDiscardCurrentFrame, onJumpDraftFrame, onCommitAllDrafts, onDiscardAllDrafts,
 }: {
-  timeline: Timeline;
-  cameras: readonly SceneObject[];
-  /** The frames of the active object's keys. */
-  keys: readonly number[];
-  frame: number;
-  autoKey: boolean;
-  readOnly: boolean;
-  onFrame: (frame: number) => void;
-  /** Go to a shot: its frame and its camera's view. */
-  onShot: (shot: Marker) => void;
-  onAdd: () => void;
-  onDuplicate: (id: string) => void;
-  onRemove: (id: string) => void;
-  onMove: (id: string, frame: number) => void;
-  onRename: (id: string, name: string) => void;
-  onBind: (id: string, camera: string) => void;
-  onAutoKey: (on: boolean) => void;
+  scene: Scene
+  cameras: readonly SceneObject[]
+  selectedObjectIDs: readonly string[]
+  propertiesTab: PropertiesTab
+  frame: number
+  playing: boolean
+  loop: boolean
+  followShotCamera: boolean
+  linkShotKeys: boolean
+  dopeMode: DopeMode
+  autoKey: boolean
+  readOnly: boolean
+  unkeyed: PathValues
+  stashedDrafts: StashedDrafts
+  pendingDrafts?: readonly PendingDraftGroup[]
+  mutedChannels: ReadonlySet<string>
+  mac: boolean
+  onFrame: (frame: number) => void
+  onShot: (shot: Marker) => void
+  onTogglePlay: () => void
+  onStopPlay: () => void
+  onLoopChange: (on: boolean) => void
+  onFollowShotCameraChange: (on: boolean) => void
+  onLinkShotKeysChange: (on: boolean) => void
+  onDopeModeChange: (mode: DopeMode) => void
+  onAutoKey: (on: boolean) => void
+  onRangeChange: (range: Range) => void
+  onAdd: () => void
+  onDuplicate: (id: string) => void
+  onRemove: (id: string) => void
+  onMove: (id: string, frame: number, linkKeys: boolean) => void
+  onRename: (id: string, name: string) => void
+  onBind: (id: string, camera: string) => void
+  onToggleMute: (channelKey: string) => void
+  onClearChannel: (targetId: string, path: string) => void
+  onKeyOps: (ops: SceneOperation[], label: string, notice?: string) => void
+  onNotify: (message: string) => void
+  onGlobalEscape: () => void
+  savingDrafts?: boolean
+  onCommitCurrentFrame?: () => void
+  onDiscardCurrentFrame?: (bucketKeys: readonly string[], frame: number) => void
+  onJumpDraftFrame?: (frame: number, markerID: string | null, bucketKey: string) => void
+  onCommitAllDrafts?: () => void
+  onDiscardAllDrafts?: () => void
 }) {
-  const { markers } = timeline;
-  const track = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<{ id: string; frame: number } | null>(null);
-  const press = useRef<{ x: number; moved: boolean } | null>(null);
-  const end = Math.max(
-    60,
-    frame + 10,
-    ...markers.map((m) => m.frame + 20),
-    ...keys.map((k) => k + 10),
-  );
-  const step = steps.find((s) => end / s <= 12) ?? steps.at(-1)!;
-  const at = (f: number) => `${(f / end) * 100}%`;
-  const frameAt = (clientX: number) => {
-    const r = track.current!.getBoundingClientRect();
-    return Math.max(
-      0,
-      Math.min(100000, Math.round(((clientX - r.left) / r.width) * end)),
-    );
-  };
-  const current = markers.find((m) => m.frame === frame);
-  const taken = (f: number, id: string) =>
-    markers.some((m) => m.frame === f && m.id !== id);
+  const summary = dopeMode === 'summary'
+  const { markers } = scene.timeline
+  const bar = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const track = useRef<HTMLDivElement>(null)
+  const lanes = useRef<HTMLDivElement>(null)
+  const treeScroll = useRef<HTMLDivElement>(null)
+  const popup = useRef<HTMLDivElement>(null)
+  const pointer = useRef<number | null>(null)
+  const shotPress = useRef<{ x: number; moved: boolean } | null>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const lanePress = useRef<LanePress | null>(null)
+  const pan = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
+  const [barWidth, setBarWidth] = useState(0)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  const [scrollLeft, setScrollLeft] = useState(0)
+  const [pxPerFrame, setPxPerFrame] = useState(8)
+  const pxPerFrameRef = useRef(pxPerFrame)
+  const gestureScaleRef = useRef(1)
+  const gestureXRef = useRef(0)
+  const autoFitted = useRef(false)
+  const userZoomed = useRef(false)
+  const pendingScroll = useRef<number | null>(null)
+  const [selectedOnly, setSelectedOnly] = useState(false)
+  const [query, setQuery] = useState('')
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [keyMove, setKeyMove] = useState<KeyMove | null>(null)
+  const [shotDrag, setShotDrag] = useState<{ id: string; frame: number } | null>(null)
+  const [marquee, setMarquee] = useState<Marquee | null>(null)
+  const [menu, setMenu] = useState<Menu | null>(null)
+  const [editingFrame, setEditingFrame] = useState(false)
 
-  const scrub = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    onFrame(frameAt(e.clientX));
-  };
-  const grab = (e: PointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    press.current = { x: e.clientX, moved: false };
-  };
-  const pull = (e: PointerEvent<HTMLButtonElement>, m: Marker) => {
-    const p = press.current;
-    if (!p || readOnly) return;
-    if (!p.moved && Math.abs(e.clientX - p.x) < dragSlop) return;
-    p.moved = true;
-    setDrag({ id: m.id, frame: frameAt(e.clientX) });
-  };
-  const release = (m: Marker) => {
-    const p = press.current;
-    press.current = null;
-    setDrag(null);
-    if (!p?.moved) return onShot(m);
-    if (drag && drag.frame !== m.frame && !taken(drag.frame, m.id))
-      onMove(m.id, drag.frame);
-  };
+  const range = useMemo(() => effectiveRange(scene), [scene])
+  const draftFrame = Object.keys(unkeyed).length ? frame : 0
+  const tree = useMemo(() => buildDopeTree(scene, unkeyed, stashedDrafts, {
+    selected: selectedObjectIDs, selectedOnly: !summary && selectedOnly, query: summary ? '' : query, propertiesTab, currentFrame: draftFrame,
+  }), [scene, unkeyed, stashedDrafts, selectedObjectIDs, selectedOnly, query, propertiesTab, draftFrame, summary])
+  const { rows, groupIDs } = useMemo(() => buildLanes(tree.groups, collapsed, summary), [tree, collapsed, summary])
+  const visibleKeys = useMemo(() => new Set(rows[0].keys.map((key) => key.id)), [rows])
+  const selected = useMemo(() => [...selectedKeys].filter((id) => visibleKeys.has(id)), [selectedKeys, visibleKeys])
+  const preview = useMemo(() => keyMove ? duplicatePreview(scene, keyMove.ids, keyMove.delta) : null, [scene, keyMove])
+  const ghosts = useMemo(() => {
+    const bySource = new Map<string, NonNullable<typeof preview>['targets'][number]>()
+    for (const key of preview?.targets ?? []) bySource.set(keyID(key.targetId, key.path, key.fromFrame), key)
+    return bySource
+  }, [preview])
+
+  const current = markers.find((m) => m.frame === frame)
+  const prevShot = adjacentShot(markers, frame, -1)
+  const nextShot = adjacentShot(markers, frame, 1)
+  const prevKey = adjacentKeyFrame(scene, frame, -1)
+  const nextKey = adjacentKeyFrame(scene, frame, 1)
+  // An explicit playback range can end before the last marker or animation key.
+  const lastContent = useMemo(() => {
+    let last = 0
+    for (const marker of markers) last = Math.max(last, marker.frame)
+    for (const animation of [scene.animation, ...scene.objects.map((object) => object.animation)]) {
+      for (const channel of Object.values(animation ?? {})) {
+        for (const key of channel.keys) last = Math.max(last, key.frame)
+      }
+    }
+    for (const bucket of Object.values(stashedDrafts)) last = Math.max(last, bucket.frame)
+    return last
+  }, [scene, markers, stashedDrafts])
+  const previewEnd = (preview?.targets ?? []).reduce((last, key) => Math.max(last, key.toFrame), 0)
+  const visibleMaxFrame = Math.min(MAX_TIMELINE_FRAME, Math.max(60, range.end, frame, lastContent, previewEnd) + 20)
+  const canvasWidth = Math.max(size.width, (visibleMaxFrame + 20) * pxPerFrame)
+  const ticks = adaptiveTicks((scrollLeft - 80) / pxPerFrame, (scrollLeft + size.width + 80) / pxPerFrame, pxPerFrame)
+  const isVisible = (f: number) => f * pxPerFrame >= scrollLeft - 16 && f * pxPerFrame <= scrollLeft + size.width + 16
+  const wide = barWidth >= 1020
+  const shotInline = barWidth >= 800
+  const rangeInline = barWidth >= 900
+
+  useLayoutEffect(() => {
+    const transport = bar.current
+    const viewport = lanes.current
+    if (!transport || !viewport) return
+    const measure = () => {
+      setBarWidth(transport.clientWidth)
+      setSize((old) => old.width === viewport.clientWidth && old.height === viewport.clientHeight ? old
+        : { width: viewport.clientWidth, height: viewport.clientHeight })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(transport)
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    if (autoFitted.current || userZoomed.current || size.width <= 0) return
+    autoFitted.current = true
+    const span = Math.max(40, Math.min(120, lastContent + 16))
+    const fit = Math.max(10, Math.min(16, Math.floor((size.width - 32) / span)))
+    if (fit !== pxPerFrame) {
+      pxPerFrameRef.current = fit
+      setPxPerFrame(fit)
+    }
+  }, [size.width, lastContent, pxPerFrame])
+
+  useLayoutEffect(() => {
+    const viewport = lanes.current
+    if (viewport && pendingScroll.current !== null) {
+      viewport.scrollLeft = pendingScroll.current
+      setScrollLeft(viewport.scrollLeft)
+      pendingScroll.current = null
+    }
+  }, [pxPerFrame])
+
+  const lastFrame = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (!size.width || lastFrame.current === frame) return
+    lastFrame.current = frame
+    const viewport = lanes.current
+    if (!viewport) return
+    const x = frame * pxPerFrame
+    if (x < viewport.scrollLeft || x > viewport.scrollLeft + viewport.clientWidth - 24) {
+      viewport.scrollLeft = Math.max(0, x - viewport.clientWidth / 2)
+      setScrollLeft(viewport.scrollLeft)
+    }
+  }, [frame, pxPerFrame, size.width])
+
+  const zoom = useCallback((clientX: number, factor: number) => {
+    const viewport = lanes.current
+    if (!viewport) return
+    userZoomed.current = true
+    const offset = Math.min(viewport.clientWidth, Math.max(0, clientX - viewport.getBoundingClientRect().left))
+    const left = pendingScroll.current ?? viewport.scrollLeft
+    const pxPerFrame = pxPerFrameRef.current
+    const next = zoomAroundFrame({ scrollLeft: left, pxPerFrame }, (left + offset) / pxPerFrame, offset, factor)
+    if (next.pxPerFrame === pxPerFrame) return
+    pendingScroll.current = next.scrollLeft
+    pxPerFrameRef.current = next.pxPerFrame
+    setPxPerFrame(next.pxPerFrame)
+  }, [])
+
+  useEffect(() => {
+    const surface = body.current
+    if (!surface) return
+    const wheel = (e: WheelEvent) => {
+      e.stopPropagation()
+      e.preventDefault()
+      const viewport = lanes.current
+      if (!viewport) return
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport.clientHeight : 1
+      if (e.ctrlKey || e.metaKey) zoom(e.clientX, Math.exp(-e.deltaY * unit * 0.012))
+      else if ((e.target instanceof Node && track.current?.contains(e.target)) || e.shiftKey) {
+        viewport.scrollLeft += (e.deltaX || e.deltaY) * unit
+      } else {
+        viewport.scrollLeft += e.deltaX * unit
+        viewport.scrollTop += e.deltaY * unit
+      }
+    }
+    const gesture = (event: Event) => {
+      event.stopPropagation()
+      event.preventDefault()
+      const e = event as Event & { scale?: number; clientX?: number }
+      if (event.type === 'gesturestart') {
+        gestureScaleRef.current = 1
+        const ruler = track.current?.getBoundingClientRect()
+        gestureXRef.current = e.clientX ?? (ruler ? ruler.left + ruler.width / 2 : 0)
+      } else if (event.type === 'gesturechange' && e.scale !== undefined && Number.isFinite(e.scale) && e.scale > 0) {
+        zoom(e.clientX ?? gestureXRef.current, gestureZoomFactor(gestureScaleRef.current, e.scale))
+        gestureScaleRef.current = e.scale
+      }
+    }
+    surface.addEventListener('wheel', wheel, { passive: false })
+    const gestures = ['gesturestart', 'gesturechange', 'gestureend']
+    for (const type of gestures) surface.addEventListener(type, gesture, { passive: false })
+    return () => {
+      surface.removeEventListener('wheel', wheel)
+      for (const type of gestures) surface.removeEventListener(type, gesture)
+    }
+  }, [zoom])
+
+  const closeMenu = useCallback(() => {
+    setMenu(null)
+    track.current?.focus({ preventScroll: true })
+  }, [])
+  useEffect(() => {
+    if (!menu || menu.kind === 'shot' || menu.kind === 'keys') return
+    const popover = popup.current
+    if (!popover) return
+    ;(popover.querySelector<HTMLElement>('input, button:not(:disabled), [role="combobox"]') ?? popover).focus({ preventScroll: true })
+    const outside = (e: globalThis.PointerEvent) => {
+      if (e.target instanceof Element && !popover.contains(e.target) && !e.target.closest('.cc-scene-select-popup')) setMenu(null)
+    }
+    window.addEventListener('pointerdown', outside, true)
+    return () => window.removeEventListener('pointerdown', outside, true)
+  }, [menu])
+
+  const xAt = (clientX: number) => {
+    const ruler = track.current?.getBoundingClientRect()
+    return clientX - (ruler?.left ?? 0) + (lanes.current?.scrollLeft ?? 0)
+  }
+  const scrubFrameAt = (clientX: number) => clampFrame(Math.round(xAt(clientX) / pxPerFrame))
+  const shotFrameAt = (marker: Marker, x: number, startX: number) => clampFrame(marker.frame + (x - startX) / pxPerFrame)
+  const pointAt = (e: PointerEvent) => ({
+    x: xAt(e.clientX),
+    y: e.clientY - (lanes.current?.getBoundingClientRect().top ?? 0) + (lanes.current?.scrollTop ?? 0),
+  })
+  const choose = (ids: readonly string[], mode: 'replace' | 'add' | 'subtract' | 'toggle') => {
+    const next = new Set(mode === 'replace' ? [] : selected)
+    for (const id of ids) {
+      if (mode === 'subtract' || (mode === 'toggle' && next.has(id))) next.delete(id)
+      else next.add(id)
+    }
+    setSelectedKeys(next)
+    return next
+  }
+  const commitMove = (move: KeyMove, delta = move.delta) => {
+    const result = move.kind === 'duplicate' ? duplicateKeys(scene, move.ids, delta) : moveKeys(scene, move.ids, delta)
+    setKeyMove(null)
+    if (!result.ops.length || readOnly) return
+    setSelectedKeys(new Set(result.nextSelected))
+    onKeyOps(result.ops, move.kind === 'duplicate' ? '复制关键帧' : '移动关键帧')
+  }
+  const startMove = (kind: KeyMove['kind'], ids: readonly string[]) => {
+    if (readOnly || !ids.length || keyMove) return
+    const origin = pointer.current === null ? frame : xAt(pointer.current) / pxPerFrame
+    setKeyMove({ kind, ids, origin, delta: 0, pointer: false })
+  }
+  const cancelMove = () => {
+    lanePress.current = null
+    setKeyMove(null)
+    setMarquee(null)
+  }
+  const removeKeys = (ids: readonly string[]) => {
+    if (readOnly) return
+    const { ops } = deleteSelectedKeys(scene, ids)
+    if (!ops.length) return
+    setSelectedKeys(new Set())
+    onKeyOps(ops, '删除关键帧')
+  }
+  const applyInterp = (ids: readonly string[], interp: KeyInterp) => {
+    if (readOnly) return
+    const { ops, skippedDiscrete } = setKeyInterp(scene, ids, interp)
+    const notice = skippedDiscrete ? `已跳过 ${skippedDiscrete} 枚仅支持阶跃的关键帧` : undefined
+    if (ops.length) onKeyOps(ops, '设置关键帧插值', notice)
+    else if (notice) onNotify(notice)
+    closeMenu()
+  }
+
+  const keyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || hasOpenDarkroomSelect()) return
+    const target = e.target instanceof Element ? e.target : null
+    const field = target?.closest('input, textarea, [contenteditable="true"]')
+    const button = target?.closest('button, a, [role="button"], [role="combobox"], [role="menuitem"]')
+    const consume = (action: () => void, repeat = false) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (repeat || !e.repeat) action()
+    }
+    const { code } = e
+    if (code === 'Escape') {
+      if (keyMove || marquee) return consume(cancelMove)
+      if (shotPress.current?.moved) return consume(() => { shotPress.current = null; setShotDrag(null) })
+      if (menu) return consume(closeMenu)
+      if (field) return
+      if (playing) return consume(onStopPlay)
+      if (selectedKeys.size) return consume(() => setSelectedKeys(new Set()))
+      // Bubble to SceneEditor. Its keymap claims the event when it handles Escape.
+      if (!e.repeat) {
+        const native = e.nativeEvent
+        queueMicrotask(() => { if (!native.defaultPrevented) onGlobalEscape() })
+      }
+      return
+    }
+    if (menu?.kind === 'interp' && /^Digit[1-5]$/.test(code) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      return consume(() => applyInterp(menu.ids, interpOptions[Number(code.at(-1)) - 1][0]))
+    }
+    if (e.metaKey || e.ctrlKey) return
+    if (keyMove && ['Space', 'Enter', 'KeyG'].includes(code)) return consume(() => commitMove(keyMove))
+    if (keyMove && (code === 'ArrowLeft' || code === 'ArrowRight')) {
+      return consume(() => setKeyMove({ ...keyMove, delta: (preview?.delta ?? 0) + (code === 'ArrowLeft' ? -1 : 1) }), true)
+    }
+    // Native text editing in a menu stays available while the editor's shortcuts are blocked.
+    if (blocksTimelineShortcut(!!keyMove, !!shotDrag || !!shotPress.current?.moved, !!menu, code)) {
+      if (keyMove || !field) e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    if (field || button || menu || (e.altKey && code !== 'KeyA')) return
+    switch (code) {
+      case 'KeyG': return consume(() => startMove('move', selected))
+      case 'KeyD':
+        if (e.shiftKey) return consume(() => startMove('duplicate', selected))
+        return
+      case 'KeyX':
+      case 'Delete': return consume(() => removeKeys(selected))
+      case 'Backspace':
+        if (mac) return consume(() => removeKeys(selected))
+        return
+      case 'KeyT': return consume(() => {
+        if (readOnly || !selected.length) return
+        const rect = track.current?.getBoundingClientRect()
+        if (rect) setMenu({ kind: 'interp', ids: selected, x: rect.left + 8, y: rect.top })
+      })
+      case 'KeyA': return consume(() => setSelectedKeys(e.altKey ? new Set() : visibleKeys))
+      case 'ArrowLeft':
+      case 'ArrowRight': return consume(() => onFrame(clampFrame(frame + (code === 'ArrowLeft' ? -1 : 1))), true)
+      // Keep playback and modal confirmation in the editor's keymap.
+      case 'Space': return
+    }
+  }
+
+  const openShotMenu = (kind: 'rename' | 'bind') => (marker: Marker, at: Point) => setMenu({ kind, marker, x: at.x, y: at.y })
+  const barAnchor = (): Point => {
+    const rect = bar.current?.getBoundingClientRect()
+    return { x: (rect?.right ?? 260) - 232, y: rect?.bottom ?? 0 }
+  }
+  const cameraPicker = (marker: Marker, onChosen?: () => void) => (
+    <DarkroomSelect
+      size="sm"
+      ariaLabel="分镜摄像机"
+      value={marker.camera_object_id}
+      options={[
+        { value: '', label: '未绑定摄像机' },
+        ...(marker.camera_object_id && !cameras.some((c) => c.id === marker.camera_object_id)
+          ? [{ value: marker.camera_object_id, label: '（已删除）', disabled: true }]
+          : []),
+        ...cameras.map((c) => ({ value: c.id, label: c.name || '摄像机' })),
+      ]}
+      disabled={readOnly}
+      onChange={(id) => { onBind(marker.id, id); onChosen?.() }}
+    />
+  )
+  const rangeFields = (
+    <div className="cc-dope-range">
+      <label>Start<FrameInput key={`start-${range.start}`} label="起始帧" frame={range.start} disabled={readOnly}
+        onCommit={(start) => onRangeChange({ start: Math.min(start, range.end - 1), end: range.end })} /></label>
+      <label>End<FrameInput key={`end-${range.end}`} label="结束帧" frame={range.end} disabled={readOnly}
+        onCommit={(end) => onRangeChange({ start: range.start, end: Math.max(end, range.start + 1) })} /></label>
+    </div>
+  )
+  const zoomField = <input type="range" className="cc-dope-zoom" min={2} max={48} step={0.25} value={pxPerFrame} aria-label="时间轴缩放"
+    onChange={(e) => {
+      const rect = track.current?.getBoundingClientRect()
+      if (rect) zoom(rect.left + rect.width / 2, e.currentTarget.valueAsNumber / pxPerFrame)
+    }} />
+  const overflow: MenuItem[] = [
+    ...(!shotInline ? [
+      { label: '跳首帧', run: () => onFrame(range.start) },
+      { label: '上一关键帧', disabled: prevKey === null, run: () => prevKey !== null && onFrame(prevKey) },
+      { label: '下一关键帧', disabled: nextKey === null, run: () => nextKey !== null && onFrame(nextKey) },
+      'separator' as const,
+      { label: '复制分镜', disabled: readOnly || !current, run: () => current && onDuplicate(current.id) },
+      { label: '删除分镜', disabled: readOnly || !current, run: () => { if (current) onRemove(current.id); track.current?.focus() } },
+      { label: '重命名分镜', disabled: readOnly || !current, run: () => current && openShotMenu('rename')(current, barAnchor()) },
+      { label: '分镜摄像机', disabled: readOnly || !current, run: () => current && openShotMenu('bind')(current, barAnchor()) },
+      { label: '随分镜切相机', checked: followShotCamera, run: () => onFollowShotCameraChange(!followShotCamera) },
+    ] : []),
+    ...(!rangeInline ? [{ label: '设置播放区间', run: () => setMenu({ kind: 'range', ...barAnchor() }) }] : []),
+    { label: '循环播放', checked: loop, run: () => onLoopChange(!loop) },
+    { label: '分镜联动关键帧', checked: linkShotKeys, run: () => onLinkShotKeysChange(!linkShotKeys) },
+    { label: '时间轴缩放', run: () => setMenu({ kind: 'zoom', ...barAnchor() }) },
+  ]
+  const iconButton = (label: string, icon: ReactNode, action: () => void, disabled = false, pressed?: boolean) => (
+    <button type="button" className="btn cc-dope-icon" aria-label={label} title={label} aria-pressed={pressed} onClick={action} disabled={disabled}>{icon}</button>
+  )
+
+  const menuItems = (): MenuItem[] => {
+    if (menu?.kind === 'shot') {
+      const { marker } = menu
+      return [
+        { label: '跳转到此分镜', run: () => onShot(marker) },
+        { label: '复制分镜', disabled: readOnly, run: () => onDuplicate(marker.id) },
+        { label: '重命名分镜', disabled: readOnly, run: () => openShotMenu('rename')(marker, menu) },
+        { label: '换绑摄像机', disabled: readOnly, run: () => openShotMenu('bind')(marker, menu) },
+        'separator',
+        { label: '删除分镜', disabled: readOnly, run: () => onRemove(marker.id) },
+      ]
+    }
+    if (menu?.kind !== 'keys') return []
+    const { ids, channel } = menu
+    return [
+      ...interpOptions.map(([interp, label]) => ({ label, disabled: readOnly, run: () => applyInterp(ids, interp) })),
+      'separator',
+      { label: '复制关键帧', shortcut: 'Shift+D', disabled: readOnly, run: () => startMove('duplicate', ids) },
+      { label: '删除关键帧', shortcut: 'X', disabled: readOnly, run: () => removeKeys(ids) },
+      { label: '清除此通道动画', disabled: readOnly || !channel?.keys.length, run: () => channel && onClearChannel(channel.targetId, channel.path) },
+    ]
+  }
+
+  const paintLane = (row: Lane) => {
+    const shown = [...row.byFrame].filter(([f]) => isVisible(f))
+    const rowGhosts = new Map<number, { interp: KeyInterp; overwrite: 'none' | 'source' | 'unselected' }>()
+    if (preview?.delta) {
+      for (const key of row.keys) {
+        const ghost = ghosts.get(key.id)
+        if (!ghost || !isVisible(ghost.toFrame)) continue
+        const overwrite = keyMove?.kind === 'duplicate' ? ghost.overwrites : 'none'
+        if (!rowGhosts.has(ghost.toFrame) || overwrite !== 'none') {
+          rowGhosts.set(ghost.toFrame, { interp: key.interp, overwrite })
+        }
+      }
+    }
+    return (
+      <div key={row.id} className={`cc-dope-lane is-${row.kind}`} data-channel-key={row.channel?.key}>
+        {row.channel && row.keys.slice(0, -1).map((k, i) => {
+          const next = row.keys[i + 1]
+          if ((next.frame * pxPerFrame < scrollLeft) || (k.frame * pxPerFrame > scrollLeft + size.width)) return null
+          return <span key={k.id} className={`cc-dope-segment${k.interp === 'constant' ? ' is-step' : ''}`}
+            style={{ left: k.frame * pxPerFrame, width: (next.frame - k.frame) * pxPerFrame }} />
+        })}
+        {row.channel?.interpHintFrames.filter(isVisible).map((f) => <span key={f} className="cc-dope-hint-dot" title={`第 ${f} 帧 · 插值/保持`} style={{ left: f * pxPerFrame }} />)}
+        {row.channel?.draftFrames.filter(isVisible).map((f) => <span key={f} className="cc-dope-draft-dot" title={`第 ${f} 帧 · 未记录修改`} style={{ left: f * pxPerFrame }} />)}
+        {shown.map(([f, keys]) => {
+          const ids = keys.map((key) => key.id)
+          const interp = row.channel ? keys[0].interp : 'linear'
+          const on = ids.every((id) => selectedKeys.has(id))
+          return (
+            <span key={f} role="option" aria-selected={on} aria-label={`${row.label}，第 ${f} 帧`}
+              className={`cc-dope-key is-${interp}${on ? ' is-selected' : ''}`} title={`第 ${f} 帧 · ${row.label}`}
+              data-key-id={row.channel ? ids[0] : undefined} data-at-start={f === 0} data-interp={interp} data-selected={on} style={{ left: f * pxPerFrame }}
+              onPointerDown={(e) => {
+                if (e.button !== 0 || (keyMove && !keyMove.pointer)) return
+                e.stopPropagation()
+                track.current?.focus({ preventScroll: true })
+                const next = e.shiftKey ? choose(ids, 'toggle') : on ? new Set(selected) : choose(ids, 'replace')
+                lanePress.current = {
+                  kind: 'key', ids: ids.some((id) => next.has(id)) ? [...next] : [],
+                  clickIDs: on && !e.shiftKey ? ids : undefined,
+                  x: e.clientX, origin: xAt(e.clientX) / pxPerFrame,
+                }
+                lanes.current?.setPointerCapture(e.pointerId)
+              }}
+              onContextMenu={(e) => {
+                if (keyMove) return
+                e.preventDefault()
+                e.stopPropagation()
+                const targets = on ? selected : [...choose(ids, 'replace')]
+                setMenu({ kind: 'keys', ids: targets, channel: row.channel, x: e.clientX, y: e.clientY })
+              }}
+            />
+          )
+        })}
+        {[...rowGhosts].map(([f, ghost]) => (
+          <span key={f} aria-hidden="true" className={`cc-dope-key is-preview is-${row.channel ? ghost.interp : 'linear'}${ghost.overwrite !== 'none' ? ' is-overwrite' : ''}`}
+            data-at-start={f === 0} data-overwrite={ghost.overwrite} style={{ left: f * pxPerFrame }} />
+        ))}
+      </div>
+    )
+  }
 
   return (
-    <section className="cc-scene-timeline" aria-label="时间线">
-      <div className="cc-scene-timeline-bar">
-        <button
-          type="button"
-          className="btn"
-          disabled={readOnly}
-          onClick={onAdd}
-        >
-          新建分镜
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={readOnly || !current}
-          onClick={() => current && onDuplicate(current.id)}
-        >
-          复制分镜
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={readOnly || !current}
-          onClick={() => {
-            if (!current) return;
-            onRemove(current.id);
-            // The button is disabled once its shot is gone, and Chrome sends
-            // no blur for that: keep the keys in the editor.
-            track.current?.focus();
-          }}
-        >
-          删除分镜
-        </button>
-        {current && (
-          <>
-            <input
-              key={current.id + current.name}
-              className="cc-scene-timeline-name"
-              aria-label="分镜名称"
-              defaultValue={current.name}
-              placeholder={shotTitle(markers, current.id)}
-              maxLength={80}
-              disabled={readOnly}
-              onBlur={(e) =>
-                e.target.value !== current.name &&
-                onRename(current.id, e.target.value)
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-                if (e.key === "Escape") {
-                  e.currentTarget.value = current.name;
-                  e.currentTarget.blur();
-                }
-                e.stopPropagation();
-              }}
-            />
-            <DarkroomSelect
-              size="sm"
-              ariaLabel="分镜摄像机"
-              value={current.camera_object_id}
-              options={[
-                { value: "", label: "未绑定摄像机" },
-                ...(current.camera_object_id && !cameras.some((c) => c.id === current.camera_object_id)
-                  ? [{ value: current.camera_object_id, label: "（已删除）", disabled: true }]
-                  : []),
-                ...cameras.map((c) => ({ value: c.id, label: c.name || "摄像机" })),
-              ]}
-              disabled={readOnly}
-              onChange={(id) => onBind(current.id, id)}
-            />
-          </>
-        )}
-        <span className="cc-scene-timeline-frame" aria-live="polite">
-          第 {frame} 帧
+    <section className={`cc-scene-timeline is-${dopeMode}`} aria-label="时间线" tabIndex={-1} onKeyDown={keyDown}>
+      <div className="cc-scene-timeline-bar" ref={bar}>
+        <div className="cc-dope-mode" role="group" aria-label="时间线视图">
+          <button type="button" className="btn" aria-pressed={summary} onClick={() => onDopeModeChange('summary')}>汇总</button>
+          <button type="button" className="btn" aria-pressed={!summary} onClick={() => onDopeModeChange('dopesheet')}>摄影表</button>
+        </div>
+        <label className="cc-scene-timeline-auto"><input type="checkbox" checked={autoKey} onChange={(e) => onAutoKey(e.target.checked)} />自动关键帧</label>
+        <div className="cc-dope-transport">
+          {shotInline && iconButton('跳首帧', <ChevronsLeft size={14} />, () => onFrame(range.start))}
+          {iconButton('上一分镜', <SkipBack size={14} />, () => prevShot && onShot(prevShot), !prevShot)}
+          {shotInline && iconButton('上一关键帧', <ChevronLeft size={14} />, () => prevKey !== null && onFrame(prevKey), prevKey === null)}
+          <PlaybackButton playing={playing} onToggle={onTogglePlay} />
+          {shotInline && iconButton('下一关键帧', <ChevronRight size={14} />, () => nextKey !== null && onFrame(nextKey), nextKey === null)}
+          {iconButton('下一分镜', <SkipForward size={14} />, () => nextShot && onShot(nextShot), !nextShot)}
+        </div>
+        <span className="cc-scene-timeline-frame">
+          {editingFrame ? <FrameInput autoFocus label="当前帧号" frame={frame} onCommit={onFrame} onDone={() => {
+            setEditingFrame(false)
+            track.current?.focus({ preventScroll: true })
+          }} /> : <button type="button" className="btn" onClick={() => { if (playing) onStopPlay(); setEditingFrame(true) }}>第 {frame} 帧</button>}
         </span>
-        <label className="cc-scene-timeline-auto">
-          <input
-            type="checkbox"
-            checked={autoKey}
-            onChange={(e) => onAutoKey(e.target.checked)}
-          />
-          自动关键帧
-        </label>
+        <button className="btn" type="button" disabled={readOnly} onClick={onAdd}>新建分镜</button>
+        {shotInline && (
+          <div className="cc-dope-shot-controls">
+            {iconButton('复制分镜', <Copy size={13} />, () => current && onDuplicate(current.id), readOnly || !current)}
+            {iconButton('删除分镜', <Trash2 size={13} />, () => { if (current) onRemove(current.id); track.current?.focus() }, readOnly || !current)}
+            {current && <ShotName key={`${current.id}:${current.name}`} marker={current} title={shotTitle(markers, current.id)} readOnly={readOnly} onRename={onRename} />}
+            {current && cameraPicker(current)}
+          </div>
+        )}
+        {shotInline && iconButton('随分镜切相机', <Video size={14} />, () => onFollowShotCameraChange(!followShotCamera), false, followShotCamera)}
+        {rangeInline && rangeFields}
+        {wide ? (
+          <>
+            {iconButton('循环播放', <Repeat size={14} />, () => onLoopChange(!loop), false, loop)}
+            {iconButton('分镜联动关键帧', <Link2 size={14} />, () => onLinkShotKeysChange(!linkShotKeys), false, linkShotKeys)}
+            {zoomField}
+          </>
+        ) : <OverflowMenu label="更多时间线操作" items={overflow} />}
       </div>
       <div
-        ref={track}
-        className="cc-scene-timeline-track"
-        role="slider"
-        aria-label="当前帧"
-        aria-valuemin={0}
-        aria-valuemax={end}
-        aria-valuenow={frame}
-        tabIndex={0}
-        onPointerDown={scrub}
+        ref={body} className="cc-scene-dope-body"
         onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId))
-            onFrame(frameAt(e.clientX));
+          pointer.current = e.clientX
+          if (pan.current && lanes.current) {
+            lanes.current.scrollLeft = pan.current.left + pan.current.x - e.clientX
+            lanes.current.scrollTop = pan.current.top + pan.current.y - e.clientY
+          }
+          if (keyMove && !keyMove.pointer) setKeyMove({ ...keyMove, delta: xAt(e.clientX) / pxPerFrame - keyMove.origin })
         }}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          e.preventDefault();
-          e.stopPropagation();
-          onFrame(Math.max(0, frame + (e.key === "ArrowLeft" ? -1 : 1)));
+        onPointerDownCapture={(e) => {
+          if (keyMove && !keyMove.pointer && e.button === 0) {
+            e.preventDefault()
+            e.stopPropagation()
+            commitMove(keyMove)
+            return
+          }
+          if (e.button !== 1 || !lanes.current) return
+          e.preventDefault()
+          e.stopPropagation()
+          pan.current = { x: e.clientX, y: e.clientY, left: lanes.current.scrollLeft, top: lanes.current.scrollTop }
+          e.currentTarget.setPointerCapture(e.pointerId)
+        }}
+        onPointerUp={() => { pan.current = null }}
+        onPointerCancel={() => { pan.current = null }}
+        onContextMenuCapture={(e) => {
+          if (!keyMove && !marquee) return
+          e.preventDefault()
+          e.stopPropagation()
+          cancelMove()
         }}
       >
-        {Array.from({ length: Math.floor(end / step) + 1 }, (_, i) => (
-          <span
-            key={i}
-            className="cc-scene-timeline-tick"
-            style={{ left: at(i * step) }}
+        {!summary && (
+          <div className="cc-scene-dope-tree">
+            <div className="cc-dope-tree-header">
+              <button type="button" className="btn" aria-pressed={selectedOnly} onClick={() => setSelectedOnly(!selectedOnly)}>仅看选中</button>
+              <span className="cc-dope-search">
+                <input ref={search} type="search" aria-label="搜索通道" placeholder="筛选通道…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                {query && iconButton('清除通道搜索', <X size={12} />, () => {
+                  setQuery('')
+                  search.current?.focus()
+                })}
+              </span>
+              {iconButton(groupIDs.every((id) => collapsed.has(id)) ? '展开全部通道' : '折叠全部通道',
+                groupIDs.every((id) => collapsed.has(id)) ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />,
+                () => setCollapsed(groupIDs.every((id) => collapsed.has(id)) ? new Set() : new Set(groupIDs)), !groupIDs.length)}
+            </div>
+            <div className="cc-dope-tree-scroll" ref={treeScroll} style={{ maxHeight: size.height || undefined }}
+              onScroll={(e) => {
+                const viewport = lanes.current
+                if (viewport && viewport.scrollTop !== e.currentTarget.scrollTop) viewport.scrollTop = e.currentTarget.scrollTop
+              }}>
+              {rows.map((row) => {
+                const channel = row.channel
+                const muted = !!channel && mutedChannels.has(channel.key)
+                const isClosed = collapsed.has(row.id)
+                const GroupIcon = row.kind === 'scene' ? Globe : row.kind === 'pose' ? PersonStanding : Box
+                return (
+                  <div key={row.id} className={`cc-dope-tree-row is-${row.kind}${muted ? ' is-muted' : ''}`} style={{ paddingLeft: 6 + row.depth * 14 }}>
+                    {channel ? (
+                      <>
+                        <Circle size={8} aria-hidden="true" />
+                        <span title={row.label}>{row.label}</span>
+                        {iconButton(`静音 ${row.label}`, muted ? <EyeOff size={13} /> : <Eye size={13} />, () => onToggleMute(channel.key), false, muted)}
+                        {iconButton(`清除 ${row.label} 动画`, <Trash2 size={12} />, () => onClearChannel(channel.targetId, channel.path), readOnly || !channel.keys.length)}
+                      </>
+                    ) : row.kind === 'summary' ? (
+                      <><span>汇总</span><small>{row.keys.length} 枚</small></>
+                    ) : (
+                      <button type="button" className="cc-dope-group" aria-expanded={!isClosed} onClick={() => {
+                        const next = new Set(collapsed)
+                        if (isClosed) next.delete(row.id)
+                        else next.add(row.id)
+                        setCollapsed(next)
+                      }}>
+                        {isClosed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}<GroupIcon size={13} /><span title={row.label}>{row.label}</span>
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+        <div className="cc-scene-dope-right">
+          <div
+            ref={track} className="cc-scene-timeline-track" role="slider" aria-label="当前帧" aria-valuemin={0}
+            aria-valuemax={MAX_TIMELINE_FRAME} aria-valuenow={frame} tabIndex={0}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return
+              e.currentTarget.focus({ preventScroll: true })
+              e.currentTarget.setPointerCapture(e.pointerId)
+              onFrame(scrubFrameAt(e.clientX))
+            }}
+            onPointerMove={(e) => { if (e.target === e.currentTarget && e.currentTarget.hasPointerCapture(e.pointerId)) onFrame(scrubFrameAt(e.clientX)) }}
           >
-            {i * step}
-          </span>
-        ))}
-        {keys.map((k) => (
-          <span
-            key={k}
-            className="cc-scene-timeline-key"
-            style={{ left: at(k) }}
-            aria-hidden
-          />
-        ))}
-        {markers.map((m) => {
-          const f = drag?.id === m.id ? drag.frame : m.frame;
-          return (
-            <button
-              key={m.id}
-              type="button"
-              className="cc-scene-timeline-shot"
-              style={{ left: at(f) }}
-              aria-pressed={m.frame === frame}
-              aria-invalid={drag?.id === m.id && taken(f, m.id)}
-              title={`第 ${f} 帧`}
-              onClick={(e) => e.detail === 0 && onShot(m)}
-              onPointerDown={grab}
-              onPointerMove={(e) => pull(e, m)}
-              onPointerUp={() => release(m)}
-              onPointerCancel={() => {
-                press.current = null;
-                setDrag(null);
-              }}
-            >
-              {shotTitle(markers, m.id)}
-            </button>
-          );
-        })}
-        <span
-          className="cc-scene-timeline-head"
-          style={{ left: at(frame) }}
-          aria-hidden
-        />
+            <div className="cc-dope-ruler-content" style={{ width: canvasWidth, left: -scrollLeft }}>
+              <span className="cc-dope-range-band" style={{ left: range.start * pxPerFrame, width: (range.end - range.start) * pxPerFrame }} />
+              {ticks.minor.map((f) => <span key={f} className="cc-scene-timeline-tick is-minor" style={{ left: f * pxPerFrame }} />)}
+              {ticks.major.map((f) => <span key={f} className="cc-scene-timeline-tick" style={{ left: f * pxPerFrame }}>{f}</span>)}
+              <div className="cc-dope-shot-row">
+                {markers.map((m) => {
+                  const f = shotDrag?.id === m.id ? shotDrag.frame : m.frame
+                  const taken = markers.some((other) => other.id !== m.id && other.frame === f)
+                  const camera = cameras.find((camera) => camera.id === m.camera_object_id)
+                  return (
+                    <button key={m.id} type="button" className="cc-scene-timeline-shot" style={{ left: f * pxPerFrame }}
+                      data-at-start={f === 0} data-unbound={!camera}
+                      aria-pressed={m.frame === frame} aria-invalid={shotDrag?.id === m.id && taken} title={`第 ${f} 帧`}
+                      aria-description={camera?.name || (camera ? '已绑定摄像机' : '未绑定摄像机')}
+                      onClick={(e) => { if (e.detail === 0) onShot(m) }}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return
+                        e.stopPropagation()
+                        shotPress.current = { x: e.clientX, moved: false }
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                      }}
+                      onPointerMove={(e) => {
+                        const press = shotPress.current
+                        if (!press || readOnly || (!press.moved && Math.abs(press.x - e.clientX) < dragSlop)) return
+                        press.moved = true
+                        setShotDrag({ id: m.id, frame: shotFrameAt(m, e.clientX, press.x) })
+                      }}
+                      onPointerUp={(e) => {
+                        if (e.button !== 0) return
+                        const press = shotPress.current
+                        shotPress.current = null
+                        setShotDrag(null)
+                        if (!press) return
+                        if (!press.moved) onShot(m)
+                        else {
+                          const dest = shotFrameAt(m, e.clientX, press.x)
+                          if (dest !== m.frame && !markers.some((other) => other.frame === dest)) onMove(m.id, dest, linkShotKeys)
+                        }
+                      }}
+                      onPointerCancel={() => { shotPress.current = null; setShotDrag(null) }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setMenu({ kind: 'shot', marker: m, x: e.clientX, y: e.clientY })
+                      }}>{shotTitle(markers, m.id)}</button>
+                  )
+                })}
+              </div>
+              <span className="cc-scene-timeline-head" aria-hidden="true" style={{ left: frame * pxPerFrame }}><b>{frame}</b></span>
+            </div>
+          </div>
+          <div
+            ref={lanes} className="cc-scene-dope-lanes" role="listbox" aria-label="关键帧轨道" aria-multiselectable="true"
+            onScroll={(e) => {
+              const viewport = e.currentTarget
+              setScrollLeft(viewport.scrollLeft)
+              if (treeScroll.current && treeScroll.current.scrollTop !== viewport.scrollTop) treeScroll.current.scrollTop = viewport.scrollTop
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return
+              const rect = e.currentTarget.getBoundingClientRect()
+              if (e.clientX >= rect.left + e.currentTarget.clientWidth || e.clientY >= rect.top + e.currentTarget.clientHeight) return
+              track.current?.focus({ preventScroll: true })
+              lanePress.current = { kind: 'box', from: pointAt(e), mode: e.metaKey || e.ctrlKey ? 'subtract' : e.shiftKey ? 'add' : 'replace' }
+              e.currentTarget.setPointerCapture(e.pointerId)
+            }}
+            onPointerMove={(e) => {
+              const press = lanePress.current
+              if (!press) return
+              if (press.kind === 'box') {
+                const point = pointAt(e)
+                if (!marquee && Math.hypot(point.x - press.from.x, point.y - press.from.y) < dragSlop) return
+                setMarquee({ x0: press.from.x, y0: press.from.y, x1: point.x, y1: point.y })
+              } else if (!readOnly && press.ids.length && (keyMove || Math.abs(e.clientX - press.x) >= dragSlop)) {
+                setKeyMove({ kind: 'move', ids: press.ids, origin: press.origin, delta: xAt(e.clientX) / pxPerFrame - press.origin, pointer: true })
+              }
+            }}
+            onPointerUp={(e) => {
+              if (e.button !== 0) return
+              const press = lanePress.current
+              lanePress.current = null
+              if (keyMove?.pointer) commitMove(keyMove, xAt(e.clientX) / pxPerFrame - keyMove.origin)
+              else if (press?.kind === 'key' && press.clickIDs) choose(press.clickIDs, 'replace')
+              if (press?.kind !== 'box') return
+              const { x, y } = pointAt(e)
+              const hits = marquee ? hitTestMarquee(rows.flatMap((row, i) => row.keys.map((key) =>
+                ({ keyId: key.id, x: key.frame * pxPerFrame, y: (i + 0.5) * rowHeight }))),
+              { x0: press.from.x, y0: press.from.y, x1: x, y1: y }) : []
+              choose([...new Set(hits)], press.mode)
+              setMarquee(null)
+            }}
+            onPointerCancel={cancelMove}
+          >
+            <div className="cc-dope-lane-canvas" style={{ width: canvasWidth }}>
+              {rows.map(paintLane)}
+              <i className="cc-dope-lane-head" style={{ left: frame * pxPerFrame }} aria-hidden="true" />
+              {marquee && <div className="cc-dope-marquee" style={{
+                left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1),
+                width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0),
+              }} />}
+            </div>
+          </div>
+          {keyMove && preview && (
+            <div className="cc-dope-drag-hint" role="status">
+              {keyMove.kind === 'duplicate' ? '复制 ' : '移动 '}{signedFrames(preview.delta)}
+              {keyMove.kind === 'duplicate' && preview.overwriteCount > 0 && `（将覆盖 ${preview.overwriteCount} 枚已有关键帧）`}
+              {' · Enter/单击确认，Esc/右键取消'}
+            </div>
+          )}
+        </div>
       </div>
+      {!playing && pendingDrafts.length > 0 && (() => {
+        const hereGroups = pendingDrafts.filter((g) => g.frame === frame)
+        const hereCount = hereGroups.reduce((count, group) => count + group.entries.length, 0)
+        const others = pendingDrafts.filter((g) => g.frame !== frame)
+        const otherFrames = new Set(others.map((g) => g.frame)).size
+        const totalItems = pendingDrafts.reduce((n, g) => n + g.entries.length, 0)
+        const blocked = (groups: readonly PendingDraftGroup[]) =>
+          readOnly ? '当前无法记录关键帧'
+            : savingDrafts ? '正在保存关键帧，请稍候'
+              : groups.some((g) => g.entries.some((e) => e.review)) ? '灯型已变更，请前往对应帧重新设置强度'
+                : groups.some((g) => g.detachedShot) ? '原分镜已删除，可在导出时确认按自由帧记录'
+                  : undefined
+        if (hereCount) {
+          const reason = blocked(hereGroups)
+          return (
+            <div className="cc-dope-draft-banner" role="status">
+              <TriangleAlert size={13} aria-hidden="true" />
+              <span>
+                第 {frame} 帧有 {hereCount} 项修改未写入关键帧（点「记录本帧」落盘，或按 {mac ? '⌘Z' : 'Ctrl+Z'} 撤销）
+                {otherFrames > 0 ? ` · 另有 ${otherFrames} 帧暂存` : ''}
+              </span>
+              <span className="cc-dope-draft-banner-actions">
+                <button type="button" className="btn cc-dope-draft-commit" disabled={!!reason || !onCommitCurrentFrame}
+                  title={reason ?? '将当前帧修改写入关键帧'} onClick={onCommitCurrentFrame}>记录本帧</button>
+                <button type="button" className="btn" disabled={readOnly || !onDiscardCurrentFrame}
+                  onClick={() => onDiscardCurrentFrame?.(hereGroups.map((group) => group.bucketKey), frame)}>放弃本帧</button>
+              </span>
+            </div>
+          )
+        }
+        const reason = blocked(pendingDrafts)
+        const first = others[0]
+        return (
+          <div className="cc-dope-draft-banner" role="status">
+            <TriangleAlert size={13} aria-hidden="true" />
+            <span>另有 {otherFrames} 帧（共 {totalItems} 项）修改未写入关键帧</span>
+            <span className="cc-dope-draft-banner-actions">
+              {first && (
+                <button type="button" className="btn" disabled={!onJumpDraftFrame}
+                  onClick={() => onJumpDraftFrame?.(first.frame, first.markerID, first.bucketKey)}>前往第 {first.frame} 帧</button>
+              )}
+              <button type="button" className="btn cc-dope-draft-commit" disabled={!!reason || !onCommitAllDrafts}
+                title={reason} onClick={onCommitAllDrafts}>记录暂存</button>
+              <button type="button" className="btn" disabled={readOnly || !onDiscardAllDrafts}
+                onClick={onDiscardAllDrafts}>放弃暂存</button>
+            </span>
+          </div>
+        )
+      })()}
+      {(menu?.kind === 'shot' || menu?.kind === 'keys') && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={closeMenu} />}
+      {menu && menu.kind !== 'shot' && menu.kind !== 'keys' && (
+        <div ref={popup} className="cc-scene-menu cc-dope-popup" tabIndex={-1}
+          role={menu.kind === 'interp' ? 'menu' : 'dialog'}
+          aria-label={menu.kind === 'interp' ? '关键帧插值' : menu.kind === 'range' ? '播放区间' : menu.kind === 'zoom' ? '时间轴缩放' : menu.kind === 'rename' ? '重命名分镜' : '换绑摄像机'}
+          style={{
+            left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - (menu.kind === 'interp' ? 168 : 56))),
+          }}>
+          {menu.kind === 'interp' && interpOptions.map(([interp, label], i) => (
+            <button key={interp} type="button" role="menuitem" onClick={() => applyInterp(menu.ids, interp)}>{label}<kbd>{i + 1}</kbd></button>
+          ))}
+          {menu.kind === 'range' && rangeFields}
+          {menu.kind === 'zoom' && zoomField}
+          {menu.kind === 'bind' && cameraPicker(menu.marker, closeMenu)}
+          {menu.kind === 'rename' && <ShotName key={menu.marker.id} marker={menu.marker} title={shotTitle(markers, menu.marker.id)} readOnly={readOnly}
+            autoFocus onRename={onRename} onDone={closeMenu} />}
+        </div>
+      )}
     </section>
-  );
+  )
 }

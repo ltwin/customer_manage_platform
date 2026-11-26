@@ -120,6 +120,8 @@ export type Frame = {
   engine?: Engine
   /** Real-time GI: interactive unless said; a picture to keep is final. */
   quality?: Quality
+  /** Timeline playback in the viewport uses the last warmed probes. */
+  playing?: boolean
   /**
    * Averages this renderer's frames after the first convergeFrames, after
    * the depth of field and before tone mapping: an export's or render_view's
@@ -635,6 +637,7 @@ export class SceneRenderer {
   private readonly overlays: Overlays
   /** The viewport's renderer, the one with overlays to draw; an export's has none. */
   private readonly viewport: boolean
+  private tracing?: TraceBase
   private built: Built | null = null
   /** The viewport's next pipeline, drawn while its shaders build in the background and taken up once they are (render). */
   private next: Built | null = null
@@ -960,7 +963,7 @@ export class SceneRenderer {
    * export's packs once, in order.
    */
   trace(): TraceBase {
-    const base = traceBase(this.gpu, this.scene, { incremental: this.viewport })
+    const base = this.tracing ??= traceBase(this.gpu, this.scene, { incremental: this.viewport })
     base.redraw = this.redraw
     return base
   }
@@ -1096,6 +1099,7 @@ export class SceneRenderer {
     if (camera !== this.camera) throw new Error('SceneRenderer 只画构造时的摄像机')
     const renderer = this.gpu.renderer
     const { look, probes, dof } = this.lookOf(camera, frame)
+    this.tracing?.setPaused(Boolean(frame.playing))
     const { wireframe, gi } = look
     const key = keyOf(look)
     if (this.built?.key === key) {
@@ -1147,6 +1151,7 @@ export class SceneRenderer {
         b.dof.setLens(dof, persp.near, persp.far, frame.pictureLongSide ?? Math.max(frame.width, frame.height) * ratio)
       }
       if (b.aoOn) b.aoOn.value = frame.ao === false ? 0 : 1
+      if (b.gi?.retraceMax) b.gi.retraceMax.value = frame.playing ? 0 : b.gi.retraceMaxDefault
       b.nightLook.value = frame.nightLook ?? 0
       b.background.value.copy(bg instanceof Color ? bg : renderer.getClearColor(new Color()))
     }
@@ -1161,7 +1166,7 @@ export class SceneRenderer {
     applyExposure(this.scene, frame.preExposure ?? 1)
     // The layer in step with the scene, its light rows as exposed for this frame (S1 design「主流程」), its meshes
     // where this frame draws them: three brings matrixWorld up to date only as it renders.
-    if (gi) {
+    if (gi && !frame.playing) {
       if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld()
       this.trace().sync()
       if (probes && !(this.warmed && (gpuTestHooks.probeAfterWarm ?? PICTURE_AFTER_WARMUP) === 'freeze')) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Blend, Box, Camera, ChevronDown, ChevronUp, CircleHelp, Cloud, Film, Globe, History, ImageDown, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, PersonStanding, Redo2, Shapes, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { Blend, Box, Camera, ChevronDown, ChevronUp, CircleHelp, Cloud, Film, Globe, History, ImageDown, Lightbulb, Minimize2, Palette, SkipBack, SkipForward, PanelBottom, PanelLeft, PersonStanding, Redo2, Shapes, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { useStore } from 'zustand'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
@@ -14,7 +14,7 @@ import { runManualExport, type ExportPlan, type Progress } from './host/exportSh
 import { cameraFraming } from './host/framing.ts'
 import { loadModels } from './host/loadModels.ts'
 import { openShooter } from './host/render.ts'
-import { ExportDialog, type ExportCompleted, type UnkeyedChoice } from './panels/ExportDialog.tsx'
+import { ExportDialog, type ExportCompleted, type UnkeyedChoice, type UnkeyedOptions } from './panels/ExportDialog.tsx'
 import { ScreenshotDialog } from './panels/ScreenshotDialog.tsx'
 import type { CaptureViewport } from './screenshot.ts'
 import { escapeTarget, handleKey, isMac, shortcutFor, typing, type Action } from './input/keymap.ts'
@@ -80,8 +80,14 @@ import { renderMaterialBall, renderMaterialThumbnail } from './library/thumbnail
 import { assetMaterial } from '../creative-canvas/viewer/modelInfo.ts'
 import { materialEntry } from './materials/catalog.ts'
 import { openScene } from './session.ts'
-import { cameraDefaults, localContent, localRevision, type WireOp } from './state/apply.ts'
-import { contextOf, createEditorStore, frameNavigation, isScrubCommit, modeOf, prioritizePanel, writeAutoKey, displayModes, displayOf, isSceneTab, tabAfterSelection, tabAvailability, toggleWireframe, type BottomTab, type MenuKind, type PropertiesTab } from './state/sceneStore.ts'
+import { applyOps, cameraDefaults, localContent, localRevision, sameValue, withoutNoops, worldAreaScale, type WireOp } from './state/apply.ts'
+import {
+  activeBucketKey, applyDraftDeltas, changedDraftBaselines, collectPendingDrafts, diffDraftDeltas, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, displayModes, displayOf, emptyDraftHistory, formatPendingDraftLines,
+  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, reconcileDrafts, removeDraftPaths, restoreDraftEntries,
+  stampActiveDraftMeta, startPlaybackState, stopPlaybackState, tabAfterSelection, tabAvailability, toggleWireframe, writeAutoKey,
+  type BottomTab, type DraftBoneCheck, type DraftHistory, type DraftState, type MenuKind, type PendingDraftEntry, type PendingDraftGroup, type PropertiesTab,
+} from './state/sceneStore.ts'
+import { consumedDraftEntries, draftPaths, draftSaveOutcome, waitForDraftOutcomes, type DraftCommit, type DraftOutcome } from './state/draftCommit.ts'
 import { UndoStack } from './state/undo.ts'
 import type { LocalTransform, Mode } from './transform/modal.ts'
 import { materialTarget, saveTarget, whenShown, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
@@ -92,9 +98,11 @@ import type { Placed } from './placement/snap.ts'
 import { selectShadowCasters } from './objects/shadowBudget.ts'
 import { newCameraExposure } from './world/exposure.ts'
 import { evaluateAt, withUnkeyedScene } from './timeline/evaluate.ts'
-import { SCENE_TARGET, channelLabel } from './timeline/channels.ts'
-import { addShot, clearChannel, deleteKeysAt, duplicateShot, forgetUnits, insertKeys, keyStateOf, keyTabScope, moveShot, nextShotFrame, objectKeyStatusAt, onlyInShot, onlyInShotEdit, pruneEdits, removeShot, resolveDeleteKeyTargets, resolveKeyTargets, routeEdit, sceneKeyStateOf, shotTitle, type ShotEdit } from './timeline/keys.ts'
-import { TimelinePanel } from './timeline/TimelinePanel.tsx'
+import { SCENE_TARGET, baseValue, sceneBaseValue } from './timeline/channels.ts'
+import { addShot, canReliablyConvertLightIntensity, clearChannel, deleteKeysAt, duplicateShot, insertKeys, insertKeyTargets, keyStateOf, keyTabScope, moveShot, nextShotFrame, objectKeyStatusAt, onlyInShot, onlyInShotEdit, removeShot, resolveDeleteKeyTargets, resolveKeyTargets, routeEdit, sceneKeyStateOf, shotTitle, withDraftValue, withoutDraftPaths, type ShotEdit } from './timeline/keys.ts'
+import { PlaybackButton, TimelinePanel } from './timeline/TimelinePanel.tsx'
+import { advancePlaybackFrame, adjacentShot, channelKey, effectiveRange, evaluatePreviewAt, MAX_TIMELINE_FRAME, playbackCameraAt, stepPlaybackClock } from './timeline/dopeSheet.ts'
+import type { PathValues } from './timeline/evaluate.ts'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
 import { clickBone, keyPaths, prunePoseMode, selectAllBones, withIK } from './pose/state.ts'
@@ -137,6 +145,23 @@ const modifierKeys = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'Control
 const agentNotice = '助手正在修改此物件，你的修改可能让它重做'
 const focusKinds: readonly SceneObject['kind'][] = ['primitive', 'model_instance', 'group']
 const savedWaitMs = 15_000
+const draftReviewReason = '部分灯光强度因灯型变更需要确认，请返回对应帧重新设置强度'
+const detachedDraftReason = '原分镜已删除，请先确认按自由帧记录'
+type DraftCommitResult = { ok: true } | { ok: false; failedFrames: number[]; message: string }
+
+function animationPaths(ops: readonly WireOp[]): Set<string> {
+  const paths = new Set<string>()
+  const add = (id: string, patch: ObjectUpdate['animation']) => {
+    for (const key of patch?.set ?? []) paths.add(channelKey(id, key.path))
+    for (const key of patch?.delete ?? []) paths.add(channelKey(id, key.path))
+    for (const path of patch?.clear ?? []) paths.add(channelKey(id, path))
+  }
+  for (const op of ops) {
+    if (op.op === 'update_objects') for (const update of op.updates) add(update.object_id, update.animation)
+    if (op.op === 'set_environment' || op.op === 'set_render') add(SCENE_TARGET, op.animation)
+  }
+  return paths
+}
 
 /** Resolves true once nothing waits to be saved, false after the wait or abort. */
 function whenSaved(session: ReturnType<typeof openScene>, ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -248,7 +273,7 @@ export default function SceneEditor({
   useEffect(() => undo.connect(), [undo])
   useSyncExternalStore(
     useCallback((cb) => undo.subscribe(cb), [undo]),
-    () => `${undo.canUndo}:${undo.canRedo}`,
+    () => `${undo.latestUndoOrder()}:${undo.earliestRedoOrder()}`,
   )
   // The view as it was left: camera, selection, tool and panels.
   const view = useMemo(() => {
@@ -275,6 +300,103 @@ export default function SceneEditor({
   }, [])
   const s = useStore(session.store)
   const u = useStore(ui)
+  const storedScene = useCallback(() => session.state.view?.scene, [session])
+  const prevSceneRef = useRef<Scene | undefined>(undefined)
+  const pendingCommitsRef = useRef(new Map<string, DraftCommit>())
+  const canKeyDraftBone = useCallback<DraftBoneCheck>((object, bone) => {
+    const model = summaryOf(session.state.base?.models ?? {}, object.model) ?? summaryOf(modelCache.known.getState(), object.model)
+    if (!model) return true
+    if (!model.manifest?.skeleton) return false
+    return prunePoseMode({ objectID: object.id, selected: [bone] }, modelKey(object.model), model).selected.length > 0
+  }, [session])
+  const optimisticPrunes = useMemo(() => new OptimisticDraftPrunes(canKeyDraftBone), [canKeyDraftBone])
+  const commitWaitersRef = useRef(new Set<() => void>())
+  const activeDraftCommit = useRef<Promise<DraftCommitResult> | null>(null)
+  const [committingDrafts, setCommittingDrafts] = useState(false)
+  const [draftHistory, setDraftHistory] = useState<DraftHistory>(emptyDraftHistory)
+  const draftHistoryRef = useRef(draftHistory)
+  const updateDraftHistory = useCallback((next: DraftHistory) => {
+    draftHistoryRef.current = next
+    setDraftHistory(next)
+  }, [])
+  const clearDraftHistory = useCallback(() => {
+    if (draftHistoryRef.current.undo.length || draftHistoryRef.current.redo.length) updateDraftHistory(emptyDraftHistory())
+  }, [updateDraftHistory])
+  const clearDraftRedo = useCallback(() => {
+    if (draftHistoryRef.current.redo.length) updateDraftHistory({ ...draftHistoryRef.current, redo: [] })
+  }, [updateDraftHistory])
+  const recordDraftStep = useCallback((stepLabel: string, before: DraftState, after: DraftState) => {
+    const deltas = diffDraftDeltas(before, after)
+    if (!deltas.length) return
+    undo.clearRedo()
+    optimisticPrunes.forgetEdited(deltas)
+    updateDraftHistory(pushDraftHistory(draftHistoryRef.current, stepLabel, undo.allocateOrder(), deltas))
+  }, [undo, optimisticPrunes, updateDraftHistory])
+
+  const stopPlayback = useCallback((atFrame?: number) => {
+    const state = ui.getState()
+    if (!state.playing && atFrame === undefined) return
+    const patch = stopPlaybackState(state, storedScene(), atFrame)
+    ui.setState({
+      ...patch,
+      ...(state.playing && patch.unkeyed && Object.keys(patch.unkeyed).length
+        ? { notice: `已恢复第 ${patch.frame} 帧的未记录修改` } : {}),
+    })
+  }, [ui, storedScene])
+  const startPlayback = () => {
+    const scene = storedScene()
+    if (!scene || !['idle', 'faceedit', 'pose'].includes(contextOf(ui.getState()))) return
+    const patch = startPlaybackState(ui.getState(), scene, effectiveRange(scene))
+    if (patch) ui.setState(patch)
+  }
+  const togglePlayback = () => {
+    if (ui.getState().playing) stopPlayback()
+    else startPlayback()
+  }
+  const activatePlaybackButton = () => {
+    if (contextOf(ui.getState()) === 'modal') handle.current?.modalAction('confirm')
+    else togglePlayback()
+  }
+  useEffect(() => {
+    if (!u.playing) return
+    let clock = { lastNow: performance.now(), carryMs: 0 }
+    let sceneAtRange: Scene | undefined
+    let range = { start: 0, end: 80 }
+    let animation = requestAnimationFrame(tick)
+    function tick(now: number) {
+      const state = ui.getState()
+      const scene = storedScene()
+      if (!state.playing || !scene || state.preview) return
+      if (!document.hidden) {
+        if (sceneAtRange !== scene) {
+          sceneAtRange = scene
+          range = effectiveRange(scene)
+        }
+        const { steps, next } = stepPlaybackClock(clock, now, scene.timeline.fps || 24, 250)
+        clock = next
+        if (steps >= 1) {
+          const { nextFrame, stopped } = advancePlaybackFrame(state.frame, steps, range, state.loop)
+          const cam = state.followShotCamera ? playbackCameraAt(scene.timeline.markers, scene.objects, state.frame, nextFrame) : null
+          const camera = cam ? { cameraView: cam, lastCamera: cam } : {}
+          if (stopped) {
+            stopPlayback(nextFrame)
+            if (cam) ui.setState(camera)
+            return
+          }
+          ui.setState({ frame: nextFrame, ...camera })
+        }
+      }
+      animation = requestAnimationFrame(tick)
+    }
+    const resetClock = () => {
+      if (!document.hidden) clock = { lastNow: performance.now(), carryMs: 0 }
+    }
+    document.addEventListener('visibilitychange', resetClock)
+    return () => {
+      cancelAnimationFrame(animation)
+      document.removeEventListener('visibilitychange', resetClock)
+    }
+  }, [u.playing, ui, storedScene, stopPlayback])
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
   const [panelSizes, setPanelSizes] = useState(() => readLayout(storage()))
   const body = useRef<HTMLDivElement>(null)
@@ -397,27 +519,69 @@ export default function SceneEditor({
     () => stored ? objectKeyStatusAt(stored, u.frame, u.preview ? undefined : u.unkeyed) : undefined,
     [stored, u.frame, u.preview, u.unkeyed],
   )
-  const evaluated = useMemo(() => stored && evaluateAt(stored, u.frame), [stored, u.frame])
-  const shown = useMemo(() => evaluated && (u.preview ? evaluated : withUnkeyedScene(evaluated, u.unkeyed)), [evaluated, u.preview, u.unkeyed])
+  const evaluated = useMemo(() => stored && (u.preview ? evaluateAt(stored, u.frame) : evaluatePreviewAt(stored, u.frame, u.mutedChannels)), [stored, u.frame, u.preview, u.mutedChannels])
+  const shown = useMemo(() => evaluated && (u.preview || u.playing ? evaluated : withUnkeyedScene(evaluated, u.unkeyed)), [evaluated, u.preview, u.playing, u.unkeyed])
+  const pendingDraftFrame = u.playing || !Object.keys(u.unkeyed).length ? 0 : u.frame
+  const draftScene = s.view?.scene
+  const { playing, unkeyed, activeDraftMeta, stashedDrafts } = u
+  const pendingDrafts = useMemo(() => draftScene ? collectPendingDrafts({ frame: pendingDraftFrame, playing, unkeyed, activeDraftMeta, stashedDrafts }, draftScene) : [],
+    [draftScene, pendingDraftFrame, playing, unkeyed, activeDraftMeta, stashedDrafts])
   const shownObjects = useMemo(() => shown?.objects ?? [], [shown])
-  // Unkeyed values and baselines the scene has no use for any more go: a channel gone or added, an undo back to the baseline.
   useEffect(() => {
-    const view = s.view?.scene
-    if (!view) return
-    const t = ui.getState()
-    const next = pruneEdits(view, t.unkeyed, t.baseline)
-    if (next.unkeyed !== t.unkeyed || next.baseline !== t.baseline) ui.setState(next)
-  }, [s.view, ui])
-  // Another tab or the assistant wrote the unit: its value before is no longer the base's.
-  useEffect(() => {
+    let active = true
+    const cache = optimisticPrunes
+    const reconcile = (scene: Scene | undefined, ids: readonly string[]) => {
+      if (!scene || prevSceneRef.current === scene) return
+      const state = ui.getState()
+      const { patch, notices } = reconcileDrafts(prevSceneRef.current, scene, state, { canKeyBone: canKeyDraftBone })
+      prevSceneRef.current = scene
+      if (patch) cache.capture(state, { ...state, ...patch }, scene, ids)
+      const notice = notices.at(-1)
+      if (patch || notice) ui.setState({ ...patch, ...(notice ? { notice } : {}) })
+    }
+    reconcile(storedScene(), [])
+    const settle = (id: string, outcome: DraftOutcome) => {
+      const record = pendingCommitsRef.current.get(id)
+      if (!record) return
+      pendingCommitsRef.current.delete(id)
+      record.outcome = outcome
+      if (!pendingCommitsRef.current.size) setCommittingDrafts(false)
+      if (!outcome.ok) {
+        ui.setState((state) => {
+          let next = state
+          for (const { group, entries } of [...record.buckets].reverse()) next = { ...next, ...restoreDraftEntries(next, group, entries, storedScene(), canKeyDraftBone) }
+          return { ...next, notice: outcome.message }
+        })
+      } else {
+        let history = draftHistoryRef.current
+        for (const { group, pathsByID, throughOrder } of record.buckets) {
+          history = pruneDraftHistoryPaths(history, group.bucketKey, pathsByID, throughOrder)
+        }
+        updateDraftHistory(history)
+      }
+      for (const wake of commitWaitersRef.current) wake()
+    }
     const stop = session.observe({
-      moved: (units) => {
-        const { baseline } = ui.getState()
-        const next = forgetUnits(baseline, units)
-        if (next !== baseline) ui.setState({ baseline: next })
+      queued: (intent) => {
+        if (!intent.step) clearDraftRedo()
       },
-      // A model change took poses off: say how much, and that Cmd+Z brings them back.
-      confirmed: (_, receipt) => {
+      restored: () => {
+        cache.clear()
+        clearDraftHistory()
+      },
+      moved: (units) => {
+        const scene = storedScene()
+        if (!scene) return
+        const state = ui.getState()
+        const replaced = prevSceneRef.current === scene ? null : reconcileDrafts(prevSceneRef.current, scene, state, { canKeyBone: canKeyDraftBone })
+        prevSceneRef.current = scene
+        const { patch, notices } = reconcileDrafts(scene, scene, { ...state, ...replaced?.patch }, { movedUnits: units, canKeyBone: canKeyDraftBone })
+        const notice = notices.at(-1) ?? replaced?.notices.at(-1)
+        if (replaced?.patch || patch || notice) ui.setState({ ...replaced?.patch, ...patch, ...(notice ? { notice } : {}) })
+      },
+      confirmed: (intent, receipt) => {
+        cache.confirm(intent.id)
+        settle(intent.id, { ok: true })
         const cleared = receipt.poses_cleared ?? []
         if (!cleared.length) return
         const ids = [...new Set(cleared.map((c) => c.object_id))]
@@ -427,11 +591,54 @@ export default function SceneEditor({
         const parts = [bones ? `${bones} 根骨骼的姿态` : '', channels ? `${channels} 条骨骼通道` : ''].filter(Boolean).join('和')
         ui.setState({ notice: `换成${to}后去掉了${parts}，撤销可以找回` })
       },
+      cancelled: (intent) => settle(intent.id, { ok: false, message: '已取消保存，已恢复草稿' }),
+      rejected: (intent) => {
+        const conflict = session.state.conflicts.find((group) => group.intents.some((item) => item.id === intent.id))
+        settle(intent.id, { ok: false, message: conflict?.message ?? '关键帧保存未完成，已恢复草稿' })
+      },
+    })
+    const unsubscribe = session.store.subscribe((state, previous) => {
+      const pending = state.queue.filter((intent) => !intent.step).map((intent) => intent.id)
+      reconcile(state.view?.scene, pending)
+      if (previous.queue.some((intent) => !intent.step && !pending.includes(intent.id))) {
+        // A receipt publishes its queue before its confirmed observer fires.
+        queueMicrotask(() => {
+          const scene = storedScene()
+          if (!active || !scene) return
+          const restored = cache.restore(ui.getState(), scene, new Set(session.state.queue.map((intent) => intent.id)))
+          if (Object.keys(restored).length) ui.setState(restored)
+        })
+      }
+      if (!pendingCommitsRef.current.size) return
+      const conflicts = new Map<string, string>()
+      for (const group of state.conflicts) {
+        for (const intent of group.intents) conflicts.set(intent.id, group.message)
+        // These changes are retried from their restored drafts. Keep any unrelated conflicts in the existing UI.
+        if (group.intents.length && group.intents.every((intent) => pendingCommitsRef.current.has(intent.id))) {
+          queueMicrotask(() => { if (active) session.discard(group.id) })
+        }
+      }
+      const queued = new Set(state.queue.map((intent) => intent.id))
+      for (const id of pendingCommitsRef.current.keys()) {
+        const message = conflicts.get(id)
+        if (message !== undefined) settle(id, { ok: false, message })
+        else if (state.missing) settle(id, { ok: false, message: '场景已不存在，已恢复草稿' })
+        else if (!queued.has(id)) {
+          // The session publishes the new queue before firing its synchronous confirmed observer.
+          queueMicrotask(() => {
+            if (active && !session.state.queue.some((intent) => intent.id === id)) {
+              settle(id, { ok: false, message: '关键帧保存未完成，已恢复草稿' })
+            }
+          })
+        }
+      }
     })
     return () => {
+      active = false
       stop()
+      unsubscribe()
     }
-  }, [session, ui])
+  }, [session, storedScene, ui, optimisticPrunes, canKeyDraftBone, clearDraftHistory, clearDraftRedo, updateDraftHistory])
   const localModels = useStore(modelCache.local)
   const knownModels = useStore(modelCache.known)
   const failedModels = useStore(modelCache.failed)
@@ -662,6 +869,7 @@ export default function SceneEditor({
   }
   /** I in pose mode: the selected bones, and what a selected end's IK changed and is not keyed yet. */
   const insertBoneKeys = () => {
+    stopPlayback()
     const raw = ui.getState().poseMode
     if (!raw) return
     const o = byID.get(raw.objectID)
@@ -784,15 +992,94 @@ export default function SceneEditor({
    * property takes a key or waits unkeyed, a first change of one without a
    * channel keeps its value before for I. Nothing may be left to send.
    */
+  const unmuteEditedChannels = (paths: ReadonlySet<string>) => {
+    const current = ui.getState().mutedChannels
+    const next = new Set(current)
+    for (const path of paths) next.delete(path)
+    if (next.size !== current.size) ui.setState({ mutedChannels: next, notice: '已自动取消该通道静音' })
+  }
+  const routePropertyEdit = (scene: Scene, ops: WireOp[], state: ReturnType<typeof ui.getState>) => {
+    if (!state.mutedChannels.size) return routeEdit(scene, ops, state)
+    const shown = withUnkeyedScene(evaluatePreviewAt(scene, state.frame, state.mutedChannels), state.unkeyed)
+    const before: Scene = { ...shown, timeline: scene.timeline }
+    const after = applyOps({ scene: before, title: '' }, ops).scene
+    const beforeObjects = new Map(before.objects.map((object) => [object.id, object]))
+    const afterObjects = new Map(after.objects.map((object) => [object.id, object]))
+    const edited = animationPaths(ops)
+    const echoes: { id: string; path: string; value: unknown }[] = []
+    let comparisonDrafts = state.unkeyed
+    for (const key of state.mutedChannels) {
+      const split = key.indexOf('|')
+      const id = key.slice(0, split)
+      const path = key.slice(split + 1)
+      const fromObject = beforeObjects.get(id)
+      const toObject = afterObjects.get(id)
+      const from = id === SCENE_TARGET ? sceneBaseValue(before, path) : fromObject && baseValue(fromObject, path)
+      const to = id === SCENE_TARGET ? sceneBaseValue(after, path) : toObject && baseValue(toObject, path)
+      if (to !== undefined && !sameValue(from, to)) edited.add(key)
+      if (from !== undefined && state.unkeyed[id]?.[path] === undefined) {
+        // Whole transforms and environment updates echo the muted display.
+        // Compare against that display without turning its temporary values into drafts.
+        comparisonDrafts = withDraftValue(comparisonDrafts, id, path, from)
+        echoes.push({ id, path, value: from })
+      }
+    }
+    const routed = routeEdit(scene, ops, { ...state, unkeyed: comparisonDrafts })
+    for (const { id, path, value } of echoes) {
+      if (!edited.has(channelKey(id, path)) || sameValue(routed.unkeyed[id]?.[path], value)) {
+        routed.unkeyed = withoutDraftPaths(routed.unkeyed, id, [path])
+      }
+    }
+    unmuteEditedChannels(edited)
+    return routed
+  }
+
   const edit = (ops: WireOp[], label: string, options?: Parameters<typeof session.edit>[2]) => {
+    stopPlayback()
     const view = session.state.view?.scene
     const t = ui.getState()
-    const routed = view ? routeEdit(view, ops, t) : { ops, unkeyed: t.unkeyed, baseline: t.baseline, shotEdit: undefined }
-    if (routed.unkeyed !== t.unkeyed || routed.baseline !== t.baseline) ui.setState({ unkeyed: routed.unkeyed, baseline: routed.baseline })
+    const routed = view ? routePropertyEdit(view, ops, t) : { ops, unkeyed: t.unkeyed, baseline: t.baseline, shotEdit: undefined }
+    const projected = view && routed.ops.length ? applyOps({ scene: view, title: '' }, routed.ops).scene : view
+    const lightWrites = ops.flatMap((op) => op.op === 'update_objects'
+      ? op.updates.filter((update) => update.light?.intensity !== undefined || update.light?.type !== undefined) : [])
+    if (routed.unkeyed !== t.unkeyed || routed.baseline !== t.baseline || lightWrites.length > 0) {
+      const beforeDraft = routed.unkeyed !== t.unkeyed ? t : null
+      const freshLightIDs = new Set<string>()
+      const nextScene = projected
+      for (const update of lightWrites) {
+        const id = update.object_id
+        const before = view?.objects.find((object) => object.id === id)?.light
+        const after = nextScene?.objects.find((object) => object.id === id)?.light
+        if (view && nextScene && before && after && before.type !== after.type) {
+          if (canReliablyConvertLightIntensity(before, after, worldAreaScale(view.objects, id), worldAreaScale(nextScene.objects, id))) freshLightIDs.add(id)
+        } else if (update.light?.intensity !== undefined) freshLightIDs.add(id)
+      }
+      ui.setState({
+        unkeyed: routed.unkeyed,
+        baseline: routed.baseline,
+        activeDraftMeta: stampActiveDraftMeta(nextScene, t.frame, routed.unkeyed, routed.baseline, t.activeDraftMeta, freshLightIDs),
+      })
+      if (beforeDraft) recordDraftStep(label, beforeDraft, ui.getState())
+    }
     if (!routed.ops.length) return null
     const nextOptions = isScrubCommit() ? { ...options, merge: undefined } : options
     const out = session.edit(routed.ops, label, { ...nextOptions, shotEdit: routed.shotEdit ?? nextOptions?.shotEdit })
-    if (out) warnAgent(editedObjects(routed.ops))
+    if (out) {
+      if (view && projected) {
+        const pathsByID: Record<string, string[]> = {}
+        for (const bucket of Object.values(t.stashedDrafts)) {
+          for (const [id, paths] of Object.entries(changedDraftBaselines(view, projected, bucket.baseline))) {
+            pathsByID[id] = [...(pathsByID[id] ?? []), ...paths]
+          }
+        }
+        for (const [id, paths] of Object.entries(routed.baseline)) {
+          const fresh = Object.keys(paths).filter((path) => !sameValue(paths[path], t.baseline[id]?.[path]))
+          if (fresh.length) pathsByID[id] = [...(pathsByID[id] ?? []), ...fresh]
+        }
+        ui.setState((state) => ({ stashedDrafts: invalidateStashedBaselines(state.stashedDrafts, pathsByID) }))
+      }
+      warnAgent(editedObjects(routed.ops))
+    }
     return out
   }
   const select = (ids: string[]) => ui.setState({ selection: { selected: ids, active: ids.at(-1) ?? null } })
@@ -843,6 +1130,7 @@ export default function SceneEditor({
   }
 
   const transform = (mode: Mode) => {
+    stopPlayback()
     const pm = ui.getState().poseMode
     if (pm) {
       // Pose mode: R turns the selected bones; G drags the active one, a hand or foot by IK or the hips; S does nothing.
@@ -863,6 +1151,7 @@ export default function SceneEditor({
     if (ids.length) edit([{ op: 'remove_objects', object_ids: ids }], label('删除', ids))
   }
   const duplicateAndMove = () => {
+    stopPlayback()
     const ids = topmost(selected, objects)
     if (!ids.length) return notify('先选中物件')
     const copies = duplicate(objects, ids)
@@ -943,66 +1232,116 @@ export default function SceneEditor({
   /** Shot and key commands already say what to key: they skip the edit routing. */
   const writeKeys = (ops: WireOp[], label: string, shotEdit?: ShotEdit) => {
     if (readOnly || !ops.length) return null
+    stopPlayback()
     const out = session.edit(ops, label, { shotEdit })
     if (out) warnAgent(editedObjects(ops))
     return out
   }
-  const storedScene = () => session.state.view?.scene
-  /** Another frame drops what waited for a key there. */
-  const goToFrame = (frame: number) => {
-    const next = frameNavigation(ui.getState(), frame)
-    if (next) ui.setState(next)
+  const goToFrame = (frame: number, camera?: string | null, bucketKey?: string) => {
+    const state = ui.getState()
+    const next = navigateFrame(state, frame, { scene: storedScene(), camera, bucketKey })
+    if (next) ui.setState({
+      ...next,
+      ...(state.playing && next.unkeyed && Object.keys(next.unkeyed).length
+        ? { notice: `已恢复第 ${next.frame} 帧的未记录修改` } : {}),
+    })
   }
-  /** A shot's frame, looking through its camera. */
-  const goToShot = (m: Marker) => {
-    const cam = m.camera_object_id && byID.get(m.camera_object_id)?.kind === 'camera' ? m.camera_object_id : null
-    const next = frameNavigation(ui.getState(), m.frame, cam)
-    if (next) ui.setState(next)
+  const goToShot = (marker: Marker) => {
+    const sc = storedScene()
+    const m = sc?.timeline.markers.find((shot) => shot.id === marker.id) ?? marker
+    const camera = sc?.objects.some((o) => o.id === m.camera_object_id && o.kind === 'camera') ? m.camera_object_id : null
+    goToFrame(m.frame, camera)
   }
   /** The camera a new shot looks through: the one looked through, else the active one, else the last used, else the first. */
   const shotCamera = () => {
     const cameras = objects.filter((o) => o.kind === 'camera')
-    const pick = [u.cameraView, active?.kind === 'camera' ? active.id : null, u.lastCamera].find((id) => id && cameras.some((c) => c.id === id))
+    const state = ui.getState()
+    const pick = [state.cameraView, active?.kind === 'camera' ? active.id : null, state.lastCamera].find((id) => id && cameras.some((c) => c.id === id))
     return pick ?? cameras[0]?.id ?? ''
   }
   const newShot = () => {
+    stopPlayback()
     const sc = storedScene()
     if (!sc) return
-    const m: Marker = { id: newMarkerID(), name: '', frame: nextShotFrame(sc.timeline.markers), camera_object_id: shotCamera() }
+    const frame = nextShotFrame(sc.timeline.markers)
+    if (frame > MAX_TIMELINE_FRAME) return notify('已到时间线帧数上限')
+    const m: Marker = { id: newMarkerID(), name: '', frame, camera_object_id: shotCamera() }
     if (writeKeys(addShot(sc, m), '新建分镜')) goToShot(m)
   }
   const copyShot = (id: string) => {
+    stopPlayback()
     const sc = storedScene()
     const from = sc?.timeline.markers.find((m) => m.id === id)
     if (!sc || !from) return
-    const m: Marker = { ...from, id: newMarkerID(), name: from.name ? `${from.name} 副本` : '', frame: nextShotFrame(sc.timeline.markers) }
+    const frame = nextShotFrame(sc.timeline.markers)
+    if (frame > MAX_TIMELINE_FRAME) return notify('已到时间线帧数上限')
+    const m: Marker = { ...from, id: newMarkerID(), name: from.name ? `${from.name} 副本` : '', frame }
     if (writeKeys(duplicateShot(sc, id, m), `复制「${shotTitle(sc.timeline.markers, id)}」`)) goToShot(m)
   }
   const deleteShot = (id: string) => {
+    stopPlayback()
     const sc = storedScene()
     if (sc) writeKeys(removeShot(sc, id), `删除「${shotTitle(sc.timeline.markers, id)}」`)
   }
-  const moveShotTo = (id: string, frame: number) => {
+  const moveShotTo = (id: string, frame: number, linkKeys = ui.getState().linkShotKeys) => {
+    stopPlayback()
     const sc = storedScene()
     const from = sc?.timeline.markers.find((m) => m.id === id)
     if (!sc || !from) return
-    if (writeKeys(moveShot(sc, id, frame), `挪动「${shotTitle(sc.timeline.markers, id)}」`) && ui.getState().frame === from.frame) goToFrame(frame)
+    if (!writeKeys(moveShot(sc, id, frame, linkKeys), `挪动「${shotTitle(sc.timeline.markers, id)}」`)) return
+    const next = storedScene()
+    if (next) {
+      const { patch, notices } = reconcileDrafts(sc, next, ui.getState(), { canKeyBone: canKeyDraftBone })
+      if (patch) ui.setState(patch)
+      if (notices.length) notify(notices[notices.length - 1])
+    }
+    if (ui.getState().frame === from.frame) goToFrame(frame)
   }
   const changeShot = (id: string, change: Partial<Marker>, label: string) => {
     const sc = storedScene()
     if (sc) writeKeys([{ op: 'set_timeline', timeline: { markers: sc.timeline.markers.map((m) => (m.id === id ? { ...m, ...change } : m)) } }], label)
   }
+  const setTimelineRange = (range: { start: number; end: number }) => {
+    stopPlayback()
+    writeKeys([{ op: 'set_timeline', timeline: { range } }], '设置播放区间')
+  }
+  const toggleMuteChannel = (key: string) => ui.setState((state) => {
+    const mutedChannels = new Set(state.mutedChannels)
+    if (!mutedChannels.delete(key)) mutedChannels.add(key)
+    return { mutedChannels }
+  })
   /** I, or 插入关键帧 on one property: what the frame shows becomes a key there. */
   const insertKeysOn = (ids: string[], paths?: string[]) => {
+    stopPlayback()
     const sc = storedScene()
-    if (!sc || !ids.length) return
+    if (!sc || !ids.length || readOnly) return
     const t = ui.getState()
-    const r = insertKeys(sc, ids, t, paths)
-    ui.setState({ unkeyed: r.unkeyed, baseline: r.baseline })
+    const r = insertKeys(sc, ids, t, paths, t.activeDraftMeta.freeFrame || !!t.activeDraftMeta.detachedShot)
+    const ops = withoutNoops(r.ops, { scene: sc, title: '' })
+    const written = animationPaths(ops)
+    const key = activeBucketKey(t.frame, t.activeDraftMeta)
+    const group = collectPendingDrafts(t, sc).find((candidate) => candidate.bucketKey === key)
+    const consumed = consumedDraftEntries(group, r.unkeyed, written)
+    if (consumed.some((entry) => entry.review)) return notify(draftReviewReason)
+    if (consumed.length && group?.detachedShot) return notify(detachedDraftReason)
     const text = ids.includes(SCENE_TARGET) ? '插入关键帧' : label('插入关键帧', ids)
-    if (writeKeys(r.ops, text, r.shotEdit) && r.adopted) notify('其他分镜也采用了这个值')
+    const intent = writeKeys(ops, text, r.shotEdit)
+    if (!intent) return
+    if (group && consumed.length) {
+      trackDraftCommit(intent.id, group, consumed, draftPaths(consumed))
+    }
+    unmuteEditedChannels(written)
+    const consumedPaths = draftPaths(consumed)
+    for (const [id, paths] of Object.entries(t.baseline)) {
+      const keyed = Object.keys(paths).filter((path) => written.has(channelKey(id, path)) &&
+        r.baseline[id]?.[path] === undefined && t.unkeyed[id]?.[path] === undefined)
+      if (keyed.length) consumedPaths[id] = [...(consumedPaths[id] ?? []), ...keyed]
+    }
+    ui.setState((state) => removeDraftPaths(state, key, consumedPaths))
+    if (r.adopted) notify('其他分镜也采用了这个值')
   }
   const insertCurrentKeys = () => {
+    stopPlayback()
     const sc = storedScene()
     if (!sc) return
     const t = ui.getState()
@@ -1052,12 +1391,15 @@ export default function SceneEditor({
     ...keyControls(active.id),
   } : undefined
   const openExport = (ids?: readonly string[]) => {
+    stopPlayback()
     setExportInitialIDs(ids)
     setExportRun({ busy: false, progress: null, error: '', completed: null })
     ui.setState({ exporting: true })
   }
   /** 清除动画: the property keeps what it shows now, in every shot. */
   const clearAnimation = (id: string, path: string) => {
+    stopPlayback()
+    unmuteEditedChannels(new Set([channelKey(id, path)]))
     const sc = storedScene()
     const t = ui.getState()
     if (sc) writeKeys(clearChannel(sc, id, path, t.frame, t.unkeyed[id]?.[path]), id === SCENE_TARGET ? '清除场景动画' : `清除「${byID.get(id)?.name || '物件'}」的动画`)
@@ -1072,7 +1414,6 @@ export default function SceneEditor({
     if (updates.length) writeKeys([{ op: 'update_objects', updates }], label('只在当前分镜显示', selected), onlyInShotEdit(sc, selected, shot.id))
   }
   const currentShot = s.view?.scene.timeline.markers.find((m) => m.frame === u.frame)
-  const activeKeys = useMemo(() => [...new Set(Object.values(active?.animation ?? {}).flatMap((ch) => ch.keys.map((k) => k.frame)))].sort((a, b) => a - b), [active])
 
   /** A click while picking sets the camera's focus object instead of selecting. */
   const pickFocus = (id: string | null) => {
@@ -1114,27 +1455,212 @@ export default function SceneEditor({
     closeExport()
     onFocusExportedNodes(nodeIDs)
   }
+  const trackDraftCommit = (id: string, group: PendingDraftGroup, entries: PendingDraftEntry[], pathsByID: Record<string, string[]>) => {
+    const commit: DraftCommit = pendingCommitsRef.current.get(id) ?? { buckets: [] }
+    const throughOrder = draftHistoryRef.current.undo.at(-1)?.order ?? 0
+    commit.buckets.push({ group, entries, pathsByID, throughOrder })
+    pendingCommitsRef.current.set(id, commit)
+    setCommittingDrafts(true)
+    return commit
+  }
+  const commitDraftFrames = (groups: readonly PendingDraftGroup[], options?: UnkeyedOptions & { signal?: AbortSignal }) => {
+    if (activeDraftCommit.current || pendingCommitsRef.current.size) {
+      return Promise.resolve<DraftCommitResult>({ ok: false, failedFrames: [], message: '此前的草稿仍在保存，请稍候' })
+    }
+    const job = saveDraftFrames(groups, options)
+    activeDraftCommit.current = job
+    const clear = () => { if (activeDraftCommit.current === job) activeDraftCommit.current = null }
+    void job.then(clear, clear)
+    return job
+  }
+  const saveDraftFrames = async (
+    groups: readonly PendingDraftGroup[], options?: UnkeyedOptions & { signal?: AbortSignal },
+  ): Promise<DraftCommitResult> => {
+    const failed = (message: string, frames: readonly number[] = groups.map((group) => group.frame)): DraftCommitResult =>
+      ({ ok: false, failedFrames: [...new Set(frames)], message })
+    const review = groups.filter((group) => group.entries.some((entry) => entry.review))
+    if (review.length) return failed(draftReviewReason, review.map((group) => group.frame))
+    const detached = groups.filter((group) => group.detachedShot)
+    if (detached.length && !options?.allowDetached) return failed(detachedDraftReason, detached.map((group) => group.frame))
+    if (readOnly) return failed('当前场景为只读，无法记录关键帧')
+    const tracked = new Set<DraftCommit>()
+    let preparing: { frame: number; message: string } | undefined
+    for (const group of [...groups].sort((a, b) => a.frame - b.frame)) {
+      if (options?.signal?.aborted) break
+      const state = ui.getState()
+      const sc = storedScene()
+      if (!sc || session.state.missing || session.state.trashed) {
+        preparing = { frame: group.frame, message: '当前场景无法保存关键帧' }
+        break
+      }
+      const marker = sc.timeline.markers.find((m) => m.id === group.markerID)
+      if (group.markerID && !marker && !group.detachedShot) {
+        preparing = { frame: group.frame, message: detachedDraftReason }
+        break
+      }
+      const bucket = state.stashedDrafts[group.bucketKey]
+      const active = !bucket && !state.playing && activeBucketKey(state.frame, state.activeDraftMeta) === group.bucketKey
+      const bucketValues = bucket?.unkeyed ?? (active ? state.unkeyed : {})
+      const baseline = bucket?.baseline ?? (active ? state.baseline : {})
+      const entries = group.entries.filter(({ id, path }) => bucketValues[id]?.[path] !== undefined)
+        .map((entry) => ({ ...entry, value: bucketValues[entry.id][entry.path] }))
+      if (!entries.length) continue
+      const pathsByID = draftPaths(entries)
+      let unkeyed: PathValues = {}
+      for (const { id, path, value } of entries) unkeyed = withDraftValue(unkeyed, id, path, value)
+      const frame = marker?.frame ?? group.frame
+      const markerID = group.detachedShot ? null : group.markerID
+      const r = insertKeyTargets(sc, pathsByID, { frame, unkeyed, baseline, markerID, freeFrame: markerID === null })
+      const ops = withoutNoops(r.ops, { scene: sc, title: '' })
+      const intent = writeKeys(ops, `记录第 ${frame} 帧的未记录修改`, r.shotEdit)
+      if (!intent) {
+        preparing = { frame, message: '关键帧未写入，已保留草稿' }
+        break
+      }
+      const consumed = consumedDraftEntries({ ...group, entries }, r.unkeyed, animationPaths(ops))
+      const consumedPaths = draftPaths(consumed)
+      tracked.add(trackDraftCommit(intent.id, { ...group, frame }, consumed, consumedPaths))
+      ui.setState((st) => removeDraftPaths(st, group.bucketKey, consumedPaths))
+      if (consumed.length !== entries.length) {
+        preparing = { frame, message: '部分关键帧未写入，已保留草稿' }
+        break
+      }
+    }
+    await waitForDraftOutcomes([...tracked], commitWaitersRef.current, savedWaitMs, options?.signal)
+    const unsettled: number[] = []
+    const failures = new Map<number, string>()
+    for (const { buckets, outcome } of tracked) {
+      for (const { group: { frame } } of buckets) {
+        if (!outcome) unsettled.push(frame)
+        else if (!outcome.ok) failures.set(frame, outcome.message)
+      }
+    }
+    if (preparing) failures.set(preparing.frame, preparing.message)
+    if (options?.signal?.aborted) return failed('已取消等待关键帧保存', [...failures.keys(), ...unsettled])
+    for (const frame of unsettled) failures.set(frame, '等待关键帧保存超时，请查看场景保存状态')
+    if (failures.size) {
+      const message = [...failures].map(([frame, reason]) => `第 ${frame} 帧：${reason}`).join('；')
+      return failed(message, [...failures.keys()])
+    }
+    if (!(await whenSaved(session, savedWaitMs, options?.signal))) {
+      return failed(options?.signal?.aborted ? '已取消等待关键帧保存' : '还有修改没有保存，请查看场景保存状态', [])
+    }
+    return { ok: true }
+  }
+
+  const commitCurrentFrameDrafts = async () => {
+    stopPlayback()
+    const sc = storedScene()
+    if (!sc) return
+    const currentFrame = ui.getState().frame
+    const groups = collectPendingDrafts(ui.getState(), sc).filter((g) => g.frame === currentFrame)
+    if (!groups.length) return
+    const result = await commitDraftFrames(groups)
+    notify(result.ok ? `已记录第 ${currentFrame} 帧的关键帧` : result.message)
+  }
+  const commitAllDrafts = async () => {
+    stopPlayback()
+    const sc = storedScene()
+    if (!sc) return
+    const result = await commitDraftFrames(collectPendingDrafts(ui.getState(), sc))
+    notify(result.ok ? '已记录全部未记录修改' : result.message)
+  }
+  const discardAllLocalDrafts = () => {
+    const before = ui.getState()
+    ui.setState((st) => discardDrafts(st))
+    recordDraftStep('放弃全部未记录修改', before, ui.getState())
+  }
+  const discardFrameDrafts = (bucketKeys: readonly string[], draftFrame: number) => {
+    const before = ui.getState()
+    let next = before
+    for (const key of bucketKeys) next = { ...next, ...discardDrafts(next, key) }
+    ui.setState({ ...next, notice: `已放弃第 ${draftFrame} 帧的未记录修改` })
+    recordDraftStep(`放弃第 ${draftFrame} 帧未记录修改`, before, ui.getState())
+  }
+  const discardSingleLocalDraft = (id: string, path: string) => {
+    const before = ui.getState()
+    ui.setState((st) => ({ ...discardActiveDraftPath(st, id, path), notice: '已放弃该属性的未记录修改' }))
+    recordDraftStep('放弃未记录修改', before, ui.getState())
+  }
+  const jumpDraftFrame = (frame: number, markerID: string | null, bucketKey: string) => {
+    const sc = storedScene()
+    const marker = sc?.timeline.markers.find((m) => m.id === markerID)
+    const camera = marker && sc?.objects.some((object) => object.id === marker.camera_object_id && object.kind === 'camera')
+      ? marker.camera_object_id : null
+    goToFrame(marker?.frame ?? frame, camera, bucketKey)
+  }
+  const historyTarget = (direction: 'undo' | 'redo', history: DraftHistory) => nextHistoryTarget(
+    direction, direction === 'undo' ? undo.latestUndoOrder() : undo.earliestRedoOrder(), history[direction].at(-1)?.order,
+  )
+  const canUndo = historyTarget('undo', draftHistory) !== null
+  const canRedo = historyTarget('redo', draftHistory) !== null
+  const performHistory = (direction: 'undo' | 'redo') => {
+    stopPlayback()
+    const history = draftHistoryRef.current
+    const opposite = direction === 'undo' ? 'redo' : 'undo'
+    const target = historyTarget(direction, history)
+    if (target === 'server' && undo[direction]() !== 'empty') return
+    if (!target) return
+    const top = history[direction].at(-1)
+    if (!top) return
+    const patch = applyDraftDeltas(ui.getState(), top.deltas, direction, storedScene(), canKeyDraftBone)
+    updateDraftHistory({
+      ...history,
+      [direction]: history[direction].slice(0, -1),
+      [opposite]: Object.keys(patch).length ? [...history[opposite], top] : history[opposite],
+    })
+    if (Object.keys(patch).length) ui.setState({ ...patch, notice: `已${direction === 'undo' ? '撤销' : '重做'}「${top.label}」` })
+    else notify('这一步的未记录修改已失效')
+  }
+  const performUndo = () => performHistory('undo')
+  const performRedo = () => performHistory('redo')
+
   /** The photographer's export: saved edits first, then the server's snapshot (E1). */
-  const startExport = async (plan: ExportPlan, unkeyed?: UnkeyedChoice) => {
-    if (!canvasID || !sceneNodeID) return
-    // The export draws the saved scene (AC-8b): what waits for a key is keyed first, as I does, or dropped.
-    if (unkeyed === 'discard') ui.setState({ unkeyed: {} })
-    if (unkeyed === 'key') insertKeysOn(Object.keys(ui.getState().unkeyed))
+  const startExport = async (plan: ExportPlan, choice?: UnkeyedChoice, options?: UnkeyedOptions) => {
+    if (!canvasID || !sceneNodeID || exportAbort.current) return
+    const sc = storedScene()
+    if (!sc) return
+    const commits = [...pendingCommitsRef.current.values()]
+    const activeCommit = activeDraftCommit.current
     const controller = new AbortController()
     exportAbort.current = controller
     setExportRun({
       busy: true,
-      progress: { stage: 'prepare', done: 0, total: 1, fraction: 0.01, currentLabel: '确认场景已保存…' },
+      progress: { stage: 'prepare', done: 0, total: 1, fraction: 0.01, currentLabel: commits.length || activeCommit ? '等待关键帧保存…' : '确认场景已保存…' },
       error: '',
       completed: null,
     })
-    if (!(await whenSaved(session, savedWaitMs, controller.signal))) {
-      if (exportAbort.current === controller) exportAbort.current = null
-      if (controller.signal.aborted) {
-        setExportRun({ busy: false, progress: null, error: '', completed: null })
-        return notify('已取消导出')
+    const prepare = async (): Promise<DraftOutcome> => {
+      await waitForDraftOutcomes(commits, commitWaitersRef.current, savedWaitMs, controller.signal)
+      if (controller.signal.aborted) return { ok: false, message: '' }
+      const outcome = draftSaveOutcome(commits)
+      if (!outcome.ok) return outcome
+      if (activeCommit) {
+        const result = await activeCommit
+        if (!result.ok) return result
       }
-      return setExportRun({ busy: false, progress: null, error: '还有修改没有保存，保存后再导出', completed: null })
+      const current = storedScene()
+      if (!current || controller.signal.aborted) return { ok: false, message: '当前场景无法导出' }
+      if (choice === 'discard') discardAllLocalDrafts()
+      if (choice === 'key') {
+        const result = await commitDraftFrames(collectPendingDrafts(ui.getState(), current), { ...options, signal: controller.signal })
+        if (!result.ok) return result
+      }
+      if (!(await whenSaved(session, savedWaitMs, controller.signal))) {
+        return { ok: false, message: '还有修改没有保存，保存后再导出' }
+      }
+      const latest = storedScene()
+      if (choice !== 'discard' && latest && collectPendingDrafts(ui.getState(), latest).length) {
+        return { ok: false, message: '有关键帧保存未完成或存在未记录修改，请处理后再导出' }
+      }
+      return { ok: true }
+    }
+    const saved = await prepare()
+    if (!saved.ok || controller.signal.aborted) {
+      exportAbort.current = null
+      setExportRun({ busy: false, progress: null, error: saved.ok || controller.signal.aborted ? '' : saved.message, completed: null })
+      if (controller.signal.aborted) notify('已取消导出')
+      return
     }
     const account = currentAccount() ?? ''
     const out = await runManualExport(
@@ -1598,10 +2124,10 @@ export default function SceneEditor({
       case 'toggle-wireframe':
         return ui.setState(toggleWireframe(u, display))
       case 'undo':
-        if (editing) undo.undo()
+        if (editing) performUndo()
         return
       case 'redo':
-        if (editing) undo.redo()
+        if (editing) performRedo()
         return
       case 'save':
         return notify('场景会自动保存，不需要手动保存')
@@ -1625,10 +2151,17 @@ export default function SceneEditor({
         return notify('面编辑只给面分配材质，不移动、旋转、缩放；要改形状，请改模型代码或参数')
       case 'shortcuts':
         return ui.setState({ sheet: !u.sheet })
+      case 'toggle-playback':
+        return togglePlayback()
+      case 'prev-frame':
+      case 'next-frame':
+        return goToFrame(ui.getState().frame + (action === 'prev-frame' ? -1 : 1))
       case 'escape': {
+        const state = ui.getState()
+        const target = escapeTarget({ modal: false, playing: state.playing, menu: !!u.popup || u.sheet, preview: !!u.preview, selection: selected.length > 0 })
+        if (target === 'stop-playback') return stopPlayback()
         if (u.pickFocus) return ui.setState({ pickFocus: null })
         if (u.exporting) return exportRun.busy || closeExport()
-        const target = escapeTarget({ modal: false, menu: !!u.popup || u.sheet, preview: !!u.preview, selection: selected.length > 0 })
         if (target === 'close-menu') ui.setState({ popup: null, sheet: false })
         else if (target === 'exit-preview') ui.setState({ preview: null })
         // In face edit and pose mode Esc clears the faces or bones, not the object: the wheel leaves.
@@ -1889,10 +2422,10 @@ export default function SceneEditor({
           <button type="button" className="btn" aria-label="切换底部工作区" aria-pressed={u.bottomOpen} title="切换底部工作区" onClick={toggleBottom}>
             <PanelBottom size={16} />
           </button>
-          <button type="button" className="btn" aria-label="撤销" title={`仅撤销你的修改 · ${shortcutFor('undo', mac)}`} disabled={readOnly || !undo.canUndo} onClick={() => undo.undo()}>
+          <button type="button" className="btn" aria-label="撤销" title={`仅撤销你的修改 · ${shortcutFor('undo', mac)}`} disabled={readOnly || !canUndo} onClick={performUndo}>
             <Undo2 size={16} />
           </button>
-          <button type="button" className="btn" aria-label="重做" title={`仅重做你的修改 · ${shortcutFor('redo', mac)}`} disabled={readOnly || !undo.canRedo} onClick={() => undo.redo()}>
+          <button type="button" className="btn" aria-label="重做" title={`仅重做你的修改 · ${shortcutFor('redo', mac)}`} disabled={readOnly || !canRedo} onClick={performRedo}>
             <Redo2 size={16} />
           </button>
           <button type="button" className="btn" aria-label="历史" aria-pressed={u.history && !workspaceLayout.drawerAutoHidden} title="历史版本" onClick={toggleHistory}>
@@ -2048,7 +2581,11 @@ export default function SceneEditor({
                         physical={shown.environment.sky.kind === 'physical'}
                         focusDistance={shownActive?.kind === 'camera' ? focusOf(shown, shownActive.id) : undefined}
                         picking={!!u.pickFocus && u.pickFocus === shownActive?.id}
-                        onPickFocus={() => shownActive && ui.setState({ pickFocus: u.pickFocus ? null : shownActive.id })}
+                        onPickFocus={() => {
+                          if (!shownActive) return
+                          stopPlayback()
+                          ui.setState({ pickFocus: u.pickFocus ? null : shownActive.id })
+                        }}
                         keys={objectKeys}
                         save={onSaveModel ? { blocked: saveBlocked, run: saveModel } : undefined}
                       >
@@ -2293,6 +2830,19 @@ export default function SceneEditor({
                         }}>{label}</button>
                       ))}
                     </div>
+                    {!u.bottomOpen && !u.preview && s.view && (
+                      <div className="cc-scene-compact-playback">
+                        {([-1, 0, 1] as const).map((direction) => {
+                          if (direction === 0) return <PlaybackButton key={direction} playing={u.playing} onToggle={activatePlaybackButton} />
+                          const shot = adjacentShot(stored?.timeline.markers ?? [], u.frame, direction)
+                          const label = direction < 0 ? '上一分镜' : '下一分镜'
+                          const Icon = direction < 0 ? SkipBack : SkipForward
+                          return <button key={direction} type="button" className="btn cc-dope-icon" aria-label={label} title={label}
+                            disabled={!shot} onClick={() => shot && goToShot(shot)}><Icon size={14} /></button>
+                        })}
+                        <span>第 {u.frame} 帧</span>
+                      </div>
+                    )}
                     <button type="button" className="btn" aria-label={u.bottomOpen ? '折叠底部工作区' : '展开底部工作区'} aria-expanded={u.bottomOpen} onClick={toggleBottom}>
                       {u.bottomOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
                     </button>
@@ -2300,14 +2850,47 @@ export default function SceneEditor({
                   <div className="cc-scene-bottom-body" hidden={!u.bottomOpen}>
                     {u.bottomTab === 'timeline' && (!u.preview && s.view ? (
                       <TimelinePanel
-                        timeline={s.view.scene.timeline}
+                        scene={s.view.scene}
                         cameras={objects.filter((o) => o.kind === 'camera')}
-                        keys={activeKeys}
+                        selectedObjectIDs={selected}
+                        propertiesTab={u.propertiesTab}
                         frame={u.frame}
+                        playing={u.playing}
+                        loop={u.loop}
+                        followShotCamera={u.followShotCamera}
+                        linkShotKeys={u.linkShotKeys}
+                        dopeMode={u.dopeMode}
                         autoKey={u.autoKey}
                         readOnly={readOnly}
+                        unkeyed={u.unkeyed}
+                        stashedDrafts={u.stashedDrafts}
+                        pendingDrafts={pendingDrafts}
+                        mutedChannels={u.mutedChannels}
+                        mac={mac}
                         onFrame={goToFrame}
                         onShot={goToShot}
+                        savingDrafts={committingDrafts}
+                        onCommitCurrentFrame={u.preview || committingDrafts ? undefined : () => void commitCurrentFrameDrafts()}
+                        onDiscardCurrentFrame={u.preview || committingDrafts ? undefined : discardFrameDrafts}
+                        onJumpDraftFrame={u.preview ? undefined : jumpDraftFrame}
+                        onCommitAllDrafts={u.preview || committingDrafts ? undefined : () => void commitAllDrafts()}
+                        onDiscardAllDrafts={u.preview || committingDrafts ? undefined : discardAllLocalDrafts}
+                        onTogglePlay={activatePlaybackButton}
+                        onStopPlay={stopPlayback}
+                        onLoopChange={(loop) => ui.setState({ loop })}
+                        onFollowShotCameraChange={(followShotCamera) => ui.setState({ followShotCamera })}
+                        onLinkShotKeysChange={(linkShotKeys) => ui.setState({ linkShotKeys })}
+                        onDopeModeChange={(dopeMode) => ui.setState({ dopeMode })}
+                        onRangeChange={setTimelineRange}
+                        onToggleMute={toggleMuteChannel}
+                        onClearChannel={clearAnimation}
+                        onKeyOps={(ops, label, notice) => {
+                          unmuteEditedChannels(animationPaths(ops))
+                          writeKeys(ops, label)
+                          if (notice) notify(notice)
+                        }}
+                        onNotify={notify}
+                        onGlobalEscape={() => run(ui.getState().modal ? 'cancel' : 'escape')}
                         onAdd={newShot}
                         onDuplicate={copyShot}
                         onRemove={deleteShot}
@@ -2383,7 +2966,10 @@ export default function SceneEditor({
                 documentID={documentID}
                 revision={s.base.revision}
                 previewing={u.preview?.revision ?? null}
-                onPreview={(revision, scene, models) => ui.setState({ preview: { revision, scene, models }, selection: emptySelection })}
+                onPreview={(revision, scene, models) => {
+                  stopPlayback()
+                  ui.setState({ preview: { revision, scene, models }, selection: emptySelection })
+                }}
                 onClose={() => ui.setState({ history: false, preview: null })}
               />
             )}
@@ -2401,6 +2987,15 @@ export default function SceneEditor({
         onDeviceChange={setDevice}
         backendLabel={backendLabel}
         activity={activity}
+        playing={u.playing}
+        scene={draftScene}
+        pendingDrafts={pendingDrafts}
+        readOnly={readOnly}
+        savingDrafts={committingDrafts}
+        onJumpDraftFrame={u.preview ? undefined : jumpDraftFrame}
+        onCommitAllDrafts={() => void commitAllDrafts()}
+        onDiscardDraftGroup={u.preview || committingDrafts ? undefined : (key, frame) => discardFrameDrafts([key], frame)}
+        onDiscardAllDrafts={u.preview || committingDrafts ? undefined : discardAllLocalDrafts}
       />
       {u.popup?.kind === 'menu' && (
         <ContextMenu
@@ -2420,8 +3015,14 @@ export default function SceneEditor({
           items={(() => {
             const p = u.popup
             const track = p.id === SCENE_TARGET ? stored?.animation?.[p.path] : byID.get(p.id)?.animation?.[p.path]
+            const hasUnkeyedDraft = u.unkeyed[p.id]?.[p.path] !== undefined
             return [
               { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac), disabled: readOnly, run: () => insertKeysOn([p.id], [p.path]) },
+              ...(hasUnkeyedDraft ? [{
+                label: '放弃未记录修改',
+                disabled: readOnly || committingDrafts,
+                run: () => discardSingleLocalDraft(p.id, p.path),
+              }] : []),
               { label: '删除本帧关键帧', disabled: readOnly || !track?.keys.some((key) => key.frame === u.frame), run: () => {
                 const sc = storedScene()
                 if (sc) deleteKey(sc, p.id, p.path, ui.getState().frame)
@@ -2483,7 +3084,9 @@ export default function SceneEditor({
             const lensText = bound && c ? `${Math.round(c.focal_mm ?? 50)}mm${c.depth_of_field && c.f_stop ? ` · f/${c.f_stop}` : ''}` : undefined
             return { id: m.id, title: shotTitle(all, m.id), bound, ...(lensText ? { lensText } : {}) }
           })}
-          unkeyed={Object.entries(u.unkeyed).flatMap(([id, paths]) => Object.keys(paths).map((p) => id === SCENE_TARGET ? `场景的${channelLabel(p)}` : `「${byID.get(id)?.name || '物件'}」的${channelLabel(p)}`))}
+          unkeyed={draftScene ? formatPendingDraftLines(pendingDrafts, draftScene, u.frame) : []}
+          unkeyedBlockedReason={pendingDrafts.some((group) => group.entries.some((entry) => entry.review)) ? draftReviewReason : undefined}
+          unkeyedDetachedCount={pendingDrafts.filter((group) => group.detachedShot).length}
           display={display}
           resolution={shown?.render.resolution ?? '2k'}
           transparentBackground={shown?.render.transparent_background === true}
@@ -2492,7 +3095,7 @@ export default function SceneEditor({
           progress={exportRun.progress}
           error={exportRun.error}
           completed={exportRun.completed}
-          onExport={(plan, unkeyed) => void startExport(plan, unkeyed)}
+          onExport={(plan, choice, options) => void startExport(plan, choice, options)}
           onCancelExport={cancelExport}
           onContinueExport={continueExport}
           onFocusNodes={onFocusExportedNodes ? focusExportedNodes : undefined}

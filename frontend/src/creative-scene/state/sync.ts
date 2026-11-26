@@ -2,7 +2,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { CommandReceipt, SceneDocument, SceneObject } from '../api.ts'
 import { newIntentID } from '../ids.ts'
 import { rebaseReparent, refitReparent } from '../grouping.ts'
-import { rebaseShotEdit } from '../timeline/keys.ts'
+import { rebaseShotEdit, unitChangedOnlyByShotMove } from '../timeline/keys.ts'
 import {
   applyOp,
   instanceTargets,
@@ -106,6 +106,7 @@ export type SessionObserver = {
   queued?(intent: Intent): void
   /** An edit left the queue unsaved: rejected, or stopped by the trash. */
   rejected?(intent: Intent): void
+  cancelled?(intent: Intent): void
   /** A whole-document restore succeeded. */
   restored?(): void
 }
@@ -281,7 +282,8 @@ export class SceneSession {
       for (const u of changedUnits(intent, view)) if (u in b.expected) b.expected[u] = { after: holder }
     }
     this.set({ queue: next })
-    for (const o of this.observers) o.queued?.(intent)
+    const queued = next.find((item) => item.id === holder) ?? intent
+    for (const o of this.observers) o.queued?.(queued)
     this.pump()
     return this.state.queue.find((i) => i.id === holder) ?? null
   }
@@ -300,6 +302,7 @@ export class SceneSession {
     if (deps.size) return false
     this.breakBaselines(new Set([id]))
     this.set({ queue: this.state.queue.filter((q) => q.id !== id) })
+    for (const o of this.observers) o.cancelled?.(i)
     return true
   }
 
@@ -527,13 +530,13 @@ export class SceneSession {
   }
 
   /**
-   * Rebuild a shot edit after a timeline-only conflict, or an add/reparent
+   * Rebuild a shot edit after a timeline conflict, or an add/reparent
    * after an objects-only conflict. Other conflicts need a decision.
    */
   private async conflict(intent: Intent, f: FailureLike) {
     const units = this.conflictUnits(f)
-    if (units.length === 1 && units[0] === 'timeline' && intent.shotEdit && !this.rebased.has(intent.id)) {
-      await this.rebaseShot(intent)
+    if (units.includes('timeline') && intent.shotEdit && !this.rebased.has(intent.id)) {
+      await this.rebaseShot(intent, units)
       return
     }
     if (!intent.projection && intent.ops.length > 0 && intent.ops.every((op) => op.op === 'reparent_objects')) {
@@ -570,7 +573,8 @@ export class SceneSession {
     this.pump()
   }
 
-  private async rebaseShot(intent: Intent) {
+  private async rebaseShot(intent: Intent, conflicts: string[]) {
+    const prevBase = this.state.base
     this.rebased.add(intent.id)
     // Keep later edits queued while fetching the baseline and rebuilding this operation.
     this.inflight = intent.id
@@ -589,14 +593,22 @@ export class SceneSession {
       return
     }
     const state = toState(doc)
-    const changed = [...new Set(intent.ops.flatMap((op) => touchedUnits(op, state)))]
-      .filter((unit) => (doc.unit_revs[unit] ?? null) !== intent.expected[unit])
-    const rebased = changed.length ? null : rebaseShotEdit(doc.scene, intent)
+    const associated = new Set([...conflicts, ...Object.keys(intent.expected), ...intent.ops.flatMap((op) => touchedUnits(op, state))])
+    const changed = [...associated].filter((unit) => unit !== 'timeline' &&
+      (conflicts.includes(unit) || (doc.unit_revs[unit] ?? null) !== intent.expected[unit]))
+    const shotID = intent.shotEdit?.markerID
+    const oldFrame = prevBase?.scene.timeline.markers.find((marker) => marker.id === shotID)?.frame
+    const newFrame = doc.scene.timeline.markers.find((marker) => marker.id === shotID)?.frame
+    const equivalent = changed.length === 0 || (prevBase && oldFrame !== undefined && newFrame !== undefined && oldFrame !== newFrame &&
+      changed.every((unit) => prevBase.unit_revs[unit] === intent.expected[unit] &&
+        unitChangedOnlyByShotMove(prevBase.scene, doc.scene, unit, oldFrame, newFrame)))
+    const rebased = equivalent ? rebaseShotEdit(doc.scene, intent) : null
     if (!rebased) {
       this.reject(intent, 'conflict', this.conflictMessage(intent, changed.length ? changed : ['timeline']))
       return
     }
     rebased.expected = { ...intent.expected, timeline: doc.unit_revs.timeline ?? null }
+    for (const unit of changed) rebased.expected[unit] = doc.unit_revs[unit] ?? null
     rebased.state = 'pending'
     this.set({ queue: this.state.queue.map((i) => (i.id === intent.id ? rebased : i)) })
     this.pump()

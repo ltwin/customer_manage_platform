@@ -14814,8 +14814,13 @@ await check('timeline AC-7: a move of a keyed object waits unkeyed in orange and
   assert.equal(server.commands.length, sent, 'nothing is saved')
   await goTo(page, '分镜 2')
   await goTo(page, '分镜 1')
-  assert.equal(await field.getAttribute('data-key'), 'key', 'the move is dropped')
-  assert.equal(await page.locator('.cc-scene-props fieldset').first().getByLabel('X').inputValue(), '0')
+  const x = page.locator('.cc-scene-props fieldset').first().getByLabel('X')
+  assert.equal(await field.getAttribute('data-key'), 'changed', 'returning to the shot restores its draft')
+  assert.equal(await x.inputValue(), '2')
+  await page.locator('.cc-scene-draft-pill').click()
+  await page.getByRole('button', { name: '放弃全部', exact: true }).click()
+  assert.equal(await field.getAttribute('data-key'), 'key')
+  assert.equal(await x.inputValue(), '0')
   await page.getByRole('treeitem', { name: /墙/ }).click()
   await command(page, server, () => moveX(page, 3), 'move the wall')
   assert.deepEqual([0, 10].map((f) => xAt(server, wall, f)), [3, 3])
@@ -16638,7 +16643,7 @@ await check('pose-shots: AC-6 bone keyframes per shot, new/duplicate shot, unkey
   await command(page, server, () => page.getByRole('button', { name: '复制分镜' }).click(), 'duplicate shot 2')
   assert.deepEqual(evalPose(40)?.leftUpperArm, evalPose(10)?.leftUpperArm, 'duplicated shot 5 keeps shot 2 pose')
 
-  // Unkeyed edit on keyed bone in shot 2 is not saved and discarded on shot switch.
+  // The unkeyed bone edit is restored on return to shot 2 and discarded explicitly.
   await goTo(page, '分镜 2')
   await sleep(300)
   const sentBefore = server.commands.length
@@ -16651,7 +16656,10 @@ await check('pose-shots: AC-6 bone keyframes per shot, new/duplicate shot, unkey
   assert.equal(server.commands.length, sentBefore, 'unkeyed edit on keyed bone does not save')
   await goTo(page, '分镜 1')
   await goTo(page, '分镜 2')
-  assert.deepEqual(evalPose(10).leftUpperArm, armShot2Before, 'unkeyed edit discarded after shot switch')
+  assert.deepEqual(evalPose(10).leftUpperArm, armShot2Before, 'switching shots keeps the saved pose unchanged')
+  await page.locator('.cc-scene-draft-pill').waitFor({ state: 'visible' })
+  await page.locator('.cc-scene-draft-pill').click()
+  await page.getByRole('button', { name: '放弃全部', exact: true }).click()
 
   // IK drag leftHand in shot 2 + I keys both leftUpperArm (existing channel) and leftLowerArm (new channel via S1), leaving shots 1 & 3 unchanged.
   await page.locator('.cc-scene-editor').focus()
@@ -16733,7 +16741,7 @@ await check('pose-shots: AC-6 bone keyframes per shot, new/duplicate shot, unkey
   // Audit #8: right-clicking a keyed bone rotation in PosePanel offers 「清除动画」 and clears the channel cleanly.
   await page.locator('.cc-scene-editor').focus()
   await page.keyboard.press('KeyA')
-  const rotField = page.locator('.cc-scene-bones [data-path="pose.leftUpperArm.rotation"]')
+  const rotField = page.locator('.cc-scene-bones span[data-path="pose.leftUpperArm.rotation"]')
   await rotField.waitFor()
   await rotField.scrollIntoViewIfNeeded()
   await rotField.click({ button: 'right' })

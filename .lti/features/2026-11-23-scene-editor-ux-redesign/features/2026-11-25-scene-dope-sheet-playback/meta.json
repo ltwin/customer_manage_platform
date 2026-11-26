@@ -1,6 +1,6 @@
 {
   "uid": "5f964f1a-82c1-41b1-bac7-1bdcdd91e255",
-  "revision": 2,
+  "revision": 11,
   "id": "scene-dope-sheet-playback",
   "kind": "feature",
   "assurance": "governed",
@@ -23,9 +23,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-11-25T10:02:37.925Z",
-  "updatedAt": "2026-11-25T10:46:53.982Z",
+  "updatedAt": "2026-11-26T04:19:23.890Z",
   "risk": {
     "factors": [
       "perf-sensitive",
@@ -46,8 +46,339 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "1439856f606e2e36bed374a2b511c31476a7eeb7",
+    "at": "2026-11-25T10:47:19.875Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "21e476e632ca35c691c0c288968bb6f0dd2afab3abb4c41f7022e6fcac84713a"
+    },
+    "preExisting": [
+      ".lti/snapshots/21e476e632ca35c691c0c288968bb6f0dd2afab3abb4c41f7022e6fcac84713a.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity+codex-gpt-6.2-sol",
+      "at": "2026-11-25T12:46:28.757Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-3686534ecdb9",
+            "status": "verified",
+            "evidence": "Implemented in dopeSheet.ts, TimelinePanel.tsx, scene.css, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (24/24 pass, including buildDopeTree/evaluatePreviewAt/effectiveRange 100000f clamp/moveKeys/duplicatePreview+duplicateKeys/deleteSelectedKeys/setKeyInterp discrete guard) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-1 (PASS: filters, mute, batch edits, Shift+D overwrite preview & undo, shot drag link toggle, inline rename, Start/End range & 100000f clamp, focus isolation)."
+          },
+          {
+            "criterionId": "AC-9ba4f3906639",
+            "status": "verified",
+            "evidence": "Implemented in sceneStore.ts, keys.ts (insertKeyTargets), StatusBar.tsx, ExportDialog.tsx, SceneEditor.tsx (commitDraftFrames per-frame intentID transaction, reconcileDrafts, stepPlaybackClock). Verified by creative-scene-dope-sheet-playback.test.ts (dual-frame stash/restore, exact path write preserving baseline, 2000ms stall & visibility non-catchup clock, remote shot move/delete & light retype conversion/review) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-2 (4/4 PASS: 24fps playback & camera follow & dual drafts & history preview; exact export targets + 413 rollback & failed-frame-only retry; remote shot move/delete & light retype auto-convert/review gate; 409 rebaseShot)."
+          },
+          {
+            "criterionId": "AC-468a46e9d1ac",
+            "status": "verified",
+            "evidence": "Implemented in Viewport.tsx, realtimeGI.ts (retraceMax uniform handle, 0 edits to SSRTraceNode.js), sceneRenderer.ts (Frame.playing SSR fallback + skip trace.sync/probes.step), SceneObjects.tsx, ModelMesh.tsx, SkinnedModel.tsx (GPU-only skinning during playback, single posedGeometries rebuild on stop). Verified in real Metal WebGPU Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-3 (4/4 PASS): 1x Xbot 72/72 frames P95 49.6ms settled 483ms; 3x Xbot 72/72 frames P95 54.5ms settled 484ms; 5x Xbot 72/72 frames P95 53.9ms settled 506ms (0 B cache growth, 0 BVH/trace.sync/probes.step, 0 shader recompiles); mirror zero-ghost pixel check warm=927px -> playing_ghost=0px -> settled_old=0px, settled_new=1225px."
+          },
+          {
+            "criterionId": "AC-b8f266a6990e",
+            "status": "verified",
+            "evidence": "Implemented in keymap.ts (Space priority & isNativeSpaceControl & escapeTarget), TimelinePanel.tsx (responsive transport bar + OverflowMenu, trackpad/pinch/Safari gestures with 0 viewport leak), SceneEditor.tsx (34-36px compact playback bar). Verified by creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs AC-4 (PASS across 1440/1280/1200/1024), creative-scene-workspace-shell.e2e.mjs (19/19 PASS), creative-scene.e2e.mjs (11/11 timeline + pose-shots + pose-audit-fixes PASS), make test-frontend (1315/1315 PASS), and static rg checks (0 <select>, 0 backdrop-filter, 0 forbidden term)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "全部 10/10 任务与 AC-1~AC-4 技术验证通过。静态门禁(0 <select> / 0 backdrop-filter / 0 禁用词 / SSRTraceNode.js 零改动)、tsc(主+app)、oxlint(0 error / 0 新增 warning)、vite build、make test-frontend(1315/1315)全绿；真实 Chromium 串行全绿：creative-scene-dope-sheet-playback.e2e.mjs(10/10，含 Metal WebGPU GI 1/3/5 角色 Xbot 72/72 帧、P95 49.6-54.5ms、停播收敛 483-506ms、0B 缓存/0 BVH 增量与镜面零残影 warm=927->ghost=0->settled=1225)、creative-scene-workspace-shell.e2e.mjs(19/19)、creative-scene.e2e.mjs timeline(11/11) + pose-shots + pose-audit-fixes。契约零变更，living-specs MODIFY applicable=true。注：design 挂载点外合理触及 2 个薄桥接/UI 文件(ModelMesh.tsx 透传 playing 2 行、ExportDialog.tsx 待确认与脱离分镜确认门禁 39 行)，交 owner 审阅。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d2f13fef83315c96ddc959a31bf09706d13b67fccfee19fa7cd35daea946d961"
+      }
+    },
+    {
+      "by": "antigravity+codex-gpt-6.2-sol",
+      "at": "2026-11-25T12:54:59.963Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-3686534ecdb9",
+            "status": "verified",
+            "evidence": "Implemented in dopeSheet.ts, TimelinePanel.tsx, scene.css, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (24/24 pass, including buildDopeTree/evaluatePreviewAt/effectiveRange 100000f clamp/moveKeys/duplicatePreview+duplicateKeys/deleteSelectedKeys/setKeyInterp discrete guard) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-1 (PASS: filters, mute, batch edits, Shift+D overwrite preview & undo, shot drag link toggle, inline rename, Start/End range & 100000f clamp, focus isolation)."
+          },
+          {
+            "criterionId": "AC-9ba4f3906639",
+            "status": "verified",
+            "evidence": "Implemented in sceneStore.ts, keys.ts (insertKeyTargets), StatusBar.tsx, ExportDialog.tsx, SceneEditor.tsx (commitDraftFrames per-frame intentID transaction, reconcileDrafts, stepPlaybackClock). Verified by creative-scene-dope-sheet-playback.test.ts (dual-frame stash/restore, exact path write preserving baseline, 2000ms stall & visibility non-catchup clock, remote shot move/delete & light retype conversion/review) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-2 (4/4 PASS: 24fps playback & camera follow & dual drafts & history preview; exact export targets + 413 rollback & failed-frame-only retry; remote shot move/delete & light retype auto-convert/review gate; 409 rebaseShot)."
+          },
+          {
+            "criterionId": "AC-468a46e9d1ac",
+            "status": "verified",
+            "evidence": "Implemented in Viewport.tsx, realtimeGI.ts (retraceMax uniform handle, 0 edits to SSRTraceNode.js), sceneRenderer.ts (Frame.playing SSR fallback + skip trace.sync/probes.step), SceneObjects.tsx, ModelMesh.tsx, SkinnedModel.tsx (GPU-only skinning during playback, single posedGeometries rebuild on stop). Verified in real Metal WebGPU Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-3 (4/4 PASS): 1x Xbot 72/72 frames P95 49.6ms settled 483ms; 3x Xbot 72/72 frames P95 54.5ms settled 484ms; 5x Xbot 72/72 frames P95 53.9ms settled 506ms (0 B cache growth, 0 BVH/trace.sync/probes.step, 0 shader recompiles); mirror zero-ghost pixel check warm=927px -> playing_ghost=0px -> settled_old=0px, settled_new=1225px."
+          },
+          {
+            "criterionId": "AC-b8f266a6990e",
+            "status": "verified",
+            "evidence": "Implemented in keymap.ts (Space priority & isNativeSpaceControl & escapeTarget), TimelinePanel.tsx (responsive transport bar + OverflowMenu, trackpad/pinch/Safari gestures with 0 viewport leak), SceneEditor.tsx (34-36px compact playback bar). Verified by creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs AC-4 (PASS across 1440/1280/1200/1024), creative-scene-workspace-shell.e2e.mjs (19/19 PASS), creative-scene.e2e.mjs (11/11 timeline + pose-shots + pose-audit-fixes PASS), make test-frontend (1315/1315 PASS), and static rg checks (0 <select>, 0 backdrop-filter, 0 forbidden term)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "全部 10/10 任务与 AC-1~AC-4 技术验证通过（含按 owner 反馈优化「仅看选中」及摄影表切换按钮激活/未激活高对比度样式，已在 Chromium 实测 getComputedStyle 与前后截图并复跑 AC-1/AC-4 及构建）。静态门禁(0 <select>/0 backdrop-filter/0 禁用词/SSRTraceNode.js 零改动)、tsc、oxlint、vite build、make test-frontend(1315/1315)及全部真实 Chromium E2E(42 组场景)全绿；契约零变更，living-specs MODIFY applicable=true。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "43925355cdae195375fc21dd8410957802425a73af227440b9264b20af7b8463"
+      }
+    },
+    {
+      "by": "antigravity+codex-gpt-6.2-sol",
+      "at": "2026-11-25T13:19:35.562Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-3686534ecdb9",
+            "status": "verified",
+            "evidence": "Implemented in dopeSheet.ts, TimelinePanel.tsx, scene.css, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (24/24 pass, including buildDopeTree/evaluatePreviewAt/effectiveRange 100000f clamp/moveKeys/duplicatePreview+duplicateKeys/deleteSelectedKeys/setKeyInterp discrete guard) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-1 (PASS: filters, mute, batch edits, Shift+D overwrite preview & undo, shot drag link toggle, inline rename, Start/End range & 100000f clamp, focus isolation)."
+          },
+          {
+            "criterionId": "AC-9ba4f3906639",
+            "status": "verified",
+            "evidence": "Implemented in sceneStore.ts, keys.ts (insertKeyTargets), StatusBar.tsx, ExportDialog.tsx, SceneEditor.tsx (commitDraftFrames per-frame intentID transaction, reconcileDrafts, stepPlaybackClock). Verified by creative-scene-dope-sheet-playback.test.ts (dual-frame stash/restore, exact path write preserving baseline, 2000ms stall & visibility non-catchup clock, remote shot move/delete & light retype conversion/review) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-2 (4/4 PASS: 24fps playback & camera follow & dual drafts & history preview; exact export targets + 413 rollback & failed-frame-only retry; remote shot move/delete & light retype auto-convert/review gate; 409 rebaseShot)."
+          },
+          {
+            "criterionId": "AC-468a46e9d1ac",
+            "status": "verified",
+            "evidence": "Implemented in Viewport.tsx, realtimeGI.ts (retraceMax uniform handle, 0 edits to SSRTraceNode.js), sceneRenderer.ts (Frame.playing SSR fallback + skip trace.sync/probes.step), SceneObjects.tsx, ModelMesh.tsx, SkinnedModel.tsx (GPU-only skinning during playback, single posedGeometries rebuild on stop). Verified in real Metal WebGPU Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-3 (4/4 PASS): 1x Xbot 72/72 frames P95 49.6ms settled 483ms; 3x Xbot 72/72 frames P95 54.5ms settled 484ms; 5x Xbot 72/72 frames P95 53.9ms settled 506ms (0 B cache growth, 0 BVH/trace.sync/probes.step, 0 shader recompiles); mirror zero-ghost pixel check warm=927px -> playing_ghost=0px -> settled_old=0px, settled_new=1225px."
+          },
+          {
+            "criterionId": "AC-b8f266a6990e",
+            "status": "verified",
+            "evidence": "Implemented in keymap.ts (Space priority & isNativeSpaceControl & escapeTarget), TimelinePanel.tsx (responsive transport bar + OverflowMenu, trackpad/pinch/Safari gestures with 0 viewport leak), SceneEditor.tsx (34-36px compact playback bar). Verified by creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs AC-4 (PASS across 1440/1280/1200/1024), creative-scene-workspace-shell.e2e.mjs (19/19 PASS), creative-scene.e2e.mjs (11/11 timeline + pose-shots + pose-audit-fixes PASS), make test-frontend (1315/1315 PASS), and static rg checks (0 <select>, 0 backdrop-filter, 0 forbidden term)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "全部 10/10 任务与 AC-1~AC-4 技术验证通过（补充修复 keys.ts 同帧重打关键帧覆盖已有插值类型的 bug 并新增单测 25/25 绿，同步优化摄影表切换按钮高对比度样式）。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "67b13f77218fa74627fd51179ba44d79694ca9e4b5b2944f2132f66f054c74ca"
+      }
+    },
+    {
+      "by": "antigravity+codex-gpt-6.2-sol",
+      "at": "2026-11-25T13:42:01.352Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-3686534ecdb9",
+            "status": "verified",
+            "evidence": "Implemented in dopeSheet.ts, TimelinePanel.tsx, scene.css, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (24/24 pass, including buildDopeTree/evaluatePreviewAt/effectiveRange 100000f clamp/moveKeys/duplicatePreview+duplicateKeys/deleteSelectedKeys/setKeyInterp discrete guard) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-1 (PASS: filters, mute, batch edits, Shift+D overwrite preview & undo, shot drag link toggle, inline rename, Start/End range & 100000f clamp, focus isolation)."
+          },
+          {
+            "criterionId": "AC-9ba4f3906639",
+            "status": "verified",
+            "evidence": "Implemented in sceneStore.ts, keys.ts (insertKeyTargets), StatusBar.tsx, ExportDialog.tsx, SceneEditor.tsx (commitDraftFrames per-frame intentID transaction, reconcileDrafts, stepPlaybackClock). Verified by creative-scene-dope-sheet-playback.test.ts (dual-frame stash/restore, exact path write preserving baseline, 2000ms stall & visibility non-catchup clock, remote shot move/delete & light retype conversion/review) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-2 (4/4 PASS: 24fps playback & camera follow & dual drafts & history preview; exact export targets + 413 rollback & failed-frame-only retry; remote shot move/delete & light retype auto-convert/review gate; 409 rebaseShot)."
+          },
+          {
+            "criterionId": "AC-468a46e9d1ac",
+            "status": "verified",
+            "evidence": "Implemented in Viewport.tsx, realtimeGI.ts (retraceMax uniform handle, 0 edits to SSRTraceNode.js), sceneRenderer.ts (Frame.playing SSR fallback + skip trace.sync/probes.step), SceneObjects.tsx, ModelMesh.tsx, SkinnedModel.tsx (GPU-only skinning during playback, single posedGeometries rebuild on stop). Verified in real Metal WebGPU Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-3 (4/4 PASS): 1x Xbot 72/72 frames P95 49.6ms settled 483ms; 3x Xbot 72/72 frames P95 54.5ms settled 484ms; 5x Xbot 72/72 frames P95 53.9ms settled 506ms (0 B cache growth, 0 BVH/trace.sync/probes.step, 0 shader recompiles); mirror zero-ghost pixel check warm=927px -> playing_ghost=0px -> settled_old=0px, settled_new=1225px."
+          },
+          {
+            "criterionId": "AC-b8f266a6990e",
+            "status": "verified",
+            "evidence": "Implemented in keymap.ts (Space priority & isNativeSpaceControl & escapeTarget), TimelinePanel.tsx (responsive transport bar + OverflowMenu, trackpad/pinch/Safari gestures with 0 viewport leak), SceneEditor.tsx (34-36px compact playback bar). Verified by creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs AC-4 (PASS across 1440/1280/1200/1024), creative-scene-workspace-shell.e2e.mjs (19/19 PASS), creative-scene.e2e.mjs (11/11 timeline + pose-shots + pose-audit-fixes PASS), make test-frontend (1315/1315 PASS), and static rg checks (0 <select>, 0 backdrop-filter, 0 forbidden term)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "全部 10/10 任务与 AC-1~AC-4 技术验证通过（补充：同帧重打关键帧保留已有插值类型、首次产生未记录草稿单行轻提示、状态栏胶囊「放弃此帧」与属性右键「放弃未记录修改」，61 项时间线单测、tsc/oxlint/build 与真实 Chromium AC-2 全绿）。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "c77a29dc575dc25b4bea6650a81c0f276ebdce028456531f24c5e74d5bc3091c"
+      }
+    },
+    {
+      "by": "antigravity+codex-gpt-6.2-sol",
+      "at": "2026-11-25T13:53:01.676Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-3686534ecdb9",
+            "status": "verified",
+            "evidence": "Implemented in dopeSheet.ts, TimelinePanel.tsx, scene.css, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (24/24 pass, including buildDopeTree/evaluatePreviewAt/effectiveRange 100000f clamp/moveKeys/duplicatePreview+duplicateKeys/deleteSelectedKeys/setKeyInterp discrete guard) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-1 (PASS: filters, mute, batch edits, Shift+D overwrite preview & undo, shot drag link toggle, inline rename, Start/End range & 100000f clamp, focus isolation)."
+          },
+          {
+            "criterionId": "AC-9ba4f3906639",
+            "status": "verified",
+            "evidence": "Implemented in sceneStore.ts, keys.ts (insertKeyTargets), StatusBar.tsx, ExportDialog.tsx, SceneEditor.tsx (commitDraftFrames per-frame intentID transaction, reconcileDrafts, stepPlaybackClock). Verified by creative-scene-dope-sheet-playback.test.ts (dual-frame stash/restore, exact path write preserving baseline, 2000ms stall & visibility non-catchup clock, remote shot move/delete & light retype conversion/review) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-2 (4/4 PASS: 24fps playback & camera follow & dual drafts & history preview; exact export targets + 413 rollback & failed-frame-only retry; remote shot move/delete & light retype auto-convert/review gate; 409 rebaseShot)."
+          },
+          {
+            "criterionId": "AC-468a46e9d1ac",
+            "status": "verified",
+            "evidence": "Implemented in Viewport.tsx, realtimeGI.ts (retraceMax uniform handle, 0 edits to SSRTraceNode.js), sceneRenderer.ts (Frame.playing SSR fallback + skip trace.sync/probes.step), SceneObjects.tsx, ModelMesh.tsx, SkinnedModel.tsx (GPU-only skinning during playback, single posedGeometries rebuild on stop). Verified in real Metal WebGPU Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-3 (4/4 PASS): 1x Xbot 72/72 frames P95 49.6ms settled 483ms; 3x Xbot 72/72 frames P95 54.5ms settled 484ms; 5x Xbot 72/72 frames P95 53.9ms settled 506ms (0 B cache growth, 0 BVH/trace.sync/probes.step, 0 shader recompiles); mirror zero-ghost pixel check warm=927px -> playing_ghost=0px -> settled_old=0px, settled_new=1225px."
+          },
+          {
+            "criterionId": "AC-b8f266a6990e",
+            "status": "verified",
+            "evidence": "Implemented in keymap.ts (Space priority & isNativeSpaceControl & escapeTarget), TimelinePanel.tsx (responsive transport bar + OverflowMenu, trackpad/pinch/Safari gestures with 0 viewport leak), SceneEditor.tsx (34-36px compact playback bar). Verified by creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs AC-4 (PASS across 1440/1280/1200/1024), creative-scene-workspace-shell.e2e.mjs (19/19 PASS), creative-scene.e2e.mjs (11/11 timeline + pose-shots + pose-audit-fixes PASS), make test-frontend (1315/1315 PASS), and static rg checks (0 <select>, 0 backdrop-filter, 0 forbidden term)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "全部 10/10 任务与 AC-1~AC-4 技术验证通过（补充：时间线底侧醒目橙黄色未记录提示条含「记录本帧/放弃本帧」、未记录草稿支持 Cmd+Z/Cmd+Shift+Z 与服务端撤销栈按序联动及误放弃一键撤回，全部单测、tsc/oxlint/build 与真实 Chromium E2E 全绿；注：挂载点外另含 undo.ts 6 行只读 depth getter 交 owner 审阅）。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "3e0b1275532c8758d1556ece9d4dd34379c56eff7499a3008b921d281721d318"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-11-26T03:26:27.870Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-3686534ecdb9",
+            "status": "verified",
+            "evidence": "Implemented in dopeSheet.ts, TimelinePanel.tsx, scene.css, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (all pass, including buildDopeTree/evaluatePreviewAt/effectiveRange 100000f clamp/moveKeys/duplicatePreview+duplicateKeys/deleteSelectedKeys/setKeyInterp discrete guard/re-key interp preservation/Safari multi-event gesture scaling) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-1 + Regression Delete/Backspace capture during G/Shift+D (all PASS)."
+          },
+          {
+            "criterionId": "AC-9ba4f3906639",
+            "status": "verified",
+            "evidence": "Implemented in sceneStore.ts, draftCommit.ts, undo.ts, sync.ts, keys.ts, StatusBar.tsx, ExportDialog.tsx, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (dual-frame stash/restore, stale stashed baseline invalidation keeping 3-shot 3/3/3, free-frame ownership preservation, real removeShot+applyOps detachedShot recovery, rejected clearChannel draft restoration, path-scoped delta undo surviving 413 restore, real SceneSession+UndoStack monotonic order interleaving, area->directional->point 400cd conversion, linked moveShot 409 equivalence vs hand-edit conflict) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-2 (5/5 PASS) + export-413 / I-diamond-413 / interleaved undo-redo regressions (3/3 PASS)."
+          },
+          {
+            "criterionId": "AC-468a46e9d1ac",
+            "status": "verified",
+            "evidence": "Implemented in Viewport.tsx, realtimeGI.ts (retraceMax uniform handle, 0 edits to SSRTraceNode.js), sceneRenderer.ts, render/trace/base.ts (setPaused pausing background BVH pump/sync), SceneObjects.tsx, ModelMesh.tsx, SkinnedModel.tsx & wireframe.ts (GPU-only skinning & oversized GPU wireframe during playback, single posedGeometries rebuild on stop). Verified in real Metal WebGPU Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-3 (5/5 PASS): 1x Xbot 72/72 frames P95 52.5ms settled 431ms; 3x Xbot 72/72 frames P95 54.9ms settled 466ms; 5x Xbot 72/72 frames P95 53.1ms settled 529ms (0 B cache growth, 0 BVH/trace.sync/probes.step, 0 shader recompiles, >=24 distinct bone-matrix fingerprints per character, stop-frame pickRenderedBone hit assertion + exact frame 13/49 pose match); mirror zero-ghost warm=924px -> playing_ghost=0px -> settled_old=0px, settled_new=1229px; oversized wireframe GPU skinning & stop-frame static edge restore + bone pick PASS."
+          },
+          {
+            "criterionId": "AC-b8f266a6990e",
+            "status": "verified",
+            "evidence": "Implemented in keymap.ts, TimelinePanel.tsx (responsive transport bar + OverflowMenu, trackpad/pinch/Safari ref-stable gestures, bottom amber draft banner with same-frame multi-bucket aggregation), StatusBar.tsx (bucketKey-targeted jump & per-frame discard), SceneEditor.tsx (34-36px compact playback bar). Verified by creative-scene-dope-sheet-playback.e2e.mjs AC-4 + 4-width banner layout/keyboard/disabled-reason/contrast regression (2/2 PASS), creative-scene-workspace-shell.e2e.mjs (19/19 PASS), creative-scene.e2e.mjs (11/11 timeline + pose-shots + pose-audit-fixes PASS), full frontend unit tests (1339/1339 PASS), tsc/lint/build PASS, and static rg checks (0 <select>, 0 backdrop-filter, 0 window.prompt/confirm, 0 forbidden term)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "All 10 P1 + 5 P2 + 4 acceptance gaps from gpt-6.2-astra code review fixed by gpt-6.2-sol and audited (restored Session.observe moved baseline cleanup). Full frontend unit tests 1339/1339 pass, tsc (both configs) + oxlint + npm run build pass, static redlines clean (0 <select>, 0 backdrop-filter, 0 window.prompt/confirm, 0 forbidden term, 0 edits to SSRTraceNode.js). Real Chromium E2E 100% green: creative-scene-dope-sheet-playback.e2e.mjs 17/17 pass (1x/3x/5x Xbot Metal WebGPU 72/72 frames P95 52.5-54.9ms settled 431-529ms with bone-matrix fingerprints & stop-frame pickRenderedBone; mirror ghost=0px -> 1229px; oversized GPU wireframe; real expected-vs-unitRevs 409 linked/conflict; Delete capture during G/Shift+D; export 413 abort; I/diamond 413 recovery; interleaved undo/redo; 4-width draft banner contrast/keyboard), creative-scene-workspace-shell.e2e.mjs 19/19 pass, creative-scene.e2e.mjs timeline 11/11 + pose-shots + pose-audit-fixes pass. Disclosed 7 thin files outside design.md original mountpoints: ModelMesh.tsx (playing passthrough), ExportDialog.tsx (review/detached confirm UI), undo.ts (monotonic orderSeq/clearRedo for draft interleaving), sync.ts (linked shot-move 409 equivalence rebase), draftCommit.ts (extracted draft commit helpers), render/trace/base.ts (setPaused deferring background BVH pump/sync during playback), objects/wireframe.ts (skinnedWirePlayback mode helper).",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "4acf3fb05836650727947ee5f9ff1261298c71c793325aa094c5a6d304275cbf"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-26T04:19:07.032Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-3686534ecdb9",
+            "status": "verified",
+            "evidence": "Implemented in dopeSheet.ts, TimelinePanel.tsx, scene.css, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (all pass, including buildDopeTree/evaluatePreviewAt/effectiveRange 100000f clamp/moveKeys/duplicatePreview+duplicateKeys/deleteSelectedKeys/setKeyInterp discrete guard/re-key interp preservation/Safari multi-event gesture scaling) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-1 + Regression Delete/Backspace capture during G/Shift+D (all PASS)."
+          },
+          {
+            "criterionId": "AC-9ba4f3906639",
+            "status": "verified",
+            "evidence": "Implemented in sceneStore.ts, draftCommit.ts, undo.ts, sync.ts, keys.ts, StatusBar.tsx, ExportDialog.tsx, SceneEditor.tsx. Verified by creative-scene-dope-sheet-playback.test.ts (dual-frame stash/restore, stale stashed baseline invalidation keeping 3-shot 3/3/3, free-frame ownership preservation, real removeShot+applyOps detachedShot recovery, rejected clearChannel draft restoration, path-scoped delta undo surviving 413 restore, real SceneSession+UndoStack monotonic order interleaving, area->directional->point 400cd conversion, linked moveShot 409 equivalence vs hand-edit conflict) and real Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-2 (5/5 PASS) + export-413 / I-diamond-413 / interleaved undo-redo regressions (3/3 PASS)."
+          },
+          {
+            "criterionId": "AC-468a46e9d1ac",
+            "status": "verified",
+            "evidence": "Implemented in Viewport.tsx, realtimeGI.ts (retraceMax uniform handle, 0 edits to SSRTraceNode.js), sceneRenderer.ts, render/trace/base.ts (setPaused pausing background BVH pump/sync), SceneObjects.tsx, ModelMesh.tsx, SkinnedModel.tsx & wireframe.ts (GPU-only skinning & oversized GPU wireframe during playback, single posedGeometries rebuild on stop). Verified in real Metal WebGPU Chromium creative-scene-dope-sheet-playback.e2e.mjs AC-3 (5/5 PASS): 1x Xbot 72/72 frames P95 52.5ms settled 431ms; 3x Xbot 72/72 frames P95 54.9ms settled 466ms; 5x Xbot 72/72 frames P95 53.1ms settled 529ms (0 B cache growth, 0 BVH/trace.sync/probes.step, 0 shader recompiles, >=24 distinct bone-matrix fingerprints per character, stop-frame pickRenderedBone hit assertion + exact frame 13/49 pose match); mirror zero-ghost warm=924px -> playing_ghost=0px -> settled_old=0px, settled_new=1229px; oversized wireframe GPU skinning & stop-frame static edge restore + bone pick PASS."
+          },
+          {
+            "criterionId": "AC-b8f266a6990e",
+            "status": "verified",
+            "evidence": "Implemented in keymap.ts, TimelinePanel.tsx (responsive transport bar + OverflowMenu, trackpad/pinch/Safari ref-stable gestures, bottom amber draft banner with same-frame multi-bucket aggregation), StatusBar.tsx (bucketKey-targeted jump & per-frame discard), SceneEditor.tsx (34-36px compact playback bar). Verified by creative-scene-dope-sheet-playback.e2e.mjs AC-4 + 4-width banner layout/keyboard/disabled-reason/contrast regression (2/2 PASS), creative-scene-workspace-shell.e2e.mjs (19/19 PASS), creative-scene.e2e.mjs (11/11 timeline + pose-shots + pose-audit-fixes PASS), full frontend unit tests (1339/1339 PASS), tsc/lint/build PASS, and static rg checks (0 <select>, 0 backdrop-filter, 0 window.prompt/confirm, 0 forbidden term)."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner samson approved scene-dope-sheet-playback after full resolution of all 10 P1 + 5 P2 + 4 acceptance gaps from gpt-6.2-astra review, full frontend unit tests 1339/1339 pass, tsc/lint/build pass, and 49/49 real Chromium E2E pass (including 1/3/5 Xbot Metal WebGPU 72/72 frames, mirror zero-ghost, oversized GPU wireframe, real 409 linked/conflict, and 4-width banner contrast/keyboard), including acceptance of the 7 disclosed thin files outside original mountpoints.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "4acf3fb05836650727947ee5f9ff1261298c71c793325aa094c5a6d304275cbf"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-11-26T04:19:22.690Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

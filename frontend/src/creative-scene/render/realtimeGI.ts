@@ -163,6 +163,9 @@ export type RealtimeGI = {
   aoOn: UniformNode<'float', number>
   /** The reflections' material when they trace, its pipeline watched (SceneGPU.pipelineFailed); null without the layer. */
   traced: object | null
+  /** The world-space reflection cutoff, set to zero during viewport playback. */
+  retraceMax: { value: number } | null
+  retraceMaxDefault: number
   /** The prepass, its velocity read back by the e2e (SceneRenderer.velocityAt). */
   prepass: PassNode
   dispose(): void
@@ -349,7 +352,8 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const seen: N = options.trace ? own(textureOf(composite({ output, base, ambient, envSpec, gi: indirect, ao, contact, reflection: vec3(0), cover: float(1), split, world: probes }))) : output
 
   const reflected = { stochastic: true, diffuseNode: base, metalnessNode: base.a, roughnessNode: normalPacked.a, camera }
-  const reflect: N = own(setupOnce(options.trace ? ssrTrace(seen, depth, normal, { ...reflected, trace: options.trace, rMax: retraceBelow[options.quality] }) : ssr(output, depth, normal, reflected)))
+  const retraceMaxDefault = retraceBelow[options.quality]
+  const reflect: N = own(setupOnce(options.trace ? ssrTrace(seen, depth, normal, { ...reflected, trace: options.trace, rMax: retraceMaxDefault }) : ssr(output, depth, normal, reflected)))
   const specReprojected: N = own(temporalReproject(reflect.getTextureNode(), depth, normalPacked, vel, camera, { mode: 'specular', accumulate: false }))
   const specDenoised: N = own(
     recurrentDenoise(specReprojected, camera, {
@@ -415,6 +419,8 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     aoOn,
     // Our fork's own material (nodes/SSRTraceNode.js), not upstream's API.
     traced: options.trace ? (reflect as unknown as { _ssrMaterial: object })._ssrMaterial : null,
+    retraceMax: options.trace ? (reflect as unknown as { rMax: { value: number } }).rMax : null,
+    retraceMaxDefault,
     prepass,
     dispose() {
       for (const d of disposables) d.dispose()

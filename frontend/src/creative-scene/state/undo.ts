@@ -23,6 +23,7 @@ import type { SceneSession } from './sync.ts'
 
 export type Step = {
   seq: number
+  order: number
   label: string
   /** Units the step changed, without the objects collection. */
   units: string[]
@@ -76,6 +77,10 @@ export class UndoStack {
   private undoSteps: Step[] = []
   private redoSteps: Step[] = []
   private seq = 0
+  private orderSeq = 0
+  private intentOrders = new Map<string, number>()
+  /** In-flight undos begun before a new edit cannot repopulate redo. */
+  private invalidRedo = new Set<string>()
   /** Every revision seen per unit, from reads and from expected revisions. */
   private seen = new Map<string, Set<number>>()
   /** The latest document revision at which a known unit was missing. */
@@ -110,11 +115,15 @@ export class UndoStack {
         read: (doc) => this.observe(doc),
         sending: (intent) => this.sending(intent),
         queued: (intent) => {
-          if (!intent.step) this.deferred = 0
+          if (!intent.step) {
+            this.deferred = 0
+            this.intentOrders.set(intent.id, this.allocateOrder())
+            this.clearRedo()
+          }
+          this.changed()
         },
-        rejected: (intent) => {
-          if (!intent.step) this.deferred = 0
-        },
+        rejected: (intent) => this.removed(intent),
+        cancelled: (intent) => this.removed(intent),
         restored: () => this.clear(),
       })
       const base = this.session.state.base
@@ -155,6 +164,48 @@ export class UndoStack {
 
   get canRedo(): boolean {
     return this.redoSteps.length > 0
+  }
+
+  allocateOrder(): number {
+    return ++this.orderSeq
+  }
+
+  latestUndoOrder(): number | null {
+    let order = this.undoSteps.at(-1)?.order ?? null
+    for (const intent of this.session.state.queue) {
+      const queued = !intent.step && !intent.held ? this.intentOrders.get(intent.id)
+        : intent.step?.kind === 'redo' ? this.inFlight.get(intent.id)?.order : undefined
+      if (queued !== undefined && (order === null || queued > order)) order = queued
+    }
+    return order
+  }
+
+  earliestRedoOrder(): number | null {
+    let order = this.redoSteps.at(-1)?.order ?? null
+    for (const intent of this.session.state.queue) {
+      if (intent.step?.kind !== 'undo' || this.invalidRedo.has(intent.id)) continue
+      const queued = this.inFlight.get(intent.id)?.order
+      if (queued !== undefined && (order === null || queued < order)) order = queued
+    }
+    return order
+  }
+
+  clearRedo() {
+    this.deferred = 0
+    const hadRedo = this.earliestRedoOrder() !== null
+    this.redoSteps = []
+    for (const intent of this.session.state.queue) {
+      if (intent.step?.kind === 'undo') this.invalidRedo.add(intent.id)
+    }
+    if (hadRedo) this.changed()
+  }
+
+  private removed(intent: Intent) {
+    this.intentOrders.delete(intent.id)
+    this.invalidRedo.delete(intent.id)
+    this.inFlight.delete(intent.id)
+    if (!intent.step) this.deferred = 0
+    this.changed()
   }
 
   valid(step: Step): boolean {
@@ -214,21 +265,32 @@ export class UndoStack {
     const pending = this.inFlight.get(intent.id)
     if (pending) {
       this.inFlight.delete(intent.id)
-      if (intent.step?.kind === 'undo') this.redoSteps.push(pending)
-      else this.undoSteps.push(pending)
+      const invalidRedo = this.invalidRedo.delete(intent.id)
+      if (intent.step?.kind === 'undo') {
+        if (!invalidRedo) {
+          this.redoSteps.push(pending)
+          this.redoSteps.sort((a, b) => b.order - a.order)
+        }
+      } else this.rememberUndo(pending)
       this.changed()
       return
     }
     if (intent.step) return
+    const order = this.intentOrders.get(intent.id) ?? this.allocateOrder()
+    this.intentOrders.delete(intent.id)
     const units = changedUnits(intent, before).filter((u) => u !== 'objects')
     const redo = intent.ops.length === 1 && intent.ops[0].op === 'reparent_objects' ? intent.ops[0] : null
     const ops = redo && intent.inverse ? { undo: intent.inverse, redo } : undefined
     // Other hierarchy-only edits cannot be restored per unit; they are not steps.
-    if (!units.length && !ops) return
+    if (!units.length && !ops) {
+      this.changed()
+      return
+    }
     const after = applyIntent(before, intent)
     this.seq++
-    this.undoSteps.push({
+    this.rememberUndo({
       seq: this.seq,
+      order,
       label: intent.label,
       units,
       before: String(r - 1),
@@ -237,8 +299,12 @@ export class UndoStack {
       redoPatch: patchFor(before, after, units),
       ...(ops ? { ops } : {}),
     })
-    this.redoSteps = []
     this.changed()
+  }
+
+  private rememberUndo(step: Step) {
+    this.undoSteps.push(step)
+    this.undoSteps.sort((a, b) => a.order - b.order)
   }
 
   private clear() {
@@ -257,11 +323,15 @@ export class UndoStack {
   undo(): UndoResult {
     this.notice = ''
     const unsent = this.unsentEdit()
-    if (unsent) {
+    if (unsent && this.intentOrders.get(unsent.id) === this.latestUndoOrder()) {
       if (this.session.cancel(unsent.id)) {
         this.changed()
         return 'cancelled'
       }
+    }
+    if (this.session.state.queue.some((intent) => intent.step?.kind === 'redo' && this.inFlight.get(intent.id)?.order === this.latestUndoOrder())) {
+      this.say('正在保存，保存后可撤销')
+      return 'busy'
     }
     if (this.busy()) {
       this.deferred++
@@ -288,6 +358,11 @@ export class UndoStack {
 
   redo(): UndoResult {
     this.notice = ''
+    const order = this.earliestRedoOrder()
+    if (order !== null && order !== this.redoSteps.at(-1)?.order) {
+      this.say('正在保存，保存后可重做')
+      return 'busy'
+    }
     while (this.redoSteps.length) {
       const step = this.redoSteps.pop()!
       if (!this.valid(step)) {

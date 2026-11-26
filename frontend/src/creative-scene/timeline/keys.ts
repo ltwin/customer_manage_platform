@@ -46,8 +46,14 @@ import {
   type PathValues,
 } from "./evaluate.ts";
 import {
+  applyOps,
   completeKeyValue,
+  contentKeys,
+  placementKeys,
+  unitChannels,
+  sceneUnitChannels,
   convertedIntensity,
+  emittingArea,
   mergeLight,
   objectOfUnit,
   sameValue,
@@ -187,18 +193,18 @@ export type ShotEdit = {
   entries: ShotEntry[];
 };
 
-const defaultInterp = (sample: Sample): KeyInterp => sample === "discrete" ? "constant" : "linear";
+const interpAt = (sample: Sample, keys: readonly Key[], frame: number): KeyInterp =>
+  sample === "discrete" ? "constant" : (keys.find((k) => k.frame === frame)?.interp ?? "linear");
 
 export function isolateShotKeys(track: Track, markers: readonly Marker[], frame: number, value: unknown): Key[] {
   const before = new Map<number, unknown>();
   for (const m of markers) {
     if (m.frame !== frame) before.set(m.frame, sampleKeys(track.sample, track.keys, m.frame) ?? track.base);
   }
-  const interp = defaultInterp(track.sample);
   const bone = !!bonePath(track.path);
   // Simulate stored keys and send raw values so bone keys are completed once.
   const stored = (key: Key): Key => ({ ...key, value: completeKeyValue(key.value, track.sample, bone) });
-  const target = { frame, value, interp };
+  const target = { frame, value, interp: interpAt(track.sample, track.keys, frame) };
   const writes: Key[] = [target];
   let after = upsertKey(track.keys, stored(target));
   for (const _ of markers) {
@@ -206,7 +212,7 @@ export function isolateShotKeys(track: Track, markers: readonly Marker[], frame:
     for (const [at, want] of before) {
       const now = sampleKeys(track.sample, after, at);
       if (!sameValue(now, want)) {
-        const anchor = { frame: at, value: want, interp };
+        const anchor = { frame: at, value: want, interp: interpAt(track.sample, track.keys, at) };
         after = upsertKey(after, stored(anchor));
         writes.push(anchor);
         // A stored bone key can round the original sample. Anchor that frame only once.
@@ -222,11 +228,11 @@ function upsertKey(keys: readonly Key[], key: Key): Key[] {
   return [...keys.filter((k) => k.frame !== key.frame), key].sort((a, b) => a.frame - b.frame);
 }
 
-function keysFor(scene: Scene, frame: number, sample: Sample, keys: readonly Key[], w: KeyWrite, shot?: Marker): Patch["set"] {
+function keysFor(scene: Scene, frame: number, sample: Sample, keys: readonly Key[], w: KeyWrite, shot?: Marker, preserveFirstSamples = false): Patch["set"] {
   const track = { path: w.path, keys, sample, base: w.before };
-  const set = shot
+  const set = shot || (preserveFirstSamples && !keys.length)
     ? isolateShotKeys(track, scene.timeline.markers, frame, w.value)
-    : [{ frame, value: w.value, interp: defaultInterp(sample) }];
+    : [{ frame, value: w.value, interp: interpAt(sample, keys, frame) }];
   return set.map((k) => ({ path: w.path, ...k }));
 }
 
@@ -238,7 +244,7 @@ function animationSet(previous: AnimationPatch | undefined, set: Patch["set"], s
   };
 }
 
-function keyObject(scene: Scene, o: SceneObject, frame: number, writes: readonly KeyWrite[], shot?: Marker): ObjectUpdate | undefined {
+function keyObject(scene: Scene, o: SceneObject, frame: number, writes: readonly KeyWrite[], shot?: Marker, preserveFirstSamples = false): ObjectUpdate | undefined {
   let base = o;
   const set: Patch["set"] = [];
   for (const w of writes) {
@@ -247,7 +253,7 @@ function keyObject(scene: Scene, o: SceneObject, frame: number, writes: readonly
     const keys = o.animation?.[w.path]?.keys ?? [];
     if (!keys.length && !sameValue(w.before, baseValue(o, w.path)))
       base = withBaseValue(base, w.path, w.before);
-    set.push(...keysFor(scene, frame, spec.sample, keys, w, shot));
+    set.push(...keysFor(scene, frame, spec.sample, keys, w, shot, preserveFirstSamples));
   }
   if (set.length) return { object_id: o.id, ...baseFields(o, base), animation: animationSet(undefined, set, shot) };
 }
@@ -297,6 +303,30 @@ export function moveShot(scene: Scene, id: string, frame: number, linkKeys = tru
       patch.set.push({ path, frame, value: k.value, interp: k.interp });
     }) : []),
   ];
+}
+
+/** Compare the entire unit against the same projection as a linked shot move. */
+export function unitChangedOnlyByShotMove(prevScene: Scene, nextScene: Scene, unit: string, oldFrame: number, newFrame: number): boolean {
+  const marker = prevScene.timeline.markers.find((shot) => shot.frame === oldFrame);
+  if (!marker || oldFrame === newFrame) return false;
+  const projected = applyOps({ scene: prevScene, title: "" }, moveShot(prevScene, marker.id, newFrame, true)).scene;
+  if (unit === "environment" || unit === "render") {
+    const original = sceneUnitChannels(prevScene, unit);
+    const moved = sceneUnitChannels(projected, unit);
+    return !sameValue(original, moved) && sameValue(projected[unit], nextScene[unit]) &&
+      sameValue(moved, sceneUnitChannels(nextScene, unit));
+  }
+  const target = objectOfUnit(unit);
+  if (!target) return false;
+  const original = prevScene.objects.find((o) => o.id === target.id);
+  const before = projected.objects.find((o) => o.id === target.id);
+  const after = nextScene.objects.find((o) => o.id === target.id);
+  if (!original || !before || !after) return false;
+  const fields = target.content ? contentKeys : placementKeys;
+  const moved = unitChannels(before, target.content);
+  return !sameValue(unitChannels(original, target.content), moved) &&
+    fields.every((field) => sameValue(before[field], after[field])) &&
+    sameValue(moved, unitChannels(after, target.content));
 }
 
 export function removeShot(scene: Scene, id: string): SceneOperation[] {
@@ -409,6 +439,8 @@ function without(
   const { [id]: _, ...rest } = values;
   return Object.keys(left).length ? { ...rest, [id]: left } : rest;
 }
+
+export { withValue as withDraftValue, without as withoutDraftPaths };
 
 /** The bone values u's pose writes, by path: a null bone back at rest. */
 function poseWrites(u: ObjectUpdate): Map<string, number[]> {
@@ -527,6 +559,19 @@ const writesPath = (animation: AnimationPatch | undefined, path: string) =>
   animation?.delete?.some((key) => key.path === path) ||
   animation?.set?.some((key) => key.path === path);
 
+type Light = NonNullable<SceneObject["light"]>;
+
+export function canReliablyConvertLightIntensity(
+  prevLight: Light, nextLight: Light, beforeScale: number, afterScale: number,
+): boolean {
+  if (prevLight.type === nextLight.type) return true;
+  const punctual = (type: Light["type"]) => type === "point" || type === "spot";
+  if (punctual(prevLight.type) && punctual(nextLight.type)) return true;
+  const area = prevLight.type === "area" && punctual(nextLight.type) ? emittingArea(prevLight, beforeScale)
+    : nextLight.type === "area" && punctual(prevLight.type) ? emittingArea(nextLight, afterScale) : 0;
+  return area > 0 && Number.isFinite(area);
+}
+
 /** Route property edits against the stored scene and the values shown at the current frame. */
 export function routeEdit(scene: Scene, ops: readonly WireOp[], t: TimelineEdit): Routed {
   const byID = new Map(scene.objects.map((o) => [o.id, o]));
@@ -605,10 +650,14 @@ export function routeEdit(scene: Scene, ops: readonly WireOp[], t: TimelineEdit)
             if (same(u.light.intensity, shownIntensity))
               next = { ...next, light: { ...u.light, intensity: targetLight.intensity } };
           }
-          const draft = unkeyed[o.id]?.[path];
-          if (typeof draft === "number") unkeyed = withValue(unkeyed, o.id, path, convert(draft));
-          const previous = baseline[o.id]?.[path];
-          if (typeof previous === "number") baseline = withValue(baseline, o.id, path, convert(previous));
+          if (canReliablyConvertLightIntensity(beforeLight, targetLight, beforeScale, afterScale)) {
+            const draft = unkeyed[o.id]?.[path];
+            if (typeof draft === "number") unkeyed = withValue(unkeyed, o.id, path, convert(draft));
+            const previous = baseline[o.id]?.[path];
+            if (typeof previous === "number") baseline = withValue(baseline, o.id, path, convert(previous));
+          } else {
+            baseline = without(baseline, o.id, [path]);
+          }
         }
         // Whole property updates can echo values evaluated from a channel.
         const echoes = [...(u.transform ? transformPaths : []), ...poseWrites(u).keys()];
@@ -698,32 +747,66 @@ export function insertKeys(
   ids: readonly string[],
   t: Omit<TimelineEdit, "autoKey">,
   paths?: readonly string[],
+  freeFrame = false,
+): Routed & { adopted: boolean } {
+  const targets = [...new Set(ids)].map((id): [string, readonly string[]] => {
+    if (paths) return [id, paths];
+    const changed = editPaths(id, t.unkeyed, t.baseline);
+    return [id, changed.length ? changed : id === SCENE_TARGET ? sceneChannelPaths(scene) : transformPaths];
+  });
+  return recordKeyTargets(scene, targets, t, freeFrame ? undefined : scene.timeline.markers.find((m) => m.frame === t.frame));
+}
+
+/** Record only the explicitly requested paths, at an anchored shot or a free frame. */
+export function insertKeyTargets(
+  scene: Scene,
+  targets: Readonly<Record<string, readonly string[]>>,
+  t: Omit<TimelineEdit, "autoKey"> & { markerID?: string | null; freeFrame?: boolean },
+): Routed & { adopted: boolean } {
+  let shot: Marker | undefined;
+  if (t.freeFrame || t.markerID === null) {
+    shot = undefined;
+  } else if (typeof t.markerID === "string") {
+    shot = scene.timeline.markers.find((m) => m.id === t.markerID);
+    if (!shot) return { ops: [], unkeyed: t.unkeyed, baseline: t.baseline, adopted: false };
+  } else {
+    shot = scene.timeline.markers.find((m) => m.frame === t.frame);
+  }
+  return recordKeyTargets(scene, Object.entries(targets), t, shot, t.freeFrame);
+}
+
+function recordKeyTargets(
+  scene: Scene,
+  targets: readonly [string, readonly string[]][],
+  t: Omit<TimelineEdit, "autoKey">,
+  shot: Marker | undefined,
+  preserveFirstSamples = false,
 ): Routed & { adopted: boolean } {
   let { unkeyed, baseline } = t;
   let adopted = false;
   const items: ObjectUpdate[] = [];
   const settings: SceneSetting[] = [];
   const entries: ShotEntry[] = [];
-  const shot = scene.timeline.markers.find((m) => m.frame === t.frame);
-  const others = !!shot && scene.timeline.markers.some((m) => m.frame !== t.frame);
+  const frame = shot?.frame ?? t.frame;
+  const others = !!shot && scene.timeline.markers.some((m) => m.frame !== frame);
 
   const record = (id: string, track: Track, value: unknown, object?: SceneObject): ShotEntry => {
-    const before = baseline[id]?.[track.path];
+    const before = preserveFirstSamples && !track.keys.length ? track.base : baseline[id]?.[track.path];
     if (!track.keys.length && before === undefined && others) adopted = true;
     const entry = shotEntry(id, { path: track.path, value, before: before ?? track.base }, object);
     if (shot) entries.push(entry);
     return entry;
   };
-  for (const id of new Set(ids)) {
-    const changed = editPaths(id, unkeyed, baseline);
+  for (const [id, paths] of targets) {
+    const requested = new Set(paths);
     const keyed: string[] = [];
     if (id === SCENE_TARGET) {
       let base = scene;
-      const shown = shownAt(scene, t.frame, unkeyed);
+      const shown = shownAt(scene, frame, unkeyed);
       let render: Partial<Scene["render"]> = {};
       for (const unit of sceneUnits) {
         const set: Patch["set"] = [];
-        for (const path of new Set(paths ?? (changed.length ? changed : sceneChannelPaths(scene)))) {
+        for (const path of requested) {
           const spec = sceneChannelOf(path, scene);
           if (spec?.unit !== unit) continue;
           const keys = scene.animation?.[path]?.keys ?? [];
@@ -731,7 +814,7 @@ export function insertKeys(
           if (value === undefined) continue;
           const track = { path, keys, base: sceneBaseValue(scene, path), sample: spec.sample };
           const entry = record(id, track, value);
-          set.push(...keysFor(scene, t.frame, spec.sample, keys, entry, shot));
+          set.push(...keysFor(scene, frame, spec.sample, keys, entry, shot, preserveFirstSamples));
           if (!keys.length && !sameValue(entry.before, track.base)) {
             base = withSceneBaseValue(base, path, entry.before);
             if (unit === "render") render = { ...render, ...renderField(base, path) };
@@ -749,9 +832,9 @@ export function insertKeys(
     } else {
       const o = scene.objects.find((x) => x.id === id);
       if (!o) continue;
-      const shown = withUnkeyed(evaluateObject(o, t.frame), unkeyed[id]);
+      const shown = withUnkeyed(evaluateObject(o, frame), unkeyed[id]);
       const writes: KeyWrite[] = [];
-      for (const path of new Set(paths ?? (changed.length ? changed : transformPaths))) {
+      for (const path of requested) {
         const spec = objectSpec(o, path);
         const value = baseValue(shown, path);
         if (!spec || value === undefined) continue;
@@ -760,7 +843,7 @@ export function insertKeys(
         }, value, o));
         keyed.push(path);
       }
-      const item = keyObject(scene, o, t.frame, writes, shot);
+      const item = keyObject(scene, o, frame, writes, shot, preserveFirstSamples);
       if (item) items.push(item);
     }
     unkeyed = without(unkeyed, id, keyed);
@@ -916,6 +999,8 @@ export function pruneEdits(
   scene: Scene,
   unkeyed: PathValues,
   baseline: PathValues,
+  preserveUnkeyedWithoutKeys = false,
+  canKeyBone?: (object: SceneObject, bone: string) => boolean,
 ): { unkeyed: PathValues; baseline: PathValues } {
   const byID = new Map(scene.objects.map((o) => [o.id, o]));
   const prune = (values: PathValues, isBaseline: boolean) => {
@@ -926,9 +1011,11 @@ export function pruneEdits(
       const drop = Object.entries(paths).filter(([path, value]) => {
         const spec = id === SCENE_TARGET ? sceneChannelOf(path, scene) : o && objectSpec(o, path);
         if (!spec) return true;
+        const bone = o && bonePath(path);
+        if (o && bone && canKeyBone && !canKeyBone(o, bone.key)) return true;
         const keyed = !!animation?.[path];
         const base = o ? baseValue(o, path) : sceneBaseValue(scene, path);
-        return isBaseline ? keyed || same(base, value) : !keyed;
+        return isBaseline ? keyed || same(base, value) : !keyed && !preserveUnkeyedWithoutKeys;
       }).map(([path]) => path);
       if (drop.length) out = without(out, id, drop);
     }

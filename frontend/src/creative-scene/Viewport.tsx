@@ -202,6 +202,7 @@ export function Viewport(props: ViewportProps) {
   const faceEdit = useStore(props.ui, (s) => s.faceEdit)
   const showOverlays = useStore(props.ui, (s) => s.showOverlays)
   const poseMode = useStore(props.ui, (s) => s.poseMode)
+  const playing = useStore(props.ui, (s) => s.playing)
   // Face edit and pose mode work inside one object: no object outline, no gizmo.
   const inside = !!faceEdit || !!poseMode
   const selected = useMemo(() => new Set(selection.selected), [selection.selected])
@@ -332,6 +333,7 @@ export function Viewport(props: ViewportProps) {
             placeholders={props.placeholders}
             helpers={showOverlays}
             interactive={!props.readOnly}
+            playing={playing}
             warmLights
             through={cameraView}
             display={display}
@@ -344,7 +346,7 @@ export function Viewport(props: ViewportProps) {
           <CameraViewRig scene={props.scene} ui={props.ui} />
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
           {showOverlays && poseMode && <BoneOverlay objectID={poseMode.objectID} selected={poseMode.selected} keyState={props.boneKeyState ?? noKeyState} />}
-          {showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
+          {!playing && showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
             <Gizmo tool={tool} scene={props.scene} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
           {showOverlays && <AxisGizmo />}
@@ -1304,6 +1306,7 @@ function frameBox(size: Size, aspect: number) {
 function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
   const wire = display === 'wireframe'
   const ortho = useStore(ui, (s) => s.ortho)
+  const playing = useStore(ui, (s) => s.playing)
   const engine = effectiveEngine(engineOf(scene.render), display, !ortho)
   const { gl, scene: three, camera, invalidate } = useThree()
   const screenshot = useRef<FrameCapture | null>(null)
@@ -1355,10 +1358,11 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
   useEffect(() => {
     drawn.current.changed = true
     invalidate()
-  }, [scene, lensKey, wire, lit, viewerKey, engine, invalidate])
+  }, [scene, lensKey, wire, lit, viewerKey, engine, playing, invalidate])
   useFrame((state) => {
     const r = renderer.current
     if (!r) return
+    const isPlaying = ui.getState().playing
     // R3F's own: the renderer's is set to what the last frame drew at.
     const ratio = state.viewport.dpr
     const box = lens && !wire && frameBox(state.size, lens.aspect)
@@ -1387,6 +1391,7 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
       wireframe: wire,
       engine,
       quality: 'interactive',
+      playing: isPlaying,
       transparent: lit && scene.render.transparent_background === true,
     }
     if (r.render(state.camera, frame)) screenshot.current?.afterFrame(state.gl.domElement)
@@ -1452,7 +1457,7 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
         return hitCheck(gpu.renderer, state.scene, state.camera as PerspectiveCamera, handle, base.slots, width, turn)
       }
     }
-    if (d.count < r.settleFrames(engine) && !gpuTestHooks.viewportHold) {
+    if (!isPlaying && d.count < r.settleFrames(engine) && !gpuTestHooks.viewportHold) {
       d.asked = true
       state.invalidate()
     }

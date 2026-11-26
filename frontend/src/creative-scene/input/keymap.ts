@@ -65,6 +65,9 @@ export type Action =
   | 'select-less'
   | 'insert-keyframe'
   | 'delete-keyframe'
+  | 'toggle-playback'
+  | 'prev-frame'
+  | 'next-frame'
   | 'pose-copy'
   | 'pose-paste'
   | 'pose-paste-mirror'
@@ -159,9 +162,11 @@ export const bindings: readonly Binding[] = [
   { codes: ['KeyL'], mods: { mod: true }, contexts: faceEdit, action: 'select-linked', label: '选择相连（选区所在的整个部分）', group: '面编辑' },
   { codes: ['NumpadAdd'], mods: { mod: true }, contexts: faceEdit, action: 'select-more', label: '扩展选区（相邻面片）', group: '面编辑' },
   { codes: ['NumpadSubtract'], mods: { mod: true }, contexts: faceEdit, action: 'select-less', label: '缩减选区（边缘面片）', group: '面编辑' },
-  // Blender's I and Alt+I; a shot's keys only go with 「清除动画」 (P8).
   { codes: ['KeyI'], contexts: idle, action: 'insert-keyframe', label: '插入关键帧（选中物件在当前帧）', group: '时间线' },
-  { codes: ['KeyI'], mods: { alt: true }, contexts: idle, action: 'delete-keyframe', label: '删除当前帧的关键帧（分镜帧上用「清除动画」）', group: '时间线' },
+  { codes: ['KeyI'], mods: { alt: true }, contexts: idle, action: 'delete-keyframe', label: '删除当前帧的关键帧', group: '时间线' },
+  { codes: ['Space'], contexts: modes, action: 'toggle-playback', label: '播放 / 暂停', group: '时间线' },
+  { codes: ['ArrowLeft'], contexts: modes, action: 'prev-frame', label: '上一帧', group: '时间线' },
+  { codes: ['ArrowRight'], contexts: modes, action: 'next-frame', label: '下一帧', group: '时间线' },
   { codes: ['KeyX'], contexts: modal, action: 'axis-x', label: '锁定 X 轴', group: '变换' },
   { codes: ['KeyY'], contexts: modal, action: 'axis-y', label: '锁定 Y 轴', group: '变换' },
   { codes: ['KeyZ'], contexts: modal, action: 'axis-z', label: '锁定 Z 轴', group: '变换' },
@@ -194,6 +199,14 @@ export const gestures: readonly Gesture[] = [
   { keys: '左键单击', label: '选中骨骼（12 px 以内最近的一根）', group: '姿态模式' },
   { keys: 'Shift + 单击', label: '加选 / 设为活动 / 取消骨骼', group: '姿态模式' },
   { keys: '左键拖动', label: '框选看得见的面片（Shift 加选，Ctrl 减选）', group: '面编辑' },
+  { keys: '触控板双指滑动 / 捏合', label: '滚动 / 以指针为中心缩放时间线', group: '时间线' },
+  { keys: '单击 / Shift + 单击', label: '选中 / 加选或取消关键帧', group: '时间线' },
+  { keys: '拖动空白处', label: '框选关键帧', group: '时间线' },
+  { keys: '拖动关键帧 / G', label: '移动选中的关键帧', group: '时间线' },
+  { keys: 'Shift + D', label: '复制选中的关键帧', group: '时间线' },
+  { keys: 'X / Delete', label: '删除选中的关键帧', group: '时间线' },
+  { keys: 'T / 右键', label: '设置关键帧插值', group: '时间线' },
+  { keys: 'A / Alt + A', label: '全选 / 取消全选关键帧', group: '时间线' },
 ]
 
 export type KeyLike = {
@@ -240,9 +253,33 @@ export function matches(e: KeyLike, b: Binding, mac: boolean): boolean {
   )
 }
 
+const nativeSpaceRoles = ['checkbox', 'radio', 'switch', 'tab', 'menuitem', 'option', 'combobox']
+const nativeSpaceSelector = [
+  'button:not([data-playback-toggle])', 'a[href]', 'summary', '[role="button"]:not([data-playback-toggle])',
+  ...nativeSpaceRoles.map((role) => `[role="${role}"]`),
+].join(', ')
+
+export function isNativeSpaceControl(target: unknown): boolean {
+  const element = target as {
+    closest?: (selector: string) => unknown
+    tagName?: string
+    role?: string | null
+    getAttribute?: (name: string) => string | null | undefined
+    dataset?: { playbackToggle?: string }
+  } | null | undefined
+  if (element?.closest?.(nativeSpaceSelector)) return true
+  const tag = element?.tagName?.toLowerCase()
+  const role = element?.role ?? element?.getAttribute?.('role')
+  const toggle = element?.dataset?.playbackToggle !== undefined || element?.getAttribute?.('data-playback-toggle') != null
+  if ((tag === 'button' || role === 'button') && !toggle) return true
+  if (tag === 'summary' || (tag === 'a' && element?.getAttribute?.('href') != null)) return true
+  return nativeSpaceRoles.includes(role ?? '')
+}
+
 export function lookup(e: KeyLike, context: Context, mac: boolean): Binding | null {
   if (typing(e)) return null
-  return bindings.find((b) => b.contexts.includes(context) && matches(e, b, mac)) ?? null
+  const binding = bindings.find((b) => b.contexts.includes(context) && matches(e, b, mac))
+  return binding?.action === 'toggle-playback' && isNativeSpaceControl(e.target) ? null : binding ?? null
 }
 
 export type KeyEventLike = KeyLike & { preventDefault(): void; stopPropagation(): void }
@@ -271,16 +308,18 @@ export function handleKey(
 }
 
 /**
- * Esc closes the innermost thing: a modal transform, then a menu, then a
- * history preview, then the selection. It never closes the editor.
+ * Esc cancels a transform, stops playback, closes a menu, exits history
+ * preview, or clears selection, in that order.
  */
-export function escapeTarget(s: { modal: boolean; menu: boolean; preview: boolean; selection: boolean }):
+export function escapeTarget(s: { modal: boolean; playing?: boolean; menu: boolean; preview: boolean; selection: boolean }):
   | 'cancel-modal'
+  | 'stop-playback'
   | 'close-menu'
   | 'exit-preview'
   | 'deselect'
   | 'none' {
   if (s.modal) return 'cancel-modal'
+  if (s.playing) return 'stop-playback'
   if (s.menu) return 'close-menu'
   if (s.preview) return 'exit-preview'
   if (s.selection) return 'deselect'
@@ -294,6 +333,8 @@ const keyNames: Record<string, string> = {
   Slash: '/',
   Escape: 'Esc',
   Space: '空格',
+  ArrowLeft: '←',
+  ArrowRight: '→',
   NumpadEnter: 'Enter',
   NumpadAdd: '小键盘 +',
   NumpadSubtract: '小键盘 −',
