@@ -1,6 +1,6 @@
 {
   "uid": "17f9cae2-d8d6-4194-a5e8-06f0e5d71221",
-  "revision": 8,
+  "revision": 9,
   "id": "scene-mode-context-ux",
   "kind": "feature",
   "assurance": "governed",
@@ -25,7 +25,21 @@
   },
   "state": "closed",
   "createdAt": "2026-11-26T07:34:25.847Z",
-  "updatedAt": "2026-11-26T15:36:47.607Z",
+  "updatedAt": "2026-11-26T16:16:22.120Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-11-26T16:16:22.006Z",
+    "summary": "Merged feature/scene-mode-context-ux (64c372e0) into develop as 201ac9df via --no-ff; make check-merge 100% green.",
+    "method": "manual",
+    "limitations": "lti project config has no automated checks configured; integration verified via make check-merge (frontend build/lint/generate-check/1371 unit tests + full Go suite incl. httpapi 35.8s & planshare 7.1s, test-ops skipped as scripts/deploy/Dockerfile unchanged), plus 96/96 real Chromium E2E and 4x 1440x900 visual QA screenshots on feature branch. Real-backend unmocked AC-8 Owner walkthrough remains scoped to Epic lti epic verify.",
+    "sourceCommit": "64c372e0cfe78ff03c73599d12df4f898aaa2cfc",
+    "targetCommit": "201ac9dfb491e4e0adc9be3299aab5ee3ce686bf",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "248c4ad91fff95499d6a6c967880f770b1181242b0658904a3b1a65e05637502"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "broad-impact"
