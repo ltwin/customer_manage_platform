@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { MathUtils } from 'three'
 import { useStore } from 'zustand'
 import type { components } from '../../api/schema'
@@ -56,12 +56,13 @@ export type FaceSlots = {
   selected: number
   /** Slots 「+」 made, not saved until faces are assigned to them. */
   added: readonly string[]
-  /** Other instances of the same model: assigning asks whether they change too. */
-  shared: number
-  assign(slot: string, applyToAll: boolean): void
+  assign(slot: string): void
+  confirmation?: { slot: string; card: ReactNode }
   select(slot: string): void
   deselect(slot: string): void
   add(): void
+  addDisabled: boolean
+  addReason?: string
 }
 
 /** Material assets on the slots (C5c1 design「材质资产的存入与使用」). */
@@ -134,7 +135,6 @@ export function MaterialSlots({ object, model, objects, selected, models, images
   const [open, setOpen] = useState<string | null>(slots.length === 1 ? slots[0].slot : null)
   const [notice, setNotice] = useState('')
   /** A shared model's slot waiting for 「只改这个 / 所有实例」. */
-  const [asking, setAsking] = useState<string | null>(null)
   /** The slot 「材质资产…」 is choosing for. */
   const [choosing, setChoosing] = useState<string | null>(null)
   /** The slot a dragged material is over. */
@@ -193,17 +193,12 @@ export function MaterialSlots({ object, model, objects, selected, models, images
   /** A material asset's slot, copied onto this slot (and the selection's slots of the same name). */
   const applyMaterial = (slot: string, title: string, m: MaterialSlot) => edit(slot, `用材质「${title}」（「${name}」${slot}）`, () => structuredClone(m))
   const dropping = !readOnly && !!library?.dragging
-  const assign = (slot: string) => {
-    if (!faces) return
-    if (faces.shared > 0) return setAsking(slot)
-    faces.assign(slot, false)
-  }
   /** 指定 / 选择 / 取消选择 on a slot, and the shared model's question. */
   const faceTools = (slot: string, saved: boolean) =>
     faces && (
       <>
         <div className="cc-scene-slot-tools" aria-label={`${slot} 的面`}>
-          <button type="button" className="btn" disabled={readOnly || !faces.selected} title="把选中的面指定到这个槽位" onClick={() => assign(slot)}>
+          <button type="button" className="btn" disabled={readOnly || !faces.selected} title="把选中的面指定到这个槽位" onClick={() => faces.assign(slot)}>
             指定
           </button>
           {saved && (
@@ -217,17 +212,7 @@ export function MaterialSlots({ object, model, objects, selected, models, images
             </>
           )}
         </div>
-        {asking === slot && (
-          <div className="cc-scene-shared" role="group" aria-label="共用模型">
-            <span>与 {faces.shared} 个实例共用</span>
-            <button type="button" className="btn" disabled={readOnly} onClick={() => (setAsking(null), faces.assign(slot, false))}>
-              只改这个
-            </button>
-            <button type="button" className="btn" disabled={readOnly} onClick={() => (setAsking(null), faces.assign(slot, true))}>
-              所有实例
-            </button>
-          </div>
-        )}
+        {faces.confirmation?.slot === slot && faces.confirmation.card}
       </>
     )
   return (
@@ -445,7 +430,8 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         </div>
       ))}
       {faces && (
-        <button type="button" className="btn" disabled={readOnly} title="新建一个槽位，再把选中的面指定过去" onClick={faces.add}>
+        <button type="button" className="btn" disabled={readOnly || faces.addDisabled}
+          title={faces.addReason ?? '新建一个槽位，再把选中的面指定过去'} onClick={faces.add}>
           + 新槽位
         </button>
       )}
@@ -461,5 +447,23 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         />
       )}
     </fieldset>
+  )
+}
+
+
+/** The same confirmation is rendered next to the surface that requested the assignment. */
+export function FaceAssignmentCard({ slot, shared, onAssign, onCancel }: {
+  slot: string; shared: number; onAssign: (all: boolean) => void; onCancel: () => void
+}) {
+  return (
+    <div className="cc-scene-shared cc-scene-face-assignment" role="group" aria-label="共用模型">
+      <strong>指定到 {slot}</strong>
+      <span>与 {shared} 个实例共用</span>
+      <div className="cc-scene-slot-tools">
+        <button type="button" className="btn" onClick={() => onAssign(false)}>只改这个</button>
+        <button type="button" className="btn" onClick={() => onAssign(true)}>所有实例</button>
+        <button type="button" className="btn" autoFocus onClick={onCancel}>取消</button>
+      </div>
+    </div>
   )
 }

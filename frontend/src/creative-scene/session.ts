@@ -31,7 +31,9 @@ function transportFor(account: string | null): Transport {
 export function openScene(documentID: string): SceneSession {
   return sessionFor(documentID, () => {
     const session = new SceneSession(documentID, transportFor(currentAccount()), browserClock)
-    session.onDispose.push(onCanvasInvalidate(() => session.invalidate()))
+    session.onDispose.push(onCanvasInvalidate((event) => {
+      if (event?.sceneAlreadyInvalidated !== documentID) session.invalidate()
+    }))
     // Baked models stay drawable under their real IDs once a receipt names them.
     session.onDispose.push(modelCache.follow(session))
     void session.start()

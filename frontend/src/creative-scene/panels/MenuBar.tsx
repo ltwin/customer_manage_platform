@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { OverflowMenu } from '../components/OverflowMenu.tsx'
+import type { Mode } from '../modes/modes.ts'
 import type { MenuKind } from '../state/sceneStore.ts'
 import { ToolbarOverflow, type ToolbarProps } from './Toolbar.tsx'
 
@@ -7,17 +8,23 @@ const menus: { menu: MenuKind; label: string }[] = [
   { menu: 'add', label: '添加' },
   { menu: 'select', label: '选择' },
   { menu: 'object', label: '物件' },
+  { menu: 'pose', label: '姿态' },
+  { menu: 'face', label: '面' },
   { menu: 'view', label: '视图' },
 ]
 
-export function MenuBar({ onOpen, disabled, compact, toolbar }: {
+export function MenuBar({ mode, onOpen, disabled, compact, toolbar }: {
+  mode: Mode
   onOpen: (menu: MenuKind, x: number, y: number) => void
   disabled: (menu: MenuKind) => boolean
   compact?: boolean
   toolbar?: ToolbarProps
 }) {
   const overflow = useRef<HTMLSpanElement>(null)
-  const secondary = compact ? menus.filter(({ menu }) => menu === 'select' || menu === 'object') : []
+  const current = menus.filter(({ menu }) => menu === 'select' || menu === 'view' ||
+    (mode === 'object' && (menu === 'add' || menu === 'object')) ||
+    (mode === 'pose' && menu === 'pose') || (mode === 'edit' && menu === 'face'))
+  const secondary = compact ? current.filter(({ menu }) => menu !== 'add' && menu !== 'view') : []
   const secondaryItems = secondary.map(({ menu, label }) => ({
     label,
     disabled: disabled(menu),
@@ -28,7 +35,7 @@ export function MenuBar({ onOpen, disabled, compact, toolbar }: {
   }))
   return (
     <nav className={`cc-scene-menubar${compact ? ' is-compact' : ''}`} aria-label="场景菜单">
-      {menus.filter((item) => !secondary.includes(item)).map(({ menu, label }) => (
+      {current.filter((item) => !secondary.includes(item)).map(({ menu, label }) => (
         <button
           key={menu}
           disabled={disabled(menu)}

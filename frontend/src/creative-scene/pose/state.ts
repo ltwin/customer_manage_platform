@@ -1,3 +1,6 @@
+import type { Posable } from '../rig/pose.ts'
+import { ikChains } from './ik.ts'
+import { bonesOf } from './pick.ts'
 import { poseChannel } from '../timeline/channels.ts'
 
 // Pose mode (scene-pose-mode design「编辑器状态」): one model instance's
@@ -107,4 +110,40 @@ export function keyPaths(pm: PoseMode, pending: (path: string) => boolean): stri
       if (pending(path) && !out.includes(path)) out.push(path)
     }
   return out
+}
+
+/** Inversion keeps the active bone last whenever it is still eligible. */
+export function invertBones(pm: PoseMode, editableKeys: readonly string[]): PoseMode {
+  const selected = new Set(pm.selected)
+  return { ...pm, selected: selectAllBones(pm.selected, editableKeys.filter((key) => !selected.has(key))) }
+}
+
+export type PoseCapabilities = {
+  hasEditableBones: boolean
+  canIK: boolean
+  canHips: boolean
+  canMirror: boolean
+  ikReason?: string
+  hipsReason?: string
+  mirrorReason?: string
+}
+
+export function canIKFor(posable: Posable | undefined, end: string): boolean {
+  const chain = ikChains[end]
+  return !!posable?.prepared && !!chain && !!posable.mapping[end] && chain.every((key) => !!posable.mapping[key])
+}
+
+export function poseCapabilities(posable: Posable | undefined, hasCompatibleClipboard: boolean): PoseCapabilities {
+  const canIK = Object.keys(ikChains).some((end) => canIKFor(posable, end))
+  const canHips = !!posable?.prepared && !!posable.mapping.hips
+  const canMirror = !!posable?.prepared && hasCompatibleClipboard
+  return {
+    hasEditableBones: !!posable && bonesOf(posable).length > 0,
+    canIK,
+    canHips,
+    canMirror,
+    ikReason: canIK ? undefined : '当前骨架缺少完整肢体 IK 链',
+    hipsReason: canHips ? undefined : '当前骨架没有可编辑的标准骨盆',
+    mirrorReason: canMirror ? undefined : posable?.prepared ? '剪贴板暂无可镜像姿态' : '镜像粘贴需要标准人形骨架',
+  }
 }

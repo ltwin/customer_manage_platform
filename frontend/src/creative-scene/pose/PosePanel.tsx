@@ -1,114 +1,165 @@
-import type { MouseEvent } from 'react'
-import { Euler, MathUtils, Quaternion } from 'three'
+import { useRef } from 'react'
 import type { SceneObject } from '../api.ts'
-import { KeyDiamond } from '../components/KeyDiamond.tsx'
-import type { KeyState } from '../timeline/keys.ts'
+import { KeysContext, Keyed, NumberField, type FieldKeys } from '../panels/Properties.tsx'
+import type { PoseActions } from '../panels/Toolbar.tsx'
 import { poseChannel } from '../timeline/channels.ts'
+import { clampHipsPosition, eulerDegToQuat, formatDeg, quatToEulerDeg } from './euler.ts'
+import { clearLivePose, setLivePose } from './live.ts'
 import { boneName } from './names.ts'
+import type { PoseCapabilities } from './state.ts'
+import { restPosition, restRotation, type PosePatch } from './stored.ts'
 
-// Pose mode in the properties (design「姿态模式：骨骼的显示与拾取」「列表」):
-// the selected bones, the active one last, each by its Chinese name with
-// its rotation from rest as Euler angles in degrees, read only, coloured by
-// its key state as the other fields are.
-
-const degrees = (q: readonly number[]) => {
-  const e = new Euler().setFromQuaternion(new Quaternion().fromArray(q), 'XYZ')
-  return [e.x, e.y, e.z].map((r) => `${MathUtils.radToDeg(r).toFixed(1)}°`).join(' · ')
+export type PoseEditContext = {
+  documentID: string
+  objectID: string
+  modelKey: string
+  fingerprint: string | undefined
+  boneKey: string
+  frame: number
+  shotID: string | null
+  startQuat: readonly number[]
+  startHips: readonly number[]
 }
 
-/** shown: the object as the viewport shows it at the frame (evaluated, changes not yet keyed over it). */
-export function PosePanel({
-  shown,
-  selected,
-  keyState,
-  onKeyMenu,
-  inPoseMode = true,
-  canEnterPose,
-  readOnly,
-  onEnterPose,
-  onExitPose,
-  onKeyToggle,
-}: {
+export type PoseFieldsProps = {
+  context: Omit<PoseEditContext, 'boneKey' | 'startQuat' | 'startHips'>
   shown: SceneObject
-  selected: readonly string[]
-  keyState: (path: string) => KeyState | undefined
-  onKeyMenu?: (path: string, x: number, y: number) => void
-  inPoseMode?: boolean
-  canEnterPose?: boolean
-  readOnly?: boolean
-  onEnterPose?: () => void
-  onExitPose?: () => void
-  onKeyToggle?: (path: string) => void
+  capabilities: PoseCapabilities
+  keys?: FieldKeys
+  readOnly: boolean
+  isCurrent: (context: PoseEditContext) => boolean
+  onEdit: (context: PoseEditContext, patch: PosePatch) => boolean
+}
+
+const axes = ['x', 'y', 'z'] as const
+
+// The same edit can be normalized again on its way through the pose store.
+const sameStoredRotation = (a: readonly number[], b: readonly number[]) =>
+  Math.min(Math.hypot(...a.map((v, i) => v - b[i])), Math.hypot(...a.map((v, i) => v + b[i]))) <= 2e-6
+
+/** A single row edits only its own bone, even when more than one is selected. */
+export function PoseBoneFields({ bone, surface, context, shown, capabilities, keys, readOnly, isCurrent, onEdit }: PoseFieldsProps & {
+  bone: string; surface: 'pose-panel' | 'npanel'
 }) {
+  const startQuat = shown.pose?.[bone]?.rotation ?? restRotation
+  const startHips = shown.pose?.[bone]?.position ?? restPosition
+  const edit = { ...context, boneKey: bone, startQuat, startHips }
+  const contextKey = `${context.documentID}:${context.objectID}:${context.modelKey}:${bone}:${context.frame}:${context.shotID ?? ''}:${context.fingerprint ?? ''}`
+  const owner = `${surface}:${bone}`
+  const localEuler = useRef<{ key: string; quaternion: readonly number[]; angles: readonly number[] } | null>(null)
+  const local = localEuler.current
+  const angles = local && local.key === contextKey && sameStoredRotation(local.quaternion, startQuat) ? local.angles : quatToEulerDeg(startQuat)
+
+  const axisFields = (position: boolean) => {
+    const title = position ? '骨盆位移 XYZ（m）' : '相对静止姿态 XYZ（°）'
+    const path = poseChannel(bone, position)
+    const values = position ? startHips : angles
+    const change = (axis: number, value: number) => {
+      const next = [...values]
+      next[axis] = value
+      return { next, patch: position ? { position: clampHipsPosition(next) } : { rotation: eulerDegToQuat(next) } }
+    }
+    return (
+      <Keyed path={path} label={title} disabled={readOnly}>
+        <fieldset className="cc-scene-transform-group" disabled={readOnly}>
+          <legend>{title}</legend>
+          {axes.map((axis, index) => (
+            <NumberField key={axis} label={axis.toUpperCase()} axis={axis} value={values[index]}
+              contextKey={contextKey} disabled={readOnly} canScrub={() => isCurrent(edit)}
+              step={position ? 0.01 : 0.1} format={position ? undefined : formatDeg}
+              min={position ? -100 : undefined} max={position ? 100 : undefined}
+              onPreview={(value) => {
+                if (value === null) clearLivePose(owner)
+                else setLivePose(owner, shown.id, { [bone]: change(index, value).patch })
+              }}
+              onCommit={(value) => {
+                const { next, patch } = change(index, value)
+                if (onEdit(edit, { [bone]: patch }) && patch.rotation) {
+                  localEuler.current = { key: contextKey, quaternion: patch.rotation, angles: next }
+                }
+              }}
+            />
+          ))}
+        </fieldset>
+      </Keyed>
+    )
+  }
+  return (
+    <KeysContext.Provider value={keys ?? null}>
+      {axisFields(false)}
+      {bone === 'hips' && capabilities.canHips && axisFields(true)}
+    </KeysContext.Provider>
+  )
+}
+
+export function PosePanel({ inPoseMode, canEnterPose, onEnterPose, onReplace, fields, selected, actions, pasteReason, humanoid, onActivate }: {
+  inPoseMode: boolean
+  canEnterPose: boolean
+  onEnterPose: () => void
+  onReplace: () => void
+  fields: PoseFieldsProps
+  selected: readonly string[]
+  actions: PoseActions
+  pasteReason?: string
+  humanoid?: boolean
+  onActivate: (key: string) => void
+}) {
+  const { readOnly, capabilities } = fields
   if (!inPoseMode) {
     return (
       <div className="cc-scene-props cc-scene-bones-tab" aria-label="骨骼姿态">
         {canEnterPose ? (
           <>
-            <p className="cc-scene-bones-empty">进入姿态模式后可选中骨骼并调整姿态。</p>
             <button type="button" className="btn" disabled={readOnly} onClick={onEnterPose}>进入姿态模式</button>
+            <button type="button" className="btn" disabled={readOnly} onClick={onReplace}>替换模型…</button>
             <small>也可按 Tab 打开模式轮盘进入姿态模式</small>
           </>
         ) : <p className="cc-scene-bones-empty">选中带骨骼的角色可查看或编辑姿态</p>}
       </div>
     )
   }
-
-  const openMenu = (path: string) => (e: MouseEvent) => {
-    if (!onKeyMenu) return
-    e.preventDefault()
-    onKeyMenu(path, e.clientX, e.clientY)
-  }
-  const diamond = (path: string) => onKeyToggle && (
-    <KeyDiamond
-      state={keyState(path)}
-      path={path}
-      disabled={readOnly}
-      onToggle={() => onKeyToggle(path)}
-      onMenu={onKeyMenu ? (x, y) => onKeyMenu(path, x, y) : undefined}
-    />
-  )
+  const noSelection = !capabilities.hasEditableBones ? '当前骨架没有可编辑的骨骼' : selected.length ? undefined : '先选中骨骼'
+  const tools = [
+    { label: '插帧 (I)', run: actions.insert, reason: noSelection },
+    { label: '复制', run: actions.copy, reason: noSelection },
+    { label: '粘贴', run: actions.paste, reason: pasteReason },
+    { label: '镜像', run: actions.mirror, reason: capabilities.mirrorReason },
+    { label: '清旋转', run: actions.clearRotation, reason: noSelection },
+    { label: '清位移', run: actions.clearHips, reason: capabilities.hipsReason ?? (selected.includes('hips') ? undefined : '先选中骨盆') },
+  ]
   return (
     <section className="cc-scene-bones" aria-label="选中的骨骼">
-      <div style={onExitPose ? { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 } : { display: 'contents' }}>
-        <h3>骨骼</h3>
-        {onExitPose && <button type="button" className="btn" onClick={onExitPose}>退出姿态模式</button>}
+      {humanoid === false && <p className="cc-scene-pose-note">此骨架使用局部 FK 旋转。IK、骨盆位移与镜像粘贴需要标准人形骨架。</p>}
+      <div className="cc-scene-mode-actions" role="group" aria-label="姿态操作">
+        {tools.map(({ label, run, reason }) => (
+          <button key={label} type="button" className="btn" title={reason} disabled={readOnly || !!reason} onClick={run}>{label}</button>
+        ))}
+        <button type="button" className="btn" disabled={readOnly} onClick={actions.exit}>退出姿态模式</button>
       </div>
       {selected.length === 0 ? (
         <p className="cc-scene-bones-empty">单击骨骼选中，Shift + 单击加选，A 全选</p>
       ) : (
-        <ul>
-          {[...selected].reverse().map((key, i) => {
-            const b = shown.pose?.[key]
-            const rotation = poseChannel(key)
-            const position = poseChannel(key, true)
-            return (
-              <li key={key} data-active={i === 0 || undefined} style={onKeyToggle ? { gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center' } : undefined}>
-                <span className="cc-scene-bones-name" style={onKeyToggle ? { gridColumn: '1 / -1' } : undefined}>{boneName(key)}</span>
-                <span
-                  data-key={keyState(rotation)}
-                  data-path={rotation}
-                  title="旋转（相对静止姿势，XYZ 欧拉角；右键插入关键帧或清除动画）"
-                  onContextMenu={openMenu(rotation)}
-                >
-                  {degrees(b?.rotation ?? [0, 0, 0, 1])}
-                </span>
-                {diamond(rotation)}
-                {key === 'hips' && (
-                  <span
-                    data-key={keyState(position)}
-                    data-path={position}
-                    title="骨盆位移（m；右键插入关键帧或清除动画）"
-                    onContextMenu={openMenu(position)}
-                  >
-                    {(b?.position ?? [0, 0, 0]).map((x) => x.toFixed(3)).join(' · ')} m
-                  </span>
-                )}
-                {key === 'hips' && diamond(position)}
-              </li>
-            )
-          })}
-        </ul>
+        <>
+          {selected.length > 1 && (
+            <small>{selected.length > 8 ? `已选 ${selected.length} 根骨骼 · 展开活动骨骼编辑，点击列表项切换` : '拖拽或输入可编辑该行的骨骼'}</small>
+          )}
+          <ul>
+            {[...selected].reverse().map((bone, i) => {
+              const expanded = selected.length <= 8 || i === 0
+              const deg = expanded ? null : quatToEulerDeg(fields.shown.pose?.[bone]?.rotation ?? restRotation)
+              return (
+                <li key={bone} data-active={i === 0 || undefined}>
+                  <button type="button" className="cc-scene-bones-name btn" aria-pressed={i === 0} onClick={() => onActivate(bone)}>{boneName(bone)}</button>
+                  {expanded ? (
+                    <PoseBoneFields {...fields} bone={bone} surface="pose-panel" />
+                  ) : (
+                    <span className="cc-scene-bones-summary">{deg!.map((v) => `${formatDeg(v)}°`).join(' / ')}</span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </>
       )}
     </section>
   )

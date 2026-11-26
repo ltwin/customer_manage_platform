@@ -3,6 +3,7 @@ import { onCanvasInvalidate } from '../creative-canvas/editor/canvasEvents.ts'
 import { listSceneJobs, readRevisions, type RevisionItem, type SceneJobSummary, type SceneObject, type SceneTransform } from './api.ts'
 import type { After } from './sandbox/host.ts'
 import { objectOfUnit } from './state/apply.ts'
+import { SCENE_TARGET, sceneChannelUnit } from './timeline/channels.ts'
 
 // What the assistant is doing to the open scene, for the editor to show:
 // objects a bake will replace or the assistant changed in the last minute
@@ -15,7 +16,7 @@ const throttleMs = 1_000
 const firstPage = 20
 
 /** An assistant revision as the editor saw it. */
-export type Recent = { revision: string; at: number; objects: string[] }
+export type Recent = { revision: string; at: number; objects: string[]; units?: string[] }
 
 export type ActivityState = {
   jobs: SceneJobSummary[]
@@ -65,13 +66,28 @@ export function revisionObjects(item: Pick<RevisionItem, 'changed_units' | 'anno
   return [...ids]
 }
 
+export type GlobalUnit = 'environment' | 'render' | 'timeline'
+const isGlobalUnit = (unit: unknown): unit is GlobalUnit =>
+  unit === 'environment' || unit === 'render' || unit === 'timeline'
+
+export function revisionUnits(item: Pick<RevisionItem, 'changed_units' | 'annotated_units'>): GlobalUnit[] {
+  return [...new Set([...item.changed_units, ...item.annotated_units].filter(isGlobalUnit))]
+}
+
+export function highlightedUnits(state: ActivityState): Set<string> {
+  return new Set(state.recent.flatMap((revision) => revision.units ?? []))
+}
+
+export function bakingObjects(state: ActivityState): Set<string> {
+  return new Set(state.jobs.flatMap((job) => {
+    const target = bakeTarget(job)
+    return target?.op === 'replace' ? target.object_ids ?? [] : []
+  }))
+}
+
 /** Outlined as the assistant's: what a bake will replace, and what it changed in the last minute. */
 export function highlightedObjects(state: ActivityState): Set<string> {
-  const ids = new Set<string>()
-  for (const job of state.jobs) {
-    const t = bakeTarget(job)
-    if (t?.op === 'replace') for (const id of t.object_ids ?? []) ids.add(id)
-  }
+  const ids = bakingObjects(state)
   for (const r of state.recent) for (const id of r.objects) ids.add(id)
   return ids
 }
@@ -185,7 +201,7 @@ export class AgentActivity {
         if (item.actor_kind !== 'agent') continue
         // The first page is dated by the server; later ones are new as they arrive.
         const at = first ? Math.min(Date.parse(item.created_at), now) : now
-        if (now - at < recentMs) seen.push({ revision: item.revision, at, objects: revisionObjects(item) })
+        if (now - at < recentMs) seen.push({ revision: item.revision, at, objects: revisionObjects(item), units: revisionUnits(item) })
       }
       const known = new Set(this.store.getState().recent.map((r) => r.revision))
       next.recent = [...this.live(now), ...seen.filter((r) => !known.has(r.revision)).reverse()]
@@ -232,4 +248,29 @@ export function editedObjects(ops: readonly unknown[]): string[] {
   }
   walk(ops)
   return [...ids]
+}
+
+export function editedGlobalUnits(ops: readonly unknown[]): GlobalUnit[] {
+  const units = new Set<GlobalUnit>()
+  for (const op of ops) {
+    if (!op || typeof op !== 'object' || !('op' in op)) continue
+    const unit = typeof op.op === 'string' && op.op.startsWith('set_') ? op.op.slice(4) : null
+    if (isGlobalUnit(unit)) units.add(unit)
+    if (op.op === 'restore_units' && 'units' in op && Array.isArray(op.units)) {
+      for (const restored of op.units) if (isGlobalUnit(restored)) units.add(restored)
+    }
+  }
+  return [...units]
+}
+
+export function editedTargetsFromKeys(ids: readonly string[], paths: readonly string[]) {
+  const objects = [...new Set(ids.filter((id) => id !== SCENE_TARGET))]
+  const units = new Set<GlobalUnit>()
+  if (ids.includes(SCENE_TARGET)) {
+    for (const path of paths) {
+      const unit = sceneChannelUnit(path)
+      if (unit) units.add(unit)
+    }
+  }
+  return { objects, units: [...units] }
 }

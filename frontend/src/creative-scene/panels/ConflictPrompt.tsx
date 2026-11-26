@@ -1,6 +1,9 @@
 import type { ConflictGroup } from '../state/sync.ts'
 
-export function ConflictPrompt({ groups, trashed, onReapply, onDiscard }: { groups: ConflictGroup[]; trashed: boolean; onReapply: (id: string) => void; onDiscard: (id: string) => void }) {
+export function ConflictPrompt({ groups, trashed, preview, onReapply, onDiscard }: {
+  groups: ConflictGroup[]; trashed: boolean; preview?: boolean
+  onReapply: (id: string) => void; onDiscard: (id: string) => void
+}) {
   if (!groups.length) return null
   return (
     <div className="cc-scene-conflicts" role="alert">
@@ -9,10 +12,11 @@ export function ConflictPrompt({ groups, trashed, onReapply, onDiscard }: { grou
           <p>
             {g.message}
             {g.intents.length > 1 && `（连同后续 ${g.intents.length - 1} 处修改）`}
+            {preview && g.kind !== 'invalid' && <small>请先切回实时画面后再处理冲突</small>}
           </p>
           <div>
             {g.kind !== 'invalid' && (
-              <button className="btn" disabled={trashed} onClick={() => onReapply(g.id)}>
+              <button className="btn" disabled={trashed || preview} onClick={() => onReapply(g.id)}>
                 {g.deletes ? '仍然删除' : '重新应用我的修改'}
               </button>
             )}

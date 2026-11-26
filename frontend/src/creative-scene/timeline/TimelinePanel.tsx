@@ -4,8 +4,9 @@ import { DarkroomSelect, hasOpenDarkroomSelect } from '../components/DarkroomSel
 import { OverflowMenu } from '../components/OverflowMenu.tsx'
 import { ContextMenu, type MenuItem } from '../panels/ContextMenu.tsx'
 import type { KeyInterp, Marker, Scene, SceneObject, SceneOperation } from '../api.ts'
-import type { DopeMode, PendingDraftGroup, PropertiesTab, StashedDrafts } from '../state/sceneStore.ts'
-import { adaptiveTicks, adjacentKeyFrame, adjacentShot, blocksTimelineShortcut, buildDopeTree, deleteSelectedKeys, duplicateKeys, duplicatePreview, effectiveRange, gestureZoomFactor, hitTestMarquee, keyID, MAX_TIMELINE_FRAME, moveKeys, setKeyInterp, zoomAroundFrame, type DopeChannelRow, type DopeGroupNode } from './dopeSheet.ts'
+import type { DopeFocusTarget, DopeMode, PendingDraftGroup, PropertiesTab, StashedDrafts } from '../state/sceneStore.ts'
+import { SCENE_TARGET, sceneChannelUnit } from './channels.ts'
+import { adaptiveTicks, adjacentKeyFrame, adjacentShot, blocksTimelineShortcut, buildDopeTree, channelKey, deleteSelectedKeys, duplicateKeys, duplicatePreview, effectiveRange, gestureZoomFactor, hitTestMarquee, keyID, MAX_TIMELINE_FRAME, moveKeys, setKeyInterp, zoomAroundFrame, type DopeChannelRow, type DopeGroupNode } from './dopeSheet.ts'
 import type { PathValues } from './evaluate.ts'
 import { shotTitle } from './keys.ts'
 
@@ -171,6 +172,7 @@ export function TimelinePanel({
   onFrame, onShot, onTogglePlay, onStopPlay, onLoopChange, onFollowShotCameraChange, onLinkShotKeysChange,
   onDopeModeChange, onAutoKey, onRangeChange, onAdd, onDuplicate, onRemove, onMove, onRename, onBind, onToggleMute,
   onClearChannel, onKeyOps, onNotify, onGlobalEscape,
+  highlightedObjects, highlightedUnits, focusTarget,
   savingDrafts = false, onCommitCurrentFrame, onDiscardCurrentFrame, onJumpDraftFrame, onCommitAllDrafts, onDiscardAllDrafts,
 }: {
   scene: Scene
@@ -211,6 +213,9 @@ export function TimelinePanel({
   onKeyOps: (ops: SceneOperation[], label: string, notice?: string) => void
   onNotify: (message: string) => void
   onGlobalEscape: () => void
+  highlightedObjects?: ReadonlySet<string>
+  highlightedUnits?: ReadonlySet<string>
+  focusTarget?: DopeFocusTarget | null
   savingDrafts?: boolean
   onCommitCurrentFrame?: () => void
   onDiscardCurrentFrame?: (bucketKeys: readonly string[], frame: number) => void
@@ -250,6 +255,9 @@ export function TimelinePanel({
   const [marquee, setMarquee] = useState<Marquee | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
   const [editingFrame, setEditingFrame] = useState(false)
+  const focusSeq = useRef(0)
+  const [focus, setFocus] = useState<{ seq: number; id: string } | null>(null)
+  const [flash, setFlash] = useState<number | null>(null)
 
   const range = useMemo(() => effectiveRange(scene), [scene])
   const draftFrame = Object.keys(unkeyed).length ? frame : 0
@@ -257,6 +265,86 @@ export function TimelinePanel({
     selected: selectedObjectIDs, selectedOnly: !summary && selectedOnly, query: summary ? '' : query, propertiesTab, currentFrame: draftFrame,
   }), [scene, unkeyed, stashedDrafts, selectedObjectIDs, selectedOnly, query, propertiesTab, draftFrame, summary])
   const { rows, groupIDs } = useMemo(() => buildLanes(tree.groups, collapsed, summary), [tree, collapsed, summary])
+  useLayoutEffect(() => {
+    if (!focusTarget || focusTarget.seq <= focusSeq.current) return
+    const { seq, targetId, path } = focusTarget
+    if (targetId === 'timeline') {
+      const viewport = lanes.current
+      const marker = markers.find((marker) => marker.frame === focusTarget.frame)
+      if (marker && viewport && viewport.clientWidth > 0) {
+        const x = marker.frame * pxPerFrameRef.current
+        if (x < viewport.scrollLeft || x >= viewport.scrollLeft + viewport.clientWidth) {
+          viewport.scrollLeft = x - viewport.clientWidth / 2
+        }
+      }
+      focusSeq.current = seq
+      setFocus({ seq, id: targetId })
+      setFlash(seq)
+      return
+    }
+    const findRow = (groups: readonly DopeGroupNode[], id: string) => {
+      const group = groups.find((node) => node.id === targetId)
+      if (id === targetId) return !!group
+      return group?.children.some((node) => node.kind === 'channel'
+        ? node.key === id
+        : node.children.some((child) => child.kind === 'channel' && child.key === id))
+    }
+    const options = { selected: selectedObjectIDs, propertiesTab, currentFrame: draftFrame }
+    const unfiltered = buildDopeTree(scene, unkeyed, stashedDrafts, options)
+    const pathID = path && channelKey(targetId, path)
+    const id = pathID && findRow(unfiltered.groups, pathID) ? pathID : targetId
+    if (!findRow(unfiltered.groups, id)) {
+      focusSeq.current = seq
+      setFocus(null)
+      return
+    }
+    const filtered = (filters: { query?: string; selectedOnly?: boolean }) =>
+      buildDopeTree(scene, unkeyed, stashedDrafts, { ...options, ...filters }).groups
+    const clearQuery = !!query && !findRow(filtered({ query }), id)
+    const clearSelected = selectedOnly && !findRow(filtered({ selectedOnly }), id)
+    if (clearQuery) setQuery('')
+    if (clearSelected) setSelectedOnly(false)
+    if (summary) onDopeModeChange('dopesheet')
+    const poseGroup = path?.startsWith('pose.') ? `${targetId}:pose` : null
+    if (id !== targetId && (collapsed.has(targetId) || (poseGroup && collapsed.has(poseGroup)))) {
+      const expanded = new Set(collapsed)
+      expanded.delete(targetId)
+      if (poseGroup) expanded.delete(poseGroup)
+      setCollapsed(expanded)
+    }
+    if (clearQuery || clearSelected || summary) return
+    const index = rows.findIndex((row) => row.id === id)
+    const viewport = lanes.current
+    if (index < 0 || !viewport) return
+    focusSeq.current = seq
+    const top = index * rowHeight
+    if (top < viewport.scrollTop) viewport.scrollTop = top
+    else if (top + rowHeight > viewport.scrollTop + viewport.clientHeight) {
+      viewport.scrollTop = top + rowHeight - viewport.clientHeight
+    }
+    if (treeScroll.current) treeScroll.current.scrollTop = viewport.scrollTop
+    setFocus({ seq, id })
+    setFlash(seq)
+  }, [focusTarget, markers, scene, unkeyed, stashedDrafts, draftFrame, selectedObjectIDs, propertiesTab,
+    query, selectedOnly, summary, onDopeModeChange, collapsed, rows])
+  useEffect(() => {
+    if (flash === null) return
+    const timer = window.setTimeout(() => setFlash(null), 1800)
+    return () => window.clearTimeout(timer)
+  }, [flash])
+  const rowActivity = (row: Lane) => {
+    const focused = focus?.id === row.id
+    const channel = row.channel
+    const unit = channel?.targetId === SCENE_TARGET ? sceneChannelUnit(channel.path) : undefined
+    const channelActive = unit ? highlightedUnits?.has(unit) : channel && highlightedObjects?.has(channel.targetId)
+    return {
+      'data-agent-highlighted': (row.kind === 'object' && highlightedObjects?.has(row.id) ||
+        row.kind === 'scene' && (highlightedUnits?.has('environment') || highlightedUnits?.has('render')) ||
+        focused && channelActive) || undefined,
+      'data-focus-target': focused || undefined,
+      'data-focus-flash': focused && focus.seq === flash || undefined,
+    }
+  }
   const visibleKeys = useMemo(() => new Set(rows[0].keys.map((key) => key.id)), [rows])
   const selected = useMemo(() => [...selectedKeys].filter((id) => visibleKeys.has(id)), [selectedKeys, visibleKeys])
   const preview = useMemo(() => keyMove ? duplicatePreview(scene, keyMove.ids, keyMove.delta) : null, [scene, keyMove])
@@ -617,7 +705,7 @@ export function TimelinePanel({
       }
     }
     return (
-      <div key={row.id} className={`cc-dope-lane is-${row.kind}`} data-channel-key={row.channel?.key}>
+      <div key={row.id} className={`cc-dope-lane is-${row.kind}`} data-channel-key={row.channel?.key} {...rowActivity(row)}>
         {row.channel && row.keys.slice(0, -1).map((k, i) => {
           const next = row.keys[i + 1]
           if ((next.frame * pxPerFrame < scrollLeft) || (k.frame * pxPerFrame > scrollLeft + size.width)) return null
@@ -763,7 +851,7 @@ export function TimelinePanel({
                 const isClosed = collapsed.has(row.id)
                 const GroupIcon = row.kind === 'scene' ? Globe : row.kind === 'pose' ? PersonStanding : Box
                 return (
-                  <div key={row.id} className={`cc-dope-tree-row is-${row.kind}${muted ? ' is-muted' : ''}`} style={{ paddingLeft: 6 + row.depth * 14 }}>
+                  <div key={row.id} className={`cc-dope-tree-row is-${row.kind}${muted ? ' is-muted' : ''}`} style={{ paddingLeft: 6 + row.depth * 14 }} {...rowActivity(row)}>
                     {channel ? (
                       <>
                         <Circle size={8} aria-hidden="true" />
@@ -805,7 +893,9 @@ export function TimelinePanel({
               <span className="cc-dope-range-band" style={{ left: range.start * pxPerFrame, width: (range.end - range.start) * pxPerFrame }} />
               {ticks.minor.map((f) => <span key={f} className="cc-scene-timeline-tick is-minor" style={{ left: f * pxPerFrame }} />)}
               {ticks.major.map((f) => <span key={f} className="cc-scene-timeline-tick" style={{ left: f * pxPerFrame }}>{f}</span>)}
-              <div className="cc-dope-shot-row">
+              <div className="cc-dope-shot-row" data-agent-highlighted={highlightedUnits?.has('timeline') || undefined}
+                data-focus-target={focus?.id === 'timeline' || undefined}
+                data-focus-flash={focus?.id === 'timeline' && focus.seq === flash || undefined}>
                 {markers.map((m) => {
                   const f = shotDrag?.id === m.id ? shotDrag.frame : m.frame
                   const taken = markers.some((other) => other.id !== m.id && other.frame === f)

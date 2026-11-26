@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Blend, Box, Camera, ChevronDown, ChevronUp, CircleHelp, Cloud, Film, Globe, History, ImageDown, Lightbulb, Minimize2, Palette, SkipBack, SkipForward, PanelBottom, PanelLeft, PersonStanding, Redo2, Shapes, SlidersHorizontal, Undo2 } from 'lucide-react'
 import { useStore } from 'zustand'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
 import { discardCandidate, uploadGenerated, type Upload } from '../creative-canvas/editor/media.ts'
-import { activityText, AgentActivity, editedObjects, highlightedObjects, jobPlaceholders } from './agentActivity.ts'
-import { exportScene, readScene, type EvaluatedScene, type Marker, type ObjectUpdate, type Scene, type SceneObject } from './api.ts'
+import { errorMessage } from '../creative-canvas/editor/queue.ts'
+import { activityText, AgentActivity, bakingObjects, editedGlobalUnits, editedObjects, editedTargetsFromKeys, highlightedObjects, highlightedUnits, jobPlaceholders } from './agentActivity.ts'
+import { clearSceneAgentBridge, sceneAgentBridge, setSceneAgentBridge, type AfterRestoreRequest, type CompareRunRequest, type LocateChangeRequest } from './agentBridge.ts'
+import { exportScene, readRevision, readScene, type EvaluatedScene, type Marker, type ObjectUpdate, type Scene, type SceneObject } from './api.ts'
 import { builtins } from './builtins/catalog.ts'
 import { clearSceneContext, setSceneContext } from './context.ts'
 import { clearParent, dropRows, groupSelection, parentToActive, ungroupSelection, type DropPlace } from './grouping.ts'
@@ -63,12 +65,13 @@ import { OutputPanel } from './panels/OutputPanel.tsx'
 import { PoseShelfSlot } from './panels/PoseShelfSlot.tsx'
 import { LightFields } from './panels/LightFields.tsx'
 import { VolumeFields } from './panels/VolumeFields.tsx'
-import { MaterialSlots } from './panels/MaterialSlots.tsx'
+import { FaceAssignmentCard, MaterialSlots } from './panels/MaterialSlots.tsx'
 import { copyMaterials, slotsOf, type MaterialSlot } from './materials/slotEdits.ts'
 import { Properties, type FieldKeys } from './panels/Properties.tsx'
 import { ShortcutSheet } from './panels/ShortcutSheet.tsx'
 import { SceneSavePill, StatusBar } from './panels/StatusBar.tsx'
-import { Toolbar } from './panels/Toolbar.tsx'
+import { Toolbar, modeToolItems, type FaceActions, type PoseActions, type ToolbarProps } from './panels/Toolbar.tsx'
+import { NPanel } from './panels/NPanel.tsx'
 import { DarkroomSelect, hasOpenDarkroomSelect } from './components/DarkroomSelect.tsx'
 import { SplitHandle } from './components/SplitHandle.tsx'
 import { BOTTOM_HEIGHT_MAX, BOTTOM_HEIGHT_MIN, LEFT_WIDTH_MAX, LEFT_WIDTH_MIN, OUTLINER_RATIO_MAX, OUTLINER_RATIO_MIN, promotePanel, readLayout, resolveWorkspaceLayout, writeLayout, type SavedLayout } from './layout.ts'
@@ -82,10 +85,10 @@ import { materialEntry } from './materials/catalog.ts'
 import { openScene } from './session.ts'
 import { applyOps, cameraDefaults, localContent, localRevision, sameValue, withoutNoops, worldAreaScale, type WireOp } from './state/apply.ts'
 import {
-  activeBucketKey, applyDraftDeltas, changedDraftBaselines, collectPendingDrafts, diffDraftDeltas, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, displayModes, displayOf, emptyDraftHistory, formatPendingDraftLines,
+  activeBucketKey, applyDraftDeltas, changedDraftBaselines, collectPendingDrafts, diffDraftDeltas, draftsAfterFrameEdit, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, displayModes, displayOf, emptyDraftHistory, formatPendingDraftLines,
   invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, reconcileDrafts, removeDraftPaths, restoreDraftEntries,
   stampActiveDraftMeta, startPlaybackState, stopPlaybackState, tabAfterSelection, tabAvailability, toggleWireframe, writeAutoKey,
-  type BottomTab, type DraftBoneCheck, type DraftHistory, type DraftState, type MenuKind, type PendingDraftEntry, type PendingDraftGroup, type PropertiesTab,
+  type BottomTab, type DraftBoneCheck, type DraftHistory, type DraftState, type MenuKind, type PendingDraftEntry, type PendingDraftGroup, type Popup, type PropertiesTab,
 } from './state/sceneStore.ts'
 import { consumedDraftEntries, draftPaths, draftSaveOutcome, waitForDraftOutcomes, type DraftCommit, type DraftOutcome } from './state/draftCommit.ts'
 import { UndoStack } from './state/undo.ts'
@@ -97,21 +100,22 @@ import { Viewport, type DragModel, type ViewportHandle } from './Viewport.tsx'
 import type { Placed } from './placement/snap.ts'
 import { selectShadowCasters } from './objects/shadowBudget.ts'
 import { newCameraExposure } from './world/exposure.ts'
-import { evaluateAt, withUnkeyedScene } from './timeline/evaluate.ts'
+import { evaluateAt, evaluateObject, withUnkeyed, withUnkeyedScene } from './timeline/evaluate.ts'
 import { SCENE_TARGET, baseValue, sceneBaseValue } from './timeline/channels.ts'
 import { addShot, canReliablyConvertLightIntensity, clearChannel, deleteKeysAt, duplicateShot, insertKeys, insertKeyTargets, keyStateOf, keyTabScope, moveShot, nextShotFrame, objectKeyStatusAt, onlyInShot, onlyInShotEdit, removeShot, resolveDeleteKeyTargets, resolveKeyTargets, routeEdit, sceneKeyStateOf, shotTitle, withDraftValue, withoutDraftPaths, type ShotEdit } from './timeline/keys.ts'
 import { PlaybackButton, TimelinePanel } from './timeline/TimelinePanel.tsx'
-import { advancePlaybackFrame, adjacentShot, channelKey, effectiveRange, evaluatePreviewAt, MAX_TIMELINE_FRAME, playbackCameraAt, stepPlaybackClock } from './timeline/dopeSheet.ts'
+import { advancePlaybackFrame, adjacentShot, buildDopeTree, channelKey, effectiveRange, evaluatePreviewAt, MAX_TIMELINE_FRAME, playbackCameraAt, stepPlaybackClock } from './timeline/dopeSheet.ts'
 import type { PathValues } from './timeline/evaluate.ts'
 import { modeLabels, modesFor, wheelStep, type Mode as EditorMode, type WheelEvent } from './modes/modes.ts'
 import { ModeWheel } from './modes/ModeWheel.tsx'
-import { clickBone, keyPaths, prunePoseMode, selectAllBones, withIK } from './pose/state.ts'
-import { copyBones, pasteBones, pasteMirrored, poseClipboard } from './pose/clipboard.ts'
+import { activeBone, clickBone, invertBones, keyPaths, poseCapabilities, prunePoseMode, selectAllBones, withIK } from './pose/state.ts'
+import { copyBones, mirrorName, pasteBones, pasteMirrored, poseClipboard } from './pose/clipboard.ts'
 import { clearHipsOffset, clearRotations } from './pose/clear.ts'
 import { ModelPicker, type PickedModel } from './panels/LibraryPicker.tsx'
-import type { PosePatch } from './pose/stored.ts'
+import { restPosition, restRotation, type PosePatch } from './pose/stored.ts'
+import { boneRotationMergeKey, hipsPositionMergeKey } from './pose/euler.ts'
 import { bonesOf } from './pose/pick.ts'
-import { PosePanel } from './pose/PosePanel.tsx'
+import { PosePanel, type PoseEditContext, type PoseFieldsProps } from './pose/PosePanel.tsx'
 import { shownPosables } from './rig/pose.ts'
 import { poseChannel } from './timeline/channels.ts'
 import type { BoneKeyState } from './pose/BoneOverlay.tsx'
@@ -140,6 +144,8 @@ function storage(): Storage | undefined {
 }
 
 const noObjects: ReadonlySet<string> = new Set()
+const MAX_MATERIAL_SLOTS = 32
+const materialSlotLimitReason = `材质槽已达 ${MAX_MATERIAL_SLOTS} 个上限`
 const modifierKeys = new Set(['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight', 'MetaLeft', 'MetaRight', 'AltLeft', 'AltRight'])
 
 const agentNotice = '助手正在修改此物件，你的修改可能让它重做'
@@ -148,6 +154,8 @@ const savedWaitMs = 15_000
 const draftReviewReason = '部分灯光强度因灯型变更需要确认，请返回对应帧重新设置强度'
 const detachedDraftReason = '原分镜已删除，请先确认按自由帧记录'
 type DraftCommitResult = { ok: true } | { ok: false; failedFrames: number[]; message: string }
+type PreviewSource = { source: 'history'; runID: null } | { source: 'compare'; runID: string }
+type PreviewRequest = PreviewSource & { instanceID: string; seq: number; revision: string; controller: AbortController }
 
 function animationPaths(ops: readonly WireOp[]): Set<string> {
   const paths = new Set<string>()
@@ -447,7 +455,95 @@ export default function SceneEditor({
   }, [])
   /** Where the pointer last was over the editor: Tab's wheel opens round it. */
   const pointer = useRef<{ x: number; y: number } | null>(null)
-  const [confirmRestore, setConfirmRestore] = useState(false)
+  const [confirmRestoreRevision, setConfirmRestoreRevision] = useState<string | null>(null)
+  const instanceID = useMemo(() => `${documentID}:${crypto.randomUUID()}`, [documentID])
+  const mountedInstance = useRef<string | null>(null)
+  const previewReqRef = useRef<{ seq: number; request: PreviewRequest | null }>({ seq: 0, request: null })
+  const [pendingPreview, setPendingPreview] = useState<PreviewRequest | null>(null)
+  const [previewError, setPreviewError] = useState('')
+  const cancelPendingPreview = useCallback((updateUI = true) => {
+    const arbiter = previewReqRef.current
+    arbiter.seq++
+    arbiter.request?.controller.abort()
+    arbiter.request = null
+    if (updateUI) {
+      setPendingPreview(null)
+      setPreviewError('')
+    }
+  }, [])
+  useLayoutEffect(() => {
+    mountedInstance.current = instanceID
+    cancelPendingPreview()
+    setConfirmRestoreRevision(null)
+    return () => {
+      mountedInstance.current = null
+      cancelPendingPreview(false)
+      clearSceneAgentBridge(documentID, instanceID)
+    }
+  }, [documentID, instanceID, cancelPendingPreview])
+  const closePreview = useCallback(() => {
+    cancelPendingPreview()
+    setConfirmRestoreRevision(null)
+    ui.setState({ preview: null })
+  }, [cancelPendingPreview, ui])
+  const loadPreview = useCallback(async (source: PreviewSource, revision: string) => {
+    cancelPendingPreview()
+    setConfirmRestoreRevision(null)
+    if (source.source === 'compare') stopPlayback()
+    const arbiter = previewReqRef.current
+    const request = { ...source, instanceID, seq: arbiter.seq, revision, controller: new AbortController() }
+    arbiter.request = request
+    setPendingPreview(request)
+    const ownsRequest = () => mountedInstance.current === request.instanceID &&
+      arbiter.seq === request.seq && !request.controller.signal.aborted
+    try {
+      const response = await readRevision(documentID, revision, request.controller.signal)
+      if (!ownsRequest()) return
+      const snapshot = response.view as { scene: Scene; models?: Record<string, SceneModel> }
+      const { scene } = snapshot
+      const models = snapshot.models ?? {}
+      const { modal, boxing } = ui.getState()
+      if (modal || boxing) handle.current?.cancelPointerGesture()
+      if (source.source === 'compare') {
+        const viewLock = handle.current?.captureViewLock()
+        if (!viewLock) throw new Error('视口尚未就绪，请稍后重试')
+        const cameraMissingInBefore = !!viewLock.cameraView &&
+          !scene.objects.some((object) => object.kind === 'camera' && object.id === viewLock.cameraView)
+        stopPlayback()
+        ui.setState({ preview: { revision, scene, models, compare: { runID: source.runID, viewLock: { ...viewLock, cameraMissingInBefore } } } })
+      } else {
+        stopPlayback()
+        ui.setState({ preview: { revision, scene, models }, selection: emptySelection })
+      }
+    } catch (error) {
+      if (!ownsRequest()) return
+      if (source.source === 'history') setPreviewError(errorMessage(error))
+      else ui.setState({ notice: `改前画面暂时读不出来 · ${errorMessage(error)}` })
+    } finally {
+      if (ownsRequest()) {
+        arbiter.request = null
+        setPendingPreview(null)
+      }
+    }
+  }, [cancelPendingPreview, documentID, instanceID, stopPlayback, ui])
+  const toggleCompare = useCallback((req: CompareRunRequest) => {
+    if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
+    const pending = previewReqRef.current.request
+    if (pending?.source === 'compare' && pending.runID === req.runID) return cancelPendingPreview()
+    if (ui.getState().preview?.compare?.runID === req.runID) return closePreview()
+    return loadPreview({ source: 'compare', runID: req.runID }, req.beforeRevision)
+  }, [documentID, instanceID, cancelPendingPreview, closePreview, loadPreview, ui])
+  const afterRestore = useCallback((req: AfterRestoreRequest) => {
+    if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
+    const pending = previewReqRef.current.request
+    const current = ui.getState().preview?.compare
+    if (current?.runID === req.runID) {
+      // Returning from A must let a newer request to compare B finish.
+      if (pending?.source === 'compare' && pending.runID !== req.runID) ui.setState({ preview: null })
+      else closePreview()
+    } else if (pending?.runID === req.runID || pending?.source === 'history') cancelPendingPreview()
+    session.invalidate()
+  }, [documentID, instanceID, closePreview, cancelPendingPreview, session, ui])
   // The asset panel: the model being dragged out of it, the models last placed, and asks to focus its search.
   const [libraryDrag, setLibraryDrag] = useState<LibraryAsset | null>(null)
   /** A built-in textured material dragged from the asset panel (C5c2): the slot it writes. */
@@ -508,7 +604,9 @@ export default function SceneEditor({
   const agentActivity = useMemo(() => new AgentActivity(documentID), [documentID])
   useEffect(() => agentActivity.start(), [agentActivity])
   const agent = useStore(agentActivity.store)
-  const highlighted = useMemo(() => highlightedObjects(agent), [agent])
+  const recentlyChangedObjects = useMemo(() => highlightedObjects({ jobs: [], recent: agent.recent }), [agent.recent])
+  const recentUnits = useMemo(() => highlightedUnits({ jobs: [], recent: agent.recent }), [agent.recent])
+  const bakingIDs = useMemo(() => bakingObjects({ jobs: agent.jobs, recent: [] }), [agent.jobs])
   const placeholders = useMemo(() => jobPlaceholders(agent.jobs), [agent.jobs])
 
   const objects = useMemo(() => s.view?.scene.objects ?? [], [s.view])
@@ -519,7 +617,7 @@ export default function SceneEditor({
     () => stored ? objectKeyStatusAt(stored, u.frame, u.preview ? undefined : u.unkeyed) : undefined,
     [stored, u.frame, u.preview, u.unkeyed],
   )
-  const evaluated = useMemo(() => stored && (u.preview ? evaluateAt(stored, u.frame) : evaluatePreviewAt(stored, u.frame, u.mutedChannels)), [stored, u.frame, u.preview, u.mutedChannels])
+  const evaluated = useMemo(() => stored && (u.preview && !u.preview.compare ? evaluateAt(stored, u.frame) : evaluatePreviewAt(stored, u.frame, u.mutedChannels)), [stored, u.frame, u.preview, u.mutedChannels])
   const shown = useMemo(() => evaluated && (u.preview || u.playing ? evaluated : withUnkeyedScene(evaluated, u.unkeyed)), [evaluated, u.preview, u.playing, u.unkeyed])
   const pendingDraftFrame = u.playing || !Object.keys(u.unkeyed).length ? 0 : u.frame
   const draftScene = s.view?.scene
@@ -530,9 +628,11 @@ export default function SceneEditor({
   useEffect(() => {
     let active = true
     const cache = optimisticPrunes
+    const deferredMoved = new Set<string>()
     const reconcile = (scene: Scene | undefined, ids: readonly string[]) => {
       if (!scene || prevSceneRef.current === scene) return
       const state = ui.getState()
+      if (state.preview?.compare) return
       const { patch, notices } = reconcileDrafts(prevSceneRef.current, scene, state, { canKeyBone: canKeyDraftBone })
       prevSceneRef.current = scene
       if (patch) cache.capture(state, { ...state, ...patch }, scene, ids)
@@ -561,6 +661,20 @@ export default function SceneEditor({
       }
       for (const wake of commitWaitersRef.current) wake()
     }
+    const reconcileMoved = (units: readonly string[]) => {
+      const scene = storedScene()
+      if (!scene) return
+      const state = ui.getState()
+      if (state.preview?.compare) {
+        for (const unit of units) deferredMoved.add(unit)
+        return
+      }
+      const replaced = prevSceneRef.current === scene ? null : reconcileDrafts(prevSceneRef.current, scene, state, { canKeyBone: canKeyDraftBone })
+      prevSceneRef.current = scene
+      const { patch, notices } = reconcileDrafts(scene, scene, { ...state, ...replaced?.patch }, { movedUnits: units, canKeyBone: canKeyDraftBone })
+      const notice = notices.at(-1) ?? replaced?.notices.at(-1)
+      if (replaced?.patch || patch || notice) ui.setState({ ...replaced?.patch, ...patch, ...(notice ? { notice } : {}) })
+    }
     const stop = session.observe({
       queued: (intent) => {
         if (!intent.step) clearDraftRedo()
@@ -569,16 +683,7 @@ export default function SceneEditor({
         cache.clear()
         clearDraftHistory()
       },
-      moved: (units) => {
-        const scene = storedScene()
-        if (!scene) return
-        const state = ui.getState()
-        const replaced = prevSceneRef.current === scene ? null : reconcileDrafts(prevSceneRef.current, scene, state, { canKeyBone: canKeyDraftBone })
-        prevSceneRef.current = scene
-        const { patch, notices } = reconcileDrafts(scene, scene, { ...state, ...replaced?.patch }, { movedUnits: units, canKeyBone: canKeyDraftBone })
-        const notice = notices.at(-1) ?? replaced?.notices.at(-1)
-        if (replaced?.patch || patch || notice) ui.setState({ ...replaced?.patch, ...patch, ...(notice ? { notice } : {}) })
-      },
+      moved: reconcileMoved,
       confirmed: (intent, receipt) => {
         cache.confirm(intent.id)
         settle(intent.id, { ok: true })
@@ -633,10 +738,19 @@ export default function SceneEditor({
         }
       }
     })
+    const unsubscribePreview = ui.subscribe((state, previous) => {
+      if (state.preview?.compare || !previous.preview?.compare) return
+      if (deferredMoved.size) {
+        const units = [...deferredMoved]
+        deferredMoved.clear()
+        reconcileMoved(units)
+      } else reconcile(storedScene(), session.state.queue.filter((intent) => !intent.step).map((intent) => intent.id))
+    })
     return () => {
       active = false
       stop()
       unsubscribe()
+      unsubscribePreview()
     }
   }, [session, storedScene, ui, optimisticPrunes, canKeyDraftBone, clearDraftHistory, clearDraftRedo, updateDraftHistory])
   const localModels = useStore(modelCache.local)
@@ -648,10 +762,18 @@ export default function SceneEditor({
     if (s.base) modelCache.settle(Object.keys(s.base.models ?? {}))
   }, [s.base])
   const readOnly = s.trashed || s.missing || !!u.preview || !s.base
+  useLayoutEffect(() => {
+    if (readOnly) session.setDragging(false)
+  }, [readOnly, session])
   const display = displayOf(u, shown?.render)
   const byID = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects])
   const selected = u.selection.selected
   const active = u.selection.active ? (byID.get(u.selection.active) ?? null) : null
+  const poseRig = useStore(shownPosables, (posables) => u.poseMode ? posables[u.poseMode.objectID] : undefined)
+  const editableBones = poseRig ? bonesOf(poseRig).map((bone) => bone.key) : []
+  const clipboard = poseClipboard()
+  const poseCaps = poseCapabilities(poseRig, !!clipboard?.humanoid &&
+    Object.keys(clipboard.bones).some((bone) => editableBones.includes(mirrorName(bone))))
   const faceObject = u.faceEdit ? byID.get(u.faceEdit.objectID) : undefined
   /** A model instance's summary, from what the editor knows of the scene's models. */
   const modelOf = (o: SceneObject | undefined) => summaryOf(models, o?.model)
@@ -667,6 +789,7 @@ export default function SceneEditor({
   const hasObject = !!shownActive || selected.length > 0
   const previousSelection = useRef<{ hasObject: boolean; activeID?: string }>({ hasObject: false })
   useEffect(() => {
+    if (u.preview?.compare) return
     const previous = previousSelection.current
     const activeID = active?.id
     if (previous.hasObject === hasObject && previous.activeID === activeID) return
@@ -675,7 +798,7 @@ export default function SceneEditor({
     if (now.poseMode && now.poseMode.objectID === activeID && now.propertiesTab === 'pose') return
     const tab = tabAfterSelection(now, previous.hasObject, hasObject, active ?? undefined, activeModel, now.faceEdit)
     if (tab !== now.propertiesTab) ui.setState({ propertiesTab: tab })
-  }, [hasObject, active, activeModel, ui])
+  }, [hasObject, active, activeModel, u.preview?.compare, ui])
   // Bakes waiting for their uploads show on their instances, in the viewport only.
   const drawn = useMemo(() => (shown && !u.preview ? withPreviews(shown, baking.previews) : shown), [shown, u.preview, baking.previews])
   const activity = Object.values(baking.status).some((x) => x.state === 'baking')
@@ -693,18 +816,19 @@ export default function SceneEditor({
   }, [])
   useEffect(() => {
     // Before the first read there are no objects yet, only a remembered selection.
-    if (!s.view) return
+    if (!s.view || u.preview?.compare) return
     const sel = ui.getState().selection
     const next = prune(sel, objects)
     if (next !== sel) ui.setState({ selection: next })
-  }, [objects, ui, s.view])
+  }, [objects, ui, s.view, u.preview?.compare])
   // Selecting what the assistant works on says so; it does not stop anything.
   const lastSelected = useRef(selected)
   useEffect(() => {
     if (lastSelected.current === selected) return
     lastSelected.current = selected
-    if (selected.some((id) => highlighted.has(id))) ui.setState({ notice: agentNotice })
-  }, [selected, highlighted, ui])
+    if (selected.some((id) => bakingIDs.has(id))) ui.setState({ notice: agentNotice })
+    else if (selected.some((id) => recentlyChangedObjects.has(id))) ui.setState({ notice: '助手刚刚修改了此物件' })
+  }, [selected, bakingIDs, recentlyChangedObjects, ui])
   // The assistant panel sends this with a new run; a scene that cannot be edited is not offered.
   const editable = !!s.base && !s.trashed && !s.missing
   useEffect(() => {
@@ -743,7 +867,7 @@ export default function SceneEditor({
   // triangles (another revision, other builtin parameters) clear the selection.
   useEffect(() => {
     const fe = u.faceEdit
-    if (!fe) return
+    if (!fe || u.preview?.compare) return
     const o = byID.get(fe.objectID)
     const reason = u.preview ? '正在预览历史版本' : s.trashed ? '场景在回收站' : s.missing ? '场景已不存在' : readOnly ? '场景只读' : faceEditBlock(o, usableModel(o), modelOf(o))
     if (reason !== null || u.selection.active !== fe.objectID || faceMeshes?.state === 'failed') {
@@ -759,7 +883,7 @@ export default function SceneEditor({
   // Pose mode lasts while its object is there, active, and has a skeleton (design「编辑器状态」).
   useEffect(() => {
     const pm = u.poseMode
-    if (!pm) return
+    if (!pm || u.preview?.compare) return
     const o = byID.get(pm.objectID)
     const model = o && modelOf(o)
     const reason = u.preview ? '正在预览历史版本' : readOnly ? '场景只读' : !o ? '物件已删除' : !modesFor(o, model).includes('pose') ? '模型没有骨架' : u.selection.active !== pm.objectID ? '' : null
@@ -768,13 +892,15 @@ export default function SceneEditor({
       return
     }
     const next = prunePoseMode(pm, modelKey(o!.model) ?? undefined, model)
-    if (next !== pm) ui.setState({ poseMode: next })
+    const toolUnavailable = (u.poseTool === 'ik' && !poseCaps.canIK) || (u.poseTool === 'hips' && !poseCaps.canHips)
+      || (u.poseTool === 'fk' && !poseCaps.hasEditableBones)
+    if (next !== pm || toolUnavailable) ui.setState({ poseMode: next, ...(toolUnavailable ? { poseTool: 'select' } : {}) })
   })
 
   /** The modes the active object has; a read-only scene stays in object mode. */
   const modesHere = (): EditorMode[] => (readOnly || u.preview ? ['object'] : modesFor(active ?? undefined, modelOf(active ?? undefined)))
 
-  const poseEntry = (object: SceneObject, model: SceneModel | undefined) => ({
+  const poseEntry = useCallback((object: SceneObject, model: SceneModel | undefined) => ({
     poseMode: {
       objectID: object.id,
       selected: [],
@@ -784,12 +910,12 @@ export default function SceneEditor({
     faceEdit: null,
     popup: null,
     propertiesTab: 'pose' as const,
-  })
+  }), [])
 
   /** Into mode on the active object, from the wheel or the header; what blocks it says why. */
   const switchMode = (mode: EditorMode) => {
     const now = ui.getState()
-    if (mode === modeOf(now)) return
+    if (mode === modeOf(now) || now.preview?.compare) return
     if (mode === 'object') return ui.setState({ faceEdit: null, poseMode: null })
     if (readOnly || now.preview) return notify(now.preview ? '正在预览历史版本，不能切换模式' : '场景只读，不能切换模式')
     if (mode === 'edit') {
@@ -816,9 +942,9 @@ export default function SceneEditor({
 
   /** A selection command in pose mode over the bones drawn (pose/pick.ts). */
   const selectBones = (next: (sel: readonly string[], drawn: readonly string[]) => readonly string[]) => {
-    const pm = ui.getState().poseMode
+    const { poseMode: pm, preview } = ui.getState()
     const p = pm && shownPosables.getState()[pm.objectID]
-    if (!pm) return
+    if (!pm || preview?.compare) return
     ui.setState({ poseMode: { ...pm, selected: next(pm.selected, p ? bonesOf(p).map((b) => b.key) : []) } })
   }
   /** Pose mode's object: as stored, as the frame shows it, and what its skeleton is (pose/clipboard.ts). */
@@ -830,11 +956,11 @@ export default function SceneEditor({
     return { pm, o, shown: shownObjects.find((x) => x.id === pm.objectID) ?? o, target: { prepared: p.prepared, fingerprint: p.skeleton.fingerprint } }
   }
   /** One edit of the posed object's bones: true when ops were sent or timeline unkeyed/baseline state recorded the change. */
-  const applyPoseEdit = (objectID: string, pose: PosePatch, text: string): boolean => {
+  const applyPoseEdit = (objectID: string, pose: PosePatch, text: string, options?: { merge?: string; targetFrame?: number }): boolean => {
     const before = ui.getState()
-    const sent = edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text)
+    const sent = edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text, options)
     const after = ui.getState()
-    return !!sent || after.unkeyed !== before.unkeyed || after.baseline !== before.baseline
+    return !!sent || after.unkeyed !== before.unkeyed || after.baseline !== before.baseline || after.stashedDrafts !== before.stashedDrafts
   }
   /** One edit of the posed object's bones; nothing changed says so. */
   const editBones = (objectID: string, pose: PosePatch, text: string) => {
@@ -856,19 +982,22 @@ export default function SceneEditor({
     const r = mirror ? pasteMirrored(clip, c.target) : pasteBones(clip, c.pm.selected, c.target)
     if (!r) return notify('选中的骨骼不在剪贴板里')
     if ('error' in r) return notify(r.error)
-    editBones(c.o.id, r.pose, mirror ? '镜像粘贴姿态' : '粘贴姿态')
+    const patch = mirror ? Object.fromEntries(Object.entries(r.pose).filter(([bone]) => editableBones.includes(bone))) : r.pose
+    if (!Object.keys(patch).length) return notify('剪贴板暂无可镜像姿态')
+    editBones(c.o.id, patch, mirror ? '镜像粘贴姿态' : '粘贴姿态')
   }
   /** Alt+R (rotation) and Alt+G (the hips' offset) on the selected bones (pose/clear.ts). */
-  const clearBones = (rotation: boolean) => {
+  const clearBones = (rotation: boolean, only?: string) => {
     const c = posing()
     if (!c) return
     if (!c.pm.selected.length) return notify('先选中骨骼')
-    const patch = rotation ? clearRotations(c.o, c.pm.selected) : clearHipsOffset(c.o, c.pm.selected)
+    const targets = only ? [only] : c.pm.selected
+    const patch = rotation ? clearRotations(c.o, targets) : clearHipsOffset(c.o, targets)
     if (!patch) return notify('只有骨盆有位移：选中骨盆再按 Alt+G')
     editBones(c.o.id, patch, rotation ? '清除骨骼旋转' : '清除骨盆位移')
   }
   /** I in pose mode: the selected bones, and what a selected end's IK changed and is not keyed yet. */
-  const insertBoneKeys = () => {
+  const insertBoneKeys = (only?: string) => {
     stopPlayback()
     const raw = ui.getState().poseMode
     if (!raw) return
@@ -878,7 +1007,7 @@ export default function SceneEditor({
     if (!pm.selected.length) return notify('先选中骨骼')
     const t = ui.getState()
     const id = pm.objectID
-    insertKeysOn([id], keyPaths(pm, (path) => t.unkeyed[id]?.[path] !== undefined || t.baseline[id]?.[path] !== undefined))
+    insertKeysOn([id], keyPaths(only ? { ...pm, selected: [only] } : pm, (path) => t.unkeyed[id]?.[path] !== undefined || t.baseline[id]?.[path] !== undefined))
   }
   /** Alt+I in pose mode: the selected bones' keys at the frame. */
   const deleteBoneKeys = () => {
@@ -893,19 +1022,21 @@ export default function SceneEditor({
   /** A bone's key state at the frame for its outline: a key here on either of its channels, or a channel. */
   const boneKeyState = (key: string): BoneKeyState => {
     const o = u.poseMode && byID.get(u.poseMode.objectID)
-    const states = o ? [poseChannel(key), poseChannel(key, true)].map((path) => keyStateOf(o, path, u.frame, {})) : []
+    const paths = key === 'hips' ? [poseChannel(key), poseChannel(key, true)] : [poseChannel(key)]
+    const states = o ? paths.map((path) => keyStateOf(o, path, u.frame, {})) : []
     return states.includes('key') ? 'key' : states.includes('animated') ? 'animated' : undefined
   }
 
   /** A selection command in face edit, once the meshes are ready. */
   const selectFaces = (next: (sel: FaceSelection, meshes: readonly EditMesh[]) => FaceSelection) => {
-    const fe = ui.getState().faceEdit
-    if (!fe || faceMeshes?.state !== 'ready') return
+    const { faceEdit: fe, preview } = ui.getState()
+    if (!fe || preview?.compare || faceMeshes?.state !== 'ready') return
     ui.setState({ faceEdit: { ...fe, selected: next(fe.selected, faceMeshes.meshes) } })
   }
-  const facePick = (hit: { key: string; triangle: number } | null, shift: boolean) =>
+  const facePick = (hit: { key: string; triangle: number } | null, shift: boolean, linked: boolean) =>
     selectFaces((sel, meshes) => {
       const mesh = hit ? meshes.find((m) => m.key === hit.key) : undefined
+      if (linked) return mesh && hit ? linkedPick(shift ? sel : {}, mesh, hit.triangle) : shift ? sel : {}
       const shape = mesh?.shape()
       const patch = hit && shape ? (shape.patches[shape.patchOf[hit.triangle]] ?? []) : []
       return clickPatch(sel, mesh ? mesh.key : null, patch, shift)
@@ -942,7 +1073,7 @@ export default function SceneEditor({
     const label = `给「${o.name || '物件'}」指定面到 ${slot}`
     const done = () => {
       const now = ui.getState().faceEdit
-      if (now) ui.setState({ faceEdit: { ...now, added: now.added.filter((x) => x !== slot) } })
+      if (now?.objectID === fe.objectID && now.source === fe.source) ui.setState({ faceEdit: { ...now, added: now.added.filter((x) => x !== slot) } })
     }
     if (o.kind === 'primitive') {
       if (edit(assignOps(o, next.faces, { scope: 'this', objectIDs: [o.id] }), label)) done()
@@ -968,11 +1099,45 @@ export default function SceneEditor({
     }
     done()
   }
-  const addSlot = () => {
+  const requestFaceAssignment = (slot: string, source: Extract<Popup, { kind: 'face-assign' }>['source']) => {
     const fe = ui.getState().faceEdit
+    if (!fe || !faceObject || readOnly || faceMeshes?.state !== 'ready' || !selectedCount(fe.selected)) return
+    const shared = sharingInstances(objects, fe.objectID).sort()
+    if (shared.length) ui.setState({ popup: { kind: 'face-assign', slot, source, edit: fe, shared } })
+    else void assignSlot(slot, false)
+  }
+  const facePrompt = u.popup?.kind === 'face-assign' ? u.popup : null
+  const cancelFacePrompt = () => {
+    ui.setState({ popup: null })
+    root.current?.focus({ preventScroll: true })
+  }
+  const faceConfirmation = facePrompt && (
+    <FaceAssignmentCard
+      slot={facePrompt.slot}
+      shared={facePrompt.shared.length}
+      onCancel={cancelFacePrompt}
+      onAssign={(all) => {
+        cancelFacePrompt()
+        if (ui.getState().faceEdit !== facePrompt.edit || !sameValue(sharingInstances(storedScene()?.objects ?? [], facePrompt.edit.objectID).sort(), facePrompt.shared)) {
+          return notify('面选区或共用实例已变化，请重新指定')
+        }
+        void assignSlot(facePrompt.slot, all)
+      }}
+    />
+  )
+  useEffect(() => {
+    if (facePrompt && (readOnly || facePrompt.edit !== u.faceEdit ||
+      (facePrompt.source === 'npanel' && !u.npanelOpen) ||
+      (facePrompt.source === 'material' && (u.propertiesTab !== 'material' || !workspaceLayout.leftWidth)))) {
+      ui.setState({ popup: null })
+    }
+  }, [facePrompt, readOnly, u.faceEdit, u.npanelOpen, u.propertiesTab, ui, workspaceLayout.leftWidth])
+  const addSlot = () => {
+    const { faceEdit: fe, preview } = ui.getState()
     const o = fe && byID.get(fe.objectID)
-    if (!fe || !o) return
+    if (!fe || !o || preview || readOnly || faceMeshes?.state !== 'ready') return
     const taken = [...slotsOf(o, modelOf(o)).map((x) => x.slot), ...fe.added]
+    if (taken.length >= MAX_MATERIAL_SLOTS) return notify(materialSlotLimitReason)
     ui.setState({ faceEdit: { ...fe, added: [...fe.added, newSlotName(taken)] } })
   }
   const pickLinked = () => {
@@ -984,8 +1149,19 @@ export default function SceneEditor({
     })
   }
   /** Editing what the assistant works on goes ahead, with the soft notice. */
-  const warnAgent = (ids: readonly string[]) => {
-    if (ids.some((id) => highlighted.has(id))) notify(agentNotice)
+  const warnAgentTargets = (ids: readonly string[], units: readonly string[], draft: boolean) => {
+    if (ids.some((id) => recentlyChangedObjects.has(id)) ||
+        units.some((unit) => recentUnits.has(unit))) {
+      notify(draft ? '助手刚刚修改了这项设置，你的改动已暂存为本地草稿' : '助手刚刚修改了这项设置，你的改动已正常生效')
+      return true
+    } else if (ids.some((id) => bakingIDs.has(id))) notify(agentNotice)
+    return false
+  }
+  const warnAgent = (ops: readonly WireOp[]) => {
+    const channels = [...animationPaths(ops)]
+    const keyed = editedTargetsFromKeys(channels.map((key) => key.split('|', 1)[0]),
+      channels.filter((key) => key.startsWith(`${SCENE_TARGET}|`)).map((key) => key.slice(SCENE_TARGET.length + 1)))
+    warnAgentTargets([...editedObjects(ops), ...keyed.objects], [...editedGlobalUnits(ops), ...keyed.units], false)
   }
   /**
    * Every edit goes through the timeline first (design「编辑分流」): a keyed
@@ -1034,16 +1210,22 @@ export default function SceneEditor({
     return routed
   }
 
-  const edit = (ops: WireOp[], label: string, options?: Parameters<typeof session.edit>[2]) => {
+  const edit = (
+    ops: WireOp[], label: string, options?: Parameters<typeof session.edit>[2] & { targetFrame?: number },
+  ) => {
+    if (ui.getState().preview) return null
     stopPlayback()
     const view = session.state.view?.scene
-    const t = ui.getState()
+    const current = ui.getState()
+    const { targetFrame, ...sessionOptions } = options ?? {}
+    const t = targetFrame === undefined || targetFrame === current.frame
+      ? current : { ...current, ...navigateFrame(current, targetFrame, { scene: view }) }
     const routed = view ? routePropertyEdit(view, ops, t) : { ops, unkeyed: t.unkeyed, baseline: t.baseline, shotEdit: undefined }
     const projected = view && routed.ops.length ? applyOps({ scene: view, title: '' }, routed.ops).scene : view
     const lightWrites = ops.flatMap((op) => op.op === 'update_objects'
       ? op.updates.filter((update) => update.light?.intensity !== undefined || update.light?.type !== undefined) : [])
     if (routed.unkeyed !== t.unkeyed || routed.baseline !== t.baseline || lightWrites.length > 0) {
-      const beforeDraft = routed.unkeyed !== t.unkeyed ? t : null
+      const beforeDraft = routed.unkeyed !== t.unkeyed ? current : null
       const freshLightIDs = new Set<string>()
       const nextScene = projected
       for (const update of lightWrites) {
@@ -1054,20 +1236,30 @@ export default function SceneEditor({
           if (canReliablyConvertLightIntensity(before, after, worldAreaScale(view.objects, id), worldAreaScale(nextScene.objects, id))) freshLightIDs.add(id)
         } else if (update.light?.intensity !== undefined) freshLightIDs.add(id)
       }
-      ui.setState({
+      ui.setState(draftsAfterFrameEdit(current, {
+        ...t,
         unkeyed: routed.unkeyed,
         baseline: routed.baseline,
         activeDraftMeta: stampActiveDraftMeta(nextScene, t.frame, routed.unkeyed, routed.baseline, t.activeDraftMeta, freshLightIDs),
-      })
+      }))
       if (beforeDraft) recordDraftStep(label, beforeDraft, ui.getState())
     }
+    let warnedDraft = false
+    if (routed.unkeyed !== t.unkeyed) {
+      const touched = Object.entries(routed.unkeyed).flatMap(([id, paths]) =>
+        Object.entries(paths).filter(([path, value]) => !sameValue(value, t.unkeyed[id]?.[path]))
+          .map(([path]) => ({ id, path })))
+      const targets = editedTargetsFromKeys(touched.map(({ id }) => id),
+        touched.filter(({ id }) => id === SCENE_TARGET).map(({ path }) => path))
+      warnedDraft = warnAgentTargets(targets.objects, targets.units, true)
+    }
     if (!routed.ops.length) return null
-    const nextOptions = isScrubCommit() ? { ...options, merge: undefined } : options
-    const out = session.edit(routed.ops, label, { ...nextOptions, shotEdit: routed.shotEdit ?? nextOptions?.shotEdit })
+    const nextOptions = isScrubCommit() ? { ...sessionOptions, merge: undefined } : sessionOptions
+    const out = session.edit(routed.ops, label, { ...nextOptions, shotEdit: routed.shotEdit ?? nextOptions.shotEdit })
     if (out) {
       if (view && projected) {
         const pathsByID: Record<string, string[]> = {}
-        for (const bucket of Object.values(t.stashedDrafts)) {
+        for (const bucket of Object.values(ui.getState().stashedDrafts)) {
           for (const [id, paths] of Object.entries(changedDraftBaselines(view, projected, bucket.baseline))) {
             pathsByID[id] = [...(pathsByID[id] ?? []), ...paths]
           }
@@ -1076,13 +1268,56 @@ export default function SceneEditor({
           const fresh = Object.keys(paths).filter((path) => !sameValue(paths[path], t.baseline[id]?.[path]))
           if (fresh.length) pathsByID[id] = [...(pathsByID[id] ?? []), ...fresh]
         }
-        ui.setState((state) => ({ stashedDrafts: invalidateStashedBaselines(state.stashedDrafts, pathsByID) }))
+        ui.setState((state) => ({
+          stashedDrafts: invalidateStashedBaselines(state.stashedDrafts, pathsByID, activeBucketKey(t.frame,
+            stampActiveDraftMeta(projected, t.frame, routed.unkeyed, routed.baseline, t.activeDraftMeta))),
+        }))
       }
-      warnAgent(editedObjects(routed.ops))
+      if (!warnedDraft) warnAgent(routed.ops)
     }
     return out
   }
-  const select = (ids: string[]) => ui.setState({ selection: { selected: ids, active: ids.at(-1) ?? null } })
+
+  /** Check the captured bone against the same frame, including its current local draft. */
+  const isPoseEditCurrent = (context: PoseEditContext): boolean => {
+    const state = ui.getState()
+    const sc = storedScene()
+    if (context.documentID !== documentID || !sc || !session.state.base || session.state.trashed || session.state.missing || state.preview) return false
+    const o = sc.objects.find((object) => object.id === context.objectID)
+    if (!o || modelKey(o.model) !== context.modelKey) return false
+    const model = summaryOf(session.state.base.models ?? {}, o.model) ??
+      modelCache.local.getState()[context.modelKey]?.summary ?? summaryOf(modelCache.known.getState(), o.model) ?? modelOf(o)
+    if (!o.visible || !modesFor(o, model).includes('pose') ||
+        model?.manifest?.skeleton?.fingerprint !== context.fingerprint || !model?.manifest?.skeleton ||
+        !prunePoseMode({ objectID: o.id, selected: [context.boneKey] }, context.modelKey, model).selected.length) return false
+    if ((sc.timeline.markers.find((marker) => marker.frame === context.frame)?.id ?? null) !== context.shotID) return false
+    const at = context.frame === state.frame ? state : { ...state, ...navigateFrame(state, context.frame, { scene: sc }) }
+    if (at.activeDraftMeta.detachedShot || (at.activeDraftMeta.markerID && at.activeDraftMeta.markerID !== context.shotID) ||
+        (at.activeDraftMeta.freeFrame && context.shotID !== null)) return false
+    const rotationPath = poseChannel(context.boneKey)
+    const positionPath = poseChannel(context.boneKey, true)
+    const animation = { ...o.animation }
+    for (const path of [rotationPath, positionPath]) {
+      if (at.mutedChannels.has(channelKey(o.id, path))) delete animation[path]
+    }
+    const pose = withUnkeyed(evaluateObject({ ...o, animation }, context.frame), at.unkeyed[o.id]).pose?.[context.boneKey]
+    return sameValue(context.startQuat, pose?.rotation ?? restRotation) && sameValue(context.startHips, pose?.position ?? restPosition)
+  }
+  const commitPoseField = (context: PoseEditContext, patch: PosePatch): boolean => {
+    if (!isPoseEditCurrent(context)) {
+      notify('目标已切换，未提交的骨骼输入已取消')
+      return false
+    }
+    const { objectID, boneKey, frame } = context
+    const position = !!patch[boneKey]?.position
+    return applyPoseEdit(objectID, patch, position ? '调整骨盆位移' : '调整骨骼旋转', {
+      targetFrame: frame,
+      merge: position ? hipsPositionMergeKey(objectID, frame) : boneRotationMergeKey(objectID, boneKey, frame),
+    })
+  }
+  const select = (ids: string[]) => {
+    if (!ui.getState().preview?.compare) ui.setState({ selection: { selected: ids, active: ids.at(-1) ?? null } })
+  }
   /** The selection a transform moves: topmost, unlocked. */
   const movable = () => topmost(selected, objects).filter((id) => !byID.get(id)?.locked)
   const label = (verb: string, ids: string[]) => objectsLabel(verb, ids.length, byID.get(ids[0])?.name)
@@ -1208,6 +1443,7 @@ export default function SceneEditor({
    * another camera is active: then it looks through that one.
    */
   const cameraView = () => {
+    if (ui.getState().preview?.compare) return
     if (u.cameraView && !(active?.kind === 'camera' && active.id !== u.cameraView)) {
       ui.setState({ cameraView: null })
       return
@@ -1231,13 +1467,14 @@ export default function SceneEditor({
   // --- the timeline (design「前端」) ----------------------------------------
   /** Shot and key commands already say what to key: they skip the edit routing. */
   const writeKeys = (ops: WireOp[], label: string, shotEdit?: ShotEdit) => {
-    if (readOnly || !ops.length) return null
+    if (readOnly || ui.getState().preview || !ops.length) return null
     stopPlayback()
     const out = session.edit(ops, label, { shotEdit })
-    if (out) warnAgent(editedObjects(ops))
+    if (out) warnAgent(ops)
     return out
   }
-  const goToFrame = (frame: number, camera?: string | null, bucketKey?: string) => {
+  const goToFrame = useCallback((frame: number, camera?: string | null, bucketKey?: string) => {
+    cancelPendingPreview()
     const state = ui.getState()
     const next = navigateFrame(state, frame, { scene: storedScene(), camera, bucketKey })
     if (next) ui.setState({
@@ -1245,13 +1482,98 @@ export default function SceneEditor({
       ...(state.playing && next.unkeyed && Object.keys(next.unkeyed).length
         ? { notice: `已恢复第 ${next.frame} 帧的未记录修改` } : {}),
     })
-  }
-  const goToShot = (marker: Marker) => {
+  }, [cancelPendingPreview, storedScene, ui])
+  const goToShot = useCallback((marker: Marker) => {
     const sc = storedScene()
     const m = sc?.timeline.markers.find((shot) => shot.id === marker.id) ?? marker
     const camera = sc?.objects.some((o) => o.id === m.camera_object_id && o.kind === 'camera') ? m.camera_object_id : null
     goToFrame(m.frame, camera)
-  }
+  }, [goToFrame, storedScene])
+  const focusSequence = useRef(0)
+  const locate = useCallback((req: LocateChangeRequest) => {
+    if (req.documentID !== documentID || sceneAgentBridge.getState()?.instanceID !== instanceID) return
+    closePreview()
+    const initial = ui.getState()
+    if (initial.modal || initial.boxing) handle.current?.cancelPointerGesture()
+    if (initial.playing) stopPlayback()
+    const scene = storedScene()
+    if (!scene) return
+    if (req.frame !== null) {
+      const marker = scene.timeline.markers.find((m) => m.id === req.shotID && m.frame === req.frame)
+      if (marker) goToShot(marker)
+      else goToFrame(req.frame)
+    }
+    const state = ui.getState()
+    const seq = ++focusSequence.current
+    const path = req.paths.length === 1 ? req.paths[0] : undefined
+    const frame = req.frame ?? undefined
+    const sidebar = window.innerWidth >= 1200 ? { sidebar: true, ...prioritizePanel(state, 'left') } : {}
+    const focusDope = (targetId: string, propertiesTab: PropertiesTab) => {
+      const tree = buildDopeTree(scene, state.unkeyed, state.stashedDrafts, { propertiesTab, currentFrame: state.frame })
+      return {
+        dopeFocus: { seq, targetId, path, frame },
+        ...(targetId === 'timeline' || tree.groups.some((group) => group.id === targetId)
+          ? { bottomOpen: true, bottomTab: 'timeline' as const } : {}),
+      }
+    }
+    if (req.level === 'L3') {
+      if (req.target.kind !== 'unit') return
+      const unit = req.target.unit
+      if (unit === 'timeline') ui.setState(focusDope(unit, state.propertiesTab))
+      else if (unit === 'environment' || unit === 'render') {
+        ui.setState({ ...sidebar, propertiesTab: unit, sceneTab: unit, ...focusDope(SCENE_TARGET, unit) })
+      }
+      return
+    }
+    if (req.target.kind !== 'object') return
+    const objectID = req.target.objectID
+    const object = scene.objects.find((o) => o.id === objectID)
+    if (!object) {
+      ui.setState({ notice: '这个物件当前不在场景中' })
+      return
+    }
+    const model = summaryOf(modelSummaries(session.state.base?.models, modelCache.local.getState(), modelCache.known.getState()), object.model)
+    const pose = poseEntry(object, model).poseMode
+    const bones = req.bones.length && !session.state.trashed && !session.state.missing && modesFor(object, model).includes('pose')
+      ? prunePoseMode({ ...pose, selected: [...req.bones] }, pose.model, model) : null
+    const poseMode = bones?.selected.length ? bones : null
+    const tabs = tabAvailability(object, model)
+    const touchesData = req.touchedData || req.paths.some((key) => /^(camera|light|volume)\./.test(key))
+    const propertiesTab = poseMode ? 'pose' : req.touchedMaterial && tabs.material.enabled ? 'material' :
+      touchesData && tabs.data.enabled ? 'data' : 'object'
+    previousSelection.current = { hasObject: true, activeID: objectID }
+    ui.setState({
+      ...sidebar,
+      ...focusDope(objectID, propertiesTab),
+      selection: click(emptySelection, objectID, false),
+      poseMode,
+      ...(poseMode && state.poseMode?.objectID !== objectID ? { poseTool: 'select' } : {}),
+      faceEdit: null,
+      popup: null,
+      pickFocus: null,
+      propertiesTab,
+      outlinerFocus: { seq, objectID },
+    })
+  }, [documentID, instanceID, closePreview, ui, stopPlayback, storedScene, goToShot, goToFrame, session, poseEntry])
+  const bridgeRevision = s.base?.revision
+  const liveMarkers = s.base?.scene.timeline.markers
+  const bridgeMarkers = useMemo(() => liveMarkers?.map(({ id, name, frame, camera_object_id }) =>
+    ({ id, name, frame, cameraID: camera_object_id })), [liveMarkers])
+  const bridgeCompare = u.preview?.compare
+  const bridgePreviewRevision = bridgeCompare ? u.preview?.revision : undefined
+  const compareLoading = pendingPreview?.instanceID === instanceID && pendingPreview.source === 'compare' ? pendingPreview.runID : null
+  useLayoutEffect(() => {
+    if (!bridgeRevision || !bridgeMarkers || s.missing || s.trashed || !renderable) {
+      clearSceneAgentBridge(documentID, instanceID)
+      return
+    }
+    setSceneAgentBridge({
+      instanceID, documentID, revision: bridgeRevision, markers: bridgeMarkers,
+      compare: bridgeCompare && bridgePreviewRevision ? { runID: bridgeCompare.runID, revision: bridgePreviewRevision } : null,
+      compareLoading, locate, toggleCompare, afterRestore,
+    })
+  }, [instanceID, documentID, bridgeRevision, bridgeMarkers, bridgeCompare, bridgePreviewRevision, compareLoading,
+    locate, toggleCompare, afterRestore, s.missing, s.trashed, renderable])
   /** The camera a new shot looks through: the one looked through, else the active one, else the last used, else the first. */
   const shotCamera = () => {
     const cameras = objects.filter((o) => o.kind === 'camera')
@@ -1818,10 +2140,16 @@ export default function SceneEditor({
     if (!agentOpen) onToggleAgent?.(true)
     else if (!workspaceLayout.agentParked) onToggleAgent?.(false)
   }
+  const closeHistory = () => {
+    const preview = ui.getState().preview
+    if (preview && !preview.compare) closePreview()
+    else if (previewReqRef.current.request?.source === 'history' || previewError) cancelPendingPreview()
+    ui.setState({ history: false })
+  }
   const toggleHistory = () => {
     if (!u.history || workspaceLayout.drawerAutoHidden) {
-      ui.setState((st) => ({ history: true, code: null, preview: null, ...prioritizePanel(st, 'drawer') }))
-    } else ui.setState({ history: false, preview: null })
+      ui.setState((st) => ({ history: true, code: null, ...prioritizePanel(st, 'drawer') }))
+    } else closeHistory()
   }
   const toggleBottom = () => ui.setState((state) => ({ bottomOpen: !state.bottomOpen }))
   /** Opens the asset browser and gives its search box the keys. */
@@ -1868,11 +2196,13 @@ export default function SceneEditor({
     ui.setState({ popup: { kind: 'menu', menu, x: x ?? p.x, y: y ?? p.y, targetID } })
   }
   /** Opens the code panel in the history panel's place. */
-  const openCode = (target: { kind: 'new'; position: [number, number, number] } | { kind: 'object'; id: string }) =>
+  const openCode = (target: { kind: 'new'; position: [number, number, number] } | { kind: 'object'; id: string }) => {
+    closePreview()
     ui.setState((st) => {
       const same = st.code && st.code.kind === target.kind && (target.kind === 'new' || (st.code.kind === 'object' && st.code.id === target.id))
-      return { code: { ...target, opened: same ? st.code!.opened : Date.now() }, history: false, preview: null, ...prioritizePanel(st, 'drawer') }
+      return { code: { ...target, opened: same ? st.code!.opened : Date.now() }, history: false, ...prioritizePanel(st, 'drawer') }
     })
+  }
   /** Regenerating gave up some face assignments (data: 模型内容「重新生成时」); undo brings them back. */
   const noticeDropped = (dropped: readonly SlotCount[]) => {
     const lost = dropped.filter((d) => d.triangles > 0)
@@ -1896,7 +2226,7 @@ export default function SceneEditor({
       return
     }
     const o = session.state.view?.scene.objects.find((x) => x.id === target.id)
-    warnAgent([target.id])
+    if (bakingIDs.has(target.id)) notify(agentNotice)
     const rev = o?.model?.content_revision_id
     const generator = rev ? await modelCache.generator(rev).catch(() => null) : null
     const out = await modelEdits.update({
@@ -1907,14 +2237,17 @@ export default function SceneEditor({
       applyToAll: false,
       label: `修改「${o?.name || '代码模型'}」代码`,
     })
-    if (out.ok) noticeDropped(out.dropped)
+    if (out.ok) {
+      warnAgent(out.intent.ops)
+      noticeDropped(out.dropped)
+    }
     else if (!out.superseded && out.stage !== 'compile') notify(out.message)
   }
   /** A parameter change rebakes the model; false when it did not take. */
   const retune = async (object: SceneObject, params: Record<string, unknown>, applyToAll: boolean): Promise<boolean> => {
     const rev = object.model?.content_revision_id
     if (!rev) return false
-    warnAgent([object.id])
+    if (bakingIDs.has(object.id)) notify(agentNotice)
     let generator
     try {
       generator = await modelCache.generator(rev)
@@ -1923,7 +2256,10 @@ export default function SceneEditor({
       return false
     }
     const out = await modelEdits.update({ objectID: object.id, code: generator.code, params, libVersion: generator.lib_version, applyToAll, label: `调整「${object.name || '代码模型'}」参数` })
-    if (out.ok) noticeDropped(out.dropped)
+    if (out.ok) {
+      warnAgent(out.intent.ops)
+      noticeDropped(out.dropped)
+    }
     if (out.ok || out.superseded) return true
     notify(out.stage === 'compile' ? `参数没有生效：${out.message}` : out.message)
     return false
@@ -2021,7 +2357,20 @@ export default function SceneEditor({
 
   const run = (action: Action) => {
     if (contextOf(ui.getState()) === 'modal' && action !== 'save') {
-      handle.current?.modalAction(action as Parameters<ViewportHandle['modalAction']>[0])
+      switch (action) {
+        case 'confirm':
+        case 'cancel':
+        case 'grab':
+        case 'rotate':
+        case 'scale':
+        case 'axis-x':
+        case 'axis-y':
+        case 'axis-z':
+        case 'plane-x':
+        case 'plane-y':
+        case 'plane-z':
+          handle.current?.modalAction(action)
+      }
       return
     }
     const editing = !readOnly
@@ -2070,15 +2419,19 @@ export default function SceneEditor({
         return ui.setState({ popup: { kind: 'rename', x: p.x, y: p.y, id: active.id } })
       }
       case 'select-all':
+        if (u.preview?.compare) return
         if (u.faceEdit) return selectFaces((_, meshes) => selectAllFaces(meshes))
         if (u.poseMode) return selectBones((sel, drawn) => selectAllBones(sel, drawn))
         return ui.setState({ selection: selectAll(objects, u.selection) })
       case 'deselect-all':
+        if (u.preview?.compare) return
         if (u.faceEdit) return selectFaces(() => ({}))
         if (u.poseMode) return selectBones(() => [])
         return ui.setState({ selection: emptySelection })
       case 'select-invert':
+        if (u.preview?.compare) return
         if (u.faceEdit) return selectFaces(invertFaces)
+        if (u.poseMode) return ui.setState({ poseMode: invertBones(u.poseMode, editableBones) })
         return ui.setState({ selection: invertSelection(objects, u.selection) })
       case 'select-linked-pick':
         return pickLinked()
@@ -2094,6 +2447,8 @@ export default function SceneEditor({
         return ui.setState({ toolbar: !u.toolbar })
       case 'toggle-sidebar':
         return toggleSidebar()
+      case 'toggle-npanel':
+        return u.npanelOpen ? closeNPanel() : ui.setState({ npanelOpen: true })
       case 'toggle-assets':
         return u.bottomOpen && u.bottomTab === 'assets' ? exitAssets() : showAssets()
       case 'view-front':
@@ -2104,6 +2459,7 @@ export default function SceneEditor({
       case 'view-bottom':
         return handle.current?.setView(viewDirections[action])
       case 'view-ortho':
+        if (u.preview?.compare) return
         if (u.cameraView) ui.setState({ cameraView: null, viewBack: null })
         return handle.current?.toggleOrtho()
       case 'camera-view':
@@ -2158,12 +2514,21 @@ export default function SceneEditor({
         return goToFrame(ui.getState().frame + (action === 'prev-frame' ? -1 : 1))
       case 'escape': {
         const state = ui.getState()
-        const target = escapeTarget({ modal: false, playing: state.playing, menu: !!u.popup || u.sheet, preview: !!u.preview, selection: selected.length > 0 })
-        if (target === 'stop-playback') return stopPlayback()
-        if (u.pickFocus) return ui.setState({ pickFocus: null })
+        if (state.pickFocus) return ui.setState({ pickFocus: null })
+        if (state.boxing) return handle.current?.cancelPointerGesture()
         if (u.exporting) return exportRun.busy || closeExport()
-        if (target === 'close-menu') ui.setState({ popup: null, sheet: false })
-        else if (target === 'exit-preview') ui.setState({ preview: null })
+        if (confirmRestoreRevision) return setConfirmRestoreRevision(null)
+        if (state.confirmClose) return ui.setState({ confirmClose: false })
+        const target = escapeTarget({
+          modal: false, playing: state.playing, menu: !!state.popup || state.sheet,
+          preview: !!state.preview, npanel: state.npanelOpen, selection: selected.length > 0,
+        })
+        if (target === 'stop-playback') return stopPlayback()
+        if (target === 'close-menu') {
+          ui.setState({ popup: null, sheet: false })
+          root.current?.focus({ preventScroll: true })
+        } else if (target === 'exit-preview') closePreview()
+        else if (target === 'close-npanel') closeNPanel()
         // In face edit and pose mode Esc clears the faces or bones, not the object: the wheel leaves.
         else if (u.faceEdit) ui.setState({ faceEdit: { ...u.faceEdit, selected: {} } })
         else if (u.poseMode) ui.setState({ poseMode: { ...u.poseMode, selected: [] } })
@@ -2172,6 +2537,24 @@ export default function SceneEditor({
       }
     }
   }
+
+  useEffect(() => {
+    if (!u.preview?.compare) return
+    const escapeCompare = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Escape' || event.repeat || typing(event) ||
+          (event.target instanceof Node && root.current?.contains(event.target)) || hasOpenDarkroomSelect()) return
+      const state = ui.getState()
+      if (!state.preview?.compare || state.modal || state.pickFocus || state.boxing || state.popup || state.sheet ||
+          state.exporting || state.confirmClose || state.wheel.phase !== 'closed' || confirmRestoreRevision || screenshotOpen) return
+      const layers = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [data-scrubbing="true"]')
+      if (Array.from(layers).some((layer) => layer.getClientRects().length > 0)) return
+      event.preventDefault()
+      event.stopPropagation()
+      closePreview()
+    }
+    window.addEventListener('keydown', escapeCompare)
+    return () => window.removeEventListener('keydown', escapeCompare)
+  }, [u.preview?.compare, ui, confirmRestoreRevision, screenshotOpen, closePreview])
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
     if (screenshotOpen) return
@@ -2229,6 +2612,48 @@ export default function SceneEditor({
     if (e.target instanceof HTMLCanvasElement) root.current?.focus({ preventScroll: true })
   }
 
+  const poseSelected = u.poseMode
+    ? (poseRig ? u.poseMode.selected.filter((bone) => editableBones.includes(bone)) : u.preview?.compare ? u.poseMode.selected : [])
+    : []
+  const hasSelectedBoneKeyHere = poseSelected.some((bone) => boneKeyState(bone) === 'key')
+  const poseActions: PoseActions = {
+    insert: () => insertBoneKeys(), copy: copyPose, paste: () => pastePose(false), mirror: () => pastePose(true),
+    clearRotation: () => clearBones(true), clearHips: () => clearBones(false), exit: () => switchMode('object'),
+  }
+  const paste = poseRig && pasteBones(clipboard, poseSelected, { prepared: poseRig.prepared, fingerprint: poseRig.skeleton.fingerprint })
+  const pasteReason = paste && 'pose' in paste ? undefined : paste && 'error' in paste ? paste.error
+    : clipboard ? '选中的骨骼没有可粘贴姿态' : '剪贴板暂无姿态'
+  const faceActions: FaceActions = {
+    linked: () => selectFaces(selectLinked), grow: () => selectFaces(growFaces), shrink: () => selectFaces(shrinkFaces),
+    invert: () => selectFaces(invertFaces), exit: () => switchMode('object'),
+  }
+  const faceReady = faceMeshes?.state === 'ready'
+  const faceCount = u.faceEdit ? selectedCount(u.faceEdit.selected) : 0
+  const allFaceSlots = faceObject && u.faceEdit
+    ? [...slotsOf(faceObject, modelOf(faceObject)).map(({ slot }) => slot), ...u.faceEdit.added]
+    : []
+  const faceSlots = [...new Set(allFaceSlots)].slice(0, MAX_MATERIAL_SLOTS)
+  const addSlotReason = allFaceSlots.length >= MAX_MATERIAL_SLOTS ? materialSlotLimitReason : undefined
+  const canAddSlot = !!faceObject && !readOnly && faceReady && !addSlotReason
+  const toolbar: ToolbarProps = u.poseMode ? {
+    mode: 'pose', tool: u.poseTool, onTool: (poseTool) => ui.setState({ poseTool }),
+    capabilities: poseCaps, selected: poseSelected, actions: poseActions, disabled: readOnly,
+  } : u.faceEdit ? {
+    mode: 'edit', tool: u.faceTool, onTool: (faceTool) => ui.setState({ faceTool }),
+    selected: faceCount, ready: faceReady, actions: faceActions, disabled: readOnly,
+  } : {
+    mode: 'object', tool: u.tool, onTool: (tool) => ui.setState({ tool }), disabled: readOnly,
+  }
+  const poseFields: PoseFieldsProps | null = shownActive && {
+    context: {
+      documentID, objectID: shownActive.id, modelKey: shownModel ?? '',
+      fingerprint: modelOf(shownActive)?.manifest?.skeleton?.fingerprint,
+      frame: u.frame, shotID: currentShot?.id ?? null,
+    },
+    shown: shownActive, capabilities: poseCaps, keys: objectKeys,
+    readOnly: readOnly || u.playing, isCurrent: isPoseEditCurrent, onEdit: commitPoseField,
+  }
+
   const insertKeyMenuItem = (): MenuItem => ({
     label: '插入关键帧',
     shortcut: shortcutFor('insert-keyframe', mac),
@@ -2263,7 +2688,7 @@ export default function SceneEditor({
     if (menu === 'select') {
       // In face edit the same commands work on faces (design「面编辑与指定」).
       const fe = !!u.faceEdit
-      const f = (a: Action) => shortcutFor(a, mac, fe ? 'faceedit' : 'idle')
+      const f = (a: Action) => shortcutFor(a, mac, fe ? 'faceedit' : u.poseMode ? 'pose' : 'idle')
       return [
         { label: '全选', shortcut: f('select-all'), run: () => run('select-all') },
         { label: '取消全选', shortcut: f('deselect-all'), run: () => run('deselect-all') },
@@ -2278,10 +2703,45 @@ export default function SceneEditor({
           : []),
       ]
     }
+    if (menu === 'pose') return [
+      ...modeToolItems(toolbar),
+      { label: '粘贴姿态', shortcut: shortcutFor('pose-paste', mac, 'pose'), disabled: readOnly || !!pasteReason, hint: pasteReason, run: poseActions.paste },
+      { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac, 'pose'), disabled: readOnly || !poseSelected.length, run: poseActions.insert },
+      {
+        label: '删除关键帧', shortcut: shortcutFor('delete-keyframe', mac, 'pose'),
+        disabled: readOnly || !poseSelected.length || !hasSelectedBoneKeyHere,
+        hint: !hasSelectedBoneKeyHere ? '当前帧没有选中骨骼的关键帧' : undefined,
+        run: deleteBoneKeys,
+      },
+      'separator',
+      { label: '退出姿态模式', run: poseActions.exit },
+    ]
+    if (menu === 'face') return [
+      ...modeToolItems(toolbar),
+      { label: '扩展到相连面', disabled: readOnly || !faceReady || !faceCount, run: faceActions.linked },
+      'separator',
+      { section: '指定到材质槽' },
+      ...faceSlots.map((slot) => ({
+        label: slot, disabled: readOnly || !faceReady || !faceCount,
+        run: () => requestFaceAssignment(slot, 'menu'),
+      })),
+      { label: '+ 新建材质槽', disabled: !canAddSlot, hint: addSlotReason, run: addSlot },
+      'separator',
+      { label: '打开材质面板', run: () => ui.setState((st) => ({ propertiesTab: 'material', sidebar: true, ...prioritizePanel(st, 'left') })) },
+      { label: '退出面编辑', run: faceActions.exit },
+    ]
     if (menu === 'object') {
       const target = (targetID ? byID.get(targetID) : undefined) ?? active
       const imported = isImported(modelOf(target ?? undefined)?.generator)
+      const targetModes = modesFor(target ?? undefined, modelOf(target ?? undefined))
+      const enter = (mode: EditorMode) => {
+        if (!target) return
+        // The context click has already made its target active.
+        switchMode(mode)
+      }
       return [
+        ...(targetModes.includes('pose') ? [{ label: '进入姿态模式', run: () => enter('pose') }] : []),
+        ...(targetModes.includes('edit') ? [{ label: '进入面编辑', run: () => enter('edit') }] : []),
         { label: '复制', shortcut: k('duplicate'), disabled: none, run: () => run('duplicate') },
         { label: '删除', shortcut: k('delete-confirm'), disabled: none, run: () => remove(topmost(selected, objects)) },
         'separator',
@@ -2338,7 +2798,8 @@ export default function SceneEditor({
       { label: '触控板', checked: u.device === 'trackpad', run: () => setDevice('trackpad') },
       'separator',
       { label: '显示工具栏', shortcut: k('toggle-toolbar'), checked: u.toolbar, run: () => run('toggle-toolbar') },
-      { label: '显示侧栏', shortcut: k('toggle-sidebar'), checked: workspaceLayout.leftWidth > 0, run: toggleSidebar },
+      { label: '显示侧栏', checked: workspaceLayout.leftWidth > 0, run: toggleSidebar },
+      { label: '显示精调浮条', shortcut: k('toggle-npanel'), checked: u.npanelOpen, run: () => run('toggle-npanel') },
       { label: '资产浏览器', shortcut: k('toggle-assets'), checked: u.bottomOpen && u.bottomTab === 'assets', run: () => run('toggle-assets') },
     ]
   }
@@ -2357,11 +2818,18 @@ export default function SceneEditor({
     if (u.faceEdit) {
       if (faceMeshes?.state !== 'ready') return '正在准备面编辑…'
       const count = selectedCount(u.faceEdit.selected)
-      return `${count ? `已选 ${count} 个三角形 · ` : ''}单击选面片 · 拖动框选 · Shift 加选 · L 选相连 · A 全选 · Esc 清空选区 · Tab 切换模式`
+      const toolHint = { pick: '单击选面片 · 拖动框选', box: '拖动框选', linked: '单击选相连面' }[u.faceTool]
+      return `${count ? `已选 ${count} 个三角形 · ` : ''}${toolHint} · Shift 加选 · L 选相连 · A 全选 · Tab 切换模式`
     }
     if (u.poseMode) {
       const count = u.poseMode.selected.length
-      return `${count ? `已选 ${count} 根骨骼 · ` : ''}单击选骨骼 · Shift 加选 · A 全选 · Alt+A 全不选 · Esc 清空选区 · Tab 切换模式`
+      const toolHint = {
+        select: '单击选骨骼 · 拖动选中的手脚启动 IK',
+        fk: '拖动骨骼旋转',
+        ik: '拖动手脚启动 IK',
+        hips: '拖动骨盆位移',
+      }[u.poseTool]
+      return `${count ? `已选 ${count} 根骨骼 · ` : ''}${toolHint} · Shift 加选 · A 全选 · Tab 切换模式`
     }
     if (s.trashed) return '场景在回收站，请先恢复后再编辑'
     if (selected.length) return `G 移动 · R 旋转 · S 缩放 · Shift+D 复制 · X 删除${modesHere().length > 1 ? ' · Tab 模式轮盘' : ''}`
@@ -2377,15 +2845,25 @@ export default function SceneEditor({
     changeShot(id, { camera_object_id: camera }, '分镜换摄像机')
     if (camera && currentShot?.id === id) ui.setState({ cameraView: camera, lastCamera: camera })
   }
-  const setTool = (tool: typeof u.tool) => ui.setState({ tool })
+  const closeNPanel = () => {
+    const popup = ui.getState().popup
+    ui.setState({ npanelOpen: false, ...(popup?.kind === 'face-assign' && popup.source === 'npanel' ? { popup: null } : {}) })
+    root.current?.focus({ preventScroll: true })
+  }
 
   const restore = async () => {
     const preview = ui.getState().preview
-    setConfirmRestore(false)
-    if (!preview) return
-    const result = await session.restoreWhole(preview.revision)
+    setConfirmRestoreRevision(null)
+    if (!preview || preview.compare || preview.revision !== confirmRestoreRevision) return
+    cancelPendingPreview()
+    const result = await session.restoreWhole(confirmRestoreRevision)
+    if (mountedInstance.current !== instanceID) return
     if (result === 'restored') {
-      ui.setState({ preview: null, history: false, notice: `已恢复到第 ${preview.revision} 版` })
+      if (ui.getState().preview === preview) {
+        if (previewReqRef.current.request) ui.setState({ preview: null })
+        else ui.setState({ preview: null, history: false })
+      }
+      ui.setState({ notice: `已恢复到第 ${confirmRestoreRevision} 版` })
     } else
       notify(result === 'conflict' ? '场景刚被修改，请重新选择版本' : result === 'busy' ? '还有修改在保存，请稍后再恢复' : '恢复失败，请稍后再试')
   }
@@ -2416,7 +2894,11 @@ export default function SceneEditor({
           {hostHolding && <span className="cc-scene-host-pill" role="status" title={hostHolding}>{hostHolding}</span>}
         </div>
         <div className="cc-scene-topbar-actions">
-          <button type="button" className="btn" aria-label="切换侧栏" aria-pressed={workspaceLayout.leftWidth > 0} title={`切换侧栏 · ${shortcutFor('toggle-sidebar', mac)}`} onClick={toggleSidebar}>
+          <button type="button" className="btn" aria-label="精调浮条" aria-pressed={u.npanelOpen} disabled={!!u.modal}
+            title={`精调浮条 · ${shortcutFor('toggle-npanel', mac)}`} onClick={() => run('toggle-npanel')}>
+            <SlidersHorizontal size={16} />
+          </button>
+          <button type="button" className="btn" aria-label="切换侧栏" aria-pressed={workspaceLayout.leftWidth > 0} title="切换侧栏" onClick={toggleSidebar}>
             <PanelLeft size={16} />
           </button>
           <button type="button" className="btn" aria-label="切换底部工作区" aria-pressed={u.bottomOpen} title="切换底部工作区" onClick={toggleBottom}>
@@ -2472,23 +2954,27 @@ export default function SceneEditor({
           </div>
         ) : (
           <>
-            {workspaceLayout.tpanelWidth > 0 && <Toolbar compact={workspaceLayout.tier !== 'wide'} tool={u.tool} disabled={readOnly} onTool={setTool} />}
+            {workspaceLayout.tpanelWidth > 0 && <Toolbar {...toolbar} compact={workspaceLayout.tier !== 'wide'} />}
             {workspaceLayout.leftWidth > 0 && (
               <aside className="cc-scene-sidebar" aria-label="侧栏" style={{ width: workspaceLayout.leftWidth }}>
                 <div className="cc-scene-outliner-pane" style={{ flexBasis: `${panelSizes.outlinerRatio * 100}%` }}>
                   <Outliner
                     objects={shown.objects}
                     selection={u.selection}
-                    highlighted={u.preview ? noObjects : highlighted}
+                    highlighted={u.preview ? noObjects : recentlyChangedObjects}
+                    baking={u.preview ? noObjects : bakingIDs}
+                    focusObject={u.outlinerFocus}
                     keyStatus={outlinerKeyStatus}
                     readOnly={readOnly}
-                    onSelect={(id, mods, order) => ui.setState({ selection: listClick(u.selection, id, order, mods) })}
+                    onSelect={(id, mods, order) => {
+                      if (!ui.getState().preview?.compare) ui.setState({ selection: listClick(u.selection, id, order, mods) })
+                    }}
                     onToggle={(id, field, value) => edit([{ op: 'update_objects', updates: [{ object_id: id, [field]: value }] }], `${value ? (field === 'visible' ? '显示' : '锁定') : field === 'visible' ? '隐藏' : '解锁'}「${byID.get(id)?.name || '物件'}」`)}
                     onDrop={(moving, target, place) => drop(moving, target, place)}
                     onRename={(id, name) => edit([{ op: 'update_objects', updates: [{ object_id: id, name }] }], '重命名')}
                     onQuickAdd={(x, y) => openMenu('add', x, y)}
                     onContextMenu={(id, x, y) => {
-                      if (!u.selection.selected.includes(id)) ui.setState({ selection: click(emptySelection, id, false) })
+                      if (!u.preview?.compare && !u.selection.selected.includes(id)) ui.setState({ selection: click(emptySelection, id, false) })
                       openMenu(readOnly ? 'view' : 'object', x, y, id)
                     }}
                   />
@@ -2508,6 +2994,7 @@ export default function SceneEditor({
                       const { label, icon } = propertiesTabs[tab]
                       const Icon = tab === 'data' && shownActive ? dataIcons[shownActive.kind] ?? icon : icon
                       const reason = isSceneTab(tab) ? undefined : tabAvail[tab].reason
+                      const highlighted = !u.preview && recentUnits.has(tab)
                       return (
                         <button
                           key={tab}
@@ -2516,7 +3003,9 @@ export default function SceneEditor({
                           aria-label={label}
                           aria-selected={u.propertiesTab === tab}
                           data-disabled={!!reason || undefined}
-                          title={reason ? `${label} · ${reason}` : label}
+                          data-agent-highlighted={highlighted || undefined}
+                          title={reason ? `${label} · ${reason}` : highlighted ? `${label} · 助手刚刚修改` : label}
+                          aria-description={highlighted ? '助手刚刚修改' : undefined}
                           onClick={() => ui.setState(isSceneTab(tab) ? { propertiesTab: tab, sceneTab: tab } : { propertiesTab: tab })}
                         >
                           <Icon size={16} />
@@ -2635,18 +3124,18 @@ export default function SceneEditor({
                       </Properties>
                     )}
                     {u.propertiesTab === 'pose' && (
-                      shownActive ? (
+                      poseFields ? (
                         <PosePanel
-                          shown={shownActive}
-                          inPoseMode={u.poseMode?.objectID === shownActive.id}
+                          fields={poseFields}
+                          inPoseMode={u.poseMode?.objectID === poseFields.shown.id}
                           canEnterPose={tabAvail.pose.enabled}
-                          readOnly={readOnly}
-                          selected={u.poseMode?.objectID === shownActive.id ? prunePoseMode(u.poseMode, shownModel ?? undefined, modelOf(shownActive)).selected : []}
-                          keyState={(path) => objectKeys?.state(path)}
+                          selected={poseSelected}
+                          actions={poseActions}
+                          pasteReason={pasteReason}
+                          humanoid={poseRig && !!poseRig.prepared}
                           onEnterPose={() => switchMode('pose')}
-                          onExitPose={() => switchMode('object')}
-                          onKeyToggle={objectKeys?.toggle}
-                          onKeyMenu={readOnly ? undefined : objectKeys?.menu}
+                          onReplace={() => setReplacing(poseFields.shown.id)}
+                          onActivate={(bone) => selectBones((selection) => [...selection.filter((key) => key !== bone), bone])}
                         />
                       ) : <div className="cc-scene-props is-empty">{tabAvail.pose.reason}</div>
                     )}
@@ -2671,11 +3160,14 @@ export default function SceneEditor({
                                 ? {
                                     selected: selectedCount(u.faceEdit.selected),
                                     added: u.faceEdit.added,
-                                    shared: shownActive.kind === 'model_instance' ? sharingInstances(objects, shownActive.id).length : 0,
-                                    assign: (slot, all) => void assignSlot(slot, all),
+                                    assign: (slot) => requestFaceAssignment(slot, 'material'),
+                                    confirmation: facePrompt?.source === 'material'
+                                      ? { slot: facePrompt.slot, card: faceConfirmation } : undefined,
                                     select: (slot) => selectSlot(slot, true),
                                     deselect: (slot) => selectSlot(slot, false),
                                     add: addSlot,
+                                    addDisabled: !canAddSlot,
+                                    addReason: addSlotReason,
                                   }
                                 : undefined
                             }
@@ -2715,10 +3207,11 @@ export default function SceneEditor({
                   onChange={switchMode}
                 />
                 <MenuBar
+                  mode={modeOf(u)}
                   compact={workspaceLayout.compactHeader}
                   onOpen={openMenu}
                   disabled={(menu) => readOnly && menu !== 'view'}
-                  toolbar={u.toolbar && !workspaceLayout.tpanelWidth ? { tool: u.tool, onTool: setTool, disabled: readOnly } : undefined}
+                  toolbar={workspaceLayout.tpanelAutoCollapsed ? toolbar : undefined}
                 />
                 <div className="cc-scene-vp-actions">
                   <button type="button" className="btn" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={cameraView}>0</button>
@@ -2746,13 +3239,16 @@ export default function SceneEditor({
                   )}
                 </div>
               </div>
-              {u.preview && (
+              {u.preview && !u.preview.compare && (
                 <div className="cc-scene-banner" role="status">
                   正在预览第 {u.preview.revision} 版 · 只读
-                  <button className="btn" disabled={s.queue.length > 0} onClick={() => setConfirmRestore(true)}>
+                  <button className="btn" disabled={s.queue.length > 0} onClick={() => {
+                    const preview = ui.getState().preview
+                    if (preview && !preview.compare) setConfirmRestoreRevision(preview.revision)
+                  }}>
                     恢复到此版本
                   </button>
-                  <button className="btn" onClick={() => ui.setState({ preview: null })}>
+                  <button className="btn" onClick={closePreview}>
                     退出预览
                   </button>
                 </div>
@@ -2763,13 +3259,29 @@ export default function SceneEditor({
                 </div>
               )}
               <div className="cc-scene-view-stage">
-                <ConflictPrompt groups={s.conflicts} trashed={s.trashed} onReapply={(id) => session.reapply(id)} onDiscard={(id) => session.discard(id)} />
+                {(u.preview?.compare || s.conflicts.length > 0) && (
+                  <div className="cc-scene-view-notices">
+                    {u.preview?.compare && (
+                      <div className="cc-scene-banner is-compare">
+                        <div role="status">
+                          正在同机位对比改前画面（第 {u.preview.revision} 版 · 第 {u.frame} 帧 · 只读）
+                          {u.preview.compare.viewLock.cameraMissingInBefore && <small>改前版本尚未创建此机位，已锁定当前视角</small>}
+                        </div>
+                        <button type="button" className="btn" onClick={closePreview}>切回改后画面</button>
+                      </div>
+                    )}
+                    <ConflictPrompt groups={s.conflicts} trashed={s.trashed} preview={!!u.preview}
+                      onReapply={(id) => { if (!ui.getState().preview) session.reapply(id) }}
+                      onDiscard={(id) => session.discard(id)} />
+                  </div>
+                )}
                 <Viewport
                   capture={capture}
                   scene={drawn ?? shown}
                   models={models}
                   ghost={u.preview ? null : baking.ghost}
-                  highlighted={u.preview ? noObjects : highlighted}
+                  highlighted={u.preview ? noObjects : recentlyChangedObjects}
+                  baking={u.preview ? noObjects : bakingIDs}
                   placeholders={u.preview ? undefined : placeholders}
                   readOnly={readOnly}
                   ui={ui}
@@ -2777,17 +3289,28 @@ export default function SceneEditor({
                   handle={handle}
                   camera={view.saved?.camera ?? null}
                   onCamera={(camera) => view.saver.camera(camera)}
-                  onPick={(id, shift) => pickFocus(id) || ui.setState({ selection: click(ui.getState().selection, id, shift) })}
-                  onBox={(ids, mode) => ui.setState({ selection: boxSelect(ui.getState().selection, ids, mode) })}
+                  onPick={(id, shift) => {
+                    if (!ui.getState().preview?.compare && !pickFocus(id)) {
+                      ui.setState({ selection: click(ui.getState().selection, id, shift) })
+                    }
+                  }}
+                  onBox={(ids, mode) => {
+                    if (!ui.getState().preview?.compare) ui.setState({ selection: boxSelect(ui.getState().selection, ids, mode) })
+                  }}
                   onCommit={(results: LocalTransform[], text, held) => {
                     edit([transformOp(results)], text)
                     if (held) session.release(held)
                   }}
                   onCancelHeld={(held) => session.release(held)}
-                  onContextMenu={(x, y, objectID) => {
-                    if (objectID && !ui.getState().selection.selected.includes(objectID)) ui.setState({ selection: click(emptySelection, objectID, false) })
-                    ui.setState({ popup: { kind: 'menu', menu: objectID && !readOnly ? 'object' : readOnly ? 'view' : 'add', x, y } })
+                  onContextMenu={(x, y, menu, objectID) => {
+                    if (objectID && !ui.getState().preview?.compare) {
+                      const selection = ui.getState().selection
+                      ui.setState({ selection: selection.selected.includes(objectID)
+                        ? { ...selection, active: objectID } : click(emptySelection, objectID, false) })
+                    }
+                    openMenu(menu, x, y, objectID)
                   }}
+                  onToolHint={notify}
                   onDragging={(dragging) => session.setDragging(dragging)}
                   libraryDrag={drag}
                   onDropModel={(placed) => (libraryDrag ? placeModel(libraryDrag, placed) : builtinModelDrag && placeBuiltin(builtinModelDrag, placed))}
@@ -2805,6 +3328,30 @@ export default function SceneEditor({
                   boneKeyState={boneKeyState}
                   onFaceBox={(caught, mode) => selectFaces((sel, meshes) => boxFaces(sel, caught, meshes, mode))}
                 />
+                {u.npanelOpen && <NPanel
+                  showOverlays={u.showOverlays}
+                  readOnly={readOnly}
+                  panel={u.faceEdit ? {
+                    kind: 'face', count: faceCount, slots: faceSlots, ready: faceReady, actions: faceActions,
+                    add: addSlot, addDisabled: !canAddSlot, addReason: addSlotReason,
+                    assign: (slot) => requestFaceAssignment(slot, 'npanel'),
+                    confirmation: facePrompt?.source === 'npanel' ? faceConfirmation : undefined,
+                  } : u.poseMode && poseFields ? {
+                    kind: 'pose', fields: poseFields, bone: activeBone({ ...u.poseMode, selected: poseSelected }),
+                    insert: () => { const bone = poseSelected.at(-1); if (bone) insertBoneKeys(bone) },
+                    clear: () => { const bone = poseSelected.at(-1); if (bone) clearBones(true, bone) },
+                  } : shownActive ? {
+                    kind: 'object', properties: {
+                      object: shownActive, count: selected.length, readOnly, keys: objectKeys,
+                      onUpdate: (update, text, merge) => edit([{ op: 'update_objects', updates: [update] }], text, { merge }),
+                    },
+                  } : {
+                    kind: 'empty', frame: u.frame,
+                    camera: currentShot?.camera_object_id ? byID.get(currentShot.camera_object_id)?.name || '摄像机' : null,
+                  }}
+                  onClose={closeNPanel}
+                />}
+                {facePrompt?.source === 'menu' && <div className="cc-scene-view-assignment cc-surface">{faceConfirmation}</div>}
                 <FirstRunHint onShortcuts={() => ui.setState({ sheet: true })} />
               </div>
               <div className="cc-scene-bottom-shell">
@@ -2848,61 +3395,69 @@ export default function SceneEditor({
                     </button>
                   </header>
                   <div className="cc-scene-bottom-body" hidden={!u.bottomOpen}>
-                    {u.bottomTab === 'timeline' && (!u.preview && s.view ? (
-                      <TimelinePanel
-                        scene={s.view.scene}
-                        cameras={objects.filter((o) => o.kind === 'camera')}
-                        selectedObjectIDs={selected}
-                        propertiesTab={u.propertiesTab}
-                        frame={u.frame}
-                        playing={u.playing}
-                        loop={u.loop}
-                        followShotCamera={u.followShotCamera}
-                        linkShotKeys={u.linkShotKeys}
-                        dopeMode={u.dopeMode}
-                        autoKey={u.autoKey}
-                        readOnly={readOnly}
-                        unkeyed={u.unkeyed}
-                        stashedDrafts={u.stashedDrafts}
-                        pendingDrafts={pendingDrafts}
-                        mutedChannels={u.mutedChannels}
-                        mac={mac}
-                        onFrame={goToFrame}
-                        onShot={goToShot}
-                        savingDrafts={committingDrafts}
-                        onCommitCurrentFrame={u.preview || committingDrafts ? undefined : () => void commitCurrentFrameDrafts()}
-                        onDiscardCurrentFrame={u.preview || committingDrafts ? undefined : discardFrameDrafts}
-                        onJumpDraftFrame={u.preview ? undefined : jumpDraftFrame}
-                        onCommitAllDrafts={u.preview || committingDrafts ? undefined : () => void commitAllDrafts()}
-                        onDiscardAllDrafts={u.preview || committingDrafts ? undefined : discardAllLocalDrafts}
-                        onTogglePlay={activatePlaybackButton}
-                        onStopPlay={stopPlayback}
-                        onLoopChange={(loop) => ui.setState({ loop })}
-                        onFollowShotCameraChange={(followShotCamera) => ui.setState({ followShotCamera })}
-                        onLinkShotKeysChange={(linkShotKeys) => ui.setState({ linkShotKeys })}
-                        onDopeModeChange={(dopeMode) => ui.setState({ dopeMode })}
-                        onRangeChange={setTimelineRange}
-                        onToggleMute={toggleMuteChannel}
-                        onClearChannel={clearAnimation}
-                        onKeyOps={(ops, label, notice) => {
-                          unmuteEditedChannels(animationPaths(ops))
-                          writeKeys(ops, label)
-                          if (notice) notify(notice)
-                        }}
-                        onNotify={notify}
-                        onGlobalEscape={() => run(ui.getState().modal ? 'cancel' : 'escape')}
-                        onAdd={newShot}
-                        onDuplicate={copyShot}
-                        onRemove={deleteShot}
-                        onMove={moveShotTo}
-                        onRename={(id, name) => changeShot(id, { name }, '重命名分镜')}
-                        onBind={bindShot}
-                        onAutoKey={(on) => {
-                          writeAutoKey(on)
-                          ui.setState({ autoKey: on })
-                        }}
-                      />
-                    ) : <div className="cc-scene-bottom-empty">历史预览模式下时间线只读</div>)}
+                    {u.bottomTab === 'timeline' && s.view && (
+                      <div className="cc-scene-timeline-content" hidden={!!u.preview}>
+                        <TimelinePanel
+                          scene={s.view.scene}
+                          cameras={objects.filter((o) => o.kind === 'camera')}
+                          selectedObjectIDs={selected}
+                          propertiesTab={u.propertiesTab}
+                          frame={u.frame}
+                          playing={u.playing}
+                          loop={u.loop}
+                          followShotCamera={u.followShotCamera}
+                          linkShotKeys={u.linkShotKeys}
+                          dopeMode={u.dopeMode}
+                          autoKey={u.autoKey}
+                          readOnly={readOnly}
+                          unkeyed={u.unkeyed}
+                          stashedDrafts={u.stashedDrafts}
+                          pendingDrafts={pendingDrafts}
+                          mutedChannels={u.mutedChannels}
+                          highlightedObjects={recentlyChangedObjects}
+                          highlightedUnits={recentUnits}
+                          focusTarget={u.dopeFocus}
+                          mac={mac}
+                          onFrame={goToFrame}
+                          onShot={goToShot}
+                          savingDrafts={committingDrafts}
+                          onCommitCurrentFrame={u.preview || committingDrafts ? undefined : () => void commitCurrentFrameDrafts()}
+                          onDiscardCurrentFrame={u.preview || committingDrafts ? undefined : discardFrameDrafts}
+                          onJumpDraftFrame={u.preview ? undefined : jumpDraftFrame}
+                          onCommitAllDrafts={u.preview || committingDrafts ? undefined : () => void commitAllDrafts()}
+                          onDiscardAllDrafts={u.preview || committingDrafts ? undefined : discardAllLocalDrafts}
+                          onTogglePlay={activatePlaybackButton}
+                          onStopPlay={stopPlayback}
+                          onLoopChange={(loop) => ui.setState({ loop })}
+                          onFollowShotCameraChange={(followShotCamera) => ui.setState({ followShotCamera })}
+                          onLinkShotKeysChange={(linkShotKeys) => ui.setState({ linkShotKeys })}
+                          onDopeModeChange={(dopeMode) => ui.setState({ dopeMode })}
+                          onRangeChange={setTimelineRange}
+                          onToggleMute={toggleMuteChannel}
+                          onClearChannel={clearAnimation}
+                          onKeyOps={(ops, label, notice) => {
+                            unmuteEditedChannels(animationPaths(ops))
+                            writeKeys(ops, label)
+                            if (notice) notify(notice)
+                          }}
+                          onNotify={notify}
+                          onGlobalEscape={() => run(ui.getState().modal ? 'cancel' : 'escape')}
+                          onAdd={newShot}
+                          onDuplicate={copyShot}
+                          onRemove={deleteShot}
+                          onMove={moveShotTo}
+                          onRename={(id, name) => changeShot(id, { name }, '重命名分镜')}
+                          onBind={bindShot}
+                          onAutoKey={(on) => {
+                            writeAutoKey(on)
+                            ui.setState({ autoKey: on })
+                          }}
+                        />
+                      </div>
+                    )}
+                    {u.bottomTab === 'timeline' && u.preview && (
+                      <div className="cc-scene-bottom-empty">{u.preview.compare ? '同机位对比改前画面中，时间线只读' : '历史预览模式下时间线只读'}</div>
+                    )}
                     {assetsSeen && (
                       <AssetPanel
                         refresh={libraryTick + importTick}
@@ -2928,6 +3483,7 @@ export default function SceneEditor({
                         models={models}
                         readOnly={readOnly}
                         onSelectObject={(id) => {
+                          if (ui.getState().preview?.compare) return
                           const object = byID.get(id)
                           const model = modelOf(object)
                           const canPose = !readOnly && !ui.getState().preview && object && modesFor(object, model).includes('pose')
@@ -2965,18 +3521,18 @@ export default function SceneEditor({
                 hidden={workspaceLayout.drawerAutoHidden}
                 documentID={documentID}
                 revision={s.base.revision}
-                previewing={u.preview?.revision ?? null}
-                onPreview={(revision, scene, models) => {
-                  stopPlayback()
-                  ui.setState({ preview: { revision, scene, models }, selection: emptySelection })
-                }}
-                onClose={() => ui.setState({ history: false, preview: null })}
+                previewing={u.preview?.compare ? null : u.preview?.revision ?? null}
+                loadingRevision={pendingPreview?.instanceID === instanceID && pendingPreview.source === 'history' ? pendingPreview.revision : null}
+                previewError={previewError}
+                onSelectRevision={(revision) => void loadPreview({ source: 'history', runID: null }, revision)}
+                onClose={closeHistory}
               />
             )}
           </>
         )}
       </div>
       <StatusBar
+        modeKind={modeOf(u)}
         mode={u.faceEdit ? `面编辑：${faceObject?.name || '物件'}` : u.poseMode ? `姿态模式：${byID.get(u.poseMode.objectID)?.name || '角色'}` : ''}
         hint={hint}
         status={s.status}
@@ -3153,13 +3709,13 @@ export default function SceneEditor({
           onClose={() => setReplacing(null)}
         />
       )}
-      {confirmRestore && u.preview && (
+      {confirmRestoreRevision && u.preview?.revision === confirmRestoreRevision && !u.preview.compare && (
         <ConfirmDialog
-          title={`恢复到第 ${u.preview.revision} 版`}
+          title={`恢复到第 ${confirmRestoreRevision} 版`}
           body="场景会整体回到这一版，产生一个新版本；之后仍可以在历史里恢复回来。撤销记录会清空。"
           confirmLabel="恢复"
           onConfirm={() => void restore()}
-          onCancel={() => setConfirmRestore(false)}
+          onCancel={() => setConfirmRestoreRevision(null)}
         />
       )}
       <ModeWheel wheel={u.wheel} current={modeOf(u)} onMove={(p) => stepWheel({ kind: 'move', pointer: p })} onClick={(p) => stepWheel({ kind: 'click', pointer: p })} />

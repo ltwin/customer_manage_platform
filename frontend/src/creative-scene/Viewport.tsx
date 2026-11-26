@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject, type RefObject } from 'react'
 import { Aperture, Grid3x3 } from 'lucide-react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import {
@@ -30,7 +30,7 @@ import { SelectionBox } from 'three/addons/interactive/SelectionBox.js'
 import type { EvaluatedScene, SceneObject } from './api.ts'
 import { axisHeadAt, axisWidget, buttonActions, classifyWheel, orbitAngles, resolveDevice, wheelAction, type WheelSample } from './input/navigation.ts'
 import { pickable, topmost } from './input/selection.ts'
-import { displayOf, type DisplayMode, type EditorStore, type Tool } from './state/sceneStore.ts'
+import { displayOf, modeOf, type CompareViewLock, type DisplayMode, type EditorStore, type MenuKind, type Tool } from './state/sceneStore.ts'
 import { numericKey, numericText } from './transform/numeric.ts'
 import {
   constraintAxes,
@@ -80,7 +80,9 @@ import { posingFor, shownPosables } from './rig/pose.ts'
 import { beginBoneEdit, boneValues } from './pose/fk.ts'
 import { beginHips, beginIK, hipsValue, ikChains, ikValues } from './pose/ik.ts'
 import { boneName } from './pose/names.ts'
-import { livePose } from './pose/live.ts'
+import { clearLivePose, setLivePose } from './pose/live.ts'
+import { clampHipsPosition } from './pose/euler.ts'
+import { canIKFor } from './pose/state.ts'
 import { boxTriangles, meshWorld, pickTriangle, type EditMesh } from './faceEdit/meshes.ts'
 import { FrameCapture, type CaptureViewport } from './screenshot.ts'
 
@@ -99,6 +101,7 @@ export type ViewportHandle = {
    */
   startBoneTransform(objectID: string, keys: readonly string[], mode: 'rotate' | 'grab'): boolean
   modalAction(action: ModalAction): void
+  cancelPointerGesture(): void
   /** Typed digits during a transform; false when the key is not numeric input. */
   modalNumeric(e: { code: string; shiftKey: boolean }): boolean
   modifiers(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): void
@@ -112,6 +115,7 @@ export type ViewportHandle = {
   toggleOrtho(): boolean
   frame(ids: readonly string[]): void
   /** Where the viewport looks from, in document space: a new camera stands there. */
+  captureViewLock(): CompareViewLock | null
   viewPose(): { position: number[]; rotation: number[] }
   /** What the view's centre hits, or 3 m ahead when nothing: where a new empty goes (document space). */
   centrePoint(): [number, number, number]
@@ -139,8 +143,9 @@ export type ViewportProps = {
   models: Readonly<Record<string, SceneModel>>
   /** A new code model being baked, drawn translucent where it will land. */
   ghost?: Ghost | null
-  /** Objects the assistant is working on. */
+  /** Objects the assistant recently changed. */
   highlighted?: ReadonlySet<string>
+  baking?: ReadonlySet<string>
   /** Models the assistant is adding. */
   placeholders?: readonly Placeholder[]
   readOnly: boolean
@@ -157,7 +162,8 @@ export type ViewportProps = {
   /** A bone edit confirmed: the stored values of objectID's bones, one scene edit; ikEnd the hand or foot an IK drag moved. */
   onPoseCommit?(objectID: string, pose: BoneValues, label: string, ikEnd?: string): void
   onCancelHeld(held: string): void
-  onContextMenu(x: number, y: number, objectID: string | null): void
+  onContextMenu(x: number, y: number, menu: MenuKind, objectID?: string): void
+  onToolHint?(hint: string): void
   onDragging(dragging: boolean): void
   /** A model being dragged in from the asset drawer: its ghost follows the pointer. */
   libraryDrag?: DragModel | null
@@ -170,7 +176,7 @@ export type ViewportProps = {
   /** Face edit's meshes once loaded (faceEdit/useFaceMeshes.ts). */
   faceMeshes?: readonly EditMesh[] | null
   /** A click in face edit: the triangle under it, or nothing. */
-  onFacePick?(hit: { key: string; triangle: number } | null, shift: boolean): void
+  onFacePick?(hit: { key: string; triangle: number } | null, shift: boolean, linked: boolean): void
   /** A box drag in face edit: the triangles it caught, by mesh (faceEdit/meshes.ts boxTriangles). */
   onFaceBox?(caught: Record<string, number[]>, mode: 'set' | 'add' | 'subtract'): void
   /** A click in pose mode: the bone under it (pose/pick.ts), or nothing. */
@@ -197,7 +203,8 @@ export function Viewport(props: ViewportProps) {
   const [box, setBox] = useState<Rect | null>(null)
   const selection = useStore(props.ui, (s) => s.selection)
   const tool = useStore(props.ui, (s) => s.tool)
-  const ortho = useStore(props.ui, (s) => s.ortho)
+  const viewLock = useStore(props.ui, (s) => s.preview?.compare?.viewLock)
+  const ortho = useStore(props.ui, (s) => s.preview?.compare?.viewLock.ortho ?? s.ortho)
   const modal = useStore(props.ui, (s) => s.modal)
   const faceEdit = useStore(props.ui, (s) => s.faceEdit)
   const showOverlays = useStore(props.ui, (s) => s.showOverlays)
@@ -330,6 +337,7 @@ export function Viewport(props: ViewportProps) {
             selected={inside ? noneSelected : selected}
             active={inside ? null : selection.active}
             highlighted={props.highlighted}
+            baking={props.baking}
             placeholders={props.placeholders}
             helpers={showOverlays}
             interactive={!props.readOnly}
@@ -341,13 +349,13 @@ export function Viewport(props: ViewportProps) {
           {props.ghost && <GhostModel revision={props.ghost.revision} position={props.ghost.position} summary={props.models[props.ghost.revision]} />}
           {drag && dragAt && <GhostModel revision={drag.revision} position={dragAt.position} rotation={dragAt.rotation} summary={drag.summary} outline />}
           <OrthoSwitch ortho={ortho} />
-          <CameraControls makeDefault />
-          <ViewKeeper initial={props.camera} onChange={props.onCamera} />
+          <CameraControls makeDefault enabled={!viewLock} />
+          <ViewKeeper initial={props.camera} onChange={(camera) => { if (!viewLock) props.onCamera(camera) }} />
           <CameraViewRig scene={props.scene} ui={props.ui} />
           {showOverlays && faceEdit && props.faceMeshes && <FaceOverlay objectID={faceEdit.objectID} meshes={props.faceMeshes} selected={faceEdit.selected} />}
           {showOverlays && poseMode && <BoneOverlay objectID={poseMode.objectID} selected={poseMode.selected} keyState={props.boneKeyState ?? noKeyState} />}
           {!playing && showOverlays && !props.readOnly && !modal && !inside && ['move', 'rotate', 'scale'].includes(tool) && (
-            <Gizmo tool={tool} scene={props.scene} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
+            <Gizmo tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
           {showOverlays && <AxisGizmo />}
           <LookView scene={props.scene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
@@ -511,7 +519,7 @@ type BoneValues = Record<string, { rotation?: number[]; position?: number[] }>
 const rotationsOf = (r: Record<string, number[]>): BoneValues => Object.fromEntries(Object.entries(r).map(([k, rotation]) => [k, { rotation }]))
 
 function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool: Tool }) {
-  const { camera, scene, gl, invalidate } = useThree()
+  const { camera, scene, gl, invalidate, get } = useThree()
   const controls = useThree((s) => s.controls) as CameraControlsImpl | null
   const latest = useRef(props)
   latest.current = props
@@ -635,7 +643,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       if (m.bones) {
         // The bones show their new values over the pose; the instance is posed again from them.
         m.pose = m.bones.values(e)
-        livePose.setState({ objectID: m.bones.objectID, pose: m.pose }, true)
+        setLivePose('viewport:modal', m.bones.objectID, m.pose)
         latest.current.ui.setState({ modal: status(m) })
         invalidate()
         return
@@ -659,7 +667,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       const changed = m.last && !unchanged(m.state.targets, m.last.results)
       if (m.bones) {
         if (commit && changed && m.pose) latest.current.onPoseCommit?.(m.bones.objectID, m.pose, m.label, m.bones.ikEnd)
-        livePose.setState(null, true)
+        clearLivePose('viewport:modal')
         invalidate()
         return
       }
@@ -718,7 +726,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         if (r) started = { targets: r.targets, label: `旋转 ${r.targets.length} 根骨骼`, bones: { objectID, values: (e) => rotationsOf(boneValues(r.edit, e)) } }
       } else if (end === 'hips') {
         const r = beginHips(objectID, p, posing)
-        if (r) started = { targets: r.targets, label: '移动骨盆', bones: { objectID, values: (e) => ({ hips: { position: hipsValue(r.edit, e) } }) } }
+        if (r) started = { targets: r.targets, label: '移动骨盆', bones: { objectID, values: (e) => ({ hips: { position: clampHipsPosition(hipsValue(r.edit, e)) } }) } }
       } else if (end && ikChains[end]) {
         const r = beginIK(objectID, p, posing, end)
         if (r) started = { targets: r.targets, label: `拖动${boneName(end)}`, bones: { objectID, values: (e) => rotationsOf(ikValues(r.edit, e)), ikEnd: end } }
@@ -738,32 +746,64 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       run()
       return true
     }
+    const lockedView = () => latest.current.ui.getState().preview?.compare?.viewLock
     /** Navigating by hand leaves the camera view, from where it looks now. */
     const leaveCameraView = () => {
       if (latest.current.ui.getState().cameraView) latest.current.ui.setState({ cameraView: null, viewBack: null })
     }
     const applyButtons = (e: { altKey: boolean; shiftKey: boolean; ctrlKey: boolean }) => {
       if (!controls) return
+      if (lockedView()) {
+        controls.mouseButtons.left = ACTION.NONE
+        controls.mouseButtons.middle = ACTION.NONE
+        return
+      }
       const a = buttonActions({ alt: e.altKey, shift: e.shiftKey, ctrl: e.ctrlKey })
       controls.mouseButtons.left = actionCode[a.left]
       controls.mouseButtons.middle = actionCode[a.middle]
     }
 
-    latest.current.handle.current = {
+    let down: { x: number; y: number; button: number; shift: boolean; mod: boolean; objectID: string | null; dragging: boolean; bone: string | null } | null = null
+    let gesturePointer: number | null = null
+    let suppressedPointer: number | null = null
+    const cancelGesture = () => {
+      const id = gesturePointer
+      gesturePointer = null
+      down = null
+      if (id !== null && el.hasPointerCapture(id)) el.releasePointerCapture(id)
+      const p = latest.current
+      if (p.ui.getState().boxing) p.ui.setState({ boxing: false })
+      p.setBox(null)
+      finish(false)
+      clearLivePose('viewport:modal')
+    }
+    const hasLeftGesture = () => down?.button === 0 || modal.current?.dragConfirm === true
+    const cancelByRightButton = (pointerID: number | null) => {
+      suppressedPointer = pointerID
+      cancelGesture()
+    }
+
+    const handle = latest.current.handle
+    handle.current = {
+      cancelPointerGesture: cancelGesture,
       startTransform: (mode, ids, options) => begin(mode, ids, options),
       startBoneTransform: (objectID, keys, mode) => beginBones(objectID, keys, mode),
       modalAction: (action) => {
         const m = modal.current
         if (!m) return
         if (action === 'confirm') return finish(true)
-        if (action === 'cancel') return finish(false)
+        if (action === 'cancel') return cancelGesture()
         if (action === 'grab' || action === 'rotate' || action === 'scale') {
           // Bones keep the modal they began with: R turns, G is IK's or the hips'.
           if (m.bones) return
           if (m.state.mode !== action) m.state = switchMode(m.state, action, pointer.current)
         } else {
-          const axis = (['x', 'y', 'z'].indexOf(action.slice(-1)) as Axis)
-          m.state = cycleConstraint(m.state, axis, action.startsWith('plane'))
+          const letter = action.slice(-1)
+          const axis = ['x', 'y', 'z'].indexOf(letter)
+          if (axis < 0) return
+          const plane = action === `plane-${letter}`
+          if (!plane && action !== `axis-${letter}`) return
+          m.state = cycleConstraint(m.state, axis as Axis, plane)
         }
         run()
       },
@@ -802,7 +842,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom ? faceAt(x, y) : null
       },
       setView: (dir) => {
-        if (!controls) return
+        if (!controls || lockedView()) return
         leaveCameraView()
         const target = controls.getTarget(new Vector3())
         const distance = Math.max(1, camera.position.distanceTo(target))
@@ -813,8 +853,8 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       },
       toggleOrtho: () => {
         const next = !latest.current.ui.getState().ortho
-        latest.current.ui.setState({ ortho: next })
-        return next
+        if (!lockedView()) latest.current.ui.setState({ ortho: next })
+        return lockedView()?.ortho ?? next
       },
       surfaceAt: (at) => {
         const r = rect()
@@ -868,13 +908,35 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         const ahead = camera.getWorldPosition(new Vector3()).addScaledVector(camera.getWorldDirection(new Vector3()), 3)
         return positionToDoc(ahead.toArray())
       },
+      captureViewLock: () => {
+        const locked = lockedView()
+        if (locked) return locked
+        if (!controls || controls.camera !== camera) return null
+        const view = camera as PerspectiveCamera | OrthographicCamera
+        const { width: viewWidth, height: viewHeight } = get().size
+        if (!viewWidth || !viewHeight) return null
+        const { cameraView } = latest.current.ui.getState()
+        const base = {
+          position: view.position.toArray(), quaternion: view.quaternion.toArray(),
+          target: controls.getTarget(new Vector3(), false).toArray(),
+          zoom: view.zoom, viewWidth, viewHeight, cameraView, cameraMissingInBefore: false,
+        }
+        if ('isOrthographicCamera' in view) {
+          return { ...base, ortho: true, left: view.left, right: view.right, top: view.top, bottom: view.bottom }
+        }
+        const framing = cameraView ? cameraFraming(latest.current.scene, cameraView) : null
+        return {
+          ...base, ortho: false, fov: view.fov, aspect: view.aspect,
+          ...(framing && !('error' in framing) ? { framingFov: framing.fov, framingAspect: framing.width / framing.height } : {}),
+        }
+      },
       viewPose: () => {
         camera.updateMatrixWorld()
         const q = viewToDoc.clone().multiply(camera.getWorldQuaternion(new Quaternion()))
         return { position: positionToDoc(camera.getWorldPosition(new Vector3()).toArray()), rotation: [q.x, q.y, q.z, q.w] }
       },
       frame: (ids) => {
-        if (!controls) return
+        if (!controls || lockedView()) return
         leaveCameraView()
         const bounds = new Box3()
         for (const id of ids) {
@@ -886,21 +948,33 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       },
     }
 
-    // bone: in pose mode, a selected hand or foot pressed on, which a drag takes by IK.
-    let down: { x: number; y: number; button: number; shift: boolean; mod: boolean; objectID: string | null; dragging: boolean; bone?: string } | null = null
-
     const onPointerDown = (e: PointerEvent) => {
       pointer.current.set(e.clientX, e.clientY)
-      applyButtons(e)
+      if (e.button === 2 && hasLeftGesture()) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        return cancelByRightButton(gesturePointer ?? e.pointerId)
+      }
+      // A fresh press may follow a release outside the canvas.
+      if (suppressedPointer === e.pointerId) {
+        if ((e.buttons & 3) === 3) return
+        suppressedPointer = null
+      }
       if (modal.current) {
         e.preventDefault()
         e.stopImmediatePropagation()
-        if (e.button === 0) finish(true)
-        if (e.button === 2) finish(false)
+        if (e.button === 0) {
+          finish(true)
+          cancelGesture()
+        }
+        if (e.button === 2) {
+          cancelByRightButton(e.pointerId)
+        }
         return
       }
       const p = latest.current
-      if (e.button === 0 && p.ui.getState().showOverlays) {
+      const state = p.ui.getState()
+      if (e.button === 0 && state.showOverlays) {
         const r = rect()
         const q = camera.quaternion
         const head = axisHeadAt(
@@ -909,28 +983,30 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
           { right: new Vector3(1, 0, 0).applyQuaternion(q), up: new Vector3(0, 1, 0).applyQuaternion(q), toViewer: new Vector3(0, 0, 1).applyQuaternion(q) },
         )
         if (head) {
-          // A press on the axis widget turns the view; it is not a selection click.
           e.preventDefault()
           e.stopImmediatePropagation()
           p.handle.current?.setView(head)
           return
         }
       }
-      if (e.button === 0 && !e.altKey) {
-        if (gizmo.current?.axis) return
-        if (p.readOnly) return
-        // Face edit picks triangles and pose mode bones on release; objects are not picked or dragged.
-        const pm = p.ui.getState().poseMode
-        const objectID = p.ui.getState().faceEdit || pm ? null : objectAt(e.clientX, e.clientY)
-        const bone = pm ? boneAt(e.clientX, e.clientY) : null
-        down = { x: e.clientX, y: e.clientY, button: 0, shift: e.shiftKey, mod: p.mac ? e.metaKey : e.ctrlKey, objectID, dragging: false }
-        if (pm && bone && pm.selected.includes(bone) && ikChains[bone]) down.bone = bone
-        el.setPointerCapture(e.pointerId)
-      } else if (e.button === 2) {
-        down = { x: e.clientX, y: e.clientY, button: 2, shift: e.shiftKey, mod: false, objectID: null, dragging: false }
+      applyButtons(e)
+      if (e.button === 1 || (e.button === 0 && e.altKey) || gesturePointer !== null) return
+      if (e.button === 0 && (gizmo.current?.axis || p.readOnly || state.preview)) return
+      if (e.button !== 0 && e.button !== 2) return
+      const inside = !!(state.faceEdit || state.poseMode)
+      down = {
+        x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey, mod: p.mac ? e.metaKey : e.ctrlKey,
+        objectID: e.button === 0 && !inside ? objectAt(e.clientX, e.clientY) : null,
+        bone: e.button === 0 && state.poseMode ? boneAt(e.clientX, e.clientY) : null,
+        dragging: false,
       }
+      gesturePointer = e.pointerId
+      el.setPointerCapture(e.pointerId)
     }
     const onPointerMove = (e: PointerEvent) => {
+      if (gesturePointer !== null && e.pointerId !== gesturePointer) return
+      // Pointer Events reports additional mouse buttons through buttons on move.
+      if (hasLeftGesture() && (e.buttons & 2) !== 0) return cancelByRightButton(gesturePointer ?? e.pointerId)
       pointer.current.set(e.clientX, e.clientY)
       const m = modal.current
       if (m) {
@@ -949,31 +1025,51 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         return
       }
       const p = latest.current
-      // Pose mode has no box select; a selected hand or foot dragged is IK, confirmed on release (Auto IK).
-      const pm = p.ui.getState().poseMode
+      const state = p.ui.getState()
+      if (p.readOnly || state.preview) return cancelGesture()
+      const pm = state.poseMode
       if (pm) {
-        if (!down.dragging && down.bone) {
-          pointer.current.set(down.x, down.y)
-          beginBones(pm.objectID, [down.bone], 'grab', true)
+        if (down.dragging) return
+        down.dragging = true
+        const { bone, x, y } = down
+        const rig = shownPosables.getState()[pm.objectID]
+        let targets: readonly string[] = []
+        let mode: 'rotate' | 'grab' = 'grab'
+        if (state.poseTool === 'fk' && bone) {
+          mode = 'rotate'
+          targets = pm.selected.includes(bone) ? pm.selected : [bone]
+          if (!pm.selected.includes(bone)) p.onBonePick?.(bone, false)
+        } else if (state.poseTool === 'hips' && (bone === 'hips' || pm.selected.includes('hips')) && rig?.prepared && rig.mapping.hips) {
+          targets = ['hips']
+          p.onBonePick?.('hips', false)
+        } else if (bone && canIKFor(rig, bone) && (state.poseTool === 'ik' || (state.poseTool === 'select' && pm.selected.includes(bone)))) {
+          targets = [bone]
+          if (state.poseTool === 'ik') p.onBonePick?.(bone, false)
+        } else if (state.poseTool === 'ik') {
+          p.onToolHint?.('拖动具有完整 IK 链的手或脚')
+        }
+        if (targets.length) {
+          pointer.current.set(x, y)
+          beginBones(pm.objectID, targets, mode, true)
           pointer.current.set(e.clientX, e.clientY)
           run()
-          down = null
-          return
         }
+        return
+      }
+      if (state.faceEdit && state.faceTool === 'linked') {
         down.dragging = true
         return
       }
       if (!down.dragging) {
         down.dragging = true
-        if (p.tool === 'tweak' && down.objectID) {
-          const sel = p.ui.getState().selection
+        if (!state.faceEdit && p.tool === 'tweak' && down.objectID) {
+          const sel = state.selection
           const ids = sel.selected.includes(down.objectID) ? topmost(sel.selected, p.scene.objects) : [down.objectID]
           if (!sel.selected.includes(down.objectID)) p.onPick(down.objectID, false)
           pointer.current.set(down.x, down.y)
           begin('grab', ids, { dragConfirm: true })
           pointer.current.set(e.clientX, e.clientY)
           run()
-          down = null
           return
         }
         p.ui.setState({ boxing: true })
@@ -1005,28 +1101,60 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       p.setBox(null)
     }
     const onPointerUp = (e: PointerEvent) => {
-      const m = modal.current
-      if (m?.dragConfirm) {
-        finish(true)
+      if (suppressedPointer === e.pointerId) {
+        if (e.buttons === 0) suppressedPointer = null
         return
       }
       const d = down
+      if (!d || gesturePointer !== e.pointerId || d.button !== e.button) return
+      gesturePointer = null
       down = null
-      if (!d) return
+      if (modal.current) {
+        if (modal.current.dragConfirm) finish(true)
+        return
+      }
       const p = latest.current
+      const state = p.ui.getState()
+      const dragged = d.dragging || Math.hypot(e.clientX - d.x, e.clientY - d.y) > dragThreshold
       if (d.button === 0) {
-        if (p.ui.getState().boxing) finishBox(e, d)
-        else if (!d.dragging && p.ui.getState().faceEdit) p.onFacePick?.(faceAt(e.clientX, e.clientY), d.shift)
-        else if (!d.dragging && p.ui.getState().poseMode) p.onBonePick?.(boneAt(e.clientX, e.clientY), d.shift)
-        else if (!d.dragging) p.onPick(d.objectID, d.shift)
-      } else if (d.button === 2 && !d.dragging && !p.ui.getState().faceEdit && !p.ui.getState().poseMode) {
-        p.onContextMenu(e.clientX, e.clientY, objectAt(e.clientX, e.clientY))
+        if (state.boxing) finishBox(e, d)
+        else if (!dragged && !p.readOnly && !state.preview) {
+          if (state.poseMode) p.onBonePick?.(d.bone, d.shift)
+          else if (state.faceEdit) {
+            if (state.faceTool !== 'box') p.onFacePick?.(faceAt(e.clientX, e.clientY), d.shift, state.faceTool === 'linked')
+          } else p.onPick(d.objectID, d.shift)
+        }
+      } else if (!dragged) {
+        const { clientX: x, clientY: y } = e
+        if (p.readOnly || state.preview) return p.onContextMenu(x, y, 'view')
+        if (state.poseMode) {
+          const bone = boneAt(x, y)
+          if (bone && !state.poseMode.selected.includes(bone)) p.onBonePick?.(bone, false)
+          return p.onContextMenu(x, y, 'pose')
+        }
+        if (state.faceEdit) return p.onContextMenu(x, y, 'face')
+        const id = objectAt(x, y)
+        p.onContextMenu(x, y, id ? 'object' : 'add', id ?? undefined)
       }
     }
-    const onContextMenu = (e: Event) => e.preventDefault()
+    const onPointerCancel = (e: PointerEvent) => {
+      if (e.pointerId === gesturePointer || (gesturePointer === null && modal.current && e.type === 'pointercancel')) cancelGesture()
+    }
+    const ui = latest.current.ui
+    const unsubscribe = ui.subscribe((next, prev) => {
+      if (modeOf(next) !== modeOf(prev) || next.faceEdit?.objectID !== prev.faceEdit?.objectID ||
+          next.poseMode?.objectID !== prev.poseMode?.objectID || next.poseMode?.model !== prev.poseMode?.model ||
+          next.poseTool !== prev.poseTool || next.faceTool !== prev.faceTool || (!prev.preview && next.preview)) {
+        if (down || modal.current) cancelGesture()
+      }
+    })
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault()
+      if (e.button === 2 && hasLeftGesture()) cancelByRightButton(gesturePointer)
+    }
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
-      if (!controls || modal.current) return
+      if (!controls || modal.current || lockedView()) return
       leaveCameraView()
       const sample: WheelSample = { deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey, t: e.timeStamp }
       samples.current = [...samples.current.filter((s) => sample.t - s.t < 400), sample].slice(-12)
@@ -1060,7 +1188,7 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
     const onGestureChange = (e: Event) => {
       e.preventDefault()
       const scale = (e as Event & { scale: number }).scale
-      if (!controls) return
+      if (!controls || lockedView()) return
       const step = scale / gestureScale
       gestureScale = scale
       const isOrtho = (camera as OrthographicCamera).isOrthographicCamera === true
@@ -1071,6 +1199,8 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
     el.addEventListener('pointerdown', onPointerDown, true)
     window.addEventListener('pointermove', onPointerMove)
     el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('pointercancel', onPointerCancel)
+    el.addEventListener('lostpointercapture', onPointerCancel)
     el.addEventListener('contextmenu', onContextMenu)
     el.addEventListener('wheel', onWheel, { passive: false })
     el.addEventListener('gesturestart', onGestureStart)
@@ -1079,13 +1209,17 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       el.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('pointermove', onPointerMove)
       el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('pointercancel', onPointerCancel)
+      el.removeEventListener('lostpointercapture', onPointerCancel)
+      unsubscribe()
       el.removeEventListener('contextmenu', onContextMenu)
       el.removeEventListener('wheel', onWheel)
       el.removeEventListener('gesturestart', onGestureStart)
       el.removeEventListener('gesturechange', onGestureChange)
-      if (modal.current) finish(false)
+      if (down || modal.current) cancelGesture()
+      handle.current = null
     }
-  }, [camera, scene, gl, controls, invalidate])
+  }, [camera, scene, gl, controls, invalidate, get, props.readOnly])
   return null
 }
 
@@ -1096,6 +1230,7 @@ const gizmo: { current: (Object3D & { axis: string | null }) | null } = { curren
 function Gizmo({
   tool,
   scene,
+  ui,
   ids,
   mac,
   onCommit,
@@ -1103,15 +1238,32 @@ function Gizmo({
 }: {
   tool: Tool
   scene: EvaluatedScene
+  ui: EditorStore
   ids: string[]
   mac: boolean
   onCommit: ViewportProps['onCommit']
   onDragging: ViewportProps['onDragging']
 }) {
-  const { scene: three, invalidate } = useThree()
+  const { scene: three, invalidate, get } = useThree()
   const proxy = useMemo(() => new Object3D(), [])
   const [snap, setSnap] = useState(false)
-  const drag = useRef<{ targets: Target[]; start: Matrix4 } | null>(null)
+  const draggingRef = useRef<{ targets: Target[]; start: Matrix4 } | null>(null)
+  const reportDragging = useRef(onDragging)
+  reportDragging.current = onDragging
+  const endDrag = useCallback(() => {
+    const drag = draggingRef.current
+    if (!drag) return null
+    draggingRef.current = null
+    reportDragging.current(false)
+    return drag
+  }, [])
+  useEffect(() => () => {
+    if (!endDrag()) return
+    // Drei restores its default controls on pointerup. A detached handle
+    // never gets that event, including when an ordinary history preview opens.
+    const controls = get().controls
+    if (controls instanceof CameraControlsImpl) controls.enabled = !ui.getState().preview?.compare
+  }, [endDrag, get, ui])
   const byID = useMemo(() => new Map(scene.objects.map((o) => [o.id, o])), [scene.objects])
   const movable = ids.filter((id) => byID.get(id) && !byID.get(id)!.locked)
   useEffect(() => {
@@ -1124,7 +1276,7 @@ function Gizmo({
     }
   }, [mac])
   useEffect(() => {
-    if (drag.current) return
+    if (draggingRef.current) return
     three.updateMatrixWorld(true)
     const center = new Vector3()
     let n = 0
@@ -1160,18 +1312,19 @@ function Gizmo({
         rotationSnap={snap ? (5 * Math.PI) / 180 : null}
         scaleSnap={snap ? 0.1 : null}
         onMouseDown={() => {
+          if (draggingRef.current) return
           three.updateMatrixWorld(true)
-          drag.current = {
+          draggingRef.current = {
             start: proxy.matrixWorld.clone(),
             targets: movable
               .map((id) => three.getObjectByName(id))
               .filter((o): o is Object3D => !!o)
               .map((o) => ({ id: o.name, world: o.matrixWorld.clone(), parentWorld: o.parent?.matrixWorld.clone() ?? new Matrix4() })),
           }
-          onDragging(true)
+          reportDragging.current(true)
         }}
         onObjectChange={() => {
-          const d = drag.current
+          const d = draggingRef.current
           if (!d) return
           proxy.updateMatrixWorld(true)
           const delta = proxy.matrixWorld.clone().multiply(d.start.clone().invert())
@@ -1186,9 +1339,7 @@ function Gizmo({
           invalidate()
         }}
         onMouseUp={() => {
-          const d = drag.current
-          drag.current = null
-          onDragging(false)
+          const d = endDrag()
           if (!d) return
           proxy.updateMatrixWorld(true)
           const delta = proxy.matrixWorld.clone().multiply(d.start.clone().invert())
@@ -1209,12 +1360,45 @@ function Gizmo({
  */
 function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }) {
   const id = useStore(ui, (s) => s.cameraView)
+  const lock = useStore(ui, (s) => s.preview?.compare?.viewLock)
   const { camera, size, invalidate } = useThree()
   const controls = useThree((s) => s.controls) as CameraControlsImpl | null
   const framing = useMemo(() => (id ? cameraFraming(scene, id) : null), [scene, id])
   const zoomBack = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (!lock || !controls || controls.camera !== camera || !size.width || !size.height) return
+    const view = camera as PerspectiveCamera | OrthographicCamera
+    const sameSize = size.width === lock.viewWidth && size.height === lock.viewHeight
+    let zoom = lock.zoom
+    if (lock.ortho && 'isOrthographicCamera' in view) {
+      view.left = sameSize ? lock.left : -size.width / 2
+      view.right = sameSize ? lock.right : size.width / 2
+      view.top = sameSize ? lock.top : size.height / 2
+      view.bottom = sameSize ? lock.bottom : -size.height / 2
+      if (!sameSize) zoom *= size.height / lock.viewHeight
+    } else if (!lock.ortho && 'isPerspectiveCamera' in view) {
+      view.aspect = sameSize ? lock.aspect : size.width / size.height
+      view.fov = !sameSize && lock.framingFov !== undefined && lock.framingAspect !== undefined
+        ? cameraViewFov(lock.framingFov, lock.framingAspect, view.aspect) : lock.fov
+    } else return
+    controls.stop()
+    void controls.setLookAt(...lock.position, ...lock.target, false)
+    void controls.zoomTo(zoom, false)
+    view.zoom = zoom
+    view.updateProjectionMatrix()
+    controls.update(0)
+    invalidate()
+  }, [lock, camera, controls, invalidate, size.width, size.height])
+  useFrame(() => {
+    if (!lock) return
+    // Controls convert the pose through spherical coordinates each frame.
+    // Use the captured transform after their update so the matrices match.
+    camera.position.fromArray(lock.position)
+    camera.quaternion.fromArray(lock.quaternion)
+    camera.updateMatrixWorld()
+  }, -0.5)
   useEffect(() => {
-    if (!id) return
+    if (lock || !id) return
     if (!framing || 'error' in framing) {
       ui.setState({ cameraView: null })
       return
@@ -1234,17 +1418,17 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
     persp.fov = cameraViewFov(framing.fov, framing.width / framing.height, size.width / Math.max(size.height, 1))
     persp.updateProjectionMatrix()
     invalidate()
-  }, [id, framing, camera, controls, size.width, size.height, ui, invalidate])
+  }, [lock, id, framing, camera, controls, size.width, size.height, ui, invalidate])
   useEffect(() => {
-    if (!controls || !id) return
+    if (lock || !controls || !id) return
     const leave = () => ui.setState({ cameraView: null, viewBack: null })
     controls.addEventListener('controlstart', leave)
     return () => controls.removeEventListener('controlstart', leave)
-  }, [controls, id, ui])
+  }, [lock, controls, id, ui])
   // Leaving by 0 (or the camera going away) eases back to the view it came from.
   useEffect(() => {
     const back = ui.getState().viewBack
-    if (id || !controls || !back) return
+    if (lock || id || !controls || !back) return
     ui.setState({ viewBack: null })
     const [px, py, pz] = back.position
     const [tx, ty, tz] = back.target
@@ -1257,21 +1441,21 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
       void controls.setLookAt(px, py, pz, tx, ty, tz, true)
     }
     invalidate()
-  }, [id, controls, ui, invalidate])
+  }, [lock, id, controls, ui, invalidate])
   useEffect(() => {
     const zoom = zoomBack.current
-    if (zoom === null || !controls || controls.camera !== camera || !(camera as OrthographicCamera).isOrthographicCamera) return
+    if (lock || zoom === null || !controls || controls.camera !== camera || !(camera as OrthographicCamera).isOrthographicCamera) return
     zoomBack.current = null
     void controls.zoomTo(zoom, false)
     invalidate()
-  }, [camera, controls, invalidate])
+  }, [lock, camera, controls, invalidate])
   useEffect(() => {
     const persp = camera as PerspectiveCamera
-    if (id || !persp.isPerspectiveCamera || persp.fov === freeFov) return
+    if (lock || id || !persp.isPerspectiveCamera || persp.fov === freeFov) return
     persp.fov = freeFov
     persp.updateProjectionMatrix()
     invalidate()
-  }, [id, camera, invalidate])
+  }, [lock, id, camera, invalidate])
   return null
 }
 
@@ -1305,7 +1489,7 @@ function frameBox(size: Size, aspect: number) {
  */
 function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
   const wire = display === 'wireframe'
-  const ortho = useStore(ui, (s) => s.ortho)
+  const ortho = useStore(ui, (s) => s.preview?.compare?.viewLock.ortho ?? s.ortho)
   const playing = useStore(ui, (s) => s.playing)
   const engine = effectiveEngine(engineOf(scene.render), display, !ortho)
   const { gl, scene: three, camera, invalidate } = useThree()

@@ -94,7 +94,7 @@ export function resolveWorkspaceLayout({
     agentParked: agentWantW > 0 && agentWidth === 0,
     drawerAutoHidden: drawerWantW > 0 && drawerWidth === 0,
     leftAutoCollapsed: leftWantW > 0 && leftWidth === 0,
-    tpanelAutoCollapsed: tpanelWantW > 0 && tpanelWidth === 0,
+    tpanelAutoCollapsed: toolbarWant && tpanelWidth === 0,
     compactHeader: viewportWidth < 760,
   }
 }

@@ -15,7 +15,7 @@ import { applyBuiltinFaces, type Faces } from '../models/faces.ts'
 import { cameraDefaults, lightDefaults, lightSize, volumeDefaults } from '../state/apply.ts'
 import { docToView, transformToView } from '../space.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
-import { activeEdge, agentEdge, clay, selectedEdge } from './look.ts'
+import { activeEdge, agentEdge, clay, recentAgentEdge, selectedEdge } from './look.ts'
 import { ModelMesh } from './ModelMesh.tsx'
 import { SceneLight, VolumesCastLight } from './SceneLights.tsx'
 import { selectShadowCasters, type ShadowState } from './shadowBudget.ts'
@@ -44,8 +44,9 @@ type Props = {
   models: Readonly<Record<string, SceneModel>>
   selected: ReadonlySet<string>
   active: string | null
-  /** Objects the assistant is working on, outlined in its colour. */
+  /** Objects the assistant recently changed. */
   highlighted?: ReadonlySet<string>
+  baking?: ReadonlySet<string>
   /** Models the assistant is adding, as translucent blocks where they will appear. */
   placeholders?: readonly Placeholder[]
   /** Viewport-only markers, outlines and placeholders. */
@@ -90,7 +91,7 @@ function grouped<T>(items: readonly T[], key: (item: T) => string | null): Map<s
   return out
 }
 
-export function SceneObjects({ scene, models, selected, active, highlighted = none, placeholders = noPlaceholders, helpers = true, interactive = true, playing = false, warmLights = false, through = null, display = 'solid' }: Props) {
+export function SceneObjects({ scene, models, selected, active, highlighted = none, baking = none, placeholders = noPlaceholders, helpers = true, interactive = true, playing = false, warmLights = false, through = null, display = 'solid' }: Props) {
   const childrenOf = useMemo(() => {
     const byParent = grouped(scene.objects, (o) => o.parent_id)
     for (const list of byParent.values()) list.sort((a, b) => a.order - b.order)
@@ -102,7 +103,7 @@ export function SceneObjects({ scene, models, selected, active, highlighted = no
     return grouped(helpers ? placeholders : noPlaceholders, (p) => (p.parentID && ids.has(p.parentID) ? p.parentID : null))
   }, [helpers, placeholders, scene.objects])
   const shadows = useMemo(() => selectShadowCasters(scene), [scene])
-  const tree: Tree = { scene, childrenOf, placeholdersOf, models, selected, active, highlighted, helpers, interactive, playing: interactive && playing, warmLights, through, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
+  const tree: Tree = { scene, childrenOf, placeholdersOf, models, selected, active, highlighted, baking, helpers, interactive, playing: interactive && playing, warmLights, through, wire: display === 'wireframe', lit: display === 'rendered', materials: display === 'preview' || display === 'rendered', shadows }
   // A texture's image arrives after its material draws with the placeholder (materials/images.ts): draw again.
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => onImageShown(invalidate), [invalidate])
@@ -122,9 +123,10 @@ export function SceneObjects({ scene, models, selected, active, highlighted = no
 }
 
 function ObjectNode({ object: o, tree }: { object: SceneObject; tree: Tree }) {
-  const { models, selected, active, highlighted, helpers } = tree
+  const { models, selected, active, highlighted, baking, helpers } = tree
   const t = useMemo(() => transformToView(o.transform), [o.transform])
-  const edge = helpers ? (o.id === active ? activeEdge : selected.has(o.id) ? selectedEdge : highlighted.has(o.id) ? agentEdge : null) : null
+  const edge = helpers ? (o.id === active ? activeEdge : selected.has(o.id) ? selectedEdge :
+    baking.has(o.id) ? agentEdge : highlighted.has(o.id) ? recentAgentEdge : null) : null
   return (
     <group name={o.id} userData={{ objectID: o.id }} position={t.position} quaternion={t.rotation} scale={t.scale}>
       {o.kind === 'group' && (helpers && !tree.childrenOf.get(o.id)?.length ? <EmptyMarker edge={edge} /> : edge && <GroupMarker />)}

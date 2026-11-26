@@ -793,12 +793,13 @@
 .cc-agent-scene-changes header {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 4px;
   color: var(--fg-2);
 }
 .cc-agent-scene-changes header span {
-  flex: 1;
+  flex: 1 1 7rem;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -810,10 +811,15 @@
   list-style: none;
 }
 .cc-agent-scene-changes li {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.cc-agent-scene-entry {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  padding: 3px 0;
 }
 .cc-agent-scene-name {
   flex: 1;
@@ -827,10 +833,8 @@
   color: var(--fg-3);
 }
 .cc-agent-scene-blocked {
-  flex: 0 1 auto;
   min-width: 0;
-  color: var(--fg-3);
-  text-align: right;
+  color: var(--fg-2);
 }
 .cc-agent-panel .cc-agent-scene-changes button:not(.cc-agent-fold) {
   flex: none;
@@ -843,6 +847,32 @@
 }
 .cc-agent-panel .cc-agent-scene-changes button:disabled {
   opacity: 0.5;
+}
+.cc-agent-panel .cc-agent-scene-changes button:not(.cc-agent-fold):enabled:hover {
+  border-color: var(--line-3);
+  background: var(--s3);
+  color: var(--fg);
+}
+.cc-agent-panel .cc-agent-scene-changes button.cc-agent-scene-locate {
+  flex: 1;
+  border-color: transparent;
+  padding-inline: 0 3px;
+  text-align: left;
+  color: var(--fg);
+}
+.cc-agent-scene-locate:enabled {
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
+}
+.cc-agent-scene-frames { display: flex; flex-wrap: wrap; gap: 4px; }
+.cc-agent-scene-frames button { font-variant-numeric: tabular-nums; }
+.cc-agent-scene-scope { width: fit-content; max-width: 100%; color: var(--fg-2); font-size: 11px; }
+.cc-agent-scene-scope[data-destructive="true"] { color: var(--warning); }
+.cc-agent-scene-compare { min-inline-size: 7.5em; }
+.cc-agent-panel .cc-agent-scene-changes button.cc-agent-scene-compare[aria-pressed="true"] {
+  border-color: var(--warning);
+  color: var(--warning);
 }
 .cc-agent-panel .cc-agent-scene-changes button.cc-agent-fold {
   color: var(--fg-2);
@@ -1129,7 +1159,7 @@
   white-space: normal;
 }
 
-/* 用户消息里的命令 */
+/* 摄影师消息里的命令 */
 .cc-agent-command {
   display: inline-block;
   padding: 0 6px;

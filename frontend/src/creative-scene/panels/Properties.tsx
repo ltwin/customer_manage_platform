@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Euler, MathUtils, Quaternion } from 'three'
 import type { ObjectUpdate, SceneObject } from '../api.ts'
 import { builtinSpec, type ParamSpec } from '../builtins/catalog.ts'
@@ -23,6 +23,10 @@ type NumberFieldProps = {
   scrub?: boolean
   axis?: 'x' | 'y' | 'z'
   unit?: string
+  contextKey?: string
+  onContextChange?: 'commit-captured' | 'cancel'
+  canScrub?: () => boolean
+  format?: (value: number) => string
   onPreview?: (v: number | null) => void
   onCommit: (v: number) => void
 }
@@ -39,38 +43,41 @@ const decimalPlaces = (value: number) => {
  */
 export function NumberField({
   label, value, step, min, max, disabled, scrub = true, axis, unit, onPreview, onCommit,
+  contextKey, onContextChange = 'commit-captured', canScrub, format = numberText,
 }: NumberFieldProps) {
-  const [text, setText] = useState(String(round(value)))
+  const [text, setText] = useState(() => format(value))
   const [prevValue, setPrevValue] = useState(value)
   const [editing, setEditing] = useState(false)
   const [scrubbing, setScrubbing] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const gestureCleanup = useRef<(() => void) | null>(null)
   const scrubCancelRef = useRef<(() => void) | null>(null)
-  const scrubMetaRef = useRef<ScrubPreview | null>(null)
+  const scrubMetaRef = useRef<(ScrubPreview & { valid: () => boolean }) | null>(null)
   const isScrubbing = useRef(false)
   const timer = useRef<number | null>(null)
   const dirty = useRef(false)
+  const latest = useRef({ text, value, step, min, max, disabled, onPreview, onCommit, contextKey, canScrub, format })
+  const capturedEdit = useRef<typeof latest.current | null>(null)
   if (prevValue !== value) {
     setPrevValue(value)
-    if (!editing && !isScrubbing.current) setText(String(round(value)))
+    if (!editing && !isScrubbing.current) setText(format(value))
   }
-  const latest = useRef({ text, value, step, min, max, disabled, onPreview, onCommit })
-  latest.current = { text, value, step, min, max, disabled, onPreview, onCommit }
+  latest.current = { text, value, step, min, max, disabled, onPreview, onCommit, contextKey, canScrub, format }
   useEffect(() => () => gestureCleanup.current?.(), [])
   useEffect(() => {
     const meta = scrubMetaRef.current
     // Some panels become read-only via a parent fieldset.
-    if (meta && (disabled || inputRef.current?.matches(':disabled') || !isCurrentScrub(meta, value))) {
+    if (meta && (disabled || inputRef.current?.matches(':disabled') || !isCurrentScrub(meta, value) || !meta.valid())) {
       scrubCancelRef.current?.()
     }
   })
   /** Commits typed text; returns the committed number, or null for nothing to commit. */
   const commit = useCallback((raw: string): number | null => {
-    const l = latest.current
+    const l = capturedEdit.current ?? latest.current
     const v = Number(raw)
     if (l.disabled || !dirty.current || raw.trim() === '' || !Number.isFinite(v)) return null
     dirty.current = false
+    capturedEdit.current = null
     const clamped = Math.min(l.max ?? Infinity, Math.max(l.min ?? -Infinity, v))
     if (clamped !== l.value) l.onCommit(clamped)
     return clamped
@@ -82,17 +89,33 @@ export function NumberField({
   // A field closing mid-wait (selection change, editor closing) still saves.
   useEffect(
     () => () => {
-      if (timer.current === null) return
+      if (latest.current.contextKey !== undefined || timer.current === null) return
       window.clearTimeout(timer.current)
       commit(latest.current.text)
     },
     [commit],
   )
+  useLayoutEffect(() => {
+    if (contextKey === undefined) return
+    setText(latest.current.format(latest.current.value))
+    return () => {
+      scrubCancelRef.current?.()
+      if (timer.current !== null) {
+        window.clearTimeout(timer.current)
+        timer.current = null
+        if (onContextChange === 'commit-captured' && capturedEdit.current?.contextKey === contextKey) {
+          commit(capturedEdit.current.text)
+        }
+      }
+      capturedEdit.current = null
+      dirty.current = false
+    }
+  }, [contextKey, onContextChange, commit])
   const finish = (raw = inputRef.current?.value ?? latest.current.text) => {
     stopTimer()
     setEditing(false)
     const done = commit(raw)
-    setText(String(round(done ?? latest.current.value)))
+    setText(latest.current.format(done ?? latest.current.value))
   }
 
   const startScrub = (e: ReactPointerEvent<HTMLLabelElement>) => {
@@ -102,7 +125,10 @@ export function NumberField({
     gestureCleanup.current?.()
     e.preventDefault()
     const { clientX: startX, pointerId, currentTarget: field } = e
-    const startValue = latest.current.value
+    const start = latest.current
+    const startValue = start.value
+    const binding = () => start.contextKey === undefined ? latest.current : start
+    const valid = () => start.contextKey === latest.current.contextKey && (start.canScrub?.() ?? true)
     const style = document.body.style
     const previousCursor = style.cursor
     let lastX = startX
@@ -110,7 +136,7 @@ export function NumberField({
     let accumPx = 0
     let active = false
     let precision = Math.min(15, decimalPlaces(startValue))
-    scrubMetaRef.current = { startValue, lastPreview: null }
+    scrubMetaRef.current = { startValue, lastPreview: null, valid }
 
     const teardown = () => {
       window.removeEventListener('pointermove', move)
@@ -133,11 +159,12 @@ export function NumberField({
     const cancel = () => {
       teardown()
       setScrubbing(false)
-      if (active) latest.current.onPreview?.(null)
-      setText(String(round(latest.current.value)))
+      if (active) binding().onPreview?.(null)
+      setText(latest.current.format(latest.current.value))
     }
     const move = (event: PointerEvent) => {
       if (event.pointerId !== pointerId) return
+      if (!valid()) return cancel()
       if (!active && Math.abs(event.clientX - startX) > 3) {
         active = true
         isScrubbing.current = true
@@ -156,27 +183,28 @@ export function NumberField({
       const steps = Math.trunc(accumPx / 4)
       if (!steps) return
       accumPx -= steps * 4
-      const { step: baseStep = 0.1, min, max, onPreview } = latest.current
+      const { step: baseStep = 0.1, min, max, onPreview } = binding()
       const effectiveStep = event.shiftKey ? baseStep * 0.1 : baseStep
       precision = Math.min(15, Math.max(precision, decimalPlaces(baseStep) + (event.shiftKey ? 1 : 0)))
       const next = Number((currentValue + steps * effectiveStep).toFixed(precision))
       currentValue = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, next))
-      scrubMetaRef.current = { startValue, lastPreview: currentValue }
-      setText(String(Number(currentValue.toFixed(Math.min(6, Math.max(3, precision))))))
+      scrubMetaRef.current = { startValue, lastPreview: currentValue, valid }
+      setText(start.contextKey === undefined ? String(Number(currentValue.toFixed(Math.min(6, Math.max(3, precision))))) : start.format(currentValue))
       onPreview?.(currentValue)
     }
     const release = (event: PointerEvent) => {
       if (event.pointerId !== pointerId || event.button !== 0) return
       const { disabled, value } = latest.current
       const meta = scrubMetaRef.current
-      if (!meta || disabled || input.matches(':disabled') || !isCurrentScrub(meta, value)) return cancel()
+      if (!meta || !valid() || disabled || input.matches(':disabled') || !isCurrentScrub(meta, value)) return cancel()
       teardown()
       if (active) {
         setScrubbing(false)
         dirty.current = false
         stopTimer()
-        latest.current.onPreview?.(null)
-        if (currentValue !== startValue) runScrubCommit(() => latest.current.onCommit(currentValue))
+        capturedEdit.current = null
+        binding().onPreview?.(null)
+        if (currentValue !== startValue) runScrubCommit(() => binding().onCommit(currentValue))
       } else {
         setEditing(true)
         input.focus()
@@ -225,7 +253,7 @@ export function NumberField({
     scrubCancelRef.current = cancel
     gestureCleanup.current = () => {
       teardown()
-      if (active) latest.current.onPreview?.(null)
+      if (active) binding().onPreview?.(null)
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', release)
@@ -261,6 +289,10 @@ export function NumberField({
           const next = e.target.value
           latest.current.text = next
           setText(next)
+          if (contextKey !== undefined) {
+            if (!dirty.current) capturedEdit.current = { ...latest.current }
+            if (capturedEdit.current) capturedEdit.current.text = next
+          }
           dirty.current = true
           stopTimer()
           timer.current = window.setTimeout(() => {
@@ -274,7 +306,8 @@ export function NumberField({
           if (e.key === 'Escape') {
             stopTimer()
             dirty.current = false
-            setText(String(round(value)))
+            capturedEdit.current = null
+            setText(format(value))
             setEditing(false)
             e.currentTarget.blur()
             e.stopPropagation()
@@ -287,6 +320,7 @@ export function NumberField({
 }
 
 const round = (v: number) => Math.round(v * 1000) / 1000
+const numberText = (v: number) => String(round(v))
 
 function TextField({ value, disabled, onCommit }: { value: string; disabled?: boolean; onCommit: (v: string) => void }) {
   const [text, setText] = useState(value)
@@ -421,7 +455,7 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
   save?: { blocked: string | null; run: () => void }
   /** With a timeline: the fields' key colours and menu. */
   keys?: FieldKeys
-  section?: 'all' | 'object' | 'data'
+  section?: 'all' | 'object' | 'data' | 'transform'
   /** Type-specific controls below the common ones, such as a model's parameters. */
   children?: ReactNode
 }) {
@@ -450,8 +484,8 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
       <div key={object.id} className="cc-scene-props" aria-label="属性">
         {section !== 'data' && (
           <>
-            <TextField value={object.name} disabled={readOnly} onCommit={(name) => onUpdate({ object_id: object.id, name }, '重命名', `${object.id}:name`)} />
-            {count > 1 && <small>共选中 {count} 个物件，这里显示活动物件</small>}
+            {section !== 'transform' && <TextField value={object.name} disabled={readOnly} onCommit={(name) => onUpdate({ object_id: object.id, name }, '重命名', `${object.id}:name`)} />}
+            {section !== 'transform' && count > 1 && <small>共选中 {count} 个物件，这里显示活动物件</small>}
             {(['position', 'rotation', 'scale'] as const).map((part) => (
               <Keyed key={part} path={`transform.${part}`} disabled={locked}>
                 <fieldset className="cc-scene-transform-group" disabled={locked}>
@@ -484,13 +518,13 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
                 锁定
               </label>
             </div>
-            <div className="cc-scene-field">
+            {section !== 'transform' && <div className="cc-scene-field">
               <span>父级</span>
               <output aria-label="父级">{parent ? parent.name || parent.id : '无（场景根层级）'}</output>
-            </div>
+            </div>}
           </>
         )}
-        {section !== 'object' && (
+        {section !== 'object' && section !== 'transform' && (
           <>
             {spec && (
               <fieldset disabled={readOnly}>

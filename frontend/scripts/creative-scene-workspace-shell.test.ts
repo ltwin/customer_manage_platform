@@ -67,10 +67,10 @@ const designCases: {
   { label: '1200 agent + history', input: { windowWidth: 1200, drawerKind: 'history' }, tier: 'medium', widths: [368, 0, 0, 280, 552], yields: { left: true, toolbar: true } },
   { label: '1200 drawer opens last', input: { windowWidth: 1200, drawerKind: 'code', lastOpened: 'drawer' }, tier: 'medium', widths: [0, 36, 256, 360, 548], yields: { agent: true } },
   { label: '1200 agent opens last', input: { windowWidth: 1200, drawerKind: 'code' }, tier: 'medium', widths: [368, 36, 256, 0, 540], yields: { drawer: true } },
-  { label: '1024 agent', input: { windowWidth: 1024 }, tier: 'narrow', widths: [360, 0, 0, 0, 664], yields: { left: true } },
-  { label: '1024 left opens last', input: { windowWidth: 1024, lastOpened: 'left' }, tier: 'narrow', widths: [0, 0, 280, 0, 744], yields: { agent: true } },
-  { label: '1024 drawer opens last', input: { windowWidth: 1024, drawerKind: 'code', lastOpened: 'drawer' }, tier: 'narrow', widths: [0, 0, 0, 360, 664], yields: { agent: true, left: true } },
-  { label: '1024 agent opens last', input: { windowWidth: 1024, drawerKind: 'code' }, tier: 'narrow', widths: [360, 0, 0, 0, 664], yields: { left: true, drawer: true } },
+  { label: '1024 agent', input: { windowWidth: 1024 }, tier: 'narrow', widths: [360, 0, 0, 0, 664], yields: { left: true, toolbar: true } },
+  { label: '1024 left opens last', input: { windowWidth: 1024, lastOpened: 'left' }, tier: 'narrow', widths: [0, 0, 280, 0, 744], yields: { agent: true, toolbar: true } },
+  { label: '1024 drawer opens last', input: { windowWidth: 1024, drawerKind: 'code', lastOpened: 'drawer' }, tier: 'narrow', widths: [0, 0, 0, 360, 664], yields: { agent: true, left: true, toolbar: true } },
+  { label: '1024 agent opens last', input: { windowWidth: 1024, drawerKind: 'code' }, tier: 'narrow', widths: [360, 0, 0, 0, 664], yields: { left: true, drawer: true, toolbar: true } },
 ]
 
 for (const { label, input, tier, widths, yields = {} } of designCases) {
