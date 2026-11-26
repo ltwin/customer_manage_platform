@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import type { ModelGenerator } from '../api.ts'
-import { NumberField } from './Properties.tsx'
+import { ColorField, NumberField, rangeStyle } from './Properties.tsx'
 
 // The parameters a model's code declares, as controls in the properties
 // panel. A change rebakes the model (modelEdits); until it is queued the
@@ -61,7 +61,7 @@ function ModelParamField({ name, spec, value, disabled, onCommit }: { name: stri
   const label = spec.label || name
   if (spec.type === 'boolean')
     return (
-      <label className="cc-scene-field">
+      <label className="cc-scene-field is-toggle">
         <span>{label}</span>
         <input type="checkbox" checked={value === true} disabled={disabled} onChange={(e) => onCommit(e.target.checked)} />
       </label>
@@ -83,10 +83,7 @@ function ModelParamField({ name, spec, value, disabled, onCommit }: { name: stri
     )
   if (spec.type === 'color')
     return (
-      <label className="cc-scene-field">
-        <span>{label}</span>
-        <input type="color" value={String(value)} disabled={disabled} onChange={(e) => onCommit(e.target.value)} />
-      </label>
+      <ColorField label={label} value={String(value)} disabled={disabled} onChange={onCommit} />
     )
   return <NumberParam label={`${label}${spec.unit ? `（${spec.unit}）` : ''}`} spec={spec} value={typeof value === 'number' ? value : Number(spec.default)} disabled={disabled} onCommit={onCommit} />
 }
@@ -103,17 +100,19 @@ function NumberParam({ label, spec, value, disabled, onCommit }: { label: string
     if (timer.current !== null) window.clearTimeout(timer.current)
   }, [])
   const clamp = (v: number) => Math.min(max, Math.max(min, integer ? Math.round(v) : v))
+  const shown = slide ?? value
   return (
-    <div className="cc-scene-number-param">
-      <NumberField label={label} value={slide ?? value} step={step} min={min} max={max} disabled={disabled} onCommit={(v) => onCommit(clamp(v))} />
+    <div className="cc-scene-number-param cc-scene-slider">
+      <NumberField label={label} value={shown} step={step} min={min} max={max} disabled={disabled} onCommit={(v) => onCommit(clamp(v))} />
       <input
         type="range"
         aria-label={`${label}滑块`}
         min={min}
         max={max}
         step={step}
-        value={slide ?? value}
+        value={shown}
         disabled={disabled}
+        style={rangeStyle(shown, min, max)}
         onChange={(e) => {
           const v = clamp(Number(e.target.value))
           setSlide(v)

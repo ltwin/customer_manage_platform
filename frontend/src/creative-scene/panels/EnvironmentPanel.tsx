@@ -4,7 +4,7 @@ import { proceduralSky, withFog, withSkyKind } from '../editing.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
 import { isPhysical } from '../world/physicalSky.ts'
 import { PhysicalSkyFields } from './PhysicalSkyFields.tsx'
-import { Keyed, KeysContext, NumberField, type FieldKeys } from './Properties.tsx'
+import { ColorField, Keyed, KeysContext, NumberField, rangeStyle, type FieldKeys } from './Properties.tsx'
 
 type Environment = Scene['environment']
 
@@ -15,7 +15,17 @@ export function Slider({ label, value, min, max, step, disabled, onCommit }: { l
   return (
     <div className="cc-scene-slider">
       <NumberField label={label} value={value} step={step} min={min} max={max} disabled={disabled} onCommit={onCommit} />
-      <input type="range" aria-label={label} min={min} max={max} step={step} value={value} disabled={disabled} onChange={(e) => onCommit(Number(e.target.value))} />
+      <input
+        type="range"
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        style={rangeStyle(value, min, max)}
+        onChange={(e) => onCommit(Number(e.target.value))}
+      />
     </div>
   )
 }
@@ -43,7 +53,7 @@ export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvir
   return (
     <KeysContext.Provider value={keys ?? null}>
       <div className="cc-scene-props cc-scene-environment" aria-label="环境" role="tabpanel">
-        {display !== 'rendered' && <small>环境在「最终渲染」里生效</small>}
+        {display !== 'rendered' && <small className="cc-scene-note">环境在「最终渲染」里生效</small>}
         <fieldset disabled={readOnly}>
           <legend>天空</legend>
           <div className="cc-scene-field">
@@ -75,10 +85,7 @@ export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvir
             </>
           )}
           {sky.kind === 'color' && (
-            <label className="cc-scene-field">
-              <span>颜色</span>
-              <input type="color" aria-label="天空颜色" value={sky.color ?? '#000000'} onChange={(e) => setSky({ color: e.target.value }, '天空颜色', 'sky_color')} />
-            </label>
+            <ColorField label="颜色" ariaLabel="天空颜色" value={sky.color ?? '#000000'} onChange={(color) => setSky({ color }, '天空颜色', 'sky_color')} />
           )}
           {sky.kind === 'hdri' && <small>暂无内置 HDRI，请改用程序化天空或纯色</small>}
         </fieldset>
@@ -87,10 +94,7 @@ export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvir
           <legend>环境光</legend>
           {sky.kind === 'physical' && <small>物理天空下天空光由大气算出，环境光不生效</small>}
           <Keyed path="environment.ambient.color" label="环境光颜色" disabled={ambientDisabled}>
-            <label className="cc-scene-field">
-              <span>颜色</span>
-              <input type="color" aria-label="环境光颜色" value={ambient.color} onChange={(e) => set({ ...environment, ambient: { ...ambient, color: e.target.value } }, '环境光颜色', 'ambient_color')} />
-            </label>
+            <ColorField label="颜色" ariaLabel="环境光颜色" value={ambient.color} onChange={(color) => set({ ...environment, ambient: { ...ambient, color } }, '环境光颜色', 'ambient_color')} />
           </Keyed>
           <Keyed path="environment.ambient.intensity" label="强度" disabled={ambientDisabled}>
             <NumberField label="强度" value={ambient.intensity} step={0.05} min={0} max={10} onCommit={(v) => set({ ...environment, ambient: { ...ambient, intensity: v } }, '环境光强度', 'ambient_intensity')} />
@@ -98,17 +102,14 @@ export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvir
         </fieldset>
         <fieldset disabled={readOnly}>
           <legend>雾</legend>
-          <label className="cc-scene-field">
+          <label className="cc-scene-field is-toggle">
             <span>开启</span>
             <input type="checkbox" aria-label="雾" checked={!!fog} onChange={(e) => onEnvironment(withFog(environment, e.target.checked), e.target.checked ? '打开雾' : '关闭雾')} />
           </label>
           {fog && (
             <>
               <Keyed path="environment.fog.color" label="雾颜色" disabled={readOnly}>
-                <label className="cc-scene-field">
-                  <span>颜色</span>
-                  <input type="color" aria-label="雾颜色" value={fog.color} onChange={(e) => set({ ...environment, fog: { ...fog, color: e.target.value } }, '雾颜色', 'fog_color')} />
-                </label>
+                <ColorField label="颜色" ariaLabel="雾颜色" value={fog.color} onChange={(color) => set({ ...environment, fog: { ...fog, color } }, '雾颜色', 'fog_color')} />
               </Keyed>
               <Keyed path="environment.fog.near" label="起始（m）" disabled={readOnly}>
                 <NumberField label="起始（m）" value={fog.near} step={1} min={0.01} max={fog.far - 0.01} onCommit={(v) => set({ ...environment, fog: { ...fog, near: v } }, '雾起始距离', 'fog_near')} />

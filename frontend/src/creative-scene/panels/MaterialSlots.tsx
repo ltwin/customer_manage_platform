@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { MathUtils } from 'three'
 import { useStore } from 'zustand'
 import type { components } from '../../api/schema'
@@ -217,10 +218,10 @@ export function MaterialSlots({ object, model, objects, selected, models, images
     )
   return (
     <fieldset className="cc-scene-materials" aria-label="材质">
-      <legend>材质</legend>
-      {display !== 'preview' && display !== 'rendered' && <small>材质在「材质预览」和「最终渲染」里显示</small>}
-      {notice && <small role="status">{notice}</small>}
-      {stale && <small role="status">部分面分配已失效：网格结构变了，这些面按模型原来的槽位显示</small>}
+      <legend className="cc-scene-sr-only">材质</legend>
+      {display !== 'preview' && display !== 'rendered' && <small className="cc-scene-note">材质在「材质预览」和「最终渲染」里显示</small>}
+      {notice && <small className="cc-scene-note" role="status">{notice}</small>}
+      {stale && <small className="cc-scene-note" role="status">部分面分配已失效：网格结构变了，这些面按模型原来的槽位显示</small>}
       {slots.map(({ slot, hint, faces }) => {
         const assigned = object.material_slots?.[slot]
         const origin = faces && !assigned ? originOf(object, slot) : null
@@ -231,6 +232,13 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         // A built-in textured material (C5c2): its name and ball over the list, its mapping and alpha below, no texture inputs.
         const builtin = entry?.kind === 'textured' ? builtinMaterial(current) : undefined
         const params = resolved.material.kind === 'unknown' ? {} : resolved.material.params
+        const swatchColor = typeof params.color === 'string' && params.color ? params.color : '#a8a8b0'
+        const roughness = typeof params.roughness === 'number' ? params.roughness : 0.5
+        const metalness = typeof params.metalness === 'number' ? params.metalness : 0
+        const specularAlpha = Math.max(0.18, Math.min(0.85, (1 - roughness) * 0.65 + metalness * 0.3))
+        const swatchStyle: CSSProperties = {
+          background: `radial-gradient(circle at 32% 28%, rgba(255,255,255,${specularAlpha.toFixed(2)}) 0%, ${swatchColor} 48%, color-mix(in srgb, ${swatchColor} 58%, #000) 100%)`,
+        }
         const expanded = open === slot
         const textureSlot = expanded && (entry?.kind === 'principled' || builtin)
           ? (assignmentOf(resolved) ?? { preset: principledID, params: {} })
@@ -275,7 +283,8 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         return (
           <div
             key={slot}
-            className={`cc-scene-slot${dropping && dropOn === slot ? ' is-drop' : ''}`}
+            className={`cc-scene-slot cc-scene-slot-card${dropping && dropOn === slot ? ' is-drop' : ''}`}
+            data-open={expanded || undefined}
             aria-label={`槽位 ${slot}`}
             onDragOver={(e) => {
               if (!dropping || !e.dataTransfer.types.includes('application/creative-asset+json')) return
@@ -296,8 +305,18 @@ export function MaterialSlots({ object, model, objects, selected, models, images
           >
             <div className="cc-scene-slot-head">
               <button type="button" className="cc-scene-slot-name" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : slot)}>
-                {slot}
-                {hint ? `（${hint}）` : ''}
+                <ChevronRight size={13} className="cc-scene-slot-chev" aria-hidden="true" />
+                <span
+                  className={`cc-scene-slot-swatch${builtin ? ' is-thumb' : ''}`}
+                  aria-hidden="true"
+                  style={builtin ? undefined : swatchStyle}
+                >
+                  {builtin && <img src={builtin.thumbnail} alt="" />}
+                </span>
+                <span className="cc-scene-slot-label">
+                  {slot}
+                  {hint ? `（${hint}）` : ''}
+                </span>
               </button>
               {origin ? <span className="cc-scene-slot-source is-origin">{originLabel}</span> : sourceLabel[resolved.source] && <span className={`cc-scene-slot-source is-${resolved.source}`}>{sourceLabel[resolved.source]}</span>}
             </div>
@@ -421,7 +440,7 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         )
       })}
       {faces?.added.map((slot) => (
-        <div key={slot} className="cc-scene-slot" aria-label={`槽位 ${slot}`}>
+        <div key={slot} className="cc-scene-slot cc-scene-slot-card" aria-label={`槽位 ${slot}`}>
           <div className="cc-scene-slot-head">
             <span className="cc-scene-slot-name">{slot}</span>
             <span className="cc-scene-slot-source">新槽位，指定后保存</span>

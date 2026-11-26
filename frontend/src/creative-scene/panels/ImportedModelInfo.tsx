@@ -30,7 +30,7 @@ export function ImportedModelInfo({ source }: { source: ModelImport | undefined 
           )}
         </dl>
       ) : (
-        <small>外部导入，没有可调参数</small>
+        <small className="cc-scene-note">外部导入，没有可调参数</small>
       )}
     </fieldset>
   )

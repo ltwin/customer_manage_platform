@@ -130,7 +130,7 @@ export function Outliner({
               aria-level={depth + 1}
               data-object-id={o.id}
               data-focus-flash={flash?.objectID === o.id || undefined}
-              className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${over?.id === o.id ? `is-drop-${over.place}` : ''} ${highlighted.has(o.id) ? 'is-agent-highlighted' : ''} ${baking?.has(o.id) ? 'is-agent-baking' : ''}`}
+              className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${o.locked ? 'is-locked' : ''} ${over?.id === o.id ? `is-drop-${over.place}` : ''} ${highlighted.has(o.id) ? 'is-agent-highlighted' : ''} ${baking?.has(o.id) ? 'is-agent-baking' : ''}`}
               style={{ paddingLeft: 8 + depth * 14 }}
               onClick={(e) => onSelect(o.id, { mod: e.metaKey || e.ctrlKey, shift: e.shiftKey }, order)}
               onContextMenu={(e) => {
@@ -202,6 +202,9 @@ export function Outliner({
               {baking?.has(o.id) ? <span className="cc-scene-row-agent">助手正在生成</span> :
                 highlighted.has(o.id) && <span className="cc-scene-row-agent">助手刚刚修改</span>}
               <button
+                type="button"
+                className="cc-scene-row-eye"
+                data-off={!o.visible || undefined}
                 aria-label={o.visible ? '隐藏' : '显示'}
                 disabled={readOnly}
                 onClick={(e) => {
@@ -212,6 +215,9 @@ export function Outliner({
                 {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
               </button>
               <button
+                type="button"
+                className="cc-scene-row-lock"
+                data-locked={o.locked || undefined}
                 aria-label={o.locked ? '解锁' : '锁定'}
                 disabled={readOnly}
                 onClick={(e) => {

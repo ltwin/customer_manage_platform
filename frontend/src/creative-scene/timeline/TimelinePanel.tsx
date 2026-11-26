@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { Box, ChevronsDownUp, ChevronsLeft, ChevronsUpDown, ChevronDown, ChevronLeft, ChevronRight, Circle, Eye, EyeOff, Globe, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, TriangleAlert, Copy, Link2, PersonStanding, Video, X } from 'lucide-react'
 import { DarkroomSelect, hasOpenDarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { OverflowMenu } from '../components/OverflowMenu.tsx'
@@ -642,7 +642,9 @@ export function TimelinePanel({
         onCommit={(end) => onRangeChange({ start: range.start, end: Math.max(end, range.start + 1) })} /></label>
     </div>
   )
+  const zoomPct = Math.max(0, Math.min(100, ((pxPerFrame - 2) / (48 - 2)) * 100))
   const zoomField = <input type="range" className="cc-dope-zoom" min={2} max={48} step={0.25} value={pxPerFrame} aria-label="时间轴缩放"
+    style={{ '--pct': `${zoomPct}%` } as CSSProperties}
     onChange={(e) => {
       const rect = track.current?.getBoundingClientRect()
       if (rect) zoom(rect.left + rect.width / 2, e.currentTarget.valueAsNumber / pxPerFrame)
@@ -759,7 +761,11 @@ export function TimelinePanel({
           <button type="button" className="btn" aria-pressed={summary} onClick={() => onDopeModeChange('summary')}>汇总</button>
           <button type="button" className="btn" aria-pressed={!summary} onClick={() => onDopeModeChange('dopesheet')}>摄影表</button>
         </div>
-        <label className="cc-scene-timeline-auto"><input type="checkbox" checked={autoKey} onChange={(e) => onAutoKey(e.target.checked)} />自动关键帧</label>
+        <label className="cc-scene-timeline-auto" data-active={autoKey || undefined} title="自动关键帧（改值自动打帧）">
+          <input type="checkbox" checked={autoKey} onChange={(e) => onAutoKey(e.target.checked)} />
+          <span className="cc-dope-rec-dot" aria-hidden="true" />
+          <span>自动关键帧</span>
+        </label>
         <div className="cc-dope-transport">
           {shotInline && iconButton('跳首帧', <ChevronsLeft size={14} />, () => onFrame(range.start))}
           {iconButton('上一分镜', <SkipBack size={14} />, () => prevShot && onShot(prevShot), !prevShot)}

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { Blend, Box, Camera, ChevronDown, ChevronUp, CircleHelp, Cloud, Film, Globe, History, ImageDown, Lightbulb, Minimize2, Palette, SkipBack, SkipForward, PanelBottom, PanelLeft, PersonStanding, Redo2, Shapes, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { Bone, Box, Camera, ChevronDown, ChevronUp, CircleHelp, Cloud, Film, Folder, Globe, History, ImageDown, Layers, Lightbulb, Minimize2, Palette, PanelBottom, PanelLeft, Redo2, Shapes, SkipBack, SkipForward, SlidersHorizontal, Sun, Triangle, Undo2, Video } from 'lucide-react'
 import { useStore } from 'zustand'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
@@ -123,16 +123,16 @@ import './scene.css'
 
 /** The properties area's tabs, in Blender's order. */
 const propertiesTabs = {
-  render: { label: '渲染设置', icon: SlidersHorizontal },
+  render: { label: '渲染设置', icon: Sun },
   output: { label: '输出与导出', icon: Film },
   environment: { label: '世界环境', icon: Globe },
   object: { label: '物件属性', icon: Box },
-  data: { label: '物件数据', icon: Box },
-  pose: { label: '骨骼姿态', icon: PersonStanding },
+  data: { label: '物件数据', icon: Shapes },
+  pose: { label: '骨骼姿态', icon: Bone },
   material: { label: '材质面板', icon: Palette },
 } satisfies Record<PropertiesTab, { label: string; icon: typeof Box }>
 const propertyOrder = Object.keys(propertiesTabs) as PropertiesTab[]
-const dataIcons = { camera: Camera, light: Lightbulb, volume: Cloud, model_instance: Shapes, primitive: Box, group: Box } as const
+const dataIcons = { camera: Camera, light: Lightbulb, volume: Cloud, model_instance: Shapes, primitive: Triangle, group: Folder } as const
 const bottomTabs: readonly [BottomTab, string][] = [['timeline', '时间线'], ['assets', '资产浏览器'], ['poses', '姿态架']]
 
 function storage(): Storage | undefined {
@@ -2868,11 +2868,19 @@ export default function SceneEditor({
       notify(result === 'conflict' ? '场景刚被修改，请重新选择版本' : result === 'busy' ? '还有修改在保存，请稍后再恢复' : '恢复失败，请稍后再试')
   }
 
+  const ActiveTabIcon = u.propertiesTab === 'data' && shownActive
+    ? dataIcons[shownActive.kind] ?? propertiesTabs.data.icon
+    : propertiesTabs[u.propertiesTab].icon
+  const propsSub = isSceneTab(u.propertiesTab)
+    ? '全局'
+    : shownActive ? (shownActive.name || '未命名') : '未选中'
+
   return (
     <section
       ref={root}
       tabIndex={-1}
       className="cc-scene-editor"
+      data-mode={modeOf(u)}
       style={{ '--scene-agent-width': `${workspaceLayout.agentWidth}px` } as CSSProperties}
       aria-label="3D 场景编辑"
       onKeyDown={onKeyDown}
@@ -2885,35 +2893,38 @@ export default function SceneEditor({
     >
       <header className="cc-scene-topbar">
         <div className="cc-scene-topbar-title">
-          <button type="button" className="btn" aria-label="还原节点" title="还原节点" onClick={close}>
+          <button type="button" className="btn is-ghost" aria-label="还原节点" title="还原节点" onClick={close}>
             <Minimize2 size={15} /> <span>还原节点</span>
           </button>
+          <span className="cc-scene-sep" aria-hidden="true" />
           <Box size={16} className="cc-scene-title-icon" />
           <h2 title={s.view?.title ?? s.base?.title}>{s.view?.title ?? s.base?.title ?? '3D 场景'}</h2>
           <SceneSavePill status={s.status} />
           {hostHolding && <span className="cc-scene-host-pill" role="status" title={hostHolding}>{hostHolding}</span>}
         </div>
         <div className="cc-scene-topbar-actions">
-          <button type="button" className="btn" aria-label="精调浮条" aria-pressed={u.npanelOpen} disabled={!!u.modal}
+          <button type="button" className="btn is-ghost is-icon" aria-label="精调浮条" aria-pressed={u.npanelOpen} disabled={!!u.modal}
             title={`精调浮条 · ${shortcutFor('toggle-npanel', mac)}`} onClick={() => run('toggle-npanel')}>
             <SlidersHorizontal size={16} />
           </button>
-          <button type="button" className="btn" aria-label="切换侧栏" aria-pressed={workspaceLayout.leftWidth > 0} title="切换侧栏" onClick={toggleSidebar}>
+          <button type="button" className="btn is-ghost is-icon" aria-label="切换侧栏" aria-pressed={workspaceLayout.leftWidth > 0} title="切换侧栏" onClick={toggleSidebar}>
             <PanelLeft size={16} />
           </button>
-          <button type="button" className="btn" aria-label="切换底部工作区" aria-pressed={u.bottomOpen} title="切换底部工作区" onClick={toggleBottom}>
+          <button type="button" className="btn is-ghost is-icon" aria-label="切换底部工作区" aria-pressed={u.bottomOpen} title="切换底部工作区" onClick={toggleBottom}>
             <PanelBottom size={16} />
           </button>
-          <button type="button" className="btn" aria-label="撤销" title={`仅撤销你的修改 · ${shortcutFor('undo', mac)}`} disabled={readOnly || !canUndo} onClick={performUndo}>
+          <span className="cc-scene-sep" aria-hidden="true" />
+          <button type="button" className="btn is-ghost is-icon" aria-label="撤销" title={`仅撤销你的修改 · ${shortcutFor('undo', mac)}`} disabled={readOnly || !canUndo} onClick={performUndo}>
             <Undo2 size={16} />
           </button>
-          <button type="button" className="btn" aria-label="重做" title={`仅重做你的修改 · ${shortcutFor('redo', mac)}`} disabled={readOnly || !canRedo} onClick={performRedo}>
+          <button type="button" className="btn is-ghost is-icon" aria-label="重做" title={`仅重做你的修改 · ${shortcutFor('redo', mac)}`} disabled={readOnly || !canRedo} onClick={performRedo}>
             <Redo2 size={16} />
           </button>
-          <button type="button" className="btn" aria-label="历史" aria-pressed={u.history && !workspaceLayout.drawerAutoHidden} title="历史版本" onClick={toggleHistory}>
+          <span className="cc-scene-sep" aria-hidden="true" />
+          <button type="button" className="btn is-ghost" aria-label="历史" aria-pressed={u.history && !workspaceLayout.drawerAutoHidden} title="历史版本" onClick={toggleHistory}>
             <History size={16} /> <span>历史</span>
           </button>
-          <button type="button" className="btn" aria-label="视口截图" disabled={!shown || !renderable || !!u.modal} title="截取当前视口，可下载或导出到画布" onClick={() => setScreenshotOpen(true)}>
+          <button type="button" className="btn is-ghost" aria-label="视口截图" disabled={!shown || !renderable || !!u.modal} title="截取当前视口，可下载或导出到画布" onClick={() => setScreenshotOpen(true)}>
             <Camera size={16} /> <span>视口截图</span>
           </button>
           {canvasID && sceneNodeID && (
@@ -2921,7 +2932,8 @@ export default function SceneEditor({
               <ImageDown size={16} /> <span>导出</span>
             </button>
           )}
-          <button type="button" className="btn" aria-label="快捷键速查" title={`快捷键速查 · ${shortcutFor('shortcuts', mac)}`} onClick={() => ui.setState({ sheet: !u.sheet })}>
+          <span className="cc-scene-sep" aria-hidden="true" />
+          <button type="button" className="btn is-ghost is-icon" aria-label="快捷键速查" title={`快捷键速查 · ${shortcutFor('shortcuts', mac)}`} onClick={() => ui.setState({ sheet: !u.sheet })}>
             <CircleHelp size={16} />
           </button>
           {onToggleAgent && (
@@ -2996,25 +3008,32 @@ export default function SceneEditor({
                       const reason = isSceneTab(tab) ? undefined : tabAvail[tab].reason
                       const highlighted = !u.preview && recentUnits.has(tab)
                       return (
-                        <button
-                          key={tab}
-                          type="button"
-                          role="tab"
-                          aria-label={label}
-                          aria-selected={u.propertiesTab === tab}
-                          data-disabled={!!reason || undefined}
-                          data-agent-highlighted={highlighted || undefined}
-                          title={reason ? `${label} · ${reason}` : highlighted ? `${label} · 助手刚刚修改` : label}
-                          aria-description={highlighted ? '助手刚刚修改' : undefined}
-                          onClick={() => ui.setState(isSceneTab(tab) ? { propertiesTab: tab, sceneTab: tab } : { propertiesTab: tab })}
-                        >
-                          <Icon size={16} />
-                        </button>
+                        <Fragment key={tab}>
+                          {tab === 'object' && <div className="cc-scene-prop-sep" aria-hidden="true" />}
+                          <button
+                            type="button"
+                            role="tab"
+                            data-tab={tab}
+                            aria-label={label}
+                            aria-selected={u.propertiesTab === tab}
+                            data-disabled={!!reason || undefined}
+                            data-agent-highlighted={highlighted || undefined}
+                            title={reason ? `${label} · ${reason}` : highlighted ? `${label} · 助手刚刚修改` : label}
+                            aria-description={highlighted ? '助手刚刚修改' : undefined}
+                            onClick={() => ui.setState(isSceneTab(tab) ? { propertiesTab: tab, sceneTab: tab } : { propertiesTab: tab })}
+                          >
+                            <Icon size={16} />
+                          </button>
+                        </Fragment>
                       )
                     })}
                   </div>
                   <div className="cc-scene-props-content">
-                    <h3 className="cc-scene-props-title">{propertiesTabs[u.propertiesTab].label}</h3>
+                    <h3 className="cc-scene-props-title" aria-label={propertiesTabs[u.propertiesTab].label}>
+                      <ActiveTabIcon size={13} aria-hidden="true" />
+                      <span>{propertiesTabs[u.propertiesTab].label}</span>
+                      <small className="cc-scene-props-sub" title={propsSub}>{propsSub}</small>
+                    </h3>
                     {u.propertiesTab === 'render' && (
                       <RenderPanel
                         render={shown.render}
@@ -3214,9 +3233,11 @@ export default function SceneEditor({
                   toolbar={workspaceLayout.tpanelAutoCollapsed ? toolbar : undefined}
                 />
                 <div className="cc-scene-vp-actions">
-                  <button type="button" className="btn" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={cameraView}>0</button>
-                  <button type="button" className="btn cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={u.showOverlays ? '隐藏叠加层' : '显示叠加层'} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
-                    <Blend size={16} />
+                  <button type="button" className="btn is-icon" aria-label="相机视图" aria-pressed={!!u.cameraView} title={`相机视图 · ${shortcutFor('camera-view', mac)}`} onClick={cameraView}>
+                    <Video size={15} />
+                  </button>
+                  <button type="button" className="btn is-icon cc-scene-overlays" aria-label="显示叠加层" aria-pressed={u.showOverlays} title={u.showOverlays ? '隐藏叠加层' : '显示叠加层'} onClick={() => ui.setState((st) => ({ showOverlays: !st.showOverlays }))}>
+                    <Layers size={15} />
                   </button>
                   {workspaceLayout.compactHeader ? (
                     <DarkroomSelect

@@ -80,14 +80,14 @@ export function modeToolItems(props: ToolbarProps): (ToolItem | 'separator')[] {
 
 export function Toolbar({ compact, ...props }: ToolbarProps & { compact?: boolean }) {
   return (
-    <div className={`cc-scene-toolbar${compact ? ' is-compact' : ''}`} role="toolbar" aria-label="工具">
+    <div className={`cc-scene-toolbar${compact ? ' is-compact' : ''}`} data-mode={props.mode} role="toolbar" aria-label="工具">
       {modeToolItems(props).map((item) => {
         if (item === 'separator') return <hr key="separator" />
         const { label, hint, disabled, checked, icon: Icon, run } = item
         return (
           <button key={label} className={checked ? 'is-active' : ''} aria-pressed={checked}
             title={hint ? `${label} · ${hint}` : label} aria-label={label} disabled={disabled} onClick={run}>
-            <Icon size={18} />
+            <Icon size={16} />
           </button>
         )
       })}

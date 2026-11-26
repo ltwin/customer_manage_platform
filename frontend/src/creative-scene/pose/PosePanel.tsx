@@ -109,11 +109,13 @@ export function PosePanel({ inPoseMode, canEnterPose, onEnterPose, onReplace, fi
     return (
       <div className="cc-scene-props cc-scene-bones-tab" aria-label="骨骼姿态">
         {canEnterPose ? (
-          <>
-            <button type="button" className="btn" disabled={readOnly} onClick={onEnterPose}>进入姿态模式</button>
-            <button type="button" className="btn" disabled={readOnly} onClick={onReplace}>替换模型…</button>
-            <small>也可按 Tab 打开模式轮盘进入姿态模式</small>
-          </>
+          <div className="cc-scene-pose-entry">
+            <div className="cc-scene-mode-actions">
+              <button type="button" className="btn btn-primary" disabled={readOnly} onClick={onEnterPose}>进入姿态模式</button>
+              <button type="button" className="btn" disabled={readOnly} onClick={onReplace}>替换模型…</button>
+            </div>
+            <small className="cc-scene-note">也可按 Tab 打开模式轮盘进入姿态模式</small>
+          </div>
         ) : <p className="cc-scene-bones-empty">选中带骨骼的角色可查看或编辑姿态</p>}
       </div>
     )
@@ -129,27 +131,30 @@ export function PosePanel({ inPoseMode, canEnterPose, onEnterPose, onReplace, fi
   ]
   return (
     <section className="cc-scene-bones" aria-label="选中的骨骼">
-      {humanoid === false && <p className="cc-scene-pose-note">此骨架使用局部 FK 旋转。IK、骨盆位移与镜像粘贴需要标准人形骨架。</p>}
+      {humanoid === false && <p className="cc-scene-pose-note cc-scene-note">此骨架使用局部 FK 旋转。IK、骨盆位移与镜像粘贴需要标准人形骨架。</p>}
       <div className="cc-scene-mode-actions" role="group" aria-label="姿态操作">
         {tools.map(({ label, run, reason }) => (
-          <button key={label} type="button" className="btn" title={reason} disabled={readOnly || !!reason} onClick={run}>{label}</button>
+          <button key={label} type="button" className="btn is-sm" title={reason} disabled={readOnly || !!reason} onClick={run}>{label}</button>
         ))}
-        <button type="button" className="btn" disabled={readOnly} onClick={actions.exit}>退出姿态模式</button>
+        <button type="button" className="btn is-sm is-exit" disabled={readOnly} onClick={actions.exit}>退出姿态模式</button>
       </div>
       {selected.length === 0 ? (
         <p className="cc-scene-bones-empty">单击骨骼选中，Shift + 单击加选，A 全选</p>
       ) : (
         <>
           {selected.length > 1 && (
-            <small>{selected.length > 8 ? `已选 ${selected.length} 根骨骼 · 展开活动骨骼编辑，点击列表项切换` : '拖拽或输入可编辑该行的骨骼'}</small>
+            <small className="cc-scene-note">{selected.length > 8 ? `已选 ${selected.length} 根骨骼 · 展开活动骨骼编辑，点击列表项切换` : '拖拽或输入可编辑该行的骨骼'}</small>
           )}
           <ul>
             {[...selected].reverse().map((bone, i) => {
               const expanded = selected.length <= 8 || i === 0
               const deg = expanded ? null : quatToEulerDeg(fields.shown.pose?.[bone]?.rotation ?? restRotation)
               return (
-                <li key={bone} data-active={i === 0 || undefined}>
-                  <button type="button" className="cc-scene-bones-name btn" aria-pressed={i === 0} onClick={() => onActivate(bone)}>{boneName(bone)}</button>
+                <li key={bone} className="cc-scene-bone-card" data-active={i === 0 || undefined}>
+                  <div className="cc-scene-bones-head">
+                    <button type="button" className="cc-scene-bones-name btn" aria-pressed={i === 0} onClick={() => onActivate(bone)}>{boneName(bone)}</button>
+                    {i === 0 && <span className="cc-scene-bones-badge" aria-hidden="true">活动</span>}
+                  </div>
                   {expanded ? (
                     <PoseBoneFields {...fields} bone={bone} surface="pose-panel" />
                   ) : (

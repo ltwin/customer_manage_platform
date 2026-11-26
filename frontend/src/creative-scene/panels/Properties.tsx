@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Euler, MathUtils, Quaternion } from 'three'
 import type { ObjectUpdate, SceneObject } from '../api.ts'
 import { builtinSpec, type ParamSpec } from '../builtins/catalog.ts'
@@ -263,6 +263,48 @@ export function NumberField({
     window.addEventListener('contextmenu', contextMenu, true)
   }
 
+  const inputEl = (
+    <input
+      ref={inputRef}
+      type="number"
+      inputMode="decimal"
+      step={step ?? 'any'}
+      min={min}
+      max={max}
+      value={text}
+      disabled={disabled}
+      onFocus={() => setEditing(true)}
+      onChange={(e) => {
+        const next = e.target.value
+        latest.current.text = next
+        setText(next)
+        if (contextKey !== undefined) {
+          if (!dirty.current) capturedEdit.current = { ...latest.current }
+          if (capturedEdit.current) capturedEdit.current.text = next
+        }
+        dirty.current = true
+        stopTimer()
+        timer.current = window.setTimeout(() => {
+          timer.current = null
+          commit(next)
+        }, 300)
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          stopTimer()
+          dirty.current = false
+          capturedEdit.current = null
+          setText(format(value))
+          setEditing(false)
+          e.currentTarget.blur()
+          e.stopPropagation()
+        }
+      }}
+    />
+  )
+
   return (
     <label
       className="cc-scene-field cc-scene-number-field"
@@ -274,47 +316,48 @@ export function NumberField({
         if (scrub && !disabled && !editing && e.detail > 0) e.preventDefault()
       }}
     >
-      <span style={axis ? { color: axis === 'x' ? '#df7777' : axis === 'y' ? '#8fbd76' : '#79a8df' } : undefined}>{label}</span>
-      <input
-        ref={inputRef}
-        type="number"
-        inputMode="decimal"
-        step={step ?? 'any'}
-        min={min}
-        max={max}
-        value={text}
-        disabled={disabled}
-        onFocus={() => setEditing(true)}
-        onChange={(e) => {
-          const next = e.target.value
-          latest.current.text = next
-          setText(next)
-          if (contextKey !== undefined) {
-            if (!dirty.current) capturedEdit.current = { ...latest.current }
-            if (capturedEdit.current) capturedEdit.current.text = next
-          }
-          dirty.current = true
-          stopTimer()
-          timer.current = window.setTimeout(() => {
-            timer.current = null
-            commit(next)
-          }, 300)
-        }}
-        onBlur={(e) => finish(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur()
-          if (e.key === 'Escape') {
-            stopTimer()
-            dirty.current = false
-            capturedEdit.current = null
-            setText(format(value))
-            setEditing(false)
-            e.currentTarget.blur()
-            e.stopPropagation()
-          }
-        }}
-      />
-      {unit && <span className="cc-scene-number-unit" aria-hidden="true">{unit}</span>}
+      {axis ? (
+        <>
+          <span className="cc-scene-axis">{label}</span>
+          {inputEl}
+          {unit && <span className="cc-scene-number-unit" aria-hidden="true">{unit}</span>}
+        </>
+      ) : (
+        <>
+          <span title={label}>{label}</span>
+          <span className="cc-scene-num-box">
+            {inputEl}
+            {unit && <span className="cc-scene-number-unit" aria-hidden="true">{unit}</span>}
+          </span>
+        </>
+      )}
+    </label>
+  )
+}
+
+/** Computes the `--pct` CSS custom property (0..100%) for filled range slider tracks. */
+// oxlint-disable-next-line react/only-export-components -- shared slider helper colocated with Properties controls
+export function rangeStyle(value: number, min: number, max: number): CSSProperties {
+  const span = max - min
+  const pct = span > 0 && Number.isFinite(value) ? Math.min(100, Math.max(0, ((value - min) / span) * 100)) : 0
+  return { '--pct': `${pct}%` } as CSSProperties
+}
+
+/** Darkroom color capsule with swatch + uppercase hex readout, preserving native `<input type="color">` semantics. */
+export function ColorField({ label, ariaLabel, value, disabled, onChange }: {
+  label: string
+  ariaLabel?: string
+  value: string
+  disabled?: boolean
+  onChange: (hex: string) => void
+}) {
+  return (
+    <label className="cc-scene-field cc-scene-color-field">
+      <span title={label}>{label}</span>
+      <span className="cc-scene-color-wrap">
+        <input type="color" aria-label={ariaLabel ?? label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+        <code className="cc-scene-color-hex" aria-hidden="true">{value.toUpperCase()}</code>
+      </span>
     </label>
   )
 }
@@ -348,7 +391,7 @@ function TextField({ value, disabled, onCommit }: { value: string; disabled?: bo
 export function ParamField({ name, spec, value, disabled, onCommit }: { name: string; spec: ParamSpec; value: unknown; disabled: boolean; onCommit: (v: unknown) => void }) {
   if (spec.type === 'boolean')
     return (
-      <label className="cc-scene-field">
+      <label className="cc-scene-field is-toggle">
         <span>{spec.label ?? name}</span>
         <input type="checkbox" checked={value === true} disabled={disabled} onChange={(e) => onCommit(e.target.checked)} />
       </label>
@@ -368,10 +411,12 @@ export function ParamField({ name, spec, value, disabled, onCommit }: { name: st
     )
   if (spec.type === 'color')
     return (
-      <label className="cc-scene-field">
-        <span>{spec.label ?? name}</span>
-        <input type="color" value={String(value)} disabled={disabled} onChange={(e) => onCommit(e.target.value)} />
-      </label>
+      <ColorField
+        label={spec.label ?? name}
+        value={String(value)}
+        disabled={disabled}
+        onChange={onCommit}
+      />
     )
   return (
     <NumberField
@@ -406,14 +451,14 @@ export function Keyed({ path, children, label, disabled }: { path: string; child
       className="cc-scene-keyed"
       data-key={state}
       data-path={path}
-      style={toggle ? { display: 'flex', alignItems: 'center', gap: 4 } : undefined}
+      data-has-diamond={toggle ? 'true' : undefined}
       onContextMenu={(e) => {
         e.preventDefault()
         e.stopPropagation()
         if (!disabled) keys.menu(path, e.clientX, e.clientY)
       }}
     >
-      <div className="cc-scene-keyed-body" style={toggle ? { flex: 1, minWidth: 0 } : { display: 'contents' }}>{children}</div>
+      <div className="cc-scene-keyed-body">{children}</div>
       {toggle && (
         <KeyDiamond
           state={state}
@@ -485,7 +530,7 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
         {section !== 'data' && (
           <>
             {section !== 'transform' && <TextField value={object.name} disabled={readOnly} onCommit={(name) => onUpdate({ object_id: object.id, name }, '重命名', `${object.id}:name`)} />}
-            {section !== 'transform' && count > 1 && <small>共选中 {count} 个物件，这里显示活动物件</small>}
+            {section !== 'transform' && count > 1 && <small className="cc-scene-note">共选中 {count} 个物件，这里显示活动物件</small>}
             {(['position', 'rotation', 'scale'] as const).map((part) => (
               <Keyed key={part} path={`transform.${part}`} disabled={locked}>
                 <fieldset className="cc-scene-transform-group" disabled={locked}>
@@ -508,19 +553,19 @@ export function Properties({ object, count, readOnly, model, modelFailed = false
             ))}
             <div className="cc-scene-flags">
               <Keyed path="visible" disabled={readOnly}>
-                <label>
+                <label className="cc-scene-flag">
                   <input type="checkbox" checked={object.visible} disabled={readOnly} onChange={(e) => onUpdate({ object_id: object.id, visible: e.target.checked }, e.target.checked ? '显示' : '隐藏')} />
-                  显示
+                  <span>显示</span>
                 </label>
               </Keyed>
-              <label>
+              <label className="cc-scene-flag">
                 <input type="checkbox" checked={object.locked} disabled={readOnly} onChange={(e) => onUpdate({ object_id: object.id, locked: e.target.checked }, e.target.checked ? '锁定' : '解锁')} />
-                锁定
+                <span>锁定</span>
               </label>
             </div>
             {section !== 'transform' && <div className="cc-scene-field">
               <span>父级</span>
-              <output aria-label="父级">{parent ? parent.name || parent.id : '无（场景根层级）'}</output>
+              <output className="cc-scene-output-val" aria-label="父级">{parent ? parent.name || parent.id : '无（场景根层级）'}</output>
             </div>}
           </>
         )}
@@ -640,7 +685,7 @@ function CameraFields({ object, objects, readOnly, physical, focusDistance, pick
       </Keyed>
 
       <Keyed path="camera.depth_of_field">
-        <label className="cc-scene-field">
+        <label className="cc-scene-field is-toggle">
           <span>景深</span>
           <input type="checkbox" checked={c.depth_of_field} onChange={(e) => onCamera({ depth_of_field: e.target.checked }, `${e.target.checked ? '打开' : '关闭'}「${name}」景深`)} />
         </label>
@@ -648,18 +693,22 @@ function CameraFields({ object, objects, readOnly, physical, focusDistance, pick
       {c.depth_of_field && (
         <>
           <Keyed path="camera.f_stop">
-            <label className="cc-scene-field">
-              <span>光圈 f/{c.f_stop}</span>
-              <input
-                type="range"
-                min={0}
-                max={fStopThirds.length - 1}
-                step={1}
-                value={stopIndex}
-                aria-label="光圈"
-                onChange={(e) => onCamera({ f_stop: fStopThirds[Number(e.target.value)] }, `调整「${name}」光圈`, 'f_stop')}
-              />
-            </label>
+            <div className="cc-scene-field cc-scene-range-row">
+              <span>光圈</span>
+              <span className="cc-scene-range-wrap">
+                <input
+                  type="range"
+                  min={0}
+                  max={fStopThirds.length - 1}
+                  step={1}
+                  value={stopIndex}
+                  aria-label="光圈"
+                  style={rangeStyle(stopIndex, 0, fStopThirds.length - 1)}
+                  onChange={(e) => onCamera({ f_stop: fStopThirds[Number(e.target.value)] }, `调整「${name}」光圈`, 'f_stop')}
+                />
+                <span className="cc-scene-range-val" aria-hidden="true">f/{c.f_stop}</span>
+              </span>
+            </div>
             <div className="cc-scene-stops" role="group" aria-label="常用光圈">
               {fStopShortcuts.map((f) => (
                 <button key={f} type="button" className="btn" aria-pressed={c.f_stop === f} onClick={() => onCamera({ f_stop: f }, `调整「${name}」光圈`)}>
@@ -668,20 +717,22 @@ function CameraFields({ object, objects, readOnly, physical, focusDistance, pick
               ))}
             </div>
           </Keyed>
-          <div className="cc-scene-field" role="radiogroup" aria-label="对焦方式">
+          <div className="cc-scene-field cc-scene-radio-seg" role="radiogroup" aria-label="对焦方式">
             <span>对焦</span>
-            <label>
-              <input type="radio" checked={!byObject} onChange={() => onCamera({ focus_object_id: '', focus: distance }, `「${name}」按距离对焦`)} />
-              距离
-            </label>
-            <label>
-              <input type="radio" checked={byObject} disabled={!candidates.length} onChange={() => candidates[0] && onCamera({ focus_object_id: candidates[0].id }, `「${name}」对焦到物件`)} />
-              物件
-            </label>
+            <div className="cc-scene-radio-pills">
+              <label>
+                <input type="radio" checked={!byObject} onChange={() => onCamera({ focus_object_id: '', focus: distance }, `「${name}」按距离对焦`)} />
+                <span>距离</span>
+              </label>
+              <label>
+                <input type="radio" checked={byObject} disabled={!candidates.length} onChange={() => candidates[0] && onCamera({ focus_object_id: candidates[0].id }, `「${name}」对焦到物件`)} />
+                <span>物件</span>
+              </label>
+            </div>
           </div>
           {byObject ? (
             <Keyed path="camera.focus_object_id">
-              <div className="cc-scene-field">
+              <div className="cc-scene-inline-pair">
                 <DarkroomSelect
                   ariaLabel="对焦物件"
                   searchable={candidates.length > 15}

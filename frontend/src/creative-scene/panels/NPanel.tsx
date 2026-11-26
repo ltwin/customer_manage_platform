@@ -13,6 +13,13 @@ type Panel =
       add: () => void; addDisabled: boolean; addReason?: string }
   | { kind: 'empty'; frame: number; camera: string | null }
 
+const kindLabels: Record<Panel['kind'], string> = {
+  object: '物体变换',
+  pose: '姿态精调',
+  face: '面材质',
+  empty: '场景状态',
+}
+
 export function NPanel({ panel, showOverlays, readOnly, onClose }: {
   panel: Panel
   showOverlays: boolean
@@ -20,10 +27,13 @@ export function NPanel({ panel, showOverlays, readOnly, onClose }: {
   onClose: () => void
 }) {
   return (
-    <aside className="cc-scene-npanel cc-surface" data-overlays={showOverlays} aria-label="精调浮条">
+    <aside className="cc-scene-npanel cc-surface" data-kind={panel.kind} data-overlays={showOverlays} aria-label="精调浮条">
       <header>
-        <strong>精调浮条</strong>
-        <button type="button" className="btn" title="关闭精调浮条" aria-label="关闭精调浮条" onClick={onClose}><X size={14} /></button>
+        <div className="cc-scene-npanel-title">
+          <strong>精调浮条</strong>
+          <small className="cc-scene-npanel-kind">{kindLabels[panel.kind]}</small>
+        </div>
+        <button type="button" className="btn is-ghost is-icon" title="关闭精调浮条" aria-label="关闭精调浮条" onClick={onClose}><X size={14} /></button>
       </header>
       {panel.kind === 'object' && <Properties {...panel.properties} section="transform" />}
       {panel.kind === 'pose' && (panel.bone ? (

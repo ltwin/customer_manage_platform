@@ -63,6 +63,7 @@ export function RenderPanel({ render, backend, trace, warming, readOnly, display
         <fieldset disabled={readOnly}>
           <legend>渲染器</legend>
           <div className="cc-scene-field">
+            <span>渲染引擎</span>
             <DarkroomSelect
               ariaLabel="渲染器"
               value={render.engine}
@@ -77,12 +78,12 @@ export function RenderPanel({ render, backend, trace, warming, readOnly, display
               }}
             />
           </div>
-          {display !== 'rendered' && <small>渲染器只作用于「最终渲染」和材质光照导出</small>}
+          {display !== 'rendered' && <small className="cc-scene-note">渲染器只作用于「最终渲染」和材质光照导出</small>}
           {gi && (trace?.state === 'ready' ? <small>画面外的物体也会出现在反射里，也会把光反弹进画面。正交视图按工作台显示。</small> : <small>只计算画面里可见的表面：画面外和被遮挡的物体不产生反弹光，也不出现在反射里。正交视图按工作台显示。</small>)}
         </fieldset>
         <fieldset disabled={readOnly}>
           <legend>曝光</legend>
-          {display !== 'rendered' && <small>曝光只作用于「最终渲染」和材质光照导出</small>}
+          {display !== 'rendered' && <small className="cc-scene-note">曝光只作用于「最终渲染」和材质光照导出</small>}
           {!physical && (
             <Keyed path="render.exposure_ev" label="曝光补偿（EV）" disabled={readOnly}>
               <Slider label="曝光补偿（EV）" value={render.exposure_ev} min={-10} max={10} step={0.1} onCommit={(v) => onRender({ exposure_ev: v }, '调整曝光补偿', 'render.exposure_ev')} />
@@ -116,8 +117,14 @@ export function RenderPanel({ render, backend, trace, warming, readOnly, display
         </fieldset>
         <fieldset>
           <legend>渲染后端</legend>
-          <output aria-label="渲染后端">{backend === null ? '—' : backend.kind === 'webgpu' && !backend.compatibility ? 'WebGPU' : '兼容模式'}</output>
-          {note && <small>{note}</small>}
+          <div
+            className="cc-scene-backend-readout"
+            data-state={backend === null ? 'unknown' : backend.kind === 'webgpu' && !backend.compatibility ? 'webgpu' : 'compat'}
+          >
+            <span className="cc-scene-backend-dot" aria-hidden="true" />
+            <output aria-label="渲染后端">{backend === null ? '—' : backend.kind === 'webgpu' && !backend.compatibility ? 'WebGPU' : '兼容模式'}</output>
+          </div>
+          {note && <small className="cc-scene-note">{note}</small>}
         </fieldset>
       </div>
     </KeysContext.Provider>
