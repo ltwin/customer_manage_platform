@@ -1,11 +1,11 @@
 {
   "uid": "35adcaba-17d2-4747-81c9-d40ca4bb5ed4",
-  "revision": 7,
+  "revision": 9,
   "id": "scene-editor-ux-redesign",
   "title": "3D 场景编辑器工作区、Blender 范式交互与时间线重构",
   "createdAt": "2026-11-23T10:42:34.485Z",
-  "updatedAt": "2026-11-26T07:34:26.170Z",
-  "state": "active",
+  "updatedAt": "2026-11-26T16:21:53.210Z",
+  "state": "accepted",
   "designBaselines": [
     {
       "version": 1,
@@ -226,8 +226,68 @@
     "at": "2026-11-24T08:50:21.700Z",
     "docHash": "e676dd8ce080a70b2173834b20b941c06d64cbbccd05578689e8c775ceefb1b5"
   },
-  "verifications": [],
+  "verifications": [
+    {
+      "at": "2026-11-26T16:21:48.557Z",
+      "summary": "All 4 serial children (scene-timeline-foundation, scene-workspace-shell, scene-dope-sheet-playback, scene-mode-context-ux) closed and integrated into develop (HEAD 5a6b895e); all 3 target contracts (patterns:关键帧求值, data:场景时间线, api:场景时间线命令) and all creative/scene Living Spec deltas delivered with pendingDraft=false; integrated develop passed make check-merge (frontend build, oxlint, generate-check, 1371/1371 frontend unit tests, full Go test suite incl. creativescene/creativeagent/httpapi/planshare); 96/96 real Chromium E2E checks across 6 suites verified AC-1..AC-7, 29 legacy interactions, and Darkroom Pro UI polish (4x 1440x900 visual QA screenshots approved).",
+      "assessment": {
+        "method": "manual",
+        "limitations": "lti project config has no automated checks configured; unmocked real-vendor LLM AC-8 walkthrough and physical Safari/trackpad hardware checks were not run in headless terminal verification (covered by Go backend creativescene/creativeagent/httpapi integration tests, 96/96 Chromium E2E suites, and Owner-reviewed 1440x900 visual QA)."
+      },
+      "result": "pass",
+      "problems": [],
+      "runs": [],
+      "snapshotRef": {
+        "version": 2,
+        "digest": "a4ab9def6eeebc8652b6db8731bea19e5642101da7d24877a81f3205247fdb5e"
+      }
+    }
+  ],
+  "finalAcceptance": {
+    "by": "samson",
+    "at": "2026-11-26T16:21:52.719Z",
+    "summary": "Owner samson authorized final Epic verification and acceptance for scene-editor-ux-redesign after all 4 serial children (timeline foundation, workspace shell, dope sheet & playback, mode context UX + Darkroom Pro UI polish) closed and integrated cleanly into develop.",
+    "docHash": "e676dd8ce080a70b2173834b20b941c06d64cbbccd05578689e8c775ceefb1b5",
+    "integrationEvidence": "develop integration 5a6b895e (make check-merge green, 1371/1371 frontend unit tests, full Go suite, 96/96 real Chromium E2E, 4x 1440x900 visual QA screenshots, 3/3 contracts delivered, 4/4 children closed & integrated).",
+    "verification": {
+      "at": "2026-11-26T16:21:48.557Z",
+      "summary": "All 4 serial children (scene-timeline-foundation, scene-workspace-shell, scene-dope-sheet-playback, scene-mode-context-ux) closed and integrated into develop (HEAD 5a6b895e); all 3 target contracts (patterns:关键帧求值, data:场景时间线, api:场景时间线命令) and all creative/scene Living Spec deltas delivered with pendingDraft=false; integrated develop passed make check-merge (frontend build, oxlint, generate-check, 1371/1371 frontend unit tests, full Go test suite incl. creativescene/creativeagent/httpapi/planshare); 96/96 real Chromium E2E checks across 6 suites verified AC-1..AC-7, 29 legacy interactions, and Darkroom Pro UI polish (4x 1440x900 visual QA screenshots approved).",
+      "assessment": {
+        "method": "manual",
+        "limitations": "lti project config has no automated checks configured; unmocked real-vendor LLM AC-8 walkthrough and physical Safari/trackpad hardware checks were not run in headless terminal verification (covered by Go backend creativescene/creativeagent/httpapi integration tests, 96/96 Chromium E2E suites, and Owner-reviewed 1440x900 visual QA)."
+      },
+      "result": "pass",
+      "problems": [],
+      "runs": [],
+      "snapshotRef": {
+        "version": 2,
+        "digest": "a4ab9def6eeebc8652b6db8731bea19e5642101da7d24877a81f3205247fdb5e"
+      }
+    },
+    "children": [
+      {
+        "uid": "934001a0-842f-406c-8de0-9e22fca73ac7",
+        "changeId": "scene-timeline-foundation",
+        "outcome": "closed"
+      },
+      {
+        "uid": "b20684e0-c16b-492d-9fc9-e73bd05359f6",
+        "changeId": "scene-workspace-shell",
+        "outcome": "closed"
+      },
+      {
+        "uid": "5f964f1a-82c1-41b1-bac7-1bdcdd91e255",
+        "changeId": "scene-dope-sheet-playback",
+        "outcome": "closed"
+      },
+      {
+        "uid": "17f9cae2-d8d6-4194-a5e8-06f0e5d71221",
+        "changeId": "scene-mode-context-ux",
+        "outcome": "closed"
+      }
+    ]
+  },
   "resolutions": [],
   "type": "epic",
-  "stage": "develop"
+  "stage": "closed"
 }
