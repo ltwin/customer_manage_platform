@@ -20,27 +20,25 @@ export function AccordionSection({
   const bodyId = useId()
   const isOpen = open ?? expanded
   return (
-    <section className={`cc-scene-accordion${className ? ` ${className}` : ''}`}>
-      <div className="cc-scene-accordion-header" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+    <section className={`cc-scene-accordion${isOpen ? ' is-open' : ''}${className ? ` ${className}` : ''}`}>
+      <div className="cc-scene-accordion-header">
         <button
           type="button"
-          className="btn cc-scene-accordion-toggle"
+          className="cc-scene-accordion-toggle"
           aria-expanded={isOpen}
           aria-controls={bodyId}
-          style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}
           onClick={() => {
             if (open === undefined) setExpanded(!isOpen)
             onOpenChange?.(!isOpen)
           }}
         >
-          <ChevronRight size={14} aria-hidden="true" style={{ transform: isOpen ? 'rotate(90deg)' : undefined, transition: 'transform 120ms' }} />
-          {title}
+          <ChevronRight size={13} className="cc-scene-accordion-chev" aria-hidden="true" />
+          <span className="cc-scene-accordion-title">{title}</span>
           {modified && (
             <span
               className="cc-scene-accordion-dot"
               role="img"
               aria-label="已修改"
-              style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--run, #f28c28)' }}
             />
           )}
           {badge}

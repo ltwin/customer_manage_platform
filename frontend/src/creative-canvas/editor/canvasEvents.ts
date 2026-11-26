@@ -6,15 +6,16 @@ import {
 
 // Other views on the canvas page (the scene editor) re-read on the same
 // notifications instead of opening a second stream.
-const invalidationListeners = new Set<() => void>()
+type CanvasInvalidation = { sceneAlreadyInvalidated: string }
+const invalidationListeners = new Set<(event?: CanvasInvalidation) => void>()
 
-export function onCanvasInvalidate(listener: () => void): () => void {
+export function onCanvasInvalidate(listener: (event?: CanvasInvalidation) => void): () => void {
   invalidationListeners.add(listener)
   return () => invalidationListeners.delete(listener)
 }
 
-export function notifyCanvasInvalidate(): void {
-  for (const listener of invalidationListeners) listener()
+export function notifyCanvasInvalidate(event?: CanvasInvalidation): void {
+  for (const listener of invalidationListeners) listener(event)
 }
 
 // Canvas notifications invalidate snapshots; there is no event log, so every

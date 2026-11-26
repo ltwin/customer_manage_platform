@@ -7,7 +7,7 @@ import { presetOf, type PresetName } from '../world/atmosphere/constants.ts'
 import { loadCities, searchCities, type City, type CityTable } from '../world/cities.ts'
 import type { AerialPerspective, NightSky, PhysicalSky } from '../world/physicalSky.ts'
 import { Slider } from './EnvironmentPanel.tsx'
-import { Keyed, NumberField } from './Properties.tsx'
+import { Keyed, NumberField, rangeStyle } from './Properties.tsx'
 
 // The environment tab's physical sky (W2 design「编辑界面」): where the sun
 // is (a place and a time, or manual angles), north, the atmosphere and the
@@ -132,14 +132,24 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
               <input type="date" aria-label="日期" min="1900-01-01" max="2100-12-31" value={sky.date} onChange={(e) => /^\d{4}-\d{2}-\d{2}$/.test(e.target.value) && setSky({ date: e.target.value }, '日期', 'date')} />
             </label>
             <Keyed path="environment.sky.local_time" label="当地时刻" disabled={readOnly}>
-              <div className="cc-scene-slider">
-                <label className="cc-scene-field">
-                  <span>当地时刻 {sky.local_time}</span>
-                  <input type="range" aria-label="当地时刻" min={0} max={1439} step={1} value={minutesOf(sky.local_time)} onChange={(e) => setSky({ local_time: hhmmOf(Number(e.target.value)) }, '当地时刻', 'local_time')} />
-                </label>
+              <div className="cc-scene-field cc-scene-range-row">
+                <span>当地时刻</span>
+                <span className="cc-scene-range-wrap">
+                  <input
+                    type="range"
+                    aria-label="当地时刻"
+                    min={0}
+                    max={1439}
+                    step={1}
+                    value={minutesOf(sky.local_time)}
+                    style={rangeStyle(minutesOf(sky.local_time), 0, 1439)}
+                    onChange={(e) => setSky({ local_time: hhmmOf(Number(e.target.value)) }, '当地时刻', 'local_time')}
+                  />
+                  <span className="cc-scene-range-val" aria-hidden="true">{sky.local_time}</span>
+                </span>
               </div>
             </Keyed>
-            <div className="cc-scene-sun-now">
+            <div className="cc-scene-sun-now cc-scene-telemetry">
               <span>
                 太阳高度 <output aria-label="太阳高度">{degrees(where.elevationDeg)}</output>
               </span>
@@ -148,7 +158,7 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
               </span>
             </div>
             {day && (
-              <section className="cc-scene-sun-day" aria-label="太阳的一天">
+              <section className="cc-scene-sun-day cc-scene-telemetry" aria-label="太阳的一天">
                 <small>{day.polar === 'day' ? '极昼：太阳整天不落' : day.polar === 'night' ? '极夜：太阳整天不升' : `日出 ${day.sunrise ?? '—'} · 日落 ${day.sunset ?? '—'}`}</small>
                 <small>
                   正午 {day.solarNoon}，高 {degrees(day.noonElevationDeg)}
@@ -158,7 +168,7 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
               </section>
             )}
             {moonDay && (
-              <section className="cc-scene-sun-day" aria-label="月亮的一天">
+              <section className="cc-scene-sun-day cc-scene-telemetry" aria-label="月亮的一天">
                 <small>
                   <output aria-label="月相">{phaseNames[moonPhaseName(now)]}</output>，照亮 <output aria-label="月亮照亮比例">{Math.round(moonIlluminated(now) * 100)}%</output>
                 </small>
@@ -208,7 +218,7 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
         <legend>太阳</legend>
         <NumberField label="太阳亮度" value={sky.sun_strength} step={0.1} min={0} max={10} onCommit={(v) => setSky({ sun_strength: v }, '太阳亮度', 'sun_strength')} />
         <Slider label="色温（K）" value={sky.sun_temperature_k} min={2000} max={12000} step={100} onCommit={(v) => setSky({ sun_temperature_k: v }, '太阳色温', 'sun_temperature_k')} />
-        <label className="cc-scene-field">
+        <label className="cc-scene-field is-toggle">
           <span>太阳盘</span>
           <input type="checkbox" aria-label="太阳盘" checked={sky.sun_disc} onChange={(e) => setSky({ sun_disc: e.target.checked }, e.target.checked ? '显示太阳盘' : '隐藏太阳盘')} />
         </label>
@@ -216,7 +226,7 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
       </fieldset>
       <fieldset disabled={readOnly} aria-label="空气透视">
         <legend>空气透视</legend>
-        <label className="cc-scene-field">
+        <label className="cc-scene-field is-toggle">
           <span>空气透视</span>
           <input type="checkbox" aria-label="空气透视" checked={aerial.enabled} onChange={(e) => setAerial({ enabled: e.target.checked }, e.target.checked ? '打开空气透视' : '关闭空气透视')} />
         </label>
@@ -231,6 +241,7 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
             step={0.01}
             value={Math.log10(aerial.distance_scale)}
             disabled={!aerial.enabled}
+            style={rangeStyle(Math.log10(aerial.distance_scale), -1, 3)}
             onChange={(e) => setAerial({ distance_scale: Math.min(1000, Math.max(0.1, Number((10 ** Number(e.target.value)).toPrecision(2)))) }, '距离倍率', 'distance_scale')}
           />
         </div>
@@ -238,9 +249,9 @@ export function PhysicalSkyFields({ environment, sky, readOnly, onEnvironment }:
       </fieldset>
       <fieldset disabled={readOnly} aria-label="夜空">
         <legend>夜空</legend>
-        {!location && <small>月亮和星空需要日期和地点，只在「地点和时间」下生效；夜色照常生效</small>}
+        {!location && <small className="cc-scene-note">月亮和星空需要日期和地点，只在「地点和时间」下生效；夜色照常生效</small>}
         {nightSwitches.map(([key, label]) => (
-          <label key={key} className="cc-scene-field">
+          <label key={key} className="cc-scene-field is-toggle">
             <span>{label}</span>
             <input type="checkbox" aria-label={label} checked={sky.night[key]} disabled={!location} onChange={(e) => setNight({ [key]: e.target.checked }, `${e.target.checked ? '显示' : '隐藏'}${label}`)} />
           </label>

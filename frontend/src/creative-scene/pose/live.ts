@@ -7,9 +7,17 @@ import type { SceneObject } from '../api.ts'
 
 type Pose = NonNullable<SceneObject['pose']>
 
-export type LivePose = { objectID: string; pose: Pose }
+export type LivePose = { owner: string; objectID: string; pose: Pose }
 
 export const livePose = createStore<LivePose | null>(() => null)
+
+export function setLivePose(owner: string, objectID: string, pose: Pose): void {
+  livePose.setState({ owner, objectID, pose }, true)
+}
+
+export function clearLivePose(owner: string): void {
+  if (livePose.getState()?.owner === owner) livePose.setState(null, true)
+}
 
 /** pose with the live values of objectID over it, by bone and field; pose itself when none. */
 export function withLive(pose: Pose | undefined, objectID: string | undefined, live: LivePose | null): Pose | undefined {

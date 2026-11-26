@@ -77,15 +77,15 @@ export function TextureFields({
         const label = mapInputLabel[input]
         const why = map ? unusable(map.content_revision_id) : null
         return (
-          <div key={input} className="cc-scene-map" role="group" aria-label={`${label}贴图`}>
+          <div key={input} className="cc-scene-map" data-filled={map ? 'true' : undefined} role="group" aria-label={`${label}贴图`}>
             <span className="cc-scene-map-label">{label}</span>
             {map ? <Thumb revision={map.content_revision_id} label={label} /> : <span className="cc-scene-map-thumb is-empty">无</span>}
             <span className="cc-scene-map-tools">
-              <button type="button" className="btn" disabled={disabled} onClick={() => setPicking(input)}>
+              <button type="button" className="btn is-sm" disabled={disabled} onClick={() => setPicking(input)}>
                 {map ? '替换' : '选择'}
               </button>
               {map && (
-                <button type="button" className="btn" disabled={disabled} onClick={() => onEdit(`清除${label}贴图`, (x) => withMap(x, input, null))}>
+                <button type="button" className="btn is-sm" disabled={disabled} onClick={() => onEdit(`清除${label}贴图`, (x) => withMap(x, input, null))}>
                   清除
                 </button>
               )}
@@ -109,7 +109,7 @@ export function TextureFields({
         )
       })}
       {mapping && (
-        <div className="cc-scene-slot-params" role="group" aria-label="映射">
+        <div className="cc-scene-slot-params cc-scene-tex-group" role="group" aria-label="映射">
           <div className="cc-scene-field">
             <span>映射方式</span>
             <DarkroomSelect
@@ -150,7 +150,7 @@ export function TextureFields({
           {mapping.kind === 'uv' && hasUV === false && <small role="status">这个模型没有 UV，按三平面显示</small>}
         </div>
       )}
-      <div className="cc-scene-slot-params" role="group" aria-label="透明">
+      <div className="cc-scene-slot-params cc-scene-tex-group" role="group" aria-label="透明">
         <div className="cc-scene-field">
           <span>透明方式</span>
           <DarkroomSelect

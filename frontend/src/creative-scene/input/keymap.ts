@@ -29,6 +29,7 @@ export type Action =
   | 'toggle-tool'
   | 'toggle-toolbar'
   | 'toggle-sidebar'
+  | 'toggle-npanel'
   | 'toggle-assets'
   | 'view-front'
   | 'view-back'
@@ -92,7 +93,6 @@ export type Gesture = { keys: string; label: string; group: Group }
 const idle: Context[] = ['idle']
 // Face edit and pose mode look around, undo and open panels as object mode does.
 const viewing: Context[] = ['idle', 'preview', 'faceedit', 'pose']
-const editing: Context[] = ['idle', 'faceedit']
 const modes: Context[] = ['idle', 'faceedit', 'pose']
 const faceEdit: Context[] = ['faceedit']
 const pose: Context[] = ['pose']
@@ -119,10 +119,10 @@ export const bindings: readonly Binding[] = [
   { codes: ['KeyP'], mods: { alt: true }, contexts: idle, action: 'clear-parent', label: '清除父级', group: '编辑' },
   { codes: ['KeyA'], contexts: modes, action: 'select-all', label: '全选', group: '选择' },
   { codes: ['KeyA'], mods: { alt: true }, contexts: modes, action: 'deselect-all', label: '取消全选', group: '选择' },
-  { codes: ['KeyI'], mods: { mod: true }, contexts: editing, action: 'select-invert', label: '反选', group: '选择' },
+  { codes: ['KeyI'], mods: { mod: true }, contexts: modes, action: 'select-invert', label: '反选', group: '选择' },
   { codes: ['KeyW'], contexts: idle, action: 'toggle-tool', label: '切换框选 / 调整', group: '选择' },
   { codes: ['KeyT'], contexts: viewing, action: 'toggle-toolbar', label: '工具栏', group: '视图' },
-  { codes: ['KeyN'], contexts: viewing, action: 'toggle-sidebar', label: '侧栏', group: '视图' },
+  { codes: ['KeyN'], contexts: viewing, action: 'toggle-npanel', label: '精调浮条', group: '视图' },
   { codes: ['F1'], mods: { shift: true }, contexts: viewing, action: 'toggle-assets', label: '资产面板', group: '视图' },
   { codes: ['Digit1', 'Numpad1'], contexts: viewing, action: 'view-front', label: '前视', group: '视图' },
   { codes: ['Digit1', 'Numpad1'], mods: { mod: true }, contexts: viewing, action: 'view-back', label: '后视', group: '视图' },
@@ -198,6 +198,7 @@ export const gestures: readonly Gesture[] = [
   { keys: 'Shift + 单击', label: '加选 / 取消面片', group: '面编辑' },
   { keys: '左键单击', label: '选中骨骼（12 px 以内最近的一根）', group: '姿态模式' },
   { keys: 'Shift + 单击', label: '加选 / 设为活动 / 取消骨骼', group: '姿态模式' },
+  { keys: '拖动已选手脚', label: '选骨骼工具中启动 Auto-IK，松手确认', group: '姿态模式' },
   { keys: '左键拖动', label: '框选看得见的面片（Shift 加选，Ctrl 减选）', group: '面编辑' },
   { keys: '触控板双指滑动 / 捏合', label: '滚动 / 以指针为中心缩放时间线', group: '时间线' },
   { keys: '单击 / Shift + 单击', label: '选中 / 加选或取消关键帧', group: '时间线' },
@@ -311,17 +312,19 @@ export function handleKey(
  * Esc cancels a transform, stops playback, closes a menu, exits history
  * preview, or clears selection, in that order.
  */
-export function escapeTarget(s: { modal: boolean; playing?: boolean; menu: boolean; preview: boolean; selection: boolean }):
+export function escapeTarget(s: { modal: boolean; playing?: boolean; menu: boolean; preview: boolean; npanel?: boolean; selection: boolean }):
   | 'cancel-modal'
   | 'stop-playback'
   | 'close-menu'
   | 'exit-preview'
+  | 'close-npanel'
   | 'deselect'
   | 'none' {
   if (s.modal) return 'cancel-modal'
   if (s.playing) return 'stop-playback'
   if (s.menu) return 'close-menu'
   if (s.preview) return 'exit-preview'
+  if (s.npanel) return 'close-npanel'
   if (s.selection) return 'deselect'
   return 'none'
 }

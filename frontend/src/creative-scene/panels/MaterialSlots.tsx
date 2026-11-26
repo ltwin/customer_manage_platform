@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { MathUtils } from 'three'
 import { useStore } from 'zustand'
 import type { components } from '../../api/schema'
@@ -56,12 +57,13 @@ export type FaceSlots = {
   selected: number
   /** Slots 「+」 made, not saved until faces are assigned to them. */
   added: readonly string[]
-  /** Other instances of the same model: assigning asks whether they change too. */
-  shared: number
-  assign(slot: string, applyToAll: boolean): void
+  assign(slot: string): void
+  confirmation?: { slot: string; card: ReactNode }
   select(slot: string): void
   deselect(slot: string): void
   add(): void
+  addDisabled: boolean
+  addReason?: string
 }
 
 /** Material assets on the slots (C5c1 design「材质资产的存入与使用」). */
@@ -134,7 +136,6 @@ export function MaterialSlots({ object, model, objects, selected, models, images
   const [open, setOpen] = useState<string | null>(slots.length === 1 ? slots[0].slot : null)
   const [notice, setNotice] = useState('')
   /** A shared model's slot waiting for 「只改这个 / 所有实例」. */
-  const [asking, setAsking] = useState<string | null>(null)
   /** The slot 「材质资产…」 is choosing for. */
   const [choosing, setChoosing] = useState<string | null>(null)
   /** The slot a dragged material is over. */
@@ -193,17 +194,12 @@ export function MaterialSlots({ object, model, objects, selected, models, images
   /** A material asset's slot, copied onto this slot (and the selection's slots of the same name). */
   const applyMaterial = (slot: string, title: string, m: MaterialSlot) => edit(slot, `用材质「${title}」（「${name}」${slot}）`, () => structuredClone(m))
   const dropping = !readOnly && !!library?.dragging
-  const assign = (slot: string) => {
-    if (!faces) return
-    if (faces.shared > 0) return setAsking(slot)
-    faces.assign(slot, false)
-  }
   /** 指定 / 选择 / 取消选择 on a slot, and the shared model's question. */
   const faceTools = (slot: string, saved: boolean) =>
     faces && (
       <>
         <div className="cc-scene-slot-tools" aria-label={`${slot} 的面`}>
-          <button type="button" className="btn" disabled={readOnly || !faces.selected} title="把选中的面指定到这个槽位" onClick={() => assign(slot)}>
+          <button type="button" className="btn" disabled={readOnly || !faces.selected} title="把选中的面指定到这个槽位" onClick={() => faces.assign(slot)}>
             指定
           </button>
           {saved && (
@@ -217,25 +213,15 @@ export function MaterialSlots({ object, model, objects, selected, models, images
             </>
           )}
         </div>
-        {asking === slot && (
-          <div className="cc-scene-shared" role="group" aria-label="共用模型">
-            <span>与 {faces.shared} 个实例共用</span>
-            <button type="button" className="btn" disabled={readOnly} onClick={() => (setAsking(null), faces.assign(slot, false))}>
-              只改这个
-            </button>
-            <button type="button" className="btn" disabled={readOnly} onClick={() => (setAsking(null), faces.assign(slot, true))}>
-              所有实例
-            </button>
-          </div>
-        )}
+        {faces.confirmation?.slot === slot && faces.confirmation.card}
       </>
     )
   return (
     <fieldset className="cc-scene-materials" aria-label="材质">
-      <legend>材质</legend>
-      {display !== 'preview' && display !== 'rendered' && <small>材质在「材质预览」和「最终渲染」里显示</small>}
-      {notice && <small role="status">{notice}</small>}
-      {stale && <small role="status">部分面分配已失效：网格结构变了，这些面按模型原来的槽位显示</small>}
+      <legend className="cc-scene-sr-only">材质</legend>
+      {display !== 'preview' && display !== 'rendered' && <small className="cc-scene-note">材质在「材质预览」和「最终渲染」里显示</small>}
+      {notice && <small className="cc-scene-note" role="status">{notice}</small>}
+      {stale && <small className="cc-scene-note" role="status">部分面分配已失效：网格结构变了，这些面按模型原来的槽位显示</small>}
       {slots.map(({ slot, hint, faces }) => {
         const assigned = object.material_slots?.[slot]
         const origin = faces && !assigned ? originOf(object, slot) : null
@@ -246,6 +232,13 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         // A built-in textured material (C5c2): its name and ball over the list, its mapping and alpha below, no texture inputs.
         const builtin = entry?.kind === 'textured' ? builtinMaterial(current) : undefined
         const params = resolved.material.kind === 'unknown' ? {} : resolved.material.params
+        const swatchColor = typeof params.color === 'string' && params.color ? params.color : '#a8a8b0'
+        const roughness = typeof params.roughness === 'number' ? params.roughness : 0.5
+        const metalness = typeof params.metalness === 'number' ? params.metalness : 0
+        const specularAlpha = Math.max(0.18, Math.min(0.85, (1 - roughness) * 0.65 + metalness * 0.3))
+        const swatchStyle: CSSProperties = {
+          background: `radial-gradient(circle at 32% 28%, rgba(255,255,255,${specularAlpha.toFixed(2)}) 0%, ${swatchColor} 48%, color-mix(in srgb, ${swatchColor} 58%, #000) 100%)`,
+        }
         const expanded = open === slot
         const textureSlot = expanded && (entry?.kind === 'principled' || builtin)
           ? (assignmentOf(resolved) ?? { preset: principledID, params: {} })
@@ -290,7 +283,8 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         return (
           <div
             key={slot}
-            className={`cc-scene-slot${dropping && dropOn === slot ? ' is-drop' : ''}`}
+            className={`cc-scene-slot cc-scene-slot-card${dropping && dropOn === slot ? ' is-drop' : ''}`}
+            data-open={expanded || undefined}
             aria-label={`槽位 ${slot}`}
             onDragOver={(e) => {
               if (!dropping || !e.dataTransfer.types.includes('application/creative-asset+json')) return
@@ -311,8 +305,18 @@ export function MaterialSlots({ object, model, objects, selected, models, images
           >
             <div className="cc-scene-slot-head">
               <button type="button" className="cc-scene-slot-name" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : slot)}>
-                {slot}
-                {hint ? `（${hint}）` : ''}
+                <ChevronRight size={13} className="cc-scene-slot-chev" aria-hidden="true" />
+                <span
+                  className={`cc-scene-slot-swatch${builtin ? ' is-thumb' : ''}`}
+                  aria-hidden="true"
+                  style={builtin ? undefined : swatchStyle}
+                >
+                  {builtin && <img src={builtin.thumbnail} alt="" />}
+                </span>
+                <span className="cc-scene-slot-label">
+                  {slot}
+                  {hint ? `（${hint}）` : ''}
+                </span>
               </button>
               {origin ? <span className="cc-scene-slot-source is-origin">{originLabel}</span> : sourceLabel[resolved.source] && <span className={`cc-scene-slot-source is-${resolved.source}`}>{sourceLabel[resolved.source]}</span>}
             </div>
@@ -436,7 +440,7 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         )
       })}
       {faces?.added.map((slot) => (
-        <div key={slot} className="cc-scene-slot" aria-label={`槽位 ${slot}`}>
+        <div key={slot} className="cc-scene-slot cc-scene-slot-card" aria-label={`槽位 ${slot}`}>
           <div className="cc-scene-slot-head">
             <span className="cc-scene-slot-name">{slot}</span>
             <span className="cc-scene-slot-source">新槽位，指定后保存</span>
@@ -445,7 +449,8 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         </div>
       ))}
       {faces && (
-        <button type="button" className="btn" disabled={readOnly} title="新建一个槽位，再把选中的面指定过去" onClick={faces.add}>
+        <button type="button" className="btn" disabled={readOnly || faces.addDisabled}
+          title={faces.addReason ?? '新建一个槽位，再把选中的面指定过去'} onClick={faces.add}>
           + 新槽位
         </button>
       )}
@@ -461,5 +466,23 @@ export function MaterialSlots({ object, model, objects, selected, models, images
         />
       )}
     </fieldset>
+  )
+}
+
+
+/** The same confirmation is rendered next to the surface that requested the assignment. */
+export function FaceAssignmentCard({ slot, shared, onAssign, onCancel }: {
+  slot: string; shared: number; onAssign: (all: boolean) => void; onCancel: () => void
+}) {
+  return (
+    <div className="cc-scene-shared cc-scene-face-assignment" role="group" aria-label="共用模型">
+      <strong>指定到 {slot}</strong>
+      <span>与 {shared} 个实例共用</span>
+      <div className="cc-scene-slot-tools">
+        <button type="button" className="btn" onClick={() => onAssign(false)}>只改这个</button>
+        <button type="button" className="btn" onClick={() => onAssign(true)}>所有实例</button>
+        <button type="button" className="btn" autoFocus onClick={onCancel}>取消</button>
+      </div>
+    </div>
   )
 }

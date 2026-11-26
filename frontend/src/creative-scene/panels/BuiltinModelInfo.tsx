@@ -27,12 +27,16 @@ export function BuiltinModelInfo({ entry, readOnly, onSwap }: { entry: BuiltinMo
         <dt>授权</dt>
         <dd>{entry.source.license}</dd>
       </dl>
-      {failed && <small role="alert">文件暂时读不到：视图里先用灰色方块占位，导出会失败，稍后再试</small>}
-      {others.map((m) => (
-        <button key={m.id} type="button" className="btn" disabled={readOnly} title="连同材质一起换：改过的材质会换成它自己的" onClick={() => onSwap(m)}>
-          换成{m.label}
-        </button>
-      ))}
+      {failed && <small className="cc-scene-note is-danger" role="alert">文件暂时读不到：视图里先用灰色方块占位，导出会失败，稍后再试</small>}
+      {others.length > 0 && (
+        <div className="cc-scene-model-swaps">
+          {others.map((m) => (
+            <button key={m.id} type="button" className="btn is-sm" disabled={readOnly} title="连同材质一起换：改过的材质会换成它自己的" onClick={() => onSwap(m)}>
+              换成{m.label}
+            </button>
+          ))}
+        </div>
+      )}
     </fieldset>
   )
 }

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Box, Camera, Cloud, Eye, EyeOff, Folder, Lightbulb, Lock, LockOpen, Plus, Shapes, X } from 'lucide-react'
 import type { SceneObject } from '../api.ts'
 import { canDrop, draggedObjects, type DropPlace } from '../grouping.ts'
@@ -23,6 +23,8 @@ export function Outliner({
   objects,
   selection,
   highlighted,
+  baking,
+  focusObject,
   readOnly,
   onSelect,
   onToggle,
@@ -34,8 +36,10 @@ export function Outliner({
 }: {
   objects: readonly SceneObject[]
   selection: Selection
-  /** Objects the assistant is working on. */
+  /** Objects the assistant recently changed. */
   highlighted: ReadonlySet<string>
+  baking?: ReadonlySet<string>
+  focusObject?: { seq: number; objectID: string } | null
   readOnly: boolean
   onSelect: (id: string, mods: { mod: boolean; shift: boolean }, order: string[]) => void
   onToggle: (id: string, field: 'visible' | 'locked', value: boolean) => void
@@ -51,6 +55,29 @@ export function Outliner({
   const search = useRef<HTMLInputElement>(null)
   const [rename, setRename] = useState<{ id: string; value: string } | null>(null)
   const rows = useMemo(() => filterOutlineRows(list, query), [list, query])
+  const tree = useRef<HTMLDivElement>(null)
+  const focusSeq = useRef(0)
+  const [flash, setFlash] = useState<typeof focusObject>(null)
+  useLayoutEffect(() => {
+    if (!focusObject || focusObject.seq <= focusSeq.current) return
+    const { objectID } = focusObject
+    if (list.some((row) => row.object.id === objectID) &&
+        !rows.some((row) => row.object.id === objectID)) {
+      setQuery('')
+      return
+    }
+    focusSeq.current = focusObject.seq
+    const row = tree.current?.querySelector(`[data-object-id="${CSS.escape(objectID)}"]`)
+    if (row) {
+      row.scrollIntoView({ block: 'nearest' })
+      setFlash(focusObject)
+    }
+  }, [focusObject, list, rows])
+  useEffect(() => {
+    if (!flash) return
+    const timer = window.setTimeout(() => setFlash(null), 1800)
+    return () => window.clearTimeout(timer)
+  }, [flash])
   const order = rows.map((r) => r.object.id)
   const [moving, setMoving] = useState<string[] | null>(null)
   const [over, setOver] = useState<{ id: string; place: DropPlace } | null>(null)
@@ -89,7 +116,7 @@ export function Outliner({
           onQuickAdd(rect.right, rect.bottom + 4)
         }}><Plus size={14} /></button>}
       </header>
-      <div className="cc-scene-outliner" role="tree" aria-label="物件列表">
+      <div ref={tree} className="cc-scene-outliner" role="tree" aria-label="物件列表">
         {rows.map(({ object: o, depth }) => {
           const Icon = icon[o.kind as keyof typeof icon] ?? Box
           const selected = selection.selected.includes(o.id)
@@ -101,7 +128,9 @@ export function Outliner({
               role="treeitem"
               aria-selected={selected}
               aria-level={depth + 1}
-              className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${over?.id === o.id ? `is-drop-${over.place}` : ''}`}
+              data-object-id={o.id}
+              data-focus-flash={flash?.objectID === o.id || undefined}
+              className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${o.locked ? 'is-locked' : ''} ${over?.id === o.id ? `is-drop-${over.place}` : ''} ${highlighted.has(o.id) ? 'is-agent-highlighted' : ''} ${baking?.has(o.id) ? 'is-agent-baking' : ''}`}
               style={{ paddingLeft: 8 + depth * 14 }}
               onClick={(e) => onSelect(o.id, { mod: e.metaKey || e.ctrlKey, shift: e.shiftKey }, order)}
               onContextMenu={(e) => {
@@ -170,8 +199,12 @@ export function Outliner({
                 </span>
               )}
               {ks && <span className="cc-scene-row-key" role="img" data-key={ks} aria-label={keyLabel} title={ks === 'animated' ? '其他帧有关键帧' : keyLabel} />}
-              {highlighted.has(o.id) && <span className="cc-scene-row-agent">助手正在修改</span>}
+              {baking?.has(o.id) ? <span className="cc-scene-row-agent">助手正在生成</span> :
+                highlighted.has(o.id) && <span className="cc-scene-row-agent">助手刚刚修改</span>}
               <button
+                type="button"
+                className="cc-scene-row-eye"
+                data-off={!o.visible || undefined}
                 aria-label={o.visible ? '隐藏' : '显示'}
                 disabled={readOnly}
                 onClick={(e) => {
@@ -182,6 +215,9 @@ export function Outliner({
                 {o.visible ? <Eye size={13} /> : <EyeOff size={13} />}
               </button>
               <button
+                type="button"
+                className="cc-scene-row-lock"
+                data-locked={o.locked || undefined}
                 aria-label={o.locked ? '解锁' : '锁定'}
                 disabled={readOnly}
                 onClick={(e) => {

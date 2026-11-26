@@ -1,6 +1,6 @@
 {
   "uid": "17f9cae2-d8d6-4194-a5e8-06f0e5d71221",
-  "revision": 2,
+  "revision": 8,
   "id": "scene-mode-context-ux",
   "kind": "feature",
   "assurance": "governed",
@@ -23,9 +23,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-11-26T07:34:25.847Z",
-  "updatedAt": "2026-11-26T08:35:52.276Z",
+  "updatedAt": "2026-11-26T15:36:47.607Z",
   "risk": {
     "factors": [
       "broad-impact"
@@ -45,8 +45,200 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "97a832b6f705a4442200d96602b85a6ab2ce0ab5",
+    "at": "2026-11-26T08:36:07.704Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "68fd648ec52188c343c5ed1ce9d24eb51792942dcdcc8f07e54ebcd741144f95"
+    },
+    "preExisting": [
+      ".lti/snapshots/68fd648ec52188c343c5ed1ce9d24eb51792942dcdcc8f07e54ebcd741144f95.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-11-26T12:07:19.114Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-ff35a88606a7",
+            "status": "verified",
+            "evidence": "Implemented in Toolbar.tsx, MenuBar.tsx, StatusBar.tsx, ShortcutSheet.tsx, MaterialSlots.tsx, NPanel.tsx, ContextMenu.tsx, Viewport.tsx, SceneEditor.tsx, keymap.ts, layout.ts, sceneStore.ts, scene.css. Verified by creative-scene-mode-context-ux.test.ts (29/29 in make test-frontend 1368/1368), creative-scene-mode-context-ux.e2e.mjs AC-1 checks (2/2, incl. 32-slot shared model fork, pointer priority/threshold, held N, one-layer Esc, 1440/1280/1200/1024 DOM hit-testing, 0 select / 0 backdrop-filter), creative-scene-workspace-shell.e2e.mjs (19/19), and creative-scene.e2e.mjs face edit (3/3) + held key + pose-mode-wheel."
+          },
+          {
+            "criterionId": "AC-ec8ad944ecf0",
+            "status": "verified",
+            "evidence": "Implemented in pose/euler.ts, pose/live.ts, pose/state.ts, pose/PosePanel.tsx, panels/NPanel.tsx, panels/Properties.tsx (contextKey), SceneEditor.tsx, Viewport.tsx. Verified by creative-scene-mode-context-ux.test.ts (Euler round-trip/near-singularity/formatDeg/clampHipsPosition/owner isolation), creative-scene-mode-context-ux.e2e.mjs AC-2 checks (2/2: 3-path commit/undo matrix, 30f/38f same-value frame switch & 300ms bone switch, remote edit cancel, Auto-IK, I withIK, replace model), and creative-scene.e2e.mjs pose-fk, pose-ik, pose-mirror, pose-swap, pose-node, pose-audit-fixes (6/6)."
+          },
+          {
+            "criterionId": "AC-cbc37b25682d",
+            "status": "verified",
+            "evidence": "Implemented in agentBridge.ts, agentActivity.ts, objects/SceneObjects.tsx, objects/look.ts, panels/Outliner.tsx, panels/HistoryPanel.tsx, timeline/TimelinePanel.tsx, SceneEditor.tsx, Viewport.tsx (CompareViewLock), creative-canvas/editor/agentScene.ts, AgentScene.tsx, agent.css. Verified by creative-scene-mode-context-ux.test.ts (SSE/reload evidence matrix, truncated preview, fg/bg write_model, revert_run, L1/L2/L3/none, bridge instanceID), creative-scene-mode-context-ux.e2e.mjs AC-3 checks (2/2 + 3x stability repeat on preview arbitration/frozen camera), creative-scene-dope-sheet-playback.e2e.mjs (17/17), and creative-scene.e2e.mjs assistant changes (1/1)."
+          },
+          {
+            "criterionId": "AC-2d4260a49527",
+            "status": "verified",
+            "evidence": "Implemented in creative-canvas/editor/agentScene.ts (restoreScopeInfo, restoredByRunDoc, submitBatches), AgentScene.tsx (per-(doc,run) single-flight + pendingReload + generation guard), canvasEvents.ts & session.ts (single invalidate), SceneEditor.tsx. Verified by creative-scene-mode-context-ux.test.ts (restoreScopeInfo all branches, restoredByRunDoc remount/forgetRuns, 409 partial batches), creative-scene-mode-context-ux.e2e.mjs AC-4 checks (2/2: Scene A local restore/durable draft/follow-up/single-shot export & Scene B Dope Sheet conflict/other run/409 batch stop), creative-scene-agent.e2e.mjs (18/18), and agent-scene-mention.e2e.mjs (20/20). Real-backend unmocked AC-8 Owner walkthrough remains scoped to Epic-level lti epic verify after Child 4 integration as specified."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Child 4 technical verification passed: static redlines (0 select/0 backdrop-filter/0 window.prompt|confirm/0 禁用词), dual tsc, oxlint (0 errors, 0 new warnings), vite build, make test-frontend (1368/1368), and 6 real Chromium E2E suites (95/95 checks + 3/3 compare stability repeat). 7 small unplanned support files (+41/-23 total: layout.ts, workspace-shell.test.ts, ContextMenu.tsx, SceneObjects.tsx, look.ts, session.ts, canvasEvents.ts) transparently disclosed; 0 backend/OpenAPI/SSRTraceNode changes; all 3 living-specs deltas applicable.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "48c16b85105969dce51754fa3bb135da82a936c487a5d12535a663aa7b73f12f"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-11-26T13:18:24.329Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-ff35a88606a7",
+            "status": "verified",
+            "evidence": "Implemented and hardened after gpt-6.2-astra code review: modal action whitelist + topbar N-Panel modal disable (P1-1), left-drag right-button cancel edge handling across FK/Auto-IK/tweak (P1-2), unified 32-slot limit across MaterialSlots/NPanel/face menu (P2-6), Pose Header/context menu delete keyframe (P2-7), floating compare banner keeping 0px canvas shift across 1440/1280/1200/1024. Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs AC-1 (2/2 + 3x geometry stability), workspace-shell.e2e.mjs (19/19), and creative-scene.e2e.mjs face edit (3/3) + held key + move tool + pose-mode-wheel."
+          },
+          {
+            "criterionId": "AC-ec8ad944ecf0",
+            "status": "verified",
+            "evidence": "Implemented and hardened after gpt-6.2-astra code review: isPoseEditCurrent() re-validates modesFor(o, model).includes('pose') against remote lock/hide within 300ms debounce (P1-4), quatToEulerDeg near-singularity threshold 1e-8 passes [-110, 89.9999999999999, -115] within 1e-5 rad (P3-2). Verified by creative-scene-mode-context-ux.test.ts (32/32 in make test-frontend 1371/1371), creative-scene-mode-context-ux.e2e.mjs AC-2 (2/2 incl. remote lock 0-draft/0-command), and creative-scene.e2e.mjs pose-fk/ik/mirror/swap/node/audit-fixes (6/6)."
+          },
+          {
+            "criterionId": "AC-cbc37b25682d",
+            "status": "verified",
+            "evidence": "Implemented and hardened after gpt-6.2-astra code review: idempotent Gizmo endDrag + unmount/preview release preventing deferredRead lockup (P1-3), floating compare banner + full perspective/orthographic CompareViewLock proving <1e-12 32-element view/projection freeze on entry/exit and resize parity (P1-5), collateral shot mutation evidence (add/update/remove_shot changed_objects/changed_count + scene channels, P1-6), compare ConflictPrompt write guard (P2-1), post-bake 503 retry recovery (P2-2), cross-doc failure isolation (P2-3), 60s exact channel highlight expiry independent of focus-target (P2-4). Verified by creative-scene-mode-context-ux.test.ts, creative-scene-mode-context-ux.e2e.mjs AC-3 (2/2 + 3x preview arbitration stability), dope-sheet-playback.e2e.mjs (17/17), and creative-scene.e2e.mjs assistant changes."
+          },
+          {
+            "criterionId": "AC-2d4260a49527",
+            "status": "verified",
+            "evidence": "Implemented and hardened after gpt-6.2-astra code review: restoreScopeInfo aligned with restore.go (object name/visibility animation + timeline FPS, P2-5), added-object restore E2E fixture aligned with Go restore.go/run_changes.go (objects in expected only, P3-1), outbound follow-up scene_context.document_id + scene_ref verified separately from real-backend changes_since_last_write (which remains verified by Go backend tests and Epic-level AC-8 walkthrough). Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs AC-4 (2/2), creative-scene-agent.e2e.mjs (18/18), and agent-scene-mention.e2e.mjs (20/20 x2)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Round 2 technical verification passed after fixing all 15 gpt-6.2-astra review findings (6 P1, 7 P2, 2 P3): static redlines (0 select/0 backdrop-filter/0 window.prompt|confirm/0 禁用词), boundary check (0 backend/OpenAPI/SSRTraceNode/protected-canvas edits), dual tsc, oxlint (0 errors, 0 new warnings), vite build, make test-frontend (1371/1371), and 6 real Chromium E2E suites (96/96 checks + 3x AC-1 geometry & 3x AC-3 preview arbitration & 2x mention stability repeats). 8 small unplanned support files (+62/-29 total: layout.ts, workspace-shell.test.ts, ConflictPrompt.tsx, ContextMenu.tsx, SceneObjects.tsx, look.ts, session.ts, canvasEvents.ts) transparently disclosed; all 3 living-specs deltas applicable.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "cdfc422a8c21642dc3ed05b6b59a7f028574bb729cea4fa536c78ec4fa70cf0e"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-11-26T15:36:35.908Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-ff35a88606a7",
+            "status": "verified",
+            "evidence": "Implemented, hardened after gpt-6.2-astra review (P1-1/2/5, P2-6/7), and visually elevated to Darkroom Pro commercial studio polish (Video/Layers viewport buttons replacing raw '0', deduplicated rail icons with Shapes/Triangle/Folder/Camera/Lightbulb/Cloud + global/object separator + per-tab semantic accents, topbar ghost hierarchy, mode-colored dropdown & T-Panel accents, elevated N-Panel). Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), workspace-shell.e2e.mjs (19/19), creative-scene.e2e.mjs (14/14), and 4x 1440x900 visual QA screenshots."
+          },
+          {
+            "criterionId": "AC-ec8ad944ecf0",
+            "status": "verified",
+            "evidence": "Implemented, hardened (P1-4 remote lock/hide validation in 300ms debounce, P3-2 1e-8 near-singularity stability), and polished (single-bordered amber active bone card in PosePanel, compact XYZ Euler numeric cells with RGB axis indicators, aligned KeyDiamonds, elevated N-Panel pose view). Verified by creative-scene-mode-context-ux.test.ts (32/32 in make test-frontend 1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), and creative-scene.e2e.mjs pose-fk/ik/mirror/swap/node/audit-fixes (6/6)."
+          },
+          {
+            "criterionId": "AC-cbc37b25682d",
+            "status": "verified",
+            "evidence": "Implemented, hardened (P1-3 Gizmo endDrag cleanup, P1-5 floating compare banner + 32-element <1e-12 perspective/ortho CompareViewLock, P1-6 collateral shot mutation evidence, P2-1/2/3/4), and polished (cardified fieldset/legend inspector panels, compact 24px single-row fields, Darkroom custom sliders/toggles/color capsules/segmented radios/hairline accordions/material swatches/red-dot Auto-Key). Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), dope-sheet-playback.e2e.mjs (17/17), and creative-scene.e2e.mjs assistant changes."
+          },
+          {
+            "criterionId": "AC-2d4260a49527",
+            "status": "verified",
+            "evidence": "Implemented and hardened (P2-5 restoreScopeInfo aligned with restore.go, P3-1 added-object fixture & outbound scene_ref vs backend changes_since_last_write scope clarity, single-flight per-(doc,run) refresh, restoredByRunDoc persistence, single session.invalidate). Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), creative-scene-agent.e2e.mjs (18/18), and agent-scene-mention.e2e.mjs (20/20). Unmocked real-backend AC-8 Owner walkthrough remains scoped to Epic lti epic verify after Child 4 integration."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Round 3 technical verification passed after Darkroom Pro UI polish across 22 creative-scene frontend files (fixing camera '0' button, duplicate Box rail icons, cardified fieldsets, custom Darkroom sliders/toggles/color capsules/segmented controls/swatches/KeyDiamonds/red-dot Auto-Key): static redlines (0 select/0 backdrop-filter/0 window.prompt|confirm/0 禁用词), 0 backend/OpenAPI/SSRTraceNode edits, dual tsc 0 errors, oxlint 0 errors/0 new warnings, vite build clean, make test-frontend 1371/1371 pass, all 6 real Chromium E2E suites 96/96 pass (serial on :5179), and 4x 1440x900 visual QA screenshots approved.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "8b2ec6bf6e6bccdf2340cf539c23aec1ddadb251331b5c32c17d5472ed49eede"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-11-26T15:36:42.348Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-ff35a88606a7",
+            "status": "verified",
+            "evidence": "Implemented, hardened after gpt-6.2-astra review (P1-1/2/5, P2-6/7), and visually elevated to Darkroom Pro commercial studio polish (Video/Layers viewport buttons replacing raw '0', deduplicated rail icons with Shapes/Triangle/Folder/Camera/Lightbulb/Cloud + global/object separator + per-tab semantic accents, topbar ghost hierarchy, mode-colored dropdown & T-Panel accents, elevated N-Panel). Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), workspace-shell.e2e.mjs (19/19), creative-scene.e2e.mjs (14/14), and 4x 1440x900 visual QA screenshots."
+          },
+          {
+            "criterionId": "AC-ec8ad944ecf0",
+            "status": "verified",
+            "evidence": "Implemented, hardened (P1-4 remote lock/hide validation in 300ms debounce, P3-2 1e-8 near-singularity stability), and polished (single-bordered amber active bone card in PosePanel, compact XYZ Euler numeric cells with RGB axis indicators, aligned KeyDiamonds, elevated N-Panel pose view). Verified by creative-scene-mode-context-ux.test.ts (32/32 in make test-frontend 1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), and creative-scene.e2e.mjs pose-fk/ik/mirror/swap/node/audit-fixes (6/6)."
+          },
+          {
+            "criterionId": "AC-cbc37b25682d",
+            "status": "verified",
+            "evidence": "Implemented, hardened (P1-3 Gizmo endDrag cleanup, P1-5 floating compare banner + 32-element <1e-12 perspective/ortho CompareViewLock, P1-6 collateral shot mutation evidence, P2-1/2/3/4), and polished (cardified fieldset/legend inspector panels, compact 24px single-row fields, Darkroom custom sliders/toggles/color capsules/segmented radios/hairline accordions/material swatches/red-dot Auto-Key). Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), dope-sheet-playback.e2e.mjs (17/17), and creative-scene.e2e.mjs assistant changes."
+          },
+          {
+            "criterionId": "AC-2d4260a49527",
+            "status": "verified",
+            "evidence": "Implemented and hardened (P2-5 restoreScopeInfo aligned with restore.go, P3-1 added-object fixture & outbound scene_ref vs backend changes_since_last_write scope clarity, single-flight per-(doc,run) refresh, restoredByRunDoc persistence, single session.invalidate). Verified by make test-frontend (1371/1371), creative-scene-mode-context-ux.e2e.mjs (8/8), creative-scene-agent.e2e.mjs (18/18), and agent-scene-mention.e2e.mjs (20/20). Unmocked real-backend AC-8 Owner walkthrough remains scoped to Epic lti epic verify after Child 4 integration."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner samson reviewed implementation, audit fixes, and Darkroom Pro UI polish walkthrough (4x 1440x900 Chromium screenshots, 1371 unit tests, 96/96 E2E) and authorized closing and merging scene-mode-context-ux.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "8b2ec6bf6e6bccdf2340cf539c23aec1ddadb251331b5c32c17d5472ed49eede"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-11-26T15:36:47.259Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

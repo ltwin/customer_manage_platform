@@ -58,7 +58,7 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
 
   return (
     <div className="cc-scene-props cc-scene-output" aria-label="输出与导出" role="tabpanel">
-      <fieldset disabled={readOnly} style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+      <fieldset disabled={readOnly}>
         <legend>输出分辨率</legend>
         <div className="cc-scene-segmented" role="group" aria-label="输出分辨率">
           {resolutions.map((r) => (
@@ -68,11 +68,11 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
           ))}
         </div>
         <small>导出图长边 {longSideOf(render.resolution)} px</small>
-        {render.resolution === '8k' && render.engine === 'realtime_gi' && <small>8K 实时 GI 的材质光照每张约需一分钟以上，需要较大显存，设备画不了时导出会失败。</small>}
+        {render.resolution === '8k' && render.engine === 'realtime_gi' && <small className="cc-scene-note">8K 实时 GI 的材质光照每张约需一分钟以上，需要较大显存，设备画不了时导出会失败。</small>}
       </fieldset>
-      <fieldset disabled={readOnly} style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+      <fieldset disabled={readOnly}>
         <legend>透明背景</legend>
-        <label className="cc-scene-field">
+        <label className="cc-scene-field is-toggle">
           <span>透明背景</span>
           <input
             type="checkbox"
@@ -85,58 +85,70 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
       </fieldset>
       <fieldset>
         <legend>分镜与导出</legend>
-        <div className="cc-scene-segmented" role="group" aria-label="导出目标选择">
-          <button type="button" onClick={() => setPicked(new Set(eligible))}>全选</button>
-          <button type="button" onClick={() => setPicked(new Set())}>清空</button>
+        <div className="cc-scene-output-bar">
+          <div className="cc-scene-segmented" role="group" aria-label="导出目标选择">
+            <button type="button" onClick={() => setPicked(new Set(eligible))}>全选</button>
+            <button type="button" onClick={() => setPicked(new Set())}>清空</button>
+          </div>
+          <small className="cc-scene-output-count" aria-live="polite">{effective.length} / {eligible.length}</small>
         </div>
-        <small aria-live="polite">{effective.length} / {eligible.length}</small>
-        {byShot ? markers.map((m, i) => {
-          const { title, bound } = exportShots[i]
-          const active = m.frame === frame
-          return (
-            <div key={m.id} className="cc-scene-output-shot" style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: 4, alignItems: 'center' }}>
-              <input
-                type="checkbox"
-                disabled={!bound}
-                checked={bound && effectiveSet.has(m.id)}
-                aria-label={`选择导出 ${title}`}
-                title={bound ? title : '先绑定摄像机'}
-                onChange={(e) => selectTarget(m.id, e.target.checked)}
-              />
-              <button
-                type="button"
-                className="btn"
-                aria-current={active || undefined}
-                disabled={previewing}
-                title={previewing ? '正在预览历史版本，退出预览后再切换分镜' : undefined}
-                style={{ whiteSpace: 'normal', overflowWrap: 'anywhere', boxShadow: active ? 'inset 0 0 0 1px var(--primary)' : undefined }}
-                onClick={() => onSelectShot(m)}
-              >
-                {title} · 第 {m.frame} 帧
-              </button>
-              <div className="cc-scene-field" style={{ gridColumn: 2 }}>
-                <DarkroomSelect
-                  size="sm"
-                  ariaLabel={`${title} 绑定摄像机`}
-                  value={m.camera_object_id}
-                  disabled={readOnly}
-                  options={[
-                    { value: '', label: '未绑定摄像机' },
-                    ...(m.camera_object_id && !bound ? [{ value: m.camera_object_id, label: '（已删除）', disabled: true }] : []),
-                    ...cameraOptions,
-                  ]}
-                  onChange={(cameraID) => onBindShot(m.id, cameraID)}
-                />
-              </div>
-            </div>
-          )
-        }) : cameraOptions.length > 0 ? cameraOptions.map(({ value: id, label }) => (
-          <label key={id}>
-            <input type="checkbox" checked={effectiveSet.has(id)} aria-label={`选择导出 ${label}`} onChange={(e) => selectTarget(id, e.target.checked)} />
-            {label}
-          </label>
-        )) : <small>场景里还没有摄像机：在「添加」菜单里添加摄像机后再导出。</small>}
-        <button type="button" className="btn btn-primary" disabled={!canExport || readOnly || effective.length === 0} onClick={() => onOpenExport(effective)}>
+        {byShot ? (
+          <div className="cc-scene-output-list">
+            {markers.map((m, i) => {
+              const { title, bound } = exportShots[i]
+              const active = m.frame === frame
+              const checked = bound && effectiveSet.has(m.id)
+              return (
+                <div key={m.id} className="cc-scene-output-shot" data-active={active || undefined} data-checked={checked || undefined}>
+                  <div className="cc-scene-output-shot-top">
+                    <input
+                      type="checkbox"
+                      disabled={!bound}
+                      checked={checked}
+                      aria-label={`选择导出 ${title}`}
+                      title={bound ? title : '先绑定摄像机'}
+                      onChange={(e) => selectTarget(m.id, e.target.checked)}
+                    />
+                    <button
+                      type="button"
+                      className="btn cc-scene-output-shot-btn"
+                      aria-current={active || undefined}
+                      disabled={previewing}
+                      title={previewing ? '正在预览历史版本，退出预览后再切换分镜' : undefined}
+                      onClick={() => onSelectShot(m)}
+                    >
+                      {title} · 第 {m.frame} 帧
+                    </button>
+                  </div>
+                  <div className="cc-scene-output-shot-cam">
+                    <DarkroomSelect
+                      size="sm"
+                      ariaLabel={`${title} 绑定摄像机`}
+                      value={m.camera_object_id}
+                      disabled={readOnly}
+                      options={[
+                        { value: '', label: '未绑定摄像机' },
+                        ...(m.camera_object_id && !bound ? [{ value: m.camera_object_id, label: '（已删除）', disabled: true }] : []),
+                        ...cameraOptions,
+                      ]}
+                      onChange={(cameraID) => onBindShot(m.id, cameraID)}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : cameraOptions.length > 0 ? (
+          <div className="cc-scene-output-list">
+            {cameraOptions.map(({ value: id, label }) => (
+              <label key={id} className="cc-scene-output-cam-row">
+                <input type="checkbox" checked={effectiveSet.has(id)} aria-label={`选择导出 ${label}`} onChange={(e) => selectTarget(id, e.target.checked)} />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        ) : <small>场景里还没有摄像机：在「添加」菜单里添加摄像机后再导出。</small>}
+        <button type="button" className="btn btn-primary cc-scene-output-cta" disabled={!canExport || readOnly || effective.length === 0} onClick={() => onOpenExport(effective)}>
           {exportLabel}
         </button>
       </fieldset>

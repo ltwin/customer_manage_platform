@@ -4,7 +4,7 @@ import { coneAngle, coneDegrees, lightLabels } from '../editing.ts'
 import { emittingArea, lightDefaultsOf, maxLightIntensity, mergeLight, worldAreaScale } from '../state/apply.ts'
 import type { ShadowState } from '../objects/shadowBudget.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
-import { Keyed, NumberField } from './Properties.tsx'
+import { ColorField, Keyed, NumberField } from './Properties.tsx'
 
 type Light = NonNullable<SceneObject['light']>
 type LightPatch = NonNullable<ObjectUpdate['light']>
@@ -38,7 +38,7 @@ export function LightFields({ object, objects, readOnly, display, shadow, onLigh
   return (
     <fieldset className="cc-scene-light" disabled={readOnly} aria-label="灯光">
       <legend>灯光</legend>
-      {display !== 'rendered' && <small>灯光在「最终渲染」里生效</small>}
+      {display !== 'rendered' && <small className="cc-scene-note">灯光在「最终渲染」里生效</small>}
       <div className="cc-scene-field">
         <span>类型</span>
         <DarkroomSelect
@@ -50,10 +50,7 @@ export function LightFields({ object, objects, readOnly, display, shadow, onLigh
         />
       </div>
       <Keyed path="light.color" label="灯光颜色" disabled={readOnly}>
-        <label className="cc-scene-field">
-          <span>颜色</span>
-          <input type="color" aria-label="灯光颜色" value={l.color} onChange={(e) => set({ color: e.target.value }, '颜色', `${object.id}:light.color`)} />
-        </label>
+        <ColorField label="颜色" ariaLabel="灯光颜色" value={l.color} onChange={(color) => set({ color }, '颜色', `${object.id}:light.color`)} />
       </Keyed>
       <Keyed path="light.intensity" label={l.type === 'area' ? '亮度' : '强度'} disabled={readOnly}>
         <NumberField
@@ -66,7 +63,7 @@ export function LightFields({ object, objects, readOnly, display, shadow, onLigh
         />
       </Keyed>
       {l.type === 'area' && <small aria-label="等效发光强度">≈ {Math.round(l.intensity * emittingArea(l, areaScale))} cd</small>}
-      <label className="cc-scene-field">
+      <label className="cc-scene-field is-toggle">
         <span>投射阴影</span>
         <input type="checkbox" checked={l.cast_shadow} onChange={(e) => onLight({ cast_shadow: e.target.checked }, `${e.target.checked ? '打开' : '关闭'}「${name}」阴影`)} />
       </label>

@@ -27,7 +27,25 @@ export type Tool = 'box' | 'tweak' | 'move' | 'rotate' | 'scale'
 export type Guide = 'thirds' | 'golden' | 'diagonals' | 'center'
 export const guides: readonly Guide[] = ['thirds', 'golden', 'diagonals', 'center']
 
-export type MenuKind = 'add' | 'select' | 'object' | 'view' | 'display'
+export type PoseTool = 'select' | 'fk' | 'ik' | 'hips'
+export type FaceTool = 'pick' | 'box' | 'linked'
+export type MenuKind = 'add' | 'select' | 'object' | 'pose' | 'face' | 'view' | 'display'
+
+export type CompareViewLock = {
+  position: [number, number, number]
+  quaternion: [number, number, number, number]
+  target: [number, number, number]
+  zoom: number
+  viewWidth: number
+  viewHeight: number
+  cameraView: string | null
+  cameraMissingInBefore: boolean
+} & (
+  | { ortho: true; left: number; right: number; top: number; bottom: number }
+  | { ortho: false; fov: number; aspect: number; framingFov?: number; framingAspect?: number }
+)
+
+export type DopeFocusTarget = { seq: number; targetId: string; path?: string; frame?: number }
 
 /**
  * Blender's viewport shading. Solid and rendered are the clay and lit looks
@@ -44,6 +62,7 @@ export const displayModes: readonly { mode: DisplayMode; label: string }[] = [
 
 export type Popup =
   | { kind: 'menu'; menu: MenuKind; x: number; y: number; targetID?: string }
+  | { kind: 'face-assign'; slot: string; edit: FaceEdit; source: 'menu' | 'npanel' | 'material'; shared: readonly string[] }
   | { kind: 'delete'; x: number; y: number; ids: string[] }
   | { kind: 'rename'; x: number; y: number; id: string }
   /** A property's key menu (Properties right-click): 插入关键帧, 清除动画. */
@@ -85,7 +104,7 @@ export function tabAvailability(active: SceneObject | undefined, model: SceneMod
 export type Backend = { kind: 'webgpu' | 'webgl2'; compatibility: boolean }
 
 /** A revision from the history list, with the models its snapshot names. */
-export type Preview = { revision: string; scene: Scene; models: Record<string, SceneModel> }
+export type Preview = { revision: string; scene: Scene; models: Record<string, SceneModel>; compare?: { runID: string; viewLock: CompareViewLock } }
 
 export type DopeMode = 'summary' | 'dopesheet'
 export type DraftBoneCheck = (object: SceneObject, bone: string) => boolean
@@ -171,6 +190,11 @@ export type EditorUI = {
   faceEdit: FaceEdit | null
   /** Pose mode on a model with a skeleton: its object, and the bones selected, the last the active one; not saved with the view. */
   poseMode: PoseMode | null
+  poseTool: PoseTool
+  faceTool: FaceTool
+  npanelOpen: boolean
+  dopeFocus: DopeFocusTarget | null
+  outlinerFocus: { seq: number; objectID: string } | null
   /** Tab's mode wheel (modes/modes.ts). */
   wheel: Wheel
   /** The timeline's current frame: the viewport shows the scene evaluated there. */
@@ -352,6 +376,19 @@ function stashActive(state: DraftState): StashedDrafts {
   return withStashedBucket(state.stashedDrafts, bucket.key, bucket)
 }
 
+/** Put an edit made at a captured frame back in the pool, leaving the live frame in place. */
+export function draftsAfterFrameEdit(current: DraftState, edited: DraftState): DraftValues {
+  if (current.frame === edited.frame) return {
+    unkeyed: edited.unkeyed, baseline: edited.baseline,
+    activeDraftMeta: edited.activeDraftMeta, stashedDrafts: edited.stashedDrafts,
+  }
+  const stash = stashActive(edited)
+  const stashedDrafts = hasPathValues(current.unkeyed) || hasPathValues(current.baseline)
+    ? withStashedBucket(stash, activeBucketKey(current.frame, current.activeDraftMeta))
+    : stash
+  return { unkeyed: current.unkeyed, baseline: current.baseline, activeDraftMeta: current.activeDraftMeta, stashedDrafts }
+}
+
 function restoreAt(frame: number, stashedDrafts: StashedDrafts, scene?: Scene, bucketKey?: string): Partial<EditorUI> {
   const marker = scene?.timeline.markers.find((m) => m.frame === frame)
   const buckets = Object.values(stashedDrafts).filter((bucket) => bucket.frame === frame)
@@ -423,9 +460,10 @@ export function changedDraftBaselines(prev: Scene, next: Scene, values: PathValu
   return changed
 }
 
-export function invalidateStashedBaselines(stashed: StashedDrafts, pathsByID: Readonly<Record<string, readonly string[]>>): StashedDrafts {
+export function invalidateStashedBaselines(stashed: StashedDrafts, pathsByID: Readonly<Record<string, readonly string[]>>, keepBucket?: string): StashedDrafts {
   let next = stashed
   for (const [key, bucket] of Object.entries(stashed)) {
+    if (key === keepBucket) continue
     let baseline = bucket.baseline
     for (const [id, paths] of Object.entries(pathsByID)) baseline = withoutDraftPaths(baseline, id, paths)
     if (baseline === bucket.baseline) continue
@@ -992,6 +1030,11 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     wireBack: saved?.wireBack ?? 'solid',
     faceEdit: null,
     poseMode: null,
+    poseTool: 'select',
+    faceTool: 'pick',
+    npanelOpen: false,
+    dopeFocus: null,
+    outlinerFocus: null,
     wheel: closedWheel,
     frame: 0,
     playing: false,
@@ -1016,9 +1059,15 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
   ) {
     if (args[1]) return store.setState(args[0], true)
     const next = args[0]
-    if (typeof next === 'function') return store.setState(next)
-    const { sceneTab, ...patch } = next
-    store.setState(sceneTab && isSceneTab(sceneTab) ? { ...patch, sceneTab } : patch)
+    store.setState((state) => {
+      const { sceneTab, ...patch } = typeof next === 'function' ? next(state) : next
+      return {
+        ...patch,
+        ...(sceneTab && isSceneTab(sceneTab) ? { sceneTab } : {}),
+        ...('poseMode' in patch && patch.poseMode === null ? { poseTool: 'select' } : {}),
+        ...('faceEdit' in patch && patch.faceEdit === null ? { faceTool: 'pick' } : {}),
+      }
+    })
   }
   return { ...store, setState }
 }

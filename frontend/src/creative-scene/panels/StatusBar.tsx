@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
+import type { Mode } from '../modes/modes.ts'
 import type { Scene } from '../api.ts'
 import { formatPendingDraftLines, type PendingDraftGroup } from '../state/sceneStore.ts'
 import { shotTitle } from '../timeline/keys.ts'
@@ -22,10 +23,11 @@ export function SceneSavePill({ status }: { status: SaveStatus }) {
 }
 
 export function StatusBar({
-  mode = '', hint, status, notice, device, devicePreference, guessedDevice, onDeviceChange, backendLabel, activity = '',
+  mode = '', modeKind = mode.startsWith('姿态') ? 'pose' : mode ? 'edit' : 'object', hint, status, notice, device, devicePreference, guessedDevice, onDeviceChange, backendLabel, activity = '',
   playing, pendingDrafts = [], scene, readOnly, savingDrafts, onJumpDraftFrame, onCommitAllDrafts, onDiscardDraftGroup, onDiscardAllDrafts,
 }: {
   mode?: string
+  modeKind?: Mode
   hint: string
   status: SaveStatus
   notice: string
@@ -77,7 +79,8 @@ export function StatusBar({
 
   return (
     <footer className="cc-scene-status" aria-live="polite">
-      {mode && <span className="cc-scene-mode" title={mode}>{mode}</span>}
+      {modeKind === 'object' ? <span className="cc-scene-mode-object" data-mode="object">物体模式</span>
+        : <span className="cc-scene-mode" data-mode={modeKind} title={mode}>{mode}</span>}
       <span className="cc-scene-hint" title={notice || hint}>{notice || hint}</span>
       {playing && <span className="cc-scene-playing-pill">播放中</span>}
       {hasDrafts && (

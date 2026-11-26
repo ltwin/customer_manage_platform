@@ -1550,14 +1550,17 @@ await check('face edit: the wheel’s edit mode on a box, a click selects one si
   await waitFor(async () => /已选 2 个三角形/.test(await hint()), 'one side of the box, two triangles')
   await shot(page, 'face-edit-side')
   // From the top-front-right the lines show where the sides meet.
-  await page.keyboard.press('KeyN')
+  // Scale drag with viewport height so orbit angle stays within the front-face octant (< 45°) before Period.
+  await page.getByRole('button', { name: '切换侧栏' }).click()
+  const orbitDx = Math.round(80 * Math.min(1, box.height / 720))
+  const orbitDy = Math.round(60 * Math.min(1, box.height / 720))
   await page.mouse.move(x + 200, y)
   await page.mouse.down({ button: 'middle' })
-  await page.mouse.move(x + 120, y + 60, { steps: 5 })
+  await page.mouse.move(x + 200 - orbitDx, y + orbitDy, { steps: 5 })
   await page.mouse.up({ button: 'middle' })
   await sleep(300)
   await shot(page, 'face-edit-angled')
-  await page.keyboard.press('KeyN')
+  await page.getByRole('button', { name: '切换侧栏' }).click()
   await page.keyboard.press('Period')
   await sleep(800)
   await page.keyboard.down('Shift')
@@ -2214,9 +2217,19 @@ await check('a held key acts once, and clearing what is already clear saves noth
   await sleep(300)
   assert.equal(server.commands.length, 3, 'a held Alt+G clears once; clearing again changes nothing and saves nothing')
 
-  assert.ok(await page.getByRole('treeitem').count() > 0)
+  const sidebar = page.getByRole('button', { name: '切换侧栏' })
+  const outliner = page.getByRole('treeitem')
+  const fineControls = page.getByRole('complementary', { name: '精调浮条' })
+  assert.ok(await outliner.count() > 0)
   await hold('KeyN')
-  assert.equal(await page.getByRole('treeitem').count(), 0, 'a held N hides the sidebar once instead of flickering')
+  await fineControls.waitFor()
+  assert.ok(await outliner.count() > 0, 'N opens the floating controls and keeps the sidebar open')
+  await hold('KeyN')
+  await fineControls.waitFor({ state: 'detached' })
+  await sidebar.click()
+  assert.equal(await outliner.count(), 0, 'the sidebar button closes the sidebar')
+  await sidebar.click()
+  assert.ok(await outliner.count() > 0, 'the sidebar button reopens the sidebar')
   assert.deepEqual(errors, [])
   await context.close()
 })
@@ -2757,20 +2770,20 @@ await check('a model that cannot be shown is a grey block and says so', async ()
 
 // --- the assistant's work, as the editor shows it ---------------------------
 
-/** Pixels in the assistant's outline colour (look.ts agentEdge, #17a397). */
-async function agentPixels(page, png) {
-  return page.evaluate(async (src) => {
+/** Pixels in the assistant's bake outline or recent-write tint. */
+async function agentPixels(page, png, color = [23, 163, 151]) {
+  return page.evaluate(async ({ src, color: [r, g, b] }) => {
     const i = await new Promise((resolve) => { const x = new Image(); x.onload = () => resolve(x); x.src = src })
     const c = document.createElement('canvas')
     c.width = i.width
     c.height = i.height
-    const g = c.getContext('2d')
-    g.drawImage(i, 0, 0)
-    const p = g.getImageData(0, 0, c.width, c.height).data
+    const context = c.getContext('2d')
+    context.drawImage(i, 0, 0)
+    const p = context.getImageData(0, 0, c.width, c.height).data
     let n = 0
-    for (let k = 0; k < p.length; k += 4) if (Math.abs(p[k] - 23) < 30 && Math.abs(p[k + 1] - 163) < 30 && Math.abs(p[k + 2] - 151) < 30) n++
+    for (let k = 0; k < p.length; k += 4) if (Math.abs(p[k] - r) < 30 && Math.abs(p[k + 1] - g) < 30 && Math.abs(p[k + 2] - b) < 30) n++
     return n
-  }, `data:image/png;base64,${png.toString('base64')}`)
+  }, { src: `data:image/png;base64,${png.toString('base64')}`, color })
 }
 const boxObject = (id, name, x, order) => ({ id, kind: 'primitive', name, parent_id: null, order, transform: { ...identity(), position: [x, 0, 0] }, visible: true, locked: false, primitive: { builtin: 'box@1' } })
 const agentBadge = (page, name) => page.getByRole('treeitem', { name: new RegExp(name) }).locator('.cc-scene-row-agent')
@@ -2787,16 +2800,16 @@ await check('the assistant’s changes are outlined and labelled for a minute; t
   await agentBadge(page, '椅子').waitFor()
   assert.equal(await agentBadge(page, '桌子').count(), 0)
   const { box: clip } = await viewportCenter(page)
-  assert.ok((await agentPixels(page, await page.screenshot({ clip }))) > 50, 'the chair is outlined in the assistant’s colour')
+  assert.ok((await agentPixels(page, await page.screenshot({ clip }), [215, 191, 152])) > 50, 'the chair is outlined in amber')
   // Selecting it says so; hiding it still saves.
   await page.getByRole('treeitem', { name: /椅子/ }).click()
-  await waitFor(async () => (await page.locator('.cc-scene-hint').textContent()) === '助手正在修改此物件，你的修改可能让它重做', 'soft notice on select')
+  await waitFor(async () => (await page.locator('.cc-scene-hint').textContent()) === '助手刚刚修改了此物件', 'soft notice on select')
   await page.locator('.cc-scene-hint').filter({ hasNotText: '助手' }).waitFor({ timeout: 6000 })
   const before = server.commands.length
   await page.getByRole('treeitem', { name: /椅子/ }).getByRole('button', { name: '隐藏' }).click()
   await waitFor(() => server.commands.length === before + 1, 'the edit went out')
   await saved(page)
-  assert.equal(await page.locator('.cc-scene-hint').textContent(), '助手正在修改此物件，你的修改可能让它重做', 'soft notice on edit')
+  assert.equal(await page.locator('.cc-scene-hint').textContent(), '助手刚刚修改了这项设置，你的改动已正常生效', 'soft notice on edit')
   assert.equal(server.object(chair).visible, false)
   // The assistant moves the table now: its outline comes with the notification.
   server.external([{ op: 'update_objects', updates: [{ object_id: table, transform: { ...identity(), position: [3, 0, 0] } }] }], { actor: 'agent' })
