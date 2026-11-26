@@ -1,6 +1,6 @@
 {
   "uid": "5f964f1a-82c1-41b1-bac7-1bdcdd91e255",
-  "revision": 11,
+  "revision": 12,
   "id": "scene-dope-sheet-playback",
   "kind": "feature",
   "assurance": "governed",
@@ -25,7 +25,21 @@
   },
   "state": "closed",
   "createdAt": "2026-11-25T10:02:37.925Z",
-  "updatedAt": "2026-11-26T04:19:23.890Z",
+  "updatedAt": "2026-11-26T07:00:16.877Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-11-26T07:00:16.776Z",
+    "summary": "Merged feature/scene-dope-sheet-playback (8def0f4e) into develop as fc784a97 via --no-ff; make check-merge 100% green.",
+    "method": "manual",
+    "limitations": "lti project config has no automated checks configured; integration verified via make check-merge (frontend build/lint/generate-check/1339 unit tests + full Go suite, test-ops skipped as scripts/deploy/Dockerfile unchanged) and 49/49 real Chromium E2E on feature branch.",
+    "sourceCommit": "8def0f4e1f0198c825698239a295051b84815556",
+    "targetCommit": "fc784a9794bc1a2f28ee099eb626313b7844e182",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "216b330423123d72bc28933f978e82a7214bb12a0c88df213c9fdf41922e57ac"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "perf-sensitive",
