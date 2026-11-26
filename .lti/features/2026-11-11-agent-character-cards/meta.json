@@ -1,0 +1,36 @@
+{
+  "uid": "eeb854e7-26d2-4c34-8a49-7101dc2a0655",
+  "revision": 2,
+  "id": "agent-character-cards",
+  "kind": "feature",
+  "assurance": "governed",
+  "state": "approved",
+  "createdAt": "2026-11-11T11:36:06.881Z",
+  "updatedAt": "2026-11-26T12:55:49.498Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "broad-impact",
+      "data-migration"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "Samson Lee",
+      "at": "2026-11-26T12:55:49.100Z",
+      "contentHash": "1b7ba7c27c8b8f1b"
+    },
+    "design": {
+      "by": "Samson Lee",
+      "at": "2026-11-26T12:55:49.100Z",
+      "contentHash": "987644c24d352778",
+      "deltaHash": "2c78395cbed047ce"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
