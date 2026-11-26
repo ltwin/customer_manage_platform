@@ -10,6 +10,12 @@ import { perPiece } from '../render/pieces.ts'
 
 export const wireBackground = '#3d3f43'
 export const wireColor = '#c9c6bf'
+/** Animated wire draws with reusable CPU edges within the budget, and with GPU skinning above it. */
+export function skinnedWirePlayback(wire: boolean, playing: boolean, refit: boolean): 'edges' | 'gpu' | null {
+  if (!wire || !playing) return null
+  return refit ? 'edges' : 'gpu'
+}
+
 /** Edges between faces bending more than this show; smooth curves stay clean. */
 const thresholdDeg = 30
 

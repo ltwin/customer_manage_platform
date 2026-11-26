@@ -30,6 +30,7 @@ export function intersectExportSelection(
 
 /** What to do with changes not keyed yet before exporting. */
 export type UnkeyedChoice = 'key' | 'discard'
+export type UnkeyedOptions = { allowDetached?: boolean }
 
 /** Result held in Stage 3 until dismissed or starting another batch. */
 export type ExportCompleted = {
@@ -143,6 +144,8 @@ export function ExportDialog({
   shots = [],
   initialSelectedIDs,
   unkeyed = [],
+  unkeyedBlockedReason,
+  unkeyedDetachedCount = 0,
   display,
   resolution,
   transparentBackground = false,
@@ -163,6 +166,8 @@ export function ExportDialog({
   initialSelectedIDs?: readonly string[]
   /** The changes waiting for a key, as the prompt names them. */
   unkeyed?: readonly string[]
+  unkeyedBlockedReason?: string
+  unkeyedDetachedCount?: number
   /** The view's shading when the dialog opened. */
   display: DisplayMode
   /** The scene's output resolution: the images' long side. */
@@ -175,7 +180,7 @@ export function ExportDialog({
   progress: Progress | null
   error?: string
   completed?: ExportCompleted | null
-  onExport: (plan: ExportPlan, unkeyed?: UnkeyedChoice) => void
+  onExport: (plan: ExportPlan, unkeyed?: UnkeyedChoice, options?: UnkeyedOptions) => void | Promise<void>
   onCancelExport?: () => void
   onContinueExport?: () => void
   onFocusNodes?: (nodeIDs: readonly string[]) => void
@@ -185,6 +190,14 @@ export function ExportDialog({
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(intersectExportSelection(initialSelectedIDs, shots, cameras)))
   const [picked, setPicked] = useState<ReadonlySet<ExportPass>>(() => new Set(defaultPasses(display)))
   const [asking, setAsking] = useState(false)
+  const [confirmedDetached, setConfirmedDetached] = useState<string | null>(null)
+  const detachedList = unkeyedDetachedCount > 0 ? JSON.stringify(unkeyed) : null
+  const allowDetached = detachedList !== null && confirmedDetached === detachedList
+  const askingDrafts = asking && unkeyed.length > 0
+  const closeDraftPrompt = () => {
+    setAsking(false)
+    setConfirmedDetached(null)
+  }
   const [exportedIDs, setExportedIDs] = useState<ReadonlySet<string>>(() => new Set())
   const [previewURLs, setPreviewURLs] = useState<{ key: string; caption: string; pass: ExportPass; url: string }[]>([])
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -220,8 +233,9 @@ export function ExportDialog({
   const selectedCount = ids.length
 
   const go = (choice?: UnkeyedChoice) => {
-    setAsking(false)
-    onExport(plan, choice)
+    closeDraftPrompt()
+    if (choice === 'key' && detachedList !== null) void onExport(plan, choice, { allowDetached })
+    else void onExport(plan, choice)
   }
   const toggle = <T,>(set: ReadonlySet<T>, v: T, on: boolean) => {
     const next = new Set(set)
@@ -261,7 +275,7 @@ export function ExportDialog({
           if (e.key === 'Escape') {
             e.preventDefault()
             e.stopPropagation()
-            if (asking) setAsking(false)
+            if (askingDrafts) closeDraftPrompt()
             else if (!busy) onClose()
           }
         }}
@@ -522,22 +536,29 @@ export function ExportDialog({
               </>
             )}
 
-            {asking ? (
+            {askingDrafts ? (
               <div className="cc-export-unkeyed" role="alertdialog" aria-label="有改动还没有插入关键帧">
                 <p>这些改动还没有插入关键帧，导出用的是已保存的场景：</p>
                 <ul>
-                  {unkeyed.map((line) => (
-                    <li key={line}>{line}</li>
+                  {unkeyed.map((line, i) => (
+                    <li key={`${i}:${line}`}>{line}</li>
                   ))}
                 </ul>
+                {unkeyedBlockedReason && <p className="cc-export-draft-warning" role="alert">{unkeyedBlockedReason}</p>}
+                {detachedList !== null && (
+                  <label className="cc-export-draft-confirm">
+                    <input type="checkbox" checked={allowDetached} onChange={(e) => setConfirmedDetached(e.target.checked ? detachedList : null)} />
+                    已知原分镜已删除，按自由帧记录上述修改
+                  </label>
+                )}
                 <footer>
-                  <button type="button" className="btn" onClick={() => setAsking(false)}>
+                  <button type="button" className="btn" onClick={closeDraftPrompt}>
                     取消
                   </button>
                   <button type="button" className="btn" onClick={() => go('discard')}>
                     放弃这些改动后导出
                   </button>
-                  <button type="button" className="btn btn-primary" onClick={() => go('key')}>
+                  <button type="button" className="btn btn-primary" disabled={!!unkeyedBlockedReason || (detachedList !== null && !allowDetached)} onClick={() => go('key')}>
                     插入关键帧后导出
                   </button>
                 </footer>

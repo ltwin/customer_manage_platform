@@ -1,3 +1,8 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import { TriangleAlert } from 'lucide-react'
+import type { Scene } from '../api.ts'
+import { formatPendingDraftLines, type PendingDraftGroup } from '../state/sceneStore.ts'
+import { shotTitle } from '../timeline/keys.ts'
 import type { SaveStatus } from '../state/sync.ts'
 import type { Device, DevicePreference } from '../input/navigation.ts'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
@@ -16,7 +21,10 @@ export function SceneSavePill({ status }: { status: SaveStatus }) {
   return <span className={`cc-scene-save-pill is-${status}`}>{saveText[status]}</span>
 }
 
-export function StatusBar({ mode = '', hint, status, notice, device, devicePreference, guessedDevice, onDeviceChange, backendLabel, activity = '' }: {
+export function StatusBar({
+  mode = '', hint, status, notice, device, devicePreference, guessedDevice, onDeviceChange, backendLabel, activity = '',
+  playing, pendingDrafts = [], scene, readOnly, savingDrafts, onJumpDraftFrame, onCommitAllDrafts, onDiscardDraftGroup, onDiscardAllDrafts,
+}: {
   mode?: string
   hint: string
   status: SaveStatus
@@ -27,11 +35,109 @@ export function StatusBar({ mode = '', hint, status, notice, device, devicePrefe
   onDeviceChange?: (device: DevicePreference) => void
   backendLabel?: string
   activity?: string
+  playing?: boolean
+  pendingDrafts?: readonly PendingDraftGroup[]
+  scene?: Scene
+  readOnly?: boolean
+  savingDrafts?: boolean
+  onJumpDraftFrame?: (frame: number, markerID: string | null, bucketKey: string) => void
+  onCommitAllDrafts?: () => void
+  onDiscardDraftGroup?: (bucketKey: string, frame: number) => void
+  onDiscardAllDrafts?: () => void
 }) {
+  const [open, setOpen] = useState(false)
+  const draftID = useId()
+  const draft = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const dialog = useRef<HTMLDivElement>(null)
+  const hasDrafts = pendingDrafts.length > 0
+  const frames = new Set(pendingDrafts.map((group) => group.frame)).size
+  const items = pendingDrafts.reduce((count, group) => count + group.entries.length, 0)
+  const review = pendingDrafts.some((group) => group.entries.some((entry) => entry.review))
+  const detached = pendingDrafts.some((group) => group.detachedShot)
+  const blockedReason = readOnly ? '当前无法记录关键帧'
+    : savingDrafts ? '正在保存关键帧，请稍候'
+      : review ? '灯型已变更，请前往对应帧重新设置强度'
+        : detached ? '原分镜已删除，可在导出时确认按自由帧记录'
+          : undefined
+
+  useEffect(() => {
+    if (!open) return
+    if (!hasDrafts) {
+      setOpen(false)
+      return
+    }
+    dialog.current?.focus({ preventScroll: true })
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !draft.current?.contains(e.target)) setOpen(false)
+    }
+    window.addEventListener('pointerdown', outside, true)
+    return () => window.removeEventListener('pointerdown', outside, true)
+  }, [open, hasDrafts])
+
   return (
     <footer className="cc-scene-status" aria-live="polite">
       {mode && <span className="cc-scene-mode" title={mode}>{mode}</span>}
       <span className="cc-scene-hint" title={notice || hint}>{notice || hint}</span>
+      {playing && <span className="cc-scene-playing-pill">播放中</span>}
+      {hasDrafts && (
+        <div className="cc-scene-draft" ref={draft} onKeyDown={(e) => {
+          if (!open || e.key !== 'Escape') return
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen(false)
+          trigger.current?.focus()
+        }}>
+          <button ref={trigger} type="button" className="cc-scene-draft-pill" aria-expanded={open}
+            aria-haspopup="dialog" aria-controls={open ? draftID : undefined} onClick={() => setOpen(!open)}>
+            未记录：{frames} 帧 · {items} 项
+            {(review || detached) && <TriangleAlert size={12} aria-label="有修改待确认" />}
+          </button>
+          {open && (
+            <div ref={dialog} id={draftID} className="cc-scene-draft-popover cc-surface"
+              role="dialog" aria-label="未记录修改清单" tabIndex={-1}>
+              <div className="cc-scene-draft-list">
+                {pendingDrafts.map((group) => {
+                  const title = group.markerID && scene ? shotTitle(scene.timeline.markers, group.markerID) : ''
+                  return (
+                    <section className="cc-scene-draft-group" key={group.bucketKey}>
+                      <header>
+                        <strong>第 {group.frame} 帧{title && ` · ${title}`}</strong>
+                        <span className="cc-scene-draft-actions">
+                          <button type="button" className="btn" disabled={!onJumpDraftFrame} onClick={() => {
+                            onJumpDraftFrame?.(group.frame, group.markerID, group.bucketKey)
+                            setOpen(false)
+                            trigger.current?.focus({ preventScroll: true })
+                          }}>前往该帧</button>
+                          <button type="button" className="btn" disabled={!onDiscardDraftGroup}
+                            onClick={() => onDiscardDraftGroup?.(group.bucketKey, group.frame)}>放弃此帧</button>
+                        </span>
+                      </header>
+                      {group.detachedShot && <span className="cc-scene-draft-warning">原分镜「{group.detachedShot.name}」已删除</span>}
+                      <ul>
+                        {group.entries.map((entry) => (
+                          <li key={`${entry.id}|${entry.path}`}>
+                            {entry.review && scene
+                              ? formatPendingDraftLines([{ ...group, detachedShot: undefined, entries: [entry] }], scene, group.frame)[0]
+                              : entry.label}
+                            {entry.review && <span className="cc-scene-draft-warning">灯型变更 · 待确认</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  )
+                })}
+              </div>
+              {blockedReason && <p className="cc-scene-draft-reason">{blockedReason}</p>}
+              <footer>
+                <button type="button" className="btn" disabled={!onDiscardAllDrafts} onClick={onDiscardAllDrafts}>放弃全部</button>
+                <button type="button" className="btn btn-primary" disabled={!onCommitAllDrafts || !!blockedReason}
+                  title={blockedReason} onClick={onCommitAllDrafts}>记录全部</button>
+              </footer>
+            </div>
+          )}
+        </div>
+      )}
       <span className="cc-scene-device">
         {onDeviceChange && devicePreference ? (
           <DarkroomSelect

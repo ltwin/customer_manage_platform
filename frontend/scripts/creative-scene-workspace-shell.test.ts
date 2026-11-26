@@ -364,10 +364,21 @@ test('history preview blocks frame and shot navigation without touching live edi
   assert.equal(frameNavigation(before, 4, 'cam-b'), null)
   assert.strictEqual(ui.getState(), before)
   ui.setState({ preview: null })
-  assert.deepEqual(frameNavigation(ui.getState(), 20, 'cam-b'), {
-    frame: 20, unkeyed: {}, baseline: {}, cameraView: 'cam-b', lastCamera: 'cam-b',
-  })
   assert.deepEqual(frameNavigation(ui.getState(), 4, 'cam-b'), { cameraView: 'cam-b', lastCamera: 'cam-b' })
+  const next = frameNavigation(ui.getState(), 20, 'cam-b')
+  assert.deepEqual(next, {
+    frame: 20, unkeyed: {}, baseline: {}, cameraView: 'cam-b', lastCamera: 'cam-b',
+    activeDraftMeta: { markerID: null },
+    stashedDrafts: {
+      'frame:4': { key: 'frame:4', frame: 4, markerID: null, unkeyed: live.unkeyed, baseline: live.baseline },
+    },
+  })
+  assert.ok(next)
+  ui.setState(next)
+  assert.deepEqual(frameNavigation(ui.getState(), 4), {
+    frame: 4, unkeyed: live.unkeyed, baseline: live.baseline,
+    activeDraftMeta: { markerID: null }, stashedDrafts: {},
+  })
 })
 
 test('object key status uses the stored snapshot, with live unkeyed changes taking precedence', () => {

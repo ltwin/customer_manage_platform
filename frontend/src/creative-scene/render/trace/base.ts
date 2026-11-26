@@ -191,6 +191,20 @@ export class TraceBase {
   private retried = false
   /** The layer failed for good: its shader did not build on this device. */
   private forGood = false
+  private paused = false
+  private resumed = false
+  private pumpGeneration = 0
+
+  setPaused(paused: boolean) {
+    if (paused === this.paused) return
+    this.paused = paused
+    this.resumed = !paused
+    if (paused) {
+      this.pumpGeneration++
+      this.pumping = false
+    }
+  }
+
   private pumping = false
   /** When the traced meshes last changed (settleMs). */
   private changedAt = performance.now()
@@ -339,7 +353,7 @@ export class TraceBase {
         p.arrived.set(segment, { geometry: t.key, segment: built.segment })
         this.arrivals[built.cached ? 'cached' : 'built']++
         // Committed between frames; the viewport draws again when what it draws changed.
-        if (this.incremental) this.pump()
+        if (this.incremental && !this.paused) this.pump()
       },
       (e: unknown) => {
         if (this.disposed || this.precisions[p.kind] !== p) return
@@ -360,7 +374,9 @@ export class TraceBase {
    * on. Called after applyExposure, before the frame is drawn.
    */
   sync() {
-    if (this.disposed) return
+    if (this.disposed || this.paused) return
+    const resumed = this.resumed
+    this.resumed = false
     this.reap()
     if (this.status.state === 'off') {
       if (this.incremental && sceneTest) gpuTestHooks.traceStats = this.stats(0, 0)
@@ -404,7 +420,7 @@ export class TraceBase {
     let dragRefitMs = 0
     for (const p of Object.values(this.precisions)) {
       const waiting = p.arrived.size
-      commitMs += this.commit(p, geometries)
+      commitMs += this.commit(p, geometries, resumed)
       if (this.precisions[p.kind] !== p) continue
       const tRefit = performance.now()
       const { refitted, drag } = this.syncLive(p, traced)
@@ -448,14 +464,16 @@ export class TraceBase {
    * the meshes have stood still.
    */
   private pump() {
-    if (this.pumping) return
+    if (this.pumping || this.paused) return
     this.pumping = true
+    const generation = this.pumpGeneration
     void (async () => {
       let shown = false
       while (!this.disposed && this.committable()) {
         const hold = Math.min(...Object.values(this.precisions).filter((p) => p.arrived.size > 0 && !p.blocked).map((p) => this.holdMs(p)))
         await backgroundTicker().wait(Math.max(1, hold))
-        if (this.disposed) break
+        if (generation !== this.pumpGeneration) return
+        if (this.disposed || this.paused) break
         // Only the commits between frames; the rest of a sync (the top level, the tier) once they are in.
         const started = performance.now()
         let commitMs = 0
@@ -467,7 +485,7 @@ export class TraceBase {
         if (sceneTest) gpuTestHooks.traceStats = this.stats(commitMs, performance.now() - started)
       }
       this.pumping = false
-      if (this.disposed) return
+      if (this.disposed || this.paused) return
       this.sync()
       // An edit's segments went into the layer the viewport draws.
       if (shown) this.redraw?.()
@@ -591,7 +609,7 @@ export class TraceBase {
    * a frame's budget. Segments no traced geometry uses give their room back
    * first. Returns the milliseconds spent.
    */
-  private commit(p: Precision, geometries: ReadonlyMap<string, number>): number {
+  private commit(p: Precision, geometries: ReadonlyMap<string, number>, resumed = false): number {
     for (const [geometry, segment] of p.current) {
       if (geometries.has(geometry)) continue
       p.layer.release(segment)
@@ -603,7 +621,7 @@ export class TraceBase {
       this.repack(p)
       return 0
     }
-    if (this.filling(p) && (p.building.size > 0 || this.holdMs(p) > 0)) return 0
+    if (this.filling(p) && (p.building.size > 0 || (!resumed && this.holdMs(p) > 0))) return 0
     const started = performance.now()
     // The top level's room made with the rest: one layout for a fill, not a second one when the top level is laid.
     const leaves = this.leaves(p)
@@ -630,7 +648,7 @@ export class TraceBase {
       const before = p.current.get(a.geometry)
       if (before !== undefined && before !== segment) p.layer.release(before)
       p.current.set(a.geometry, segment)
-      if (performance.now() - started > commitBudgetMs) break
+      if (!resumed && performance.now() - started > commitBudgetMs) break
     }
     return performance.now() - started
   }
