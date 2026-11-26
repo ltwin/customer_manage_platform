@@ -1,7 +1,7 @@
 <!-- 本 Epic 的目标契约 delta。已批准不代表已实现；项目 .lti/contracts/ 记录已交付事实。
 子项 1（scene-timeline-shots）交付「data: MODIFY 导出图来源」「architecture: MODIFY 场景模块」及之前的条目；子项 2（scene-glb-import）交付「patterns: MODIFY 几何模块契约」「data: MODIFY 模型资产」，以及「data: MODIFY 场景文档」「data: MODIFY 模型内容」「api: 导入模型到资产库」当时的版本。
 修订 v6：子项 3（scene-skinned-humanoid）在现行契约上再改「data: MODIFY 场景文档」「data: MODIFY 模型内容」「api: MODIFY 导入模型到资产库」（正文为改后的完整章节），并交付「data: MODIFY 内置贴图库」及之后的全部条目。
-修订 v9：子项 4（scene-pose-mode）在现行契约上再改「data: MODIFY 场景时间线」「api: MODIFY 场景时间线命令」「data: MODIFY 场景文档」（正文为改后的完整章节，原为子项 1、3 交付的版本），并交付「glossary: ADD 姿态」。修订 v10（子项 4 批准时）：`data: 场景文档`「姿态」的四元数存储时取 w ≥ 0，骨骼通道的关键帧不取。修订 v11（子项 4 实施中）：底座规定一个单元在一批里只能出现一次，换模型与清除姿态写不进同一批的两个操作，改为 `set_instance_model` 的显式开关 `drop_incompatible_pose`（`api: 场景模型命令` 随子项 4 再修改，正文为改后的完整章节）。修订 v12（子项 4 方案评审）：场景里存的标准骨骼旋转改为相对模型自身静止姿势的变化 p_b，经静止姿势的标准空间旋转 r_b 换成 q_b = r_b · p_b；求值后的姿态按存储规则规范化后再计入指纹。`patterns: 标准人形骨骼` 随子项 4 修改（正文以子项 3 交付的版本为底）。修订 v13（子项 4 收尾对齐）：同步 `scene-transparent-background` 已合入 `data: 场景文档` 的 `scene.render.transparent_background` 定义与演进说明，避免子项 4 结案时覆盖现行契约。子项 5–6 的条目在各自起草前由 Epic 修订补全（见 design「接口设计」「数据与存储设计」）。 -->
+修订 v9：子项 4（scene-pose-mode）在现行契约上再改「data: MODIFY 场景时间线」「api: MODIFY 场景时间线命令」「data: MODIFY 场景文档」（正文为改后的完整章节，原为子项 1、3 交付的版本），并交付「glossary: ADD 姿态」。修订 v10（子项 4 批准时）：`data: 场景文档`「姿态」的四元数存储时取 w ≥ 0，骨骼通道的关键帧不取。修订 v11（子项 4 实施中）：底座规定一个单元在一批里只能出现一次，换模型与清除姿态写不进同一批的两个操作，改为 `set_instance_model` 的显式开关 `drop_incompatible_pose`（`api: 场景模型命令` 随子项 4 再修改，正文为改后的完整章节）。修订 v12（子项 4 方案评审）：场景里存的标准骨骼旋转改为相对模型自身静止姿势的变化 p_b，经静止姿势的标准空间旋转 r_b 换成 q_b = r_b · p_b；求值后的姿态按存储规则规范化后再计入指纹。`patterns: 标准人形骨骼` 随子项 4 修改（正文以子项 3 交付的版本为底）。修订 v13（子项 4 收尾对齐）：同步 `scene-transparent-background` 已合入 `data: 场景文档` 的 `scene.render.transparent_background` 定义与演进说明，避免子项 4 结案时覆盖现行契约。修订 v14（子项 5 起草前，经方案评审修正）：新增 `data: ADD 姿态资产`、`data: ADD 内置姿态库`、`api: ADD 姿态存入资产库`、`api: ADD 姿态存新版本`，并在现行契约上再改 `data: MODIFY 内置贴图库`（开放 `source: builtin` 的 `kind: "pose"` 与合并顺序）与 `patterns: MODIFY 标准人形骨骼`（模型根空间静止腿长、跨体型骨盆位移缩放与姿态库混合换算规则）；子项 6 的条目在起草前由 Epic 修订补全。 -->
 
 ## glossary: ADD 分镜
 
@@ -890,10 +890,10 @@ scene-pose-system 子项 3：请求加可选的 `rig`，GLB 可以带蒙皮子�
 - **启动检查**：服务启动后在后台按清单检查一遍对象是否存在，缺失时记错误日志（列出缺失的条目），不阻止启动。
 - **不变量的保证方**：文件内容与文件名一致，由导入命令校验 sha256 保证；条目外形、`maps` 引用的文件都在 `files` 里、`defaults` 的键和范围，由目录加载时校验（同现有 `loadMaterials`，不合法时启动失败）和单元测试保证。
 - **展现**（修订 v20）：资产库页面、场景编辑器的资产面板和材质槽的「从资产库选」在材质下提供「内置」来源，与「我的」切换浏览，不混排。内置项来自前端的目录副本，前端按名称、品类本地过滤，不分页；不能评分、打标签、分组、收藏、进回收站，没有资产 ID、修订和入库时间。用到槽位时写 `{preset: "<id>", params: {}}`，与选程序化预设相同。`listed = false` 的条目不展示（scene-pose-system 子项 3）。
-- **助手**（修订 v20）：
-  - `search_assets` 增加可选参数 `source`：`account`（缺省，现有行为不变）或 `builtin`。`builtin` 只查目录，按 `query` 匹配名称、品类和来源资产名，可用 `kind: "material"`（不含 `listed = false` 的条目）和 `kind: "model"`（`data: 内置模型库`，scene-pose-system 子项 3），其他种类返回空；忽略分组、标签、评分、画面和排序条件，按目录顺序一次返回全部匹配项，`has_more = false`。每项给 `builtin_id`（条目 ID）、名称、品类、真实尺寸 `size_m` 和可直接写进 `material_slots` 的 `slot`（`{preset}`），不给资产 ID 和修订。
-  - `read_asset` 增加可选参数 `builtin_id`，与现有的内容修订 ID 二选一：返回条目的要点、`slot` 和参数缺省值，缩略图作为图片附件（条件同材质资产）；不给贴图原文件。
-  - 内置来源不是账号数据，不检查资产库授权（consent），也不计入资产库的读取记录。未知的 `builtin_id` 返回工具错误并列出可用 ID。
+- **助手**（修订 v20，scene-pose-system 子项 3 / 子项 5 扩展）：
+  - `search_assets` 增加可选参数 `source`：`account`（缺省，现有行为不变）或 `builtin`。`builtin` 只查平台内置目录，按 `query` 匹配名称、品类、标签和来源资产名，可用 `kind: "material"`（不含 `listed = false` 的条目）、`kind: "model"`（`data: 内置模型库`，scene-pose-system 子项 3）与 `kind: "pose"`（`data: 内置姿态库`，scene-pose-system 子项 5），省略 `kind` 时依次合并材质、模型、姿态三类结果，其他种类返回空；忽略分组、标签、评分、画面和排序条件，按目录顺序一次返回全部匹配项，`has_more = false`。三类目录的 `builtin_id` 跨目录全局唯一（启动与单测强制检查）。材质项给 `builtin_id`（条目 ID）、名称、品类、真实尺寸 `size_m` 和可直接写进 `material_slots` 的 `slot`（`{preset}`），不给资产 ID 和修订；模型与姿态项格式见各自数据契约。
+  - `read_asset` 增加可选参数 `builtin_id`，与现有的内容修订 ID 二选一：按全局唯一 `builtin_id` 分派到内置贴图材质、内置模型或内置姿态，返回对应要点/完整载荷，缩略图作为图片附件（站内助手遵守 `imageCapable` 与 `image_preview` 外发条件；外部助手遵循 OAuth 连接与外发约定）；不给贴图/模型原文件。
+  - 内置来源不是账号数据，不检查账号资产库检索授权（consent），也不计入资产库的读取记录。未知的 `builtin_id` 返回工具错误并列出可用 ID。
   - 外部助手的同名工具（`api: MCP 只读工具`，由活动 Epic `creative-mcp-server` 负责）按「与内置同名」随之获得这两个可选参数，入参只增不改。
 - **与账号内容无关**：不进 `creative_document_content_refs`、`creative_content_revision_refs`，不登记 GC 持有方，不受媒体 GC 管理，不计账号配额；读取场景的 `images` 不列它们，单场景 64 张图片的上限也不计入。
 
@@ -904,6 +904,7 @@ scene-pose-system 子项 3：请求加可选的 `rig`，GLB 可以带蒙皮子�
 - 对象存储里不再被任何条目引用的文件不自动清理，数量很少，需要时手工删除。
 - 回滚：旧后端不认识 `textured`，目录加载会失败；回滚须连同目录一起回滚，已写进场景的内置贴图材质在旧编辑器里显示为中性灰。只做前向修复。
 - scene-pose-system 子项 3：条目加 `listed`，品类加 `character`，文件可以是 `.png`，`url` 可省，来源站加 `quaternius`，导入命令加 `--dir`。只放宽，不迁移；旧后端不认识新品类和 `.png`，目录加载会失败，回滚须连同目录一起回滚，只做前向修复。
+- scene-pose-system 子项 5（修订 v14）：`search_assets(source="builtin")` 扩展 `kind: "pose"`（省略 `kind` 时合并材质、模型、姿态）及 `read_asset(builtin_id)` 支持内置姿态，并要求三类目录 `builtin_id` 全局唯一。只增不改，无迁移。
 
 ## api: MODIFY 读取内置贴图
 
@@ -1079,7 +1080,11 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 - **T 姿势校正**：按骨骼链从上到下，对 `UpperArm`、`LowerArm`、`Hand`、`UpperLeg`、`LowerLeg` 把「本骨骼到下一根骨骼」的世界方向按最短弧转到 F 作用后的标准方向（臂为 ±X，腿为 −Y；`Hand` 的方向取到 `MiddleProximal`，依次退到 `RingProximal`、`IndexProximal`，都没有时不校正）。随后 `Hand` 再绕自身方向转动，使手背法线「(`IndexProximal` − 手) × (`LittleProximal` − 手)」（没有小指用 `RingProximal`；右手取反）在垂直于手方向的平面上的投影，与 F·(0, 1, 0) 的投影同向；缺食指，或小指、无名指都缺时不转。记校正后每根映射骨骼的世界旋转为 T(n)。校正只用于换算，不改模型。
 - **套用**：被映射的骨骼 n = map(b)，世界旋转 = F · G(b) · F⁻¹ · T(n)，从上到下依次写入；未映射的节点保持静止时的局部变换。
 - **求值顺序**：姿态 → 节点约束（`model.rig.constraints`，按 VRMC_node_constraint 1.0 的 roll / aim / rotation 语义，按 `data: 模型内容`「骨架与人形映射」定义的依赖做拓扑排序：aim 还依赖被约束节点父链上的约束）→ 蒙皮。视口、静态化几何、导出、`render_view` 都相同。
-- **镜像**：标准骨骼名的 `left` 与 `right` 互换，q_b 的四元数 (x, y, z, w) 变为 (x, −y, −z, w)。场景里的 p_b 先换成 q_b 再镜像，结果用目标骨骼的 r 换回 p。
+- **镜像**：标准骨骼名的 `left` 与 `right` 互换，q_b 的四元数 (x, y, z, w) 变为 (x, −y, −z, w)。场景里的 p_b 先换成 q_b 再镜像，结果用目标骨骼的 r 换回 p；骨盆位移镜像时取 (−x, y, z)。
+- **跨角色姿态换算、骨盆位移缩放与比例混合**（scene-pose-system 子项 5，修订 v14）：
+  - **存储**：人形姿态资产（`data: 姿态资产`、`data: 内置姿态库`）每根收录骨骼存标准空间旋转 q_b，且**保留单位四元数 `[0, 0, 0, 1]`** 以明确区分「该骨骼被收录为 T 姿势」与「该姿态资产不涉及此骨骼」。
+  - **腿长与骨盆位移缩放**：模型的标准静止腿长 `leg_length_m` 在**静止模型根空间**内计算（T 姿势校正之前或恢复静止之后；计入模型根以下各骨架节点变换，排除场景实例与父组的外部变换，确保场景缩放不重复计入）：令 `up = F·(0, 1, 0)`，要求 `hips`、`leftFoot`、`rightFoot` 均已映射（合法标准人形必备），取 `max(dot(hips − leftFoot, up), dot(hips − rightFoot, up))`；结果 `< 0.05 m` 或 `> 5.0 m` 或缺失任一脚骨时省略（不缩放）。把带 `hips.position` 和 `leg_length_m` 的人形姿态资产套用到目标人形模型时，位移乘以缩放因子 `clamp(target_leg_length_m / source_leg_length_m, 0.2, 5.0)`（任一侧缺腿长时取 `1`），镜像时再取 `(−x, y, z)`，结果钳位在每轴 ±100 m。
+  - **套用与混合**：设目标角色当前显示旋转为归一化单位四元数 `q_start = r_target(b) · p_start(b)`，目标旋转为归一化单位四元数 `q_goal`（未镜像取资产 `q_b`，镜像取 `mirror(q_{mirrorBone(b)})`）。按混合比例 `t`：`t = 0` 直接保持原状；否则用副本计算最短弧差值 `delta = normalize(q_start⁻¹ · q_goal)`（取 `delta.w ≥ 0`；恰好 180° 即 `|delta.w| < 1e-7` 时取 `(x, y, z)` 首个非零分量为正以保证轴向确定），角 `< 1e-7 rad` 时 `delta^t = I`，否则沿差值旋转轴缩放角度得 `q_blend = normalize(q_start · delta^t)`（`t ∈ [0, 1]` 等价于最短弧球面线性插值；`t < 0` 或 `t > 1` 支持外推），再换回目标存储值 `p_blend = r_target(b)⁻¹ · q_blend`。骨盆位移按 `lerp(pos_start, pos_goal, t)` 线性混合并钳位在 ±100 m。目标模型未映射但属于标准 55 骨的骨骼，因 `r_target(b) = I` 照常换算并在求值链上向下传递。
 - **骨架的几何条件**（Epic 修订 v7）：朝向和 T 姿势校正要用静止骨架的位置，服务端的骨架摘要不含位置，所以由浏览器在导入时判定，不满足时这份人形映射不成立（同必需骨骼违反）。令 s 为 `hips` 到 `head` 的距离：
   - s < 1e-4 m，或「左上臂减右上臂」去掉沿「上」的分量后长度 < 0.05·s：朝向无法确定。
   - 被校正的骨骼到下一根骨骼的距离 < 1e-3·s：方向无法确定。
@@ -1088,16 +1093,16 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 
 ### 理由
 
-参照 VRM 的规范化骨骼：姿态只依赖标准骨骼名，与角色的局部轴、辅助骨、比例、静止姿势和导出朝向都无关。穿刺①（scene-pose-system 子项 3 `discovery/research/2026-11-09-retarget-spike.md`）在这五类差异下比较每根骨骼的完整旋转，与基准相差 0.000°；四个真实角色和两个内置素体的肢体方向误差 0.00°。只校正四肢和手，是因为脊柱、头、肩、脚的静止姿态本来就因角色而异，强行摆正会改变角色的体态。场景里的姿态相对模型静止姿势存储（修订 v12），是因为 T 姿势校正把每个角色的四肢摆到标准方向：如果按 q_b 存，没写的骨骼会跳到校正后的 T 姿势（内置素体差 1–2°，A 姿势角色差几十度），服务端也无从判断哪个值等于静止姿势。
+参照 VRM 的规范化骨骼：姿态只依赖标准骨骼名，与角色的局部轴、辅助骨、比例、静止姿势和导出朝向都无关。穿刺①（scene-pose-system 子项 3 `discovery/research/2026-11-09-retarget-spike.md`）在这五类差异下比较每根骨骼的完整旋转，与基准相差 0.000°；四个真实角色和两个内置素体的肢体方向误差 0.00°。只校正四肢和手，是因为脊柱、头、肩、脚的静止姿态本来就因角色而异，强行摆正会改变角色的体态。场景里的姿态相对模型静止姿势存储（修订 v12），是因为 T 姿势校正把每个角色的四肢摆到标准方向：如果按 q_b 存，没写的骨骼会跳到校正后的 T 姿势（内置素体差 1–2°，A 姿势角色差几十度），服务端也无从判断哪个值等于静止姿势。姿态资产与内置姿态则按 q_b 存储并保留单位四元数，从而同时满足跨 A/T 姿势精准复用与局部姿态（如纯手势、上半身）只改收录骨骼的要求。
 
 ### 适用边界
 
 - 适用：带蒙皮、有标准人形映射的模型（导入的模型和内置模型）。
 - 不适用：
-  - 非人形骨架，按节点下标寻址，只在同一骨架上复用。
-  - 骨盆位移：按腿长比例缩放，子项 4 定。
+  - 非人形骨架，按节点下标寻址，只在同一骨架（相同 `skeleton.fingerprint`）上复用；混合时直接在节点局部相对旋转空间做 `p_start · (p_start⁻¹ · p_goal)^t`，不支持镜像与腿长缩放。
   - 没有节点约束的辅助骨保持静止。这是已知局限：靠扭转骨分担形变的模型和没有扭转骨的模型（含内置素体），手绕前臂大角度转动时手腕会捏起。
-- 实现：TS 一份（求值、换算、镜像、映射识别与嵌入预检）。Go 只实现必需骨骼和层级嵌入的校验。两端的校验共用一份 JSON 测试向量。
+  - 体型比例差异造成的肢体接触点偏差（手扶腰、脚踩地）不做自动 IK 校正，由摄影师用姿态模式 IK 微调。
+- 实现：TS 一份（求值、换算、镜像、混合、腿长计算、映射识别与嵌入预检）。Go 只实现必需骨骼、层级嵌入与姿态载荷外形校验。两端的校验共用一份 JSON 测试向量。
 
 ## data: ADD 内置模型库
 
@@ -1218,3 +1223,322 @@ Authorization: Bearer <token>
 - 不是：形态键（网格顶点的形变）；不是角色的静止姿势（静止姿势是模型自带的，姿态是在它之上的变化）；不是物件的位置和朝向（那是 `transform`）。
 - 边界场景：在分镜 2 里抬起左臂，是左上臂骨骼通道在这一帧的关键帧；没有分镜时转动头部，改的是基础姿态，所有帧都转；把整个角色挪到桌边，改的是物件的位置，不是姿态。
 - 拼写：代码 `pose`；字段 `objects[].pose`、通道路径 `pose.<骨骼>.rotation`、`pose.hips.position`；界面「姿态」「姿态模式」。
+
+## data: ADD 姿态资产
+
+### 用途与存储角色
+- **业务用途与边界**（scene-pose-system 子项 5，修订 v14）：资产库可以存放 `pose` 资产，即一组骨骼的姿态快照（标准人形骨骼的 `q_b` 旋转与可选骨盆位移，或非人形骨架的节点旋转）及一张白模缩略图，供摄影师在 3D 场景的「姿态架」跨角色、跨场景套用与按比例混合，也供助手检索与参考。姿态资产不存网格、材质或场景灯光，套用到场景后与资产本身解耦（改场景姿态不影响资产，改资产不影响已套用的场景）。
+- **存储**：PostgreSQL，沿用创意空间内容与资产表（不新建表）：
+  - 迁移 `0086_creative_pose_assets`：`creative_contents.kind` 与 `creative_assets.kind` 的 CHECK 均追加 `'pose'`。
+  - 资产库现有的分组、标签、评分、收藏、重命名/改描述、搜索、回收站与彻底删除对 `pose` 一视同仁；按画面筛选（主色、画幅）和角色卡筛选（`character_ip`、`character_work`）不命中姿态资产。
+  - 姿态内容属于受限内容类型（`creativecontent.restrictedKinds["pose"] = true`），通用内容写入与资产创建入口一律拒绝；仅允许经 `api: 姿态存入资产库` 和 `api: 姿态存新版本` 通过专用写入口 `creativecontent.WritePoseAndRetain` 写入。
+  - 支持多版本演进（同 `data: 角色卡`）：首次存入创建 `creative_contents`（`kind = 'pose'`，`sequence = 1`）与资产行；后续在场景中「用当前姿态替换 / 加入选中骨骼 / 移除选中骨骼 / 重新生成缩略图」时在同一 `content_id` 上追加新修订（`sequence + 1`），资产行改指新修订并递增 `revision`。
+- **对象标识**：内容 `ccnt_…`、内容修订 `ccrv_…`、资产 `ccas_…`；缩略图对象存于 `creative_content_objects`（`role = 'thumbnail'`，256 × 256 PNG，引用已校验的 `creative_blobs`）。
+- **角色与所有权**：`creative_content_revisions.payload.pose` 是权威主数据，`creative_assets` 是资产库入口，`creative_asset_search` 是派生的全文检索投影（同事务更新）。写入所有权归 `creativescene` / `creativelibrary` 姿态资产命令；读取方为资产库列表/详情、场景编辑器姿态架、资产查看浮窗、内置与外部助手只读工具。
+
+### 结构与身份
+- 载荷位于 `creative_content_revisions.payload.pose`（`schema_version = 1`），整份 `payload.pose` 序列化后不超过 64 KiB：
+
+| 路径 | 类型与表示 | 必须存在 | 缺失 / null / 默认行为 | 业务含义与约束 |
+|---|---|---|---|---|
+| `pose.rig_kind` | `"humanoid"` \| `"skeleton"` | 是 | 缺失或非枚举报 400 | 骨架种类：`humanoid` 为标准人形骨骼（跨人形角色复用）；`skeleton` 为非人形骨架（仅同指纹骨架复用） |
+| `pose.bones` | `object`（键 → `BonePose`） | 是 | 缺失或空对象报 400 | 收录的骨骼集合，1…512 项。**与场景 `objects[].pose` 不同，姿态资产保留单位四元数 `[0,0,0,1]` 与零位移 `[0,0,0]`**，以显式标明「哪些骨骼属于此姿态（含归位到 T 姿势/原位）」，未出现的键在套用时保持目标角色原状 |
+| `pose.bones.<key>.rotation` | `number[4]` 单位四元数 `[x, y, z, w]` | 条件（`skeleton` 必填；`humanoid` 至少与 `position` 二选一） | 省略时不改该骨旋转；不得为 null | 长度与 1 的差 ≤ 1e-3，写入时归一化并取 `w ≥ 0`（`w = 0` 取首个非零分量为正）保留 6 位小数。`humanoid` 键须为 55 根标准人形骨骼名且存标准空间相对 T 姿势旋转 **q_b**；`skeleton` 键须为 `node:<非负无前导零整数>`（0…999999）且存相对节点静止局部旋转 |
+| `pose.bones.hips.position` | `number[3]` `[x, y, z]`（米） | 否（仅 `rig_kind = "humanoid"` 且键为 `hips` 允许） | 省略时不改骨盆位移；非 `hips` 或 `skeleton` 传入报 400 | 标准空间骨盆位移，每轴有限且在 ±100 m 以内，写入时保留 5 位小数；`[0,0,0]` 原样保留 |
+| `pose.leg_length_m` | `number`（米） | 否（仅 `rig_kind = "humanoid"` 允许） | 省略时跨角色套用骨盆位移缩放因子取 1；`skeleton` 传入报 400 | 来源角色的静止腿长（见 `patterns: 标准人形骨骼`），范围 `0.05…5.0`，写入时保留 5 位小数 |
+| `pose.skeleton_fingerprint` | `string` | 条件（`rig_kind = "skeleton"` 必传；`humanoid` 禁止） | 违反条件报 400 | 非人形骨架的结构指纹，匹配 `^s1-[0-9a-f]{16}$`（与 `data: 模型内容` 的 `manifest.skeleton.fingerprint` 一致，SHA-256 前 16 位十六进制）；仅允许套用到同指纹角色 |
+| `pose.source` | `object` | 否 | 省略时不展示来源信息 | 展示用来源说明，不构成引用、不阻挡来源场景/模型删除，且**不参与修订判等**：`{document_id?, object_id?, revision?, frame?, model_revision_id?, builtin_model_id?, model_name?}`；字符串字段长度受限（ID ≤ 80 字节、`model_name` ≤ 120 码点、`frame` 0…100000） |
+
+- 对象绑定：`creative_content_objects` 必有且仅有 1 行 `role = 'thumbnail'`（256 × 256 PNG 缩略图，服务端按 `creative_blobs` 已验证的 `mime = 'image/png'` 与 `width = 256, height = 256` 强制校验；存新版本未传新缩略图时复用当前版本的 `blob_id`）。不写 `creative_content_revision_refs`（姿态不持有外部图片修订）。
+
+### 访问模式与保证
+- **写与更新**：
+  - 外层走公共 `creativeops.Executor`（账号写屏障、权限检查与幂等回执优先重放）；领域内事务锁序：
+    - 新建（`api: 姿态存入资产库`）：库根 → 暂存缩略图 → 写内容、修订与缩略图对象绑定 → 建资产与归类 → 更新检索索引 → 消费暂存上传；单事务原子完成。新建不做内容查重（`reused = false`），允许摄影师先建两份相似姿态再分别迭代。
+    - 更新（`api: 姿态存新版本`）：库根 → 锁资产行核对 `expected_revision` →（如有新缩略图）锁暂存上传 → 锁内容行追加修订 → 改指资产行并重算索引 → 消费暂存上传。当规范化后的核心字段（`rig_kind`、`skeleton_fingerprint`、`leg_length_m`、`bones`，**不含 `source`**）与当前版本相等且未传 `thumbnail_upload_id` 时，不写新版本，返回 `reused = true`；传入 `thumbnail_upload_id` 时即使姿态内容未变也写入新版本以支持重新生成缩略图。
+- **读与筛选**：沿用 `GET /api/v1/creative/assets?kind=pose`（带 `include_facets=true` 返回 `facets.kinds.pose`）、`GET /api/v1/creative/assets/{id}`、`GET /api/v1/creative/content-revisions/{id}` 与 `POST /api/v1/creative/media-access-tickets`（`role = "thumbnail"`、`purpose = "display"`）。个人库检索沿用 `creative_asset_search` 既有字段（标题、描述、标签；不含 `pose.source.model_name` 或内部骨骼键名）；元数据修改（`POST /creative/assets/{id}/metadata`）允许改 `title`、`description`、`is_favorite`。
+- **GC**：`creativemedia` 可回收种类清单 `unheldMediaRevision` 加入 `'pose'`，`creativecontent.hasObjects`（读取加载 blob）加入 `kind == "pose"`，且严格与 `WriteMediaAndRetain` 允许发布的媒体类型解耦（通用媒体发布入口拒绝 `pose`）。修订回收以 `creativereference.LiveOwnerCondition` 判定（资产改指后，仅当旧姿态修订无其他存活持有者如消息/读 pin 时才被标为 `deleted`）；被新修订复用的 `thumbnail` blob 只要仍被任何存活修订引用即不被回收；资产彻底删除且全部持有者消失后，已计额度的缩略图 blob 按 `creativemedia` 既定规则先置 `deleting` 并经历 24 小时宽限期（`gcBookedGrace`），宽限到期后由后续 GC 物理删除并释放额度。
+- **画布隔离**：姿态资产不能放到 2D 画布（无 `core.pose` 节点类型；前端画布抽屉、批量「放入项目…」与后端 `creativecanvas` 画布命令 `kindMismatch` 均拒绝并提示「姿态只能用到 3D 场景里的带骨骼角色上」）。
+- **助手可读**：
+  - `search_assets(kind="pose")` 返回 `pose` 摘要：`{rig_kind, bone_count, has_hips_position, has_fingers, skeleton_fingerprint?, bones_preview}`（最多列前 12 根代表骨骼名，避免占满上下文预算）。
+  - `read_asset(content_revision_id)` 返回完整 `pose` 载荷与 PNG 缩略图附件（`creativemedia.AgentImage` 增加 `pose` 分支读 `thumbnail`）：站内助手校验 `media_metadata`、模型 `imageCapable` 与 `image_preview` 外发同意（`withoutThumbnail` 在发送前失权时保留姿态正文仅省图）；外部 MCP 助手遵循 OAuth 连接鉴权与账号隔离（`externalReadAccess` 始终附图）。
+- **隔离与不变量保证**：账号隔离（ADR-001）与 `kind` CHECK 由数据库及 repository 基座强制；四元数单位长度、规范化符号、键与 `rig_kind` 一致性、`skeleton_fingerprint` 条件约束、专用写入隔离和 256 × 256 PNG 缩略图校验由应用层强制。
+
+### 生命周期与演进
+- 迁移 `0086_creative_pose_assets.{up,down}.sql`：在 0082 的类型清单之上放宽 `creative_contents_kind_check`（保留 `scene`）与 `creative_assets_kind_check` 追加 `'pose'`；down 迁移若任一表内已有 `kind = 'pose'` 记录则拒绝回滚（前向修复），空表回滚保留 `material` 与 `character`。
+- 首次定义，无存量数据迁移；前后端同一版本上线。
+
+### 表达与样例自查
+人形姿态载荷样例：
+```json
+{
+  "pose": {
+    "rig_kind": "humanoid",
+    "leg_length_m": 0.89241,
+    "bones": {
+      "hips": {"rotation": [0, 0.087156, 0, 0.996195], "position": [0, -0.02, 0]},
+      "spine": {"rotation": [0.034899, 0, 0, 0.999391]},
+      "leftUpperArm": {"rotation": [0, 0, -0.573576, 0.819152]},
+      "leftLowerArm": {"rotation": [0, 0.34202, 0, 0.939693]}
+    },
+    "source": {"document_id": "cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10", "object_id": "sobj_V1StGXR8_Z5jdHi6B-myT", "frame": 12, "builtin_model_id": "body_female@1", "model_name": "女素体"}
+  }
+}
+```
+非人形姿态载荷样例：
+```json
+{
+  "pose": {
+    "rig_kind": "skeleton",
+    "skeleton_fingerprint": "s1-4f3c2b1a09876543",
+    "bones": {
+      "node:3": {"rotation": [0, 0, 0.382683, 0.92388]},
+      "node:4": {"rotation": [0, 0, 0, 1]}
+    },
+    "source": {"model_name": "RobotExpressive"}
+  }
+}
+```
+关键访问语义：`GET /api/v1/creative/assets?kind=pose&group_id=<gid>&q=回眸&include_facets=true` 返回当前账号未进回收站的匹配姿态资产及 `facets.kinds.pose`；`POST /api/v1/creative/media-access-tickets`（`role: "thumbnail", purpose: "display"`）签发缩略图短期访问票据；`POST /api/v1/creative/assets/{id}/pose-revisions` 携带 `expected_revision` 原子追加新修订并刷新索引。
+
+## data: ADD 内置姿态库
+
+### 用途与存储角色
+- **业务用途与边界**（scene-pose-system 子项 5，修订 v14）：平台内置的标准人形姿态目录，所有账号只读可用，用于开箱即用的基础动作套用与跨角色换算验证，也作为助手摆姿态（子项 6）的免授权内置参考。owner 后续可随时在姿态模式中制作并追加/发版新条目。
+- **存储**（不建数据库表、不进对象存储、无单独下载接口）：
+  - **清单**：`backend/internal/creativescene/poses.json`，经 Go `//go:embed poses.json` 嵌入服务端二进制；`make generate` 原样复制到 `frontend/src/creative-scene/builtinPoses.gen.json`，`make generate-check` 比对零漂移，前端不得手写副本。单条姿态 JSON 仅约 1–3 KiB，随清单发布无对象存储同步依赖与 503 风险。
+  - **缩略图**：离线白模渲染的 256 × 256 WebP，提交在 `backend/internal/creativescene/builtin_thumbnails/poses/<id 中 @ 换成 _>.webp`，后端嵌入二进制供助手 `read_asset(builtin_id)` 读取，`make generate` 随内置缩略图目录一并复制到 `frontend/src/creative-canvas/assets/builtin/poses/` 打包。
+- **角色与所有权**：`poses.json` 是权威主数据，随代码库版本发布；不属于任何账号，ADR-001 账号隔离不适用，仅受登录态与创意空间读权限约束。
+
+### 结构与身份
+清单顶层为 `{"categories": [{id, label}], "poses": [...]}`。单条 `poses[]` 结构：
+
+| 字段 | 类型与表示 | 必须存在 | 缺失 / null / 默认行为 | 业务含义与约束 |
+|---|---|---|---|---|
+| `id` | `string` | 是 | 缺失报错 | `^[a-z0-9_]+@[1-9][0-9]*$`，内置姿态独立命名空间（不与内置材质/内置模型重名）；已发布条目内容不变，改动发新版本 |
+| `label` | `string` | 是 | 缺失报错 | 中文界面名称（1…80 码点），如「自然站姿」「回眸」 |
+| `category` | `"stand"` \| `"sit"` \| `"action"` \| `"hand"` \| `"portrait"` | 是 | 缺失或不在清单 `categories` 报错 | 品类 ID，用于姿态架与资产库「内置」分组筛选 |
+| `tags` | `string[]` | 否 | 缺省 `[]` | 搜索关键词（中文/英文，≤ 16 项，每项 ≤ 32 码点） |
+| `rig_kind` | `"humanoid"` | 是 | 非 `"humanoid"` 报错 | 内置姿态只收录标准人形姿态，确保全平台所有人形角色通用 |
+| `leg_length_m` | `number` | 否 | 缺省无缩放（1.0） | 基准腿长（米，`0.05…5.0`，默认对应内置素体），供 `hips.position` 跨体型缩放 |
+| `bones` | `object` | 是 | 空对象报错 | 与 `data: 姿态资产` 的 `humanoid` `bones` 完全同构并复用同一校验规则（标准骨骼名、单位四元数 `q_b`、可选 `hips.position`、保留单位值） |
+| `source` | `{author, license, note?}` | 是 | 缺失报错 | 制作者与许可记录（如 `{"author": "Platform", "license": "CC0"}`），仅作展示与致谢 |
+
+### 访问模式与保证
+- **启动校验（`mustLoadBuiltinPoses`）**：服务启动与单元测试时严格校验清单（允许 `poses` 为空数组，非空时每条均须通过）：`id` 唯一、品类合法、`bones` 经统一姿态校验通过、缩略图与条目一一对应（不得缺图，也不得有多余孤立缩略图）。不合法时启动即 panic。
+- **展现**：
+  - 资产库页面 `kind = pose` 与场景编辑器底部「姿态架」提供「我的 / 内置」来源切换，互不混排（与 `data: 内置模型库`、`data: 内置贴图库` 一致）。
+  - 「内置」项直接读前端 `builtinPoses.gen.json` 副本，本地按名称、品类、标签即时过滤，不分页；只读，不能评分、打标签、分组、收藏、替换更新或进回收站。
+- **助手**：
+  - `search_assets(source="builtin", kind="pose")`（以及省略 `kind` 时紧随材质与模型之后）按 `query` 匹配 `label`、`category`、品类中文名与 `tags`，一次返回全部匹配项（`has_more = false`），每项含 `builtin_id`、`kind: "pose"`、`label`、`category`、`tags`、`bone_count`、`has_hips_position`、`has_fingers`。
+  - `read_asset(builtin_id)` 支持内置姿态 ID，返回完整姿态条目与 WebP 缩略图附件（前缀 `builtin-pose:`，不进媒体库也不计入资产库读取记录）；无需资产库授权（consent）。外部 MCP 同名只读工具随之支持。
+- **与账号内容无关**：不进数据库表、不进引用表、不进 GC、不计账号配额。
+
+### 生命周期与演进
+- 新增条目：在姿态模式摆好动作并导出 JSON 追加至 `poses.json`，运行离线白模缩略图脚本 `frontend/scripts/render-pose-thumbnails.mjs` 生成对应 `.webp`，跑单测与 `make generate` 一并提交。
+- 不修改或删除已发布条目 ID；调整动作发布 `@2` 新版本。
+- 首次定义，无迁移；旧后端不认识 `poses.json` 不影响旧数据读取。
+
+### 表达与样例自查
+```json
+{
+  "id": "natural_stand@1",
+  "label": "自然站姿",
+  "category": "stand",
+  "tags": ["站姿", "基础", "全身"],
+  "rig_kind": "humanoid",
+  "leg_length_m": 0.89241,
+  "bones": {
+    "leftUpperArm": {"rotation": [0, 0, -0.642788, 0.766044]},
+    "rightUpperArm": {"rotation": [0, 0, 0.642788, 0.766044]}
+  },
+  "source": {"author": "Platform", "license": "CC0", "note": "基于内置女素体基准制作"}
+}
+```
+
+## api: ADD 姿态存入资产库
+
+### 用途与调用
+- **用途**（scene-pose-system 子项 5，修订 v14）：把摄影师在 3D 场景编辑器中摆好的角色姿态（全部骨骼或选中的局部骨骼）连同白模缩略图存为新的个人姿态资产。
+- **消费者**：3D 场景编辑器「存为姿态…」对话框（姿态模式 / 骨骼姿态面板 / 姿态架工具条 / 姿态菜单）。
+- **调用**：`POST /api/v1/creative/assets/poses`，`Content-Type: application/json`，`Idempotency-Key` 必填，外层沿用公共约定 `{operation_id, client_created_at, payload}`（`Idempotency-Key == operation_id`）。
+- **权限**：网页登录态（Bearer 认证），账号须具备创意空间写入权限（`manual_write`）；仅写入当前账号资产库，缩略图暂存上传须归属当前账号。
+
+### 请求
+| 字段路径 | 位置 | 类型 / 格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `Idempotency-Key` | header | uuid | 是 | 否 | 缺失报 400 | 等于 `operation_id` |
+| `operation_id` | body | uuid | 是 | 否 | 缺失报 400 | 公共约定 |
+| `client_created_at` | body | date-time | 是 | 否 | 缺失报 400 | 公共约定 |
+| `payload.pose` | body | `CreativePosePayload` | 是 | 否 | 缺失报 400 | 完整姿态载荷，结构与规范化约束见 `data: 姿态资产`「结构与身份」 |
+| `payload.thumbnail_upload_id` | body | string | 是 | 否 | 缺失报 400 | 暂存上传 ID（声明类型 `image`、已就绪、MIME 须为 `image/png` 且已验证像素尺寸为 `256 × 256`），成功后消费 |
+| `payload.target` | body | `CreativeUploadAssetTarget` | 是 | 否 | 缺失报 400 | 沿用现有结构：`title` 必填（1…200 码点）、`description`（≤ 1000 码点）、`group_ids`、`tag_ids`、`new_tags`、`is_favorite` 可选 |
+
+### 成功响应
+- `201 Created`，响应体复用 `CreativeAssetCreateResult`（服务端响应包装显式序列化 `"reused": false`，不省略）：
+
+| 字段路径 | 类型 / 格式 | 必返或出现条件 | 可为 null | 业务含义与约束 |
+|---|---|---|---|---|
+| `asset_id` | string | 必返 | 否 | 新建姿态资产 ID `ccas_…` |
+| `revision` | `CreativeRevision` | 必返 | 否 | 资产行修订，新建为 `"1"` |
+| `content_revision_id` | string | 必返 | 否 | 姿态内容第 1 个版本 `ccrv_…` |
+| `library_revision` | `CreativeRevision` | 必返 | 否 | 递增后的资产库修订 |
+| `tag_mapping` | object | 必返 | 否 | `new_tags` 客户端键到标签 ID 的映射 |
+| `reused` | boolean | 必返 | 否 | 恒为 `false`（姿态新建不合并去重，JSON 中必显式返回） |
+| `title` / `description` | string | 必返 | 否 | 资产标题与描述 |
+| `tags_created` / `tags_reused` | array | 传入 `new_tags` 时 | 否 | 同现有语义 |
+
+### 失败响应
+错误体为公共 `ErrorEnvelope`。
+
+| HTTP 状态码 | 业务错误码 | 触发条件 | 调用方处理 / 是否可重试 |
+|---|---|---|---|
+| 400 | `validation_failed` | `pose` 字段缺失、空 `bones`、超 512 骨、非单位四元数、非法键、`skeleton` 缺指纹（`^s1-[0-9a-f]{16}$`）或传 `leg_length_m`/`hips.position`、`target` 非法、或缩略图不是 `256 × 256` PNG；`details.field` 指出出错路径 | 修正后重试，不可原样重试 |
+| 403 | `forbidden` | 账号无创意空间写入权限 | 不可重试 |
+| 404 | `not_found` | `target` 引用的分组或标签不存在或不属于当前账号 | 重读资产库目录后重试 |
+| 409 | `creative_upload_unavailable` | `thumbnail_upload_id` 不存在、属他人、未就绪、已过期或已消费 | 重新渲染并暂存上传新缩略图，更换新 `operation_id` 重试 |
+| 409 | `idempotency_conflict` | 同一 `operation_id` 用于不同请求载荷或不同 `client_created_at` | 更换新 `operation_id` |
+
+### 交互规则
+- **写操作与原子性**：外层走公共 `creativeops.Executor`（回执查询优先于暂存消费与业务校验）；单事务内校验、建姿态内容与第 1 修订、绑定缩略图 blob、建资产行、写分组标签、更新搜索索引并消费暂存上传；任一步失败全部回滚且缩略图不被消费。不锁、不改任何场景文档。
+- **幂等**：沿用公共约定。断网、超时或结果未知时，客户端必须重放**原 `operation_id`、原 `client_created_at` 与原 `thumbnail_upload_id`**（即使原上传已在上次提交中被消费，服务端仍先命中回执重放首次 `201`，避免重复建资产）；仅当明确收到 `409 creative_upload_unavailable` 时才重新上传缩略图并换新 `operation_id`。
+- **不适用**：分页、并发更新冲突（新建无版本条件）、异步任务。
+
+### 调用示例
+```http
+POST /api/v1/creative/assets/poses
+Authorization: Bearer <token>
+Idempotency-Key: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+Content-Type: application/json
+```
+```json
+{
+  "operation_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "client_created_at": "2026-11-27T01:00:00Z",
+  "payload": {
+    "pose": {
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.89241,
+      "bones": {
+        "leftUpperArm": {"rotation": [0, 0, -0.573576, 0.819152]},
+        "leftLowerArm": {"rotation": [0, 0.34202, 0, 0.939693]}
+      },
+      "source": {"document_id": "cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10", "object_id": "sobj_V1StGXR8_Z5jdHi6B-myT", "frame": 0, "builtin_model_id": "body_female@1", "model_name": "女素体"}
+    },
+    "thumbnail_upload_id": "ccup_6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2",
+    "target": {"title": "左手轻抬", "description": "局部手臂动作", "group_ids": ["ccag_2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"]}
+  }
+}
+```
+201：
+```json
+{
+  "asset_id": "ccas_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "revision": "1",
+  "content_revision_id": "ccrv_4d5e6f7a-8b9c-4d0e-8f1a-2b3c4d5e6f7a",
+  "library_revision": "218",
+  "tag_mapping": {},
+  "reused": false,
+  "title": "左手轻抬",
+  "description": "局部手臂动作"
+}
+```
+400（`bones` 为空）：
+```json
+{
+  "error": {"code": "validation_failed", "message": "pose.bones 至少包含一根骨骼", "details": {"field": "pose.bones"}}
+}
+```
+
+### 兼容与变更
+首次定义。同步将 `pose` 加入资产相关 OpenAPI 枚举（`CreativeContentRevisionKind`、`CreativeLibraryAssetKind`、`ListCreativeAssetsParamsKind`、`CreativeAssetFacets.kinds`、`CreativeContentPayload.pose`）；旧前端遇未知 kind 按既有兜底处理，前后端同一版本上线。套用姿态不新增接口：编辑器按 `patterns: 标准人形骨骼` 换算后经既有场景命令或本地草稿写入。
+
+## api: ADD 姿态存新版本
+
+### 用途与调用
+- **用途**（scene-pose-system 子项 5，修订 v14）：修改已有个人姿态资产的内容或缩略图（对应 Blender 姿态库的「用当前姿态替换」「加入选中骨骼」「移除选中骨骼」「重新生成缩略图」），在同一 `content_id` 上追加新修订并将资产行指向新版本。
+- **消费者**：3D 场景编辑器姿态架卡片右键菜单与资产详情操作。
+- **调用**：`POST /api/v1/creative/assets/{id}/pose-revisions`，`Content-Type: application/json`，`Idempotency-Key` 必填，外层沿用公共约定 `{operation_id, client_created_at, payload}`。
+- **权限**：网页登录态（Bearer 认证），账号须具备创意空间写入权限，且路径中的资产属于当前账号。
+
+### 请求
+| 字段路径 | 位置 | 类型 / 格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `id` | path | string | 是 | 否 | — | 姿态资产 ID `ccas_…` |
+| `Idempotency-Key` | header | uuid | 是 | 否 | 缺失报 400 | 等于 `operation_id` |
+| `operation_id` | body | uuid | 是 | 否 | 缺失报 400 | 公共约定 |
+| `client_created_at` | body | date-time | 是 | 否 | 缺失报 400 | 公共约定 |
+| `payload.expected_revision` | body | `CreativeRevision` | 是 | 否 | 缺失报 400 | 资产行当前 `revision`，乐观并发校验 |
+| `payload.pose` | body | `CreativePosePayload` | 是 | 否 | 缺失报 400 | **完整**新姿态载荷（非补丁）；约束同 `api: 姿态存入资产库` |
+| `payload.thumbnail_upload_id` | body | string | 否 | 否 | 省略时复用当前版本的缩略图 blob | 可选的新 `256 × 256` PNG 缩略图暂存上传 ID；提供时校验 PNG 与尺寸、绑定新缩略图并消费上传（即便 `pose` 核心字段相同也写新版本，用于重新生成缩略图） |
+
+### 成功响应
+- `200 OK`，响应体复用 `CreativeAssetCreateResult`（JSON 必显式返回 `reused`）：
+  - 写入新版本（HTTP `200`）：`reused = false`，`revision` 递增 1，`content_revision_id` 为新修订，`library_revision` 递增 1，`tag_mapping = {}`。
+  - 规范化后的 `pose` 核心字段（`rig_kind`、`skeleton_fingerprint`、`leg_length_m`、`bones`，不含 `source`）与当前版本相等且未传 `thumbnail_upload_id`（HTTP `200`）：不写新修订，返回当前 `revision` / `content_revision_id` / `library_revision`，`reused = true`。
+
+### 失败响应
+错误体为公共 `ErrorEnvelope`。
+
+| HTTP 状态码 | 业务错误码 | 触发条件 | 调用方处理 / 是否可重试 |
+|---|---|---|---|
+| 400 | `validation_failed` | 资产不是 `pose` 类型；`pose` 载荷不合法；`thumbnail_upload_id` 不是 `256 × 256` PNG 图片 | 修正后重试 |
+| 403 | `forbidden` | 无创意空间写入权限 | 不可重试 |
+| 404 | `not_found` | 资产不存在或不属于当前账号 | 重读姿态列表 |
+| 409 | `creative_revision_conflict` | `expected_revision` 与资产行当前修订不符 | 重读该姿态资产后确认是否覆盖 |
+| 409 | `creative_asset_trashed` | 资产已在回收站 | 先从回收站恢复 |
+| 409 | `creative_upload_unavailable` | 传入的 `thumbnail_upload_id` 不可用或已过期 | 重新渲染上传缩略图并更换新 `operation_id` 后重试 |
+| 409 | `idempotency_conflict` | 同一 `operation_id` 用于不同路径资产 ID、不同载荷或不同 `client_created_at` | 更换新 `operation_id` |
+
+### 交互规则
+- **写操作与原子性**：HTTP 封装把路径 `id` 注入载荷 `asset_id` 纳入 `creativeops.Executor` 请求哈希（防止同一 `operation_id` 跨资产重放）；单事务内锁库根与资产行，校验 `expected_revision`，追加新内容修订，绑定新缩略图或复用旧修订的 `thumbnail` blob，更新资产行 `content_revision_id` / `revision` 与检索索引，并（如提供）消费新缩略图上传。
+- **并发与解耦**：以资产行 `revision` 做乐观并发控制（改分组/标签/元数据亦推进 `revision`，防止并发覆盖）；已套用过该姿态的场景实例保持解耦不受影响。
+- **幂等**：沿用公共约定，结果未知时重放原封套/原时间/原上传 ID；**不适用**：分页、异步。
+
+### 调用示例
+```http
+POST /api/v1/creative/assets/ccas_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d/pose-revisions
+Authorization: Bearer <token>
+Idempotency-Key: 2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e
+Content-Type: application/json
+```
+```json
+{
+  "operation_id": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+  "client_created_at": "2026-11-27T01:15:00Z",
+  "payload": {
+    "expected_revision": "1",
+    "pose": {
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.89241,
+      "bones": {
+        "leftUpperArm": {"rotation": [0, 0, -0.573576, 0.819152]},
+        "leftLowerArm": {"rotation": [0, 0.34202, 0, 0.939693]},
+        "leftHand": {"rotation": [0, 0, 0.173648, 0.984808]}
+      }
+    }
+  }
+}
+```
+200：
+```json
+{
+  "asset_id": "ccas_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "revision": "2",
+  "content_revision_id": "ccrv_7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d",
+  "library_revision": "219",
+  "tag_mapping": {},
+  "reused": false,
+  "title": "左手轻抬",
+  "description": "局部手臂动作"
+}
+```
+409（另一个窗口已修改该姿态资产）：
+```json
+{
+  "error": {"code": "creative_revision_conflict", "message": "内容已被其他窗口修改，本机这次修改未保存"}
+}
+```
+
+### 兼容与变更
+首次定义，无已有消费者迁移。

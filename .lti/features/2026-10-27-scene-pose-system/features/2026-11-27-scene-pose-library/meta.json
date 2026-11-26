@@ -1,0 +1,84 @@
+{
+  "uid": "f3ea26f5-49da-4169-8e12-0a77c7d5f66e",
+  "revision": 3,
+  "id": "scene-pose-library",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-pose-system",
+  "designBinding": {
+    "version": 14,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "glossary:分镜",
+      "glossary:关键帧通道",
+      "patterns:关键帧求值",
+      "data:场景时间线",
+      "api:场景时间线命令",
+      "api:导出分镜",
+      "data:导出图来源",
+      "patterns:几何模块契约",
+      "architecture:场景模块",
+      "data:场景文档",
+      "data:模型内容",
+      "data:模型资产",
+      "api:导入模型到资产库",
+      "data:内置贴图库",
+      "api:读取内置贴图",
+      "api:场景模型命令",
+      "glossary:素体",
+      "glossary:标准人形骨骼",
+      "patterns:标准人形骨骼",
+      "data:内置模型库",
+      "api:读取内置模型文件",
+      "glossary:姿态",
+      "data:姿态资产",
+      "data:内置姿态库",
+      "api:姿态存入资产库",
+      "api:姿态存新版本"
+    ],
+    "delivers": [
+      "data:姿态资产",
+      "data:内置姿态库",
+      "data:内置贴图库",
+      "api:姿态存入资产库",
+      "api:姿态存新版本",
+      "patterns:标准人形骨骼"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-11-26T16:55:58.283Z",
+  "updatedAt": "2026-11-26T18:28:45.816Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "data-migration",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-11-26T18:28:45.483Z",
+      "contentHash": "36996e68221d73a3"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-11-26T18:28:45.483Z",
+      "contentHash": "f527cb35e4ec3d8a"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

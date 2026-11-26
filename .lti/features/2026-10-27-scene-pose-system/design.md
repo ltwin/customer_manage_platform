@@ -320,7 +320,11 @@ sequenceDiagram
   - `api: MODIFY 场景模型命令`（修订 v11）：`set_instance_model` 加 `drop_incompatible_pose`，响应加 `poses_cleared`。
   - 读取场景不改接口：快照里多出 `objects[].pose` 和骨骼通道，按数据契约返回。
   - 助手：`read_scene` 照常返回姿态和通道（通用的物件字段与通道读取）；`edit_scene` 写姿态的说明和工具形状留给子项 6。在此之前，助手的工具层对骨骼通道只支持「清除动画」，避免写出不符合编辑语义的姿态。
-- 子项 5–6 的接口在各自起草前由 Epic 修订补全：姿态资产的存入与读取、助手工具的姿态说明。
+- 子项 5（修订 v14）：
+  - `api: ADD 姿态存入资产库`：`POST /api/v1/creative/assets/poses`，由浏览器在完成 `p_b → q_b` 换算与白模缩略图暂存上传后提交完整 `pose` 载荷（服务端严校规范化），写新内容修订与资产（`reused = false`），不锁不改场景。
+  - `api: ADD 姿态存新版本`：`POST /api/v1/creative/assets/{id}/pose-revisions`，携带资产 `expected_revision` 追加新版本（支持 Blender 的「替换 / 加入选中骨骼 / 移除选中骨骼 / 重新生成缩略图」；省略 `thumbnail_upload_id` 时复用当前缩略图 blob）。
+  - 读取沿用现有 `GET /api/v1/creative/assets?kind=pose`、`GET /api/v1/creative/assets/{id}`、`GET /api/v1/creative/content-revisions/{id}` 与 `search_assets` / `read_asset`（含 `source: "builtin", kind: "pose"` 与 `builtin_id`），不新增读接口。套用姿态走现有场景命令与自由关键帧/多帧草稿语义（已由 `scene-editor-ux-redesign` 取代原 P8）。
+- 子项 6 的接口在起草前由 Epic 修订补全：助手工具的姿态读写与关节语义说明。
 
 ## 数据与存储设计
 
@@ -342,9 +346,11 @@ sequenceDiagram
   - `data: MODIFY 场景时间线`：通道白名单加 `pose.<标准骨骼名>.rotation`、`pose.hips.position`、`pose.node:<下标>.rotation`，所在单元为 `object:<id>:content`。
   - `glossary: ADD 姿态`。
   - 不迁移，不新增表；渲染指纹只在有姿态时多出 `pose` 字段。
-- **子项 5**：
-  - 新内容类型 `pose`：标准骨骼的旋转、骨盆位移、收录了哪些骨骼、缩略图。
-  - 资产库新类型 `pose`；内置姿态进平台内置资产目录。
+- **子项 5**（修订 v14）：
+  - `data: ADD 姿态资产`：迁移 `0086_creative_pose_assets` 在 `creative_contents.kind`（保留 `scene`）与 `creative_assets.kind` 的 CHECK 加入 `pose`（受限写入类型，与 `WriteMediaAndRetain` 严格解耦，仅专用入口可写）；载荷存 `rig_kind`（`humanoid` | `skeleton`）、`bones`（人形存标准空间 `q_b` 并保留单位四元数以显式记录收录骨骼、可选 `hips.position`；非人形存 `node:<下标>` 相对旋转）、`leg_length_m`（模型根空间静止腿长，供骨盆位移跨体型缩放）、`skeleton_fingerprint`（非人形必填 `s1-<16 hex>`）与不参与判等的展示用 `source`；`thumbnail` 为已校验尺寸的 256 × 256 白模 PNG；支持多修订演进并纳入 `creativemedia` GC（遵守 `LiveOwnerCondition` 与 24 小时宽限期）。
+  - `data: ADD 内置姿态库` 与 `data: MODIFY 内置贴图库`：清单 `backend/internal/creativescene/poses.json`（Go `embed`，`make generate` 复制到 `frontend/src/creative-scene/builtinPoses.gen.json`）与离线白模缩略图 `builtin_thumbnails/poses/<id>.webp`（复制至前端并嵌入 Go 供助手读取）；同步在 `data: 内置贴图库` 开放 `search_assets(source="builtin")` 的 `kind: "pose"`（省略 `kind` 按材质/模型/姿态顺序合并）并约束三类目录 `builtin_id` 全局唯一。单条姿态 JSON 仅 1–3 KiB，直接随清单发布，无需对象存储或 `creativectl` 导入。
+  - `patterns: MODIFY 标准人形骨骼`：补定模型根空间静止腿长 `leg_length_m`（`max(dot(hips − leftFoot, up), dot(hips − rightFoot, up))`）与跨体型 `hips.position` `[0.2, 5.0]` 缩放规则、姿态资产保留单位四元数约定，以及最短弧四元数幂混合 `q_start · (q_start⁻¹ · q_goal)^t`（含 180° 确定轴符号与外推）。
+  - **姿态架落位与双态交互**（与已交付的 `scene-editor-ux-redesign` 底部工作区对齐）：挂载于编辑器底部工作区「姿态架」页签（替换 `PoseShelfSlot` 占位），提供「我的 / 内置」切换。在**姿态模式**下已锁定目标角色，提供完整 Blender 姿态架交互（单击/方向键套用选中骨骼或全收录骨骼、左右拖动按比例混合、Tab 原姿态对比、按住 Ctrl/Alt 镜像混合、E 切换外推、Esc/右键取消、右键替换/增删骨骼/重绘缩略图）；在**非姿态模式**下绝不静默猜测目标角色，支持拖到 3D 视口（最近可见命中、不穿透前景锁定物）或大纲物件精确应用（即时提示无骨骼/骨骼不适配/已锁定）或点击「套用姿态…」弹出带搜索的目标物件选框。套用结果遵循新版自由关键帧与多帧草稿语义，并支持混合有/无通道骨骼的耦合一步撤销及空选区按 `I` 记录本次待存姿态路径。
 
 ## 验证与交付
 
