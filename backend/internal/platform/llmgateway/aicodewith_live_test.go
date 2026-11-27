@@ -22,7 +22,7 @@ const aicodewithBudgetMicros = 1_000_000
 // entry: the relay answers under the model id the catalog accepts, with usage.
 func TestLiveAICodeWithModelsAnswer(t *testing.T) {
 	gateway, scope, _ := liveFixtureFor(t, "AICODEWITH_API_KEY", aicodewithBudgetMicros)
-	for _, key := range []string{"gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"} {
+	for _, key := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"} {
 		t.Run(key, func(t *testing.T) {
 			chat := liveChat(2000, "用一句话说明逆光人像的要点。")
 			chat.ModelKey = key
@@ -55,9 +55,9 @@ func TestLiveAICodeWithReasoningToolLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := defaults.Deployment("gpt-6.1-sol", "aicodewith/api/gpt-6.1-sol")
+	model, err := defaults.Deployment("gpt-6.2-sol", "aicodewith/api/gpt-6.2-sol")
 	if err != nil {
-		t.Skip("gpt-6.1-sol is not configured: ", err)
+		t.Skip("gpt-6.2-sol is not configured: ", err)
 	}
 	model.ReasoningEffort = "high"
 	catalog, err := llmgateway.NewCatalog("live-high", "USD", []llmgateway.ModelConfig{model})
@@ -68,7 +68,7 @@ func TestLiveAICodeWithReasoningToolLoop(t *testing.T) {
 	handedBack := 0
 	for round := range 3 {
 		chat := liveChat(6000, "先在心里算出 17×23 的结果，然后调用 read_canvas 看看画布，最后用一句话说出计算结果和画布上有几个节点。")
-		chat.ModelKey = "gpt-6.1-sol"
+		chat.ModelKey = "gpt-6.2-sol"
 		chat.Tools = []llmgateway.ToolDefinition{{
 			Name: "read_canvas", Description: "读取画布上的节点", SchemaVersion: 1,
 			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
@@ -109,7 +109,7 @@ func TestLiveAICodeWithSeesAnImage(t *testing.T) {
 	raw := liveGradientPNG(400, 400)
 	sum := sha256.Sum256(raw)
 	chat := liveChat(2000, "这张图左半边和右半边分别是什么颜色？一句话。")
-	chat.ModelKey = "gpt-6.1-sol"
+	chat.ModelKey = "gpt-6.2-sol"
 	chat.Messages[1].Blocks = append(chat.Messages[1].Blocks, llmgateway.Block{Kind: llmgateway.BlockImageInput, Image: &llmgateway.ImageInput{
 		RevisionID: "ccrv_live", Digest: "sha256-" + hex.EncodeToString(sum[:]), MIME: "image/png", ByteSize: int64(len(raw)),
 		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil },

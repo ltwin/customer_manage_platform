@@ -3,7 +3,7 @@ package llmgateway
 // DefaultCatalogVersion changes whenever a deployment entry, capability or
 // price recipe below changes. It is persisted with every request, so an edit
 // never rewrites an in-flight call.
-const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-2026-10-16"
+const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-2026-11-27"
 
 // defaultContextWindowTokens is the input window every built-in model uses.
 // The providers read far more, but each turn resends the whole window and the
@@ -21,6 +21,10 @@ const priceSourceDeepSeek = "https://api-docs.deepseek.com/quick_start/pricing (
 // channels), and falls back to a dearer channel when a cheap one is throttled,
 // so the official rate is the only bound that always holds.
 const priceSourceOpenAI = "https://artificialanalysis.ai/models (official OpenAI rates, read 2026-10-09); https://docs.aicodewith.ai/zh/docs/subscription-package-selection"
+
+// priceSourceOpenAI62 records the official GPT-6.2 rates AiCodeWith bills
+// against, read from OpenAI API pricing on 2026-11-27.
+const priceSourceOpenAI62 = "official OpenAI API pricing (read 2026-11-27: gpt-6.2-sol $2/$0.10/$10, gpt-6.2-astra $8/$0.40/$40); https://docs.aicodewith.ai/zh/docs/subscription-package-selection"
 
 // priceSourceAnthropic records the official Claude rates AiCodeWith bills
 // against, times a channel discount (1.9–6.5 of 10 on 2026-10-16).
@@ -195,7 +199,7 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 	if !enabled {
 		disabled = "未配置 AICODEWITH_API_KEY"
 	}
-	deployment := func(id string, rate Rate) Deployment {
+	deployment := func(id, priceVersion, priceSource string, rate Rate) Deployment {
 		return Deployment{
 			Provider:         ProviderOpenAIResponses,
 			VendorKey:        "aicodewith",
@@ -217,9 +221,9 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 				MaxOutputTokens: 128_000,
 			},
 			Price: PriceSchedule{
-				Version:  id + "-2026-10-09",
+				Version:  priceVersion,
 				Currency: "USD",
-				Source:   priceSourceOpenAI,
+				Source:   priceSource,
 				Peak:     rate,
 				OffPeak:  rate,
 			},
@@ -231,12 +235,14 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 		}
 	}
 	deployments := []Deployment{
+		deployment("gpt-6.2-sol", "gpt-6.2-sol-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}),
+		deployment("gpt-6.2-astra", "gpt-6.2-astra-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 400_000, InputUncached: 8_000_000, Output: 40_000_000}),
 		// The relay's everyday default: near Astra's capability at Sol's price.
-		deployment("gpt-6.1-sol", Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}),
-		deployment("gpt-6-sol", Rate{InputCached: 200_000, InputUncached: 2_000_000, Output: 10_000_000}),
-		deployment("gpt-6-astra", Rate{InputCached: 1_000_000, InputUncached: 10_000_000, Output: 50_000_000}),
+		deployment("gpt-6.1-sol", "gpt-6.1-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}),
+		deployment("gpt-6-sol", "gpt-6-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 200_000, InputUncached: 2_000_000, Output: 10_000_000}),
+		deployment("gpt-6-astra", "gpt-6-astra-2026-10-09", priceSourceOpenAI, Rate{InputCached: 1_000_000, InputUncached: 10_000_000, Output: 50_000_000}),
 	}
-	names := []string{"GPT-6.1 Sol", "GPT-6 Sol", "GPT-6 Astra"}
+	names := []string{"GPT-6.2 Sol", "GPT-6.2 Astra", "GPT-6.1 Sol", "GPT-6 Sol", "GPT-6 Astra"}
 	models := make([]Model, len(deployments))
 	for i, d := range deployments {
 		models[i] = Model{ModelKey: d.RequestModelID, DisplayName: names[i], Capability: d.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{d.DeploymentKey}}

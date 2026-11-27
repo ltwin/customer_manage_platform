@@ -110,7 +110,7 @@
 
 ### 内置目录
 
-内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-2026-10-16`，GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，DeepSeek 保持单部署。DeepSeek 价格来源见
+内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-2026-11-27`，GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，DeepSeek 保持单部署。DeepSeek 价格来源见
 <https://api-docs.deepseek.com/quick_start/pricing>（2026-09-11 读取），三个模型：
 
 | model_key | 供应商模型 | 思考模式 | tool_choice | 图片输入 |
@@ -125,6 +125,8 @@ GPT-6 系列原有 AiCodeWith 部署经 AiCodeWith 中转（`vendor_key=aicodewi
 
 | model_key | 推理强度 | 输入 / 缓存 / 输出（USD 每百万） | 上下文 / 最大输出 |
 |---|---|---|---|
+| `gpt-6.2-sol` | medium | 2 / 0.1 / 10 | 1M / 128K |
+| `gpt-6.2-astra` | medium | 8 / 0.4 / 40 | 1M / 128K |
 | `gpt-6.1-sol` | medium | 2 / 0.1 / 10 | 1M / 128K |
 | `gpt-6-sol` | medium | 2 / 0.2 / 10 | 1M / 128K |
 | `gpt-6-astra` | medium | 10 / 1 / 50 | 1M / 128K |
@@ -170,15 +172,17 @@ AiCodeWith 的 Claude 渠道对智能体任务太慢（owner 2026-10-16），新
 依据登录后的 [Openai 官渠教程](https://www.krill-code.com/app/tutorial?channel=Openai+%E5%AE%98%E6%B8%A0&client=api-code)、同页 OpenCode 配置和[模型广场](https://www.krill-code.com/app/pricing)：
 
 - `vendor_key=krill-ai`，部署键为 `krill-ai/codex/<model_key>`，API Base URL 为 `https://api.kbsfdxc.net/backend-api/codex`；使用 Bearer 鉴权，凭证环境变量为 `KRILL_AI_API_KEY`。
-- 接入现有 `gpt-6.1-sol`、`gpt-6-sol`、`gpt-6-astra` 模型，同名发送；复用 Responses 适配器，POST `/backend-api/codex/responses`，medium 推理、`store:false`、加密推理回传。`reasoning_context` 是部署可选扩展，Krill 留空不发送，AiCodeWith 继续设置 `all_turns`。
+- 接入现有 `gpt-6.2-sol`、`gpt-6.2-astra`、`gpt-6.1-sol`、`gpt-6-sol`、`gpt-6-astra` 模型，同名发送；复用 Responses 适配器，POST `/backend-api/codex/responses`，medium 推理、`store:false`、加密推理回传。`reasoning_context` 是部署可选扩展，Krill 留空不发送，AiCodeWith 继续设置 `all_turns`。
 - 模型广场给出 1.05M 上下文、128K 输出，目录沿用保守的 1M/128K；教程 OpenCode 示例统一写 272K，不用该客户端示例覆盖模型广场的能力表。
 - 两个密钥都配置时，新请求优先 Krill；没有 Krill 密钥时继续使用 AiCodeWith。已冻结的 AiCodeWith 请求仍使用原部署。超时、429、5xx 按下述对话容灾策略重试和切换，每次单独记账。历史文本与工具结果保留，其他部署的加密推理不发给 Krill。
 - Krill 模型不设置平台共享并发/频率门禁；查询、取消能力暂不声明。
 
-平台费用继续采用**保守上界**，不是 Krill 钱包扣款镜像。登录价格表显示 Standard 渠道倍率 0.15，且钱包有单独的充值换算；平台不把折扣或钱包单位直接当 USD 结算。按未打折价格、Sol 的 >272K 长上下文档，以及非缓存输入可能包含的缓存写入上界记账：
+平台费用继续采用**保守上界**，不是 Krill 钱包扣款镜像。登录价格表显示 Standard 渠道倍率 0.15，且钱包有单独的充值换算；平台不把折扣或钱包单位直接当 USD 结算。按未打折价格、Sol 的 >272K 长上下文档，以及非缓存输入可能包含的缓存写入上界记账（`gpt-6.2-astra` 与 `gpt-6-astra` 一样按 ≤272K 30 分钟缓存写入 1.25× 上界记账，既匹配 256K 内置输入窗口，也保证默认 20 USD 月度额度可容纳首轮预留）：
 
 | model_key | 输入 / 缓存读取 / 输出（平台 USD 每百万 token） |
 |---|---|
+| `gpt-6.2-sol` | 5 / 0.4 / 15 |
+| `gpt-6.2-astra` | 10 / 0.8 / 40 |
 | `gpt-6.1-sol` | 5 / 0.4 / 15 |
 | `gpt-6-sol` | 5 / 0.8 / 15 |
 | `gpt-6-astra` | 12.5 / 2 / 50 |
@@ -197,6 +201,10 @@ KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -c
 ```
 
 实测 `TestLiveKrillModelsAndToolHistory` 全部通过：共 5 次请求，三个模型的非流式回答均返回匹配的模型 ID 和输入/输出用量；GPT-6.1 Sol 完成图片识别、流式工具调用及工具结果回传后的回答。主体耗时 85.83 秒，其中三个单轮回答分别为 56.49 / 11.87 / 5.46 秒。测试账号预算上限 1 USD，不代表实际消费 1 USD；未核对供应商钱包扣款。该用例允许模型不产生加密推理，因此不单独证明每轮均有非空加密推理回传。
+
+2026-11-27 接入 `gpt-6.2-sol`、`gpt-6.2-astra` 实测通过：
+- AiCodeWith：`TestLiveAICodeWithModelsAnswer`（`gpt-6.2-sol` 3.76s / in 35 out 33、`gpt-6.2-astra` 3.61s / in 35 out 39，同名返回且无注入提示词）、`TestLiveAICodeWithReasoningToolLoop`（`gpt-6.2-sol` 连续 3 轮加密推理跨轮交回与流式工具调用，16.06s）、`TestLiveAICodeWithSeesAnImage`（400 px 图片 in 243 token，2.12s）。
+- Krill AI：`TestLiveKrillModelsAndToolHistory`（5 个 GPT-6 模型单轮回答 + `gpt-6.2-sol` / `gpt-6.2-astra` 各自的识图与流式工具循环全部通过，总耗时 37.71s）。
 
 真实测试覆盖三个模型、图片与流式工具回合；仅有密钥不会触发，必须显式设置 `KRILL_AI_LIVE=1`。AiCodeWith 的真实测试固定选用其自身部署，不因 Krill 优先级而误测另一家。
 

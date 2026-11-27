@@ -30,10 +30,10 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(catalog.List()) != 8 || !slices.Contains(catalog.Vendors(), "krill-ai") {
+			if len(catalog.List()) != 10 || !slices.Contains(catalog.Vendors(), "krill-ai") {
 				t.Fatal("model identities or vendors changed")
 			}
-			for _, key := range []string{"gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"} {
+			for _, key := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"} {
 				model, err := catalog.Model(key)
 				if tc.vendor == "" {
 					if !errors.Is(err, llmgateway.ErrUnavailable) {
@@ -52,6 +52,26 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 					if err != nil || old.VendorKey != "aicodewith" || old.ReasoningContext != "all_turns" {
 						t.Fatalf("old request cannot resume: %+v %v", old, err)
 					}
+				}
+			}
+			// Every enabled built-in model must fit the default 20 USD monthly
+			// limit on creativeagent's first-turn reservation hold
+			// (256K * 4 bytes input ceiling + max output tokens).
+			const defaultMonthlyLimitMicros = 20_000_000
+			for _, entry := range catalog.List() {
+				if !entry.Available {
+					continue
+				}
+				model, err := catalog.Model(entry.ModelKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+				bound := model.Price.UpperBound()
+				hold := llmgateway.CostMicros(int64(model.InputWindowTokens()*4), bound.InputUncached) +
+					llmgateway.CostMicros(int64(model.Capability.MaxOutputTokens), bound.Output)
+				if hold > defaultMonthlyLimitMicros {
+					t.Fatalf("%s (%s) first-turn hold %d exceeds default monthly limit %d",
+						entry.ModelKey, model.DeploymentKey, hold, defaultMonthlyLimitMicros)
 				}
 			}
 		})

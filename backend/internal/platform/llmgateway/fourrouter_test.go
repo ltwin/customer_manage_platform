@@ -26,7 +26,7 @@ func TestFourRouterLeadsTheClaudeRoutes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(catalog.List()) != 8 || !slices.Contains(catalog.Vendors(), "fourrouter") {
+			if len(catalog.List()) != 10 || !slices.Contains(catalog.Vendors(), "fourrouter") {
 				t.Fatal("model identities or vendors changed")
 			}
 			for _, key := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
