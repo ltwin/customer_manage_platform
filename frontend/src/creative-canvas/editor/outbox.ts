@@ -392,8 +392,15 @@ export function projectCanvas(canvas: Canvas, intents: Intent[]): Canvas {
               prompt: null,
               capabilities: {
                 actions: defaultActions[action.type_key] ?? [],
-                prompt_mode:
-                  action.type_key === 'core.scene' ? 'unavailable' : 'draft',
+                prompt_mode: [
+                  'core.text',
+                  'core.link',
+                  'core.image',
+                  'core.video',
+                  'core.audio',
+                ].includes(action.type_key)
+                  ? 'draft'
+                  : 'unavailable',
                 disabled_reason: null,
               },
               placement_revision: '1',

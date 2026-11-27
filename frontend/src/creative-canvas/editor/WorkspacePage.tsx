@@ -113,7 +113,7 @@ import UploadTray from './UploadTray.tsx'
 import MediaPreview from './MediaPreview.tsx'
 import { ViewerImageCache } from '../viewer/imageCache.ts'
 import { getAuthSnapshot, subscribeAuth } from '../../auth/session.ts'
-import { promptFromNode } from './generation.ts'
+import { promptFromNode, supportsPromptPanel } from './generation.ts'
 import { mentionToken } from './promptReferences.ts'
 import { downloadMedia } from './MediaView.tsx'
 import {
@@ -1868,12 +1868,12 @@ function Workspace({ account }: { account: string }) {
                   }
                   onMove={(n, x, y) => moveSelection([{ node: n, x, y }])}
                 />
-                {/* 只在单选节点时出现（PRD GN-01）：多选时不显示，避免误以为只对焦点节点生成。 */}
+                {/* 只在单选支持提示词的节点时出现：多选、文字编辑中、分组、角色卡、场景等不显示。 */}
                 {node &&
                   queue &&
                   !inlineEditing &&
                   selection.length <= 1 &&
-                  node.capabilities.prompt_mode !== 'unavailable' && (
+                  supportsPromptPanel(node) && (
                     <NodeGenerationPanel
                       key={`${canvasID}:${node.id}`}
                       canvas={view}
@@ -1892,6 +1892,7 @@ function Workspace({ account }: { account: string }) {
                         )
                       }
                       refresh={() => refreshCanvas.current()}
+                      onPromptSaved={() => setConfirmedCanvas(canvasID)}
                       onPickReferences={() =>
                         openLibraryTask({
                           kind: 'pick',

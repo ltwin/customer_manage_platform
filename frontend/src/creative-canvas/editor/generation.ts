@@ -11,6 +11,61 @@ export type Versions = components['schemas']['CreativeNodeVersionPage']
 export type Execution = components['schemas']['CreativeNodeExecution']
 export type InputSource = components['schemas']['CreativeInputSource']
 
+/**
+ * 节点是否展示下方提示词生成面板。
+ * 组节点仅作布局容器，以及 prompt_mode 为 unavailable / scope 的节点都不弹出。
+ */
+export function supportsPromptPanel(node: CanvasNode): boolean {
+  return (
+    node.metadata.type_key !== 'core.group' &&
+    node.capabilities.prompt_mode !== 'unavailable' &&
+    node.capabilities.prompt_mode !== 'scope'
+  )
+}
+
+function stableParameters(value: Record<string, unknown>): string {
+  return JSON.stringify(
+    Object.keys(value)
+      .sort()
+      .map((k) => [k, value[k]]),
+  )
+}
+
+function normalizedReferences(
+  refs: readonly {
+    source_node_id?: string | null
+    content_revision_id?: string | null
+  }[],
+) {
+  return refs.map((r) => ({
+    source_node_id: r.source_node_id ?? null,
+    content_revision_id: r.content_revision_id ?? null,
+  }))
+}
+
+/** 当前草稿是否与服务端已保存的 prompt 存在差异，需要自动同步。 */
+export function isPromptDraftDirty(
+  node: Pick<CanvasNode, 'prompt'>,
+  prompt: Pick<Prompt, 'text' | 'model_key' | 'parameters' | 'references'>,
+): boolean {
+  const saved = node.prompt
+  if (!saved) {
+    return (
+      prompt.text !== '' ||
+      prompt.model_key !== '' ||
+      Object.keys(prompt.parameters).length > 0 ||
+      prompt.references.length > 0
+    )
+  }
+  return (
+    prompt.text !== saved.text ||
+    prompt.model_key !== saved.model_key ||
+    stableParameters(prompt.parameters) !== stableParameters(saved.parameters) ||
+    JSON.stringify(normalizedReferences(prompt.references)) !==
+      JSON.stringify(normalizedReferences(saved.references))
+  )
+}
+
 export function promptFromNode(canvas: Canvas, node: CanvasNode): Prompt {
   return {
     type: 'save_prompt',

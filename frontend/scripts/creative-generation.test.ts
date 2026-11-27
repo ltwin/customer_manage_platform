@@ -2,8 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   assertGenerationSnapshot,
+  isPromptDraftDirty,
   parameterValue,
   promptFromNode,
+  supportsPromptPanel,
 } from '../src/creative-canvas/editor/generation.ts'
 import type { Canvas, CanvasNode } from '../src/creative-canvas/editor/api.ts'
 
@@ -157,4 +159,72 @@ test('明确的生成配置冲突可解除队列，失联后的原操作仍保�
       await q.dismissRejected()
       assert.equal(q.value.job, null)
     }
+})
+
+test('组节点与不可写提示词的节点不弹出生成面板', () => {
+  const base = fixture().nodes[0]!
+  const nodeWith = (type_key: string, prompt_mode: string): CanvasNode => ({
+    ...base,
+    metadata: { ...base.metadata, type_key },
+    capabilities: { ...base.capabilities, prompt_mode },
+  })
+  for (const type of [
+    'core.text',
+    'core.link',
+    'core.image',
+    'core.video',
+    'core.audio',
+  ]) {
+    assert.equal(supportsPromptPanel(nodeWith(type, 'draft')), true, type)
+  }
+  for (const mode of ['scope', 'draft', 'unavailable']) {
+    assert.equal(
+      supportsPromptPanel(nodeWith('core.group', mode)),
+      false,
+      `core.group:${mode}`,
+    )
+  }
+  assert.equal(
+    supportsPromptPanel(nodeWith('core.character', 'unavailable')),
+    false,
+  )
+  assert.equal(
+    supportsPromptPanel(nodeWith('core.scene', 'unavailable')),
+    false,
+  )
+})
+
+test('提示词草稿仅在相对服务端发生实质变更时触发自动保存', () => {
+  const c = fixture()
+  const n = c.nodes[0]!
+  const empty = promptFromNode(c, n)
+  assert.equal(isPromptDraftDirty(n, empty), false)
+  assert.equal(isPromptDraftDirty(n, { ...empty, text: '逆光人像' }), true)
+  assert.equal(isPromptDraftDirty(n, { ...empty, model_key: 'm' }), true)
+  assert.equal(
+    isPromptDraftDirty(n, { ...empty, parameters: { count: 2 } }),
+    true,
+  )
+  n.prompt = {
+    draft_id: 'd',
+    draft_revision: '1',
+    action_key: 'gateway.generation',
+    model_key: 'm',
+    text: '逆光人像',
+    parameters: { count: 2, quality: 'high' },
+    references: [],
+  }
+  const same = promptFromNode(c, n)
+  assert.equal(
+    isPromptDraftDirty(n, {
+      ...same,
+      parameters: { quality: 'high', count: 2 },
+    }),
+    false,
+  )
+  assert.equal(isPromptDraftDirty(n, { ...same, text: '窗边柔光' }), true)
+  assert.equal(
+    isPromptDraftDirty(n, { ...same, parameters: { count: 3, quality: 'high' } }),
+    true,
+  )
 })

@@ -17,6 +17,7 @@ import {
   generationReadSet,
   imageParameterKeys,
   imageSummary,
+  isPromptDraftDirty,
   parameterValue,
   selectedOption,
   promptFromNode,
@@ -39,7 +40,6 @@ import {
   History,
   Image as ImageIcon,
   LoaderCircle,
-  Save,
   SlidersHorizontal,
   Type,
   X,
@@ -66,6 +66,7 @@ type Props = {
   dragging: boolean
   assets: api.Asset[]
   refresh: () => Promise<void>
+  onPromptSaved?: () => void
   onPickReferences: () => void
   onDisconnect: (edgeID: string) => void
   referenceRequest: { seq: number; targetID: string; ids: string[] } | null
@@ -101,6 +102,7 @@ export default function NodeGenerationPanel({
   dragging,
   assets,
   refresh,
+  onPromptSaved,
   onPickReferences,
   onDisconnect,
   referenceRequest,
@@ -158,12 +160,17 @@ export default function NodeGenerationPanel({
   const [optionsPlace, setOptionsPlace] = useState<CSSProperties>()
   const mounted = useRef(true)
   const busyRef = useRef(false)
+  const autoSaveFlight = useRef<Promise<string | null> | null>(null)
+  const failedSignature = useRef<string | null>(null)
+  const lastSaved = useRef<{ revision: string; signature: string } | null>(null)
   const path = `/canvases/${encodeURIComponent(canvas.id)}`
   const nodePath = `${path}/nodes/${encodeURIComponent(node.id)}`
   const executionID =
     node.status.active_execution_id ?? node.status.latest_execution_id
   const latestRefresh = useRef(refresh)
   latestRefresh.current = refresh
+  const latestOnPromptSaved = useRef(onPromptSaved)
+  latestOnPromptSaved.current = onPromptSaved
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -259,6 +266,7 @@ export default function NodeGenerationPanel({
   )
 
   function edit(next: Prompt) {
+    failedSignature.current = null
     void queue
       .update({
         ...queue.value,
@@ -274,25 +282,153 @@ export default function NodeGenerationPanel({
       })
       .catch((e: unknown) => setError(errorMessage(e)))
   }
-  const locked = disabled || busy || queue.busy || !!queue.value.job
+  const conflict =
+    !!local &&
+    local.expected_draft_revision !== (node.prompt?.draft_revision ?? null)
+  // 后台自动保存期间不禁用输入框，避免打断输入与焦点；仅在外部只读/未确认队列/显式动作时锁定编辑。
+  const editDisabled = disabled || busy || !!queue.value.job
+  const locked = editDisabled || queue.busy
+  const dirty = isPromptDraftDirty(node, prompt)
+  const promptSignature = JSON.stringify([
+    prompt.expected_draft_revision,
+    prompt.text,
+    prompt.model_key,
+    prompt.parameters,
+    prompt.references,
+  ])
+  const persistPrompt = async (
+    snapshot: Prompt,
+    { refreshAfter = true }: { refreshAfter?: boolean } = {},
+  ): Promise<string> => {
+    const sentRevision = snapshot.expected_draft_revision
+    const signature = JSON.stringify([
+      snapshot.expected_draft_revision,
+      snapshot.text,
+      snapshot.model_key,
+      snapshot.parameters,
+      snapshot.references,
+    ])
+    const result = await queue.enqueue(`${path}/commands`, snapshot, key)
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      !('draft_revision' in result) ||
+      typeof result.draft_revision !== 'string'
+    )
+      throw new Error('草稿保存结果待确认，请重新读取')
+    const savedRevision = result.draft_revision
+    lastSaved.current = { revision: savedRevision, signature }
+    // 自动保存期间如果继续输入了新内容，队列会保留更新后的草稿；推进其保存基线避免误判冲突。
+    const pending = queue.value.drafts[key]
+    if (
+      pending?.prompt &&
+      pending.prompt.expected_draft_revision === sentRevision
+    ) {
+      await queue.update({
+        ...queue.value,
+        drafts: {
+          ...queue.value.drafts,
+          [key]: {
+            ...pending,
+            prompt: {
+              ...pending.prompt,
+              expected_draft_revision: savedRevision,
+            },
+          },
+        },
+      })
+    }
+    if (refreshAfter) await latestRefresh.current()
+    latestOnPromptSaved.current?.()
+    return savedRevision
+  }
+  const latestAutoSave = useRef({
+    prompt,
+    dirty,
+    signature: promptSignature,
+    blocked: editDisabled || conflict,
+    persist: persistPrompt,
+    canvasID: canvas.id,
+  })
+  latestAutoSave.current = {
+    prompt,
+    dirty,
+    signature: promptSignature,
+    blocked: editDisabled || conflict,
+    persist: persistPrompt,
+    canvasID: canvas.id,
+  }
+  const triggerAutoSave = () => {
+    const current = latestAutoSave.current
+    if (
+      !current.dirty ||
+      current.blocked ||
+      busyRef.current ||
+      autoSaveFlight.current ||
+      queue.busy ||
+      !!queue.value.job ||
+      failedSignature.current === current.signature ||
+      queue.outbox.some(
+        (i) => i.canvasID === current.canvasID && i.state !== 'confirmed',
+      )
+    )
+      return
+    const run = current
+      .persist(current.prompt)
+      .then((rev) => {
+        if (mounted.current) setError('')
+        return rev
+      })
+      .catch((e: unknown) => {
+        failedSignature.current = current.signature
+        if (mounted.current) setError(errorMessage(e))
+        return null
+      })
+      .finally(() => {
+        if (autoSaveFlight.current === run) autoSaveFlight.current = null
+      })
+    autoSaveFlight.current = run
+  }
+  const triggerAutoSaveRef = useRef(triggerAutoSave)
+  triggerAutoSaveRef.current = triggerAutoSave
+  // 停止输入 600ms 后自动同步到服务端，无需手动点保存。
+  useEffect(() => {
+    if (
+      !dirty ||
+      editDisabled ||
+      conflict ||
+      queue.busy ||
+      failedSignature.current === promptSignature
+    )
+      return
+    const timer = setTimeout(() => triggerAutoSaveRef.current(), 600)
+    return () => clearTimeout(timer)
+  }, [dirty, editDisabled, conflict, queue.busy, promptSignature])
+  // 切换选中节点或关闭面板时，把尚未落盘的草稿立即冲刷到服务端。
+  useEffect(
+    () => () => {
+      triggerAutoSaveRef.current()
+    },
+    [],
+  )
   // 新建节点在服务端确认前是锁定的；请求一直保留，解锁后再把焦点交给输入框。
   useEffect(() => {
     if (
       !focusRequest ||
       focusRequest.generate ||
       focusRequest.nodeID !== node.id ||
-      locked
+      editDisabled
     )
       return
     editor.current?.focus()
     onFocused()
-  }, [focusRequest, node.id, locked, onFocused])
+  }, [focusRequest, node.id, editDisabled, onFocused])
   useEffect(() => {
     if (
       !referenceRequest ||
       referenceRequest.targetID !== node.id ||
       referenceRequest.seq === insertedRequest.current ||
-      locked ||
+      editDisabled ||
       !referenceRequest.ids.every((id) =>
         connected.some((r) => r.sourceID === id),
       )
@@ -305,18 +441,19 @@ export default function NodeGenerationPanel({
     onReferencesInserted()
   }, [
     referenceRequest,
-    locked,
+    editDisabled,
     connected,
     prompt.text,
     node.id,
     onReferencesInserted,
   ])
   async function act(work: () => Promise<void>) {
-    if (locked || busyRef.current) return
+    if (editDisabled || busyRef.current) return
     busyRef.current = true
     setBusy(true)
     setError('')
     try {
+      if (autoSaveFlight.current) await autoSaveFlight.current
       await work()
       if (mounted.current) {
         await latestRefresh.current()
@@ -330,17 +467,24 @@ export default function NodeGenerationPanel({
     }
   }
   async function save() {
-    if (!local && node.prompt && prompt.text === node.prompt.text)
+    if (autoSaveFlight.current) await autoSaveFlight.current
+    const live = queue.value.drafts[key]?.prompt
+    if (live) {
+      return persistPrompt(
+        {
+          ...live,
+          text: cleanMentions(live.text, allowed),
+          expected_topology_revision: canvas.topology_revision,
+          read_set: graphReadSet(canvas),
+        },
+        { refreshAfter: false },
+      )
+    }
+    if (lastSaved.current?.signature === promptSignature)
+      return lastSaved.current.revision
+    if (node.prompt && !isPromptDraftDirty(node, prompt))
       return node.prompt.draft_revision
-    const result = await queue.enqueue(`${path}/commands`, prompt, key)
-    if (
-      !result ||
-      typeof result !== 'object' ||
-      !('draft_revision' in result) ||
-      typeof result.draft_revision !== 'string'
-    )
-      throw new Error('草稿保存结果待确认，请重新读取')
-    return result.draft_revision
+    return persistPrompt(prompt, { refreshAfter: false })
   }
   async function generate() {
     const savedRevision = await save()
@@ -382,9 +526,6 @@ export default function NodeGenerationPanel({
     }
     await queue.enqueue(`${path}/commands`, value)
   }
-  const conflict =
-    !!local &&
-    local.expected_draft_revision !== (node.prompt?.draft_revision ?? null)
   const models = modelsForNode(catalog, node)
   const model = models.find((m) => m.key === prompt.model_key)
   // 目录不再按节点清空，节点版本、归档等原因要显式挡住生成键。
@@ -401,7 +542,7 @@ export default function NodeGenerationPanel({
       : node.status.generation_state
   const failure = generationFailure(node.status)
   const canGenerate =
-    !locked &&
+    !editDisabled &&
     !conflict &&
     !unsupported &&
     !unavailable &&
@@ -416,7 +557,7 @@ export default function NodeGenerationPanel({
     if (
       !focusRequest?.generate ||
       focusRequest.nodeID !== node.id ||
-      locked ||
+      editDisabled ||
       (!catalog && !catalogError)
     )
       return
@@ -540,6 +681,7 @@ export default function NodeGenerationPanel({
           {error || readError || catalogError}{' '}
           <button
             onClick={() => {
+              failedSignature.current = null
               if (catalogError) refreshGenerationCatalog()
               setReload((n) => n + 1)
             }}
@@ -551,11 +693,7 @@ export default function NodeGenerationPanel({
       {tab === 'prompt' ? (
         <>
           {unsupported && (
-            <p>
-              {node.metadata.type_key === 'core.group'
-                ? '组任务将在 Agent 工具接入后开放，当前可保存任务描述。'
-                : '此类型暂未开放生成，当前可保存提示词。'}
-            </p>
+            <p>此类型暂未开放生成，当前可保存提示词。</p>
           )}
           <div
             className="cc-generation-refs"
@@ -583,7 +721,7 @@ export default function NodeGenerationPanel({
                       revision !== r.revisionID,
                   )
                 }
-                disabled={locked}
+                disabled={editDisabled}
                 onMention={
                   (r.connected || r.draftIndex !== undefined) && r.sourceID
                     ? () => editor.current?.insertReferences([r.sourceID!])
@@ -607,7 +745,7 @@ export default function NodeGenerationPanel({
             <button
               type="button"
               className="cc-generation-ref-add"
-              disabled={locked}
+              disabled={editDisabled}
               aria-label="引用参考"
               title="引用已连接的参考"
               onMouseDown={(e) => e.preventDefault()}
@@ -621,7 +759,7 @@ export default function NodeGenerationPanel({
             text={prompt.text}
             references={connected}
             thumbnails={thumbnails}
-            disabled={locked}
+            disabled={editDisabled}
             onChange={(text) => edit({ ...prompt, text })}
             onGenerate={() => {
               if (canGenerate && !node.status.active_execution_id)
@@ -633,7 +771,7 @@ export default function NodeGenerationPanel({
             <p role="alert">
               提示词或参考关系已变化。本机草稿已保留，请核对后处理。
               <button
-                disabled={locked}
+                disabled={editDisabled}
                 onClick={() =>
                   edit({
                     ...prompt,
@@ -660,7 +798,7 @@ export default function NodeGenerationPanel({
               options={modelOptions}
               minWidth={300}
               empty={catalog ? '暂无可用模型' : '正在读取模型目录…'}
-              disabled={locked || unsupported}
+              disabled={editDisabled || unsupported}
               onChange={(key) =>
                 edit({ ...prompt, model_key: key, parameters: {} })
               }
@@ -674,7 +812,7 @@ export default function NodeGenerationPanel({
                   aria-label="生成参数"
                   aria-expanded={optionsOpen}
                   aria-controls="cc-generation-parameters"
-                  disabled={locked}
+                  disabled={editDisabled}
                   onClick={() => {
                     setOptionsPlace(placeOptions(optionsButton.current))
                     setOptionsOpen(!optionsOpen)
@@ -713,7 +851,7 @@ export default function NodeGenerationPanel({
                       <ImageParameters
                         fields={imageFields}
                         values={prompt.parameters}
-                        disabled={locked}
+                        disabled={editDisabled}
                         onError={setError}
                         onChange={(key, value) => {
                           edit({
@@ -737,7 +875,7 @@ export default function NodeGenerationPanel({
                           <Picker
                             className="cc-generation-select"
                             label={field.label}
-                            disabled={locked}
+                            disabled={editDisabled}
                             value={String(prompt.parameters[field.key] ?? '')}
                             options={[
                               { value: '', label: '使用模型默认值' },
@@ -763,7 +901,7 @@ export default function NodeGenerationPanel({
                           {field.required && ' *'}
                           <input
                             aria-label={field.label}
-                            disabled={locked}
+                            disabled={editDisabled}
                             type={field.type === 'string' ? 'text' : 'number'}
                             step={field.type === 'integer' ? 1 : 'any'}
                             value={String(prompt.parameters[field.key] ?? '')}
@@ -778,19 +916,6 @@ export default function NodeGenerationPanel({
               </div>
             )}
             <span className="cc-generation-grow" />
-            <button
-              className="cc-generation-save"
-              aria-label="保存草稿"
-              title="保存草稿"
-              disabled={locked || conflict}
-              onClick={() =>
-                void act(async () => {
-                  await save()
-                })
-              }
-            >
-              <Save size={15} />
-            </button>
             {node.status.active_execution_id ? (
               // 生成一经受理就会跑完并计费，不提供停止（owner 2026-10-09）。
               <button
@@ -812,13 +937,6 @@ export default function NodeGenerationPanel({
                 <ArrowUp size={18} />
               </button>
             )}
-            <span className="cc-generation-draft" role="status">
-              {local
-                ? '本机草稿待保存'
-                : node.prompt
-                  ? '草稿已保存'
-                  : '尚无草稿'}
-            </span>
           </footer>
         </>
       ) : (

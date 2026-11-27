@@ -147,8 +147,8 @@ try {
     at('group')
     await page.mouse.click(blank.x, blank.y)
     await header('g').click()
-    // PRD §11.3 #8：组按 CAN-09 显示组范围任务描述。
-    await panel().getByText('组任务将在 Agent 工具接入后开放', { exact: false }).waitFor()
+    // 组节点只是布局容器，选中时不弹出提示词面板。
+    assert.equal(await shown(), false, 'hidden for a selected group')
     at('edge')
     await page.mouse.click(blank.x, blank.y)
     const mid = await page.locator('.react-flow__edge[data-id="e1"] .react-flow__edge-path').evaluate((p) => { const t = p.getPointAtLength(p.getTotalLength() / 2); const s = new DOMPoint(t.x, t.y).matrixTransform(p.getScreenCTM()); return { x: s.x, y: s.y } })
@@ -220,10 +220,12 @@ try {
       return { refs: pick('.cc-generation-refs'), prompt: pick('[aria-label="提示词"]'), footer: pick('footer') }
     })
     assert.ok(order.refs >= 0 && order.refs < order.prompt && order.prompt < order.footer, `refs → prompt → footer (${JSON.stringify(order)})`)
-    // 比例/数量 chip 与点数由 V6-021/022 交付；本条只验底栏以模型开头、生成键结尾。
+    // 比例/数量 chip 与点数由 V6-021/022 交付；本条只验底栏以模型开头、生成键结尾，且不展示手动保存按钮或草稿状态文案。
     const foot = await panel().locator('footer').evaluate((f) => [...f.querySelectorAll('select,button')].filter((x) => x.offsetParent).map((x) => x.getAttribute('aria-label')))
     assert.equal(foot[0], '生成模型', `footer starts with the model (got ${foot.join(', ')})`)
     assert.equal(foot.at(-1), '生成新版本', `footer ends with the send button (got ${foot.join(', ')})`)
+    assert.equal(foot.includes('保存草稿'), false, 'no manual save draft button')
+    assert.equal(await panel().locator('footer').textContent().then((t) => t.includes('尚无草稿')), false, 'no empty draft status text')
     const send = await panel().getByRole('button', { name: '生成新版本', exact: true }).evaluate((b) => getComputedStyle(b).borderRadius)
     assert.equal(send, '50%', 'round send button')
   })
@@ -242,7 +244,7 @@ try {
     assert.equal(await node('img').evaluate((el) => el.classList.contains('selected')), true, 'clicking footer controls keeps the selection')
   })
 
-  // AC-05 草稿按节点保存：切换、刷新、重开后仍在；保存草稿不改变当前作品。
+  // AC-05 草稿按节点自动保存：切换、刷新、重开后仍在；保存草稿不改变当前作品。
   await record('AC-05', async () => {
     await header('img').click()
     await editor().fill('图片一：逆光人像')
@@ -251,10 +253,20 @@ try {
     at('switch back')
     await header('img').click()
     await page.waitForFunction(() => document.querySelector('.cc-generation [aria-label="提示词"]')?.innerText === '图片一：逆光人像')
-    at('save')
-    await panel().getByRole('button', { name: '保存草稿', exact: true }).click()
-    await page.waitForFunction(() => document.querySelector('.cc-generation footer')?.textContent.includes('草稿已保存'))
+    at('auto save')
+    for (let i = 0; i < 40; i++) {
+      if (
+        canvas.nodes.find((n) => n.id === 'img')?.prompt?.text === '图片一：逆光人像' &&
+        canvas.nodes.find((n) => n.id === 'img2')?.prompt?.text === '图片二：窗边柔光'
+      ) {
+        const state = await page.evaluate(() => document.querySelector('.cc-save-state')?.getAttribute('data-state') ?? '')
+        if (state === 'saved') break
+      }
+      await page.waitForTimeout(100)
+    }
     const img = canvas.nodes.find((n) => n.id === 'img')
+    assert.equal(img.prompt?.text, '图片一：逆光人像', 'img prompt auto-saved to server')
+    assert.equal(canvas.nodes.find((n) => n.id === 'img2')?.prompt?.text, '图片二：窗边柔光', 'img2 prompt auto-saved to server')
     assert.equal(img.data.content_revision_id, null, 'saving a draft does not change the current work')
     assert.equal(img.status.content_state, 'empty')
     at('reload')

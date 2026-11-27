@@ -160,8 +160,8 @@ try{
  assert.equal(await panel.getByRole('button',{name:'生成参数',exact:true}).getAttribute('aria-expanded'),'false')
  const promptBounds=await panel.boundingBox()
  assert(promptBounds.y+promptBounds.height<=page.viewportSize().height,'prompt extends below viewport')
- await panel.getByRole('button',{name:'保存草稿',exact:true}).click()
- await page.waitForFunction(()=>document.querySelector('.cc-generation footer')?.textContent.includes('草稿已保存'))
+ const waitPrompt=async(index,pred)=>{for(let i=0;i<50;i++){if(pred(canvas.nodes[index].prompt)){const state=await page.evaluate(()=>document.querySelector('.cc-save-state')?.getAttribute('data-state')??'');if(state==='saved')return}await page.waitForTimeout(100)}throw new Error(`prompt[${index}] did not auto-save: ${JSON.stringify(canvas.nodes[index].prompt)}`)}
+ await waitPrompt(0,(p)=>p?.parameters?.count===2)
  assert.equal(canvas.nodes[0].prompt.parameters.count,2)
  await page.reload()
  await page.locator('.react-flow__node[data-id="first"]').click({position:{x:40,y:30}})
@@ -243,8 +243,7 @@ try{
 
  await panel.getByLabel('参考：first',{exact:true}).click()
  assert.equal(await mentionEditor.locator('[data-ref="first"]').count(),1)
- await panel.getByRole('button',{name:'保存草稿',exact:true}).click()
- await page.waitForFunction(()=>document.querySelector('.cc-generation footer')?.textContent.includes('草稿已保存'))
+ await waitPrompt(1,(p)=>/@\[first\]/.test(p?.text??''))
  assert.match(canvas.nodes[1].prompt.text,/@\[first\]/)
  await page.reload()
  await page.locator('.react-flow__node[data-id="second"]').click({position:{x:60,y:30}})
@@ -255,7 +254,7 @@ try{
  await mentionEditor.press('Space')
  await mentionEditor.press('@')
  await mentionEditor.press('z')
- await page.getByText('没有匹配的参考',{exact:true}).waitFor()
+ await page.getByText('没有匹配的节点',{exact:true}).waitFor()
  await mentionEditor.press('Enter')
  assert.equal(generationPosts,1)
  await mentionEditor.press('Escape')
@@ -268,8 +267,7 @@ try{
  await page.getByRole('button',{name:'收起资产库',exact:true}).click()
  await panel.getByRole('button',{name:'移除参考：first',exact:true}).click()
  await page.waitForFunction(()=>!document.querySelector('.cc-prompt-editor [data-ref="first"]'))
- await panel.getByRole('button',{name:'保存草稿',exact:true}).click()
- await page.waitForFunction(()=>document.querySelector('.cc-generation footer')?.textContent.includes('草稿已保存'))
+ await waitPrompt(1,(p)=>!(p?.text??'').includes('@[first]'))
  assert(!canvas.nodes[1].prompt.text.includes('@[first]'),'disconnect clears dangling mention before save')
  // 模型被撤下、页面一直在前台：提交被拒后重读目录，草稿里的模型显示不可用，不自动重新提交。
  withdrawn=true
@@ -291,7 +289,8 @@ try{
  await page.locator('.react-flow__node[data-id="first"]').click()
  await panel.getByText('尚未配置生成模型',{exact:true}).waitFor()
  assert(await panel.getByRole('button',{name:'生成新版本',exact:true}).isDisabled())
- assert(!await panel.getByRole('button',{name:'保存草稿',exact:true}).isDisabled())
+ assert.equal(await panel.getByRole('button',{name:'保存草稿',exact:true}).count(),0)
+ assert.equal(await panel.getByLabel('提示词',{exact:true}).getAttribute('contenteditable'),'true')
  // Hide the input overlay during a physical node drag, then restore it on release.
  await page.setViewportSize({width:1600,height:1000})
  const moving=await page.locator('.react-flow__node[data-id="first"]').boundingBox()

@@ -166,7 +166,7 @@ export function structuralPreview(
       data_revision: '1',
       capabilities: {
         actions: ['move', 'rename', 'duplicate', 'remove', 'ungroup'],
-        prompt_mode: 'draft',
+        prompt_mode: 'unavailable',
         disabled_reason: null,
       },
     }
