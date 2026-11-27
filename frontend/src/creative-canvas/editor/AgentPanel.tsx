@@ -37,8 +37,10 @@ import {
   pendingAgentChain,
   performAgentChain,
   recalledModel,
+  recalledReasoningEffort,
   reloadDraft,
   replacePendingChain,
+  resolveReasoningEffort,
   stepBody,
   untitledConversation as untitled,
   type AgentDraft,
@@ -86,7 +88,11 @@ import LibraryPicker from '../assets/LibraryPicker.tsx'
 import { useThumbnails } from './MediaView.tsx'
 import { EgressSettings, useEgressConsent } from './EgressNotice.tsx'
 import { forgetConsent, isConsentRefusal } from './egressConsent.ts'
-import { agentModelOptions, defaultAgentModel } from './agentOptions.tsx'
+import {
+  agentEffortOptions,
+  agentModelOptions,
+  defaultAgentModel,
+} from './agentOptions.tsx'
 import { SkillPanel, SkillTag, SlashMenu } from './AgentSkills.tsx'
 import { useSlashMenu } from './useSlashMenu.ts'
 import { RunTurn, TurnLoading, UserMessage } from './AgentBlocks.tsx'
@@ -359,6 +365,7 @@ function AgentConversation({
     usage: ContextUsage | null
   } | null>(null)
   const [model, setModel] = useState('')
+  const [reasoningEffort, setReasoningEffort] = useState('')
   const [skill, setSkill] = useState('')
   const [draft, setDraft] = useState('')
   const [materials, setMaterials] = useState<AgentMaterial[]>([])
@@ -618,8 +625,10 @@ function AgentConversation({
 
   function restoreDraft(value?: AgentDraft) {
     if (!value) return
+    if (value.conversation) recalled.current = value.conversation
     setConversation(value.conversation)
     setModel(value.model)
+    setReasoningEffort(value.reasoningEffort ?? '')
     setSkill(value.skill)
     setMaterials(value.materials ?? [])
     setSceneRefs((old) => ({ ...old, ...value.scenes }))
@@ -813,7 +822,11 @@ function AgentConversation({
     recalled.current = conversation
     if (pendingRef.current?.draft?.conversation === conversation) return
     const key = recalledModel(runs, conversation, catalog.models)
-    if (key) setModel(key)
+    if (key) {
+      setModel(key)
+      const target = catalog.models.find((item) => item.model_key === key)
+      setReasoningEffort(recalledReasoningEffort(runs, conversation, target))
+    }
   }, [catalog, conversation, runs])
   // A run that moved on (finished, started waiting) changes what the lists hold.
   const moved = runs.some(
@@ -1078,14 +1091,25 @@ function AgentConversation({
       return
     }
     if (!chosenModel?.available) return
+    const effectiveEffort = resolveReasoningEffort(chosenModel, reasoningEffort)
     const chain: PendingAgentChain = {
       steps: messageSteps(conversation, {
         model,
+        ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
         segments: [commandSegment(value)],
       }),
       ...(keepDraft
         ? {}
-        : { draft: { conversation, model, skill, text: draft, materials: [] } }),
+        : {
+            draft: {
+              conversation,
+              model,
+              ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
+              skill,
+              text: draft,
+              materials: [],
+            },
+          }),
     }
     void notice.confirm(() => keepForReload(chain.draft)).then((ok) => {
       if (!ok) return
@@ -1112,9 +1136,11 @@ function AgentConversation({
     }
     if ((!draft.trim() && !uploaded.length) || locked || attachments.uploading || attachments.failed) return
     if (unsupportedImage || referenceLimit) return
-    const saved = {
+    const effectiveEffort = resolveReasoningEffort(chosenModel, reasoningEffort)
+    const saved: AgentDraft = {
       conversation,
       model,
+      ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
       skill,
       text: [revisionText(draft, references), ...uploaded.filter((item) => !mentioned.some((m) => m.id === item.id)).map((item) => `@[${item.id}]`)].filter(Boolean).join(' '),
       materials: referenced,
@@ -1171,6 +1197,7 @@ function AgentConversation({
     )
     const send: QueuedMessage['send'] = {
       model,
+      ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
       segments,
       scene: openScene,
     }
@@ -1502,6 +1529,18 @@ function AgentConversation({
     setRefresh((value) => value + 1)
   }
   const modelOptions = agentModelOptions(catalog)
+  const effortOptions = agentEffortOptions(chosenModel)
+  const effectiveEffort = resolveReasoningEffort(chosenModel, reasoningEffort)
+  function chooseModel(next: string) {
+    if (conversation) recalled.current = conversation
+    setModel(next)
+    const target = catalog?.models.find((item) => item.model_key === next)
+    setReasoningEffort((old) => resolveReasoningEffort(target, old))
+  }
+  function chooseReasoningEffort(next: string) {
+    if (conversation) recalled.current = conversation
+    setReasoningEffort(next)
+  }
   const skills = builtinSkills(catalog?.skills ?? [])
   const selectedSkill = catalog?.skills.find(
     (item) => item.skill_version_id === skill,
@@ -2110,8 +2149,20 @@ function AgentConversation({
                       options={modelOptions}
                       minWidth={240}
                       disabled={locked}
-                      onChange={setModel}
+                      onChange={chooseModel}
                     />
+                    {effortOptions.length > 0 && (
+                      <Picker
+                        className="cc-agent-effort"
+                        label="思考强度"
+                        align="end"
+                        value={effectiveEffort}
+                        options={effortOptions}
+                        minWidth={210}
+                        disabled={locked}
+                        onChange={chooseReasoningEffort}
+                      />
+                    )}
                   </>
                 )}
               </div>

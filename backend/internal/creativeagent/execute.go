@@ -66,15 +66,17 @@ type runTask struct {
 // claim is one worker's proof that it owns a run right now: the epoch and token
 // every later effect is checked against, plus the facts the turn needs.
 type claim struct {
-	RunID          string
-	ConversationID string
-	Epoch          int64
-	Token          string
-	ConsentID      string
-	Model          llmgateway.ModelConfig
-	Skill          *creativeskill.Snapshot
-	Deadline       time.Time
-	Limits         Limits
+	RunID           string
+	ConversationID  string
+	Epoch           int64
+	Token           string
+	ConsentID       string
+	Model           llmgateway.ModelConfig
+	FrozenSnapshot  llmgateway.ModelSnapshot
+	ReasoningEffort string
+	Skill           *creativeskill.Snapshot
+	Deadline        time.Time
+	Limits          Limits
 	// Kind is the run's kind: chat answers, compact only compacts.
 	Kind string
 }
@@ -238,6 +240,13 @@ func (s *Service) claimRun(ctx context.Context, scope store.AccountScope, runID 
 		if model.ContextWindowTokens <= 0 {
 			model.ContextWindowTokens = max(1, frozen.ContextTokens-frozen.MaxOutputTokens)
 		}
+		effort, err := applyFrozenReasoningEffort(&model, frozen.ReasoningEffort)
+		if err != nil {
+			ended = "creative_model_capability_missing"
+			return endQueued(ended)
+		}
+		held.ReasoningEffort = effort
+		held.FrozenSnapshot = frozen
 		held.Model = model
 		next, err := randomClaimToken()
 		if err != nil {
@@ -794,14 +803,15 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 		}
 		// The predecessor frame selects the next recorded turn. Identical
 		// prompts in different positions remain different paid calls.
-		rows, err := tx.QueryPage(ctx, "creative_agent_steps", "id,ordinal,input_hash", "run_id=$2 AND kind='model' AND ordinal>$3", []store.OrderBy{{Column: "ordinal"}}, 1, 0, held.RunID, previousOrdinal)
+		rows, err := tx.QueryPage(ctx, "creative_agent_steps", "id,ordinal,input_hash,input", "run_id=$2 AND kind='model' AND ordinal>$3", []store.OrderBy{{Column: "ordinal"}}, 1, 0, held.RunID, previousOrdinal)
 		if err != nil {
 			return err
 		}
 		var existingOrdinal int64
 		var existingHash string
+		var existingInput []byte
 		if rows.Next() {
-			err = rows.Scan(&stepID, &existingOrdinal, &existingHash)
+			err = rows.Scan(&stepID, &existingOrdinal, &existingHash, &existingInput)
 		}
 		rowErr := rows.Err()
 		rows.Close()
@@ -812,7 +822,7 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 			return rowErr
 		}
 		if stepID != "" {
-			if existingHash != hash {
+			if !matchesStepHash(existingHash, hash, existingInput, chat, held.FrozenSnapshot) {
 				return errCheckpointJournal
 			}
 			bindingKey = turnBindingKey(held.RunID, existingOrdinal)
@@ -863,6 +873,38 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 		return "", "", err
 	}
 	return stepID, bindingKey, nil
+}
+
+// matchesStepHash verifies a replayed step against its persisted input hash.
+// Besides an exact match under the current catalog snapshot, it accepts a
+// match against the run's frozen model snapshot (when the catalog version
+// advanced mid-run) and, for pre-effort steps whose saved request payload had
+// no reasoning_effort field, a match after stripping the run's frozen default.
+func matchesStepHash(existingHash, currentHash string, savedInput []byte, chat llmgateway.ChatRequest, frozen llmgateway.ModelSnapshot) bool {
+	if existingHash == currentHash {
+		return true
+	}
+	if frozen.ModelKey == "" {
+		return false
+	}
+	if h, err := llmgateway.RequestHash(chat, frozen); err == nil && h == existingHash {
+		return true
+	}
+	if chat.ReasoningEffort == "" || chat.ReasoningEffort != frozen.ReasoningEffort {
+		return false
+	}
+	if len(savedInput) > 0 {
+		var saved struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		if json.Unmarshal(savedInput, &saved) != nil || saved.ReasoningEffort != "" {
+			return false
+		}
+	}
+	legacy := chat
+	legacy.ReasoningEffort = ""
+	h, err := llmgateway.RequestHash(legacy, frozen)
+	return err == nil && h == existingHash
 }
 
 // consumeResultInTx joins this run's own records to the transaction that marks

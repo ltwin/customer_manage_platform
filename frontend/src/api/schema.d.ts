@@ -4165,6 +4165,11 @@ export interface components {
             /** Format: int64 */
             image_preview_total_bytes: number;
         };
+        /**
+         * @description 模型的思考强度档位；各模型实际支持的子集见 capability.reasoning_efforts。
+         * @enum {string}
+         */
+        CreativeAgentReasoningEffort: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
         CreativeAgentModelCapability: {
             image_input: boolean;
             tool_calling: boolean;
@@ -4173,12 +4178,15 @@ export interface components {
             temperature: boolean;
             context_tokens: number;
             max_output_tokens: number;
+            /** @description 该模型支持的思考强度枚举；缺省或为空表示不支持切换思考强度。 */
+            reasoning_efforts?: components["schemas"]["CreativeAgentReasoningEffort"][];
         };
         /** @description 摄影师可选的模型。由哪家服务商、经哪个部署提供属于平台路由，不对外暴露。 */
         CreativeAgentModel: {
             model_key: string;
             display_name: string;
             capability: components["schemas"]["CreativeAgentModelCapability"];
+            default_reasoning_effort?: components["schemas"]["CreativeAgentReasoningEffort"];
             catalog_version: string;
             available: boolean;
             unavailable_reason?: string;
@@ -4420,6 +4428,7 @@ export interface components {
             instruction: components["schemas"]["CreativeAgentInstruction"];
             /** @description 必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。 */
             model_key: string;
+            reasoning_effort?: components["schemas"]["CreativeAgentReasoningEffort"];
             /** @description 在场景编辑视图里发起时带上：document_id 是正在编辑的场景（不计入 scene_ref 的 5 个场景上限）。 画布视图里发起时不带。 */
             scene_context?: {
                 document_id: string;
@@ -4525,6 +4534,7 @@ export interface components {
             /** @description 运行准入时账号当前有效的外发同意（准入证据）；本次变更前创建的运行指向当时的会话级授权。 */
             egress_consent_id: string;
             model_key: string;
+            reasoning_effort?: components["schemas"]["CreativeAgentReasoningEffort"];
             skill_id?: string;
             skill_version_id?: string;
             /**

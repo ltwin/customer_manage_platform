@@ -294,6 +294,10 @@
   flex: 0 1 auto;
   max-width: 150px;
 }
+.cc-agent-options .cc-agent-effort {
+  flex: none;
+  max-width: 96px;
+}
 .cc-agent-options .cc-picker > .cc-picker-trigger {
   height: 28px;
   padding: 0 7px;

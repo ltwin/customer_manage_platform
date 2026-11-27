@@ -2,6 +2,7 @@ package llmgateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -132,15 +133,42 @@ func boundRequest(ctx context.Context, tx rowReader, session CallSession, bindin
 	}
 	return row, nil
 }
+func storedChatEffort(payload []byte) (string, bool) {
+	if len(payload) == 0 {
+		return "", false
+	}
+	var stored struct {
+		ReasoningEffort string `json:"reasoning_effort"`
+	}
+	if json.Unmarshal(payload, &stored) != nil {
+		return "", false
+	}
+	return stored.ReasoningEffort, true
+}
+
 func matchesPreparedChat(row requestRow, chat ChatRequest) error {
 	hash, err := RequestHash(chat, row.modelSnapshot)
 	if err != nil {
 		return err
 	}
-	if hash != row.requestHash {
-		return fmt.Errorf("%w: bound request input changed", ErrConflict)
+	if hash == row.requestHash {
+		return nil
 	}
-	return nil
+	// Requests prepared before configurable reasoning efforts left
+	// reasoning_effort empty in request_payload while freezing the deployment
+	// default on model_snapshot. A worker upgraded mid-run replays with that
+	// exact frozen default; accept it without weakening conflict checks for any
+	// altered effort or prompt.
+	if chat.ReasoningEffort != "" && chat.ReasoningEffort == row.modelSnapshot.ReasoningEffort {
+		if storedEffort, ok := storedChatEffort(row.payload); ok && storedEffort == "" {
+			legacy := chat
+			legacy.ReasoningEffort = ""
+			if legacyHash, err := RequestHash(legacy, row.modelSnapshot); err == nil && legacyHash == row.requestHash {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%w: bound request input changed", ErrConflict)
 }
 
 // reserveCallInTx 是同步Call与阶段受理共用的准入实现，不维护第二份预算或身份。

@@ -229,10 +229,11 @@ func (a *AnthropicMessages) encode(ctx context.Context, p ProviderRequest) ([]by
 		Temperature:  p.Chat.Temperature,
 		CacheControl: &anthropicCacheMarker{Type: "ephemeral"},
 	}
-	if p.Model.ReasoningEffort != "" {
+	effort := effectiveReasoningEffort(p.Model.Deployment, p.Chat)
+	if effort != "" {
 		// Claude 5.5 models cannot turn thinking off; effort is the control.
 		out.Thinking = &anthropicThinking{Type: "adaptive"}
-		out.OutputConfig = &anthropicOutput{Effort: p.Model.ReasoningEffort}
+		out.OutputConfig = &anthropicOutput{Effort: effort}
 	}
 	switch p.Chat.ToolChoice {
 	case "auto", "none":
@@ -263,7 +264,7 @@ func (a *AnthropicMessages) encode(ctx context.Context, p ProviderRequest) ([]by
 				system.WriteString(b.Text)
 			}
 		case RoleAssistant:
-			replay := i > loopStart && p.Model.ReasoningEffort != ""
+			replay := i > loopStart && effort != ""
 			encoded, err := encodeAnthropicAssistant(m, replay, p.Model.DeploymentKey, p.Snapshot.RequestModelID)
 			if err != nil {
 				return nil, err

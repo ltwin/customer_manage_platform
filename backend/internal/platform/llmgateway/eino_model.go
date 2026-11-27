@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -59,8 +60,12 @@ func (s *Service) NewEinoModel(session ModelSession) (*GatewayModelAdapter, erro
 	if err := session.validate(); err != nil {
 		return nil, err
 	}
-	if _, err := s.catalog.Model(session.ModelKey); err != nil {
+	model, err := s.catalog.Model(session.ModelKey)
+	if err != nil {
 		return nil, err
+	}
+	if session.ReasoningEffort != "" && !slices.Contains(model.Capability.ReasoningEfforts, session.ReasoningEffort) {
+		return nil, fmt.Errorf("%w: reasoning effort %q", ErrCapability, session.ReasoningEffort)
 	}
 	return &GatewayModelAdapter{gateway: s, session: session}, nil
 }
@@ -138,6 +143,7 @@ func (a *GatewayModelAdapter) call(ctx context.Context, input []*schema.Message,
 	chat := ChatRequest{
 		ContractVersion: ContractVersion,
 		ModelKey:        a.session.ModelKey,
+		ReasoningEffort: a.session.ReasoningEffort,
 		Messages:        messages,
 		Tools:           tools,
 		OutputLimit:     a.session.OutputLimit,

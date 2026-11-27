@@ -54,14 +54,15 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 	}
 	adapter, err := s.gateway.NewEinoModel(llmgateway.ModelSession{
 		CallSession: llmgateway.CallSession{
-			Scope:         scope,
-			Limits:        func(tx store.TxAccountScope) llmgateway.LimitView { return tx.LLMLimitView() },
-			CallerService: callerService,
-			CallerGroupID: held.RunID,
-			GroupDeadline: held.Deadline,
-			ModelKey:      held.Model.ModelKey,
-			OutputLimit:   held.Model.Capability.MaxOutputTokens,
-			Deadline:      held.Deadline,
+			Scope:           scope,
+			Limits:          func(tx store.TxAccountScope) llmgateway.LimitView { return tx.LLMLimitView() },
+			CallerService:   callerService,
+			CallerGroupID:   held.RunID,
+			GroupDeadline:   held.Deadline,
+			ModelKey:        held.Model.ModelKey,
+			ReasoningEffort: held.ReasoningEffort,
+			OutputLimit:     held.Model.Capability.MaxOutputTokens,
+			Deadline:        held.Deadline,
 			// The last check, inside the transaction that records the dispatch
 			// intent. An authorisation withdrawn in a transaction that commits
 			// first stops the bytes; one withdrawn after is honestly too late.

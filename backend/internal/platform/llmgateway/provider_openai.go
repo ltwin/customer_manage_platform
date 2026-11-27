@@ -44,17 +44,18 @@ type openAIToolRef struct {
 }
 
 type openAIRequest struct {
-	Model          string          `json:"model"`
-	Messages       []openAIMessage `json:"messages"`
-	MaxTokens      int             `json:"max_tokens"`
-	Stream         bool            `json:"stream,omitempty"`
-	StreamOptions  *streamOptions  `json:"stream_options,omitempty"`
-	Temperature    *float64        `json:"temperature,omitempty"`
-	Tools          []openAITool    `json:"tools,omitempty"`
-	ToolChoice     string          `json:"tool_choice,omitempty"`
-	ResponseFormat *responseFormat `json:"response_format,omitempty"`
-	Thinking       *thinkingOption `json:"thinking,omitempty"`
-	N              int             `json:"n"`
+	Model           string          `json:"model"`
+	Messages        []openAIMessage `json:"messages"`
+	MaxTokens       int             `json:"max_tokens"`
+	Stream          bool            `json:"stream,omitempty"`
+	StreamOptions   *streamOptions  `json:"stream_options,omitempty"`
+	Temperature     *float64        `json:"temperature,omitempty"`
+	Tools           []openAITool    `json:"tools,omitempty"`
+	ToolChoice      string          `json:"tool_choice,omitempty"`
+	ResponseFormat  *responseFormat `json:"response_format,omitempty"`
+	Thinking        *thinkingOption `json:"thinking,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	N               int             `json:"n"`
 }
 
 // thinkingOption carries the deployment's fixed reasoning mode.
@@ -162,6 +163,9 @@ func (a *OpenAICompatible) encode(ctx context.Context, p ProviderRequest) ([]byt
 	}
 	if p.Model.Thinking != "" {
 		out.Thinking = &thinkingOption{Type: p.Model.Thinking}
+	}
+	if effort := effectiveReasoningEffort(p.Model.Deployment, p.Chat); effort != "" {
+		out.ReasoningEffort = effort
 	}
 	if p.Chat.ResponseFormat == "json_object" {
 		out.ResponseFormat = &responseFormat{Type: "json_object"}

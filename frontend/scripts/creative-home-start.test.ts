@@ -229,3 +229,16 @@ test('upload digests survive storage; older attachments without digests still lo
     ...base, attachments: [{ ...attachments[0], digest: 123 }],
   })), null)
 })
+
+test('reasoningEffort survives home start storage and flows into homeChain', () => {
+  const withEffort: HomeStart & { canvasID: string } = {
+    ...project,
+    reasoningEffort: 'xhigh',
+  }
+  assert.deepEqual(readHomeStart(JSON.stringify(withEffort)), withEffort)
+  assert.equal(readHomeStart(JSON.stringify({ ...base, reasoningEffort: 123 })), null)
+  const chain = homeChain(withEffort)
+  assert.equal(chain.steps[1].payload.reasoning_effort, 'xhigh')
+  assert.equal(chain.draft?.reasoningEffort, 'xhigh')
+  assert.deepEqual(pendingAgentChain(JSON.stringify(chain)), chain)
+})

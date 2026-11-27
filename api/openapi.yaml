@@ -9397,6 +9397,10 @@ components:
         image_preview_bytes: {type: integer, format: int64}
         image_preview_count: {type: integer}
         image_preview_total_bytes: {type: integer, format: int64}
+    CreativeAgentReasoningEffort:
+      type: string
+      enum: [none, minimal, low, medium, high, xhigh, max]
+      description: 模型的思考强度档位；各模型实际支持的子集见 capability.reasoning_efforts。
     CreativeAgentModelCapability:
       type: object
       additionalProperties: false
@@ -9410,6 +9414,10 @@ components:
         temperature: {type: boolean}
         context_tokens: {type: integer}
         max_output_tokens: {type: integer}
+        reasoning_efforts:
+          type: array
+          items: {$ref: '#/components/schemas/CreativeAgentReasoningEffort'}
+          description: 该模型支持的思考强度枚举；缺省或为空表示不支持切换思考强度。
     CreativeAgentModel:
       type: object
       additionalProperties: false
@@ -9420,6 +9428,8 @@ components:
         model_key: {type: string}
         display_name: {type: string}
         capability: {$ref: '#/components/schemas/CreativeAgentModelCapability'}
+        default_reasoning_effort:
+          $ref: '#/components/schemas/CreativeAgentReasoningEffort'
         catalog_version: {type: string}
         available: {type: boolean}
         unavailable_reason: {type: string}
@@ -9759,6 +9769,8 @@ components:
           type: string
           description: >-
             必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。
+        reasoning_effort:
+          $ref: '#/components/schemas/CreativeAgentReasoningEffort'
         scene_context:
           type: object
           additionalProperties: false
@@ -9924,6 +9936,8 @@ components:
           type: string
           description: 运行准入时账号当前有效的外发同意（准入证据）；本次变更前创建的运行指向当时的会话级授权。
         model_key: {type: string}
+        reasoning_effort:
+          $ref: '#/components/schemas/CreativeAgentReasoningEffort'
         skill_id: {type: string}
         skill_version_id: {type: string}
         state:

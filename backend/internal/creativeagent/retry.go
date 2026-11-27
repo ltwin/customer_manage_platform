@@ -67,6 +67,9 @@ func (s *Service) RetryRun(ctx context.Context, scope store.AccountScope, comman
 		if err != nil {
 			return creativeops.Outcome{}, translateGateway(err)
 		}
+		if _, err := applyFrozenReasoningEffort(&model, peek.ReasoningEffort); err != nil {
+			return creativeops.Outcome{}, err
+		}
 		reservation, err := s.reserveInTx(ctx, tx, id, model, now.Add(s.limits.RunDuration()))
 		if err != nil {
 			return creativeops.Outcome{}, err

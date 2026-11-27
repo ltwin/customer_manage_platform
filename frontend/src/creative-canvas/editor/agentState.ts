@@ -3,6 +3,32 @@ import type { SceneContext } from '../../creative-scene/context.ts'
 import type { components } from '../../api/schema'
 
 export type AgentRun = components['schemas']['CreativeAgentRun']
+export type ReasoningEffort =
+  components['schemas']['CreativeAgentReasoningEffort']
+export const reasoningEffortMeta: Record<
+  ReasoningEffort,
+  { label: string; description: string }
+> = {
+  none: { label: '关闭', description: '不开启深度思考，响应最快' },
+  minimal: { label: '极低', description: '极轻度思考，速度优先' },
+  low: { label: '低', description: '轻度思考，响应更快' },
+  medium: { label: '中', description: '均衡速度与思考深度' },
+  high: { label: '高', description: '更深入的分析与规划' },
+  xhigh: { label: '极高', description: '面向复杂多步任务的深度思考' },
+  max: { label: '最高', description: '无限制深度思考，耗时与消耗最高' },
+}
+// 解析该模型下有效的思考强度：模型不支持切换时返回空串；否则优先沿用当前值，
+// 不在该模型支持的枚举内时回落到模型默认值。
+export function resolveReasoningEffort(
+  model: components['schemas']['CreativeAgentModel'] | undefined,
+  current?: string,
+): ReasoningEffort | '' {
+  const allowed = model?.capability.reasoning_efforts
+  if (!model || !allowed?.length) return ''
+  if (current && allowed.includes(current as ReasoningEffort))
+    return current as ReasoningEffort
+  return model.default_reasoning_effort ?? allowed[0]
+}
 export const runLabels: Record<AgentRun['state'], string> = {
   queued: '排队中',
   running: '正在处理',
@@ -38,6 +64,28 @@ export function recalledModel(
       ?.model_key ?? ''
   )
 }
+// 沿用最近一次运行在该模型下使用的思考强度；不支持切换或档位已移除时返回空串。
+export function recalledReasoningEffort(
+  runs: readonly AgentRun[],
+  conversation: string,
+  model: components['schemas']['CreativeAgentModel'] | undefined,
+): string {
+  const allowed = model?.capability.reasoning_efforts
+  if (!model || !allowed?.length) return ''
+  let last: AgentRun | undefined
+  for (const run of runs) {
+    if (run.conversation_id !== conversation) continue
+    if (!last || Date.parse(run.created_at) > Date.parse(last.created_at))
+      last = run
+  }
+  if (
+    last?.model_key === model.model_key &&
+    last.reasoning_effort &&
+    allowed.includes(last.reasoning_effort)
+  )
+    return last.reasoning_effort
+  return model.default_reasoning_effort ?? allowed[0]
+}
 // 一条待确认链：每一步的请求在发出前就定好并存进本机，结果不确定时只能按
 // 原操作身份重放（包括刷新之后），不能再起一次运行。建对话返回的 ID 填进后续
 // 路径里的 {conversation}。外发按账号的同意核对（见 useEgressConsent），链里
@@ -57,6 +105,7 @@ export type PendingAgentChain = {
 export type AgentDraft = {
   conversation: string
   model: string
+  reasoningEffort?: string
   skill: string
   text: string
   materials?: AgentMaterial[]
@@ -98,6 +147,7 @@ export function messageSteps(
   conversation: string,
   message: {
     model: string
+    reasoningEffort?: string
     segments: Segment[]
     // Sent from the scene editor: the run works on its scene. Selected
     // objects travel as scene_ref segments in the text now.
@@ -109,6 +159,9 @@ export function messageSteps(
       `/conversations/${conversation}/runs`,
       {
         model_key: message.model,
+        ...(message.reasoningEffort
+          ? { reasoning_effort: message.reasoningEffort }
+          : {}),
         instruction: {
           schema_version: 1,
           instruction_segments: message.segments,
@@ -276,6 +329,7 @@ function readDraft(d: unknown): AgentDraft {
     !record(d) ||
     typeof d.conversation !== 'string' ||
     typeof d.model !== 'string' ||
+    (d.reasoningEffort !== undefined && typeof d.reasoningEffort !== 'string') ||
     typeof d.skill !== 'string' ||
     typeof d.text !== 'string'
   )
@@ -311,6 +365,9 @@ function readDraft(d: unknown): AgentDraft {
   return {
     conversation: d.conversation,
     model: d.model,
+    ...(typeof d.reasoningEffort === 'string' && d.reasoningEffort
+      ? { reasoningEffort: d.reasoningEffort }
+      : {}),
     skill: d.skill,
     text: d.text,
     ...(d.materials ? { materials: d.materials as AgentMaterial[] } : {}),

@@ -13,6 +13,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/auth"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
@@ -59,9 +60,31 @@ func scanWakeTask(row interface{ Scan(...any) error }) (wakeTask, error) {
 	return t, err
 }
 
+// sourceRunEffortInTx reads a source run's frozen reasoning effort from its
+// model snapshot. Missing runs report found=false; DB or JSON errors propagate.
+func sourceRunEffortInTx(ctx context.Context, tx store.TxAccountScope, runID string) (string, bool, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, "creative_agent_runs", "model_snapshot", "id=$2", runID).Scan(&raw)
+	if errors.Is(err, store.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if len(raw) == 0 {
+		return "", true, nil
+	}
+	var snap llmgateway.ModelSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return "", false, err
+	}
+	return snap.ReasoningEffort, true, nil
+}
+
 // wakeGroupInTx is the conversation's pending notices of one configuration
-// (model and main skill version) that may still open a turn, oldest first.
-func wakeGroupInTx(ctx context.Context, tx store.TxAccountScope, conversationID, modelKey string, skill *string) ([]wakeTask, error) {
+// (model, main skill version and source run reasoning effort) that may still
+// open a turn, oldest first.
+func wakeGroupInTx(ctx context.Context, tx store.TxAccountScope, conversationID, modelKey string, skill *string, reasoningEffort string, sourceFound bool) ([]wakeTask, error) {
 	rows, err := tx.QueryPage(ctx, "creative_agent_tool_tasks", wakeTaskColumns,
 		"conversation_id=$2 AND notification_state='pending' AND wake_skip_reason IS NULL AND wake_run_id IS NULL AND model_key=$3 AND skill_version_id IS NOT DISTINCT FROM $4",
 		[]store.OrderBy{{Column: "finished_at"}, {Column: "id"}}, maxNoticesPerRequest*4, 0, conversationID, modelKey, skill)
@@ -69,15 +92,41 @@ func wakeGroupInTx(ctx context.Context, tx store.TxAccountScope, conversationID,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []wakeTask
+	var candidates []wakeTask
 	for rows.Next() {
 		t, err := scanWakeTask(rows)
 		if err != nil {
 			return nil, err
 		}
+		candidates = append(candidates, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	efforts := make(map[string]struct {
+		value string
+		found bool
+	}, len(candidates))
+	var out []wakeTask
+	for _, t := range candidates {
+		cached, ok := efforts[t.SourceRunID]
+		if !ok {
+			val, found, err := sourceRunEffortInTx(ctx, tx, t.SourceRunID)
+			if err != nil {
+				return nil, err
+			}
+			cached = struct {
+				value string
+				found bool
+			}{value: val, found: found}
+			efforts[t.SourceRunID] = cached
+		}
+		if cached.found != sourceFound || cached.value != reasoningEffort {
+			continue
+		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // scheduleWakeInTx sets the wake time of the configuration group a new
@@ -87,7 +136,11 @@ func scheduleWakeInTx(ctx context.Context, tx store.TxAccountScope, taskID strin
 	if err != nil {
 		return err
 	}
-	group, err := wakeGroupInTx(ctx, tx, task.ConversationID, task.ModelKey, task.SkillVersionID)
+	effort, found, err := sourceRunEffortInTx(ctx, tx, task.SourceRunID)
+	if err != nil {
+		return err
+	}
+	group, err := wakeGroupInTx(ctx, tx, task.ConversationID, task.ModelKey, task.SkillVersionID, effort, found)
 	if err != nil || len(group) == 0 {
 		return err
 	}
@@ -168,7 +221,14 @@ func (s *Service) wakeToolTask(ctx context.Context, scope store.AccountScope, id
 				"id = ANY($2::text[]) AND notification_state='pending' AND wake_run_id IS NULL", ids, fmt.Sprintf("%d milliseconds", wakeRecheck.Milliseconds()))
 			return err
 		}
-		group, err := wakeGroupInTx(ctx, tx, task.ConversationID, task.ModelKey, task.SkillVersionID)
+		effort, found, err := sourceRunEffortInTx(ctx, tx, task.SourceRunID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return skip([]string{task.ID}, skipUnavailable)
+		}
+		group, err := wakeGroupInTx(ctx, tx, task.ConversationID, task.ModelKey, task.SkillVersionID, effort, found)
 		if err != nil {
 			return err
 		}
@@ -298,6 +358,16 @@ func (s *Service) openWakeRunInTx(ctx context.Context, tx store.TxAccountScope, 
 	model, err := s.models.Model(first.ModelKey)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrModelCapability, err)
+	}
+	sourceEffort, found, err := sourceRunEffortInTx(ctx, tx, first.SourceRunID)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", ErrNotFound
+	}
+	if _, err := applyFrozenReasoningEffort(&model, sourceEffort); err != nil {
+		return "", err
 	}
 	var skill *ResolvedSkill
 	if first.SkillVersionID != nil {

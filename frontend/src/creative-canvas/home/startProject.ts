@@ -15,6 +15,7 @@ type Segment = components['schemas']['CreativeAgentInstructionSegment']
 export type HomeStart = {
   text: string
   model: string
+  reasoningEffort?: string
   // Skill 的版本 ID；空串是普通对话。
   skill: string
   attachments: SavedAttachment[]
@@ -61,6 +62,7 @@ export function readHomeStart(raw: string | null): HomeStart | null {
     !record(value) ||
     typeof value.text !== 'string' ||
     typeof value.model !== 'string' ||
+    !optional(value.reasoningEffort) ||
     typeof value.skill !== 'string' ||
     !Array.isArray(value.attachments) ||
     !value.attachments.every(
@@ -139,6 +141,9 @@ export function homeChain(
       ...(start.conversation ? [] : [conversationStep(start.canvasID)]),
       ...messageSteps(start.conversation || conversationSlot, {
         model: start.model,
+        ...(start.reasoningEffort
+          ? { reasoningEffort: start.reasoningEffort }
+          : {}),
         segments,
       }),
     ],
@@ -146,6 +151,9 @@ export function homeChain(
     draft: {
       conversation: start.conversation ?? '',
       model: start.model,
+      ...(start.reasoningEffort
+        ? { reasoningEffort: start.reasoningEffort }
+        : {}),
       skill: start.skill,
       text: [start.text, ...ids.map((id) => `@[${id}]`)].join(' '),
       materials: start.attachments.map((item) => ({

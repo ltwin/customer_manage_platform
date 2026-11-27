@@ -110,7 +110,7 @@
 
 ### 内置目录
 
-内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-2026-11-27`，GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，DeepSeek 保持单部署。DeepSeek 价格来源见
+内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-2026-11-27-effort`，GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，DeepSeek 保持单部署。DeepSeek 价格来源见
 <https://api-docs.deepseek.com/quick_start/pricing>（2026-09-11 读取），三个模型：
 
 | model_key | 供应商模型 | 思考模式 | tool_choice | 图片输入 |
@@ -177,12 +177,12 @@ AiCodeWith 的 Claude 渠道对智能体任务太慢（owner 2026-10-16），新
 - 两个密钥都配置时，新请求优先 Krill；没有 Krill 密钥时继续使用 AiCodeWith。已冻结的 AiCodeWith 请求仍使用原部署。超时、429、5xx 按下述对话容灾策略重试和切换，每次单独记账。历史文本与工具结果保留，其他部署的加密推理不发给 Krill。
 - Krill 模型不设置平台共享并发/频率门禁；查询、取消能力暂不声明。
 
-平台费用继续采用**保守上界**，不是 Krill 钱包扣款镜像。登录价格表显示 Standard 渠道倍率 0.15，且钱包有单独的充值换算；平台不把折扣或钱包单位直接当 USD 结算。按未打折价格、Sol 的 >272K 长上下文档，以及非缓存输入可能包含的缓存写入上界记账（`gpt-6.2-astra` 与 `gpt-6-astra` 一样按 ≤272K 30 分钟缓存写入 1.25× 上界记账，既匹配 256K 内置输入窗口，也保证默认 20 USD 月度额度可容纳首轮预留）：
+平台费用继续采用**保守上界**，不是 Krill 钱包扣款镜像。登录价格表显示 Standard 渠道倍率 0.15，且钱包有单独的充值换算；平台不把折扣或钱包单位直接当 USD 结算。按未打折价格、>272K 长上下文档以及非缓存输入包含 30 分钟缓存写入（1.25×）的上界记账；`gpt-6.2-astra` 的平台输入窗口收紧至 `128K`（其余内置模型为 `256K`），保证在无分词器前提下同时覆盖 >272K 与缓存写入，且首轮预留（\$17.92）仍落在默认 20 USD 月度额度内（AiCodeWith 的 GPT-6.2 兜底部署采用相同的 >272K + 30 分钟缓存写入上界：`gpt-6.2-sol` 5 / 0.2 / 15，`gpt-6.2-astra` 20 / 0.8 / 60）：
 
 | model_key | 输入 / 缓存读取 / 输出（平台 USD 每百万 token） |
 |---|---|
 | `gpt-6.2-sol` | 5 / 0.4 / 15 |
-| `gpt-6.2-astra` | 10 / 0.8 / 40 |
+| `gpt-6.2-astra` | 20 / 0.8 / 60 |
 | `gpt-6.1-sol` | 5 / 0.4 / 15 |
 | `gpt-6-sol` | 5 / 0.8 / 15 |
 | `gpt-6-astra` | 12.5 / 2 / 50 |
@@ -205,6 +205,18 @@ KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -c
 2026-11-27 接入 `gpt-6.2-sol`、`gpt-6.2-astra` 实测通过：
 - AiCodeWith：`TestLiveAICodeWithModelsAnswer`（`gpt-6.2-sol` 3.76s / in 35 out 33、`gpt-6.2-astra` 3.61s / in 35 out 39，同名返回且无注入提示词）、`TestLiveAICodeWithReasoningToolLoop`（`gpt-6.2-sol` 连续 3 轮加密推理跨轮交回与流式工具调用，16.06s）、`TestLiveAICodeWithSeesAnImage`（400 px 图片 in 243 token，2.12s）。
 - Krill AI：`TestLiveKrillModelsAndToolHistory`（5 个 GPT-6 模型单轮回答 + `gpt-6.2-sol` / `gpt-6.2-astra` 各自的识图与流式工具循环全部通过，总耗时 37.71s）。
+
+### 思考强度枚举（2026-11-27 实测交集）
+
+摄影师可在发起运行时选择 `reasoning_effort`（缺省时使用模型的 `default_reasoning_effort`）；目录加载时强制要求同一模型的全部部署都覆盖该模型声明的 `capability.reasoning_efforts`，避免容灾切换命中 400：
+
+| model_key | 支持的 `reasoning_efforts` | 默认值 | 实测依据 |
+|---|---|---|---|
+| `deepseek-flash` / `deepseek-v4-pro` | 无（不可切换） | — | 思考关闭，保留 `tool_choice` |
+| `deepseek-flash-thinking` | `low`, `high`, `max` | `high` | DeepSeek 原生思考强度，2026-11-27 实测均 200 且返回 `reasoning_content` |
+| `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-sol` / `gpt-6-astra` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 均接受这 5 档，`none`/`minimal`/`ultra` 均 400 |
+| `gpt-6-sol` | `none`, `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 交集（含 `none` + `include` 双方 200）；`minimal` 在 Krill 400 故剔除 |
+| `claude-opus-5-5` / `claude-sonnet-5-5` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Anthropic 官方 `output_config.effort` 与 AiCodeWith 实测均 200 |
 
 真实测试覆盖三个模型、图片与流式工具回合；仅有密钥不会触发，必须显式设置 `KRILL_AI_LIVE=1`。AiCodeWith 的真实测试固定选用其自身部署，不因 Krill 优先级而误测另一家。
 

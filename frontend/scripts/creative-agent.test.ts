@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import type { components } from '../src/api/schema.d.ts'
 import {
   advanceChain,
   conversationSlot,
@@ -13,6 +14,8 @@ import {
   stepBody,
   isActiveRun,
   recalledModel,
+  recalledReasoningEffort,
+  resolveReasoningEffort,
   runFailure,
   egressPolicyVersion,
 } from '../src/creative-canvas/editor/agentState.ts'
@@ -684,5 +687,99 @@ test('scene references sit in the text by local key and go out in place as scene
   assert.throws(
     () => pendingAgentChain(JSON.stringify({ ...chain, draft: { ...chain.draft, scenes: { [keys[0]]: { ...whole, objectIDs: [1] } } } })),
     /场景引用记录损坏/,
+  )
+})
+
+test('reasoning effort resolves per model, travels in run payloads, and recalls per conversation', () => {
+  const baseCap = {
+    image_input: true,
+    tool_calling: true,
+    tool_choice: true,
+    json_object: true,
+    temperature: false,
+    context_tokens: 1_000_000,
+    max_output_tokens: 128_000,
+  }
+  const gpt62 = {
+    model_key: 'gpt-6.2-sol',
+    display_name: 'GPT-6.2 Sol',
+    catalog_version: 'v',
+    available: true,
+    context_tokens: 1_000_000,
+    max_output_tokens: 128_000,
+    context_window_tokens: 256_000,
+    default_reasoning_effort: 'medium',
+    capability: { ...baseCap, reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  } satisfies components['schemas']['CreativeAgentModel']
+  const gpt6Sol = {
+    ...gpt62,
+    model_key: 'gpt-6-sol',
+    capability: { ...baseCap, reasoning_efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
+  } satisfies components['schemas']['CreativeAgentModel']
+  const flash = {
+    ...gpt62,
+    model_key: 'deepseek-flash',
+    default_reasoning_effort: undefined,
+    capability: { ...baseCap },
+  } satisfies components['schemas']['CreativeAgentModel']
+  // Keeps supported effort, falls back to model default when switching to narrower enum, empty when unsupported.
+  assert.equal(resolveReasoningEffort(gpt62, 'xhigh'), 'xhigh')
+  assert.equal(resolveReasoningEffort(gpt62, 'none'), 'medium')
+  assert.equal(resolveReasoningEffort(gpt6Sol, 'none'), 'none')
+  assert.equal(resolveReasoningEffort(flash, 'high'), '')
+
+  const withEffort = messageSteps('c', {
+    model: 'gpt-6.2-sol',
+    reasoningEffort: 'xhigh',
+    segments: [{ type: 'text', text: '分析光线' }],
+  })
+  assert.equal(withEffort[0].payload.reasoning_effort, 'xhigh')
+  const compactWithEffort = messageSteps('c', {
+    model: 'gpt-6-sol',
+    reasoningEffort: 'none',
+    segments: [{ type: 'command', command: 'compact' }],
+  })
+  assert.equal(compactWithEffort[0].payload.reasoning_effort, 'none')
+  const withoutEffort = messageSteps('c', {
+    model: 'deepseek-flash',
+    segments: [{ type: 'text', text: '分析光线' }],
+  })
+  assert.equal('reasoning_effort' in withoutEffort[0].payload, false)
+
+  const chain: PendingAgentChain = {
+    steps: withEffort,
+    draft: { conversation: 'c', model: 'gpt-6.2-sol', reasoningEffort: 'xhigh', skill: '', text: '分析光线' },
+  }
+  assert.deepEqual(pendingAgentChain(JSON.stringify(chain)), chain)
+
+  const run = (id: string, created_at: string, model_key: string, reasoning_effort?: AgentRun['reasoning_effort']): AgentRun => ({
+    id,
+    conversation_id: 'c',
+    canvas_id: 'cv',
+    trigger_message_id: 'm',
+    egress_consent_id: 'e',
+    model_key,
+    ...(reasoning_effort ? { reasoning_effort } : {}),
+    kind: 'chat',
+    state: 'succeeded',
+    settlement_state: 'settled',
+    limits_version: 'v1',
+    revision: '1',
+    last_event_seq: '1',
+    pruned_through_seq: '0',
+    deadline_at: created_at,
+    created_at,
+  })
+  assert.equal(
+    recalledReasoningEffort([run('r1', '2026-11-27T01:00:00Z', 'gpt-6.2-sol', 'high')], 'c', gpt62),
+    'high',
+  )
+  assert.equal(
+    recalledReasoningEffort([run('r1', '2026-11-27T01:00:00Z', 'gpt-6.2-sol', 'none')], 'c', gpt62),
+    'medium',
+  )
+  assert.equal(
+    recalledReasoningEffort([run('r1', '2026-11-27T01:00:00Z', 'deepseek-flash')], 'c', flash),
+    '',
   )
 })

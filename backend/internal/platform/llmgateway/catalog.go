@@ -26,6 +26,16 @@ const (
 	ProviderOpenAIResponses  ProviderKey = "openai_responses"
 )
 
+// knownReasoningEfforts is the closed vocabulary of reasoning effort levels
+// understood across adapters. Each model declares the exact subset supported by
+// all of its deployments in Capability.ReasoningEfforts.
+var knownReasoningEfforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// ValidReasoningEffort reports whether effort is in the closed vocabulary.
+func ValidReasoningEffort(effort string) bool {
+	return slices.Contains(knownReasoningEfforts, effort)
+}
+
 // Capability is what the deployment really supports. A request that needs more
 // is refused before dispatch; fields are never silently dropped.
 type Capability struct {
@@ -33,11 +43,12 @@ type Capability struct {
 	ToolCalling bool `json:"tool_calling"`
 	// ToolChoice reports whether the deployment honours an explicit
 	// tool_choice. DeepSeek's thinking mode, for example, refuses it.
-	ToolChoice      bool `json:"tool_choice"`
-	JSONObject      bool `json:"json_object"`
-	Temperature     bool `json:"temperature"`
-	ContextTokens   int  `json:"context_tokens"`
-	MaxOutputTokens int  `json:"max_output_tokens"`
+	ToolChoice       bool     `json:"tool_choice"`
+	JSONObject       bool     `json:"json_object"`
+	Temperature      bool     `json:"temperature"`
+	ContextTokens    int      `json:"context_tokens"`
+	MaxOutputTokens  int      `json:"max_output_tokens"`
+	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
 }
 
 // Rate is micros of the configured currency per one million tokens.
@@ -173,6 +184,10 @@ type Model struct {
 	ModelKey    string     `json:"model_key"`
 	DisplayName string     `json:"display_name"`
 	Capability  Capability `json:"capability"`
+	// DefaultReasoningEffort is the effort used when a caller does not choose
+	// one. When empty and Capability.ReasoningEfforts is non-empty, it inherits
+	// the primary deployment's ReasoningEffort.
+	DefaultReasoningEffort string `json:"default_reasoning_effort,omitempty"`
 	// ContextWindowTokens is how much input one request may carry. The
 	// provider's ContextTokens is what the model can read; this is what the
 	// platform is willing to send and pay for every turn. Zero means the hard
@@ -233,14 +248,15 @@ type ModelSnapshot struct {
 // CatalogEntry is what a trusted caller may show. It names neither endpoints
 // nor vendors: which company serves a model is the platform's choice.
 type CatalogEntry struct {
-	ModelKey        string     `json:"model_key"`
-	DisplayName     string     `json:"display_name"`
-	Capability      Capability `json:"capability"`
-	CatalogVersion  string     `json:"catalog_version"`
-	Available       bool       `json:"available"`
-	UnavailableWhy  string     `json:"unavailable_reason,omitempty"`
-	ContextTokens   int        `json:"context_tokens"`
-	MaxOutputTokens int        `json:"max_output_tokens"`
+	ModelKey               string     `json:"model_key"`
+	DisplayName            string     `json:"display_name"`
+	Capability             Capability `json:"capability"`
+	DefaultReasoningEffort string     `json:"default_reasoning_effort,omitempty"`
+	CatalogVersion         string     `json:"catalog_version"`
+	Available              bool       `json:"available"`
+	UnavailableWhy         string     `json:"unavailable_reason,omitempty"`
+	ContextTokens          int        `json:"context_tokens"`
+	MaxOutputTokens        int        `json:"max_output_tokens"`
 	// ContextWindowTokens is the effective input window (see
 	// ModelConfig.InputWindowTokens), never the provider's hard limit.
 	ContextWindowTokens int `json:"context_window_tokens"`
@@ -336,6 +352,9 @@ func NewRoutedCatalog(version, currency string, models []Model, deployments []De
 		if m.Capability.ContextTokens <= 0 || m.Capability.MaxOutputTokens <= 0 {
 			return nil, fmt.Errorf("%w: model %q capability bounds", ErrValidation, m.ModelKey)
 		}
+		if err := validateReasoningEfforts(m.Capability.ReasoningEfforts); err != nil {
+			return nil, fmt.Errorf("%w: model %q %w", ErrValidation, m.ModelKey, err)
+		}
 		// The window is input only; it and the output bound must both fit
 		// inside what the provider can read.
 		if m.ContextWindowTokens < 0 || m.ContextWindowTokens > 0 &&
@@ -357,6 +376,16 @@ func NewRoutedCatalog(version, currency string, models []Model, deployments []De
 				return nil, fmt.Errorf("%w: deployment %q cannot serve everything model %q declares", ErrValidation, key, m.ModelKey)
 			}
 		}
+		if len(m.Capability.ReasoningEfforts) > 0 {
+			if m.DefaultReasoningEffort == "" {
+				m.DefaultReasoningEffort = c.deployments[m.Deployments[0]].ReasoningEffort
+			}
+			if !slices.Contains(m.Capability.ReasoningEfforts, m.DefaultReasoningEffort) {
+				return nil, fmt.Errorf("%w: model %q default reasoning effort %q not in declared options", ErrValidation, m.ModelKey, m.DefaultReasoningEffort)
+			}
+		} else if m.DefaultReasoningEffort != "" {
+			return nil, fmt.Errorf("%w: model %q sets default reasoning effort without declaring options", ErrValidation, m.ModelKey)
+		}
 		c.models[m.ModelKey] = m
 		c.keys = append(c.keys, m.ModelKey)
 	}
@@ -369,13 +398,36 @@ func NewRoutedCatalog(version, currency string, models []Model, deployments []De
 	return c, nil
 }
 
+func validateReasoningEfforts(efforts []string) error {
+	seen := make(map[string]struct{}, len(efforts))
+	for _, effort := range efforts {
+		if !ValidReasoningEffort(effort) {
+			return fmt.Errorf("unknown reasoning effort %q", effort)
+		}
+		if _, dup := seen[effort]; dup {
+			return fmt.Errorf("duplicate reasoning effort %q", effort)
+		}
+		seen[effort] = struct{}{}
+	}
+	return nil
+}
+
 // covers reports whether a deployment really supports everything declared.
 func (c Capability) covers(declared Capability) bool {
 	need := func(have, want bool) bool { return have || !want }
-	return need(c.ImageInput, declared.ImageInput) && need(c.ToolCalling, declared.ToolCalling) &&
+	ok := need(c.ImageInput, declared.ImageInput) && need(c.ToolCalling, declared.ToolCalling) &&
 		need(c.ToolChoice, declared.ToolChoice) && need(c.JSONObject, declared.JSONObject) &&
 		need(c.Temperature, declared.Temperature) &&
 		c.ContextTokens >= declared.ContextTokens && c.MaxOutputTokens >= declared.MaxOutputTokens
+	if !ok {
+		return false
+	}
+	for _, effort := range declared.ReasoningEfforts {
+		if !slices.Contains(c.ReasoningEfforts, effort) {
+			return false
+		}
+	}
+	return true
 }
 
 func validateDeployment(m Deployment, currency string) error {
@@ -407,12 +459,22 @@ func validateDeployment(m Deployment, currency string) error {
 	default:
 		return fmt.Errorf("%w: deployment %q thinking mode", ErrValidation, m.DeploymentKey)
 	}
+	supportsEffort := m.Provider == ProviderOpenAIResponses || m.Provider == ProviderAnthropicMessage ||
+		(m.Provider == ProviderOpenAICompatible && m.Thinking == "enabled")
+	if err := validateReasoningEfforts(m.Capability.ReasoningEfforts); err != nil {
+		return fmt.Errorf("%w: deployment %q %w", ErrValidation, m.DeploymentKey, err)
+	}
+	if len(m.Capability.ReasoningEfforts) > 0 && !supportsEffort {
+		return fmt.Errorf("%w: deployment %q reasoning efforts need a thinking-capable protocol", ErrValidation, m.DeploymentKey)
+	}
 	switch {
 	case m.ReasoningEffort == "":
-	case m.Provider != ProviderOpenAIResponses && m.Provider != ProviderAnthropicMessage:
-		return fmt.Errorf("%w: deployment %q reasoning effort needs the responses or anthropic protocol", ErrValidation, m.DeploymentKey)
-	case !slices.Contains([]string{"low", "medium", "high", "xhigh"}, m.ReasoningEffort):
+	case !supportsEffort:
+		return fmt.Errorf("%w: deployment %q reasoning effort needs a thinking-capable protocol", ErrValidation, m.DeploymentKey)
+	case !ValidReasoningEffort(m.ReasoningEffort):
 		return fmt.Errorf("%w: deployment %q reasoning effort", ErrValidation, m.DeploymentKey)
+	case len(m.Capability.ReasoningEfforts) > 0 && !slices.Contains(m.Capability.ReasoningEfforts, m.ReasoningEffort):
+		return fmt.Errorf("%w: deployment %q default reasoning effort %q not in supported options", ErrValidation, m.DeploymentKey, m.ReasoningEffort)
 	}
 	if m.ReasoningContext != "" && (m.ReasoningContext != "all_turns" || m.Provider != ProviderOpenAIResponses || m.ReasoningEffort == "") {
 		return fmt.Errorf("%w: deployment %q reasoning context", ErrValidation, m.DeploymentKey)
@@ -466,14 +528,19 @@ func (c *Catalog) List() []CatalogEntry {
 	for _, key := range c.keys {
 		m := c.models[key]
 		_, err := c.route(m)
+		capCopy := m.Capability
+		if len(m.Capability.ReasoningEfforts) > 0 {
+			capCopy.ReasoningEfforts = append([]string(nil), m.Capability.ReasoningEfforts...)
+		}
 		entry := CatalogEntry{
-			ModelKey:        m.ModelKey,
-			DisplayName:     m.DisplayName,
-			Capability:      m.Capability,
-			CatalogVersion:  c.version,
-			Available:       err == nil,
-			ContextTokens:   m.Capability.ContextTokens,
-			MaxOutputTokens: m.Capability.MaxOutputTokens,
+			ModelKey:               m.ModelKey,
+			DisplayName:            m.DisplayName,
+			Capability:             capCopy,
+			DefaultReasoningEffort: m.DefaultReasoningEffort,
+			CatalogVersion:         c.version,
+			Available:              err == nil,
+			ContextTokens:          m.Capability.ContextTokens,
+			MaxOutputTokens:        m.Capability.MaxOutputTokens,
 			ContextWindowTokens: ModelConfig{ContextWindowTokens: m.ContextWindowTokens,
 				Deployment: Deployment{Capability: m.Capability}}.InputWindowTokens(),
 		}
@@ -543,7 +610,14 @@ func (c *Catalog) enabledDeployments() []Deployment {
 // serve presents a deployment under the model it serves. The declared
 // capability is the model's: that is what requests are admitted against.
 func serve(m Model, d Deployment) ModelConfig {
-	d.Capability = m.Capability
+	capCopy := m.Capability
+	if len(m.Capability.ReasoningEfforts) > 0 {
+		capCopy.ReasoningEfforts = append([]string(nil), m.Capability.ReasoningEfforts...)
+	}
+	d.Capability = capCopy
+	if m.DefaultReasoningEffort != "" {
+		d.ReasoningEffort = m.DefaultReasoningEffort
+	}
 	return ModelConfig{ModelKey: m.ModelKey, DisplayName: m.DisplayName, ContextWindowTokens: m.ContextWindowTokens, Deployment: d}
 }
 
@@ -593,6 +667,9 @@ func CheckCapability(r ChatRequest, m ModelConfig) error {
 	if r.Temperature != nil && !m.Capability.Temperature {
 		return fmt.Errorf("%w: temperature", ErrCapability)
 	}
+	if r.ReasoningEffort != "" && !slices.Contains(m.Capability.ReasoningEfforts, r.ReasoningEffort) {
+		return fmt.Errorf("%w: reasoning effort %q", ErrCapability, r.ReasoningEffort)
+	}
 	for _, msg := range r.Messages {
 		for _, b := range msg.Blocks {
 			if b.Kind == BlockImageInput && !m.Capability.ImageInput {
@@ -601,6 +678,15 @@ func CheckCapability(r ChatRequest, m ModelConfig) error {
 		}
 	}
 	return nil
+}
+
+// effectiveReasoningEffort resolves the effort for one wire call: a caller's
+// validated choice overrides the deployment default.
+func effectiveReasoningEffort(d Deployment, r ChatRequest) string {
+	if r.ReasoningEffort != "" {
+		return r.ReasoningEffort
+	}
+	return d.ReasoningEffort
 }
 
 // AcceptsModelID reports whether a provider-returned model name matches the

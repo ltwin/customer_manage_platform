@@ -451,6 +451,30 @@ func (s *Service) requestByOperation(ctx context.Context, scope store.AccountSco
 	return view, err
 }
 
+// requestRowByOperation reads the full prepared request row (including its
+// frozen snapshot, hash and stored payload) for route replay verification.
+func (s *Service) requestRowByOperation(ctx context.Context, scope store.AccountScope, callerService, operationID string) (requestRow, RequestView, error) {
+	var (
+		row  requestRow
+		view RequestView
+	)
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var err error
+		row, err = scanRequest(tx.QueryRow(ctx, "llm_requests", requestColumns,
+			"caller_service=$2 AND caller_operation_id=$3", callerService, operationID))
+		if err != nil {
+			return err
+		}
+		settlement, err := settlementOf(ctx, tx, row.id)
+		if err != nil {
+			return err
+		}
+		view = row.view(settlement)
+		return nil
+	})
+	return row, view, err
+}
+
 // CancelInTx stops a request. A prepared request ends atomically; a dispatched
 // or unknown one only records the intent, because the provider may already have
 // accepted and billed the call.

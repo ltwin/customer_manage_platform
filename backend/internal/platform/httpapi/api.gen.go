@@ -878,6 +878,39 @@ func (e CreativeAgentMessageBlockType) Valid() bool {
 	}
 }
 
+// Defines values for CreativeAgentReasoningEffort.
+const (
+	CreativeAgentReasoningEffortHigh    CreativeAgentReasoningEffort = "high"
+	CreativeAgentReasoningEffortLow     CreativeAgentReasoningEffort = "low"
+	CreativeAgentReasoningEffortMax     CreativeAgentReasoningEffort = "max"
+	CreativeAgentReasoningEffortMedium  CreativeAgentReasoningEffort = "medium"
+	CreativeAgentReasoningEffortMinimal CreativeAgentReasoningEffort = "minimal"
+	CreativeAgentReasoningEffortNone    CreativeAgentReasoningEffort = "none"
+	CreativeAgentReasoningEffortXhigh   CreativeAgentReasoningEffort = "xhigh"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAgentReasoningEffort enum.
+func (e CreativeAgentReasoningEffort) Valid() bool {
+	switch e {
+	case CreativeAgentReasoningEffortHigh:
+		return true
+	case CreativeAgentReasoningEffortLow:
+		return true
+	case CreativeAgentReasoningEffortMax:
+		return true
+	case CreativeAgentReasoningEffortMedium:
+		return true
+	case CreativeAgentReasoningEffortMinimal:
+		return true
+	case CreativeAgentReasoningEffortNone:
+		return true
+	case CreativeAgentReasoningEffortXhigh:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeAgentRunKind.
 const (
 	Chat    CreativeAgentRunKind = "chat"
@@ -3130,19 +3163,19 @@ func (e CustomerChannel) Valid() bool {
 
 // Defines values for CustomerHealthItemBaseline.
 const (
-	CustomerHealthItemBaselineFallback CustomerHealthItemBaseline = "fallback"
-	CustomerHealthItemBaselineNone     CustomerHealthItemBaseline = "none"
-	CustomerHealthItemBaselinePersonal CustomerHealthItemBaseline = "personal"
+	Fallback CustomerHealthItemBaseline = "fallback"
+	None     CustomerHealthItemBaseline = "none"
+	Personal CustomerHealthItemBaseline = "personal"
 )
 
 // Valid indicates whether the value is a known member of the CustomerHealthItemBaseline enum.
 func (e CustomerHealthItemBaseline) Valid() bool {
 	switch e {
-	case CustomerHealthItemBaselineFallback:
+	case Fallback:
 		return true
-	case CustomerHealthItemBaselineNone:
+	case None:
 		return true
-	case CustomerHealthItemBaselinePersonal:
+	case Personal:
 		return true
 	default:
 		return false
@@ -5390,11 +5423,14 @@ type CreativeAgentModel struct {
 	ContextTokens  int                          `json:"context_tokens"`
 
 	// ContextWindowTokens 平台每轮实际发送的输入窗口（token），是运营策略，小于等于 context_tokens 减去输出上限。 上下文用量小环按它计算占比，达到 limits.auto_compact_percent 时下一轮先压缩。
-	ContextWindowTokens int     `json:"context_window_tokens"`
-	DisplayName         string  `json:"display_name"`
-	MaxOutputTokens     int     `json:"max_output_tokens"`
-	ModelKey            string  `json:"model_key"`
-	UnavailableReason   *string `json:"unavailable_reason,omitempty"`
+	ContextWindowTokens int `json:"context_window_tokens"`
+
+	// DefaultReasoningEffort 模型的思考强度档位；各模型实际支持的子集见 capability.reasoning_efforts。
+	DefaultReasoningEffort *CreativeAgentReasoningEffort `json:"default_reasoning_effort,omitempty"`
+	DisplayName            string                        `json:"display_name"`
+	MaxOutputTokens        int                           `json:"max_output_tokens"`
+	ModelKey               string                        `json:"model_key"`
+	UnavailableReason      *string                       `json:"unavailable_reason,omitempty"`
 }
 
 // CreativeAgentModelCapability defines model for CreativeAgentModelCapability.
@@ -5403,10 +5439,16 @@ type CreativeAgentModelCapability struct {
 	ImageInput      bool `json:"image_input"`
 	JsonObject      bool `json:"json_object"`
 	MaxOutputTokens int  `json:"max_output_tokens"`
-	Temperature     bool `json:"temperature"`
-	ToolCalling     bool `json:"tool_calling"`
-	ToolChoice      bool `json:"tool_choice"`
+
+	// ReasoningEfforts 该模型支持的思考强度枚举；缺省或为空表示不支持切换思考强度。
+	ReasoningEfforts *[]CreativeAgentReasoningEffort `json:"reasoning_efforts,omitempty"`
+	Temperature      bool                            `json:"temperature"`
+	ToolCalling      bool                            `json:"tool_calling"`
+	ToolChoice       bool                            `json:"tool_choice"`
 }
+
+// CreativeAgentReasoningEffort 模型的思考强度档位；各模型实际支持的子集见 capability.reasoning_efforts。
+type CreativeAgentReasoningEffort string
 
 // CreativeAgentRetryPayload 重试按账号当前有效的同意核对，客户端不传授权。
 type CreativeAgentRetryPayload struct {
@@ -5452,6 +5494,9 @@ type CreativeAgentRun struct {
 
 	// PrunedThroughSeq 非负BIGINT十进制字符串；不可转为JS Number。与 CreativeRevision 的区别是 0 合法：它表示「还没有记录」，而修订号为 0 表示一行从未写入过。
 	PrunedThroughSeq CreativeSequence `json:"pruned_through_seq"`
+
+	// ReasoningEffort 模型的思考强度档位；各模型实际支持的子集见 capability.reasoning_efforts。
+	ReasoningEffort *CreativeAgentReasoningEffort `json:"reasoning_effort,omitempty"`
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Revision CreativeRevision `json:"revision"`
@@ -5502,6 +5547,9 @@ type CreativeAgentRunPayload struct {
 
 	// ModelKey 必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。
 	ModelKey string `json:"model_key"`
+
+	// ReasoningEffort 模型的思考强度档位；各模型实际支持的子集见 capability.reasoning_efforts。
+	ReasoningEffort *CreativeAgentReasoningEffort `json:"reasoning_effort,omitempty"`
 
 	// SceneContext 在场景编辑视图里发起时带上：document_id 是正在编辑的场景（不计入 scene_ref 的 5 个场景上限）。 画布视图里发起时不带。
 	SceneContext *struct {

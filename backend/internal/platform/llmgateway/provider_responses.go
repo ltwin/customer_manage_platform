@@ -180,9 +180,9 @@ func (a *OpenAIResponses) encode(ctx context.Context, p ProviderRequest) ([]byte
 		Temperature:     p.Chat.Temperature,
 		ToolChoice:      p.Chat.ToolChoice,
 	}
-	if p.Model.ReasoningEffort != "" {
+	if effort := effectiveReasoningEffort(p.Model.Deployment, p.Chat); effort != "" {
 		out.Include = []string{"reasoning.encrypted_content"}
-		out.Reasoning = &responsesThinking{Effort: p.Model.ReasoningEffort, Context: p.Model.ReasoningContext}
+		out.Reasoning = &responsesThinking{Effort: effort, Context: p.Model.ReasoningContext}
 	}
 	if p.Chat.ResponseFormat == "json_object" {
 		out.Text = &responsesText{Format: responseFormat{Type: "json_object"}}

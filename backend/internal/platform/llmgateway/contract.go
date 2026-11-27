@@ -113,6 +113,7 @@ type ToolDefinition struct {
 type ChatRequest struct {
 	ContractVersion string
 	ModelKey        string
+	ReasoningEffort string
 	Messages        []Message
 	Tools           []ToolDefinition
 	ToolChoice      string
@@ -203,6 +204,9 @@ func (r ChatRequest) Validate() error {
 	}
 	if r.Temperature != nil && (*r.Temperature < 0 || *r.Temperature > 2) {
 		return fmt.Errorf("%w: temperature", ErrValidation)
+	}
+	if r.ReasoningEffort != "" && !ValidReasoningEffort(r.ReasoningEffort) {
+		return fmt.Errorf("%w: reasoning effort", ErrValidation)
 	}
 	switch r.ResponseFormat {
 	case "", "text", "json_object":
@@ -387,17 +391,18 @@ func validateSchemaNode(node map[string]json.RawMessage, root bool, depth int) e
 // hashableRequest is the canonical projection that identifies one request.
 // It deliberately excludes epoch, transient URLs and tracing.
 type hashableRequest struct {
-	Contract    string            `json:"contract_version"`
-	ModelKey    string            `json:"model_key"`
-	Catalog     string            `json:"catalog_version"`
-	Deployment  string            `json:"deployment_key"`
-	PriceVer    string            `json:"price_version"`
-	OutputLimit int               `json:"output_limit"`
-	ToolChoice  string            `json:"tool_choice"`
-	Format      string            `json:"response_format"`
-	Temperature *float64          `json:"temperature,omitempty"`
-	Tools       []hashableTool    `json:"tools"`
-	Messages    []hashableMessage `json:"messages"`
+	Contract        string            `json:"contract_version"`
+	ModelKey        string            `json:"model_key"`
+	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
+	Catalog         string            `json:"catalog_version"`
+	Deployment      string            `json:"deployment_key"`
+	PriceVer        string            `json:"price_version"`
+	OutputLimit     int               `json:"output_limit"`
+	ToolChoice      string            `json:"tool_choice"`
+	Format          string            `json:"response_format"`
+	Temperature     *float64          `json:"temperature,omitempty"`
+	Tools           []hashableTool    `json:"tools"`
+	Messages        []hashableMessage `json:"messages"`
 }
 
 type hashableTool struct {
@@ -433,17 +438,18 @@ type hashableCall struct {
 // never rewrite the hash of an existing request.
 func RequestHash(r ChatRequest, m ModelSnapshot) (string, error) {
 	h := hashableRequest{
-		Contract:    r.ContractVersion,
-		ModelKey:    r.ModelKey,
-		Catalog:     m.CatalogVersion,
-		Deployment:  m.DeploymentKey,
-		PriceVer:    m.PriceVersion,
-		OutputLimit: r.OutputLimit,
-		ToolChoice:  r.ToolChoice,
-		Format:      r.ResponseFormat,
-		Temperature: r.Temperature,
-		Tools:       make([]hashableTool, 0, len(r.Tools)),
-		Messages:    make([]hashableMessage, 0, len(r.Messages)),
+		Contract:        r.ContractVersion,
+		ModelKey:        r.ModelKey,
+		ReasoningEffort: r.ReasoningEffort,
+		Catalog:         m.CatalogVersion,
+		Deployment:      m.DeploymentKey,
+		PriceVer:        m.PriceVersion,
+		OutputLimit:     r.OutputLimit,
+		ToolChoice:      r.ToolChoice,
+		Format:          r.ResponseFormat,
+		Temperature:     r.Temperature,
+		Tools:           make([]hashableTool, 0, len(r.Tools)),
+		Messages:        make([]hashableMessage, 0, len(r.Messages)),
 	}
 	tools := append([]ToolDefinition(nil), r.Tools...)
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })

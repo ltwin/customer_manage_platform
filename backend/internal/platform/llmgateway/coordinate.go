@@ -34,10 +34,11 @@ type CallSession struct {
 	AccountLimitMicros int64
 	AccountTokenLimit  int64
 
-	ModelKey      string
-	deploymentKey string // gateway-owned selection for a separately metered attempt
-	OutputLimit   int
-	Deadline      time.Time
+	ModelKey        string
+	ReasoningEffort string
+	deploymentKey   string // gateway-owned selection for a separately metered attempt
+	OutputLimit     int
+	Deadline        time.Time
 
 	// EstimateInputTokens bounds the input before a request exists. It may only
 	// raise the built-in bound: a hold smaller than what Prepare checks against
@@ -67,6 +68,9 @@ func (s CallSession) validate() error {
 	}
 	if s.OutputLimit <= 0 || s.Deadline.IsZero() || s.GroupDeadline.IsZero() {
 		return fmt.Errorf("%w: call session bounds", ErrValidation)
+	}
+	if s.ReasoningEffort != "" && !ValidReasoningEffort(s.ReasoningEffort) {
+		return fmt.Errorf("%w: call session reasoning effort %q", ErrValidation, s.ReasoningEffort)
 	}
 	return nil
 }
@@ -157,10 +161,19 @@ func (s *Service) Call(ctx context.Context, session CallSession, in CallInput) (
 		// A turn that already froze its route replays along it. Re-admitting the
 		// root through live routing would hash a different deployment once the
 		// directory changed, and refuse the replay forever as a conflict.
-		if root, err := s.requestByOperation(ctx, session.Scope, session.CallerService, binding.requestOp); err == nil {
+		// Verify the incoming request against the root's frozen snapshot before
+		// consuming or failing over, so reusing a binding key with altered input
+		// (such as a different reasoning effort) is still refused as ErrConflict.
+		if row, root, err := s.requestRowByOperation(ctx, session.Scope, session.CallerService, binding.requestOp); err == nil {
 			if plan, found, err := s.chatRoute(ctx, session.Scope, root.ID); err != nil {
 				return CallOutcome{RequestID: root.ID}, err
 			} else if found {
+				if row.kind != requestKindChat || row.groupID != session.CallerGroupID || row.modelKey != session.ModelKey {
+					return CallOutcome{RequestID: root.ID}, fmt.Errorf("%w: operation reused with different caller scope", ErrConflict)
+				}
+				if err := matchesPreparedChat(row, chat); err != nil {
+					return CallOutcome{RequestID: root.ID}, err
+				}
 				return s.callRouted(ctx, session, in, chat, root, plan)
 			}
 		} else if !errors.Is(err, ErrNotFound) {
@@ -211,6 +224,11 @@ func (s CallSession) chatOf(chat ChatRequest) (ChatRequest, error) {
 	}
 	if chat.ModelKey != s.ModelKey {
 		return ChatRequest{}, fmt.Errorf("%w: a session serves exactly one model", ErrValidation)
+	}
+	if chat.ReasoningEffort == "" {
+		chat.ReasoningEffort = s.ReasoningEffort
+	} else if s.ReasoningEffort != "" && chat.ReasoningEffort != s.ReasoningEffort {
+		return ChatRequest{}, fmt.Errorf("%w: reasoning effort conflicts with call session", ErrValidation)
 	}
 	if err := chat.Validate(); err != nil {
 		return ChatRequest{}, err

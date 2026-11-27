@@ -537,6 +537,7 @@ func (s *Service) compactInRun(ctx context.Context, scope store.AccountScope, he
 			return err
 		}
 		chat.ContractVersion, chat.ModelKey = llmgateway.ContractVersion, held.Model.ModelKey
+		chat.ReasoningEffort = held.ReasoningEffort
 		chat.OutputLimit = min(compactionOutputTokens, held.Model.Capability.MaxOutputTokens)
 		stepID, ordinal, err = s.prepareCompactionStepInTx(ctx, tx, held, plan, chat)
 		if err != nil {
@@ -553,14 +554,15 @@ func (s *Service) compactInRun(ctx context.Context, scope store.AccountScope, he
 		return compactionOutcome{}, err
 	}
 	call, callErr := s.gateway.Call(ctx, llmgateway.CallSession{
-		Scope:         scope,
-		Limits:        func(tx store.TxAccountScope) llmgateway.LimitView { return tx.LLMLimitView() },
-		CallerService: callerService,
-		CallerGroupID: held.RunID,
-		GroupDeadline: held.Deadline,
-		ModelKey:      held.Model.ModelKey,
-		OutputLimit:   chat.OutputLimit,
-		Deadline:      held.Deadline,
+		Scope:           scope,
+		Limits:          func(tx store.TxAccountScope) llmgateway.LimitView { return tx.LLMLimitView() },
+		CallerService:   callerService,
+		CallerGroupID:   held.RunID,
+		GroupDeadline:   held.Deadline,
+		ModelKey:        held.Model.ModelKey,
+		ReasoningEffort: held.ReasoningEffort,
+		OutputLimit:     chat.OutputLimit,
+		Deadline:        held.Deadline,
 		Admit: func(tx store.TxAccountScope) error {
 			return s.admitRunInTx(ctx, tx, held)
 		},
@@ -648,7 +650,7 @@ func (s *Service) prepareCompactionStepInTx(ctx context.Context, tx store.TxAcco
 	var ordinal int64
 	err = tx.QueryRow(ctx, "creative_agent_steps", "id,ordinal,input_hash", "run_id=$2 AND kind='compaction'", held.RunID).Scan(&stepID, &ordinal, &existing)
 	if err == nil {
-		if existing != hash {
+		if !matchesStepHash(existing, hash, nil, chat, held.FrozenSnapshot) {
 			return "", 0, errCheckpointJournal
 		}
 		return stepID, ordinal, nil

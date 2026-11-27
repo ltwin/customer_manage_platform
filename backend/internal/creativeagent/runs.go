@@ -1,6 +1,7 @@
 package creativeagent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -127,6 +128,7 @@ type Run struct {
 	TriggerMessageID string `json:"trigger_message_id"`
 	EgressConsentID  string `json:"egress_consent_id"`
 	ModelKey         string `json:"model_key"`
+	ReasoningEffort  string `json:"reasoning_effort,omitempty"`
 	SkillID          string `json:"skill_id,omitempty"`
 	SkillVersionID   string `json:"skill_version_id,omitempty"`
 	// Kind is chat for an ordinary turn and compact for a /compact request,
@@ -149,18 +151,71 @@ type Run struct {
 }
 
 const runColumns = "id,conversation_id,canvas_id,trigger_message_id,egress_consent_id,model_key," +
+	"model_snapshot," +
 	"skill_id,skill_version_id,state,settlement_state,error_code,limits_version,revision," +
 	"last_event_seq,pruned_through_seq,deadline_at,created_at,started_at,finished_at,waiting_token,wait_reason,source_run_id,kind,trigger_kind"
 
+func reasoningEffortFromSnapshot(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var snap struct {
+		ReasoningEffort string `json:"reasoning_effort"`
+	}
+	if json.Unmarshal(raw, &snap) != nil {
+		return ""
+	}
+	return snap.ReasoningEffort
+}
+
+// applyFrozenReasoningEffort binds a run's frozen effort onto the live catalog
+// model. Runs created with an explicit or fixed effort must be served at that
+// exact effort; withdrawing an effort refuses the run instead of silently
+// switching tiers.
+func applyFrozenReasoningEffort(model *llmgateway.ModelConfig, frozenEffort string) (string, error) {
+	if frozenEffort == "" {
+		return "", nil
+	}
+	if len(model.Capability.ReasoningEfforts) > 0 {
+		if !slices.Contains(model.Capability.ReasoningEfforts, frozenEffort) {
+			return "", ErrModelCapability
+		}
+		model.ReasoningEffort = frozenEffort
+		return frozenEffort, nil
+	}
+	if model.ReasoningEffort == frozenEffort {
+		return "", nil
+	}
+	return "", ErrModelCapability
+}
+
+// optionalString distinguishes an omitted JSON field from an explicit value
+// (including null or ""), so OpenAPI non-nullable enum fields never silently
+// coerce null or "" to the model default.
+type optionalString struct {
+	set   bool
+	value string
+}
+
+func (o *optionalString) UnmarshalJSON(data []byte) error {
+	o.set = true
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return creativeops.ErrValidation
+	}
+	return json.Unmarshal(data, &o.value)
+}
+
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
+	var modelSnapshot []byte
 	var skillID, versionID, errorCode, waiting, reason, source, trigger *string
 	var revision, lastSeq, prunedSeq int64
 	if err := row.Scan(&r.ID, &r.ConversationID, &r.CanvasID, &r.TriggerMessageID, &r.EgressConsentID,
-		&r.ModelKey, &skillID, &versionID, &r.State, &r.SettlementState, &errorCode, &r.LimitsVersion,
+		&r.ModelKey, &modelSnapshot, &skillID, &versionID, &r.State, &r.SettlementState, &errorCode, &r.LimitsVersion,
 		&revision, &lastSeq, &prunedSeq, &r.DeadlineAt, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &waiting, &reason, &source, &r.Kind, &trigger); err != nil {
 		return Run{}, err
 	}
+	r.ReasoningEffort = reasoningEffortFromSnapshot(modelSnapshot)
 	if trigger != nil {
 		r.TriggerKind = *trigger
 	}
@@ -203,10 +258,11 @@ type Instruction struct {
 }
 
 type createRun struct {
-	ConversationID string        `json:"conversation_id"`
-	Instruction    Instruction   `json:"instruction"`
-	ModelKey       string        `json:"model_key"`
-	SceneContext   *SceneContext `json:"scene_context"`
+	ConversationID  string         `json:"conversation_id"`
+	Instruction     Instruction    `json:"instruction"`
+	ModelKey        string         `json:"model_key"`
+	ReasoningEffort optionalString `json:"reasoning_effort"`
+	SceneContext    *SceneContext  `json:"scene_context"`
 }
 
 // CreateRun turns one submission into work. Everything that makes the run real
@@ -235,6 +291,7 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 	return (creativeops.Executor{}).Run(ctx, scope, creativeops.Operation{
 		Key: "agent.create_run", Capability: "agent_start",
 		Validate: func(raw json.RawMessage) error {
+			input = createRun{}
 			if err := creativeops.Decode(raw, &input); err != nil {
 				return err
 			}
@@ -257,6 +314,15 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 					return creativeops.ErrValidation
 				}
 				return ErrModelCapability
+			}
+			if input.ReasoningEffort.set {
+				if !llmgateway.ValidReasoningEffort(input.ReasoningEffort.value) {
+					return creativeops.ErrValidation
+				}
+				if !slices.Contains(model.Capability.ReasoningEfforts, input.ReasoningEffort.value) {
+					return ErrModelCapability
+				}
+				model.ReasoningEffort = input.ReasoningEffort.value
 			}
 			return nil
 		},
@@ -758,7 +824,7 @@ func (s *Service) insertRunInTx(ctx context.Context, tx store.TxAccountScope, in
 	run := Run{
 		ID: in.ID, ConversationID: in.ConversationID, CanvasID: in.CanvasID,
 		TriggerMessageID: in.TriggerMessageID, EgressConsentID: in.ConsentID,
-		ModelKey: in.Model.ModelKey, Kind: in.Kind, TriggerKind: in.TriggerKind, State: RunQueued, SettlementState: "not_started",
+		ModelKey: in.Model.ModelKey, ReasoningEffort: in.Model.ReasoningEffort, Kind: in.Kind, TriggerKind: in.TriggerKind, State: RunQueued, SettlementState: "not_started",
 		LimitsVersion: limitsVersion, Revision: 1,
 		DeadlineAt: in.Deadline, CreatedAt: in.Now,
 	}

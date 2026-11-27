@@ -37,6 +37,7 @@ type PrepareInput struct {
 type storedChat struct {
 	ContractVersion string              `json:"contract_version"`
 	ModelKey        string              `json:"model_key"`
+	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
 	OutputLimit     int                 `json:"output_limit"`
 	ToolChoice      string              `json:"tool_choice,omitempty"`
 	ResponseFormat  string              `json:"response_format,omitempty"`
@@ -66,6 +67,7 @@ func newStoredChat(r ChatRequest) storedChat {
 	stored := storedChat{
 		ContractVersion: r.ContractVersion,
 		ModelKey:        r.ModelKey,
+		ReasoningEffort: r.ReasoningEffort,
 		OutputLimit:     r.OutputLimit,
 		ToolChoice:      r.ToolChoice,
 		ResponseFormat:  r.ResponseFormat,
@@ -110,6 +112,9 @@ func (s *Service) PrepareInTx(ctx context.Context, tx store.TxAccountScope, in P
 		return RequestView{}, err
 	}
 	snapshot := s.catalog.Snapshot(model)
+	if in.Chat.ReasoningEffort != "" {
+		snapshot.ReasoningEffort = in.Chat.ReasoningEffort
+	}
 	hash, err := RequestHash(in.Chat, snapshot)
 	if err != nil {
 		return RequestView{}, err
@@ -120,7 +125,13 @@ func (s *Service) PrepareInTx(ctx context.Context, tx store.TxAccountScope, in P
 	switch {
 	case err == nil:
 		if existing.requestHash != hash {
-			return RequestView{}, fmt.Errorf("%w: operation reused with different content", ErrConflict)
+			// Already-succeeded requests (or same-catalog pre-effort requests
+			// replayed with their frozen default) are verified against the
+			// frozen snapshot so upgrades do not falsely refuse paid results.
+			allowReplay := existing.state == StateSucceeded || existing.modelSnapshot.CatalogVersion == snapshot.CatalogVersion
+			if !allowReplay || matchesPreparedChat(existing, in.Chat) != nil {
+				return RequestView{}, fmt.Errorf("%w: operation reused with different content", ErrConflict)
+			}
 		}
 		// A replay reports the money state the reservation actually reached;
 		// claiming "reserved" would hide a released or settled hold.

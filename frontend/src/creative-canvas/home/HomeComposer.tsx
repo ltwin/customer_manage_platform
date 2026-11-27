@@ -23,10 +23,15 @@ import {
   pendingAgentChain,
   performAgentChain,
   replacePendingChain,
+  resolveReasoningEffort,
   sendRefusal,
   type PendingAgentChain,
 } from '../editor/agentState.ts'
-import { agentModelOptions, defaultAgentModel } from '../editor/agentOptions.tsx'
+import {
+  agentEffortOptions,
+  agentModelOptions,
+  defaultAgentModel,
+} from '../editor/agentOptions.tsx'
 import {
   builtinSkills,
   slashSuggestions,
@@ -110,6 +115,7 @@ export default function HomeComposer({
   const [catalogError, setCatalogError] = useState('')
   const [text, setText] = useState('')
   const [model, setModel] = useState('')
+  const [reasoningEffort, setReasoningEffort] = useState('')
   const [skill, setSkill] = useState('')
   const cap = attachmentCap(catalog?.limits)
   const attachments = useChatAttachments(cap)
@@ -168,6 +174,7 @@ export default function HomeComposer({
     setStart(recovery.start)
     setText(recovery.start.text)
     setModel(recovery.start.model)
+    setReasoningEffort(recovery.start.reasoningEffort ?? '')
     setSkill(recovery.start.skill)
     restore(recovery.start.attachments)
     if (recovery.kind === 'unknown') setPending(recovery.chain ?? 'unreadable')
@@ -192,6 +199,13 @@ export default function HomeComposer({
   const job = queue?.value.job
   const locked = busy || !!pending || !!job || !!storageError
   const chosen = catalog?.models.find((item) => item.model_key === model)
+  const effortOptions = agentEffortOptions(chosen)
+  const effectiveEffort = resolveReasoningEffort(chosen, reasoningEffort)
+  function chooseModel(next: string) {
+    setModel(next)
+    const target = catalog?.models.find((item) => item.model_key === next)
+    setReasoningEffort((old) => resolveReasoningEffort(target, old))
+  }
   const images = attachments.items.length > 0
   const unsupportedImage = images && !!chosen && !chosen.capability.image_input
   // 发送前的检查全在本地完成，不发任何请求。
@@ -352,6 +366,7 @@ export default function HomeComposer({
         : {}),
       text,
       model,
+      ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
       skill,
       attachments: savedAttachments(attachments.items),
     }
@@ -620,8 +635,19 @@ export default function HomeComposer({
             options={agentModelOptions(catalog)}
             minWidth={240}
             disabled={locked || !catalog}
-            onChange={setModel}
+            onChange={chooseModel}
           />
+          {effortOptions.length > 0 && (
+            <Picker
+              className="hc-chip"
+              label="思考强度"
+              value={effectiveEffort}
+              options={effortOptions}
+              minWidth={210}
+              disabled={locked || !catalog}
+              onChange={setReasoningEffort}
+            />
+          )}
           <span className="hc-grow" />
           <button
             type="button"

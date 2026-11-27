@@ -56,6 +56,7 @@ func fourRouterClaudeDeployments(credential func(string) (string, bool)) map[str
 				// A forced tool_choice is a 400 on the 5.5 line, Messages has no
 				// json_object mode and these models reject temperature.
 				ContextTokens: 1_000_000, MaxOutputTokens: 128_000,
+				ReasoningEfforts: []string{"low", "medium", "high", "xhigh", "max"},
 			},
 			Price: PriceSchedule{
 				Version: "4router-" + m.id + "-upper-bound-2026-10-16", Currency: "USD",

@@ -246,8 +246,12 @@ func TestBuiltInModelsUseTheDefaultWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, entry := range catalog.List() {
-		if entry.ContextWindowTokens != 256_000 {
-			t.Fatalf("%s window %d", entry.ModelKey, entry.ContextWindowTokens)
+		want := 256_000
+		if entry.ModelKey == "gpt-6.2-astra" {
+			want = 128_000
+		}
+		if entry.ContextWindowTokens != want {
+			t.Fatalf("%s window %d, want %d", entry.ModelKey, entry.ContextWindowTokens, want)
 		}
 	}
 }

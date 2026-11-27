@@ -3,14 +3,21 @@ package llmgateway
 // DefaultCatalogVersion changes whenever a deployment entry, capability or
 // price recipe below changes. It is persisted with every request, so an edit
 // never rewrites an in-flight call.
-const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-2026-11-27"
+const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-2026-11-27-effort"
 
-// defaultContextWindowTokens is the input window every built-in model uses.
+// defaultContextWindowTokens is the input window built-in models use unless a
+// steeper long-context upper bound requires a tighter cost cap.
 // The providers read far more, but each turn resends the whole window and the
 // first turn's hold is priced from it (see creativeagent's request ceiling),
 // so the window is a cost decision, not a capability (owner 2026-10-14; raised
 // from 128k to 256k by owner 2026-10-15).
 const defaultContextWindowTokens = 256_000
+
+// gpt62AstraContextWindowTokens caps GPT-6.2 Astra at 128K tokens (512 KiB max
+// input) so its true >272K + 30-minute cache-write conservative upper bound
+// ($20/M uncached input, $60/M output) stays within the 20 USD default monthly
+// budget on a first-turn hold ($10.24 + $7.68 = $17.92 <= $20).
+const gpt62AstraContextWindowTokens = 128_000
 
 // priceSourceDeepSeek records where the rates came from and when, because a
 // price recipe without a provenance cannot be reconciled against an invoice.
@@ -22,9 +29,11 @@ const priceSourceDeepSeek = "https://api-docs.deepseek.com/quick_start/pricing (
 // so the official rate is the only bound that always holds.
 const priceSourceOpenAI = "https://artificialanalysis.ai/models (official OpenAI rates, read 2026-10-09); https://docs.aicodewith.ai/zh/docs/subscription-package-selection"
 
-// priceSourceOpenAI62 records the official GPT-6.2 rates AiCodeWith bills
-// against, read from OpenAI API pricing on 2026-11-27.
-const priceSourceOpenAI62 = "official OpenAI API pricing (read 2026-11-27: gpt-6.2-sol $2/$0.10/$10, gpt-6.2-astra $8/$0.40/$40); https://docs.aicodewith.ai/zh/docs/subscription-package-selection"
+// priceSourceOpenAI62 records the conservative >272K + 30-minute cache-write
+// official OpenAI GPT-6.2 upper-bound rates AiCodeWith bills against, read
+// 2026-11-27 (short <=272K: sol $2/$2.50w/$0.10/$10, astra $8/$10w/$0.40/$40;
+// long >272K 2x input / 1.5x output: sol $5w/$0.20/$15, astra $20w/$0.80/$60).
+const priceSourceOpenAI62 = "official OpenAI API pricing (read 2026-11-27; conservative >272K + 30m cache-write upper bound: gpt-6.2-sol $5/$0.20/$15, gpt-6.2-astra $20/$0.80/$60); https://docs.aicodewith.ai/zh/docs/subscription-package-selection"
 
 // priceSourceAnthropic records the official Claude rates AiCodeWith bills
 // against, times a channel discount (1.9–6.5 of 10 on 2026-10-16).
@@ -110,10 +119,14 @@ func DefaultCatalog(credential func(string) (string, bool)) (*Catalog, error) {
 	// The same deployment in thinking mode. Verified 2026-09-11 against the
 	// real API: it answers 400 "Thinking mode does not support this
 	// tool_choice", so the capability is refused before dispatch instead.
+	// Verified 2026-11-27: DeepSeek native thinking effort tiers are low, high,
+	// max (default high).
 	flashThinking := flash
 	flashThinking.DeploymentKey = "deepseek/api/flash-thinking"
 	flashThinking.Thinking = "enabled"
+	flashThinking.ReasoningEffort = "high"
 	flashThinking.Capability.ToolChoice = false
+	flashThinking.Capability.ReasoningEfforts = []string{"low", "high", "max"}
 
 	pro := Deployment{
 		Provider:         ProviderOpenAICompatible,
@@ -156,7 +169,7 @@ func DefaultCatalog(credential func(string) (string, bool)) (*Catalog, error) {
 	// the same model is one more deployment appended to its list.
 	models := []Model{
 		{ModelKey: "deepseek-flash", DisplayName: "DeepSeek Flash", Capability: flash.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{flash.DeploymentKey}},
-		{ModelKey: "deepseek-flash-thinking", DisplayName: "DeepSeek Flash（思考模式）", Capability: flashThinking.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{flashThinking.DeploymentKey}},
+		{ModelKey: "deepseek-flash-thinking", DisplayName: "DeepSeek Flash（思考模式）", Capability: flashThinking.Capability, DefaultReasoningEffort: flashThinking.ReasoningEffort, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{flashThinking.DeploymentKey}},
 		{ModelKey: "deepseek-v4-pro", DisplayName: "DeepSeek V4 Pro", Capability: pro.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{pro.DeploymentKey}},
 	}
 	deployments := []Deployment{flash, flashThinking, pro}
@@ -199,7 +212,7 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 	if !enabled {
 		disabled = "未配置 AICODEWITH_API_KEY"
 	}
-	deployment := func(id, priceVersion, priceSource string, rate Rate) Deployment {
+	deployment := func(id, priceVersion, priceSource string, rate Rate, efforts []string) Deployment {
 		return Deployment{
 			Provider:         ProviderOpenAIResponses,
 			VendorKey:        "aicodewith",
@@ -216,9 +229,10 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 				ToolChoice:  true,
 				JSONObject:  true,
 				// Reasoning models fix their own sampling.
-				Temperature:     false,
-				ContextTokens:   1_000_000,
-				MaxOutputTokens: 128_000,
+				Temperature:      false,
+				ContextTokens:    1_000_000,
+				MaxOutputTokens:  128_000,
+				ReasoningEfforts: efforts,
 			},
 			Price: PriceSchedule{
 				Version:  priceVersion,
@@ -234,18 +248,27 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 			DisabledReason:   disabled,
 		}
 	}
+	// Empirically verified 2026-11-27 across both Krill and AiCodeWith:
+	// gpt-6-sol accepts none..max (minimal is 400 on Krill); the other four
+	// reject none and minimal with 400. All five reject ultra with 400.
+	standardGPTEfforts := []string{"low", "medium", "high", "xhigh", "max"}
+	gpt6SolEfforts := []string{"none", "low", "medium", "high", "xhigh", "max"}
 	deployments := []Deployment{
-		deployment("gpt-6.2-sol", "gpt-6.2-sol-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}),
-		deployment("gpt-6.2-astra", "gpt-6.2-astra-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 400_000, InputUncached: 8_000_000, Output: 40_000_000}),
+		deployment("gpt-6.2-sol", "gpt-6.2-sol-upper-bound-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 200_000, InputUncached: 5_000_000, Output: 15_000_000}, standardGPTEfforts),
+		deployment("gpt-6.2-astra", "gpt-6.2-astra-upper-bound-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000}, standardGPTEfforts),
 		// The relay's everyday default: near Astra's capability at Sol's price.
-		deployment("gpt-6.1-sol", "gpt-6.1-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}),
-		deployment("gpt-6-sol", "gpt-6-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 200_000, InputUncached: 2_000_000, Output: 10_000_000}),
-		deployment("gpt-6-astra", "gpt-6-astra-2026-10-09", priceSourceOpenAI, Rate{InputCached: 1_000_000, InputUncached: 10_000_000, Output: 50_000_000}),
+		deployment("gpt-6.1-sol", "gpt-6.1-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}, standardGPTEfforts),
+		deployment("gpt-6-sol", "gpt-6-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 200_000, InputUncached: 2_000_000, Output: 10_000_000}, gpt6SolEfforts),
+		deployment("gpt-6-astra", "gpt-6-astra-2026-10-09", priceSourceOpenAI, Rate{InputCached: 1_000_000, InputUncached: 10_000_000, Output: 50_000_000}, standardGPTEfforts),
 	}
 	names := []string{"GPT-6.2 Sol", "GPT-6.2 Astra", "GPT-6.1 Sol", "GPT-6 Sol", "GPT-6 Astra"}
 	models := make([]Model, len(deployments))
 	for i, d := range deployments {
-		models[i] = Model{ModelKey: d.RequestModelID, DisplayName: names[i], Capability: d.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{d.DeploymentKey}}
+		window := defaultContextWindowTokens
+		if d.RequestModelID == "gpt-6.2-astra" {
+			window = gpt62AstraContextWindowTokens
+		}
+		models[i] = Model{ModelKey: d.RequestModelID, DisplayName: names[i], Capability: d.Capability, DefaultReasoningEffort: d.ReasoningEffort, ContextWindowTokens: window, Deployments: []string{d.DeploymentKey}}
 	}
 	return models, deployments
 }
@@ -294,10 +317,11 @@ func aicodewithClaudeModels(credential func(string) (string, bool)) ([]Model, []
 				ToolChoice:  false,
 				// Messages has no json_object mode; asking for one would be
 				// silently ignored.
-				JSONObject:      false,
-				Temperature:     false,
-				ContextTokens:   1_000_000,
-				MaxOutputTokens: 128_000,
+				JSONObject:       false,
+				Temperature:      false,
+				ContextTokens:    1_000_000,
+				MaxOutputTokens:  128_000,
+				ReasoningEfforts: []string{"low", "medium", "high", "xhigh", "max"},
 			},
 			Price: PriceSchedule{
 				Version:  id + "-2026-10-16",
@@ -323,7 +347,7 @@ func aicodewithClaudeModels(credential func(string) (string, bool)) ([]Model, []
 	names := []string{"Claude Opus 5.5", "Claude Sonnet 5.5"}
 	models := make([]Model, len(deployments))
 	for i, d := range deployments {
-		models[i] = Model{ModelKey: d.RequestModelID, DisplayName: names[i], Capability: d.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{d.DeploymentKey}}
+		models[i] = Model{ModelKey: d.RequestModelID, DisplayName: names[i], Capability: d.Capability, DefaultReasoningEffort: d.ReasoningEffort, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{d.DeploymentKey}}
 	}
 	return models, deployments
 }

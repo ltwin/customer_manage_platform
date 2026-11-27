@@ -56,8 +56,14 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 			}
 			// Every enabled built-in model must fit the default 20 USD monthly
 			// limit on creativeagent's first-turn reservation hold
-			// (256K * 4 bytes input ceiling + max output tokens).
+			// (window * 4 bytes input ceiling + max output tokens).
 			const defaultMonthlyLimitMicros = 20_000_000
+			// GPT-6.2 deployments must conservatively bound official >272K +
+			// 30-minute cache-write rates (2x input * 1.25x cache write, 1.5x output).
+			minGPT62Rates := map[string]llmgateway.Rate{
+				"gpt-6.2-sol":   {InputCached: 200_000, InputUncached: 5_000_000, Output: 15_000_000},
+				"gpt-6.2-astra": {InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000},
+			}
 			for _, entry := range catalog.List() {
 				if !entry.Available {
 					continue
@@ -67,6 +73,12 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 					t.Fatal(err)
 				}
 				bound := model.Price.UpperBound()
+				if minRate, ok := minGPT62Rates[entry.ModelKey]; ok {
+					if bound.InputCached < minRate.InputCached || bound.InputUncached < minRate.InputUncached || bound.Output < minRate.Output {
+						t.Fatalf("%s (%s) upper bound %+v below official >272K+cache-write minimum %+v",
+							entry.ModelKey, model.DeploymentKey, bound, minRate)
+					}
+				}
 				hold := llmgateway.CostMicros(int64(model.InputWindowTokens()*4), bound.InputUncached) +
 					llmgateway.CostMicros(int64(model.Capability.MaxOutputTokens), bound.Output)
 				if hold > defaultMonthlyLimitMicros {
