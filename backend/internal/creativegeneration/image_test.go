@@ -449,7 +449,7 @@ func TestRunningHubKeyOnlyRestartRetainsRecovery(t *testing.T) {
 	queue, err := f.database.NewJobRuntime(composed.Service.Handlers(), nil)
 	must(t, err)
 	composed.Service.SetRuntime(queue)
-	if len(composed.Product.Models()) != 4 {
+	if len(composed.Product.Models()) != 8 {
 		t.Fatal("key-only composition must enable models and retain recovery")
 	}
 	_, err = f.db.Exec("UPDATE llm_generation_requests SET next_advance_at=clock_timestamp()-interval '1 second' WHERE request_id=$1", current)
@@ -463,5 +463,197 @@ func TestRunningHubKeyOnlyRestartRetainsRecovery(t *testing.T) {
 	must(t, err)
 	if refreshed.Output.Media.FetchURL == "" || polls != 1 {
 		t.Fatalf("recovery polls=%d", polls)
+	}
+}
+
+func TestRunningHubPrimaryPriorityAndFailover(t *testing.T) {
+	url := storetest.NewURL(t)
+	db, err := sql.Open("pgx", url)
+	must(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = db.Exec(`INSERT INTO accounts(id,password_hash,status) VALUES('img-rh','test','active')`)
+	must(t, err)
+	st, err := store.Open(t.Context(), url)
+	must(t, err)
+	t.Cleanup(st.Close)
+	must(t, st.MigrateCreativeJobs(t.Context()))
+	scope := st.ScopeFor(auth.AccountContext{AccountID: "img-rh"})
+	catalog, err := gw.DefaultCatalog(func(string) (string, bool) { return "", false })
+	must(t, err)
+	gateway, err := gw.New(gw.Config{Catalog: catalog, DefaultBudget: gw.BudgetPolicy{MonthlyLimitMicros: 20_000_000, MonthlyTokenLimit: 1_000_000}})
+	must(t, err)
+	cfg := creativemedia.DefaultConfig()
+	media, err := creativemedia.NewService(cfg, versionedfstest.NewMemory("local"), creativemedia.NewVerifier(cfg), bytes.Repeat([]byte{1}, 32), "/media")
+	must(t, err)
+	png, err := os.ReadFile("../creativemedia/testdata/sample.png")
+	must(t, err)
+
+	var mu sync.Mutex
+	var rhPaths []string
+	var rhBodies []map[string]any
+	var krillCalls, aiCalls int
+	rhReject := true
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/openapi/v2/"):
+			rhPaths = append(rhPaths, r.URL.Path)
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			rhBodies = append(rhBodies, body)
+			if rhReject {
+				w.WriteHeader(http.StatusPaymentRequired)
+				_, _ = io.WriteString(w, `{"errorCode":"416"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"taskId":"rh-26","status":"SUCCESS","results":[{"url":"https://rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com/output/ok.png","outputType":"png"}]}`)
+		case r.Header.Get("Authorization") == "Bearer krill-key":
+			if r.Method == http.MethodPost {
+				krillCalls++
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if body["model"] != "gpt-image-2.6-sunburst" || body["quality"] != "max" || body["size"] != "3840x2160" || body["background"] != "transparent" {
+					w.WriteHeader(400)
+					return
+				}
+				_, _ = io.WriteString(w, `{"id":"img_k1","status":"pending"}`)
+			} else {
+				_, _ = io.WriteString(w, `{"id":"img_k1","status":"completed","model":"gpt-image-2.6-sunburst","content_url":"/v1/images/img_k1/content","expires_at":"2099-01-01T00:00:00Z"}`)
+			}
+		case r.Header.Get("Authorization") == "Bearer ai-key":
+			if r.Method == http.MethodPost {
+				aiCalls++
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if body["model"] != "gpt-image-2" || body["background"] != "transparent" {
+					w.WriteHeader(400)
+					return
+				}
+				_, _ = io.WriteString(w, `{"id":"ai-1","status":"processing","progress":1}`)
+			} else {
+				_, _ = io.WriteString(w, `{"id":"ai-1","status":"completed","result_data":[{"url":"https://files.example/outputs/ai-1/0.png"}]}`)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	rh, err := gw.NewRunningHubImages(server.Client(), server.URL, func() (string, bool) { return "rh-key", true })
+	must(t, err)
+	krill, err := gw.NewKrillImages(server.Client(), server.URL, "krill-key")
+	must(t, err)
+	ai, err := gw.NewAICodeWithImages(server.Client(), server.URL, "ai-key")
+	must(t, err)
+	rhPolicies, err := gw.RunningHubImagePolicies("USD")
+	must(t, err)
+	krillPolicies, err := gw.KrillImagePolicies("USD")
+	must(t, err)
+	aiPolicies, err := gw.AICodeWithImagePolicies("USD")
+	must(t, err)
+	c := creativegeneration.Config{Gateway: gateway, Media: media, ProtectionKey: bytes.Repeat([]byte{3}, 32), Fetchers: map[string]creativemedia.GenerationFetcher{},
+		References: func(s store.AccountScope) gw.GenerationReferenceOpener { return media.GenerationReferenceOpenerFor(s) }}
+	for _, list := range []struct {
+		policies []gw.ImagePolicy
+		adapter  gw.GenerationAdapter
+	}{{rhPolicies, rh}, {krillPolicies, krill}, {aiPolicies, ai}} {
+		for _, p := range list.policies {
+			c.Adapters = append(c.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: list.adapter})
+			c.Fetchers[p.Definition.DeploymentID] = &fetcher{data: png}
+		}
+	}
+	// RunningHub 排在最前，Krill 其次，AiCodeWith 兜底。
+	var ordered []gw.ImagePolicy
+	ordered = append(ordered, rhPolicies...)
+	ordered = append(ordered, krillPolicies...)
+	ordered = append(ordered, aiPolicies...)
+	svc, err := creativegeneration.New(c)
+	must(t, err)
+	q, err := st.NewJobRuntime(svc.Handlers(), nil)
+	must(t, err)
+	svc.SetRuntime(q)
+	product, err := creativegeneration.NewProduct(svc, creativegeneration.ImageRegistrations(svc, ordered))
+	must(t, err)
+
+	r, err := creativecanvas.CreateProject(t.Context(), scope, cmd(creativecanvas.CreateProjectInput{Name: "优先 RunningHub"}))
+	must(t, err)
+	var project creativecanvas.ProjectResult
+	must(t, json.Unmarshal(r.Outcome.Response, &project))
+
+	runNode := func(model, configRev string, params string) creativecanvas.NodeExecution {
+		t.Helper()
+		canvas, err := creativecanvas.GetCanvas(t.Context(), scope, project.CanvasID)
+		must(t, err)
+		node := "cwnode_" + uuid.NewString()
+		_, err = creativecanvas.AddNode(t.Context(), scope, cmd(creativecanvas.AddNodeInput{CanvasID: project.CanvasID, NodeID: node, TypeKey: "core.image", ExpectedTopologyRevision: canvas.TopologyRevision}))
+		must(t, err)
+		canvas, err = creativecanvas.GetCanvas(t.Context(), scope, project.CanvasID)
+		must(t, err)
+		_, err = creativecanvas.SaveNodePrompt(t.Context(), scope, cmd(creativecanvas.SavePromptInput{
+			CanvasID: project.CanvasID, NodeID: node, ExpectedTopologyRevision: canvas.TopologyRevision,
+			ReadSet: creativecanvas.ReadSetFor(canvas), ActionKey: creativecanvas.GenerationAction,
+			Text: "逆光人像", ModelKey: model, Parameters: json.RawMessage(params),
+		}))
+		must(t, err)
+		canvas, err = creativecanvas.GetCanvas(t.Context(), scope, project.CanvasID)
+		must(t, err)
+		var targetNode creativecanvas.Node
+		for _, n := range canvas.Nodes {
+			if n.ID == node {
+				targetNode = n
+			}
+		}
+		in := creativecanvas.RequestExecutionInput{
+			CanvasID: project.CanvasID, NodeID: node, ExpectedDataRevision: targetNode.DataRevision,
+			DraftRevision: targetNode.Prompt.Revision, ActionKey: creativecanvas.GenerationAction,
+			ReadSet: creativecanvas.ReadSetFor(canvas), ConfigurationRevision: configRev,
+		}
+		reqCmd := cmd(nil)
+		reqCmd.Payload = creativegraph.Canonical(in)
+		receipt, err := product.Request(t.Context(), scope, reqCmd)
+		must(t, err)
+		var exec creativecanvas.NodeExecution
+		must(t, json.Unmarshal(receipt.Outcome.Response, &exec))
+		for range 8 {
+			_, err = db.Exec(`UPDATE creative_generation_bindings SET next_step_at=clock_timestamp()-interval '1 second';
+				UPDATE llm_generation_requests SET next_advance_at=clock_timestamp()-interval '1 second' WHERE next_advance_at IS NOT NULL;
+				UPDATE llm_requests SET updated_at=clock_timestamp()-interval '10 seconds' WHERE state='failed';
+				UPDATE llm_generation_routes SET next_advance_at=clock_timestamp()-interval '1 second' WHERE state='active'`)
+			must(t, err)
+			err = svc.Work(t.Context(), scope, jobs.Request{Kind: "canvas.generation_handoff", Payload: creativegraph.Canonical(creativecanvas.ExecutionTarget{CanvasID: project.CanvasID, ExecutionID: exec.ID})})
+			var deferred *jobs.DeferredError
+			if err != nil && !errors.As(err, &deferred) {
+				t.Fatal(err)
+			}
+		}
+		return exec
+	}
+
+	// 1. gpt-image-2.6-sunburst 先打 RunningHub 官方通道；402 余额不足后无缝切到 Krill 并发布一次。
+	exec26 := runNode("gpt-image-2.6-sunburst", gw.RunningHubGPT2526PolicyVersion, `{"aspect_ratio":"16:9","resolution":"4K","quality":"max","background":"transparent"}`)
+	var state, applied string
+	must(t, db.QueryRow(`SELECT state,apply_state FROM creative_node_executions WHERE id=$1`, exec26.ID).Scan(&state, &applied))
+	if state != "succeeded" || applied != "applied" {
+		t.Fatalf("2.6 failover execution=%s/%s", state, applied)
+	}
+	if len(rhPaths) != 1 || rhPaths[0] != "/openapi/v2/rhart-image-g-2.6-official-token/sunburst/text-to-image" {
+		t.Fatalf("runninghub primary paths=%v", rhPaths)
+	}
+	if rhBodies[0]["size"] != "3840x2160" || rhBodies[0]["quality"] != "max" || rhBodies[0]["background"] != "transparent" || rhBodies[0]["outputFormat"] != "png" {
+		t.Fatalf("runninghub 2.6 body=%v", rhBodies[0])
+	}
+	if krillCalls != 1 || aiCalls != 0 {
+		t.Fatalf("krill=%d ai=%d want 1/0", krillCalls, aiCalls)
+	}
+
+	// 2. gpt-image-2 请求透明背景：准入自动跳过不支持 transparent 的 RunningHub，直接路由到 AiCodeWith。
+	exec2 := runNode("gpt-image-2", gw.RunningHubLegacyPolicyVersion, `{"background":"transparent"}`)
+	must(t, db.QueryRow(`SELECT state,apply_state FROM creative_node_executions WHERE id=$1`, exec2.ID).Scan(&state, &applied))
+	if state != "succeeded" || applied != "applied" {
+		t.Fatalf("gpt-image-2 transparent execution=%s/%s", state, applied)
+	}
+	if len(rhPaths) != 1 || aiCalls != 1 {
+		t.Fatalf("transparent gpt-image-2 should skip runninghub: rh=%d ai=%d", len(rhPaths), aiCalls)
 	}
 }

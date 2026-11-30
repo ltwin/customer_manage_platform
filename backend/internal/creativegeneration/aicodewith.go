@@ -65,7 +65,7 @@ func ImageRegistrations(svc *Service, policies []gw.ImagePolicy) []Registration 
 		candidates := groups[key]
 		first := candidates[0]
 		out = append(out, Registration{
-			Model: Model{ConfigurationRevision: first.Definition.Version, Key: key, Label: imageLabels[key], Description: imageDescription, Kind: "image", Parameters: imagePolicyParameters(first)},
+			Model: Model{ConfigurationRevision: first.Definition.Version, Key: key, Label: imageLabels[key], Description: imageDescription, Kind: "image", Parameters: imagePolicyParameters(candidates)},
 			Ensure: func(ctx context.Context, scope store.AccountScope) error {
 				for _, p := range candidates {
 					if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
@@ -85,40 +85,101 @@ func ImageRegistrations(svc *Service, policies []gw.ImagePolicy) []Registration 
 	return out
 }
 
-// 参数表单来自部署schema，避免Nano Banana继承GPT专属参数。
-func imagePolicyParameters(p gw.ImagePolicy) []Parameter {
-	mode := p.Definition.Modes[0]
-	var schema struct {
-		Properties struct {
-			Parameters struct {
-				Properties map[string]struct {
-					Type string            `json:"type"`
-					Enum []json.RawMessage `json:"enum"`
-				} `json:"properties"`
-			} `json:"parameters"`
-		} `json:"properties"`
+// 参数表单聚合该模型所有候选部署的合法选项（保留首候选默认值与规范顺序），
+// 避免 Nano Banana 继承 GPT 专属参数，也避免首候选子集能力遮蔽备用部署。
+func imagePolicyParameters(candidates []gw.ImagePolicy) []Parameter {
+	if len(candidates) == 0 {
+		return nil
 	}
-	// 已编译schema由可信构造器产生；解析失败只返回空目录参数，准入仍会校验。
-	if json.Unmarshal(mode.Definition.InputSchema, &schema) != nil {
+	type parsedMode struct {
+		mode   gw.GenerationPolicyMode
+		fields map[string][]string
+	}
+	parsed := make([]parsedMode, 0, len(candidates))
+	for _, p := range candidates {
+		if len(p.Definition.Modes) == 0 {
+			continue
+		}
+		mode := p.Definition.Modes[0]
+		var schema struct {
+			Properties struct {
+				Parameters struct {
+					Properties map[string]struct {
+						Type string            `json:"type"`
+						Enum []json.RawMessage `json:"enum"`
+					} `json:"properties"`
+				} `json:"parameters"`
+			} `json:"properties"`
+		}
+		// 已编译schema由可信构造器产生；解析失败只跳过该部署投影，准入仍会校验。
+		if json.Unmarshal(mode.Definition.InputSchema, &schema) != nil {
+			continue
+		}
+		fields := make(map[string][]string, len(schema.Properties.Parameters.Properties))
+		for k, field := range schema.Properties.Parameters.Properties {
+			opts := make([]string, 0, len(field.Enum))
+			for _, v := range field.Enum {
+				var text string
+				if json.Unmarshal(v, &text) != nil {
+					text = string(v)
+				}
+				opts = append(opts, text)
+			}
+			fields[k] = opts
+		}
+		parsed = append(parsed, parsedMode{mode: mode, fields: fields})
+	}
+	if len(parsed) == 0 {
 		return nil
 	}
 	var out []Parameter
 	for _, base := range ImageParameters() {
-		field, ok := schema.Properties.Parameters.Properties[base.Key]
-		if !ok {
+		var present bool
+		seen := map[string]bool{}
+		var rawOrder []string
+		for _, pm := range parsed {
+			opts, ok := pm.fields[base.Key]
+			if !ok {
+				continue
+			}
+			present = true
+			for _, opt := range opts {
+				if !seen[opt] {
+					seen[opt] = true
+					rawOrder = append(rawOrder, opt)
+				}
+			}
+		}
+		if !present {
 			continue
 		}
-		base.Options = nil
-		for _, v := range field.Enum {
-			var text string
-			if json.Unmarshal(v, &text) != nil {
-				text = string(v)
+		if len(parsed) == 1 {
+			base.Options = rawOrder
+		} else {
+			ordered := make([]string, 0, len(rawOrder))
+			used := map[string]bool{}
+			for _, canonical := range base.Options {
+				if seen[canonical] && !used[canonical] {
+					used[canonical] = true
+					ordered = append(ordered, canonical)
+				}
 			}
-			base.Options = append(base.Options, text)
+			for _, opt := range rawOrder {
+				if !used[opt] {
+					used[opt] = true
+					ordered = append(ordered, opt)
+				}
+			}
+			base.Options = ordered
 		}
-		v := mode.Defaults[base.Key]
-		if json.Unmarshal(v, &base.Default) != nil {
-			base.Default = string(v)
+		base.Default = ""
+		for _, pm := range parsed {
+			if v, ok := pm.mode.Defaults[base.Key]; ok {
+				if json.Unmarshal(v, &base.Default) != nil {
+					base.Default = string(v)
+				}
+				break
+			}
 		}
 		out = append(out, base)
 	}

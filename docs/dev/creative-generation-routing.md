@@ -2,7 +2,7 @@
 
 ## 模型、部署和结果身份
 
-`creativegeneration.ImageRegistrations` 将部署策略合并为唯一逻辑模型，摄影师和 Agent 继续只提交 `model_key`。GPT Image 2 优先 AiCodeWith，备用 RunningHub；GPT Image 2.6 Sunburst / Flare 优先 Krill，备用 AiCodeWith；Nano Banana Pro、Nano Banana 2 使用 RunningHub 稳定版；Nano Banana 2.1 使用 owner 指定的 RunningHub 低价渠道版（economy），当前仅此一个部署。
+`creativegeneration.ImageRegistrations` 将部署策略合并为唯一逻辑模型，摄影师和 Agent 继续只提交 `model_key`。2026-11-30 起，全部内置图像模型统一以 **RunningHub 为最高优先级**：GPT Image 2.6 Sunburst / Flare 按 **RunningHub 官方稳定渠道 → Krill → AiCodeWith** 路由；GPT Image 2 与 GPT Image 2.5 Sunburst / Flare 按 **RunningHub 官方稳定渠道 → AiCodeWith** 路由（当提交 `gpt-image-2` 透明/不透明背景或 `gpt-image-2` / `2.5` 的 `auto` 比例时，准入自动跳过不支持该参数的 RunningHub 部署并交由 AiCodeWith）；Nano Banana Pro、Nano Banana 2 使用 RunningHub 稳定版；Nano Banana 2.1 使用 owner 指定的 RunningHub 低价渠道版（economy），当前仅此一个部署。
 
 受理时按参数及参考素材筛选部署，冻结候选顺序和能力策略；禁止静默降低分辨率、减少张数或拆分调用。每候选最多2次提交、可恢复失败间隔5秒，最多8个候选，共享原生成期限。凭证、供应商余额及渠道不可用在确认未受理/终止后切换；参数错误、审核拒绝和取消停止。受理未知仍须核实，不因暂停计费而允许重发。
 
@@ -13,7 +13,7 @@
 API 与 creative-worker 使用相同配置，保留已有 `CREATIVE_GENERATION_PROTECTION_KEY`（32字节base64）。凭证只经环境注入。
 
 - `AICODEWITH_API_KEY`：已有供应商，缺少凭证只关闭该供应商。
-- `RUNNINGHUB_API_KEY`：RunningHub Enterprise-Shared Key，配置后启用 GPT Image 2、Nano Banana Pro、Nano Banana 2、Nano Banana 2.1；GPT Image 2 在两家都有凭证时作为备用部署。
+- `RUNNINGHUB_API_KEY`：RunningHub Enterprise-Shared Key，配置后启用全部 8 个图像模型（GPT Image 2 / 2.5 / 2.6 官方稳定渠道及 Nano Banana Pro / 2 / 2.1）并排在各模型最高优先级；未配齐其余供应商凭证时也可独立启用并保留在途恢复。
 
 RunningHub 不再要求价格配置文件、已确认费率或有效期。平台共享并发/频率门禁已于 2026-10-16 退役（见文末）；账号授权、外发同意、参考图校验、部署启停、次数上限及截止时间继续生效。API 与 Worker 同步部署，凭证调整后重启。
 
@@ -111,3 +111,26 @@ RunningHub 结果域名增加精确的 `rh-hk-images-1252422369.cos.ap-hongkong.
 触发依据：AiCodeWith 的 Sunburst 4K/max/16:9 请求在 23:58:30 到达本地截止，23:58:55 才观察到 completed；生成中的调用没有明确失败，不提前另发一单。延长截止与调整优先级不改变这一防重复提交规则。
 
 本次额外使用 `KRILL_AI_IMAGE_LIVE_PARAMETERS='{"aspect_ratio":"16:9","resolution":"4K","quality":"max"}'` 定向运行 Sunburst 真实用例，76.10 秒成功返回并下载 3840×2160 PNG（2,736,144 字节）。构建、lint、生成服务包通过；网关包首轮遇到测试数据库连接拒绝，单独重跑全包通过（44.206 秒），不将首轮整体命令记为通过。
+
+## 2026-11-30：RunningHub 接入 GPT Image 2.5 / 2.6 官方渠道并提升为全图像模型最高优先级
+
+- **官方稳定渠道（不走低价渠道）**：RunningHub 同时提供低价渠道版与官方稳定版（`official-token`），低价渠道不校验也不支持多档 `quality` 与背景模式。本次接入严格使用官方稳定端点：
+  - `gpt-image-2.6-sunburst`：`rhart-image-g-2.6-official-token/sunburst/text-to-image` / `edit`
+  - `gpt-image-2.6-flare`：`rhart-image-g-2.6-official-token/flare/text-to-image` / `edit`
+  - `gpt-image-2.5-sunburst`：`rhart-image-g-2.5-official-token/sunburst/text-to-image` / `edit`
+  - `gpt-image-2.5-flare`：`rhart-image-g-2.5-official-token/flare/text-to-image` / `edit`
+- **参数与尺寸映射**：
+  - 2.6 官方接口接受 `size`（`auto` 或 `WIDTHxHEIGHT`，16 的倍数、单边不超过 3840、总像素 655360–8294400、宽高比 1:3–3:1）、`quality`（`low/medium/high/xhigh/max` 五档）、`background`（`auto/opaque/transparent`）与 `outputFormat=png`，不发送 `aspectRatio`/`resolution`；与 Krill 共用 `gptImagePixelSize`（同步补齐单边 ≤ 3840 约束，4K 下 `1:3`/`3:1` 为 `1280x3840`/`3840x1280`、`21:9` 为 `3840x1632`、`16:9` 仍为 `3840x2160`、`1:1` 仍为 `2880x2880`）。
+  - 2.5 官方接口发送 `aspectRatio`（15 种明确比例）、小写 `resolution`（`1k/2k/4k`）、`quality`（`low/medium/high`）、`background`（`auto/opaque/transparent`）与 `outputFormat=png`；`auto` 比例继续在准入阶段自动交由 AiCodeWith 承接。
+  - 既有 4 个 RunningHub 部署保持 `runninghub-capabilities-1` 版本不变，不刷新既有账号部署修订号；新增 2.5/2.6 策略版本为 `runninghub-capabilities-2026-11-30`，继续 `billing=disabled`。
+- **全图像模型最高优先级与表单聚合**：
+  - `creativegeneration.Compose` 按固定目录顺序输出全部逻辑模型，同一模型内统一按 **RunningHub → Krill → AiCodeWith** 冻结候选顺序。
+  - `imagePolicyParameters` 聚合同一逻辑模型下全部已启用候选部署的合法选项（保留首候选默认值与规范顺序），避免 RunningHub 排首位后遮蔽 `gpt-image-2` 透明/不透明背景及 `gpt-image-2` / `2.5` 的 `auto` 比例（这些请求在 `prepareImageRoute` 自动路由到兼容的 AiCodeWith 候选）。
+- **验证记录（2026-11-30）**：
+  - 离线：`go build ./...` 与 `golangci-lint`（`llmgateway` + `creativegeneration`）0 issues；`creativegeneration` 全包通过（29.41s，含 8 种凭证组合、参数聚合与 `RunningHub → Krill` 容灾 / `gpt-image-2` 透明背景自动跳过 RunningHub 集成测试）；`llmgateway` 全包单独运行通过（44.25s；首轮并发跑双包时本地 Postgres 测试容器在第 121 个测试库连接重置，未记为通过）。
+  - 真实供应商验收：`RUNNINGHUB_IMAGE_LIVE=1 RUNNINGHUB_IMAGE_LIVE_INCLUDE_25=1 go test -v ./internal/platform/llmgateway -run '^TestLiveRunningHubGPTImage26$' -timeout 15m -count=1` 全部 4 项一次通过（总耗时 165.35s，`1:1 / 1K / low / background=transparent`）：
+    - `gpt-image-2.6-sunburst` 文生图：54.31s，1024×1024 PNG（482,238 字节）
+    - `gpt-image-2.6-flare` 参考图编辑（经 `/openapi/v2/media/upload/binary` 上传）：64.17s，1024×1024 PNG（1,024,082 字节）
+    - `gpt-image-2.5-sunburst` 文生图：21.76s，1024×1024 PNG（832,910 字节）
+    - `gpt-image-2.5-flare` 参考图编辑：25.11s，1024×1024 PNG（1,073,998 字节）
+    - 4 项结果域名均为 `rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com`，命中既有 `RunningHubImageHosts()` 白名单并完成 PNG 解码。 API 与 `creative-worker` 同步重启后生效。

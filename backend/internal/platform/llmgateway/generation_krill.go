@@ -179,9 +179,10 @@ func (a *KrillImages) requestBody(ctx context.Context, call GenerationCall) (str
 	return "/v1/images/edits", writer.FormDataContentType(), body.Bytes(), nil
 }
 
-// 与 Krill 创作面板一致：长边取 1K/2K/4K，再限制到 655360–8294400 像素、
-// 16 的倍数。例：16:9 的三档为 1088x608、2048x1152、3840x2160。
-func krillImageSize(ratio, resolution string) (string, error) {
+// gptImagePixelSize 按长边 1K/2K/4K 换算像素尺寸，限制在 655360–8294400 像素、
+// 单边不超过 3840、16 的倍数且宽高比不超 3:1，供 Krill 与 RunningHub 2.6 官方接口共用。
+// 例：16:9 的三档为 1088x608、2048x1152、3840x2160；1:1 4K 为 2880x2880；1:3 4K 为 1280x3840。
+func gptImagePixelSize(ratio, resolution string) (string, error) {
 	if ratio == "auto" {
 		return "auto", nil
 	}
@@ -209,7 +210,17 @@ func krillImageSize(ratio, resolution string) (string, error) {
 		h *= scale
 		round = math.Floor
 	}
+	if maxSide := math.Max(w, h); maxSide > 3840 {
+		scale := 3840 / maxSide
+		w *= scale
+		h *= scale
+		round = math.Floor
+	}
 	return fmt.Sprintf("%dx%d", int(round(w/16))*16, int(round(h/16))*16), nil
+}
+
+func krillImageSize(ratio, resolution string) (string, error) {
+	return gptImagePixelSize(ratio, resolution)
 }
 
 func (a *KrillImages) do(ctx context.Context, method, route, contentType string, body []byte) (int, []byte, error) {

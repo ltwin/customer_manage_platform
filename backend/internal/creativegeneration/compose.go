@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
@@ -56,7 +55,44 @@ func Compose(gateway *gw.Service, currency string, media *creativemedia.Service,
 	cfg := Config{Gateway: gateway, Media: media, ProtectionKey: protection, Fetchers: map[string]creativemedia.GenerationFetcher{}, References: func(scope store.AccountScope) gw.GenerationReferenceOpener {
 		return media.GenerationReferenceOpenerFor(scope)
 	}}
-	var policies []gw.ImagePolicy
+	var rhPolicies, krillPolicies, aiPolicies []gw.ImagePolicy
+	if rhKey != "" {
+		list, err := gw.RunningHubImagePolicies(currency)
+		if err != nil {
+			return Composed{}, err
+		}
+		adapter, err := gw.NewRunningHubImages(gw.NewHTTPClient(aicodewithHTTPTimeout), "https://www.runninghub.ai", func() (string, bool) { return credential("RUNNINGHUB_API_KEY") })
+		if err != nil {
+			return Composed{}, err
+		}
+		fetcher, err := creativemedia.NewGenerationHTTPFetcher(gw.RunningHubImageHosts())
+		if err != nil {
+			return Composed{}, err
+		}
+		for _, p := range list {
+			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: adapter, Available: func() bool {
+				k, ok := credential("RUNNINGHUB_API_KEY")
+				return ok && k != ""
+			}})
+			cfg.Fetchers[p.Definition.DeploymentID] = fetcher
+		}
+		rhPolicies = list
+	}
+	if krillKey != "" {
+		list, err := gw.KrillImagePolicies(currency)
+		if err != nil {
+			return Composed{}, err
+		}
+		adapter, err := gw.NewKrillImages(gw.NewHTTPClient(aicodewithHTTPTimeout), "https://api.kbsfdxc.net", krillKey)
+		if err != nil {
+			return Composed{}, err
+		}
+		for _, p := range list {
+			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: adapter, Available: func() bool { k, ok := credential("KRILL_AI_API_KEY"); return ok && k != "" }})
+			cfg.Fetchers[p.Definition.DeploymentID] = adapter
+		}
+		krillPolicies = list
+	}
 	if aiKey != "" {
 		list, err := gw.AICodeWithImagePolicies(currency)
 		if err != nil {
@@ -74,54 +110,10 @@ func Compose(gateway *gw.Service, currency string, media *creativemedia.Service,
 			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: adapter, Available: func() bool { k, ok := credential("AICODEWITH_API_KEY"); return ok && k != "" }})
 			cfg.Fetchers[p.Definition.DeploymentID] = fetcher
 		}
-		policies = append(policies, list...)
+		aiPolicies = list
 	}
-	// 同一模型按注册顺序冻结候选：2.6 优先 Krill；保留逻辑模型的目录顺序。
-	if krillKey != "" {
-		list, err := gw.KrillImagePolicies(currency)
-		if err != nil {
-			return Composed{}, err
-		}
-		adapter, err := gw.NewKrillImages(gw.NewHTTPClient(aicodewithHTTPTimeout), "https://api.kbsfdxc.net", krillKey)
-		if err != nil {
-			return Composed{}, err
-		}
-		for _, p := range list {
-			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: adapter, Available: func() bool { k, ok := credential("KRILL_AI_API_KEY"); return ok && k != "" }})
-			cfg.Fetchers[p.Definition.DeploymentID] = adapter
-		}
-		for _, p := range list {
-			index := slices.IndexFunc(policies, func(existing gw.ImagePolicy) bool { return existing.Target.ModelKey == p.Target.ModelKey })
-			if index < 0 {
-				policies = append(policies, p)
-			} else {
-				policies = slices.Insert(policies, index, p)
-			}
-		}
-	}
-	if rhKey != "" {
-		list, err := gw.RunningHubImagePolicies(currency)
-		if err != nil {
-			return Composed{}, err
-		}
-		adapter, err := gw.NewRunningHubImages(gw.NewHTTPClient(aicodewithHTTPTimeout), "https://www.runninghub.ai", func() (string, bool) { return credential("RUNNINGHUB_API_KEY") })
-		if err != nil {
-			return Composed{}, err
-		}
-		fetcher, err := creativemedia.NewGenerationHTTPFetcher(gw.RunningHubImageHosts())
-		if err != nil {
-			return Composed{}, err
-		}
-		for _, model := range gw.RunningHubImageModels() {
-			deployment := "runninghub-images-" + model
-			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: deployment, Version: gw.RunningHubImageAdapterVersion, Adapter: adapter, Available: func() bool {
-				k, ok := credential("RUNNINGHUB_API_KEY")
-				return ok && k != ""
-			}})
-			cfg.Fetchers[deployment] = fetcher
-		}
-		policies = append(policies, list...)
-	}
+	// 所有图像模型按 RunningHub → Krill → AiCodeWith 优先级冻结候选，并保持逻辑模型目录顺序。
+	policies := mergeImagePoliciesByPriority(rhPolicies, krillPolicies, aiPolicies)
 	svc, err := New(cfg)
 	if err != nil {
 		return Composed{}, err
@@ -131,4 +123,38 @@ func Compose(gateway *gw.Service, currency string, media *creativemedia.Service,
 		return Composed{}, err
 	}
 	return Composed{Service: svc, Product: product, Disabled: ""}, nil
+}
+
+var canonicalImageModels = []string{
+	"gpt-image-2",
+	"gpt-image-2.5-sunburst",
+	"gpt-image-2.5-flare",
+	"gpt-image-2.6-sunburst",
+	"gpt-image-2.6-flare",
+	"nano-banana-pro",
+	"nano-banana-2",
+	"nano-banana-2.1",
+}
+
+func mergeImagePoliciesByPriority(suppliers ...[]gw.ImagePolicy) []gw.ImagePolicy {
+	var out []gw.ImagePolicy
+	covered := map[string]bool{}
+	for _, model := range canonicalImageModels {
+		for _, list := range suppliers {
+			for _, p := range list {
+				if p.Target.ModelKey == model {
+					out = append(out, p)
+					covered[model] = true
+				}
+			}
+		}
+	}
+	for _, list := range suppliers {
+		for _, p := range list {
+			if !covered[p.Target.ModelKey] {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }

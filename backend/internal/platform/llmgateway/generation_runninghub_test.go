@@ -120,6 +120,10 @@ func TestRunningHubRejectsUnsupportedParameters(t *testing.T) {
 func TestRunningHubModelEndpoints(t *testing.T) {
 	for _, tc := range []struct{ model, path, edit string }{
 		{"gpt-image-2", "rhart-image-g-2-official", "image-to-image"},
+		{"gpt-image-2.5-sunburst", "rhart-image-g-2.5-official-token/sunburst", "edit"},
+		{"gpt-image-2.5-flare", "rhart-image-g-2.5-official-token/flare", "edit"},
+		{"gpt-image-2.6-sunburst", "rhart-image-g-2.6-official-token/sunburst", "edit"},
+		{"gpt-image-2.6-flare", "rhart-image-g-2.6-official-token/flare", "edit"},
 		{"nano-banana-pro", "rhart-image-n-pro-official", "edit"},
 		{"nano-banana-2", "rhart-image-n-g31-flash-official", "image-to-image"},
 		{"nano-banana-2.1", "rhart-image-n-nb21", "image-to-image"},
@@ -144,11 +148,28 @@ func TestRunningHubModelEndpoints(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Error(err)
 					}
-					if tc.model != "gpt-image-2" && body["quality"] != nil {
-						t.Error("Nano quality leaked")
+					if body["prompt"] != "p" {
+						t.Errorf("prompt changed: %v", body)
 					}
-					if body["resolution"] != "2k" || body["aspectRatio"] != "1:1" || body["prompt"] != "p" {
-						t.Errorf("parameters changed: %v", body)
+					switch {
+					case strings.HasPrefix(tc.model, "gpt-image-2.6-"):
+						if body["size"] != "2048x2048" || body["quality"] != "medium" || body["background"] != "auto" || body["outputFormat"] != "png" {
+							t.Errorf("2.6 parameters: %v", body)
+						}
+						if body["aspectRatio"] != nil || body["resolution"] != nil {
+							t.Errorf("2.6 official-token must use size instead of aspectRatio/resolution: %v", body)
+						}
+					case strings.HasPrefix(tc.model, "gpt-image-2.5-"):
+						if body["aspectRatio"] != "1:1" || body["resolution"] != "2k" || body["quality"] != "medium" || body["background"] != "auto" || body["outputFormat"] != "png" {
+							t.Errorf("2.5 parameters: %v", body)
+						}
+					default:
+						if tc.model != "gpt-image-2" && body["quality"] != nil {
+							t.Error("Nano quality leaked")
+						}
+						if body["resolution"] != "2k" || body["aspectRatio"] != "1:1" {
+							t.Errorf("parameters changed: %v", body)
+						}
 					}
 					if reference {
 						urls, ok := body["imageUrls"].([]any)
@@ -184,6 +205,112 @@ func TestRunningHubModelEndpoints(t *testing.T) {
 					t.Fatalf("submit %v %+v calls=%d", err, event, submits)
 				}
 			})
+		}
+	}
+}
+
+func TestRunningHubGPT26And25CapabilitiesAndWirePayload(t *testing.T) {
+	// 2.6 官方稳定渠道支持全部五档 quality、三种背景、auto 比例和 15 种比例。
+	for _, model := range []string{"gpt-image-2.6-sunburst", "gpt-image-2.6-flare"} {
+		policy := runningHubPolicy(t, model)
+		if policy.Definition.Billing != gw.GenerationBillingDisabled || policy.Definition.Version != gw.RunningHubGPT2526PolicyVersion {
+			t.Fatalf("%s policy header %+v", model, policy.Definition)
+		}
+		for _, tc := range []struct {
+			name, params, mime string
+			count              int
+			allow              bool
+		}{
+			{"low_auto", `{"aspect_ratio":"auto","quality":"low","background":"transparent"}`, "image/webp", 1, true},
+			{"medium", `{"quality":"medium","background":"opaque"}`, "image/png", 0, true},
+			{"high", `{"quality":"high","resolution":"4K","aspect_ratio":"1:3"}`, "image/jpeg", 9, true},
+			{"xhigh", `{"quality":"xhigh"}`, "image/png", 0, true},
+			{"max_4k_16_9", `{"aspect_ratio":"16:9","resolution":"4K","quality":"max","background":"transparent"}`, "image/png", 0, true},
+			{"unknown_quality", `{"quality":"ultra"}`, "image/png", 0, false},
+			{"batch_count", `{"count":2}`, "image/png", 0, false},
+			{"extra_field", `{"complexity":"high"}`, "image/png", 0, false},
+			{"tenth_ref", `{}`, "image/png", 10, false},
+			{"gif_ref", `{}`, "image/gif", 1, false},
+		} {
+			t.Run(model+"/"+tc.name, func(t *testing.T) {
+				refs := imageReferences{}
+				req := gw.GenerationRequest{Version: gw.GenerationContractVersion, ModelKey: model, Kind: gw.GenerationImage, Mode: "image", Input: gw.GenerationInput{Prompt: "editorial portrait", Parameters: json.RawMessage(tc.params)}}
+				for i := range tc.count {
+					id := fmt.Sprint(i)
+					refs[id] = []byte("pixels")
+					req.Input.References = append(req.Input.References, refs.ref(id, tc.mime, gw.GenerationImage))
+				}
+				facts, err := gw.ReadGenerationFacts(t.Context(), req, refs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := policy.Policy.Prepare(req, facts)
+				allowed := err == nil && res.Verdict == gw.GenerationAllow
+				if allowed != tc.allow {
+					t.Fatalf("allow=%v want %v (%+v, %v)", allowed, tc.allow, res, err)
+				}
+			})
+		}
+	}
+	// 2.5 官方稳定渠道支持三档 quality 与三种背景，拒绝 2.6 专属档位与未核实的 auto 比例。
+	for _, model := range []string{"gpt-image-2.5-sunburst", "gpt-image-2.5-flare"} {
+		policy := runningHubPolicy(t, model)
+		for _, tc := range []struct {
+			params string
+			allow  bool
+		}{
+			{`{"aspect_ratio":"2:3","resolution":"4K","quality":"high","background":"transparent"}`, true},
+			{`{"quality":"xhigh"}`, false},
+			{`{"aspect_ratio":"auto"}`, false},
+			{`{"count":2}`, false},
+		} {
+			req := gw.GenerationRequest{Version: gw.GenerationContractVersion, ModelKey: model, Kind: gw.GenerationImage, Mode: "image", Input: gw.GenerationInput{Prompt: "portrait", Parameters: json.RawMessage(tc.params)}}
+			facts, err := gw.ReadGenerationFacts(t.Context(), req, imageReferences{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := policy.Policy.Prepare(req, facts)
+			if (err == nil && res.Verdict == gw.GenerationAllow) != tc.allow {
+				t.Fatalf("%s %s allow=%v want %v", model, tc.params, err == nil && res.Verdict == gw.GenerationAllow, tc.allow)
+			}
+		}
+	}
+	// 验证 2.6 auto、1:3/4K 与五档 quality 精确序列化到官方端点。
+	for _, tc := range []struct {
+		params, wantSize, wantQuality, wantBg string
+	}{
+		{`{"aspect_ratio":"auto","resolution":"4K","quality":"low","background":"transparent"}`, "auto", "low", "transparent"},
+		{`{"aspect_ratio":"16:9","resolution":"4K","quality":"max","background":"opaque"}`, "3840x2160", "max", "opaque"},
+		{`{"aspect_ratio":"1:3","resolution":"4K","quality":"xhigh","background":"auto"}`, "1280x3840", "xhigh", "auto"},
+	} {
+		var sent map[string]any
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/openapi/v2/rhart-image-g-2.6-official-token/sunburst/text-to-image" {
+				t.Errorf("path %s", r.URL.Path)
+			}
+			_ = json.NewDecoder(r.Body).Decode(&sent)
+			_, _ = io.WriteString(w, `{"taskId":"t26","status":"QUEUED"}`)
+		}))
+		defer server.Close()
+		policy := runningHubPolicy(t, "gpt-image-2.6-sunburst")
+		req := gw.GenerationRequest{Version: gw.GenerationContractVersion, ModelKey: "gpt-image-2.6-sunburst", Kind: gw.GenerationImage, Mode: "image", Input: gw.GenerationInput{Prompt: "editorial", Parameters: json.RawMessage(tc.params)}}
+		facts, err := gw.ReadGenerationFacts(t.Context(), req, imageReferences{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := policy.Policy.Prepare(req, facts)
+		if err != nil || res.Verdict != gw.GenerationAllow {
+			t.Fatalf("prepare %v %+v", err, res)
+		}
+		adapter, err := gw.NewRunningHubImages(server.Client(), server.URL, func() (string, bool) { return "key", true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := adapter.Submit(t.Context(), gw.GenerationCall{Prepared: res.Prepared}); err != nil {
+			t.Fatal(err)
+		}
+		if sent["size"] != tc.wantSize || sent["quality"] != tc.wantQuality || sent["background"] != tc.wantBg || sent["outputFormat"] != "png" {
+			t.Fatalf("sent %v want size=%s quality=%s bg=%s", sent, tc.wantSize, tc.wantQuality, tc.wantBg)
 		}
 	}
 }

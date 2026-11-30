@@ -188,13 +188,33 @@ func (a *RunningHubImages) requestBody(ctx context.Context, call GenerationCall)
 		Count       int    `json:"count"`
 		Background  string `json:"background"`
 	}
-	if json.Unmarshal(req.Input.Parameters, &p) != nil || p.Count != 1 || p.Background != "auto" {
+	if json.Unmarshal(req.Input.Parameters, &p) != nil || p.Count != 1 {
+		return nil, "", fmt.Errorf("%w: runninghub image parameters", ErrCapability)
+	}
+	gpt25, gpt26 := isRunningHubGPT25(req.ModelKey), isRunningHubGPT26(req.ModelKey)
+	if gpt25 || gpt26 {
+		if p.Background != "auto" && p.Background != "opaque" && p.Background != "transparent" {
+			return nil, "", fmt.Errorf("%w: runninghub image background", ErrCapability)
+		}
+	} else if p.Background != "auto" {
 		return nil, "", fmt.Errorf("%w: runninghub image parameters", ErrCapability)
 	}
 	modelPath, edit := "", "image-to-image"
 	switch req.ModelKey {
 	case "gpt-image-2":
 		modelPath = "rhart-image-g-2-official"
+	case "gpt-image-2.5-sunburst":
+		modelPath = "rhart-image-g-2.5-official-token/sunburst"
+		edit = "edit"
+	case "gpt-image-2.5-flare":
+		modelPath = "rhart-image-g-2.5-official-token/flare"
+		edit = "edit"
+	case "gpt-image-2.6-sunburst":
+		modelPath = "rhart-image-g-2.6-official-token/sunburst"
+		edit = "edit"
+	case "gpt-image-2.6-flare":
+		modelPath = "rhart-image-g-2.6-official-token/flare"
+		edit = "edit"
 	case "nano-banana-pro":
 		modelPath = "rhart-image-n-pro-official"
 		edit = "edit"
@@ -205,9 +225,40 @@ func (a *RunningHubImages) requestBody(ctx context.Context, call GenerationCall)
 	default:
 		return nil, "", fmt.Errorf("%w: runninghub model %s", ErrCapability, req.ModelKey)
 	}
-	body := map[string]any{"prompt": req.Input.Prompt, "aspectRatio": p.AspectRatio, "resolution": strings.ToLower(p.Resolution)}
-	if req.ModelKey == "gpt-image-2" {
-		body["quality"] = p.Quality
+	var body map[string]any
+	switch {
+	case gpt26:
+		if p.Quality == "" {
+			return nil, "", fmt.Errorf("%w: runninghub image quality", ErrCapability)
+		}
+		size, err := gptImagePixelSize(p.AspectRatio, p.Resolution)
+		if err != nil {
+			return nil, "", fmt.Errorf("%w: runninghub image size: %w", ErrCapability, err)
+		}
+		body = map[string]any{
+			"prompt":       req.Input.Prompt,
+			"size":         size,
+			"quality":      p.Quality,
+			"background":   p.Background,
+			"outputFormat": "png",
+		}
+	case gpt25:
+		if p.AspectRatio == "" || p.AspectRatio == "auto" || p.Resolution == "" || p.Quality == "" {
+			return nil, "", fmt.Errorf("%w: runninghub image parameters", ErrCapability)
+		}
+		body = map[string]any{
+			"prompt":       req.Input.Prompt,
+			"aspectRatio":  p.AspectRatio,
+			"resolution":   strings.ToLower(p.Resolution),
+			"quality":      p.Quality,
+			"background":   p.Background,
+			"outputFormat": "png",
+		}
+	default:
+		body = map[string]any{"prompt": req.Input.Prompt, "aspectRatio": p.AspectRatio, "resolution": strings.ToLower(p.Resolution)}
+		if req.ModelKey == "gpt-image-2" {
+			body["quality"] = p.Quality
+		}
 	}
 	var urls []string
 	for i, ref := range req.Input.References {

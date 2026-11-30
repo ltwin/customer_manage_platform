@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -133,10 +134,42 @@ func TestKrillImageProtocol(t *testing.T) {
 }
 
 func TestKrillImageSizes(t *testing.T) {
-	for _, tc := range []struct{ ratio, res, want string }{{"auto", "4K", "auto"}, {"1:1", "1K", "1024x1024"}, {"16:9", "1K", "1088x608"}, {"16:9", "2K", "2048x1152"}, {"16:9", "4K", "3840x2160"}, {"1:1", "4K", "2880x2880"}} {
+	for _, tc := range []struct{ ratio, res, want string }{
+		{"auto", "4K", "auto"},
+		{"1:1", "1K", "1024x1024"},
+		{"16:9", "1K", "1088x608"},
+		{"16:9", "2K", "2048x1152"},
+		{"16:9", "4K", "3840x2160"},
+		{"1:1", "4K", "2880x2880"},
+		{"1:3", "4K", "1280x3840"},
+		{"3:1", "4K", "3840x1280"},
+		{"1:2", "4K", "1920x3840"},
+		{"21:9", "4K", "3840x1632"},
+	} {
 		got, err := krillImageSize(tc.ratio, tc.res)
 		if err != nil || got != tc.want {
 			t.Errorf("%s/%s=%s %v want %s", tc.ratio, tc.res, got, err, tc.want)
+		}
+	}
+	// 全比例 × 全清晰度必须满足 GPT Image 2.6 官方尺寸约束：16 倍数、单边 ≤ 3840、总像素 655360–8294400、宽高比 ≤ 3:1。
+	for _, ratio := range AICodeWithImageRatios {
+		if ratio == "auto" {
+			continue
+		}
+		for _, res := range []string{"1K", "2K", "4K"} {
+			got, err := gptImagePixelSize(ratio, res)
+			if err != nil {
+				t.Fatalf("%s/%s: %v", ratio, res, err)
+			}
+			var w, h int
+			if n, err := fmt.Sscanf(got, "%dx%d", &w, &h); err != nil || n != 2 {
+				t.Fatalf("%s/%s=%q unparseable", ratio, res, got)
+			}
+			area := w * h
+			lo, hi := min(w, h), max(w, h)
+			if w%16 != 0 || h%16 != 0 || hi > 3840 || area < 655360 || area > 8294400 || hi > lo*3 {
+				t.Fatalf("%s/%s=%s violates 2.6 size bounds (area=%d)", ratio, res, got, area)
+			}
 		}
 	}
 }
