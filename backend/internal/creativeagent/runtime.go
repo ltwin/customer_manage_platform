@@ -85,8 +85,29 @@ type runtimeHandler struct {
 	// (agent-tool-background); its dispatch marks them delivered.
 	notices []string
 	// libraryBound is set when the request just bound carries library tool
-	// results, so its dispatch can refuse it if library search closed since.
+	// results or protected library tool arguments, so its dispatch can refuse
+	// it if library search closed since.
 	libraryBound bool
+	// boundRevs are non-message-pinned revisions (such as import_web_images
+	// previews) actually bound into the request about to be dispatched, so
+	// admitDispatchConsentInTx rechecks their readability without pinning
+	// candidates in creative_message_content_refs.
+	boundRevs []string
+	// boundCompactionIDs are active compaction checkpoints carried by the
+	// request about to be dispatched; admitDispatch rechecks invalidated_at.
+	boundCompactionIDs []string
+}
+
+func (h *runtimeHandler) setLibraryEnabled(enabled bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.libraryEnabled = enabled
+}
+
+func (h *runtimeHandler) isLibraryEnabled() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.libraryEnabled
 }
 
 func (h *runtimeHandler) setLibraryBound(carried bool) {
@@ -99,6 +120,30 @@ func (h *runtimeHandler) carriesLibrary() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.libraryBound
+}
+
+func (h *runtimeHandler) setBoundCompactions(ids []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.boundCompactionIDs = append(h.boundCompactionIDs[:0], ids...)
+}
+
+func (h *runtimeHandler) boundCompactions() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.boundCompactionIDs...)
+}
+
+func (h *runtimeHandler) setBoundRevisions(ids []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.boundRevs = append(h.boundRevs[:0], ids...)
+}
+
+func (h *runtimeHandler) boundRevisions() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.boundRevs...)
 }
 
 func (h *runtimeHandler) setDelivery(batches []int) {
@@ -233,7 +278,7 @@ func (h *runtimeHandler) configure(ctx context.Context) (adk.ToolsConfig, []adk.
 		if err != nil {
 			return err
 		}
-		h.libraryEnabled = consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata")
+		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
 		return nil
 	}); err != nil {
 		return adk.ToolsConfig{}, nil, err
@@ -495,19 +540,30 @@ func (h *runtimeHandler) publishResultInTx(ctx context.Context, tx store.TxAccou
 	if r.Name == readSkillTool && !r.Failed {
 		kind = "skill_resource"
 	}
-	item, err := h.persistContextInTx(ctx, tx, r.StepID, kind, r.Result)
+	item, containsLib, err := h.persistContextInTx(ctx, tx, r.StepID, kind, r.Result)
 	if err != nil {
 		return "", err
 	}
 	projection := r.Result
-	if len(r.Result) > inlineResultBytes && r.Name != loadSkillTool && r.Name != readResultTool && !libraryWriteTool(r.Name) && r.Name != searchAssetsTool && r.Name != readLibraryTool && r.Name != readLibraryResultTool && h.allowed(readResultTool) {
-		raw, err := json.Marshal(map[string]any{"success": true, "item_id": item, "byte_size": len(r.Result), "read_tool": readResultTool, "preview": utf8Prefix(r.Result, 512)})
+	if len(r.Result) > inlineResultBytes && r.Name != loadSkillTool && r.Name != readResultTool && !libraryWriteTool(r.Name) && r.Name != searchAssetsTool && r.Name != readLibraryTool && r.Name != readLibraryResultTool && r.Name != importWebImagesTool && h.allowed(readResultTool) {
+		raw, err := json.Marshal(map[string]any{"success": true, "item_id": item, "byte_size": len(r.Result), "read_tool": readResultTool, "preview": utf8Prefix(r.Result, 512), "contains_library": containsLib})
 		if err != nil {
 			return "", err
 		}
 		projection = string(raw)
 	}
-	output, err := json.Marshal(toolProjection{Result: projection, ItemID: item})
+	proj := toolProjection{Result: projection, ItemID: item}
+	if r.Name == importWebImagesTool {
+		var priorOut []byte
+		if err := tx.QueryRow(ctx, "creative_agent_steps", "output", "id=$2 AND run_id=$3", r.StepID, h.held.RunID).Scan(&priorOut); err == nil && len(priorOut) > 0 {
+			var priorProj toolProjection
+			if json.Unmarshal(priorOut, &priorProj) == nil && len(priorProj.WebImportAttemptedIndices) > 0 {
+				proj.WebImportAttemptedIndices = priorProj.WebImportAttemptedIndices
+				proj.WebImportAttempted = len(priorProj.WebImportAttemptedIndices)
+			}
+		}
+	}
+	output, err := json.Marshal(proj)
 	if err != nil {
 		return "", err
 	}
@@ -597,8 +653,10 @@ func (h *runtimeHandler) unexpected(ctx context.Context, name, stepID string, er
 }
 
 type toolProjection struct {
-	Result string `json:"result"`
-	ItemID string `json:"item_id"`
+	Result                    string `json:"result"`
+	ItemID                    string `json:"item_id"`
+	WebImportAttempted        int    `json:"web_import_attempted,omitempty"`
+	WebImportAttemptedIndices []int  `json:"web_import_attempted_indices,omitempty"`
 }
 
 func runtimeCallID(step string, index int) string { return step + "_" + strconv.Itoa(index) }
@@ -668,13 +726,20 @@ func (h *runtimeHandler) readRunResult(ctx context.Context, raw string) (string,
 	}
 	var body []byte
 	var digest string
+	var sourceManifest []byte
 	var revisions []string
+	var containsLib bool
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
+		scope, err := h.service.admitDispatchConsentInTx(ctx, tx, h.held, h.revisions)
+		if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, "creative_agent_context_items", "payload,digest", "id=$2 AND run_id=$3 AND retained_until>clock_timestamp()", args.ItemID, h.held.RunID).Scan(&body, &digest); err != nil {
+		if err := tx.QueryRow(ctx, "creative_agent_context_items", "payload,digest,source_manifest", "id=$2 AND run_id=$3 AND retained_until>clock_timestamp()", args.ItemID, h.held.RunID).Scan(&body, &digest, &sourceManifest); err != nil {
 			return err
+		}
+		containsLib = contextItemContainsLibrary(sourceManifest)
+		if containsLib && !libraryOpen(scope, true) {
+			return refuseTool(libraryWithheld)
 		}
 		rows, err := tx.Query(ctx, "creative_context_item_content_refs", "content_revision_id", "item_id=$2", args.ItemID)
 		if err != nil {
@@ -690,10 +755,6 @@ func (h *runtimeHandler) readRunResult(ctx context.Context, raw string) (string,
 		}
 		err = rows.Err()
 		rows.Close()
-		if err != nil {
-			return err
-		}
-		scope, err := readScopeInTx(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -725,26 +786,27 @@ func (h *runtimeHandler) readRunResult(ctx context.Context, raw string) (string,
 		return "", creativeops.ErrValidation
 	}
 	part := utf8Prefix(string(body[args.Offset:]), args.Limit)
-	result, err := json.Marshal(map[string]any{"success": true, "content_revision_ids": revisions, "text": part, "next_offset": args.Offset + len(part), "eof": args.Offset+len(part) == len(body)})
+	result, err := json.Marshal(map[string]any{"success": true, "content_revision_ids": revisions, "text": part, "next_offset": args.Offset + len(part), "eof": args.Offset+len(part) == len(body), "contains_library": containsLib})
 	return string(result), err
 }
 
-func (h *runtimeHandler) persistContextInTx(ctx context.Context, tx store.TxAccountScope, stepID, kind, payload string) (string, error) {
+func (h *runtimeHandler) persistContextInTx(ctx context.Context, tx store.TxAccountScope, stepID, kind, payload string) (string, bool, error) {
 	id, err := creativeops.NewResourceID("ccci")
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	sum := sha256.Sum256([]byte(payload))
 	var toolInput json.RawMessage
 	if err := tx.QueryRow(ctx, "creative_agent_steps", "input", "id=$2 AND run_id=$3", stepID, h.held.RunID).Scan(&toolInput); err != nil {
-		return "", err
+		return "", false, err
 	}
 	var call llmgateway.ToolCall
 	if err := json.Unmarshal(toolInput, &call); err != nil {
-		return "", err
+		return "", false, err
 	}
 	revisions := toolContentRevisions(call.Name, payload)
-	manifest := map[string]any{"content_revision_ids": revisions, "input_revision_ids": h.revisions, "tool_input": toolInput}
+	containsLib := payloadContainsLibrary(call.Name, string(call.Arguments), payload)
+	manifest := map[string]any{"content_revision_ids": revisions, "input_revision_ids": h.revisions, "tool_input": toolInput, "tool_name": call.Name, "contains_library": containsLib}
 	if call.Name == readSkillTool || call.Name == loadSkillTool {
 		var args struct {
 			Version string `json:"skill_version_id"`
@@ -753,7 +815,7 @@ func (h *runtimeHandler) persistContextInTx(ctx context.Context, tx store.TxAcco
 			var digest string
 			err := tx.QueryRow(ctx, "creative_run_skills", "digest", "run_id=$2 AND skill_version_id=$3", h.held.RunID, args.Version).Scan(&digest)
 			if err != nil && !errors.Is(err, store.ErrNoRows) {
-				return "", err
+				return "", false, err
 			}
 			if err == nil {
 				manifest["skill_version_id"] = args.Version
@@ -763,19 +825,19 @@ func (h *runtimeHandler) persistContextInTx(ctx context.Context, tx store.TxAcco
 	}
 	source, err := json.Marshal(manifest)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	now, err := tx.CreativeNow(ctx)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err = tx.Insert(ctx, "creative_agent_context_items", []string{"id", "run_id", "kind", "source_step_id_snapshot", "source_manifest", "payload", "digest", "revision", "retained_until"}, id, h.held.RunID, kind, stepID, source, []byte(payload), hex.EncodeToString(sum[:]), 1, now.Add(contextRetention)); err != nil {
-		return "", err
+		return "", false, err
 	}
 	for _, revision := range revisions {
 		if err = tx.Insert(ctx, "creative_context_item_content_refs", []string{"item_id", "content_revision_id"}, id, revision); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	return id, nil
+	return id, containsLib, nil
 }

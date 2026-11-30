@@ -422,7 +422,10 @@ await check('AC-01', async () => {
   assert(await views.isVisible())
   await noHorizontalScroll('390')
   await page.screenshot({ path: `${output}/ac01-phone.png` })
-  await after(() => views.selectOption({ label: '　外景' }))
+  await after(async () => {
+    await views.click()
+    await page.getByRole('listbox', { name: '视图' }).getByRole('option', { name: '外景', exact: true }).click()
+  })
   await page.getByRole('heading', { name: /婚礼.*外景/ }).waitFor()
   assert.equal(params().get('group'), 'g-out')
   assert.equal(await tiles().count(), 3)

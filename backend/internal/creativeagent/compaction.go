@@ -20,9 +20,11 @@ import (
 // assembled request carries for them. They are never dropped by the in-run
 // guard: losing the summary would lose everything it stands for.
 const (
-	inputKindKey    = "creative_input"
-	inputCompaction = "compaction"
-	inputSkillIndex = "skill_index"
+	inputKindKey                = "creative_input"
+	inputCompaction             = "compaction"
+	inputCompactionIDKey        = "creative_compaction_id"
+	inputCompactionOriginalsKey = "creative_compaction_originals"
+	inputSkillIndex             = "skill_index"
 )
 
 // Run kinds and compaction states, as the columns spell them.
@@ -329,32 +331,73 @@ func validSummary(text string, limit int) bool {
 	return utf8.RuneCountInString(strings.TrimSpace(text)) >= compactSummaryMinRunes
 }
 
+// compactionBuild pairs a rendered compaction request with the consent
+// revision and active previous summary observed under the consent share lock
+// when it was built, so dispatch admission and consumption can reject stale
+// requests or summaries if consent changes in flight.
+type compactionBuild struct {
+	Chat            llmgateway.ChatRequest
+	ConsentRevision int64
+	LibraryOpen     bool
+	UsedPreviousID  string
+}
+
+type compactionStepInput struct {
+	Plan            compactionPlan `json:"plan"`
+	RequestHash     string         `json:"request_hash"`
+	ConsentRevision int64          `json:"consent_revision,omitempty"`
+	LibraryOpen     bool           `json:"library_open,omitempty"`
+	UsedPreviousID  string         `json:"used_previous_id,omitempty"`
+}
+
+var errCompactionConsentChanged = errors.New("creative compaction consent changed")
+
 // compactionRequestInTx renders what the summary is written from: the
 // previous summary, then the messages in the plan's range as a transcript.
 // Content bodies never enter it — read results become the same placeholder
 // read_history shows — and no image or skill instruction is sent. The oldest
 // lines go first when the transcript exceeds what one request may carry.
 func (s *Service) compactionRequestInTx(ctx context.Context, tx store.TxAccountScope, conversationID string, plan compactionPlan, ceiling int) (llmgateway.ChatRequest, error) {
-	var previous string
-	if plan.PreviousID != "" {
-		if err := tx.QueryRow(ctx, "creative_agent_compactions", "summary", "id=$2", plan.PreviousID).Scan(&previous); err != nil {
-			return llmgateway.ChatRequest{}, err
-		}
-	}
-	// The summarizer is a model request too: closed library search keeps
-	// what its tools returned out of the transcript as well. Read before the
-	// rows are open: the transaction has one connection.
-	consent, err := readScopeInTx(ctx, tx)
+	consent, rev, err := readScopeRevisionInTx(ctx, tx)
 	if err != nil {
 		return llmgateway.ChatRequest{}, err
+	}
+	built, err := s.compactionRequestBuiltInTx(ctx, tx, conversationID, plan, ceiling, consent, rev)
+	if err != nil {
+		return llmgateway.ChatRequest{}, err
+	}
+	return built.Chat, nil
+}
+
+// compactionRequestBuiltInTx renders the compaction input under a caller-held
+// consent FOR SHARE lock. An invalidated previous summary is never spliced
+// back; instead, history is summarized from scratch with current redaction.
+func (s *Service) compactionRequestBuiltInTx(ctx context.Context, tx store.TxAccountScope, conversationID string, plan compactionPlan, ceiling int, consent Consent, consentRev int64) (compactionBuild, error) {
+	var previous string
+	usedPreviousID := ""
+	fromOrdinal := plan.From
+	if plan.PreviousID != "" {
+		err := tx.QueryRow(ctx, "creative_agent_compactions", "summary", "id=$2 AND invalidated_at IS NULL", plan.PreviousID).Scan(&previous)
+		switch {
+		case err == nil:
+			usedPreviousID = plan.PreviousID
+		case errors.Is(err, store.ErrNoRows):
+			// Previous summary was invalidated (e.g. library search closed or
+			// consent revoked); rebuild cleanly from ordinal 0 without it.
+			previous = ""
+			usedPreviousID = ""
+			fromOrdinal = 0
+		default:
+			return compactionBuild{}, err
+		}
 	}
 	library := libraryOpen(consent, true)
 	// Newest first, so a range longer than the page loses its oldest end.
 	rows, err := tx.QueryPage(ctx, "creative_agent_messages", "id,role,body",
 		"conversation_id=$2 AND status='complete' AND role IN ('user','assistant','tool','system') AND ordinal>$3 AND ordinal<=$4",
-		[]store.OrderBy{{Column: "ordinal", Desc: true}}, max(s.limits.HistoryMessages, 1)*4, 0, conversationID, plan.From, plan.CoversThrough)
+		[]store.OrderBy{{Column: "ordinal", Desc: true}}, max(s.limits.HistoryMessages, 1)*4, 0, conversationID, fromOrdinal, plan.CoversThrough)
 	if err != nil {
-		return llmgateway.ChatRequest{}, err
+		return compactionBuild{}, err
 	}
 	type entry struct {
 		id, role string
@@ -367,7 +410,7 @@ func (s *Service) compactionRequestInTx(ctx context.Context, tx store.TxAccountS
 		var payload []byte
 		if err := rows.Scan(&e.id, &e.role, &payload); err != nil {
 			rows.Close()
-			return llmgateway.ChatRequest{}, err
+			return compactionBuild{}, err
 		}
 		if json.Unmarshal(payload, &e.body) != nil || isCommand(e.body) {
 			continue
@@ -380,13 +423,13 @@ func (s *Service) compactionRequestInTx(ctx context.Context, tx store.TxAccountS
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return llmgateway.ChatRequest{}, err
+		return compactionBuild{}, err
 	}
 	// A completion notice joins the summary once a request carried it, as
 	// the tool data that request saw (agent-tool-background).
 	delivered, err := deliveredNoticesInTx(ctx, tx, notices)
 	if err != nil {
-		return llmgateway.ChatRequest{}, err
+		return compactionBuild{}, err
 	}
 	var lines []string
 	for _, e := range entries {
@@ -397,7 +440,7 @@ func (s *Service) compactionRequestInTx(ctx context.Context, tx store.TxAccountS
 			}
 			content, err := noticeContent(task)
 			if err != nil {
-				return llmgateway.ChatRequest{}, err
+				return compactionBuild{}, err
 			}
 			e.role, e.body = "user", Body{Blocks: []Block{{Type: "text", Text: content}}}
 		}
@@ -426,13 +469,18 @@ func (s *Service) compactionRequestInTx(ctx context.Context, tx store.TxAccountS
 		lines = lines[1:]
 	}
 	if len(lines) == 0 && previous == "" {
-		return llmgateway.ChatRequest{}, ErrLimit
+		return compactionBuild{}, ErrLimit
 	}
-	return llmgateway.ChatRequest{
-		Messages: []llmgateway.Message{
-			{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: instruction}}},
-			{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: head + strings.Join(lines, "\n")}}},
+	return compactionBuild{
+		Chat: llmgateway.ChatRequest{
+			Messages: []llmgateway.Message{
+				{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: instruction}}},
+				{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: head + strings.Join(lines, "\n")}}},
+			},
 		},
+		ConsentRevision: consentRev,
+		LibraryOpen:     library,
+		UsedPreviousID:  usedPreviousID,
 	}, nil
 }
 
@@ -453,9 +501,17 @@ func transcriptLine(role string, body Body, library, withSceneRefs bool) string 
 			b.WriteString("曾读取内容；正文请用 read_asset 重新读取")
 			return b.String()
 		}
-		if !library && libraryResultTool(body.ToolName, "") {
-			b.WriteString(libraryWithheld)
-			return b.String()
+		if !library {
+			var toolText strings.Builder
+			for _, block := range body.Blocks {
+				if block.Type == "text" {
+					toolText.WriteString(block.Text)
+				}
+			}
+			if payloadContainsLibrary(body.ToolName, "", toolText.String()) {
+				b.WriteString(libraryWithheld)
+				return b.String()
+			}
 		}
 	}
 	for _, block := range body.Blocks {
@@ -477,6 +533,10 @@ func transcriptLine(role string, body Body, library, withSceneRefs bool) string 
 		}
 	}
 	for _, call := range body.ToolCalls {
+		if !library && libraryProtectedTool(call.Name) {
+			fmt.Fprintf(&b, "\n调用 %s（[素材库检索已关闭，参数已省略]）", call.Name)
+			continue
+		}
 		fmt.Fprintf(&b, "\n调用 %s（%s）", call.Name, utf8Prefix(call.Arguments, transcriptArgumentBytes))
 	}
 	return strings.TrimSpace(b.String())
@@ -528,51 +588,81 @@ func (s *Service) compactInRun(ctx context.Context, scope store.AccountScope, he
 		return compactionOutcome{State: compactionSkipped}, s.settleCompaction(ctx, scope, held, plan, freeze, compactionSkipped, "暂无可压缩的内容：压缩会保留最近的对话，目前没有更早的内容需要整理。")
 	}
 	ceiling := requestByteCeiling(s.limits, held.Model)
-	var chat llmgateway.ChatRequest
+	var built compactionBuild
 	var stepID string
 	var ordinal int64
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		var err error
-		if chat, err = s.compactionRequestInTx(ctx, tx, held.ConversationID, plan, ceiling); err != nil {
+	var call llmgateway.CallOutcome
+	var callErr error
+	rebind := false
+	for attempt := 0; attempt < 2; attempt++ {
+		err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			consent, consentRev, err := s.admitRunConsentRevisionInTx(ctx, tx, held)
+			if err != nil {
+				return err
+			}
+			if built, err = s.compactionRequestBuiltInTx(ctx, tx, held.ConversationID, plan, ceiling, consent, consentRev); err != nil {
+				return err
+			}
+			built.Chat.ContractVersion, built.Chat.ModelKey = llmgateway.ContractVersion, held.Model.ModelKey
+			built.Chat.ReasoningEffort = held.ReasoningEffort
+			built.Chat.OutputLimit = min(compactionOutputTokens, held.Model.Capability.MaxOutputTokens)
+			stepID, ordinal, err = s.prepareCompactionStepBuiltInTx(ctx, tx, held, plan, built, rebind)
+			if err != nil {
+				return err
+			}
+			_, err = writeBlockInTx(ctx, tx, held.RunID, compactionBlockKey, blockChange{Type: BlockCompaction, State: "running",
+				Set: compactionPayload{Trigger: plan.Trigger, Focus: plan.Focus, TokensBefore: plan.TokensBefore}})
 			return err
+		})
+		if errors.Is(err, errCheckpointJournal) && !rebind {
+			// A previously prepared compaction step exists with a different
+			// request hash (e.g. consent changed before any gateway dispatch).
+			// Rebind it only when no gateway request exists for that binding.
+			var existingOrdinal int64
+			if qErr := scope.QueryRow(ctx, "creative_agent_steps", "ordinal", "run_id=$2 AND kind='compaction' AND state='prepared' AND llm_request_id IS NULL", held.RunID).Scan(&existingOrdinal); qErr == nil {
+				if _, gErr := s.gateway.RequestForBinding(ctx, scope, callerService, turnBindingKey(held.RunID, existingOrdinal)); errors.Is(gErr, llmgateway.ErrNotFound) {
+					rebind = true
+					continue
+				}
+			}
 		}
-		chat.ContractVersion, chat.ModelKey = llmgateway.ContractVersion, held.Model.ModelKey
-		chat.ReasoningEffort = held.ReasoningEffort
-		chat.OutputLimit = min(compactionOutputTokens, held.Model.Capability.MaxOutputTokens)
-		stepID, ordinal, err = s.prepareCompactionStepInTx(ctx, tx, held, plan, chat)
+		if errors.Is(err, ErrLimit) {
+			return compactionOutcome{State: compactionSkipped}, s.settleCompaction(ctx, scope, held, plan, freeze, compactionSkipped, "暂无可压缩的内容。")
+		}
 		if err != nil {
-			return err
+			return compactionOutcome{}, err
 		}
-		_, err = writeBlockInTx(ctx, tx, held.RunID, compactionBlockKey, blockChange{Type: BlockCompaction, State: "running",
-			Set: compactionPayload{Trigger: plan.Trigger, Focus: plan.Focus, TokensBefore: plan.TokensBefore}})
-		return err
-	})
-	if errors.Is(err, ErrLimit) {
-		return compactionOutcome{State: compactionSkipped}, s.settleCompaction(ctx, scope, held, plan, freeze, compactionSkipped, "暂无可压缩的内容。")
+		if attempt == 0 && s.testBeforeCompactionDispatch != nil {
+			s.testBeforeCompactionDispatch()
+		}
+		call, callErr = s.gateway.Call(ctx, llmgateway.CallSession{
+			Scope:           scope,
+			Limits:          func(tx store.TxAccountScope) llmgateway.LimitView { return tx.LLMLimitView() },
+			CallerService:   callerService,
+			CallerGroupID:   held.RunID,
+			GroupDeadline:   held.Deadline,
+			ModelKey:        held.Model.ModelKey,
+			ReasoningEffort: held.ReasoningEffort,
+			OutputLimit:     built.Chat.OutputLimit,
+			Deadline:        held.Deadline,
+			Admit: func(tx store.TxAccountScope) error {
+				return s.admitCompactionDispatchInTx(ctx, tx, held, built)
+			},
+		}, llmgateway.CallInput{
+			BindingKey: turnBindingKey(held.RunID, ordinal),
+			Chat:       built.Chat,
+			Consume: func(tx store.TxAccountScope, result llmgateway.Result) error {
+				return s.consumeCompactionInTx(ctx, tx, held, run, stepID, result)
+			},
+		})
+		if errors.Is(callErr, errCompactionConsentChanged) && attempt == 0 {
+			// Consent or library scope changed between building the transcript
+			// and dispatch admission; nothing was dispatched, so rebuild cleanly.
+			rebind = true
+			continue
+		}
+		break
 	}
-	if err != nil {
-		return compactionOutcome{}, err
-	}
-	call, callErr := s.gateway.Call(ctx, llmgateway.CallSession{
-		Scope:           scope,
-		Limits:          func(tx store.TxAccountScope) llmgateway.LimitView { return tx.LLMLimitView() },
-		CallerService:   callerService,
-		CallerGroupID:   held.RunID,
-		GroupDeadline:   held.Deadline,
-		ModelKey:        held.Model.ModelKey,
-		ReasoningEffort: held.ReasoningEffort,
-		OutputLimit:     chat.OutputLimit,
-		Deadline:        held.Deadline,
-		Admit: func(tx store.TxAccountScope) error {
-			return s.admitRunInTx(ctx, tx, held)
-		},
-	}, llmgateway.CallInput{
-		BindingKey: turnBindingKey(held.RunID, ordinal),
-		Chat:       chat,
-		Consume: func(tx store.TxAccountScope, result llmgateway.Result) error {
-			return s.consumeCompactionInTx(ctx, tx, held, run, stepID, result)
-		},
-	})
 	outcome := compactionOutcome{RequestID: call.RequestID}
 	if callErr != nil && stopsCompaction(ctx, callErr) {
 		return outcome, translateGateway(callErr)
@@ -604,6 +694,30 @@ func (s *Service) compactInRun(ctx context.Context, scope store.AccountScope, he
 	return outcome, nil
 }
 
+// admitCompactionDispatchInTx verifies inside the gateway dispatch transaction
+// (holding run FOR UPDATE and consent FOR SHARE) that consent revision,
+// library access, and any referenced previous summary have not changed since
+// the compaction request was built.
+func (s *Service) admitCompactionDispatchInTx(ctx context.Context, tx store.TxAccountScope, held claim, built compactionBuild) error {
+	consent, rev, err := s.admitRunConsentRevisionInTx(ctx, tx, held)
+	if err != nil {
+		return err
+	}
+	if rev != built.ConsentRevision || libraryOpen(consent, true) != built.LibraryOpen {
+		return errCompactionConsentChanged
+	}
+	if built.UsedPreviousID != "" {
+		active, err := tx.Exists(ctx, "creative_agent_compactions", "id=$2 AND invalidated_at IS NULL", built.UsedPreviousID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return errCompactionConsentChanged
+		}
+	}
+	return nil
+}
+
 // stopsCompaction is an error that ends the run rather than the compaction:
 // the claim is gone, the creator stopped it, or its time ran out.
 func stopsCompaction(ctx context.Context, err error) bool {
@@ -629,7 +743,20 @@ func (s *Service) linkCompactionRequest(ctx context.Context, scope store.Account
 // ordinal names the gateway binding: a fresh run's first ordinal, which is the
 // hold the run took when it was created. A resumed run finds the same step.
 func (s *Service) prepareCompactionStepInTx(ctx context.Context, tx store.TxAccountScope, held claim, plan compactionPlan, chat llmgateway.ChatRequest) (string, int64, error) {
-	hash, err := llmgateway.RequestHash(chat, s.models.Snapshot(held.Model))
+	consent, rev, err := readScopeRevisionInTx(ctx, tx)
+	if err != nil {
+		return "", 0, err
+	}
+	return s.prepareCompactionStepBuiltInTx(ctx, tx, held, plan, compactionBuild{
+		Chat:            chat,
+		ConsentRevision: rev,
+		LibraryOpen:     libraryOpen(consent, true),
+		UsedPreviousID:  plan.PreviousID,
+	}, false)
+}
+
+func (s *Service) prepareCompactionStepBuiltInTx(ctx context.Context, tx store.TxAccountScope, held claim, plan compactionPlan, built compactionBuild, allowRebind bool) (string, int64, error) {
+	hash, err := llmgateway.RequestHash(built.Chat, s.models.Snapshot(held.Model))
 	if err != nil {
 		return "", 0, translateGateway(err)
 	}
@@ -646,27 +773,42 @@ func (s *Service) prepareCompactionStepInTx(ctx context.Context, tx store.TxAcco
 	if state != RunRunning || epoch != held.Epoch {
 		return "", 0, ErrRunState
 	}
-	var stepID, existing string
-	var ordinal int64
-	err = tx.QueryRow(ctx, "creative_agent_steps", "id,ordinal,input_hash", "run_id=$2 AND kind='compaction'", held.RunID).Scan(&stepID, &ordinal, &existing)
-	if err == nil {
-		if !matchesStepHash(existing, hash, nil, chat, held.FrozenSnapshot) {
-			return "", 0, errCheckpointJournal
-		}
-		return stepID, ordinal, nil
-	}
-	if !errors.Is(err, store.ErrNoRows) {
-		return "", 0, err
-	}
-	if stepID, err = creativeops.NewResourceID("ccst"); err != nil {
-		return "", 0, err
-	}
-	input, err := json.Marshal(map[string]any{"plan": plan, "request_hash": hash})
+	input, err := json.Marshal(compactionStepInput{
+		Plan:            plan,
+		RequestHash:     hash,
+		ConsentRevision: built.ConsentRevision,
+		LibraryOpen:     built.LibraryOpen,
+		UsedPreviousID:  built.UsedPreviousID,
+	})
 	if err != nil {
 		return "", 0, err
 	}
 	now, err := tx.CreativeNow(ctx)
 	if err != nil {
+		return "", 0, err
+	}
+	var stepID, existing, stepState string
+	var ordinal int64
+	var llmReqID *string
+	err = tx.QueryRow(ctx, "creative_agent_steps", "id,ordinal,input_hash,state,llm_request_id",
+		"run_id=$2 AND kind='compaction' AND state<>'failed'", held.RunID).Scan(&stepID, &ordinal, &existing, &stepState, &llmReqID)
+	if err == nil {
+		if allowRebind && stepState == "prepared" && llmReqID == nil {
+			// Supersede the undispatched prepared step and allocate a fresh
+			// ordinal below so the rebuilt request receives a distinct gateway
+			// BindingKey (llmgateway reserves the prior binding before Admit).
+			if err := s.markCompactionStepInTx(ctx, tx, stepID, "failed", "creative_egress_library_closed"); err != nil {
+				return "", 0, err
+			}
+		} else if matchesStepHash(existing, hash, nil, built.Chat, held.FrozenSnapshot) {
+			return stepID, ordinal, nil
+		} else {
+			return "", 0, errCheckpointJournal
+		}
+	} else if !errors.Is(err, store.ErrNoRows) {
+		return "", 0, err
+	}
+	if stepID, err = creativeops.NewResourceID("ccst"); err != nil {
 		return "", 0, err
 	}
 	if err := tx.Insert(ctx, "creative_agent_steps",
@@ -685,7 +827,8 @@ func (s *Service) prepareCompactionStepInTx(ctx context.Context, tx store.TxAcco
 // will send; an unusable one is consumed as a fallback in the same commit, so
 // a replay can never turn it into a checkpoint later.
 func (s *Service) consumeCompactionInTx(ctx context.Context, tx store.TxAccountScope, held claim, run compactionRun, stepID string, result llmgateway.Result) error {
-	if err := s.admitRunInTx(ctx, tx, held); err != nil {
+	liveConsent, liveRev, err := s.admitRunConsentRevisionInTx(ctx, tx, held)
+	if err != nil {
 		if !errors.Is(err, ErrConsentRevoked) {
 			// The claim moved on: leave the result for whoever holds it now.
 			return err
@@ -693,6 +836,34 @@ func (s *Service) consumeCompactionInTx(ctx context.Context, tx store.TxAccountS
 		// Words derived from content whose authorisation was just withdrawn
 		// must not become a checkpoint. The run fails at its next admission.
 		return s.refuseSummaryInTx(ctx, tx, held, run, stepID, "creative_egress_revoked")
+	}
+	var rawStepInput []byte
+	if err := tx.QueryRow(ctx, "creative_agent_steps", "input", "id=$2 AND run_id=$3", stepID, held.RunID).Scan(&rawStepInput); err != nil {
+		return err
+	}
+	var stepMeta compactionStepInput
+	if len(rawStepInput) > 0 {
+		if err := json.Unmarshal(rawStepInput, &stepMeta); err != nil {
+			return err
+		}
+	}
+	// If consent revision changed or library access closed while the
+	// compaction call was in flight, never activate the late summary.
+	if stepMeta.ConsentRevision > 0 && (liveRev != stepMeta.ConsentRevision || (stepMeta.LibraryOpen && !libraryOpen(liveConsent, true))) {
+		return s.refuseSummaryInTx(ctx, tx, held, run, stepID, "creative_egress_library_closed")
+	}
+	usedPreviousID := stepMeta.UsedPreviousID
+	if stepMeta.ConsentRevision == 0 {
+		usedPreviousID = run.Plan.PreviousID
+	}
+	if usedPreviousID != "" {
+		active, err := tx.Exists(ctx, "creative_agent_compactions", "id=$2 AND invalidated_at IS NULL", usedPreviousID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return s.refuseSummaryInTx(ctx, tx, held, run, stepID, "creative_egress_library_closed")
+		}
 	}
 	summary := strings.TrimSpace(result.Text)
 	if !result.Consumable() || !validSummary(summary, s.limits.CompactSummaryBytes) {
@@ -713,8 +884,8 @@ func (s *Service) consumeCompactionInTx(ctx context.Context, tx store.TxAccountS
 	}
 	plan := run.Plan
 	var previous, focus any
-	if plan.PreviousID != "" {
-		previous = plan.PreviousID
+	if usedPreviousID != "" {
+		previous = usedPreviousID
 	}
 	if plan.Focus != "" {
 		focus = plan.Focus

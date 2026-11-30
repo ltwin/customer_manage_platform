@@ -127,6 +127,28 @@
   margin: 0;
   min-width: 0;
 }
+.v-character-thumb {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line);
+  transition: box-shadow 0.14s ease;
+}
+.v-character-thumb:hover {
+  box-shadow: 0 0 0 1.5px var(--fg-2);
+}
+.v-character-thumb:focus-visible {
+  outline: 2px solid var(--accent, var(--fg));
+  outline-offset: 2px;
+}
+.v-character-thumb[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--accent, var(--fg));
+}
 .v-character-views .al-character-image {
   height: auto;
   aspect-ratio: 1;

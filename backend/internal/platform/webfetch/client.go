@@ -151,6 +151,16 @@ type SearchResult struct {
 	Description string
 }
 
+// ImageSearchResult is one image hit from Firecrawl search. Width and Height
+// are 0 when the provider did not report dimensions.
+type ImageSearchResult struct {
+	ImageURL string
+	PageURL  string
+	Title    string
+	Width    int
+	Height   int
+}
+
 type searchRequest struct {
 	Query             string   `json:"query"`
 	Limit             int      `json:"limit"`
@@ -200,6 +210,63 @@ func (c *Client) Search(ctx context.Context, query string, wait time.Duration) (
 			continue
 		}
 		results = append(results, SearchResult{Title: strings.TrimSpace(w.Title), URL: strings.TrimSpace(w.URL), Description: strings.TrimSpace(w.Description)})
+	}
+	return results, nil
+}
+
+// SearchImages runs one image search within wait, with the same timeout
+// semantics as Search. It returns candidate image URLs, source pages, titles,
+// and optional dimensions only; downloading an image is the caller's call.
+func (c *Client) SearchImages(ctx context.Context, query string, wait time.Duration) ([]ImageSearchResult, error) {
+	status, raw, err := c.post(ctx, "/v2/search", searchRequest{
+		Query: query, Limit: searchLimit, Sources: []string{"images"}, IgnoreInvalidURLs: true,
+		Timeout: providerTimeout(wait),
+	}, wait)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, providerStatus(status)
+	}
+	var out struct {
+		Success bool   `json:"success"`
+		Code    string `json:"code"`
+		Data    struct {
+			Images []struct {
+				ImageURL    string `json:"imageUrl"`
+				URL         string `json:"url"`
+				Title       string `json:"title"`
+				ImageWidth  int    `json:"imageWidth"`
+				ImageHeight int    `json:"imageHeight"`
+			} `json:"images"`
+		} `json:"data"`
+	}
+	if err = json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("webfetch: malformed provider answer: %w", err)
+	}
+	if !out.Success {
+		return nil, fmt.Errorf("webfetch: search failed (code %s)", out.Code)
+	}
+	results := make([]ImageSearchResult, 0, len(out.Data.Images))
+	for _, img := range out.Data.Images {
+		imageURL := strings.TrimSpace(img.ImageURL)
+		if imageURL == "" {
+			continue
+		}
+		w, h := img.ImageWidth, img.ImageHeight
+		if w < 0 {
+			w = 0
+		}
+		if h < 0 {
+			h = 0
+		}
+		results = append(results, ImageSearchResult{
+			ImageURL: imageURL,
+			PageURL:  strings.TrimSpace(img.URL),
+			Title:    strings.TrimSpace(img.Title),
+			Width:    w,
+			Height:   h,
+		})
 	}
 	return results, nil
 }

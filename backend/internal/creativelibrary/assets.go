@@ -454,8 +454,20 @@ func assetState(ctx context.Context, sc store.AccountScope, c creativeops.Comman
 
 // purgeAsset deletes a trashed entry and its relations. Its content is not
 // touched here: nodes and runs keep their own references, and media is only
-// reclaimed once the last one is gone.
+// reclaimed once the last one is gone. Character undo holds exist solely to
+// revert an active card and are released in the same transaction.
 func purgeAsset(ctx context.Context, tx store.TxAccountScope, id string) error {
+	var kind, contentID string
+	if err := tx.QueryRowForUpdate(ctx, "creative_assets", "kind,content_id", "id=$2", id).Scan(&kind, &contentID); err != nil {
+		return err
+	}
+	if kind == creativecontent.CharacterKind {
+		if _, err := tx.Delete(ctx, "creative_revision_holds",
+			"reason='undo' AND content_revision_id IN (SELECT id FROM creative_content_revisions WHERE account_id=$1 AND content_id=$2)",
+			contentID); err != nil {
+			return err
+		}
+	}
 	for _, table := range []string{"creative_asset_group_members", "creative_asset_tags", "creative_asset_search"} {
 		if _, err := tx.Delete(ctx, table, "asset_id=$2", id); err != nil {
 			return err

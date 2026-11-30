@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
@@ -35,6 +36,9 @@ type GenerationCharacter struct {
 	ContentRevisionID string `json:"content_revision_id"`
 	Name              string `json:"name"`
 	Images            [2]int `json:"images"`
+	variant           string
+	ipName            string
+	work              string
 	appearance        string
 	ViewCount         int `json:"-"`
 }
@@ -78,9 +82,16 @@ func expandCharacterRefsInTx(ctx context.Context, tx store.TxAccountScope, refs 
 		if result.Revision.Kind != creativecontent.CharacterKind || card == nil || len(card.Views) == 0 {
 			return nil, nil, ErrGraphIntegrity
 		}
+		ipName := ""
+		if card.IP != nil {
+			ipName = strings.TrimSpace(card.IP.Name)
+		}
+		// Aliases are intentionally excluded from media generation prompts so
+		// codenames/nicknames cannot bias image models toward literal objects.
 		characterRef := &GenerationCharacter{
 			NodeID: ref.source, ContentID: result.Revision.ContentID, ContentRevisionID: ref.revision,
-			Name: card.Name, appearance: card.Appearance, ViewCount: len(card.Views),
+			Name: card.Name, variant: strings.TrimSpace(card.Variant), ipName: ipName, work: strings.TrimSpace(card.Work),
+			appearance: card.Appearance, ViewCount: len(card.Views),
 		}
 		characters = append(characters, characterRef)
 		for i, view := range card.Views {
@@ -88,6 +99,8 @@ func expandCharacterRefsInTx(ctx context.Context, tx store.TxAccountScope, refs 
 			image.revision = view.ContentRevisionID
 			image.character = characterRef
 			image.viewIndex = i + 1
+			image.view = view.View
+			image.viewNote = strings.TrimSpace(view.Note)
 			expanded = append(expanded, image)
 		}
 	}
@@ -97,12 +110,56 @@ func expandCharacterRefsInTx(ctx context.Context, tx store.TxAccountScope, refs 
 	return expanded, characters, nil
 }
 
-func (c GenerationCharacter) imageMention() string {
+func (c GenerationCharacter) imageRange() string {
 	label := fmt.Sprintf("[图%d]", c.Images[0])
 	if c.Images[1] > c.Images[0] {
 		label += fmt.Sprintf("–[图%d]", c.Images[1])
 	}
-	return "「" + c.Name + "」（" + label + "）"
+	return label
+}
+
+func (c GenerationCharacter) imageMention() string {
+	return "「" + c.Name + "」（" + c.imageRange() + "）"
+}
+
+func (c GenerationCharacter) promptHeading() string {
+	meta := make([]string, 0, 3)
+	if c.ipName != "" {
+		meta = append(meta, "IP："+c.ipName)
+	}
+	if c.work != "" {
+		meta = append(meta, "作品："+c.work)
+	}
+	if c.variant != "" {
+		meta = append(meta, "版本："+c.variant)
+	}
+	if len(meta) == 0 {
+		return "「" + c.Name + "」（" + c.imageRange() + "）"
+	}
+	return "「" + c.Name + "」（" + c.imageRange() + "；" + strings.Join(meta, " / ") + "）"
+}
+
+func characterViewPromptLabel(view string) string {
+	switch view {
+	case "front":
+		return "正面"
+	case "three_quarter":
+		return "四分之三侧"
+	case "side":
+		return "侧面"
+	case "back":
+		return "背面"
+	case "face":
+		return "脸部特写"
+	case "full_body":
+		return "全身"
+	case "detail":
+		return "细节"
+	case "turnaround":
+		return "设定图（多视角同框）"
+	default:
+		return "参考图"
+	}
 }
 
 func (r generationPromptRef) explainReferenceError(err error) error {

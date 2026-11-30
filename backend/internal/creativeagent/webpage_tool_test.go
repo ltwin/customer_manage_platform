@@ -20,10 +20,40 @@ import (
 
 // stubFetcher stands in for Firecrawl; webfetch's own tests cover the wire.
 type stubFetcher struct {
-	mu      sync.Mutex
-	calls   []string
-	waits   []time.Duration
-	queries []string
+	mu           sync.Mutex
+	calls        []string
+	waits        []time.Duration
+	queries      []string
+	imageQueries []string
+	imageResults map[string][]webfetch.ImageSearchResult
+	imageErr     map[string]error
+}
+
+func (s *stubFetcher) SearchImages(_ context.Context, query string, wait time.Duration) ([]webfetch.ImageSearchResult, error) {
+	s.mu.Lock()
+	s.imageQueries = append(s.imageQueries, query)
+	s.waits = append(s.waits, wait)
+	customRes := s.imageResults[query]
+	customErr := s.imageErr[query]
+	s.mu.Unlock()
+	if customErr != nil {
+		return nil, customErr
+	}
+	if customRes != nil {
+		return customRes, nil
+	}
+	if strings.Contains(query, "慢") {
+		return nil, webfetch.ErrTimeout
+	}
+	return []webfetch.ImageSearchResult{
+		{
+			ImageURL: "https://img.example.com/furina-front.png",
+			PageURL:  "https://wiki.example.com/furina",
+			Title:    "芙宁娜官方立绘",
+			Width:    1280,
+			Height:   2048,
+		},
+	}, nil
 }
 
 func (s *stubFetcher) Search(_ context.Context, query string, wait time.Duration) ([]webfetch.SearchResult, error) {

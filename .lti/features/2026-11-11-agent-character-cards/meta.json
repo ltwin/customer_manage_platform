@@ -1,12 +1,12 @@
 {
   "uid": "eeb854e7-26d2-4c34-8a49-7101dc2a0655",
-  "revision": 2,
+  "revision": 3,
   "id": "agent-character-cards",
   "kind": "feature",
   "assurance": "governed",
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-11-11T11:36:06.881Z",
-  "updatedAt": "2026-11-26T12:55:49.498Z",
+  "updatedAt": "2026-11-26T13:00:27.053Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -29,8 +29,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "359265e0440ddd0a6c167b8cba878e0f8425ae5d",
+    "at": "2026-11-26T13:00:26.007Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "2655e3629f93b45cea4ac8810eccab0b78032cdb3ff1376c60669a069ca14dbf"
+    },
+    "preExisting": [
+      ".lti/snapshots/2655e3629f93b45cea4ac8810eccab0b78032cdb3ff1376c60669a069ca14dbf.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

@@ -29,10 +29,12 @@ import {
 import {
   AgentTurnContext,
   controlToolTask,
+  isCharacterToolKey,
   setOpen,
   shownRun,
   useAgentRuns,
 } from './agentRuns.ts'
+import { AgentCharacterCard } from './AgentCharacterCard.tsx'
 import { runFailure } from './agentState.ts'
 import { AgentMarkdown } from './AgentMarkdown.tsx'
 import {
@@ -286,6 +288,9 @@ function ToolRow({ block }: { block: AgentBlock }) {
       {key === 'render_view' && block.state === 'succeeded' && (
         <SceneShot block={block} />
       )}
+      {isCharacterToolKey(key) && block.state === 'succeeded' && (
+        <AgentCharacterCard block={block} />
+      )}
       {open && <ToolDetail block={block} />}
     </div>
   )
@@ -490,6 +495,12 @@ function Segment({
   const key = `segment:${id}`
   const open = segmentOpen(useOpen(key), settled &&
     !blocks.some((block) => blockTask(block)?.mode === 'background' || blockTask(block)?.state === 'running'))
+  const characterBlocks = blocks.filter(
+    (block) =>
+      block.type === 'tool' &&
+      block.state === 'succeeded' &&
+      isCharacterToolKey(text(block.payload.tool_key)),
+  )
   const rows = blocks.map((block) => <BlockView key={block.id} block={block} />)
   if (!settled) return <div data-segment={id}>{rows}</div>
   return (
@@ -502,7 +513,13 @@ function Segment({
         <Chevron open={open} />
         {segmentSummary(blocks)}
       </button>
-      {open && <div className="cc-agent-fold-body">{rows}</div>}
+      {open ? (
+        <div className="cc-agent-fold-body">{rows}</div>
+      ) : (
+        characterBlocks.map((block) => (
+          <AgentCharacterCard key={block.id} block={block} />
+        ))
+      )}
     </div>
   )
 }

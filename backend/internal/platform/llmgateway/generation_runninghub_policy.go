@@ -8,8 +8,8 @@ import (
 
 const (
 	RunningHubImageAdapterVersion = "runninghub-images-1"
-	// RunningHubLegacyPolicyVersion 保持既有 4 个模型策略版本不变，避免升级刷新既有部署修订号。
-	RunningHubLegacyPolicyVersion = "runninghub-capabilities-1"
+	// RunningHubLegacyPolicyVersion 覆盖既有 4 个模型（已统一受理 JPEG/PNG/WebP 参考图，Nano 系列上传前透明转码）。
+	RunningHubLegacyPolicyVersion = "runninghub-capabilities-2"
 	// RunningHubGPT2526PolicyVersion 是 GPT Image 2.5 / 2.6 官方稳定渠道（official-token）的策略版本。
 	RunningHubGPT2526PolicyVersion = "runninghub-capabilities-2026-11-30"
 )
@@ -92,10 +92,7 @@ func runningHubImagePolicy(currency, model string) (ImagePolicy, error) {
 	if model == "nano-banana-2.1" {
 		maxReferenceBytes = 10 << 20 // 2.1 SKU声明单张参考图上限10MB。
 	}
-	formats := []json.RawMessage{json.RawMessage(`"image/jpeg"`), json.RawMessage(`"image/png"`)}
-	if model == "gpt-image-2" || gpt25 || gpt26 {
-		formats = append(formats, json.RawMessage(`"image/webp"`))
-	}
+	formats := []json.RawMessage{json.RawMessage(`"image/jpeg"`), json.RawMessage(`"image/png"`), json.RawMessage(`"image/webp"`)}
 	mode := GenerationPolicyMode{Definition: GenerationModeDefinition{Key: "image", Version: "1", Kind: GenerationImage, InputSchema: schema}, Parameters: params, Defaults: defaults,
 		Pricing: []GenerationPriceComponent{}, Output: GenerationOutputPolicy{Kind: GenerationImage, MinOutputs: 1, MaxOutputs: 1, MIMEs: []string{"image/png", "image/jpeg", "image/webp"}, MaxBytes: 25 << 20},
 		Rules: []GenerationConstraint{

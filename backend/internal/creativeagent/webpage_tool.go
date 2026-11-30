@@ -43,6 +43,7 @@ const (
 type WebFetcher interface {
 	Scrape(ctx context.Context, rawURL string, wait time.Duration) (webfetch.Page, error)
 	Search(ctx context.Context, query string, wait time.Duration) ([]webfetch.SearchResult, error)
+	SearchImages(ctx context.Context, query string, wait time.Duration) ([]webfetch.ImageSearchResult, error)
 }
 
 // SetWebFetcher binds web reading and search at composition time. A

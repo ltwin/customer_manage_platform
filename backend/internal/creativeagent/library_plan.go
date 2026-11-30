@@ -25,7 +25,7 @@ const (
 )
 
 func libraryWriteTool(name string) bool {
-	return slices.Contains([]string{organizeAssetsTool, manageLibraryTool, trashAssetsTool, restoreAssetsTool, saveLibraryTool}, name)
+	return slices.Contains([]string{organizeAssetsTool, manageLibraryTool, trashAssetsTool, restoreAssetsTool, saveLibraryTool, createCharacterTool, reviseCharacterTool}, name)
 }
 
 type organizeItem struct {
@@ -91,23 +91,15 @@ func validRelationDiff(add, remove []string) bool {
 	return true
 }
 func libraryFailure(err error) string {
-	switch {
-	case errors.Is(err, creativelibrary.ErrVersionConflict), errors.Is(err, creativecanvas.ErrVersionConflict):
-		return "conflict"
-	case errors.Is(err, creativelibrary.ErrNotFound), errors.Is(err, creativecanvas.ErrNotFound), errors.Is(err, store.ErrNoRows):
-		return "not_found"
-	case errors.Is(err, creativelibrary.ErrTrashed):
-		return "trashed"
-	case errors.Is(err, creativeops.ErrValidation), errors.Is(err, creativelibrary.ErrGroupDepth), errors.Is(err, creativelibrary.ErrGroupNameTaken):
-		return "refused"
-	}
-	var public creativeops.Public
-	if errors.As(err, &public) {
-		return "refused"
-	}
-	return ""
+	return classifyLibraryFailure(err).Status
 }
 func (h *runtimeHandler) prepareLibraryPlan(ctx context.Context, name, raw string) (libraryPlan, error) {
+	switch name {
+	case createCharacterTool:
+		return prepareCharacterCreate(raw)
+	case reviseCharacterTool:
+		return prepareCharacterRevise(raw)
+	}
 	if err := validateLibraryNulls(raw); err != nil {
 		return libraryPlan{}, err
 	}

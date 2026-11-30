@@ -36,7 +36,12 @@ import * as api from './api.ts'
 import { acceptsCharacterReference, assetActions, isCanvasAsset } from './assetPlacement.ts'
 import CharacterDialog from '../assets/CharacterDialog.tsx'
 import { useCanvasSnapshot } from './useCanvasSnapshot.ts'
-import { useAgentRuns } from './agentRuns.ts'
+import {
+  useAgentCatalog,
+  useAgentRuns,
+  type AgentQuickIntent,
+} from './agentRuns.ts'
+import { notifyCanvasInvalidate } from './canvasEvents.ts'
 import { isActiveRun } from './agentState.ts'
 import { useSceneHost, type SceneJobLauncher } from '../../creative-scene/host/launcher.ts'
 import { useNodeContent } from './useNodeContent.ts'
@@ -111,6 +116,8 @@ import Picker from './Picker.tsx'
 import { useUploads } from './uploads.ts'
 import UploadTray from './UploadTray.tsx'
 import MediaPreview from './MediaPreview.tsx'
+import CharacterNodeViewer from './CharacterNodeViewer.tsx'
+import { characterOf } from '../assets/character.ts'
 import { ViewerImageCache } from '../viewer/imageCache.ts'
 import { getAuthSnapshot, subscribeAuth } from '../../auth/session.ts'
 import { promptFromNode, supportsPromptPanel } from './generation.ts'
@@ -237,6 +244,15 @@ function Workspace({ account }: { account: string }) {
   const referenceSeq = useRef(0)
   const [nodeDragging, setNodeDragging] = useState(false)
   const [characterViews, setCharacterViews] = useState<string[] | null>(null)
+  const [editingCharacter, setEditingCharacter] = useState<api.Asset | null>(
+    null,
+  )
+  const [quickIntent, setQuickIntent] = useState<AgentQuickIntent | null>(null)
+  const {
+    catalog: agentCatalog,
+    characterSheetSkill,
+    reload: reloadAgentCatalog,
+  } = useAgentCatalog(account, canvasID, agentOpen)
   const [libraryTask, setLibraryTask] = useState<LibraryTask | null>(null)
   const viewCenter = useRef<(() => { x: number; y: number }) | null>(null)
   const revealNode = useRef<((id: string) => void) | null>(null)
@@ -549,6 +565,7 @@ function Workspace({ account }: { account: string }) {
     setDiscard(null)
     setRedoStack([])
     setLibraryTask(null)
+    setQuickIntent(null)
     // The card dialog writes to the library, not this canvas: switching
     // canvases keeps it, so a save in flight is never cut off.
   }, [canvasID])
@@ -945,13 +962,17 @@ function Workspace({ account }: { account: string }) {
   }
   // Several selected assets land in one batch so the queue sends one command:
   // a horizontal row centred on the drop point (or the visible centre).
-  function addAssets(dropped: api.Asset[], x?: number, y?: number) {
-    if (!view || !editable) return
+  function addAssets(
+    dropped: api.Asset[],
+    x?: number,
+    y?: number,
+  ): Promise<boolean> {
+    if (!view || !editable) return Promise.resolve(false)
     const live = dropped.filter((a) => !a.unavailable)
     const usable = live.filter(isCanvasAsset)
     if (!usable.length) {
       if (live.length) setCopyNotice('模型只能放进 3D 场景')
-      return
+      return Promise.resolve(false)
     }
     const at =
       x === undefined || y === undefined
@@ -965,7 +986,7 @@ function Workspace({ account }: { account: string }) {
     for (const [i, asset] of usable.entries())
       if (asset.content) preview[ids[i]!] = asset.content
     setRedoStack([])
-    void stage(
+    return stage(
       {
         kind: 'actions',
         preview,
@@ -977,8 +998,8 @@ function Workspace({ account }: { account: string }) {
       { select: ids },
     )
   }
-  function addAsset(asset: api.Asset, x?: number, y?: number) {
-    addAssets([asset], x, y)
+  function addAsset(asset: api.Asset, x?: number, y?: number): Promise<boolean> {
+    return addAssets([asset], x, y)
   }
   const assetRef = (a: api.Asset) => ({
     asset_id: a.id,
@@ -1390,8 +1411,17 @@ function Workspace({ account }: { account: string }) {
           parked={editingScene && agentParked}
           onParkedBlur={focusSceneEditor}
           onStateChange={setAgentState}
+          selection={maximized ? [] : selection}
           canvasFocus={maximized ? null : selection.length === 1 ? selection[0] : null}
           editingSceneID={maximized?.typeKey === 'core.scene' ? maximized.id : null}
+          catalog={agentCatalog}
+          onReloadCatalog={reloadAgentCatalog}
+          quickIntent={quickIntent}
+          onConsumeQuickIntent={(id) =>
+            setQuickIntent((old) => (old?.id === id ? null : old))
+          }
+          onEditCharacter={setEditingCharacter}
+          onPlaceCharacter={(asset) => addAsset(asset)}
         />
       )}
       <header className="cc-header">
@@ -1837,6 +1867,25 @@ function Workspace({ account }: { account: string }) {
                   onSaveNodes={(ids, groupID) => void saveNodes(ids, groupID)}
                   onSaveNodesAsk={setSavingMany}
                   onCreateCharacter={setCharacterViews}
+                  onGenerateCharacterSheet={
+                    characterSheetSkill && canvas && !canvas.archived
+                      ? (contentRevisionID, contentTitle) => {
+                          setQuickIntent({
+                            id: crypto.randomUUID(),
+                            canvasID,
+                            skillID: characterSheetSkill.skill_id,
+                            skillVersionID: characterSheetSkill.skill_version_id,
+                            skillDisplayName: characterSheetSkill.display_name,
+                            skillVersionNumber:
+                              characterSheetSkill.version_number,
+                            contentRevisionID,
+                            contentTitle,
+                            text: '生成角色设定图',
+                          })
+                          setAgentOpen(true)
+                        }
+                      : undefined
+                  }
                   onFillNode={fillNode}
                   onUploadFileToNode={uploadFileToNode}
                   onLibraryFill={(id, kind) => {
@@ -2041,9 +2090,38 @@ function Workspace({ account }: { account: string }) {
         onDismiss={uploads.dismiss}
       />
       {preview &&
+        !editingCharacter &&
         (() => {
           const n = view?.nodes.find((n) => n.id === preview.nodeID)
-          return n?.content && isMediaKind(n.metadata.type_key.slice(5)) ? (
+          if (!n) return null
+          if (
+            n.metadata.type_key === 'core.character' &&
+            n.status.content_state !== 'unavailable' &&
+            characterOf(n.content)
+          ) {
+            return (
+              <CharacterNodeViewer
+                key={n.id}
+                node={n}
+                disabled={!editable || blocked || !online}
+                onUpdateVersion={(nodeID, revisionID) =>
+                  graphActions([
+                    {
+                      type: 'update_character',
+                      node_id: nodeID,
+                      content_revision_id: revisionID,
+                    },
+                  ])
+                }
+                onEditCharacter={(asset) => {
+                  setPreview(null)
+                  setEditingCharacter(asset)
+                }}
+                onClose={() => setPreview(null)}
+              />
+            )
+          }
+          return n.content && isMediaKind(n.metadata.type_key.slice(5)) ? (
             <MediaPreview
               images={previewScope.images}
               initialRevision={preview.revision}
@@ -2072,9 +2150,25 @@ function Workspace({ account }: { account: string }) {
           onSaved={() => {
             setCharacterViews(null)
             refresh()
+            notifyCanvasInvalidate()
             setCopyNotice('角色卡已存入资产库')
           }}
           onClose={() => setCharacterViews(null)}
+        />
+      )}
+      {editingCharacter && (
+        <CharacterDialog
+          key={`${editingCharacter.id}:${editingCharacter.revision}`}
+          account={account}
+          asset={editingCharacter}
+          catalog={catalog}
+          onSaved={() => {
+            setEditingCharacter(null)
+            refresh()
+            notifyCanvasInvalidate()
+            setCopyNotice('角色卡已存为新版本')
+          }}
+          onClose={() => setEditingCharacter(null)}
         />
       )}
       {savingNode && view && (

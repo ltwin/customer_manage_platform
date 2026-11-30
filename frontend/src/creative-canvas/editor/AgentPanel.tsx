@@ -20,6 +20,7 @@ import {
   SquarePen,
   Wand2,
   Sparkles,
+  X,
   type LucideIcon,
 } from 'lucide-react'
 import type { components } from '../../api/schema'
@@ -34,11 +35,9 @@ import {
   isActiveRun,
   messageSteps,
   ownsPendingChain,
-  pendingAgentChain,
   performAgentChain,
   recalledModel,
   recalledReasoningEffort,
-  reloadDraft,
   replacePendingChain,
   resolveReasoningEffort,
   stepBody,
@@ -70,7 +69,6 @@ import PromptEditor, { type PromptEditorHandle } from './PromptEditor.tsx'
 import Picker, { type PickerOption } from './Picker.tsx'
 import {
   agentReferences,
-  agentSegments,
   maxSceneRefObjects,
   maxSceneRefs,
   referencedMaterials,
@@ -78,7 +76,6 @@ import {
   sceneCount,
   sceneRefKey,
   sceneReferences,
-  sceneRefsInOrder,
   usedSceneRefs,
   type SceneRefDraft,
   uploadReferences,
@@ -111,14 +108,25 @@ import {
 import { currentStep, inputMessageIDs, isFinished } from './agentBlocks.ts'
 import {
   AgentTurnContext,
+  agentQuickIntentPendingKey,
+  clearQuickIntentPending,
+  decideQuickIntentAction,
   followRun,
   forgetRuns,
+  freezeComposerSubmission,
+  freezeQuickIntentSubmission,
   freezeStopping,
+  planSelectionAttachments,
+  recoverPendingOnMount,
   releaseStopping,
   refreshTaskRuns,
   refreshListedRuns,
+  selectionSignature,
   shownRun,
   useAgentRuns,
+  writeQuickIntentPending,
+  type AgentQuickIntent,
+  type FrozenSubmission,
   type TurnContext,
 } from './agentRuns.ts'
 import { attachmentCap, useChatAttachments } from '../home/chatAttachments.ts'
@@ -149,7 +157,6 @@ import { sceneContext } from '../../creative-scene/context.ts'
 import './agent.css'
 
 type Catalog = components['schemas']['CreativeAgentCatalog']
-type Segment = components['schemas']['CreativeAgentInstructionSegment']
 type Conversation = components['schemas']['CreativeAgentConversation']
 type MessagePage = components['schemas']['CreativeAgentMessagePage']
 type Message = MessagePage['items'][number]
@@ -238,7 +245,14 @@ export default function AgentPanel({
   onParkedBlur,
   onStateChange,
   canvasFocus = null,
+  selection,
   editingSceneID = null,
+  catalog,
+  onReloadCatalog,
+  quickIntent = null,
+  onConsumeQuickIntent,
+  onEditCharacter,
+  onPlaceCharacter,
 }: {
   account: string
   canvasID: string
@@ -253,8 +267,18 @@ export default function AgentPanel({
   onStateChange?: (state: 'run' | 'wait' | undefined) => void
   // 画布上唯一选中的节点；没有或多选时为 null。
   canvasFocus?: string | null
+  // 画布完整选区（3D 场景最大化编辑时为空）。
+  selection?: string[]
   // 3D 编辑器开着：选中目标改看编辑器里的物件。
   editingSceneID?: string | null
+  // 由 WorkspacePage 提升加载的助手目录；未传时由面板自行读取。
+  catalog?: Catalog | null
+  onReloadCatalog?: () => void
+  // 图片节点右键发起的一次性冻结意图（如「生成角色设定图」）。
+  quickIntent?: AgentQuickIntent | null
+  onConsumeQuickIntent?: (id: string) => void
+  onEditCharacter?: (asset: api.Asset) => void
+  onPlaceCharacter?: (asset: api.Asset) => Promise<boolean>
 }) {
   const [localOpen, setLocalOpen] = useState(defaultOpen)
   const isControlled = openProp !== undefined
@@ -263,6 +287,12 @@ export default function AgentPanel({
     if (!isControlled) setLocalOpen(next)
     onOpenChange?.(next)
   }, [isControlled, onOpenChange])
+  const effectiveSelection = useMemo(
+    () => selection ?? (canvasFocus ? [canvasFocus] : []),
+    [selection, canvasFocus],
+  )
+  const effectiveFocus =
+    effectiveSelection.length === 1 ? effectiveSelection[0]! : null
   // Runs are followed for as long as this canvas is open, panel or no panel.
   useEffect(() => forgetRuns, [account, canvasID])
   const state = useAgentRuns((store) => {
@@ -292,8 +322,15 @@ export default function AgentPanel({
           account={account}
           canvasID={canvasID}
           canvas={canvas}
-          canvasFocus={canvasFocus}
+          canvasFocus={effectiveFocus}
+          selection={effectiveSelection}
           editingSceneID={editingSceneID}
+          catalogProp={catalog}
+          onReloadCatalog={onReloadCatalog}
+          quickIntent={quickIntent}
+          onConsumeQuickIntent={onConsumeQuickIntent}
+          onEditCharacter={onEditCharacter}
+          onPlaceCharacter={onPlaceCharacter}
           parked={!!parked}
           onParkedBlur={onParkedBlur}
           onClose={() => setOpen(false)}
@@ -307,7 +344,14 @@ function AgentConversation({
   canvasID,
   canvas,
   canvasFocus,
+  selection,
   editingSceneID,
+  catalogProp,
+  onReloadCatalog,
+  quickIntent,
+  onConsumeQuickIntent,
+  onEditCharacter,
+  onPlaceCharacter,
   parked,
   onParkedBlur,
   onClose,
@@ -316,13 +360,21 @@ function AgentConversation({
   canvasID: string
   canvas?: api.Canvas | null
   canvasFocus: string | null
+  selection: string[]
   editingSceneID: string | null
+  catalogProp?: Catalog | null
+  onReloadCatalog?: () => void
+  quickIntent: AgentQuickIntent | null
+  onConsumeQuickIntent?: (id: string) => void
+  onEditCharacter?: (asset: api.Asset) => void
+  onPlaceCharacter?: (asset: api.Asset) => Promise<boolean>
   parked: boolean
   onParkedBlur?: () => void
   onClose: () => void
 }) {
   const storageKey = agentPendingKey(account, canvasID)
   const reloadKey = agentReloadDraftKey(account, canvasID)
+  const quickIntentKey = agentQuickIntentPendingKey(account, canvasID)
   const notice = useEgressConsent(account)
   const [egressOpen, setEgressOpen] = useState(false)
   const editor = useRef<PromptEditorHandle>(null)
@@ -336,7 +388,10 @@ function AgentConversation({
   }, [editingSceneID, onParkedBlur, parked])
   const loaded = useRef(false)
   const recalled = useRef('')
-  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [recalledConversation, setRecalledConversation] = useState('')
+  const [localCatalog, setLocalCatalog] = useState<Catalog | null>(null)
+  const catalogLifted = catalogProp !== undefined
+  const catalog = catalogLifted ? catalogProp : localCatalog
   const [conversations, setConversations] = useState<Conversation[]>([])
   // 读回来之前不画空状态：先闪一下「新对话」再跳出历史，像是丢了东西。
   const [listRead, setListRead] = useState<'loading' | 'ready' | 'failed'>(
@@ -426,6 +481,7 @@ function AgentConversation({
   const [outgoing, setOutgoing] = useState<Outgoing | null>(null)
   const [naming, setNaming] = useState(0)
   const pendingRef = useRef<PendingAgentChain | null>(null)
+  const pendingIsQuickIntentRef = useRef(false)
   const mounted = useRef(false)
   const performing = useRef(false)
   // The stop on its way, if any; true once the run has ended.
@@ -486,7 +542,40 @@ function AgentConversation({
   const command = waiting ? null : parseCommand(draft)
   const scene = useStore(sceneContext, (value) => value?.documentID === editingSceneID ? value : null)
   const locked = busy || !!pending || storageBroken
-  const hasImage = referenced.some((item) => item.kind === 'image')
+  const [dismissedSelectionSig, setDismissedSelectionSig] = useState<
+    string | null
+  >(null)
+  const selSig = useMemo(
+    () => selectionSignature(canvas, selection),
+    [canvas, selection],
+  )
+  useEffect(() => {
+    setDismissedSelectionSig(null)
+  }, [selSig, conversation, archivedView])
+  const selectionPlan = planSelectionAttachments({
+    canvas,
+    selection,
+    existingReferenced: referenced,
+    dismissed:
+      dismissedSelectionSig !== null && dismissedSelectionSig === selSig,
+    suppressed:
+      !!editingSceneID ||
+      archivedView ||
+      !!canvas?.archived ||
+      !!waiting ||
+      !!command,
+    imageCap: catalog?.limits.image_preview_count ?? 8,
+    totalCap: catalog?.limits.attachments ?? 10,
+  })
+  const selectionThumbnails = useThumbnails(
+    selectionPlan.attached.map((item) => item.content),
+  )
+  const effectiveReferencedCount =
+    referenced.length + selectionPlan.attached.length
+  const effectiveImageCount =
+    referenced.filter((item) => item.kind === 'image').length +
+    selectionPlan.attached.length
+  const hasImage = effectiveImageCount > 0
   const scenesUsed = usedSceneRefs(draft, sceneRefs)
   const sceneLimit = sceneCount(draft, sceneRefs) > maxSceneRefs
   // 第一级菜单里的场景：画布上能打开的场景节点；引用满 5 个场景后，没引用过的置灰。
@@ -619,9 +708,8 @@ function AgentConversation({
     !(waiting ? runImageInput : chosenModel?.capability.image_input)
   const referenceLimit =
     sceneLimit ||
-    referenced.length > (catalog?.limits.attachments ?? 10) ||
-    referenced.filter((item) => item.kind === 'image').length >
-      (catalog?.limits.image_preview_count ?? 8)
+    effectiveReferencedCount > (catalog?.limits.attachments ?? 10) ||
+    effectiveImageCount > (catalog?.limits.image_preview_count ?? 8)
 
   function restoreDraft(value?: AgentDraft) {
     if (!value) return
@@ -644,19 +732,20 @@ function AgentConversation({
   }, [])
   useEffect(() => {
     try {
-      const saved = pendingAgentChain(sessionStorage.getItem(storageKey))
-      pendingRef.current = saved
-      setPending(saved)
-      restoreDraft(saved?.draft)
-      // 为看新版说明刷新之前存下的草稿：只找回一次。
-      const kept = reloadDraft(sessionStorage.getItem(reloadKey))
-      sessionStorage.removeItem(reloadKey)
-      if (!saved && kept) restoreDraft(kept)
+      const recovered = recoverPendingOnMount(sessionStorage, {
+        pendingKey: storageKey,
+        reloadKey,
+        quickIntentKey,
+      })
+      pendingRef.current = recovered.pending
+      setPending(recovered.pending)
+      pendingIsQuickIntentRef.current = recovered.isQuickIntent
+      if (recovered.draftToRestore) restoreDraft(recovered.draftToRestore)
     } catch (e) {
       setStorageBroken(true)
       setError(e instanceof Error ? e.message : '待确认操作暂不可读')
     }
-  }, [storageKey, reloadKey])
+  }, [storageKey, reloadKey, quickIntentKey])
   const queueKey = conversation ? agentQueueKey(account, conversation) : ''
   const queue = queueState.key === queueKey ? queueState.queue : emptyQueue
   // 待确认链拿着的那条由链显示（气泡、重新发送）；它仍留在队列里，被拒时放回队首。
@@ -688,7 +777,34 @@ function AgentConversation({
     }
   }
   useEffect(() => {
+    if (catalog) setModel((old) => old || defaultAgentModel(catalog))
+  }, [catalog])
+  useEffect(() => {
     const abort = new AbortController()
+    if (catalogLifted) {
+      if (refresh > 0) onReloadCatalog?.()
+      void api
+        .read<components['schemas']['CreativeAgentConversationPage']>(
+          `/canvases/${encodeURIComponent(canvasID)}/conversations`,
+          abort.signal,
+        )
+        .then((page) => {
+          if (abort.signal.aborted) return
+          setConversations(page.items)
+          setListRead('ready')
+          // 只在第一次打开时落到最近的会话；之后空会话是摄影师自己选的「新对话」。
+          if (!loaded.current) {
+            loaded.current = true
+            setConversation((old) => old || page.items[0]?.id || '')
+          }
+        })
+        .catch((e: unknown) => {
+          if (abort.signal.aborted) return
+          setError(e instanceof Error ? e.message : '暂时无法加载对话')
+          setListRead((old) => (old === 'ready' ? old : 'failed'))
+        })
+      return () => abort.abort()
+    }
     void Promise.all([
       api.read<Catalog>('/agent/catalog', abort.signal),
       api.read<components['schemas']['CreativeAgentConversationPage']>(
@@ -698,7 +814,7 @@ function AgentConversation({
     ])
       .then(([directory, page]) => {
         if (abort.signal.aborted) return
-        setCatalog(directory)
+        setLocalCatalog(directory)
         setConversations(page.items)
         setListRead('ready')
         setModel((old) => old || defaultAgentModel(directory))
@@ -714,7 +830,7 @@ function AgentConversation({
         setListRead((old) => (old === 'ready' ? old : 'failed'))
       })
     return () => abort.abort()
-  }, [canvasID, refresh])
+  }, [canvasID, refresh, catalogLifted, onReloadCatalog])
   useEffect(() => {
     if (!archivedView) return
     const abort = new AbortController()
@@ -820,6 +936,7 @@ function AgentConversation({
     if (!catalog || recalled.current === conversation) return
     if (!runs.some((run) => run.conversation_id === conversation)) return
     recalled.current = conversation
+    setRecalledConversation(conversation)
     if (pendingRef.current?.draft?.conversation === conversation) return
     const key = recalledModel(runs, conversation, catalog.models)
     if (key) {
@@ -874,6 +991,10 @@ function AgentConversation({
       return false
     pendingRef.current = value
     setPending(value)
+    if (!value) {
+      pendingIsQuickIntentRef.current = false
+      clearQuickIntentPending(sessionStorage, quickIntentKey)
+    }
     return true
   }
   function owns(chain: PendingAgentChain): boolean {
@@ -900,8 +1021,9 @@ function AgentConversation({
   async function perform(
     command: PendingAgentChain,
     keepDraft = false,
+    reloadDraftOverride?: () => AgentDraft | undefined,
   ): Promise<SendOutcome> {
-    const outcome = await performOnce(command, keepDraft)
+    const outcome = await performOnce(command, keepDraft, reloadDraftOverride)
     if (
       outcome.kind !== 'rejected' ||
       !isConsentRefusal(outcome.error) ||
@@ -909,7 +1031,10 @@ function AgentConversation({
     )
       return outcome
     const { chain } = outcome
-    if (!(await notice.confirm(() => keepForReload(chain.draft))))
+    const draftToKeep = keepDraft
+      ? (reloadDraftOverride ?? (() => composerDraftRef.current))
+      : () => chain.draft
+    if (!(await notice.confirm(() => keepForReload(draftToKeep()))))
       return outcome
     if (!mounted.current) return outcome
     return performOnce(
@@ -918,11 +1043,13 @@ function AgentConversation({
         steps: chain.steps.map((step) => agentStep(step.path, step.payload)),
       },
       keepDraft,
+      reloadDraftOverride,
     )
   }
   async function performOnce(
     command: PendingAgentChain,
     keepDraft = false,
+    reloadDraftOverride?: () => AgentDraft | undefined,
   ): Promise<SendOutcome> {
     if (performing.current || !mounted.current) return { kind: 'skipped' }
     const queued = command.draft?.queueItem
@@ -937,10 +1064,19 @@ function AgentConversation({
       const ready = await afterStop()
       if (!ready || stopOnStart.current) {
         if (mounted.current && !input) setOutgoing(null)
-        if (mounted.current && !queued) restoreDraft(command.draft)
+        if (mounted.current && !queued && !keepDraft) restoreDraft(command.draft)
         return { kind: 'skipped' }
       }
       if (!savePending(pendingRef.current, command)) return { kind: 'skipped' }
+      if (keepDraft) {
+        pendingIsQuickIntentRef.current = true
+        writeQuickIntentPending(
+          sessionStorage,
+          quickIntentKey,
+          command,
+          reloadDraftOverride?.() ?? composerDraftRef.current,
+        )
+      }
       const outcome = await performAgentChain(
         command,
         { owns, save: savePending },
@@ -978,6 +1114,7 @@ function AgentConversation({
             setDraft('')
             setMaterials([])
             attachments.clear()
+            setDismissedSelectionSig(null)
           }
           setRuns((old) => [reply, ...old.filter((run) => run.id !== reply.id)])
           followLatest()
@@ -1012,7 +1149,7 @@ function AgentConversation({
         // 原文回到输入框：明确被拒时链已清掉，可以改了再发；结果未知时链还在，
         // 输入框随链锁着，等确认送达或重新发送。建好的对话照样留着。
         if (!input) setOutgoing(null)
-        if (!queued) restoreDraft(outcome.chain.draft)
+        if (!queued && !keepDraft) restoreDraft(outcome.chain.draft)
       }
       const reread =
         outcome.kind === 'done' ? refreshAfterSend(command, outcome.reply) : 'all'
@@ -1123,6 +1260,15 @@ function AgentConversation({
     flushSync(() => setDraft(text))
     editor.current?.focus()
   }
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const queueKeyRef = useRef(queueKey)
+  queueKeyRef.current = queueKey
+  const consumedIntents = useRef(new Set<string>())
+  const [blockedQuickIntent, setBlockedQuickIntent] = useState<{
+    intent: AgentQuickIntent
+    message: string
+  } | null>(null)
   function sendDraft() {
     // 只敲了命令的开头时，回车补全命令，不当文字发出去。
     const completed = waiting ? null : completeCommand(draft)
@@ -1134,32 +1280,52 @@ function AgentConversation({
       sendCommand(command)
       return
     }
-    if ((!draft.trim() && !uploaded.length) || locked || attachments.uploading || attachments.failed) return
-    if (unsupportedImage || referenceLimit) return
+    if (
+      (!draft.trim() && !uploaded.length) ||
+      locked ||
+      attachments.uploading ||
+      attachments.failed
+    )
+      return
+    const selected = waiting
+      ? undefined
+      : catalog?.skills.find((item) => item.skill_version_id === skill)
+    const editing = sceneContext.getState()
+    const openScene = editing?.documentID === editingSceneID ? editing : null
     const effectiveEffort = resolveReasoningEffort(chosenModel, reasoningEffort)
-    const saved: AgentDraft = {
-      conversation,
-      model,
-      ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
-      skill,
-      text: [revisionText(draft, references), ...uploaded.filter((item) => !mentioned.some((m) => m.id === item.id)).map((item) => `@[${item.id}]`)].filter(Boolean).join(' '),
-      materials: referenced,
-      ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
-    }
-    let segments: Segment[]
+    // 在能力检查、首次外发同意和排队之前统一冻结一份提交快照：
+    // 同意弹窗取消不丢失草稿，弹窗或排队期间切换画布选区不影响已冻结内容。
+    let frozen: FrozenSubmission
     try {
-      segments = agentSegments(draft, references)
-      for (const item of uploaded) {
-        if (!mentioned.some((m) => m.id === item.id)) segments.push({type:'content_ref',content_revision_id:item.id})
-      }
+      frozen = freezeComposerSubmission({
+        draft,
+        references,
+        mentioned,
+        uploaded,
+        selectionAttached: selectionPlan.attached,
+        scenesUsed,
+        sceneRefs,
+        conversation,
+        model,
+        reasoningEffort: effectiveEffort,
+        skill,
+        selectedSkill: selected,
+        openScene,
+        titleOf,
+      })
     } catch (e) {
       setError(e instanceof Error ? e.message : '引用不可用')
       return
     }
-    for (const item of referenced) knownTitles.current.set(item.id, item.title)
+    const frozenUnsupportedImage =
+      frozen.hasImage &&
+      !(waiting ? runImageInput : chosenModel?.capability.image_input)
+    if (frozenUnsupportedImage || referenceLimit) return
+    for (const item of frozen.referenced)
+      knownTitles.current.set(item.id, item.title)
     // 补充和插队一样带片段：文字、引用、附件都可以。
     if (waiting) {
-      const supplement = steerSegments(segments)
+      const supplement = steerSegments(frozen.send.segments)
       if (!supplement) {
         setError('场景引用只能在新消息中发送')
         return
@@ -1172,71 +1338,250 @@ function AgentConversation({
             waiting_token: waiting.waiting_token,
             instruction_segments: supplement,
           },
-          saved,
+          frozen.saved,
         ),
       )
       return
     }
     if (!chosenModel?.available) return
-    const selected = catalog?.skills.find(
-      (item) => item.skill_version_id === skill,
-    )
-    if (selected)
-      segments.unshift({
-        type: 'skill_ref',
-        skill_id: selected.skill_id,
-        skill_version_id: selected.skill_version_id,
-      })
-    const editing = sceneContext.getState()
-    const openScene = editing?.documentID === editingSceneID ? editing : null
-    const parts = outgoingParts(
-      segments,
-      titleOf,
-      selected,
-      sceneRefsInOrder(draft, sceneRefs),
-    )
-    const send: QueuedMessage['send'] = {
-      model,
-      ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
-      segments,
-      scene: openScene,
-    }
-    const running = !!active
     // 新消息才会带出新内容，先过首次外发说明；取消时草稿原样留在输入框，
     // 要刷新看新版说明时先存下。
-    void notice.confirm(() => keepForReload(saved)).then((ok) => {
-      if (!ok) return
-      if (running) {
+    void notice.confirm(() => keepForReload(frozen.saved)).then((ok) => {
+      if (!ok || !mounted.current) return
+      if (activeRef.current && queueKeyRef.current) {
         // 运行中写下的一条先排队：输入框同帧清空，本轮成功结束后自动发出。
-        updateQueue(queueKey, (q) =>
+        updateQueue(queueKeyRef.current, (q) =>
           enqueue(q, {
             id: crypto.randomUUID(),
-            parts,
-            draft: saved,
-            send,
-            steer: steerSegments(segments),
-            hasImage,
+            parts: frozen.parts,
+            draft: frozen.saved,
+            send: frozen.send,
+            steer: frozen.steer,
+            hasImage: frozen.hasImage,
           }),
         )
         clearComposer()
         return
       }
-      showOutgoing(parts)
-      void sendMessage(send, saved)
+      showOutgoing(frozen.parts)
+      void sendMessage(frozen.send, frozen.saved)
     })
   }
   // 输入框和队列共用这一段：队列发出的请求与当时直接发送的完全一致。第一条
   // 消息顺带建对话，几步一起记进待确认链：建对话的结果不确定时，重放的也是
   // 同一个操作，不会多出空对话。
-  function sendMessage(send: QueuedMessage['send'], saved: AgentDraft) {
-    return perform({
-      steps: [
-        ...(saved.conversation ? [] : [conversationStep(canvasID)]),
-        ...messageSteps(saved.conversation || conversationSlot, send),
-      ],
-      draft: saved,
-    })
+  function sendMessage(
+    send: QueuedMessage['send'],
+    saved: AgentDraft,
+    keepDraft = false,
+    reloadDraftOverride?: () => AgentDraft | undefined,
+  ) {
+    return perform(
+      {
+        steps: [
+          ...(saved.conversation ? [] : [conversationStep(canvasID)]),
+          ...messageSteps(saved.conversation || conversationSlot, send),
+        ],
+        ...(keepDraft ? {} : { draft: saved }),
+      },
+      keepDraft,
+      reloadDraftOverride,
+    )
   }
+  function currentComposerDraftForReload(): AgentDraft | undefined {
+    if (!draft.trim() && !skill && !referenced.length) return undefined
+    const effectiveEffort = resolveReasoningEffort(chosenModel, reasoningEffort)
+    return {
+      conversation,
+      model,
+      ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
+      skill,
+      text: revisionText(draft, references),
+      materials: referenced.map((item) => ({
+        id: item.id,
+        title: item.title,
+        kind: item.kind,
+      })),
+      ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
+    }
+  }
+  const composerDraftRef = useRef<AgentDraft | undefined>(undefined)
+  composerDraftRef.current = currentComposerDraftForReload()
+  function switchToFreshChatKeepDraft() {
+    setArchivedView(false)
+    setSteering(null)
+    setConversation('')
+    setThreadWindow(null)
+    setRuns([])
+    setRenaming(null)
+    setDismissedSelectionSig(null)
+  }
+  function dispatchQuickIntent(
+    intent: AgentQuickIntent,
+    options: {
+      targetConversation: string
+      modelKey: string
+      enqueueActive: boolean
+    },
+  ) {
+    const targetModel = catalog?.models.find(
+      (item) => item.model_key === options.modelKey,
+    )
+    const effectiveEffort = resolveReasoningEffort(targetModel, reasoningEffort)
+    const frozen = freezeQuickIntentSubmission(
+      intent,
+      options.targetConversation,
+      options.modelKey,
+      null,
+      effectiveEffort,
+    )
+    knownTitles.current.set(intent.contentRevisionID, intent.contentTitle)
+    const keepComposerDraft = () => {
+      const currentDraft = composerDraftRef.current
+      if (!currentDraft) return undefined
+      return options.targetConversation === ''
+        ? { ...currentDraft, conversation: '' }
+        : currentDraft
+    }
+    void notice
+      .confirm(() => keepForReload(keepComposerDraft()))
+      .then((ok) => {
+        if (!ok || !mounted.current) return
+        const targetKey = options.targetConversation
+          ? agentQueueKey(account, options.targetConversation)
+          : ''
+        if (
+          targetKey &&
+          (options.enqueueActive ||
+            (!!activeRef.current && queueKeyRef.current === targetKey))
+        ) {
+          updateQueue(targetKey, (q) =>
+            enqueue(q, {
+              id: crypto.randomUUID(),
+              parts: frozen.parts,
+              draft: frozen.saved,
+              send: frozen.send,
+              steer: null,
+              hasImage: true,
+            }),
+          )
+          return
+        }
+        showOutgoing(frozen.parts, false, options.targetConversation)
+        void sendMessage(frozen.send, frozen.saved, true, keepComposerDraft)
+      })
+  }
+  // 冷开面板时等模型、会话列表、活动运行与上次模型恢复全部就绪后，只消费一次冻结意图。
+  const recallSettled =
+    !conversation ||
+    !runs.some((run) => run.conversation_id === conversation) ||
+    recalledConversation === conversation
+  const panelReadyForIntent =
+    !!catalog &&
+    !!model &&
+    listRead === 'ready' &&
+    !busy &&
+    !pending &&
+    !storageBroken &&
+    (archivedView ||
+      !conversation ||
+      (threadRead?.id === conversation && !threadRead.failed && recallSettled))
+  useEffect(() => {
+    if (!quickIntent || quickIntent.canvasID !== canvasID) return
+    if (consumedIntents.current.has(quickIntent.id)) return
+    const decision = decideQuickIntentAction({
+      canvasArchived: !!canvas?.archived,
+      panelReady: panelReadyForIntent,
+      archivedView,
+      conversationArchived: !!current?.archived,
+      hasWaitingRun: !!waiting,
+      hasActiveRun: !!active,
+      chosenModel,
+    })
+    if (decision.action === 'wait') return
+    consumedIntents.current.add(quickIntent.id)
+    onConsumeQuickIntent?.(quickIntent.id)
+    setBlockedQuickIntent(null)
+    if (decision.action === 'canvas_archived' || decision.action === 'waiting_input') {
+      setError(decision.message)
+      return
+    }
+    if (
+      decision.action === 'unsupported_image' ||
+      decision.action === 'model_unavailable'
+    ) {
+      if (decision.switchToFreshChat) switchToFreshChatKeepDraft()
+      setBlockedQuickIntent({ intent: quickIntent, message: decision.message })
+      return
+    }
+    if (decision.action === 'enqueue') {
+      dispatchQuickIntent(quickIntent, {
+        targetConversation: conversation,
+        modelKey: model,
+        enqueueActive: true,
+      })
+      return
+    }
+    if (decision.switchToFreshChat) {
+      switchToFreshChatKeepDraft()
+      dispatchQuickIntent(quickIntent, {
+        targetConversation: '',
+        modelKey: model,
+        enqueueActive: false,
+      })
+      return
+    }
+    dispatchQuickIntent(quickIntent, {
+      targetConversation: conversation,
+      modelKey: model,
+      enqueueActive: false,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consumes one-shot intent once ready
+  }, [
+    quickIntent,
+    canvasID,
+    canvas?.archived,
+    panelReadyForIntent,
+    archivedView,
+    current?.archived,
+    waiting,
+    active,
+    chosenModel,
+    conversation,
+    model,
+    onConsumeQuickIntent,
+  ])
+  // 切换为支持识图的模型后自动发出因非视觉模型暂缓的设定图意图。
+  useEffect(() => {
+    if (
+      !blockedQuickIntent ||
+      !chosenModel?.available ||
+      !chosenModel.capability.image_input ||
+      waiting ||
+      locked ||
+      archivedView ||
+      canvas?.archived
+    )
+      return
+    const next = blockedQuickIntent.intent
+    setBlockedQuickIntent(null)
+    dispatchQuickIntent(next, {
+      targetConversation: conversation,
+      modelKey: model,
+      enqueueActive: !!active,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resumes blocked intent when vision model is picked
+  }, [
+    blockedQuickIntent,
+    chosenModel,
+    waiting,
+    locked,
+    archivedView,
+    canvas?.archived,
+    conversation,
+    model,
+    active,
+  ])
   // 队首发出：抢不到会话槽时放回队首等占槽运行结束；场景失效时移回输入框更换引用；其他拒绝暂停。
   function returnToQueue(
     queue: ConversationQueue,
@@ -1327,7 +1672,12 @@ function AgentConversation({
   async function resend() {
     const saved = pendingRef.current
     if (!saved) return
-    const outcome = await perform(saved)
+    const keepDraft = pendingIsQuickIntentRef.current || !saved.draft
+    const outcome = await perform(
+      saved,
+      keepDraft,
+      keepDraft ? () => composerDraftRef.current : undefined,
+    )
     if (!mounted.current) return
     const input = isRunInput(saved)
     const queued = saved.draft?.queueItem
@@ -1396,14 +1746,19 @@ function AgentConversation({
     setSkill('')
     setMaterials([])
     setSceneRefs({})
+    setDismissedSelectionSig(null)
     clearPending()
     attachments.clear()
   }
   // 点发送就把这条画进对话、清空输入框；草稿已记在待确认链里，没送达会放回来。
-  function showOutgoing(parts: MessagePart[], clear = true) {
+  function showOutgoing(
+    parts: MessagePart[],
+    clear = true,
+    targetConversation = conversation,
+  ) {
     stopOnStart.current = false
     setStartStopped(false)
-    setOutgoing({ conversation, parts })
+    setOutgoing({ conversation: targetConversation, parts })
     if (clear) clearComposer()
     followLatest()
   }
@@ -1412,17 +1767,31 @@ function AgentConversation({
     return (
       references.find((item) => item.revisionID === revisionID)?.title ??
       uploaded.find((item) => item.id === revisionID)?.title ??
+      selectionPlan.attached.find((item) => item.id === revisionID)?.title ??
       knownTitles.current.get(revisionID)
     )
   }
   const titleRef = useRef(titleOf)
   titleRef.current = titleOf
+  const editCharacterRef = useRef(onEditCharacter)
+  editCharacterRef.current = onEditCharacter
+  const placeCharacterRef = useRef(onPlaceCharacter)
+  placeCharacterRef.current = onPlaceCharacter
+  const hasEditCharacter = !!onEditCharacter
+  const hasPlaceCharacter = !!onPlaceCharacter
   const turn = useMemo<TurnContext>(
     () => ({
       canvas,
       account,
       taskReadOnly: archivedView || !!canvas?.archived,
       titleOf: (revisionID) => titleRef.current(revisionID),
+      onEditCharacter: hasEditCharacter
+        ? (asset) => editCharacterRef.current?.(asset)
+        : undefined,
+      onPlaceCharacter: hasPlaceCharacter
+        ? (asset) =>
+            placeCharacterRef.current?.(asset) ?? Promise.resolve(false)
+        : undefined,
       retry:
         locked || archivedView
           ? undefined
@@ -1438,7 +1807,15 @@ function AgentConversation({
     }),
     // perform only reads refs and setters; it is stable in what it does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [canvas, account, locked, archivedView, runs],
+    [
+      canvas,
+      account,
+      locked,
+      archivedView,
+      runs,
+      hasEditCharacter,
+      hasPlaceCharacter,
+    ],
   )
   const knownRuns = useAgentRuns(useShallow((store) =>
     Object.values(store.runs).flatMap((view) => view?.run.conversation_id === conversation ? [view.run] : []),
@@ -1541,6 +1918,9 @@ function AgentConversation({
     if (conversation) recalled.current = conversation
     setReasoningEffort(next)
   }
+  const visionModels = (catalog?.models ?? []).filter(
+    (item) => item.available && item.capability.image_input,
+  )
   const skills = builtinSkills(catalog?.skills ?? [])
   const selectedSkill = catalog?.skills.find(
     (item) => item.skill_version_id === skill,
@@ -1560,6 +1940,7 @@ function AgentConversation({
   }
   function startNew() {
     setArchivedView(false)
+    setDismissedSelectionSig(null)
     show('')
     setError('')
     editor.current?.focus()
@@ -2027,6 +2408,30 @@ function AgentConversation({
             />
           )}
           {(latest || starting) && <RunStatus run={latest} />}
+          {blockedQuickIntent && (
+            <div className="cc-agent-intent-blocked" role="status">
+              <span>{blockedQuickIntent.message}</span>
+              <div className="cc-agent-intent-actions">
+                {visionModels[0] && (
+                  <button
+                    type="button"
+                    className="cc-agent-link"
+                    disabled={locked}
+                    onClick={() => chooseModel(visionModels[0]!.model_key)}
+                  >
+                    切换为 {visionModels[0].display_name} 并发送
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cc-agent-link"
+                  onClick={() => setBlockedQuickIntent(null)}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
           <div className="cc-agent-box">
             <SlashMenu
               items={slash.items}
@@ -2034,6 +2439,39 @@ function AgentConversation({
               onHover={slash.hover}
               onChoose={chooseSlash}
             />
+            {selectionPlan.mode === 'attached' && (
+              <div className="cc-agent-sel-bar" role="status">
+                <div className="cc-agent-sel-thumbs" aria-hidden="true">
+                  {selectionPlan.attached.map((item) => {
+                    const thumb = selectionThumbnails[item.id]
+                    return (
+                      <span key={item.id} className="cc-agent-sel-thumb">
+                        {thumb ? <img src={thumb} alt="" /> : null}
+                      </span>
+                    )
+                  })}
+                </div>
+                <span className="cc-agent-sel-label">
+                  附上选中的 {selectionPlan.attached.length} 张图
+                </span>
+                <button
+                  type="button"
+                  className="cc-agent-sel-dismiss"
+                  aria-label="不附带选中的图片"
+                  disabled={locked}
+                  onClick={() => setDismissedSelectionSig(selSig)}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+            {(selectionPlan.mode === 'already_referenced' ||
+              selectionPlan.mode === 'over_selection_limit' ||
+              selectionPlan.mode === 'over_merged_limit') && (
+              <p className="cc-agent-sel-note" role="status">
+                {selectionPlan.message}
+              </p>
+            )}
             {!waiting && selectedSkill && (
               <div className="cc-agent-skill">
                 <SkillTag
@@ -2100,6 +2538,19 @@ function AgentConversation({
                 {waiting
                   ? '这次运行的模型不支持图片理解，请移除图片引用。'
                   : '当前模型不支持图片理解，请切换视觉模型或移除图片引用。'}
+                {!waiting && visionModels[0] && (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      className="cc-agent-link"
+                      disabled={locked}
+                      onClick={() => chooseModel(visionModels[0]!.model_key)}
+                    >
+                      切换为 {visionModels[0].display_name}
+                    </button>
+                  </>
+                )}
               </p>
             )}
             {!waiting &&

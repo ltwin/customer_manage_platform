@@ -3490,7 +3490,7 @@ export interface components {
         CreativeCharacterView: {
             content_revision_id: string;
             /** @enum {string} */
-            view: "front" | "three_quarter" | "side" | "back" | "face" | "full_body" | "detail" | "other";
+            view: "front" | "three_quarter" | "side" | "back" | "face" | "full_body" | "detail" | "turnaround" | "other";
             note?: string;
         };
         CreativeCharacterIP: {
@@ -3499,6 +3499,7 @@ export interface components {
         };
         CreativeCharacterBrief: {
             name: string;
+            aliases?: string[];
             variant?: string;
             ip?: components["schemas"]["CreativeCharacterIP"];
             work?: string;

@@ -165,16 +165,8 @@ func (s *Service) writeGeneratedMedia(ctx context.Context, scope store.AccountSc
 	if verified.DurationMs != nil && (s.cfg.GeneratedMaxDuration <= 0 || *verified.DurationMs > s.cfg.GeneratedMaxDuration.Milliseconds()) {
 		return ErrSizeLimit
 	}
-	if exact && verified.Size != size || verified.Size > size || verified.Mime != mime {
+	if exact && verified.Size != size || verified.Size > size || mime != "" && verified.Mime != mime {
 		return ErrSizeLimit
-	}
-	p.verified = verified
-	p.original = "ccbl_" + uuid.NewString()
-	p.display = ""
-	p.originalVersion = ""
-	p.displayVersion = ""
-	if verified.Display != nil {
-		p.display = "ccbl_" + uuid.NewString()
 	}
 	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := tx.LockCreativeWrite(ctx); err != nil {
@@ -187,30 +179,47 @@ func (s *Service) writeGeneratedMedia(ctx context.Context, scope store.AccountSc
 		if current.epoch != p.epoch || current.state != "writing" {
 			return ErrEpoch
 		}
-		total := verified.Size
-		if verified.Display != nil {
-			total += verified.Display.Size
-		}
-		if err = s.reserveQuota(ctx, tx, total); err != nil {
-			return err
-		}
-		if _, err = tx.Update(ctx, "creative_generation_imports", "reserved_bytes=$3", "id=$2", p.id, total); err != nil {
-			return err
-		}
-		if err = tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height", "duration_ms", "codec_metadata", "state"}, p.original, s.adapter.Driver(), s.adapter.Bucket(), generatedObjectKey(p.account, p.original, "original"), verified.SHA256, verified.Size, verified.Mime, verified.Width, verified.Height, verified.DurationMs, verified.Codecs, "verifying"); err != nil {
-			return err
-		}
-		if d := verified.Display; d != nil {
-			if err = tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height", "state"}, p.display, s.adapter.Driver(), s.adapter.Bucket(), generatedObjectKey(p.account, p.display, "display"), d.SHA256, d.Size, d.Mime, d.Width, d.Height, "verifying"); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Update(ctx, "creative_generation_imports", "original_blob=$3,display_blob=$4,verified=$5,updated_at=clock_timestamp()", "id=$2", p.id, p.original, p.display, creativegraph.Canonical(verified))
-		return err
+		return s.reserveAndStageImportInTx(ctx, tx, p, verified)
 	})
 	if err != nil {
 		return err
 	}
+	return s.publishImportBlobs(ctx, scope, p, tmp, verified)
+}
+
+func (s *Service) reserveAndStageImportInTx(ctx context.Context, tx store.TxAccountScope, p *PreparedMediaImport, verified Verified) error {
+	p.verified = verified
+	p.original = "ccbl_" + uuid.NewString()
+	p.display = ""
+	p.originalVersion = ""
+	p.displayVersion = ""
+	if verified.Display != nil {
+		p.display = "ccbl_" + uuid.NewString()
+	}
+	total := verified.Size
+	if verified.Display != nil {
+		total += verified.Display.Size
+	}
+	if err := s.reserveQuota(ctx, tx, total); err != nil {
+		return err
+	}
+	p.reserved = total
+	if _, err := tx.Update(ctx, "creative_generation_imports", "reserved_bytes=$3", "id=$2", p.id, total); err != nil {
+		return err
+	}
+	if err := tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height", "duration_ms", "codec_metadata", "state"}, p.original, s.adapter.Driver(), s.adapter.Bucket(), generatedObjectKey(p.account, p.original, "original"), verified.SHA256, verified.Size, verified.Mime, verified.Width, verified.Height, verified.DurationMs, verified.Codecs, "verifying"); err != nil {
+		return err
+	}
+	if d := verified.Display; d != nil {
+		if err := tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height", "state"}, p.display, s.adapter.Driver(), s.adapter.Bucket(), generatedObjectKey(p.account, p.display, "display"), d.SHA256, d.Size, d.Mime, d.Width, d.Height, "verifying"); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Update(ctx, "creative_generation_imports", "original_blob=$3,display_blob=$4,verified=$5,updated_at=clock_timestamp()", "id=$2", p.id, p.original, p.display, creativegraph.Canonical(verified))
+	return err
+}
+
+func (s *Service) publishImportBlobs(ctx context.Context, scope store.AccountScope, p *PreparedMediaImport, tmp string, verified Verified) error {
 	publish := func(blob, role, file, mime string, size int64) (string, error) {
 		f, err := os.Open(file)
 		if err != nil {
@@ -234,6 +243,7 @@ func (s *Service) writeGeneratedMedia(ctx context.Context, scope store.AccountSc
 		})
 		return version, err
 	}
+	var err error
 	p.originalVersion, err = publish(p.original, "original", tmp, verified.Mime, verified.Size)
 	if err != nil {
 		return err
@@ -292,6 +302,10 @@ func (s *Service) verifyStoredImport(ctx context.Context, p PreparedMediaImport)
 // CommitGeneratedMediaInTx 由外层Gateway请求锁保护，调用方先锁library/canvas。
 // ready修订、配额和真实候选/执行根与Gateway交接同事务；对象网络I/O已结束。
 func (s *Service) CommitGeneratedMediaInTx(ctx context.Context, tx store.TxAccountScope, p PreparedMediaImport, retain func(creativecontent.Revision) error) (creativecontent.Revision, error) {
+	return s.commitMediaImportInTx(ctx, tx, p, creativecontent.RightsDeclarationInput{}, retain)
+}
+
+func (s *Service) commitMediaImportInTx(ctx context.Context, tx store.TxAccountScope, p PreparedMediaImport, rights creativecontent.RightsDeclarationInput, retain func(creativecontent.Revision) error) (creativecontent.Revision, error) {
 	if p.account != tx.AccountID() || retain == nil {
 		return creativecontent.Revision{}, ErrState
 	}
@@ -337,7 +351,7 @@ func (s *Service) CommitGeneratedMediaInTx(ctx context.Context, tx store.TxAccou
 	if err := creativepalette.WriteInTx(ctx, tx, current.original, current.verified.Palette); err != nil {
 		return creativecontent.Revision{}, err
 	}
-	revision, err := creativecontent.WriteMediaAndRetain(ctx, tx, creativecontent.Draft{Kind: current.verified.Kind}, objects, retain)
+	revision, err := creativecontent.WriteMediaAndRetain(ctx, tx, creativecontent.Draft{Kind: current.verified.Kind, Rights: rights}, objects, retain)
 	if err != nil {
 		return creativecontent.Revision{}, err
 	}

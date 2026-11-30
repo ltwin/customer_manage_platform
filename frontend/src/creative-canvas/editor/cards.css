@@ -116,6 +116,16 @@
 .cl-video-badge svg {
   fill: currentColor;
 }
+.cl-character-badge {
+  padding: 0 6px;
+  background: rgba(11, 11, 12, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(4px);
+  font-weight: 500;
+}
+.cl-character-badge svg {
+  fill: none;
+}
 
 /* 只读星级：白色，半星用裁切；琥珀只表示运行中，不用在这里 */
 .cl-stars {

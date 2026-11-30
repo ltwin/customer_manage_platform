@@ -107,3 +107,31 @@ INSERT INTO creative_blobs(id,account_id,storage_driver,object_key,object_versio
 		t.Fatalf("document writer accepted a character: %v", err)
 	}
 }
+
+func TestNormalizeCharacterViews(t *testing.T) {
+	base := creativecontent.CharacterPayload{
+		Name:       "芙宁娜",
+		Appearance: "白发蓝眼",
+		Views:      []creativecontent.CharacterView{{ContentRevisionID: "ccrv_view_1", View: "turnaround"}},
+		Sources:    []creativecontent.CharacterSource{},
+	}
+	for _, view := range []string{"front", "three_quarter", "side", "back", "face", "full_body", "detail", "turnaround", "other"} {
+		card := base
+		card.Views = []creativecontent.CharacterView{{ContentRevisionID: "ccrv_view_1", View: view}}
+		got, err := creativecontent.NormalizeCharacter(card)
+		if err != nil {
+			t.Fatalf("view %q rejected: %v", view, err)
+		}
+		if got.Views[0].View != view {
+			t.Fatalf("view %q changed to %q", view, got.Views[0].View)
+		}
+	}
+
+	bad := base
+	bad.Views = []creativecontent.CharacterView{{ContentRevisionID: "ccrv_view_1", View: "invalid_view"}}
+	var fieldErr *creativecontent.CharacterFieldError
+	_, err := creativecontent.NormalizeCharacter(bad)
+	if !errors.As(err, &fieldErr) || !errors.Is(err, creativeops.ErrValidation) || !slices.Equal(fieldErr.Fields, []string{"views[0].view"}) {
+		t.Fatalf("expected CharacterFieldError for views[0].view, got %v", err)
+	}
+}

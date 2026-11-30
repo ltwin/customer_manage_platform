@@ -1341,6 +1341,7 @@ const (
 	CreativeCharacterViewViewOther        CreativeCharacterViewView = "other"
 	CreativeCharacterViewViewSide         CreativeCharacterViewView = "side"
 	CreativeCharacterViewViewThreeQuarter CreativeCharacterViewView = "three_quarter"
+	CreativeCharacterViewViewTurnaround   CreativeCharacterViewView = "turnaround"
 )
 
 // Valid indicates whether the value is a known member of the CreativeCharacterViewView enum.
@@ -1361,6 +1362,8 @@ func (e CreativeCharacterViewView) Valid() bool {
 	case CreativeCharacterViewViewSide:
 		return true
 	case CreativeCharacterViewViewThreeQuarter:
+		return true
+	case CreativeCharacterViewViewTurnaround:
 		return true
 	default:
 		return false
@@ -6176,6 +6179,7 @@ type CreativeChangeSummary struct {
 
 // CreativeCharacterBrief defines model for CreativeCharacterBrief.
 type CreativeCharacterBrief struct {
+	Aliases   *[]string            `json:"aliases,omitempty"`
 	Ip        *CreativeCharacterIP `json:"ip,omitempty"`
 	Name      string               `json:"name"`
 	Variant   *string              `json:"variant,omitempty"`

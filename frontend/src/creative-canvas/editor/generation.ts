@@ -13,11 +13,12 @@ export type InputSource = components['schemas']['CreativeInputSource']
 
 /**
  * 节点是否展示下方提示词生成面板。
- * 组节点仅作布局容器，以及 prompt_mode 为 unavailable / scope 的节点都不弹出。
+ * 组节点、角色卡节点以及 prompt_mode 为 unavailable / scope 的节点都不弹出。
  */
 export function supportsPromptPanel(node: CanvasNode): boolean {
   return (
     node.metadata.type_key !== 'core.group' &&
+    node.metadata.type_key !== 'core.character' &&
     node.capabilities.prompt_mode !== 'unavailable' &&
     node.capabilities.prompt_mode !== 'scope'
   )

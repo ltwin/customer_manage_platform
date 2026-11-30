@@ -119,10 +119,24 @@ const defaultActions: Record<string, string[]> = {
     'remove',
     'reference',
     'update_character',
+    'maximize',
   ],
   'core.group': ['move', 'rename', 'duplicate', 'remove', 'ungroup'],
   // Document nodes share one definition on the server (documentDefinition).
   'core.scene': ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'],
+}
+const defaultPromptModes: Record<
+  string,
+  CanvasNode['capabilities']['prompt_mode']
+> = {
+  'core.text': 'draft',
+  'core.link': 'draft',
+  'core.image': 'draft',
+  'core.video': 'draft',
+  'core.audio': 'draft',
+  'core.group': 'unavailable',
+  'core.character': 'unavailable',
+  'core.scene': 'unavailable',
 }
 // 新建节点的默认尺寸，与服务端 defaultNodeSize 一致（PRD CV-14 / CV-B0 / CV-C0）。
 export function defaultNodeSize(typeKey: string): {
@@ -392,15 +406,8 @@ export function projectCanvas(canvas: Canvas, intents: Intent[]): Canvas {
               prompt: null,
               capabilities: {
                 actions: defaultActions[action.type_key] ?? [],
-                prompt_mode: [
-                  'core.text',
-                  'core.link',
-                  'core.image',
-                  'core.video',
-                  'core.audio',
-                ].includes(action.type_key)
-                  ? 'draft'
-                  : 'unavailable',
+                prompt_mode:
+                  defaultPromptModes[action.type_key] ?? 'unavailable',
                 disabled_reason: null,
               },
               placement_revision: '1',

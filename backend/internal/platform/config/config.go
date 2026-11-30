@@ -45,6 +45,7 @@ type Config struct {
 	SceneTextureLocalRoot         string // SCENE_TEXTURE_LOCAL_ROOT（local driver；缺省 AvatarLocalRoot 同级 scene-textures，存内置贴图）
 	SceneModelLocalRoot           string // SCENE_MODEL_LOCAL_ROOT（local driver；缺省 AvatarLocalRoot 同级 scene-models，存内置模型）
 	CreativeSkillPackagesDir      string // CREATIVE_SKILL_PACKAGES_DIR（内置 Skill 包目录，启动时同步进平台目录；留空不同步）
+	CreativeWebImageAllowFakeIP   bool   // CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP（默认 false；仅 localhost 开发允许，放行域名解析出的 198.18.0.0/15）
 	MCPEnabled                    bool   // MCP_ENABLED（默认 false；开启后挂载外部助手的 /mcp 与 OAuth 授权服务器）
 }
 
@@ -71,25 +72,26 @@ const (
 
 // 启动期 fail-fast 错误：必填项缺失时进程不得继续。
 var (
-	ErrDatabaseURLMissing             = errors.New("DATABASE_URL 未设置")
-	ErrAuthTokenSecretMissing         = errors.New("AUTH_TOKEN_SECRET 未设置：JWT 签名密钥必须经环境变量注入")
-	ErrPublicBaseURLMissing           = errors.New("PUBLIC_BASE_URL 未设置")
-	ErrPublicBaseURLInvalid           = errors.New("PUBLIC_BASE_URL 必须是 canonical HTTPS origin；仅 localhost 开发允许 HTTP")
-	ErrAuthPublicRegistrationInvalid  = errors.New("AUTH_PUBLIC_REGISTRATION_ENABLED 必须是 true 或 false")
-	ErrAuthMailDriverInvalid          = errors.New("AUTH_MAIL_DRIVER 非法或不适用于当前 PUBLIC_BASE_URL")
-	ErrResendAPIKeyMissing            = errors.New("RESEND_API_KEY 未设置")
-	ErrTrustedProxyCIDRsInvalid       = errors.New("TRUSTED_PROXY_CIDRS 必须是逗号分隔的 canonical CIDR")
-	ErrAvatarStorageDriverInvalid     = errors.New("AVATAR_STORAGE_DRIVER 非法：仅支持 local 或 oss")
-	ErrOSSRegionMissing               = errors.New("OSS_REGION 未设置：oss driver 必填")
-	ErrOSSBucketMissing               = errors.New("OSS_BUCKET 未设置：oss driver 必填")
-	ErrOSSUseCNameInvalid             = errors.New("OSS_USE_CNAME 必须是 true 或 false")
-	ErrMCPEnabledInvalid              = errors.New("MCP_ENABLED 必须是 true 或 false")
-	ErrOSSCNameEndpointMissing        = errors.New("OSS_ENDPOINT 未设置：OSS_USE_CNAME=true 时必填")
-	ErrAvatarLocalRootMissing         = errors.New("AVATAR_LOCAL_ROOT 未设置")
-	ErrAvatarLocalRequireMountInvalid = errors.New("AVATAR_LOCAL_REQUIRE_MOUNT 必须是 true 或 false")
-	ErrAvatarLocalRootNotMount        = errors.New("AVATAR_LOCAL_ROOT 不是可验证的独立挂载点")
-	ErrAvatarLocalRootUnavailable     = errors.New("AVATAR_LOCAL_ROOT 不可用")
-	ErrCreativeMediaQuotaInvalid      = errors.New("CREATIVE_MEDIA_QUOTA_BYTES 必须是正整数")
+	ErrDatabaseURLMissing                 = errors.New("DATABASE_URL 未设置")
+	ErrAuthTokenSecretMissing             = errors.New("AUTH_TOKEN_SECRET 未设置：JWT 签名密钥必须经环境变量注入")
+	ErrPublicBaseURLMissing               = errors.New("PUBLIC_BASE_URL 未设置")
+	ErrPublicBaseURLInvalid               = errors.New("PUBLIC_BASE_URL 必须是 canonical HTTPS origin；仅 localhost 开发允许 HTTP")
+	ErrAuthPublicRegistrationInvalid      = errors.New("AUTH_PUBLIC_REGISTRATION_ENABLED 必须是 true 或 false")
+	ErrAuthMailDriverInvalid              = errors.New("AUTH_MAIL_DRIVER 非法或不适用于当前 PUBLIC_BASE_URL")
+	ErrResendAPIKeyMissing                = errors.New("RESEND_API_KEY 未设置")
+	ErrTrustedProxyCIDRsInvalid           = errors.New("TRUSTED_PROXY_CIDRS 必须是逗号分隔的 canonical CIDR")
+	ErrAvatarStorageDriverInvalid         = errors.New("AVATAR_STORAGE_DRIVER 非法：仅支持 local 或 oss")
+	ErrOSSRegionMissing                   = errors.New("OSS_REGION 未设置：oss driver 必填")
+	ErrOSSBucketMissing                   = errors.New("OSS_BUCKET 未设置：oss driver 必填")
+	ErrOSSUseCNameInvalid                 = errors.New("OSS_USE_CNAME 必须是 true 或 false")
+	ErrMCPEnabledInvalid                  = errors.New("MCP_ENABLED 必须是 true 或 false")
+	ErrOSSCNameEndpointMissing            = errors.New("OSS_ENDPOINT 未设置：OSS_USE_CNAME=true 时必填")
+	ErrAvatarLocalRootMissing             = errors.New("AVATAR_LOCAL_ROOT 未设置")
+	ErrAvatarLocalRequireMountInvalid     = errors.New("AVATAR_LOCAL_REQUIRE_MOUNT 必须是 true 或 false")
+	ErrAvatarLocalRootNotMount            = errors.New("AVATAR_LOCAL_ROOT 不是可验证的独立挂载点")
+	ErrAvatarLocalRootUnavailable         = errors.New("AVATAR_LOCAL_ROOT 不可用")
+	ErrCreativeMediaQuotaInvalid          = errors.New("CREATIVE_MEDIA_QUOTA_BYTES 必须是正整数")
+	ErrCreativeWebImageAllowFakeIPInvalid = errors.New("CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP 必须是 true 或 false，且仅允许在 localhost 开发环境启用")
 )
 
 // Load 读取环境变量并校验必填项。
@@ -132,6 +134,21 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.MCPEnabled = mcpEnabled
+	creativeWebImageAllowFakeIP, err := parseOptionalBool(
+		"CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP",
+		strings.TrimSpace(os.Getenv("CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP")),
+		ErrCreativeWebImageAllowFakeIPInvalid,
+	)
+	if err != nil {
+		return Config{}, err
+	}
+	if creativeWebImageAllowFakeIP {
+		parsed, parseErr := url.Parse(cfg.PublicBaseURL)
+		if parseErr != nil || !isLoopbackHostname(parsed.Hostname()) {
+			return Config{}, ErrCreativeWebImageAllowFakeIPInvalid
+		}
+	}
+	cfg.CreativeWebImageAllowFakeIP = creativeWebImageAllowFakeIP
 	cfg.CreativeFFProbe = strings.TrimSpace(os.Getenv("CREATIVE_FFPROBE"))
 	if cfg.CreativeFFProbe == "" {
 		cfg.CreativeFFProbe = "ffprobe"

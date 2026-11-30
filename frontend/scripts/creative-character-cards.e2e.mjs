@@ -108,7 +108,7 @@ const canvasNode = (id, type, title, body, x) => ({
       'remove',
       'reference',
       ...(type === 'core.character'
-        ? ['update_character']
+        ? ['update_character', 'maximize']
         : ['edit', 'replace']),
     ],
     prompt_mode: type === 'core.character' ? 'unavailable' : 'draft',

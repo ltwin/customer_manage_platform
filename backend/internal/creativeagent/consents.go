@@ -174,38 +174,45 @@ func (s *Service) ReadAccountConsent(ctx context.Context, scope store.AccountSco
 // wins. It sits where the per-conversation consent lock used to: after the
 // conversation and run, before content.
 func effectiveConsentInTx(ctx context.Context, tx store.TxAccountScope, admitted string) (Consent, error) {
+	c, _, err := effectiveConsentRevisionInTx(ctx, tx, admitted)
+	return c, err
+}
+
+// effectiveConsentRevisionInTx is effectiveConsentInTx returning the account
+// consent state revision observed under the state row's FOR SHARE lock.
+func effectiveConsentRevisionInTx(ctx context.Context, tx store.TxAccountScope, admitted string) (Consent, int64, error) {
 	row, err := scanConsentState(tx.QueryRowForShare(ctx, "creative_egress_consent_states", consentStateColumns, ""))
 	if err != nil {
-		return Consent{}, err
+		return Consent{}, 0, err
 	}
 	switch {
 	case row == nil:
-		return Consent{}, ErrEgressRequired
+		return Consent{}, 0, ErrEgressRequired
 	case row.current == nil && row.lastRevoked != nil:
-		return Consent{}, ErrConsentRevoked
+		return Consent{}, 0, ErrConsentRevoked
 	case row.current == nil:
-		return Consent{}, ErrEgressRequired
+		return Consent{}, 0, ErrEgressRequired
 	}
 	c, err := readConsentRow(ctx, tx, *row.current)
 	if err != nil {
-		return Consent{}, err
+		return Consent{}, 0, err
 	}
 	if c.PolicyVersion != policyVersion {
-		return Consent{}, ErrEgressRequired
+		return Consent{}, 0, ErrEgressRequired
 	}
 	if admitted != "" && admitted != c.ID {
 		was, err := readConsentRow(ctx, tx, admitted)
 		if errors.Is(err, ErrNotFound) {
-			return Consent{}, ErrEgressRequired
+			return Consent{}, 0, ErrEgressRequired
 		}
 		if err != nil {
-			return Consent{}, err
+			return Consent{}, 0, err
 		}
 		if was.PolicyVersion != policyVersion {
-			return Consent{}, ErrEgressRequired
+			return Consent{}, 0, ErrEgressRequired
 		}
 	}
-	return c, nil
+	return c, row.revision, nil
 }
 
 // lockConsentStateInTx takes the account's state row FOR UPDATE, creating it
@@ -419,9 +426,19 @@ func retireCompactionsInTx(ctx context.Context, tx store.TxAccountScope, now tim
 // not judge whether the run may go on — the gate before the next dispatch
 // does — so a read in between never fails on consent alone.
 func readScopeInTx(ctx context.Context, tx store.TxAccountScope) (Consent, error) {
+	c, _, err := readScopeRevisionInTx(ctx, tx)
+	return c, err
+}
+
+func readScopeRevisionInTx(ctx context.Context, tx store.TxAccountScope) (Consent, int64, error) {
 	row, err := scanConsentState(tx.QueryRowForShare(ctx, "creative_egress_consent_states", consentStateColumns, ""))
 	if err != nil || row == nil || row.current == nil {
-		return Consent{}, err
+		var rev int64
+		if row != nil {
+			rev = row.revision
+		}
+		return Consent{}, rev, err
 	}
-	return readConsentRow(ctx, tx, *row.current)
+	c, err := readConsentRow(ctx, tx, *row.current)
+	return c, row.revision, err
 }

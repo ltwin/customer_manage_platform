@@ -33,8 +33,8 @@ AiCodeWith、Chat 和摄影师现有计费行为保持原样。混合路由里�
 - [Nano Banana 2.1 文生图](https://www.runninghub.ai/zh-cn/call-api/api-detail/2134100800000100001) / [图生图](https://www.runninghub.ai/zh-cn/call-api/api-detail/2134100800000100002)：`rhart-image-n-nb21/text-to-image` / `image-to-image`。2026-10-16 从官方 SKU detail 的 `rhEndpoint` 和 `inputConfigJson` 核对；这是低价渠道版，不能标注成官方稳定版。
 - 上述路径均以 `/openapi/v2/` 开头，使用Bearer鉴权。查询为 [POST /openapi/v2/query](https://www.runninghub.ai/runninghub-api-doc-en/api-425767807)。
 - [新上传接口](https://www.runninghub.ai/runninghub-api-doc-en/api-425761098)为 `/openapi/v2/media/upload/binary`，multipart字段为 `file`，读取 `data.download_url`。2026-10-16 真实上传验证成功为 HTTP 200、JSON `code: 0`、`data.type: image`，成功码必须显式存在；香港区上传返回 `rh-hk-images-switch.xiaoyaoyou.com`，该精确域名仅加入上传返回地址校验，不凭上传证据扩展结果取件白名单。[旧工作流上传接口](https://www.runninghub.ai/runninghub-api-doc-en/api-425761099)返回内部路径，禁止拼接成公网URL。
-- 文档中的GPT/Pro参考图上限10、Nano 2上限14；本产品保持最多9张。GPT支持JPEG/PNG/WebP；Nano的文档只声明JPEG/PNG。参考字节先与冻结摘要匹配再上传。25MiB是本地保守上限，不宣称供应商硬上限已实测。
-- Nano Banana 2.1 独立注册为 `nano-banana-2.1`；14种比例、1K/2K/4K，产品默认2K。参考图限JPEG/PNG、每张10MiB，供应商最多14张，画布保持9张；超限直接拒绝，不压缩或删图。SKU宣传三档思考但输入配置未定义字段，因此不发送思考参数，也不接受GPT的quality。输出继续沿用现有受控取件域名，封面域名不作为生成结果域名的证据。
+- 文档中的GPT/Pro参考图上限10、Nano 2上限14；本产品保持最多9张。策略 `runninghub-capabilities-2` 对全部4个模型统一接受 JPEG/PNG/WebP 参考图：参考字节先与冻结摘要匹配，`gpt-image-2` 原样上传 `reference.webp`；Nano Banana Pro / 2 / 2.1（RunningHub 文档只声明 JPG/PNG）在校验冻结 WebP 摘要后、调用 `/openapi/v2/media/upload/binary` 前透明转码为无损 PNG（保留透明通道；若无损 PNG 超过 10MiB 则铺白底回退为 JPEG，仍超出模型上传上限时按未派发能力错误拒绝）。25MiB是本地保守上限，不宣称供应商硬上限已实测。
+- Nano Banana 2.1 独立注册为 `nano-banana-2.1`；14种比例、1K/2K/4K，产品默认2K。参考图受理 JPEG/PNG/WebP、每张10MiB（WebP 校验冻结摘要后透明转码为 PNG/JPEG，上传阶段同样执行 10MiB 上限），供应商最多14张，画布保持9张；非受支持格式或超限直接拒绝，不静默降质或删图。SKU宣传三档思考但输入配置未定义字段，因此不发送思考参数，也不接受GPT的quality。输出继续沿用现有受控取件域名，封面域名不作为生成结果域名的证据。
 - 首期单张输出，拒绝透明背景、显式不支持的参数和批量出图。清晰度在产品内用 `1K/2K/4K`，发送时映射为小写。Nano不注册GPT的quality参数。
 - 结果域名固定为官方示例中的 `rh-images-1252422369.cos.ap-beijing.myqcloud.com`、`rh-images-switch-1252422369.cos.ap-guangzhou.myqcloud.com`、`rh-images.xiaoyaoyou.com`，禁止任意域名或重定向。15分钟是本地重新查询定位的刷新窗口，不是供应商TTL保证。
 - [错误码参考](https://www.runninghub.ai/runninghub-api-doc-en/doc-8287467)。未知提交响应不能因HTTP 5xx或错误文字而推断未受理。标准模型取消/按客户端ID找回能力未确认，Adapter不声明支持。
@@ -122,7 +122,7 @@ RunningHub 结果域名增加精确的 `rh-hk-images-1252422369.cos.ap-hongkong.
 - **参数与尺寸映射**：
   - 2.6 官方接口接受 `size`（`auto` 或 `WIDTHxHEIGHT`，16 的倍数、单边不超过 3840、总像素 655360–8294400、宽高比 1:3–3:1）、`quality`（`low/medium/high/xhigh/max` 五档）、`background`（`auto/opaque/transparent`）与 `outputFormat=png`，不发送 `aspectRatio`/`resolution`；与 Krill 共用 `gptImagePixelSize`（同步补齐单边 ≤ 3840 约束，4K 下 `1:3`/`3:1` 为 `1280x3840`/`3840x1280`、`21:9` 为 `3840x1632`、`16:9` 仍为 `3840x2160`、`1:1` 仍为 `2880x2880`）。
   - 2.5 官方接口发送 `aspectRatio`（15 种明确比例）、小写 `resolution`（`1k/2k/4k`）、`quality`（`low/medium/high`）、`background`（`auto/opaque/transparent`）与 `outputFormat=png`；`auto` 比例继续在准入阶段自动交由 AiCodeWith 承接。
-  - 既有 4 个 RunningHub 部署保持 `runninghub-capabilities-1` 版本不变，不刷新既有账号部署修订号；新增 2.5/2.6 策略版本为 `runninghub-capabilities-2026-11-30`，继续 `billing=disabled`。
+  - 既有 4 个 RunningHub 部署采用 `runninghub-capabilities-2` 版本（支持 Nano 系列 WebP 参考图上传前透明转码）；新增 2.5/2.6 策略版本为 `runninghub-capabilities-2026-11-30`，继续 `billing=disabled`。
 - **全图像模型最高优先级与表单聚合**：
   - `creativegeneration.Compose` 按固定目录顺序输出全部逻辑模型，同一模型内统一按 **RunningHub → Krill → AiCodeWith** 冻结候选顺序。
   - `imagePolicyParameters` 聚合同一逻辑模型下全部已启用候选部署的合法选项（保留首候选默认值与规范顺序），避免 RunningHub 排首位后遮蔽 `gpt-image-2` 透明/不透明背景及 `gpt-image-2` / `2.5` 的 `auto` 比例（这些请求在 `prepareImageRoute` 自动路由到兼容的 AiCodeWith 候选）。

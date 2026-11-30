@@ -399,6 +399,47 @@ AND EXISTS (SELECT 1 FROM creative_agent_blocks b WHERE b.account_id=$1 AND b.ru
 // Checkpoints before a supplement remain replayable. Message metadata marks
 // which immutable batches are already in Eino state; it grants no authority.
 func (h *runtimeHandler) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	// Refresh live library consent and prune invalidated compaction checkpoints
+	// before every model call, so toggling library access mid-run immediately
+	// removes library tools from the outbound declaration and drops retired summaries.
+	if err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		consent, err := effectiveConsentInTx(ctx, tx, h.held.ConsentID)
+		if err != nil {
+			return err
+		}
+		h.setLibraryEnabled(consent.Scope.Mode == ScopeAccountLibrary && consentHas(consent, "media_metadata"))
+		checked := map[string]bool{}
+		kept := state.Messages[:0]
+		for _, m := range state.Messages {
+			if cid, _ := m.Extra[inputCompactionIDKey].(string); cid != "" {
+				active, ok := checked[cid]
+				if !ok {
+					active, err = tx.Exists(ctx, "creative_agent_compactions", "id=$2 AND invalidated_at IS NULL", cid)
+					if err != nil {
+						return err
+					}
+					checked[cid] = active
+				}
+				if !active {
+					continue
+				}
+			}
+			kept = append(kept, m)
+		}
+		state.Messages = kept
+		return nil
+	}); err != nil {
+		return ctx, state, err
+	}
+	if len(state.ToolInfos) > 0 {
+		filtered := make([]*schema.ToolInfo, 0, len(state.ToolInfos))
+		for _, info := range state.ToolInfos {
+			if info != nil && h.allowed(info.Name) {
+				filtered = append(filtered, info)
+			}
+		}
+		state.ToolInfos = filtered
+	}
 	seen := map[string]bool{}
 	for _, message := range state.Messages {
 		if key, ok := message.Extra["creative_supplement"].(string); ok {

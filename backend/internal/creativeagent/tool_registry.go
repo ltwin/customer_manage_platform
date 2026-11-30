@@ -39,9 +39,10 @@ func agentToolDefinitions() []agentToolDefinition {
 	fixed := func(rs ...resource) func(string, map[string][]string, bool) []resource {
 		return func(string, map[string][]string, bool) []resource { return append([]resource(nil), rs...) }
 	}
-	libraryAllowed := func(h *runtimeHandler) bool { return h.libraryEnabled }
+	libraryAllowed := func(h *runtimeHandler) bool { return h.isLibraryEnabled() }
 	generationEnabled := func(s *Service) bool { return len(s.generationModels()) > 0 }
 	webEnabled := func(s *Service) bool { return s.fetcher != nil }
+	webImagesEnabled := func(s *Service) bool { return s.fetcher != nil && s.webImporter != nil }
 	definitions := []agentToolDefinition{
 		{entry: ToolEntry{Key: loadSkillTool, Version: 2, DisplayName: "加载 Skill", EffectClass: "read_only"}, bind: skill(loadSkillTool), resources: fixed(resource{"skills", true})},
 		{entry: ToolEntry{Key: readSkillTool, Version: 2, DisplayName: "读取 Skill 资源", EffectClass: "read_only"}, bind: skill(readSkillTool), resources: fixed(resource{"skills", false})},
@@ -62,6 +63,8 @@ func agentToolDefinitions() []agentToolDefinition {
 			}
 			return []resource{{keyLibrary, true}, {keyCanvas, false}, {nodeKey(node), false}}
 		}},
+		{entry: ToolEntry{Key: createCharacterTool, Version: 1, DisplayName: "创建角色卡", EffectClass: "write", MaxImpact: 1}, bind: library(createCharacterTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
+		{entry: ToolEntry{Key: reviseCharacterTool, Version: 1, DisplayName: "修改角色卡", EffectClass: "write", MaxImpact: 1}, bind: library(reviseCharacterTool), allowed: libraryAllowed, resources: fixed(resource{keyLibrary, true})},
 		{entry: ToolEntry{Key: readAssetTool, Version: 1, DisplayName: "读取引用素材", EffectClass: "read_only"}, bind: read(readAssetTool), resources: fixed(resource{keyCanvas, false}, resource{keyNodes, false}, resource{keyLibrary, false})},
 		{entry: ToolEntry{Key: readCanvasTool, Version: 1, DisplayName: "读取画布", EffectClass: "read_only"}, bind: read(readCanvasTool), resources: fixed(resource{keyCanvas, false}, resource{keyNodes, false})},
 		{entry: ToolEntry{Key: readHistoryTool, Version: 1, DisplayName: "读取对话历史", EffectClass: "read_only"}, bind: read(readHistoryTool), resources: fixed()},
@@ -104,6 +107,14 @@ func agentToolDefinitions() []agentToolDefinition {
 			}
 			return []resource{{"webpage:" + webpageKey(u), true}}
 		}},
+		{entry: ToolEntry{Key: searchImagesTool, Version: 1, DisplayName: "搜索图片", EffectClass: "read_only"}, bind: func(h *runtimeHandler) tool.InvokableTool { return &searchImagesToolImpl{handler: h} }, deployed: webImagesEnabled, resources: func(args string, _ map[string][]string, _ bool) []resource {
+			q := searchKey(stringArgument(args, "query"))
+			if q == "" {
+				return wholeRun()
+			}
+			return []resource{{"images:" + q, true}}
+		}},
+		{entry: ToolEntry{Key: importWebImagesTool, Version: 1, DisplayName: "导入网页图片", EffectClass: "write", MaxImpact: 8}, bind: func(h *runtimeHandler) tool.InvokableTool { return &importWebImagesToolImpl{handler: h} }, deployed: webImagesEnabled, resources: fixed(resource{keyCanvas, true})},
 	}
 	return definitions
 }

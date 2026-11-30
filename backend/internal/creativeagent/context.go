@@ -292,6 +292,23 @@ func (s *Service) withThumbnail(ref reference, id string, consent Consent, image
 	return ref
 }
 
+func toolNameMap(messages []*schema.Message) map[string]string {
+	names := map[string]string{}
+	for _, m := range messages {
+		for _, call := range m.ToolCalls {
+			names[call.ID] = call.Function.Name
+		}
+	}
+	return names
+}
+
+func messageToolName(m *schema.Message, names map[string]string) string {
+	if n := names[m.ToolCallID]; n != "" {
+		return n
+	}
+	return m.ToolName
+}
+
 func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Message, messages []llmgateway.Message) ([]llmgateway.Message, error) {
 	toolNames := map[string]string{}
 	toolArgs := map[string]string{}
@@ -302,6 +319,8 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		}
 	}
 	characters := map[int]characterAttachments{}
+	webImports := map[int][]webImportImageItem{}
+	compactionActive := map[string]bool{}
 	imageAuthorized := false
 	library := false
 	readable := map[string]bool{}
@@ -313,13 +332,36 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		imageAuthorized = consentHas(c, "image_preview")
 		library = libraryOpen(c, true)
 		for i, message := range source {
+			if cid, _ := message.Extra[inputCompactionIDKey].(string); cid != "" {
+				if _, checked := compactionActive[cid]; !checked {
+					active, err := tx.Exists(ctx, "creative_agent_compactions", "id=$2 AND invalidated_at IS NULL", cid)
+					if err != nil {
+						return err
+					}
+					compactionActive[cid] = active
+				}
+			}
+			tname := messageToolName(message, toolNames)
 			if id := characterAttachmentID(message); id != "" &&
-				(message.Role != schema.Tool || toolNames[message.ToolCallID] == readAssetTool) {
+				(message.Role != schema.Tool || tname == readAssetTool) {
 				attachments, err := h.characterAttachmentsInTx(ctx, tx, id, c)
 				if err != nil {
 					return err
 				}
 				characters[i] = attachments
+			}
+			if items := webImportImageItems(message, tname); len(items) > 0 {
+				enrichWebImportTitles(items, toolArgs[message.ToolCallID])
+				webImports[i] = items
+				for _, item := range items {
+					id := item.ContentRevisionID
+					if readable[id] {
+						continue
+					}
+					if readable[id], err = readableInTx(ctx, tx, h.held.RunID, c, id); err != nil {
+						return err
+					}
+				}
 			}
 			id := messageImageID(message)
 			if id == "" || readable[id] {
@@ -337,16 +379,61 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	}); err != nil {
 		return nil, err
 	}
-	// What library tools returned leaves with every later request only while
-	// library search stays open, in this run and from the conversation's
-	// history alike. Its references are rechecked at dispatch as before.
+	// What library tools received or returned leaves with every later request
+	// only while library search stays open, in this run and from history alike.
+	// Protected call arguments and reasoning are redacted without mutating
+	// persisted messages, and invalidated compaction summaries are dropped.
 	carried := false
+	invalidatedCompactions := map[int]bool{}
+	var boundCompactions []string
 	for i, message := range source {
-		name := message.ToolName
-		if n := toolNames[message.ToolCallID]; n != "" {
-			name = n
+		if cid, _ := message.Extra[inputCompactionIDKey].(string); cid != "" {
+			if !compactionActive[cid] {
+				invalidatedCompactions[i] = true
+				continue
+			}
+			if !slices.Contains(boundCompactions, cid) {
+				boundCompactions = append(boundCompactions, cid)
+			}
 		}
-		if message.Role != schema.Tool || !libraryResultTool(name, toolArgs[message.ToolCallID]) {
+		if message.Role == schema.Assistant {
+			hasProtected := false
+			if len(messages[i].ToolCalls) > 0 {
+				for j := range messages[i].ToolCalls {
+					tc := &messages[i].ToolCalls[j]
+					if libraryProtectedTool(tc.Name) {
+						hasProtected = true
+						if library {
+							carried = true
+							continue
+						}
+						tc.Arguments = json.RawMessage(libraryArgsWithheld)
+						continue
+					}
+					if libraryResultTool(tc.Name, string(tc.Arguments)) {
+						hasProtected = true
+						if library {
+							carried = true
+						}
+					}
+				}
+			} else {
+				for _, call := range message.ToolCalls {
+					if libraryProtectedTool(call.Function.Name) || libraryResultTool(call.Function.Name, call.Function.Arguments) {
+						hasProtected = true
+						if library {
+							carried = true
+						}
+					}
+				}
+			}
+			if hasProtected && !library {
+				messages[i].Reasoning = ""
+			}
+			continue
+		}
+		name := messageToolName(message, toolNames)
+		if message.Role != schema.Tool || !payloadContainsLibrary(name, toolArgs[message.ToolCallID], message.Content) {
 			continue
 		}
 		if library {
@@ -357,11 +444,25 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		messages[i].Blocks = []llmgateway.Block{{Kind: llmgateway.BlockText, Text: libraryWithheld}}
 	}
 	h.setLibraryBound(carried)
+	h.setBoundCompactions(boundCompactions)
 	seen := map[string]bool{}
 	var total int64
 	var delayed []llmgateway.Message
+	var webBound []string
 	for _, i := range imageMessageOrder(source) {
 		message := source[i]
+		if items, ok := webImports[i]; ok {
+			blocks, caption, boundIDs, err := h.bindWebImportImages(ctx, items, readable, imageAuthorized, webImportImagesOmitted(message), seen, &total, &messages[i])
+			if err != nil {
+				return nil, err
+			}
+			webBound = append(webBound, boundIDs...)
+			if caption != "" {
+				label := llmgateway.Block{Kind: llmgateway.BlockText, Text: "import_web_images 导入的网页参考图（" + caption + "；每张图上方标明对应 node_id 与修订，请逐张核对后再选用）"}
+				delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: append([]llmgateway.Block{label}, blocks...)})
+			}
+			continue
+		}
 		if character, ok := characters[i]; ok {
 			blocks, caption, err := h.bindCharacterImages(ctx, character, seen, &total, &messages[i])
 			if err != nil {
@@ -453,12 +554,28 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			messages[i].Blocks = append(messages[i].Blocks, block)
 		}
 	}
+	h.setBoundRevisions(webBound)
+	keptSource := source
+	if len(invalidatedCompactions) > 0 {
+		keptSource = make([]*schema.Message, 0, len(source)-len(invalidatedCompactions))
+		keptMessages := make([]llmgateway.Message, 0, len(messages)-len(invalidatedCompactions)+len(delayed))
+		for i := range messages {
+			if invalidatedCompactions[i] {
+				continue
+			}
+			if i < len(source) {
+				keptSource = append(keptSource, source[i])
+			}
+			keptMessages = append(keptMessages, messages[i])
+		}
+		messages = keptMessages
+	}
 	messages = append(messages, delayed...)
 	skillBytes := 0
 	if h.held.Skill != nil {
 		skillBytes = len(h.held.Skill.Instructions)
 	}
-	h.setComposition(composeMessages(source, messages, skillBytes, toolNames))
+	h.setComposition(composeMessages(keptSource, messages, skillBytes, toolNames))
 	return messages, nil
 }
 
@@ -810,6 +927,8 @@ func (h *runtimeHandler) readHistory(ctx context.Context, raw string) (string, e
 	defer rows.Close()
 	items := []map[string]any{}
 	var next int64
+	containsLibrary := false
+	libraryAllowed := libraryOpen(consent, true)
 	for rows.Next() {
 		var role string
 		var body []byte
@@ -844,9 +963,20 @@ func (h *runtimeHandler) readHistory(ctx context.Context, raw string) (string, e
 		}
 		if contentReadTool(b.ToolName) {
 			text = "曾读取内容；正文请用 read_asset 重新读取"
+		} else if role == "tool" && payloadContainsLibrary(b.ToolName, "", text) {
+			if !libraryAllowed {
+				text = libraryWithheld
+			} else {
+				containsLibrary = true
+			}
 		}
-		if role == "tool" && !libraryOpen(consent, true) && libraryResultTool(b.ToolName, "") {
-			text = libraryWithheld
+		if role == "assistant" && libraryAllowed {
+			for _, tc := range b.ToolCalls {
+				if libraryProtectedTool(tc.Name) {
+					containsLibrary = true
+					break
+				}
+			}
 		}
 		items = append(items, map[string]any{"ordinal": fmt.Sprint(ordinal), "role": role, "text": text, "references": refs, "tool_call_id": b.ToolCallID})
 		next = ordinal
@@ -854,7 +984,7 @@ func (h *runtimeHandler) readHistory(ctx context.Context, raw string) (string, e
 	if err = rows.Err(); err != nil {
 		return "", err
 	}
-	out, err := json.Marshal(map[string]any{"messages": items, "next_before_ordinal": fmt.Sprint(next), "order": "newest_first"})
+	out, err := json.Marshal(map[string]any{"messages": items, "next_before_ordinal": fmt.Sprint(next), "order": "newest_first", "contains_library": containsLibrary})
 	return string(out), err
 }
 
@@ -866,14 +996,24 @@ func marshalContext(v any) (string, error) { b, err := json.Marshal(v); return s
 func compactMessages(messages []*schema.Message, budget int) []*schema.Message {
 	over := func(size int) bool { return size > budget || len(messages) > requestMessageCap }
 	size := func() int {
+		names := toolNameMap(messages)
 		n := 0
 		for _, m := range messages {
-			n += len(m.Content) + 16
+			n += len(m.Content) + len(m.ReasoningContent) + 16
 			for _, c := range m.ToolCalls {
 				n += len(c.Function.Arguments) + len(c.Function.Name)
 			}
-			if messageImageID(m) != "" {
+			if id := messageImageID(m); id != "" {
 				n += 4096
+				if m.Role == schema.Tool {
+					n += 16 + len(referenceLabel(id)) + 64
+				}
+				continue
+			}
+			if !webImportImagesOmitted(m) {
+				if ids := webImportImageIDs(m, messageToolName(m, names)); len(ids) > 0 {
+					n += len(ids)*4096 + 16 + 128
+				}
 			}
 		}
 		return n
@@ -881,9 +1021,24 @@ func compactMessages(messages []*schema.Message, budget int) []*schema.Message {
 	if !over(size()) {
 		return messages
 	}
+	names := toolNameMap(messages)
 	for _, m := range messages {
-		if group, _ := m.Extra["creative_history_group"].(string); group != "" && messageImageID(m) != "" {
+		group, _ := m.Extra["creative_history_group"].(string)
+		if group == "" {
+			continue
+		}
+		if messageImageID(m) != "" {
 			omitImage(m)
+			if !over(size()) {
+				return messages
+			}
+			continue
+		}
+		if !webImportImagesOmitted(m) && len(webImportImageIDs(m, messageToolName(m, names))) > 0 {
+			if m.Extra == nil {
+				m.Extra = map[string]any{}
+			}
+			m.Extra[webImportOmittedKey] = true
 			if !over(size()) {
 				return messages
 			}
@@ -891,7 +1046,13 @@ func compactMessages(messages []*schema.Message, budget int) []*schema.Message {
 	}
 	for _, m := range messages {
 		if group, _ := m.Extra["creative_history_group"].(string); group != "" && m.Role == schema.Tool && len(m.Content) > 1024 {
-			m.Content = utf8Prefix(m.Content, 768) + "\n[omitted: 旧工具结果正文已缩减；按来源重新读取]"
+			if messageToolName(m, names) == importWebImagesTool {
+				if compact, ok := compactWebImportContent(m.Content); ok {
+					m.Content = compact
+				}
+			} else {
+				m.Content = utf8Prefix(m.Content, 768) + "\n[omitted: 旧工具结果正文已缩减；按来源重新读取]"
+			}
 		}
 		if !over(size()) {
 			return messages
@@ -901,6 +1062,9 @@ func compactMessages(messages []*schema.Message, budget int) []*schema.Message {
 	for over(size()) {
 		group := ""
 		for _, m := range messages {
+			if kind, _ := m.Extra[inputKindKey].(string); kind == inputSkillIndex {
+				continue
+			}
 			if g, _ := m.Extra["creative_history_group"].(string); g != "" {
 				group = g
 				break
@@ -986,6 +1150,12 @@ func (h *runtimeHandler) persistToolMessage(ctx context.Context, tx store.TxAcco
 	// every source ID and tool identity before choosing the text budget.
 	available := h.service.limits.MessageBodyBytes - (bodyBytes(message.Body) - len(result))
 	if len(result) > available {
+		if name == importWebImagesTool {
+			if compacted, ok := compactWebImportContent(result); ok && len(compacted) <= available {
+				message.Body.Blocks[0].Text = compacted
+				return h.service.appendMessageInTx(ctx, tx, h.held.ConversationID, message)
+			}
+		}
 		const omitted = "\n[omitted: 完整结果保存在原运行步骤中]"
 		if available < len(omitted) {
 			return Message{}, ErrLimit
@@ -1032,10 +1202,14 @@ func omitImage(m *schema.Message) {
 // count pruning and byte binding use this order, newest first within each set.
 // Indices preserve the conversation's original message order.
 func imageMessageOrder(messages []*schema.Message) []int {
+	names := toolNameMap(messages)
 	var current, optional []int
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
-		if messageImageID(m) == "" && characterAttachmentID(m) == "" {
+		tname := messageToolName(m, names)
+		hasChar := characterAttachmentID(m) != "" && (m.Role != schema.Tool || tname == readAssetTool)
+		hasWebImport := len(webImportImageIDs(m, tname)) > 0
+		if messageImageID(m) == "" && !hasChar && !hasWebImport {
 			continue
 		}
 		if group, _ := m.Extra["creative_history_group"].(string); group == "" && m.Role != schema.Tool {
@@ -1048,9 +1222,18 @@ func imageMessageOrder(messages []*schema.Message) []int {
 }
 
 func limitHistoryImages(messages []*schema.Message, limit int) {
+	names := toolNameMap(messages)
 	seen := map[string]bool{}
 	for _, i := range imageMessageOrder(messages) {
 		m := messages[i]
+		if ids := webImportImageIDs(m, messageToolName(m, names)); len(ids) > 0 && !webImportImagesOmitted(m) {
+			for _, id := range ids {
+				if !seen[id] && len(seen) < limit {
+					seen[id] = true
+				}
+			}
+			continue
+		}
 		id := messageImageID(m)
 		if id == "" || seen[id] {
 			continue

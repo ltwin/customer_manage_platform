@@ -5,8 +5,13 @@ import ActionPopover from './ActionPopover.tsx'
 import { anchorPoint } from './popover.ts'
 import {
   Check,
+  Clock,
+  Folder,
+  Images,
+  Inbox,
   Palette,
   RectangleHorizontal,
+  Trash2,
   Upload,
   Maximize2,
   ChevronDown,
@@ -24,8 +29,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type * as api from '../editor/api.ts'
 import { Masonry, TileFace } from '../editor/LibraryTiles.tsx'
 import { remainingTime } from './importContent.ts'
-import { tileRatio } from '../editor/libraryState.ts'
-import Picker from '../editor/Picker.tsx'
+import { groupOptions, tileRatio } from '../editor/libraryState.ts'
+import Picker, { type PickerOption } from '../editor/Picker.tsx'
 import { Stars } from '../editor/StarRating.tsx'
 import TagPopover from '../editor/TagPopover.tsx'
 import {
@@ -612,8 +617,16 @@ function SearchBox({
   )
 }
 
-/** 手机上没有资料库树：视图和分组收进顶部的「视图」下拉。 */
-function PhoneViews({
+const VIEW_ICONS: Record<View, typeof Images> = {
+  all: Images,
+  unclassified: Inbox,
+  favorites: Heart,
+  recent: Clock,
+  trash: Trash2,
+}
+
+/** 手机或窄抽屉没有资料库树：视图和分组收进顶部的「视图」下拉。 */
+export function PhoneViews({
   query,
   groups,
   onView,
@@ -624,42 +637,37 @@ function PhoneViews({
   onView: (view: View) => void
   onGroup: (id: string) => void
 }) {
+  const value = query.group ? `g:${query.group}` : `v:${query.view}`
+  const options: PickerOption[] = [
+    ...VIEWS.map((v) => {
+      const Icon = VIEW_ICONS[v.key]
+      return {
+        value: `v:${v.key}`,
+        label: v.label,
+        icon: <Icon size={14} />,
+      }
+    }),
+    ...groupOptions(groups).map((o) => ({
+      ...o,
+      value: `g:${o.value}`,
+      group: '分组',
+      icon: <Folder size={14} />,
+    })),
+  ]
   return (
-    <label className="al-phone-views">
-      <span>视图</span>
-      <select
-        value={query.group ? `g:${query.group}` : `v:${query.view}`}
-        onChange={(e) => {
-          const [kind, id] = [
-            e.currentTarget.value.slice(0, 2),
-            e.currentTarget.value.slice(2),
-          ]
-          if (kind === 'g:') onGroup(id)
-          else onView(id as View)
+    <div className="al-phone-views">
+      <span aria-hidden="true">视图</span>
+      <Picker
+        variant="field"
+        label="视图"
+        options={options}
+        value={value}
+        onChange={(next) => {
+          if (next.startsWith('g:')) onGroup(next.slice(2))
+          else onView(next.slice(2) as View)
         }}
-      >
-        {VIEWS.map((v) => (
-          <option key={v.key} value={`v:${v.key}`}>
-            {v.label}
-          </option>
-        ))}
-        {groups.length > 0 && (
-          <optgroup label="分组">
-            {groups
-              .filter((g) => !g.parent_id)
-              .flatMap((g) => [
-                g,
-                ...groups.filter((c) => c.parent_id === g.id),
-              ])
-              .map((g) => (
-                <option key={g.id} value={`g:${g.id}`}>
-                  {g.parent_id ? `　${g.name}` : g.name}
-                </option>
-              ))}
-          </optgroup>
-        )}
-      </select>
-    </label>
+      />
+    </div>
   )
 }
 

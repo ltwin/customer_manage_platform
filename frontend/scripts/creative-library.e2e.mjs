@@ -209,6 +209,10 @@ const drawer = page.locator('#creative-library')
 const tile = (title) => drawer.locator('.al-tile', { has: page.getByText(title, { exact: true }) }).first()
 const tiles = () => drawer.locator('.al-tile')
 const scope = () => drawer.getByRole('combobox', { name: '视图' })
+const pickScope = async (label) => {
+  await scope().click()
+  await page.getByRole('listbox', { name: '视图' }).getByRole('option', { name: label, exact: true }).click()
+}
 const treeRow = (name) => drawer.locator('.al-tree .al-row', { has: page.locator('.al-name', { hasText: new RegExp(`^${name}$`) }) })
 const until = async (fn, label) => { for (let i = 0; i < 80; i++) { if (await fn()) return; await page.waitForTimeout(50) } throw new Error(`timeout: ${label}`) }
 const count = (n) => until(async () => (await tiles().count()) === n, `${n} tiles`)
@@ -275,12 +279,12 @@ try {
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === '逆光发丝')
 
   // 3. 视图下拉进分组（含子组）；类型与标签筛选。
-  await scope().selectOption({ label: '客户样片' })
+  await pickScope('客户样片')
   await count(7)
   assert(assetQueries.at(-1).includes('group_id=g1') && assetQueries.at(-1).includes('include_descendants=true'))
   assert.equal(await drawer.locator('.al-subgroup').innerText().then((t) => t.split('\n')[0]), '海边婚纱')
   assert.equal(await drawer.getAttribute('data-scope-group'), 'g1', 'canvas nodes dropped on the drawer go into the browsed group')
-  await scope().selectOption({ label: '全部' })
+  await pickScope('全部')
   await count(12)
   await drawer.getByRole('group', { name: '类型' }).getByRole('button', { name: /^文字/ }).click()
   await count(1)
@@ -386,7 +390,7 @@ try {
   // 9. 多选：单击后 Shift 范围选，底栏「放入画布」横排放下。
   await page.locator('.react-flow__pane').click({ position: { x: 1500, y: 60 } })
   await page.getByRole('button', { name: '资产库', exact: true }).click()
-  await scope().selectOption({ label: '客户样片' })
+  await pickScope('客户样片')
   await count(7)
   // 范围按列表顺序（瀑布流的 DOM 顺序是按列的）：a1 日落海边 … a3 白裙。
   await tile('日落海边').click()
@@ -434,7 +438,7 @@ try {
   }))
   await drawer.getByRole('button', { name: '收起资产库', exact: true }).click()
   await page.getByRole('button', { name: '资产库', exact: true }).click()
-  await scope().selectOption({ label: '全部' })
+  await pickScope('全部')
   await count(13)
   await drawer.getByRole('group', { name: '类型' }).getByRole('button', { name: /^模型/ }).click()
   await count(1)
