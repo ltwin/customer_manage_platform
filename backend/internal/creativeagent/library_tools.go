@@ -43,6 +43,11 @@ func (h *runtimeHandler) requireLibrary(ctx context.Context, metadata bool) erro
 // data, and closing the library stops them leaving with every later request.
 const libraryWithheld = "素材库检索已关闭，这次素材库工具的结果不再发送；需要时可以请创作者在「外发说明」里重新打开素材库检索"
 
+// libraryArgsWithheld replaces a protected library tool call's arguments in
+// outbound assistant messages once library search is closed, keeping call ID,
+// tool name, and call/result pairing valid without mutating stored messages.
+const libraryArgsWithheld = `{"withheld":true,"reason":"library_search_closed"}`
+
 // libraryResultTool reports whether a tool's result carries the account's
 // library data. args is the call's arguments when known; a search whose
 // arguments are lost is taken to have searched the account.
@@ -51,10 +56,101 @@ func libraryResultTool(name, args string) bool {
 	case searchAssetsTool:
 		return args == "" || stringArgument(args, "source") != sourceBuiltin
 	case readLibraryTool, readLibraryResultTool, organizeAssetsTool, manageLibraryTool,
+		trashAssetsTool, restoreAssetsTool, saveLibraryTool, createCharacterTool, reviseCharacterTool:
+		return true
+	}
+	return false
+}
+
+// libraryProtectedTool reports whether a tool's call arguments carry the
+// account's library data (such as character card attributes or asset metadata)
+// and must also be withheld when library search is closed.
+func libraryProtectedTool(name string) bool {
+	switch name {
+	case createCharacterTool, reviseCharacterTool,
+		organizeAssetsTool, manageLibraryTool,
 		trashAssetsTool, restoreAssetsTool, saveLibraryTool:
 		return true
 	}
 	return false
+}
+
+// payloadContainsLibrary reports whether a tool result carries account library
+// data, either directly (libraryResultTool) or via a secondary projection
+// (read_history, read_run_result, or a >8 KiB pagination pointer). For
+// secondary projection tools lacking an explicit contains_library marker
+// (e.g. legacy rows or truncated bodies), it fails closed (true).
+func payloadContainsLibrary(toolName, toolArgs, payload string) bool {
+	if libraryResultTool(toolName, toolArgs) {
+		return true
+	}
+	if toolName != readHistoryTool && toolName != readResultTool {
+		return false
+	}
+	var marker struct {
+		ContainsLibrary    *bool           `json:"contains_library"`
+		Success            *bool           `json:"success"`
+		Status             string          `json:"status"`
+		Text               json.RawMessage `json:"text"`
+		Messages           json.RawMessage `json:"messages"`
+		Preview            json.RawMessage `json:"preview"`
+		Items              json.RawMessage `json:"items"`
+		Data               json.RawMessage `json:"data"`
+		ContentRevisionIDs json.RawMessage `json:"content_revision_ids"`
+	}
+	if json.Unmarshal([]byte(payload), &marker) != nil {
+		return true
+	}
+	if marker.ContainsLibrary != nil {
+		return *marker.ContainsLibrary
+	}
+	// Plain tool refusal/error envelopes (e.g. structuredRefusal with
+	// success:false, or parked job status failed/expired/cancelled) carry no
+	// projected library body and must remain visible when library search is
+	// closed.
+	noProjectedBody := len(marker.Text) == 0 && len(marker.Messages) == 0 &&
+		len(marker.Preview) == 0 && len(marker.Items) == 0 &&
+		len(marker.Data) == 0 && len(marker.ContentRevisionIDs) == 0
+	isPlainError := (marker.Success != nil && !*marker.Success) ||
+		marker.Status == "failed" || marker.Status == "expired" || marker.Status == "cancelled"
+	if isPlainError && noProjectedBody {
+		return false
+	}
+	return true
+}
+
+// contextItemContainsLibrary checks source_manifest on a stored context item.
+// Legacy read_history / read_run_result items without an explicit
+// contains_library marker fail closed (true).
+func contextItemContainsLibrary(manifestRaw []byte) bool {
+	var m struct {
+		ContainsLibrary *bool           `json:"contains_library"`
+		ToolName        string          `json:"tool_name"`
+		ToolInput       json.RawMessage `json:"tool_input"`
+	}
+	if json.Unmarshal(manifestRaw, &m) != nil {
+		return true
+	}
+	if m.ContainsLibrary != nil {
+		return *m.ContainsLibrary
+	}
+	name, args := m.ToolName, ""
+	if len(m.ToolInput) > 0 {
+		var call struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if json.Unmarshal(m.ToolInput, &call) == nil {
+			if name == "" {
+				name = call.Name
+			}
+			args = string(call.Arguments)
+		}
+	}
+	if name == "" {
+		return true
+	}
+	return libraryResultTool(name, args) || name == readHistoryTool || name == readResultTool
 }
 
 type assetSearchArgs struct {
@@ -230,7 +326,7 @@ func (t *libraryTool) Info(context.Context) (*schema.ToolInfo, error) {
 }
 func (t *libraryTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Option) (string, error) {
 	switch t.name {
-	case organizeAssetsTool, manageLibraryTool, trashAssetsTool, restoreAssetsTool, saveLibraryTool:
+	case organizeAssetsTool, manageLibraryTool, trashAssetsTool, restoreAssetsTool, saveLibraryTool, createCharacterTool, reviseCharacterTool:
 		return t.handler.runLibraryWrite(ctx, t.name, raw)
 	case readLibraryResultTool:
 		return t.handler.readLibraryResult(ctx, raw)

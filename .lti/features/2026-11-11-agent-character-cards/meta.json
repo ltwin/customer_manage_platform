@@ -1,12 +1,12 @@
 {
   "uid": "eeb854e7-26d2-4c34-8a49-7101dc2a0655",
-  "revision": 2,
+  "revision": 6,
   "id": "agent-character-cards",
   "kind": "feature",
   "assurance": "governed",
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-11-11T11:36:06.881Z",
-  "updatedAt": "2026-11-26T12:55:49.498Z",
+  "updatedAt": "2026-12-01T01:49:10.981Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -29,8 +29,276 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "359265e0440ddd0a6c167b8cba878e0f8425ae5d",
+    "at": "2026-11-26T13:00:26.007Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "2655e3629f93b45cea4ac8810eccab0b78032cdb3ff1376c60669a069ca14dbf"
+    },
+    "preExisting": [
+      ".lti/snapshots/2655e3629f93b45cea4ac8810eccab0b78032cdb3ff1376c60669a069ca14dbf.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-01T01:46:34.488Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-06893e9c0390",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx + agentRuns.ts (selectionPlan/freezeComposerSubmission), creativeagent/character_tools.go (create_character via library_journal.go), AgentCharacterCard.tsx. Verified by frontend agent-character-cards.test.ts (116/116 suite), backend TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard, and Proposal Scenario 1 Chromium E2E."
+          },
+          {
+            "criterionId": "AC-c2f9e78f2522",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx (dismissedSelectionSig) & agentRuns.ts (selectionAttached omitted when dismissed). Verified by frontend agent-character-cards.test.ts ('multi-select image extraction, dedupe, mixed selection, caps, and signature reset')."
+          },
+          {
+            "criterionId": "AC-3eb3a1fd2fcd",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx & agentRuns.ts (maxImageRefs = ImagePreviewCount default 8, merged dedupe against @mentions and uploads, truncation hint). Verified by frontend agent-character-cards.test.ts ('multi-select image extraction, dedupe, mixed selection, caps, and signature reset')."
+          },
+          {
+            "criterionId": "AC-f6cf73faf5f9",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx/agentRuns.ts (only ready image nodes included, mixed selection notice) and creativecontent/character.go (RequireGenerationReferenceRow). Verified by agent-character-cards.test.ts and backend TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-3a0219eac3ab",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx (frozenUnsupportedImage + visionModels quick switch via chooseModel) and creativeagent/context.go (model_no_image_input). Verified by agent-character-cards.test.ts, Priority Experiment 5 E2E (pe5-nonvision-banner.png), and backend TestPriorityExperiment3WebImportBindingOmissionsAndDispatchGuard."
+          },
+          {
+            "criterionId": "AC-847628e1e538",
+            "status": "verified",
+            "evidence": "Implemented in creativeagent/library_journal.go + character_tools.go (operation_id single-phase journal replay). Verified by backend TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-65e804036ae5",
+            "status": "verified",
+            "evidence": "Implemented in AgentCharacterCard.tsx + WorkspacePage.tsx (delete with card revision 409 conflict guard). Verified by agent-character-cards.test.ts ('characterCardControls covers full design §2 button state machine', mounted AgentCharacterCard tests) and Proposal Scenario 1 E2E."
+          },
+          {
+            "criterionId": "AC-4d3eb1147e46",
+            "status": "verified",
+            "evidence": "Implemented in creativelibrary/character.go (PatchCharacterRevision reads full locked payload before merging explicit patch fields) + creativeagent/character_tools.go (revise_character). Verified by TestPatchCharacterRevisionUndoHoldAndGC and TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-7c1afa46e431",
+            "status": "verified",
+            "evidence": "Implemented in migration 0086_creative_character_undo_hold.{up,down}.sql + creativelibrary/character.go & assets.go (30-day 'undo' hold written atomically in tx and cleaned on hard delete) + AgentCharacterCard.tsx. Verified by Priority Experiment 1 in creativelibrary and store migration 0086 tests."
+          },
+          {
+            "criterionId": "AC-43f14296941e",
+            "status": "verified",
+            "evidence": "Implemented in creativelibrary/character.go (expected_revision check under asset row lock -> 409) + creativeagent/character_tools.go (structuredRefusal). Verified by creativelibrary and TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-b5131b2fc6ac",
+            "status": "verified",
+            "evidence": "Implemented in creativelibrary/character.go (rejects trashed asset) + AgentCharacterCard.tsx (trashed state matrix). Verified by TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard and agent-character-cards.test.ts."
+          },
+          {
+            "criterionId": "AC-5891cea4795f",
+            "status": "verified",
+            "evidence": "Implemented in creativeagent/library_tools.go, context.go, compaction.go, execution.go (dual redaction of results and ToolCalls[].Arguments in history and compaction inputs, retireCompactionsInTx, admits library flag in tx and dispatch). Verified by TestLibraryClosedRedactsTranscriptArgumentsAndResultsPure, TestPriorityExperiment3CharacterCardCanaryZeroLeakAfterLibraryClosed, TestP01CompactionConsentRaceWindows, TestP02FrozenCompactionInvalidationAndReasoningRedaction, TestP03ReadHistoryAndReadRunResultLibraryProvenance, TestP11MidRunLibraryToggleRemovesCharacterToolsOnNextTurn."
+          },
+          {
+            "criterionId": "AC-1518043a36f5",
+            "status": "verified",
+            "evidence": "Implemented in platform/webfetch/client.go (SearchImages), creativemedia/web_image_{fetch,import}.go, creativecanvas/web_imports.go (PlaceWebImages), creativeagent/web_image_tools.go & context.go (1:1 interleaved node_id/host image binding), deploy/creative-skills/character-{card,sheet}.v1/. Verified by Firecrawl live trial, TestSearchImagesToolAndReplay, TestPriorityExperiment2WebImportFaultReplayAndUndoGCRedo, TestWebImportImageItemsAndAnchorBindingPure, creativeskill sync."
+          },
+          {
+            "criterionId": "AC-66607753ab06",
+            "status": "verified",
+            "evidence": "Implemented in creativemedia/web_image_fetch.go (http/https 80/443 only, no proxy/userinfo, per-hop DialContext Control + Unmap() public unicast guard, <=3 redirects, header stripping, 15s/20MiB/pixel/byte-sniff limits). Verified by creativemedia web_image_fetch_test.go & web_image_import_test.go (40.51s)."
+          },
+          {
+            "criterionId": "AC-a39afedde7e8",
+            "status": "verified",
+            "evidence": "Implemented in deploy/creative-skills/character-sheet.v1/SKILL.md and character-card.v1/SKILL.md (text-only original character generation -> applied -> create_character path). Verified by creativeskill TestSyncPlatform (7.99s) and agent-character-cards.test.ts skill contract assertions."
+          },
+          {
+            "criterionId": "AC-268872a28b0f",
+            "status": "verified",
+            "evidence": "Implemented in creativeagent/web_image_tools.go & tool_registry.go (both search_images and import_web_images registered only when web fetcher and web image importer are configured) + cmd/server & cmd/creative-worker wiring. Verified by TestDualProcessWebImageDeploymentPredicatePure, cmd/server/creative_web_wiring_test.go, cmd/creative-worker/main_test.go, TestBaseInstructionCoversRegisteredToolsAndPrecedesSkill."
+          },
+          {
+            "criterionId": "AC-ab9002d0f7b9",
+            "status": "verified",
+            "evidence": "Implemented in CanvasView.tsx, WorkspacePage.tsx, AgentPanel.tsx, agentRuns.ts (resolveCharacterSheetSkill, freezeQuickIntentSubmission, decideQuickIntentAction, recoverPendingOnMount) & character-sheet.v1/SKILL.md. Verified by agent-character-cards.test.ts, Priority Experiment 5 Chromium E2E (12/12 PASS), and Proposal Scenario 3 E2E."
+          },
+          {
+            "criterionId": "AC-d1a97a0310b4",
+            "status": "verified",
+            "evidence": "Implemented in creativecontent/character.go ('turnaround' view), character-sheet.v1 & character-card.v1 SKILL.md (turnaround as primary view, source image in sources). Verified by creativecontent tests (5.44s), creativeskill tests (7.99s), Proposal Scenario 3 E2E, and RunningHub turnaround trial."
+          },
+          {
+            "criterionId": "AC-c3ed749934fe",
+            "status": "verified",
+            "evidence": "Implemented in WorkspacePage.tsx / CanvasView.tsx / agentRuns.ts (resolveCharacterSheetSkill checks builtinSkills + paginated ListSkills; hidden/disabled when unavailable or canvas archived). Verified by agent-character-cards.test.ts ('resolveCharacterSheetSkill...', 'decideQuickIntentAction') and Priority Experiment 5 E2E."
+          },
+          {
+            "criterionId": "AC-8f39f4718b9c",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/external.go untouched (verified via git diff develop..HEAD). Verified by TestExternalToolsExcludeCharacterWriteAndWebImageTools (in creativeagent) and TestMCPEndpointEndToEnd (in platform/httpapi 37.71s)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Rebased cleanly onto develop (b71f59f2). All 20 acceptance criteria verified; 7 contract deltas and 4 living-spec deltas applicable; generate-check zero drift; go build, golangci-lint (14 pkgs, 0 issues), npm run lint/build, 116/116 frontend unit tests, and 14 backend packages (serial -p=1 -count=1) all passed.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "b85264f4a12001a8396e96b14a75dd4b5c0fd4efd8c6f7ede9c55346d8f4f52f"
+      }
+    },
+    {
+      "by": "Samson Lee",
+      "at": "2026-12-01T01:49:07.436Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-06893e9c0390",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx + agentRuns.ts (selectionPlan/freezeComposerSubmission), creativeagent/character_tools.go (create_character via library_journal.go), AgentCharacterCard.tsx. Verified by frontend agent-character-cards.test.ts (116/116 suite), backend TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard, and Proposal Scenario 1 Chromium E2E."
+          },
+          {
+            "criterionId": "AC-c2f9e78f2522",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx (dismissedSelectionSig) & agentRuns.ts (selectionAttached omitted when dismissed). Verified by frontend agent-character-cards.test.ts ('multi-select image extraction, dedupe, mixed selection, caps, and signature reset')."
+          },
+          {
+            "criterionId": "AC-3eb3a1fd2fcd",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx & agentRuns.ts (maxImageRefs = ImagePreviewCount default 8, merged dedupe against @mentions and uploads, truncation hint). Verified by frontend agent-character-cards.test.ts ('multi-select image extraction, dedupe, mixed selection, caps, and signature reset')."
+          },
+          {
+            "criterionId": "AC-f6cf73faf5f9",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx/agentRuns.ts (only ready image nodes included, mixed selection notice) and creativecontent/character.go (RequireGenerationReferenceRow). Verified by agent-character-cards.test.ts and backend TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-3a0219eac3ab",
+            "status": "verified",
+            "evidence": "Implemented in AgentPanel.tsx (frozenUnsupportedImage + visionModels quick switch via chooseModel) and creativeagent/context.go (model_no_image_input). Verified by agent-character-cards.test.ts, Priority Experiment 5 E2E (pe5-nonvision-banner.png), and backend TestPriorityExperiment3WebImportBindingOmissionsAndDispatchGuard."
+          },
+          {
+            "criterionId": "AC-847628e1e538",
+            "status": "verified",
+            "evidence": "Implemented in creativeagent/library_journal.go + character_tools.go (operation_id single-phase journal replay). Verified by backend TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-65e804036ae5",
+            "status": "verified",
+            "evidence": "Implemented in AgentCharacterCard.tsx + WorkspacePage.tsx (delete with card revision 409 conflict guard). Verified by agent-character-cards.test.ts ('characterCardControls covers full design §2 button state machine', mounted AgentCharacterCard tests) and Proposal Scenario 1 E2E."
+          },
+          {
+            "criterionId": "AC-4d3eb1147e46",
+            "status": "verified",
+            "evidence": "Implemented in creativelibrary/character.go (PatchCharacterRevision reads full locked payload before merging explicit patch fields) + creativeagent/character_tools.go (revise_character). Verified by TestPatchCharacterRevisionUndoHoldAndGC and TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-7c1afa46e431",
+            "status": "verified",
+            "evidence": "Implemented in migration 0086_creative_character_undo_hold.{up,down}.sql + creativelibrary/character.go & assets.go (30-day 'undo' hold written atomically in tx and cleaned on hard delete) + AgentCharacterCard.tsx. Verified by Priority Experiment 1 in creativelibrary and store migration 0086 tests."
+          },
+          {
+            "criterionId": "AC-43f14296941e",
+            "status": "verified",
+            "evidence": "Implemented in creativelibrary/character.go (expected_revision check under asset row lock -> 409) + creativeagent/character_tools.go (structuredRefusal). Verified by creativelibrary and TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard."
+          },
+          {
+            "criterionId": "AC-b5131b2fc6ac",
+            "status": "verified",
+            "evidence": "Implemented in creativelibrary/character.go (rejects trashed asset) + AgentCharacterCard.tsx (trashed state matrix). Verified by TestCharacterToolsCreateRevisePatchReplayErrorsAndGuard and agent-character-cards.test.ts."
+          },
+          {
+            "criterionId": "AC-5891cea4795f",
+            "status": "verified",
+            "evidence": "Implemented in creativeagent/library_tools.go, context.go, compaction.go, execution.go (dual redaction of results and ToolCalls[].Arguments in history and compaction inputs, retireCompactionsInTx, admits library flag in tx and dispatch). Verified by TestLibraryClosedRedactsTranscriptArgumentsAndResultsPure, TestPriorityExperiment3CharacterCardCanaryZeroLeakAfterLibraryClosed, TestP01CompactionConsentRaceWindows, TestP02FrozenCompactionInvalidationAndReasoningRedaction, TestP03ReadHistoryAndReadRunResultLibraryProvenance, TestP11MidRunLibraryToggleRemovesCharacterToolsOnNextTurn."
+          },
+          {
+            "criterionId": "AC-1518043a36f5",
+            "status": "verified",
+            "evidence": "Implemented in platform/webfetch/client.go (SearchImages), creativemedia/web_image_{fetch,import}.go, creativecanvas/web_imports.go (PlaceWebImages), creativeagent/web_image_tools.go & context.go (1:1 interleaved node_id/host image binding), deploy/creative-skills/character-{card,sheet}.v1/. Verified by Firecrawl live trial, TestSearchImagesToolAndReplay, TestPriorityExperiment2WebImportFaultReplayAndUndoGCRedo, TestWebImportImageItemsAndAnchorBindingPure, creativeskill sync."
+          },
+          {
+            "criterionId": "AC-66607753ab06",
+            "status": "verified",
+            "evidence": "Implemented in creativemedia/web_image_fetch.go (http/https 80/443 only, no proxy/userinfo, per-hop DialContext Control + Unmap() public unicast guard, <=3 redirects, header stripping, 15s/20MiB/pixel/byte-sniff limits). Verified by creativemedia web_image_fetch_test.go & web_image_import_test.go (40.51s)."
+          },
+          {
+            "criterionId": "AC-a39afedde7e8",
+            "status": "verified",
+            "evidence": "Implemented in deploy/creative-skills/character-sheet.v1/SKILL.md and character-card.v1/SKILL.md (text-only original character generation -> applied -> create_character path). Verified by creativeskill TestSyncPlatform (7.99s) and agent-character-cards.test.ts skill contract assertions."
+          },
+          {
+            "criterionId": "AC-268872a28b0f",
+            "status": "verified",
+            "evidence": "Implemented in creativeagent/web_image_tools.go & tool_registry.go (both search_images and import_web_images registered only when web fetcher and web image importer are configured) + cmd/server & cmd/creative-worker wiring. Verified by TestDualProcessWebImageDeploymentPredicatePure, cmd/server/creative_web_wiring_test.go, cmd/creative-worker/main_test.go, TestBaseInstructionCoversRegisteredToolsAndPrecedesSkill."
+          },
+          {
+            "criterionId": "AC-ab9002d0f7b9",
+            "status": "verified",
+            "evidence": "Implemented in CanvasView.tsx, WorkspacePage.tsx, AgentPanel.tsx, agentRuns.ts (resolveCharacterSheetSkill, freezeQuickIntentSubmission, decideQuickIntentAction, recoverPendingOnMount) & character-sheet.v1/SKILL.md. Verified by agent-character-cards.test.ts, Priority Experiment 5 Chromium E2E (12/12 PASS), and Proposal Scenario 3 E2E."
+          },
+          {
+            "criterionId": "AC-d1a97a0310b4",
+            "status": "verified",
+            "evidence": "Implemented in creativecontent/character.go ('turnaround' view), character-sheet.v1 & character-card.v1 SKILL.md (turnaround as primary view, source image in sources). Verified by creativecontent tests (5.44s), creativeskill tests (7.99s), Proposal Scenario 3 E2E, and RunningHub turnaround trial."
+          },
+          {
+            "criterionId": "AC-c3ed749934fe",
+            "status": "verified",
+            "evidence": "Implemented in WorkspacePage.tsx / CanvasView.tsx / agentRuns.ts (resolveCharacterSheetSkill checks builtinSkills + paginated ListSkills; hidden/disabled when unavailable or canvas archived). Verified by agent-character-cards.test.ts ('resolveCharacterSheetSkill...', 'decideQuickIntentAction') and Priority Experiment 5 E2E."
+          },
+          {
+            "criterionId": "AC-8f39f4718b9c",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/external.go untouched (verified via git diff develop..HEAD). Verified by TestExternalToolsExcludeCharacterWriteAndWebImageTools (in creativeagent) and TestMCPEndpointEndToEnd (in platform/httpapi 37.71s)."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Owner accepted verified snapshot b85264f4 and post-approval updates after interactive testing; ready to close and merge into develop.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "b85264f4a12001a8396e96b14a75dd4b5c0fd4efd8c6f7ede9c55346d8f4f52f"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-01T01:49:10.630Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

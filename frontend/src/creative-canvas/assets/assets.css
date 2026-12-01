@@ -389,16 +389,16 @@ nav .al-row {
 .al-board.has-views .al-phone-views {
   display: flex;
 }
-.al-phone-views select {
+.al-phone-views > span {
+  flex: none;
+}
+.al-phone-views > .cc-picker {
   flex: 1;
   min-width: 0;
+}
+.al-phone-views > .cc-picker > .cc-picker-trigger {
   height: 32px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: var(--s1);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--fg);
+  padding: 0 10px;
 }
 .al-filters {
   display: flex;

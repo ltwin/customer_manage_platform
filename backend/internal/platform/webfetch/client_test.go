@@ -219,3 +219,85 @@ func TestSearchMapsAnswers(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchImagesSendsFixedOptions(t *testing.T) {
+	var got map[string]any
+	var auth, path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, path = r.Header.Get("Authorization"), r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		// Recorded real Firecrawl /v2/search?sources=["images"] response shape.
+		_, _ = io.WriteString(w, `{"success":true,"data":{"images":[`+
+			`{"title":" 芙宁娜 - 原神WIKI ","imageUrl":" https://patchwiki.biligame.com/images/ys/furina.png ","imageWidth":2250,"imageHeight":2250,"url":" https://wiki.biligame.com/ys/furina ","position":1},`+
+			`{"title":"无图链","imageUrl":"   ","url":"https://example.com/empty","position":2},`+
+			`{"title":"无尺寸立绘","imageUrl":"https://img.example.com/furina-side.jpg","url":"https://news.example.com/furina","position":3},`+
+			`{"title":"负数尺寸","imageUrl":"https://img.example.com/neg.png","url":"https://example.com/neg","imageWidth":-10,"imageHeight":-20,"position":4}`+
+			`]},"creditsUsed":1,"id":"test-id"}`)
+	}))
+	defer srv.Close()
+	results, err := newClient(srv.URL, "fc-test", srv.Client()).SearchImages(t.Context(), "原神 芙宁娜 立绘", 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer fc-test" || path != "/v2/search" || mustJSON(got) != `{"ignoreInvalidURLs":true,"limit":10,"query":"原神 芙宁娜 立绘","sources":["images"],"timeout":25000}` {
+		t.Fatalf("auth=%q path=%q request=%s", auth, path, mustJSON(got))
+	}
+	want := []ImageSearchResult{
+		{ImageURL: "https://patchwiki.biligame.com/images/ys/furina.png", PageURL: "https://wiki.biligame.com/ys/furina", Title: "芙宁娜 - 原神WIKI", Width: 2250, Height: 2250},
+		{ImageURL: "https://img.example.com/furina-side.jpg", PageURL: "https://news.example.com/furina", Title: "无尺寸立绘"},
+		{ImageURL: "https://img.example.com/neg.png", PageURL: "https://example.com/neg", Title: "负数尺寸"},
+	}
+	if len(results) != len(want) {
+		t.Fatalf("len=%d want %d: %+v", len(results), len(want), results)
+	}
+	for i := range want {
+		if results[i] != want[i] {
+			t.Fatalf("results[%d] = %+v, want %+v", i, results[i], want[i])
+		}
+	}
+}
+
+func TestSearchImagesMapsAnswersAndTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   error
+	}{
+		{401, `{}`, ErrProviderAuth},
+		{403, `{}`, ErrProviderAuth},
+		{402, `{}`, ErrQuota},
+		{408, `{}`, ErrTimeout},
+		{429, `{}`, ErrRateLimited},
+	} {
+		if _, err := serve(t, tc.status, tc.body).SearchImages(t.Context(), "q", 30*time.Second); !errors.Is(err, tc.want) {
+			t.Fatalf("%d: err = %v, want %v", tc.status, err, tc.want)
+		}
+	}
+	results, err := serve(t, 200, `{"success":true,"data":{"images":[]}}`).SearchImages(t.Context(), "q", 30*time.Second)
+	if err != nil || len(results) != 0 {
+		t.Fatalf("empty: %v %v", results, err)
+	}
+	for _, body := range []string{`{"success":false,"code":"UNKNOWN_ERROR"}`, `{oops`} {
+		if _, err := serve(t, 200, body).SearchImages(t.Context(), "q", 30*time.Second); err == nil || errors.Is(err, ErrTimeout) || errors.Is(err, ErrUnreachable) {
+			t.Fatalf("%s: err = %v", body, err)
+		}
+	}
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	c := newClient(srv.URL, "fc-test", srv.Client())
+	if _, err := c.SearchImages(t.Context(), "q", 50*time.Millisecond); !errors.Is(err, ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("sub-deadline err = %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if _, err := c.SearchImages(ctx, "q", time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatalf("parent err = %v", err)
+	}
+}

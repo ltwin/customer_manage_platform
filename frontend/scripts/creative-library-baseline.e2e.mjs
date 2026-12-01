@@ -155,6 +155,10 @@ const drawer = () => page.locator('#creative-library')
 const tile = (title) => drawer().locator('.al-tile', { has: page.getByText(title, { exact: true }) }).first()
 const tiles = () => drawer().locator('.al-tile')
 const scope = () => drawer().getByRole('combobox', { name: '视图' })
+const pickScope = async (label) => {
+  await scope().click()
+  await page.getByRole('listbox', { name: '视图' }).getByRole('option', { name: label, exact: true }).click()
+}
 const treeRow = (name) => drawer().locator('.al-tree .al-row', { has: page.locator('.al-name', { hasText: new RegExp(`^${name}$`) }) })
 const until = async (fn, label) => { for (let i = 0; i < 80; i++) { if (await fn()) return; await page.waitForTimeout(50) } throw new Error(`timeout: ${label}`) }
 const count = (n) => until(async () => (await tiles().count()) === n, `${n} tiles`)
@@ -234,8 +238,10 @@ try {
   await record('AC-02', async () => {
     await openLibrary()
     await count(9)
-    const options = await scope().locator('option').allInnerTexts()
-    assert.deepEqual(options, ['全部', '未归类', '最爱', '最近添加', '回收站', '客户样片', '　海边婚纱', '风格参考', '　暖调'], `scope options (got ${options.join('|')})`)
+    await scope().click()
+    const options = await page.getByRole('listbox', { name: '视图' }).getByRole('option').allInnerTexts()
+    assert.deepEqual(options, ['全部', '未归类', '最爱', '最近添加', '回收站', '客户样片', '海边婚纱', '风格参考', '暖调'], `scope options (got ${options.join('|')})`)
+    await page.keyboard.press('Escape')
     assert.equal(await drawer().locator('.cl-sec, .cl-grid, .cl-more-cell').count(), 0, 'no grouped overview')
     at('wide drawer shows the tree')
     await drawer().getByRole('button', { name: '加宽资产库', exact: true }).click()
@@ -249,7 +255,7 @@ try {
   // AC-03（2026-10-12 修订）：进组后标题为父组 / 当前组和「N 项」，下面是子组 chip 与两列瀑布流；点父组名回父组。分组计数包含子组内容，一项资产可属多个分组。
   await record('AC-03', async () => {
     await openLibrary()
-    await scope().selectOption({ label: '风格参考' })
+    await pickScope('风格参考')
     // 风格参考：海边（同在客户样片）、客户偏好、子组暖调里的短片 → 3 项。
     await count(3)
     await drawer().locator('.al-crumb small', { hasText: '3 项' }).waitFor()
@@ -263,7 +269,7 @@ try {
     await drawer().locator('.al-crumb').getByRole('button', { name: '风格参考' }).click()
     await count(3)
     at('multiple groups')
-    await scope().selectOption({ label: '客户样片' })
+    await pickScope('客户样片')
     await count(7)
     await tile('海边').waitFor()
   })
@@ -271,7 +277,7 @@ try {
   await record('AC-04', async () => {
     await node('filled').locator('.cc-node-header h3').click()
     await openLibrary()
-    await scope().selectOption({ label: '客户样片' })
+    await pickScope('客户样片')
     await count(7)
     at('Cmd+click toggles')
     await tile('样片1').click({ modifiers: [mod] })

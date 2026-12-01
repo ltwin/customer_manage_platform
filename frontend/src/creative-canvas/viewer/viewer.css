@@ -284,6 +284,32 @@ body:has(.viewer-back) :is(.menu, .popover) {
 .v-stage[data-kind='audio'] .v-nav {
   top: 45%;
 }
+.v-character-stage {
+  position: absolute;
+  inset: 0;
+  touch-action: pan-y;
+}
+.v-stage[data-kind='character'] .v-nav:not(:disabled) {
+  opacity: 0.92;
+  background: rgba(11, 11, 12, 0.78);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 4px 14px rgba(0, 0, 0, 0.38);
+  cursor: pointer;
+}
+.v-stage[data-kind='character'] .v-nav:not(:disabled):hover,
+.v-stage[data-kind='character'] .v-nav:not(:disabled):focus-visible {
+  opacity: 1;
+  background: rgba(11, 11, 12, 0.92);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.42),
+    0 6px 18px rgba(0, 0, 0, 0.48);
+}
+.v-stage[data-kind='character'] .v-count {
+  background: rgba(11, 11, 12, 0.8);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
 
 /* 右：信息 */
 .v-panel {

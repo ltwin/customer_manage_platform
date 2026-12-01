@@ -1,6 +1,6 @@
 import { CharacterImage } from '../assets/CharacterFields.tsx'
 import { characterOf } from '../assets/character.ts'
-import { Globe, Play } from 'lucide-react'
+import { Contact, Globe, Play } from 'lucide-react'
 import type * as api from './api.ts'
 import { MediaFigure } from './MediaView.tsx'
 import { contentText } from './content.ts'
@@ -11,16 +11,26 @@ const isVisual = (kind: string) =>
   kind === 'image' || kind === 'video' || kind === 'model' || kind === 'material'
 
 /**
- * 卡片主体（V6-060）：图片和视频显示画面，视频带时长，模型显示缩略图并带「3D」角标，材质显示材质球并带「材质」角标；文字、链接、音频各有自己的样式，
+ * 卡片主体（V6-060）：图片和视频显示画面，视频带时长，模型显示缩略图并带「3D」角标，材质显示材质球并带「材质」角标，角色卡显示封面并带「角色卡」角标；文字、链接、音频各有自己的样式，
  * 不用通用图标代替。画布抽屉和资产库页共用。链接只显示域名，不抓取网页。
  */
 export function TileFace({ asset: a }: { asset: api.Asset }) {
   if (a.kind === 'character') {
-    const cover = characterOf(a.content)?.views[0]
-    return !a.unavailable && cover ? (
-      <CharacterImage id={cover.content_revision_id} label={a.title} />
-    ) : (
-      <p className="cl-tile-note">参考图当前不可用</p>
+    const card = characterOf(a.content)
+    const cover = card?.views[0]
+    const viewCount = a.character?.view_count ?? card?.views.length ?? 0
+    return (
+      <>
+        {!a.unavailable && cover ? (
+          <CharacterImage id={cover.content_revision_id} label={a.title} />
+        ) : (
+          <p className="cl-tile-note">参考图当前不可用</p>
+        )}
+        <span className="cl-video-badge cl-character-badge">
+          <Contact size={11} aria-hidden="true" />
+          {!a.deleted_at && viewCount > 1 ? `角色卡 · ${viewCount}图` : '角色卡'}
+        </span>
+      </>
     )
   }
   if (isVisual(a.kind)) {

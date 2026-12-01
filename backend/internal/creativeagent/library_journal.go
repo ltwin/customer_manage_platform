@@ -24,6 +24,9 @@ var errLibraryFenced = errors.New("library call no longer executing")
 
 type libraryPhaseState struct {
 	Message         string               `json:"message,omitempty"`
+	FailureCode     string               `json:"failure_code,omitempty"`
+	Fields          []string             `json:"fields,omitempty"`
+	RevisionIDs     []string             `json:"content_revision_ids,omitempty"`
 	CurrentRevision creativeops.Revision `json:"current_revision,omitempty"`
 	Status          string               `json:"status"`
 	Attempt         int                  `json:"attempt"`
@@ -141,7 +144,7 @@ func (h *runtimeHandler) startLibraryCall(ctx context.Context, name, raw string)
 	for _, item := range plan.Items {
 		for _, p := range item.Phases {
 			receiptBudget := 8 << 10
-			if p.Name == saveLibraryTool {
+			if p.Name == saveLibraryTool || isCharacterWriteTool(p.Name) {
 				receiptBudget = 64 << 10
 			}
 			reserved += 2 * receiptBudget
@@ -290,7 +293,7 @@ func librarySummary(c libraryCall, worst bool) map[string]any {
 		if revision > 0 {
 			result["revision"] = revision
 		}
-		if c.Tool != manageLibraryTool && c.Tool != saveLibraryTool {
+		if c.Tool != manageLibraryTool && c.Tool != saveLibraryTool && c.Tool != createCharacterTool {
 			result["asset_id"] = item.ID
 		}
 		items = append(items, result)
@@ -356,8 +359,12 @@ func (h *runtimeHandler) libraryGuard(id string, i, j int) creativeops.CommandGu
 	return func(ctx context.Context, tx store.TxAccountScope, key string, command creativeops.Command) error {
 		// Receipt replay precedes this guard. New effects hold the run and
 		// consent locks through commit, before journal/library/canvas locks.
-		if err := h.service.admitRunInTx(ctx, tx, h.held); err != nil {
+		consent, err := h.service.admitRunConsentInTx(ctx, tx, h.held)
+		if err != nil {
 			return err
+		}
+		if !libraryOpen(consent, true) || !consentHas(consent, "media_metadata") {
+			return libraryClosedGuardError{}
 		}
 		c, err := scanLibraryCall(tx.QueryRowForUpdate(ctx, libraryCallTable, libraryCallColumns, "id=$2 AND conversation_id=$3", id, h.held.ConversationID))
 		if err != nil {
@@ -384,11 +391,11 @@ func sameLibraryPayload(a, b []byte) bool {
 	return bytes.Equal(ar, br)
 }
 func libraryOperationKey(name string) string {
-	keys := map[string]string{"metadata": "library.asset_metadata", "organize": "library.batch_organize", trashAssetsTool: "library.asset_trash", restoreAssetsTool: "library.asset_restore", saveLibraryTool: "library.create_asset_from_node", "create_group": "library.group_create", "rename_group": "library.group_rename", "move_group": "library.group_move", "delete_group": "library.group_delete", "create_category": "library.category_create", "rename_category": "library.category_edit", "delete_category": "library.category_delete", "create_tag": "library.tag_create", "edit_tag": "library.tag_edit", "delete_tag": "library.tag_delete"}
+	keys := map[string]string{"metadata": "library.asset_metadata", "organize": "library.batch_organize", trashAssetsTool: "library.asset_trash", restoreAssetsTool: "library.asset_restore", saveLibraryTool: "library.create_asset_from_node", createCharacterTool: "library.create_character", reviseCharacterTool: "library.patch_character_revision", "create_group": "library.group_create", "rename_group": "library.group_rename", "move_group": "library.group_move", "delete_group": "library.group_delete", "create_category": "library.category_create", "rename_category": "library.category_edit", "delete_category": "library.category_delete", "create_tag": "library.tag_create", "edit_tag": "library.tag_edit", "delete_tag": "library.tag_delete"}
 	return keys[name]
 }
 func executeLibraryPhase(ctx context.Context, sc store.AccountScope, name string, c creativeops.Command) (creativeops.Receipt, error) {
-	commands := map[string]func(context.Context, store.AccountScope, creativeops.Command) (creativeops.Receipt, error){"metadata": creativelibrary.Metadata, "organize": creativelibrary.Organize, trashAssetsTool: creativelibrary.BatchTrash, restoreAssetsTool: creativelibrary.BatchRestore, saveLibraryTool: creativecanvas.SaveNodeToLibrary, "create_group": creativelibrary.CreateGroup, "rename_group": creativelibrary.RenameGroup, "move_group": creativelibrary.MoveGroup, "delete_group": creativelibrary.DeleteGroup, "create_category": creativelibrary.CreateCategory, "rename_category": creativelibrary.EditCategory, "delete_category": creativelibrary.DeleteCategory, "create_tag": creativelibrary.CreateTag, "edit_tag": creativelibrary.EditTag, "delete_tag": creativelibrary.DeleteTag}
+	commands := map[string]func(context.Context, store.AccountScope, creativeops.Command) (creativeops.Receipt, error){"metadata": creativelibrary.Metadata, "organize": creativelibrary.Organize, trashAssetsTool: creativelibrary.BatchTrash, restoreAssetsTool: creativelibrary.BatchRestore, saveLibraryTool: creativecanvas.SaveNodeToLibrary, createCharacterTool: creativelibrary.CreateCharacter, reviseCharacterTool: creativelibrary.PatchCharacterRevision, "create_group": creativelibrary.CreateGroup, "rename_group": creativelibrary.RenameGroup, "move_group": creativelibrary.MoveGroup, "delete_group": creativelibrary.DeleteGroup, "create_category": creativelibrary.CreateCategory, "rename_category": creativelibrary.EditCategory, "delete_category": creativelibrary.DeleteCategory, "create_tag": creativelibrary.CreateTag, "edit_tag": creativelibrary.EditTag, "delete_tag": creativelibrary.DeleteTag}
 	fn, ok := commands[name]
 	if !ok {
 		return creativeops.Receipt{}, errToolArguments
@@ -430,6 +437,15 @@ func (h *runtimeHandler) freezeLibraryCommand(ctx context.Context, c libraryCall
 // A result belongs to the exact frozen attempt that produced it. An old
 // executor must never mark a newer pending command failed (or not_run).
 func (h *runtimeHandler) setLibraryPhase(ctx context.Context, observed libraryCall, i, j int, status string, response json.RawMessage, message string, revision creativeops.Revision) (libraryCall, error) {
+	return h.setLibraryPhaseOutcome(ctx, observed, i, j, libraryPhaseOutcome{
+		Status:          status,
+		Response:        response,
+		Message:         message,
+		CurrentRevision: revision,
+	})
+}
+
+func (h *runtimeHandler) setLibraryPhaseOutcome(ctx context.Context, observed libraryCall, i, j int, outcome libraryPhaseOutcome) (libraryCall, error) {
 	c := observed
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		previous := observed.Progress[i][j]
@@ -439,10 +455,10 @@ func (h *runtimeHandler) setLibraryPhase(ctx context.Context, observed libraryCa
 			// with execution and prefer its receipt before closing the phase.
 			receipt, err := (creativeops.Executor{}).LookupCommandInTx(ctx, tx, libraryOperationKey(observed.Plan.Items[i].Phases[j].Name), *previous.Command)
 			if err == nil {
-				status, response, message, revision = "applied", receipt.Outcome.Response, "", 0
+				outcome = libraryPhaseOutcome{Status: "applied", Response: receipt.Outcome.Response}
 			} else if !errors.Is(err, creativeops.ErrNotFound) {
 				return err
-			} else if status == "applied" {
+			} else if outcome.Status == "applied" {
 				return errLibraryFenced
 			}
 		}
@@ -455,10 +471,13 @@ func (h *runtimeHandler) setLibraryPhase(ctx context.Context, observed libraryCa
 			if state.Attempt != previous.Attempt || !sameLibraryCommand(state.Command, previous.Command) {
 				return errLibraryFenced
 			}
-			state.Status = status
-			state.Result = response
-			state.Message = message
-			state.CurrentRevision = revision
+			state.Status = outcome.Status
+			state.Result = outcome.Response
+			state.Message = outcome.Message
+			state.FailureCode = outcome.FailureCode
+			state.Fields = outcome.Fields
+			state.RevisionIDs = outcome.RevisionIDs
+			state.CurrentRevision = outcome.CurrentRevision
 			return nil
 		})
 		return err
@@ -517,13 +536,13 @@ func (h *runtimeHandler) unknownLibraryCall(ctx context.Context, c libraryCall, 
 		return "", fmt.Errorf("%w: library closing: %v", errRunInterrupted, err)
 	}
 	if c.State == "complete" {
-		return string(c.Summary), nil
+		return projectLibraryCallResult(c)
 	}
 	// A competing executor changed the attempt or finished the call. Fence
 	// first, then reconcile the current command under its operation lock.
 	if errors.Is(cause, errLibraryFenced) {
 		if resolved, reconcileErr := h.settleLibraryCall(cleanup, c); reconcileErr == nil {
-			return string(resolved.Summary), nil
+			return projectLibraryCallResult(resolved)
 		}
 	}
 	h.service.logger.ErrorContext(ctx, "library call awaiting reconciliation", "result_id", c.ID, "error", cause.Error())
@@ -540,14 +559,14 @@ func (h *runtimeHandler) runLibraryWrite(ctx context.Context, name, raw string) 
 		return "", asRefusal(err)
 	}
 	if c.State == "complete" {
-		return string(c.Summary), nil
+		return projectLibraryCallResult(c)
 	}
 	if c.State == "settling" {
 		resolved, err := h.settleLibraryCall(ctx, c)
 		if err != nil {
 			return h.unknownLibraryCall(ctx, c, err)
 		}
-		return string(resolved.Summary), nil
+		return projectLibraryCallResult(resolved)
 	}
 	stopped := false
 	for i, item := range c.Plan.Items {
@@ -589,22 +608,17 @@ func (h *runtimeHandler) runLibraryWrite(ctx context.Context, name, raw string) 
 			var receipt creativeops.Receipt
 			var runErr error
 			c, receipt, runErr = h.runLibraryPhase(ctx, c, i, j)
-			status := "applied"
+			outcome := libraryPhaseOutcome{Status: "applied", Response: receipt.Outcome.Response}
 			if runErr != nil {
-				status = libraryFailure(runErr)
-				if status == "" {
+				outcome = classifyLibraryFailure(runErr)
+				if outcome.Status == "" {
 					return h.unknownLibraryCall(ctx, c, runErr)
 				}
-			}
-			var observed creativeops.Revision
-			message := ""
-			if runErr != nil {
-				message = runErr.Error()
-				if c.Tool != manageLibraryTool && c.Tool != saveLibraryTool {
-					_ = h.scope.QueryRow(ctx, "creative_assets", "revision", "id=$2", item.ID).Scan(&observed) // Best-effort observed revision, never used to retry.
+				if c.Tool != manageLibraryTool && c.Tool != saveLibraryTool && c.Tool != createCharacterTool {
+					_ = h.scope.QueryRow(ctx, "creative_assets", "revision", "id=$2", item.ID).Scan(&outcome.CurrentRevision) // Best-effort observed revision, never used to retry.
 				}
 			}
-			c, err = h.setLibraryPhase(ctx, c, i, j, status, receipt.Outcome.Response, message, observed)
+			c, err = h.setLibraryPhaseOutcome(ctx, c, i, j, outcome)
 			if err != nil {
 				return h.unknownLibraryCall(ctx, c, err)
 			}
@@ -618,7 +632,7 @@ func (h *runtimeHandler) runLibraryWrite(ctx context.Context, name, raw string) 
 	if err != nil {
 		return h.unknownLibraryCall(ctx, c, err)
 	}
-	return string(c.Summary), nil
+	return projectLibraryCallResult(c)
 }
 
 type libraryResultCursor struct {

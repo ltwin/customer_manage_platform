@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,21 @@ func TestCharacterCanvasAndGeneration(t *testing.T) {
 	if card.Character == nil || card.Character.ViewCount != 2 || card.Character.CoverRevisionID != images[0] || card.Character.AssetID != saved.ID {
 		t.Fatalf("card snapshot: %+v", card.Character)
 	}
+	rawCard, err := json.Marshal(card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cardView struct {
+		Capabilities struct {
+			Actions []string `json:"actions"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(rawCard, &cardView); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(cardView.Capabilities.Actions, "maximize") {
+		t.Fatalf("core.character capabilities.actions missing maximize: %v", cardView.Capabilities.Actions)
+	}
 	bad := creativecanvas.Action{Type: "connect_reference", SourceNodeID: nodeID, TargetNodeID: otherID, SourcePort: "output", TargetPort: "reference", Role: "reference"}
 	c := read()
 	_, err = creativecanvas.ApplyCommands(ctx, scope, command(t, creativecanvas.BatchInput{CanvasID: p.CanvasID, ExpectedTopologyRevision: c.TopologyRevision, ReadSet: creativecanvas.ReadSetFor(c), Actions: []creativecanvas.Action{bad}}))
@@ -164,7 +180,10 @@ func TestCharacterCanvasAndGeneration(t *testing.T) {
 			return err
 		}
 		if len(draft.References) != 2 || draft.References[0].RevisionID != images[0] || draft.References[1].RevisionID != images[1] ||
-			!strings.HasPrefix(draft.Prompt, "「云」（[图1]–[图2]）") || !strings.Contains(draft.Prompt, "青绿色短发") {
+			!strings.HasPrefix(draft.Prompt, "「云」（[图1]–[图2]）") || !strings.Contains(draft.Prompt, "青绿色短发") ||
+			!strings.Contains(draft.Prompt, "[图1] 对应附件第 1 项（角色「云」· 正面）") ||
+			!strings.Contains(draft.Prompt, "[图2] 对应附件第 2 项（角色「云」· 侧面）") ||
+			!strings.Contains(draft.Prompt, "- 「云」（[图1]–[图2]）：青绿色短发") {
 			t.Fatalf("expanded draft: %+v", draft)
 		}
 		compiled, err := creativecanvas.CompileGenerationPromptInTx(ctx, tx, input)
@@ -264,5 +283,177 @@ func TestCharacterCanvasAndGeneration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
 
+func TestCharacterPromptCompilationMetadataViewsAndNoAliases(t *testing.T) {
+	db, scope, _ := setup(t)
+	ctx := t.Context()
+	if _, err := db.Exec(`INSERT INTO creative_blobs(id,account_id,storage_driver,object_key,object_version,sha256,byte_size,mime,state,verified_at)
+		VALUES('char-prompt-png','canvas-a','local','test-char-prompt','v1','sha256-'||repeat('2',64),50,'image/png','ready',clock_timestamp())`); err != nil {
+		t.Fatal(err)
+	}
+	var images []string
+	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		for range 2 {
+			r, err := creativecontent.WriteMediaAndRetain(ctx, tx, creativecontent.Draft{Kind: "image"},
+				[]creativecontent.ObjectBinding{{Role: "original", BlobID: "char-prompt-png"}},
+				func(r creativecontent.Revision) error {
+					_, err := creativelibrary.SaveRevisionInTx(ctx, tx, r, creativelibrary.ImportTarget{Title: "设定图"})
+					return err
+				})
+			if err != nil {
+				return err
+			}
+			images = append(images, r.ID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := creativecontent.CharacterPayload{
+		Name:       "桑多涅",
+		Aliases:    []string{"木偶", "Sandrone"},
+		Variant:    "常服",
+		Origin:     "derivative",
+		IP:         &creativecontent.CharacterIP{Name: "原神"},
+		Work:       "提瓦特篇",
+		Appearance: "浅金短发，浅蓝眼瞳，机械护手。",
+		Sources:    []creativecontent.CharacterSource{},
+		Views: []creativecontent.CharacterView{
+			{ContentRevisionID: images[0], View: "turnaround"},
+			{ContentRevisionID: images[1], View: "face", Note: "瞳色与耳饰细节"},
+		},
+	}
+	assetReceipt, err := creativelibrary.CreateCharacter(ctx, scope, command(t, creativelibrary.CreateCharacterInput{Character: payload}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved creativelibrary.AssetResult
+	if err := json.Unmarshal(assetReceipt.Outcome.Response, &saved); err != nil {
+		t.Fatal(err)
+	}
+
+	p := project(t, scope)
+	charNodeID, targetID := "cwnode_"+uuid.NewString(), "cwnode_"+uuid.NewString()
+	graph(t, scope, p.CanvasID,
+		creativecanvas.Action{Type: "add_node", NodeID: charNodeID, TypeKey: "core.character", Asset: &creativelibrary.AssetReference{ID: saved.ID, Revision: saved.Revision, ContentRevisionID: saved.ContentRevisionID}},
+		creativecanvas.Action{Type: "add_node", NodeID: targetID, TypeKey: "core.image", X: 400},
+		creativecanvas.Action{Type: "connect_reference", SourceNodeID: charNodeID, TargetNodeID: targetID, SourcePort: "output", TargetPort: "reference", Role: "reference"},
+	)
+
+	c, err := creativecanvas.GetCanvas(ctx, scope, p.CanvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creativecanvas.SaveNodePrompt(ctx, scope, command(t, creativecanvas.SavePromptInput{
+		CanvasID: p.CanvasID, NodeID: targetID, ExpectedTopologyRevision: c.TopologyRevision,
+		ReadSet: creativecanvas.ReadSetFor(c), ActionKey: creativecanvas.GenerationAction,
+		Text: "@[" + charNodeID + "] 站在工坊窗边", ModelKey: "test-image", Parameters: json.RawMessage(`{}`),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err = creativecanvas.GetCanvas(ctx, scope, p.CanvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target creativecanvas.Node
+	for _, n := range c.Nodes {
+		if n.ID == targetID {
+			target = n
+			break
+		}
+	}
+	in := creativecanvas.RequestExecutionInput{
+		CanvasID: c.ID, NodeID: target.ID, DraftRevision: target.Prompt.Revision,
+	}
+	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		draft, err := creativecanvas.GenerationDraftInTx(ctx, tx, in)
+		if err != nil {
+			return err
+		}
+		compiled, err := creativecanvas.CompileGenerationPromptInTx(ctx, tx, in)
+		if err != nil {
+			return err
+		}
+		if compiled.Text != draft.Prompt {
+			t.Fatalf("compiled mismatch:\ndraft:    %s\ncompiled: %s", draft.Prompt, compiled.Text)
+		}
+		if !strings.HasPrefix(draft.Prompt, "「桑多涅」（[图1]–[图2]） 站在工坊窗边") {
+			t.Fatalf("inline mention changed: %s", draft.Prompt)
+		}
+		for _, want := range []string{
+			"[图1] 对应附件第 1 项（角色「桑多涅」· 设定图（多视角同框））",
+			"[图2] 对应附件第 2 项（角色「桑多涅」· 脸部特写：瞳色与耳饰细节）",
+			"- 「桑多涅」（[图1]–[图2]；IP：原神 / 作品：提瓦特篇 / 版本：常服）：浅金短发，浅蓝眼瞳，机械护手。",
+		} {
+			if !strings.Contains(draft.Prompt, want) {
+				t.Fatalf("missing %q in prompt:\n%s", want, draft.Prompt)
+			}
+		}
+		for _, alias := range []string{"木偶", "Sandrone"} {
+			if strings.Contains(draft.Prompt, alias) || strings.Contains(compiled.Text, alias) {
+				t.Fatalf("alias %q leaked into generation prompt:\n%s", alias, draft.Prompt)
+			}
+		}
+		// GenerationCharacter JSON shape must remain snapshot-compatible (exported fields only).
+		rawChar, err := json.Marshal(draft.Characters[0])
+		if err != nil {
+			return err
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(rawChar, &fields); err != nil {
+			return err
+		}
+		if len(fields) != 5 {
+			t.Fatalf("unexpected exported JSON fields on GenerationCharacter: %s", string(rawChar))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCharacterNodeDefinitionMaximize(t *testing.T) {
+	var found bool
+	for _, d := range creativecanvas.NodeDefinitions() {
+		if d.TypeKey != "core.character" {
+			continue
+		}
+		found = true
+		if !d.Maximize {
+			t.Fatalf("core.character NodeDefinition.Maximize = false, want true")
+		}
+		if !slices.Contains(d.Actions, "maximize") {
+			t.Fatalf("core.character NodeDefinition.Actions missing maximize: %v", d.Actions)
+		}
+	}
+	if !found {
+		t.Fatal("core.character missing from NodeDefinitions()")
+	}
+
+	raw, err := json.Marshal(creativecanvas.Node{
+		ID:                "cwnode_character_cap",
+		TypeKey:           "core.character",
+		TypeVersion:       1,
+		Config:            json.RawMessage(`{}`),
+		PlacementRevision: 1,
+		DataRevision:      1,
+		StatusRevision:    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view struct {
+		Capabilities struct {
+			Actions []string `json:"actions"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(view.Capabilities.Actions, "maximize") {
+		t.Fatalf("marshaled core.character capabilities.actions missing maximize: %v", view.Capabilities.Actions)
+	}
 }

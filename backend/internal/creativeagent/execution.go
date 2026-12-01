@@ -69,20 +69,7 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 			// The inputs this request carries are delivered with the same
 			// commit: a request refused before it goes out leaves them unread.
 			Admit: func(tx store.TxAccountScope) error {
-				consent, err := s.admitDispatchConsentInTx(ctx, tx, held, runtime.revisions)
-				if err != nil {
-					return err
-				}
-				// Bound with library results while library search was open,
-				// and closed before this commit: those results must not go.
-				if runtime.carriesLibrary() && !libraryOpen(consent, true) {
-					return ErrLibraryClosed
-				}
-				if err := markInputsDeliveredInTx(ctx, tx, held.RunID, runtime.delivery()); err != nil {
-					return err
-				}
-				step, _ := current.get()
-				return markNoticesDeliveredInTx(ctx, tx, step, runtime.carriedNotices())
+				return execution.admitDispatchInTx(ctx, tx)
 			},
 		},
 		// Streamed so the photographer sees the answer form; the framework still
@@ -141,6 +128,42 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 		return nil, err
 	}
 	return execution, nil
+}
+
+// admitDispatchInTx is the production gateway dispatch admission callback
+// wired into llmgateway.ModelSession.Admit. It rechecks run lease, consent,
+// bound revisions, library-open state for carried library material, and active
+// status of any bound compaction checkpoints under the consent FOR SHARE lock.
+func (e *runExecution) admitDispatchInTx(ctx context.Context, tx store.TxAccountScope) error {
+	h := e.runtime
+	consent, err := h.service.admitDispatchConsentInTx(ctx, tx, h.held, slices.Concat(h.revisions, h.boundRevisions()))
+	if err != nil {
+		return err
+	}
+	// Bound with library results/arguments while library search was open,
+	// and closed before this commit: those results must not go.
+	if h.carriesLibrary() && !libraryOpen(consent, true) {
+		return ErrLibraryClosed
+	}
+	// Recheck any compaction checkpoint bound into this request: if it was
+	// retired between bindMessages and dispatch, refuse dispatch cleanly.
+	for _, cid := range h.boundCompactions() {
+		active, err := tx.Exists(ctx, "creative_agent_compactions", "id=$2 AND invalidated_at IS NULL", cid)
+		if err != nil {
+			return err
+		}
+		if !active {
+			if !libraryOpen(consent, true) {
+				return ErrLibraryClosed
+			}
+			return ErrRunState
+		}
+	}
+	if err := markInputsDeliveredInTx(ctx, tx, h.held.RunID, h.delivery()); err != nil {
+		return err
+	}
+	step, _ := h.current.get()
+	return markNoticesDeliveredInTx(ctx, tx, step, h.carriedNotices())
 }
 
 // The Gateway calls this inside its consumer transaction. Losing execution

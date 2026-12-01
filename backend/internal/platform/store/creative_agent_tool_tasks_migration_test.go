@@ -40,9 +40,10 @@ func dueAt(t *testing.T, db *sql.DB, n string) sql.NullTime {
 	return due
 }
 
-// rollbackAgentToolTasks undoes 0085.
+// rollbackAgentToolTasks undoes 0086 and then 0085.
 func rollbackAgentToolTasks(t *testing.T, url string) {
 	t.Helper()
+	rollbackCharacterUndoHold(t, url)
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal("rollback creative-agent-tool-tasks", err)
 	}
@@ -147,6 +148,7 @@ VALUES('ccrn_00000000-0000-4000-8000-0000000000b1','acct','c','canvas','m','cons
 		t.Fatal("finished task marked due")
 	}
 
+	rollbackCharacterUndoHold(t, url)
 	if err := store.MigrateDownOneForTest(url); err == nil || !strings.Contains(err.Error(), "agent tool tasks exist") {
 		t.Fatalf("lossy rollback accepted: %v", err)
 	}

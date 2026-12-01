@@ -173,7 +173,13 @@ func compatibleJournal(saved, current []checkpointStep) bool {
 		if old.State == now.State && old.OutputHash == now.OutputHash {
 			continue
 		}
-		if old.Kind != "tool" || old.State != "prepared" || (now.State != "succeeded" && now.State != "failed") || now.OutputHash == "" {
+		if old.Kind != "tool" || old.State != "prepared" {
+			return false
+		}
+		if now.State == "prepared" {
+			continue
+		}
+		if (now.State != "succeeded" && now.State != "failed") || now.OutputHash == "" {
 			return false
 		}
 	}
@@ -246,7 +252,7 @@ func (c *runCheckpoint) Get(ctx context.Context, key string) ([]byte, bool, erro
 		// Every saved tool result must still have its complete context bytes. These
 		// are controlled B2 outputs; arbitrary opaque payload strings are not roots.
 		for _, step := range current {
-			if step.Kind != "tool" || step.OutputHash == "" {
+			if step.Kind != "tool" || step.State == "prepared" || step.OutputHash == "" {
 				continue
 			}
 			var itemPayload []byte

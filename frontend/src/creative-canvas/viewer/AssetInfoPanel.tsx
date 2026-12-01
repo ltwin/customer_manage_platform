@@ -21,6 +21,8 @@ export default function AssetInfoPanel({
   catalog,
   organization,
   blocked,
+  characterSlideIndex = 0,
+  onSelectCharacterSlide,
   onRate,
   onPlace,
   onEditCharacter,
@@ -30,6 +32,8 @@ export default function AssetInfoPanel({
   catalog: LibraryCatalog | null
   organization: ReturnType<typeof useOrganization>
   blocked: boolean
+  characterSlideIndex?: number
+  onSelectCharacterSlide?: (index: number) => void
   onRate: (rating: number | null) => void
   onPlace?: () => void
   onEditCharacter?: () => void
@@ -123,26 +127,55 @@ export default function AssetInfoPanel({
             <section className="v-sec">
               <header>参考图</header>
               <div className="v-character-views">
-                {character.views.map((view, index) => (
-                  <figure key={view.content_revision_id}>
-                    <CharacterImage id={view.content_revision_id} label={characterViewLabel(view.view)} />
-                    <figcaption>
-                      {characterViewLabel(view.view)}{index === 0 ? ' · 封面' : ''}
-                      {view.note && <div>{view.note}</div>}
-                    </figcaption>
-                  </figure>
-                ))}
+                {character.views.map((view, index) => {
+                  const caption = `${characterViewLabel(view.view)}${index === 0 ? ' · 封面' : ''}`
+                  return (
+                    <figure key={`${view.content_revision_id}:${index}`}>
+                      <button
+                        type="button"
+                        className="v-character-thumb"
+                        aria-label={`查看参考图：${caption}`}
+                        aria-pressed={characterSlideIndex === index}
+                        onClick={() => onSelectCharacterSlide?.(index)}
+                      >
+                        <CharacterImage
+                          id={view.content_revision_id}
+                          label={characterViewLabel(view.view)}
+                        />
+                      </button>
+                      <figcaption>
+                        {caption}
+                        {view.note && <div>{view.note}</div>}
+                      </figcaption>
+                    </figure>
+                  )
+                })}
               </div>
             </section>
             {!!character.sources.length && (
               <section className="v-sec">
                 <header>原始素材</header>
                 <div className="v-character-views">
-                  {character.sources.map((source, index) => (
-                    <figure key={`${source.content_revision_id}:${index}`}>
-                      <CharacterImage id={source.content_revision_id} label={`原始素材 ${index + 1}`} />
-                    </figure>
-                  ))}
+                  {character.sources.map((source, index) => {
+                    const slideIdx = character.views.length + index
+                    return (
+                      <figure key={`${source.content_revision_id}:${index}`}>
+                        <button
+                          type="button"
+                          className="v-character-thumb"
+                          aria-label={`查看原始素材 ${index + 1}`}
+                          aria-pressed={characterSlideIndex === slideIdx}
+                          onClick={() => onSelectCharacterSlide?.(slideIdx)}
+                        >
+                          <CharacterImage
+                            id={source.content_revision_id}
+                            label={`原始素材 ${index + 1}`}
+                          />
+                        </button>
+                        <figcaption>原始素材 {index + 1}</figcaption>
+                      </figure>
+                    )
+                  })}
                 </div>
               </section>
             )}

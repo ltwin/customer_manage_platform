@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import * as api from '../editor/api.ts'
 import { errorMessage } from '../editor/queue.ts'
+import { characterOf, characterViewerSlides } from '../assets/character.ts'
 import { useActions } from '../assets/useActions.ts'
 import { useOrganization } from '../assets/useOrganization.tsx'
 import type { LibraryCatalog } from '../assets/useLibrary.ts'
@@ -92,6 +93,34 @@ export default function AssetViewer({
     override && BigInt(override.revision) >= BigInt(full.revision)
       ? override
       : full
+  const character =
+    asset.kind === 'character' ? characterOf(asset.content) : undefined
+  const slides = characterViewerSlides(character)
+  const [charSlide, setCharSlide] = useState<{
+    assetId: string
+    index: number
+  }>({ assetId: '', index: 0 })
+  const slideIndex =
+    slides.length > 0 && charSlide.assetId === asset.id
+      ? Math.max(0, Math.min(slides.length - 1, charSlide.index))
+      : 0
+  const activeSlide = slides[slideIndex]
+  const hasGallery = slides.length > 1
+  const canStepPrev = (hasGallery && slideIndex > 0) || index > 0
+  const canStepNext =
+    (hasGallery && slideIndex < slides.length - 1) || index < items.length - 1
+  const countLabel =
+    hasGallery && activeSlide
+      ? items.length === 1
+        ? `${slideIndex + 1} / ${slides.length} · ${activeSlide.label}`
+        : `${index + 1} / ${items.length} · 图 ${slideIndex + 1} / ${slides.length}（${activeSlide.label}）`
+      : undefined
+  const prevLabel =
+    hasGallery && (slideIndex > 0 || items.length === 1) ? '上一张' : undefined
+  const nextLabel =
+    hasGallery && (slideIndex < slides.length - 1 || items.length === 1)
+      ? '下一张'
+      : undefined
   const locked = actions.blocked
   const editingBlocked = blocked || locked || !loaded?.asset || !!loaded.error
   return (
@@ -99,6 +128,12 @@ export default function AssetViewer({
       item={asset}
       index={index}
       count={items.length}
+      characterSlide={activeSlide}
+      canPrev={canStepPrev}
+      canNext={canStepNext}
+      countLabel={countLabel}
+      prevLabel={prevLabel}
+      nextLabel={nextLabel}
       blocked={locked}
       loading={!loaded}
       error={loaded?.error ?? ''}
@@ -110,8 +145,19 @@ export default function AssetViewer({
         })
       }
       onStep={(delta) => {
-        if (!locked)
-          setIndex((i) => Math.max(0, Math.min(items.length - 1, i + delta)))
+        if (locked) return
+        if (hasGallery) {
+          const nextSlide = slideIndex + delta
+          if (nextSlide >= 0 && nextSlide < slides.length) {
+            setCharSlide({ assetId: asset.id, index: nextSlide })
+            return
+          }
+        }
+        const nextAsset = Math.max(0, Math.min(items.length - 1, index + delta))
+        if (nextAsset !== index) {
+          setIndex(nextAsset)
+          setCharSlide({ assetId: items[nextAsset]!.id, index: 0 })
+        }
       }}
       onClose={() => {
         if (!actions.isBlocked()) onClose()
@@ -126,6 +172,10 @@ export default function AssetViewer({
           catalog={catalog}
           organization={organization}
           blocked={editingBlocked}
+          characterSlideIndex={slideIndex}
+          onSelectCharacterSlide={(next) =>
+            setCharSlide({ assetId: asset.id, index: next })
+          }
           onRate={(value) => actions.rate([asset], value)}
           onPlace={
             onPlace

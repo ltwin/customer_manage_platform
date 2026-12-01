@@ -91,7 +91,7 @@
   - `character_ip`：参数先按「IP 归一」解析。解析成内置 `key` K 时，命中「投影的 key 等于 K」**或**「投影里规范化后的 IP 名等于 K 的显示名或任一别名」——后一条让目录后来收录的自建 IP 不用重建投影也能筛到旧卡。解析不到目录时，按规范化后的 IP 名相等匹配。
   - `character_work`：参数规范化后，如果给了 `character_ip` 且解析到内置 IP，再按该 IP 的作品别名解析成作品名；没给 `character_ip` 时，在全部内置 IP 的作品名和别名里找，唯一命中就解析，命中多部作品时返回 400 `validation_failed`，`details.candidates` 列出候选 `{ip, work}`。最后与投影里规范化后的作品名比较，同样兼容目录收录前写入的旧值。
   - 匹配用的值从当前版本载荷派生，存进资产的搜索投影（`creative_asset_search`，与资产 `revision` 同步更新），不扫载荷。
-  - 资产列表的每个角色卡项附只读要点 `character: {name, variant?, ip?, work?, view_count}`，界面用它在标题下面显示「IP · 作品 · 版本说明」。
+  - 资产列表与资产读取的每个角色卡项附只读要点 `character: {name, aliases?, variant?, ip?, work?, view_count}`（OpenAPI `CreativeCharacterBrief`），界面用它在标题下面显示「IP · 作品 · 版本说明」，列表/搜索摘要亦可借可选 `aliases` 识别别名与代号。
 - **搜索**：资产搜索索引收录 `name`、`aliases`、`variant`、`ip.name`（内置 IP 再加目录别名）、`work`（内置作品再加作品别名）、`appearance`。
 - **读取**：资产读取返回当前版本的完整载荷；旧版本按内容修订读取（`GET /creative/content-revisions/{id}`），受 `RequireUsable` 与 `LiveOwnerCondition` 约束。资产库首版不提供版本历史界面。
 - **GC**：
@@ -110,7 +110,7 @@
 - 历史基线迁移（`0082_creative_character_cards`，已合入）建立了两处 kind CHECK、`role` CHECK 和 `creative_asset_search` 的 IP/作品列与索引。本次增量迁移为 `0086_creative_character_undo_hold`（扩展 `creative_revision_holds.reason` CHECK 加入 `'undo'`；回滚时如存在 `reason = 'undo'` 行则拒绝，前向修复）。
 - 视角 `turnaround` 是兼容扩展（`schema_version` 不变）：旧数据不受影响；回退时应优先保留解码读兼容（不能靠仅将当前卡追加为 `other` 来改写仍被画布节点持有的历史版本）。
 - 演进：载荷靠 `schema_version` 演进。以后的导入可以加 `imported_from` 之类字段，3D 表示可以加模型引用，都在对应立项时定义。
-- OpenAPI（本次增量）：`CreativeCharacterView.view` 枚举加 `turnaround`，运行 `make generate` 提交 Go/TS 生成物（其余 `CreativeCharacterPayload`、`character` kind 枚举已在 `character-cards` 合入基线）。
+- OpenAPI（本次增量）：`CreativeCharacterView.view` 枚举加 `turnaround`，`CreativeCharacterBrief` 增加可选 `aliases`（最多 10 项字符串数组），运行 `make generate` 提交 Go/TS 生成物（其余 `CreativeCharacterPayload`、`character` kind 枚举已在 `character-cards` 合入基线）。
 
 ### 表达与样例
 ```json
@@ -181,7 +181,8 @@
 | `aliases` | string[] | 否 | 保持原值 | 传入时整体替换 `aliases`；传 `[]` 清空 |
 | `variant` | string | 否 | 保持原值 | 传 `""` 清空 |
 | `origin` | string | 否 | 保持原值 | `"original"`、`"derivative"`，传 `""` 清空 |
-| `ip` | object \| null | 否 | 保持原值 | `{name, key?}` 替换；传 `null` 清空（若旧载荷有 `work` 且未同时传 `work: ""` 则校验失败） |
+| `ip` | object | 否 | 保持原值 | `{name, key?}` 替换（不可与 `clear_ip: true` 同时传入；不接受 `null`） |
+| `clear_ip` | boolean | 否 | 保持原值 | 传 `true` 清空所属 IP（不可与 `ip` 同时传入，否则返回 `fields: ["clear_ip", "ip"]`；若旧载荷有 `work` 且未同时传 `work: ""` 则校验失败）；传 `false` 不算变更字段 |
 | `work` | string | 否 | 保持原值 | 传 `""` 清空；合并后有 `work` 无 `ip` 时校验失败 |
 | `attribution` | string | 否 | 保持原值 | 传 `""` 清空 |
 | `source_urls` | string[] | 否 | 保持原值 | 传入时整体替换；传 `[]` 清空 |
@@ -216,7 +217,7 @@ IP 与作品按归一后的值返回（例如传 `{"name": "Genshin"}` 返回 `{
 
 | 错误 | 触发条件 | 附带字段 | 助手处理 |
 |---|---|---|---|
-| 参数不合法 | 字段缺失或越界、补丁未传任何变更字段、`views` 为空或超过 4 张、图片重复、没有 `ip` 却带 `work`、`ip.key` 不在目录、`aliases` 重复、`source_urls` 协议不对、带了未列出的字段 | `fields`：出错的字段路径 | 修正后重试 |
+| 参数不合法 | 字段缺失或越界、补丁未传任何变更字段、`clear_ip: true` 与 `ip` 同时传入、对非空字段传 `null`、`views` 为空或超过 4 张、图片重复、没有 `ip` 却带 `work`、`ip.key` 不在目录、`aliases` 重复、`source_urls` 协议不对、带了未列出的字段 | `fields`：出错的字段路径 | 修正后重试 |
 | 图片不可用 | 某张图不属于本账号、不是图片、未就绪，或不能用作生成参考（`views` 内）/ 不可展示（`sources` 内） | `content_revision_ids` | 换图；仅已就绪可展示但不适合生成的图可从 `views` 挪到 `sources`，并告诉创作者 |
 | 角色卡在回收站里 | `revise_character` 的资产在回收站 | — | 告诉创作者先恢复 |
 | 角色卡已更新 | `revise_character` 的 `expected_revision` 与当前不符 | — | 重新 `search_assets` 获取最新 `revision` 与 `content_revision_id` 并按需 `read_asset`，再改；**不自动重试**（不复用 `manage_library` 的冲突重试） |
@@ -232,7 +233,7 @@ IP 与作品按归一后的值返回（例如传 `{"name": "Genshin"}` 返回 `{
 - **工具说明**（`Info()`）要点（面向模型的工具说明与错误文案按 `creativeagent` 守卫规则统一称「创作者」）：
   - 建卡前看过图才标具体视角；没看过（模型不能看图或没附图）标 `other`，并提醒创作者在卡上核对。
   - 外貌描述只写看得到或创作者给出的稳定特征，不编造。
-  - 改卡先用 `search_assets` 拿 `asset_id`、`revision` 和 `content_revision_id`，按需 `read_asset` 查看需要改的字段；`revise_character` 只需传要修改的字段，未传字段原样保留（清空可选字段传 `""` / `[]` / `ip: null`）。
+  - 改卡先用 `search_assets` 拿 `asset_id`、`revision` 和 `content_revision_id`，按需 `read_asset` 查看需要改的字段；`revise_character` 只需传要修改的字段，未传字段原样保留（清空可选字段传 `""` / `[]`，清空 IP 传 `clear_ip: true`）。
   - 建卡、改卡后不再问「要不要保存」；告诉创作者卡片上可以编辑或撤回。
   - 资产库已有同名角色卡时，先说明并问是新建还是给它存新版本（只是提问，不是工具限制）。
 - **对话卡片**：前端仅在步骤状态为 `succeeded` 且步骤详情 JSON 含有效 `asset_id` 与 `character`（非 `unknown` 摘要）时渲染卡片，展示当时写入的不可变摘要（封面、标题、IP · 作品 · 版本说明、参考图缩略图与视角），并按 `asset_id` 读取当前资产状态决定按钮行为：
@@ -401,3 +402,58 @@ IP 与作品按归一后的值返回（例如传 `{"name": "Genshin"}` 返回 `{
 
 ### 兼容与变更
 首次定义，新增两个工具，不改 `search_web`、`read_webpage`。Firecrawl 用同一个 API key，多了图片搜索的计费。外部助手的工具目录不变。
+
+## data: MODIFY 角色卡节点
+
+### 用途与存储角色
+- **用途**：画布上的角色卡。作为生成节点的参考，生成时展开（`patterns: 角色卡展开为生成参考`）。
+- **存储**：沿用 `creative_nodes`。节点类型 `core.character` 在 `backend/internal/creativecanvas/definitions.go` 注册（`creative_nodes.type_key` 没有数据库约束），不需要迁移。
+- **角色**：节点的 `content_revision_id` 是它使用的角色卡版本，是 GC 持有方（节点已在 `LiveOwnerCondition` 里）。
+- **所有权**：画布命令层。
+
+### 结构与身份
+- 定义：`{TypeKey: "core.character", SchemaVersion: 1, CreationSupported: false, EditableFields: ["title", "intent", "placement"], Ports: ["output"], Actions: ["move", "resize", "rename", "duplicate", "remove", "reference", "maximize", "update_character"], PromptMode: "unavailable", Maximize: true}`。不能生成、不能在节点上直接改内容、不能「存入资产库」（它本来就来自资产库），支持通过双击节点主体、悬浮工具条展开按钮、右键「查看角色卡」或 `Space` / `Enter` 打开只读快照查看浮窗（展示节点当前固定版本的全部参考图、原始素材、外貌描述与身份信息；资产未删且非只读时可跳转编辑角色卡，存在新版本时可就地更新节点版本）。
+- 内容：一个 `kind = character` 的内容修订。
+- 节点视图附加只读字段 `character`：
+
+| 字段 | 类型 | 出现条件 | 说明 |
+|---|---|---|---|
+| `character.name` | string | 总是 | 节点版本的角色名 |
+| `character.cover_revision_id` | string | 总是 | `views[0]` 的图片修订，用来显示封面 |
+| `character.view_count` | integer | 总是 | 参考图张数，用于提示「将展开为 N 张参考图」 |
+| `character.asset_id` | string | 有对应资产时 | 同一 `content_id`、不在回收站的角色卡资产 |
+| `character.latest_revision_id` | string | 资产的当前版本与节点不同时 | 有新版本 |
+
+### 访问模式与保证
+- **建节点**：
+  - 从资产库放入、拖入、「选参考」：`add_node` 带角色卡资产，内容为资产的当前版本。「选参考」时照常连到目标生成节点的 `reference` 端口。前端乐观投影（`outbox.ts`）与服务端保持同一 `prompt_mode = "unavailable"` 与 `maximize` 能力，拖入瞬间不弹出生成提示词面板。
+  - 助手：`edit_canvas` 的 `add_node` 接受角色卡资产（`api: 助手读取与使用角色卡`）。
+  - 画布的「放入」「填充」不接受角色卡（填充是替换媒体内容，不适用）。
+- **连线**：只能作为参考连到生成节点（`target_port = reference`）。连到非生成节点、作为 `data` 输入时，画布命令以现有的连线校验错误拒绝。
+- **更新到新版本**：动作 `update_character` 把节点内容换成 `latest_revision_id`，产生节点版本，可撤销；与当前相同时不产生版本。
+- **新版本提示**：读画布时按节点内容所属的 `content_id` 查资产，规则见上表；查询按画布里的角色卡节点批量进行，不逐个查。
+
+### 生命周期与演进
+- 删除节点即解除持有。角色卡资产进回收站或彻底删除，不影响节点已持有的版本，节点照常可以查看快照和生成，只是不再有 `asset_id` 和新版本提示。
+- 新节点类型，没有存量，不需要回填。
+
+## patterns: MODIFY 角色卡展开为生成参考
+
+- **约定**：角色卡在生成参考里**先展开、再做任何检查**。`creativecanvas` 提供一个带事务的展开步骤，接在 `orderedGenerationRefs`（纯图计算）之后，被三处共用：路由预检读草稿（`GenerationDraftInTx`，由 `creativegeneration` 的 `prepareImage` 调用）、锁内受理（`generation.go` 中逐项核对参考的那段）、提示词编译（`CompileGenerationPromptInTx`）。三处拿到的有序图片和编译后的提示词完全相同，锁内受理照常逐项比对。规则：
+  1. 参考来源的内容修订是 `kind = character` 时，在排序中的位置不变，替换成它的 `views`，按 `views` 的顺序依次排列，每张的 `role` 取原连线的 `role`。读集仍记原来的角色卡节点。
+  2. 展开后的图片按现有规则编号 `[图1]`、`[图2]`…，并在「参考编号说明」中为角色卡展开出的每张图片附带角色名、中文视角标签（`front` 正面、`three_quarter` 四分之三侧、`side` 侧面、`back` 背面、`face` 脸部特写、`full_body` 全身、`detail` 细节、`turnaround` 设定图（多视角同框）、`other` 参考图）以及可选 `note`：
+     - 无 `note`：`[图N] 对应附件第 N 项（角色「<name>」· <视角>）`
+     - 有 `note`：`[图N] 对应附件第 N 项（角色「<name>」· <视角>：<note>）`
+     - 非角色卡参考项格式保持不变（`[图N] 对应附件第 N 项`）。
+  3. 提示词中的 `@[角色卡节点 ID]` 编译成 `「<name>」（[图a]–[图b]）`，只有一张图时为 `「<name>」（[图a]）`。
+  4. 只要参考里有角色卡，提示词末尾就追加下面这段（提示词里没有 `@` 时也追加），每个角色卡一行，按首次出现的顺序，并按 `ip` / `work` / `variant` 的非空项补充角色身份元信息（三者均为空时省略分号后片段；**`aliases` 绝不写入媒体生成提示词**，防止组织代号或外号被生图模型按字面含义误画）：
+     ```
+     角色设定：
+     - 「<name>」（[图a]–[图b]；IP：<ip.name> / 作品：<work> / 版本：<variant>）：<appearance>
+     ```
+  5. 参考张数、单张大小、提示词长度仍由实际路由的策略判断（预检时）。展开后超限时拒绝，不丢图、不截断；错误详情给出上限、展开后的总数和每张角色卡贡献的张数。
+  6. 展开出的每张图片照常经生成参考检查；某张不可用时拒绝，错误详情指出是哪张角色卡的哪张图。
+  7. **持有与溯源**：执行的输入关系（`creative_execution_refs`，`direction = input`）按发送顺序写展开后的图片（role 取连线的 role），另外每个角色卡版本写一行 `role = character`。`role = character` 的行不发给模型，派发前的图片复核和衍生权利计算跳过它（图片已经逐张在列）；发布结果时和其他输入关系一起复制到结果版本的输入关系（`creative_node_version_input_refs`）。这样执行期间由执行记录持有、之后由结果版本持有，GC 不会回收被结果引用的角色卡版本。现有「输入最多 50 项」的上限只算发给模型的图片，`role = character` 的行另计，最多 8 行。
+  8. 溯源快照加 `characters: [{node_id, content_id, content_revision_id, name, images: [a, b]}]`，用于界面显示「用了哪张角色卡的哪个版本、对应第几张到第几张图」；持有靠第 7 条的关系行，不靠快照。
+- **为什么**：摄影师和助手只需要连一个节点；展开集中在一处，预检、受理、编译不会各算一套。拒绝而不截断，是因为悄悄少几张参考图会让一致性下降，又看不出原因；每张展开图标明中文视角与 `note`、角色设定行附带 `ip`/`work`/`variant` 而排除 `aliases`，可同时提升多图生图模型的视角理解与避免代号字面污染。
+- **例子**：生成节点连了角色卡「芙宁娜」（`ip: 原神`、`variant: 常服`，2 张参考图：`turnaround`、`face` 带 `note: 异色瞳特写`）和一张图片「场景参考」，提示词「@[n_char] 站在 @[n_bg] 的台阶上」→ 发送的图片依次为芙宁娜的 2 张和场景参考，编译为「「芙宁娜」（[图1]–[图2]）站在 [图3] 的台阶上\n\n参考编号说明：[图1] 对应附件第 1 项（角色「芙宁娜」· 设定图（多视角同框））；[图2] 对应附件第 2 项（角色「芙宁娜」· 脸部特写：异色瞳特写）；[图3] 对应附件第 3 项\n\n角色设定：\n- 「芙宁娜」（[图1]–[图2]；IP：原神 / 版本：常服）：白发及肩……」。执行输入关系 4 行：3 张图片加 1 行 `role = character`。

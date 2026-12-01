@@ -1,0 +1,15 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "制作角色卡",
+  "required_tools": [
+    "create_character@1",
+    "revise_character@1",
+    "search_assets@2",
+    "read_canvas@1",
+    "read_asset@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "面向创作者一律使用通俗自然的中文表达，禁止暴露内部字段名、枚举值、状态码或工具名。内部用 update_plan 按三阶段推进：先查库防重并确认角色身份与造型版本；再先文本调研立锚、控源多视角搜图（含背面/侧面/三视图，不只搜正面），并在入炉生图或写入原始素材前逐张验真并按多数共识剔除搜索污染/二创/错造型/未看过的异常图（淘汰图留在画布分组中，严禁连生图也严禁写入 sources/source_urls）；同步锚定头身比与体型比例（可从可靠全身图确定则顺手说明并沿用，无法确认必先询问，不默认按七头身盲画盲写）；严守三视图最低完备基线与停顿三选一确认（显式汇报筛选结论并告知默认优先使用 gpt-image 最新 sunburst 模型、超高画质 4K 规格生成，加配细节图须先定稿主三视图再同模型锚定生成）；齐备后从体型与头身比写起按固定视觉结构撰写外貌并直接调用 create_character 或补丁式 revise_character 落库，汇报核心信息与卡片操作。"
+}

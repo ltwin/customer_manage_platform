@@ -80,15 +80,19 @@
 ### 职责与边界
 - 角色卡是资产库的一种资产（`kind = character`），做法同模型资产、材质资产：资产行 + 一份只属于资产库的 `character` 内容 + `creative_content_revision_refs` 持有其中的图片。与材质资产不同，角色卡可以追加修订，资产行指向当前版本。
 - `backend/internal/creativecontent`：`character` 内容种类、写入口 `WriteCharacterAndRetain`（校验载荷、复核图片、写修订和持有关系，同一事务）。
-- `backend/internal/creativelibrary`：新建角色卡、存新版本、标题跟随角色名与版本说明、搜索索引；内置角色 IP 目录（随代码发布的静态数据）、IP 匹配与联想。按修订存入的通用入口（`SaveRevisionInTx`、`CreateFromRevisionInTx`）不接受 `character`。
-- `backend/internal/creativecanvas`：节点类型 `core.character`、新版本提示、生成受理时展开（`patterns: 角色卡展开为生成参考`）。
-- `backend/internal/creativeagent`：角色卡的读取和放置只经上述领域入口，不直接写表；首版助手不写角色卡。
-- 不职责：不做版权或授权限制，来源字段只是备注，服务端不核实；不判断图片里是不是真人；不提供导出、导入、发布、跨账号读取。
-- 依赖方向不变：`httpapi` → `creativelibrary` / `creativecanvas` / `creativeagent` → `creativecontent` → `platform/store`。
+- `backend/internal/creativelibrary`：新建角色卡（`CreateCharacter`）、全量存新版本（`SaveCharacterRevision`）、字段级补丁存新版本（`PatchCharacterRevision`，在资产行锁内基于完整当前载荷合并后复用同一写入路径，并在同事务为被替换的旧修订写入 30 天 `'undo'` 持有根）、资产彻底删除时清理对应 `'undo'` 持有根、标题跟随角色名与版本说明、搜索索引；内置角色 IP 目录（随代码发布的静态数据）、IP 匹配与联想。按修订存入的通用入口（`SaveRevisionInTx`、`CreateFromRevisionInTx`）不接受 `character`。
+- `backend/internal/creativecanvas`：节点类型 `core.character`、新版本提示、生成受理时展开（`patterns: 角色卡展开为生成参考`）；提供网页导入图片的回调式原子落画布入口 `PlaceWebImages`（不导入 `creativemedia`，由调用方传入仅依赖 `store.TxAccountScope` 与 `creativecontent.Revision` 的提交回调，在单次画布事务内走 `planChanges` / `persistGraph` / `creative_changes` 写入分组、图片节点、普通节点版本与历史修订根）。
+- `backend/internal/creativeagent`：角色卡的读取、新建、补丁改版和放置只经上述领域入口，不直接写表。内置助手的 `create_character`、`revise_character` 经资产库写入日志调用 `creativelibrary.CreateCharacter`、`PatchCharacterRevision`，写入 guard 在同一事务内复核有效同意的素材库开关；账号关闭素材库检索后，两个工具在普通历史和上下文压缩输入中同时屏蔽**返回值与调用参数**（且已有摘要失效）。`search_images`、`import_web_images` 为建卡找参考图（`api: 助手联网找参考图`），导图实际绑定的修订集合直接交由 dispatch 事务复查，不借用 `creative_message_content_refs` 长期持有候选图。外部助手（MCP）本次只读，不建卡。
+- `backend/internal/creativemedia`：网页图片导入（受限下载 + 按字节嗅探校验与对象准备 + 带默认权利声明与去查询串来源说明的事务提交），产出普通 `image` 内容。
+- 不职责：不做版权或授权限制，来源字段只是备注，服务端不核实，不得在未来导出中将来源备注解释为已核实的版权证明；网页导入的图与上传的图同等对待；不判断图片里是不是真人；不提供导出、导入、发布、跨账号读取。
+- 依赖方向（无循环依赖）：`httpapi` → `creativelibrary` / `creativecanvas` / `creativeagent` → `creativecontent` → `platform/store`；`creativemedia` → `creativecanvas`（既有单向依赖，`creativecanvas` **禁止**导入 `creativemedia`）；`creativeagent` → `creativelibrary`、`creativecanvas`、`creativemedia`、`platform/webfetch`。
 
 ### 关键数据流
-- 建卡：资产库或画布 → `POST /creative/assets/characters` → `creativelibrary` → `WriteCharacterAndRetain`（retain = 新资产行）→ 资产行、归类、搜索索引 → `library_revision` +1，经现有账号失效通道通知其他页面。
-- 存新版本：`POST /creative/assets/{id}/character-revisions` → 锁资产行 → 追加修订 → 资产改指 → 同上通知。
+- 建卡：资产库或画布 → `POST /creative/assets/characters` → `creativelibrary.CreateCharacter` → `WriteCharacterAndRetain`（retain = 新资产行）→ 资产行、归类、搜索索引 → `library_revision` +1，经现有账号失效通道通知其他页面。
+- 助手建卡：`create_character` → 资产库写入日志（单阶段计划 + 事务内同意复查）→ `creativelibrary.CreateCharacter` → 同上，回执附归一角色摘要。
+- 存新版本 / 助手改卡：网页 `POST /creative/assets/{id}/character-revisions` 走 `SaveCharacterRevision`；助手 `revise_character` 走资产库写入日志 → `PatchCharacterRevision` → 锁资产行 → 读完整当前载荷合并补丁 → 追加修订 → 资产改指 → 同事务写入旧修订 30 天 `'undo'` 持有根 → 同上通知。
+- 助手找图：`search_images`（Firecrawl 图片搜索，只返回链接）→ `import_web_images`（先核对冻结步骤回执 → 校验配额 → 事务外受限下载与准备 → `creativecanvas.PlaceWebImages` 单次画布事务内经回调提交图片内容并走 `planChanges`/`persistGraph` 写入分组、节点、版本与 `creative_changes`）→ 助手挑图建卡。
 
 ### 长期约束
-- 角色卡版本的载荷只含文字、本账号的图片修订 ID 和全局的内置目录 `key`（可导出不变量）。以后的分享、导入、市场都以「复制进本账号」实现，不跨账号共享修订或资产。
+- 角色卡版本的载荷只含文字、本账号的图片修订 ID 和全局的内置目录 `key`（可导出不变量）。IP 目录 `key` 是随代码发布的全局稳定标识，不含跨账号目录外键；以后的分享、导入、市场以「复制进本账号并重映射图片修订 ID」实现，不跨账号共享修订或资产。
+- 服务端下载网页图片只能连公网单播地址（80/443 端口、禁用代理与 URL 用户信息），每次连接（含重定向每跳）检查实际地址；不接受账号自选的下载器或代理。

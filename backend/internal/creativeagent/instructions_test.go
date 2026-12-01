@@ -1,26 +1,66 @@
 package creativeagent
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+type nopWebImageImporter struct{}
+
+func (nopWebImageImporter) PrepareWebImage(context.Context, store.AccountScope, string, string, string, creativemedia.WebImageAdmitFunc) (creativemedia.PreparedWebImage, error) {
+	return creativemedia.PreparedWebImage{}, nil
+}
+
+func (nopWebImageImporter) CommitWebImageInTx(context.Context, store.TxAccountScope, creativemedia.PreparedWebImage, creativecontent.RightsDeclarationInput, func(creativecontent.Revision) error) (creativecontent.Revision, error) {
+	return creativecontent.Revision{}, nil
+}
+
+func (nopWebImageImporter) AbortPreparedWebImage(context.Context, store.AccountScope, creativemedia.PreparedWebImage) error {
+	return nil
+}
+
 func TestBaseInstructionCoversRegisteredToolsAndPrecedesSkill(t *testing.T) {
-	for _, entry := range runtimeToolEntries() {
-		if entry.Key == loadSkillTool || entry.Key == readSkillTool || entry.Key == readResultTool {
-			continue
-		}
-		if !strings.Contains(assistantInstruction, entry.Key) {
-			t.Errorf("missing %s", entry.Key)
+	checkEntries := func(label string, entries []ToolEntry) {
+		t.Helper()
+		for _, entry := range entries {
+			if entry.Key == loadSkillTool || entry.Key == readSkillTool || entry.Key == readResultTool {
+				continue
+			}
+			if !strings.Contains(assistantInstruction, entry.Key) {
+				t.Errorf("%s: missing %s", label, entry.Key)
+			}
 		}
 	}
+	checkEntries("default", runtimeToolEntries())
+
+	withConditional := &Service{
+		fetcher:     &stubFetcher{},
+		webImporter: nopWebImageImporter{},
+	}
+	condEntries := deployedToolEntries(withConditional)
+	var condKeys []string
+	for _, entry := range condEntries {
+		condKeys = append(condKeys, entry.Key)
+	}
+	for _, required := range []string{createCharacterTool, reviseCharacterTool, searchImagesTool, importWebImagesTool} {
+		if !slices.Contains(condKeys, required) {
+			t.Fatalf("conditional service did not deploy %s: %v", required, condKeys)
+		}
+	}
+	checkEntries("conditional", condEntries)
+
 	for _, name := range []string{setNodePromptTool, generateNodeTool, compressImageTool} {
 		if !strings.Contains(assistantInstruction, name) {
 			t.Errorf("missing %s", name)
@@ -29,6 +69,27 @@ func TestBaseInstructionCoversRegisteredToolsAndPrecedesSkill(t *testing.T) {
 	joined := joinInstruction("skill instruction")
 	if !strings.HasPrefix(joined, strings.TrimSpace(assistantInstruction)) || !strings.HasSuffix(joined, "skill instruction") {
 		t.Fatal("skill changed instruction order")
+	}
+}
+
+// External MCP tools must not expose the four new character-write or web-image
+// tools in this phase. Uses negative assertions (no hardcoded total count) so
+// parallel MCP work such as mcp-write-generate remains compatible.
+func TestExternalToolsExcludeCharacterWriteAndWebImageTools(t *testing.T) {
+	svc := &Service{
+		fetcher:     &stubFetcher{},
+		webImporter: nopWebImageImporter{},
+	}
+	ext := svc.ExternalTools(ExternalConfig{BaseURL: "https://crm.example.com"})
+	tools, err := ext.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forbidden := []string{createCharacterTool, reviseCharacterTool, searchImagesTool, importWebImagesTool}
+	for _, tool := range tools {
+		if slices.Contains(forbidden, tool.Name) {
+			t.Errorf("external MCP catalog unexpectedly exposed %s", tool.Name)
+		}
 	}
 }
 

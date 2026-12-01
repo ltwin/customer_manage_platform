@@ -18,7 +18,7 @@ decisionsPending: false
 - 对话里的角色卡卡片：两个工具的成功结果显示为一张卡片（封面、名字、IP · 作品 · 版本说明、参考图与视角），带「编辑」「放到画布」「撤回」。「编辑」复用现有 `CharacterDialog` 编辑模式；「放到画布」放置角色卡**当前最新版本**；撤回新建 = 按卡片记录的资产 `revision` 移入回收站（已被后续修改时返回 409 保护后续编辑）；撤回改版 = 在 30 天持有有效期内把上一版本内容存为新版本。
 - 画布上选中的图片节点随消息附给助手：单选时沿用现行输入框「待选引用」机制（`agent-scene-mention`）；多选 2–8 张已就绪图片（上限随 `ImagePreviewCount`，与正文已 `@` / 上传图片合并去重计数）时在输入框上方显示「附上选中的 N 张图 ×」，发送前统一冻结快照，转为现有的内容引用（`content_ref`）。
 - 联网找参考图：新增 `search_images`（按关键词搜网页图片，只返回链接和尺寸）和 `import_web_images`（服务端在画布事务外受限下载并准备，再于单次画布事务内提交并落成当前画布的分组与图片节点，按现行 `read_asset` 预览策略附给助手看）。两者均只在部署配置了 `FIRECRAWL_API_KEY` 且注入网页图片导入服务时注册。
-- 内置 Skill「角色设定图」（`character-sheet`）：以一张或几张图为参考，生成一张正面、侧面、背面同框的设定图；画布图片节点的右键菜单加「生成角色设定图」，打开助手并以冻结意图经现行发送链发出带该图引用的消息。没有图的原创角色，助手在明确建卡请求下按文字描述用同一模板生成并在生成应用后继续建卡。
+- 内置 Skill「角色设定图」（`character-sheet`）与「制作角色卡」（`character-card`）：「角色设定图」在角色身份或版本未明确时先确认身份并按需联网查证背面/全身细节与补齐参考（创作者已给全信息或明确要求直接按图画时跳过），再在画布上生成正面、侧面、背面同框的设定图；画布图片节点的右键菜单加「生成角色设定图」，打开助手并以冻结意图经现行发送链发出带该图引用的消息；没有图的原创角色，助手在明确建卡请求下按文字描述用同一模板生成并在生成应用后继续建卡。「制作角色卡」规范化查库防重、身份确认、按需调研补图、固定视觉结构外貌撰写与直接落库流程。
 - 角色卡参考图的视角加一项 `turnaround`（界面「设定图」），表示多视角同框的一张图。
 - 外部助手（MCP）本次不开放这四个新工具，后续单独排期评估；外部助手的只读工具不变。
 
@@ -68,7 +68,7 @@ decisionsPending: false
 角色设定图：
 
 - WHEN 摄影师在一张图片节点上右键选「生成角色设定图」（包括助手面板原本关闭、已有草稿、首次未签外发同意、或当前已有运行中任务）
-  THEN 助手面板打开且不覆盖原有未发送草稿，按冻结意图经现行发送链发出（未同意先弹窗、运行中整条排队、归档对话自动新开对话、非视觉模型提示切模型）；助手在画布上新建生成节点，以这张图为参考生成一张正面、侧面、背面同框的设定图；生成完成后不自动建卡，助手在回复里提议用它建卡。
+  THEN 助手面板打开且不覆盖原有未发送草稿，按冻结意图经现行发送链发出（未同意先弹窗、运行中整条排队、归档对话自动新开对话、非视觉模型提示切模型）；若角色身份或造型版本未明确，助手先停下确认身份（附初步识别猜测）并按需联网查证背面/全身细节与补齐参考（已给全信息或明确要求直接按图画时跳过），随后在画布上新建生成节点，以参考图生成一张正面、侧面、背面同框的设定图；生成完成后不自动建卡，助手在回复里提议用它建卡。
 - WHEN 摄影师接着说「用它建卡」
   THEN 新角色卡的第一张参考图是这张设定图（视角「设定图」，只占一个参考位），原来那张图在原始素材里。
 - WHEN 「角色设定图」Skill 在当前部署不可用（不存在或 `available = false`）或画布已归档
@@ -110,7 +110,7 @@ decisionsPending: false
 - 代码：
   - 后端 `creativecontent`（视角枚举加 `turnaround`）、`creativelibrary`（`PatchCharacterRevision`、同事务写入 30 天 `'undo'` 持有根与彻底删除清理、回执附归一角色摘要与 `previous_content_revision_id`/`undo_expires_at`）、`creativeagent`（四个新工具、资产库写入日志单卡投影与类型化错误透传、关闭素材库后历史结果与调用参数及压缩输入屏蔽、`libraryGuard` 同事务重检同意、导图回执优先重放与配额统计、`context.go` 多图绑定与 `compactMessages` 适配、dispatch 复查实际绑定修订、`WebFetcher` 接口扩展与双进程统一部署谓词、`base.md` 与 `instructions_test.go`）、`creativemedia`（受限网页下载器 `WebImageFetcher`、落盘嗅探 `PrepareWebImage` 与带权利声明的 `CommitWebImageInTx`）、`creativecanvas`（无循环依赖的 `PlaceWebImages` 回调式单事务落画布并走 `planChanges`/`persistGraph`/`creative_changes`）、`platform/webfetch`（`SearchImages`）、`cmd/server` 与 `cmd/creative-worker`（双进程接线）。
   - 前端 `creative-canvas/editor`（`AgentCharacterCard` 基于步骤详情 + 当前资产状态的按钮状态机与 `TurnContext` 回调、多选图片附图与 `agent-scene-mention` 融合及提交前快照冻结、提升 Skill 目录加载与按 `builtinSkills`/精确查询解析 `character-sheet`、图片节点右键冷开面板冻结意图发送）、`creative-canvas/assets`（视角「设定图」；`CharacterDialog` 复用已有 `asset` 编辑模式）。
-  - 内置 Skill 包 `deploy/creative-skills/character-sheet.v1/`。
+  - 内置 Skill 包 `deploy/creative-skills/character-sheet.v1/`、`deploy/creative-skills/character-card.v1/`。
 - 契约：
   - 助手工具新增四个：`api: 助手创建与修改角色卡`、`api: 助手联网找参考图`。
   - `data: 角色卡` 的视角枚举加 `turnaround`；补充 `PatchCharacterRevision` 与 30 天 `'undo'` 持有根；OpenAPI `CreativeCharacterView.view` 同步加值，运行 `make generate`。

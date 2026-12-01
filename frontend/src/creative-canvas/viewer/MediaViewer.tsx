@@ -1,5 +1,5 @@
 import { CharacterImage } from '../assets/CharacterFields.tsx'
-import { characterOf } from '../assets/character.ts'
+import { characterOf, type CharacterViewerSlide } from '../assets/character.ts'
 import {
   lazy,
   Suspense,
@@ -55,6 +55,12 @@ export default function MediaViewer({
   item,
   index,
   count,
+  characterSlide,
+  canPrev,
+  canNext,
+  countLabel,
+  prevLabel,
+  nextLabel,
   panel,
   overlays,
   blocked,
@@ -69,6 +75,12 @@ export default function MediaViewer({
   item: ViewerItem
   index: number
   count: number
+  characterSlide?: CharacterViewerSlide
+  canPrev?: boolean
+  canNext?: boolean
+  countLabel?: string
+  prevLabel?: string
+  nextLabel?: string
   panel: ReactNode
   overlays?: ReactNode
   blocked: boolean
@@ -80,6 +92,8 @@ export default function MediaViewer({
   onRate: (rating: number | null) => void
   label?: string
 }) {
+  const prevEnabled = (canPrev ?? index > 0) && !blocked
+  const nextEnabled = (canNext ?? index < count - 1) && !blocked
   const ref = useFocusTrap<HTMLDivElement>(true, onClose, !blocked)
   const media = useRef<HTMLMediaElement | null>(null)
   const [images] = useState(() => new ViewerImageCache())
@@ -181,7 +195,14 @@ export default function MediaViewer({
                   item={item}
                 />
               ) : item.kind === 'character' ? (
-                <CharacterStage item={item} />
+                <CharacterStage
+                  item={item}
+                  slide={characterSlide}
+                  blocked={blocked}
+                  canPrev={prevEnabled}
+                  canNext={nextEnabled}
+                  onStep={onStep}
+                />
               ) : (
                 <MediaStage
                   key={`${item.id}:${item.content?.id ?? ''}`}
@@ -201,22 +222,22 @@ export default function MediaViewer({
           )}
           <button
             className="v-nav prev"
-            aria-label="上一项"
-            disabled={index === 0 || blocked}
+            aria-label={prevLabel ?? '上一项'}
+            disabled={!prevEnabled}
             onClick={() => onStep(-1)}
           >
             <ChevronLeft size={20} />
           </button>
           <button
             className="v-nav next"
-            aria-label="下一项"
-            disabled={index === count - 1 || blocked}
+            aria-label={nextLabel ?? '下一项'}
+            disabled={!nextEnabled}
             onClick={() => onStep(1)}
           >
             <ChevronRight size={20} />
           </button>
           <span className="v-count">
-            {index + 1} / {count}
+            {countLabel ?? `${index + 1} / ${count}`}
           </span>
         </div>
         <aside className="v-panel" aria-label="素材信息">
@@ -238,11 +259,66 @@ export default function MediaViewer({
   )
 }
 
-function CharacterStage({ item }: { item: ViewerItem }) {
+function CharacterStage({
+  item,
+  slide,
+  blocked,
+  canPrev,
+  canNext,
+  onStep,
+}: {
+  item: ViewerItem
+  slide?: CharacterViewerSlide
+  blocked: boolean
+  canPrev: boolean
+  canNext: boolean
+  onStep: (delta: -1 | 1) => void
+}) {
   const first = characterOf(item.content)?.views[0]
-  return first
-    ? <CharacterImage id={first.content_revision_id} label={item.title} />
-    : <div className="v-state" role="status">参考图当前不可用</div>
+  const activeRevisionID =
+    slide?.content_revision_id ?? first?.content_revision_id
+  const activeKey = slide?.key ?? activeRevisionID ?? 'empty'
+  const activeLabel = slide ? `${item.title} · ${slide.label}` : item.title
+  const swipe = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+
+  if (!activeRevisionID) {
+    return (
+      <div className="v-state" role="status">
+        参考图当前不可用
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className="v-character-stage"
+      data-revision-id={activeRevisionID}
+      onPointerDown={(e) => {
+        if (blocked || (e.pointerType !== 'touch' && e.pointerType !== 'pen'))
+          return
+        swipe.current = { pointerId: e.pointerId, x: e.clientX, y: e.clientY }
+      }}
+      onPointerUp={(e) => {
+        const start = swipe.current
+        swipe.current = null
+        if (!start || start.pointerId !== e.pointerId || blocked) return
+        const dx = e.clientX - start.x
+        const dy = e.clientY - start.y
+        if (Math.abs(dx) <= 40 || Math.abs(dx) <= Math.abs(dy)) return
+        if (dx < 0 && canNext) onStep(1)
+        else if (dx > 0 && canPrev) onStep(-1)
+      }}
+      onPointerCancel={() => {
+        swipe.current = null
+      }}
+    >
+      <CharacterImage
+        key={activeKey}
+        id={activeRevisionID}
+        label={activeLabel}
+      />
+    </div>
+  )
 }
 
 function ModelStage({ item }: { item: ViewerItem }) {

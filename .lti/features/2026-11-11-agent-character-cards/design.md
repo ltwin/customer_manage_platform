@@ -65,7 +65,7 @@
 - **R1 助手写的就是正式角色卡**：`create_character` 产生的资产与摄影师手动建的没有区别（同 `kind`、同载荷、同标题规则），资产库里不标「助手建的」。追溯靠资产库写入日志里的运行记录。
 - **R2 统一领域写入口**：两个工具分别调用 `creativelibrary.CreateCharacter`、`creativelibrary.PatchCharacterRevision`（与 `SaveCharacterRevision` 共用 `saveCharacterRevisionInTx`）。载荷校验、IP 与作品归一、图片复核、标题生成、搜索投影全部沿用。
 - **R3 改版要带版本与读改协议**：`revise_character` 必须带 `expected_revision`（取自 `search_assets` 或同会话先前的建卡/改卡结果），不符返回冲突；回收站中的角色卡拒绝；非角色资产显式映射为「不存在或不是角色卡」。
-- **R4 改版是字段级补丁**：`revise_character` 至少提供一个变更字段；未传字段在资产行锁内从数据库完整当前载荷原样继承，显式清空用 `""` / `[]` / `ip: null`。
+- **R4 改版是字段级补丁**：`revise_character` 至少提供一个变更字段；未传字段在资产行锁内从数据库完整当前载荷原样继承，显式清空用 `""` / `[]`，清空所属 IP 用 `clear_ip: true`（与 `ip` 互斥，不接受 `ip: null`，保持工具 schema 落在单类型子集内）。
 - **R5 视角**：`view` 必填；`turnaround` 表示一张图里有多个视角的设定图，可与其他视角混用，不影响展开顺序。
 - **R6 导入的图是普通图片**：`import_web_images` 产生 `kind = image`、`state = ready` 的内容修订，挂在当前画布的新图片节点上；不写 `creative_message_content_refs`，与上传的图同样参与 GC、生成参考检查和读取准入。
 
@@ -84,7 +84,7 @@
 | `cmd/server` & `cmd/creative-worker` | 双进程同步注入 `WebFetcher` 与 `WebImageImporter`，确保 API 目录、Skill 可用性判断与 Worker 工具绑定一致 | — |
 | 前端 `editor/` | `AgentCharacterCard`（基于步骤详情 + 当前资产状态的按钮状态机）与 `TurnContext` 回调；多选图片附图与 `agent-scene-mention` 单选融合及提交前快照冻结；提升 Skill 目录加载（按 `builtinSkills` + 精确查询解析固定版本）与图片节点右键冷开面板冻结意图；`WorkspacePage` 接线复用 `CharacterDialog` 既有编辑模式 | — |
 | 前端 `assets/` | 视角选项加「设定图」 | — |
-| `deploy/creative-skills/character-sheet.v1/` | 设定图模板 Skill 包，启动时自动同步进平台目录（`docs/dev/creative-skill-import.md`） | — |
+| `deploy/creative-skills/character-sheet.v1/`、`character-card.v1/` | 角色设定图与制作角色卡内置 Skill 包，启动时自动同步进平台目录（`docs/dev/creative-skill-import.md`） | — |
 
 主流程：
 
@@ -136,8 +136,8 @@ type CharacterPatchInput struct {
 	Aliases          *[]string                          `json:"aliases,omitempty"`
 	Variant          *string                            `json:"variant,omitempty"`
 	Origin           *string                            `json:"origin,omitempty"`
-	IPSet            bool                               `json:"ip_set,omitempty"`
-	IP               *creativecontent.CharacterIP       `json:"ip,omitempty"` // IPSet && IP == nil 表示显式清空
+	ClearIP          bool                               `json:"clear_ip,omitempty"` // 设为 true 显式清空所属 IP，与 IP 互斥
+	IP               *creativecontent.CharacterIP       `json:"ip,omitempty"`
 	Work             *string                            `json:"work,omitempty"`
 	Attribution      *string                            `json:"attribution,omitempty"`
 	SourceURLs       *[]string                          `json:"source_urls,omitempty"`
@@ -285,6 +285,7 @@ import_web_images 执行链：
 
 - **`WebImageFetcher` 强边界**：仅允许 `http` / `https` 与端口 `80` / `443`；拒绝带 `u.User != nil` 的 URL（`unsupported_url`）；`Proxy: nil` 禁用环境代理；自定义 `DialContext` 的 `Control` 在每次建连（含重定向每跳）对 `ip.Unmap()` 后的真实目标 IP 校验为公网全局单播地址（拒绝回环、RFC1918/ULA 私网、链路本地、CGNAT `100.64.0.0/10`、多播、未指定、广播与保留段）；`CheckRedirect` 限 ≤ 3 跳，每跳复查目标 URL 协议/端口/用户信息并剥离 `Referer` / `Cookie` / `Authorization`，无 CookieJar；限定响应头大小，发送 `Accept-Encoding: identity` 并拒绝非预期压缩编码；Body 经 `io.LimitReader(body, 20MiB+1)` 交给 `creativemedia/verify.go` 流式落盘嗅探与解码前像素上限检查。
 - **来源脱敏与 `evidence_summary`**：`sanitizeWebURL` 剥离查询串和片段。持久化 `evidence_summary` 优先放 `page_url`（「网页导入 来源页：`<sanitized_page_url>` 图片：`<sanitized_image_url>`」，无 `page_url` 时仅记安全图片地址，截断 ≤ 500 码点）；工具结果中每项 `image_url` 与成功项 `page_url` 均采用脱敏 URL，避免签名下载凭据进入模型历史。
+- **本机 Fake-IP TUN 开发选项（默认关闭）**：`CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP` 默认为 `false`，仅当 `PUBLIC_BASE_URL` 主机为回环地址（`localhost` / `127.0.0.1` / `::1`）时允许设为 `true`（非本机地址启动直接拒绝）。开启后仅对**非 IP 域名 DNS 解析**落入 `198.18.0.0/15`（本机 Fake-IP TUN 代理段）的拨号目标放行；字面 IP URL（如 `http://198.18.8.26/...`）、重定向至字面 IP、`localhost` 及所有其他私网/回环/链路本地/保留段仍一律返回 `refused_address`；出站请求统一携带应用 `User-Agent`（`EurikaCreativeStudio/1.0 (WebImageImporter)`）。
 
 #### 多图绑定、分页豁免、dispatch 复查与压缩协同（P1-2 & P1-3 收口）
 
@@ -303,14 +304,19 @@ import_web_images 执行链：
 - **双进程统一部署谓词**：`search_images` 与 `import_web_images` 在 `tool_registry.go` 均以 `s.fetcher != nil && s.webImporter != nil` 作为 `deployed` 条件；`cmd/server/main.go` 与 `cmd/creative-worker/main.go` 同步注入 `WebImageImporter`，用同一配置矩阵测试验证双进程工具目录、Skill 可运行性与 Worker 绑定一致。
 - **指令守卫增强**：更新 `instructions_test.go:15`，除空 `Service` 外，再以注入 `WebFetcher` + `WebImageImporter` 的服务实例运行 `TestBaseInstructionCoversRegisteredToolsAndPrecedesSkill`，确保 4 个新工具全部真实纳入 `base.md` 覆盖校验；外部目录回归测试使用负面断言（4 个工具不在 `ExternalTools.List` 且直接 `Call` 返回 `not_found`），不硬编码外部工具总数，兼容 `mcp-write-generate`。
 
-### 6. 设定图模板 Skill 与右键菜单（P1-9 收口）
+### 6. 角色卡与设定图内置 Skill 及右键菜单（P1-9 收口）
 
-包 `deploy/creative-skills/character-sheet.v1/`：
+`base.md` 优先引导助手在制作/完善角色卡时用 `load_skill` 加载 `character-card`，在生成三视图设定图时加载 `character-sheet`。两个内置 Skill 包随启动自动同步进平台目录：
 
-- `manifest.json`（`manifest_schema_version: 2`）：`required_tools` = `read_canvas@1`、`read_asset@1`、`edit_canvas@1`、`set_node_prompt@1`、`generate_node@1`；`required_model_capabilities` = `tool_calling`。不依赖 `create_character`，账号关闭素材库检索时也能只生成设定图。
-- `SKILL.md` 与 `base.md` 双完成条件（消除冲突）：
-  - **路径 A（右键「生成角色设定图」或单独要设定图）**：新建图片生成节点放在参考图右侧连参考，提示词要求「同一角色的正面、侧面、背面全身站姿，同框横排，纯浅灰背景，不加文字和标注，服装与配饰按参考图」+ 外貌要点；生成完成能看图就核对一致性，**不自动建卡**，在回复里提议「用它建卡」（建卡时设定图视角 `turnaround`、原图进 `sources`）。
-  - **路径 B（原创角色无图且创作者明确要求建卡）**：`base.md` 明确说明创作者无图要求建原创角色卡时，可视为授权调用 `character-sheet` 模板生成一张设定图（缺关键外貌时先问），并**必须等待 `generate_node` 达到 `apply_state = applied` 且产出可用 `content_revision_id` 后**（若转后台则等完成通知后再继续，绝不在 `pending` 态调 `create_character`）再调用 `create_character`（视角 `turnaround`）。
+1. **设定图 Skill `deploy/creative-skills/character-sheet.v1/`**：
+   - `manifest.json`（`manifest_schema_version: 2`，`display_name: "角色设定图"`）：`required_tools` 保持仅 5 个核心工具（`read_canvas@1`、`read_asset@1`、`edit_canvas@1`、`set_node_prompt@1`、`generate_node@1`）；`required_model_capabilities` = `tool_calling`。不依赖联网工具与 `create_character`，未配置 Firecrawl 或关闭素材库检索时仍可展示 Skill 与右键菜单。
+   - `SKILL.md` 采用四步工作流（含停顿与分流表）：① 读取输入并核对角色基本身份（姓名、IP/作品或 OC、造型版本未明确时必停并附初步识别猜测一次性确认，半身/单视角同步确认缺失部位补全方式；已给全信息或明确要求直接按图画时跳过）→ ② 按需角色调研与参考补齐（已有 IP 且有联网工具时用 `search_web`/`read_webpage` 核实背面/下半身/鞋靴/配饰并按需 `search_images`/`import_web_images` 补 1–3 张官方参考；OC 不联网，缺关键外貌先问）→ ③ 汇总设定要点、新建节点连参考、写清正侧背全身细节提示词调用 `generate_node` 并自检一致性 → ④ 严格区分两条完成路径：
+     - **路径 A（右键「生成角色设定图」或单独要设定图）**：**不自动建卡**，汇报结果与已核实细节/缺口，在回复里提议「用它建卡」（设定图作 `views[0]` 视角 `turnaround`、原图入 `sources`）。
+     - **路径 B（原创角色无图且创作者明确要求建卡）**：**必须等待 `generate_node` 达到 `apply_state = applied` 且产出真实 `content_revision_id` 后**（绝不在 `pending` 态调 `create_character`）再继续建卡（视角 `turnaround`）。
+
+2. **制作角色卡 Skill `deploy/creative-skills/character-card.v1/`**：
+   - `manifest.json`（`manifest_schema_version: 2`，`display_name: "制作角色卡"`）：`required_tools` 仅声明核心 5 个工具（`create_character@1`、`revise_character@1`、`search_assets@2`、`read_canvas@1`、`read_asset@1`），将联网与画布编辑/生成工具留作 `SKILL.md` 内按需可选，保证未配置 Firecrawl 的部署也能从画布图建卡；`required_model_capabilities` = `tool_calling`。
+   - `SKILL.md` 采用三阶段工作流：① 读取输入、先调 `search_assets` 查库防重（重名先问改原卡还是建新卡）并一次性确认基本身份（已给全信息或明确直接建卡时不机械追问）→ ② 已有 IP 按需联网核实译名/别名/外貌并评估参考图完备度（已有清晰图直接标视角、未看图一律标 `other`；已有 IP 缺图且有联网工具时搜图导入挑 1–4 张入 `views`、来源页入 `source_urls` 且保留未用图在画布；OC 或杂乱参考提议按 `character-sheet` 生成设定图，生成前须确认授权且等 `apply_state = applied`）→ ③ 按五段固定顺序（发型与发色 → 面部与瞳色 → 上下装与层叠结构 → 鞋袜 → 标志性配饰与主配色）写稳定视觉 `appearance` 并直接调用 `create_character` 或补丁式 `revise_character`（清空 IP 用 `clear_ip: true`）落库，汇报要点并提示卡片「编辑」「放到画布」「撤回」。
 
 右键菜单与冷开面板发送：
 - 将 Skill 目录加载提升到 `WorkspacePage`：用现有 `builtinSkills()`（`agentContext.ts:47`：`origin === 'platform' && available === true`）查找 `slug === 'character-sheet'`；若首页返回 `next_cursor` 且未命中，则按 `query=character-sheet` 精确查一次 `ListSkills`，拿到固定的 `skill_id` 与 `skill_version_id`。未命中、不可用或画布已归档时不显示右键菜单项。
@@ -337,6 +343,7 @@ import_web_images 执行链：
 |---|---|---|
 | `backend/internal/platform/store/migrations/0086_creative_character_undo_hold.{up,down}.sql` | 新增 | `creative_revision_holds.reason` CHECK 扩展加入 `'undo'`（down 存在 `'undo'` 行时拒绝） |
 | `backend/internal/creativecontent/character.go` | 修改 | 视角校验加 `turnaround` |
+| `backend/internal/creativecontent/web_url.go` | 新增 | 共享 URL 脱敏与展示字节预算截断（`SanitizeWebURL`、`SanitizeWebDisplayURL`，畸形地址返回 `[invalid_url]`） |
 | `backend/internal/creativelibrary/character.go` | 修改 | 新增 `PatchCharacterRevision`（锁内读完整当前载荷合并补丁，共用 `saveCharacterRevisionInTx`）；写入 30 天 `'undo'` 持有根；回执附归一 `character` 摘要、`previous_content_revision_id` 与 `undo_expires_at` |
 | `backend/internal/creativelibrary/assets.go` | 修改 | 彻底删除角色卡资产时同事务清理该内容下 `creative_revision_holds(reason='undo')` |
 | `backend/internal/creativeagent/character_tools.go` | 新增 | `create_character`、`revise_character` 补丁参数解析、单卡对外投影 `projectCharacterToolResult` 与结构化错误转换 |
@@ -363,7 +370,8 @@ import_web_images 执行链：
 | `backend/cmd/server/main.go` | 修改 | 注入 `WebImageImporter` |
 | `backend/cmd/creative-worker/main.go` | 修改 | 同步注入 `WebImageImporter` |
 | `api/openapi.yaml` | 修改 | `CreativeCharacterView.view` 枚举加 `turnaround`，运行 `make generate` 提交 Go/TS 生成物 |
-| `deploy/creative-skills/character-sheet.v1/{SKILL.md,manifest.json}` | 新增 | 设定图模板正文（含双完成路径）与 v2 manifest |
+| `deploy/creative-skills/character-sheet.v1/{SKILL.md,manifest.json}` | 新增 | 设定图内置 Skill 正文（身份确认、按需调研补图、三视图生成自检与双完成路径）与 v2 manifest |
+| `deploy/creative-skills/character-card.v1/{SKILL.md,manifest.json}` | 新增 | 制作角色卡内置 Skill 正文（查库防重、身份确认、调研与参考图完备度分流、五段结构外貌与直接落库）与 v2 manifest |
 | `frontend/src/creative-canvas/assets/character.ts` | 修改 | 视角选项加「设定图」 |
 | `frontend/src/creative-canvas/editor/AgentCharacterCard.tsx` | 新增 | 读取步骤详情 + 当前资产状态，渲染不可变卡片摘要与全状态按钮矩阵（编辑/放当前最新版到画布/409 保护撤回/恢复/30 天过期/已删除/只读） |
 | `frontend/src/creative-canvas/editor/AgentBlocks.tsx:ToolRow` | 修改 | `create_character` / `revise_character` 仅在 `succeeded` 且解析为合法卡片结果时渲染 `AgentCharacterCard` |

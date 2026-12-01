@@ -247,6 +247,51 @@ func TestLoadAuthSinkRequiresLoopbackPublicBase(t *testing.T) {
 	}
 }
 
+func TestLoadCreativeWebImageAllowFakeIP(t *testing.T) {
+	t.Run("unset defaults to false", func(t *testing.T) {
+		setRequiredEnvironment(t)
+		t.Setenv("CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.CreativeWebImageAllowFakeIP {
+			t.Fatal("unset CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP must default to false")
+		}
+	})
+
+	t.Run("true allowed on localhost", func(t *testing.T) {
+		setRequiredEnvironment(t)
+		t.Setenv("PUBLIC_BASE_URL", "http://localhost:8080")
+		t.Setenv("CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP", "true")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load on localhost: %v", err)
+		}
+		if !cfg.CreativeWebImageAllowFakeIP {
+			t.Fatal("expected CreativeWebImageAllowFakeIP=true on localhost")
+		}
+	})
+
+	t.Run("true rejected on non-loopback public base", func(t *testing.T) {
+		setRequiredEnvironment(t)
+		t.Setenv("PUBLIC_BASE_URL", "https://app.example.com")
+		t.Setenv("CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP", "true")
+		if _, err := Load(); !errors.Is(err, ErrCreativeWebImageAllowFakeIPInvalid) {
+			t.Fatalf("non-loopback true want ErrCreativeWebImageAllowFakeIPInvalid, got %v", err)
+		}
+	})
+
+	t.Run("invalid boolean string rejected", func(t *testing.T) {
+		setRequiredEnvironment(t)
+		t.Setenv("PUBLIC_BASE_URL", "http://localhost:8080")
+		t.Setenv("CREATIVE_WEB_IMAGE_ALLOW_FAKE_IP", "yes")
+		if _, err := Load(); !errors.Is(err, ErrCreativeWebImageAllowFakeIPInvalid) {
+			t.Fatalf("invalid bool want ErrCreativeWebImageAllowFakeIPInvalid, got %v", err)
+		}
+	})
+}
+
 func TestLoadAuthResendConfiguration(t *testing.T) {
 	setRequiredEnvironment(t)
 	t.Setenv("AUTH_MAIL_DRIVER", "resend")

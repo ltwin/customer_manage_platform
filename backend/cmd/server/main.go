@@ -342,12 +342,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if imageEdit != nil {
 		creativeAgent.SetImageCompressor(imageEdit)
 	}
-	webFetcher, err := webfetch.FromEnv(os.Getenv)
-	if err != nil {
-		return newStartupFailure("creative-webpage-init", "FIRECRAWL_BASE_URL", "configuration", err)
-	}
-	if webFetcher != nil {
-		creativeAgent.SetWebFetcher(webFetcher)
+	if err := wireCreativeWebCapabilities(creativeAgent, creativeMedia, os.Getenv, cfg.CreativeWebImageAllowFakeIP); err != nil {
+		return err
 	}
 	creativeGeneration := generation.Product
 	handlers := append(creativeMedia.Handlers(), creativeAgent.Handlers()...)
@@ -796,4 +792,25 @@ func derivePlanshareIPDigestKey(rootSecret string) []byte {
 	_, _ = expand.Write([]byte("planshare/v1/ip-digest"))
 	_, _ = expand.Write([]byte{1})
 	return expand.Sum(nil)
+}
+
+func wireCreativeWebCapabilities(agent *creativeagent.Service, media *creativemedia.Service, getenv func(string) string, allowFakeIP bool) error {
+	webFetcher, err := webfetch.FromEnv(getenv)
+	if err != nil {
+		return newStartupFailure("creative-webpage-init", "FIRECRAWL_BASE_URL", "configuration", err)
+	}
+	if webFetcher != nil {
+		agent.SetWebFetcher(webFetcher)
+	}
+	var opener creativemedia.WebImageOpener
+	if allowFakeIP {
+		opener = creativemedia.NewWebImageFetcherWithOptions(creativemedia.WithAllowLocalDevFakeIP(true))
+		slog.Warn("creative web image fetcher allowing local-dev Fake-IP 198.18.0.0/15 for domain DNS")
+	}
+	webImageImporter, err := creativemedia.NewWebImageImporter(media, opener)
+	if err != nil {
+		return newStartupFailure("creative-web-image-init", "CREATIVE_MEDIA_LOCAL_ROOT", "object-storage", err)
+	}
+	agent.SetWebImageImporter(webImageImporter)
+	return nil
 }

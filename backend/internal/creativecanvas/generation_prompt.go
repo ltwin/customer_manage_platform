@@ -20,6 +20,7 @@ type generationPromptRef struct {
 	slot, id, revision, role, source string
 	character                        *GenerationCharacter
 	viewIndex                        int
+	view, viewNote                   string
 }
 
 // 引用排序与准入校验共用一份规则；句内 @ 不增删附件，也不改变主版本。
@@ -145,6 +146,7 @@ type numberedPromptRef struct {
 	source, kind, text, label string
 	ordinal                   int
 	character                 *GenerationCharacter
+	view, viewNote            string
 }
 
 func compileGraphPrompt(ctx context.Context, tx store.TxAccountScope, text string, refs []generationPromptRef, characters []*GenerationCharacter) (string, error) {
@@ -184,19 +186,30 @@ func compileGraphPrompt(ctx context.Context, tx store.TxAccountScope, text strin
 				source = ref.character.ContentRevisionID
 			}
 		}
-		values = append(values, numberedPromptRef{source: source, kind: r.Kind, text: body, label: fmt.Sprintf("%s%d", prefix, counts[r.Kind]), ordinal: i + 1, character: ref.character})
+		values = append(values, numberedPromptRef{
+			source: source, kind: r.Kind, text: body,
+			label: fmt.Sprintf("%s%d", prefix, counts[r.Kind]), ordinal: i + 1,
+			character: ref.character, view: ref.view, viewNote: ref.viewNote,
+		})
 	}
 	compiled, err := compilePromptText(text, values)
-	if err != nil || len(characters) == 0 {
-		return compiled, err
+	if err != nil {
+		return "", err
+	}
+	return appendCharacterSettings(compiled, characters), nil
+}
+
+func appendCharacterSettings(compiled string, characters []*GenerationCharacter) string {
+	if len(characters) == 0 {
+		return compiled
 	}
 	var result strings.Builder
 	result.WriteString(compiled)
 	result.WriteString("\n\n角色设定：")
 	for _, c := range characters {
-		fmt.Fprintf(&result, "\n- %s：%s", c.imageMention(), c.appearance)
+		fmt.Fprintf(&result, "\n- %s：%s", c.promptHeading(), c.appearance)
 	}
-	return result.String(), nil
+	return result.String()
 }
 
 func compilePromptText(text string, refs []numberedPromptRef) (string, error) {
@@ -229,9 +242,19 @@ func compilePromptText(text string, refs []numberedPromptRef) (string, error) {
 	}
 	var rules []string
 	for _, ref := range refs {
-		if ref.kind != "text" {
-			rules = append(rules, fmt.Sprintf("[%s] 对应附件第 %d 项", ref.label, ref.ordinal))
+		if ref.kind == "text" {
+			continue
 		}
+		if ref.character != nil {
+			viewLabel := characterViewPromptLabel(ref.view)
+			if note := strings.TrimSpace(ref.viewNote); note != "" {
+				rules = append(rules, fmt.Sprintf("[%s] 对应附件第 %d 项（角色「%s」· %s：%s）", ref.label, ref.ordinal, ref.character.Name, viewLabel, note))
+			} else {
+				rules = append(rules, fmt.Sprintf("[%s] 对应附件第 %d 项（角色「%s」· %s）", ref.label, ref.ordinal, ref.character.Name, viewLabel))
+			}
+			continue
+		}
+		rules = append(rules, fmt.Sprintf("[%s] 对应附件第 %d 项", ref.label, ref.ordinal))
 	}
 	if len(rules) > 0 {
 		compiled += "\n\n参考编号说明：" + strings.Join(rules, "；") + "。按提示词描述使用对应附件，未点名的附件仍作为整体风格与内容参考。"

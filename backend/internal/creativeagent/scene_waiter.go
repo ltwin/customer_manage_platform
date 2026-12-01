@@ -335,20 +335,25 @@ var _ creativescene.JobWaiter = sceneWaiter{}
 // the run: its deadline, active skills and a standing consent. It is the part
 // of admitRunInTx that does not depend on holding the claim's lease.
 func (s *Service) admitParkedRunInTx(ctx context.Context, tx store.TxAccountScope, held claim, now time.Time) (Consent, error) {
+	c, _, err := s.admitParkedRunRevisionInTx(ctx, tx, held, now)
+	return c, err
+}
+
+func (s *Service) admitParkedRunRevisionInTx(ctx context.Context, tx store.TxAccountScope, held claim, now time.Time) (Consent, int64, error) {
 	if !now.Before(held.Deadline) {
-		return Consent{}, llmgateway.ErrDeadline
+		return Consent{}, 0, llmgateway.ErrDeadline
 	}
 	// The skill control lock, between the run and the consent: the design puts
 	// the skill control row after operation/account/slot/budget/conversation/run
 	// and before the resource locks, and the dispatch intent this transaction is
 	// about to record must not be able to overtake a withdrawal.
 	if err := s.requireActiveSkillsInTx(ctx, tx, held); err != nil {
-		return Consent{}, err
+		return Consent{}, 0, err
 	}
 	// The content refs were checked when the run was created; what is
 	// re-checked here is whether the account's consent still stands under
 	// the notice the run was admitted with.
-	return effectiveConsentInTx(ctx, tx, held.ConsentID)
+	return effectiveConsentRevisionInTx(ctx, tx, held.ConsentID)
 }
 
 // cancelRunSceneJobsInTx cancels the scene jobs a run leaves unfinished when

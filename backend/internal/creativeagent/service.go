@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/jobs"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
@@ -196,6 +198,15 @@ type ImageReader interface {
 	AgentImage(context.Context, store.AccountScope, string, int64) (*llmgateway.ImageInput, error)
 }
 
+// WebImageImporter prepares, commits, and aborts public web images for
+// import_web_images. Composition roots inject creativemedia.WebImageImporter;
+// leaving it nil disables both search_images and import_web_images.
+type WebImageImporter interface {
+	PrepareWebImage(ctx context.Context, scope store.AccountScope, identity, imageURL, pageURL string, admitInTx creativemedia.WebImageAdmitFunc) (creativemedia.PreparedWebImage, error)
+	CommitWebImageInTx(ctx context.Context, tx store.TxAccountScope, p creativemedia.PreparedWebImage, rights creativecontent.RightsDeclarationInput, retain func(creativecontent.Revision) error) (creativecontent.Revision, error)
+	AbortPreparedWebImage(ctx context.Context, scope store.AccountScope, p creativemedia.PreparedWebImage) error
+}
+
 type Service struct {
 	images ImageReader
 	// generator is nil until composition binds node generation.
@@ -204,10 +215,12 @@ type Service struct {
 	compressor ImageCompressor
 	// fetcher is nil while web page reading is switched off.
 	fetcher WebFetcher
-	gateway *llmgateway.Service
-	models  *llmgateway.Catalog
-	skills  SkillDirectory
-	limits  Limits
+	// webImporter is nil while web image importing is not wired.
+	webImporter WebImageImporter
+	gateway     *llmgateway.Service
+	models      *llmgateway.Catalog
+	skills      SkillDirectory
+	limits      Limits
 	// runtime is the queue this service enqueues into inside its own
 	// transaction. A deployment whose queue schema is absent leaves it nil, and
 	// creating a run then fails in the transaction rather than leaving a run
@@ -226,6 +239,10 @@ type Service struct {
 	// toolSources finish agent tool tasks by tool key (tool_task_finisher.go).
 	toolSources             map[string]toolTaskSource
 	backgroundTasksDisabled bool
+	// testBeforeCompactionDispatch is an optional test hook invoked in
+	// compactInRun after the build transaction commits and before gateway
+	// dispatch admission runs. Always nil in production.
+	testBeforeCompactionDispatch func()
 }
 
 // NewService takes the gateway as well as its catalog. The two must be the same
@@ -281,3 +298,12 @@ func (s *Service) Limits() Limits { return s.limits }
 
 // SetImageReader binds the account-scoped media service at composition time.
 func (s *Service) SetImageReader(reader ImageReader) { s.images = reader }
+
+// SetWebImageImporter binds web image importing at composition time. Both
+// cmd/server and cmd/creative-worker wire this identically so catalog
+// availability and worker execution agree.
+func (s *Service) SetWebImageImporter(importer WebImageImporter) { s.webImporter = importer }
+
+// DeployedTools returns the tool catalog entries enabled for this process's
+// wired dependencies (used by composition verification).
+func (s *Service) DeployedTools() []ToolEntry { return s.registeredTools() }

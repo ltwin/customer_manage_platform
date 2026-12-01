@@ -83,6 +83,14 @@ import { isMediaKind, type MediaKind } from './media.ts'
 import { parentFirst, selectionRoots, worldPoint } from './graph.ts'
 import { CharacterImage } from '../assets/CharacterFields.tsx'
 import { characterOf } from '../assets/character.ts'
+
+function canPreviewCharacter(n: CanvasNode): boolean {
+  return (
+    n.metadata.type_key === 'core.character' &&
+    n.status.content_state !== 'unavailable' &&
+    !!characterOf(n.content)
+  )
+}
 import { acceptsCharacterReference } from './assetPlacement.ts'
 import { contentText } from './content.ts'
 import { attachMagneticPorts } from './magneticPorts.ts'
@@ -831,6 +839,7 @@ export default function CanvasView({
   onSaveNodes,
   onSaveNodesAsk,
   onCreateCharacter,
+  onGenerateCharacterSheet,
   onFillNode,
   onUploadFileToNode,
   onLibraryFill,
@@ -887,6 +896,8 @@ export default function CanvasView({
   /** 多选「存入资产库…」：先选分组再批量入库。 */
   onSaveNodesAsk: (ids: string[]) => void
   onCreateCharacter: (imageRevisions: string[]) => void
+  /** 右键单张图片节点发起「生成角色设定图」；Skill 不可用或画布已归档时不传。 */
+  onGenerateCharacterSheet?: (contentRevisionID: string, title: string) => void
   onFillNode: (id: string, asset: Asset) => void
   onUploadFileToNode: (id: string, file: File) => void
   onLibraryFill: (id: string, kind: MediaKind) => void
@@ -1901,6 +1912,22 @@ export default function CanvasView({
         disabled,
         action: () => onCreateCharacter(distinctImages),
       })
+    if (
+      one &&
+      onGenerateCharacterSheet &&
+      target.metadata.type_key === 'core.image' &&
+      target.content?.kind === 'image' &&
+      target.status.content_state === 'ready' &&
+      target.content.id.startsWith('ccrv_')
+    ) {
+      const revisionID = target.content.id
+      const title = target.metadata.title || '图片'
+      items.push({
+        label: '生成角色设定图',
+        icon: <Sparkles size={16} />,
+        action: () => onGenerateCharacterSheet(revisionID, title),
+      })
+    }
     if (!one) {
       if (canGroupIDs(ids))
         items.push({
@@ -1983,6 +2010,13 @@ export default function CanvasView({
         icon: <Upload size={16} />,
         disabled,
         action: () => onUploadToNode(target.id, kind),
+      })
+    if (canPreviewCharacter(target))
+      items.push({
+        label: '查看角色卡',
+        icon: <Maximize2 size={16} />,
+        shortcut: 'Space',
+        action: () => onPreview(target.id),
       })
     if (target.character?.latest_revision_id &&
         target.capabilities.actions.includes('update_character'))
@@ -2176,13 +2210,15 @@ export default function CanvasView({
           else void flow.zoomIn()
           return
         }
-        // 单选一个有内容的媒体节点时 Space 打开全屏，与双击、工具条入口一致。
+        // 单选一个有内容的媒体节点或角色卡节点时 Space 打开查看，与双击、工具条入口一致。
         if (e.key === ' ' && !command && !e.repeat) {
           const only = selection.length === 1 ? canvas.nodes.find((n) => n.id === selection[0]) : undefined
           if (
-            only?.content &&
-            isMediaKind(nodeKind(only.metadata.type_key)) &&
-            only.capabilities.actions.includes('maximize')
+            only &&
+            ((only.content &&
+              isMediaKind(nodeKind(only.metadata.type_key)) &&
+              only.capabilities.actions.includes('maximize')) ||
+              canPreviewCharacter(only))
           ) {
             e.preventDefault()
             onPreview(only.id, cardPreviews[only.id]?.id)
@@ -2229,6 +2265,8 @@ export default function CanvasView({
           e.preventDefault()
           if (active?.data.item.metadata.type_key === 'core.group')
             renameNode(selected)
+          else if (active && canPreviewCharacter(active.data.item))
+            onPreview(selected)
           else onEdit(selected)
         } else if (e.key === 'Escape') {
           // 逐层：先关浮层，再清空选中（PRD CV-22）。
@@ -2310,11 +2348,12 @@ export default function CanvasView({
         onNodeDoubleClick={(_, n) => {
           const item = n.data.item
           if (item.metadata.type_key === 'core.group' || n.data.crop) return
-          // v6：双击有内容的媒体全屏查看，文字就地编辑。
+          // v6：双击有内容的媒体或角色卡查看，文字就地编辑。
           if (
-            isMediaKind(nodeKind(item.metadata.type_key)) &&
-            item.content &&
-            item.capabilities.actions.includes('maximize')
+            (isMediaKind(nodeKind(item.metadata.type_key)) &&
+              item.content &&
+              item.capabilities.actions.includes('maximize')) ||
+            canPreviewCharacter(item)
           )
             onPreview(n.id, cardPreviews[n.id]?.id)
           else if (isMediaKind(nodeKind(item.metadata.type_key)) && !item.content)
@@ -2628,6 +2667,8 @@ export default function CanvasView({
               ]
             if (type === 'core.character')
               return [
+                canPreviewCharacter(one) &&
+                  icon('查看角色卡', <Maximize2 size={16} />, () => onPreview(one.id), '查看角色卡 · Space'),
                 one.character?.latest_revision_id && one.capabilities.actions.includes('update_character') &&
                   tool('更新角色卡版本', <RefreshCw size={16} />, () => act([{
                     type: 'update_character',

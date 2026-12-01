@@ -52,6 +52,73 @@ func assetToolInfo(name string) *schema.ToolInfo {
 	case saveLibraryTool:
 		desc = "把画布节点当前内容存入资产库；同一修订已在库中时复用，只追加归类。返回实际资产 ID、revision 和是否复用；完整实际文字与标签创建/复用事实通过 read_library_result。支持最多 10 个 new_tags，同名复用保持原分类颜色。"
 		p = map[string]*schema.ParameterInfo{"node_id": {Type: schema.String, Required: true}, "title": {Type: schema.String, Required: true, Desc: "最多 200 字"}, "description": {Type: schema.String, Required: true, Desc: "1 到 1000 个 Unicode 码点，不得为空白"}, "new_tags": {Type: schema.Array, Desc: "最多 10 个新标签，同名复用", ElemInfo: &schema.ParameterInfo{Type: schema.Object, SubParams: map[string]*schema.ParameterInfo{"name": {Type: schema.String, Required: true, Desc: "1 到 80 字"}, "category_id": str("已有分类 ID，可选")}}}, "group_ids": list("已有分组 ID"), "tag_ids": list("已有标签 ID")}
+	case createCharacterTool, reviseCharacterTool:
+		viewEnum := []string{"front", "three_quarter", "side", "back", "face", "full_body", "detail", "turnaround", "other"}
+		viewParam := &schema.ParameterInfo{
+			Type: schema.Array,
+			Desc: "1 到 4 张参考图（顺序即展示顺序，第一张为封面；同一图片修订不可重复）",
+			ElemInfo: &schema.ParameterInfo{
+				Type: schema.Object,
+				SubParams: map[string]*schema.ParameterInfo{
+					"content_revision_id": {Type: schema.String, Required: true, Desc: "本账号已就绪且可用作生成参考的图片修订 ID"},
+					"view":                {Type: schema.String, Required: true, Enum: viewEnum, Desc: "视角；设定图多视角同框标 turnaround；没看过的图标 other"},
+					"note":                str("可选说明，最多 200 字"),
+				},
+			},
+		}
+		sourcesParam := &schema.ParameterInfo{
+			Type: schema.Array,
+			Desc: "0 到 12 张原始素材图（不交给生图模型；可放不适合直接作生成参考但已就绪可展示的原图）",
+			ElemInfo: &schema.ParameterInfo{
+				Type:      schema.Object,
+				SubParams: map[string]*schema.ParameterInfo{"content_revision_id": {Type: schema.String, Required: true, Desc: "本账号已就绪图片修订 ID"}},
+			},
+		}
+		ipParam := &schema.ParameterInfo{
+			Type: schema.Object,
+			Desc: "所属 IP（服务端自动匹配内置目录并归一）",
+			SubParams: map[string]*schema.ParameterInfo{
+				"name": {Type: schema.String, Required: true, Desc: "IP 名，1 到 60 字"},
+				"key":  str("可选内置目录 key"),
+			},
+		}
+		if name == createCharacterTool {
+			desc = "新建一张角色卡并直接写入资产库（不设草稿确认步骤），对话会显示角色卡卡片供创作者编辑、放画布或撤回；建卡后不再问要不要保存，提醒创作者可在卡片上编辑或撤回。看过图才标具体视角，没看过（模型不能看图或未附图）一律标 other 并提醒创作者在卡上核对；外貌描述只写看得到或创作者给出的稳定特征，不编造。资产库已有同名角色卡时先说明并问创作者是新建还是存新版本。使用了网页导入的图片时，把对应网页 page_url 填入 source_urls；需要分组和标签时建卡后用 organize_assets。"
+			viewParam.Required = true
+			p = map[string]*schema.ParameterInfo{
+				"name":        {Type: schema.String, Required: true, Desc: "角色名，1 到 60 字"},
+				"appearance":  {Type: schema.String, Required: true, Desc: "稳定外貌特征，1 到 2000 字"},
+				"views":       viewParam,
+				"sources":     sourcesParam,
+				"aliases":     list("最多 10 个别名，每项 1 到 60 字，不可与 name 或彼此重复"),
+				"variant":     str("版本说明，1 到 40 字，如常服"),
+				"origin":      {Type: schema.String, Enum: []string{"original", "derivative"}, Desc: "original（原创）或 derivative（作品衍生）"},
+				"ip":          ipParam,
+				"work":        str("作品名，1 到 100 字，仅在有 ip 时允许"),
+				"attribution": str("来源备注，最多 2000 字"),
+				"source_urls": list("最多 10 个 http/https 来源网页，每项最多 2048 字符"),
+				"description": str("资产说明，最多 1000 字"),
+			}
+		} else {
+			desc = "以字段级补丁修改已有角色卡并直接存为新版本，对话会显示角色卡卡片供创作者编辑、放画布或撤回；改卡后不再问要不要保存。先用 search_assets 获取 asset_id、expected_revision 和 content_revision_id，按需用 read_asset 查看要改的字段；只需传要修改的字段（至少一个），未传字段服务端原样保留；清空可选字段传空串、空数组或 clear_ip:true。若返回版本冲突，重新查找读取后再改，不要覆盖创作者的修改。"
+			ipParam.Desc = "所属 IP；传入对象替换（清空请改用 clear_ip: true，不可同时传入）"
+			p = map[string]*schema.ParameterInfo{
+				"asset_id":          {Type: schema.String, Required: true, Desc: "角色卡资产 ID（来自 search_assets 或先前建卡/改卡结果）"},
+				"expected_revision": {Type: schema.String, Required: true, Desc: "资产当前 revision（正整数十进制字符串）"},
+				"name":              str("角色名，1 到 60 字，传入时不可为空"),
+				"appearance":        str("稳定外貌特征，1 到 2000 字，传入时不可为空"),
+				"views":             viewParam,
+				"sources":           sourcesParam,
+				"aliases":           list("传入时整体替换，传 [] 清空"),
+				"variant":           str("版本说明，1 到 40 字；传空串清空"),
+				"origin":            {Type: schema.String, Enum: []string{"original", "derivative", ""}, Desc: "original、derivative，或传空串清空"},
+				"ip":                ipParam,
+				"clear_ip":          {Type: schema.Boolean, Desc: "设为 true 清空所属 IP（不可与 ip 同时传入；清空时若原卡有 work 须同时传 work:\"\"）"},
+				"work":              str("作品名，1 到 100 字；传空串清空"),
+				"attribution":       str("来源备注，最多 2000 字；传空串清空"),
+				"source_urls":       list("传入时整体替换，传 [] 清空"),
+			}
+		}
 	}
 	return &schema.ToolInfo{Name: name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(p)}
 }

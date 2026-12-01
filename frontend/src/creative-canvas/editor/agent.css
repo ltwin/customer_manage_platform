@@ -1567,3 +1567,210 @@
     box-shadow: var(--shadow);
   }
 }
+
+/* 对话里的角色卡卡片（create_character / revise_character 不可变摘要与操作） */
+.cc-agent-char-card {
+  margin: 6px 0 8px 24px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--s1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+}
+.cc-agent-char-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.cc-agent-char-cover {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.cc-agent-char-meta {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.cc-agent-char-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.cc-agent-char-title-row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+.cc-agent-char-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--s3);
+  color: var(--fg-2);
+  font-size: 11px;
+}
+.cc-agent-char-id,
+.cc-agent-char-sub {
+  margin: 0;
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-agent-char-id {
+  color: var(--fg-2);
+}
+.cc-agent-char-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cc-agent-char-views li {
+  display: grid;
+  gap: 2px;
+  width: 52px;
+  text-align: center;
+  color: var(--fg-3);
+  font-size: 11px;
+}
+.cc-agent-char-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.cc-agent-char-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cc-agent-panel button.cc-agent-char-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--s2);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.cc-agent-panel button.cc-agent-char-btn:hover:not(:disabled) {
+  background: var(--s3);
+  color: var(--fg);
+}
+.cc-agent-panel button.cc-agent-char-btn.is-primary {
+  border-color: transparent;
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 600;
+}
+.cc-agent-char-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--warning);
+  font-size: 12px;
+}
+.cc-agent-char-notice .cc-agent-link {
+  margin: 0;
+  color: var(--fg);
+}
+
+/* 输入框上方：多选画布图片附图栏与非视觉模型暂缓意图提示 */
+.cc-agent-sel-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--s3);
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.cc-agent-sel-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.cc-agent-sel-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--s1);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.cc-agent-sel-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cc-agent-sel-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-agent-panel button.cc-agent-sel-dismiss {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg-3);
+}
+.cc-agent-panel button.cc-agent-sel-dismiss:hover:not(:disabled) {
+  background: var(--s4);
+  color: var(--fg);
+}
+.cc-agent-sel-note {
+  margin: 8px 12px 0;
+  color: var(--warning);
+  font-size: 12px;
+}
+.cc-agent-intent-blocked {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--s2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  color: var(--warning);
+  font-size: 12px;
+}
+.cc-agent-intent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.cc-agent-intent-actions .cc-agent-link,
+.cc-agent-hint .cc-agent-link {
+  margin: 0;
+  color: var(--fg);
+}

@@ -529,7 +529,18 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 						if err := json.Unmarshal(item.snapshot, &meta); err != nil {
 							return err
 						}
+						if meta.CompactionID != "" {
+							active, err := tx.Exists(ctx, "creative_agent_compactions", "id=$2 AND invalidated_at IS NULL", meta.CompactionID)
+							if err != nil {
+								return err
+							}
+							if !active {
+								continue
+							}
+							m.Extra[inputCompactionIDKey] = meta.CompactionID
+						}
 						if meta.Originals {
+							m.Extra[inputCompactionOriginalsKey] = true
 							historyTag(m, "compaction-originals:"+meta.CompactionID)
 						}
 					}
@@ -665,15 +676,22 @@ func (s *Service) admitRunInTx(ctx context.Context, tx store.TxAccountScope, hel
 // admitRunConsentInTx is admitRunInTx returning the consent the gate found in
 // force, for a caller that goes on to decide what it may send.
 func (s *Service) admitRunConsentInTx(ctx context.Context, tx store.TxAccountScope, held claim) (Consent, error) {
+	c, _, err := s.admitRunConsentRevisionInTx(ctx, tx, held)
+	return c, err
+}
+
+// admitRunConsentRevisionInTx is admitRunConsentInTx also returning the account
+// consent state revision read under the FOR SHARE lock.
+func (s *Service) admitRunConsentRevisionInTx(ctx context.Context, tx store.TxAccountScope, held claim) (Consent, int64, error) {
 	if err := tx.RequireCreativeCapability(ctx, "agent_start"); err != nil {
-		return Consent{}, err
+		return Consent{}, 0, err
 	}
 	now, err := tx.CreativeNow(ctx)
 	if err != nil {
-		return Consent{}, err
+		return Consent{}, 0, err
 	}
 	if !now.Before(held.Deadline) {
-		return Consent{}, llmgateway.ErrDeadline
+		return Consent{}, 0, llmgateway.ErrDeadline
 	}
 	var state string
 	var epoch int64
@@ -681,15 +699,15 @@ func (s *Service) admitRunConsentInTx(ctx context.Context, tx store.TxAccountSco
 	err = tx.QueryRowForUpdate(ctx, "creative_agent_runs", "state,execution_epoch,cancel_requested_at,lease_until",
 		"id=$2 AND claim_token=$3", held.RunID, held.Token).Scan(&state, &epoch, &cancelRequested, &leaseUntil)
 	if errors.Is(err, store.ErrNoRows) {
-		return Consent{}, ErrRunState
+		return Consent{}, 0, ErrRunState
 	}
 	if err != nil {
-		return Consent{}, err
+		return Consent{}, 0, err
 	}
 	if state != RunRunning || epoch != held.Epoch || cancelRequested != nil || leaseUntil == nil || !now.Before(*leaseUntil) {
-		return Consent{}, ErrRunState
+		return Consent{}, 0, ErrRunState
 	}
-	return s.admitParkedRunInTx(ctx, tx, held, now)
+	return s.admitParkedRunRevisionInTx(ctx, tx, held, now)
 }
 
 // admitDispatchInTx is the last gate, run inside the dispatch transaction. The
@@ -712,7 +730,12 @@ func (s *Service) admitDispatchConsentInTx(ctx context.Context, tx store.TxAccou
 	if err != nil {
 		return Consent{}, err
 	}
-	checked := append([]string(nil), revisions...)
+	checked := make([]string, 0, len(revisions))
+	for _, id := range revisions {
+		if id != "" && !slices.Contains(checked, id) {
+			checked = append(checked, id)
+		}
+	}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {

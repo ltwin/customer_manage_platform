@@ -1,14 +1,20 @@
 package llmgateway_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/webp"
 
 	gw "github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 )
@@ -420,6 +426,12 @@ func TestRunningHubDiagnosticsNameFailingStep(t *testing.T) {
 
 func TestRunningHubNanoBanana21Capabilities(t *testing.T) {
 	policy := runningHubPolicy(t, "nano-banana-2.1")
+	if policy.Definition.Version != "runninghub-capabilities-2" {
+		t.Fatalf("policy version=%q want runninghub-capabilities-2", policy.Definition.Version)
+	}
+	if policy.Definition.AdapterVersion != gw.RunningHubImageAdapterVersion {
+		t.Fatalf("adapter version=%q want %q", policy.Definition.AdapterVersion, gw.RunningHubImageAdapterVersion)
+	}
 	for _, tc := range []struct {
 		name, parameters, mime string
 		count, bytes           int
@@ -430,7 +442,8 @@ func TestRunningHubNanoBanana21Capabilities(t *testing.T) {
 		{"reference_limit", `{}`, "image/png", 1, 10 << 20, true},
 		{"reference_too_large", `{}`, "image/png", 1, (10 << 20) + 1, false},
 		{"too_many_references", `{}`, "image/png", 10, 1, false},
-		{"unsupported_webp", `{}`, "image/webp", 1, 1, false},
+		{"webp_allowed", `{}`, "image/webp", 1, 1, true},
+		{"unsupported_gif", `{}`, "image/gif", 1, 1, false},
 		{"unsupported_quality", `{"quality":"high"}`, "image/png", 0, 0, false},
 		{"unsupported_thinking", `{"thinking_level":"high"}`, "image/png", 0, 0, false},
 	} {
@@ -527,4 +540,288 @@ func TestRunningHubUploadResponseValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunningHubWebPPolicyAndSubmission(t *testing.T) {
+	alphaWebP, err := os.ReadFile(filepath.Join("..", "..", "creativemedia", "testdata", "sample.webp"))
+	if err != nil {
+		t.Fatalf("read alpha webp fixture: %v", err)
+	}
+	alphaOrig, err := webp.Decode(bytes.NewReader(alphaWebP))
+	if err != nil {
+		t.Fatalf("decode alpha webp fixture: %v", err)
+	}
+	tx, ty, foundAlpha := 0, 0, false
+	for y := alphaOrig.Bounds().Min.Y; y < alphaOrig.Bounds().Max.Y && !foundAlpha; y++ {
+		for x := alphaOrig.Bounds().Min.X; x < alphaOrig.Bounds().Max.X; x++ {
+			if _, _, _, a := alphaOrig.At(x, y).RGBA(); a == 0 {
+				tx, ty, foundAlpha = x, y, true
+				break
+			}
+		}
+	}
+	if !foundAlpha {
+		t.Fatal("alpha webp fixture must have at least one transparent pixel")
+	}
+
+	opaqueWebP := []byte{
+		0x52, 0x49, 0x46, 0x46, 0x3e, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+		0x32, 0x00, 0x00, 0x00, 0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x04, 0x00, 0x04, 0x00, 0x00, 0xc0,
+		0x12, 0x25, 0xa0, 0x02, 0x74, 0xba, 0x01, 0xf8, 0x01, 0xf8, 0x80, 0x03, 0xc8, 0x00, 0xfe, 0xee,
+		0x76, 0x7f, 0xfe, 0xd6, 0x83, 0x93, 0x77, 0xaf, 0xd3, 0xb3, 0xff, 0xbf, 0x69, 0x7c, 0x09, 0xde,
+		0x33, 0xff, 0x45, 0x80, 0x00, 0x00,
+	}
+	opaqueOrig, err := webp.Decode(bytes.NewReader(opaqueWebP))
+	if err != nil {
+		t.Fatalf("decode opaque webp fixture: %v", err)
+	}
+	for y := opaqueOrig.Bounds().Min.Y; y < opaqueOrig.Bounds().Max.Y; y++ {
+		for x := opaqueOrig.Bounds().Min.X; x < opaqueOrig.Bounds().Max.X; x++ {
+			if _, _, _, a := opaqueOrig.At(x, y).RGBA(); a != 0xffff {
+				t.Fatalf("opaque webp fixture has non-opaque pixel (%d,%d) alpha=%d", x, y, a)
+			}
+		}
+	}
+
+	fixtures := []struct {
+		name  string
+		raw   []byte
+		w, h  int
+		alpha bool
+	}{
+		{"alpha", alphaWebP, alphaOrig.Bounds().Dx(), alphaOrig.Bounds().Dy(), true},
+		{"opaque", opaqueWebP, opaqueOrig.Bounds().Dx(), opaqueOrig.Bounds().Dy(), false},
+	}
+
+	models := []struct {
+		model     string
+		path      string
+		transcode bool
+	}{
+		{"gpt-image-2", "/openapi/v2/rhart-image-g-2-official/image-to-image", false},
+		{"nano-banana-pro", "/openapi/v2/rhart-image-n-pro-official/edit", true},
+		{"nano-banana-2", "/openapi/v2/rhart-image-n-g31-flash-official/image-to-image", true},
+		{"nano-banana-2.1", "/openapi/v2/rhart-image-n-nb21/image-to-image", true},
+	}
+
+	for _, m := range models {
+		policy := runningHubPolicy(t, m.model)
+		if policy.Definition.Version != "runninghub-capabilities-2" {
+			t.Fatalf("%s policy version=%q want runninghub-capabilities-2", m.model, policy.Definition.Version)
+		}
+		for _, fx := range fixtures {
+			t.Run(m.model+"/"+fx.name, func(t *testing.T) {
+				var uploadedName string
+				var uploadedBytes []byte
+				submits := 0
+				server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/openapi/v2/media/upload/binary":
+						f, hdr, err := r.FormFile("file")
+						if err != nil {
+							t.Errorf("form file: %v", err)
+							w.WriteHeader(http.StatusBadRequest)
+							return
+						}
+						defer func() { _ = f.Close() }()
+						uploadedName = hdr.Filename
+						uploadedBytes, _ = io.ReadAll(f)
+						_, _ = io.WriteString(w, `{"code":0,"data":{"type":"image","download_url":"https://rh-hk-images-switch.xiaoyaoyou.com/ref-uploaded.png"}}`)
+					case m.path:
+						submits++
+						_, _ = io.WriteString(w, `{"taskId":"task-webp","status":"QUEUED"}`)
+					default:
+						t.Errorf("unexpected path %s", r.URL.Path)
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer server.Close()
+
+				refs := imageReferences{"ref": fx.raw}
+				req := gw.GenerationRequest{
+					Version:  gw.GenerationContractVersion,
+					ModelKey: m.model,
+					Kind:     gw.GenerationImage,
+					Mode:     "image",
+					Input: gw.GenerationInput{
+						Prompt:     "character turnaround",
+						References: []gw.GenerationReference{refs.ref("ref", "image/webp", gw.GenerationImage)},
+						Parameters: json.RawMessage(`{}`),
+					},
+				}
+				facts, err := gw.ReadGenerationFacts(t.Context(), req, refs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				prepared, err := policy.Policy.Prepare(req, facts)
+				if err != nil || prepared.Verdict != gw.GenerationAllow {
+					t.Fatalf("prepare %s webp: verdict=%v err=%v", m.model, prepared.Verdict, err)
+				}
+				adapter, err := gw.NewRunningHubImages(server.Client(), server.URL, func() (string, bool) { return "key", true })
+				if err != nil {
+					t.Fatal(err)
+				}
+				event, err := adapter.Submit(t.Context(), gw.GenerationCall{Prepared: prepared.Prepared, References: refs})
+				if err != nil || event.Observation.TaskID != "task-webp" || submits != 1 {
+					t.Fatalf("submit %s/%s: event=%+v submits=%d err=%v", m.model, fx.name, event, submits, err)
+				}
+
+				if !m.transcode {
+					if uploadedName != "reference.webp" {
+						t.Fatalf("gpt-image-2 uploaded filename=%q want reference.webp", uploadedName)
+					}
+					if !bytes.Equal(uploadedBytes, fx.raw) {
+						t.Fatalf("gpt-image-2 must upload raw webp untouched (got %d bytes, want %d)", len(uploadedBytes), len(fx.raw))
+					}
+					return
+				}
+
+				if uploadedName != "reference.png" {
+					t.Fatalf("%s uploaded filename=%q want reference.png", m.model, uploadedName)
+				}
+				decoded, err := png.Decode(bytes.NewReader(uploadedBytes))
+				if err != nil {
+					t.Fatalf("%s uploaded bytes are not valid png: %v", m.model, err)
+				}
+				if decoded.Bounds().Dx() != fx.w || decoded.Bounds().Dy() != fx.h {
+					t.Fatalf("%s png dims=%dx%d want %dx%d", m.model, decoded.Bounds().Dx(), decoded.Bounds().Dy(), fx.w, fx.h)
+				}
+				if fx.alpha {
+					if _, _, _, a := decoded.At(tx, ty).RGBA(); a != 0 {
+						t.Fatalf("%s png did not preserve transparent pixel (%d,%d): alpha=%d", m.model, tx, ty, a)
+					}
+				}
+			})
+		}
+	}
+
+	t.Run("corrupted_webp_rejected_before_upload", func(t *testing.T) {
+		for _, model := range []string{"nano-banana-2", "nano-banana-2.1"} {
+			calls := 0
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+
+			refs := imageReferences{"bad": []byte("corrupted-webp-bytes")}
+			req := gw.GenerationRequest{
+				Version:  gw.GenerationContractVersion,
+				ModelKey: model,
+				Kind:     gw.GenerationImage,
+				Mode:     "image",
+				Input: gw.GenerationInput{
+					Prompt:     "portrait",
+					References: []gw.GenerationReference{refs.ref("bad", "image/webp", gw.GenerationImage)},
+					Parameters: json.RawMessage(`{}`),
+				},
+			}
+			facts, err := gw.ReadGenerationFacts(t.Context(), req, refs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared, err := runningHubPolicy(t, model).Policy.Prepare(req, facts)
+			if err != nil || prepared.Verdict != gw.GenerationAllow {
+				t.Fatalf("prepare: %+v %v", prepared, err)
+			}
+			adapter, err := gw.NewRunningHubImages(server.Client(), server.URL, func() (string, bool) { return "key", true })
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = adapter.Submit(t.Context(), gw.GenerationCall{Prepared: prepared.Prepared, References: refs})
+			if !errors.Is(err, gw.ErrNotDispatched) || !errors.Is(err, gw.ErrCapability) {
+				t.Fatalf("%s corrupted webp: want ErrNotDispatched+ErrCapability, got %v", model, err)
+			}
+			if calls != 0 {
+				t.Fatalf("%s corrupted webp must not call upstream, got %d calls", model, calls)
+			}
+		}
+	})
+
+	t.Run("frozen_digest_verified_before_transcode", func(t *testing.T) {
+		calls := 0
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer server.Close()
+
+		refs := imageReferences{"ref": alphaWebP}
+		req := gw.GenerationRequest{
+			Version:  gw.GenerationContractVersion,
+			ModelKey: "nano-banana-2",
+			Kind:     gw.GenerationImage,
+			Mode:     "image",
+			Input: gw.GenerationInput{
+				Prompt:     "portrait",
+				References: []gw.GenerationReference{refs.ref("ref", "image/webp", gw.GenerationImage)},
+				Parameters: json.RawMessage(`{}`),
+			},
+		}
+		facts, err := gw.ReadGenerationFacts(t.Context(), req, refs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := runningHubPolicy(t, "nano-banana-2").Policy.Prepare(req, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Tamper stored bytes after Prepare to prove frozen digest check runs before transcode/upload.
+		tampered := append([]byte(nil), alphaWebP...)
+		tampered[len(tampered)-1] ^= 0xff
+		refs["ref"] = tampered
+
+		adapter, err := gw.NewRunningHubImages(server.Client(), server.URL, func() (string, bool) { return "key", true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = adapter.Submit(t.Context(), gw.GenerationCall{Prepared: prepared.Prepared, References: refs})
+		if !errors.Is(err, gw.ErrNotDispatched) || !strings.Contains(err.Error(), "read:") {
+			t.Fatalf("tampered webp must fail at read step before transcode, got %v", err)
+		}
+		if calls != 0 {
+			t.Fatalf("tampered webp must not call upstream, got %d calls", calls)
+		}
+	})
+
+	t.Run("transcoded_upload_error_names_conversion", func(t *testing.T) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, `{}`)
+		}))
+		defer server.Close()
+
+		refs := imageReferences{"rev-webp": alphaWebP}
+		req := gw.GenerationRequest{
+			Version:  gw.GenerationContractVersion,
+			ModelKey: "nano-banana-2",
+			Kind:     gw.GenerationImage,
+			Mode:     "image",
+			Input: gw.GenerationInput{
+				Prompt:     "portrait",
+				References: []gw.GenerationReference{refs.ref("rev-webp", "image/webp", gw.GenerationImage)},
+				Parameters: json.RawMessage(`{}`),
+			},
+		}
+		facts, err := gw.ReadGenerationFacts(t.Context(), req, refs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := runningHubPolicy(t, "nano-banana-2").Policy.Prepare(req, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapter, err := gw.NewRunningHubImages(server.Client(), server.URL, func() (string, bool) { return "key", true })
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = adapter.Submit(t.Context(), gw.GenerationCall{Prepared: prepared.Prepared, References: refs})
+		if !errors.Is(err, gw.ErrNotDispatched) {
+			t.Fatalf("want ErrNotDispatched, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "image/webp->image/png") || !strings.Contains(err.Error(), "status=502") {
+			t.Fatalf("error %q missing image/webp->image/png or status=502", err)
+		}
+	})
 }

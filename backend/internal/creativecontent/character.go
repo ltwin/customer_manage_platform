@@ -198,7 +198,7 @@ func validCharacterImageID(id string) bool {
 
 func validCharacterView(view string) bool {
 	switch view {
-	case "front", "three_quarter", "side", "back", "face", "full_body", "detail", "other":
+	case "front", "three_quarter", "side", "back", "face", "full_body", "detail", "turnaround", "other":
 		return true
 	default:
 		return false

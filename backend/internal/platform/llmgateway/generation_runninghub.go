@@ -5,12 +5,24 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/image/webp"
+)
+
+const (
+	runningHubWebPMaxDimension   = 16384
+	runningHubWebPMaxPixels      = 64_000_000
+	runningHubWebPPreferredBytes = 10 << 20
 )
 
 // RunningHubImages 只翻译标准Model API，不接工作流，不自行重试或轮询。
@@ -260,6 +272,7 @@ func (a *RunningHubImages) requestBody(ctx context.Context, call GenerationCall)
 			body["quality"] = p.Quality
 		}
 	}
+	maxUploadBytes := runningHubMaxUploadBytes(req.ModelKey)
 	var urls []string
 	for i, ref := range req.Input.References {
 		if ref.Kind == GenerationText {
@@ -269,10 +282,21 @@ func (a *RunningHubImages) requestBody(ctx context.Context, call GenerationCall)
 		if err != nil {
 			return nil, "", fmt.Errorf("reference %d (%s) read: %w", i, ref.RevisionID, err)
 		}
+		uploadData, uploadMIME := data, ref.MIME
+		if ref.MIME == "image/webp" && runningHubRequiresWebPTranscode(req.ModelKey) {
+			uploadData, uploadMIME, err = transcodeRunningHubWebP(data, maxUploadBytes)
+			if err != nil {
+				return nil, "", fmt.Errorf("reference %d (%s, %s, %d bytes) transcode: %w", i, ref.RevisionID, ref.MIME, len(data), err)
+			}
+		}
 		started := time.Now()
-		location, err := a.upload(ctx, data, ref.MIME)
+		location, err := a.upload(ctx, uploadData, uploadMIME, maxUploadBytes)
 		if err != nil {
-			return nil, "", fmt.Errorf("reference %d (%s, %s, %d bytes) upload after %s: %w", i, ref.RevisionID, ref.MIME, len(data), time.Since(started).Round(time.Millisecond), err)
+			format := uploadMIME
+			if uploadMIME != ref.MIME {
+				format = ref.MIME + "->" + uploadMIME
+			}
+			return nil, "", fmt.Errorf("reference %d (%s, %s, %d bytes) upload after %s: %w", i, ref.RevisionID, format, len(uploadData), time.Since(started).Round(time.Millisecond), err)
 		}
 		urls = append(urls, location)
 	}
@@ -284,10 +308,110 @@ func (a *RunningHubImages) requestBody(ctx context.Context, call GenerationCall)
 	raw, err := json.Marshal(body)
 	return raw, "/openapi/v2/" + modelPath + "/" + operation, err
 }
-func (a *RunningHubImages) upload(ctx context.Context, data []byte, mime string) (string, error) {
+
+func runningHubRequiresWebPTranscode(model string) bool {
+	switch model {
+	case "nano-banana-pro", "nano-banana-2", "nano-banana-2.1":
+		return true
+	default:
+		return false
+	}
+}
+
+func runningHubMaxUploadBytes(model string) int {
+	if model == "nano-banana-2.1" {
+		return 10 << 20
+	}
+	return 25 << 20
+}
+
+// transcodeRunningHubWebP converts a WebP reference image into PNG (or JPEG if
+// lossless PNG exceeds the preferred 10 MiB budget) for RunningHub Nano Banana
+// endpoints whose API contract declares only JPG/PNG inputs.
+func transcodeRunningHubWebP(data []byte, maxBytes int) ([]byte, string, error) {
+	if maxBytes <= 0 {
+		return nil, "", fmt.Errorf("%w: invalid runninghub upload budget", ErrCapability)
+	}
+	cfg, err := webp.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: decode webp header: %v", ErrCapability, err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > runningHubWebPMaxDimension || cfg.Height > runningHubWebPMaxDimension ||
+		int64(cfg.Width)*int64(cfg.Height) > runningHubWebPMaxPixels {
+		return nil, "", fmt.Errorf("%w: webp dimensions %dx%d exceed limit", ErrCapability, cfg.Width, cfg.Height)
+	}
+	img, err := webp.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: decode webp: %v", ErrCapability, err)
+	}
+	return encodeRunningHubTranscodedImage(img, maxBytes)
+}
+
+func encodeRunningHubTranscodedImage(img image.Image, maxBytes int) ([]byte, string, error) {
+	return encodeRunningHubTranscodedImageWithBudget(img, maxBytes, min(maxBytes, runningHubWebPPreferredBytes))
+}
+
+func encodeRunningHubTranscodedImageWithBudget(img image.Image, maxBytes, preferredBytes int) ([]byte, string, error) {
+	if maxBytes <= 0 || preferredBytes <= 0 {
+		return nil, "", fmt.Errorf("%w: invalid runninghub upload budget", ErrCapability)
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		return nil, "", fmt.Errorf("%w: encode png: %v", ErrCapability, err)
+	}
+	if pngBuf.Len() <= preferredBytes {
+		return pngBuf.Bytes(), "image/png", nil
+	}
+	opaqueImg := flattenOntoWhite(img)
+	var jpeg85 []byte
+	for _, quality := range []int{92, 85} {
+		var jpgBuf bytes.Buffer
+		if err := jpeg.Encode(&jpgBuf, opaqueImg, &jpeg.Options{Quality: quality}); err != nil {
+			return nil, "", fmt.Errorf("%w: encode jpeg q=%d: %v", ErrCapability, quality, err)
+		}
+		if jpgBuf.Len() <= preferredBytes {
+			return jpgBuf.Bytes(), "image/jpeg", nil
+		}
+		if quality == 85 {
+			jpeg85 = jpgBuf.Bytes()
+		}
+	}
+	var bestData []byte
+	var bestMIME string
+	if pngBuf.Len() <= maxBytes {
+		bestData, bestMIME = pngBuf.Bytes(), "image/png"
+	}
+	if len(jpeg85) > 0 && len(jpeg85) <= maxBytes && (bestData == nil || len(jpeg85) < len(bestData)) {
+		bestData, bestMIME = jpeg85, "image/jpeg"
+	}
+	if bestData != nil {
+		return bestData, bestMIME, nil
+	}
+	return nil, "", fmt.Errorf("%w: transcoded webp exceeds %d-byte limit (png=%d, jpeg85=%d)", ErrCapability, maxBytes, pngBuf.Len(), len(jpeg85))
+}
+
+func flattenOntoWhite(img image.Image) image.Image {
+	type opaquer interface {
+		Opaque() bool
+	}
+	if o, ok := img.(opaquer); ok && o.Opaque() {
+		return img
+	}
+	bounds := img.Bounds()
+	dst := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(dst, dst.Bounds(), img, bounds.Min, draw.Over)
+	return dst
+}
+
+func (a *RunningHubImages) upload(ctx context.Context, data []byte, mime string, maxBytes int) (string, error) {
 	ext := map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[mime]
-	if ext == "" || len(data) > 25<<20 {
+	if ext == "" || maxBytes <= 0 {
 		return "", fmt.Errorf("%w: runninghub upload format", ErrCapability)
+	}
+	if len(data) > maxBytes {
+		return "", fmt.Errorf("%w: runninghub upload exceeds %d-byte limit (%d bytes)", ErrCapability, maxBytes, len(data))
 	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)

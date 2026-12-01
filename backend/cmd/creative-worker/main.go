@@ -111,12 +111,8 @@ func run() error {
 	if imageEdit != nil {
 		agent.SetImageCompressor(imageEdit)
 	}
-	webFetcher, err := webfetch.FromEnv(os.Getenv)
-	if err != nil {
+	if err := wireCreativeWebCapabilities(agent, media, os.Getenv, cfg.CreativeWebImageAllowFakeIP); err != nil {
 		return err
-	}
-	if webFetcher != nil {
-		agent.SetWebFetcher(webFetcher)
 	}
 	trashExpiry := creativelibrary.NewTrashExpiry(nil)
 	handlers := append(media.Handlers(), agent.Handlers()...)
@@ -277,6 +273,27 @@ func sweepLLMDispatches(ctx context.Context, db *store.Store) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func wireCreativeWebCapabilities(agent *creativeagent.Service, media *creativemedia.Service, getenv func(string) string, allowFakeIP bool) error {
+	webFetcher, err := webfetch.FromEnv(getenv)
+	if err != nil {
+		return err
+	}
+	if webFetcher != nil {
+		agent.SetWebFetcher(webFetcher)
+	}
+	var opener creativemedia.WebImageOpener
+	if allowFakeIP {
+		opener = creativemedia.NewWebImageFetcherWithOptions(creativemedia.WithAllowLocalDevFakeIP(true))
+		slog.Warn("creative web image fetcher allowing local-dev Fake-IP 198.18.0.0/15 for domain DNS")
+	}
+	webImageImporter, err := creativemedia.NewWebImageImporter(media, opener)
+	if err != nil {
+		return err
+	}
+	agent.SetWebImageImporter(webImageImporter)
+	return nil
 }
 
 // Every tick processes a bounded account page. Persisted run facts survive a

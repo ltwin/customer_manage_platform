@@ -7950,7 +7950,7 @@ components:
       required: [content_revision_id, view]
       properties:
         content_revision_id: {type: string}
-        view: {type: string, enum: [front, three_quarter, side, back, face, full_body, detail, other]}
+        view: {type: string, enum: [front, three_quarter, side, back, face, full_body, detail, turnaround, other]}
         note: {type: string, maxLength: 200}
     CreativeCharacterIP:
       type: object
@@ -7965,6 +7965,7 @@ components:
       required: [name, view_count]
       properties:
         name: {type: string}
+        aliases: {type: array, maxItems: 10, items: {type: string}}
         variant: {type: string}
         ip: {$ref: '#/components/schemas/CreativeCharacterIP'}
         work: {type: string}
