@@ -1250,11 +1250,10 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 
 ### 用途与存储角色
 - **用途**：资产库里的角色卡及其版本历史。存角色名、外貌描述、参考图、原始素材、身份字段和来源备注；不存造型层级、3D 模型、使用记录（资产库不记录被哪个画布用过，沿用资产库现有约定）。
-- **存储**：PostgreSQL，关系型 + 修订载荷 jsonb。不建新表：
-  - `creative_contents.kind`、`creative_assets.kind` 的 CHECK 加 `character`。
-  - `creative_content_revision_refs.role` 的 CHECK 加 `character`。
+- **存储**：PostgreSQL，关系型 + 修订载荷 jsonb。历史基线（迁移 `0082_creative_character_cards`）已建 `character` kind 与 `role = character` 约束；本次新增轻量迁移 `0086_creative_character_undo_hold`：
+  - `creative_revision_holds.reason` CHECK 约束增加 `'undo'`，用于在助手改版时为被替换的旧修订保存 30 天有效期的账号内持有根。
 - **角色**：内容修订载荷是权威主数据；资产行是它在资产库的入口，`content_revision_id` 指向当前版本；持有关系行和搜索索引是从载荷派生的，与修订同一事务写入。
-- **所有权**：只有 `api: 新建角色卡`、`api: 角色卡存新版本` 经 `creativecontent.WriteCharacterAndRetain` 写角色卡内容和资产。场景命令、画布命令、通用内容写入口、按修订存入资产库的入口都写不出 `character`。
+- **所有权**：只有 `creativelibrary.CreateCharacter`、`creativelibrary.SaveCharacterRevision`、`creativelibrary.PatchCharacterRevision`（与 `SaveCharacterRevision` 共用同一事务写路径）经 `creativecontent.WriteCharacterAndRetain` 写角色卡内容和资产。调用方是网页接口 `api: 新建角色卡`、`api: 角色卡存新版本`，以及内置助手的 `create_character`、`revise_character`（`api: 助手创建与修改角色卡`，经资产库写入日志）。两类调用方写出的角色卡没有区别。场景命令、画布命令、通用内容写入口、按修订存入资产库的入口都写不出 `character`。
 
 ### 结构与身份
 - 内容 `ccnt_…`、修订 `ccrv_…`、资产 `ccas_…`，沿用现有前缀。一份角色卡 = 一个内容 + 一个资产行；版本 = 该内容的修订，按 `sequence` 递增。
@@ -1279,7 +1278,7 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 | 路径 | 类型 | 必须 | 约束 |
 |---|---|---|---|
 | `content_revision_id` | string `ccrv_…` | 是 | 本账号、`kind = image`、`state = ready`，并且能用作生成参考的图片修订：建卡时用生成受理同一个检查（`creativecontent.RequireGenerationReferenceRow`），保证「建卡成功、生成时才发现这张图不能用」不会发生。创意空间上传的图默认就满足，摄影师看不到任何额外步骤 |
-| `view` | string | 是 | `front` 正面、`three_quarter` 四分之三侧、`side` 侧面、`back` 背面、`face` 脸部特写、`full_body` 全身、`detail` 细节、`other` 其他。枚举可能随一致性调查调整（design「未决事项」） |
+| `view` | string | 是 | `front` 正面、`three_quarter` 四分之三侧、`side` 侧面、`back` 背面、`face` 脸部特写、`full_body` 全身、`detail` 细节、`turnaround` 设定图（同一张图里有多个视角，例如正侧背同框）、`other` 其他。视角只用于展示和助手理解，不影响生成时的展开顺序 |
 | `note` | string | 否 | ≤ 200 码点，例如「左手的手环」 |
 
 `character.ip`：
@@ -1295,38 +1294,40 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 3. 都不命中：按自建 IP 保存，`name` 原样（只去首尾空白）。
 4. **作品归一**：有 `ip.key`、`work` 规范化后与该 IP 在目录里某部作品的名称或别名相同时，改写为目录里的作品名（「FGO」→「Fate/Grand Order」）；否则原样保存（只去首尾空白）。联想由 `api: 查找角色 IP` 提供。
 
-**载荷不引用账号里的任何记录**：`key` 是随代码发布、全局稳定的目录标识，不是账号数据，导出到其他账号仍然有效（可导出不变量）。
+**可导出不变量**：IP 目录 `key` 是随代码发布、全局稳定的目录标识，载荷内不包含跨账号目录外键；本账号图片修订 ID 在未来跨账号复制/导出时随图片一并重映射。
 
 - 对象：角色卡修订自己没有 `creative_content_objects`。封面、缩略图都取 `views[0]` 那张图片的对象，经现有媒体读取票据读取。
 - 持有关系：写修订的同一事务里，`views` 和 `sources` 中每张不同的图片各写一行 `creative_content_revision_refs`（`holder_revision_id` = 角色卡修订，`role = character`）。同一张图同时在 `views` 和 `sources` 里只写一行。
+- 改版撤回持有根：助手通过 `PatchCharacterRevision` 实际产生新版本（`!reused`）时，在同一事务内为被替换的旧修订写入一行 `creative_revision_holds`（`id` 由操作 ID 与旧修订 ID 确定性派生，`reason = 'undo'`，`expires_at = now + 30d`）。`creative_revision_holds` 已纳入 `creativereference.LiveOwnerCondition`；到期后自动失效，资产彻底删除（`DeleteAsset` / 回收站清理）时在同一事务内删除该角色内容下所有 `reason = 'undo'` 持有行。
 - 资产行：`kind = character`，`title` 由当前版本生成（建卡和存新版本时同步）：有 `variant` 时为 `<name> · <variant>`，否则为 `<name>`。标题保持简短，**不靠标题区分同名角色**：资产列表、选参考的候选、助手的候选都另外显示 IP、作品和版本说明（见下方「列表与筛选」的 `character` 要点）。`description`、收藏、评分、分组、标签照常。`source_url` 不使用（来源页面在载荷的 `source_urls` 里），保持 null。
 
 ### 访问模式与保证
 - **建卡**：一个事务内校验载荷 → 复核每张图片 → 写内容和第 1 个修订 → 写持有关系 → 建资产行、归类、搜索索引 → `library_revision` +1。任一步失败全部不生效。不查重：内容相同的两次建卡是两张角色卡（同导入模型）。
-- **存新版本**：锁资产行 → 检查回收站和 `revision` → 新载荷与当前版本规范化后 JSON 相等则不写 → 否则在同一内容上追加修订、写持有关系 → 资产行改指、`title` 同步、`revision` +1 → 搜索索引、`library_revision` +1。
+- **存新版本 / 补丁改版**：锁库 → 锁资产行 → 检查 `kind = character`、回收站和 `expected_revision` →（补丁路径：读取完整当前载荷并合并显式传入的字段，再归一与校验）→ 新载荷与当前版本规范化后 JSON 相等则返回 `reused = true` 不写 → 否则在同一内容上追加修订、写持有关系 → 资产行改指、`title` 同步、`revision` +1 →（补丁路径：同事务写旧修订 30 天 `'undo'` 持有根）→ 搜索索引、`library_revision` +1。
 - **列表与筛选**：资产列表的 `kind` 过滤加 `character`；按画面的筛选（主色、画幅）只作用于图片，角色卡不命中。角色卡另有两个过滤：
   - `character_ip`：参数先按「IP 归一」解析。解析成内置 `key` K 时，命中「投影的 key 等于 K」**或**「投影里规范化后的 IP 名等于 K 的显示名或任一别名」——后一条让目录后来收录的自建 IP 不用重建投影也能筛到旧卡。解析不到目录时，按规范化后的 IP 名相等匹配。
   - `character_work`：参数规范化后，如果给了 `character_ip` 且解析到内置 IP，再按该 IP 的作品别名解析成作品名；没给 `character_ip` 时，在全部内置 IP 的作品名和别名里找，唯一命中就解析，命中多部作品时返回 400 `validation_failed`，`details.candidates` 列出候选 `{ip, work}`。最后与投影里规范化后的作品名比较，同样兼容目录收录前写入的旧值。
-  - 匹配用的值从当前版本载荷派生，存进资产的搜索投影（`creative_asset_search`，与资产 `revision` 同步更新），不扫载荷。投影列的形状见 design.md「数据与迁移」。
-  - 资产列表的每个角色卡项附只读要点 `character: {name, variant?, ip?, work?, view_count}`，界面用它在标题下面显示「IP · 作品 · 版本说明」。
+  - 匹配用的值从当前版本载荷派生，存进资产的搜索投影（`creative_asset_search`，与资产 `revision` 同步更新），不扫载荷。
+  - 资产列表与资产读取的每个角色卡项附只读要点 `character: {name, aliases?, variant?, ip?, work?, view_count}`（OpenAPI `CreativeCharacterBrief`），界面用它在标题下面显示「IP · 作品 · 版本说明」，列表/搜索摘要亦可借可选 `aliases` 识别别名与代号。
 - **搜索**：资产搜索索引收录 `name`、`aliases`、`variant`、`ip.name`（内置 IP 再加目录别名）、`work`（内置作品再加作品别名）、`appearance`。
-- **读取**：资产读取返回当前版本的完整载荷；旧版本按内容修订读取（`GET /creative/content-revisions/{id}`）。资产库首版不提供版本历史界面。
+- **读取**：资产读取返回当前版本的完整载荷；旧版本按内容修订读取（`GET /creative/content-revisions/{id}`），受 `RequireUsable` 与 `LiveOwnerCondition` 约束。资产库首版不提供版本历史界面。
 - **GC**：
-  - 资产行是当前版本的持有方（`LiveOwnerCondition` 已有的资产条件，含回收站中的资产）。
+  - 资产行是当前版本的持有方（`LiveOwnerCondition` 已有的资产条件，含回收站中的资产）；`creative_revision_holds` 的未过期 `'undo'` 行为改版前的旧版本提供 30 天持有方。
   - 持有关系行在持有方修订 `state` 不是 `deleted` 时持有图片（`data: 材质资产` 已加的条件，不递归）。
-  - `character` 加入可回收的内容种类。旧版本没有任何持有方（资产已改指、没有节点或记录引用）时回收，持有关系行级联删除，下一轮再回收不再被持有的图片。
+  - `character` 加入可回收的内容种类。旧版本没有任何持有方（资产已改指、`'undo'` 持有已到期或已随资产彻底删除清理、没有节点或记录引用）时回收，持有关系行级联删除，下一轮再回收不再被持有的图片。
   - 守卫测试 `projection_roles_test.go` 登记 `role = character`。
 - **保证方**：
-  - 数据库：账号范围、主键唯一、两处 kind CHECK、`role` CHECK、持有关系外键。
+  - 数据库：账号范围、主键唯一、两处 kind CHECK、`role` CHECK、`creative_revision_holds.reason` CHECK、持有关系外键。
   - 应用：载荷形状、图片可用性、持有关系与载荷一致、IP 与作品归一、资产 `title` 与当前版本一致、搜索投影与当前版本一致、一份角色卡内容只有一个资产行。
 - **隔离**：所有读写经 repository 基座限定 `account_id`（ADR-001）。图片复核要求本账号，所以载荷里不会出现其他账号的图片。
 - **助手读取**：见 `api: 助手读取与使用角色卡`。
 
 ### 生命周期与演进
-- 回收站、彻底删除沿用资产库：进回收站只标资产行；彻底删除只删资产行和归类，内容留给 GC。画布节点持有的版本不受影响。
-- 迁移（接在当前最新迁移之后，起草时为 `0081`）：两处 kind CHECK 和 `role` CHECK 加值；`creative_asset_search` 加 IP、作品两列及部分索引。首次建模，无存量数据，不需要回填。回滚时如已有 `character` 内容、资产或 `role = character` 的持有关系行则拒绝，前向修复。
+- 回收站、彻底删除沿用资产库：进回收站只标资产行；彻底删除删资产行、归类以及该角色内容对应的 `creative_revision_holds(reason='undo')`，内容留给 GC。画布节点持有的版本不受影响。
+- 历史基线迁移（`0082_creative_character_cards`，已合入）建立了两处 kind CHECK、`role` CHECK 和 `creative_asset_search` 的 IP/作品列与索引。本次增量迁移为 `0086_creative_character_undo_hold`（扩展 `creative_revision_holds.reason` CHECK 加入 `'undo'`；回滚时如存在 `reason = 'undo'` 行则拒绝，前向修复）。
+- 视角 `turnaround` 是兼容扩展（`schema_version` 不变）：旧数据不受影响；回退时应优先保留解码读兼容（不能靠仅将当前卡追加为 `other` 来改写仍被画布节点持有的历史版本）。
 - 演进：载荷靠 `schema_version` 演进。以后的导入可以加 `imported_from` 之类字段，3D 表示可以加模型引用，都在对应立项时定义。
-- OpenAPI：新增 `CreativeCharacterPayload`（结构同上表，`views` 元素为 `CreativeCharacterView`）；资产相关的 `kind` 枚举（资产列表筛选、`CreativeLibraryAsset.kind`、`CreativeAssetFacets.kinds`）加 `character`，内容载荷的联合类型加 `character`。
+- OpenAPI（本次增量）：`CreativeCharacterView.view` 枚举加 `turnaround`，`CreativeCharacterBrief` 增加可选 `aliases`（最多 10 项字符串数组），运行 `make generate` 提交 Go/TS 生成物（其余 `CreativeCharacterPayload`、`character` kind 枚举已在 `character-cards` 合入基线）。
 
 ### 表达与样例
 ```json
@@ -1394,7 +1395,7 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 - **所有权**：画布命令层。
 
 ### 结构与身份
-- 定义：`{TypeKey: "core.character", SchemaVersion: 1, CreationSupported: false, Ports: ["output"], Actions: ["move", "resize", "rename", "duplicate", "remove", "reference", "update_character"]}`。不能生成、不能编辑内容、不能「存入资产库」（它本来就来自资产库）。具体字段名实施时按 `definitions.go` 的现有结构核对。
+- 定义：`{TypeKey: "core.character", SchemaVersion: 1, CreationSupported: false, EditableFields: ["title", "intent", "placement"], Ports: ["output"], Actions: ["move", "resize", "rename", "duplicate", "remove", "reference", "maximize", "update_character"], PromptMode: "unavailable", Maximize: true}`。不能生成、不能在节点上直接改内容、不能「存入资产库」（它本来就来自资产库），支持通过双击节点主体、悬浮工具条展开按钮、右键「查看角色卡」或 `Space` / `Enter` 打开只读快照查看浮窗（展示节点当前固定版本的全部参考图、原始素材、外貌描述与身份信息；资产未删且非只读时可跳转编辑角色卡，存在新版本时可就地更新节点版本）。
 - 内容：一个 `kind = character` 的内容修订。
 - 节点视图附加只读字段 `character`：
 
@@ -1408,7 +1409,7 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 
 ### 访问模式与保证
 - **建节点**：
-  - 从资产库放入、拖入、「选参考」：`add_node` 带角色卡资产，内容为资产的当前版本。「选参考」时照常连到目标生成节点的 `reference` 端口。
+  - 从资产库放入、拖入、「选参考」：`add_node` 带角色卡资产，内容为资产的当前版本。「选参考」时照常连到目标生成节点的 `reference` 端口。前端乐观投影（`outbox.ts`）与服务端保持同一 `prompt_mode = "unavailable"` 与 `maximize` 能力，拖入瞬间不弹出生成提示词面板。
   - 助手：`edit_canvas` 的 `add_node` 接受角色卡资产（`api: 助手读取与使用角色卡`）。
   - 画布的「放入」「填充」不接受角色卡（填充是替换媒体内容，不适用）。
 - **连线**：只能作为参考连到生成节点（`target_port = reference`）。连到非生成节点、作为 `data` 输入时，画布命令以现有的连线校验错误拒绝。
@@ -1416,7 +1417,7 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 - **新版本提示**：读画布时按节点内容所属的 `content_id` 查资产，规则见上表；查询按画布里的角色卡节点批量进行，不逐个查。
 
 ### 生命周期与演进
-- 删除节点即解除持有。角色卡资产进回收站或彻底删除，不影响节点已持有的版本，节点照常可以生成，只是不再有 `asset_id` 和新版本提示。
+- 删除节点即解除持有。角色卡资产进回收站或彻底删除，不影响节点已持有的版本，节点照常可以查看快照和生成，只是不再有 `asset_id` 和新版本提示。
 - 新节点类型，没有存量，不需要回填。
 
 ## 运行中附带内容的外发授权
