@@ -34,6 +34,8 @@ func TestBuiltInCatalogDeclaresVerifiedReasoningEfforts(t *testing.T) {
 		"gpt-6-astra":             {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
 		"claude-opus-5-5":         {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
 		"claude-sonnet-5-5":       {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
+		"gemini-4-hydrogen":       {efforts: []string{"low", "medium", "high", "xhigh"}, def: "medium"},
+		"gemini-4-neon":           {efforts: []string{"low", "medium", "high", "xhigh"}, def: "medium"},
 	}
 	entries := catalog.List()
 	if len(entries) != len(want) {
@@ -92,6 +94,14 @@ func TestReasoningEffortCapabilityAndRequestHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	geminiHydrogen, err := catalog.Model("gemini-4-hydrogen")
+	if err != nil {
+		t.Fatal(err)
+	}
+	geminiNeon, err := catalog.Model("gemini-4-neon")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	req := textRequest("gpt-6.2-sol")
 	req.ReasoningEffort = "ultra"
@@ -114,6 +124,12 @@ func TestReasoningEffortCapabilityAndRequestHash(t *testing.T) {
 		{name: "deepseek-flash rejects any effort", model: flash, effort: "low", allow: false},
 		{name: "deepseek-flash-thinking accepts low", model: thinking, effort: "low", allow: true},
 		{name: "deepseek-flash-thinking rejects medium", model: thinking, effort: "medium", allow: false},
+		{name: "gemini-4-hydrogen accepts low", model: geminiHydrogen, effort: "low", allow: true},
+		{name: "gemini-4-hydrogen accepts xhigh", model: geminiHydrogen, effort: "xhigh", allow: true},
+		{name: "gemini-4-hydrogen rejects minimal", model: geminiHydrogen, effort: "minimal", allow: false},
+		{name: "gemini-4-hydrogen rejects max", model: geminiHydrogen, effort: "max", allow: false},
+		{name: "gemini-4-neon accepts high", model: geminiNeon, effort: "high", allow: true},
+		{name: "gemini-4-neon rejects none", model: geminiNeon, effort: "none", allow: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := textRequest(tc.model.ModelKey)
@@ -227,6 +243,31 @@ func TestAdaptersSendCallerReasoningEffortOverride(t *testing.T) {
 		}
 		if sent.ReasoningEffort != "low" {
 			t.Fatalf("openai compatible effort = %q, want low", sent.ReasoningEffort)
+		}
+	})
+
+	t.Run("google gemini", func(t *testing.T) {
+		fixture := newProtocolFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, geminiToolBody)
+		})
+		model := geminiModel(fixture, t)
+		chat := textRequest("chat")
+		chat.ReasoningEffort = "xhigh"
+		if _, err := invokeGemini(t, model, chat, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		var sent struct {
+			GenerationConfig struct {
+				ThinkingConfig struct {
+					ThinkingLevel string `json:"thinkingLevel"`
+				} `json:"thinkingConfig"`
+			} `json:"generationConfig"`
+		}
+		if err := json.Unmarshal([]byte(fixture.body.Load().(string)), &sent); err != nil {
+			t.Fatal(err)
+		}
+		if sent.GenerationConfig.ThinkingConfig.ThinkingLevel != "XHIGH" {
+			t.Fatalf("gemini thinkingLevel = %q, want XHIGH", sent.GenerationConfig.ThinkingConfig.ThinkingLevel)
 		}
 	})
 }

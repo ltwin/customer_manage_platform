@@ -3,7 +3,7 @@ package llmgateway
 // DefaultCatalogVersion changes whenever a deployment entry, capability or
 // price recipe below changes. It is persisted with every request, so an edit
 // never rewrites an in-flight call.
-const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-2026-11-27-effort"
+const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01"
 
 // defaultContextWindowTokens is the input window built-in models use unless a
 // steeper long-context upper bound requires a tighter cost cap.
@@ -38,6 +38,13 @@ const priceSourceOpenAI62 = "official OpenAI API pricing (read 2026-11-27; conse
 // priceSourceAnthropic records the official Claude rates AiCodeWith bills
 // against, times a channel discount (1.9–6.5 of 10 on 2026-10-16).
 const priceSourceAnthropic = "official Anthropic rates as of 2026-10-16 (Opus 5.5 $4/$20, Sonnet 5.5 $2/$10, cache reads $0.20, five-minute writes 1.25x input); https://aicodewith.ai/zh/models quotes the same base rates"
+
+// priceSourceGemini records the official Google Gemini 4 Standard rates
+// AiCodeWith bills against (times channel discount 0.10–0.49 on 2026-12-01).
+// For gemini-4-neon, AiCodeWith /api/v1/channels/pricing quotes $0.30/M cache
+// read vs Google's $0.15/M; the catalog uses $0.30/M as the conservative upper
+// bound. Implicit caching has no cache-write fee.
+const priceSourceGemini = "https://ai.google.dev/gemini-api/docs/pricing (official Google Gemini 4 Standard rates, read 2026-12-01: hydrogen $1.50/$0.075/$7.50, neon $3.00/$0.15/$15.00); https://aicodewith.ai/api/v1/channels/pricing (read 2026-12-01, neon cache_read_price $0.30 upper bound)"
 
 // deepSeekPeakWindows are the published UTC peak hours, Monday through Friday.
 // Off-peak is half of peak, so every reservation is bounded by the peak rate.
@@ -191,8 +198,9 @@ func DefaultCatalog(credential func(string) (string, bool)) (*Catalog, error) {
 			claudeDeployments = append(claudeDeployments, d)
 		}
 	}
-	models = append(append(models, gptModels...), claudeModels...)
-	deployments = append(append(deployments, gptDeployments...), claudeDeployments...)
+	geminiModels, geminiDeployments := aicodewithGeminiModels(credential)
+	models = append(append(append(models, gptModels...), claudeModels...), geminiModels...)
+	deployments = append(append(append(deployments, gptDeployments...), claudeDeployments...), geminiDeployments...)
 	return NewRoutedCatalog(DefaultCatalogVersion, "USD", models, deployments)
 }
 
@@ -348,6 +356,90 @@ func aicodewithClaudeModels(credential func(string) (string, bool)) ([]Model, []
 	models := make([]Model, len(deployments))
 	for i, d := range deployments {
 		models[i] = Model{ModelKey: d.RequestModelID, DisplayName: names[i], Capability: d.Capability, DefaultReasoningEffort: d.ReasoningEffort, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{d.DeploymentKey}}
+	}
+	return models, deployments
+}
+
+// aicodewithGeminiModels are Google's Gemini 4 line, reached through the
+// AiCodeWith relay over the native Google Gemini protocol
+// (https://api.aicodewith.ai/gemini_cli/v1beta/models/{model}:generateContent
+// and :streamGenerateContent?alt=sse).
+//
+// Verified 2026-12-01 against official Google Gemini 4 documentation and live
+// AiCodeWith probes:
+//   - Both models support thinkingLevel in {low, medium, high, xhigh} (default
+//     medium in our catalog to match GPT-6 / Claude 5.5 latency expectations),
+//     1,048,576 unified context tokens, and 65,536 synchronous max output tokens.
+//   - temperature is silently ignored on Gemini 3.6+ models per official docs,
+//     so Capability.Temperature stays false rather than silently dropping it.
+//   - AiCodeWith's Gemini channels can answer gemini-4-hydrogen under either
+//     "gemini-4-hydrogen" or "gemini-4-hydrogen-sonar".
+//   - Thought signatures are sealed per deployment and replayed on later turns
+//     so multi-step tool loops keep reasoning continuity.
+func aicodewithGeminiModels(credential func(string) (string, bool)) ([]Model, []Deployment) {
+	_, enabled := credential("AICODEWITH_API_KEY")
+	disabled := ""
+	if !enabled {
+		disabled = "未配置 AICODEWITH_API_KEY"
+	}
+	efforts := []string{"low", "medium", "high", "xhigh"}
+	deployment := func(id string, accepted []string, rate Rate) Deployment {
+		return Deployment{
+			Provider:         ProviderGoogleGemini,
+			VendorKey:        "aicodewith",
+			DeploymentKey:    "aicodewith/api/" + id,
+			BaseURL:          "https://api.aicodewith.ai/gemini_cli",
+			CredentialEnv:    "AICODEWITH_API_KEY",
+			RequestModelID:   id,
+			ReasoningEffort:  "medium",
+			AcceptedModelIDs: accepted,
+			Capability: Capability{
+				ImageInput:  true,
+				ToolCalling: true,
+				ToolChoice:  true,
+				// Verified 2026-12-01 against AiCodeWith /gemini_cli:
+				// responseMimeType="application/json" hangs repeatedly on
+				// gemini-4-neon (both unary and SSE) and is ignored on one
+				// gemini-4-hydrogen channel when combined with tools. Keep the
+				// adapter's JSON encoding intact for future direct deployments
+				// while refusing json_object on this relay upfront.
+				JSONObject:       false,
+				Temperature:      false,
+				ContextTokens:    1_048_576,
+				MaxOutputTokens:  65_536,
+				ReasoningEfforts: efforts,
+			},
+			Price: PriceSchedule{
+				Version:  id + "-2026-12-01",
+				Currency: "USD",
+				Source:   priceSourceGemini,
+				Peak:     rate,
+				OffPeak:  rate,
+			},
+			// The relay documents no status as refused before processing.
+			QueryCapability:  "none",
+			CancelCapability: "none",
+			Enabled:          enabled,
+			DisabledReason:   disabled,
+		}
+	}
+	deployments := []Deployment{
+		// Official Standard: $1.50 / $7.50, implicit cache read $0.075 (no cache write fee).
+		deployment("gemini-4-hydrogen", []string{"gemini-4-hydrogen", "gemini-4-hydrogen-sonar"}, Rate{InputCached: 75_000, InputUncached: 1_500_000, Output: 7_500_000}),
+		// Official Standard: $3.00 / $15.00; cache read uses AiCodeWith's $0.30 upper bound.
+		deployment("gemini-4-neon", []string{"gemini-4-neon"}, Rate{InputCached: 300_000, InputUncached: 3_000_000, Output: 15_000_000}),
+	}
+	names := []string{"Gemini 4 Hydrogen", "Gemini 4 Neon"}
+	models := make([]Model, len(deployments))
+	for i, d := range deployments {
+		models[i] = Model{
+			ModelKey:               d.RequestModelID,
+			DisplayName:            names[i],
+			Capability:             d.Capability,
+			DefaultReasoningEffort: d.ReasoningEffort,
+			ContextWindowTokens:    defaultContextWindowTokens,
+			Deployments:            []string{d.DeploymentKey},
+		}
 	}
 	return models, deployments
 }

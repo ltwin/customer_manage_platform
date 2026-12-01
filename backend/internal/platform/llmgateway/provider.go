@@ -174,13 +174,17 @@ func readImage(ctx context.Context, in *ImageInput) (string, error) {
 }
 
 // sealedReasoning reports whether reasoning is another adapter's sealed record
-// (GPT's encrypted items, Claude's signed content) rather than plain thought
-// text. A sealed record is never anyone else's to send.
+// (GPT's encrypted items, Claude's signed content, Gemini's thought-signature
+// parts) rather than plain thought text. A sealed record is never anyone else's
+// to send.
 func sealedReasoning(raw string) bool {
 	if _, ok := decodeResponsesReasoning(raw); ok {
 		return true
 	}
-	_, ok := decodeAnthropicReasoning(raw)
+	if _, ok := decodeAnthropicReasoning(raw); ok {
+		return true
+	}
+	_, ok := decodeGeminiReasoning(raw)
 	return ok
 }
 

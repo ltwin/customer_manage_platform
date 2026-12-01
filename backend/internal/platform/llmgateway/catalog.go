@@ -24,6 +24,7 @@ const (
 	ProviderOpenAICompatible ProviderKey = "openai_compatible"
 	ProviderAnthropicMessage ProviderKey = "anthropic_messages"
 	ProviderOpenAIResponses  ProviderKey = "openai_responses"
+	ProviderGoogleGemini     ProviderKey = "google_gemini"
 )
 
 // knownReasoningEfforts is the closed vocabulary of reasoning effort levels
@@ -432,7 +433,7 @@ func (c Capability) covers(declared Capability) bool {
 
 func validateDeployment(m Deployment, currency string) error {
 	switch m.Provider {
-	case ProviderOpenAICompatible, ProviderAnthropicMessage, ProviderOpenAIResponses:
+	case ProviderOpenAICompatible, ProviderAnthropicMessage, ProviderOpenAIResponses, ProviderGoogleGemini:
 	default:
 		return fmt.Errorf("%w: deployment %q unknown provider", ErrValidation, m.DeploymentKey)
 	}
@@ -460,6 +461,7 @@ func validateDeployment(m Deployment, currency string) error {
 		return fmt.Errorf("%w: deployment %q thinking mode", ErrValidation, m.DeploymentKey)
 	}
 	supportsEffort := m.Provider == ProviderOpenAIResponses || m.Provider == ProviderAnthropicMessage ||
+		m.Provider == ProviderGoogleGemini ||
 		(m.Provider == ProviderOpenAICompatible && m.Thinking == "enabled")
 	if err := validateReasoningEfforts(m.Capability.ReasoningEfforts); err != nil {
 		return fmt.Errorf("%w: deployment %q %w", ErrValidation, m.DeploymentKey, err)
@@ -475,6 +477,18 @@ func validateDeployment(m Deployment, currency string) error {
 		return fmt.Errorf("%w: deployment %q reasoning effort", ErrValidation, m.DeploymentKey)
 	case len(m.Capability.ReasoningEfforts) > 0 && !slices.Contains(m.Capability.ReasoningEfforts, m.ReasoningEffort):
 		return fmt.Errorf("%w: deployment %q default reasoning effort %q not in supported options", ErrValidation, m.DeploymentKey, m.ReasoningEffort)
+	}
+	if m.Provider == ProviderGoogleGemini {
+		for _, effort := range m.Capability.ReasoningEfforts {
+			if _, err := geminiThinkingLevel(effort); err != nil {
+				return fmt.Errorf("%w: deployment %q %w", ErrValidation, m.DeploymentKey, err)
+			}
+		}
+		if m.ReasoningEffort != "" {
+			if _, err := geminiThinkingLevel(m.ReasoningEffort); err != nil {
+				return fmt.Errorf("%w: deployment %q %w", ErrValidation, m.DeploymentKey, err)
+			}
+		}
 	}
 	if m.ReasoningContext != "" && (m.ReasoningContext != "all_turns" || m.Provider != ProviderOpenAIResponses || m.ReasoningEffort == "") {
 		return fmt.Errorf("%w: deployment %q reasoning context", ErrValidation, m.DeploymentKey)

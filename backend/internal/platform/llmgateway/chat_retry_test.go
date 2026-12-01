@@ -65,6 +65,7 @@ func TestChatRetryPriorityAndIndependentAccounting(t *testing.T) {
 		{name: "unexpected terminal status retries", failures: 1, calls: 2, outcome: llmgateway.OutcomeProtocol, class: "response_status"},
 		{name: "credential skips vendor", failures: 1, calls: 2, status: 401, outcome: llmgateway.OutcomeRejected, class: "invalid_request"},
 		{name: "bad request stops", failures: 1, calls: 1, status: 400, outcome: llmgateway.OutcomeRejected, class: "invalid_request", wantErr: llmgateway.ErrRejected},
+		{name: "in-stream bad request stops", failures: 1, calls: 1, status: 400, outcome: llmgateway.OutcomeUnknown, class: "invalid_request", wantErr: llmgateway.ErrUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, catalog, waits := retryFixture(t)

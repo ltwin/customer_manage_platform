@@ -75,7 +75,7 @@
 | 环境变量 | 作用 |
 |---|---|
 | `DEEPSEEK_API_KEY` | DeepSeek 凭证；**只经环境变量注入**，不入库不入 git |
-| `AICODEWITH_API_KEY` | AiCodeWith 中转凭证（GPT-6 系列与 Claude 5.5 系列）；同上 |
+| `AICODEWITH_API_KEY` | AiCodeWith 中转凭证（GPT-6、Claude 5.5 与 Gemini 4 系列）；同上 |
 | `KRILL_AI_API_KEY` | Krill AI Openai 官渠凭证；配置后 GPT-6 对话优先走 Krill |
 | `FOUR_ROUTER_API_KEY` | 4Router 中转凭证；配置后 Claude 5.5 对话优先走 4Router |
 | `CREATIVE_LLM_CATALOG` | 可选，覆盖内置目录的 JSON 文件路径 |
@@ -110,7 +110,7 @@
 
 ### 内置目录
 
-内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-2026-11-27-effort`，GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，DeepSeek 保持单部署。DeepSeek 价格来源见
+内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01`，GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，Gemini 4 首批接入 AiCodeWith 单部署，DeepSeek 保持单部署。DeepSeek 价格来源见
 <https://api-docs.deepseek.com/quick_start/pricing>（2026-09-11 读取），三个模型：
 
 | model_key | 供应商模型 | 思考模式 | tool_choice | 图片输入 |
@@ -217,6 +217,27 @@ KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -c
 | `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-sol` / `gpt-6-astra` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 均接受这 5 档，`none`/`minimal`/`ultra` 均 400 |
 | `gpt-6-sol` | `none`, `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 交集（含 `none` + `include` 双方 200）；`minimal` 在 Krill 400 故剔除 |
 | `claude-opus-5-5` / `claude-sonnet-5-5` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Anthropic 官方 `output_config.effort` 与 AiCodeWith 实测均 200 |
+| `gemini-4-hydrogen` / `gemini-4-neon` | `low`, `medium`, `high`, `xhigh` | `medium` | Google 官方 Gemini 4 `thinkingLevel` 枚举与 AiCodeWith `/gemini_cli` 实测均 200 |
+
+### Gemini 4 系列（Google Gemini 协议 / AiCodeWith，2026-12-01）
+
+`gemini-4-hydrogen`（Gemini 4 Hydrogen）与 `gemini-4-neon`（Gemini 4 Neon）走原生 **Google Gemini 协议**（`google_gemini` 适配器，[provider_gemini.go](../../backend/internal/platform/llmgateway/provider_gemini.go)），首批接入供应商为 AiCodeWith（`vendor_key=aicodewith`，复用 `AICODEWITH_API_KEY`）。依据 [AiCodeWith Gemini 文档](https://docs.aicodewith.ai/zh/docs/developer-gemini)：
+
+- Base URL 为 `https://api.aicodewith.ai/gemini_cli`（**不带** `/v1`），适配器按 `POST {BaseURL}/v1beta/models/{model}:generateContent`（非流式）与 `:streamGenerateContent?alt=sse`（流式）派发，携带 `Authorization: Bearer <key>`。
+- 系统消息经顶层 `systemInstruction` 发送；工具声明通过 `tools[].functionDeclarations[].parametersJsonSchema` 原样传递 JSON Schema（支持 `additionalProperties: false`），`tool_choice` 映射为 `toolConfig.functionCallingConfig.mode`（`AUTO`/`ANY`/`NONE`）。
+- 思考强度通过 `generationConfig.thinkingConfig.thinkingLevel` 传递大写枚举（`LOW`/`MEDIUM`/`HIGH`/`XHIGH`）；目录默认 `medium`（与 GPT-6 / Claude 5.5 保持一致），加载期校验 `google_gemini` 部署只能声明 Gemini 协议支持的档位。
+- **`thoughtSignature` 封存与回放**：响应中携带 `thought: true` 或 `thoughtSignature` 的模型轮次会被重组并封存进 `reasoning` 列（`format: google_gemini`，记录 `deployment`、`model` 与清洗后的非空 `parts`——流式末尾空文本上的签名会并入前一个正文 part，避免回放时触发 Gemini `required oneof field 'data' must have one initialized field` 400；非流式保留服务端原始 part 边界）。仅在同一部署、模型别名合法且正文与工具调用（按顺序、名称、规范化参数匹配，兼容运行期改写工具调用 ID 与持久化首尾空白裁剪）未改动时原样回放，并把改写后的业务 ID 映射回上游原始 `functionCall.id` 配对 `functionResponse`；跨部署、换模型或跨协议（DeepSeek / OpenAI / Anthropic）自动剥离不外泄。并行工具结果合并为单个 `user` content，携带图片的工具结果经 `functionResponse.parts[].inlineData` 与 `$ref` 传递。
+- **Usage 计量**：Gemini `promptTokenCount` 已包含 `cachedContentTokenCount`；Proto3 JSON 省略值为 0 的整数字段，因此在 `promptTokenCount` 存在且 `cachedContentTokenCount` 缺省时按 0 缓存结算。`candidatesTokenCount` **不含** `thoughtsTokenCount`，适配器汇总两者计入 `OutputTokens`（与 Google 官方计费口径及本网关“推理含于输出”契约一致）。`finishReason=STOP` 且含 `functionCall` 时映射为 `tool_calls`。
+- **中转渠道特性（2026-12-01 实测）**：
+  - `gemini-4-hydrogen` 在 AiCodeWith 经济档渠道下可能返回 `modelVersion: "gemini-4-hydrogen-sonar"`，已纳入 `accepted_model_ids`。
+  - Google 官方文档声明 Gemini 3.6+ 静默忽略 `temperature`，目录保持 `Temperature: false`。
+  - 实测在 AiCodeWith `/gemini_cli` 上携带 `generationConfig.responseMimeType: "application/json"` 会导致 `gemini-4-neon`（流式与非流式均复现）反复挂起超时，且在 `gemini-4-hydrogen` 部分渠道与工具组合时被忽略；适配器保留 `responseMimeType` 编码供后续直连部署使用，AiCodeWith 内置部署将 `JSONObject` 设为 `false` 在派发前拦截。
+  - AiCodeWith 经济档渠道会附加约 1.3–1.6 万 token 的 CLI 系统前缀（重复调用自动命中约 9,700–10,700 缓存 token），`systemInstruction` 仍决定助手身份。
+- **价格（保守上界，USD 每百万 token）**：`gemini-4-hydrogen` 1.50 / 0.075 / 7.50（Google 官方 Standard 与 AiCodeWith `/api/v1/channels/pricing` 一致）；`gemini-4-neon` 3.00 / 0.30 / 15.00（输入输出与双方一致，缓存读取取 AiCodeWith 报价 \$0.30 作为高于官方 \$0.15 的保守上界）；隐式缓存无写入费。上下文上限 `1,048,576`、同步最大输出 `65,536`、平台窗口 `256,000`。
+- **2026-12-01 真实接口验收**（`GEMINI_LIVE=1 go test -v ./internal/platform/llmgateway -run '^TestLiveGemini' -timeout 10m -count=1`，总耗时 92.68s，全部通过）：
+  - `TestLiveGeminiModelsAnswer`：`gemini-4-hydrogen`（流式 + 非流式，8.43s）与 `gemini-4-neon`（流式 + 非流式，13.67s）均正常响应、命中身份指令且返回完整 usage。
+  - `TestLiveGeminiToolVisionAndThoughtSignature`：`gemini-4-hydrogen`（7.37s，封存 1,348 字节）与 `gemini-4-neon`（12.41s，封存 1,616 字节）均完成流式工具调用、`thoughtSignature` 跨轮回放与 `functionResponse.parts` 识图验证。
+  - `TestLiveGeminiReasoningEfforts`：`gemini-4-hydrogen`（15.31s）与 `gemini-4-neon`（31.09s）四档思考强度 `low` / `medium` / `high` / `xhigh` 全部通过。
 
 真实测试覆盖三个模型、图片与流式工具回合；仅有密钥不会触发，必须显式设置 `KRILL_AI_LIVE=1`。AiCodeWith 的真实测试固定选用其自身部署，不因 Krill 优先级而误测另一家。
 
@@ -254,6 +275,7 @@ make check-go PKG=./internal/platform/llmgateway/...
 set -a && . ./.env && set +a && cd backend && go test ./internal/platform/llmgateway/ -run TestLiveDeepSeek -count=1 -v
 set -a && . ./.env && set +a && cd backend && go test ./internal/platform/llmgateway/ -run TestLiveAICodeWith -count=1 -v
 set -a && . ./.env && set +a && cd backend && go test ./internal/platform/llmgateway/ -run TestLiveClaude -count=1 -v
+set -a && . ./.env && set +a && cd backend && GEMINI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveGemini' -timeout 10m -count=1 -v
 ```
 
 AiCodeWith 的真实调用测试按官方价自带 1 USD 月度上限（中转实扣约其一折），覆盖三个模型各答一次（并断言输入没有被注入提示词撑大）、加密推理跨轮交回的流式工具循环（连跑三轮）、看图。`TestLiveClaude*` 对每个配置了凭证的 Claude 供应商（4Router、AiCodeWith，各自单独成目录）分别覆盖两个 Claude 模型各答一次（断言自称以我们的 system 提示为准）、带签名 thinking 跨轮交回的流式工具循环（每模型两轮）、提示缓存读回、看图；2026-10-16 两家各自全部通过（4Router 约 65 秒，AiCodeWith 约 136 秒）。中转的 Cloudflare 会以 403「error code: 1010」拦截 Python urllib 默认 UA，手工探测时需要带 `User-Agent`；Go 客户端不受影响。

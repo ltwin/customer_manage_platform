@@ -238,6 +238,9 @@ func TestStreamCutMidEventIsTransportNotMalformed(t *testing.T) {
 		{"responses", `data: {"type":"response.output_text.delta","delta":"好的"}` + "\n\n" +
 			`data: {"type":"response.function_call_arguments.delta","delta":"{\"obj`,
 			llmgateway.ProviderOpenAIResponses, func(c *http.Client) llmgateway.Provider { return llmgateway.NewOpenAIResponses(c) }},
+		{"gemini", `data: {"responseId":"req-1","modelVersion":"vendor-model","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"好的"}]}}]}` + "\n\n" +
+			`data: {"responseId":"req-1","modelVersion":"vendor-mod`,
+			llmgateway.ProviderGoogleGemini, func(c *http.Client) llmgateway.Provider { return llmgateway.NewGoogleGemini(c) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newProtocolFixture(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -383,6 +386,7 @@ func TestStreamedTextReachesTheSinkWithoutChangingTheResult(t *testing.T) {
 	}{
 		{"openai", openAIToolStream, llmgateway.ProviderOpenAICompatible, func(c *http.Client) llmgateway.Provider { return llmgateway.NewOpenAICompatible(c) }},
 		{"anthropic", anthropicToolStream, llmgateway.ProviderAnthropicMessage, func(c *http.Client) llmgateway.Provider { return llmgateway.NewAnthropicMessages(c, "") }},
+		{"gemini", geminiToolStream, llmgateway.ProviderGoogleGemini, func(c *http.Client) llmgateway.Provider { return llmgateway.NewGoogleGemini(c) }},
 	} {
 		fixture := newProtocolFixture(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")

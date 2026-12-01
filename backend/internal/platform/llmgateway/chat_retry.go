@@ -229,7 +229,11 @@ func (s *Service) chatAttempt(ctx context.Context, session CallSession, in CallI
 		if err != nil {
 			return routeStop, err
 		}
-		return routeStop, &ProviderError{Outcome: OutcomeRejected, Class: failure.Class, StatusCode: failure.Status}
+		outcome := OutcomeRejected
+		if failure.DispatchState == "unknown" {
+			outcome = OutcomeUnknown
+		}
+		return routeStop, &ProviderError{Outcome: outcome, Class: failure.Class, StatusCode: failure.Status}
 	}
 	run.nextAt = failure.Finished.Add(chatRetryInterval)
 	return next, nil
@@ -256,9 +260,10 @@ func (s *Service) exhaustChatRoute(ctx context.Context, scope store.AccountScope
 }
 
 type chatAttemptFailure struct {
-	Class    string
-	Status   int
-	Finished *time.Time
+	Class         string
+	Status        int
+	DispatchState string
+	Finished      *time.Time
 }
 
 func (s *Service) chatFailure(ctx context.Context, scope store.AccountScope, requestID string) (chatAttemptFailure, error) {
@@ -275,7 +280,7 @@ func (s *Service) chatFailure(ctx context.Context, scope store.AccountScope, req
 	if status != nil {
 		failure.Status = *status
 	}
-	err = scope.QueryRow(ctx, "llm_attempts", "transport_finished_at", "request_id=$2 AND attempt_number=1", requestID).Scan(&failure.Finished)
+	err = scope.QueryRow(ctx, "llm_attempts", "dispatch_state,transport_finished_at", "request_id=$2 AND attempt_number=1", requestID).Scan(&failure.DispatchState, &failure.Finished)
 	if errors.Is(err, store.ErrNoRows) {
 		err = nil
 	}

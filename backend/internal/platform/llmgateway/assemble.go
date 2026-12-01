@@ -101,6 +101,7 @@ func Build(opts Options) (*Service, error) {
 			ProviderOpenAICompatible: NewOpenAICompatible(client),
 			ProviderAnthropicMessage: NewAnthropicMessages(client, ""),
 			ProviderOpenAIResponses:  NewOpenAIResponses(client),
+			ProviderGoogleGemini:     NewGoogleGemini(client),
 		},
 		Credential: credential,
 		Clock:      opts.Clock,
