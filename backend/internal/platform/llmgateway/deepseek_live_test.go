@@ -152,7 +152,7 @@ func liveTurn(
 func liveChat(outputLimit int, prompt string) llmgateway.ChatRequest {
 	return llmgateway.ChatRequest{
 		ContractVersion: llmgateway.ContractVersion,
-		ModelKey:        "deepseek-flash",
+		ModelKey:        "deepseek-flash-thinking",
 		OutputLimit:     outputLimit,
 		Messages: []llmgateway.Message{
 			{Role: llmgateway.RoleSystem, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: "你是摄影创作助手，回答尽量简短。"}}},
@@ -166,7 +166,7 @@ func liveChat(outputLimit int, prompt string) llmgateway.ChatRequest {
 func TestLiveDeepSeekCompletesAndSettles(t *testing.T) {
 	gateway, scope, db := liveFixture(t)
 
-	view, result := liveTurn(t, gateway, scope, "live-plain", liveChat(200, "用一句话说明逆光人像的关键。"), false)
+	view, result := liveTurn(t, gateway, scope, "live-plain", liveChat(2000, "用一句话说明逆光人像的关键。"), false)
 	if strings.TrimSpace(result.Text) == "" {
 		t.Fatalf("the real deployment returned no text: %+v", result)
 	}
@@ -201,7 +201,7 @@ func TestLiveDeepSeekCompletesAndSettles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, err := catalog.Model("deepseek-flash")
+	model, err := catalog.Model("deepseek-flash-thinking")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestLiveDeepSeekCompletesAndSettles(t *testing.T) {
 
 func TestLiveDeepSeekStreamsAndReassembles(t *testing.T) {
 	gateway, scope, _ := liveFixture(t)
-	_, result := liveTurn(t, gateway, scope, "live-stream", liveChat(200, "列出两种常见的逆光补光方式。"), true)
+	_, result := liveTurn(t, gateway, scope, "live-stream", liveChat(2000, "列出两种常见的逆光补光方式。"), true)
 	if strings.TrimSpace(result.Text) == "" {
 		t.Fatalf("the reassembled stream carried no text: %+v", result)
 	}
@@ -235,7 +235,7 @@ func TestLiveDeepSeekStreamsAndReassembles(t *testing.T) {
 
 func TestLiveDeepSeekProducesValidatedToolCalls(t *testing.T) {
 	gateway, scope, _ := liveFixture(t)
-	chat := liveChat(256, "帮我找三张逆光人像参考。")
+	chat := liveChat(2000, "请立即调用 search_assets 工具，帮我找三张逆光人像参考。")
 	chat.Tools = []llmgateway.ToolDefinition{{
 		Name:          "search_assets",
 		Description:   "在摄影师的个人素材库里检索参考素材",
@@ -243,11 +243,10 @@ func TestLiveDeepSeekProducesValidatedToolCalls(t *testing.T) {
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,` +
 			`"properties":{"query":{"type":"string","maxLength":40}},"required":["query"]}`),
 	}}
-	chat.ToolChoice = "required"
 
 	_, result := liveTurn(t, gateway, scope, "live-tools", chat, true)
 	if len(result.ToolCalls) == 0 {
-		t.Fatalf("tool_choice=required produced no call: %+v", result)
+		t.Fatalf("tool request produced no call: %+v", result)
 	}
 	call := result.ToolCalls[0]
 	if call.ID == "" || call.Name != "search_assets" {
@@ -312,7 +311,7 @@ func TestLiveDeepSeekFlashSeesAnImage(t *testing.T) {
 	gateway, scope, _ := liveFixture(t)
 	raw := liveGradientPNG(400, 400)
 	sum := sha256.Sum256(raw)
-	chat := liveChat(200, "这张图左半边和右半边分别是什么颜色？一句话。")
+	chat := liveChat(2000, "这张图左半边和右半边分别是什么颜色？一句话。")
 	chat.Messages[1].Blocks = append(chat.Messages[1].Blocks, llmgateway.Block{Kind: llmgateway.BlockImageInput, Image: &llmgateway.ImageInput{
 		RevisionID: "ccrv_live", Digest: "sha256-" + hex.EncodeToString(sum[:]), MIME: "image/png", ByteSize: int64(len(raw)),
 		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil },

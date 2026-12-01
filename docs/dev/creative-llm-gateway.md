@@ -110,26 +110,22 @@
 
 ### 内置目录
 
-内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01`，GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，Gemini 4 首批接入 AiCodeWith 单部署，DeepSeek 保持单部署。DeepSeek 价格来源见
-<https://api-docs.deepseek.com/quick_start/pricing>（2026-09-11 读取），三个模型：
+内置目录 `DefaultCatalog` 版本 `deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01-v2`（共 8 个在架模型；`deepseek-flash` 非思考模式、`deepseek-v4-pro`、`gpt-6-sol`、`gpt-6-astra` 已于 2026-12-01 下架），GPT-6 模型依次尝试选择已配置凭证的 Krill、AiCodeWith 部署，Claude 模型依次尝试 4Router、AiCodeWith 部署，Gemini 4 首批接入 AiCodeWith 单部署，DeepSeek 保持单部署。DeepSeek 价格来源见
+<https://api-docs.deepseek.com/quick_start/pricing>（2026-09-11 读取）：
 
-| model_key | 供应商模型 | 思考模式 | tool_choice | 图片输入 |
-|---|---|---|---|---|
-| `deepseek-flash` | `deepseek-flash` | disabled | ✓ | ✓ |
-| `deepseek-flash-thinking` | `deepseek-flash` | enabled | ✗（派发前拒绝） | ✓ |
-| `deepseek-v4-pro` | `deepseek-v4-pro` | disabled | ✓ | ✗ |
+| model_key | 显示名 | 供应商模型 | 思考模式 | tool_choice | 图片输入 |
+|---|---|---|---|---|---|
+| `deepseek-flash-thinking` | DeepSeek Flash | `deepseek-flash` | enabled | ✗（派发前拒绝） | ✓ |
 
-flash 的图片输入 2026-10-09 按实测开启：64–400 px 约 184 个输入 token，1600 px 起封顶约 994（3000 px 相同），在 `EstimateInputTokens` 每图 4096 的上界之内；证据见 `TestLiveDeepSeekFlashSeesAnImage`。v4-pro 保持关闭：发图只多 5 个 token，却照样描述了一张没收到的图。
+flash 的图片输入 2026-10-09 按实测开启：64–400 px 约 184 个输入 token，1600 px 起封顶约 994（3000 px 相同），在 `EstimateInputTokens` 每图 4096 的上界之内；证据见 `TestLiveDeepSeekFlashSeesAnImage`。
 
 GPT-6 系列原有 AiCodeWith 部署经 AiCodeWith 中转（`vendor_key=aicodewith`，`https://api.aicodewith.ai/v1`），走 **Responses 协议**（`openai_responses` 适配器）而不是 chat completions：OpenAI 文档写明 chat completions 不把推理带回后续轮次，多步工具调用会降质。请求固定 `store:false` + `include:["reasoning.encrypted_content"]` + `reasoning.context:"all_turns"`，加密推理条目随助手消息存入 `reasoning` 列、下一轮原样交回。推理只回给**产生它的同一部署、同一模型**：加密内容绑定上游组织，同一个模型换到另一家服务商会被 400 拒绝，而 400 不允许切换；换了部署就丢弃推理，只损失这一轮的连续性与缓存。DeepSeek 的明文推理与 GPT 的加密条目互不串用，DeepSeek 思考部署收到 GPT 轮次时 `reasoning_content` 置空。
 
 | model_key | 推理强度 | 输入 / 缓存 / 输出（USD 每百万） | 上下文 / 最大输出 |
 |---|---|---|---|
-| `gpt-6.2-sol` | medium | 2 / 0.1 / 10 | 1M / 128K |
-| `gpt-6.2-astra` | medium | 8 / 0.4 / 40 | 1M / 128K |
+| `gpt-6.2-sol` | medium | 5 / 0.2 / 15（保守上界） | 1M / 128K |
+| `gpt-6.2-astra` | medium | 20 / 0.8 / 60（保守上界） | 1M / 128K |
 | `gpt-6.1-sol` | medium | 2 / 0.1 / 10 | 1M / 128K |
-| `gpt-6-sol` | medium | 2 / 0.2 / 10 | 1M / 128K |
-| `gpt-6-astra` | medium | 10 / 1 / 50 | 1M / 128K |
 
 **中转注入的系统提示**（2026-10-09 实测）：请求不带 `instructions` 时，AiCodeWith 会塞入约 2.2 万字符、约 4300 token 的 Codex 编程助手提示词，模型会自称 Codex，每次调用也多出这部分输入。所以适配器把**开头的纯文字系统消息合并进顶层 `instructions`**（对话中途的系统消息仍留在 `input` 原位）；带上自己的指令后，一句话提问的输入从约 4300 token 降到约 120。中转仍会在指令末尾追加一段 `<gateway_time_context>`，时区写的是 `America/Los_Angeles`，并声明它优先于其他来源的当前时间——北京上午时它给出的「今天」是前一天，涉及日期的提示词要注意这一点。
 
@@ -172,7 +168,7 @@ AiCodeWith 的 Claude 渠道对智能体任务太慢（owner 2026-10-16），新
 依据登录后的 [Openai 官渠教程](https://www.krill-code.com/app/tutorial?channel=Openai+%E5%AE%98%E6%B8%A0&client=api-code)、同页 OpenCode 配置和[模型广场](https://www.krill-code.com/app/pricing)：
 
 - `vendor_key=krill-ai`，部署键为 `krill-ai/codex/<model_key>`，API Base URL 为 `https://api.kbsfdxc.net/backend-api/codex`；使用 Bearer 鉴权，凭证环境变量为 `KRILL_AI_API_KEY`。
-- 接入现有 `gpt-6.2-sol`、`gpt-6.2-astra`、`gpt-6.1-sol`、`gpt-6-sol`、`gpt-6-astra` 模型，同名发送；复用 Responses 适配器，POST `/backend-api/codex/responses`，medium 推理、`store:false`、加密推理回传。`reasoning_context` 是部署可选扩展，Krill 留空不发送，AiCodeWith 继续设置 `all_turns`。
+- 接入现有 `gpt-6.2-sol`、`gpt-6.2-astra`、`gpt-6.1-sol` 模型，同名发送；复用 Responses 适配器，POST `/backend-api/codex/responses`，medium 推理、`store:false`、加密推理回传。`reasoning_context` 是部署可选扩展，Krill 留空不发送，AiCodeWith 继续设置 `all_turns`。
 - 模型广场给出 1.05M 上下文、128K 输出，目录沿用保守的 1M/128K；教程 OpenCode 示例统一写 272K，不用该客户端示例覆盖模型广场的能力表。
 - 两个密钥都配置时，新请求优先 Krill；没有 Krill 密钥时继续使用 AiCodeWith。已冻结的 AiCodeWith 请求仍使用原部署。超时、429、5xx 按下述对话容灾策略重试和切换，每次单独记账。历史文本与工具结果保留，其他部署的加密推理不发给 Krill。
 - Krill 模型不设置平台共享并发/频率门禁；查询、取消能力暂不声明。
@@ -184,8 +180,6 @@ AiCodeWith 的 Claude 渠道对智能体任务太慢（owner 2026-10-16），新
 | `gpt-6.2-sol` | 5 / 0.4 / 15 |
 | `gpt-6.2-astra` | 20 / 0.8 / 60 |
 | `gpt-6.1-sol` | 5 / 0.4 / 15 |
-| `gpt-6-sol` | 5 / 0.8 / 15 |
-| `gpt-6-astra` | 12.5 / 2 / 50 |
 
 缓存写入包含于未命中输入，按较高输入单价保守计入，不重复相加。未启用 Fast / Ultrafast。若要精确映射钱包账单，应另行扩展阶梯价格、缓存写入分量与币种换算。
 
@@ -212,10 +206,8 @@ KRILL_AI_LIVE=1 go test ./internal/platform/llmgateway/ -run '^TestLiveKrill' -c
 
 | model_key | 支持的 `reasoning_efforts` | 默认值 | 实测依据 |
 |---|---|---|---|
-| `deepseek-flash` / `deepseek-v4-pro` | 无（不可切换） | — | 思考关闭，保留 `tool_choice` |
-| `deepseek-flash-thinking` | `low`, `high`, `max` | `high` | DeepSeek 原生思考强度，2026-11-27 实测均 200 且返回 `reasoning_content` |
-| `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-sol` / `gpt-6-astra` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 均接受这 5 档，`none`/`minimal`/`ultra` 均 400 |
-| `gpt-6-sol` | `none`, `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 交集（含 `none` + `include` 双方 200）；`minimal` 在 Krill 400 故剔除 |
+| `deepseek-flash-thinking`（显示名 DeepSeek Flash） | `low`, `high`, `max` | `high` | DeepSeek 原生思考强度，2026-11-27 实测均 200 且返回 `reasoning_content` |
+| `gpt-6.2-sol` / `gpt-6.2-astra` / `gpt-6.1-sol` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Krill 与 AiCodeWith 均接受这 5 档，`none`/`minimal`/`ultra` 均 400 |
 | `claude-opus-5-5` / `claude-sonnet-5-5` | `low`, `medium`, `high`, `xhigh`, `max` | `medium` | Anthropic 官方 `output_config.effort` 与 AiCodeWith 实测均 200 |
 | `gemini-4-hydrogen` / `gemini-4-neon` | `low`, `medium`, `high`, `xhigh` | `medium` | Google 官方 Gemini 4 `thinkingLevel` 枚举与 AiCodeWith `/gemini_cli` 实测均 200 |
 

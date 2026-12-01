@@ -21,21 +21,18 @@ func TestBuiltInCatalogDeclaresVerifiedReasoningEfforts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]struct {
+		display string
 		efforts []string
 		def     string
 	}{
-		"deepseek-flash":          {efforts: nil, def: ""},
-		"deepseek-flash-thinking": {efforts: []string{"low", "high", "max"}, def: "high"},
-		"deepseek-v4-pro":         {efforts: nil, def: ""},
-		"gpt-6.2-sol":             {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
-		"gpt-6.2-astra":           {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
-		"gpt-6.1-sol":             {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
-		"gpt-6-sol":               {efforts: []string{"none", "low", "medium", "high", "xhigh", "max"}, def: "medium"},
-		"gpt-6-astra":             {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
-		"claude-opus-5-5":         {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
-		"claude-sonnet-5-5":       {efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
-		"gemini-4-hydrogen":       {efforts: []string{"low", "medium", "high", "xhigh"}, def: "medium"},
-		"gemini-4-neon":           {efforts: []string{"low", "medium", "high", "xhigh"}, def: "medium"},
+		"deepseek-flash-thinking": {display: "DeepSeek Flash", efforts: []string{"low", "high", "max"}, def: "high"},
+		"gpt-6.2-sol":             {display: "GPT-6.2 Sol", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
+		"gpt-6.2-astra":           {display: "GPT-6.2 Astra", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
+		"gpt-6.1-sol":             {display: "GPT-6.1 Sol", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
+		"claude-opus-5-5":         {display: "Claude Opus 5.5", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
+		"claude-sonnet-5-5":       {display: "Claude Sonnet 5.5", efforts: []string{"low", "medium", "high", "xhigh", "max"}, def: "medium"},
+		"gemini-4-hydrogen":       {display: "Gemini 4 Hydrogen", efforts: []string{"low", "medium", "high", "xhigh"}, def: "medium"},
+		"gemini-4-neon":           {display: "Gemini 4 Neon", efforts: []string{"low", "medium", "high", "xhigh"}, def: "medium"},
 	}
 	entries := catalog.List()
 	if len(entries) != len(want) {
@@ -46,9 +43,9 @@ func TestBuiltInCatalogDeclaresVerifiedReasoningEfforts(t *testing.T) {
 		if !ok {
 			t.Fatalf("unexpected model %q", entry.ModelKey)
 		}
-		if !slices.Equal(entry.Capability.ReasoningEfforts, spec.efforts) || entry.DefaultReasoningEffort != spec.def {
-			t.Fatalf("%s: got efforts=%v default=%q, want efforts=%v default=%q",
-				entry.ModelKey, entry.Capability.ReasoningEfforts, entry.DefaultReasoningEffort, spec.efforts, spec.def)
+		if entry.DisplayName != spec.display || !slices.Equal(entry.Capability.ReasoningEfforts, spec.efforts) || entry.DefaultReasoningEffort != spec.def {
+			t.Fatalf("%s: got display=%q efforts=%v default=%q, want display=%q efforts=%v default=%q",
+				entry.ModelKey, entry.DisplayName, entry.Capability.ReasoningEfforts, entry.DefaultReasoningEffort, spec.display, spec.efforts, spec.def)
 		}
 	}
 }
@@ -82,14 +79,6 @@ func TestReasoningEffortCapabilityAndRequestHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gpt6Sol, err := catalog.Model("gpt-6-sol")
-	if err != nil {
-		t.Fatal(err)
-	}
-	flash, err := catalog.Model("deepseek-flash")
-	if err != nil {
-		t.Fatal(err)
-	}
 	thinking, err := catalog.Model("deepseek-flash-thinking")
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +91,13 @@ func TestReasoningEffortCapabilityAndRequestHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Synthetic models covering none-capable and fixed non-thinking catalogs.
+	noneCapable := gpt62
+	noneCapable.Capability.ReasoningEfforts = []string{"none", "low", "medium", "high"}
+	noEffort := thinking
+	noEffort.Thinking = "disabled"
+	noEffort.ReasoningEffort = ""
+	noEffort.Capability.ReasoningEfforts = nil
 
 	req := textRequest("gpt-6.2-sol")
 	req.ReasoningEffort = "ultra"
@@ -119,9 +115,9 @@ func TestReasoningEffortCapabilityAndRequestHash(t *testing.T) {
 		{name: "gpt-6.2-sol rejects minimal", model: gpt62, effort: "minimal", allow: false},
 		{name: "gpt-6.2-sol accepts xhigh", model: gpt62, effort: "xhigh", allow: true},
 		{name: "gpt-6.2-sol accepts max", model: gpt62, effort: "max", allow: true},
-		{name: "gpt-6-sol accepts none", model: gpt6Sol, effort: "none", allow: true},
-		{name: "gpt-6-sol rejects minimal", model: gpt6Sol, effort: "minimal", allow: false},
-		{name: "deepseek-flash rejects any effort", model: flash, effort: "low", allow: false},
+		{name: "none-capable accepts none", model: noneCapable, effort: "none", allow: true},
+		{name: "none-capable rejects minimal", model: noneCapable, effort: "minimal", allow: false},
+		{name: "no-effort model rejects any effort", model: noEffort, effort: "low", allow: false},
 		{name: "deepseek-flash-thinking accepts low", model: thinking, effort: "low", allow: true},
 		{name: "deepseek-flash-thinking rejects medium", model: thinking, effort: "medium", allow: false},
 		{name: "gemini-4-hydrogen accepts low", model: geminiHydrogen, effort: "low", allow: true},

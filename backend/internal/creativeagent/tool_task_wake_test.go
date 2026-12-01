@@ -220,8 +220,30 @@ func TestWakeRechecksNoticeAfterWaitingForProject(t *testing.T) {
 
 func TestAutomaticTurnsKeepTheirOwnNoticeConfiguration(t *testing.T) {
 	f := setup(t)
+	const otherModel = "deepseek-flash-alt"
+	baseModel, err := f.service.models.Model(testModelKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	altModel := baseModel
+	altModel.ModelKey = otherModel
+	altModel.DeploymentKey = "deepseek/api/flash-alt"
+	twoModels, err := llmgateway.NewCatalog("wake-two-models", baseModel.Price.Currency, []llmgateway.ModelConfig{baseModel, altModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw, err := llmgateway.New(llmgateway.Config{
+		Catalog: twoModels, Providers: map[llmgateway.ProviderKey]llmgateway.Provider{llmgateway.ProviderOpenAICompatible: f.vendor},
+		Credential:    func(string) (string, bool) { return "test-credential", true },
+		DefaultBudget: llmgateway.BudgetPolicy{MonthlyLimitMicros: 20_000_000, MonthlyTokenLimit: 5_000_000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.service, err = NewService(gw, twoModels, f.skills); err != nil {
+		t.Fatal(err)
+	}
 	source, first := finishedInBackground(t, f)
-	const otherModel = "deepseek-flash-thinking"
 	other := f.insertNotice(source.ConversationID, source.ID, otherModel, time.Now())
 	if err := f.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
 		message, err := f.service.appendMessageInTx(t.Context(), tx, source.ConversationID,

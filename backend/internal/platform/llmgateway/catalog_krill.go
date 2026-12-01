@@ -21,7 +21,6 @@ func krillDeployments(credential func(string) (string, bool)) map[string]Deploym
 		disabled = "未配置 KRILL_AI_API_KEY 或 AICODEWITH_API_KEY"
 	}
 	standardGPTEfforts := []string{"low", "medium", "high", "xhigh", "max"}
-	gpt6SolEfforts := []string{"none", "low", "medium", "high", "xhigh", "max"}
 	models := []struct {
 		modelKey     string
 		id           string
@@ -40,8 +39,6 @@ func krillDeployments(credential func(string) (string, bool)) map[string]Deploym
 		// Use the >272K tier throughout. Uncached input includes cache writes,
 		// so reserve at the larger cache-write rate, without the 0.15 discount.
 		{modelKey: "gpt-6.1-sol", id: "gpt-6.1-sol", priceVersion: "krill-gpt-6.1-sol-upper-bound-2026-10-10", priceSource: priceSourceKrill, rate: Rate{InputCached: 400_000, InputUncached: 5_000_000, Output: 15_000_000}, efforts: standardGPTEfforts},
-		{modelKey: "gpt-6-sol", id: "gpt-6-sol", priceVersion: "krill-gpt-6-sol-upper-bound-2026-10-10", priceSource: priceSourceKrill, rate: Rate{InputCached: 800_000, InputUncached: 5_000_000, Output: 15_000_000}, efforts: gpt6SolEfforts},
-		{modelKey: "gpt-6-astra", id: "gpt-6-astra", priceVersion: "krill-gpt-6-astra-upper-bound-2026-10-10", priceSource: priceSourceKrill, rate: Rate{InputCached: 2_000_000, InputUncached: 12_500_000, Output: 50_000_000}, efforts: standardGPTEfforts},
 	}
 	deployments := make(map[string]Deployment, len(models))
 	for _, m := range models {

@@ -30,10 +30,15 @@ func TestKrillRoutingPreservesExistingDeployments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(catalog.List()) != 12 || !slices.Contains(catalog.Vendors(), "krill-ai") {
+			if len(catalog.List()) != 8 || !slices.Contains(catalog.Vendors(), "krill-ai") {
 				t.Fatal("model identities or vendors changed")
 			}
-			for _, key := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"} {
+			for _, retired := range []string{"deepseek-flash", "deepseek-v4-pro", "gpt-6-sol", "gpt-6-astra"} {
+				if _, err := catalog.Model(retired); !errors.Is(err, llmgateway.ErrNotFound) {
+					t.Fatalf("retired model %s still listed: %v", retired, err)
+				}
+			}
+			for _, key := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"} {
 				model, err := catalog.Model(key)
 				if tc.vendor == "" {
 					if !errors.Is(err, llmgateway.ErrUnavailable) {

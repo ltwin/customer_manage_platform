@@ -3,7 +3,7 @@ package llmgateway
 // DefaultCatalogVersion changes whenever a deployment entry, capability or
 // price recipe below changes. It is persisted with every request, so an edit
 // never rewrites an in-flight call.
-const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01"
+const DefaultCatalogVersion = "deepseek-aicodewith-krill-claude-4router-gemini-2026-12-01-v2"
 
 // defaultContextWindowTokens is the input window built-in models use unless a
 // steeper long-context upper bound requires a tighter cost cap.
@@ -70,19 +70,22 @@ func DefaultCatalog(credential func(string) (string, bool)) (*Catalog, error) {
 		disabled = "未配置 DEEPSEEK_API_KEY"
 	}
 
-	// Two entries share one vendor model because the reasoning mode is fixed
-	// per deployment: it changes both the output budget and whether an
-	// explicit tool_choice is accepted at all.
-	flash := Deployment{
-		Provider:       ProviderOpenAICompatible,
-		VendorKey:      "deepseek",
-		DeploymentKey:  "deepseek/api/flash",
-		BaseURL:        "https://api.deepseek.com",
-		CredentialEnv:  "DEEPSEEK_API_KEY",
-		RequestModelID: "deepseek-flash",
-		// Non-thinking: the whole output budget goes to the answer and an
-		// explicit tool_choice is honoured.
-		Thinking: "disabled",
+	// Thinking deployment for DeepSeek Flash. Verified 2026-09-11 against the
+	// real API: thinking mode answers 400 "Thinking mode does not support this
+	// tool_choice", so ToolChoice is refused before dispatch. Verified
+	// 2026-11-27: DeepSeek native thinking effort tiers are low, high, max
+	// (default high). Non-thinking deepseek-flash and deepseek-v4-pro were
+	// retired on 2026-12-01; this deployment keeps its durable model_key and
+	// deployment_key while displaying as "DeepSeek Flash".
+	flashThinking := Deployment{
+		Provider:        ProviderOpenAICompatible,
+		VendorKey:       "deepseek",
+		DeploymentKey:   "deepseek/api/flash-thinking",
+		BaseURL:         "https://api.deepseek.com",
+		CredentialEnv:   "DEEPSEEK_API_KEY",
+		RequestModelID:  "deepseek-flash",
+		Thinking:        "enabled",
+		ReasoningEffort: "high",
 		// The retired aliases still answer, and are billed at the Flash price.
 		AcceptedModelIDs: []string{"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"},
 		Capability: Capability{
@@ -91,13 +94,14 @@ func DefaultCatalog(credential func(string) (string, bool)) (*Catalog, error) {
 			// and levels off near 994 from 1600 px up (3000 px costs the same),
 			// so the 4096-token bound per image in EstimateInputTokens holds
 			// with room to spare.
-			ImageInput:      true,
-			ToolCalling:     true,
-			ToolChoice:      true,
-			JSONObject:      true,
-			Temperature:     true,
-			ContextTokens:   1_000_000,
-			MaxOutputTokens: 384_000,
+			ImageInput:       true,
+			ToolCalling:      true,
+			ToolChoice:       false,
+			JSONObject:       true,
+			Temperature:      true,
+			ContextTokens:    1_000_000,
+			MaxOutputTokens:  384_000,
+			ReasoningEfforts: []string{"low", "high", "max"},
 		},
 		Price: PriceSchedule{
 			Version:     "deepseek-flash-2026-09-11",
@@ -123,63 +127,12 @@ func DefaultCatalog(credential func(string) (string, bool)) (*Catalog, error) {
 		DisabledReason:   disabled,
 	}
 
-	// The same deployment in thinking mode. Verified 2026-09-11 against the
-	// real API: it answers 400 "Thinking mode does not support this
-	// tool_choice", so the capability is refused before dispatch instead.
-	// Verified 2026-11-27: DeepSeek native thinking effort tiers are low, high,
-	// max (default high).
-	flashThinking := flash
-	flashThinking.DeploymentKey = "deepseek/api/flash-thinking"
-	flashThinking.Thinking = "enabled"
-	flashThinking.ReasoningEffort = "high"
-	flashThinking.Capability.ToolChoice = false
-	flashThinking.Capability.ReasoningEfforts = []string{"low", "high", "max"}
-
-	pro := Deployment{
-		Provider:         ProviderOpenAICompatible,
-		VendorKey:        "deepseek",
-		DeploymentKey:    "deepseek/api/v4-pro",
-		BaseURL:          "https://api.deepseek.com",
-		CredentialEnv:    "DEEPSEEK_API_KEY",
-		RequestModelID:   "deepseek-v4-pro",
-		Thinking:         "disabled",
-		AcceptedModelIDs: []string{"deepseek-v4-pro"},
-		Capability: Capability{
-			// The published matrix lists vision as unsupported for V4 Pro, and the
-			// API proves it the dangerous way: a 1600 px image added 5 prompt
-			// tokens and the answer still described a picture it never saw
-			// (measured 2026-10-09). It must never receive one.
-			ImageInput:      false,
-			ToolCalling:     true,
-			ToolChoice:      true,
-			JSONObject:      true,
-			Temperature:     true,
-			ContextTokens:   1_000_000,
-			MaxOutputTokens: 384_000,
-		},
-		Price: PriceSchedule{
-			Version:     "deepseek-v4-pro-2026-09-11",
-			Currency:    "USD",
-			Source:      priceSourceDeepSeek,
-			Peak:        Rate{InputCached: 44_000, InputUncached: 1_320_000, Output: 3_960_000},
-			OffPeak:     Rate{InputCached: 22_000, InputUncached: 660_000, Output: 1_980_000},
-			PeakWindows: deepSeekPeakWindows(),
-		},
-		UnacceptedStatuses: []int{429},
-		QueryCapability:    "none",
-		CancelCapability:   "none",
-		Enabled:            hasDeepSeek,
-		DisabledReason:     disabled,
-	}
-
 	// Each model lists its deployments in priority order. A second vendor for
 	// the same model is one more deployment appended to its list.
 	models := []Model{
-		{ModelKey: "deepseek-flash", DisplayName: "DeepSeek Flash", Capability: flash.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{flash.DeploymentKey}},
-		{ModelKey: "deepseek-flash-thinking", DisplayName: "DeepSeek Flash（思考模式）", Capability: flashThinking.Capability, DefaultReasoningEffort: flashThinking.ReasoningEffort, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{flashThinking.DeploymentKey}},
-		{ModelKey: "deepseek-v4-pro", DisplayName: "DeepSeek V4 Pro", Capability: pro.Capability, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{pro.DeploymentKey}},
+		{ModelKey: "deepseek-flash-thinking", DisplayName: "DeepSeek Flash", Capability: flashThinking.Capability, DefaultReasoningEffort: flashThinking.ReasoningEffort, ContextWindowTokens: defaultContextWindowTokens, Deployments: []string{flashThinking.DeploymentKey}},
 	}
-	deployments := []Deployment{flash, flashThinking, pro}
+	deployments := []Deployment{flashThinking}
 	gptModels, gptDeployments := aicodewithModels(credential)
 	krill := krillDeployments(credential)
 	for i := range gptModels {
@@ -257,19 +210,16 @@ func aicodewithModels(credential func(string) (string, bool)) ([]Model, []Deploy
 		}
 	}
 	// Empirically verified 2026-11-27 across both Krill and AiCodeWith:
-	// gpt-6-sol accepts none..max (minimal is 400 on Krill); the other four
-	// reject none and minimal with 400. All five reject ultra with 400.
+	// all active GPT-6.1/6.2 models accept low..max and reject none, minimal,
+	// and ultra with 400. gpt-6-sol and gpt-6-astra were retired on 2026-12-01.
 	standardGPTEfforts := []string{"low", "medium", "high", "xhigh", "max"}
-	gpt6SolEfforts := []string{"none", "low", "medium", "high", "xhigh", "max"}
 	deployments := []Deployment{
 		deployment("gpt-6.2-sol", "gpt-6.2-sol-upper-bound-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 200_000, InputUncached: 5_000_000, Output: 15_000_000}, standardGPTEfforts),
 		deployment("gpt-6.2-astra", "gpt-6.2-astra-upper-bound-2026-11-27", priceSourceOpenAI62, Rate{InputCached: 800_000, InputUncached: 20_000_000, Output: 60_000_000}, standardGPTEfforts),
 		// The relay's everyday default: near Astra's capability at Sol's price.
 		deployment("gpt-6.1-sol", "gpt-6.1-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 100_000, InputUncached: 2_000_000, Output: 10_000_000}, standardGPTEfforts),
-		deployment("gpt-6-sol", "gpt-6-sol-2026-10-09", priceSourceOpenAI, Rate{InputCached: 200_000, InputUncached: 2_000_000, Output: 10_000_000}, gpt6SolEfforts),
-		deployment("gpt-6-astra", "gpt-6-astra-2026-10-09", priceSourceOpenAI, Rate{InputCached: 1_000_000, InputUncached: 10_000_000, Output: 50_000_000}, standardGPTEfforts),
 	}
-	names := []string{"GPT-6.2 Sol", "GPT-6.2 Astra", "GPT-6.1 Sol", "GPT-6 Sol", "GPT-6 Astra"}
+	names := []string{"GPT-6.2 Sol", "GPT-6.2 Astra", "GPT-6.1 Sol"}
 	models := make([]Model, len(deployments))
 	for i, d := range deployments {
 		window := defaultContextWindowTokens

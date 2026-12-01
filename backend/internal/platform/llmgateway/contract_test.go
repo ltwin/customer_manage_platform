@@ -304,12 +304,11 @@ func TestThinkingDeploymentRefusesToolChoiceBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := catalog.Model("deepseek-flash")
-	if err != nil {
-		t.Fatal(err)
+	if thinking.DisplayName != "DeepSeek Flash" {
+		t.Fatalf("display name %q, want DeepSeek Flash", thinking.DisplayName)
 	}
-	if thinking.Thinking != "enabled" || plain.Thinking != "disabled" {
-		t.Fatalf("the reasoning mode must be fixed per deployment: %q / %q", thinking.Thinking, plain.Thinking)
+	if thinking.Thinking != "enabled" {
+		t.Fatalf("the reasoning mode must be fixed on the deployment: %q", thinking.Thinking)
 	}
 
 	r := textRequest("deepseek-flash-thinking")
@@ -318,9 +317,11 @@ func TestThinkingDeploymentRefusesToolChoiceBeforeDispatch(t *testing.T) {
 	if err := llmgateway.CheckCapability(r, thinking); !errors.Is(err, llmgateway.ErrCapability) {
 		t.Fatalf("thinking mode must refuse an explicit tool choice: %v", err)
 	}
-	r.ModelKey = "deepseek-flash"
+	plain := thinking
+	plain.Thinking = "disabled"
+	plain.Capability.ToolChoice = true
 	if err := llmgateway.CheckCapability(r, plain); err != nil {
-		t.Fatalf("the non-thinking deployment must accept it: %v", err)
+		t.Fatalf("a deployment declaring tool_choice must accept it: %v", err)
 	}
 }
 

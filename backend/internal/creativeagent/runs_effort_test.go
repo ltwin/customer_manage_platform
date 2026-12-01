@@ -79,10 +79,6 @@ func TestRunReasoningEffortValidationAndDispatch(t *testing.T) {
 	if _, err := create("deepseek-flash-thinking", "medium"); !errors.Is(err, ErrModelCapability) {
 		t.Fatalf("unsupported effort error = %v, want ErrModelCapability", err)
 	}
-	// Model without reasoning effort support refuses any explicit effort.
-	if _, err := create("deepseek-flash", "low"); !errors.Is(err, ErrModelCapability) {
-		t.Fatalf("non-thinking model effort error = %v, want ErrModelCapability", err)
-	}
 
 	// Valid effort is persisted on the run and forwarded to the gateway call.
 	run, err := create("deepseek-flash-thinking", "low")
@@ -121,6 +117,16 @@ func TestRunReasoningEffortValidationAndDispatch(t *testing.T) {
 	}
 	if defRun.ReasoningEffort != "high" {
 		t.Fatalf("default run.ReasoningEffort = %q, want high", defRun.ReasoningEffort)
+	}
+
+	// Model without reasoning effort support refuses any explicit effort.
+	useModel(t, f, func(m *llmgateway.ModelConfig) {
+		m.Thinking = "disabled"
+		m.ReasoningEffort = ""
+		m.Capability.ReasoningEfforts = nil
+	})
+	if _, err := create(testModelKey, "low"); !errors.Is(err, ErrModelCapability) {
+		t.Fatalf("non-thinking model effort error = %v, want ErrModelCapability", err)
 	}
 }
 

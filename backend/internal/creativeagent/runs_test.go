@@ -96,7 +96,7 @@ func (f *fixture) queue() {
 	f.service.SetRuntime(runtime)
 }
 
-const testModelKey = "deepseek-flash"
+const testModelKey = "deepseek-flash-thinking"
 
 // consent gives the account a consent in force, library search off, and
 // returns it as the gate sees it. Revisions the old per-message list named
