@@ -14,19 +14,17 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// Built-in textured materials (C5c2 data: 内置贴图库「助手」) and built-in
-// models (data: 内置模型库「助手」) are the platform's catalog, not account
-// content: read_asset gives one by builtin_id without the library grant, and
-// its thumbnail rides the same image locator as an account image, prefixed so
-// it never reaches the media store or the consent's content list. The two
-// catalogs name their entries apart, so each has its own prefix.
+// Each built-in catalog uses a separate thumbnail locator. These locators
+// resolve from the binary and never reach the account's media store.
 const (
 	builtinImagePrefix      = "builtin:"
 	builtinModelImagePrefix = "builtin-model:"
+	builtinPoseImagePrefix  = "builtin-pose:"
 )
 
 func builtinImage(id string) bool {
-	return strings.HasPrefix(id, builtinImagePrefix) || strings.HasPrefix(id, builtinModelImagePrefix)
+	return strings.HasPrefix(id, builtinImagePrefix) || strings.HasPrefix(id, builtinModelImagePrefix) ||
+		strings.HasPrefix(id, builtinPoseImagePrefix)
 }
 
 // agentImage is an image the model is sent: a built-in thumbnail from the
@@ -37,6 +35,8 @@ func (s *Service) agentImage(ctx context.Context, scope store.AccountScope, id s
 		var ok bool
 		if model, isModel := strings.CutPrefix(id, builtinModelImagePrefix); isModel {
 			thumb, ok = creativescene.BuiltinModelThumbnail(model)
+		} else if pose, isPose := strings.CutPrefix(id, builtinPoseImagePrefix); isPose {
+			thumb, ok = creativescene.BuiltinPoseThumbnail(pose)
 		} else {
 			thumb, ok = creativescene.BuiltinThumbnail(strings.TrimPrefix(id, builtinImagePrefix))
 		}
@@ -53,18 +53,19 @@ func (s *Service) agentImage(ctx context.Context, scope store.AccountScope, id s
 	return s.images.AgentImage(ctx, scope, id, maxBytes)
 }
 
-// readBuiltinAsset is read_asset of a built-in material (its facts and slot,
-// its parameters' defaults) or a built-in model (its facts, slots and the
-// materials placing it writes), with its thumbnail on the terms of a material
-// asset's.
+// readBuiltinAsset returns a catalog entry and checks consent to send its thumbnail.
 func (s *Service) readBuiltinAsset(ctx context.Context, scope store.AccountScope, access readAccess, id string) (map[string]any, error) {
 	result, image := map[string]any{"builtin_id": id}, ""
 	if facts, ok := creativescene.BuiltinMaterialByID(id); ok {
 		result["material"], image = facts, builtinImagePrefix+id
 	} else if facts, ok := creativescene.BuiltinModelByID(id); ok {
 		result["model"], image = facts, builtinModelImagePrefix+id
+	} else if facts, ok := creativescene.BuiltinPoseByID(id); ok {
+		result["pose"], image = facts, builtinPoseImagePrefix+id
 	} else {
-		return nil, refuseTool("没有内置材质或内置模型 %q；可用的有：%s", id, strings.Join(append(creativescene.BuiltinMaterialIDs(), creativescene.BuiltinModelIDs()...), "、"))
+		ids := append(creativescene.BuiltinMaterialIDs(), creativescene.BuiltinModelIDs()...)
+		ids = append(ids, creativescene.BuiltinPoseIDs()...)
+		return nil, refuseTool("没有内置材质、模型或姿态 %q；可用的有：%s", id, strings.Join(ids, "、"))
 	}
 	var consent Consent
 	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {

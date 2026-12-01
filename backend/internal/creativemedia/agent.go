@@ -59,9 +59,8 @@ func (s *Service) AgentImage(ctx context.Context, scope store.AccountScope, revi
 					media = candidate
 				}
 			}
-		case "model", "material":
-			// A model or a material is seen through its PNG thumbnail, never
-			// its GLB or its texture images.
+		case "model", "material", creativecontent.PoseKind:
+			// These assets are shown through their PNG thumbnails.
 			for _, candidate := range rev.Media {
 				if candidate.Role == "thumbnail" {
 					media = candidate

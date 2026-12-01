@@ -150,6 +150,12 @@ func referenceMessage(id string, ref reference) (*schema.Message, error) {
 			return nil, err
 		}
 		message.Content += "\n" + string(facts)
+	case ref.pose != nil:
+		facts, err := json.Marshal(poseReference{Pose: ref.pose, ThumbnailOmitted: ref.thumbnailOmitted})
+		if err != nil {
+			return nil, err
+		}
+		message.Content += "\n" + string(facts)
 	case ref.body != nil:
 		message.Content += "\n" + quotedContentOpen + "\n" + *ref.body + "\n" + quotedContentClose
 	}
@@ -159,13 +165,14 @@ func referenceMessage(id string, ref reference) (*schema.Message, error) {
 	return message, nil
 }
 
-// reference is what an approved revision gives the model: text, an image to
-// bind, or a model's facts with its thumbnail when the model may see it.
+// reference is what an approved revision gives the model, including an image
+// locator when it may see the image.
 type reference struct {
 	body             *string
 	image            string
 	model            *creativecontent.ModelFacts
 	material         *creativecontent.MaterialFacts
+	pose             *poseReferenceFacts
 	thumbnailOmitted string
 	character        *characterReference
 }
@@ -182,9 +189,19 @@ type materialReference struct {
 	ThumbnailOmitted string                         `json:"thumbnail_omitted,omitempty"`
 }
 
-// withoutThumbnail keeps a model's or a material's facts when its thumbnail
-// is not sent: the
-// image locator goes and thumbnail_omitted says why. A read_asset result is
+type poseReferenceFacts struct {
+	creativecontent.PoseFacts
+	LegLengthM *float64                            `json:"leg_length_m,omitempty"`
+	Bones      map[string]creativecontent.PoseBone `json:"bones"`
+}
+
+type poseReference struct {
+	Pose             *poseReferenceFacts `json:"pose"`
+	ThumbnailOmitted string              `json:"thumbnail_omitted,omitempty"`
+}
+
+// withoutThumbnail keeps the facts and replaces the image locator with
+// thumbnail_omitted. A read_asset result is
 // the facts as JSON; a reference is its label, a newline, then the JSON. ok
 // is false for anything else, whose message carries the image alone.
 func withoutThumbnail(content, reason string) (string, bool) {
@@ -195,7 +212,7 @@ func withoutThumbnail(content, reason string) (string, bool) {
 		label, body = "", content
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(body), &fields) != nil || fields["model"] == nil && fields["material"] == nil {
+	if json.Unmarshal([]byte(body), &fields) != nil || fields["model"] == nil && fields["material"] == nil && fields["pose"] == nil {
 		return content, false
 	}
 	why, err := json.Marshal(reason)
@@ -272,14 +289,23 @@ func (s *Service) readReference(ctx context.Context, tx store.TxAccountScope, id
 			return reference{}, err
 		}
 		return s.withThumbnail(reference{material: &facts}, id, consent, imageCapable), nil
+	case creativecontent.PoseKind:
+		if !consentHas(consent, "media_metadata") {
+			return reference{}, ErrEgressRequired
+		}
+		facts, ok := creativecontent.PoseFactsOf(rev.Payload)
+		if !ok {
+			return reference{}, ErrUnsupportedSegment
+		}
+		pose := rev.Payload.Pose
+		return s.withThumbnail(reference{pose: &poseReferenceFacts{PoseFacts: facts, LegLengthM: pose.LegLengthM, Bones: pose.Bones}},
+			id, consent, imageCapable), nil
 	default:
 		return reference{}, ErrUnsupportedSegment
 	}
 }
 
-// withThumbnail attaches a model's or a material's thumbnail when the caller
-// may see it. The facts are useful on their own, so a missing thumbnail is
-// said, never refused.
+// withThumbnail records either an attachment or its omission reason.
 func (s *Service) withThumbnail(ref reference, id string, consent Consent, imageCapable bool) reference {
 	switch {
 	case !imageCapable || s.images == nil:
@@ -490,8 +516,22 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		if id == "" || seen[id] {
 			continue
 		}
-		if !readable[id] || h.service.images == nil && !builtinImage(id) || !h.held.Model.Capability.ImageInput || !imageAuthorized {
-			continue // Historical tool locators carry no renewed image authority.
+		var omitted string
+		switch {
+		case !readable[id]:
+			omitted = "thumbnail_unreadable"
+		case !h.held.Model.Capability.ImageInput || h.service.images == nil && !builtinImage(id):
+			omitted = "model_cannot_see_images"
+		case !imageAuthorized:
+			omitted = "image_preview_not_allowed"
+		}
+		if omitted != "" {
+			if facts, ok := withoutThumbnail(message.Content, omitted); ok {
+				delete(message.Extra, imageRefsKey)
+				message.Content = facts
+				messages[i].Blocks = []llmgateway.Block{{Kind: llmgateway.BlockText, Text: facts}}
+			}
+			continue
 		}
 		optional := message.Role == schema.Tool
 		if group, _ := message.Extra["creative_history_group"].(string); group != "" {
@@ -507,7 +547,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			continue
 		}
 		if err != nil && unreadableImage(err) {
-			// A model's facts stand without its thumbnail; only the image goes.
+			// Retain structured facts when a thumbnail is unavailable.
 			if facts, ok := withoutThumbnail(message.Content, "thumbnail_unreadable"); ok {
 				delete(message.Extra, imageRefsKey)
 				message.Content = facts
@@ -783,16 +823,33 @@ type readAssetArgs struct {
 	Limit      int    `json:"limit"`
 }
 
-// readAsset reads a revision, or a built-in material by its ID: one of the
-// two.
+// readAsset reads one account revision or built-in catalog entry.
 func (s *Service) readAsset(ctx context.Context, scope store.AccountScope, access readAccess, a readAssetArgs) (map[string]any, error) {
-	switch {
-	case a.BuiltinID != "" && a.RevisionID != "":
+	if a.BuiltinID != "" && a.RevisionID != "" {
 		return nil, refuseTool("content_revision_id 与 builtin_id 只写一个")
-	case a.BuiltinID != "":
-		return s.readBuiltinAsset(ctx, scope, access, a.BuiltinID)
 	}
-	return s.readAssetResult(ctx, scope, access, a.RevisionID, a.Offset, a.Limit)
+	var result map[string]any
+	var err error
+	if a.BuiltinID != "" {
+		result, err = s.readBuiltinAsset(ctx, scope, access, a.BuiltinID)
+	} else {
+		result, err = s.readAssetResult(ctx, scope, access, a.RevisionID, a.Offset, a.Limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if result["pose"] != nil {
+		// A partial set of bones would describe a different pose. Charge the
+		// complete JSON result before either caller loads the thumbnail.
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) > s.limits.ToolResultBytes {
+			return nil, refuseTool("完整姿态超出单次读取上限")
+		}
+	}
+	return result, nil
 }
 
 // readAssetResult reads one revision for a caller: a text page, a model's
@@ -823,8 +880,7 @@ func (s *Service) readAssetResult(ctx context.Context, scope store.AccountScope,
 		if ref.image != "" {
 			result["image_revision_id"] = ref.image
 		}
-		// A model's or a material's facts come in one result, with its
-		// thumbnail.
+		// Structured facts come in one result, with an optional thumbnail.
 		if ref.thumbnailOmitted != "" {
 			result["thumbnail_omitted"] = ref.thumbnailOmitted
 		}
@@ -836,6 +892,10 @@ func (s *Service) readAssetResult(ctx context.Context, scope store.AccountScope,
 		}
 		if ref.material != nil {
 			result["material"] = ref.material
+			return nil
+		}
+		if ref.pose != nil {
+			result["pose"] = ref.pose
 			return nil
 		}
 		if ref.image != "" {
@@ -1102,9 +1162,9 @@ func contextToolInfo(name string) *schema.ToolInfo {
 	switch name {
 	case readAssetTool:
 		desc = "读取当前画布、本次引用、本对话出现过的内容或资产库素材。内容修订 ID 取自 read_canvas、list_conversation_assets、search_assets 或 <<<...>>> 引用。图片作为真实模型附件返回；文字按 UTF-8 字节分页。模型返回尺寸（米）、挂载方式、面数、材质槽与资产带的材质、部件、挂点、参数定义与当前值，并附缩略图；不能附图时 thumbnail_omitted 说明原因；超出单次结果上限时依次省略部件与挂点、参数定义，omitted 列出省略项。不返回生成代码。材质返回完整槽位 slot（原样写进 edit_scene 的 material_slots 即可使用）和贴图图片的宽高 images，并附缩略图；模型资产带的材质用到贴图时同样给 images。贴图只给图片 ID 和宽高，不附原图。" +
-			"角色卡返回完整 character 载荷与来源图片尺寸，按视角顺序附参考图；无法附上的图片列在 images_omitted。内置贴图材质和内置模型用 builtin_id（search_assets source:builtin 所得）读取，与 content_revision_id 二选一：材质返回 slot、品类、真实尺寸、参数缺省值 defaults 和来源；模型返回名称、品类、挂载方式、尺寸、面数、材质槽 slots、放入场景时自带的材质 materials 和来源。都附缩略图。"
+			"角色卡返回完整 character 载荷与来源图片尺寸，按视角顺序附参考图；无法附上的图片列在 images_omitted。姿态返回完整 pose 载荷和骨骼覆盖摘要，可附缩略图。内置贴图材质、模型和姿态用 builtin_id（search_assets source:builtin 所得）读取，与 content_revision_id 二选一。内置材质返回 slot、品类、真实尺寸、参数缺省值 defaults 和来源；内置模型返回名称、品类、挂载方式、尺寸、面数、材质槽 slots、自带材质 materials 和来源；内置姿态包含名称、品类、描述和完整骨骼变换。所有内置项可附缩略图。"
 		params["content_revision_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "内容修订 ID；与 builtin_id 二选一"}
-		params["builtin_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "内置贴图材质或内置模型的 ID，如 wood_floor@1、body_female@1；与 content_revision_id 二选一"}
+		params["builtin_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "内置贴图材质、模型或姿态的 ID，如 wood_floor@1、body_female@1、natural_stand@1；与 content_revision_id 二选一"}
 		params["offset"] = integer("文字起始字节，初次读取填 0")
 		params["limit"] = integer("文字最多字节数，1 到 8192；图片也填写此参数")
 	case readCanvasTool:

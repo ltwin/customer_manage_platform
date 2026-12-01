@@ -54,3 +54,11 @@ export function boneName(key: string): string {
     ? side + fingers[part] + joints[joint]
     : key;
 }
+
+/** Coarse body coverage for a thumbnail crop and the shelf's local-pose badge. */
+export function poseBodyChain(key: string): string {
+  if (/^(head|neck|jaw|leftEye|rightEye)$/.test(key)) return 'head'
+  const side = /^(left|right)(.*)$/.exec(key)
+  if (!side) return 'torso'
+  return side[1] + (/(Leg|Foot|Toes)$/.test(side[2]) ? 'Leg' : 'Arm')
+}

@@ -32,7 +32,7 @@ func (h *runtimeHandler) requireLibrary(ctx context.Context, metadata bool) erro
 			return err
 		}
 		if c.Scope.Mode != ScopeAccountLibrary || metadata && !consentHas(c, "media_metadata") {
-			return refuseTool("素材库检索已关闭，查不了账号里的素材；内置材质和内置模型（素体）用 source: \"builtin\" 查")
+			return refuseTool("素材库检索已关闭，查不了账号里的素材；内置材质、模型和姿态用 source: \"builtin\" 查")
 		}
 		return nil
 	})
@@ -235,9 +235,8 @@ func (s *Service) searchAssets(ctx context.Context, scope store.AccountScope, ac
 
 const sourceBuiltin = "builtin"
 
-// builtinSearch lists the built-in textured materials and models matching
-// the query, all at once in catalog order: there are few, and nothing else
-// narrows them. Without a kind it lists both, materials first.
+// builtinSearch lists all matches in catalog order, with materials first,
+// followed by models and poses when the kind is omitted.
 func builtinSearch(a assetSearchArgs) (string, error) {
 	items := []any{}
 	if a.Kind == "" || a.Kind == "material" {
@@ -248,6 +247,11 @@ func builtinSearch(a assetSearchArgs) (string, error) {
 	if a.Kind == "" || a.Kind == "model" {
 		for _, m := range creativescene.FindBuiltinModels(a.Query) {
 			items = append(items, m)
+		}
+	}
+	if a.Kind == "" || a.Kind == creativecontent.PoseKind {
+		for _, p := range creativescene.FindBuiltinPoses(a.Query) {
+			items = append(items, p)
 		}
 	}
 	out, err := json.Marshal(map[string]any{"items": items, "total_count": len(items), "has_more": false})

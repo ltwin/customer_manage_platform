@@ -25,6 +25,7 @@ export type Step = {
   seq: number
   order: number
   label: string
+  coupledID?: string
   /** Units the step changed, without the objects collection. */
   units: string[]
   before: string
@@ -39,6 +40,17 @@ export type Step = {
 }
 
 export type UndoResult = 'sent' | 'cancelled' | 'empty' | 'busy'
+
+export type CoupledDraftEvent =
+  | 'undo'
+  | 'redo'
+  | 'saved'
+  | 'rollback'
+  | 'forget'
+  | 'confirm'
+  | 'undoRejected'
+  | 'redoRejected'
+  | 'redoInvalidated'
 
 /** What turning state `from` into state `to` looks like for these units. */
 function patchFor(from: SceneState, to: SceneState, units: string[]): ProjectionPatch {
@@ -81,6 +93,10 @@ export class UndoStack {
   private intentOrders = new Map<string, number>()
   /** In-flight undos begun before a new edit cannot repopulate redo. */
   private invalidRedo = new Set<string>()
+  /** In-flight redos begun before a new edit cannot restore a cleared redo branch if rejected. */
+  private invalidatedRedo = new Set<string>()
+  /** In-flight coupled writes whose local half was already evicted by the draft history cap. */
+  private evictedCoupled = new Set<string>()
   /** Every revision seen per unit, from reads and from expected revisions. */
   private seen = new Map<string, Set<number>>()
   /** The latest document revision at which a known unit was missing. */
@@ -92,6 +108,7 @@ export class UndoStack {
   private inFlight = new Map<string, Step>()
   private readonly session: SceneSession
   private listeners = new Set<() => void>()
+  private coupledListeners = new Set<(id: string, event: CoupledDraftEvent) => void>()
   private noticeListeners = new Set<(text: string) => void>()
   private stop: (() => void) | null = null
   /** Cmd+Z presses waiting for the edit in flight to land. */
@@ -117,7 +134,7 @@ export class UndoStack {
         queued: (intent) => {
           if (!intent.step) {
             this.deferred = 0
-            this.intentOrders.set(intent.id, this.allocateOrder())
+            this.intentOrders.set(intent.id, intent.historyOrder ?? this.allocateOrder())
             this.clearRedo()
           }
           this.changed()
@@ -147,6 +164,15 @@ export class UndoStack {
   onNotice(listener: (text: string) => void): () => void {
     this.noticeListeners.add(listener)
     return () => this.noticeListeners.delete(listener)
+  }
+
+  onCoupledStep(listener: (id: string, event: CoupledDraftEvent) => void) {
+    this.coupledListeners.add(listener)
+    return () => { this.coupledListeners.delete(listener) }
+  }
+
+  private coupled(id: string | undefined, event: CoupledDraftEvent) {
+    if (id) for (const listener of this.coupledListeners) listener(id, event)
   }
 
   private changed() {
@@ -196,14 +222,41 @@ export class UndoStack {
     this.redoSteps = []
     for (const intent of this.session.state.queue) {
       if (intent.step?.kind === 'undo') this.invalidRedo.add(intent.id)
+      else if (intent.step?.kind === 'redo') this.invalidatedRedo.add(intent.id)
     }
     if (hadRedo) this.changed()
+  }
+
+  /** Drops the server half when the local draft history cap evicts a coupled step. */
+  forgetCoupled(coupledID: string) {
+    const hadUndo = this.undoSteps.some((step) => step.coupledID === coupledID)
+    const hadRedo = this.redoSteps.some((step) => step.coupledID === coupledID)
+    if (hadUndo) this.undoSteps = this.undoSteps.filter((step) => step.coupledID !== coupledID)
+    if (hadRedo) this.redoSteps = this.redoSteps.filter((step) => step.coupledID !== coupledID)
+    if (this.session.state.queue.some((intent) => !intent.step && intent.coupledID === coupledID))
+      this.evictedCoupled.add(coupledID)
+    if (hadUndo || hadRedo) this.changed()
   }
 
   private removed(intent: Intent) {
     this.intentOrders.delete(intent.id)
     this.invalidRedo.delete(intent.id)
+    const invalidatedRedo = this.invalidatedRedo.delete(intent.id)
+    if (intent.coupledID) this.evictedCoupled.delete(intent.coupledID)
+    const pending = this.inFlight.get(intent.id)
     this.inFlight.delete(intent.id)
+    if (pending?.coupledID && intent.step) {
+      if (intent.step.kind === 'undo') {
+        this.rememberUndo(pending)
+        this.coupled(pending.coupledID, 'undoRejected')
+      } else if (invalidatedRedo) {
+        this.coupled(pending.coupledID, 'redoInvalidated')
+      } else {
+        this.redoSteps.push(pending)
+        this.redoSteps.sort((a, b) => b.order - a.order)
+        this.coupled(pending.coupledID, 'redoRejected')
+      }
+    } else if (!intent.step) this.coupled(intent.coupledID, 'rollback')
     if (!intent.step) this.deferred = 0
     this.changed()
   }
@@ -266,23 +319,32 @@ export class UndoStack {
     if (pending) {
       this.inFlight.delete(intent.id)
       const invalidRedo = this.invalidRedo.delete(intent.id)
+      this.invalidatedRedo.delete(intent.id)
       if (intent.step?.kind === 'undo') {
         if (!invalidRedo) {
           this.redoSteps.push(pending)
           this.redoSteps.sort((a, b) => b.order - a.order)
         }
       } else this.rememberUndo(pending)
+      this.coupled(pending.coupledID, 'confirm')
       this.changed()
       return
     }
     if (intent.step) return
     const order = this.intentOrders.get(intent.id) ?? this.allocateOrder()
     this.intentOrders.delete(intent.id)
+    const evicted = intent.coupledID ? this.evictedCoupled.delete(intent.coupledID) : false
     const units = changedUnits(intent, before).filter((u) => u !== 'objects')
     const redo = intent.ops.length === 1 && intent.ops[0].op === 'reparent_objects' ? intent.ops[0] : null
     const ops = redo && intent.inverse ? { undo: intent.inverse, redo } : undefined
     // Other hierarchy-only edits cannot be restored per unit; they are not steps.
     if (!units.length && !ops) {
+      this.coupled(intent.coupledID, 'forget')
+      this.changed()
+      return
+    }
+    if (evicted) {
+      this.coupled(intent.coupledID, 'saved')
       this.changed()
       return
     }
@@ -292,6 +354,7 @@ export class UndoStack {
       seq: this.seq,
       order,
       label: intent.label,
+      coupledID: intent.coupledID,
       units,
       before: String(r - 1),
       after: receipt.revision,
@@ -299,6 +362,7 @@ export class UndoStack {
       redoPatch: patchFor(before, after, units),
       ...(ops ? { ops } : {}),
     })
+    this.coupled(intent.coupledID, 'saved')
     this.changed()
   }
 
@@ -310,6 +374,9 @@ export class UndoStack {
   private clear() {
     this.undoSteps = []
     this.redoSteps = []
+    this.invalidRedo.clear()
+    this.invalidatedRedo.clear()
+    this.evictedCoupled.clear()
     this.deferred = 0
     this.changed()
   }
@@ -342,7 +409,9 @@ export class UndoStack {
     while (this.undoSteps.length) {
       const step = this.undoSteps.pop()!
       if (!this.valid(step)) {
+        this.coupled(step.coupledID, 'forget')
         this.say('这一步之后物件已被修改，无法撤销')
+        if (step.coupledID) { this.changed(); return 'empty' }
         continue
       }
       const result = this.submit(step, 'undo')
@@ -366,7 +435,9 @@ export class UndoStack {
     while (this.redoSteps.length) {
       const step = this.redoSteps.pop()!
       if (!this.valid(step)) {
+        this.coupled(step.coupledID, 'forget')
         this.say('这一步之后物件已被修改，无法重做')
+        if (step.coupledID) { this.changed(); return 'empty' }
         continue
       }
       const result = this.submit(step, 'redo')
@@ -385,7 +456,7 @@ export class UndoStack {
     const intent = this.session.edit(
       [{ op: 'restore_units', from_revision: kind === 'undo' ? step.before : step.after, units: step.units }],
       `${kind === 'undo' ? '撤销' : '重做'}${step.label}`,
-      { projection: kind === 'undo' ? step.undoPatch : step.redoPatch, step: { kind, seq: step.seq } },
+      { projection: kind === 'undo' ? step.undoPatch : step.redoPatch, step: { kind, seq: step.seq }, coupledID: step.coupledID },
     )
     if (!intent) {
       ;(kind === 'undo' ? this.undoSteps : this.redoSteps).push(step)
@@ -393,6 +464,7 @@ export class UndoStack {
       return 'empty'
     }
     this.inFlight.set(intent.id, step)
+    this.coupled(step.coupledID, kind)
     this.changed()
     return 'sent'
   }

@@ -92,11 +92,14 @@ export function PoseBoneFields({ bone, surface, context, shown, capabilities, ke
   )
 }
 
-export function PosePanel({ inPoseMode, canEnterPose, onEnterPose, onReplace, fields, selected, actions, pasteReason, humanoid, onActivate }: {
+export function PosePanel({ inPoseMode, canEnterPose, onEnterPose, onReplace, onSavePose, savePoseReason, hasPendingPoseKeys, fields, selected, actions, pasteReason, humanoid, onActivate }: {
   inPoseMode: boolean
   canEnterPose: boolean
   onEnterPose: () => void
   onReplace: () => void
+  onSavePose: () => void
+  savePoseReason?: string
+  hasPendingPoseKeys: boolean
   fields: PoseFieldsProps
   selected: readonly string[]
   actions: PoseActions
@@ -113,6 +116,7 @@ export function PosePanel({ inPoseMode, canEnterPose, onEnterPose, onReplace, fi
             <div className="cc-scene-mode-actions">
               <button type="button" className="btn btn-primary" disabled={readOnly} onClick={onEnterPose}>进入姿态模式</button>
               <button type="button" className="btn" disabled={readOnly} onClick={onReplace}>替换模型…</button>
+              <button type="button" className="btn" title={savePoseReason} disabled={readOnly || !!savePoseReason} onClick={onSavePose}>存为姿态…</button>
             </div>
             <small className="cc-scene-note">也可按 Tab 打开模式轮盘进入姿态模式</small>
           </div>
@@ -122,7 +126,8 @@ export function PosePanel({ inPoseMode, canEnterPose, onEnterPose, onReplace, fi
   }
   const noSelection = !capabilities.hasEditableBones ? '当前骨架没有可编辑的骨骼' : selected.length ? undefined : '先选中骨骼'
   const tools = [
-    { label: '插帧 (I)', run: actions.insert, reason: noSelection },
+    { label: '插帧 (I)', run: actions.insert, reason: hasPendingPoseKeys ? undefined : noSelection },
+    { label: '存为姿态…', run: onSavePose, reason: savePoseReason },
     { label: '复制', run: actions.copy, reason: noSelection },
     { label: '粘贴', run: actions.paste, reason: pasteReason },
     { label: '镜像', run: actions.mirror, reason: capabilities.mirrorReason },

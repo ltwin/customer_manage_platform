@@ -1,3 +1,4 @@
+import type { CoupledDraftEvent } from './undo.ts'
 import { createStore } from 'zustand/vanilla'
 import type { Scene, SceneObject } from '../api.ts'
 import type { FaceEdit } from '../faceEdit/state.ts'
@@ -720,10 +721,18 @@ export type DraftPathDelta = {
   path: string
   before: unknown
   after: unknown
+  baselineChange?: { before: unknown; after: unknown }
 }
 
-export type DraftHistoryStep = { label: string; order: number; deltas: readonly DraftPathDelta[] }
-export type DraftHistory = { undo: DraftHistoryStep[]; redo: DraftHistoryStep[] }
+export type DraftHistoryStep = { label: string; order: number; coupledID?: string; deltas: readonly DraftPathDelta[] }
+export type DraftHistory = {
+  undo: DraftHistoryStep[]
+  redo: DraftHistoryStep[]
+  // Hold in-flight reversals even if a later edit clears the redo stack.
+  pendingCoupled?: Readonly<Record<string, DraftHistoryStep>>
+  // Hold unconfirmed coupled writes even if later local drafts push them past the undo cap.
+  unconfirmedCoupled?: Readonly<Record<string, DraftHistoryStep>>
+}
 
 export const emptyDraftHistory = (): DraftHistory => ({ undo: [], redo: [] })
 
@@ -731,23 +740,26 @@ function draftBuckets(state: DraftState): StashedDrafts {
   return state.playing ? state.stashedDrafts : stashActive(state)
 }
 
-export function diffDraftDeltas(before: DraftState, after: DraftState): DraftPathDelta[] {
+export function diffDraftDeltas(before: DraftState, after: DraftState, includeBaselines = false): DraftPathDelta[] {
   const old = draftBuckets(before)
   const next = draftBuckets(after)
   const deltas: DraftPathDelta[] = []
   for (const bucketKey of new Set([...Object.keys(old), ...Object.keys(next)])) {
     const from = old[bucketKey]
     const to = next[bucketKey]
-    if (from?.unkeyed === to?.unkeyed) continue
+    if (from?.unkeyed === to?.unkeyed && (!includeBaselines || from?.baseline === to?.baseline)) continue
     const bucket = to ?? from
-    for (const id of new Set([...Object.keys(from?.unkeyed ?? {}), ...Object.keys(to?.unkeyed ?? {})])) {
+    for (const id of new Set([...Object.keys(from?.unkeyed ?? {}), ...Object.keys(to?.unkeyed ?? {}), ...Object.keys(includeBaselines ? from?.baseline ?? {} : {}), ...Object.keys(includeBaselines ? to?.baseline ?? {} : {})])) {
       const a = from?.unkeyed[id]
       const b = to?.unkeyed[id]
-      for (const path of new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])) {
-        if (sameValue(a?.[path], b?.[path])) continue
+      const fromBase = includeBaselines ? from?.baseline[id] : undefined
+      const toBase = includeBaselines ? to?.baseline[id] : undefined
+      for (const path of new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {}), ...Object.keys(fromBase ?? {}), ...Object.keys(toBase ?? {})])) {
+        const baselineChange = sameValue(fromBase?.[path], toBase?.[path]) ? undefined : { before: fromBase?.[path], after: toBase?.[path] }
+        if (sameValue(a?.[path], b?.[path]) && !baselineChange) continue
         deltas.push({
           bucketKey, frame: bucket.frame, meta: draftMetaOf(bucket), id, path,
-          before: a?.[path], after: b?.[path],
+          before: a?.[path], after: b?.[path], baselineChange,
           beforeMeta: from && draftMetaOf(from), afterMeta: to && draftMetaOf(to),
         })
       }
@@ -765,7 +777,7 @@ function findDetachedBucket(stashed: StashedDrafts, markerID: string): DraftBuck
 }
 
 export function applyDraftDeltas(
-  state: DraftState, deltas: readonly DraftPathDelta[], direction: 'undo' | 'redo', scene?: Scene, canKeyBone?: DraftBoneCheck,
+  state: DraftState, deltas: readonly DraftPathDelta[], direction: 'undo' | 'redo', scene?: Scene, canKeyBone?: DraftBoneCheck, stayAtFrame = false,
 ): Partial<EditorUI> {
   let stashed = draftBuckets(state)
   let target: { key: string; frame: number } | undefined
@@ -796,7 +808,14 @@ export function applyDraftDeltas(
       if (pruneEdits(scene, { [id]: { [path]: value } }, {}, !!meta.detachedShot, canKeyBone).unkeyed[id]?.[path] === undefined) continue
     }
     if (!sameValue(bucket?.unkeyed[id]?.[path], expected)) continue
-    const baseline = bucket?.baseline ?? {}
+    let baseline = bucket?.baseline ?? {}
+    if (delta.baselineChange) {
+      const expectedBase = direction === 'undo' ? delta.baselineChange.after : delta.baselineChange.before
+      const restoredBase = direction === 'undo' ? delta.baselineChange.before : delta.baselineChange.after
+      if (sameValue(baseline[id]?.[path], expectedBase)) {
+        baseline = restoredBase === undefined ? withoutDraftPaths(baseline, id, [path]) : withDraftValue(baseline, id, path, restoredBase)
+      }
+    }
     let unkeyed = bucket?.unkeyed ?? {}
     unkeyed = value === undefined ? withoutDraftPaths(unkeyed, id, [path]) : withDraftValue(unkeyed, id, path, value)
     let reviewItems = retainEntries(meta.reviewItems, (key) => key !== reviewKey)
@@ -809,14 +828,27 @@ export function applyDraftDeltas(
     if (!target || key === activeKey) target = { key, frame }
   }
   if (!target) return {}
-  return { ...restoreAt(target.frame, stashed, scene, target.key), playing: false }
+  if (stayAtFrame && state.playing) return { stashedDrafts: stashed }
+  return stayAtFrame ? restoreAt(state.frame, stashed, scene, activeKey)
+    : { ...restoreAt(target.frame, stashed, scene, target.key), playing: false }
 }
 
 export function pushDraftHistory(
-  history: DraftHistory, label: string, order: number, deltas: readonly DraftPathDelta[], limit = 60,
+  history: DraftHistory, label: string, order: number, deltas: readonly DraftPathDelta[], limit = 60, coupledID?: string,
 ): DraftHistory {
   if (!deltas.length) return history
-  return { undo: [...history.undo, { label, order, deltas }].slice(-limit), redo: [] }
+  const step: DraftHistoryStep = { label, order, deltas, ...(coupledID && { coupledID }) }
+  return {
+    ...history,
+    undo: [...history.undo, step].slice(-limit),
+    redo: [],
+    ...(coupledID && { unconfirmedCoupled: { ...history.unconfirmedCoupled, [coupledID]: step } }),
+  }
+}
+
+export function evictedCoupledIDs(before: DraftHistory, after: DraftHistory): string[] {
+  const kept = new Set(after.undo.map((step) => step.coupledID).filter((id): id is string => !!id))
+  return before.undo.flatMap((step) => (step.coupledID && !kept.has(step.coupledID) ? [step.coupledID] : []))
 }
 
 export function pruneDraftHistoryPaths(history: DraftHistory, bucketKey: string, pathsByID: Readonly<Record<string, readonly string[]>>, throughOrder = Infinity): DraftHistory {
@@ -829,7 +861,7 @@ export function pruneDraftHistoryPaths(history: DraftHistory, bucketKey: string,
     })
     return deltas.length ? [{ ...step, deltas }] : []
   })
-  return { undo: prune(history.undo), redo: prune(history.redo) }
+  return { ...history, undo: prune(history.undo), redo: prune(history.redo) }
 }
 
 export function nextHistoryTarget(direction: 'undo' | 'redo', serverOrder: number | null, draftOrder?: number): 'server' | 'draft' | null {
@@ -1120,3 +1152,115 @@ export function contextOf(ui: EditorUI): Context {
 
 /** The mode the editor is in: edit mode is face edit. */
 export const modeOf = (ui: Pick<EditorUI, 'faceEdit' | 'poseMode'>): Mode => (ui.faceEdit ? 'edit' : ui.poseMode ? 'pose' : 'object')
+
+function withoutCoupledRecord(
+  record: Readonly<Record<string, DraftHistoryStep>> | undefined,
+  coupledID: string,
+): Readonly<Record<string, DraftHistoryStep>> | undefined {
+  if (!record || !(coupledID in record)) return record
+  const { [coupledID]: _, ...rest } = record
+  return Object.keys(rest).length ? rest : undefined
+}
+
+function withCoupledMaps(
+  undo: DraftHistoryStep[],
+  redo: DraftHistoryStep[],
+  pendingCoupled?: Readonly<Record<string, DraftHistoryStep>>,
+  unconfirmedCoupled?: Readonly<Record<string, DraftHistoryStep>>,
+): DraftHistory {
+  return {
+    undo,
+    redo,
+    ...(pendingCoupled && { pendingCoupled }),
+    ...(unconfirmedCoupled && { unconfirmedCoupled }),
+  }
+}
+
+function rebaseSuccessorsAfterRollback(remaining: DraftHistoryStep[], step: DraftHistoryStep): DraftHistoryStep[] {
+  const next = [...remaining]
+  const deltas = [...step.deltas]
+  for (let i = 0; i < next.length; i++) {
+    const successor = next[i]
+    if (successor.order <= step.order || !deltas.length) continue
+    next[i] = {
+      ...successor,
+      deltas: successor.deltas.map((delta) => {
+        const index = deltas.findIndex((prior) => prior.bucketKey === delta.bucketKey &&
+          prior.id === delta.id && prior.path === delta.path && sameValue(prior.after, delta.before))
+        if (index < 0) return delta
+        const [prior] = deltas.splice(index, 1)
+        return { ...delta, before: prior.before, beforeMeta: prior.beforeMeta }
+      }),
+    }
+  }
+  return next
+}
+
+/** Move the local half when its matching server step moves, or discard a refused write. */
+export function settleCoupledDraft(
+  history: DraftHistory, coupledID: string, event: CoupledDraftEvent,
+  state: DraftState, scene?: Scene, canKeyBone?: DraftBoneCheck,
+): { history: DraftHistory; patch?: Partial<EditorUI> } {
+  if (event === 'saved') {
+    const unconfirmed = withoutCoupledRecord(history.unconfirmedCoupled, coupledID)
+    if (unconfirmed === history.unconfirmedCoupled) return { history }
+    return { history: withCoupledMaps(history.undo, history.redo, history.pendingCoupled, unconfirmed) }
+  }
+  const pending = history.pendingCoupled?.[coupledID]
+  if (event === 'confirm' || event === 'undoRejected' || event === 'redoRejected' || event === 'redoInvalidated') {
+    if (!pending) return { history }
+    const remainingPending = withoutCoupledRecord(history.pendingCoupled, coupledID)
+    if (event === 'confirm') return { history: withCoupledMaps(history.undo, history.redo, remainingPending, history.unconfirmedCoupled) }
+    if (event === 'redoInvalidated') {
+      const patch = applyDraftDeltas(state, pending.deltas, 'undo', scene, canKeyBone, true)
+      const remainingUndo = rebaseSuccessorsAfterRollback(history.undo.filter((entry) => entry.coupledID !== coupledID), pending)
+      return { history: withCoupledMaps(remainingUndo, history.redo, remainingPending, history.unconfirmedCoupled), patch }
+    }
+    const from = event === 'undoRejected' ? 'redo' : 'undo'
+    const to = from === 'redo' ? 'undo' : 'redo'
+    const patch = applyDraftDeltas(state, pending.deltas, from, scene, canKeyBone, true)
+    const prunedFrom = history[from].filter((entry) => entry.coupledID !== coupledID)
+    const restored = [...history[to], pending].sort((a, b) => to === 'undo' ? a.order - b.order : b.order - a.order)
+    const undo = from === 'undo' ? prunedFrom : restored
+    const redo = from === 'redo' ? prunedFrom : restored
+    return { history: withCoupledMaps(undo, redo, remainingPending, history.unconfirmedCoupled), patch }
+  }
+  if (event === 'forget') {
+    return {
+      history: withCoupledMaps(
+        history.undo.filter((entry) => entry.coupledID !== coupledID),
+        history.redo.filter((entry) => entry.coupledID !== coupledID),
+        withoutCoupledRecord(history.pendingCoupled, coupledID),
+        withoutCoupledRecord(history.unconfirmedCoupled, coupledID),
+      ),
+    }
+  }
+  const from = event === 'redo' ? 'redo' : 'undo'
+  const to = from === 'undo' ? 'redo' : 'undo'
+  const step = history[from].find((entry) => entry.coupledID === coupledID) ??
+    (event === 'rollback' ? history.unconfirmedCoupled?.[coupledID] : undefined)
+  const unconfirmed = event === 'rollback' ? withoutCoupledRecord(history.unconfirmedCoupled, coupledID) : history.unconfirmedCoupled
+  if (!step) {
+    if (unconfirmed === history.unconfirmedCoupled) return { history }
+    return { history: withCoupledMaps(history.undo, history.redo, history.pendingCoupled, unconfirmed) }
+  }
+  const patch = applyDraftDeltas(state, step.deltas, from, scene, canKeyBone, event === 'rollback')
+  const remaining = history[from].filter((entry) => entry.coupledID !== coupledID)
+  if (event === 'rollback') {
+    // A later edit on the same path can survive the refusal. Its undo must
+    // restore the value before the refused step, rather than resurrect it.
+    return { history: withCoupledMaps(rebaseSuccessorsAfterRollback(remaining, step), history.redo, history.pendingCoupled, unconfirmed), patch }
+  }
+  const ordered = [...history[to], step].sort((a, b) => to === 'undo' ? a.order - b.order : b.order - a.order)
+  const undo = from === 'undo' ? remaining : ordered
+  const redo = from === 'redo' ? remaining : ordered
+  return {
+    history: withCoupledMaps(undo, redo, { ...history.pendingCoupled, [coupledID]: step }, unconfirmed),
+    patch,
+  }
+}
+
+export function pendingPosePaths(id: string, state: Pick<DraftState, 'unkeyed' | 'baseline'>): string[] {
+  return [...new Set([...Object.keys(state.unkeyed[id] ?? {}), ...Object.keys(state.baseline[id] ?? {})])]
+    .filter((path) => path.startsWith('pose.'))
+}

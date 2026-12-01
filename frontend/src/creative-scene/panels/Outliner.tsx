@@ -129,6 +129,7 @@ export function Outliner({
               aria-selected={selected}
               aria-level={depth + 1}
               data-object-id={o.id}
+              data-pose-drop-object-id={o.id}
               data-focus-flash={flash?.objectID === o.id || undefined}
               className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${o.locked ? 'is-locked' : ''} ${over?.id === o.id ? `is-drop-${over.place}` : ''} ${highlighted.has(o.id) ? 'is-agent-highlighted' : ''} ${baking?.has(o.id) ? 'is-agent-baking' : ''}`}
               style={{ paddingLeft: 8 + depth * 14 }}

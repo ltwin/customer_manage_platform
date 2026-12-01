@@ -63,6 +63,12 @@ import { EnvironmentPanel } from './panels/EnvironmentPanel.tsx'
 import { RenderPanel } from './panels/RenderPanel.tsx'
 import { OutputPanel } from './panels/OutputPanel.tsx'
 import { PoseShelfSlot } from './panels/PoseShelfSlot.tsx'
+import { SavePoseDialog } from './panels/SavePoseDialog.tsx'
+import type { PoseCapture } from './pose/capture.ts'
+import { checkPoseCompatibility, computePosePatch, hasEditablePoseBones, type PoseTarget } from './pose/library.ts'
+import type { BlendContext, ShelfPose } from './pose/shelfGesture.ts'
+import { livePose } from './pose/live.ts'
+import { renderPoseThumbnail } from './library/poseThumbnail.ts'
 import { LightFields } from './panels/LightFields.tsx'
 import { VolumeFields } from './panels/VolumeFields.tsx'
 import { FaceAssignmentCard, MaterialSlots } from './panels/MaterialSlots.tsx'
@@ -86,12 +92,12 @@ import { openScene } from './session.ts'
 import { applyOps, cameraDefaults, localContent, localRevision, sameValue, withoutNoops, worldAreaScale, type WireOp } from './state/apply.ts'
 import {
   activeBucketKey, applyDraftDeltas, changedDraftBaselines, collectPendingDrafts, diffDraftDeltas, draftsAfterFrameEdit, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, displayModes, displayOf, emptyDraftHistory, formatPendingDraftLines,
-  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, reconcileDrafts, removeDraftPaths, restoreDraftEntries,
+  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, evictedCoupledIDs, reconcileDrafts, removeDraftPaths, restoreDraftEntries, pendingPosePaths, settleCoupledDraft,
   stampActiveDraftMeta, startPlaybackState, stopPlaybackState, tabAfterSelection, tabAvailability, toggleWireframe, writeAutoKey,
   type BottomTab, type DraftBoneCheck, type DraftHistory, type DraftState, type MenuKind, type PendingDraftEntry, type PendingDraftGroup, type Popup, type PropertiesTab,
 } from './state/sceneStore.ts'
 import { consumedDraftEntries, draftPaths, draftSaveOutcome, waitForDraftOutcomes, type DraftCommit, type DraftOutcome } from './state/draftCommit.ts'
-import { UndoStack } from './state/undo.ts'
+import { UndoStack, type CoupledDraftEvent } from './state/undo.ts'
 import type { LocalTransform, Mode } from './transform/modal.ts'
 import { materialTarget, saveTarget, whenShown, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
 import { readView, viewKey, ViewSaver } from './viewState.ts'
@@ -116,7 +122,7 @@ import { restPosition, restRotation, type PosePatch } from './pose/stored.ts'
 import { boneRotationMergeKey, hipsPositionMergeKey } from './pose/euler.ts'
 import { bonesOf } from './pose/pick.ts'
 import { PosePanel, type PoseEditContext, type PoseFieldsProps } from './pose/PosePanel.tsx'
-import { shownPosables } from './rig/pose.ts'
+import { shownPosableForRevision, shownPosables } from './rig/pose.ts'
 import { poseChannel } from './timeline/channels.ts'
 import type { BoneKeyState } from './pose/BoneOverlay.tsx'
 import './scene.css'
@@ -333,13 +339,23 @@ export default function SceneEditor({
   const clearDraftRedo = useCallback(() => {
     if (draftHistoryRef.current.redo.length) updateDraftHistory({ ...draftHistoryRef.current, redo: [] })
   }, [updateDraftHistory])
-  const recordDraftStep = useCallback((stepLabel: string, before: DraftState, after: DraftState) => {
-    const deltas = diffDraftDeltas(before, after)
+  const recordDraftStep = useCallback((stepLabel: string, before: DraftState, after: DraftState, coupledID?: string, order = undo.allocateOrder()) => {
+    const deltas = diffDraftDeltas(before, after, !!coupledID)
     if (!deltas.length) return
     undo.clearRedo()
     optimisticPrunes.forgetEdited(deltas)
-    updateDraftHistory(pushDraftHistory(draftHistoryRef.current, stepLabel, undo.allocateOrder(), deltas))
+    const prev = draftHistoryRef.current
+    const next = pushDraftHistory(prev, stepLabel, order, deltas, 60, coupledID)
+    for (const evicted of evictedCoupledIDs(prev, next)) undo.forgetCoupled(evicted)
+    updateDraftHistory(next)
   }, [undo, optimisticPrunes, updateDraftHistory])
+
+  const settlePoseDraft = useCallback((id: string, event: CoupledDraftEvent) => {
+    const result = settleCoupledDraft(draftHistoryRef.current, id, event, ui.getState(), storedScene(), canKeyDraftBone)
+    if (result.history !== draftHistoryRef.current) updateDraftHistory(result.history)
+    if (result.patch) ui.setState(result.patch)
+  }, [canKeyDraftBone, storedScene, ui, updateDraftHistory])
+  useLayoutEffect(() => undo.onCoupledStep(settlePoseDraft), [undo, settlePoseDraft])
 
   const stopPlayback = useCallback((atFrame?: number) => {
     const state = ui.getState()
@@ -447,6 +463,13 @@ export default function SceneEditor({
   const resizePanel = (key: keyof SavedLayout, value: number) => setPanelSizes((sizes) => ({ ...sizes, [key]: value }))
   const savePanel = (key: keyof SavedLayout, value: number) => writeLayout(storage(), { ...panelSizes, [key]: value })
   const handle = useRef<ViewportHandle | null>(null)
+  const [poseViewport, setPoseViewport] = useState<HTMLDivElement | null>(null)
+  const [poseSave, setPoseSave] = useState<PoseCapture | null>(null)
+  const [poseSaveOpen, setPoseSaveOpen] = useState(false)
+  const [poseRefresh, setPoseRefresh] = useState(0)
+  const [posesSeen, setPosesSeen] = useState(false)
+  const poseShelfVisible = u.bottomOpen && u.bottomTab === 'poses'
+  if (poseShelfVisible && !posesSeen) setPosesSeen(true)
   const capture = useRef<CaptureViewport | null>(null)
   const [screenshotOpen, setScreenshotOpen] = useState(false)
   const captureViewport = useCallback((signal?: AbortSignal) => {
@@ -769,7 +792,8 @@ export default function SceneEditor({
   const byID = useMemo(() => new Map(objects.map((o) => [o.id, o])), [objects])
   const selected = u.selection.selected
   const active = u.selection.active ? (byID.get(u.selection.active) ?? null) : null
-  const poseRig = useStore(shownPosables, (posables) => u.poseMode ? posables[u.poseMode.objectID] : undefined)
+  const poses = useStore(shownPosables)
+  const poseRig = u.poseMode ? poses[u.poseMode.objectID] : undefined
   const editableBones = poseRig ? bonesOf(poseRig).map((bone) => bone.key) : []
   const clipboard = poseClipboard()
   const poseCaps = poseCapabilities(poseRig, !!clipboard?.humanoid &&
@@ -956,11 +980,123 @@ export default function SceneEditor({
     return { pm, o, shown: shownObjects.find((x) => x.id === pm.objectID) ?? o, target: { prepared: p.prepared, fingerprint: p.skeleton.fingerprint } }
   }
   /** One edit of the posed object's bones: true when ops were sent or timeline unkeyed/baseline state recorded the change. */
-  const applyPoseEdit = (objectID: string, pose: PosePatch, text: string, options?: { merge?: string; targetFrame?: number }): boolean => {
+  const applyPoseEdit = (objectID: string, pose: PosePatch, text: string, options?: { merge?: string; targetFrame?: number; poseLibrary?: boolean }): boolean => {
     const before = ui.getState()
     const sent = edit([{ op: 'update_objects', updates: [{ object_id: objectID, pose }] }], text, options)
     const after = ui.getState()
     return !!sent || after.unkeyed !== before.unkeyed || after.baseline !== before.baseline || after.stashedDrafts !== before.stashedDrafts
+  }
+  const livePoseTarget = (id: string): PoseTarget => {
+    const state = ui.getState()
+    const scene = state.preview?.scene ?? session.state.view?.scene
+    const object = scene?.objects.find((item) => item.id === id)
+    if (!scene || !object) return { rig: null }
+    const revision = modelKey(object.model)
+    const model = modelOf(object)
+    const posable = shownPosableForRevision(id, revision)
+    const rig = posable && model?.manifest?.skeleton?.fingerprint === posable.skeleton.fingerprint ? posable : null
+    const evaluatedObject = state.mutedChannels.size
+      ? evaluatePreviewAt(scene, state.frame, state.mutedChannels).objects.find((item) => item.id === id) ?? object
+      : evaluateObject(object, state.frame)
+    const shownObject = withUnkeyed(evaluatedObject, state.unkeyed[id])
+    return {
+      rig, locked: object.locked, hidden: !shownObject.visible,
+      loading: !!revision && !rig && model?.usable !== false && modelCache.peek(revision) !== null &&
+        (!model?.manifest || !!model.manifest.skeleton?.joints.length),
+      pose: shownObject.pose,
+    }
+  }
+  const poseEditingBlocked = readOnly || u.playing || !!u.modal || poseSaveOpen
+  const canWritePose = () => {
+    const state = ui.getState()
+    const sc = session.state
+    return !!sc.base && !sc.trashed && !sc.missing && !state.preview && !state.playing && !state.modal
+  }
+  const blendContext = (): BlendContext | null => {
+    const state = ui.getState()
+    const pm = state.poseMode
+    const scene = session.state.view?.scene
+    if (!canWritePose() || !pm || !scene) return null
+    const revision = modelKey(scene.objects.find((o) => o.id === pm.objectID)?.model)
+    const target = livePoseTarget(pm.objectID)
+    if (!revision || !target.rig || target.locked || target.hidden) return null
+    return { documentID, objectID: pm.objectID, modelKey: revision, target, frame: state.frame,
+      shotID: scene.timeline.markers.find((m) => m.frame === state.frame)?.id ?? null,
+      selectedBones: pm.selected, autoKey: state.autoKey }
+  }
+  const captureID = u.poseMode?.objectID ?? u.selection.active
+  const poseSaveReason = readOnly ? '当前场景只读' : u.playing ? '请先暂停播放' : u.modal ? '请先完成当前编辑' : poseSave ? undefined : (() => {
+    const object = captureID ? shown?.objects.find((item) => item.id === captureID) : undefined
+    if (!object) return '先选中带可编辑骨骼的角色'
+    const revision = modelKey(object.model)
+    const model = modelOf(object)
+    const posable = shownPosableForRevision(object.id, revision)
+    const rig = posable && model?.manifest?.skeleton?.fingerprint === posable.skeleton.fingerprint ? posable : null
+    const loading = !!revision && !rig && model?.usable !== false && modelCache.peek(revision) !== null &&
+      (!model?.manifest || !!model.manifest.skeleton?.joints.length)
+    if (object.locked) return '这个角色已锁定'
+    if (!object.visible) return '这个角色已隐藏'
+    if (loading) return '角色模型正在加载'
+    return !hasEditablePoseBones({ rig }) ? '先选中带可编辑骨骼的角色' : undefined
+  })()
+  const captureCurrentPose = (): PoseCapture | null => {
+    if (!canWritePose() || livePose.getState()) return null
+    const state = ui.getState()
+    const id = state.poseMode?.objectID ?? state.selection.active
+    const object = session.state.view?.scene.objects.find((o) => o.id === id)
+    if (!id || !object) return null
+    const target = livePoseTarget(id)
+    const summary = modelOf(object)
+    const key = modelKey(object.model)
+    const manifest = summary?.manifest
+    if (!key || !summary || !manifest?.skeleton || !target.rig || target.locked || target.hidden) return null
+    const evaluatedPose = structuredClone(target.pose)
+    const viewport = handle.current?.poseThumbnailView(id)
+    return {
+      name: object.name || '未命名姿态', target: { ...target, pose: evaluatedPose },
+      selectedBones: [...(state.poseMode?.selected ?? [])],
+      source: { document_id: documentID, object_id: id, frame: state.frame, revision: session.state.base?.revision,
+        model_name: [...(summary.name_hint || object.name || '')].slice(0, 120).join(''),
+        ...(object.model?.builtin && { builtin_model_id: object.model.builtin }),
+        ...(object.model?.content_revision_id && { model_revision_id: object.model.content_revision_id }) },
+      render: async (boneKeys, evaluatedPoseOverride) => {
+        const parts = await modelCache.load(key, summary.faces)
+        return renderPoseThumbnail({ modelKey: key, parts, manifest, rig: summary.rig, evaluatedPose: evaluatedPoseOverride ?? evaluatedPose, boneKeys, ...viewport })
+      },
+    }
+  }
+  const openPoseSave = () => {
+    if (poseSaveReason) return
+    const snapshot = poseSave ?? captureCurrentPose()
+    if (snapshot) {
+      setPoseSave(snapshot)
+      setPoseSaveOpen(true)
+    }
+  }
+  const refreshPoses = () => setPoseRefresh((value) => value + 1)
+  const commitLibraryPose = (id: string, patch: PosePatch, title: string) => {
+    if (!canWritePose()) return
+    if (applyPoseEdit(id, patch, `套用姿态「${title}」`, { poseLibrary: true })) {
+      const state = ui.getState()
+      if (!state.poseMode && !state.faceEdit) ui.setState({ selection: { selected: [id], active: id } })
+      const object = session.state.view?.scene.objects.find((o) => o.id === id)
+      notify(`已将姿态套用到「${object?.name || '未命名角色'}」`)
+    } else notify('骨骼的姿态没有变化')
+  }
+  const applyLibraryPose = (card: ShelfPose, id: string, mirror: boolean, selectedBones?: readonly string[]) => {
+    if (!canWritePose()) return
+    const target = livePoseTarget(id)
+    const match = checkPoseCompatibility(card.pose, target, { selectedBones, mirror })
+    if (!match.compatible) return notify(match.reason ?? '无法套用此姿态')
+    const { patch } = computePosePatch(card.pose, target, { t: 1, selectedBones, mirror })
+    commitLibraryPose(id, patch, card.title)
+  }
+  const pickPoseDrop = (x: number, y: number) => {
+    const element = document.elementFromPoint(x, y)
+    const row = element?.closest<HTMLElement>('[data-pose-drop-object-id]')
+    const id = row?.dataset.poseDropObjectId ?? (element?.closest('.cc-scene-viewport') ? handle.current?.pickObjectForPoseDrop(x, y) : null)
+    const object = id && session.state.view?.scene.objects.find((item) => item.id === id)
+    return object ? { id: object.id, name: object.name || '未命名物件', row: row ?? undefined } : null
   }
   /** One edit of the posed object's bones; nothing changed says so. */
   const editBones = (objectID: string, pose: PosePatch, text: string) => {
@@ -1004,10 +1140,13 @@ export default function SceneEditor({
     const o = byID.get(raw.objectID)
     const pm = o ? prunePoseMode(raw, modelKey(o.model) ?? undefined, modelOf(o)) : raw
     if (pm !== raw) ui.setState({ poseMode: pm })
-    if (!pm.selected.length) return notify('先选中骨骼')
     const t = ui.getState()
     const id = pm.objectID
-    insertKeysOn([id], keyPaths(only ? { ...pm, selected: [only] } : pm, (path) => t.unkeyed[id]?.[path] !== undefined || t.baseline[id]?.[path] !== undefined))
+    const paths = only || pm.selected.length
+      ? keyPaths(only ? { ...pm, selected: [only] } : pm, (path) => t.unkeyed[id]?.[path] !== undefined || t.baseline[id]?.[path] !== undefined)
+      : pendingPosePaths(id, t)
+    if (!paths.length) return notify('先选中骨骼再打关键帧')
+    insertKeysOn([id], paths)
   }
   /** Alt+I in pose mode: the selected bones' keys at the frame. */
   const deleteBoneKeys = () => {
@@ -1174,7 +1313,7 @@ export default function SceneEditor({
     for (const path of paths) next.delete(path)
     if (next.size !== current.size) ui.setState({ mutedChannels: next, notice: '已自动取消该通道静音' })
   }
-  const routePropertyEdit = (scene: Scene, ops: WireOp[], state: ReturnType<typeof ui.getState>) => {
+  const routePropertyEdit = (scene: Scene, ops: WireOp[], state: ReturnType<typeof ui.getState> & { poseBaseWithoutChannel?: boolean }) => {
     if (!state.mutedChannels.size) return routeEdit(scene, ops, state)
     const shown = withUnkeyedScene(evaluatePreviewAt(scene, state.frame, state.mutedChannels), state.unkeyed)
     const before: Scene = { ...shown, timeline: scene.timeline }
@@ -1211,16 +1350,19 @@ export default function SceneEditor({
   }
 
   const edit = (
-    ops: WireOp[], label: string, options?: Parameters<typeof session.edit>[2] & { targetFrame?: number },
+    ops: WireOp[], label: string, options?: Parameters<typeof session.edit>[2] & { targetFrame?: number; poseLibrary?: boolean },
   ) => {
     if (ui.getState().preview) return null
     stopPlayback()
     const view = session.state.view?.scene
     const current = ui.getState()
-    const { targetFrame, ...sessionOptions } = options ?? {}
+    const { targetFrame, poseLibrary, ...sessionOptions } = options ?? {}
     const t = targetFrame === undefined || targetFrame === current.frame
       ? current : { ...current, ...navigateFrame(current, targetFrame, { scene: view }) }
-    const routed = view ? routePropertyEdit(view, ops, t) : { ops, unkeyed: t.unkeyed, baseline: t.baseline, shotEdit: undefined }
+    const routed = view ? routePropertyEdit(view, ops, { ...t, poseBaseWithoutChannel: poseLibrary }) : { ops, unkeyed: t.unkeyed, baseline: t.baseline, shotEdit: undefined }
+    if (view && poseLibrary) routed.ops = withoutNoops(routed.ops, { scene: view, title: '' })
+    const coupledID = poseLibrary && routed.ops.length && routed.unkeyed !== t.unkeyed ? newIntentID() : undefined
+    const historyOrder = coupledID ? undo.allocateOrder() : undefined
     const projected = view && routed.ops.length ? applyOps({ scene: view, title: '' }, routed.ops).scene : view
     const lightWrites = ops.flatMap((op) => op.op === 'update_objects'
       ? op.updates.filter((update) => update.light?.intensity !== undefined || update.light?.type !== undefined) : [])
@@ -1242,7 +1384,7 @@ export default function SceneEditor({
         baseline: routed.baseline,
         activeDraftMeta: stampActiveDraftMeta(nextScene, t.frame, routed.unkeyed, routed.baseline, t.activeDraftMeta, freshLightIDs),
       }))
-      if (beforeDraft) recordDraftStep(label, beforeDraft, ui.getState())
+      if (beforeDraft) recordDraftStep(label, beforeDraft, ui.getState(), coupledID, historyOrder)
     }
     let warnedDraft = false
     if (routed.unkeyed !== t.unkeyed) {
@@ -1255,7 +1397,11 @@ export default function SceneEditor({
     }
     if (!routed.ops.length) return null
     const nextOptions = isScrubCommit() ? { ...sessionOptions, merge: undefined } : sessionOptions
-    const out = session.edit(routed.ops, label, { ...nextOptions, shotEdit: routed.shotEdit ?? nextOptions.shotEdit })
+    const out = session.edit(routed.ops, label, {
+      ...nextOptions, shotEdit: routed.shotEdit ?? nextOptions.shotEdit,
+      ...(coupledID && { id: coupledID, coupledID, historyOrder, merge: undefined }),
+    })
+    if (!out && coupledID) settlePoseDraft(coupledID, 'rollback')
     if (out) {
       if (view && projected) {
         const pathsByID: Record<string, string[]> = {}
@@ -1911,9 +2057,11 @@ export default function SceneEditor({
       ? marker.camera_object_id : null
     goToFrame(marker?.frame ?? frame, camera, bucketKey)
   }
-  const historyTarget = (direction: 'undo' | 'redo', history: DraftHistory) => nextHistoryTarget(
-    direction, direction === 'undo' ? undo.latestUndoOrder() : undo.earliestRedoOrder(), history[direction].at(-1)?.order,
-  )
+  const historyTarget = (direction: 'undo' | 'redo', history: DraftHistory) => {
+    const serverOrder = direction === 'undo' ? undo.latestUndoOrder() : undo.earliestRedoOrder()
+    const local = history[direction].at(-1)
+    return local?.coupledID && serverOrder === local.order ? 'server' : nextHistoryTarget(direction, serverOrder, local?.order)
+  }
   const canUndo = historyTarget('undo', draftHistory) !== null
   const canRedo = historyTarget('redo', draftHistory) !== null
   const performHistory = (direction: 'undo' | 'redo') => {
@@ -1924,7 +2072,7 @@ export default function SceneEditor({
     if (target === 'server' && undo[direction]() !== 'empty') return
     if (!target) return
     const top = history[direction].at(-1)
-    if (!top) return
+    if (!top || top.coupledID) return
     const patch = applyDraftDeltas(ui.getState(), top.deltas, direction, storedScene(), canKeyDraftBone)
     updateDraftHistory({
       ...history,
@@ -2557,7 +2705,7 @@ export default function SceneEditor({
   }, [u.preview?.compare, ui, confirmRestoreRevision, screenshotOpen, closePreview])
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (screenshotOpen) return
+    if (screenshotOpen || poseSaveOpen || (e.target instanceof HTMLElement && e.target.closest('.cc-pose-dialog'))) return
     if (hasOpenDarkroomSelect()) return
     // Keys never reach the canvas behind the editor, matched or not.
     e.stopPropagation()
@@ -2595,7 +2743,7 @@ export default function SceneEditor({
     } : native, context, mac, run)
   }
   const onKeyUp = (e: ReactKeyboardEvent) => {
-    if (screenshotOpen) return
+    if (screenshotOpen || poseSaveOpen || (e.target instanceof HTMLElement && e.target.closest('.cc-pose-dialog'))) return
     e.stopPropagation()
     if (e.nativeEvent.code === 'Tab') stepWheel({ kind: 'tab-up', now: performance.now() })
     if (modifierKeys.has(e.nativeEvent.code)) handle.current?.modifiers(e.nativeEvent)
@@ -2705,8 +2853,9 @@ export default function SceneEditor({
     }
     if (menu === 'pose') return [
       ...modeToolItems(toolbar),
+      { label: '存为姿态…', disabled: !!poseSaveReason, hint: poseSaveReason, run: openPoseSave },
       { label: '粘贴姿态', shortcut: shortcutFor('pose-paste', mac, 'pose'), disabled: readOnly || !!pasteReason, hint: pasteReason, run: poseActions.paste },
-      { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac, 'pose'), disabled: readOnly || !poseSelected.length, run: poseActions.insert },
+      { label: '插入关键帧', shortcut: shortcutFor('insert-keyframe', mac, 'pose'), disabled: readOnly || (!poseSelected.length && !pendingPosePaths(u.poseMode?.objectID ?? '', u).length), run: poseActions.insert },
       {
         label: '删除关键帧', shortcut: shortcutFor('delete-keyframe', mac, 'pose'),
         disabled: readOnly || !poseSelected.length || !hasSelectedBoneKeyHere,
@@ -3153,6 +3302,9 @@ export default function SceneEditor({
                           pasteReason={pasteReason}
                           humanoid={poseRig && !!poseRig.prepared}
                           onEnterPose={() => switchMode('pose')}
+                          onSavePose={openPoseSave}
+                          savePoseReason={poseSaveReason}
+                          hasPendingPoseKeys={pendingPosePaths(poseFields.shown.id, u).length > 0}
                           onReplace={() => setReplacing(poseFields.shown.id)}
                           onActivate={(bone) => selectBones((selection) => [...selection.filter((key) => key !== bone), bone])}
                         />
@@ -3279,7 +3431,7 @@ export default function SceneEditor({
                   场景在回收站，请先在画布上恢复后再编辑
                 </div>
               )}
-              <div className="cc-scene-view-stage">
+              <div className="cc-scene-view-stage" ref={setPoseViewport}>
                 {(u.preview?.compare || s.conflicts.length > 0) && (
                   <div className="cc-scene-view-notices">
                     {u.preview?.compare && (
@@ -3292,7 +3444,13 @@ export default function SceneEditor({
                       </div>
                     )}
                     <ConflictPrompt groups={s.conflicts} trashed={s.trashed} preview={!!u.preview}
-                      onReapply={(id) => { if (!ui.getState().preview) session.reapply(id) }}
+                      onReapply={(id) => {
+                        if (ui.getState().preview) return
+                        const group = session.state.conflicts.find((g) => g.id === id)
+                        const skippedCoupled = !!group?.intents.some((intent) => intent.coupledID)
+                        session.reapply(id)
+                        if (skippedCoupled) notify('已跳过已回退的姿态套用，请从姿态架重新套用')
+                      }}
                       onDiscard={(id) => session.discard(id)} />
                   </div>
                 )}
@@ -3497,22 +3655,28 @@ export default function SceneEditor({
                         onImport={() => pickModel(false)}
                       />
                     )}
-                    {u.bottomTab === 'poses' && (
+                    {posesSeen && (
                       <PoseShelfSlot
+                        visible={poseShelfVisible}
                         objects={shown.objects}
-                        selection={u.selection}
-                        models={models}
+                        poseMode={!!u.poseMode}
+                        selectedBones={poseSelected}
+                        captureObjectID={captureID}
                         readOnly={readOnly}
-                        onSelectObject={(id) => {
-                          if (ui.getState().preview?.compare) return
-                          const object = byID.get(id)
-                          const model = modelOf(object)
-                          const canPose = !readOnly && !ui.getState().preview && object && modesFor(object, model).includes('pose')
-                          ui.setState({
-                            selection: { selected: [id], active: id },
-                            ...(canPose ? poseEntry(object, model) : {}),
-                          })
-                        }}
+                        blocked={poseEditingBlocked}
+                        refresh={poseRefresh}
+                        onRefresh={refreshPoses}
+                        saveReason={poseSaveReason}
+                        onSave={openPoseSave}
+                        capture={captureCurrentPose}
+                        getTarget={livePoseTarget}
+                        getBlendContext={blendContext}
+                        apply={applyLibraryPose}
+                        commitBlend={commitLibraryPose}
+                        setDragging={(dragging) => session.setDragging(dragging, { allowReads: true })}
+                        pickDrop={pickPoseDrop}
+                        notify={notify}
+                        viewport={poseViewport}
                       />
                     )}
                   </div>
@@ -3574,6 +3738,16 @@ export default function SceneEditor({
         onDiscardDraftGroup={u.preview || committingDrafts ? undefined : (key, frame) => discardFrameDrafts([key], frame)}
         onDiscardAllDrafts={u.preview || committingDrafts ? undefined : discardAllLocalDrafts}
       />
+      {poseSave && <SavePoseDialog capture={poseSave} open={poseSaveOpen} disabled={readOnly || u.playing}
+        onClose={(keepAttempt) => {
+          setPoseSaveOpen(false)
+          if (!keepAttempt) setPoseSave(null)
+        }} onSaved={() => {
+          setPoseSaveOpen(false)
+          setPoseSave(null)
+          refreshPoses()
+          notify('已存入「我的」姿态')
+        }} />}
       {u.popup?.kind === 'menu' && (
         <ContextMenu
           x={u.popup.x}

@@ -1405,6 +1405,7 @@ const (
 	CreativeContentRevisionKindLink      CreativeContentRevisionKind = "link"
 	CreativeContentRevisionKindMaterial  CreativeContentRevisionKind = "material"
 	CreativeContentRevisionKindModel     CreativeContentRevisionKind = "model"
+	CreativeContentRevisionKindPose      CreativeContentRevisionKind = "pose"
 	CreativeContentRevisionKindText      CreativeContentRevisionKind = "text"
 	CreativeContentRevisionKindVideo     CreativeContentRevisionKind = "video"
 )
@@ -1423,6 +1424,8 @@ func (e CreativeContentRevisionKind) Valid() bool {
 	case CreativeContentRevisionKindMaterial:
 		return true
 	case CreativeContentRevisionKindModel:
+		return true
+	case CreativeContentRevisionKindPose:
 		return true
 	case CreativeContentRevisionKindText:
 		return true
@@ -1705,6 +1708,7 @@ const (
 	CreativeLibraryAssetKindLink      CreativeLibraryAssetKind = "link"
 	CreativeLibraryAssetKindMaterial  CreativeLibraryAssetKind = "material"
 	CreativeLibraryAssetKindModel     CreativeLibraryAssetKind = "model"
+	CreativeLibraryAssetKindPose      CreativeLibraryAssetKind = "pose"
 	CreativeLibraryAssetKindText      CreativeLibraryAssetKind = "text"
 	CreativeLibraryAssetKindVideo     CreativeLibraryAssetKind = "video"
 )
@@ -1723,6 +1727,8 @@ func (e CreativeLibraryAssetKind) Valid() bool {
 	case CreativeLibraryAssetKindMaterial:
 		return true
 	case CreativeLibraryAssetKindModel:
+		return true
+	case CreativeLibraryAssetKindPose:
 		return true
 	case CreativeLibraryAssetKindText:
 		return true
@@ -2309,6 +2315,69 @@ func (e CreativeOperationReceiptHttpStatus) Valid() bool {
 	case N201:
 		return true
 	case N202:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativePoseBriefRegions.
+const (
+	Arms    CreativePoseBriefRegions = "arms"
+	Fingers CreativePoseBriefRegions = "fingers"
+	Head    CreativePoseBriefRegions = "head"
+	Legs    CreativePoseBriefRegions = "legs"
+	Torso   CreativePoseBriefRegions = "torso"
+)
+
+// Valid indicates whether the value is a known member of the CreativePoseBriefRegions enum.
+func (e CreativePoseBriefRegions) Valid() bool {
+	switch e {
+	case Arms:
+		return true
+	case Fingers:
+		return true
+	case Head:
+		return true
+	case Legs:
+		return true
+	case Torso:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativePoseBriefRigKind.
+const (
+	CreativePoseBriefRigKindHumanoid CreativePoseBriefRigKind = "humanoid"
+	CreativePoseBriefRigKindSkeleton CreativePoseBriefRigKind = "skeleton"
+)
+
+// Valid indicates whether the value is a known member of the CreativePoseBriefRigKind enum.
+func (e CreativePoseBriefRigKind) Valid() bool {
+	switch e {
+	case CreativePoseBriefRigKindHumanoid:
+		return true
+	case CreativePoseBriefRigKindSkeleton:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativePosePayloadRigKind.
+const (
+	CreativePosePayloadRigKindHumanoid CreativePosePayloadRigKind = "humanoid"
+	CreativePosePayloadRigKindSkeleton CreativePosePayloadRigKind = "skeleton"
+)
+
+// Valid indicates whether the value is a known member of the CreativePosePayloadRigKind enum.
+func (e CreativePosePayloadRigKind) Valid() bool {
+	switch e {
+	case CreativePosePayloadRigKindHumanoid:
+		return true
+	case CreativePosePayloadRigKindSkeleton:
 		return true
 	default:
 		return false
@@ -4300,6 +4369,7 @@ const (
 	Link      ListCreativeAssetsParamsKind = "link"
 	Material  ListCreativeAssetsParamsKind = "material"
 	Model     ListCreativeAssetsParamsKind = "model"
+	Pose      ListCreativeAssetsParamsKind = "pose"
 	Text      ListCreativeAssetsParamsKind = "text"
 	Video     ListCreativeAssetsParamsKind = "video"
 )
@@ -4318,6 +4388,8 @@ func (e ListCreativeAssetsParamsKind) Valid() bool {
 	case Material:
 		return true
 	case Model:
+		return true
+	case Pose:
 		return true
 	case Text:
 		return true
@@ -4796,6 +4868,20 @@ type CreateCreativeImageEditRenderRequest struct {
 
 // CreateCreativeImageEditRenderRequestAction defines model for CreateCreativeImageEditRenderRequest.Action.
 type CreateCreativeImageEditRenderRequestAction string
+
+// CreateCreativePoseRequest defines model for CreateCreativePoseRequest.
+type CreateCreativePoseRequest struct {
+	ClientCreatedAt time.Time          `json:"client_created_at"`
+	OperationId     openapi_types.UUID `json:"operation_id"`
+	Payload         struct {
+		// Pose 姿态快照上限为 64 KiB。保留收录骨骼的单位四元数和零位移。
+		Pose   CreativePosePayload       `json:"pose"`
+		Target CreativeUploadAssetTarget `json:"target"`
+
+		// ThumbnailUploadId 已验证的 256 × 256 PNG 暂存上传。
+		ThumbnailUploadId string `json:"thumbnail_upload_id"`
+	} `json:"payload"`
+}
 
 // CreateCreativeProjectRequest defines model for CreateCreativeProjectRequest.
 type CreateCreativeProjectRequest struct {
@@ -5800,7 +5886,7 @@ type CreativeAssetCreateResult struct {
 	// LibraryRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	LibraryRevision CreativeRevision `json:"library_revision"`
 
-	// Reused 从节点存入时同一内容修订已在库中，只追加所选分组/标签而没有新建资产。
+	// Reused 复用现有资产或当前内容修订时为 true。新建资产和追加内容修订时为 false。
 	Reused *bool `json:"reused,omitempty"`
 
 	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
@@ -5831,6 +5917,7 @@ type CreativeAssetFacets struct {
 		Link      int64 `json:"link"`
 		Material  int64 `json:"material"`
 		Model     int64 `json:"model"`
+		Pose      int64 `json:"pose"`
 		Text      int64 `json:"text"`
 		Video     int64 `json:"video"`
 	} `json:"kinds"`
@@ -6892,6 +6979,7 @@ type CreativeLibraryAsset struct {
 		Hex    string  `json:"hex"`
 		Weight float32 `json:"weight"`
 	} `json:"palette"`
+	Pose       *CreativePoseBrief           `json:"pose,omitempty"`
 	PurgeAfter nullable.Nullable[time.Time] `json:"purge_after"`
 
 	// Rating 半星评分；null 表示未评分，不使用 0
@@ -7537,6 +7625,40 @@ type CreativeOperationReceipt struct {
 // CreativeOperationReceiptHttpStatus defines model for CreativeOperationReceipt.HttpStatus.
 type CreativeOperationReceiptHttpStatus int
 
+// CreativePoseBone 至少填写 rotation 或 position。非人形只允许 rotation。
+type CreativePoseBone struct {
+	// Position 仅人形 hips 支持，单位为米。
+	Position *[]float64 `json:"position,omitempty"`
+
+	// Rotation 单位四元数 [x, y, z, w]，长度误差不超过 0.001。
+	Rotation *[]float64 `json:"rotation,omitempty"`
+}
+
+// CreativePoseBrief defines model for CreativePoseBrief.
+type CreativePoseBrief struct {
+	BoneCount           int                        `json:"bone_count"`
+	HasFingers          bool                       `json:"has_fingers"`
+	HasHipsPosition     bool                       `json:"has_hips_position"`
+	Regions             []CreativePoseBriefRegions `json:"regions"`
+	RigKind             CreativePoseBriefRigKind   `json:"rig_kind"`
+	SkeletonFingerprint *string                    `json:"skeleton_fingerprint,omitempty"`
+
+	// Source 仅供展示的来源信息。ID 上限为 80 字节。
+	Source *CreativePoseSource `json:"source,omitempty"`
+}
+
+// CreativePoseBriefRegions defines model for CreativePoseBrief.Regions.
+type CreativePoseBriefRegions string
+
+// CreativePoseBriefRigKind defines model for CreativePoseBrief.RigKind.
+type CreativePoseBriefRigKind string
+
+// CreativePoseContentPayload defines model for CreativePoseContentPayload.
+type CreativePoseContentPayload struct {
+	// Pose 姿态快照上限为 64 KiB。保留收录骨骼的单位四元数和零位移。
+	Pose CreativePosePayload `json:"pose"`
+}
+
 // CreativePoseIncompatibleDetails 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 换模型时给 set_instance_model 带上 drop_incompatible_pose: true 由服务端在同一操作里去掉不兼容内容，并从回执的 poses_cleared 读取被清除项；直接写姿态或骨骼通道时请修正不兼容的键。最多 50 项；field 指向第一处的来源。
 type CreativePoseIncompatibleDetails struct {
 	Field        string `json:"field"`
@@ -7544,6 +7666,38 @@ type CreativePoseIncompatibleDetails struct {
 		Key      string `json:"key"`
 		ObjectId string `json:"object_id"`
 	} `json:"incompatible"`
+}
+
+// CreativePosePayload 姿态快照上限为 64 KiB。保留收录骨骼的单位四元数和零位移。
+type CreativePosePayload struct {
+	// Bones 人形使用标准骨骼名，非人形使用 node:0 至 node:999999（无前导零）。
+	Bones map[string]CreativePoseBone `json:"bones"`
+
+	// LegLengthM 人形角色可选的模型根空间静止腿长，单位为米。
+	LegLengthM *float64                   `json:"leg_length_m,omitempty"`
+	RigKind    CreativePosePayloadRigKind `json:"rig_kind"`
+
+	// SkeletonFingerprint 非人形骨架必填，人形禁止。
+	SkeletonFingerprint *string `json:"skeleton_fingerprint,omitempty"`
+
+	// Source 仅供展示的来源信息。ID 上限为 80 字节。
+	Source *CreativePoseSource `json:"source,omitempty"`
+}
+
+// CreativePosePayloadRigKind defines model for CreativePosePayload.RigKind.
+type CreativePosePayloadRigKind string
+
+// CreativePoseSource 仅供展示的来源信息。ID 上限为 80 字节。
+type CreativePoseSource struct {
+	BuiltinModelId  *string `json:"builtin_model_id,omitempty"`
+	DocumentId      *string `json:"document_id,omitempty"`
+	Frame           *int    `json:"frame,omitempty"`
+	ModelName       *string `json:"model_name,omitempty"`
+	ModelRevisionId *string `json:"model_revision_id,omitempty"`
+	ObjectId        *string `json:"object_id,omitempty"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision *CreativeRevision `json:"revision,omitempty"`
 }
 
 // CreativeProject defines model for CreativeProject.
@@ -9782,6 +9936,22 @@ type SaveCreativeLibrarySettingsRequest struct {
 	Payload         CreativeLibrarySettingsPayload `json:"payload"`
 }
 
+// SaveCreativePoseRevisionRequest defines model for SaveCreativePoseRevisionRequest.
+type SaveCreativePoseRevisionRequest struct {
+	ClientCreatedAt time.Time          `json:"client_created_at"`
+	OperationId     openapi_types.UUID `json:"operation_id"`
+	Payload         struct {
+		// ExpectedRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+		ExpectedRevision CreativeRevision `json:"expected_revision"`
+
+		// Pose 姿态快照上限为 64 KiB。保留收录骨骼的单位四元数和零位移。
+		Pose CreativePosePayload `json:"pose"`
+
+		// ThumbnailUploadId 已验证的 256 × 256 PNG 暂存上传。省略时复用当前缩略图。
+		ThumbnailUploadId *string `json:"thumbnail_upload_id,omitempty"`
+	} `json:"payload"`
+}
+
 // ScheduleAvailability defines model for ScheduleAvailability.
 type ScheduleAvailability struct {
 	MinOpeningMinutes int                        `json:"min_opening_minutes"`
@@ -10524,6 +10694,11 @@ type CreateCreativeAssetFromSceneModelParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
 }
 
+// CreateCreativePoseParams defines parameters for CreateCreativePose.
+type CreateCreativePoseParams struct {
+	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
 // SaveCreativeCharacterRevisionParams defines parameters for SaveCreativeCharacterRevision.
 type SaveCreativeCharacterRevisionParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
@@ -10536,6 +10711,11 @@ type ReplaceCreativeAssetByImportParams struct {
 
 // UpdateCreativeAssetMetadataParams defines parameters for UpdateCreativeAssetMetadata.
 type UpdateCreativeAssetMetadataParams struct {
+	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+}
+
+// SaveCreativePoseRevisionParams defines parameters for SaveCreativePoseRevision.
+type SaveCreativePoseRevisionParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
 }
 
@@ -11252,6 +11432,9 @@ type CreateCreativeAssetFromSceneMaterialJSONRequestBody = CreateCreativeAssetFr
 // CreateCreativeAssetFromSceneModelJSONRequestBody defines body for CreateCreativeAssetFromSceneModel for application/json ContentType.
 type CreateCreativeAssetFromSceneModelJSONRequestBody = CreateCreativeAssetFromSceneModelRequest
 
+// CreateCreativePoseJSONRequestBody defines body for CreateCreativePose for application/json ContentType.
+type CreateCreativePoseJSONRequestBody = CreateCreativePoseRequest
+
 // SaveCreativeCharacterRevisionJSONRequestBody defines body for SaveCreativeCharacterRevision for application/json ContentType.
 type SaveCreativeCharacterRevisionJSONRequestBody = SaveCreativeCharacterRevisionRequest
 
@@ -11260,6 +11443,9 @@ type ReplaceCreativeAssetByImportJSONRequestBody = ReplaceCreativeAssetByImportR
 
 // UpdateCreativeAssetMetadataJSONRequestBody defines body for UpdateCreativeAssetMetadata for application/json ContentType.
 type UpdateCreativeAssetMetadataJSONRequestBody = UpdateCreativeAssetMetadataRequest
+
+// SaveCreativePoseRevisionJSONRequestBody defines body for SaveCreativePoseRevision for application/json ContentType.
+type SaveCreativePoseRevisionJSONRequestBody = SaveCreativePoseRevisionRequest
 
 // PurgeCreativeAssetJSONRequestBody defines body for PurgeCreativeAsset for application/json ContentType.
 type PurgeCreativeAssetJSONRequestBody = PurgeCreativeAssetRequest
@@ -12295,6 +12481,32 @@ func (t *CreativeContentRevisionPayload) FromCreativeCharacterContentPayload(v C
 
 // MergeCreativeCharacterContentPayload performs a merge with any union data inside the CreativeContentRevisionPayload, using the provided CreativeCharacterContentPayload
 func (t *CreativeContentRevisionPayload) MergeCreativeCharacterContentPayload(v CreativeCharacterContentPayload) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativePoseContentPayload returns the union data inside the CreativeContentRevisionPayload as a CreativePoseContentPayload
+func (t CreativeContentRevisionPayload) AsCreativePoseContentPayload() (CreativePoseContentPayload, error) {
+	var body CreativePoseContentPayload
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativePoseContentPayload overwrites any union data inside the CreativeContentRevisionPayload as the provided CreativePoseContentPayload
+func (t *CreativeContentRevisionPayload) FromCreativePoseContentPayload(v CreativePoseContentPayload) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativePoseContentPayload performs a merge with any union data inside the CreativeContentRevisionPayload, using the provided CreativePoseContentPayload
+func (t *CreativeContentRevisionPayload) MergeCreativePoseContentPayload(v CreativePoseContentPayload) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -14114,6 +14326,9 @@ type ServerInterface interface {
 	// 把场景里模型实例的模型和材质分配复制成库副本，存入个人库；同一来源修订、同样材质已在库中时只追加归类
 	// (POST /creative/assets/from-scene-model)
 	CreateCreativeAssetFromSceneModel(c *gin.Context, params CreateCreativeAssetFromSceneModelParams)
+	// 新建姿态资产并保存第一个版本
+	// (POST /creative/assets/poses)
+	CreateCreativePose(c *gin.Context, params CreateCreativePoseParams)
 
 	// (GET /creative/assets/{id})
 	GetCreativeTextAsset(c *gin.Context, id string)
@@ -14126,6 +14341,9 @@ type ServerInterface interface {
 
 	// (POST /creative/assets/{id}/metadata)
 	UpdateCreativeAssetMetadata(c *gin.Context, id string, params UpdateCreativeAssetMetadataParams)
+	// 在姿态资产上保存完整的新版本
+	// (POST /creative/assets/{id}/pose-revisions)
+	SaveCreativePoseRevision(c *gin.Context, id string, params SaveCreativePoseRevisionParams)
 
 	// (POST /creative/assets/{id}/purge)
 	PurgeCreativeAsset(c *gin.Context, id string, params PurgeCreativeAssetParams)
@@ -16500,6 +16718,51 @@ func (siw *ServerInterfaceWrapper) CreateCreativeAssetFromSceneModel(c *gin.Cont
 	siw.Handler.CreateCreativeAssetFromSceneModel(c, params)
 }
 
+// CreateCreativePose operation middleware
+func (siw *ServerInterfaceWrapper) CreateCreativePose(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateCreativePoseParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateCreativePose(c, params)
+}
+
 // GetCreativeTextAsset operation middleware
 func (siw *ServerInterfaceWrapper) GetCreativeTextAsset(c *gin.Context) {
 
@@ -16687,6 +16950,60 @@ func (siw *ServerInterfaceWrapper) UpdateCreativeAssetMetadata(c *gin.Context) {
 	}
 
 	siw.Handler.UpdateCreativeAssetMetadata(c, id, params)
+}
+
+// SaveCreativePoseRevision operation middleware
+func (siw *ServerInterfaceWrapper) SaveCreativePoseRevision(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SaveCreativePoseRevisionParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SaveCreativePoseRevision(c, id, params)
 }
 
 // PurgeCreativeAsset operation middleware
@@ -21607,10 +21924,12 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/creative/assets/from-glb", wrapper.CreateCreativeAssetFromGLB)
 	router.POST(options.BaseURL+"/creative/assets/from-scene-material", wrapper.CreateCreativeAssetFromSceneMaterial)
 	router.POST(options.BaseURL+"/creative/assets/from-scene-model", wrapper.CreateCreativeAssetFromSceneModel)
+	router.POST(options.BaseURL+"/creative/assets/poses", wrapper.CreateCreativePose)
 	router.GET(options.BaseURL+"/creative/assets/:id", wrapper.GetCreativeTextAsset)
 	router.POST(options.BaseURL+"/creative/assets/:id/character-revisions", wrapper.SaveCreativeCharacterRevision)
 	router.POST(options.BaseURL+"/creative/assets/:id/import-replace", wrapper.ReplaceCreativeAssetByImport)
 	router.POST(options.BaseURL+"/creative/assets/:id/metadata", wrapper.UpdateCreativeAssetMetadata)
+	router.POST(options.BaseURL+"/creative/assets/:id/pose-revisions", wrapper.SaveCreativePoseRevision)
 	router.POST(options.BaseURL+"/creative/assets/:id/purge", wrapper.PurgeCreativeAsset)
 	router.POST(options.BaseURL+"/creative/assets/:id/restore", wrapper.RestoreCreativeAsset)
 	router.POST(options.BaseURL+"/creative/assets/:id/trash", wrapper.TrashCreativeAsset)

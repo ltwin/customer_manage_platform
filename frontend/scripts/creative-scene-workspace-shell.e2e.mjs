@@ -8,7 +8,9 @@ import { open, unlink } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import { applyOps, sceneUnitChannels, unitChannels, withUnitChannels } from '../src/creative-scene/state/apply.ts'
 import { changedUnits } from '../src/creative-scene/state/intents.ts'
+import { inspect } from '../src/creative-scene/sandbox/inspect.ts'
 import { completeSky } from '../src/creative-scene/world/physicalSky.ts'
+import { characterGLB, characters } from './fixtures/rig/glb.ts'
 
 const DOC = 'cwdoc_shell_qa'
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -19,6 +21,10 @@ const noticeVersion = /egressPolicyVersion = '([^']+)'/.exec(
 const testdata = new URL('../../backend/internal/creativeglb/testdata/', import.meta.url)
 const templateGLB = readFileSync(new URL('exported-template.glb', testdata))
 const templateManifest = JSON.parse(readFileSync(new URL('cases.json', testdata), 'utf8')).find((c) => c.name === 'exported-template').manifest
+const rigVectors = JSON.parse(readFileSync(new URL('../src/creative-scene/rig/humanoid_rig.gen.json', import.meta.url), 'utf8'))
+const heroRig = { humanoid: rigVectors.cases.find((c) => c.name.startsWith('ubc_male')).rig.humanoid }
+const heroGLB = Buffer.from(characterGLB(characters.ubc_male, heroRig.humanoid.leftHand, 0.08))
+const heroManifest = await inspect(heroGLB)
 const tinyPNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+b8Z0AAAAASUVORK5CYII=',
   'base64',
@@ -157,6 +163,14 @@ class MockServer {
           params_schema: { height: { type: 'number', default: 2, min: 1, max: 10, step: 0.1, label: '高度' } },
         },
       }],
+      ['ccrv_body', {
+        content_id: 'ccnt_body',
+        glb: heroGLB,
+        manifest: heroManifest,
+        rig: heroRig,
+        name_hint: '测试角色',
+        generator: { language: 'imported', mount: 'floor' },
+      }],
     ])
     this.library = [
       {
@@ -204,7 +218,7 @@ class MockServer {
   modelSummaries() {
     const out = {}
     for (const [rev, m] of this.models) {
-      out[rev] = { content_id: m.content_id, usable: true, manifest: m.manifest, generator: m.generator, name_hint: m.name_hint, faces: null }
+      out[rev] = { content_id: m.content_id, usable: true, manifest: m.manifest, rig: m.rig ?? null, generator: m.generator, name_hint: m.name_hint, faces: null }
     }
     return out
   }
@@ -374,13 +388,13 @@ async function routeAll(page, server) {
     if (path === '/canvases/ccv_qa') return json({ nodes: [] })
     if (path === '/media-access-tickets' && req.method() === 'POST') {
       const { content_revision_id: rev } = req.postDataJSON()
-      if (server.models.has(rev)) return json({ url: `${base}/__media/${rev}`, expires_at: '2100-01-01T00:00:00Z', mime: 'model/gltf-binary', byte_size: templateGLB.byteLength })
+      if (server.models.has(rev)) return json({ url: `${base}/__media/${rev}`, expires_at: '2100-01-01T00:00:00Z', mime: 'model/gltf-binary', byte_size: server.models.get(rev).glb.byteLength })
       return json({ url: `${base}/__media/img`, expires_at: '2100-01-01T00:00:00Z', mime: 'image/png', byte_size: tinyPNG.byteLength })
     }
     if (path.startsWith('/content-revisions/')) {
       const rev = path.split('/').at(-1)
       const m = server.models.get(rev)
-      if (m) return json({ id: rev, content_id: m.content_id, kind: 'model', sequence: '1', truncated: false, payload: { model: { format: 'glb', generator: m.generator, manifest: m.manifest, name_hint: m.name_hint } } })
+      if (m) return json({ id: rev, content_id: m.content_id, kind: 'model', sequence: '1', truncated: false, payload: { model: { format: 'glb', generator: m.generator, manifest: m.manifest, rig: m.rig ?? null, name_hint: m.name_hint } } })
     }
     return json({ items: [] })
   })
@@ -540,76 +554,67 @@ try {
       assert.equal(m.vpHeaderOverflow.overflow, false, '1440 vp header overflow')
       assert.ok(m.editor.right <= m.agent.left + 1, 'editor overlaps agent')
 
+      const settleLayout = async (pred, label) => {
+        let last
+        await waitFor(async () => {
+          last = await measureLayout(page)
+          return pred(last)
+        }, label)
+        return last
+      }
+
       // 1440 + agent + history
       await page.getByRole('button', { name: '历史', exact: true }).click()
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.history?.width > 0 && x.agent?.width > 0, '1440+agent+history')
       metrics['1440+agent+history'] = { vp: m.viewport.width, history: m.history?.width, agent: m.agent?.width, left: m.left?.width ?? 0 }
-      assert.ok(m.viewport.width >= 520 && m.history?.width > 0 && m.agent?.width > 0)
       await page.getByRole('button', { name: '历史', exact: true }).click()
 
       // 1440 + agent + code
       await page.getByRole('treeitem', { name: /代码柱/ }).click()
       await propTab(page, '物件数据')
       await page.getByRole('button', { name: '编辑代码' }).click()
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.code?.width > 0 && x.agent?.width > 0, '1440+agent+code')
       metrics['1440+agent+code'] = { vp: m.viewport.width, code: m.code?.width, agent: m.agent?.width, left: m.left?.width ?? 0 }
-      assert.ok(m.viewport.width >= 520 && m.code?.width > 0 && m.agent?.width > 0)
 
       // 1280 + agent + code
       await page.setViewportSize({ width: 1280, height: 800 })
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.editor.width <= 1280 && x.viewport.width >= 520 && x.code?.width > 0 && x.agent?.width > 0, '1280+agent+code')
       metrics['1280+agent+code'] = { vp: m.viewport.width, code: m.code?.width, agent: m.agent?.width }
-      assert.ok(m.viewport.width >= 520 && m.code?.width > 0 && m.agent?.width > 0)
       assert.equal(m.topbarOverflow.overflow, false)
       assert.equal(m.vpHeaderOverflow.overflow, false)
 
       // 1200 + code lastOpened -> agent parked!
       await page.setViewportSize({ width: 1200, height: 800 })
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.code?.width > 0 && x.agentHidden === true && x.agentMounted === true, '1200+code(last)')
       metrics['1200+code(last)'] = { vp: m.viewport.width, code: m.code?.width, agentParked: m.agentHidden, agentMounted: m.agentMounted }
-      assert.ok(m.viewport.width >= 520 && m.code?.width > 0 && m.agentHidden === true && m.agentMounted === true)
       assert.equal(m.topbarOverflow.overflow, false)
       assert.equal(m.vpHeaderOverflow.overflow, false)
 
       // Click 助手 at 1200 -> agent visible, code hidden but still mounted!
       await page.getByRole('button', { name: '助手', exact: true }).click()
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.agent?.width > 0 && !x.code, '1200+agent(last)')
       metrics['1200+agent(last)'] = { vp: m.viewport.width, agent: m.agent?.width, codeVisible: !!m.code, left: m.left?.width }
-      assert.ok(m.viewport.width >= 520 && m.agent?.width > 0 && !m.code)
 
       // 1024 + agent
       await page.setViewportSize({ width: 1024, height: 768 })
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.agent?.width === 360 && !x.left, '1024+agent')
       metrics['1024+agent'] = { vp: m.viewport.width, agent: m.agent?.width, left: m.left?.width ?? 0 }
-      assert.ok(m.viewport.width >= 520 && m.agent?.width === 360 && !m.left)
       assert.equal(m.topbarOverflow.overflow, false)
       assert.equal(m.vpHeaderOverflow.overflow, false)
 
       // 1024 + left -> agent parked! Close left -> agent auto-restores!
       await page.getByRole('button', { name: '切换侧栏', exact: true }).click()
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.left?.width === 280 && x.agentHidden === true, '1024+left(last)')
       metrics['1024+left(last)'] = { vp: m.viewport.width, left: m.left?.width, agentParked: m.agentHidden }
-      assert.ok(m.viewport.width >= 520 && m.left?.width === 280 && m.agentHidden === true)
 
       await page.getByRole('button', { name: '切换侧栏', exact: true }).click()
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.agent?.width === 360 && x.agentHidden === false, '1024+left-closed->agent-restored')
       metrics['1024+left-closed->agent-restored'] = { vp: m.viewport.width, agent: m.agent?.width, agentParked: m.agentHidden }
-      assert.ok(m.viewport.width >= 520 && m.agent?.width === 360 && m.agentHidden === false)
 
       // Widen back to 1440 -> both agent & code restore cleanly!
       await page.setViewportSize({ width: 1440, height: 900 })
-      await page.waitForTimeout(150)
-      m = await measureLayout(page)
+      m = await settleLayout((x) => x.viewport.width >= 520 && x.agent?.width === 392 && x.code?.width === 360, '1440-widened-restore')
       metrics['1440-widened-restore'] = { vp: m.viewport.width, agent: m.agent?.width, code: m.code?.width }
-      assert.ok(m.viewport.width >= 520 && m.agent?.width === 392 && m.code?.width === 360)
 
       assert.deepEqual(errors, [])
       return metrics
@@ -1050,7 +1055,13 @@ try {
       // PoseShelfSlot in bottom dock
       await page.getByRole('tablist', { name: '底部工作区' }).getByRole('tab', { name: '姿态架', exact: true }).click()
       await page.locator('.cc-scene-pose-shelf').waitFor()
-      assert.ok((await page.locator('.cc-scene-pose-shelf').textContent())?.includes('每次套用都需要指定目标'))
+      const shelf = page.getByRole('region', { name: '姿态架' })
+      await shelf.getByRole('searchbox', { name: '搜索姿态' }).waitFor()
+      assert.equal(await shelf.getByRole('button', { name: '我的', exact: true }).getAttribute('aria-pressed'), 'true')
+      await shelf.getByRole('button', { name: '内置', exact: true }).click()
+      await shelf.getByRole('group', { name: '姿态卡片' }).getByRole('button').first().waitFor()
+      assert.equal(await shelf.getByRole('group', { name: '姿态卡片' }).getByRole('button').count(), 6)
+      assert.equal(await shelf.getByRole('button', { name: '存为姿态…' }).isDisabled(), true)
 
       assert.deepEqual(errors, [])
       return { outlinerSearchAndRename: true, principledAccordions: 7, statusBarNavSwitch: true, poseShelfSlot: true }
@@ -1325,22 +1336,43 @@ try {
     } finally { await context.close() }
   })
 
-  await run('Review P2-10: a rigged pose-shelf character enters pose mode only while editable', async () => {
-    const scene = defaultScene([obj('body', '角色', 'model_instance', { model: { builtin: 'body_female@1' } })])
+  await run('Review P2-10: the pose shelf applies only to an explicit editable target', async () => {
+    const scene = defaultScene([obj('body', '角色', 'model_instance', { model: { content_revision_id: 'ccrv_body' } })])
     const server = new MockServer(scene, [{ title: '历史角色', scene }])
     const { context, page, errors } = await openHarness(browser, server)
     try {
       await page.getByRole('tab', { name: '姿态架', exact: true }).click()
-      const character = page.getByLabel('姿态架', { exact: true }).getByRole('button', { name: '角色', exact: true })
+      const shelf = page.getByRole('region', { name: '姿态架' })
+      await shelf.getByRole('button', { name: '内置', exact: true }).click()
+      const card = shelf.getByRole('group', { name: '姿态卡片' }).getByRole('button').first()
       const mode = page.getByRole('combobox', { name: '模式', exact: true })
-      await character.click()
-      await waitFor(async () => await mode.getAttribute('data-value') === 'pose', 'pose shelf enters pose mode')
-      assert.equal(await page.getByRole('tab', { name: '骨骼姿态', exact: true }).getAttribute('aria-selected'), 'true')
-      await previewFirstRevision(page)
-      await character.click()
-      assert.equal(await character.getAttribute('aria-pressed'), 'true')
+      await card.click()
+      assert.equal(await card.getAttribute('aria-pressed'), 'true')
       assert.equal(await mode.getAttribute('data-value'), 'object')
       assert.equal(server.commands.length, 0)
+      const picker = page.getByRole('dialog', { name: '套用到角色' })
+      await card.dblclick()
+      await picker.getByRole('searchbox').waitFor()
+      await picker.getByRole('searchbox').press('Escape')
+      await picker.waitFor({ state: 'detached' })
+      assert.equal(server.commands.length, 0)
+      await shelf.getByRole('button', { name: '套用姿态…', exact: true }).click()
+      await picker.getByRole('searchbox').waitFor()
+      await waitFor(() => picker.getByRole('button', { name: '套用姿态', exact: true }).isEnabled(), 'rigged target becomes available', 20_000)
+      await picker.getByRole('button', { name: '套用姿态', exact: true }).click()
+      await waitFor(() => server.commands.length === 1, 'pose applies to the explicit target')
+      assert.equal(await mode.getAttribute('data-value'), 'object')
+      await row(page, /角色/).click()
+      await pickSelect(mode, 'pose')
+      await waitFor(async () => await mode.getAttribute('data-value') === 'pose', 'scene enters pose mode')
+      assert.equal(await page.getByRole('tab', { name: '骨骼姿态', exact: true }).getAttribute('aria-selected'), 'true')
+      assert.equal(await shelf.getByRole('button', { name: '存为姿态…' }).isEnabled(), true)
+      await previewFirstRevision(page)
+      assert.equal(await mode.getAttribute('data-value'), 'object')
+      await card.click()
+      assert.equal(await shelf.getByRole('button', { name: '套用姿态…', exact: true }).isDisabled(), true)
+      assert.equal(await shelf.getByRole('button', { name: '存为姿态…' }).isDisabled(), true)
+      assert.equal(server.commands.length, 1)
       assert.deepEqual(errors, [])
     } finally { await context.close() }
   })

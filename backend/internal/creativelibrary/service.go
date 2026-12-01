@@ -56,24 +56,25 @@ type AssetReference struct {
 	ContentRevisionID string               `json:"content_revision_id"`
 }
 type Asset struct {
-	Palette           []PaletteColor            `json:"palette"`
-	Favorite          bool                      `json:"is_favorite"`
-	CreatedAt         time.Time                 `json:"created_at"`
-	DeletedAt         *time.Time                `json:"deleted_at"`
-	PurgeAfter        *time.Time                `json:"purge_after"`
-	GroupIDs          []string                  `json:"group_ids"`
-	TagIDs            []string                  `json:"tag_ids"`
-	ID                string                    `json:"id"`
-	Title             string                    `json:"title"`
-	Description       string                    `json:"description"`
-	Kind              string                    `json:"kind"`
-	Revision          creativeops.Revision      `json:"revision"`
-	ContentID         string                    `json:"content_id"`
-	ContentRevisionID string                    `json:"content_revision_id"`
-	Content           *creativecontent.Revision `json:"content,omitempty"`
-	Character         *CharacterBrief           `json:"character,omitempty"`
-	Unavailable       bool                      `json:"unavailable"`
-	Rating            *float64                  `json:"rating"`
+	Palette           []PaletteColor             `json:"palette"`
+	Favorite          bool                       `json:"is_favorite"`
+	CreatedAt         time.Time                  `json:"created_at"`
+	DeletedAt         *time.Time                 `json:"deleted_at"`
+	PurgeAfter        *time.Time                 `json:"purge_after"`
+	GroupIDs          []string                   `json:"group_ids"`
+	TagIDs            []string                   `json:"tag_ids"`
+	ID                string                     `json:"id"`
+	Title             string                     `json:"title"`
+	Description       string                     `json:"description"`
+	Kind              string                     `json:"kind"`
+	Revision          creativeops.Revision       `json:"revision"`
+	ContentID         string                     `json:"content_id"`
+	ContentRevisionID string                     `json:"content_revision_id"`
+	Content           *creativecontent.Revision  `json:"content,omitempty"`
+	Character         *CharacterBrief            `json:"character,omitempty"`
+	Pose              *creativecontent.PoseBrief `json:"pose,omitempty"`
+	Unavailable       bool                       `json:"unavailable"`
+	Rating            *float64                   `json:"rating"`
 }
 
 func CreateAsset(ctx context.Context, scope store.AccountScope, command creativeops.Command) (creativeops.Receipt, error) {
@@ -196,7 +197,7 @@ func ValidateImportTargetInTx(ctx context.Context, tx store.TxAccountScope, t Im
 // revision inside the caller's operation. The caller has locked the library
 // root and verified the revision's usage; this never writes a second receipt.
 func CreateFromRevisionInTx(ctx context.Context, tx store.TxAccountScope, r creativecontent.Revision, t ImportTarget) (AssetResult, error) {
-	if r.Kind == creativecontent.CharacterKind {
+	if r.Kind == creativecontent.CharacterKind || r.Kind == creativecontent.PoseKind {
 		return AssetResult{}, creativeops.ErrValidation
 	}
 	if err := ValidateImportTarget(t); err != nil {
@@ -231,7 +232,7 @@ func createAssetFromRevision(ctx context.Context, tx store.TxAccountScope, r cre
 // already pinned to the same revision only gains the chosen groups and tags,
 // so saving the same picture twice never duplicates it.
 func SaveRevisionInTx(ctx context.Context, tx store.TxAccountScope, r creativecontent.Revision, t ImportTarget) (AssetResult, error) {
-	if r.Kind == creativecontent.CharacterKind {
+	if r.Kind == creativecontent.CharacterKind || r.Kind == creativecontent.PoseKind {
 		return AssetResult{}, creativeops.ErrValidation
 	}
 	if err := ValidateImportTarget(t); err != nil {
@@ -407,6 +408,9 @@ func GetAsset(ctx context.Context, scope store.AccountScope, id string) (Asset, 
 		r = creativecontent.WithoutModelCode(r)
 		a.Content = &r
 		a.Character = characterBrief(r.Payload.Character)
+		if brief, ok := creativecontent.PoseBriefOf(r.Payload); ok {
+			a.Pose = &brief
+		}
 		items := []Asset{a}
 		err = attachPalettes(ctx, tx, items)
 		a = items[0]

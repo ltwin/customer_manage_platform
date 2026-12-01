@@ -1,0 +1,867 @@
+{
+  "categories": [
+    {
+      "id": "stand",
+      "label": "站姿"
+    },
+    {
+      "id": "sit",
+      "label": "坐姿"
+    },
+    {
+      "id": "action",
+      "label": "动作"
+    },
+    {
+      "id": "hand",
+      "label": "手势"
+    },
+    {
+      "id": "portrait",
+      "label": "人像"
+    }
+  ],
+  "poses": [
+    {
+      "id": "natural_stand@1",
+      "label": "自然站姿",
+      "category": "stand",
+      "tags": [
+        "站姿",
+        "基础",
+        "全身",
+        "relaxed"
+      ],
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.88,
+      "bones": {
+        "hips": {
+          "rotation": [
+            7.6e-05,
+            -0.008726,
+            -0.008726,
+            0.999924
+          ]
+        },
+        "spine": {
+          "rotation": [
+            0.017452,
+            -7.6e-05,
+            0.004363,
+            0.999838
+          ]
+        },
+        "chest": {
+          "rotation": [
+            -0.013089,
+            0.008726,
+            -0.000114,
+            0.999876
+          ]
+        },
+        "neck": {
+          "rotation": [
+            -0.01309,
+            0.0,
+            0.0,
+            0.999914
+          ]
+        },
+        "head": {
+          "rotation": [
+            0.008726,
+            0.008726,
+            -7.6e-05,
+            0.999924
+          ]
+        },
+        "leftUpperArm": {
+          "rotation": [
+            -0.006877,
+            -0.005373,
+            -0.615638,
+            0.787981
+          ]
+        },
+        "leftLowerArm": {
+          "rotation": [
+            -0.016876,
+            -0.067684,
+            0.0,
+            0.997564
+          ]
+        },
+        "leftHand": {
+          "rotation": [
+            -0.000685,
+            -0.026168,
+            0.026168,
+            0.999315
+          ]
+        },
+        "rightUpperArm": {
+          "rotation": [
+            0.006782,
+            -0.005492,
+            0.629296,
+            0.777116
+          ]
+        },
+        "rightLowerArm": {
+          "rotation": [
+            -0.012693,
+            0.059714,
+            0.0,
+            0.998135
+          ]
+        },
+        "rightHand": {
+          "rotation": [
+            -0.000457,
+            0.026173,
+            -0.017446,
+            0.999505
+          ]
+        },
+        "leftUpperLeg": {
+          "rotation": [
+            -0.008727,
+            0.0,
+            0.0,
+            0.999962
+          ]
+        },
+        "leftLowerLeg": {
+          "rotation": [
+            0.026177,
+            0.0,
+            0.0,
+            0.999657
+          ]
+        },
+        "leftFoot": {
+          "rotation": [
+            -0.017452,
+            0.0,
+            0.0,
+            0.999848
+          ]
+        },
+        "rightUpperLeg": {
+          "rotation": [
+            0.008727,
+            0.0,
+            0.0,
+            0.999962
+          ]
+        },
+        "rightLowerLeg": {
+          "rotation": [
+            0.017452,
+            0.0,
+            0.0,
+            0.999848
+          ]
+        },
+        "rightFoot": {
+          "rotation": [
+            -0.026177,
+            0.0,
+            0.0,
+            0.999657
+          ]
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "CC0",
+        "note": "双臂自然垂放，手肘微屈，头颈与胸椎保持轻微的自然起伏。"
+      }
+    },
+    {
+      "id": "hand_on_hip@1",
+      "label": "单手叉腰",
+      "category": "portrait",
+      "tags": [
+        "叉腰",
+        "人像",
+        "站姿",
+        "hand on hip"
+      ],
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.88,
+      "bones": {
+        "hips": {
+          "rotation": [
+            0.001142,
+            -0.043604,
+            -0.026152,
+            0.998706
+          ]
+        },
+        "spine": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.026177,
+            0.999657
+          ]
+        },
+        "chest": {
+          "rotation": [
+            0.0,
+            0.104528,
+            0.0,
+            0.994522
+          ]
+        },
+        "neck": {
+          "rotation": [
+            0.0,
+            0.034899,
+            0.0,
+            0.999391
+          ]
+        },
+        "head": {
+          "rotation": [
+            0.001826,
+            0.069733,
+            0.026113,
+            0.997222
+          ]
+        },
+        "leftUpperArm": {
+          "rotation": [
+            0.0,
+            0.0,
+            -0.622515,
+            0.782608
+          ]
+        },
+        "leftLowerArm": {
+          "rotation": [
+            -0.015692,
+            -0.067969,
+            0.0,
+            0.997564
+          ]
+        },
+        "leftHand": {
+          "rotation": [
+            0.0,
+            -0.026177,
+            0.0,
+            0.999657
+          ]
+        },
+        "rightUpperArm": {
+          "rotation": [
+            0.0,
+            0.050678,
+            0.461734,
+            0.88557
+          ]
+        },
+        "rightLowerArm": {
+          "rotation": [
+            0.0,
+            0.109782,
+            0.602429,
+            0.790587
+          ]
+        },
+        "rightHand": {
+          "rotation": [
+            -0.004259,
+            0.0609,
+            -0.069626,
+            0.995703
+          ]
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "CC0",
+        "note": "右肘外展，右手落在胯侧，左臂垂放，胸口与头部微转。"
+      }
+    },
+    {
+      "id": "look_back@1",
+      "label": "回眸看镜头",
+      "category": "portrait",
+      "tags": [
+        "回眸",
+        "人像",
+        "转身",
+        "look back"
+      ],
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.88,
+      "bones": {
+        "hips": {
+          "rotation": [
+            0.0,
+            -0.034899,
+            0.0,
+            0.999391
+          ]
+        },
+        "spine": {
+          "rotation": [
+            0.0,
+            0.147809,
+            0.0,
+            0.989016
+          ]
+        },
+        "chest": {
+          "rotation": [
+            0.0,
+            0.182236,
+            0.0,
+            0.983255
+          ]
+        },
+        "upperChest": {
+          "rotation": [
+            0.0,
+            0.087156,
+            0.0,
+            0.996195
+          ]
+        },
+        "neck": {
+          "rotation": [
+            0.0,
+            0.147809,
+            0.0,
+            0.989016
+          ]
+        },
+        "head": {
+          "rotation": [
+            -0.025651,
+            0.1993,
+            0.005219,
+            0.979589
+          ]
+        },
+        "leftUpperArm": {
+          "rotation": [
+            0.054592,
+            0.043424,
+            -0.620998,
+            0.780702
+          ]
+        },
+        "leftLowerArm": {
+          "rotation": [
+            -0.013733,
+            -0.059484,
+            0.0,
+            0.998135
+          ]
+        },
+        "leftHand": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.008727,
+            0.999962
+          ]
+        },
+        "rightUpperArm": {
+          "rotation": [
+            -0.055342,
+            0.042465,
+            0.607279,
+            0.791421
+          ]
+        },
+        "rightLowerArm": {
+          "rotation": [
+            -0.022558,
+            0.084186,
+            0.0,
+            0.996195
+          ]
+        },
+        "rightHand": {
+          "rotation": [
+            0.0,
+            0.0,
+            -0.017452,
+            0.999848
+          ]
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "CC0",
+        "note": "躯干、颈部和头部依次转向左侧回望，双臂放松微摆。"
+      }
+    },
+    {
+      "id": "walk_stride@1",
+      "label": "迈步行走",
+      "category": "action",
+      "tags": [
+        "行走",
+        "迈步",
+        "全身",
+        "walk"
+      ],
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.88,
+      "bones": {
+        "hips": {
+          "rotation": [
+            0.001332,
+            0.061034,
+            0.021774,
+            0.997897
+          ],
+          "position": [
+            0,
+            -0.04,
+            0
+          ]
+        },
+        "spine": {
+          "rotation": [
+            0.034866,
+            -0.043593,
+            0.001522,
+            0.99844
+          ]
+        },
+        "chest": {
+          "rotation": [
+            0.0,
+            -0.061049,
+            0.0,
+            0.998135
+          ]
+        },
+        "neck": {
+          "rotation": [
+            0.0,
+            0.026177,
+            0.0,
+            0.999657
+          ]
+        },
+        "head": {
+          "rotation": [
+            -0.026173,
+            0.017446,
+            0.000457,
+            0.999505
+          ]
+        },
+        "leftUpperArm": {
+          "rotation": [
+            0.115677,
+            0.092014,
+            -0.615677,
+            0.774012
+          ]
+        },
+        "leftLowerArm": {
+          "rotation": [
+            -0.023514,
+            -0.101849,
+            0.0,
+            0.994522
+          ]
+        },
+        "leftHand": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.026177,
+            0.999657
+          ]
+        },
+        "rightUpperArm": {
+          "rotation": [
+            -0.13495,
+            0.10928,
+            0.61976,
+            0.765339
+          ]
+        },
+        "rightLowerArm": {
+          "rotation": [
+            -0.030731,
+            0.144579,
+            0.0,
+            0.989016
+          ]
+        },
+        "rightHand": {
+          "rotation": [
+            0.0,
+            0.0,
+            -0.017452,
+            0.999848
+          ]
+        },
+        "leftUpperLeg": {
+          "rotation": [
+            -0.21644,
+            0.0,
+            0.0,
+            0.976296
+          ]
+        },
+        "leftLowerLeg": {
+          "rotation": [
+            0.069756,
+            0.0,
+            0.0,
+            0.997564
+          ]
+        },
+        "leftFoot": {
+          "rotation": [
+            0.104528,
+            0.0,
+            0.0,
+            0.994522
+          ]
+        },
+        "rightUpperLeg": {
+          "rotation": [
+            0.147809,
+            0.0,
+            0.0,
+            0.989016
+          ]
+        },
+        "rightLowerLeg": {
+          "rotation": [
+            0.25038,
+            0.0,
+            0.0,
+            0.968148
+          ]
+        },
+        "rightFoot": {
+          "rotation": [
+            -0.165048,
+            0.0,
+            0.0,
+            0.986286
+          ]
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "CC0",
+        "note": "左腿前迈，右腿后蹬屈膝，双臂与双腿对侧摆动。"
+      }
+    },
+    {
+      "id": "seated_relaxed@1",
+      "label": "放松坐姿",
+      "category": "sit",
+      "tags": [
+        "坐姿",
+        "放松",
+        "全身",
+        "seated"
+      ],
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.88,
+      "bones": {
+        "hips": {
+          "rotation": [
+            -0.017452,
+            0.0,
+            0.0,
+            0.999848
+          ],
+          "position": [
+            0,
+            -0.36,
+            0
+          ]
+        },
+        "spine": {
+          "rotation": [
+            0.087156,
+            0.0,
+            0.0,
+            0.996195
+          ]
+        },
+        "chest": {
+          "rotation": [
+            0.026177,
+            0.0,
+            0.0,
+            0.999657
+          ]
+        },
+        "neck": {
+          "rotation": [
+            -0.052336,
+            0.0,
+            0.0,
+            0.99863
+          ]
+        },
+        "head": {
+          "rotation": [
+            -0.026168,
+            0.026168,
+            0.000685,
+            0.999315
+          ]
+        },
+        "leftUpperArm": {
+          "rotation": [
+            0.0,
+            -0.270033,
+            -0.59327,
+            0.758362
+          ]
+        },
+        "leftLowerArm": {
+          "rotation": [
+            0.0,
+            -0.475677,
+            -0.114547,
+            0.87213
+          ]
+        },
+        "leftHand": {
+          "rotation": [
+            0.607836,
+            0.071642,
+            0.275647,
+            0.74123
+          ]
+        },
+        "rightUpperArm": {
+          "rotation": [
+            0.0,
+            0.270033,
+            0.59327,
+            0.758362
+          ]
+        },
+        "rightLowerArm": {
+          "rotation": [
+            0.0,
+            0.475677,
+            0.114547,
+            0.87213
+          ]
+        },
+        "rightHand": {
+          "rotation": [
+            0.607836,
+            -0.071642,
+            -0.275647,
+            0.74123
+          ]
+        },
+        "leftUpperLeg": {
+          "rotation": [
+            -0.67559,
+            0.0,
+            0.0,
+            0.737277
+          ]
+        },
+        "leftLowerLeg": {
+          "rotation": [
+            0.67559,
+            0.0,
+            0.0,
+            0.737277
+          ]
+        },
+        "leftFoot": {
+          "rotation": [
+            0.017452,
+            0.0,
+            0.0,
+            0.999848
+          ]
+        },
+        "rightUpperLeg": {
+          "rotation": [
+            -0.67559,
+            0.0,
+            0.0,
+            0.737277
+          ]
+        },
+        "rightLowerLeg": {
+          "rotation": [
+            0.67559,
+            0.0,
+            0.0,
+            0.737277
+          ]
+        },
+        "rightFoot": {
+          "rotation": [
+            0.017452,
+            0.0,
+            0.0,
+            0.999848
+          ]
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "CC0",
+        "note": "大腿前抬、小腿垂落，上身微前倾，双手放在大腿上方。"
+      }
+    },
+    {
+      "id": "fist_right@1",
+      "label": "右手握拳",
+      "category": "hand",
+      "tags": [
+        "握拳",
+        "右手",
+        "手势",
+        "fist"
+      ],
+      "rig_kind": "humanoid",
+      "bones": {
+        "rightThumbMetacarpal": {
+          "rotation": [
+            0.347723,
+            -0.225854,
+            0.086697,
+            0.905849
+          ]
+        },
+        "rightThumbProximal": {
+          "rotation": [
+            0.404508,
+            -0.042516,
+            0.095492,
+            0.908541
+          ]
+        },
+        "rightThumbDistal": {
+          "rotation": [
+            0.358368,
+            0.0,
+            0.0,
+            0.93358
+          ]
+        },
+        "rightIndexProximal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.601815,
+            0.798636
+          ]
+        },
+        "rightIndexIntermediate": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.725374,
+            0.688355
+          ]
+        },
+        "rightIndexDistal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.469472,
+            0.882948
+          ]
+        },
+        "rightMiddleProximal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.642788,
+            0.766044
+          ]
+        },
+        "rightMiddleIntermediate": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.75471,
+            0.656059
+          ]
+        },
+        "rightMiddleDistal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.5,
+            0.866025
+          ]
+        },
+        "rightRingProximal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.669131,
+            0.743145
+          ]
+        },
+        "rightRingIntermediate": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.760406,
+            0.649448
+          ]
+        },
+        "rightRingDistal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.515038,
+            0.857167
+          ]
+        },
+        "rightLittleProximal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.694658,
+            0.71934
+          ]
+        },
+        "rightLittleIntermediate": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.743145,
+            0.669131
+          ]
+        },
+        "rightLittleDistal": {
+          "rotation": [
+            0.0,
+            0.0,
+            0.5373,
+            0.843391
+          ]
+        }
+      },
+      "source": {
+        "author": "Platform",
+        "license": "CC0",
+        "note": "右手四指向掌心收拢，拇指屈曲搭拢，覆盖右手十五根手指骨骼。"
+      }
+    }
+  ]
+}

@@ -143,7 +143,7 @@
   - 打开「存为姿态…」或点击「重新生成缩略图」时，冻结同一时刻的 `{ evaluatedPose, objectWorldMatrix, viewportCameraSnapshot (position, quaternion, ortho, fov, zoom, aspect) }`；
   - 构造**独立的 `posableOf` 临时实例**，在 `try { ... } finally { held.release() }` 中通过 `posedGeometries` 取得静态化蒙皮几何并赋予统一暗房白模材质 `MeshStandardMaterial({ color: 0xd8dce2, roughness: 0.78, metalness: 0.05 })`（绝不调用主视口共享 `shownPosables[id]` 的 `pose()`）；
   - 参考包围盒：若为全收录或涉及多肢体（> 50% 身体链），取目标角色完整摆姿世界包围盒；若为局部姿态（如仅右手手指），取所收录骨骼关联关节位置（外扩 `0.18 m` 边距并钳位在角色包围盒内）的局部参考包围盒；
-  - 将参考包围盒 8 顶点投影到冻结摄像机的 1:1 中心裁剪方形视口：当中心位于近裁面之前且落在中心方框内，且投影竖直跨度落于 `[15%, 110%]` 时，直接使用冻结摄像机位姿与投影（透视沿用 `fov`，正交沿用 `zoom`）；否则保持冻结摄像机的观察方向，沿视线重新居中并拉近/拉远使参考包围盒占 256 × 256 方图约 `76%` 高度；
+  - 将参考包围盒 8 顶点投影到冻结摄像机的 1:1 中心裁剪方形视口：当 8 个顶点均位于近裁面之前且落在中心方框内，且投影竖直跨度落于 `[15%, 100%]` 时，直接使用冻结摄像机位姿与投影（透视沿用 `fov`，正交沿用 `zoom`）；否则保持冻结摄像机的观察方向，沿视线重新居中并拉近/拉远使参考包围盒占 256 × 256 方图约 `78%` 高度；
   - 暗房背景 `#17181c` 仅设在本次临时 `THREE.Scene.background`，**绝不修改**共享 `onThumbnailGPU` 渲染器的透明清屏设置（保障既有模型/材质透明 PNG 缩略图不变）。
 - **离线内置姿态缩略图（`render-pose-thumbnails.mjs`）**：
   - 在无头 Chromium 中复用同一套白模渲染函数，读取渲染出的 256 × 256 `<canvas>` 并显式按 WebP 编码（`canvas.toDataURL('image/webp', 0.9)` 解码写出 `.webp`，不依赖固定输出 PNG 的 `drawThumbnail`），输出到 `backend/internal/creativescene/builtin_thumbnails/poses/<id>.webp`。

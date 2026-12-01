@@ -117,6 +117,7 @@ generate: frontend/node_modules
 	mkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json
 	cp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json
 	cp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json
+	cp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json
 	mkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json
 	cp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json
 	mkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json
@@ -133,6 +134,7 @@ generate-check: frontend/node_modules
 	cp frontend/src/creative-scene/builtins.gen.json "$$tmp_dir/builtins.gen.json"; \
 	cp frontend/src/creative-scene/materials.gen.json "$$tmp_dir/materials.gen.json"; \
 	cp frontend/src/creative-scene/builtinModels.gen.json "$$tmp_dir/builtinModels.gen.json"; \
+	cp frontend/src/creative-scene/builtinPoses.gen.json "$$tmp_dir/builtinPoses.gen.json"; \
 	cp frontend/src/creative-scene/timeline/keyframe_eval.gen.json "$$tmp_dir/keyframe_eval.gen.json"; \
 	cp frontend/src/creative-scene/timeline/channels.gen.json "$$tmp_dir/channels.gen.json"; \
 	cp frontend/src/creative-scene/rig/humanoid_rig.gen.json "$$tmp_dir/humanoid_rig.gen.json"; \
@@ -152,6 +154,8 @@ generate-check: frontend/node_modules
 		|| { echo "场景材质目录存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/builtinModels.gen.json" frontend/src/creative-scene/builtinModels.gen.json \
 		|| { echo "内置模型清单存在漂移，运行 make generate" >&2; exit 1; }; \
+	cmp -s "$$tmp_dir/builtinPoses.gen.json" frontend/src/creative-scene/builtinPoses.gen.json \
+		|| { echo "内置姿态清单存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/keyframe_eval.gen.json" frontend/src/creative-scene/timeline/keyframe_eval.gen.json \
 		|| { echo "关键帧求值测试向量存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/channels.gen.json" frontend/src/creative-scene/timeline/channels.gen.json \
@@ -159,7 +163,7 @@ generate-check: frontend/node_modules
 	cmp -s "$$tmp_dir/humanoid_rig.gen.json" frontend/src/creative-scene/rig/humanoid_rig.gen.json \
 		|| { echo "人形骨骼映射测试向量存在漂移，运行 make generate" >&2; exit 1; }; \
 	diff -r "$$tmp_dir/builtin" frontend/src/creative-canvas/assets/builtin >/dev/null \
-		|| { echo "内置材质缩略图存在漂移，运行 make generate" >&2; exit 1; }
+		|| { echo "内置资产缩略图存在漂移，运行 make generate" >&2; exit 1; }
 
 # 本地 dev 库：单起 compose 的 postgres 服务（全容器模式见 docker-compose.yml 注释）
 db-up:

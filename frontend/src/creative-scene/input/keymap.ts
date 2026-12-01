@@ -73,7 +73,7 @@ export type Action =
   | 'pose-paste'
   | 'pose-paste-mirror'
 
-export type Group = '导航' | '选择' | '变换' | '编辑' | '面编辑' | '姿态模式' | '时间线' | '视图' | '通用'
+export type Group = '导航' | '选择' | '变换' | '编辑' | '面编辑' | '姿态模式' | '姿态架' | '时间线' | '视图' | '通用'
 
 /** Modifiers must match exactly; an omitted one must not be held. */
 export type Mods = { mod?: boolean; shift?: boolean; alt?: boolean }
@@ -198,6 +198,11 @@ export const gestures: readonly Gesture[] = [
   { keys: 'Shift + 单击', label: '加选 / 取消面片', group: '面编辑' },
   { keys: '左键单击', label: '选中骨骼（12 px 以内最近的一根）', group: '姿态模式' },
   { keys: 'Shift + 单击', label: '加选 / 设为活动 / 取消骨骼', group: '姿态模式' },
+  { keys: '姿态卡片单击 / 方向键', label: '在姿态架中切换并套用到当前角色', group: '姿态架' },
+  { keys: '姿态卡片横向拖动', label: '混合姿态，Tab 对比，Ctrl / Alt 镜像，E 外推', group: '姿态架' },
+  { keys: 'Enter / 松手', label: '确认当前混合结果，原姿态对比时保留原姿态', group: '姿态架' },
+  { keys: 'Esc / 右键', label: '取消混合或拖放', group: '姿态架' },
+  { keys: '物体或面编辑中拖动卡片', label: '放到视口或大纲角色上，Alt 镜像', group: '姿态架' },
   { keys: '拖动已选手脚', label: '选骨骼工具中启动 Auto-IK，松手确认', group: '姿态模式' },
   { keys: '左键拖动', label: '框选看得见的面片（Shift 加选，Ctrl 减选）', group: '面编辑' },
   { keys: '触控板双指滑动 / 捏合', label: '滚动 / 以指针为中心缩放时间线', group: '时间线' },
@@ -367,4 +372,24 @@ export function keysLabel(b: Binding, mac: boolean): string {
 export function shortcutFor(action: Action, mac: boolean, context: Context = 'idle'): string {
   const b = bindings.find((x) => x.action === action && x.contexts.includes(context))
   return b ? keysLabel(b, mac) : ''
+}
+
+/** A captured Tab press must not release the mode wheel, even if the gesture ends first. */
+export function capturePoseCompareRelease() {
+  const listeners = new AbortController()
+  const { signal } = listeners
+  const capture = { capture: true, signal }
+  window.addEventListener('keydown', (event) => {
+    if (event.code === 'Tab' && event.repeat) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+  }, capture)
+  window.addEventListener('keyup', (event) => {
+    if (event.code !== 'Tab') return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    listeners.abort()
+  }, capture)
+  window.addEventListener('blur', () => listeners.abort(), { once: true, signal })
 }

@@ -1,3 +1,4 @@
+import { builtinPoseCategories, type BuiltinPose } from '../../creative-scene/pose/builtin.ts'
 import type { components } from '../../api/schema'
 import { materialCatalog, materialEntry, texturedEntries } from '../../creative-scene/materials/catalog.ts'
 import { builtinModels, type BuiltinModel } from '../../creative-scene/models/catalog.ts'
@@ -82,5 +83,15 @@ export function filterBuiltinModels(q: string, items: readonly BuiltinModel[] = 
   return items.filter((m) => {
     const text = [m.label, m.category, builtinModelCategories[m.category] ?? '', m.source.asset].join('\n').toLowerCase()
     return words.every((w) => text.includes(w))
+  })
+}
+
+/** 离线白模缩略图。小于 Vite 内联阈值的图片也输出独立 WebP。 */
+export const builtinPoseThumbnail = (id: string) => new URL(`./builtin/poses/${id.replace('@', '_')}.webp?no-inline`, import.meta.url).href
+
+export function groupBuiltinPoses(items: readonly BuiltinPose[]) {
+  return builtinPoseCategories.flatMap(({ id, label }) => {
+    const poses = items.filter((pose) => pose.category === id)
+    return poses.length ? [{ category: id, label, items: poses }] : []
   })
 }

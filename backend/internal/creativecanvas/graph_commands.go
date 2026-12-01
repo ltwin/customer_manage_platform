@@ -588,14 +588,15 @@ func notGroup(n Node) error {
 	return creativeops.Explain(creativeops.ErrValidation, "%s 不是分组，不能作为上级", n.ID)
 }
 
-// kindMismatch is content of one kind going into a node of another. Models and
-// materials have no canvas node at all; the assistant is pointed at the scene
-// instead.
+// kindMismatch reports content that cannot go into the target canvas node.
+// Model, material and pose assets are used in scenes.
 func kindMismatch(n Node, kind string) error {
-	if kind == "model" {
+	switch kind {
+	case creativecontent.PoseKind:
+		return creativeops.Explain(creativeops.ErrValidation, "姿态只能用到 3D 场景里的带骨骼角色上")
+	case "model":
 		return creativeops.Explain(creativeops.ErrValidation, "模型只能放进 3D 场景，请用 edit_scene 的 add_objects 放入")
-	}
-	if kind == "material" {
+	case "material":
 		return creativeops.Explain(creativeops.ErrValidation, "材质只能用到 3D 场景物件的材质槽上，请用 edit_scene 的 update_objects 写进 material_slots")
 	}
 	return creativeops.Explain(creativeops.ErrValidation, "%s 内容不能放进 %s 节点 %s", kind, strings.TrimPrefix(n.TypeKey, "core."), n.ID)
@@ -828,6 +829,9 @@ func (e *editGraph) setInputs(a Action) error {
 			revision, err := creativecontent.RequireUsable(e.ctx, e.tx, *i.ContentRevisionID, "display")
 			if err != nil {
 				return err
+			}
+			if revision.Kind == creativecontent.PoseKind || revision.Kind == "model" || revision.Kind == "material" {
+				return kindMismatch(n, revision.Kind)
 			}
 			if !acceptsCharacterReference(revision.Kind == creativecontent.CharacterKind, n.TypeKey) {
 				return characterReferenceError()

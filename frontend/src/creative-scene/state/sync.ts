@@ -165,7 +165,7 @@ export class SceneSession {
   private lastRead = -Infinity
   private reading = false
   private readAgain = false
-  private dragging = false
+  private holdReadsForDrag = false
   private deferredRead = false
   private rebased = new Set<string>()
   private baselines = new Map<string, Baseline>()
@@ -245,7 +245,7 @@ export class SceneSession {
   edit(
     requested: WireOp[],
     label: string,
-    options: { held?: boolean; projection?: ProjectionPatch; step?: Intent['step']; merge?: string; baseline?: string; id?: string; inverse?: Intent['inverse']; shotEdit?: Intent['shotEdit'] } = {},
+    options: { held?: boolean; projection?: ProjectionPatch; step?: Intent['step']; merge?: string; baseline?: string; id?: string; inverse?: Intent['inverse']; shotEdit?: Intent['shotEdit']; coupledID?: string; historyOrder?: number } = {},
   ): Intent | null {
     const { base, view, queue, trashed, missing } = this.state
     if (!base || !view || trashed || missing) return null
@@ -354,18 +354,18 @@ export class SceneSession {
     }
   }
 
-  setDragging(dragging: boolean) {
-    this.dragging = dragging
-    if (!dragging && this.deferredRead) {
+  setDragging(dragging: boolean, { allowReads = false } = {}) {
+    this.holdReadsForDrag = dragging && !allowReads
+    if (!this.holdReadsForDrag && this.deferredRead) {
       this.deferredRead = false
       this.invalidate()
     }
   }
 
-  /** A canvas notification: re-read at most every 500 ms, never mid-drag. */
+  /** A canvas notification: read at most every 500 ms, respecting the active drag's read policy. */
   invalidate() {
     if (this.disposed) return
-    if (this.dragging) {
+    if (this.holdReadsForDrag) {
       this.deferredRead = true
       return
     }
@@ -393,7 +393,7 @@ export class SceneSession {
       this.rebase(doc)
     } catch (e) {
       const f = e as FailureLike
-      if (f.status === 404) this.set({ missing: true })
+      if (f.status === 404) this.markMissing()
       else this.set({ readError: f.message })
     } finally {
       this.reading = false
@@ -506,7 +506,7 @@ export class SceneSession {
       return
     }
     if (f.status === 404) {
-      this.set({ missing: true })
+      this.markMissing()
       return
     }
     if (f.status !== undefined && f.status >= 400 && f.status < 500 && f.status !== 408 && f.status !== 429) {
@@ -664,9 +664,18 @@ export class SceneSession {
     const queue = this.state.queue.filter((i) => i.id !== intent.id && !deps.has(i.id))
     const deletes = intent.ops.some((op) => op.op === 'remove_objects') || (intent.projection?.removed.length ?? 0) > 0
     this.set({ queue, conflicts: [...this.state.conflicts, { id: intent.id, kind, intents: [intent, ...blocked], message, deletes }] })
+    for (const rejected of [...blocked].reverse()) {
+      if (rejected.coupledID) for (const o of this.observers) o.rejected?.(rejected)
+    }
     for (const o of this.observers) o.rejected?.(intent)
     void this.read()
     this.pump()
+  }
+
+  private markMissing() {
+    const coupled = this.state.queue.filter((intent) => intent.coupledID)
+    this.set({ missing: true, queue: this.state.queue.filter((intent) => !intent.coupledID) })
+    for (const intent of coupled.reverse()) for (const observer of this.observers) observer.rejected?.(intent)
   }
 
   /** The scene went to the trash: everything unsent waits for a restore. */
@@ -680,7 +689,7 @@ export class SceneSession {
       queue: [],
       conflicts: [...others, { id: 'trash', kind: 'trash', intents: [...(trash?.intents ?? []), ...waiting], message: '场景在回收站，请先恢复', deletes: false }],
     })
-    for (const i of waiting) for (const o of this.observers) o.rejected?.(i)
+    for (const i of waiting.reverse()) for (const o of this.observers) o.rejected?.(i)
   }
 
   /**
@@ -689,9 +698,13 @@ export class SceneSession {
    * of plain updates becomes a single intent.
    */
   reapply(groupID: string) {
-    const group = this.state.conflicts.find((g) => g.id === groupID)
-    if (!group || this.state.trashed) return
+    const found = this.state.conflicts.find((g) => g.id === groupID)
+    if (!found || this.state.trashed) return
     this.set({ conflicts: this.state.conflicts.filter((g) => g.id !== groupID) })
+    // Coupled steps already rolled their draft back. A new pose application
+    // must route both halves again against the current scene.
+    const group = { ...found, intents: found.intents.filter((intent) => !intent.coupledID) }
+    if (!group.intents.length) return
     const present = new Set(this.state.view?.scene.objects.map((o) => o.id) ?? [])
     const updatesOnly = group.intents.every((i) => !i.projection && i.ops.every((op) => op.op === 'update_objects' && op.updates.every((u) => !u.animation)))
     if (updatesOnly) {

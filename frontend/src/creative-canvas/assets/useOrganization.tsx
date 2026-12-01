@@ -4,7 +4,7 @@ import { Folder, Plus, X } from 'lucide-react'
 import type { components } from '../../api/schema'
 import * as api from '../editor/api.ts'
 import { downloadMedia } from '../editor/MediaView.tsx'
-import { isCanvasAsset } from '../editor/assetPlacement.ts'
+import { hasPoseAsset, isCanvasAsset, posePlacementNotice } from '../editor/assetPlacement.ts'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { StarRating } from '../editor/StarRating.tsx'
 import ActionPopover from './ActionPopover.tsx'
@@ -151,7 +151,10 @@ export function useOrganization({
       kind === 'rate' ||
       kind === 'project'
     ) {
-      // 模型和材质只能用在 3D 场景，放入项目时略过。
+      if (kind === 'project' && hasPoseAsset(assets)) {
+        actions.setToast({ text: posePlacementNotice })
+        return
+      }
       const targets = kind === 'project' ? assets.filter(isCanvasAsset) : assets
       if (!targets.length) return
       setGroupDraft('')

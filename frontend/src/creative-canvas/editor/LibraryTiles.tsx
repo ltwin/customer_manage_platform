@@ -8,7 +8,7 @@ import { audioBars, linkDomain, mediaDuration, tileRatio } from './libraryState.
 import './cards.css'
 
 const isVisual = (kind: string) =>
-  kind === 'image' || kind === 'video' || kind === 'model' || kind === 'material'
+  kind === 'image' || kind === 'video' || kind === 'model' || kind === 'material' || kind === 'pose'
 
 /**
  * 卡片主体（V6-060）：图片和视频显示画面，视频带时长，模型显示缩略图并带「3D」角标，材质显示材质球并带「材质」角标，角色卡显示封面并带「角色卡」角标；文字、链接、音频各有自己的样式，
@@ -47,6 +47,7 @@ export function TileFace({ asset: a }: { asset: api.Asset }) {
         )}
         {a.kind === 'model' && <span className="cl-video-badge">3D</span>}
         {a.kind === 'material' && <span className="cl-video-badge">材质</span>}
+        {a.kind === 'pose' && <span className="cl-video-badge">姿态</span>}
       </>
     )
   }

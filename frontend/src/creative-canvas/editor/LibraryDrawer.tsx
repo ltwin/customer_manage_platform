@@ -247,7 +247,7 @@ export default function LibraryDrawer({
   }
   const placeable = canPlace && effective.view !== 'trash' && !task
   function place(assets: api.Asset[]) {
-    const ok = usable(assets).filter(isCanvasAsset)
+    const ok = usable(assets).filter((asset) => isCanvasAsset(asset) || asset.kind === 'pose')
     if (!ok.length) return
     onPlace(ok)
     clear()

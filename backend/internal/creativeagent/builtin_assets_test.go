@@ -91,7 +91,7 @@ func TestBuiltinSourceRefusals(t *testing.T) {
 		t.Fatalf("built-in models: %s %v", out, err)
 	}
 	// The bodies' own textured materials (listed: false) are not offered.
-	if out, err := h.searchAssets(t.Context(), `{"source":"builtin","limit":1}`); err != nil || strings.Contains(out, "ubc_") || strings.Count(out, `"builtin_id"`) != len(creativescene.BuiltinMaterials(""))+len(creativescene.BuiltinModelIDs()) {
+	if out, err := h.searchAssets(t.Context(), `{"source":"builtin","limit":1}`); err != nil || strings.Contains(out, "ubc_") || strings.Count(out, `"builtin_id"`) != len(creativescene.BuiltinMaterials(""))+len(creativescene.BuiltinModelIDs())+len(creativescene.BuiltinPoseIDs()) {
 		t.Fatalf("all built-ins come at once, whatever the limit: %s %v", out, err)
 	}
 	if _, err := h.readAsset(t.Context(), `{"builtin_id":"glass@1","offset":0,"limit":1}`); !errors.As(err, &refusal) || !strings.Contains(refusal.message, "wood_floor@1") {

@@ -41,6 +41,8 @@ func registerCreativeMedia(r *gin.RouterGroup, h *handlers) {
 	r.POST("/creative/assets/from-glb", w.CreateCreativeAssetFromGLB)
 	r.POST("/creative/assets/characters", w.CreateCreativeCharacter)
 	r.POST("/creative/assets/:id/character-revisions", w.SaveCreativeCharacterRevision)
+	r.POST("/creative/assets/poses", w.CreateCreativePose)
+	r.POST("/creative/assets/:id/pose-revisions", w.SaveCreativePoseRevision)
 	r.GET("/creative/character-ips", w.SuggestCreativeCharacterIPs)
 }
 

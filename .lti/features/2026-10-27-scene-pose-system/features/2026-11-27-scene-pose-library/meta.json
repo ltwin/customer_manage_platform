@@ -1,6 +1,6 @@
 {
   "uid": "f3ea26f5-49da-4169-8e12-0a77c7d5f66e",
-  "revision": 3,
+  "revision": 4,
   "id": "scene-pose-library",
   "kind": "feature",
   "assurance": "governed",
@@ -53,9 +53,9 @@
       "patterns:标准人形骨骼"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-11-26T16:55:58.283Z",
-  "updatedAt": "2026-11-26T18:28:45.816Z",
+  "updatedAt": "2026-11-26T18:29:24.446Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -77,8 +77,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "aa198058301e91e092d536d6de622e8d1cc757d4",
+    "at": "2026-11-26T18:29:23.359Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "dceb5972f4e84ab7733f0bcf25e61e010491d2c437797ee8e3640efa0effbdc9"
+    },
+    "preExisting": [
+      ".lti/snapshots/dceb5972f4e84ab7733f0bcf25e61e010491d2c437797ee8e3640efa0effbdc9.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }
