@@ -1,12 +1,26 @@
 {
   "uid": "eeb854e7-26d2-4c34-8a49-7101dc2a0655",
-  "revision": 6,
+  "revision": 7,
   "id": "agent-character-cards",
   "kind": "feature",
   "assurance": "governed",
   "state": "closed",
   "createdAt": "2026-11-11T11:36:06.881Z",
-  "updatedAt": "2026-12-01T01:49:10.981Z",
+  "updatedAt": "2026-12-01T02:20:02.489Z",
+  "integration": {
+    "by": "Samson Lee",
+    "at": "2026-12-01T02:20:02.374Z",
+    "summary": "Merged feature/agent-character-cards (cd2b8606) into develop (7340678e) via --no-ff after passing full make check-merge.",
+    "method": "manual",
+    "limitations": "Project .lti/config.yaml defines no configured lti check commands; integration was verified externally on develop via full make check-merge GOTEST_P=2 (build, lint, generate-check, all frontend tests, all Go packages, and all 10 test-ops scripts passed with exit 0).",
+    "sourceCommit": "cd2b8606a764c6a42256250c6ab3a4d8edc0985e",
+    "targetCommit": "7340678e430501c94702de160ba18e1fa26381cc",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "4c2522c8e2aff33c0b25866d1a510c994d4e85d8d9ca92c8b8c9b448bc921881"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "trust-boundary",
