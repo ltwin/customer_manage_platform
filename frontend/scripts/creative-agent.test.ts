@@ -783,3 +783,132 @@ test('reasoning effort resolves per model, travels in run payloads, and recalls 
     '',
   )
 })
+
+test('character card references survive pending chain round-trip, advance, and resend', async () => {
+  const { agentReferences, agentSegments, referencedMaterials } = await import(
+    '../src/creative-canvas/editor/agentReferences.ts'
+  )
+  const characterMaterial = {
+    id: 'ccrv_char_1',
+    title: '奥黛塔 · 雪鹄之舞',
+    kind: 'character' as const,
+  }
+  const refs = agentReferences(null, [characterMaterial])
+  const text = '@[ccrv_char_1] 该角色的信息描述一下'
+  const segments = agentSegments(text, refs)
+  assert.deepEqual(referencedMaterials(text, refs), [characterMaterial])
+
+  const chain: PendingAgentChain = {
+    steps: [
+      conversationStep('canvas'),
+      ...messageSteps(conversationSlot, {
+        model: 'gpt-6.2-astra',
+        reasoningEffort: 'medium',
+        segments,
+      }),
+    ],
+    draft: {
+      conversation: '',
+      model: 'gpt-6.2-astra',
+      reasoningEffort: 'medium',
+      skill: '',
+      text,
+      materials: [characterMaterial],
+    },
+  }
+
+  const storage = memoryStorage()
+  assert.equal(replacePendingChain(storage, 'key', null, chain), true)
+  assert.deepEqual(pendingAgentChain(storage.box.raw), chain)
+
+  // Step 0 succeeds (creates conversation), step 1 hits 503 unknown, then resend succeeds.
+  const sent: Array<{ path: string; op: string }> = []
+  let failRun = true
+  const send = async (path: string, _body: string, op: string) => {
+    sent.push({ path, op })
+    if (path.endsWith('/conversations')) return { id: 'conv_char' }
+    if (failRun) {
+      failRun = false
+      throw new Refused(503)
+    }
+    return { id: 'run_char', conversation_id: 'conv_char', trigger_message_id: 'msg_1' }
+  }
+
+  const first = await performAgentChain(chain, slotOf(storage), send)
+  assert.equal(first.kind, 'unknown')
+  const left = pendingAgentChain(storage.box.raw)!
+  assert.equal(left.steps.length, 1)
+  assert.equal(left.steps[0].path, '/conversations/conv_char/runs')
+  assert.deepEqual(left.draft?.materials, [characterMaterial])
+  assert.equal(left.draft?.conversation, 'conv_char')
+
+  // Resend validates ownership via replacePendingChain and replays the same operation_id.
+  assert.equal(replacePendingChain(storage, 'key', left, left), true)
+  const second = await performAgentChain(left, slotOf(storage), send)
+  assert.equal(second.kind, 'done')
+  assert.equal(storage.box.raw, null)
+  assert.deepEqual(sent, [
+    { path: '/canvases/canvas/conversations', op: chain.steps[0].operation },
+    { path: '/conversations/conv_char/runs', op: chain.steps[1].operation },
+    { path: '/conversations/conv_char/runs', op: chain.steps[1].operation },
+  ])
+})
+
+test('replacePendingChain refuses unreadable drafts before writing and performAgentChain never leaks slot throws', async () => {
+  const storage = memoryStorage()
+  const badChain = {
+    steps: messageSteps('c', { model: 'm', segments: [{ type: 'text', text: 'x' }] }),
+    draft: {
+      conversation: 'c',
+      model: 'm',
+      skill: '',
+      text: '@[ccrv_vid] 看视频',
+      materials: [{ id: 'ccrv_vid', title: '片段', kind: 'video' }],
+    },
+  } as unknown as PendingAgentChain
+
+  // Unsupported kind (video) is rejected before polluting storage.
+  assert.throws(() => pendingAgentChain(JSON.stringify(badChain)), /待发送素材记录损坏/)
+  assert.throws(() => replacePendingChain(storage, 'key', null, badChain), /待发送素材记录损坏/)
+  assert.equal(storage.box.raw, null)
+
+  // If slot.owns throws mid-flight (e.g. storage corrupted), performAgentChain returns unknown instead of rejecting.
+  const chain: PendingAgentChain = {
+    steps: messageSteps('c', { model: 'm', segments: [{ type: 'text', text: 'hi' }] }),
+    draft: { conversation: 'c', model: 'm', skill: '', text: 'hi' },
+  }
+  const ownErrOutcome = await performAgentChain(
+    chain,
+    {
+      owns: () => {
+        throw new Error('待发送素材记录损坏')
+      },
+      save: () => true,
+    },
+    async () => ({ id: 'run_1' }),
+  )
+  assert.equal(ownErrOutcome.kind, 'unknown')
+  assert.match(
+    ownErrOutcome.error instanceof Error ? ownErrOutcome.error.message : '',
+    /待发送素材记录损坏/,
+  )
+
+  // If a 422 refusal fails to clear the slot, performAgentChain returns unknown instead of silently rejecting.
+  const saveErrOutcome = await performAgentChain(
+    chain,
+    {
+      owns: () => true,
+      save: () => {
+        throw new Error('storage write failed')
+      },
+    },
+    async () => {
+      throw new Refused(422)
+    },
+  )
+  assert.equal(saveErrOutcome.kind, 'unknown')
+  assert.match(
+    saveErrOutcome.error instanceof Error ? saveErrOutcome.error.message : '',
+    /storage write failed/,
+  )
+})

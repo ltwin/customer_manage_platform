@@ -28,6 +28,7 @@ import { outgoingParts, type MessagePart } from './agentOutgoing.ts'
 import { steerSegments, type QueuedMessage, type SteerSegment } from './agentQueue.ts'
 import {
   agentSegments,
+  isAgentMaterialKind,
   revisionText,
   sceneRefsInOrder,
   type AgentMaterial,
@@ -1192,7 +1193,7 @@ function parseSavedComposerDraft(value: unknown): AgentDraft | undefined {
         !m ||
         typeof m.id !== 'string' ||
         typeof m.title !== 'string' ||
-        (m.kind !== 'text' && m.kind !== 'image' && m.kind !== 'character')
+        !isAgentMaterialKind(m.kind)
       )
         return undefined
       parsed.push({ id: m.id, title: m.title, kind: m.kind })

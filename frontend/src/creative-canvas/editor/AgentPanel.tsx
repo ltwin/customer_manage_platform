@@ -69,6 +69,7 @@ import PromptEditor, { type PromptEditorHandle } from './PromptEditor.tsx'
 import Picker, { type PickerOption } from './Picker.tsx'
 import {
   agentReferences,
+  isAgentMaterialKind,
   maxSceneRefObjects,
   maxSceneRefs,
   referencedMaterials,
@@ -1067,7 +1068,12 @@ function AgentConversation({
         if (mounted.current && !queued && !keepDraft) restoreDraft(command.draft)
         return { kind: 'skipped' }
       }
-      if (!savePending(pendingRef.current, command)) return { kind: 'skipped' }
+      if (!savePending(pendingRef.current, command)) {
+        if (mounted.current && !input) setOutgoing(null)
+        if (mounted.current && !pendingRef.current && !queued && !keepDraft)
+          restoreDraft(command.draft)
+        return { kind: 'skipped' }
+      }
       if (keepDraft) {
         pendingIsQuickIntentRef.current = true
         writeQuickIntentPending(
@@ -1156,6 +1162,13 @@ function AgentConversation({
       if (reread === 'thread') setThreadRefresh((value) => value + 1)
       else if (reread === 'all') setRefresh((value) => value + 1)
       return waitForAutomatic ? { ...outcome, waitForAutomatic } : outcome
+    } catch (e) {
+      if (mounted.current) {
+        if (!input) setOutgoing(null)
+        if (!queued && !keepDraft) restoreDraft(command.draft)
+        setError(e instanceof Error ? e.message : '提交结果暂不确定，请确认原操作')
+      }
+      return { kind: 'skipped' }
     } finally {
       performing.current = false
       stopOnStart.current = false
@@ -1672,6 +1685,8 @@ function AgentConversation({
   async function resend() {
     const saved = pendingRef.current
     if (!saved) return
+    stopOnStart.current = false
+    setStartStopped(false)
     const keepDraft = pendingIsQuickIntentRef.current || !saved.draft
     const outcome = await perform(
       saved,
@@ -2655,14 +2670,12 @@ function AgentConversation({
         <LibraryPicker
           title="引用资产库素材"
           note="引用会固定内容版本。图片和角色卡参考图需要支持识图的模型"
-          accept={(asset) =>
-            asset.content?.kind === 'text' || asset.content?.kind === 'image' || asset.content?.kind === 'character'
-          }
+          accept={(asset) => isAgentMaterialKind(asset.content?.kind)}
           onClose={() => setPickingMaterial(false)}
           onPick={(assets) => {
             const picked = assets.flatMap((asset): AgentMaterial[] => {
               const kind = asset.content?.kind
-              return kind === 'text' || kind === 'image' || kind === 'character'
+              return isAgentMaterialKind(kind)
                 ? [
                     {
                       id: asset.content_revision_id,

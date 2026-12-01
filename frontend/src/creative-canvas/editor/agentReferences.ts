@@ -9,10 +9,16 @@ export type { SceneRefDraft }
 export const maxSceneRefs = 5
 export const maxSceneRefObjects = 50
 
+export type AgentMaterialKind = 'text' | 'image' | 'character'
+
+export function isAgentMaterialKind(value: unknown): value is AgentMaterialKind {
+  return value === 'text' || value === 'image' || value === 'character'
+}
+
 export type AgentMaterial = {
   id: string
   title: string
-  kind: 'text' | 'image' | 'character'
+  kind: AgentMaterialKind
   // 资产库选的带着内容，引用处能显示缩略图和预览。
   content?: Content
 }
@@ -24,7 +30,7 @@ export function agentReferences(
   for (const node of canvas?.nodes ?? []) {
     const id = node.data.content_revision_id
     const kind = node.content?.kind
-    if (!id || (kind !== 'text' && kind !== 'image' && kind !== 'character')) continue
+    if (!id || !isAgentMaterialKind(kind)) continue
     materials.set(id, {
       key: id,
       sourceID: id,
@@ -182,7 +188,7 @@ export function referencedMaterials(
     item.revisionID &&
     item.sourceID &&
     ids.has(item.sourceID) &&
-    (item.kind === 'text' || item.kind === 'image' || item.kind === 'character')
+    isAgentMaterialKind(item.kind)
       ? [
           {
             id: item.revisionID,

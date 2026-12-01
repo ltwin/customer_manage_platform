@@ -1,4 +1,8 @@
-import type { AgentMaterial, SceneRefDraft } from './agentReferences.ts'
+import {
+  isAgentMaterialKind,
+  type AgentMaterial,
+  type SceneRefDraft,
+} from './agentReferences.ts'
 import type { SceneContext } from '../../creative-scene/context.ts'
 import type { components } from '../../api/schema'
 
@@ -224,8 +228,12 @@ export function replacePendingChain(
   next: PendingAgentChain | null,
 ): boolean {
   if (!ownsPendingChain(storage, key, expected)) return false
-  if (next) storage.setItem(key, JSON.stringify(next))
-  else storage.removeItem(key)
+  if (next) {
+    const serialized = JSON.stringify(next)
+    // 写入前校验可回读，避免将无法反序列化的待确认记录写入存储导致后续锁死。
+    pendingAgentChain(serialized)
+    storage.setItem(key, serialized)
+  } else storage.removeItem(key)
   return true
 }
 // 4xx（408 除外）说明服务端明确拒绝了这次操作；其余情况（断网、超时、5xx、
@@ -282,9 +290,19 @@ export async function performAgentChain(
       current = next
     }
   } catch (e) {
-    if (!slot.owns(current)) return { kind: 'lost' }
+    let owned = false
+    try {
+      owned = slot.owns(current)
+    } catch (ownError) {
+      return { kind: 'unknown', error: ownError, chain: current }
+    }
+    if (!owned) return { kind: 'lost' }
     if (definitelyRejected(e)) {
-      slot.save(current, null)
+      try {
+        slot.save(current, null)
+      } catch (saveError) {
+        return { kind: 'unknown', error: saveError, chain: current }
+      }
       return { kind: 'rejected', error: e, chain: current }
     }
     return { kind: 'unknown', error: e, chain: current }
@@ -342,7 +360,7 @@ function readDraft(d: unknown): AgentDraft {
           record(m) &&
           typeof m.id === 'string' &&
           typeof m.title === 'string' &&
-          (m.kind === 'text' || m.kind === 'image'),
+          isAgentMaterialKind(m.kind),
       ))
   )
     throw new Error('待发送素材记录损坏')
