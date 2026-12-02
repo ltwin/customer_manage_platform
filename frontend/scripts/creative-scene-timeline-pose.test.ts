@@ -25,7 +25,6 @@ import { evaluateAt } from "../src/creative-scene/timeline/evaluate.ts";
 import {
   addShot,
   clearChannel,
-  duplicateShot,
   firstKey,
   moveShot,
   removeShot,
@@ -229,7 +228,7 @@ test("bone paths resolve on a model instance only, in its content unit", () => {
   assert.deepEqual(units, [`object:${her}:content`]);
 });
 
-test("S1: a bone's first key changes its shot only; a new shot takes the pose from before", () => {
+test("AC-1 & AC-2: firstKey on bones keys only target frame and preserves base pose; shot CRUD has zero pose side effects", () => {
   let s = scene([one, two, three], body({ pose: { head: { rotation: tilted } } }));
   s = write(
     s,
@@ -238,18 +237,19 @@ test("S1: a bone's first key changes its shot only; a new shot takes the pose fr
       { path: "pose.head.rotation", value: [0, 0, 0, 1], before: tilted },
     ]),
   );
-  assert.deepEqual(poseAt(s, one.frame), { head: { rotation: tilted } });
   assert.deepEqual(poseAt(s, two.frame), { leftUpperArm: { rotation: raised } });
-  assert.deepEqual(poseAt(s, three.frame), { head: { rotation: tilted } });
+  assert.deepEqual(stored(s.scene).animation?.[arm]?.keys.map((k) => k.frame), [10]);
+  assert.deepEqual(stored(s.scene).animation?.["pose.head.rotation"]?.keys.map((k) => k.frame), [10]);
   assert.deepEqual(stored(s.scene).pose, { head: { rotation: tilted } }, "the base pose stays");
 
-  const fresh = write(s, addShot(s.scene, shot(4, 30)));
-  assert.deepEqual(poseAt(fresh, 30), { head: { rotation: tilted } });
-  const copy = write(s, duplicateShot(s.scene, two.id, shot(4, 30)));
-  assert.deepEqual(poseAt(copy, 30), { leftUpperArm: { rotation: raised } });
+  // Adding a shot is pure set_timeline: zero bone keyframes inserted or altered.
+  const addOps = addShot(s.scene, shot(4, 30));
+  assert.deepEqual(addOps.map((o) => o.op), ["set_timeline"]);
+  const fresh = write(s, addOps);
+  assert.deepEqual(stored(fresh.scene).animation, stored(s.scene).animation);
 });
 
-test("S3, S4 and S5 on a bone channel", () => {
+test("moveShot and removeShot leave bone keyframes untouched; clearChannel bakes current frame into base pose", () => {
   let s = scene([one, two, three]);
   s = write(
     s,
@@ -257,23 +257,22 @@ test("S3, S4 and S5 on a bone channel", () => {
       { path: "pose.hips.position", value: [0, -0.2, 0], before: [0, 0, 0] },
     ]),
   );
-  const moved = write(s, moveShot(s.scene, two.id, 15));
-  assert.deepEqual(poseAt(moved, 15), { hips: { position: [0, -0.2, 0] } });
-  const removed = write(moved, removeShot(moved.scene, two.id));
-  assert.deepEqual(
-    stored(removed.scene).animation?.["pose.hips.position"].keys.map((k) => k.frame),
-    [0, 20],
-  );
-  // Cleared at shot 2, the base pose is what shot 2 shows, so nothing jumps there.
+  const moveOps = moveShot(s.scene, two.id, 15);
+  assert.deepEqual(moveOps.map((o) => o.op), ["set_timeline"]);
+  const moved = write(s, moveOps);
+  assert.deepEqual(stored(moved.scene).animation?.["pose.hips.position"].keys.map((k) => k.frame), [10]);
+  const removeOps = removeShot(moved.scene, two.id);
+  assert.deepEqual(removeOps.map((o) => o.op), ["set_timeline"]);
+  const removed = write(moved, removeOps);
+  assert.deepEqual(stored(removed.scene).animation?.["pose.hips.position"].keys.map((k) => k.frame), [10]);
+  // Cleared at frame 10, the base pose is what frame 10 shows, so nothing jumps there.
   const cleared = write(s, clearChannel(s.scene, her, "pose.hips.position", two.frame));
   assert.equal(stored(cleared.scene).animation, undefined);
   assert.deepEqual(stored(cleared.scene).pose, { hips: { position: [0, -0.2, 0] } });
-  // And cleared where it shows rest, the bone goes from the base pose.
+  // Cleared where it shows rest drops the bone from base pose.
   const back = write(cleared, firstKey(cleared.scene, her, one.frame, [
     { path: "pose.hips.position", value: [0, 0, 0], before: [0, -0.2, 0] },
   ]));
-  assert.deepEqual(poseAt(back, two.frame)?.hips?.position, [0, -0.2, 0]);
-  assert.deepEqual(poseAt(back, three.frame)?.hips?.position, [0, -0.2, 0]);
   const rest = write(back, clearChannel(back.scene, her, "pose.hips.position", one.frame));
   assert.equal(stored(rest.scene).pose, undefined);
 });
@@ -290,11 +289,14 @@ const poseOp = (pose: NonNullable<ObjectUpdate["pose"]>): SceneOperation => ({
   updates: [{ object_id: her, pose }],
 });
 
-test("a pose edit in shot 2 with auto keying keys that shot only, by bone", () => {
+test("pose auto-key writes only the current frame by bone, identically with 0 or N shots", () => {
   const s = scene([one, two, three], body({ pose: { head: { rotation: tilted } } }));
+  const zero = scene([], body({ pose: { head: { rotation: tilted } } }));
   const r = routeEdit(s.scene, [poseOp({ leftUpperArm: { rotation: raised } })], edit({ autoKey: true }));
+  const rZero = routeEdit(zero.scene, [poseOp({ leftUpperArm: { rotation: raised } })], edit({ autoKey: true }));
+  assert.deepEqual(r.ops, rZero.ops);
   const next = write(s, r.ops as SceneOperation[]);
-  assert.deepEqual(poseAt(next, one.frame), { head: { rotation: tilted } });
+  assert.deepEqual(stored(next.scene).animation?.[arm]?.keys.map((k) => k.frame), [10]);
   assert.deepEqual(poseAt(next, two.frame), {
     head: { rotation: tilted },
     leftUpperArm: { rotation: raised },
@@ -311,7 +313,7 @@ test("a pose edit in shot 2 with auto keying keys that shot only, by bone", () =
   assert.deepEqual(op.updates[0].pose, { head: null });
   assert.equal(op.updates[0].animation, undefined);
 
-  // Without auto keying the base pose changes in every shot, the value before kept for I.
+  // Without auto keying the base pose changes globally, the value before kept for I.
   const off = routeEdit(s.scene, [poseOp({ head: null })], edit());
   assert.deepEqual(off.baseline, { [her]: { "pose.head.rotation": tilted } });
   const plain = applyOps(s, off.ops);

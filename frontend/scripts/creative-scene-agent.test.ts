@@ -595,6 +595,28 @@ test('an export that cannot be drawn or uploaded fails the job and frees what we
   const malformed = new FakePage()
   await new SceneExecutor(malformed.deps()).run(exportJob({ camera_object_ids: [] }))
   assert.deepEqual(malformed.completes[0].payload.error, { code: 'host_error', message: '任务内容不完整' })
+
+  // Camera export job with non-zero frame forwards frame into ExportPlan and completes with shots[].frame.
+  const framed = new FakePage()
+  const blob = new Blob(['png'], { type: 'image/png' })
+  framed.exported = { ok: true, revision: '9', effectiveTransparentBackground: false, images: [{ camera: 'camA', frame: 24, pass: 'clay', blob }] }
+  assert.equal((await new SceneExecutor(framed.deps()).run(exportJob({ camera_object_ids: ['camA'], frame: 24, passes: ['clay'], canvas_id: 'ccv_1', scene_node_id: 'cwnode_1' }))).state, 'completed')
+  assert.deepEqual(framed.exports, [{ documentID: 'cwdoc_1', plan: { cameraObjectIDs: ['camA'], frame: 24, passes: ['clay'] } }])
+  assert.deepEqual(framed.completes[0].payload.export?.shots, [
+    { camera_object_id: 'camA', frame: 24, images: [{ pass: 'clay', upload_id: 'ccup_1' }] },
+  ])
+
+  // Rejects marker_ids combined with frame or invalid frame range.
+  for (const bad of [
+    { marker_ids: ['smk_1'], frame: 10, passes: ['clay'] },
+    { camera_object_ids: ['camA'], frame: -1, passes: ['clay'] },
+    { camera_object_ids: ['camA'], frame: 100001, passes: ['clay'] },
+    { camera_object_ids: ['camA'], frame: 1.5, passes: ['clay'] },
+  ]) {
+    const rejected = new FakePage()
+    await new SceneExecutor(rejected.deps()).run(exportJob(bad))
+    assert.deepEqual(rejected.completes[0].payload.error, { code: 'host_error', message: '任务内容不完整' })
+  }
 })
 
 test('a render that cannot be taken says why: the request’s problem, or the page’s', async () => {

@@ -826,7 +826,7 @@ func TestAgentAddsObjectsWithPlacementDefaults(t *testing.T) {
 	a := shotAgent{t: t, scope: f.a, doc: doc}
 
 	explicit := objectID(20)
-	res := a.mustEdit("", op{"op": "add_objects", "objects": []any{
+	res := a.mustEdit(nil, nil, op{"op": "add_objects", "objects": []any{
 		map[string]any{"kind": "group", "name": "根级 A"},
 		map[string]any{"kind": "group", "name": "显式", "id": explicit, "order": 30, "visible": false, "locked": true},
 		map[string]any{"kind": "group", "name": "根级 B"},
@@ -871,34 +871,34 @@ func TestAgentPartialTransformKeepsOtherShotChannels(t *testing.T) {
 	cam, subject := objectID(1), objectID(2)
 	addObjects(t, f.a, doc, camera(cam, 1), box(subject, nil, 2))
 	a := shotAgent{t: t, scope: f.a, doc: doc}
-	update := func(shot string, fields map[string]any) {
+	update := func(frame *int, preserve []int, fields map[string]any) {
 		fields["object_id"] = subject
-		a.mustEdit(shot, op{"op": "update_objects", "updates": []any{fields}})
+		a.mustEdit(frame, preserve, op{"op": "update_objects", "updates": []any{fields}})
 	}
 
-	update("", map[string]any{"yaw_deg": 90, "transform": map[string]any{"scale": []int{2, 3, 4}}})
-	base := a.object("", subject).Transform
+	update(nil, nil, map[string]any{"yaw_deg": 90, "transform": map[string]any{"scale": []int{2, 3, 4}}})
+	base := a.object(nil, subject).Transform
 	if !closeTo(base.Rotation, []float64{0, math.Sqrt(0.5), 0, math.Sqrt(0.5)}) {
 		t.Fatalf("yaw rotation %v", base.Rotation)
 	}
-	shots := a.mustEdit("", addShot("主镜头", cam), addShot("侧面", cam)).AddedShots
-	update(shots[1], map[string]any{"yaw_deg": 180})
-	priorRotation := a.object(shots[1], subject).Transform.Rotation
+	a.mustEdit(nil, nil, addShotAt("主镜头", 0, cam), addShotAt("侧面", 10, cam))
+	update(intPtr(10), []int{0}, map[string]any{"yaw_deg": 180})
+	priorRotation := a.object(intPtr(10), subject).Transform.Rotation
 
 	// A base move still works while only rotation is animated.
-	update("", map[string]any{"transform": map[string]any{"position": []int{4, 5, 6}}})
-	update(shots[1], map[string]any{"transform": map[string]any{"position": []int{7, 8, 9}}})
+	update(nil, nil, map[string]any{"transform": map[string]any{"position": []int{4, 5, 6}}})
+	update(intPtr(10), []int{0}, map[string]any{"transform": map[string]any{"position": []int{7, 8, 9}}})
 	for _, tc := range []struct {
-		shot               string
+		frame              *int
 		position, rotation []float64
 	}{
-		{"", []float64{4, 5, 6}, base.Rotation},
-		{shots[0], []float64{4, 5, 6}, base.Rotation},
-		{shots[1], []float64{7, 8, 9}, priorRotation},
+		{nil, []float64{4, 5, 6}, base.Rotation},
+		{intPtr(0), []float64{4, 5, 6}, base.Rotation},
+		{intPtr(10), []float64{7, 8, 9}, priorRotation},
 	} {
-		got := a.object(tc.shot, subject)
+		got := a.object(tc.frame, subject)
 		if !closeTo(got.Transform.Position, tc.position) || !closeTo(got.Transform.Rotation, tc.rotation) || !closeTo(got.Transform.Scale, base.Scale) {
-			t.Fatalf("shot %q got %+v", tc.shot, got.Transform)
+			t.Fatalf("frame %v got %+v", tc.frame, got.Transform)
 		}
 		if slices.Contains(got.Animated, "transform.scale") {
 			t.Fatalf("unexpected scale key in %v", got.Animated)

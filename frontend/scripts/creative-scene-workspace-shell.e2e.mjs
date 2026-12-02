@@ -985,10 +985,10 @@ try {
       assert.equal(await output.getByRole('checkbox', { name: '选择导出 分镜 2' }).isDisabled(), true, 'unbound shot 2 checkbox disabled')
       assert.equal(await output.getByRole('button', { name: /^导出/ }).isDisabled(), true, 'export CTA disabled at 0 effective')
 
-      // Inline rebind combobox is STILL enabled and shows （已删除） -> rebind to 机位 A
+      // Inline rebind combobox is STILL enabled and shows 机位已删（需换绑） -> rebind to 机位 A
       const rebind = output.getByRole('combobox', { name: '分镜 2 绑定摄像机' })
       assert.equal(await rebind.isDisabled(), false, 'rebind select stays enabled')
-      assert.ok((await rebind.textContent())?.includes('已删除'))
+      assert.ok((await rebind.textContent())?.includes('机位已删'))
       await pickSelect(rebind, { label: '机位 A' })
       await waitFor(() => server.scene.timeline.markers[1].camera_object_id === 'cam_a', 'shot 2 rebound to cam_a')
       assert.equal(await output.getByRole('checkbox', { name: '选择导出 分镜 2' }).isDisabled(), false, 'shot 2 checkbox re-enabled')

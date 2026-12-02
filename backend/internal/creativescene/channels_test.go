@@ -69,8 +69,18 @@ func TestTimelineDecode(t *testing.T) {
 	if err := Validate(s); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkMarkerCameras(&s); err != nil {
+	// Legacy empty camera on an existing unchanged marker is permitted; adding a new empty marker is rejected.
+	before := map[string]string{marker(2, 10, "").ID: ""}
+	if err := checkMarkerCameras(before, nil, &s); err != nil {
 		t.Fatal(err)
+	}
+	if err := checkMarkerCameras(nil, nil, &s); !errors.Is(err, creativeops.ErrValidation) {
+		t.Fatalf("new empty camera marker accepted: %v", err)
+	}
+	// Same-frame multiple markers are allowed.
+	s.Timeline.Markers = []Marker{marker(1, 24, pinnedCamera), marker(2, 24, pinnedCamera)}
+	if err := Validate(s); err != nil {
+		t.Fatalf("same-frame markers rejected: %v", err)
 	}
 }
 
@@ -244,21 +254,26 @@ func TestTimelineRejects(t *testing.T) {
 		{name: "duplicate marker id", want: "重复", edit: func(s *Scene) {
 			s.Timeline.Markers = []Marker{marker(1, 0, ""), marker(1, 5, "")}
 		}},
-		{name: "duplicate marker frame", want: "帧号 5 重复", edit: func(s *Scene) {
-			s.Timeline.Markers = []Marker{marker(1, 5, ""), marker(2, 5, "")}
-		}},
 		{name: "markers out of order", want: "升序", edit: func(s *Scene) {
 			s.Timeline.Markers = []Marker{marker(1, 5, ""), marker(2, 0, "")}
 		}},
 		{name: "marker frame out of range", want: "帧号须在", edit: func(s *Scene) {
 			s.Timeline.Markers = []Marker{marker(1, -1, "")}
 		}},
+		{name: "new marker without camera", want: "必须绑定有效的摄像机", edit: func(s *Scene) {
+			s.Timeline.Markers = []Marker{marker(1, 0, "")}
+		}, check: func(s *Scene) error { return checkMarkerCameras(nil, nil, s) }},
+		{name: "rebound marker cleared camera", want: "必须绑定有效的摄像机", edit: func(s *Scene) {
+			s.Timeline.Markers = []Marker{marker(1, 0, "")}
+		}, check: func(s *Scene) error {
+			return checkMarkerCameras(map[string]string{marker(1, 0, "").ID: pinnedCamera}, nil, s)
+		}},
 		{name: "marker bound to a light", want: "不是摄像机", edit: func(s *Scene) {
 			s.Timeline.Markers = []Marker{marker(1, 0, pinnedLight)}
-		}, check: checkMarkerCameras},
+		}, check: func(s *Scene) error { return checkMarkerCameras(nil, nil, s) }},
 		{name: "marker bound to a missing camera", want: "不存在", edit: func(s *Scene) {
 			s.Timeline.Markers = []Marker{marker(1, 0, "sobj_000000000000000000009")}
-		}, check: checkMarkerCameras},
+		}, check: func(s *Scene) error { return checkMarkerCameras(nil, nil, s) }},
 		{name: "over 200 markers", limit: true, edit: func(s *Scene) {
 			s.Timeline.Markers = nil
 			for i := range maxMarkers + 1 {
@@ -392,8 +407,7 @@ func TestTimelineBoneIsolationWritesEachAnchorOnce(t *testing.T) {
 	spec := lookupChannel(path)
 	base := json.RawMessage(`[0,0,0]`)
 	before := []Key{key(0, `[0,0,0]`, interpLinear), key(60, `[0.01,0,0]`, interpLinear)}
-	markers := []Marker{marker(1, 19, ""), marker(2, 55, "")}
-	writes, err := isolateShotKeys(before, base, spec, markers, 55, json.RawMessage(`[0.02,0,0]`))
+	writes, err := isolateFrameKeys(before, base, spec, 55, []int{19, 55}, json.RawMessage(`[0.02,0,0]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +437,7 @@ func TestTimelineRejectsCombinedKeyLimit(t *testing.T) {
 		t.Fatalf("20001 combined keys: got %v, want limit %d", err, maxSceneKeys)
 	}
 }
-func TestTimelineCommandMarkerUnits(t *testing.T) {
+func TestTimelineCommandRejectsRemovedMarkerID(t *testing.T) {
 	s := pinnedScene(t, `{"mode":"lit"}`)
 	m := marker(1, 40, pinnedCamera)
 	s.Timeline.Markers = []Marker{m}
@@ -433,68 +447,26 @@ func TestTimelineCommandMarkerUnits(t *testing.T) {
 	}
 	cur := creativedocument.Current{Content: creativecontent.Revision{Payload: snap.Payload}}
 	scene := sceneType{}
-	renderAt := func(id string, frame int) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"op":"set_render","animation":{"marker_id":%q,"set":[{"path":"render.exposure_ev","frame":%d,"value":2}]}}`, id, frame))
-	}
 	freeRender := json.RawMessage(`{"op":"set_render","animation":{"set":[{"path":"render.exposure_ev","frame":5,"value":2}]}}`)
-	environment := json.RawMessage(fmt.Sprintf(`{"op":"set_environment","animation":{"marker_id":%q,"set":[{"path":"environment.ambient.color","frame":40,"value":"#AABBCC"}]}}`, m.ID))
 	timeline := json.RawMessage(`{"op":"set_timeline","timeline":{"range":{"start":0,"end":80}}}`)
 	touch := func(ops ...json.RawMessage) ([]string, error) {
 		return scene.Touched(t.Context(), store.TxAccountScope{}, cur, creativedocument.Photographer, ops)
 	}
-	touched, err := touch(renderAt(m.ID, 40), environment)
-	if err != nil || !slices.Equal(touched, []string{unitRender, unitEnvironment, unitTimeline}) {
-		t.Fatalf("marker edits touch %v: %v", touched, err)
-	}
 	if touched, err := touch(freeRender); err != nil || !slices.Equal(touched, []string{unitRender}) {
 		t.Fatalf("free-frame edit touches %v: %v", touched, err)
 	}
-	for _, invalidID := range []string{`""`, "null"} {
-		raw := json.RawMessage(fmt.Sprintf(`{"op":"set_render","animation":{"marker_id":%s,"set":[{"path":"render.exposure_ev","frame":5,"value":2}]}}`, invalidID))
-		_, err := touch(raw)
-		var field *creativeops.FieldError
-		if !errors.Is(err, creativeops.ErrValidation) || !errors.As(err, &field) || field.Path != "animation.marker_id" {
-			t.Errorf("marker ID %s: %v, want validation at animation.marker_id", invalidID, err)
-		}
+	if touched, err := touch(freeRender, timeline); err != nil || !slices.Equal(touched, []string{unitRender, unitTimeline}) {
+		t.Fatalf("free-frame edit + timeline touches %v: %v", touched, err)
 	}
-	if _, err := touch(renderAt(m.ID, 40), timeline); !errors.Is(err, creativeops.ErrValidation) {
-		t.Fatalf("timeline and marker write accepted together: %v", err)
-	}
-	if _, err := touch(renderAt(m.ID, 40), freeRender); !errors.Is(err, creativeops.ErrValidation) {
-		t.Fatalf("duplicate unit write accepted: %v", err)
-	}
-	apply := func(ops ...json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
-		return scene.Apply(t.Context(), store.TxAccountScope{}, cur, creativedocument.Photographer, nil, ops)
-	}
-	for _, tc := range []struct {
-		name, message string
-		ops           []json.RawMessage
-	}{
-		{name: "missing marker", message: "不存在", ops: []json.RawMessage{renderAt(marker(2, 40, "").ID, 40)}},
-		{name: "key at stale frame", message: "须包含第 40 帧", ops: []json.RawMessage{renderAt(m.ID, 10)}},
-		{name: "timeline write in batch", message: "不能与 set_timeline 同批", ops: []json.RawMessage{timeline, renderAt(m.ID, 40)}},
+	for _, raw := range []json.RawMessage{
+		json.RawMessage(fmt.Sprintf(`{"op":"set_render","animation":{"marker_id":%q,"set":[{"path":"render.exposure_ev","frame":40,"value":2}]}}`, m.ID)),
+		json.RawMessage(fmt.Sprintf(`{"op":"set_environment","animation":{"marker_id":%q,"set":[{"path":"environment.ambient.color","frame":40,"value":"#AABBCC"}]}}`, m.ID)),
+		json.RawMessage(`{"op":"set_render","animation":{"marker_id":"","set":[{"path":"render.exposure_ev","frame":5,"value":2}]}}`),
+		json.RawMessage(`{"op":"set_render","animation":{"marker_id":null,"set":[{"path":"render.exposure_ev","frame":5,"value":2}]}}`),
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := apply(tc.ops...)
-			if !errors.Is(err, creativeops.ErrValidation) || !strings.Contains(err.Error(), tc.message) {
-				t.Fatalf("got %v, want %q", err, tc.message)
-			}
-		})
-	}
-	out, changes, err := apply(renderAt(m.ID, 40), environment)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(changes.Changed, []string{unitEnvironment, unitRender}) || len(changes.Removed) != 0 || len(changes.Annotated) != 0 {
-		t.Fatalf("isolated write changes: %+v", changes)
-	}
-	next, err := decodeScene(out.Payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := next.Animation["environment.ambient.color"].Keys[0]
-	if string(got.Value) != `"#AABBCC"` || got.Interp != interpLinear || !slices.Equal(next.Timeline.Markers, s.Timeline.Markers) {
-		t.Fatalf("stored key %+v or timeline %+v differs from request", got, next.Timeline)
+		if _, err := touch(raw); !errors.Is(err, creativeops.ErrValidation) {
+			t.Errorf("removed marker_id %s: got %v, want validation error", raw, err)
+		}
 	}
 }
 

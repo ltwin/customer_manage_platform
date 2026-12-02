@@ -1,12 +1,12 @@
 {
   "uid": "5c087233-a5bd-4e36-b3c2-22f6fbaf2ac3",
-  "revision": 3,
+  "revision": 9,
   "id": "scene-shot-keyframe-decoupling",
   "kind": "feature",
   "assurance": "governed",
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-01T09:48:01.654Z",
-  "updatedAt": "2026-12-02T08:47:33.131Z",
+  "updatedAt": "2026-12-02T16:43:23.674Z",
   "risk": {
     "factors": [
       "contract-break",
@@ -36,8 +36,668 @@
     }
   ],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "c10a997787119e0fcafa8e379188562f3267543c",
+    "at": "2026-12-02T08:49:20.695Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "fd787787c2f83e47b8a5d06aa7ef1e25c8448dbe1cdad35a3d0811a1cfd0bec7"
+    },
+    "preExisting": [
+      ".lti/snapshots/fd787787c2f83e47b8a5d06aa7ef1e25c8448dbe1cdad35a3d0811a1cfd0bec7.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "Antigravity",
+      "at": "2026-12-02T10:29:05.258Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-a11b9bfa3387",
+            "status": "verified",
+            "evidence": "AC-1 summary satisfied by timeline/keys.ts (routeEdit/insertKeys), state/sceneStore.ts (frame:${frame} buckets), SceneEditor.tsx, creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E decoupling case."
+          },
+          {
+            "criterionId": "AC-b6d0fa88968a",
+            "status": "verified",
+            "evidence": "0-shot autoKey + draft stash/playback/commit flow implemented in frontend/src/creative-scene/timeline/keys.ts:routeEdit and state/sceneStore.ts:navigateFrame/startPlaybackState/stopPlaybackState; verified by creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-4490a3a842dd",
+            "status": "verified",
+            "evidence": "Verified that 0-shot routeEdit(autoKey=true) creates channel and keys target frame without mutating base, and 0-shot unkeyed drafts survive playback/navigation and persist on commit identically to N-shot scenes (creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a9e26fd62cc3",
+            "status": "verified",
+            "evidence": "AC-2 summary satisfied across backend (creativescene/ops.go, agent_shots.go) and frontend (timeline/keys.ts, state/sceneStore.ts, SceneEditor.tsx); verified by Go tests, frontend unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-5632016d3f0a",
+            "status": "verified",
+            "evidence": "Precondition fixture with multi-frame interpolated tracks, shot-frame key, and active/stashed frame draft covered in creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and creative-scene-dope-sheet-playback.e2e.mjs."
+          },
+          {
+            "criterionId": "AC-7f2cebbfaa62",
+            "status": "verified",
+            "evidence": "Pure bookmark addShot/moveShot/removeShot (keys.ts) and backend expandShotList (agent_shots.go) emit only set_timeline; insertKeys/firstKey writes target frame only; verified by backend agent_shots_test.go, timeline_test.go, frontend timeline-keys/editing/pose/playback unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-61a941bc5410",
+            "status": "verified",
+            "evidence": "Verified zero animation mutations on add/move/remove shot, zero auto-anchoring on I/autoKey, and unaffected frame:${frame} drafts directly recordable after shot deletion (creativescene/agent_shots_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a34aee543e44",
+            "status": "verified",
+            "evidence": "AC-3 summary satisfied by backend creativescene/channels.go:checkMarkerCameras + type.go batch post-check + agent_shots.go and frontend SceneEditor.tsx (newShot/remove/goToShot), OutputPanel.tsx, TimelinePanel.tsx, ExportDialog.tsx."
+          },
+          {
+            "criterionId": "AC-0bf96058161d",
+            "status": "verified",
+            "evidence": "No-camera UI refuse in SceneEditor.tsx:newShot and backend validation in creativescene/channels.go:checkMarkerCameras (new/rebound markers require existing camera) & agent_shots.go:add_shot; verified by channels_test.go, timeline_test.go, agent_shots_test.go, httpapi/creative_documents_test.go, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-8d8a37d6770b",
+            "status": "verified",
+            "evidence": "Frontend displays toast '场景里还没有摄像机，请先添加摄像机再创建分镜' with 0 commands sent (creative-scene-dope-sheet-playback.e2e.mjs); backend returns 400 validation_failed without advancing revision (creativescene/timeline_test.go, httpapi/creative_documents_test.go)."
+          },
+          {
+            "criterionId": "AC-0d29b1867dff",
+            "status": "verified",
+            "evidence": "Camera deletion notifies exact affected shot count (SceneEditor.tsx:remove), retains broken markers without deadlocking edits to other shots (channels.go:checkMarkerCameras keeps unchanged existing markers), legacy snapshots remain readable, and broken-camera shots are blocked from viewing/exporting until rebound (SceneEditor.tsx:goToShot, ExportDialog.tsx, exports_shots_test.go, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-3c5c20cd8896",
+            "status": "verified",
+            "evidence": "AC-4 summary satisfied by backend channels.go:validateTimeline (same-frame stable sort) and frontend dopeSheet.ts (groupMarkersByFrame, playbackCameraAt with activeCamera), sceneStore.ts (activeMarkerID/resolveActiveMarkerID), TimelinePanel.tsx, OutputPanel.tsx, SceneEditor.tsx."
+          },
+          {
+            "criterionId": "AC-de00b0870ddb",
+            "status": "verified",
+            "evidence": "Dual-camera same-frame scenario exercised in creativescene/channels_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-6a895c3182d8",
+            "status": "verified",
+            "evidence": "Current-frame shot creation, free drag-merge, aggregate bookmark (+N), in-place shotGroup popover (camera switch/rename/rebind/inline frame move/delete/add-at-frame), and playback crossing verified in TimelinePanel.tsx, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-25726e51b2b5",
+            "status": "verified",
+            "evidence": "Backend persists same-frame markers stably without duplicate-frame error (channels_test.go, timeline_test.go); Chromium E2E verified single-row ruler height <=27px with zero overlap/overflow, in-place popover editing, unique activeMarkerID across ruler/toolbar/OutputPanel, and jitter-free playbackCameraAt skipping all-broken groups (creative-scene-dope-sheet-playback.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-ce9a8a692ac7",
+            "status": "verified",
+            "evidence": "AC-5 summary satisfied across openapi.yaml, backend creativescene/{exports,fingerprint,jobs,jobs_complete}.go, creativecanvas/scene_exports.go, and frontend ExportDialog.tsx, host/{exportShots,executor}.ts."
+          },
+          {
+            "criterionId": "AC-6d0763383623",
+            "status": "verified",
+            "evidence": "Multi-frame scene fixture with distinct positions at frame 0 vs target non-zero frame exercised in backend exports_shots_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, frontend creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-fbacae56cc4a",
+            "status": "verified",
+            "evidence": "0-shot default currentFrame mode, segmented byShot/currentFrame switcher in ExportDialog.tsx, manual renderShots/shotsOf with frame, and assistant export_shots(camera_object_ids, frame) verified in creativeagent/scene_export_tools_test.go, creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-7bdca74e1205",
+            "status": "verified",
+            "evidence": "Verified rendered frame evaluation, canvas node based_on.frame=N & marker_id=null, non-zero title suffix, and v1: fingerprint freshness ignoring edits on other frames while marking stale on target-frame edits (creativescene/exports_shots_test.go, fingerprint_internal_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, creativecanvas tests)."
+          },
+          {
+            "criterionId": "AC-05d2995d44f1",
+            "status": "verified",
+            "evidence": "AC-6 summary satisfied across backend creativescene/{agent,agent_shots}.go, creativeagent/{scene_tool_schema,scene_tools}.go, instructions/base.md, and frontend creative-canvas/editor/agentScene.ts."
+          },
+          {
+            "criterionId": "AC-acbec0093f26",
+            "status": "verified",
+            "evidence": "Two-shot unkeyed humanoid + camera fixture covered in backend creativescene/agent_shots_test.go and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-6f531ace2295",
+            "status": "verified",
+            "evidence": "read_scene(frame, object_ids) returning frame-evaluated values + actual keyframes with fit() budget trimming, and edit_scene(frame, preserve_frames) verified in creativescene/agent_shots_test.go, agent_tools_test.go, and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-d3dc951e424d",
+            "status": "verified",
+            "evidence": "Verified target frame keying + preserve_frames anchoring with byte-identical preserved-shot evaluation/fingerprint, zero timeline in changed_units or concurrency expected, and frontend L1/L3 frame & bone locating via args.frame + legacy args.shot compat (creativescene/agent_shots_test.go, creative-scene-mode-context-ux.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-721c5c17ee8d",
+            "status": "verified",
+            "evidence": "Verified explicit rejection of removed params (shot/only_in_shot/copy_from), explicit JSON null on frame/preserve_frames, and replay of prior receipts before strictArguments via executor.Lookup (creativeagent/scene_tools_test.go, scene_export_tools_test.go)."
+          },
+          {
+            "criterionId": "AC-5a8cd6394f3a",
+            "status": "verified",
+            "evidence": "AC-7 summary satisfied across api/openapi.yaml, backend creativescene/{ops,type}.go, frontend state/{intents,sync}.ts, and make generate-check."
+          },
+          {
+            "criterionId": "AC-8efadb6574bf",
+            "status": "verified",
+            "evidence": "Submitting removed animation.marker_id to commands endpoint is rejected by strict JSON decoding and unit tests (creativescene/timeline_test.go, httpapi/creative_documents_test.go, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-12196056684e",
+            "status": "verified",
+            "evidence": "Verified 400 validation_failed on animation.marker_id, zero conflict between concurrent timeline marker edits and keyframe writes, 409 markers conflict refusal without blind reapply overwrite (sync.ts, creative-scene-timeline-state.test.ts, creative-scene-dope-sheet-playback.e2e.mjs), and make generate-check zero drift."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contract-delta",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "全量 10 项任务与 33 处生产挂载点实施完成；make generate-check 零漂移，5 项静态红线 0 违规；后端 4 包（creativescene/creativecanvas/creativeagent/platform/httpapi）golangci-lint 0 告警且 -p=1 -count=1 全绿；前端 oxlint 0 错误、tsc -b/vite build 通过、全量单测 1418/1418 通过；真实 Chromium E2E 4 套共 50/50 项（dope-sheet-playback 17/17、pose-library 15/15、creative-scene timeline 10/10、mode-context-ux 8/8）全绿，覆盖全部 AC-1~AC-7 及 27/27 条稳定验收标准。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "5114948cd42330516bfcf896074774d4de3870a038739ab4edb77cc6e80f5bc8"
+      }
+    },
+    {
+      "by": "Antigravity",
+      "at": "2026-12-02T14:22:56.512Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-a11b9bfa3387",
+            "status": "verified",
+            "evidence": "AC-1 summary satisfied by timeline/keys.ts (routeEdit/insertKeys), state/sceneStore.ts (frame:${frame} buckets), SceneEditor.tsx, creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E decoupling case."
+          },
+          {
+            "criterionId": "AC-b6d0fa88968a",
+            "status": "verified",
+            "evidence": "0-shot autoKey + draft stash/playback/commit flow implemented in frontend/src/creative-scene/timeline/keys.ts:routeEdit and state/sceneStore.ts:navigateFrame/startPlaybackState/stopPlaybackState; verified by creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-4490a3a842dd",
+            "status": "verified",
+            "evidence": "Verified that 0-shot routeEdit(autoKey=true) creates channel and keys target frame without mutating base, and 0-shot unkeyed drafts survive playback/navigation and persist on commit identically to N-shot scenes (creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a9e26fd62cc3",
+            "status": "verified",
+            "evidence": "AC-2 summary satisfied across backend (creativescene/ops.go, agent_shots.go) and frontend (timeline/keys.ts, state/sceneStore.ts, SceneEditor.tsx); verified by Go tests, frontend unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-5632016d3f0a",
+            "status": "verified",
+            "evidence": "Precondition fixture with multi-frame interpolated tracks, shot-frame key, and active/stashed frame draft covered in creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and creative-scene-dope-sheet-playback.e2e.mjs."
+          },
+          {
+            "criterionId": "AC-7f2cebbfaa62",
+            "status": "verified",
+            "evidence": "Pure bookmark addShot/moveShot/removeShot (keys.ts) and backend expandShotList (agent_shots.go) emit only set_timeline; insertKeys/firstKey writes target frame only; verified by backend agent_shots_test.go, timeline_test.go, frontend timeline-keys/editing/pose/playback unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-61a941bc5410",
+            "status": "verified",
+            "evidence": "Verified zero animation mutations on add/move/remove shot, zero auto-anchoring on I/autoKey, and unaffected frame:${frame} drafts directly recordable after shot deletion (creativescene/agent_shots_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a34aee543e44",
+            "status": "verified",
+            "evidence": "AC-3 summary satisfied by backend creativescene/channels.go:checkMarkerCameras + type.go batch post-check + agent_shots.go and frontend SceneEditor.tsx (newShot/remove/goToShot), OutputPanel.tsx, TimelinePanel.tsx, ExportDialog.tsx."
+          },
+          {
+            "criterionId": "AC-0bf96058161d",
+            "status": "verified",
+            "evidence": "No-camera UI refuse in SceneEditor.tsx:newShot and backend validation in creativescene/channels.go:checkMarkerCameras (new/rebound markers require existing camera) & agent_shots.go:add_shot; verified by channels_test.go, timeline_test.go, agent_shots_test.go, httpapi/creative_documents_test.go, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-8d8a37d6770b",
+            "status": "verified",
+            "evidence": "Frontend displays toast '场景里还没有摄像机，请先添加摄像机再创建分镜' with 0 commands sent (creative-scene-dope-sheet-playback.e2e.mjs); backend returns 400 validation_failed without advancing revision (creativescene/timeline_test.go, httpapi/creative_documents_test.go)."
+          },
+          {
+            "criterionId": "AC-0d29b1867dff",
+            "status": "verified",
+            "evidence": "Camera deletion notifies exact affected shot count (SceneEditor.tsx:remove), retains broken markers without deadlocking edits to other shots (channels.go:checkMarkerCameras keeps unchanged existing markers), legacy snapshots remain readable, and broken-camera shots are blocked from viewing/exporting until rebound (SceneEditor.tsx:goToShot, ExportDialog.tsx, exports_shots_test.go, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-3c5c20cd8896",
+            "status": "verified",
+            "evidence": "AC-4 summary satisfied by backend channels.go:validateTimeline (same-frame stable sort) and frontend dopeSheet.ts (groupMarkersByFrame, playbackCameraAt with activeCamera), sceneStore.ts (activeMarkerID/resolveActiveMarkerID), TimelinePanel.tsx, OutputPanel.tsx, SceneEditor.tsx."
+          },
+          {
+            "criterionId": "AC-de00b0870ddb",
+            "status": "verified",
+            "evidence": "Dual-camera same-frame scenario exercised in creativescene/channels_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-6a895c3182d8",
+            "status": "verified",
+            "evidence": "Current-frame shot creation, free drag-merge, aggregate bookmark (+N), in-place shotGroup popover (camera switch/rename/rebind/inline frame move/delete/add-at-frame), and playback crossing verified in TimelinePanel.tsx, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-25726e51b2b5",
+            "status": "verified",
+            "evidence": "Backend persists same-frame markers stably without duplicate-frame error (channels_test.go, timeline_test.go); Chromium E2E verified single-row ruler height <=27px with zero overlap/overflow, in-place popover editing, unique activeMarkerID across ruler/toolbar/OutputPanel, and jitter-free playbackCameraAt skipping all-broken groups (creative-scene-dope-sheet-playback.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-ce9a8a692ac7",
+            "status": "verified",
+            "evidence": "AC-5 summary satisfied across openapi.yaml, backend creativescene/{exports,fingerprint,jobs,jobs_complete}.go, creativecanvas/scene_exports.go, and frontend ExportDialog.tsx, host/{exportShots,executor}.ts."
+          },
+          {
+            "criterionId": "AC-6d0763383623",
+            "status": "verified",
+            "evidence": "Multi-frame scene fixture with distinct positions at frame 0 vs target non-zero frame exercised in backend exports_shots_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, frontend creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-fbacae56cc4a",
+            "status": "verified",
+            "evidence": "0-shot default currentFrame mode, segmented byShot/currentFrame switcher in ExportDialog.tsx, manual renderShots/shotsOf with frame, and assistant export_shots(camera_object_ids, frame) verified in creativeagent/scene_export_tools_test.go, creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-7bdca74e1205",
+            "status": "verified",
+            "evidence": "Verified rendered frame evaluation, canvas node based_on.frame=N & marker_id=null, non-zero title suffix, and v1: fingerprint freshness ignoring edits on other frames while marking stale on target-frame edits (creativescene/exports_shots_test.go, fingerprint_internal_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, creativecanvas tests)."
+          },
+          {
+            "criterionId": "AC-05d2995d44f1",
+            "status": "verified",
+            "evidence": "AC-6 summary satisfied across backend creativescene/{agent,agent_shots}.go, creativeagent/{scene_tool_schema,scene_tools}.go, instructions/base.md, and frontend creative-canvas/editor/agentScene.ts."
+          },
+          {
+            "criterionId": "AC-acbec0093f26",
+            "status": "verified",
+            "evidence": "Two-shot unkeyed humanoid + camera fixture covered in backend creativescene/agent_shots_test.go and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-6f531ace2295",
+            "status": "verified",
+            "evidence": "read_scene(frame, object_ids) returning frame-evaluated values + actual keyframes with fit() budget trimming, and edit_scene(frame, preserve_frames) verified in creativescene/agent_shots_test.go, agent_tools_test.go, and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-d3dc951e424d",
+            "status": "verified",
+            "evidence": "Verified target frame keying + preserve_frames anchoring with byte-identical preserved-shot evaluation/fingerprint, zero timeline in changed_units or concurrency expected, and frontend L1/L3 frame & bone locating via args.frame + legacy args.shot compat (creativescene/agent_shots_test.go, creative-scene-mode-context-ux.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-721c5c17ee8d",
+            "status": "verified",
+            "evidence": "Verified explicit rejection of removed params (shot/only_in_shot/copy_from), explicit JSON null on frame/preserve_frames, and replay of prior receipts before strictArguments via executor.Lookup (creativeagent/scene_tools_test.go, scene_export_tools_test.go)."
+          },
+          {
+            "criterionId": "AC-5a8cd6394f3a",
+            "status": "verified",
+            "evidence": "AC-7 summary satisfied across api/openapi.yaml, backend creativescene/{ops,type}.go, frontend state/{intents,sync}.ts, and make generate-check."
+          },
+          {
+            "criterionId": "AC-8efadb6574bf",
+            "status": "verified",
+            "evidence": "Submitting removed animation.marker_id to commands endpoint is rejected by strict JSON decoding and unit tests (creativescene/timeline_test.go, httpapi/creative_documents_test.go, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-12196056684e",
+            "status": "verified",
+            "evidence": "Verified 400 validation_failed on animation.marker_id, zero conflict between concurrent timeline marker edits and keyframe writes, 409 markers conflict refusal without blind reapply overwrite (sync.ts, creative-scene-timeline-state.test.ts, creative-scene-dope-sheet-playback.e2e.mjs), and make generate-check zero drift."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contract-delta",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "All 10 tasks + tiered StatusBar notice UX (info/warning/error color hierarchy, full-bar beacon sweep, upward footlight glow, repeat-trigger seq, local add-shot refusal feedback, TimelinePanel keyMoveDelta race fix) verified: make generate-check 0 drift, backend 4 packages pass, make check-frontend 1419/1419 pass, Chromium E2E dope-sheet-playback 17/17 + workspace-shell 19/19 + creative-scene timeline 10/10 + pose-library 15/15 + mode-context-ux 8/8 pass, 0 redline violations.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "0c876c3e8044a7a89906bc50de068fe6d346f1fc399e8fe14869bfb1cb85283b"
+      }
+    },
+    {
+      "by": "Antigravity",
+      "at": "2026-12-02T15:44:51.567Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-a11b9bfa3387",
+            "status": "verified",
+            "evidence": "AC-1 summary satisfied by timeline/keys.ts (routeEdit/insertKeys), state/sceneStore.ts (frame:${frame} buckets), SceneEditor.tsx, creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E decoupling case."
+          },
+          {
+            "criterionId": "AC-b6d0fa88968a",
+            "status": "verified",
+            "evidence": "0-shot autoKey + draft stash/playback/commit flow implemented in frontend/src/creative-scene/timeline/keys.ts:routeEdit and state/sceneStore.ts:navigateFrame/startPlaybackState/stopPlaybackState; verified by creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-4490a3a842dd",
+            "status": "verified",
+            "evidence": "Verified that 0-shot routeEdit(autoKey=true) creates channel and keys target frame without mutating base, and 0-shot unkeyed drafts survive playback/navigation and persist on commit identically to N-shot scenes (creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a9e26fd62cc3",
+            "status": "verified",
+            "evidence": "AC-2 summary satisfied across backend (creativescene/ops.go, agent_shots.go) and frontend (timeline/keys.ts, state/sceneStore.ts, SceneEditor.tsx); verified by Go tests, frontend unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-5632016d3f0a",
+            "status": "verified",
+            "evidence": "Precondition fixture with multi-frame interpolated tracks, shot-frame key, and active/stashed frame draft covered in creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and creative-scene-dope-sheet-playback.e2e.mjs."
+          },
+          {
+            "criterionId": "AC-7f2cebbfaa62",
+            "status": "verified",
+            "evidence": "Pure bookmark addShot/moveShot/removeShot (keys.ts) and backend expandShotList (agent_shots.go) emit only set_timeline; insertKeys/firstKey writes target frame only; verified by backend agent_shots_test.go, timeline_test.go, frontend timeline-keys/editing/pose/playback unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-61a941bc5410",
+            "status": "verified",
+            "evidence": "Verified zero animation mutations on add/move/remove shot, zero auto-anchoring on I/autoKey, and unaffected frame:${frame} drafts directly recordable after shot deletion (creativescene/agent_shots_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a34aee543e44",
+            "status": "verified",
+            "evidence": "AC-3 summary satisfied by backend creativescene/channels.go:checkMarkerCameras + type.go batch post-check + agent_shots.go and frontend SceneEditor.tsx (newShot/remove/goToShot), OutputPanel.tsx, TimelinePanel.tsx, ExportDialog.tsx."
+          },
+          {
+            "criterionId": "AC-0bf96058161d",
+            "status": "verified",
+            "evidence": "No-camera UI refuse in SceneEditor.tsx:newShot and backend validation in creativescene/channels.go:checkMarkerCameras (new/rebound markers require existing camera) & agent_shots.go:add_shot; verified by channels_test.go, timeline_test.go, agent_shots_test.go, httpapi/creative_documents_test.go, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-8d8a37d6770b",
+            "status": "verified",
+            "evidence": "Frontend displays toast '场景里还没有摄像机，请先添加摄像机再创建分镜' with 0 commands sent (creative-scene-dope-sheet-playback.e2e.mjs); backend returns 400 validation_failed without advancing revision (creativescene/timeline_test.go, httpapi/creative_documents_test.go)."
+          },
+          {
+            "criterionId": "AC-0d29b1867dff",
+            "status": "verified",
+            "evidence": "Camera deletion notifies exact affected shot count (SceneEditor.tsx:remove), retains broken markers without deadlocking edits to other shots (channels.go:checkMarkerCameras keeps unchanged existing markers), legacy snapshots remain readable, and broken-camera shots are blocked from viewing/exporting until rebound (SceneEditor.tsx:goToShot, ExportDialog.tsx, exports_shots_test.go, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-3c5c20cd8896",
+            "status": "verified",
+            "evidence": "AC-4 summary satisfied by backend channels.go:validateTimeline (same-frame stable sort) and frontend dopeSheet.ts (groupMarkersByFrame, playbackCameraAt with activeCamera), sceneStore.ts (activeMarkerID/resolveActiveMarkerID), TimelinePanel.tsx, OutputPanel.tsx, SceneEditor.tsx."
+          },
+          {
+            "criterionId": "AC-de00b0870ddb",
+            "status": "verified",
+            "evidence": "Dual-camera same-frame scenario exercised in creativescene/channels_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-6a895c3182d8",
+            "status": "verified",
+            "evidence": "Current-frame shot creation, free drag-merge, aggregate bookmark (+N), in-place shotGroup popover (camera switch/rename/rebind/inline frame move/delete/add-at-frame), and playback crossing verified in TimelinePanel.tsx, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-25726e51b2b5",
+            "status": "verified",
+            "evidence": "Backend persists same-frame markers stably without duplicate-frame error (channels_test.go, timeline_test.go); Chromium E2E verified single-row ruler height <=27px with zero overlap/overflow, in-place popover editing, unique activeMarkerID across ruler/toolbar/OutputPanel, and jitter-free playbackCameraAt skipping all-broken groups (creative-scene-dope-sheet-playback.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-ce9a8a692ac7",
+            "status": "verified",
+            "evidence": "AC-5 summary satisfied across openapi.yaml, backend creativescene/{exports,fingerprint,jobs,jobs_complete}.go, creativecanvas/scene_exports.go, and frontend ExportDialog.tsx, host/{exportShots,executor}.ts."
+          },
+          {
+            "criterionId": "AC-6d0763383623",
+            "status": "verified",
+            "evidence": "Multi-frame scene fixture with distinct positions at frame 0 vs target non-zero frame exercised in backend exports_shots_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, frontend creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-fbacae56cc4a",
+            "status": "verified",
+            "evidence": "0-shot default currentFrame mode, segmented byShot/currentFrame switcher in ExportDialog.tsx, manual renderShots/shotsOf with frame, and assistant export_shots(camera_object_ids, frame) verified in creativeagent/scene_export_tools_test.go, creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-7bdca74e1205",
+            "status": "verified",
+            "evidence": "Verified rendered frame evaluation, canvas node based_on.frame=N & marker_id=null, non-zero title suffix, and v1: fingerprint freshness ignoring edits on other frames while marking stale on target-frame edits (creativescene/exports_shots_test.go, fingerprint_internal_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, creativecanvas tests)."
+          },
+          {
+            "criterionId": "AC-05d2995d44f1",
+            "status": "verified",
+            "evidence": "AC-6 summary satisfied across backend creativescene/{agent,agent_shots}.go, creativeagent/{scene_tool_schema,scene_tools}.go, instructions/base.md, and frontend creative-canvas/editor/agentScene.ts."
+          },
+          {
+            "criterionId": "AC-acbec0093f26",
+            "status": "verified",
+            "evidence": "Two-shot unkeyed humanoid + camera fixture covered in backend creativescene/agent_shots_test.go and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-6f531ace2295",
+            "status": "verified",
+            "evidence": "read_scene(frame, object_ids) returning frame-evaluated values + actual keyframes with fit() budget trimming, and edit_scene(frame, preserve_frames) verified in creativescene/agent_shots_test.go, agent_tools_test.go, and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-d3dc951e424d",
+            "status": "verified",
+            "evidence": "Verified target frame keying + preserve_frames anchoring with byte-identical preserved-shot evaluation/fingerprint, zero timeline in changed_units or concurrency expected, and frontend L1/L3 frame & bone locating via args.frame + legacy args.shot compat (creativescene/agent_shots_test.go, creative-scene-mode-context-ux.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-721c5c17ee8d",
+            "status": "verified",
+            "evidence": "Verified explicit rejection of removed params (shot/only_in_shot/copy_from), explicit JSON null on frame/preserve_frames, and replay of prior receipts before strictArguments via executor.Lookup (creativeagent/scene_tools_test.go, scene_export_tools_test.go)."
+          },
+          {
+            "criterionId": "AC-5a8cd6394f3a",
+            "status": "verified",
+            "evidence": "AC-7 summary satisfied across api/openapi.yaml, backend creativescene/{ops,type}.go, frontend state/{intents,sync}.ts, and make generate-check."
+          },
+          {
+            "criterionId": "AC-8efadb6574bf",
+            "status": "verified",
+            "evidence": "Submitting removed animation.marker_id to commands endpoint is rejected by strict JSON decoding and unit tests (creativescene/timeline_test.go, httpapi/creative_documents_test.go, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-12196056684e",
+            "status": "verified",
+            "evidence": "Verified 400 validation_failed on animation.marker_id, zero conflict between concurrent timeline marker edits and keyframe writes, 409 markers conflict refusal without blind reapply overwrite (sync.ts, creative-scene-timeline-state.test.ts, creative-scene-dope-sheet-playback.e2e.mjs), and make generate-check zero drift."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contract-delta",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Codex gpt-6.2-astra high Code Review 8 项采纳缺陷（1 P0 + 4 P1 + 3 P2）修复与回归验证通过：creativescene(56.3s)、creativeagent(152.0s)、httpapi 场景用例、golangci-lint(0)、make generate-check(0 drift)、前端 oxlint(0)/tsc -b/vite build/creative-scene 单测(757/757)全绿。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "a565aeef17b19b68f18c4cc20cca4e3ea86b5b255044b5cf1603dd4cd466f5da"
+      }
+    },
+    {
+      "by": "Samson Lee",
+      "at": "2026-12-02T16:43:20.309Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-a11b9bfa3387",
+            "status": "verified",
+            "evidence": "AC-1 summary satisfied by timeline/keys.ts (routeEdit/insertKeys), state/sceneStore.ts (frame:${frame} buckets), SceneEditor.tsx, creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E decoupling case."
+          },
+          {
+            "criterionId": "AC-b6d0fa88968a",
+            "status": "verified",
+            "evidence": "0-shot autoKey + draft stash/playback/commit flow implemented in frontend/src/creative-scene/timeline/keys.ts:routeEdit and state/sceneStore.ts:navigateFrame/startPlaybackState/stopPlaybackState; verified by creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-4490a3a842dd",
+            "status": "verified",
+            "evidence": "Verified that 0-shot routeEdit(autoKey=true) creates channel and keys target frame without mutating base, and 0-shot unkeyed drafts survive playback/navigation and persist on commit identically to N-shot scenes (creative-scene-timeline-editing.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a9e26fd62cc3",
+            "status": "verified",
+            "evidence": "AC-2 summary satisfied across backend (creativescene/ops.go, agent_shots.go) and frontend (timeline/keys.ts, state/sceneStore.ts, SceneEditor.tsx); verified by Go tests, frontend unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-5632016d3f0a",
+            "status": "verified",
+            "evidence": "Precondition fixture with multi-frame interpolated tracks, shot-frame key, and active/stashed frame draft covered in creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and creative-scene-dope-sheet-playback.e2e.mjs."
+          },
+          {
+            "criterionId": "AC-7f2cebbfaa62",
+            "status": "verified",
+            "evidence": "Pure bookmark addShot/moveShot/removeShot (keys.ts) and backend expandShotList (agent_shots.go) emit only set_timeline; insertKeys/firstKey writes target frame only; verified by backend agent_shots_test.go, timeline_test.go, frontend timeline-keys/editing/pose/playback unit tests, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-61a941bc5410",
+            "status": "verified",
+            "evidence": "Verified zero animation mutations on add/move/remove shot, zero auto-anchoring on I/autoKey, and unaffected frame:${frame} drafts directly recordable after shot deletion (creativescene/agent_shots_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, creative-scene-dope-sheet-playback.e2e.mjs, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-a34aee543e44",
+            "status": "verified",
+            "evidence": "AC-3 summary satisfied by backend creativescene/channels.go:checkMarkerCameras + type.go batch post-check + agent_shots.go and frontend SceneEditor.tsx (newShot/remove/goToShot), OutputPanel.tsx, TimelinePanel.tsx, ExportDialog.tsx."
+          },
+          {
+            "criterionId": "AC-0bf96058161d",
+            "status": "verified",
+            "evidence": "No-camera UI refuse in SceneEditor.tsx:newShot and backend validation in creativescene/channels.go:checkMarkerCameras (new/rebound markers require existing camera) & agent_shots.go:add_shot; verified by channels_test.go, timeline_test.go, agent_shots_test.go, httpapi/creative_documents_test.go, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-8d8a37d6770b",
+            "status": "verified",
+            "evidence": "Frontend displays toast '场景里还没有摄像机，请先添加摄像机再创建分镜' with 0 commands sent (creative-scene-dope-sheet-playback.e2e.mjs); backend returns 400 validation_failed without advancing revision (creativescene/timeline_test.go, httpapi/creative_documents_test.go)."
+          },
+          {
+            "criterionId": "AC-0d29b1867dff",
+            "status": "verified",
+            "evidence": "Camera deletion notifies exact affected shot count (SceneEditor.tsx:remove), retains broken markers without deadlocking edits to other shots (channels.go:checkMarkerCameras keeps unchanged existing markers), legacy snapshots remain readable, and broken-camera shots are blocked from viewing/exporting until rebound (SceneEditor.tsx:goToShot, ExportDialog.tsx, exports_shots_test.go, creative-scene-dope-sheet-playback.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-3c5c20cd8896",
+            "status": "verified",
+            "evidence": "AC-4 summary satisfied by backend channels.go:validateTimeline (same-frame stable sort) and frontend dopeSheet.ts (groupMarkersByFrame, playbackCameraAt with activeCamera), sceneStore.ts (activeMarkerID/resolveActiveMarkerID), TimelinePanel.tsx, OutputPanel.tsx, SceneEditor.tsx."
+          },
+          {
+            "criterionId": "AC-de00b0870ddb",
+            "status": "verified",
+            "evidence": "Dual-camera same-frame scenario exercised in creativescene/channels_test.go, creative-scene-timeline-keys.test.ts, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E 'AC-1/3/4/5/7 decoupling'."
+          },
+          {
+            "criterionId": "AC-6a895c3182d8",
+            "status": "verified",
+            "evidence": "Current-frame shot creation, free drag-merge, aggregate bookmark (+N), in-place shotGroup popover (camera switch/rename/rebind/inline frame move/delete/add-at-frame), and playback crossing verified in TimelinePanel.tsx, creative-scene-dope-sheet-playback.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-25726e51b2b5",
+            "status": "verified",
+            "evidence": "Backend persists same-frame markers stably without duplicate-frame error (channels_test.go, timeline_test.go); Chromium E2E verified single-row ruler height <=27px with zero overlap/overflow, in-place popover editing, unique activeMarkerID across ruler/toolbar/OutputPanel, and jitter-free playbackCameraAt skipping all-broken groups (creative-scene-dope-sheet-playback.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-ce9a8a692ac7",
+            "status": "verified",
+            "evidence": "AC-5 summary satisfied across openapi.yaml, backend creativescene/{exports,fingerprint,jobs,jobs_complete}.go, creativecanvas/scene_exports.go, and frontend ExportDialog.tsx, host/{exportShots,executor}.ts."
+          },
+          {
+            "criterionId": "AC-6d0763383623",
+            "status": "verified",
+            "evidence": "Multi-frame scene fixture with distinct positions at frame 0 vs target non-zero frame exercised in backend exports_shots_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, frontend creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-fbacae56cc4a",
+            "status": "verified",
+            "evidence": "0-shot default currentFrame mode, segmented byShot/currentFrame switcher in ExportDialog.tsx, manual renderShots/shotsOf with frame, and assistant export_shots(camera_object_ids, frame) verified in creativeagent/scene_export_tools_test.go, creative-scene-timeline-export.test.ts, creative-scene-agent.test.ts, and Chromium E2E."
+          },
+          {
+            "criterionId": "AC-7bdca74e1205",
+            "status": "verified",
+            "evidence": "Verified rendered frame evaluation, canvas node based_on.frame=N & marker_id=null, non-zero title suffix, and v1: fingerprint freshness ignoring edits on other frames while marking stale on target-frame edits (creativescene/exports_shots_test.go, fingerprint_internal_test.go, jobs_shots_test.go, httpapi/creative_scene_exports_test.go, creativecanvas tests)."
+          },
+          {
+            "criterionId": "AC-05d2995d44f1",
+            "status": "verified",
+            "evidence": "AC-6 summary satisfied across backend creativescene/{agent,agent_shots}.go, creativeagent/{scene_tool_schema,scene_tools}.go, instructions/base.md, and frontend creative-canvas/editor/agentScene.ts."
+          },
+          {
+            "criterionId": "AC-acbec0093f26",
+            "status": "verified",
+            "evidence": "Two-shot unkeyed humanoid + camera fixture covered in backend creativescene/agent_shots_test.go and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-6f531ace2295",
+            "status": "verified",
+            "evidence": "read_scene(frame, object_ids) returning frame-evaluated values + actual keyframes with fit() budget trimming, and edit_scene(frame, preserve_frames) verified in creativescene/agent_shots_test.go, agent_tools_test.go, and creativeagent/scene_tools_test.go."
+          },
+          {
+            "criterionId": "AC-d3dc951e424d",
+            "status": "verified",
+            "evidence": "Verified target frame keying + preserve_frames anchoring with byte-identical preserved-shot evaluation/fingerprint, zero timeline in changed_units or concurrency expected, and frontend L1/L3 frame & bone locating via args.frame + legacy args.shot compat (creativescene/agent_shots_test.go, creative-scene-mode-context-ux.test.ts & e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-721c5c17ee8d",
+            "status": "verified",
+            "evidence": "Verified explicit rejection of removed params (shot/only_in_shot/copy_from), explicit JSON null on frame/preserve_frames, and replay of prior receipts before strictArguments via executor.Lookup (creativeagent/scene_tools_test.go, scene_export_tools_test.go)."
+          },
+          {
+            "criterionId": "AC-5a8cd6394f3a",
+            "status": "verified",
+            "evidence": "AC-7 summary satisfied across api/openapi.yaml, backend creativescene/{ops,type}.go, frontend state/{intents,sync}.ts, and make generate-check."
+          },
+          {
+            "criterionId": "AC-8efadb6574bf",
+            "status": "verified",
+            "evidence": "Submitting removed animation.marker_id to commands endpoint is rejected by strict JSON decoding and unit tests (creativescene/timeline_test.go, httpapi/creative_documents_test.go, creative-scene.e2e.mjs)."
+          },
+          {
+            "criterionId": "AC-12196056684e",
+            "status": "verified",
+            "evidence": "Verified 400 validation_failed on animation.marker_id, zero conflict between concurrent timeline marker edits and keyframe writes, 409 markers conflict refusal without blind reapply overwrite (sync.ts, creative-scene-timeline-state.test.ts, creative-scene-dope-sheet-playback.e2e.mjs), and make generate-check zero drift."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contract-delta",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner（Samson Lee）验收通过：复核技术验收与 Codex gpt-6.2-astra high Code Review 8 项修复回归（含 AC-1~AC-7、27 条稳定条款、真实 Chromium E2E 50/50 及全套前后端回归），批准结案合入 develop。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "a565aeef17b19b68f18c4cc20cca4e3ea86b5b255044b5cf1603dd4cd466f5da"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-02T16:43:23.336Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

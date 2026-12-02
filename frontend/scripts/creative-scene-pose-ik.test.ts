@@ -192,7 +192,7 @@ const state = (): SceneState => ({
   },
 })
 
-test('a hand dragged in shot 2 and keyed with I: shots 1 and 3 keep the arm as it was', () => {
+test('a hand dragged at frame 10 and keyed with I keys frame 10 only and restores base pose', () => {
   const s = state()
   const bent = { leftUpperArm: { rotation: [0, 0, 0.258819, 0.965926] }, leftLowerArm: { rotation: [0, 0.382683, 0, 0.92388] } }
   const ik = routeEdit(s.scene, [{ op: 'update_objects', updates: [{ object_id: her, pose: bent }] }], { frame: 10, autoKey: false, unkeyed: {}, baseline: {} })
@@ -205,9 +205,10 @@ test('a hand dragged in shot 2 and keyed with I: shots 1 and 3 keep the arm as i
   const keyed = insertKeys(dragged.scene, [her], { frame: 10, unkeyed: ik.unkeyed, baseline: ik.baseline }, paths)
   const after = applyOps(dragged, keyed.ops as SceneOperation[])
   const at = (f: number) => evaluateAt(after.scene, f).objects[0].pose ?? {}
-  for (const f of [0, 20]) {
-    assert.equal(at(f).leftUpperArm, undefined, `shot @${f}: upper arm at rest`)
-    assert.equal(at(f).leftLowerArm, undefined, `shot @${f}: forearm at rest`)
+  // Decoupled: I writes only frame 10 (zero auto-anchors at shots 0/20) and restores stored base pose to rest.
+  assert.equal(after.scene.objects[0].pose, undefined, 'base pose restored to rest')
+  for (const path of ['pose.leftUpperArm.rotation', 'pose.leftLowerArm.rotation']) {
+    assert.deepEqual(after.scene.objects[0].animation?.[path]?.keys.map((k) => k.frame), [10], `${path} only keyed at frame 10`)
   }
   assert.deepEqual(at(10).leftUpperArm, bent.leftUpperArm)
   assert.deepEqual(at(10).leftLowerArm, bent.leftLowerArm)

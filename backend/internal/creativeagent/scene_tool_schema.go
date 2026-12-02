@@ -47,7 +47,6 @@ func sceneEditOperation() *schema.ParameterInfo {
 	add["parent_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "分组 ID，根级省略"}
 	add["order"] = &schema.ParameterInfo{Type: schema.Integer, Desc: "省略时追加到同级末尾"}
 	add["model"] = model
-	add["only_in_shot"] = boolean()
 	update["object_id"] = &schema.ParameterInfo{Type: schema.String, Required: true, Desc: "read_scene 返回的物件 ID"}
 	animation := object(map[string]*schema.ParameterInfo{
 		"clear":  array(str()),
@@ -62,7 +61,9 @@ func sceneEditOperation() *schema.ParameterInfo {
 		"moves": array(object(nil)), "create_groups": array(object(nil)), "remove_groups": array(str()),
 		"environment": object(nil), "render": object(nil), "animation": animation,
 		"object_id": str(), "scope": str(), "model": model, "material_slots": object(nil),
-		"id": str(), "name": str(), "frame": {Type: schema.Integer}, "camera_object_id": str(), "copy_from": str(),
-		"run_id": str(),
+		"id": str(), "name": str(),
+		"frame":            {Type: schema.Integer, Desc: "分镜所在帧号（0…100000）；add_shot 必填，允许同帧建多个分镜"},
+		"camera_object_id": {Type: schema.String, Desc: "分镜绑定的摄像机物件 ID；add_shot 必填，update_shot 改绑须有效"},
+		"run_id":           str(),
 	})
 }

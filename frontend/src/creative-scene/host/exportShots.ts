@@ -32,10 +32,10 @@ export class ExportSizeLimitError extends Error {
   }
 }
 
-/** By shot when markerIDs is given, else by camera at frame 0. */
-export type ExportPlan = { cameraObjectIDs: readonly string[]; markerIDs?: readonly string[]; passes: readonly ExportPass[]; transparentBackground?: boolean }
-/** marker: the shot it is of, in an export by shot. */
-export type ShotImage = { camera: string; marker?: string; label?: string; pass: ExportPass; blob: Blob }
+/** By shot when markerIDs is given, else by camera at plan.frame (default 0). */
+export type ExportPlan = { cameraObjectIDs: readonly string[]; markerIDs?: readonly string[]; frame?: number; passes: readonly ExportPass[]; transparentBackground?: boolean }
+/** marker: the shot it is of, in an export by shot; frame: evaluation frame for camera-mode export. */
+export type ShotImage = { camera: string; marker?: string; frame?: number; label?: string; pass: ExportPass; blob: Blob }
 /** hostError: the device cannot draw the chosen resolution; an assistant's job ends as host_error, not back in the queue. */
 export type RenderedShots = { ok: true; revision: string; effectiveTransparentBackground: boolean; images: ShotImage[] } | { ok: false; message: string; hostError?: true }
 export type Progress = {
@@ -101,8 +101,8 @@ export function shotSceneKey(scene: EvaluatedScene): string {
   return JSON.stringify({ environment: scene.environment, render, objects })
 }
 
-/** One picture's subject: a camera at frame 0, or a shot at its frame through its camera. */
-type Target = { id: string; label: string; camera: string; marker?: string; scene: EvaluatedScene; key: string; framing: Framing }
+/** One picture's subject: a camera at target frame, or a shot at its frame through its camera. */
+type Target = { id: string; label: string; camera: string; marker?: string; frame?: number; scene: EvaluatedScene; key: string; framing: Framing }
 
 /** The plan's targets, in its order; the reason when one cannot be drawn. */
 function targetsOf(doc: SceneDocument, plan: ExportPlan, longSide: number): Target[] | { error: string } {
@@ -118,6 +118,7 @@ function targetsOf(doc: SceneDocument, plan: ExportPlan, longSide: number): Targ
   }
   const markers = doc.scene.timeline?.markers ?? []
   const byObj = new Map(doc.scene.objects.map((o) => [o.id, o]))
+  const cameraFrame = plan.frame ?? 0
   const subjects = plan.markerIDs?.length
     ? plan.markerIDs.map((id) => {
         const m = markers.find((x) => x.id === id)
@@ -125,7 +126,8 @@ function targetsOf(doc: SceneDocument, plan: ExportPlan, longSide: number): Targ
       })
     : plan.cameraObjectIDs.map((id) => {
         const cam = byObj.get(id)
-        return { id, marker: undefined, camera: id, frame: 0, title: cam?.camera?.label || cam?.name || id }
+        const baseTitle = cam?.camera?.label || cam?.name || id
+        return { id, marker: undefined, camera: id, frame: cameraFrame, title: cameraFrame > 0 ? `${baseTitle} · 第 ${cameraFrame} 帧` : baseTitle }
       })
   const out: Target[] = []
   for (const s of subjects) {
@@ -134,7 +136,7 @@ function targetsOf(doc: SceneDocument, plan: ExportPlan, longSide: number): Targ
     const { scene, key } = at(s.frame)
     const framing = cameraFraming(scene, s.camera, longSide)
     if ('error' in framing) return { error: s.marker ? `「${s.title}」：${framing.error}` : framing.error }
-    out.push({ id: s.id, label: s.title, camera: s.camera, ...(s.marker ? { marker: s.marker } : {}), scene, key, framing })
+    out.push({ id: s.id, label: s.title, camera: s.camera, ...(s.marker ? { marker: s.marker } : { frame: s.frame }), scene, key, framing })
   }
   return out
 }
@@ -316,8 +318,14 @@ export async function renderShots(deps: RenderDeps, documentID: string, plan: Ex
     shooter.close()
   }
   emit({ stage: 'render', done: total, total, fraction: 0.8 })
-  const images = planned.flatMap(({ id, label, camera, marker }) =>
-    plan.passes.map((pass) => ({ camera, ...(marker ? { marker } : {}), label, pass, blob: drawn.get(key(id, pass))! })),
+  const images = planned.flatMap(({ id, label, camera, marker, frame }) =>
+    plan.passes.map((pass) => ({
+      camera,
+      ...(marker ? { marker } : frame !== undefined ? { frame } : {}),
+      label,
+      pass,
+      blob: drawn.get(key(id, pass))!,
+    })),
   )
   return { ok: true, revision: doc.revision, effectiveTransparentBackground, images }
 }
@@ -388,9 +396,14 @@ export async function uploadShots(upload: UploadFn, images: readonly ShotImage[]
 export function shotsOf(images: readonly ShotImage[], uploads: readonly Upload[]): ExportShots {
   const shots: ExportShots = []
   images.forEach((img, i) => {
-    let shot = img.marker ? shots.find((s) => s.marker_id === img.marker) : shots.find((s) => !s.marker_id && s.camera_object_id === img.camera)
+    const imgFrame = img.frame ?? 0
+    let shot = img.marker
+      ? shots.find((s) => s.marker_id === img.marker)
+      : shots.find((s) => !s.marker_id && s.camera_object_id === img.camera && (s.frame ?? 0) === imgFrame)
     if (!shot) {
-      shot = img.marker ? { marker_id: img.marker, images: [] } : { camera_object_id: img.camera, images: [] }
+      shot = img.marker
+        ? { marker_id: img.marker, images: [] }
+        : { camera_object_id: img.camera, ...(img.frame ? { frame: img.frame } : {}), images: [] }
       shots.push(shot)
     }
     shot.images.push({ pass: img.pass, upload_id: uploads[i].id })

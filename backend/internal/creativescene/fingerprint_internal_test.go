@@ -163,7 +163,7 @@ func TestRotationAnchorKeepsReloadedFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit := mustJSON([]float64{0, 1, 0, 0})
-	anchors, err := isolateShotKeys(originalKeys, base, spec, s.Timeline.Markers, target, edit)
+	anchors, err := isolateFrameKeys(originalKeys, base, spec, target, []int{protected, target}, edit)
 	if err != nil {
 		t.Fatal(err)
 	}

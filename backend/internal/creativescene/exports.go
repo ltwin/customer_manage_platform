@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -35,10 +36,11 @@ type ExportImage struct {
 }
 
 // ExportShot is one row: a shot (MarkerID), drawn at its frame through its
-// camera, or for a scene without shots a camera (CameraObjectID) at frame 0.
+// camera, or a camera (CameraObjectID) drawn at Frame (defaults to 0).
 type ExportShot struct {
 	MarkerID       string        `json:"marker_id,omitempty"`
 	CameraObjectID string        `json:"camera_object_id,omitempty"`
+	Frame          *int          `json:"frame,omitempty"`
 	Images         []ExportImage `json:"images"`
 }
 
@@ -64,6 +66,28 @@ func rejectNullKey(raw json.RawMessage, key string) error {
 		return invalid("字段 %s 不能为 null", key)
 	}
 	return nil
+}
+
+func rejectNullShotFrames(raw json.RawMessage) error {
+	var body struct {
+		Shots []json.RawMessage `json:"shots"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return nil
+	}
+	for _, s := range body.Shots {
+		if err := rejectNullKey(s, "frame"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 type ExportNode struct {
@@ -105,6 +129,12 @@ func validateShots(shots []ExportShot) error {
 			return invalid("镜头 %s 重复", id)
 		}
 		seen[id] = true
+		if s.MarkerID != "" && s.Frame != nil {
+			return invalid("按分镜导出（marker_id）时不能传 frame")
+		}
+		if s.Frame != nil && (*s.Frame < 0 || *s.Frame > maxFrame) {
+			return invalid("镜头 %s 的帧号须在 0…%d 之间", id, maxFrame)
+		}
 		if len(s.Images) == 0 || len(s.Images) > maxShotImages {
 			return invalid("镜头 %s 须有 1 到 %d 张图", id, maxShotImages)
 		}
@@ -132,6 +162,9 @@ func Export(ctx context.Context, scope store.AccountScope, c creativeops.Command
 				return err
 			}
 			if err := rejectNullKey(raw, "effective_transparent_background"); err != nil {
+				return err
+			}
+			if err := rejectNullShotFrames(raw); err != nil {
 				return err
 			}
 			if in.DocumentID == "" || in.CanvasID == "" || in.SceneNodeID == "" || in.SceneRevision < 1 {
@@ -247,6 +280,9 @@ func placeExportsInTx(ctx context.Context, tx store.TxAccountScope, in ExportInp
 		if name == "" {
 			name = "摄像机"
 		}
+		if s.MarkerID == "" && shot.frame > 0 {
+			name = fmt.Sprintf("%s · 第 %d 帧", name, shot.frame)
+		}
 		cameras = append(cameras, shot.camera)
 		lens := lensOf(shown, cam)
 		images := slices.Clone(s.Images)
@@ -312,10 +348,10 @@ type exportShot struct {
 	title  string
 }
 
-// resolveShot finds s in scene: a shot by its marker, a camera at frame 0.
+// resolveShot finds s in scene: a shot by its marker, or a camera at its frame (default 0).
 func resolveShot(scene Scene, s ExportShot, revision creativeops.Revision) (exportShot, error) {
 	if s.MarkerID == "" {
-		return exportShot{camera: s.CameraObjectID}, nil
+		return exportShot{frame: derefInt(s.Frame), camera: s.CameraObjectID}, nil
 	}
 	i := slices.IndexFunc(scene.Timeline.Markers, func(m Marker) bool { return m.ID == s.MarkerID })
 	if i < 0 {

@@ -76,9 +76,10 @@ func TestTimelineMarkers(t *testing.T) {
 		ops  []any
 		want string
 	}{
+		{"new marker with empty camera", []any{setMarkers(shotMarker(1, 0, cam), shotMarker(2, 10, cam), shotMarker(3, 20, ""))}, "必须绑定有效的摄像机"},
+		{"rebound marker with empty camera", []any{setMarkers(shotMarker(1, 0, ""), shotMarker(2, 10, cam))}, "必须绑定有效的摄像机"},
 		{"marker bound to a box", []any{setMarkers(shotMarker(1, 0, subject))}, "不是摄像机"},
 		{"marker bound to a missing camera", []any{setMarkers(shotMarker(1, 0, objectID(9)))}, "不存在"},
-		{"two markers on one frame", []any{setMarkers(shotMarker(1, 0, cam), shotMarker(2, 0, cam))}, "重复"},
 		{"empty set_timeline", []any{op{"op": "set_timeline", "timeline": op{}}}, "至少写一项"},
 		{"path outside the whitelist", []any{animate(subject, sets(keyAt("name", 0, "x")))}, "不能打关键帧"},
 		{"camera path on a box", []any{animate(subject, sets(keyAt("camera.focal_mm", 0, 50), keyAt("camera.focal_mm", 10, 50)))}, "只有摄像机"},
@@ -97,6 +98,43 @@ func TestTimelineMarkers(t *testing.T) {
 			}
 		})
 	}
+
+	// Same-frame multiple markers persist in stable write order, and a new camera
+	// + marker added in the same batch succeeds regardless of op order.
+	cam2 := objectID(3)
+	v = readScene(t, f.a, doc)
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline", "objects"), Operations: []any{
+		setMarkers(shotMarker(1, 24, cam), shotMarker(2, 24, cam2)),
+		op{"op": "add_objects", "objects": []any{camera(cam2, 3)}},
+	}})
+	v = readScene(t, f.a, doc)
+	if ms := v.Scene.Timeline.Markers; len(ms) != 2 || ms[0].ID != markerID(1) || ms[0].Frame != 24 || ms[1].ID != markerID(2) || ms[1].Frame != 24 || ms[1].CameraObjectID != cam2 {
+		t.Fatalf("same-frame markers = %+v, want [1@24/cam, 2@24/cam2]", ms)
+	}
+
+	// Deleting cam2 leaves marker 2 broken without blocking edits to marker 1.
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("objects", placement(cam2), content(cam2)), Operations: []any{
+		op{"op": "remove_objects", "object_ids": []any{cam2}},
+	}})
+	v = readScene(t, f.a, doc)
+	renamed1 := shotMarker(1, 24, cam)
+	renamed1["name"] = "全景"
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline"), Operations: []any{
+		setMarkers(renamed1, shotMarker(2, 24, cam2)),
+	}})
+	// Same-batch deleting a camera while renaming another marker also succeeds.
+	v = readScene(t, f.a, doc)
+	cam3 := objectID(4)
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("objects", "timeline"), Operations: []any{
+		op{"op": "add_objects", "objects": []any{camera(cam3, 4)}},
+		setMarkers(renamed1, shotMarker(2, 24, cam3)),
+	}})
+	v = readScene(t, f.a, doc)
+	renamed1["name"] = "全景改"
+	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("objects", "timeline", placement(cam3), content(cam3)), Operations: []any{
+		op{"op": "remove_objects", "object_ids": []any{cam3}},
+		setMarkers(renamed1, shotMarker(2, 24, cam3)),
+	}})
 }
 
 func publicMessage(err error) string {
@@ -533,114 +571,88 @@ func TestTimelineLightIntensityKeysConvertOnTypeSwitch(t *testing.T) {
 	}
 }
 
-func TestTimelineRejectsEmptyAndNullMarkerIDs(t *testing.T) {
+func TestTimelineRejectsRemovedMarkerID(t *testing.T) {
 	f := setup(t)
 	doc, _, subject := shotScene(t, f.a)
 	before := readScene(t, f.a, doc)
 	for _, command := range []struct {
-		name, unit, field string
-		key               op
-		build             func(op) op
+		name, unit string
+		key        op
+		build      func(op) op
 	}{
 		{
-			name: "update_objects", unit: placement(subject), field: "updates[0].animation.marker_id",
+			name: "update_objects", unit: placement(subject),
 			key: keyAt("transform.position", 10, []float64{2, 0, 0}), build: func(p op) op { return animate(subject, p) },
 		},
 		{
-			name: "set_environment", unit: "environment", field: "animation.marker_id",
+			name: "set_environment", unit: "environment",
 			key: keyAt(sunPath, 10, 45), build: func(p op) op { return animateScene("environment", p) },
 		},
 		{
-			name: "set_render", unit: "render", field: "animation.marker_id",
+			name: "set_render", unit: "render",
 			key: keyAt(evPath, 10, 2), build: func(p op) op { return animateScene("render", p) },
 		},
 	} {
 		for _, id := range []struct {
-			name, message string
-			value         any
+			name  string
+			value any
 		}{
-			{name: "empty string", message: "smk_", value: ""},
-			{name: "null", message: "不能为 null", value: nil},
+			{name: "valid marker id", value: markerID(2)},
+			{name: "empty string", value: ""},
+			{name: "null", value: nil},
 		} {
 			t.Run(command.name+"/"+id.name, func(t *testing.T) {
 				patch := sets(command.key)
 				patch["marker_id"] = id.value
 				_, err := send(t, f.a, batch{DocumentID: doc, Expected: before.expect(command.unit), Operations: []any{command.build(patch)}})
 				wantErr(t, err, creativeops.ErrValidation)
-				var field *creativeops.FieldError
-				if !errors.As(err, &field) || field.Path != command.field || !strings.Contains(field.PublicMessage(), id.message) {
-					t.Fatalf("error = %v, want validation at %s mentioning %q", err, command.field, id.message)
-				}
 				if got := readScene(t, f.a, doc).Revision; got != before.Revision {
-					t.Fatalf("invalid marker_id advanced revision from %v to %v", before.Revision, got)
+					t.Fatalf("removed marker_id advanced revision from %v to %v", before.Revision, got)
 				}
 			})
 		}
 	}
 }
 
-func TestTimelineMarkerReadDependency(t *testing.T) {
+func TestTimelineConcurrentMarkersAndKeys(t *testing.T) {
 	f := setup(t)
 	doc, cam, subject := shotScene(t, f.a)
 	const placementPath = "transform.position"
-	write := func(id string, frame int) op {
-		p := sets(keyAt(placementPath, frame, []float64{2, 0, 0}))
-		p["marker_id"] = id
-		return animate(subject, p)
-	}
 	tabA := readScene(t, f.a, doc)
-	_, err := send(t, f.a, batch{DocumentID: doc, Expected: tabA.expect(placement(subject)), Operations: []any{write(markerID(2), 10)}})
-	wantErr(t, err, creativeops.ErrValidation)
-	if msg := publicMessage(err); !strings.Contains(msg, "expected 缺少单元 timeline") {
-		t.Fatalf("missing timeline expectation: %s", msg)
-	}
+	// Tab B moves markers (changes timeline unit only).
 	moved := setMarkers(shotMarker(1, 0, cam), shotMarker(2, 40, cam))
 	mustSend(t, f.a, batch{DocumentID: doc, Expected: tabA.expect("timeline"), Operations: []any{moved}})
-	tabB := readScene(t, f.a, doc)
-	_, err = send(t, f.a, batch{DocumentID: doc, Expected: tabA.expect(placement(subject), "timeline"), Operations: []any{write(markerID(2), 10)}})
-	var conflict *creativedocument.ConflictError
-	if !errors.As(err, &conflict) || len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Unit != "timeline" {
-		t.Fatalf("stale shot edit = %v, want conflict only on timeline", err)
-	}
-
-	for _, tc := range []struct {
-		name, message string
-		ops           []any
-	}{
-		{name: "invalid marker ID", message: "smk_", ops: []any{write("smk_invalid", 40)}},
-		{name: "marker alone", message: "至少写一项", ops: []any{animate(subject, op{"marker_id": markerID(2)})}},
-		{name: "missing marker", message: "不存在", ops: []any{write(markerID(3), 40)}},
-		{name: "wrong frame", message: "须包含第 40 帧", ops: []any{write(markerID(2), 10)}},
-		{name: "timeline written in same batch", message: "不能与 set_timeline 同批", ops: []any{write(markerID(2), 40), moved}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := send(t, f.a, batch{DocumentID: doc, Expected: tabB.expect(placement(subject), "timeline"), Operations: tc.ops})
-			wantErr(t, err, creativeops.ErrValidation)
-			if msg := publicMessage(err); !strings.Contains(msg, tc.message) {
-				t.Fatalf("got %q, want %q", msg, tc.message)
-			}
-		})
-	}
-	if got := readScene(t, f.a, doc); got.Revision != tabB.Revision || len(got.object(t, subject).Animation) != 0 {
-		t.Fatalf("refused write changed the scene: %+v", got)
-	}
-	// This free-frame write still uses the revision observed before the move.
-	mustSend(t, f.a, batch{DocumentID: doc, Expected: tabA.expect(placement(subject), "timeline"), Operations: []any{
-		animate(subject, sets(keyAt(placementPath, 5, []float64{1, 0, 0}))),
+	// Tab A writes keyframes using its stale timeline revision without conflict.
+	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: tabA.expect(placement(subject), "render"), Operations: []any{
+		animate(subject, sets(keyAt(placementPath, 10, []float64{2, 0, 0}))),
+		animateScene("render", sets(keyAt("render.exposure_ev", 40, 1))),
 	}})
+	if !slices.Equal(res.ChangedUnits, []string{placement(subject), "render"}) || slices.Contains(res.ChangedUnits, "timeline") {
+		t.Fatalf("unexpected keyframe write receipt: %+v", res)
+	}
+	// Same batch can also update timeline and keyframes together.
 	latest := readScene(t, f.a, doc)
-	renderPatch := sets(keyAt("render.exposure_ev", 40, 1))
-	renderPatch["marker_id"] = markerID(2)
-	res := mustSend(t, f.a, batch{DocumentID: doc, Expected: latest.expect(placement(subject), "render", "timeline"), Operations: []any{
-		write(markerID(2), 40), animateScene("render", renderPatch),
+	res = mustSend(t, f.a, batch{DocumentID: doc, Expected: latest.expect("timeline", placement(subject)), Operations: []any{
+		setMarkers(shotMarker(1, 24, cam), shotMarker(2, 24, cam)),
+		animate(subject, sets(keyAt(placementPath, 24, []float64{5, 0, 0}))),
 	}})
-	if !slices.Equal(res.ChangedUnits, []string{placement(subject), "render"}) || slices.Contains(res.AnnotatedUnits, "timeline") ||
-		slices.Contains(res.RemovedUnits, "timeline") {
-		t.Fatalf("unexpected marker write receipt: %+v", res)
+	if !slices.Equal(res.ChangedUnits, []string{placement(subject), "timeline"}) {
+		t.Fatalf("combined timeline + keyframe receipt: %+v", res)
 	}
-	after := readScene(t, f.a, doc)
-	keys := after.object(t, subject).Animation[placementPath].Keys
-	if after.UnitRevs["timeline"] != tabB.UnitRevs["timeline"] || len(keys) != 2 || keys[0].Frame != 5 || keys[1].Frame != 40 {
-		t.Fatalf("expected unchanged timeline and keys at frames 5/40: revs %v, keys %+v", after.UnitRevs, keys)
+}
+
+func TestTimelineInvalidCameraReportsRequestIndex(t *testing.T) {
+	f := setup(t)
+	doc, cam, _ := shotScene(t, f.a)
+	before := readScene(t, f.a, doc)
+	missingCam := objectID(99)
+	// Submit unsorted markers: index 0 (frame 30) is valid, index 1 (frame 10) has missing camera.
+	_, err := send(t, f.a, batch{DocumentID: doc, Expected: before.expect("timeline"), Operations: []any{
+		setMarkers(shotMarker(1, 30, cam), shotMarker(2, 10, missingCam)),
+	}})
+	wantErr(t, err, creativeops.ErrValidation)
+	var field *creativeops.FieldError
+	if !errors.As(err, &field) || field.Op != 0 || field.Path != "timeline.markers[1].camera_object_id" {
+		t.Fatalf("field error = %+v (err=%v), want Op=0 Path=timeline.markers[1].camera_object_id", field, err)
 	}
 }

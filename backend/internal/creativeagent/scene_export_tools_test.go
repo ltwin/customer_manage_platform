@@ -307,27 +307,31 @@ func TestTheAssistantShootsByShot(t *testing.T) {
 	f.placeOnCanvas(doc)
 	cam, subject := "sobj_CAM000000000000000001", "sobj_SUB000000000000000001"
 	shots := []string{"smk_SHOT00000000000000001", "smk_SHOT00000000000000002", "smk_SHOT00000000000000003"}
-	edit := func(id, shot string, ops ...any) func(llmgateway.ProviderRequest) llmgateway.Result {
+	edit := func(id string, frame *int, preserve []int, ops ...any) func(llmgateway.ProviderRequest) llmgateway.Result {
 		return func(r llmgateway.ProviderRequest) llmgateway.Result {
 			args := map[string]any{"document_id": doc, "based_on_revision": 1, "operations": ops}
-			if shot != "" {
-				args["shot"] = shot
+			if frame != nil {
+				args["frame"] = *frame
+			}
+			if len(preserve) > 0 {
+				args["preserve_frames"] = preserve
 			}
 			return scriptedResult(r, sceneCall(id, editSceneTool, args))
 		}
 	}
+	frame10 := 10
 	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{
-		edit("a", "", map[string]any{"op": "add_objects", "objects": []any{
+		edit("a", nil, nil, map[string]any{"op": "add_objects", "objects": []any{
 			map[string]any{"id": cam, "kind": "camera", "name": "机位", "parent_id": nil, "order": 1, "visible": true, "locked": false,
 				"transform": map[string]any{"position": []float64{0, 1.5, 5}, "rotation": []float64{0, 0, 0, 1}, "scale": []float64{1, 1, 1}}, "camera": map[string]any{}},
 			map[string]any{"id": subject, "kind": "primitive", "name": "人物", "parent_id": nil, "order": 2, "visible": true, "locked": false,
 				"transform": map[string]any{"position": []float64{0, 0, 0}, "rotation": []float64{0, 0, 0, 1}, "scale": []float64{1, 1, 1}}, "primitive": map[string]any{"builtin": "box@1"}},
 		}}),
-		edit("b", "",
-			map[string]any{"op": "add_shot", "id": shots[0], "name": "回头", "camera_object_id": cam},
-			map[string]any{"op": "add_shot", "id": shots[1], "name": "前进", "camera_object_id": cam},
-			map[string]any{"op": "add_shot", "id": shots[2], "name": "拔剑", "camera_object_id": cam}),
-		edit("c", shots[1], map[string]any{"op": "update_objects", "updates": []any{
+		edit("b", nil, nil,
+			map[string]any{"op": "add_shot", "id": shots[0], "name": "回头", "frame": 0, "camera_object_id": cam},
+			map[string]any{"op": "add_shot", "id": shots[1], "name": "前进", "frame": 10, "camera_object_id": cam},
+			map[string]any{"op": "add_shot", "id": shots[2], "name": "拔剑", "frame": 20, "camera_object_id": cam}),
+		edit("c", &frame10, []int{0, 20}, map[string]any{"op": "update_objects", "updates": []any{
 			map[string]any{"object_id": subject, "transform": map[string]any{"position": []float64{0, 0, 2}, "rotation": []float64{0, 0, 0, 1}, "scale": []float64{1, 1, 1}}},
 			map[string]any{"object_id": cam, "camera": map[string]any{"focal_mm": 85}},
 		}}),
@@ -563,5 +567,65 @@ func TestExportShotsTransparentOverrideAndSetRenderChanges(t *testing.T) {
 	changes, err := creativescene.RunChanges(t.Context(), f.alice, doc, run2.ID)
 	if err != nil || len(changes.Entries) != 1 || changes.Entries[0].Name != "渲染设置" {
 		t.Fatalf("run2 changes = %+v, err=%v", changes, err)
+	}
+}
+
+func TestTheAssistantExportsCameraAtNonZeroFrame(t *testing.T) {
+	f, c, consent, doc := visualScene(t, true)
+	f.placeOnCanvas(doc)
+	cam, subject := "sobj_CAM000000000000000011", "sobj_SUB000000000000000011"
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, sceneCall("a", editSceneTool, map[string]any{
+				"document_id": doc, "based_on_revision": 1,
+				"operations": []any{map[string]any{"op": "add_objects", "objects": []any{
+					map[string]any{"id": cam, "kind": "camera", "name": "机位A", "parent_id": nil, "order": 1, "visible": true, "locked": false,
+						"transform": map[string]any{"position": []float64{0, 1.5, 5}, "rotation": []float64{0, 0, 0, 1}, "scale": []float64{1, 1, 1}}, "camera": map[string]any{}},
+					map[string]any{"id": subject, "kind": "primitive", "name": "人物", "parent_id": nil, "order": 2, "visible": true, "locked": false,
+						"transform": map[string]any{"position": []float64{0, 0, 0}, "rotation": []float64{0, 0, 0, 1}, "scale": []float64{1, 1, 1}}, "primitive": map[string]any{"builtin": "box@1"}},
+				}}},
+			}))
+		},
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, sceneCall("b", editSceneTool, map[string]any{
+				"document_id": doc, "based_on_revision": 1, "frame": 25, "preserve_frames": []int{0},
+				"operations": []any{map[string]any{"op": "update_objects", "updates": []any{
+					map[string]any{"object_id": subject, "transform": map[string]any{"position": []float64{3, 0, 0}}},
+				}}},
+			}))
+		},
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, sceneCall("c", exportShotsTool, map[string]any{
+				"document_id": doc, "camera_object_ids": []string{cam}, "frame": 25, "passes": []string{"clay"},
+			}))
+		},
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, llmgateway.ToolCall{ID: "d", Name: readCanvasTool, Arguments: json.RawMessage(`{"offset":0,"limit":50}`)})
+		},
+	}}
+	f.vendor.script = s.answer
+	creativecanvas.SetExportFreshness(creativescene.Freshness{})
+	t.Cleanup(func() { creativecanvas.SetExportFreshness(nil) })
+	run, err := f.startRun(f.alice, c.ID, consent.ID, InstructionSegment{Type: "text", Text: "导出第 25 帧"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resume(run.ID); got.State != RunWaitingClient {
+		t.Fatalf("after export_shots: %s %s", got.State, got.ErrorCode)
+	}
+	if resp := f.hostCompletes(); resp.State != creativescene.JobSucceeded {
+		t.Fatalf("export complete = %+v", resp)
+	}
+	if got := f.resume(run.ID); got.State != RunSucceeded {
+		t.Fatalf("finished = %s %s", got.State, got.ErrorCode)
+	}
+	var foundFrame any
+	for _, n := range lastTool(s.request(5))["nodes"].([]any) {
+		if src, ok := n.(map[string]any)["export_source"].(map[string]any); ok {
+			foundFrame = src["frame"]
+		}
+	}
+	if foundFrame != 25.0 {
+		t.Fatalf("export_source frame = %v, want 25", foundFrame)
 	}
 }

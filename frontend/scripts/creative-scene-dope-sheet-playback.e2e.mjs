@@ -8,7 +8,8 @@ import { chromium } from 'playwright'
 import { applyOps, applyPatch, contentKeys, contentUnit, placementKeys, sceneUnitChannels, unitChannels } from '../src/creative-scene/state/apply.ts'
 import { changedUnits } from '../src/creative-scene/state/intents.ts'
 import { evaluateAt } from '../src/creative-scene/timeline/evaluate.ts'
-import { moveShot, removeShot } from '../src/creative-scene/timeline/keys.ts'
+import { addShot, moveShot, removeShot } from '../src/creative-scene/timeline/keys.ts'
+import { adjacentKeyFrame } from '../src/creative-scene/timeline/dopeSheet.ts'
 import { completeSky } from '../src/creative-scene/world/physicalSky.ts'
 
 const base = process.env.CREATIVE_SCENE_URL || 'http://localhost:5179'
@@ -563,13 +564,10 @@ check('AC-1 channel filters, mute, batch edits, shot dragging, and range', async
     assert.deepEqual(ops(), [[10, 1]])
     await undo()
 
-    await command(page, server, () => movePointer(page, marker(page, '动作镜头'), 10, { drag: true }), 'linked marker drag')
+    await command(page, server, () => movePointer(page, marker(page, '动作镜头'), 10, { drag: true }), 'pure bookmark drag leaves keyframes untouched')
     assert.equal(server.scene.timeline.markers[1].frame, 30)
-    assert.deepEqual(ops(), [[10, 1], [30, 2]])
-    await clickOption(page, '分镜联动关键帧')
-    await command(page, server, () => movePointer(page, marker(page, '动作镜头'), 10, { drag: true }), 'unlinked marker drag')
-    assert.equal(server.scene.timeline.markers[1].frame, 40)
-    assert.deepEqual(ops(), [[10, 1], [30, 2]])
+    assert.deepEqual(server.commands.at(-1).ops.map((o) => o.op), ['set_timeline'])
+    assert.deepEqual(ops(), [[10, 1], [20, 2]])
     await marker(page, '动作镜头').click({ button: 'right' })
     await page.getByRole('menuitem', { name: '重命名分镜' }).click()
     const rename = page.getByRole('dialog', { name: '重命名分镜' }).getByRole('textbox', { name: '分镜名称' })
@@ -735,21 +733,21 @@ check('AC-2 exact export targets, partial 413 rollback, and failed-frame-only re
 
 const retype = (type, light = {}) => [{ op: 'update_objects', updates: [{ object_id: LAMP, light: { type, ...light } }] }]
 
-check('AC-2 remote shot moves and light retypes, review gate and detached confirmation', async (browser) => {
+check('AC-2 remote shot moves, light retypes, review gate, and shot deletion keep frame drafts intact', async (browser) => {
   const server = new MockServer(draftScene())
   await withHarness(browser, server, async (page) => {
     await goTo(page, 30)
     await change(await lightInput(page), 620)
     await goTo(page, 38)
     await remote(page, server, [...moveShot(server.scene, 'm2', 40), ...retype('area', { width: 2, height: 2 })])
-    await marker(page, '分镜二').click()
-    assert.equal(await frame(page), 40)
+    // Draft stays anchored on frame 30 (decoupled from shot m2 moving to 40) and converts intensity to area units.
+    await goTo(page, 30)
     assert.equal(await (await lightInput(page, '亮度（cd/m²）')).inputValue(), '155')
     await draftPill(page).click()
-    await command(page, server, () => page.getByRole('button', { name: '记录全部', exact: true }).click(), 'record migrated shot draft')
+    await command(page, server, () => page.getByRole('button', { name: '记录全部', exact: true }).click(), 'record converted frame-30 draft')
     const savedPatch = patches(server.commands.at(-1).ops)[0]
-    assert.equal(savedPatch.marker_id, 'm2')
-    assert.equal(savedPatch.set.find(({ frame }) => frame === 40).value, 155)
+    assert.equal('marker_id' in savedPatch, false)
+    assert.equal(savedPatch.set.find(({ frame }) => frame === 30).value, 155)
 
     await remote(page, server, retype('point'))
     await change(await lightInput(page), 620)
@@ -766,62 +764,167 @@ check('AC-2 remote shot moves and light retypes, review gate and detached confir
     await change(await lightInput(page, '强度'), 500)
     assert.equal(await keyed(page, intensity).getAttribute('data-key'), 'changed')
 
+    // Deleting a shot never detaches or blocks frame drafts.
     await remote(page, server, removeShot(server.scene, 'm2'))
     await marker(page, '分镜二').waitFor({ state: 'hidden' })
-    await draftPill(page).click()
-    await page.getByText('原分镜「分镜二」已删除', { exact: true }).waitFor()
-    await page.keyboard.press('Escape')
     exporting = await beginDraftExport(page)
-    const detached = exporting.ask.getByRole('checkbox', { name: /按自由帧记录/ })
-    assert.equal(await exporting.submit.isDisabled(), true)
-    await detached.check()
     assert.equal(await exporting.submit.isEnabled(), true)
     const sent = server.commands.length
     await exporting.submit.click()
     await completeExport(exporting.dialog, server, 1)
     assert.equal(server.commands.length, sent + 1)
     const free = patches(server.commands.at(-1).ops)[0]
-    assert.equal(free.marker_id, undefined)
-    assert.deepEqual(free.set.map(({ frame, path, value }) => [frame, path, value]), [[40, intensity, 500]])
+    assert.equal('marker_id' in free, false)
+    assert.deepEqual(free.set.map(({ frame, path, value }) => [frame, path, value]), [[30, intensity, 500]])
   })
 })
 
-for (const manualEdit of [false, true]) {
-  check(`AC-2 linked shot move 409 ${manualEdit ? 'protects an independent change' : 'retries equivalent writes'}`, async (browser) => {
-    const server = new MockServer(draftScene())
-    await withHarness(browser, server, async (page) => {
-      await goTo(page, 30)
-      await change(await lightInput(page), 620)
-      server.beforeCommand = () => {
-        server.beforeCommand = null
-        server.apply(moveShot(server.scene, 'm2', 40, true))
-        if (manualEdit) server.apply([{ op: 'update_objects', updates: [{ object_id: LAMP, light: { color: '#ffd299' } }] }])
-      }
-      await draftPill(page).click()
-      await page.getByRole('button', { name: '记录全部', exact: true }).click()
-      await waitFor(() => server.commands.length >= (manualEdit ? 1 : 2), '409 assessed against remote revisions')
-      await saved(page)
-      const [first, retry] = server.commands
-      assert.equal(first.status, 409)
-      assert.deepEqual(first.conflicts.map(({ unit }) => unit).sort(), [contentUnit(LAMP), 'timeline'].sort())
-      assert.equal(patches(first.ops)[0].set.find(({ frame }) => frame === 30).value, 620)
-      if (manualEdit) {
-        assert.equal(server.commands.length, 1)
-        await draftPill(page).waitFor()
-        assert.equal(server.object(LAMP).light.color, '#ffd299')
-        assert.equal(evaluateAt(server.scene, 40).objects.find((o) => o.id === LAMP).light.intensity, 300)
-        return
-      }
-      assert.equal(retry.status, 200)
-      for (const { unit } of first.conflicts) assert.equal(retry.expected[unit], '2')
-      const animation = patches(retry.ops)[0]
-      assert.equal(animation.marker_id, 'm2')
-      assert.equal(animation.set.find(({ frame }) => frame === 40).value, 620)
-      for (const at of [0, 60]) assert.equal(evaluateAt(server.scene, at).objects.find((o) => o.id === LAMP).light.intensity, 100)
-      assert.equal(await draftPill(page).isVisible(), false)
-    })
+check('AC-7 concurrent remote shot move never conflicts with keyframe save', async (browser) => {
+  const server = new MockServer(draftScene())
+  await withHarness(browser, server, async (page) => {
+    await goTo(page, 30)
+    await change(await lightInput(page), 620)
+    server.beforeCommand = () => {
+      server.beforeCommand = null
+      server.apply(moveShot(server.scene, 'm2', 40))
+    }
+    await draftPill(page).click()
+    await page.getByRole('button', { name: '记录全部', exact: true }).click()
+    await waitFor(() => server.commands.length >= 1, 'keyframe command completes without conflict')
+    await saved(page)
+    assert.equal(server.commands.length, 1)
+    assert.equal(server.commands[0].status, 200)
+    assert.equal(server.commands[0].expected.timeline, undefined)
+    assert.equal(evaluateAt(server.scene, 30).objects.find((o) => o.id === LAMP).light.intensity, 620)
+    assert.equal(await draftPill(page).isVisible(), false)
   })
-}
+})
+
+check('AC-1/3/4/5/7 decoupling: 0-shot autoKey, camera guards, same-frame aggregate popover, dual export, markers 409', async (browser) => {
+  const server = new MockServer(defaultScene([cube()], []))
+  await withHarness(browser, server, async (page) => {
+    // AC-1: 0-shot autoKey writes keyframe directly at frame 12 without mutating base.
+    await goTo(page, 12)
+    await select(page, '主体')
+    await tab(page, '物件属性')
+    await page.getByLabel('自动关键帧').check()
+    await command(page, server, () => change(axis(page, position), 5), '0-shot autoKey writes frame 12')
+    assert.deepEqual(server.object(BOX).transform.position, [0, 0, 0])
+    assert.deepEqual(positions(server), [[12, 5]])
+
+    // AC-1: 0-shot draft survives frame switch and toolbar 插入关键帧 records it.
+    await page.getByLabel('自动关键帧').uncheck()
+    await change(axis(page, position), 8)
+    await draftPill(page).filter({ hasText: /未记录：1 帧 · 1 项/ }).waitFor()
+    await goTo(page, 24)
+    await goTo(page, 12)
+    assert.equal(await axis(page, position).inputValue(), '8')
+    await command(page, server, () => bar(page).getByRole('button', { name: '插入关键帧', exact: true }).click(), 'toolbar insert key')
+    assert.deepEqual(positions(server), [[12, 8]])
+
+    // AC-3: creating a shot with 0 cameras refuses with warning-level status notice + beacon and sends no command.
+    const parseRGB = (css) => {
+      const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css ?? '')
+      return m ? [+m[1], +m[2], +m[3]] : null
+    }
+    const sentBefore = server.commands.length
+    const addShotBtn = bar(page).getByRole('button', { name: '新建分镜', exact: true })
+    await addShotBtn.click()
+    await page.locator('.cc-scene-hint[data-notice-level="warning"]').filter({ hasText: '场景里还没有摄像机，请先添加摄像机再创建分镜' }).waitFor()
+    assert.equal(await page.locator('.cc-scene-status').getAttribute('data-notice-level'), 'warning')
+    assert.equal(await page.locator('.cc-scene-status-beacon.is-warning').isVisible(), true)
+    const warnColor = parseRGB(await page.locator('.cc-scene-notice-pill.is-warning').evaluate((el) => getComputedStyle(el).color))
+    assert.ok(warnColor && warnColor[0] >= 230 && warnColor[1] >= 190 && warnColor[2] <= 130, `warning pill should be vivid yellow, got ${JSON.stringify(warnColor)}`)
+    // Re-clicking immediately while the same warning is visible keeps warning active & retriggers refused button feedback.
+    await addShotBtn.click()
+    assert.equal(await page.locator('.cc-scene-status').getAttribute('data-notice-level'), 'warning')
+    assert.ok(['a', 'b'].includes(await addShotBtn.getAttribute('data-refused') ?? ''), 'add-shot button should show local refusal feedback')
+    assert.equal(server.commands.length, sentBefore)
+
+    // Add 2 cameras remotely, then create 2 shots on the SAME current frame (12).
+    await remote(page, server, [{
+      op: 'add_objects',
+      objects: [camera('cam-a', '机位甲', 0, 35), camera('cam-b', '机位乙', 0.5, 85)],
+    }])
+    await command(page, server, () => bar(page).getByRole('button', { name: '新建分镜', exact: true }).click(), 'shot 1 at frame 12')
+    await command(page, server, () => bar(page).getByRole('button', { name: '新建分镜', exact: true }).click(), 'shot 2 at frame 12')
+    assert.deepEqual(server.scene.timeline.markers.map((m) => m.frame), [12, 12])
+    assert.deepEqual(positions(server), [[12, 8]], 'shot creation has zero keyframe side effects')
+
+    // AC-4: single-row ruler aggregate bookmark (+1) with zero vertical overflow.
+    const groupBtn = page.locator('.cc-scene-timeline-shot.is-group[data-group-frame="12"][data-group-count="2"]')
+    await groupBtn.waitFor()
+    assert.match(await groupBtn.textContent(), /\+1/)
+    const rowBox = await page.locator('.cc-dope-shot-row').boundingBox()
+    const btnBox = await groupBtn.boundingBox()
+    assert.ok(rowBox && btnBox)
+    assert.ok(rowBox.height <= 27, `single-row ruler height ${rowBox.height}px <= 27px`)
+    assert.ok(btnBox.y >= rowBox.y - 1 && btnBox.y + btnBox.height <= rowBox.y + rowBox.height + 1, 'aggregate bookmark stays within single row')
+
+    // Open in-place shotGroup popover: rebind shot 2 to 机位乙, rename to 特写, add 3rd shot, move 3rd shot inline to frame 30.
+    await groupBtn.click()
+    const popover = page.getByRole('dialog', { name: '第 12 帧分镜', exact: true })
+    await popover.waitFor()
+    const row2 = popover.locator('.cc-shot-group-row').nth(1)
+    await command(page, server, async () => {
+      await row2.getByRole('combobox', { name: '分镜摄像机' }).click()
+      await page.getByRole('option', { name: '机位乙' }).click()
+    }, 'rebind shot 2 in popover')
+    await command(page, server, () => change(row2.getByRole('textbox', { name: '分镜名称' }), '特写'), 'rename shot 2 in popover')
+    await row2.locator('.cc-shot-group-select').click()
+    await waitFor(async () => /机位乙/.test((await page.locator('.cc-scene-camframe').textContent().catch(() => '')) ?? ''), 'switched to cam-b')
+
+    await command(page, server, () => popover.getByRole('button', { name: '在此帧新建分镜', exact: true }).click(), 'add 3rd shot in popover')
+    assert.equal(server.scene.timeline.markers.length, 3)
+    const row3 = popover.locator('.cc-shot-group-row').nth(2)
+    await command(page, server, () => change(row3.getByRole('spinbutton', { name: /帧号/ }), 30), 'move 3rd shot inline to 30')
+    assert.deepEqual(server.scene.timeline.markers.map((m) => m.frame), [12, 12, 30])
+    await popover.getByRole('button', { name: '关闭分镜浮层' }).click()
+    await popover.waitFor({ state: 'hidden' })
+
+    // AC-3: deleting 机位乙 notifies exact affected shot count (2: 特写@12 + 分镜3@30) and blocks viewing broken shot 特写.
+    assert.equal(server.scene.timeline.markers.filter((m) => m.camera_object_id === 'cam-b').length, 2)
+    await select(page, '机位乙')
+    await editor(page).focus()
+    await command(page, server, () => page.keyboard.press('Delete'), 'delete camera B')
+    await page.locator('.cc-scene-hint[data-notice-level="warning"]').filter({ hasText: '已删除摄像机，有 2 个分镜需重新绑定机位' }).waitFor()
+    await groupBtn.click()
+    await popover.waitFor()
+    await popover.locator('.cc-shot-group-row').nth(1).locator('.cc-shot-group-select').click()
+    await page.locator('.cc-scene-hint[data-notice-level="error"]').filter({ hasText: '该分镜绑定的摄像机已删除或未绑定，请先换绑机位' }).waitFor()
+    assert.equal(await page.locator('.cc-scene-status').getAttribute('data-notice-level'), 'error')
+    const errColor = parseRGB(await page.locator('.cc-scene-notice-pill.is-error').evaluate((el) => getComputedStyle(el).color))
+    assert.ok(errColor && errColor[0] >= 230 && errColor[1] <= 170 && errColor[2] <= 160, `error pill should be vivid red, got ${JSON.stringify(errColor)}`)
+    assert.equal(await page.locator('.cc-scene-camframe').isVisible(), false, 'stale camera view cleared')
+    await popover.getByRole('button', { name: '关闭分镜浮层' }).click()
+
+    // AC-5: ExportDialog shows broken shot disabled without blocking valid shots, and supports currentFrame mode with frame=12.
+    await editor(page).getByRole('button', { name: '导出', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '导出分镜', exact: true })
+    await dialog.waitFor()
+    assert.equal(await dialog.getByText('机位已删，需换绑').count(), 2)
+    const currentFrameTab = dialog.getByRole('tab', { name: '当前帧（第 12 帧）', exact: true })
+    await currentFrameTab.click()
+    await dialog.getByLabel('线稿').uncheck()
+    await dialog.getByRole('button', { name: '导出', exact: true }).click()
+    await completeExport(dialog, server, 1)
+    assert.deepEqual(server.exports.at(-1).shots.map((s) => [s.camera_object_id, s.frame]), [['cam-a', 12]])
+
+    // AC-7: 409 conflict on set_timeline markers reloads latest shots and hides reapply button.
+    const remoteShot = shot('m_remote', '远端镜头', 45, 'cam-a')
+    server.beforeCommand = () => {
+      server.beforeCommand = null
+      server.apply(addShot(server.scene, remoteShot))
+    }
+    await bar(page).getByRole('button', { name: '新建分镜', exact: true }).click()
+    const conflict = page.locator('.cc-scene-conflicts')
+    await conflict.waitFor()
+    assert.match(await conflict.textContent(), /分镜列表刚被其他人修改/)
+    assert.equal(await conflict.getByRole('button', { name: '重新应用我的修改' }).count(), 0)
+    await marker(page, '远端镜头').waitFor()
+    await conflict.getByRole('button', { name: '放弃', exact: true }).click()
+  })
+})
 
 async function importXbot(page) {
   const original = readFileSync(new URL('./fixtures/rig/characters/Xbot.glb', import.meta.url))
@@ -1210,10 +1313,10 @@ check('AC-4 modal/native Space, layered Escape, gestures, and responsive transpo
     await compact.getByRole('button', { name: '开始播放' }).waitFor()
     const compactFrame = compact.locator('span').last()
     const at = Number((await compactFrame.textContent()).match(/\d+/)?.[0])
-    const next = server.scene.timeline.markers.find((m) => m.frame > at)
-    assert.ok(next)
-    await compact.getByRole('button', { name: '下一分镜' }).click()
-    assert.equal(await compactFrame.textContent(), `第 ${next.frame} 帧`)
+    const next = adjacentKeyFrame(server.scene, at, 1)
+    assert.ok(next !== null)
+    await compact.getByRole('button', { name: '下一关键帧' }).click()
+    assert.equal(await compactFrame.textContent(), `第 ${next} 帧`)
     assert.equal(server.commands.length, 2, 'only the modal move and shot creation save')
   })
 })

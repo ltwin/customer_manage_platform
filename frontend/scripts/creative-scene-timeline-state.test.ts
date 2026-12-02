@@ -25,9 +25,8 @@ import {
   type Clock,
   type Transport,
 } from "../src/creative-scene/state/sync.ts";
-import { SCENE_TARGET } from "../src/creative-scene/timeline/channels.ts";
 import { evaluateAt } from "../src/creative-scene/timeline/evaluate.ts";
-import { insertKeys, moveShot, onlyInShot, onlyInShotEdit, removeShot, routeEdit } from "../src/creative-scene/timeline/keys.ts";
+import { addShot, moveShot, removeShot, routeEdit } from "../src/creative-scene/timeline/keys.ts";
 import { UndoStack } from "../src/creative-scene/state/undo.ts";
 
 // The state layer with a timeline (scene-timeline-shots task 3.2): keys go
@@ -369,27 +368,18 @@ test("timeline range is set or cleared independently of fps and markers", () => 
 });
 
 for (const [op, path] of [["set_environment", sun], ["set_render", ev]] as const) {
-  test(`${op}: clear and delete stay ordered, compatible shot writes fold with their original baseline`, () => {
+  test(`${op}: clear and delete stay ordered, animation writes fold and never expect timeline`, () => {
     const s = sceneState([camera()], shots);
-    const markerID = shots[1].id;
-    const a = { ...intent([{ op, animation: { marker_id: markerID, set: [{ path, frame: 10, value: 1 }] } }], "field"),
-      expected: { timeline: "5" },
-      shotEdit: { markerID, kind: "key" as const, entries: [{ id: SCENE_TARGET, path, before: 0, value: 1 }] },
-    };
-    const b = { ...intent([{ op, animation: { marker_id: markerID, set: [
+    const a = intent([{ op, animation: { set: [{ path, frame: 10, value: 1 }] } }], "field");
+    const b = intent([{ op, animation: { set: [
       { path, frame: 0, value: 0 }, { path, frame: 10, value: 2, interp: "ease_out" },
-    ] } }], "field"),
-      expected: { timeline: "6" },
-      shotEdit: { markerID, kind: "key" as const, entries: [{ id: SCENE_TARGET, path, before: 1, value: 2 }] },
-    };
+    ] } }], "field");
     const { queue } = enqueue([a], b);
     assert.equal(queue.length, 1);
-    assert.equal(queue[0].expected.timeline, "5");
-    assert.deepEqual(queue[0].shotEdit?.entries, [{ id: SCENE_TARGET, path, before: 0, value: 2 }]);
     assert.deepEqual(queue[0].ops, b.ops);
     const unit = op === "set_environment" ? "environment" : "render";
     assert.deepEqual(touchedUnits(a.ops[0], s), [unit]);
-    assert.deepEqual(expectedUnits(a.ops[0], s), [unit, "timeline"]);
+    assert.deepEqual(expectedUnits(a.ops[0], s), [unit]);
     assert.deepEqual(changedUnits(a, s), [unit]);
 
     const free = intent([{ op, animation: { set: [{ path, frame: 10, value: 2 }] } }], "field");
@@ -399,9 +389,6 @@ for (const [op, path] of [["set_environment", sun], ["set_render", ev]] as const
       assert.equal(ordered.length, 2);
       assert.equal(project(s, ordered).scene.animation?.[path], undefined);
     }
-    const otherMarker = intent([{ op, animation: { marker_id: shots[0].id, set: [{ path, frame: 0, value: 1 }] } }], "field");
-    assert.equal(enqueue([a], otherMarker).queue.length, 2);
-    assert.equal(enqueue([a], free).queue.length, 2);
   });
 }
 
@@ -427,7 +414,6 @@ type Command = { expected: Record<string, string | null>; operations: WireOp[] }
 const lightID = id(2);
 const lightUnit = `object:${lightID}:content`;
 const threeShots = [marker(1, 0), marker(2, 30), marker(3, 60)];
-const turnLight: WireOp = { op: "update_objects", updates: [{ object_id: lightID, light: { intensity: 7 } }] };
 const tick = () => new Promise((r) => setImmediate(r));
 
 async function sharedTabs() {
@@ -487,21 +473,18 @@ async function sharedTabs() {
   };
 }
 
-const isolation = (session: SceneSession, frame = 30) => {
+const keyLight = (session: SceneSession, frame = 30, intensity = 7) => {
   const scene = session.state.view!.scene;
-  const result = routeEdit(scene, [turnLight], { frame, autoKey: true, unkeyed: {}, baseline: {} });
-  return session.edit(result.ops, "调整轮廓灯强度", { shotEdit: result.shotEdit });
+  const result = routeEdit(scene, [{ op: "update_objects", updates: [{ object_id: lightID, light: { intensity } }] }], {
+    frame, autoKey: true, unkeyed: {}, baseline: {},
+  });
+  return session.edit(result.ops, "调整轮廓灯强度");
 };
 const lightPatch = (command: Command) => {
   const op = command.operations[0];
   assert.equal(op.op, "update_objects");
   if (op.op === "update_objects") return op.updates[0].animation;
 };
-const readIntensity = (doc: SceneDocument, frames: number[]) => frames.map((f) => evaluateAt(doc.scene, f).objects[0].light?.intensity);
-
-const ambientIntensity = "environment.ambient.intensity";
-const readAmbient = (state: SceneState, frames: number[]) =>
-  frames.map((frame) => evaluateAt(state.scene, frame).environment.ambient.intensity);
 
 function changeAmbient(session: SceneSession, intensity: number, color?: string): WireOp {
   const environment = session.state.view!.scene.environment;
@@ -511,259 +494,245 @@ function changeAmbient(session: SceneSession, intensity: number, color?: string)
   };
 }
 
-async function keyAmbientAfterBaseEdit(tabs: Awaited<ReturnType<typeof sharedTabs>>) {
-  const { a } = tabs;
-  const t = { frame: 30, autoKey: false, baseline: {}, unkeyed: {} };
-  const off = routeEdit(a.state.view!.scene, [changeAmbient(a, 7)], t);
-  a.edit(off.ops, "调整环境光");
-  tabs.release();
-  await tick();
-  assert.equal(tabs.snapshot().scene.environment.ambient.intensity, 7);
+test("AC-7: animation keyframe writes never depend on timeline and never 409 against concurrent shot moves or deletes", async () => {
+  for (const opKind of ["move", "remove"] as const) {
+    const tabs = await sharedTabs();
+    const { a, b } = tabs;
+    keyLight(a, 30, 7);
+    assert.equal(tabs.commandsA[0].expected.timeline, undefined);
+    assert.deepEqual(lightPatch(tabs.commandsA[0])?.set?.map((k) => [k.frame, k.value]), [[30, 7]]);
+    const shotOps = opKind === "move"
+      ? moveShot(b.state.view!.scene, threeShots[1].id, 40)
+      : removeShot(b.state.view!.scene, threeShots[1].id);
+    b.edit(shotOps, opKind === "move" ? "挪动分镜" : "删除分镜");
+    tabs.release();
+    await tick();
+    assert.deepEqual(tabs.conflicts, []);
+    assert.equal(tabs.commandsA.length, 1);
+    assert.deepEqual(tabs.receiptsA[0].changed_units, [lightUnit]);
+    assert.equal(evaluateAt(tabs.snapshot().scene, 30).objects[0].light?.intensity, 7);
+    assert.equal(tabs.snapshot().unit_revs.timeline, "6");
+  }
+});
 
-  const keyed = insertKeys(a.state.view!.scene, [SCENE_TARGET], {
-    ...t, baseline: off.baseline,
-  }, [ambientIntensity]);
-  const [op] = keyed.ops;
-  assert.ok(op.op === "set_environment" && op.environment);
-  assert.equal(op.environment.ambient.intensity, 2);
-  return keyed;
-}
-
-test("manual reapply protects shots with the latest ambient base, including a subsequent timeline retry", async () => {
+test("same-unit animation conflict still supports explicit manual reapply", async () => {
   const tabs = await sharedTabs();
   const { a, b } = tabs;
   const routed = routeEdit(a.state.view!.scene, [changeAmbient(a, 7)], {
     frame: 30, autoKey: true, unkeyed: {}, baseline: {},
   });
-  a.edit(routed.ops, "调整当前分镜环境光", { shotEdit: routed.shotEdit });
+  a.edit(routed.ops, "调整环境光关键帧");
   b.edit([changeAmbient(b, 4)], "调整全局环境光");
   tabs.release();
   await tick();
   assert.deepEqual(tabs.conflicts, [["environment"]]);
   const conflict = a.state.conflicts[0];
   assert.equal(conflict?.kind, "conflict");
-
-  tabs.onCheckA((attempt) => {
-    if (attempt === 2) b.edit(moveShot(b.state.view!.scene, threeShots[1].id, 40), "挪动分镜");
-  });
-  a.reapply(conflict.id);
-  assert.deepEqual(readAmbient(a.state.view!, [0, 30, 60]), [4, 7, 4]);
-  await tick();
-  assert.deepEqual(tabs.conflicts, [["environment"], ["timeline"]]);
-  assert.equal(tabs.commandsA.length, 3);
-  assert.deepEqual(readAmbient(tabs.snapshot(), [0, 40, 60]), [4, 7, 4]);
-});
-
-test("manual reapply of I drops stale environment restoration and keeps the latest ambient color", async () => {
-  const tabs = await sharedTabs();
-  const { a, b } = tabs;
-  const keyed = await keyAmbientAfterBaseEdit(tabs);
-  tabs.onCheckA((attempt) => {
-    if (attempt === 2) b.edit([changeAmbient(b, 4, "#ff0000")], "调整全局环境光和颜色");
-  });
-  await b.start();
-  a.edit(keyed.ops, "记录环境光关键帧", { shotEdit: keyed.shotEdit });
-  await tick();
-  assert.deepEqual(tabs.conflicts, [["environment"]]);
-  const conflict = a.state.conflicts[0];
-  assert.equal(conflict?.kind, "conflict");
   a.reapply(conflict.id);
   await tick();
-  const saved = tabs.snapshot();
-  const [op] = tabs.commandsA[2].operations;
-  assert.ok(op.op === "set_environment");
-  assert.equal(op.environment, undefined);
-  assert.deepEqual(saved.scene.environment.ambient, { color: "#ff0000", intensity: 4 });
-  assert.deepEqual(readAmbient(saved, [0, 30, 60]), [4, 7, 4]);
+  assert.equal(tabs.commandsA.length, 2);
+  assert.equal(tabs.snapshot().scene.environment.ambient.intensity, 4);
+  assert.equal(evaluateAt(tabs.snapshot().scene, 30).environment.ambient.intensity, 7);
 });
 
-test("automatic timeline retry of I still restores the original ambient baseline", async () => {
+test("AC-7: 409 on set_timeline markers surfaces as invalid, loads latest markers, and blocks reapply overwrite", async () => {
   const tabs = await sharedTabs();
   const { a, b } = tabs;
-  const keyed = await keyAmbientAfterBaseEdit(tabs);
-  tabs.onCheckA((attempt) => {
-    if (attempt === 2) b.edit(moveShot(b.state.view!.scene, threeShots[1].id, 40), "挪动分镜");
-  });
-  a.edit(keyed.ops, "记录环境光关键帧", { shotEdit: keyed.shotEdit });
-  await tick();
-  assert.deepEqual(tabs.conflicts, [["timeline"]]);
-  assert.deepEqual(a.state.conflicts, []);
-  const saved = tabs.snapshot();
-  assert.equal(saved.scene.environment.ambient.intensity, 2);
-  assert.deepEqual(readAmbient(saved, [0, 40, 60]), [2, 7, 2]);
-});
-
-test("reapplying I strips changed render and object baselines and keeps unrelated fields", async () => {
-  const tabs = await sharedTabs();
-  const { a, b } = tabs;
-  const t = { frame: 30, autoKey: false, baseline: {}, unkeyed: {} };
-  const off = routeEdit(a.state.view!.scene, [
-    { op: "update_objects", updates: [{ object_id: lightID, light: { intensity: 7 }, transform: { ...identity, position: [1, 0, 0] } }] },
-    { op: "set_render", render: { exposure_ev: 3 } },
-  ], t);
-  a.edit(off.ops, "调整灯光和曝光");
-  tabs.release();
-  await tick();
-  await b.start();
-  const keyed = insertKeys(a.state.view!.scene, [lightID, SCENE_TARGET], {
-    ...t, baseline: off.baseline,
-  });
-  const ops = keyed.ops.map((op): WireOp => {
-    if (op.op === "set_render") return { ...op, render: { ...op.render, transparent_background: true } };
-    if (op.op === "update_objects") return {
-      ...op, updates: op.updates.map((u) => ({ ...u, light: { ...u.light, cast_shadow: true } })),
-    };
-    return op;
-  });
-  tabs.onCheckA((attempt) => {
-    if (attempt === 2) b.edit([
-      { op: "set_render", render: { exposure_ev: 1 } },
-      { op: "update_objects", updates: [{
-        object_id: lightID, light: { intensity: 4 },
-        transform: { ...b.state.view!.scene.objects[0].transform, scale: [2, 2, 2] },
-      }] },
-    ], "调整全局灯光和曝光");
-  });
-  a.edit(ops, "记录灯光和曝光关键帧", { shotEdit: keyed.shotEdit });
-  await tick();
-  const conflict = a.state.conflicts[0];
-  assert.equal(conflict?.kind, "conflict");
-  a.reapply(conflict.id);
-  await tick();
-  const saved = tabs.snapshot();
-  assert.equal(saved.scene.render.exposure_ev, 1);
-  assert.equal(saved.scene.render.transparent_background, true);
-  assert.deepEqual([0, 30, 60].map((frame) => evaluateAt(saved.scene, frame).render.exposure_ev), [1, 3, 1]);
-  assert.equal(saved.scene.objects[0].light?.intensity, 4);
-  assert.equal(saved.scene.objects[0].light?.cast_shadow, true);
-  assert.deepEqual(readIntensity(saved, [0, 30, 60]), [4, 7, 4]);
-  assert.deepEqual(saved.scene.objects[0].transform.scale, [2, 2, 2]);
-});
-
-test("a timeline-only 409 rebuilds shot isolation at the moved marker and leaves timeline at rev 6", async () => {
-  const tabs = await sharedTabs();
-  const { a, b, commandsA, receiptsA } = tabs;
-  isolation(a);
-  assert.equal(commandsA[0].expected.timeline, "5");
-  assert.equal(lightPatch(commandsA[0])?.marker_id, threeShots[1].id);
-  assert.deepEqual(lightPatch(commandsA[0])?.set?.map((k) => k.frame), [0, 30, 60]);
-  b.edit(moveShot(b.state.view!.scene, threeShots[1].id, 40), "挪动分镜");
+  const shotA = marker(4, 15, cam);
+  const shotB = marker(5, 45, cam);
+  a.edit(addShot(a.state.view!.scene, shotA), "新建分镜 A");
+  b.edit(addShot(b.state.view!.scene, shotB), "新建分镜 B");
   assert.equal(tabs.snapshot().revision, "6");
   tabs.release();
   await tick();
   assert.deepEqual(tabs.conflicts, [["timeline"]]);
-  assert.equal(commandsA.length, 2);
-  assert.equal(commandsA[1].expected.timeline, "6");
-  assert.equal(lightPatch(commandsA[1])?.marker_id, threeShots[1].id);
-  assert.deepEqual(lightPatch(commandsA[1])?.set?.map((k) => k.frame), [0, 40, 60]);
-  assert.deepEqual(receiptsA[0].changed_units, [lightUnit]);
-  assert.equal(tabs.snapshot().unit_revs.timeline, "6");
-  assert.equal(a.state.base?.unit_revs.timeline, "6");
-  assert.deepEqual(readIntensity(tabs.snapshot(), [0, 40, 60]), [2, 7, 2]);
+  assert.equal(tabs.commandsA.length, 1);
+  const conflict = a.state.conflicts[0];
+  assert.equal(conflict?.kind, "invalid");
+  assert.match(conflict?.message ?? "", /分镜列表刚被其他人修改/);
+  // Latest server markers from Tab B are visible in Tab A; shot A was not blindly overwritten onto server.
+  assert.equal(a.state.view?.scene.timeline.markers.some((m) => m.id === shotB.id), true);
+  assert.equal(a.state.view?.scene.timeline.markers.some((m) => m.id === shotA.id), false);
+  // Attempting reapply on a markers conflict is a hard no-op.
+  a.reapply(conflict.id);
+  await tick();
+  assert.equal(tabs.commandsA.length, 1);
+  assert.equal(tabs.snapshot().scene.timeline.markers.some((m) => m.id === shotB.id), true);
+  assert.equal(tabs.snapshot().scene.timeline.markers.some((m) => m.id === shotA.id), false);
 });
 
-test("a deleted shot rejects isolation and manual reapply cannot write the stale frame", async () => {
+test("non-marker set_timeline (fps/range) keeps normal conflict reapply semantics", async () => {
   const tabs = await sharedTabs();
   const { a, b } = tabs;
-  isolation(a);
-  b.edit(removeShot(b.state.view!.scene, threeShots[1].id), "删除分镜");
+  a.edit([{ op: "set_timeline", timeline: { range: { start: 10, end: 50 } } }], "设置区间");
+  b.edit([{ op: "set_timeline", timeline: { fps: 30 } }], "修改帧率");
   tabs.release();
   await tick();
   assert.deepEqual(tabs.conflicts, [["timeline"]]);
-  assert.equal(tabs.commandsA.length, 1);
-  assert.equal(a.state.conflicts[0]?.kind, "conflict");
-  assert.match(a.state.conflicts[0].message, /分镜刚被其他人修改/);
-  assert.equal(tabs.snapshot().scene.objects[0].animation, undefined);
-  a.reapply(a.state.conflicts[0].id);
-  assert.equal(tabs.commandsA.length, 1);
-});
-
-test("a property changed after the timeline conflict blocks the retry", async () => {
-  const tabs = await sharedTabs();
-  const { a, b } = tabs;
-  isolation(a);
-  b.edit(moveShot(b.state.view!.scene, threeShots[1].id, 40), "挪动分镜");
+  const conflict = a.state.conflicts[0];
+  assert.equal(conflict?.kind, "conflict");
+  a.reapply(conflict.id);
   await tick();
-  tabs.onReadA(() => {
-    tabs.onReadA(() => {});
-    b.edit([{ op: "update_objects", updates: [{ object_id: lightID, light: { intensity: 4 } }] }], "调灯强");
-  });
-  tabs.release();
-  await tick();
-  assert.deepEqual(tabs.conflicts, [["timeline"]]);
-  assert.equal(tabs.commandsA.length, 1);
-  assert.equal(a.state.conflicts[0]?.kind, "conflict");
-  assert.match(a.state.conflicts[0].message, /轮廓灯/);
-  assert.deepEqual(readIntensity(tabs.snapshot(), [0, 40, 60]), [4, 4, 4]);
-});
-
-test("a second timeline-only 409 surfaces a conflict without another retry", async () => {
-  const tabs = await sharedTabs();
-  const { a, b } = tabs;
-  isolation(a);
-  b.edit(moveShot(b.state.view!.scene, threeShots[1].id, 40), "挪动分镜");
-  await tick();
-  tabs.onCheckA((attempt) => {
-    if (attempt === 2)
-      b.edit(moveShot(b.state.view!.scene, threeShots[1].id, 45), "再次挪动分镜");
-  });
-  tabs.release();
-  await tick();
-  assert.deepEqual(tabs.conflicts, [["timeline"], ["timeline"]]);
   assert.equal(tabs.commandsA.length, 2);
-  assert.equal(a.state.conflicts[0]?.kind, "conflict");
-  assert.equal(tabs.snapshot().scene.objects[0].animation, undefined);
+  assert.deepEqual(tabs.snapshot().scene.timeline.range, { start: 10, end: 50 });
+  assert.equal(tabs.snapshot().scene.timeline.fps, 30);
 });
 
-test("free frame writes ignore timeline changes", async () => {
+test("a second local keyframe edit depends on the first for its own unit only, never timeline", async () => {
   const tabs = await sharedTabs();
-  isolation(tabs.a, 15);
-  assert.equal(tabs.commandsA[0].expected.timeline, undefined);
-  assert.equal(lightPatch(tabs.commandsA[0])?.marker_id, undefined);
-  tabs.b.edit(moveShot(tabs.b.state.view!.scene, threeShots[1].id, 40), "挪动分镜");
-  tabs.release();
-  await tick();
-  assert.deepEqual(tabs.conflicts, []);
-  assert.deepEqual(lightPatch(tabs.commandsA[0])?.set?.map((k) => k.frame), [15]);
-  assert.deepEqual(tabs.receiptsA[0].changed_units, [lightUnit]);
-  assert.equal(tabs.snapshot().unit_revs.timeline, "6");
-});
-
-test("a second local shot edit depends on the first for the property only", async () => {
-  const tabs = await sharedTabs();
-  const first = isolation(tabs.a);
-  const scene = tabs.a.state.view!.scene;
-  const next = routeEdit(scene, [{ op: "update_objects", updates: [{ object_id: lightID, light: { intensity: 3 } }] }], {
-    frame: 60, autoKey: true, baseline: {}, unkeyed: {},
-  });
-  const second = tabs.a.edit(next.ops, "调整下一镜的灯光", { shotEdit: next.shotEdit });
+  const first = keyLight(tabs.a, 30, 7);
+  const second = keyLight(tabs.a, 60, 3);
   assert.deepEqual(second?.expected[lightUnit], { after: first?.id });
-  assert.equal(second?.expected.timeline, "5");
+  assert.equal(second?.expected.timeline, undefined);
   tabs.release();
   await tick();
-  assert.deepEqual(tabs.commandsA.map((c) => c.expected.timeline), ["5", "5"]);
-  assert.deepEqual(readIntensity(tabs.snapshot(), [0, 30, 60]), [2, 7, 3]);
+  assert.deepEqual(tabs.commandsA.map((c) => c.expected.timeline), [undefined, undefined]);
+  assert.deepEqual([30, 60].map((f) => evaluateAt(tabs.snapshot().scene, f).objects[0].light?.intensity), [7, 3]);
 });
 
-test("one retry also rebuilds scene keying and only-in-shot visibility on the new timeline", async () => {
-  const tabs = await sharedTabs();
-  const scene = tabs.a.state.view!.scene;
-  const markerID = threeShots[1].id;
-  const shotVisibility = onlyInShotEdit(scene, [lightID], markerID);
-  const routed = insertKeys(scene, [SCENE_TARGET], {
-    frame: 30, baseline: {}, unkeyed: { [SCENE_TARGET]: { [sun]: 12, [ev]: 1 } },
+test("AC-7: UndoStack restore_units(['timeline']) 409 blocks blind reapply overwrite of another tab's shot", async () => {
+  const s = sceneState([camera()], threeShots);
+  let doc: SceneDocument = {
+    ...s, id: "cwdoc_undo_tl", revision: "5", type_key: "scene", content_revision_id: "ccrv_1",
+    unit_revs: { timeline: "5", objects: "5" },
+    trashed_at: null, updated_at: "", created_at: "", models: {}, images: {},
+  };
+  const history = new Map<string, SceneDocument>([[doc.revision, structuredClone(doc)]]);
+  const commandsA: Command[] = [];
+  const transport = (isA: boolean): Transport => ({
+    read: async () => structuredClone(doc),
+    command: async (_documentID, request, payload) => {
+      const command = payload as Command;
+      if (isA) commandsA.push(command);
+      const checked = [...new Set(command.operations.flatMap((op) => expectedUnits(op, doc)))];
+      const stale = checked.filter((unit) => command.expected[unit] !== (doc.unit_revs[unit] ?? null));
+      if (stale.length) {
+        throw { status: 409, code: "creative_document_conflict", message: "文档已被修改", details: { conflicts: stale.map((unit) => ({ unit })) } };
+      }
+      const next = { ...doc };
+      for (const op of command.operations) {
+        if (op.op === "restore_units") {
+          const old = history.get(op.from_revision)!;
+          if (op.units.includes("timeline")) next.scene = { ...next.scene, timeline: structuredClone(old.scene.timeline) };
+        } else {
+          Object.assign(next, applyOps(next, [op]));
+        }
+      }
+      const written = changedUnits(request, doc);
+      const revision = String(Number(doc.revision) + 1);
+      doc = { ...next, revision, unit_revs: { ...doc.unit_revs, ...Object.fromEntries(written.map((u) => [u, revision])) } };
+      history.set(revision, structuredClone(doc));
+      return { revision, changed_units: written, annotated_units: [], removed_units: [], reset_required: false };
+    },
   });
-  // The actual editor creates separate intents for the scene's keys and the visibility command.
-  tabs.a.edit(routed.ops, "环境与曝光", { shotEdit: routed.shotEdit });
-  tabs.a.edit(onlyInShot(scene, lightID, markerID), "只在当前分镜显示", { shotEdit: shotVisibility });
-  tabs.b.edit(moveShot(tabs.b.state.view!.scene, markerID, 40, false), "挪动分镜");
-  tabs.release();
+  const a = new SceneSession(doc.id, transport(true), clock);
+  const b = new SceneSession(doc.id, transport(false), clock);
+  const undoA = new UndoStack(a);
+  await Promise.all([a.start(), b.start()]);
+
+  const shotA = marker(4, 15, cam);
+  const shotB = marker(5, 45, cam);
+  a.edit(addShot(a.state.view!.scene, shotA), "新建分镜 A");
   await tick();
-  assert.deepEqual(tabs.conflicts, [["timeline"], ["timeline"]]);
-  assert.equal(tabs.commandsA.length, 4);
-  const saved = tabs.snapshot();
-  assert.deepEqual([0, 40, 60].map((f) => evaluateAt(saved.scene, f).environment.sky.sun_elevation_deg), [35, 12, 35]);
-  assert.deepEqual([0, 40, 60].map((f) => evaluateAt(saved.scene, f).render.exposure_ev), [0, 1, 0]);
-  assert.deepEqual([0, 40, 60].map((f) => evaluateAt(saved.scene, f).objects[0].visible), [false, true, false]);
-  assert.equal(saved.unit_revs.timeline, "6");
+  assert.equal(doc.revision, "6");
+
+  // Tab B adds shotB after syncing to rev 6.
+  await b.read();
+  b.edit(addShot(b.state.view!.scene, shotB), "新建分镜 B");
+  await tick();
+  assert.equal(doc.revision, "7");
+  assert.equal(doc.scene.timeline.markers.some((m) => m.id === shotB.id), true);
+
+  // Tab A presses Cmd+Z before receiving rev 7: sends restore_units(['timeline']) with stale expected.timeline="6".
+  assert.equal(undoA.undo(), "sent");
+  await tick();
+  assert.equal(commandsA.length, 2);
+  assert.deepEqual(commandsA[1].operations, [{ op: "restore_units", from_revision: "5", units: ["timeline"] }]);
+  const conflict = a.state.conflicts[0];
+  assert.equal(conflict?.kind, "invalid");
+  assert.match(conflict?.message ?? "", /分镜列表刚被其他人修改/);
+  assert.equal(a.state.view?.scene.timeline.markers.some((m) => m.id === shotB.id), true);
+
+  // Calling reapply must be a no-op and must never erase Tab B's shotB.
+  a.reapply(conflict.id);
+  await tick();
+  assert.equal(commandsA.length, 2);
+  assert.equal(doc.scene.timeline.markers.some((m) => m.id === shotB.id), true);
+  assert.equal(doc.scene.timeline.markers.some((m) => m.id === shotA.id), true);
+});
+
+test("trash restore reapply retries unsent shot when timeline did not change, and alerts without silent loss when timeline moved", async () => {
+  for (const timelineMoved of [false, true]) {
+    const s = sceneState([camera()], threeShots);
+    let doc: SceneDocument = {
+      ...s, id: `cwdoc_trash_${timelineMoved}`, revision: "5", type_key: "scene", content_revision_id: "ccrv_1",
+      unit_revs: { timeline: "5", objects: "5" },
+      trashed_at: null, updated_at: "", created_at: "", models: {}, images: {},
+    };
+    const commandsA: Command[] = [];
+    const transport: Transport = {
+      read: async () => structuredClone(doc),
+      command: async (_documentID, request, payload) => {
+        const command = payload as Command;
+        commandsA.push(command);
+        if (doc.trashed_at) {
+          throw { status: 409, code: "creative_state_conflict", message: "场景在回收站" };
+        }
+        const checked = [...new Set(command.operations.flatMap((op) => expectedUnits(op, doc)))];
+        const stale = checked.filter((unit) => command.expected[unit] !== (doc.unit_revs[unit] ?? null));
+        if (stale.length) {
+          throw { status: 409, code: "creative_document_conflict", message: "文档已被修改", details: { conflicts: stale.map((unit) => ({ unit })) } };
+        }
+        const written = changedUnits(request, doc);
+        const revision = String(Number(doc.revision) + 1);
+        doc = { ...doc, ...applyOps(doc, command.operations), revision,
+          unit_revs: { ...doc.unit_revs, ...Object.fromEntries(written.map((u) => [u, revision])) },
+        };
+        return { revision, changed_units: written, annotated_units: [], removed_units: [], reset_required: false };
+      },
+    };
+    const a = new SceneSession(doc.id, transport, clock);
+    await a.start();
+
+    // Another tab trashes the scene right before Tab A submits a new shot.
+    const shotA = marker(4, 15, cam);
+    doc = { ...doc, trashed_at: "2026-12-02T00:00:00Z" };
+    a.edit(addShot(a.state.view!.scene, shotA), "新建分镜 A");
+    await tick();
+    assert.equal(a.state.trashed, true);
+    assert.equal(a.state.conflicts[0]?.kind, "trash");
+    assert.equal(commandsA.length, 1);
+
+    // Restore from trash; optionally another tab also adds shotB.
+    const shotB = marker(5, 45, cam);
+    doc = { ...doc, trashed_at: null };
+    if (timelineMoved) {
+      doc = {
+        ...doc,
+        ...applyOps(doc, addShot(doc.scene, shotB)),
+        revision: "6",
+        unit_revs: { ...doc.unit_revs, timeline: "6" },
+      };
+    }
+    await a.read();
+    assert.equal(a.state.trashed, false);
+
+    a.reapply("trash");
+    await tick();
+    if (!timelineMoved) {
+      assert.equal(commandsA.length, 2);
+      assert.equal(a.state.conflicts.length, 0);
+      assert.equal(a.state.status, "saved");
+      assert.equal(doc.scene.timeline.markers.some((m) => m.id === shotA.id), true);
+    } else {
+      // Must NOT silently drop shotA and claim saved; must surface an explicit invalid notice and keep shotB.
+      assert.equal(commandsA.length, 1);
+      assert.equal(a.state.conflicts.length, 1);
+      assert.equal(a.state.conflicts[0]?.kind, "invalid");
+      assert.match(a.state.conflicts[0]?.message ?? "", /分镜列表刚被其他人修改/);
+      assert.equal(a.state.status, "conflict");
+      assert.equal(doc.scene.timeline.markers.some((m) => m.id === shotB.id), true);
+      assert.equal(doc.scene.timeline.markers.some((m) => m.id === shotA.id), false);
+    }
+  }
 });

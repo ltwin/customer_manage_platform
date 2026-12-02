@@ -16,7 +16,6 @@ export type PoseEditContext = {
   fingerprint: string | undefined
   boneKey: string
   frame: number
-  shotID: string | null
   startQuat: readonly number[]
   startHips: readonly number[]
 }
@@ -44,7 +43,7 @@ export function PoseBoneFields({ bone, surface, context, shown, capabilities, ke
   const startQuat = shown.pose?.[bone]?.rotation ?? restRotation
   const startHips = shown.pose?.[bone]?.position ?? restPosition
   const edit = { ...context, boneKey: bone, startQuat, startHips }
-  const contextKey = `${context.documentID}:${context.objectID}:${context.modelKey}:${bone}:${context.frame}:${context.shotID ?? ''}:${context.fingerprint ?? ''}`
+  const contextKey = `${context.documentID}:${context.objectID}:${context.modelKey}:${bone}:${context.frame}:${context.fingerprint ?? ''}`
   const owner = `${surface}:${bone}`
   const localEuler = useRef<{ key: string; quaternion: readonly number[]; angles: readonly number[] } | null>(null)
   const local = localEuler.current

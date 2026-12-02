@@ -393,8 +393,8 @@ const (
 // writes are the conversation's own, and the bytes the result may take.
 type ReadInput struct {
 	DocumentID string
-	// Shot reads the objects as that shot shows them.
-	Shot             string
+	// Frame reads the objects evaluated at that frame (nil reads base values).
+	Frame            *int
 	ObjectIDs        []string
 	IncludeCode      []string
 	ConversationRuns []string
@@ -404,12 +404,13 @@ type ReadInput struct {
 // SceneRead is what read_scene returns. Revision is the baseline the next
 // write may be based on.
 type SceneRead struct {
-	DocumentID  string      `json:"document_id"`
-	Title       string      `json:"title"`
-	Revision    int64       `json:"revision"`
-	Environment Environment `json:"environment"`
-	Render      Render      `json:"render"`
-	Animated    []string    `json:"animated,omitempty"`
+	DocumentID  string             `json:"document_id"`
+	Title       string             `json:"title"`
+	Revision    int64              `json:"revision"`
+	Environment Environment        `json:"environment"`
+	Render      Render             `json:"render"`
+	Animated    []string           `json:"animated,omitempty"`
+	Animation   map[string]Channel `json:"animation,omitempty"`
 	// Sun and Moon are where a physical sky placed by location puts the sun
 	// and the moon (sun.go, moon.go).
 	Sun                   *SunReport        `json:"sun,omitempty"`
@@ -423,9 +424,9 @@ type SceneRead struct {
 	CodeOmitted           []string          `json:"code_omitted,omitempty"`
 	ChangesSinceLastWrite *ChangeSummary    `json:"changes_since_last_write"`
 	Note                  string            `json:"note,omitempty"`
-	// Timeline lists the shots and AtShot is the shot the objects are read at.
+	// Timeline lists the shots and AtFrame is the frame the objects are read at.
 	Timeline *TimelineView `json:"timeline,omitempty"`
-	AtShot   string        `json:"at_shot,omitempty"`
+	AtFrame  *int          `json:"at_frame,omitempty"`
 }
 
 // TimelineView lists the shots in frame order and the optional playback range.
@@ -465,10 +466,11 @@ type ObjectView struct {
 	Light  *LightView             `json:"light,omitempty"`
 	Camera *Camera                `json:"camera,omitempty"`
 	// Pose is a model instance's pose (data: 场景文档「姿态」): the base pose,
-	// or at a shot the pose the shot shows, as the scene read is evaluated.
+	// or at a frame the pose that frame shows, as the scene read is evaluated.
 	Pose Pose `json:"pose,omitempty"`
 	// Animated lists the properties with keyframes (data: 场景时间线).
-	Animated []string `json:"animated,omitempty"`
+	Animated  []string           `json:"animated,omitempty"`
+	Animation map[string]Channel `json:"animation,omitempty"`
 }
 
 // LightView is a light with whether it casts shadows on surfaces: on, off,
@@ -580,18 +582,6 @@ func uvMappedSlots(slots map[string]MaterialSlot) []string {
 	return out
 }
 
-// sceneAtShot is s as shot shows it, or s itself without a shot.
-func sceneAtShot(s Scene, shot string) (Scene, error) {
-	if shot == "" {
-		return s, nil
-	}
-	i := slices.IndexFunc(s.Timeline.Markers, func(m Marker) bool { return m.ID == shot })
-	if i < 0 {
-		return Scene{}, invalid("分镜 %s 不存在：read_scene 的 timeline 里列着现有的分镜", shot)
-	}
-	return EvaluateAt(s, s.Timeline.Markers[i].Frame), nil
-}
-
 // timelineView describes the timeline when a shot or playback range exists.
 func timelineView(s Scene) *TimelineView {
 	if s.Timeline == nil || len(s.Timeline.Markers) == 0 && s.Timeline.Range == nil {
@@ -599,7 +589,7 @@ func timelineView(s Scene) *TimelineView {
 	}
 	idx := indexObjects(s.Objects)
 	v := &TimelineView{Shots: make([]ShotView, 0, len(s.Timeline.Markers)), Range: s.Timeline.Range,
-		Note: "每个分镜是时间线上的一帧，从绑定的摄像机拍。animated 列出有关键帧的物件（含灯光）、环境和曝光属性。带 shot 读取该分镜，省略则读取基础值。带 shot 的编辑保护其他分镜，自由过渡用不带 shot 的 animation 按帧写入。"}
+		Note: "分镜是时间线上的书签（id、name、frame、camera_object_id），不控制关键帧。animated 列有关键帧的属性，animation 给出具体关键帧。带 frame 按该帧求值读取（省略读基础值）；改指定分镜先从 timeline.shots 取其 frame 和机位，再用 edit_scene(frame=..., preserve_frames=[...]) 写入关键帧。"}
 	for i, m := range s.Timeline.Markers {
 		sv := ShotView{ID: m.ID, Name: markerTitle(*s.Timeline, i), Frame: m.Frame, CameraObjectID: m.CameraObjectID}
 		if j, ok := idx[m.CameraObjectID]; ok && s.Objects[j].Kind == KindCamera {
@@ -619,9 +609,12 @@ func timelineView(s Scene) *TimelineView {
 // AgentReadInTx is read_scene: the scene in full, or in brief past 300
 // objects unless object_ids narrows it; the code of up to three placed models;
 // and what others changed since the conversation last wrote it. A result past
-// MaxBytes drops code that does not fit, then details, then trailing objects,
-// and says so.
+// MaxBytes drops code, then object animation keyframes, then top-level scene
+// animation keyframes, then object details, then trailing objects, and says so.
 func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (SceneRead, error) {
+	if in.Frame != nil && (*in.Frame < 0 || *in.Frame > maxFrame) {
+		return SceneRead{}, invalid("frame 须在 0…%d 之间", maxFrame)
+	}
 	if len(in.ObjectIDs) > maxReadObjectIDs {
 		return SceneRead{}, invalid("object_ids 最多 %d 个", maxReadObjectIDs)
 	}
@@ -639,13 +632,13 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	if err != nil {
 		return SceneRead{}, err
 	}
-	scene, err := sceneAtShot(stored, in.Shot)
-	if err != nil {
-		return SceneRead{}, err
+	scene := stored
+	if in.Frame != nil {
+		scene = EvaluateAt(stored, *in.Frame)
 	}
 	out := SceneRead{DocumentID: in.DocumentID, Title: cur.Title, Revision: cur.Revision,
 		Environment: scene.Environment, Render: scene.Render, Sun: sunReport(scene.Environment.Sky), Moon: moonReport(scene.Environment.Sky), ObjectCount: len(scene.Objects), Objects: []ObjectView{},
-		Animated: slices.Sorted(maps.Keys(stored.Animation)), Timeline: timelineView(stored), AtShot: in.Shot}
+		Animated: slices.Sorted(maps.Keys(stored.Animation)), Animation: stored.Animation, Timeline: timelineView(stored), AtFrame: in.Frame}
 	listed := scene.Objects
 	if len(in.ObjectIDs) > 0 {
 		idx := indexObjects(scene.Objects)
@@ -681,7 +674,9 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	storedIdx := indexObjects(stored.Objects)
 	for _, o := range listed {
 		v := objectView(o, models, shadows)
-		v.Animated = slices.Sorted(maps.Keys(stored.Objects[storedIdx[o.ID]].Animation))
+		storedObj := stored.Objects[storedIdx[o.ID]]
+		v.Animated = slices.Sorted(maps.Keys(storedObj.Animation))
+		v.Animation = storedObj.Animation
 		out.Objects = append(out.Objects, v)
 	}
 	code := map[string]string{}
@@ -705,9 +700,9 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	return out, err
 }
 
-// fit keeps a read within budget bytes: requested code first, in order, as
-// long as it fits; then the objects in detail, or in brief when they do not
-// fit and the read was not narrowed; then as many objects as fit.
+// fit keeps a read within budget bytes: requested model code that fits first,
+// then objects, dropping objects[].animation -> top-level animation -> object
+// details -> trailing objects as needed.
 func (r *SceneRead) fit(budget int, code map[string]string, order []string, all []Object, narrowed bool) error {
 	size := func(v any) (int, error) {
 		raw, err := json.Marshal(v)
@@ -715,11 +710,14 @@ func (r *SceneRead) fit(budget int, code map[string]string, order []string, all 
 	}
 	objects := r.Objects
 	r.Objects = []ObjectView{}
-	used, err := size(r)
+	headerBytes := func() (int, error) {
+		n, err := size(r)
+		return n + 380, err // room for brief flag, omission count and notes
+	}
+	used, err := headerBytes()
 	if err != nil {
 		return err
 	}
-	used += 320 // room for the brief flag, the omission count and the notes
 	for _, id := range order {
 		if _, ok := code[id]; !ok {
 			continue // an imported model, which has no code
@@ -741,8 +739,8 @@ func (r *SceneRead) fit(budget int, code map[string]string, order []string, all 
 	if len(r.CodeOmitted) > 0 {
 		r.Note = "部分模型代码太长没有附上，一次只读一个模型的代码。"
 	}
-	take := func(list []ObjectView) ([]ObjectView, error) {
-		total := used
+	take := func(list []ObjectView, base int) ([]ObjectView, error) {
+		total := base
 		for i, o := range list {
 			n, err := size(o)
 			if err != nil {
@@ -755,9 +753,36 @@ func (r *SceneRead) fit(budget int, code map[string]string, order []string, all 
 		}
 		return list, nil
 	}
-	kept, err := take(objects)
+	kept, err := take(objects, used)
 	if err != nil {
 		return err
+	}
+	animOmitted := false
+	hasObjAnim := slices.ContainsFunc(objects, func(o ObjectView) bool { return len(o.Animation) > 0 })
+	if len(kept) < len(objects) && hasObjAnim {
+		stripped := make([]ObjectView, len(objects))
+		for i, o := range objects {
+			o.Animation = nil
+			stripped[i] = o
+		}
+		objects = stripped
+		animOmitted = true
+		if kept, err = take(objects, used); err != nil {
+			return err
+		}
+	}
+	if (len(kept) < len(objects) || used > budget) && len(r.Animation) > 0 {
+		r.Animation = nil
+		animOmitted = true
+		if used, err = headerBytes(); err != nil {
+			return err
+		}
+		if kept, err = take(objects, used); err != nil {
+			return err
+		}
+	}
+	if animOmitted {
+		r.Note = strings.TrimSpace(r.Note + " 部分关键帧数组太长已省略（已保留当前求值与 animated 通道清单）；缩小 object_ids 或用 read_scene(frame=...) 按需读取指定帧求值。")
 	}
 	if len(kept) < len(objects) && !narrowed && !r.Brief {
 		brief := make([]ObjectView, 0, len(all))
@@ -765,7 +790,7 @@ func (r *SceneRead) fit(budget int, code map[string]string, order []string, all 
 			brief = append(brief, ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, Position: o.Transform.Position})
 		}
 		r.Brief, objects = true, brief
-		if kept, err = take(objects); err != nil {
+		if kept, err = take(objects, used); err != nil {
 			return err
 		}
 	}
@@ -937,8 +962,10 @@ func describeConflict(ctx context.Context, tx store.TxAccountScope, cur creative
 type EditInput struct {
 	DocumentID string
 	RunID      string
-	// Shot writes the batch's keyable fields into that shot (agent_shots.go).
-	Shot             string
+	// Frame writes the batch's keyable fields into that timeline frame,
+	// optionally anchoring PreserveFrames so their pre-edit samples stay put.
+	Frame            *int
+	PreserveFrames   []int
 	BasedOn          int64
 	Operations       []json.RawMessage
 	ConversationRuns []string
@@ -1014,6 +1041,30 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	if in.RunID == "" || len(in.Operations) == 0 {
 		return nil, creativeops.ErrValidation
 	}
+	if in.Frame != nil && (*in.Frame < 0 || *in.Frame > maxFrame) {
+		return nil, invalid("frame 须在 0…%d 之间", maxFrame)
+	}
+	if len(in.PreserveFrames) > 0 && in.Frame == nil {
+		return nil, invalid("preserve_frames 只能与 frame 一起使用")
+	}
+	var preserveFrames []int
+	if in.Frame != nil && len(in.PreserveFrames) > 0 {
+		seen := make(map[int]bool, len(in.PreserveFrames))
+		for _, pf := range in.PreserveFrames {
+			if pf < 0 || pf > maxFrame {
+				return nil, invalid("preserve_frames 帧号须在 0…%d 之间", maxFrame)
+			}
+			if pf == *in.Frame || seen[pf] {
+				continue
+			}
+			seen[pf] = true
+			preserveFrames = append(preserveFrames, pf)
+		}
+		if len(preserveFrames) > maxMarkers {
+			return nil, invalid("preserve_frames 最多 %d 项", maxMarkers)
+		}
+		slices.Sort(preserveFrames)
+	}
 	kinds := make([]string, len(in.Operations))
 	onTheList := 0
 	for i, raw := range in.Operations {
@@ -1031,13 +1082,16 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 		if why, ok := opsNotForTheAssistant[head.Op]; ok {
 			return nil, invalid("第 %d 个操作 %s 不可用：%s", i+1, head.Op, why)
 		}
-		if in.Shot != "" {
+		if in.Frame != nil {
 			switch head.Op {
-			case "remove_objects", "reparent_objects", "set_instance_model", "derive_model", "revert_run":
-				return nil, invalid("%s 是全局操作，影响全部分镜，请不带 shot 单独提交", head.Op)
+			case "update_objects", "set_environment", "set_render":
+			case "add_shot", "update_shot", "remove_shot":
+				return nil, invalid("%s 只改分镜书签，不能与 frame 一起使用，请不带 frame 单独提交", head.Op)
+			default:
+				return nil, invalid("%s 是全局结构操作，不能与 frame 一起使用，请不带 frame 单独提交", head.Op)
 			}
 		}
-		if in.Shot == "" && head.Op == "set_environment" && head.Environment != nil && head.Environment.Sky.Kind == "hdri" {
+		if in.Frame == nil && head.Op == "set_environment" && head.Environment != nil && head.Environment.Sky.Kind == "hdri" {
 			return nil, invalid("第 %d 个操作：暂无内置 HDRI，请用程序化天空（procedural）、物理天空（physical）或纯色（color）", i+1)
 		}
 		if slices.Contains(opsOnTheObjectList, head.Op) {
@@ -1077,16 +1131,11 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	if in.Operations, err = resolveSlots(ctx, tx, in.Operations, scene); err != nil {
 		return nil, err
 	}
-	// World positions are the shot's: an object keyed elsewhere is where the
-	// shot shows it.
-	shown, err := sceneAtShot(scene, in.Shot)
-	if err != nil {
-		// A shot deleted since the baseline is also a timeline conflict.
-		conflict, baselineErr := checkBaseline(ctx, tx, cur, in.BasedOn, in.RunID, []string{unitTimeline})
-		if baselineErr != nil || conflict != nil {
-			return conflict, baselineErr
-		}
-		return nil, err
+	// World positions are evaluated at in.Frame so look_at aims at where objects
+	// stand on that frame.
+	shown := scene
+	if in.Frame != nil {
+		shown = EvaluateAt(scene, *in.Frame)
 	}
 	var addedObjects []string
 	if in.Operations, addedObjects, err = prepareAgentObjects(in.Operations, scene); err != nil {
@@ -1100,7 +1149,7 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 	}
 	// Before the baseline check, so it covers every unit the keys touch.
 	var added []string
-	if in.Operations, added, err = expandShots(in.Operations, scene, shown, in.Shot); err != nil {
+	if in.Operations, added, err = expandShots(in.Operations, scene, shown, in.Frame, preserveFrames); err != nil {
 		return nil, err
 	}
 	if in.Operations, err = completeAgentTransforms(in.Operations, scene); err != nil {
@@ -1117,18 +1166,15 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 			return nil, err
 		}
 	}
-	baselineUnits := touched
-	if in.Shot != "" && !slices.Contains(touched, unitTimeline) {
-		// only_in_shot embeds visibility keys in add_objects, which has no
-		// animation patch to declare this dependency.
-		baselineUnits = append(slices.Clone(touched), unitTimeline)
-	}
-	conflict, err := checkBaseline(ctx, tx, cur, in.BasedOn, in.RunID, baselineUnits)
+	conflict, err := checkBaseline(ctx, tx, cur, in.BasedOn, in.RunID, touched)
 	if err != nil || conflict != nil {
 		return conflict, err
 	}
 	if len(in.Operations) == 0 {
-		return nil, invalid("该分镜没有实际改动，请填写要修改的动画属性")
+		if in.Frame != nil {
+			return nil, invalid("第 %d 帧没有实际改动，请填写要修改的动画属性", *in.Frame)
+		}
+		return nil, invalid("没有实际改动，请填写要修改的属性")
 	}
 	expected := make(map[string]*creativeops.Revision, len(touched))
 	for _, u := range touched {

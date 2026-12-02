@@ -11,7 +11,6 @@ export type BlendContext = {
   objectID: string
   modelKey: string
   frame: number
-  shotID: string | null
   selectedBones: readonly string[]
   autoKey: boolean
   target: PoseTarget
@@ -89,7 +88,7 @@ export function blendSessionFailure(
   options: { blocked: boolean; mirror: boolean; selectedBones?: readonly string[] },
 ): 'context' | 'drift' | null {
   if (options.blocked || !now || frozen.documentID !== now.documentID || frozen.objectID !== now.objectID ||
-      frozen.modelKey !== now.modelKey || frozen.frame !== now.frame || frozen.shotID !== now.shotID ||
+      frozen.modelKey !== now.modelKey || frozen.frame !== now.frame ||
       frozen.autoKey !== now.autoKey || frozen.target.rig !== now.target.rig)
     return 'context'
   const selectedBones = options.selectedBones ?? now.selectedBones
@@ -207,7 +206,7 @@ export function usePoseShelfGesture(options: GestureOptions) {
       const now = current.current.getBlendContext()
       const contextBroken = !now || existing.context.documentID !== now.documentID || existing.context.objectID !== now.objectID ||
         existing.context.modelKey !== now.modelKey || existing.context.frame !== now.frame ||
-        existing.context.shotID !== now.shotID || existing.context.autoKey !== now.autoKey ||
+        existing.context.autoKey !== now.autoKey ||
         existing.context.target.rig !== now.target.rig
       if (!contextBroken) {
         const sameCard = existing.card.id === card.id

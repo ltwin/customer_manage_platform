@@ -226,3 +226,65 @@ test("an export by shot draws each at its frame through its camera, mounting ano
   );
   assert.deepEqual(refused, { ok: false, message: "「分镜 1」没有绑定摄像机" });
 });
+
+test("camera export at a non-zero frame evaluates that frame, labels it, and carries frame in shotsOf", async () => {
+  const doc = { scene: scene([camA, camB, subject]), models: {}, revision: "7" };
+  const mounted: number[][] = [];
+  const position = (s: Scene) =>
+    s.objects.find((o) => o.id === subject.id)!.transform.position;
+  const shooter: Shooter = {
+    maxTextureSize: 8192,
+    world: false,
+    shoot: async (_f, o) => new Blob([o.kind]),
+    setLook: async () => {},
+    setScene: async (s) => { mounted.push(position(s)); },
+    confirm: async () => {},
+    close: () => {},
+  };
+  const at10 = await renderShots(
+    {
+      read: async () => doc as never,
+      loadModels: async () => {},
+      sleep: () => new Promise<void>(() => {}),
+      open: async (d) => { mounted.push(position(d.scene)); return shooter; },
+    },
+    "doc",
+    { cameraObjectIDs: [camA.id, camB.id], frame: 10, passes: ["clay"] },
+  );
+  assert.ok(at10.ok);
+  assert.deepEqual(mounted, [[0, 0, -2]], "mounted once evaluated at frame 10");
+  assert.deepEqual(
+    at10.images.map((i) => [i.camera, i.frame, i.label]),
+    [
+      [camA.id, 10, "物件 1 · 第 10 帧"],
+      [camB.id, 10, "物件 2 · 第 10 帧"],
+    ],
+  );
+  assert.deepEqual(
+    shotsOf(at10.images, [{ id: "up0" } as never, { id: "up1" } as never]),
+    [
+      { camera_object_id: camA.id, frame: 10, images: [{ pass: "clay", upload_id: "up0" }] },
+      { camera_object_id: camB.id, frame: 10, images: [{ pass: "clay", upload_id: "up1" }] },
+    ],
+  );
+
+  // Frame 0 omits frame in shotsOf and label suffix for compatibility.
+  mounted.length = 0;
+  const at0 = await renderShots(
+    {
+      read: async () => doc as never,
+      loadModels: async () => {},
+      sleep: () => new Promise<void>(() => {}),
+      open: async (d) => { mounted.push(position(d.scene)); return shooter; },
+    },
+    "doc",
+    { cameraObjectIDs: [camA.id], frame: 0, passes: ["clay"] },
+  );
+  assert.ok(at0.ok);
+  assert.deepEqual(mounted, [[0, 0, 0]]);
+  assert.equal(at0.images[0].label, "物件 1");
+  assert.deepEqual(
+    shotsOf(at0.images, [{ id: "up0" } as never]),
+    [{ camera_object_id: camA.id, images: [{ pass: "clay", upload_id: "up0" }] }],
+  );
+});

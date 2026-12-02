@@ -481,10 +481,7 @@ class SceneServer {
     const guarded = ops.flatMap((op) => op.op === 'update_objects' ? op.updates.map((u) => u.animation) : [op.animation])
       .filter((patch) => patch && Object.hasOwn(patch, 'marker_id'))
     const invalid = (message) => [400, { error: { code: 'validation_failed', message } }]
-    if (guarded.some(({ marker_id }) => typeof marker_id !== 'string' || !/^smk_[A-Za-z0-9_-]{21}$/.test(marker_id)))
-      return invalid('分镜 ID 不合法')
-    if (guarded.length && (!Object.hasOwn(payload.expected, 'timeline') || ops.some((op) => op.op === 'set_timeline')))
-      return invalid('按分镜写入须校验时间线修订，且不能同时写入时间线')
+    if (guarded.length) return invalid('不支持 animation.marker_id')
     const conflicts = []
     for (const [unit, rev] of Object.entries(payload.expected)) {
       const current = this.unitRevs[unit] ?? null
@@ -493,11 +490,6 @@ class SceneServer {
     if (conflicts.length && process.env.SCENE_E2E_DEBUG) console.log('CONFLICT', JSON.stringify(payload), JSON.stringify(conflicts))
     if (conflicts.length)
       return [409, { error: { code: 'creative_document_conflict', message: '文档已被修改', details: { conflicts } } }]
-    for (const patch of guarded) {
-      const marker = this.scene.timeline?.markers.find((m) => m.id === patch.marker_id)
-      if (!marker || !patch.set?.some((key) => key.frame === marker.frame))
-        return invalid('按分镜写入须包含该分镜当前帧')
-    }
     const committed = this.commitModels(ops)
     if (committed.error) return committed.error
     const before = { title: this.title, scene: this.scene }
@@ -14619,15 +14611,15 @@ async function moveX(page, n) {
   for (const key of ['KeyG', 'KeyX', `Digit${n}`, 'Enter']) await page.keyboard.press(key)
 }
 
-await check('timeline command stub rejects malformed marker IDs', () => {
+await check('timeline command stub rejects removed animation.marker_id', () => {
   const server = new SceneServer()
   const marker = markerOf(1, 0)
   timelineScene(server, [marker])
-  for (const marker_id of ['', null, 'smk_a', 'smk_01234567890123456789!']) {
+  for (const marker_id of ['', null, 'smk_a', marker.id]) {
     const [status, body] = server.command({
       operation_id: `invalid_marker_${marker_id}`,
       payload: {
-        expected: { render: '1', timeline: '1' },
+        expected: { render: '1' },
         operations: [{
           op: 'set_render',
           animation: { marker_id, set: [{ path: 'render.exposure_ev', frame: 0, value: 1 }] },
@@ -14635,16 +14627,25 @@ await check('timeline command stub rejects malformed marker IDs', () => {
       },
     })
     assert.equal(status, 400)
-    assert.equal(body.error.message, '分镜 ID 不合法')
+    assert.equal(body.error.message, '不支持 animation.marker_id')
   }
   assert.equal(server.revision, 1)
 })
 
-await check('timeline AC-1: three shots in frame order; a click goes to the shot through its camera; reopened the same', async () => {
+await check('timeline AC-1: shots land at current playhead frame; clicking goes through its camera; reopened the same', async () => {
   const server = new SceneServer()
   timelineScene(server)
   const { context, page, errors } = await open(server)
-  for (let i = 0; i < 3; i++) await command(page, server, () => page.getByRole('button', { name: '新建分镜' }).click(), `new shot ${i + 1}`)
+  const setFrame = async (f) => {
+    await page.locator('.cc-scene-timeline-frame button').click()
+    const input = page.getByRole('spinbutton', { name: '当前帧号' })
+    await input.fill(String(f))
+    await input.press('Enter')
+  }
+  for (const f of [0, 10, 20]) {
+    await setFrame(f)
+    await command(page, server, () => page.getByRole('button', { name: '新建分镜' }).click(), `new shot at ${f}`)
+  }
   assert.deepEqual(server.scene.timeline.markers.map((m) => [m.frame, m.camera_object_id]), [[0, camA], [10, camA], [20, camA]])
   assert.deepEqual(await track(page).getByRole('button').allTextContents(), ['分镜 1', '分镜 2', '分镜 3'])
   await goTo(page, '分镜 2')
@@ -14665,7 +14666,7 @@ await check('timeline AC-1: three shots in frame order; a click goes to the shot
   await context.close()
 })
 
-await check('timeline AC-2: moved in shot 2 then I, or moved with 自动关键帧 on, changes shot 2 only', async () => {
+await check('timeline AC-2: moved at frame 10 then I, or moved with 自动关键帧 on, writes a single key at frame 10 and restores base', async () => {
   for (const auto of [false, true]) {
     const server = new SceneServer()
     timelineScene(server, [markerOf(1, 0), markerOf(2, 10), markerOf(3, 20)])
@@ -14675,17 +14676,18 @@ await check('timeline AC-2: moved in shot 2 then I, or moved with 自动关键�
     await page.getByRole('treeitem', { name: /主体/ }).click()
     await command(page, server, () => moveX(page, 2), 'move')
     if (!auto) {
-      assert.deepEqual([0, 10, 20].map((f) => xAt(server, subject, f)), [2, 2, 2], 'without a key the base value moves in every shot')
+      assert.equal(server.object(subject).transform.position[0], 2, 'without a key the base value moves first')
       await command(page, server, () => page.keyboard.press('KeyI'), 'I')
     }
-    assert.deepEqual([0, 10, 20].map((f) => xAt(server, subject, f)), [0, 2, 0], `auto ${auto}: only shot 2 moved`)
-    assert.equal(server.object(subject).transform.position[0], 0, 'the default state is where it was')
+    assert.deepEqual(server.object(subject).animation['transform.position'].keys.map((k) => [k.frame, k.value[0]]), [[10, 2]])
+    assert.equal(server.object(subject).transform.position[0], 0, 'the default base value is restored')
+    assert.equal(server.commands.at(-1).payload.expected.timeline, undefined, 'keyframe save never depends on timeline')
     assert.deepEqual(errors, [])
     await context.close()
   }
 })
 
-await check('timeline AC-2b: I between two shots inserts only one free key', async () => {
+await check('timeline AC-2b: I between two shots inserts only one key', async () => {
   const server = new SceneServer()
   timelineScene(server, [markerOf(1, 0), markerOf(2, 10)])
   const { context, page, errors } = await open(server)
@@ -14702,10 +14704,11 @@ await check('timeline AC-2b: I between two shots inserts only one free key', asy
   await context.close()
 })
 
-await check('timeline environment I and Alt+I with empty selection', async () => {
+await check('timeline environment I and Alt+I with empty selection writes single-frame keys without timeline dependency', async () => {
   const server = new SceneServer()
   const sun = 'environment.sky.sun_elevation_deg'
   timelineScene(server, [markerOf(1, 0), markerOf(2, 30), markerOf(3, 60)])
+  server.scene.animation = keyed(sun, [[0, 35], [60, 35]])
   const { context, page, errors } = await open(server)
   try {
     await propTab(page, '世界环境')
@@ -14713,15 +14716,13 @@ await check('timeline environment I and Alt+I with empty selection', async () =>
     const height = page.getByRole('spinbutton', { name: '太阳高度（°）' })
     const slider = page.getByRole('slider', { name: '太阳高度（°）' })
     await goTo(page, '分镜 2')
-    await command(page, server, async () => {
-      await height.fill('12')
-      await height.press('Enter')
-    }, 'adjust the sun')
+    await height.fill('12')
+    await height.press('Enter')
     await command(page, server, () => slider.press('KeyI'), 'key from the environment slider')
-    const keyed = server.commands.at(-1)
-    assert.equal(keyed.payload.expected.timeline, '1')
-    assert.equal(keyed.payload.operations[0].animation.marker_id, markerOf(2, 30).id)
-    assert.deepEqual(keyed.receipt.changed_units, ['environment'])
+    const keyedCmd = server.commands.at(-1)
+    assert.equal(keyedCmd.payload.expected.timeline, undefined)
+    assert.equal('marker_id' in keyedCmd.payload.operations[0].animation, false)
+    assert.deepEqual(keyedCmd.receipt.changed_units, ['environment'])
     assert.equal(server.unitRevs.timeline, '1')
     assert.deepEqual(server.scene.animation[sun].keys.map((key) => key.value), [35, 12, 35])
     for (const reload of [false, true]) {
@@ -14730,13 +14731,13 @@ await check('timeline environment I and Alt+I with empty selection', async () =>
         await viewportReady(page)
         await propTab(page, '世界环境')
       }
-      for (const [shot, value] of [['分镜 1', '35'], ['分镜 2', '12'], ['分镜 3', '35']]) {
-        await goTo(page, shot)
-        await waitFor(async () => (await height.inputValue()) === value, `${shot} sun height`)
+      for (const [shotName, value] of [['分镜 1', '35'], ['分镜 2', '12'], ['分镜 3', '35']]) {
+        await goTo(page, shotName)
+        await waitFor(async () => (await height.inputValue()) === value, `${shotName} sun height`)
       }
     }
     await goTo(page, '分镜 2')
-    await command(page, server, () => slider.press('Alt+KeyI'), 'delete the shot key')
+    await command(page, server, () => slider.press('Alt+KeyI'), 'delete the frame 30 key')
     assert.deepEqual(server.scene.animation[sun].keys.map((key) => key.frame), [0, 60])
     await height.fill('18')
     await height.press('Enter')
@@ -14749,71 +14750,43 @@ await check('timeline environment I and Alt+I with empty selection', async () =>
   }
 })
 
-await check('timeline AC-3: a copy of shot 2 is shot 2 and changes on its own; a new shot takes the default state without another shot\'s card', async () => {
+await check('timeline AC-3/AC-5 decoupled: shot CRUD never mutates keys and removed coupling actions are absent', async () => {
   const server = new SceneServer()
   const position = keyed('transform.position', [[0, [0, 0.5, 0]], [10, [0, 0.5, -2]], [20, [0, 0.5, 0]]])
   timelineScene(server, [markerOf(1, 0), markerOf(2, 10), markerOf(3, 20)], position)
-  seed(server, [boxAt(card, '人片', 5, [1, 0.5, 0], { visible: false, animation: keyed('visible', [[0, false], [10, false], [20, true]]) })])
   const { context, page, errors } = await open(server)
-  await goTo(page, '分镜 2')
-  await command(page, server, () => page.getByRole('button', { name: '复制分镜' }).click(), 'duplicate shot 2')
-  assert.deepEqual(shownAt(server, subject, 30).transform.position, [0, 0.5, -2])
-  await waitFor(async () => (await shotButton(page, '分镜 4').getAttribute('aria-pressed')) === 'true', 'at the copy')
-  await page.getByRole('treeitem', { name: /主体/ }).click()
-  await moveX(page, 3)
-  await command(page, server, () => page.keyboard.press('KeyI'), 'key the copy')
-  assert.deepEqual(shownAt(server, subject, 30).transform.position, [3, 0.5, -2])
-  assert.deepEqual(shownAt(server, subject, 10).transform.position, [0, 0.5, -2], 'shot 2 stays')
-  await command(page, server, () => page.getByRole('button', { name: '新建分镜' }).click(), 'new shot')
-  assert.deepEqual(shownAt(server, subject, 40).transform.position, [0, 0.5, 0], 'the default state')
-  assert.equal(shownAt(server, card, 40).visible, false, 'shot 3\'s card stays out')
-  assert.deepEqual(errors, [])
-  await context.close()
-})
-
-await check('timeline AC-5: 只在当前分镜显示 keeps an object in shot 3 through new, removed and copied shots', async () => {
-  const server = new SceneServer()
-  timelineScene(server, [markerOf(1, 0), markerOf(2, 10), markerOf(3, 20)])
-  const { context, page, errors } = await open(server)
-  await goTo(page, '分镜 3')
-  await page.getByRole('treeitem', { name: /墙/ }).click()
+  assert.equal(await page.getByRole('button', { name: '复制分镜' }).count(), 0)
   await page.locator('.cc-scene-menubar').getByRole('button', { name: '物件', exact: true }).click()
-  await command(page, server, () => page.getByRole('menuitem', { name: '只在当前分镜显示' }).click(), 'only in shot 3')
-  assert.deepEqual([0, 10, 20].map((f) => shownAt(server, wall, f).visible), [false, false, true])
-  await command(page, server, () => page.getByRole('button', { name: '新建分镜' }).click(), 'new shot')
-  assert.equal(shownAt(server, wall, 30).visible, false)
-  await goTo(page, '分镜 1')
-  await command(page, server, () => page.getByRole('button', { name: '删除分镜' }).click(), 'remove shot 1')
-  assert.equal(shownAt(server, wall, 20).visible, true, 'still in shot 3')
+  assert.equal(await page.getByRole('menuitem', { name: '只在当前分镜显示' }).count(), 0)
+  await page.keyboard.press('Escape')
   await goTo(page, '分镜 2')
-  assert.equal(await shotButton(page, '分镜 2').getAttribute('title'), '第 20 帧', 'the old shot 3 is now 分镜 2')
-  await command(page, server, () => page.getByRole('button', { name: '复制分镜' }).click(), 'copy it')
-  assert.equal(shownAt(server, wall, 40).visible, true, 'the copy takes it along')
+  await command(page, server, () => page.getByRole('button', { name: '删除分镜' }).click(), 'remove shot 2')
+  assert.deepEqual(server.object(subject).animation['transform.position'].keys.map((k) => k.frame), [0, 10, 20])
+  assert.deepEqual(shownAt(server, subject, 10).transform.position, [0, 0.5, -2], 'frame 10 key stays intact')
   assert.deepEqual(errors, [])
   await context.close()
 })
 
-await check('timeline AC-6: 85 mm keyed in shot 1 leaves shot 2 at its focal length', async () => {
+await check('timeline AC-6: 85 mm keyed at frame 0 leaves existing frame 10 focal length untouched', async () => {
   const server = new SceneServer()
   timelineScene(server, [markerOf(1, 0), markerOf(2, 10)])
+  server.object(camA).animation = keyed('camera.focal_mm', [[10, 35]])
   const { context, page, errors } = await open(server)
   await goTo(page, '分镜 1')
   await page.getByRole('treeitem', { name: /机位 A/ }).click()
   await propTab(page, '物件数据')
   const focal = page.getByLabel('焦距（mm）')
-  await command(page, server, async () => {
-    await focal.fill('85')
-    await focal.press('Enter')
-  }, 'focal 85')
+  await focal.fill('85')
+  await focal.press('Enter')
   await command(page, server, () => page.keyboard.press('KeyI'), 'I')
-  assert.deepEqual([0, 10].map((f) => shownAt(server, camA, f).camera.focal_mm), [85, 35], JSON.stringify(server.commands.slice(-2).map((c) => c.payload.operations)))
+  assert.deepEqual([0, 10].map((f) => shownAt(server, camA, f).camera.focal_mm), [85, 35])
   await goTo(page, '分镜 2')
   await waitFor(async () => /35 mm/.test((await page.locator('.cc-scene-camframe').textContent().catch(() => '')) ?? ''), 'shot 2 at 35 mm')
   assert.deepEqual(errors, [])
   await context.close()
 })
 
-await check('timeline AC-7: a move of a keyed object waits unkeyed in orange and goes with the shot; a set piece moves in every shot', async () => {
+await check('timeline AC-7: a move of a keyed object waits unkeyed in orange per frame; an unkeyed wall moves globally', async () => {
   const server = new SceneServer()
   timelineScene(server, [markerOf(1, 0), markerOf(2, 10)], keyed('transform.position', [[0, [0, 0.5, 0]], [10, [0, 0.5, 0]]]))
   const { context, page, errors } = await open(server)
@@ -14828,7 +14801,7 @@ await check('timeline AC-7: a move of a keyed object waits unkeyed in orange and
   await goTo(page, '分镜 2')
   await goTo(page, '分镜 1')
   const x = page.locator('.cc-scene-props fieldset').first().getByLabel('X')
-  assert.equal(await field.getAttribute('data-key'), 'changed', 'returning to the shot restores its draft')
+  assert.equal(await field.getAttribute('data-key'), 'changed', 'returning to the frame restores its draft')
   assert.equal(await x.inputValue(), '2')
   await page.locator('.cc-scene-draft-pill').click()
   await page.getByRole('button', { name: '放弃全部', exact: true }).click()
@@ -14841,17 +14814,17 @@ await check('timeline AC-7: a move of a keyed object waits unkeyed in orange and
   await context.close()
 })
 
-await check('timeline AC-9: undoing a removed shot, a new shot and a key goes back each time', async () => {
+await check('timeline AC-9: undoing a removed shot, a new shot and a key goes back each time without touching keys on shot CRUD', async () => {
   const server = new SceneServer()
   timelineScene(server, [markerOf(1, 0), markerOf(2, 10)], keyed('transform.position', [[0, [0, 0.5, 0]], [10, [0, 0.5, -2]]]))
   const { context, page, errors } = await open(server)
   const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
   await goTo(page, '分镜 2')
   await command(page, server, () => page.getByRole('button', { name: '删除分镜' }).click(), 'remove shot 2')
-  assert.deepEqual(server.object(subject).animation['transform.position'].keys.map((k) => k.frame), [0])
+  assert.deepEqual(server.object(subject).animation['transform.position'].keys.map((k) => k.frame), [0, 10], 'keys preserved when shot removed')
   await command(page, server, () => page.keyboard.press(`${mod}+KeyZ`), 'undo the removal')
   assert.deepEqual(server.scene.timeline.markers.map((m) => m.frame), [0, 10])
-  assert.deepEqual(shownAt(server, subject, 10).transform.position, [0, 0.5, -2], 'its keys are back')
+  assert.deepEqual(shownAt(server, subject, 10).transform.position, [0, 0.5, -2])
   await command(page, server, () => page.getByRole('button', { name: '新建分镜' }).click(), 'new shot')
   await command(page, server, () => page.keyboard.press(`${mod}+KeyZ`), 'undo the new shot')
   assert.equal(server.scene.timeline.markers.length, 2)
@@ -14868,11 +14841,11 @@ await check('timeline AC-9: undoing a removed shot, a new shot and a key goes ba
 
 await check('timeline AC-10 and AC-8b: an export by shot draws each shot at its frame; changes waiting for a key are keyed or dropped first', async () => {
   const server = new SceneServer()
-  timelineScene(server, [markerOf(1, 0, camA, '回头'), markerOf(2, 10), markerOf(3, 20, camB)])
+  timelineScene(server, [markerOf(1, 0, camA, '回头'), markerOf(2, 10, camA), markerOf(3, 20, camB)], keyed('transform.position', [[0, [0, 0.5, 0]]]))
   const { context, page, errors } = await open(server, { query: '?export=1' })
   await goTo(page, '分镜 2')
   await page.getByRole('treeitem', { name: /主体/ }).click()
-  await command(page, server, () => moveX(page, 2), 'move in shot 2')
+  await moveX(page, 2)
   await command(page, server, () => page.keyboard.press('KeyI'), 'key it')
   const dialog = page.getByRole('dialog', { name: '导出分镜' })
   const exportOnce = async (passes, answer) => {
@@ -14900,15 +14873,15 @@ await check('timeline AC-10 and AC-8b: an export by shot draws each shot at its 
   // AC-8b: a change waiting for a key is keyed before the export draws. The closed dialog gives the keys back.
   assert.ok(await page.locator('.cc-scene-editor').evaluate((el) => el === document.activeElement), 'the editor has the focus again')
   await moveX(page, 4)
-  const keyed = await exportOnce(true, '插入关键帧后导出')
+  const keyedRes = await exportOnce(true, '插入关键帧后导出')
   assert.equal(shownAt(server, subject, 10).transform.position[0], 6, 'the key went in first: 4 more from 2')
-  assert.ok((await pixelDiff(page, all[1].images[0].png, keyed[1].images[0].png)) > 0.002, 'the export shows it')
+  assert.ok((await pixelDiff(page, all[1].images[0].png, keyedRes[1].images[0].png)) > 0.002, 'the export shows it')
   // Or dropped: the export is the saved shot.
   const sent = server.commands.length
   await moveX(page, 7)
   const dropped = await exportOnce(true, '放弃这些改动后导出')
   assert.equal(server.commands.length, sent, 'nothing was saved')
-  assert.ok((await pixelDiff(page, keyed[1].images[0].png, dropped[1].images[0].png)) < 0.001, 'the same picture as the saved shot')
+  assert.ok((await pixelDiff(page, keyedRes[1].images[0].png, dropped[1].images[0].png)) < 0.001, 'the same picture as the saved shot')
   assert.equal(await page.locator('.cc-scene-keyed[data-path="transform.position"]').first().getAttribute('data-key'), 'key')
   assert.deepEqual(errors, [])
   await context.close()

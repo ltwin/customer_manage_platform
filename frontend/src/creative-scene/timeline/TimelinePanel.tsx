@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { Box, ChevronsDownUp, ChevronsLeft, ChevronsUpDown, ChevronDown, ChevronLeft, ChevronRight, Circle, Eye, EyeOff, Globe, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, TriangleAlert, Copy, Link2, PersonStanding, Video, X } from 'lucide-react'
+import { Box, ChevronsDownUp, ChevronsLeft, ChevronsUpDown, ChevronDown, ChevronLeft, ChevronRight, Circle, Eye, EyeOff, Globe, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, TriangleAlert, PersonStanding, Video, X } from 'lucide-react'
 import { DarkroomSelect, hasOpenDarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { OverflowMenu } from '../components/OverflowMenu.tsx'
 import { ContextMenu, type MenuItem } from '../panels/ContextMenu.tsx'
 import type { KeyInterp, Marker, Scene, SceneObject, SceneOperation } from '../api.ts'
-import type { DopeFocusTarget, DopeMode, PendingDraftGroup, PropertiesTab, StashedDrafts } from '../state/sceneStore.ts'
+import { resolveActiveMarkerID, type DopeFocusTarget, type DopeMode, type PendingDraftGroup, type PropertiesTab, type StashedDrafts } from '../state/sceneStore.ts'
 import { SCENE_TARGET, sceneChannelUnit } from './channels.ts'
-import { adaptiveTicks, adjacentKeyFrame, adjacentShot, blocksTimelineShortcut, buildDopeTree, channelKey, deleteSelectedKeys, duplicateKeys, duplicatePreview, effectiveRange, gestureZoomFactor, hitTestMarquee, keyID, MAX_TIMELINE_FRAME, moveKeys, setKeyInterp, zoomAroundFrame, type DopeChannelRow, type DopeGroupNode } from './dopeSheet.ts'
+import { adaptiveTicks, adjacentKeyFrame, adjacentShot, blocksTimelineShortcut, buildDopeTree, channelKey, deleteSelectedKeys, duplicateKeys, duplicatePreview, effectiveRange, gestureZoomFactor, groupMarkersByFrame, hitTestMarquee, keyID, MAX_TIMELINE_FRAME, moveKeys, setKeyInterp, zoomAroundFrame, type DopeChannelRow, type DopeGroupNode } from './dopeSheet.ts'
 import type { PathValues } from './evaluate.ts'
 import { shotTitle } from './keys.ts'
 
@@ -24,6 +24,7 @@ type Lane = {
 }
 type Menu = Point & (
   | { kind: 'shot' | 'rename' | 'bind'; marker: Marker }
+  | { kind: 'shotGroup'; frame: number }
   | { kind: 'keys' | 'interp'; ids: string[]; channel?: DopeChannelRow }
   | { kind: 'range' | 'zoom' }
 )
@@ -167,10 +168,10 @@ export function PlaybackButton({ playing, onToggle, disabled }: { playing: boole
 }
 
 export function TimelinePanel({
-  scene, cameras, selectedObjectIDs, propertiesTab, frame, playing, loop, followShotCamera, linkShotKeys, dopeMode,
+  scene, cameras, selectedObjectIDs, propertiesTab, frame, activeMarkerID = null, playing, loop, followShotCamera, dopeMode,
   autoKey, readOnly, unkeyed, stashedDrafts, pendingDrafts = [], mutedChannels, mac,
-  onFrame, onShot, onTogglePlay, onStopPlay, onLoopChange, onFollowShotCameraChange, onLinkShotKeysChange,
-  onDopeModeChange, onAutoKey, onRangeChange, onAdd, onDuplicate, onRemove, onMove, onRename, onBind, onToggleMute,
+  onFrame, onShot, onInsertKey, insertKeyReason, onTogglePlay, onStopPlay, onLoopChange, onFollowShotCameraChange,
+  onDopeModeChange, onAutoKey, onRangeChange, onAdd, onRemove, onMove, onRename, onBind, onToggleMute,
   onClearChannel, onKeyOps, onNotify, onGlobalEscape,
   highlightedObjects, highlightedUnits, focusTarget,
   savingDrafts = false, onCommitCurrentFrame, onDiscardCurrentFrame, onJumpDraftFrame, onCommitAllDrafts, onDiscardAllDrafts,
@@ -180,10 +181,10 @@ export function TimelinePanel({
   selectedObjectIDs: readonly string[]
   propertiesTab: PropertiesTab
   frame: number
+  activeMarkerID?: string | null
   playing: boolean
   loop: boolean
   followShotCamera: boolean
-  linkShotKeys: boolean
   dopeMode: DopeMode
   autoKey: boolean
   readOnly: boolean
@@ -194,18 +195,18 @@ export function TimelinePanel({
   mac: boolean
   onFrame: (frame: number) => void
   onShot: (shot: Marker) => void
+  onInsertKey?: () => void
+  insertKeyReason?: string
   onTogglePlay: () => void
   onStopPlay: () => void
   onLoopChange: (on: boolean) => void
   onFollowShotCameraChange: (on: boolean) => void
-  onLinkShotKeysChange: (on: boolean) => void
   onDopeModeChange: (mode: DopeMode) => void
   onAutoKey: (on: boolean) => void
   onRangeChange: (range: Range) => void
-  onAdd: () => void
-  onDuplicate: (id: string) => void
+  onAdd: (frame?: number) => void
   onRemove: (id: string) => void
-  onMove: (id: string, frame: number, linkKeys: boolean) => void
+  onMove: (id: string, frame: number) => void
   onRename: (id: string, name: string) => void
   onBind: (id: string, camera: string) => void
   onToggleMute: (channelKey: string) => void
@@ -219,7 +220,7 @@ export function TimelinePanel({
   savingDrafts?: boolean
   onCommitCurrentFrame?: () => void
   onDiscardCurrentFrame?: (bucketKeys: readonly string[], frame: number) => void
-  onJumpDraftFrame?: (frame: number, markerID: string | null, bucketKey: string) => void
+  onJumpDraftFrame?: (frame: number, bucketKey: string) => void
   onCommitAllDrafts?: () => void
   onDiscardAllDrafts?: () => void
 }) {
@@ -251,12 +252,24 @@ export function TimelinePanel({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
   const [keyMove, setKeyMove] = useState<KeyMove | null>(null)
+  const keyMoveDelta = useRef<number | null>(null)
   const [shotDrag, setShotDrag] = useState<{ id: string; frame: number } | null>(null)
   const [marquee, setMarquee] = useState<Marquee | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
   const [editingFrame, setEditingFrame] = useState(false)
+  const [shotRefused, setShotRefused] = useState(0)
   const focusSeq = useRef(0)
   const [focus, setFocus] = useState<{ seq: number; id: string } | null>(null)
+  useEffect(() => {
+    if (!shotRefused) return
+    const timer = window.setTimeout(() => setShotRefused(0), 420)
+    return () => window.clearTimeout(timer)
+  }, [shotRefused])
+  const requestAddShot = (atFrame?: number) => {
+    if (!cameras.length) setShotRefused((n) => n + 1)
+    onAdd(atFrame)
+  }
+  const shotRefusedAttr = shotRefused ? (shotRefused % 2 === 1 ? 'a' : 'b') : undefined
   const [flash, setFlash] = useState<number | null>(null)
 
   const range = useMemo(() => effectiveRange(scene), [scene])
@@ -354,7 +367,10 @@ export function TimelinePanel({
     return bySource
   }, [preview])
 
-  const current = markers.find((m) => m.frame === frame)
+  const markerGroups = useMemo(() => groupMarkersByFrame(markers), [markers])
+  const markersAtFrame = useMemo(() => markers.filter((m) => m.frame === frame), [markers, frame])
+  const resolvedMarkerID = resolveActiveMarkerID(markers, frame, activeMarkerID)
+  const current = resolvedMarkerID ? markers.find((m) => m.id === resolvedMarkerID) : undefined
   const prevShot = adjacentShot(markers, frame, -1)
   const nextShot = adjacentShot(markers, frame, 1)
   const prevKey = adjacentKeyFrame(scene, frame, -1)
@@ -487,6 +503,11 @@ export function TimelinePanel({
     track.current?.focus({ preventScroll: true })
   }, [])
   useEffect(() => {
+    if (menu?.kind === 'shotGroup' && !markers.some((m) => m.frame === menu.frame)) {
+      closeMenu()
+    }
+  }, [menu, markers, closeMenu])
+  useEffect(() => {
     if (!menu || menu.kind === 'shot' || menu.kind === 'keys') return
     const popover = popup.current
     if (!popover) return
@@ -517,7 +538,8 @@ export function TimelinePanel({
     setSelectedKeys(next)
     return next
   }
-  const commitMove = (move: KeyMove, delta = move.delta) => {
+  const commitMove = (move: KeyMove, delta = keyMoveDelta.current ?? move.delta) => {
+    keyMoveDelta.current = null
     const result = move.kind === 'duplicate' ? duplicateKeys(scene, move.ids, delta) : moveKeys(scene, move.ids, delta)
     setKeyMove(null)
     if (!result.ops.length || readOnly) return
@@ -527,10 +549,12 @@ export function TimelinePanel({
   const startMove = (kind: KeyMove['kind'], ids: readonly string[]) => {
     if (readOnly || !ids.length || keyMove) return
     const origin = pointer.current === null ? frame : xAt(pointer.current) / pxPerFrame
+    keyMoveDelta.current = 0
     setKeyMove({ kind, ids, origin, delta: 0, pointer: false })
   }
   const cancelMove = () => {
     lanePress.current = null
+    keyMoveDelta.current = null
     setKeyMove(null)
     setMarquee(null)
   }
@@ -581,7 +605,11 @@ export function TimelinePanel({
     if (e.metaKey || e.ctrlKey) return
     if (keyMove && ['Space', 'Enter', 'KeyG'].includes(code)) return consume(() => commitMove(keyMove))
     if (keyMove && (code === 'ArrowLeft' || code === 'ArrowRight')) {
-      return consume(() => setKeyMove({ ...keyMove, delta: (preview?.delta ?? 0) + (code === 'ArrowLeft' ? -1 : 1) }), true)
+      return consume(() => {
+        const nextDelta = Math.round(keyMoveDelta.current ?? preview?.delta ?? 0) + (code === 'ArrowLeft' ? -1 : 1)
+        keyMoveDelta.current = nextDelta
+        setKeyMove({ ...keyMove, delta: nextDelta })
+      }, true)
     }
     // Native text editing in a menu stays available while the editor's shortcuts are blocked.
     if (blocksTimelineShortcut(!!keyMove, !!shotDrag || !!shotPress.current?.moved, !!menu, code)) {
@@ -618,22 +646,28 @@ export function TimelinePanel({
     const rect = bar.current?.getBoundingClientRect()
     return { x: (rect?.right ?? 260) - 232, y: rect?.bottom ?? 0 }
   }
-  const cameraPicker = (marker: Marker, onChosen?: () => void) => (
-    <DarkroomSelect
-      size="sm"
-      ariaLabel="分镜摄像机"
-      value={marker.camera_object_id}
-      options={[
-        { value: '', label: '未绑定摄像机' },
-        ...(marker.camera_object_id && !cameras.some((c) => c.id === marker.camera_object_id)
-          ? [{ value: marker.camera_object_id, label: '（已删除）', disabled: true }]
-          : []),
-        ...cameras.map((c) => ({ value: c.id, label: c.name || '摄像机' })),
-      ]}
-      disabled={readOnly}
-      onChange={(id) => { onBind(marker.id, id); onChosen?.() }}
-    />
-  )
+  const cameraPicker = (marker: Marker, onChosen?: () => void) => {
+    const bound = cameras.some((c) => c.id === marker.camera_object_id)
+    return (
+      <DarkroomSelect
+        size="sm"
+        ariaLabel="分镜摄像机"
+        value={marker.camera_object_id}
+        options={[
+          ...(!marker.camera_object_id
+            ? [{ value: '', label: '未绑定摄像机（需换绑）', disabled: true }]
+            : !bound ? [{ value: marker.camera_object_id, label: '机位已删（需换绑）', disabled: true }] : []),
+          ...cameras.map((c) => ({ value: c.id, label: c.name || '摄像机' })),
+        ]}
+        disabled={readOnly}
+        onChange={(id) => {
+          if (!id) return
+          onBind(marker.id, id)
+          onChosen?.()
+        }}
+      />
+    )
+  }
   const rangeFields = (
     <div className="cc-dope-range">
       <label>Start<FrameInput key={`start-${range.start}`} label="起始帧" frame={range.start} disabled={readOnly}
@@ -655,7 +689,6 @@ export function TimelinePanel({
       { label: '上一关键帧', disabled: prevKey === null, run: () => prevKey !== null && onFrame(prevKey) },
       { label: '下一关键帧', disabled: nextKey === null, run: () => nextKey !== null && onFrame(nextKey) },
       'separator' as const,
-      { label: '复制分镜', disabled: readOnly || !current, run: () => current && onDuplicate(current.id) },
       { label: '删除分镜', disabled: readOnly || !current, run: () => { if (current) onRemove(current.id); track.current?.focus() } },
       { label: '重命名分镜', disabled: readOnly || !current, run: () => current && openShotMenu('rename')(current, barAnchor()) },
       { label: '分镜摄像机', disabled: readOnly || !current, run: () => current && openShotMenu('bind')(current, barAnchor()) },
@@ -663,7 +696,6 @@ export function TimelinePanel({
     ] : []),
     ...(!rangeInline ? [{ label: '设置播放区间', run: () => setMenu({ kind: 'range', ...barAnchor() }) }] : []),
     { label: '循环播放', checked: loop, run: () => onLoopChange(!loop) },
-    { label: '分镜联动关键帧', checked: linkShotKeys, run: () => onLinkShotKeysChange(!linkShotKeys) },
     { label: '时间轴缩放', run: () => setMenu({ kind: 'zoom', ...barAnchor() }) },
   ]
   const iconButton = (label: string, icon: ReactNode, action: () => void, disabled = false, pressed?: boolean) => (
@@ -675,7 +707,6 @@ export function TimelinePanel({
       const { marker } = menu
       return [
         { label: '跳转到此分镜', run: () => onShot(marker) },
-        { label: '复制分镜', disabled: readOnly, run: () => onDuplicate(marker.id) },
         { label: '重命名分镜', disabled: readOnly, run: () => openShotMenu('rename')(marker, menu) },
         { label: '换绑摄像机', disabled: readOnly, run: () => openShotMenu('bind')(marker, menu) },
         'separator',
@@ -714,7 +745,6 @@ export function TimelinePanel({
           return <span key={k.id} className={`cc-dope-segment${k.interp === 'constant' ? ' is-step' : ''}`}
             style={{ left: k.frame * pxPerFrame, width: (next.frame - k.frame) * pxPerFrame }} />
         })}
-        {row.channel?.interpHintFrames.filter(isVisible).map((f) => <span key={f} className="cc-dope-hint-dot" title={`第 ${f} 帧 · 插值/保持`} style={{ left: f * pxPerFrame }} />)}
         {row.channel?.draftFrames.filter(isVisible).map((f) => <span key={f} className="cc-dope-draft-dot" title={`第 ${f} 帧 · 未记录修改`} style={{ left: f * pxPerFrame }} />)}
         {shown.map(([f, keys]) => {
           const ids = keys.map((key) => key.id)
@@ -766,6 +796,17 @@ export function TimelinePanel({
           <span className="cc-dope-rec-dot" aria-hidden="true" />
           <span>自动关键帧</span>
         </label>
+        {onInsertKey && (
+          <button
+            type="button"
+            className="btn cc-dope-insert-key"
+            disabled={readOnly || !!insertKeyReason}
+            title={insertKeyReason ?? '插入关键帧（I）'}
+            onClick={onInsertKey}
+          >
+            插入关键帧
+          </button>
+        )}
         <div className="cc-dope-transport">
           {shotInline && iconButton('跳首帧', <ChevronsLeft size={14} />, () => onFrame(range.start))}
           {iconButton('上一分镜', <SkipBack size={14} />, () => prevShot && onShot(prevShot), !prevShot)}
@@ -780,10 +821,33 @@ export function TimelinePanel({
             track.current?.focus({ preventScroll: true })
           }} /> : <button type="button" className="btn" onClick={() => { if (playing) onStopPlay(); setEditingFrame(true) }}>第 {frame} 帧</button>}
         </span>
-        <button className="btn" type="button" disabled={readOnly} onClick={onAdd}>新建分镜</button>
+        <button
+          className="btn cc-dope-add-shot"
+          type="button"
+          disabled={readOnly}
+          data-refused={shotRefusedAttr}
+          title={cameras.length ? '在当前帧新建分镜' : '场景里还没有摄像机，请先添加摄像机再创建分镜'}
+          onClick={() => requestAddShot()}
+        >
+          新建分镜
+        </button>
         {shotInline && (
           <div className="cc-dope-shot-controls">
-            {iconButton('复制分镜', <Copy size={13} />, () => current && onDuplicate(current.id), readOnly || !current)}
+            {markersAtFrame.length > 1 && current && (
+              <DarkroomSelect
+                size="sm"
+                ariaLabel="当前帧分镜"
+                value={current.id}
+                options={markersAtFrame.map((m) => {
+                  const cam = cameras.find((c) => c.id === m.camera_object_id)
+                  return { value: m.id, label: `${shotTitle(markers, m.id)} · ${cam ? (cam.name || '摄像机') : '机位已删'}` }
+                })}
+                onChange={(id) => {
+                  const target = markersAtFrame.find((m) => m.id === id)
+                  if (target) onShot(target)
+                }}
+              />
+            )}
             {iconButton('删除分镜', <Trash2 size={13} />, () => { if (current) onRemove(current.id); track.current?.focus() }, readOnly || !current)}
             {current && <ShotName key={`${current.id}:${current.name}`} marker={current} title={shotTitle(markers, current.id)} readOnly={readOnly} onRename={onRename} />}
             {current && cameraPicker(current)}
@@ -794,7 +858,6 @@ export function TimelinePanel({
         {wide ? (
           <>
             {iconButton('循环播放', <Repeat size={14} />, () => onLoopChange(!loop), false, loop)}
-            {iconButton('分镜联动关键帧', <Link2 size={14} />, () => onLinkShotKeysChange(!linkShotKeys), false, linkShotKeys)}
             {zoomField}
           </>
         ) : <OverflowMenu label="更多时间线操作" items={overflow} />}
@@ -807,13 +870,17 @@ export function TimelinePanel({
             lanes.current.scrollLeft = pan.current.left + pan.current.x - e.clientX
             lanes.current.scrollTop = pan.current.top + pan.current.y - e.clientY
           }
-          if (keyMove && !keyMove.pointer) setKeyMove({ ...keyMove, delta: xAt(e.clientX) / pxPerFrame - keyMove.origin })
+          if (keyMove && !keyMove.pointer) {
+            const delta = xAt(e.clientX) / pxPerFrame - keyMove.origin
+            keyMoveDelta.current = delta
+            setKeyMove({ ...keyMove, delta })
+          }
         }}
         onPointerDownCapture={(e) => {
           if (keyMove && !keyMove.pointer && e.button === 0) {
             e.preventDefault()
             e.stopPropagation()
-            commitMove(keyMove)
+            commitMove(keyMove, xAt(e.clientX) / pxPerFrame - keyMove.origin)
             return
           }
           if (e.button !== 1 || !lanes.current) return
@@ -902,45 +969,74 @@ export function TimelinePanel({
               <div className="cc-dope-shot-row" data-agent-highlighted={highlightedUnits?.has('timeline') || undefined}
                 data-focus-target={focus?.id === 'timeline' || undefined}
                 data-focus-flash={focus?.id === 'timeline' && focus.seq === flash || undefined}>
-                {markers.map((m) => {
-                  const f = shotDrag?.id === m.id ? shotDrag.frame : m.frame
-                  const taken = markers.some((other) => other.id !== m.id && other.frame === f)
-                  const camera = cameras.find((camera) => camera.id === m.camera_object_id)
+                {markerGroups.map((group) => {
+                  if (group.markers.length === 1) {
+                    const m = group.markers[0]
+                    const f = shotDrag?.id === m.id ? shotDrag.frame : m.frame
+                    const camera = cameras.find((c) => c.id === m.camera_object_id)
+                    const title = shotTitle(markers, m.id)
+                    return (
+                      <button key={m.id} type="button" className="cc-scene-timeline-shot" style={{ left: f * pxPerFrame }}
+                        data-shot-id={m.id} data-at-start={f === 0} data-unbound={!camera}
+                        aria-pressed={resolvedMarkerID === m.id}
+                        title={`${title} · 第 ${f} 帧 · ${camera ? (camera.name || '摄像机') : '机位已删，需换绑'}`}
+                        aria-description={camera?.name || (camera ? '已绑定摄像机' : '机位已删，需换绑')}
+                        onClick={(e) => { if (e.detail === 0) onShot(m) }}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return
+                          e.stopPropagation()
+                          shotPress.current = { x: e.clientX, moved: false }
+                          e.currentTarget.setPointerCapture(e.pointerId)
+                        }}
+                        onPointerMove={(e) => {
+                          const press = shotPress.current
+                          if (!press || readOnly || (!press.moved && Math.abs(press.x - e.clientX) < dragSlop)) return
+                          press.moved = true
+                          setShotDrag({ id: m.id, frame: shotFrameAt(m, e.clientX, press.x) })
+                        }}
+                        onPointerUp={(e) => {
+                          if (e.button !== 0) return
+                          const press = shotPress.current
+                          shotPress.current = null
+                          setShotDrag(null)
+                          if (!press) return
+                          if (!press.moved) onShot(m)
+                          else {
+                            const dest = shotFrameAt(m, e.clientX, press.x)
+                            if (dest !== m.frame) onMove(m.id, dest)
+                          }
+                        }}
+                        onPointerCancel={() => { shotPress.current = null; setShotDrag(null) }}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          setMenu({ kind: 'shot', marker: m, x: e.clientX, y: e.clientY })
+                        }}>{title}</button>
+                    )
+                  }
+                  const first = group.markers[0]
+                  const firstTitle = shotTitle(markers, first.id)
+                  const count = group.markers.length
+                  const activeInGroup = group.markers.some((m) => m.id === resolvedMarkerID)
+                  const hasBroken = group.markers.some((m) => !cameras.some((c) => c.id === m.camera_object_id))
+                  const openHere = menu?.kind === 'shotGroup' && menu.frame === group.frame
                   return (
-                    <button key={m.id} type="button" className="cc-scene-timeline-shot" style={{ left: f * pxPerFrame }}
-                      data-at-start={f === 0} data-unbound={!camera}
-                      aria-pressed={m.frame === frame} aria-invalid={shotDrag?.id === m.id && taken} title={`第 ${f} 帧`}
-                      aria-description={camera?.name || (camera ? '已绑定摄像机' : '未绑定摄像机')}
-                      onClick={(e) => { if (e.detail === 0) onShot(m) }}
-                      onPointerDown={(e) => {
-                        if (e.button !== 0) return
+                    <button key={`group:${group.frame}`} type="button" className="cc-scene-timeline-shot is-group"
+                      style={{ left: group.frame * pxPerFrame }}
+                      data-group-frame={group.frame} data-group-count={count}
+                      data-at-start={group.frame === 0} data-unbound={hasBroken || undefined}
+                      aria-pressed={activeInGroup} aria-expanded={openHere} aria-haspopup="dialog"
+                      title={`第 ${group.frame} 帧 · ${count} 个分镜：${group.markers.map((m) => shotTitle(markers, m.id)).join('、')}`}
+                      onPointerDown={(e) => { if (e.button === 0) e.stopPropagation() }}
+                      onClick={(e) => {
                         e.stopPropagation()
-                        shotPress.current = { x: e.clientX, moved: false }
-                        e.currentTarget.setPointerCapture(e.pointerId)
-                      }}
-                      onPointerMove={(e) => {
-                        const press = shotPress.current
-                        if (!press || readOnly || (!press.moved && Math.abs(press.x - e.clientX) < dragSlop)) return
-                        press.moved = true
-                        setShotDrag({ id: m.id, frame: shotFrameAt(m, e.clientX, press.x) })
-                      }}
-                      onPointerUp={(e) => {
-                        if (e.button !== 0) return
-                        const press = shotPress.current
-                        shotPress.current = null
-                        setShotDrag(null)
-                        if (!press) return
-                        if (!press.moved) onShot(m)
-                        else {
-                          const dest = shotFrameAt(m, e.clientX, press.x)
-                          if (dest !== m.frame && !markers.some((other) => other.frame === dest)) onMove(m.id, dest, linkShotKeys)
-                        }
-                      }}
-                      onPointerCancel={() => { shotPress.current = null; setShotDrag(null) }}
-                      onContextMenu={(e) => {
-                        e.preventDefault()
-                        setMenu({ kind: 'shot', marker: m, x: e.clientX, y: e.clientY })
-                      }}>{shotTitle(markers, m.id)}</button>
+                        const rect = e.currentTarget.getBoundingClientRect()
+                        setMenu((prev) => prev?.kind === 'shotGroup' && prev.frame === group.frame
+                          ? null
+                          : { kind: 'shotGroup', frame: group.frame, x: rect.left, y: rect.top })
+                      }}>
+                      <span className="cc-shot-label">{firstTitle}</span>
+                      <span className="cc-shot-count">+{count - 1}</span>
+                    </button>
                   )
                 })}
               </div>
@@ -1017,8 +1113,7 @@ export function TimelinePanel({
           readOnly ? '当前无法记录关键帧'
             : savingDrafts ? '正在保存关键帧，请稍候'
               : groups.some((g) => g.entries.some((e) => e.review)) ? '灯型已变更，请前往对应帧重新设置强度'
-                : groups.some((g) => g.detachedShot) ? '原分镜已删除，可在导出时确认按自由帧记录'
-                  : undefined
+                : undefined
         if (hereCount) {
           const reason = blocked(hereGroups)
           return (
@@ -1046,7 +1141,7 @@ export function TimelinePanel({
             <span className="cc-dope-draft-banner-actions">
               {first && (
                 <button type="button" className="btn" disabled={!onJumpDraftFrame}
-                  onClick={() => onJumpDraftFrame?.(first.frame, first.markerID, first.bucketKey)}>前往第 {first.frame} 帧</button>
+                  onClick={() => onJumpDraftFrame?.(first.frame, first.bucketKey)}>前往第 {first.frame} 帧</button>
               )}
               <button type="button" className="btn cc-dope-draft-commit" disabled={!!reason || !onCommitAllDrafts}
                 title={reason} onClick={onCommitAllDrafts}>记录暂存</button>
@@ -1058,10 +1153,15 @@ export function TimelinePanel({
       })()}
       {(menu?.kind === 'shot' || menu?.kind === 'keys') && <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={closeMenu} />}
       {menu && menu.kind !== 'shot' && menu.kind !== 'keys' && (
-        <div ref={popup} className="cc-scene-menu cc-dope-popup" tabIndex={-1}
+        <div ref={popup} className={`cc-scene-menu cc-dope-popup${menu.kind === 'shotGroup' ? ' cc-dope-shot-group' : ''}`} tabIndex={-1}
           role={menu.kind === 'interp' ? 'menu' : 'dialog'}
-          aria-label={menu.kind === 'interp' ? '关键帧插值' : menu.kind === 'range' ? '播放区间' : menu.kind === 'zoom' ? '时间轴缩放' : menu.kind === 'rename' ? '重命名分镜' : '换绑摄像机'}
-          style={{
+          aria-label={menu.kind === 'interp' ? '关键帧插值' : menu.kind === 'range' ? '播放区间' : menu.kind === 'zoom' ? '时间轴缩放' : menu.kind === 'rename' ? '重命名分镜' : menu.kind === 'shotGroup' ? `第 ${menu.frame} 帧分镜` : '换绑摄像机'}
+          style={menu.kind === 'shotGroup' ? {
+            left: Math.max(8, Math.min(menu.x, window.innerWidth - 384)),
+            ...(menu.y > 260
+              ? { bottom: Math.max(8, window.innerHeight - menu.y + 6) }
+              : { top: Math.max(8, menu.y + 24) }),
+          } : {
             left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
             top: Math.max(8, Math.min(menu.y, window.innerHeight - (menu.kind === 'interp' ? 168 : 56))),
           }}>
@@ -1073,6 +1173,58 @@ export function TimelinePanel({
           {menu.kind === 'bind' && cameraPicker(menu.marker, closeMenu)}
           {menu.kind === 'rename' && <ShotName key={menu.marker.id} marker={menu.marker} title={shotTitle(markers, menu.marker.id)} readOnly={readOnly}
             autoFocus onRename={onRename} onDone={closeMenu} />}
+          {menu.kind === 'shotGroup' && (() => {
+            const groupMarkers = markers.filter((m) => m.frame === menu.frame)
+            return (
+              <>
+                <header className="cc-shot-group-header">
+                  <strong>第 {menu.frame} 帧 · {groupMarkers.length} 个分镜</strong>
+                  {iconButton('关闭分镜浮层', <X size={12} />, closeMenu)}
+                </header>
+                <div className="cc-shot-group-list">
+                  {groupMarkers.map((m) => {
+                    const title = shotTitle(markers, m.id)
+                    const cam = cameras.find((c) => c.id === m.camera_object_id)
+                    const active = resolvedMarkerID === m.id
+                    return (
+                      <div key={m.id} className="cc-shot-group-row" data-shot-id={m.id} data-active={active || undefined} data-broken={!cam || undefined}>
+                        <div className="cc-shot-group-top">
+                          <button type="button" className="btn cc-shot-group-select" aria-current={active || undefined} onClick={() => onShot(m)}>
+                            <span>{title}</span>
+                            <small className={`cc-shot-group-cam${!cam ? ' is-broken' : ''}`}>
+                              {cam ? (cam.name || '摄像机') : '机位已删'}
+                            </small>
+                          </button>
+                          {iconButton(`删除 ${title}`, <Trash2 size={12} />, () => onRemove(m.id), readOnly)}
+                        </div>
+                        <div className="cc-shot-group-controls">
+                          <ShotName key={`${m.id}:${m.name}`} marker={m} title={title} readOnly={readOnly} onRename={onRename} />
+                          {cameraPicker(m)}
+                          <label className="cc-shot-group-frame">
+                            <span>帧</span>
+                            <FrameInput key={`${m.id}:frame:${m.frame}`} label={`${title} 帧号`} frame={m.frame} disabled={readOnly}
+                              onCommit={(dest) => onMove(m.id, dest)} />
+                          </label>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <footer className="cc-shot-group-footer">
+                  <button
+                    type="button"
+                    className="btn cc-dope-add-shot"
+                    disabled={readOnly}
+                    data-refused={shotRefusedAttr}
+                    title={cameras.length ? '在此帧新建分镜' : '场景里还没有摄像机，请先添加摄像机再创建分镜'}
+                    onClick={() => requestAddShot(menu.frame)}
+                  >
+                    在此帧新建分镜
+                  </button>
+                </footer>
+              </>
+            )
+          })()}
         </div>
       )}
     </section>

@@ -156,7 +156,13 @@ func (b *boneField) normalizeWritten() {
 			}
 		}
 	} else if e.Rotation != nil {
-		if q := canonicalQuaternion(e.Rotation); !slices.Equal(q, []float64{0, 0, 0, 1}) {
+		var q []float64
+		if isCanonicalBoneQuaternion(e.Rotation, quatLength(e.Rotation)) {
+			q = canonicalHemisphere(roundAll(e.Rotation, poseRotationScale))
+		} else {
+			q = canonicalQuaternion(e.Rotation)
+		}
+		if !slices.Equal(q, []float64{0, 0, 0, 1}) {
 			e.Rotation = q
 		} else {
 			e.Rotation = nil
@@ -383,6 +389,10 @@ func completeKeyInterp(spec *channelSpec, k *Key) {
 // quaternion and bone values once so stored keys are never re-rounded later.
 func completeKey(spec *channelSpec, k *Key) {
 	completeKeyInterp(spec, k)
+	if spec.rig != "" && spec.sample == sampleQuaternion {
+		k.Value = completeBoneQuaternion(k.Value)
+		return
+	}
 	if spec.sample == sampleQuaternion {
 		k.Value = normalizedQuaternion(k.Value)
 	}
@@ -476,6 +486,63 @@ func normalizedQuaternion(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
+// isCanonicalBoneQuaternion reports whether q is already a 6-decimal-rounded
+// unit quaternion. Keeping such values intact prevents a second normalize+round
+// pass (e.g. preserve_frames anchoring or EvaluateAt) from drifting by 1e-6.
+func isCanonicalBoneQuaternion(q []float64, n float64) bool {
+	if len(q) != 4 || !finite(n) || math.Abs(n-1) > 1.5e-6 {
+		return false
+	}
+	for _, c := range q {
+		if math.Abs(c) > 1 || math.Round(c*poseRotationScale)/poseRotationScale != c {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalHemisphere(out []float64) []float64 {
+	for _, c := range []float64{out[3], out[0], out[1], out[2]} {
+		if c == 0 {
+			continue
+		}
+		if c < 0 {
+			for i := range out {
+				out[i] = -out[i] + 0
+			}
+		}
+		break
+	}
+	return out
+}
+
+func completeBoneQuaternion(raw json.RawMessage) json.RawMessage {
+	var q []float64
+	if json.Unmarshal(raw, &q) != nil || len(q) != 4 || !allFinite(q) {
+		return raw
+	}
+	n := quatLength(q)
+	deviation := math.Abs(n - 1)
+	if !finite(n) || deviation > quaternionSlack {
+		return raw
+	}
+	if isCanonicalBoneQuaternion(q, n) {
+		out, err := json.Marshal(roundAll(q, poseRotationScale))
+		if err != nil {
+			return raw
+		}
+		return out
+	}
+	if deviation > 1e-14 {
+		q = []float64{q[0] / n, q[1] / n, q[2] / n, q[3] / n}
+	}
+	out, err := json.Marshal(roundAll(q, poseRotationScale))
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
 // validateTimeline checks the markers' own shape; which camera a marker
 // names is checked only when written (checkMarkerCameras).
 func validateTimeline(t *Timeline) error {
@@ -506,9 +573,6 @@ func validateTimeline(t *Timeline) error {
 		if m.Frame < 0 || m.Frame > maxFrame {
 			return invalid("分镜 %s 的帧号须在 0…%d 之间", m.ID, maxFrame)
 		}
-		if i > 0 && m.Frame == t.Markers[i-1].Frame {
-			return invalid("分镜 %s 与 %s 的帧号 %d 重复，一个分镜占一帧", t.Markers[i-1].ID, m.ID, m.Frame)
-		}
 		if i > 0 && m.Frame < t.Markers[i-1].Frame {
 			return invalid("分镜须按帧号升序存储")
 		}
@@ -526,10 +590,23 @@ func validateFrameRange(r *FrameRange) error {
 	return nil
 }
 
-// checkMarkerCameras is run when the markers are written: each bound camera
-// must be a camera of the scene after the write. One deleted later leaves
-// its marker unbound, which is not a violation.
-func checkMarkerCameras(s *Scene) error {
+func markerCameraMap(t *Timeline) map[string]string {
+	if t == nil {
+		return nil
+	}
+	out := make(map[string]string, len(t.Markers))
+	for _, m := range t.Markers {
+		out[m.ID] = m.CameraObjectID
+	}
+	return out
+}
+
+// checkMarkerCameras is run after all ops of a batch apply when markers were
+// written: newly added markers or markers whose camera_object_id changed must
+// bind a live camera in s; unchanged existing markers may retain legacy empty
+// bindings or cameras deleted earlier/within the batch without deadlocking edits
+// to other markers.
+func checkMarkerCameras(beforeMarkers map[string]string, markerIndex map[string]int, s *Scene) error {
 	if s.Timeline == nil {
 		return nil
 	}
@@ -537,15 +614,29 @@ func checkMarkerCameras(s *Scene) error {
 	for _, o := range s.Objects {
 		kinds[o.ID] = o.Kind
 	}
-	for _, m := range s.Timeline.Markers {
-		if m.CameraObjectID == "" {
+	for i, m := range s.Timeline.Markers {
+		idx := i
+		if orig, ok := markerIndex[m.ID]; ok {
+			idx = orig
+		}
+		field := fmt.Sprintf("timeline.markers[%d].camera_object_id", idx)
+		prevCam, existed := beforeMarkers[m.ID]
+		if !existed || m.CameraObjectID != prevCam {
+			if m.CameraObjectID == "" {
+				return invalidAt(field, "分镜 %s 必须绑定有效的摄像机", m.ID)
+			}
+			switch kind, ok := kinds[m.CameraObjectID]; {
+			case !ok:
+				return invalidAt(field, "分镜 %s 绑定的摄像机 %s 不存在", m.ID, m.CameraObjectID)
+			case kind != KindCamera:
+				return invalidAt(field, "分镜 %s 绑定的 %s 是 %s，不是摄像机", m.ID, m.CameraObjectID, kind)
+			}
 			continue
 		}
-		switch kind, ok := kinds[m.CameraObjectID]; {
-		case !ok:
-			return invalid("分镜 %s 绑定的摄像机 %s 不存在", m.ID, m.CameraObjectID)
-		case kind != KindCamera:
-			return invalid("分镜 %s 绑定的 %s 是 %s，不是摄像机", m.ID, m.CameraObjectID, kind)
+		if m.CameraObjectID != "" {
+			if kind, ok := kinds[m.CameraObjectID]; ok && kind != KindCamera {
+				return invalidAt(field, "分镜 %s 绑定的 %s 是 %s，不是摄像机", m.ID, m.CameraObjectID, kind)
+			}
 		}
 	}
 	return nil

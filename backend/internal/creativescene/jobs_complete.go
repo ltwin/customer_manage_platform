@@ -108,6 +108,9 @@ func Complete(ctx context.Context, scope store.AccountScope, c creativeops.Comma
 					if err := rejectNullKey(expRaw, "effective_transparent_background"); err != nil {
 						return err
 					}
+					if err := rejectNullShotFrames(expRaw); err != nil {
+						return err
+					}
 				}
 			}
 			in.operationID = c.OperationID
@@ -451,10 +454,14 @@ func completeExport(ctx context.Context, tx store.TxAccountScope, job Job, out E
 		return JobResult{}, mismatch
 	}
 	shots := make([]ExportShot, 0, len(rows))
+	wantFrame := derefInt(req.Frame)
 	for _, id := range rows {
 		s, ok := byRow[id]
 		if !ok || len(s.Images) != len(req.Passes) {
 			return JobResult{}, mismatch
+		}
+		if len(req.MarkerIDs) == 0 && derefInt(s.Frame) != wantFrame {
+			return JobResult{}, invalid("export.shots 的帧号须与任务请求的 frame（第 %d 帧）一致", wantFrame)
 		}
 		for _, img := range s.Images {
 			if !slices.Contains(req.Passes, img.Pass) {

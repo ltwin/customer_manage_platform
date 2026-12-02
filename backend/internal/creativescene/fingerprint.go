@@ -185,11 +185,13 @@ var _ creativecanvas.ExportFreshness = Freshness{}
 // that share them. A shot's image is checked at the shot's current frame
 // through its current camera, so moving the shot keeps it current and
 // binding another camera makes it stale (data: 导出图来源); an image by
-// camera is checked at frame 0. A fingerprint of another version can only
-// come from a future projection; until one exists it reads as stale.
+// camera is checked at its recorded frame (0 for legacy nodes). A fingerprint
+// of another version can only come from a future projection; until one exists
+// it reads as stale.
 func (Freshness) Check(sources []creativecanvas.ExportSource, current map[string]creativecontent.Revision) map[string]string {
 	type shot struct {
 		doc, marker, camera, pass string
+		frame                     int
 		hasOverride, transparent  bool
 	}
 	type moment struct {
@@ -206,6 +208,9 @@ func (Freshness) Check(sources []creativecanvas.ExportSource, current map[string
 			continue
 		}
 		key := shot{doc: src.DocumentID, marker: src.MarkerID, camera: src.CameraObjectID, pass: src.Pass}
+		if src.MarkerID == "" {
+			key.frame = src.Frame
+		}
 		if src.TransparentBackground != nil {
 			key.hasOverride = true
 			key.transparent = *src.TransparentBackground
@@ -247,7 +252,7 @@ func shotNow(s *Scene, src creativecanvas.ExportSource) (camera string, frame in
 		return "", 0, false
 	}
 	if src.MarkerID == "" {
-		return src.CameraObjectID, 0, true
+		return src.CameraObjectID, src.Frame, true
 	}
 	i := slices.IndexFunc(s.Timeline.Markers, func(m Marker) bool { return m.ID == src.MarkerID })
 	if i < 0 || s.Timeline.Markers[i].CameraObjectID == "" {

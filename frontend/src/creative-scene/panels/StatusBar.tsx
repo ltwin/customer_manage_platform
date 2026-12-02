@@ -1,9 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { CircleAlert, Info, TriangleAlert } from 'lucide-react'
 import type { Mode } from '../modes/modes.ts'
 import type { Scene } from '../api.ts'
-import { formatPendingDraftLines, type PendingDraftGroup } from '../state/sceneStore.ts'
-import { shotTitle } from '../timeline/keys.ts'
+import { formatPendingDraftLines, type NoticeLevel, type PendingDraftGroup } from '../state/sceneStore.ts'
 import type { SaveStatus } from '../state/sync.ts'
 import type { Device, DevicePreference } from '../input/navigation.ts'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
@@ -23,7 +22,7 @@ export function SceneSavePill({ status }: { status: SaveStatus }) {
 }
 
 export function StatusBar({
-  mode = '', modeKind = mode.startsWith('姿态') ? 'pose' : mode ? 'edit' : 'object', hint, status, notice, device, devicePreference, guessedDevice, onDeviceChange, backendLabel, activity = '',
+  mode = '', modeKind = mode.startsWith('姿态') ? 'pose' : mode ? 'edit' : 'object', hint, status, notice, noticeLevel = 'info', noticeSeq = 0, modal = false, device, devicePreference, guessedDevice, onDeviceChange, backendLabel, activity = '',
   playing, pendingDrafts = [], scene, readOnly, savingDrafts, onJumpDraftFrame, onCommitAllDrafts, onDiscardDraftGroup, onDiscardAllDrafts,
 }: {
   mode?: string
@@ -31,6 +30,9 @@ export function StatusBar({
   hint: string
   status: SaveStatus
   notice: string
+  noticeLevel?: NoticeLevel
+  noticeSeq?: number
+  modal?: boolean
   device: string
   devicePreference?: DevicePreference
   guessedDevice?: Device | null
@@ -42,7 +44,7 @@ export function StatusBar({
   scene?: Scene
   readOnly?: boolean
   savingDrafts?: boolean
-  onJumpDraftFrame?: (frame: number, markerID: string | null, bucketKey: string) => void
+  onJumpDraftFrame?: (frame: number, bucketKey: string) => void
   onCommitAllDrafts?: () => void
   onDiscardDraftGroup?: (bucketKey: string, frame: number) => void
   onDiscardAllDrafts?: () => void
@@ -56,12 +58,10 @@ export function StatusBar({
   const frames = new Set(pendingDrafts.map((group) => group.frame)).size
   const items = pendingDrafts.reduce((count, group) => count + group.entries.length, 0)
   const review = pendingDrafts.some((group) => group.entries.some((entry) => entry.review))
-  const detached = pendingDrafts.some((group) => group.detachedShot)
   const blockedReason = readOnly ? '当前无法记录关键帧'
     : savingDrafts ? '正在保存关键帧，请稍候'
       : review ? '灯型已变更，请前往对应帧重新设置强度'
-        : detached ? '原分镜已删除，可在导出时确认按自由帧记录'
-          : undefined
+        : undefined
 
   useEffect(() => {
     if (!open) return
@@ -77,11 +77,37 @@ export function StatusBar({
     return () => window.removeEventListener('pointerdown', outside, true)
   }, [open, hasDrafts])
 
+  const activeLevel = notice ? noticeLevel : undefined
   return (
-    <footer className="cc-scene-status" aria-live="polite">
+    <footer
+      className="cc-scene-status"
+      data-notice-level={activeLevel}
+      aria-live={activeLevel === 'error' ? 'assertive' : 'polite'}
+    >
+      {activeLevel && (
+        <span key={noticeSeq} className={`cc-scene-status-beacon is-${activeLevel}`} aria-hidden="true" />
+      )}
       {modeKind === 'object' ? <span className="cc-scene-mode-object" data-mode="object">物体模式</span>
         : <span className="cc-scene-mode" data-mode={modeKind} title={mode}>{mode}</span>}
-      <span className="cc-scene-hint" title={notice || hint}>{notice || hint}</span>
+      <span
+        className={`cc-scene-hint${activeLevel ? ` is-notice is-${activeLevel}` : modal ? ' is-modal' : ''}`}
+        data-notice-level={activeLevel}
+        role={activeLevel ? (activeLevel === 'error' ? 'alert' : 'status') : undefined}
+        title={notice || hint}
+      >
+        {activeLevel ? (
+          <span key={noticeSeq} className={`cc-scene-notice-pill is-${activeLevel}`}>
+            {activeLevel === 'error'
+              ? <CircleAlert size={13} className="cc-scene-notice-icon" aria-hidden="true" />
+              : activeLevel === 'warning'
+                ? <TriangleAlert size={13} className="cc-scene-notice-icon" aria-hidden="true" />
+                : <Info size={13} className="cc-scene-notice-icon" aria-hidden="true" />}
+            <span className="cc-scene-notice-text">{notice}</span>
+          </span>
+        ) : (
+          <span className="cc-scene-hint-text">{hint}</span>
+        )}
+      </span>
       {playing && <span className="cc-scene-playing-pill">播放中</span>}
       {hasDrafts && (
         <div className="cc-scene-draft" ref={draft} onKeyDown={(e) => {
@@ -94,42 +120,38 @@ export function StatusBar({
           <button ref={trigger} type="button" className="cc-scene-draft-pill" aria-expanded={open}
             aria-haspopup="dialog" aria-controls={open ? draftID : undefined} onClick={() => setOpen(!open)}>
             未记录：{frames} 帧 · {items} 项
-            {(review || detached) && <TriangleAlert size={12} aria-label="有修改待确认" />}
+            {review && <TriangleAlert size={12} aria-label="有修改待确认" />}
           </button>
           {open && (
             <div ref={dialog} id={draftID} className="cc-scene-draft-popover cc-surface"
               role="dialog" aria-label="未记录修改清单" tabIndex={-1}>
               <div className="cc-scene-draft-list">
-                {pendingDrafts.map((group) => {
-                  const title = group.markerID && scene ? shotTitle(scene.timeline.markers, group.markerID) : ''
-                  return (
-                    <section className="cc-scene-draft-group" key={group.bucketKey}>
-                      <header>
-                        <strong>第 {group.frame} 帧{title && ` · ${title}`}</strong>
-                        <span className="cc-scene-draft-actions">
-                          <button type="button" className="btn" disabled={!onJumpDraftFrame} onClick={() => {
-                            onJumpDraftFrame?.(group.frame, group.markerID, group.bucketKey)
-                            setOpen(false)
-                            trigger.current?.focus({ preventScroll: true })
-                          }}>前往该帧</button>
-                          <button type="button" className="btn" disabled={!onDiscardDraftGroup}
-                            onClick={() => onDiscardDraftGroup?.(group.bucketKey, group.frame)}>放弃此帧</button>
-                        </span>
-                      </header>
-                      {group.detachedShot && <span className="cc-scene-draft-warning">原分镜「{group.detachedShot.name}」已删除</span>}
-                      <ul>
-                        {group.entries.map((entry) => (
-                          <li key={`${entry.id}|${entry.path}`}>
-                            {entry.review && scene
-                              ? formatPendingDraftLines([{ ...group, detachedShot: undefined, entries: [entry] }], scene, group.frame)[0]
-                              : entry.label}
-                            {entry.review && <span className="cc-scene-draft-warning">灯型变更 · 待确认</span>}
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  )
-                })}
+                {pendingDrafts.map((group) => (
+                  <section className="cc-scene-draft-group" key={group.bucketKey}>
+                    <header>
+                      <strong>第 {group.frame} 帧</strong>
+                      <span className="cc-scene-draft-actions">
+                        <button type="button" className="btn" disabled={!onJumpDraftFrame} onClick={() => {
+                          onJumpDraftFrame?.(group.frame, group.bucketKey)
+                          setOpen(false)
+                          trigger.current?.focus({ preventScroll: true })
+                        }}>前往该帧</button>
+                        <button type="button" className="btn" disabled={!onDiscardDraftGroup}
+                          onClick={() => onDiscardDraftGroup?.(group.bucketKey, group.frame)}>放弃此帧</button>
+                      </span>
+                    </header>
+                    <ul>
+                      {group.entries.map((entry) => (
+                        <li key={`${entry.id}|${entry.path}`}>
+                          {entry.review && scene
+                            ? formatPendingDraftLines([{ ...group, entries: [entry] }], scene, group.frame)[0]
+                            : entry.label}
+                          {entry.review && <span className="cc-scene-draft-warning">灯型变更 · 待确认</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ))}
               </div>
               {blockedReason && <p className="cc-scene-draft-reason">{blockedReason}</p>}
               <footer>

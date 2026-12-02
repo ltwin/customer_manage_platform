@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Marker, SceneObject, SceneRender } from '../api.ts'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { longSideOf, resolutions } from '../render/engines.ts'
+import { resolveActiveMarkerID } from '../state/sceneStore.ts'
 import { shotTitle } from '../timeline/keys.ts'
 import { exportableTargetIDs, intersectExportSelection, type ExportShot } from './ExportDialog.tsx'
 
@@ -10,6 +11,7 @@ export type OutputPanelProps = {
   markers: readonly Marker[]
   cameras: readonly SceneObject[]
   frame: number
+  activeMarkerID?: string | null
   readOnly: boolean
   previewing?: boolean
   canExport: boolean
@@ -21,7 +23,7 @@ export type OutputPanelProps = {
   onOpenExport: (selectedIDs: string[]) => void
 }
 
-export function OutputPanel({ render, markers, cameras, frame, readOnly, previewing, canExport, picked: pickedProp, onPickedChange, onRender, onSelectShot, onBindShot, onOpenExport }: OutputPanelProps) {
+export function OutputPanel({ render, markers, cameras, frame, activeMarkerID, readOnly, previewing, canExport, picked: pickedProp, onPickedChange, onRender, onSelectShot, onBindShot, onOpenExport }: OutputPanelProps) {
   const [localPicked, setLocalPicked] = useState<ReadonlySet<string> | null>(null)
   const isControlled = pickedProp !== undefined
   const picked = isControlled ? pickedProp : localPicked
@@ -37,6 +39,7 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
   const byShot = exportShots.length > 0
   const eligible = exportableTargetIDs(exportShots, cameras)
   const effective = intersectExportSelection(picked ?? eligible, exportShots, cameras)
+  const currentMarkerID = resolveActiveMarkerID(markers, frame, activeMarkerID ?? null)
   const effectiveSet = new Set(effective)
   const cameraOptions = cameras.map((c) => ({ value: c.id, label: c.name || '摄像机' }))
   const titleOf = (id: string) => byShot
@@ -96,7 +99,7 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
           <div className="cc-scene-output-list">
             {markers.map((m, i) => {
               const { title, bound } = exportShots[i]
-              const active = m.frame === frame
+              const active = currentMarkerID === m.id
               const checked = bound && effectiveSet.has(m.id)
               return (
                 <div key={m.id} className="cc-scene-output-shot" data-active={active || undefined} data-checked={checked || undefined}>
@@ -106,7 +109,7 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
                       disabled={!bound}
                       checked={checked}
                       aria-label={`选择导出 ${title}`}
-                      title={bound ? title : '先绑定摄像机'}
+                      title={bound ? title : '机位已删，需换绑'}
                       onChange={(e) => selectTarget(m.id, e.target.checked)}
                     />
                     <button
@@ -114,7 +117,7 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
                       className="btn cc-scene-output-shot-btn"
                       aria-current={active || undefined}
                       disabled={previewing}
-                      title={previewing ? '正在预览历史版本，退出预览后再切换分镜' : undefined}
+                      title={previewing ? '正在预览历史版本，退出预览后再切换分镜' : !bound ? '机位已删，需换绑' : undefined}
                       onClick={() => onSelectShot(m)}
                     >
                       {title} · 第 {m.frame} 帧
@@ -127,11 +130,12 @@ export function OutputPanel({ render, markers, cameras, frame, readOnly, preview
                       value={m.camera_object_id}
                       disabled={readOnly}
                       options={[
-                        { value: '', label: '未绑定摄像机' },
-                        ...(m.camera_object_id && !bound ? [{ value: m.camera_object_id, label: '（已删除）', disabled: true }] : []),
+                        ...(!m.camera_object_id
+                          ? [{ value: '', label: '未绑定摄像机（需换绑）', disabled: true }]
+                          : !bound ? [{ value: m.camera_object_id, label: '机位已删（需换绑）', disabled: true }] : []),
                         ...cameraOptions,
                       ]}
-                      onChange={(cameraID) => onBindShot(m.id, cameraID)}
+                      onChange={(cameraID) => cameraID && onBindShot(m.id, cameraID)}
                     />
                   </div>
                 </div>

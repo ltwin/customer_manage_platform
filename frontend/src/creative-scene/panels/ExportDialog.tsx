@@ -11,7 +11,8 @@ import type { DisplayMode } from '../state/sceneStore.ts'
 //   3) completed (neutral contact-sheet thumbnails + stay / export more / focus canvas nodes)
 
 /** A shot as the dialog lists it. */
-export type ExportShot = { id: string; title: string; bound: boolean; lensText?: string }
+export type ExportShot = { id: string; title: string; frame?: number; bound: boolean; lensText?: string }
+export type ExportMode = 'byShot' | 'currentFrame'
 
 export function exportableTargetIDs(shots: readonly ExportShot[], cameras: readonly SceneObject[]): string[] {
   return shots.length > 0 ? shots.filter((s) => s.bound).map((s) => s.id) : cameras.map((c) => c.id)
@@ -30,7 +31,6 @@ export function intersectExportSelection(
 
 /** What to do with changes not keyed yet before exporting. */
 export type UnkeyedChoice = 'key' | 'discard'
-export type UnkeyedOptions = { allowDetached?: boolean }
 
 /** Result held in Stage 3 until dismissed or starting another batch. */
 export type ExportCompleted = {
@@ -142,10 +142,10 @@ function PassGlyph({ pass }: { pass: ExportPass }) {
 export function ExportDialog({
   cameras,
   shots = [],
+  frame = 0,
   initialSelectedIDs,
   unkeyed = [],
   unkeyedBlockedReason,
-  unkeyedDetachedCount = 0,
   display,
   resolution,
   transparentBackground = false,
@@ -161,13 +161,14 @@ export function ExportDialog({
   onClose,
 }: {
   cameras: readonly SceneObject[]
-  /** The scene's shots in frame order; none for a scene exported by camera. */
+  /** The scene's shots in frame order; none for a scene exported by camera at frame. */
   shots?: readonly ExportShot[]
+  /** The current playhead frame, frozen when the dialog opens. */
+  frame?: number
   initialSelectedIDs?: readonly string[]
   /** The changes waiting for a key, as the prompt names them. */
   unkeyed?: readonly string[]
   unkeyedBlockedReason?: string
-  unkeyedDetachedCount?: number
   /** The view's shading when the dialog opened. */
   display: DisplayMode
   /** The scene's output resolution: the images' long side. */
@@ -180,24 +181,27 @@ export function ExportDialog({
   progress: Progress | null
   error?: string
   completed?: ExportCompleted | null
-  onExport: (plan: ExportPlan, unkeyed?: UnkeyedChoice, options?: UnkeyedOptions) => void | Promise<void>
+  onExport: (plan: ExportPlan, unkeyed?: UnkeyedChoice) => void | Promise<void>
   onCancelExport?: () => void
   onContinueExport?: () => void
   onFocusNodes?: (nodeIDs: readonly string[]) => void
   onClose: () => void
 }) {
-  const byShot = shots.length > 0
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(intersectExportSelection(initialSelectedIDs, shots, cameras)))
+  const hasShots = shots.length > 0
+  const [frozenFrame] = useState(() => frame)
+  const [mode, setMode] = useState<ExportMode>(() => (shots.length > 0 ? 'byShot' : 'currentFrame'))
+  const activeMode: ExportMode = hasShots ? mode : 'currentFrame'
+  const byShot = activeMode === 'byShot'
+  const [chosenShots, setChosenShots] = useState<ReadonlySet<string>>(() =>
+    new Set(hasShots ? intersectExportSelection(initialSelectedIDs, shots, cameras) : []),
+  )
+  const [chosenCameras, setChosenCameras] = useState<ReadonlySet<string>>(() =>
+    new Set(!hasShots ? intersectExportSelection(initialSelectedIDs, [], cameras) : cameras.map((c) => c.id)),
+  )
   const [picked, setPicked] = useState<ReadonlySet<ExportPass>>(() => new Set(defaultPasses(display)))
   const [asking, setAsking] = useState(false)
-  const [confirmedDetached, setConfirmedDetached] = useState<string | null>(null)
-  const detachedList = unkeyedDetachedCount > 0 ? JSON.stringify(unkeyed) : null
-  const allowDetached = detachedList !== null && confirmedDetached === detachedList
   const askingDrafts = asking && unkeyed.length > 0
-  const closeDraftPrompt = () => {
-    setAsking(false)
-    setConfirmedDetached(null)
-  }
+  const closeDraftPrompt = () => setAsking(false)
   const [exportedIDs, setExportedIDs] = useState<ReadonlySet<string>>(() => new Set())
   const [previewURLs, setPreviewURLs] = useState<{ key: string; caption: string; pass: ExportPass; url: string }[]>([])
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -223,19 +227,23 @@ export function ExportDialog({
     }
   }, [completed])
 
-  const ids = intersectExportSelection(chosen, shots, cameras)
+  const validShotIDs = useMemo(() => shots.filter((s) => s.bound).map((s) => s.id), [shots])
+  const validCameraIDs = useMemo(() => cameras.map((c) => c.id), [cameras])
+  const allSelectable = byShot ? validShotIDs : validCameraIDs
+  const chosen = byShot ? chosenShots : chosenCameras
+  const setChosen = byShot ? setChosenShots : setChosenCameras
+  const ids = allSelectable.filter((id) => chosen.has(id))
   const kinds = passes.filter((p) => picked.has(p.pass)).map((p) => p.pass)
   const usesTransparent = transparentBackground === true && kinds.some((k) => k === 'clay' || k === 'lit')
   const { count, problem } = exportCount(ids.length, kinds.length, byShot)
-  const plan: ExportPlan = byShot ? { cameraObjectIDs: [], markerIDs: ids, passes: kinds } : { cameraObjectIDs: ids, passes: kinds }
-
-  const allSelectable = useMemo(() => exportableTargetIDs(shots, cameras), [shots, cameras])
+  const plan: ExportPlan = byShot
+    ? { cameraObjectIDs: [], markerIDs: ids, passes: kinds }
+    : { cameraObjectIDs: ids, frame: frozenFrame, passes: kinds }
   const selectedCount = ids.length
 
   const go = (choice?: UnkeyedChoice) => {
     closeDraftPrompt()
-    if (choice === 'key' && detachedList !== null) void onExport(plan, choice, { allowDetached })
-    else void onExport(plan, choice)
+    void onExport(plan, choice)
   }
   const toggle = <T,>(set: ReadonlySet<T>, v: T, on: boolean) => {
     const next = new Set(set)
@@ -256,6 +264,9 @@ export function ExportDialog({
   const headerTitle = stage === 'exporting' ? '正在导出分镜' : stage === 'completed' ? '导出完成' : '导出分镜'
   const pct = Math.max(0, Math.min(100, Math.round((progress?.fraction ?? 0) * 100)))
   const activeStep = !progress || progress.stage === 'prepare' || progress.stage === 'render' ? 'render' : progress.stage
+  const emptyReason = allSelectable.length === 0
+    ? (!byShot ? '请先添加摄像机' : cameras.length > 0 ? '所有分镜机位已删，请换绑机位或切换到「当前帧」导出' : '请先添加摄像机并为分镜换绑机位')
+    : null
 
   return (
     <div
@@ -436,14 +447,24 @@ export function ExportDialog({
                 {error}
               </div>
             )}
-            {cameras.length === 0 ? (
+            {hasShots && (
+              <div className="cc-export-mode-bar" role="tablist" aria-label="导出模式">
+                <button type="button" role="tab" aria-selected={byShot} onClick={() => setMode('byShot')}>
+                  按分镜（{shots.length}）
+                </button>
+                <button type="button" role="tab" aria-selected={!byShot} onClick={() => setMode('currentFrame')}>
+                  当前帧（第 {frozenFrame} 帧）
+                </button>
+              </div>
+            )}
+            {!byShot && cameras.length === 0 ? (
               <p className="cc-export-empty">场景里还没有摄像机：在「添加」菜单里添加摄像机后再导出。</p>
             ) : (
               <>
                 <div className="cc-export-section">
                   <div className="cc-export-section-head">
                     <span>
-                      {byShot ? '分镜' : '摄像机'}{' '}
+                      {byShot ? '分镜' : `第 ${frozenFrame} 帧摄像机`}{' '}
                       <small className="cc-export-mono">
                         ({selectedCount}/{allSelectable.length})
                       </small>
@@ -462,6 +483,9 @@ export function ExportDialog({
                     {byShot
                       ? shots.map((s) => {
                           const on = s.bound && chosen.has(s.id)
+                          const meta = s.bound
+                            ? (s.frame !== undefined ? `第 ${s.frame} 帧 · ${s.lensText ?? '已绑定摄像机'}` : (s.lensText ?? '已绑定摄像机'))
+                            : (s.frame !== undefined ? `第 ${s.frame} 帧 · 机位已删，需换绑` : '机位已删，需换绑')
                           return (
                             <label key={s.id} className={`cc-export-card${on ? ' is-picked' : ''}${!s.bound ? ' is-disabled' : ''}`}>
                               <input
@@ -477,7 +501,7 @@ export function ExportDialog({
                                   <span>{s.title}</span>
                                   {exportedIDs.has(s.id) && <span className="cc-export-exported-tag">已导</span>}
                                 </span>
-                                <small className="cc-export-card-meta">{s.bound ? (s.lensText ?? '已绑定摄像机') : '未绑定摄像机'}</small>
+                                <small className="cc-export-card-meta">{meta}</small>
                               </span>
                             </label>
                           )
@@ -545,12 +569,6 @@ export function ExportDialog({
                   ))}
                 </ul>
                 {unkeyedBlockedReason && <p className="cc-export-draft-warning" role="alert">{unkeyedBlockedReason}</p>}
-                {detachedList !== null && (
-                  <label className="cc-export-draft-confirm">
-                    <input type="checkbox" checked={allowDetached} onChange={(e) => setConfirmedDetached(e.target.checked ? detachedList : null)} />
-                    已知原分镜已删除，按自由帧记录上述修改
-                  </label>
-                )}
                 <footer>
                   <button type="button" className="btn" onClick={closeDraftPrompt}>
                     取消
@@ -558,17 +576,17 @@ export function ExportDialog({
                   <button type="button" className="btn" onClick={() => go('discard')}>
                     放弃这些改动后导出
                   </button>
-                  <button type="button" className="btn btn-primary" disabled={!!unkeyedBlockedReason || (detachedList !== null && !allowDetached)} onClick={() => go('key')}>
+                  <button type="button" className="btn btn-primary" disabled={!!unkeyedBlockedReason} onClick={() => go('key')}>
                     插入关键帧后导出
                   </button>
                 </footer>
               </div>
             ) : (
               <footer className="cc-export-footer">
-                <p role="status" className={`cc-export-summary${problem ? ' is-problem' : ''}`}>
-                  {cameras.length === 0
-                    ? '请先添加摄像机'
-                    : (problem ?? `共 ${count} 张，长边 ${longSideOf(resolution)}（${resolution.toUpperCase()}）${usesTransparent ? ' · 白模、材质光照使用透明背景' : ''}，放在场景节点右侧`)}
+                <p role="status" className={`cc-export-summary${emptyReason || problem ? ' is-problem' : ''}`}>
+                  {emptyReason
+                    ?? problem
+                    ?? `共 ${count} 张，长边 ${longSideOf(resolution)}（${resolution.toUpperCase()}）${usesTransparent ? ' · 白模、材质光照使用透明背景' : ''}，放在场景节点右侧`}
                 </p>
                 <div className="cc-export-footer-actions">
                   <button type="button" className="btn" onClick={onClose}>
@@ -577,7 +595,7 @@ export function ExportDialog({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={!!problem || cameras.length === 0}
+                    disabled={!!emptyReason || !!problem}
                     onClick={() => (unkeyed.length ? setAsking(true) : go())}
                   >
                     导出

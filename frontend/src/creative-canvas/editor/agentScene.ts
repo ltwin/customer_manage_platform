@@ -168,7 +168,7 @@ export function extractRunEvidence(
     if (entry) entry.ops.push(operation)
     else evidence.set(target, { ops: [operation], incomplete: false })
   }
-  const addEdit = (target: string, patch: RecordValue, shotID: string) => {
+  const addEdit = (target: string, patch: RecordValue, frameRef?: EvidenceFrameRef) => {
     const { animation, object_id: _objectID, ...base } = patch
     const anim = fields(animation)
     const flags = {
@@ -176,8 +176,8 @@ export function extractRunEvidence(
       touchedData: ['primitive', 'light', 'camera', 'volume', 'model', 'pose'].some((key) => key in base),
     }
     if (Object.keys(base).length) {
-      if (shotID) {
-        add(target, { scope: 'shot', frameRef: { kind: 'shot', shotID }, paths: shotPaths(target, base), ...flags })
+      if (frameRef) {
+        add(target, { scope: frameRef.kind, frameRef, paths: shotPaths(target, base), ...flags })
       } else add(target, { scope: 'global', ...flags })
     }
     for (const item of [...list(anim?.set), ...list(anim?.delete)]) {
@@ -239,6 +239,9 @@ export function extractRunEvidence(
 
     const args = detail.arguments
     const shotID = typeof args.shot === 'string' ? args.shot : ''
+    const topFrameRef: EvidenceFrameRef | undefined = frameNumber(args.frame)
+      ? { kind: 'frame', frame: args.frame }
+      : shotID ? { kind: 'shot', shotID } : undefined
     let addedShot = 0
     let addedObject = 0
     const addedShots = list(result.added_shots)
@@ -255,7 +258,7 @@ export function extractRunEvidence(
         case 'update_objects':
           for (const item of list(op.updates)) {
             const update = fields(item)
-            if (update && typeof update.object_id === 'string') addEdit(update.object_id, update, shotID)
+            if (update && typeof update.object_id === 'string') addEdit(update.object_id, update, topFrameRef)
             else incomplete = true
           }
           break
@@ -280,7 +283,7 @@ export function extractRunEvidence(
           const unit = op.op === 'set_environment' ? 'environment' : 'render'
           // The settings patch is nested, while free key commands are at op level.
           const settings = unit in op ? { [unit]: op[unit] } : {}
-          addEdit(unit, { ...settings, animation: op.animation }, shotID)
+          addEdit(unit, { ...settings, animation: op.animation }, topFrameRef)
           break
         }
         case 'set_timeline':
@@ -297,13 +300,6 @@ export function extractRunEvidence(
           const changed = ids(result.changed_objects)
           for (const objectID of changed) add(objectID, { scope: 'unknown' })
           if (typeof result.changed_count === 'number' && result.changed_count > changed.length) incomplete = true
-          const movesOrDeletes = op.op === 'remove_shot' || (op.op === 'update_shot' && 'frame' in op)
-          if (movesOrDeletes && !Array.isArray(result.changed_objects)) incomplete = true
-          if (movesOrDeletes || op.op === 'add_shot') {
-            // Shot list edits can write scene keys, which changed_objects omits.
-            add('environment', { scope: 'unknown' })
-            add('render', { scope: 'unknown' })
-          }
           break
         }
         case 'set_instance_model':

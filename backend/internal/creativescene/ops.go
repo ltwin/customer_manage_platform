@@ -65,10 +65,9 @@ type objectUpdate struct {
 // animationPatch edits object or scene channels incrementally (api: 场景时间线命令),
 // applied clear, then delete, then set. A channel left without keys goes.
 type animationPatch struct {
-	MarkerID *string    `json:"marker_id,omitempty"`
-	Clear    []string   `json:"clear,omitempty"`
-	Delete   []keyFrame `json:"delete,omitempty"`
-	Set      []keyWrite `json:"set,omitempty"`
+	Clear  []string   `json:"clear,omitempty"`
+	Delete []keyFrame `json:"delete,omitempty"`
+	Set    []keyWrite `json:"set,omitempty"`
 }
 
 type keyFrame struct {
@@ -110,9 +109,6 @@ func (p animationPatch) checkScene(at, unit string) error {
 // check validates the patch shape. Compatibility with the resulting scene
 // is checked by Validate, after base fields and channels have been applied.
 func (p animationPatch) check(at string, allowed func(string) bool) error {
-	if p.MarkerID != nil && !markerIDPattern.MatchString(*p.MarkerID) {
-		return invalidAt(at+".marker_id", "分镜 ID %q 须为 smk_ 加 21 位字母、数字、_ 或 -", *p.MarkerID)
-	}
 	if len(p.Clear) == 0 && len(p.Delete) == 0 && len(p.Set) == 0 {
 		return invalidAt(at, "animation 至少写一项：clear、delete 或 set")
 	}
@@ -435,7 +431,9 @@ type changeSet struct {
 	// checks their targets against the scene after the whole batch.
 	focus map[string]bool
 	// markers records writes that need their camera bindings checked.
-	markers bool
+	markers     bool
+	markersOp   int
+	markerIndex map[string]int
 }
 
 func newChangeSet() *changeSet {
@@ -938,6 +936,12 @@ func (op *setTimelineOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 	}
 	if op.Timeline.Markers != nil {
 		t.Markers = slices.Clone(*op.Timeline.Markers)
+		c.markerIndex = make(map[string]int, len(t.Markers))
+		for i, m := range t.Markers {
+			if _, seen := c.markerIndex[m.ID]; !seen {
+				c.markerIndex[m.ID] = i
+			}
+		}
 		slices.SortStableFunc(t.Markers, func(a, b Marker) int { return a.Frame - b.Frame })
 		c.markers = true
 	}

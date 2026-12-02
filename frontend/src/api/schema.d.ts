@@ -7903,7 +7903,7 @@ export interface components {
             /** @description 用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态分镜导出。缺省 24。 */
             fps: number;
             range?: components["schemas"]["CreativeSceneFrameRange"];
-            /** @description 按 frame 升序存储（写入时服务端排序），帧号不重复。 */
+            /** @description 按 frame 非降序稳定存储（写入时服务端稳定排序），允许多个分镜落在同一帧。 */
             markers: components["schemas"]["CreativeSceneMarker"][];
         };
         /** @description 编辑器循环播放的起止帧，须满足 0 <= start < end <= 100000。 */
@@ -7914,10 +7914,10 @@ export interface components {
         CreativeSceneMarker: {
             /** @description 客户端生成，场景内唯一，删除后不复用 */
             id: string;
-            /** @description 可为空串；界面上为空时显示「分镜 N」（按帧序编号） */
+            /** @description 可为空串；界面上为空时显示「分镜 N」（按列表顺序编号） */
             name: string;
             frame: number;
-            /** @description 物件 ID 或空串。写入时非空就必须指向 kind = camera 的物件；之后摄像机被删除时，这个分镜视为未绑定摄像机，不能导出或回看。 */
+            /** @description 摄像机物件 ID。新增分镜或改绑机位时必须非空且指向修改后场景中 kind = camera 的物件；事后摄像机被删除或历史空串分镜允许原样留存不阻塞其他分镜编辑，换绑前不能导出或按分镜回看。 */
             camera_object_id: string;
         };
         /** @description 关键帧通道，键为通道路径，白名单见 data: 场景时间线（backend/internal/creativescene/channels.json）。 场景级 environment.*、render.* 路径分别属于 environment、render。 物件的 transform.*、visible 属于 object:<id>，camera.*、light.*、pose.* 属于 object:<id>:content。 有通道的属性按 patterns: 关键帧求值 取值，基础值保留为默认状态。没有通道时不存储这个字段。 */
@@ -7936,10 +7936,8 @@ export interface components {
             /** @enum {string} */
             interp?: "constant" | "linear" | "ease_in" | "ease_out" | "ease_in_out";
         };
-        /** @description 关键帧增量至少带 clear、delete、set 之一，按 clear → delete → set 应用。通道删空后不再存储。 场景级 environment.*、render.* 分别归入 environment、render 单元。物件的 transform.*、visible 归入 object:<id>， camera.*、light.*、pose.* 归入 object:<id>:content。 可在任意帧增删改关键帧，分镜按所在帧采样。自由关键帧写入省略 marker_id。 */
+        /** @description 关键帧增量至少带 clear、delete、set 之一，按 clear → delete → set 应用。通道删空后不再存储。 场景级 environment.*、render.* 分别归入 environment、render 单元。物件的 transform.*、visible 归入 object:<id>， camera.*、light.*、pose.* 归入 object:<id>:content。 可在任意帧增删改关键帧，与分镜完全解耦。 */
         CreativeSceneAnimationPatch: {
-            /** @description 分镜隔离写入的 timeline 只读依赖守卫。expected.timeline 须提供计算隔离关键帧时的修订号，服务端校验过期时返回 409。 分镜须存在，set 须包含该分镜当前帧，且同批不得包含 set_timeline。 成功后 unit_revs.timeline 不推进，timeline 不进入 changed_units、annotated_units、removed_units 或 RunChanges。 */
-            marker_id?: string;
             /** @description 删掉整条通道。 */
             clear?: string[];
             /** @description 删掉这一帧的关键帧，帧上没有关键帧时忽略。 */
@@ -8490,7 +8488,7 @@ export interface components {
             id: string;
             document_id: string;
             kind: components["schemas"]["CreativeSceneJobKind"];
-            /** @description 按 kind 定义，见契约 data:场景客户端任务（export_shots 可带可选布尔 transparent_background 覆盖场景设置） */
+            /** @description 按 kind 定义，见契约 data:场景客户端任务（export_shots 按摄像机导出可带可选整数 frame，及可选布尔 transparent_background 覆盖场景设置） */
             request: {
                 [key: string]: unknown;
             };
@@ -8537,7 +8535,7 @@ export interface components {
                 image_upload_id: string;
                 scene_revision: components["schemas"]["CreativeRevision"];
             };
-            /** @description export_shots 成功时必填：实际渲染的场景修订、图片清单和实际背景模式，必须正好覆盖任务 request 的摄像机和导出方式。 含白模或材质光照且任务显式指定 transparent_background 或期望为 true 时，effective_transparent_background 必传（缺失或不匹配记为 failed invalid_result，显式 null 或非布尔返回 400）。 服务端在完成事务里按导出分镜的规则放置节点；无法放置时任务记为 failed（invalid_result）并返回 200。 */
+            /** @description export_shots 成功时必填：实际渲染的场景修订、图片清单和实际背景模式，必须正好覆盖任务 request 的分镜或摄像机、导出方式及按摄像机导出时的 frame（省略按 0 核对）。 含白模或材质光照且任务显式指定 transparent_background 或期望为 true 时，effective_transparent_background 必传（缺失或不匹配记为 failed invalid_result，显式 null 或非布尔返回 400）。 服务端在完成事务里按导出分镜的规则放置节点；无法放置时任务记为 failed（invalid_result）并返回 200。 */
             export?: {
                 scene_revision: components["schemas"]["CreativeRevision"];
                 shots: components["schemas"]["CreativeSceneExportShots"];
@@ -8563,10 +8561,12 @@ export interface components {
         };
         /** @enum {string} */
         CreativeScenePass: "clay" | "line" | "lit";
-        /** @description 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图；按摄像机导出时按第 0 帧求值，只用于没有分镜的场景。 */
+        /** @description 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。 */
         CreativeSceneExportShots: {
             marker_id?: string;
             camera_object_id?: string;
+            /** @description 仅与 camera_object_id 同用，指定求值帧号，省略缺省 0。 */
+            frame?: number;
             /** @description 同一镜头内 pass 不重复。 */
             images: {
                 pass: components["schemas"]["CreativeScenePass"];
