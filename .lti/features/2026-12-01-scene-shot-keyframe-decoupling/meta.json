@@ -1,0 +1,43 @@
+{
+  "uid": "5c087233-a5bd-4e36-b3c2-22f6fbaf2ac3",
+  "revision": 3,
+  "id": "scene-shot-keyframe-decoupling",
+  "kind": "feature",
+  "assurance": "governed",
+  "state": "approved",
+  "createdAt": "2026-12-01T09:48:01.654Z",
+  "updatedAt": "2026-12-02T08:47:33.131Z",
+  "risk": {
+    "factors": [
+      "contract-break",
+      "concurrency",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "Samson Lee",
+      "at": "2026-12-02T08:47:32.774Z",
+      "contentHash": "75564f0d73cdcf36"
+    },
+    "design": {
+      "by": "Samson Lee",
+      "at": "2026-12-02T08:47:32.774Z",
+      "contentHash": "ad7764d5f445661d",
+      "deltaHash": "79b4a48607208015"
+    }
+  },
+  "approvalHistory": [
+    {
+      "by": "Samson Lee",
+      "at": "2026-12-01T09:56:47.757Z",
+      "contentHash": "11e4c299dcfedbed",
+      "role": "proposal"
+    }
+  ],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
