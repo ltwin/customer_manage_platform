@@ -4,18 +4,18 @@ import type { CommandReceipt, Key, KeyInterp, Marker, Scene, SceneAnimation, Sce
 import { bindings, escapeTarget, isNativeSpaceControl, lookup, type Context } from '../src/creative-scene/input/keymap.ts'
 import { applyOps, contentUnit, placementUnit, type WireOp } from '../src/creative-scene/state/apply.ts'
 import {
-  applyDraftDeltas, changedDraftBaselines, diffDraftDeltas, collectPendingDrafts, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, emptyDraftHistory, pruneDraftHistoryPaths, invalidateStashedBaselines, navigateFrame, nextHistoryTarget, OptimisticDraftPrunes, pushDraftHistory, reconcileDrafts,
-  removeDraftPaths, restoreDraftEntries, stampActiveDraftMeta, startPlaybackState, stopPlaybackState,
+  applyDraftDeltas, changedDraftBaselines, diffDraftDeltas, collectPendingDrafts, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, emptyDraftHistory, inferNoticeLevel, pruneDraftHistoryPaths, invalidateStashedBaselines, navigateFrame, nextHistoryTarget, noticeDurationMs, noticePatch, OptimisticDraftPrunes, pushDraftHistory, reconcileDrafts,
+  removeDraftPaths, resolveActiveMarkerID, restoreDraftEntries, stampActiveDraftMeta, startPlaybackState, stopPlaybackState,
   type EditorUI,
 } from '../src/creative-scene/state/sceneStore.ts'
 import { SCENE_TARGET } from '../src/creative-scene/timeline/channels.ts'
 import {
   adaptiveTicks, adjacentKeyFrame, adjacentShot, advancePlaybackFrame, blocksTimelineShortcut, buildDopeTree, channelKey, deleteSelectedKeys,
-  duplicateKeys, duplicatePreview, effectiveRange, evaluatePreviewAt, gestureZoomFactor, hitTestMarquee, keyID, moveKeys, parseKeyID,
+  duplicateKeys, duplicatePreview, effectiveRange, evaluatePreviewAt, gestureZoomFactor, groupMarkersByFrame, hitTestMarquee, keyID, latestShotFrameAtOrBefore, moveKeys, parseKeyID,
   playbackCameraAt, setKeyInterp, stepPlaybackClock, zoomAroundFrame, type BuildDopeTreeOptions,
 } from '../src/creative-scene/timeline/dopeSheet.ts'
 import { evaluateAt, type PathValues } from '../src/creative-scene/timeline/evaluate.ts'
-import { clearChannel, insertKeys, insertKeyTargets, moveShot, rebaseShotEdit, removeShot, routeEdit, unitChangedOnlyByShotMove } from '../src/creative-scene/timeline/keys.ts'
+import { clearChannel, insertKeys, insertKeyTargets, moveShot, removeShot, routeEdit } from '../src/creative-scene/timeline/keys.ts'
 import { consumedDraftEntries, draftPaths, draftSaveOutcome, waitForDraftOutcomes, type DraftCommit } from '../src/creative-scene/state/draftCommit.ts'
 import { skinnedWirePlayback } from '../src/creative-scene/objects/wireframe.ts'
 import { SceneSession, type FailureLike, type Transport } from '../src/creative-scene/state/sync.ts'
@@ -70,46 +70,44 @@ const reconcile = (before: Scene, after: Scene, u: EditorUI, movedUnits?: string
   ...u, ...reconcileDrafts(before, after, u, { movedUnits }).patch,
 })
 function edit(s: Scene, u: EditorUI, unkeyed: PathValues, baseline: PathValues = u.baseline): EditorUI {
-  return { ...u, unkeyed, baseline, activeDraftMeta: stampActiveDraftMeta(s, u.frame, unkeyed, baseline, u.activeDraftMeta) }
+  return { ...u, unkeyed, baseline, activeDraftMeta: stampActiveDraftMeta(s, unkeyed, baseline, u.activeDraftMeta) }
 }
-const pending = (s: Scene, u: EditorUI) => collectPendingDrafts(u, s).map(({ frame, markerID, entries }) =>
-  [frame, markerID, entries.map(({ id, path, value }) => [id, path, value])])
+const pending = (s: Scene, u: EditorUI) => collectPendingDrafts(u, s).map(({ frame, bucketKey, entries }) =>
+  [frame, bucketKey, entries.map(({ id, path, value }) => [id, path, value])])
 
-test('shot and free-frame drafts survive playback and repeated navigation independently', () => {
-  const s = scene([light('point')], { [exposure]: track([0, 0], [60, 1]) })
-  let u = edit(s, navigate(s, editor(), 30), lightDraft)
-  assert.equal(u.activeDraftMeta.markerID, 'm2')
-  u = { ...u, ...startPlaybackState(u, s, effectiveRange(s)) }
-  assert.equal(u.playing, true)
-  assert.deepEqual(u.unkeyed, {})
-  assert.deepEqual(Object.keys(u.stashedDrafts), ['shot:m2'])
-  assert.deepEqual(u.stashedDrafts['shot:m2'].unkeyed, lightDraft)
-  const stoppedAtTheDraft = { ...u, ...stopPlaybackState(u, s, 30) }
-  assert.deepEqual(stoppedAtTheDraft.unkeyed, lightDraft)
-  assert.deepEqual(stoppedAtTheDraft.stashedDrafts, {})
+test('AC-1: frame drafts survive playback and repeated navigation identically with 0 or N shots', () => {
+  for (const shotList of [[], markers]) {
+    const s = { ...scene([light('point')], { [exposure]: track([0, 0], [60, 1]) }), timeline: { fps: 24, markers: shotList } }
+    let u = edit(s, navigate(s, editor(), 30), lightDraft)
+    u = { ...u, ...startPlaybackState(u, s, effectiveRange(s)) }
+    assert.equal(u.playing, true)
+    assert.deepEqual(u.unkeyed, {})
+    assert.deepEqual(Object.keys(u.stashedDrafts), ['frame:30'])
+    assert.deepEqual(u.stashedDrafts['frame:30'].unkeyed, lightDraft)
+    const stoppedAtTheDraft = { ...u, ...stopPlaybackState(u, s, 30) }
+    assert.deepEqual(stoppedAtTheDraft.unkeyed, lightDraft)
+    assert.deepEqual(stoppedAtTheDraft.stashedDrafts, {})
 
-  u = { ...u, ...stopPlaybackState(u, s, 38) }
-  assert.equal(u.playing, false)
-  assert.equal(u.frame, 38)
-  assert.deepEqual(u.unkeyed, {})
-  u = edit(s, u, exposureDraft)
-  assert.equal(u.activeDraftMeta.markerID, null)
-  for (let round = 0; round < 2; round++) {
-    u = navigate(s, u, 30)
-    assert.deepEqual(u.unkeyed, lightDraft)
-    assert.equal(u.activeDraftMeta.markerID, 'm2')
-    assert.deepEqual(Object.keys(u.stashedDrafts), ['frame:38'])
-    assert.deepEqual(u.stashedDrafts['frame:38'].unkeyed, exposureDraft)
-    u = navigate(s, u, 38)
-    assert.deepEqual(u.unkeyed, exposureDraft)
-    assert.equal(u.activeDraftMeta.markerID, null)
-    assert.deepEqual(Object.keys(u.stashedDrafts), ['shot:m2'])
-    assert.deepEqual(u.stashedDrafts['shot:m2'].unkeyed, lightDraft)
+    u = { ...u, ...stopPlaybackState(u, s, 38) }
+    assert.equal(u.playing, false)
+    assert.equal(u.frame, 38)
+    assert.deepEqual(u.unkeyed, {})
+    u = edit(s, u, exposureDraft)
+    for (let round = 0; round < 2; round++) {
+      u = navigate(s, u, 30)
+      assert.deepEqual(u.unkeyed, lightDraft)
+      assert.deepEqual(Object.keys(u.stashedDrafts), ['frame:38'])
+      assert.deepEqual(u.stashedDrafts['frame:38'].unkeyed, exposureDraft)
+      u = navigate(s, u, 38)
+      assert.deepEqual(u.unkeyed, exposureDraft)
+      assert.deepEqual(Object.keys(u.stashedDrafts), ['frame:30'])
+      assert.deepEqual(u.stashedDrafts['frame:30'].unkeyed, lightDraft)
+    }
+    assert.deepEqual(pending(s, u), [[30, 'frame:30', [['lamp', intensity, 620]]], [38, 'frame:38', [[SCENE_TARGET, exposure, 0.5]]]])
+    u = navigate(s, u, 90)
+    u = navigate(s, u, 91)
+    assert.deepEqual(Object.keys(u.stashedDrafts).sort(), ['frame:30', 'frame:38'])
   }
-  assert.deepEqual(pending(s, u), [[30, 'm2', [['lamp', intensity, 620]]], [38, null, [[SCENE_TARGET, exposure, 0.5]]]])
-  u = navigate(s, u, 90)
-  u = navigate(s, u, 91)
-  assert.deepEqual(Object.keys(u.stashedDrafts).sort(), ['frame:38', 'shot:m2'])
 })
 
 test('history preview blocks navigation and playback without touching either live draft', () => {
@@ -133,9 +131,9 @@ test('discard all removes only unkeyed values and drops empty buckets', () => {
   assert.deepEqual(collectPendingDrafts(u, s), [])
   assert.deepEqual(u.unkeyed, {})
   assert.deepEqual(u.baseline, baseline45)
-  assert.deepEqual(Object.keys(u.stashedDrafts), ['shot:m2'])
-  assert.deepEqual(u.stashedDrafts['shot:m2'].baseline, baseline30)
-  assert.deepEqual(u.stashedDrafts['shot:m2'].unkeyed, {})
+  assert.deepEqual(Object.keys(u.stashedDrafts), ['frame:30'])
+  assert.deepEqual(u.stashedDrafts['frame:30'].baseline, baseline30)
+  assert.deepEqual(u.stashedDrafts['frame:30'].unkeyed, {})
   assert.deepEqual(navigate(s, u, 30).baseline, baseline30)
 })
 
@@ -150,8 +148,7 @@ test('P1-1 exact targets record position and preserve scale base and baseline fo
   const [group] = collectPendingDrafts(u, scaled)
   assert.deepEqual(group.entries.map(({ id, path }) => [id, path]), [['box', position]])
   const targets = { box: group.entries.map(({ path }) => path) }
-  const result = insertKeyTargets(scaled, targets, { ...u, markerID: group.markerID })
-  assert.deepEqual(result.shotEdit?.entries.map(({ path }) => path), [position])
+  const result = insertKeyTargets(scaled, targets, u)
   assert.deepEqual(result.baseline, { box: { [scale]: [1, 1, 1] } })
   const recorded = withOps(scaled, result.ops)
   assert.deepEqual(recorded.objects[0].animation?.[position].keys.find((k) => k.frame === 30)?.value, [7, 0, 0])
@@ -186,70 +183,31 @@ test('P1-2 rollback restores only the failed frame and merges newer edits', () =
   }
 })
 
-test('P1-3 active and stashed shot drafts follow the marker and match a 409 rebase', () => {
-  const before = scene([box()])
-  const moved = moveShot(before, 'm2', 40)
-  const after = withOps(before, moved)
-  const active = edit(before, navigate(before, editor(), 30), positionDraft)
-  const original = insertKeyTargets(before, { box: [position] }, { ...active, markerID: 'm2' })
-  assert.ok(original.shotEdit)
-  const rebased = rebaseShotEdit(after, {
-    id: 'intent', createdAt: '', label: '记录', expected: {}, state: 'pending',
-    ops: original.ops, shotEdit: original.shotEdit,
-  })
-  assert.ok(rebased)
-  for (const u of [active, navigate(before, active, 38)]) {
-    const updated = reconcile(before, after, u)
-    assert.deepEqual(updated.unkeyed, {})
-    const [group] = collectPendingDrafts(updated, after)
-    assert.deepEqual([group.bucketKey, group.frame, group.markerID], ['shot:m2', 40, 'm2'])
-    const result = insertKeyTargets(after, { box: [position] }, { ...updated, frame: 30, unkeyed: positionDraft, markerID: group.markerID })
-    assert.deepEqual(result.ops, rebased.ops)
-    assert.equal(result.shotEdit?.markerID, 'm2')
-    const saved = withOps(after, result.ops)
-    assert.deepEqual([0, 40, 60].map((f) => evaluateAt(saved, f).objects[0].transform.position[0]), [0, 7, 3])
-    assert.deepEqual(navigate(after, updated, 40).unkeyed, positionDraft)
-  }
-})
-
-test('P1-3 a moved shot does not absorb a free-frame draft at the destination', () => {
+test('AC-2: moving or deleting a shot leaves active and stashed frame drafts untouched and directly recordable', () => {
   const before = scene([box()], { [exposure]: track([0, 0]) })
-  const after = withOps(before, moveShot(before, 'm2', 40))
-  const free = edit(before, navigate(before, editor(), 40), exposureDraft)
-  const bound = edit(before, navigate(before, free, 30), positionDraft)
-  const u = reconcile(before, after, bound)
-  assert.deepEqual(Object.keys(u.stashedDrafts).sort(), ['frame:40', 'shot:m2'])
-  assert.deepEqual(pending(after, u), [[40, null, [[SCENE_TARGET, exposure, 0.5]]], [40, 'm2', [['box', position, [7, 0, 0]]]]])
-  const atShot = navigate(after, u, 40)
-  assert.deepEqual(atShot.unkeyed, positionDraft)
-  assert.deepEqual(atShot.stashedDrafts['frame:40'].unkeyed, exposureDraft)
-  const freeKeys = insertKeyTargets(after, { [SCENE_TARGET]: [exposure] }, { ...u, frame: 40, unkeyed: exposureDraft, markerID: null })
-  assert.equal(freeKeys.shotEdit, undefined)
-  assert.deepEqual(withOps(after, freeKeys.ops).animation?.[exposure].keys.map((k) => k.frame), [0, 40])
-})
+  const moved = withOps(before, moveShot(before, 'm2', 40))
+  const deleted = withOps(before, removeShot(before, 'm2'))
+  const at30 = edit(before, navigate(before, editor(), 30), positionDraft)
+  const at40 = edit(before, navigate(before, at30, 40), exposureDraft)
 
-test('P1-3 detached shots require explicit free-frame recording and only warn for unkeyed edits', () => {
-  const source = box()
-  const before = scene([{ ...source, transform: { ...source.transform, scale: [2, 2, 2] } }])
-  const after = { ...before, timeline: { ...before.timeline, markers: markers.filter((m) => m.id !== 'm2') } }
-  const active = edit(before, navigate(before, editor(), 30), positionDraft)
-  for (const u of [active, navigate(before, active, 38)]) {
-    const updated = reconcile(before, after, u)
-    const [group] = collectPendingDrafts(updated, after)
-    assert.equal(group.markerID, null)
-    assert.deepEqual(group.detachedShot, { name: 'm2', originalFrame: 30 })
-    assert.deepEqual(group.entries.map(({ value }) => value), [[7, 0, 0]])
+  for (const after of [moved, deleted]) {
+    // Active at frame 30 stays in frame:30 and records directly at frame 30.
+    const reconciledActive = reconcile(before, after, at30)
+    assert.deepEqual(reconciledActive.unkeyed, positionDraft)
+    const [activeGroup] = collectPendingDrafts(reconciledActive, after)
+    assert.deepEqual([activeGroup.bucketKey, activeGroup.frame], ['frame:30', 30])
+    const saved = withOps(after, insertKeyTargets(after, { box: [position] }, reconciledActive).ops)
+    assert.deepEqual([0, 30, 60].map((f) => evaluateAt(saved, f).objects[0].transform.position[0]), [0, 7, 3])
+
+    // Both stashed frame:30 and active frame:40 keep their exact frame buckets without colliding.
+    const reconciledBoth = reconcile(before, after, at40)
+    assert.deepEqual(reconciledBoth.unkeyed, exposureDraft)
+    assert.deepEqual(reconciledBoth.stashedDrafts['frame:30'].unkeyed, positionDraft)
+    assert.deepEqual(pending(after, reconciledBoth), [
+      [30, 'frame:30', [['box', position, [7, 0, 0]]]],
+      [40, 'frame:40', [[SCENE_TARGET, exposure, 0.5]]],
+    ])
   }
-  const baselineOnly = edit(before, navigate(before, editor(), 30), {}, { box: { [scale]: [1, 1, 1] } })
-  const reconciled = reconcile(before, after, baselineOnly)
-  assert.equal(reconciled.activeDraftMeta.detachedShot, undefined)
-  assert.equal(reconciled.activeDraftMeta.markerID, null)
-  assert.deepEqual(reconciled.baseline, baselineOnly.baseline)
-  const targets = { box: [position] }
-  assert.deepEqual(insertKeyTargets(after, targets, { ...active, markerID: 'm2' }).ops, [])
-  const explicit = insertKeyTargets(after, targets, { ...active, markerID: 'm2', freeFrame: true })
-  assert.equal(explicit.shotEdit, undefined)
-  assert.deepEqual(evaluateAt(withOps(after, explicit.ops), 30).objects[0].transform.position, [7, 0, 0])
 })
 
 test('P1-4 compatible light retypes convert active and stashed drafts once', () => {
@@ -265,11 +223,11 @@ test('P1-4 compatible light retypes convert active and stashed drafts once', () 
     const both = edit(before, navigate(before, at30, 38), { lamp: { [intensity]: input / 2 } })
     const u = reconcile(before, after, both)
     assert.equal(u.unkeyed.lamp[intensity], expected / 2, `${from} → ${to}, active`)
-    assert.equal(u.stashedDrafts['shot:m2'].unkeyed.lamp[intensity], expected, `${from} → ${to}, stashed`)
+    assert.equal(u.stashedDrafts['frame:30'].unkeyed.lamp[intensity], expected, `${from} → ${to}, stashed`)
     assert.equal(u.activeDraftMeta.lightOrigins?.lamp.type, to)
-    assert.equal(u.stashedDrafts['shot:m2'].lightOrigins?.lamp.type, to)
+    assert.equal(u.stashedDrafts['frame:30'].lightOrigins?.lamp.type, to)
     assert.equal(u.activeDraftMeta.reviewItems, undefined)
-    assert.equal(u.stashedDrafts['shot:m2'].reviewItems, undefined)
+    assert.equal(u.stashedDrafts['frame:30'].reviewItems, undefined)
     assert.equal(reconcileDrafts(before, after, u).patch, null, 'recorded type prevents double conversion')
   }
 })
@@ -283,7 +241,7 @@ test('P1-4 unreliable light retypes preserve the draft, clear intensity baseline
     const both = edit(before, navigate(before, at30, 38), lightDraft, baseline)
     const u = reconcile(before, after, both)
     const reason = { kind: 'light-type-changed', fromType: 'point', toType: next.light?.type }
-    for (const draft of [{ ...u, ...u.activeDraftMeta }, u.stashedDrafts['shot:m2']]) {
+    for (const draft of [{ ...u, ...u.activeDraftMeta }, u.stashedDrafts['frame:30']]) {
       assert.deepEqual(draft.unkeyed, lightDraft)
       assert.deepEqual(draft.baseline, { lamp: { [scale]: [3, 3, 3] } })
       assert.deepEqual(draft.reviewItems, { [channelKey('lamp', intensity)]: reason })
@@ -291,10 +249,10 @@ test('P1-4 unreliable light retypes preserve the draft, clear intensity baseline
     assert.ok(collectPendingDrafts(u, after).every(({ entries }) => entries[0].review?.kind === 'light-type-changed'))
     const reverted = reconcile(after, before, u)
     assert.equal(reverted.activeDraftMeta.reviewItems, undefined)
-    assert.equal(reverted.stashedDrafts['shot:m2'].reviewItems, undefined)
+    assert.equal(reverted.stashedDrafts['frame:30'].reviewItems, undefined)
     assert.deepEqual(reverted.unkeyed, lightDraft)
     const fresh = { lamp: { [intensity]: 50 } }
-    const stamped = stampActiveDraftMeta(after, u.frame, fresh, u.baseline, u.activeDraftMeta, new Set(['lamp']))
+    const stamped = stampActiveDraftMeta(after, fresh, u.baseline, u.activeDraftMeta, new Set(['lamp']))
     assert.equal(stamped.lightOrigins?.lamp.type, next.light?.type)
     assert.equal(stamped.reviewItems, undefined)
 
@@ -331,7 +289,7 @@ test('Dope Sheet reads stored tracks, pose groups, hint frames and drafts in out
     object('a', 'group', { order: 1, animation: { visible: track([0, true]) } }),
     object('draft-only', 'group', { order: 2 }),
   ], { [exposure]: track([10, 1]), [ambient]: track([0, 0.8]) })
-  const drafts = { 'frame:38': { frame: 38, key: 'frame:38', markerID: null, baseline: {}, unkeyed: { z: { [position]: [9, 0, 0] } } } }
+  const drafts = { 'frame:38': { frame: 38, key: 'frame:38', baseline: {}, unkeyed: { z: { [position]: [9, 0, 0] } } } }
   const active = { z: { [position]: [6, 0, 0] }, 'draft-only': { visible: false } }
   const tree = (options: BuildDopeTreeOptions = {}) => buildDopeTree(s, active, drafts, { currentFrame: 30, ...options })
   const full = tree()
@@ -341,7 +299,6 @@ test('Dope Sheet reads stored tracks, pose groups, hint frames and drafts in out
   assert.equal(posRow.kind, 'channel')
   assert.deepEqual(posRow.keys, s.objects[0].animation?.[position].keys)
   assert.deepEqual(posRow.draftFrames, [30, 38])
-  assert.deepEqual(posRow.interpHintFrames, [0, 30, 60])
   assert.equal(pose.kind, 'pose')
   assert.equal(pose.label, '骨骼姿态 (2)')
   assert.deepEqual(pose.children.map((row) => row.kind === 'channel' && row.path).sort(), [arm, leg])
@@ -439,11 +396,11 @@ test('move uses one delta for the entire selection at both limits and preserves 
   const [objectOp, envOp, renderOp] = chained.ops
   assert.equal(objectOp.op, 'update_objects')
   assert.equal(objectOp.updates.length, 1)
-  assert.equal(objectOp.updates[0].animation?.marker_id, undefined)
+  assert.equal('marker_id' in (objectOp.updates[0].animation ?? {}), false)
   assert.equal(envOp.op, 'set_environment')
-  assert.equal(envOp.animation?.marker_id, undefined)
+  assert.equal('marker_id' in (envOp.animation ?? {}), false)
   assert.equal(renderOp.op, 'set_render')
-  assert.equal(renderOp.animation?.marker_id, undefined)
+  assert.equal('marker_id' in (renderOp.animation ?? {}), false)
   const after = withOps(s, chained.ops)
   assert.deepEqual(pairs(after), [[20, a], [30, b]])
   assert.deepEqual(after.animation?.[exposure].keys.map(({ frame, value }) => [frame, value]), [[20, 1], [30, 2]])
@@ -491,7 +448,7 @@ test('all five interpolation modes work and discrete channels accept only consta
     const [op] = result.ops
     assert.equal(result.ops.length, 1)
     assert.equal(op.op, 'update_objects')
-    assert.equal(op.updates[0].animation?.marker_id, undefined)
+    assert.equal('marker_id' in (op.updates[0].animation ?? {}), false)
     assert.equal(op.updates[0].animation?.set?.some((k) => k.path === 'visible'), isConstant)
     const after = withOps(s, result.ops)
     assert.deepEqual(after.objects[0].animation?.[position].keys.map((k) => k.interp), [mode, mode])
@@ -537,7 +494,7 @@ test('playback includes end, wraps in loop mode and stops at end in one-shot mod
   assert.equal(startPlaybackState({ ...oneShot, loop: true }, s, range)?.frame, 20)
 })
 
-test('camera follow switches only at play start and valid shot boundaries', () => {
+test('AC-4: camera follow, same-frame multi-shot grouping, activeCamera stability, and activeMarkerID convergence', () => {
   const shots = [...markers, shot('m4', 70, 'deleted'), shot('m5', 80, 'box')].reverse()
   const objects = [object('a', 'camera'), object('b', 'camera'), box()]
   assert.equal(playbackCameraAt(shots, objects, null, 29), 'a')
@@ -548,6 +505,56 @@ test('camera follow switches only at play start and valid shot boundaries', () =
   assert.equal(playbackCameraAt(shots, objects, 69, 70), null)
   assert.equal(playbackCameraAt(shots, objects, 79, 80), null)
   assert.equal(playbackCameraAt(shots, objects, 90, 0), 'a')
+
+  // Same-frame multi-shots: groupMarkersByFrame keeps stable order; playbackCameraAt avoids jitter when activeCamera matches one shot.
+  const dual = [
+    shot('m1', 0, 'a'),
+    shot('m2_broken', 30, 'deleted'),
+    shot('m2_a', 30, 'a'),
+    shot('m2_b', 30, 'b'),
+    shot('m3_dead1', 60, 'deleted'),
+    shot('m3_dead2', 60, ''),
+  ]
+  const groups = groupMarkersByFrame(dual)
+  assert.deepEqual(groups.map((g) => [g.frame, g.markers.map((m) => m.id)]), [
+    [0, ['m1']],
+    [30, ['m2_broken', 'm2_a', 'm2_b']],
+    [60, ['m3_dead1', 'm3_dead2']],
+  ])
+  assert.equal(latestShotFrameAtOrBefore(dual, 29), 0)
+  assert.equal(latestShotFrameAtOrBefore(dual, 30), 30)
+  assert.equal(latestShotFrameAtOrBefore(dual, 90), 60)
+  // Crossing into frame 30: skips broken m2_broken; keeps 'b' if already viewing 'b', else selects first valid ('a').
+  assert.equal(playbackCameraAt(dual, objects, 29, 30, 'b'), 'b')
+  assert.equal(playbackCameraAt(dual, objects, 29, 30, null), 'a')
+  // Starting playback inside frame 60's all-broken-camera interval keeps the current viewport instead of stealing an earlier shot.
+  assert.equal(playbackCameraAt(dual, objects, null, 60, 'b'), null)
+  assert.equal(playbackCameraAt(dual, objects, null, 75, 'b'), null)
+  assert.equal(playbackCameraAt(dual, objects, null, 75, null), null)
+  // Wrapping back to frame 0 still picks frame 0's valid camera.
+  assert.equal(playbackCameraAt(dual, objects, 75, 0, 'b'), 'a')
+
+  // resolveActiveMarkerID aligns with the active viewport camera on same-frame multi-shots while preserving same-camera focus.
+  assert.equal(resolveActiveMarkerID(dual, 30, 'm2_b'), 'm2_b')
+  assert.equal(resolveActiveMarkerID(dual, 30, 'm1'), 'm2_broken')
+  assert.equal(resolveActiveMarkerID(dual, 30, 'gone'), 'm2_broken')
+  assert.equal(resolveActiveMarkerID(dual, 15, 'm2_b'), null)
+  assert.equal(resolveActiveMarkerID(dual, 30, null, 'b'), 'm2_b')
+  assert.equal(resolveActiveMarkerID(dual, 30, 'm2_a', 'b'), 'm2_b')
+  const sameCamDual = [shot('m_a', 24, 'a'), shot('m_b1', 24, 'b'), shot('m_b2', 24, 'b')]
+  assert.equal(resolveActiveMarkerID(sameCamDual, 24, 'm_b2', 'b'), 'm_b2')
+  assert.equal(resolveActiveMarkerID(sameCamDual, 24, null, 'b'), 'm_b1')
+  const multiScene = { ...scene(objects), timeline: { fps: 24, markers: sameCamDual } }
+  const startedAt24 = startPlaybackState({ ...editor(), frame: 24, cameraView: 'b', activeMarkerID: null }, multiScene, { start: 0, end: 80 })
+  assert.equal(startedAt24?.cameraView, 'b')
+  assert.equal(startedAt24?.activeMarkerID, 'm_b1')
+  const keepFocusState = { ...editor(), frame: 24, cameraView: 'b', activeMarkerID: 'm_b2' }
+  const startedKeepFocus = startPlaybackState(keepFocusState, multiScene, { start: 0, end: 80 })
+  assert.equal({ ...keepFocusState, ...startedKeepFocus }.activeMarkerID, 'm_b2')
+  const stoppedAt24 = stopPlaybackState({ ...editor(), frame: 24, playing: true, cameraView: 'b', activeMarkerID: null }, multiScene, 24)
+  assert.equal(stoppedAt24.activeMarkerID, 'm_b1')
+  const scrubbedTo24 = navigateFrame({ ...editor(), frame: 20, cameraView: 'b', activeMarkerID: null }, 24, { scene: multiScene })
+  assert.equal(scrubbedTo24?.activeMarkerID, 'm_b1')
 })
 
 test('P2-7 Space honors context, text entry and native activation', () => {
@@ -638,24 +645,24 @@ test('per-frame and per-property draft discard keep sibling drafts and unrelated
     frame: 30,
     unkeyed: { box: { [position]: [7, 0, 0], [scale]: [2, 2, 2] } },
     baseline: { box: { 'transform.rotation': [0, 0, 0, 1] } },
-    activeDraftMeta: { markerID: 'm2' },
+    activeDraftMeta: {},
   }
   // Single-property discard drops only scale, preserving position and baseline.
   u = { ...u, ...discardActiveDraftPath(u, 'box', scale) }
   assert.deepEqual(u.unkeyed, { box: { [position]: [7, 0, 0] } })
   assert.deepEqual(u.baseline, { box: { 'transform.rotation': [0, 0, 0, 1] } })
 
-  // Move to free frame 38 and add a second draft bucket; discard only frame 30 via bucketKey.
+  // Move to frame 38 and add a second draft bucket; discard only frame 30 via bucketKey.
   u = navigate(s, u, 38)
-  u = { ...u, unkeyed: exposureDraft, activeDraftMeta: { markerID: null } }
+  u = { ...u, unkeyed: exposureDraft, activeDraftMeta: {} }
   const groupsBefore = collectPendingDrafts(u, s)
   assert.equal(groupsBefore.length, 2)
   u = { ...u, ...discardDrafts(u, groupsBefore[0].bucketKey) }
   const groupsAfter = collectPendingDrafts(u, s)
   assert.equal(groupsAfter.length, 1)
   assert.equal(groupsAfter[0].frame, 38)
-  // Unrelated baseline on m2 survived per-frame unkeyed discard.
-  assert.deepEqual(u.stashedDrafts['shot:m2']?.baseline, { box: { 'transform.rotation': [0, 0, 0, 1] } })
+  // Unrelated baseline on frame 30 survived per-frame unkeyed discard.
+  assert.deepEqual(u.stashedDrafts['frame:30']?.baseline, { box: { 'transform.rotation': [0, 0, 0, 1] } })
 })
 
 test('local draft undo/redo restores unkeyed edits step by step while preserving live baselines', () => {
@@ -663,11 +670,11 @@ test('local draft undo/redo restores unkeyed edits step by step while preserving
   item.transform = { ...item.transform, scale: [2, 2, 2] }
   const s = scene([item])
   let history = emptyDraftHistory()
-  let u: EditorUI = { ...editor(), frame: 30, activeDraftMeta: { markerID: 'm2' } }
+  let u: EditorUI = { ...editor(), frame: 30, activeDraftMeta: {} }
 
   // Step 1: edit position on frame 30 (keyed -> unkeyed draft).
   const before1 = u
-  u = { ...u, unkeyed: { box: { [position]: [5, 0, 0] } }, activeDraftMeta: { markerID: 'm2' } }
+  u = { ...u, unkeyed: { box: { [position]: [5, 0, 0] } }, activeDraftMeta: {} }
   history = pushDraftHistory(history, '移动方块', 1, diffDraftDeltas(before1, u))
 
   // Step 2: edit position again to [9, 0, 0], and also create an unrelated baseline on scale.
@@ -693,32 +700,28 @@ test('local draft undo/redo restores unkeyed edits step by step while preserving
   assert.deepEqual(u.baseline, { box: { [scale]: [1, 1, 1] } })
 })
 
-test('a free-frame draft keeps its identity after a remote shot arrives and another edit', () => {
+test('frame drafts keep their pure frame buckets after a remote shot arrives and another edit', () => {
   const before = scene([box()], { [exposure]: track([0, 0]) })
   let u = edit(before, navigate(before, editor(), 30), positionDraft)
   u = edit(before, navigate(before, u, 40), exposureDraft)
-  const after = withOps(before, moveShot(before, 'm2', 40, false))
+  const after = withOps(before, moveShot(before, 'm2', 40))
   u = edit(after, reconcile(before, after, u), { [SCENE_TARGET]: { [exposure]: 1 } })
   u = navigate(after, u, 41)
-  assert.deepEqual(u.stashedDrafts['shot:m2'].unkeyed, positionDraft)
+  assert.deepEqual(u.stashedDrafts['frame:30'].unkeyed, positionDraft)
   assert.deepEqual(u.stashedDrafts['frame:40'].unkeyed, { [SCENE_TARGET]: { [exposure]: 1 } })
 })
 
-test('deleting a shot and its last channel key leaves an explicitly recordable draft', () => {
+test('deleting a shot keeps channel keys and active frame drafts intact and directly recordable', () => {
   const before = scene([object('box', 'group', { animation: { [position]: track([30, [1, 0, 0]]) } })])
   const u = edit(before, navigate(before, editor(), 30), positionDraft)
   const after = withOps(before, removeShot(before, 'm2'))
-  assert.equal(after.objects[0].animation?.[position], undefined)
-  const detached = reconcile(before, after, u)
-  const [group] = collectPendingDrafts(detached, after)
-  assert.equal(group.detachedShot?.originalFrame, 30)
-  const keys = insertKeyTargets(after, { box: [position] }, { ...detached, freeFrame: true })
-  assert.equal(keys.shotEdit, undefined)
+  assert.deepEqual(after.objects[0].animation?.[position]?.keys.map((k) => k.frame), [30])
+  const reconciled = reconcile(before, after, u)
+  const [group] = collectPendingDrafts(reconciled, after)
+  assert.equal(group.bucketKey, 'frame:30')
+  const keys = insertKeyTargets(after, { box: [position] }, reconciled)
   const recorded = withOps(after, keys.ops)
   assert.deepEqual(recorded.objects[0].animation?.[position]?.keys.find((k) => k.frame === 30)?.value, [7, 0, 0])
-  for (const frame of [0, 60]) {
-    assert.deepEqual(evaluateAt(recorded, frame).objects[0].transform.position, evaluateAt(after, frame).objects[0].transform.position)
-  }
 })
 
 test('a directional detour preserves the original area of an intensity draft', () => {
@@ -751,17 +754,17 @@ test('later base edits invalidate only the same stashed path before pressing I',
   setScale(30, 2)
   u = edit(s, u, positionDraft, { ...u.baseline, box: { ...u.baseline.box, visible: false } })
   const previous = setScale(60, 3)
-  const oldBucket = u.stashedDrafts['shot:m2']
+  const oldBucket = u.stashedDrafts['frame:30']
   assert.equal(oldBucket.baseline.box[scale]?.[0], 1)
   const explicit = invalidateStashedBaselines(u.stashedDrafts, changedDraftBaselines(previous, s, oldBucket.baseline))
-  assert.deepEqual(explicit['shot:m2'].baseline, { box: { visible: false } })
-  assert.strictEqual(explicit['shot:m2'].unkeyed, oldBucket.unkeyed)
+  assert.deepEqual(explicit['frame:30'].baseline, { box: { visible: false } })
+  assert.strictEqual(explicit['frame:30'].unkeyed, oldBucket.unkeyed)
   u = reconcile(previous, s, u)
   assert.deepEqual(u.baseline.box[scale], [2, 2, 2], 'current edit keeps its active baseline')
   u = navigate(s, u, 30)
   assert.equal(u.baseline.box[scale], undefined)
   const recorded = withOps(s, insertKeys(s, ['box'], u, [scale]).ops)
-  assert.deepEqual([0, 30, 60].map((frame) => evaluateAt(recorded, frame).objects[0].transform.scale[0]), [3, 3, 3])
+  assert.deepEqual(recorded.objects[0].animation?.[scale]?.keys.map((k) => [k.frame, k.value[0]]), [[30, 3]])
 })
 
 const storedBoxID = 'sobj_0123456789abcdefghijk'
@@ -815,12 +818,12 @@ test('a rejected optimistic clear restores the stashed channel draft alongside a
   })
   session.observe({ confirmed: (intent) => optimistic.confirm(intent.id) })
   assert.ok(session.edit(clearChannel(s, 'box', position, 38), '清除动画'))
-  assert.equal(ui.stashedDrafts['shot:m2'], undefined)
+  assert.equal(ui.stashedDrafts['frame:30'], undefined)
   ui = edit(session.state.view!.scene, ui, exposureDraft)
   requests[0].reject(tooLarge)
   await tick()
   stop()
-  assert.deepEqual(ui.stashedDrafts['shot:m2'].unkeyed, positionDraft)
+  assert.deepEqual(ui.stashedDrafts['frame:30'].unkeyed, positionDraft)
   assert.deepEqual(ui.unkeyed, exposureDraft)
 })
 
@@ -837,7 +840,7 @@ test('413 draft recovery stays intact through undo and redo of another path', ()
   for (const direction of ['undo', 'redo'] as const) {
     ui = { ...ui, ...applyDraftDeltas(ui, deltas, direction, s) }
     assert.deepEqual(ui.unkeyed, direction === 'undo' ? {} : exposureDraft)
-    assert.deepEqual(ui.stashedDrafts['shot:m2'].unkeyed, positionDraft)
+    assert.deepEqual(ui.stashedDrafts['frame:30'].unkeyed, positionDraft)
   }
 })
 
@@ -884,41 +887,27 @@ test('a rejected write cannot reuse its order and jump ahead of a newer confirme
   assert.equal(stack.earliestRedoOrder(), null)
 })
 
-for (const independent of [false, true]) {
-  test(`409 linked shot move ${independent ? 'with' : 'without'} a separate unit edit`, async () => {
-    const s = scene([storedBox()])
-    const { session, requests, remote } = await controlledSession(s)
-    const keyed = insertKeyTargets(s, { [storedBoxID]: [position] }, { frame: 30, unkeyed: { [storedBoxID]: positionDraft.box }, baseline: {} })
-    session.edit(keyed.ops, '记录分镜', { shotEdit: keyed.shotEdit })
-    const moved = withOps(s, moveShot(s, 'm2', 40, true))
-    assert.ok(unitChangedOnlyByShotMove(s, moved, placement, 30, 40))
-    remote(independent ? withOps(moved, [{ op: 'update_objects', updates: [{ object_id: storedBoxID, visible: false }] }]) : moved, ['timeline', placement])
-    requests[0].reject({
-      status: 409, code: 'creative_document_conflict', message: '分镜已变更',
-      details: { conflicts: [{ unit: 'timeline' }, { unit: placement }] },
-    })
-    await tick()
-    if (independent) {
-      assert.equal(requests.length, 1)
-      assert.ok(session.state.conflicts.length)
-    } else {
-      assert.equal(requests.length, 2)
-      assert.equal(requests[1].payload.expected.timeline, '2')
-      assert.equal(requests[1].payload.expected[placement], '2')
-      assert.deepEqual(evaluateAt(session.state.view!.scene, 40).objects[0].transform.position, [7, 0, 0])
-    }
-  })
-}
+test('insertKeyTargets writes only placement unit without expecting timeline', async () => {
+  const s = scene([storedBox()])
+  const { session, requests } = await controlledSession(s)
+  const keyed = insertKeyTargets(s, { [storedBoxID]: [position] }, { frame: 30, unkeyed: { [storedBoxID]: positionDraft.box }, baseline: {} })
+  session.edit(keyed.ops, '记录关键帧')
+  assert.equal(requests[0].payload.expected.timeline, undefined)
+  assert.equal(requests[0].payload.expected[placement], '1')
+  requests[0].resolve(receipt(2, [placement]))
+  await tick()
+  assert.deepEqual(evaluateAt(session.state.view!.scene, 30).objects[0].transform.position, [7, 0, 0])
+})
 
-test('same-frame jumps and one discard undo address both draft buckets by ID', () => {
+test('discarding multiple frame draft buckets undoes cleanly in one draft history step', () => {
   const s = scene([box()], { [exposure]: track([0, 0]) })
   let u = edit(s, navigate(s, editor(), 30), positionDraft)
   u = edit(s, navigate(s, u, 40), exposureDraft)
-  const moved = withOps(s, moveShot(s, 'm2', 40, false))
+  const moved = withOps(s, moveShot(s, 'm2', 40))
   u = reconcile(s, moved, u)
-  u = { ...u, ...navigateFrame(u, 40, { scene: moved, bucketKey: 'shot:m2' }) }
+  u = { ...u, ...navigateFrame(u, 30, { scene: moved }) }
   assert.deepEqual(u.unkeyed, positionDraft)
-  u = { ...u, ...navigateFrame(u, 40, { scene: moved, bucketKey: 'frame:40' }) }
+  u = { ...u, ...navigateFrame(u, 40, { scene: moved }) }
   assert.deepEqual(u.unkeyed, exposureDraft)
   let discarded = u
   for (const group of collectPendingDrafts(u, moved)) discarded = { ...discarded, ...discardDrafts(discarded, group.bucketKey) }
@@ -926,7 +915,8 @@ test('same-frame jumps and one discard undo address both draft buckets by ID', (
   assert.equal(deltas.length, 2)
   const restored = { ...discarded, ...applyDraftDeltas(discarded, deltas, 'undo', moved) }
   assert.equal(collectPendingDrafts(restored, moved).length, 2)
-  assert.equal(restored.activeDraftMeta.freeFrame, true)
+  assert.deepEqual(restored.unkeyed, exposureDraft)
+  assert.deepEqual(restored.stashedDrafts['frame:30'].unkeyed, positionDraft)
 })
 
 test('Safari reports cumulative gesture scales even after rendering a new zoom', () => {
@@ -1069,7 +1059,7 @@ test('an area origin without a measured area keeps its review flag on conversion
   assert.equal(result.activeDraftMeta.reviewItems?.[channelKey('lamp', intensity)]?.toType, 'point')
 })
 
-test('a cancelled shot deletion reattaches the original bucket while an acknowledged deletion stays detached', () => {
+test('shot deletion leaves frame drafts untouched regardless of confirmation', () => {
   const s = scene([object('box', 'group', { animation: { [position]: track([30, [1, 0, 0]]) } })])
   const u = edit(s, navigate(s, editor(), 30), positionDraft)
   const deleted = withOps(s, removeShot(s, 'm2'))
@@ -1080,12 +1070,11 @@ test('a cancelled shot deletion reattaches the original bucket while an acknowle
     if (confirm) cache.confirm('delete')
     const restored = { ...optimized, ...cache.restore(optimized, confirm ? deleted : s, new Set()) }
     assert.deepEqual(restored.unkeyed, positionDraft)
-    assert.equal(restored.activeDraftMeta.markerID, confirm ? null : 'm2')
-    assert.equal(!!restored.activeDraftMeta.detachedShot, confirm)
+    assert.equal(collectPendingDrafts(restored, confirm ? deleted : s)[0].bucketKey, 'frame:30')
   }
 })
 
-test('a detached bone draft survives the lost track and is pruned when the replacement model lacks its bone', () => {
+test('a bone draft survives shot deletion and is pruned when the replacement model lacks its bone', () => {
   const arm = 'pose.leftUpperArm.rotation'
   const actor = object('actor', 'model_instance', {
     model: { content_revision_id: 'with-arm' },
@@ -1093,13 +1082,42 @@ test('a detached bone draft survives the lost track and is pruned when the repla
   })
   const s = scene([actor])
   let u = edit(s, navigate(s, editor(), 30), { actor: { [arm]: [0, 0.6, 0, 0.8] } })
-  const detached = withOps(s, removeShot(s, 'm2'))
-  u = reconcile(s, detached, u)
-  assert.equal(collectPendingDrafts(u, detached)[0].entries[0].path, arm)
-  const swapped = { ...detached, objects: [{ ...actor, animation: undefined, model: { content_revision_id: 'without-arm' } }] }
-  const result = reconcileDrafts(detached, swapped, u, {
+  const withoutShot = withOps(s, removeShot(s, 'm2'))
+  u = reconcile(s, withoutShot, u)
+  assert.equal(collectPendingDrafts(u, withoutShot)[0].entries[0].path, arm)
+  const swapped = { ...withoutShot, objects: [{ ...actor, animation: undefined, model: { content_revision_id: 'without-arm' } }] }
+  const result = reconcileDrafts(withoutShot, swapped, u, {
     canKeyBone: (actor, bone) => actor.model?.content_revision_id === 'with-arm' && bone === 'leftUpperArm',
   })
   u = { ...u, ...result.patch }
   assert.deepEqual(collectPendingDrafts(u, swapped), [])
+})
+
+test('status bar notice levels classify info/warning/error and increment noticeSeq on repeats', () => {
+  assert.equal(inferNoticeLevel('场景里还没有摄像机，请先添加摄像机再创建分镜'), 'warning')
+  assert.equal(inferNoticeLevel('已删除摄像机，有 2 个分镜需重新绑定机位'), 'warning')
+  assert.equal(inferNoticeLevel('这一步之后物件已被修改，无法撤销'), 'warning')
+  assert.equal(inferNoticeLevel('该分镜绑定的摄像机已删除或未绑定，请先换绑机位'), 'error')
+  assert.equal(inferNoticeLevel('改前画面暂时读不出来 · 网络错误'), 'error')
+  assert.equal(inferNoticeLevel('模型读取失败，面分配没有保存'), 'error')
+  assert.equal(inferNoticeLevel('已导出 4 张图到画布'), 'info')
+  assert.equal(inferNoticeLevel('助手刚刚修改了此物件'), 'info')
+  assert.equal(inferNoticeLevel('场景会自动保存，不需要手动保存'), 'info')
+
+  assert.equal(noticeDurationMs('info'), 4000)
+  assert.equal(noticeDurationMs('warning'), 5500)
+  assert.equal(noticeDurationMs('error'), 6500)
+
+  const first = noticePatch({ noticeSeq: 0 }, '场景里还没有摄像机，请先添加摄像机再创建分镜')
+  assert.deepEqual(first, {
+    notice: '场景里还没有摄像机，请先添加摄像机再创建分镜',
+    noticeLevel: 'warning',
+    noticeSeq: 1,
+  })
+  const repeat = noticePatch(first, '场景里还没有摄像机，请先添加摄像机再创建分镜')
+  assert.equal(repeat.noticeSeq, 2, 'repeated identical notices bump seq so animations and timer reset')
+  const explicit = noticePatch(repeat, '自定义错误', 'error')
+  assert.deepEqual(explicit, { notice: '自定义错误', noticeLevel: 'error', noticeSeq: 3 })
+  const cleared = noticePatch(explicit, '')
+  assert.deepEqual(cleared, { notice: '', noticeLevel: 'info', noticeSeq: 3 })
 })

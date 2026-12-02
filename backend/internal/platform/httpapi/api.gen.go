@@ -8083,7 +8083,7 @@ type CreativeSceneExportPayload struct {
 	// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	SceneRevision CreativeRevision `json:"scene_revision"`
 
-	// Shots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图；按摄像机导出时按第 0 帧求值，只用于没有分镜的场景。
+	// Shots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
 	Shots CreativeSceneExportShots `json:"shots"`
 }
 
@@ -8115,9 +8115,12 @@ type CreativeSceneExportResult struct {
 	SceneRevision CreativeRevision `json:"scene_revision"`
 }
 
-// CreativeSceneExportShots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图；按摄像机导出时按第 0 帧求值，只用于没有分镜的场景。
+// CreativeSceneExportShots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
 type CreativeSceneExportShots = []struct {
 	CameraObjectId *string `json:"camera_object_id,omitempty"`
+
+	// Frame 仅与 camera_object_id 同用，指定求值帧号，省略缺省 0。
+	Frame *int `json:"frame,omitempty"`
 
 	// Images 同一镜头内 pass 不重复。
 	Images []struct {
@@ -8166,7 +8169,7 @@ type CreativeSceneJob struct {
 	Kind       CreativeSceneJobKind `json:"kind"`
 	LeaseUntil time.Time            `json:"lease_until"`
 
-	// Request 按 kind 定义，见契约 data:场景客户端任务（export_shots 可带可选布尔 transparent_background 覆盖场景设置）
+	// Request 按 kind 定义，见契约 data:场景客户端任务（export_shots 按摄像机导出可带可选整数 frame，及可选布尔 transparent_background 覆盖场景设置）
 	Request map[string]interface{} `json:"request"`
 }
 
@@ -8205,7 +8208,7 @@ type CreativeSceneJobCompletePayload struct {
 		Message string                                   `json:"message"`
 	} `json:"error,omitempty"`
 
-	// Export export_shots 成功时必填：实际渲染的场景修订、图片清单和实际背景模式，必须正好覆盖任务 request 的摄像机和导出方式。 含白模或材质光照且任务显式指定 transparent_background 或期望为 true 时，effective_transparent_background 必传（缺失或不匹配记为 failed invalid_result，显式 null 或非布尔返回 400）。 服务端在完成事务里按导出分镜的规则放置节点；无法放置时任务记为 failed（invalid_result）并返回 200。
+	// Export export_shots 成功时必填：实际渲染的场景修订、图片清单和实际背景模式，必须正好覆盖任务 request 的分镜或摄像机、导出方式及按摄像机导出时的 frame（省略按 0 核对）。 含白模或材质光照且任务显式指定 transparent_background 或期望为 true 时，effective_transparent_background 必传（缺失或不匹配记为 failed invalid_result，显式 null 或非布尔返回 400）。 服务端在完成事务里按导出分镜的规则放置节点；无法放置时任务记为 failed（invalid_result）并返回 200。
 	Export *struct {
 		// EffectiveTransparentBackground 渲染端实际给白模、材质光照使用的背景模式；仅线稿的有效值为 false，可省略。
 		EffectiveTransparentBackground *bool `json:"effective_transparent_background,omitempty"`
@@ -8213,7 +8216,7 @@ type CreativeSceneJobCompletePayload struct {
 		// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 		SceneRevision CreativeRevision `json:"scene_revision"`
 
-		// Shots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图；按摄像机导出时按第 0 帧求值，只用于没有分镜的场景。
+		// Shots 每个分镜（marker_id）或每台摄像机（camera_object_id）一项，二选一且整批一致，不重复；全部镜头合计不超过 48 张。 按分镜导出时按这个分镜的帧求值、用它绑定的摄像机出图（不得带 frame）；按摄像机导出时按 frame（省略缺省 0）求值，无论场景是否有分镜均可用。
 		Shots CreativeSceneExportShots `json:"shots"`
 	} `json:"export,omitempty"`
 	Outcome CreativeSceneJobCompletePayloadOutcome `json:"outcome"`
@@ -8341,14 +8344,14 @@ type CreativeSceneLightType string
 
 // CreativeSceneMarker defines model for CreativeSceneMarker.
 type CreativeSceneMarker struct {
-	// CameraObjectId 物件 ID 或空串。写入时非空就必须指向 kind = camera 的物件；之后摄像机被删除时，这个分镜视为未绑定摄像机，不能导出或回看。
+	// CameraObjectId 摄像机物件 ID。新增分镜或改绑机位时必须非空且指向修改后场景中 kind = camera 的物件；事后摄像机被删除或历史空串分镜允许原样留存不阻塞其他分镜编辑，换绑前不能导出或按分镜回看。
 	CameraObjectId string `json:"camera_object_id"`
 	Frame          int    `json:"frame"`
 
 	// Id 客户端生成，场景内唯一，删除后不复用
 	Id string `json:"id"`
 
-	// Name 可为空串；界面上为空时显示「分镜 N」（按帧序编号）
+	// Name 可为空串；界面上为空时显示「分镜 N」（按列表顺序编号）
 	Name string `json:"name"`
 }
 
@@ -8694,7 +8697,7 @@ type CreativeSceneTimeline struct {
 	// Fps 用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态分镜导出。缺省 24。
 	Fps int `json:"fps"`
 
-	// Markers 按 frame 升序存储（写入时服务端排序），帧号不重复。
+	// Markers 按 frame 非降序稳定存储（写入时服务端稳定排序），允许多个分镜落在同一帧。
 	Markers []CreativeSceneMarker `json:"markers"`
 
 	// Range 编辑器循环播放的起止帧，须满足 0 <= start < end <= 100000。

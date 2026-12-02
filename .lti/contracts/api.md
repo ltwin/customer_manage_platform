@@ -937,68 +937,27 @@ Content-Type: application/json
 | `claim_token` | string | 是 | — |
 | `outcome` | `"succeeded"` \| `"failed"` | 是 | — |
 | `error` | `{code, message}` | 失败时 | `code` 取值：`compile_error`、`compile_timeout`、`limit_exceeded`、`render_error`、`host_error`（宿主侧失败：媒体校验失败、WebGL 上下文丢失、代码加载失败等）；`message` ≤ 4000 字符，会原样交给助手 |
-| `bake` | object | `kind=bake_model` 且成功时 | `{glb_upload_id, thumbnail_upload_id, manifest, module, faces}`。`faces` 是渲染端从替换前的修订按 `data: 模型内容`「重新生成时」带过来的面级分配，没有时省略，原样写入 `commit_model.faces`（修订 v13）。任务结果的外形不变：保留和作废了多少，由工具层比较新旧两个模型修订的分配得出。`module` 为 `{params_schema, params, mount}`：沙箱回传、宿主按服务端规则校验过的规范化模块信息。服务端用任务 `request` 里的代码计算 `code_sha256`、组装 `generator`，按 `api: 场景模型命令` 的规则校验，再组装 `commit_model` 和 `add_objects` / `set_instance_model`，经场景命令写入，写入者记为助手的 `run_id`；替换目标的预期版本取任务 `request.expected` |
+| `bake` | object | `kind=bake_model` 且成功时 | 同现行契约（`{glb_upload_id, thumbnail_upload_id, manifest, module, faces}`） |
 | `render` | object | `kind=render_view` 且成功时 | `{image_upload_id, scene_revision}`：暂存图片（JPEG，长边 1024），以及渲染端实际渲染的场景修订（不得大于当前修订） |
-| `export` | object | `kind=export_shots` 且成功时 | `{scene_revision, shots, effective_transparent_background?}`：实际渲染修订、图片清单和实际背景模式。`shots` 的结构与 `api: 导出分镜` 相同，必须正好覆盖任务 `request` 的摄像机和导出方式。服务端在保存点内按 `api: 导出分镜` 的规则放置节点（位置、标题、`based_on`），放到任务 `request` 的画布和场景节点旁，节点按 `request.camera_object_ids` 的顺序排行，写入者记为助手的 `run_id` |
+| `export` | object | `kind=export_shots` 且成功时 | `{scene_revision, shots, effective_transparent_background?}`：实际渲染修订、图片清单和实际背景模式。`shots` 的结构与 `api: 导出分镜` 相同，必须正好覆盖任务 `request` 的分镜（`marker_ids`）或摄像机（`camera_object_ids`）及导出方式；按摄像机导出时，每项 `shots[].frame`（省略按 `0`）必须与任务 `request.frame`（省略按 `0`）完全一致，按分镜导出时不得携带 `frame`。服务端在保存点内按 `api: 导出分镜` 的规则放置节点（位置、标题、`based_on`），放到任务 `request` 的画布和场景节点旁，写入者记为助手的 `run_id` |
 
 ### 成功响应
-200：`{job_id, state, result}`，`result` 结构见 `data: 场景客户端任务`。`state` 为 `succeeded` 或 `failed`。下列情况任务记为 `failed` 并照常返回 200，渲染端不重试：
-- 写入场景时单元冲突，例如替换目标在烘焙期间被摄影师改过或删除（`result.code = "conflict"`，带冲突信息和烘焙产物）；
-- 结果内容不合规：manifest 与服务端从 GLB 算出的不符、参数不符合定义、物件超出上限、父级不存在（`result.code = "invalid_result"`）；
-- 导出无法放置：画布已归档、场景节点已不在画布上或不指向这个场景、场景在回收站或已删除、摄像机在所报修订里不存在、`scene_revision` 晚于当前修订、画布节点超出上限（`result.code = "invalid_result"`，`message` 说明原因）。
+200：`{job_id, state, result}`，`result` 结构见 `data: 场景客户端任务`。`state` 为 `succeeded` 或 `failed`，`conflict` / `invalid_result` 分类同现行契约。
 
 ### 失败响应
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |
 |---|---|---|---|
-| 400 | `validation_failed` | 请求外形不对：缺少与 kind 对应的结果字段、错误码非法、`export.shots` 与任务请求的摄像机和导出方式不一致。任务不变 | 修正 |
+| 400 | `validation_failed` | 请求外形不对：缺少与 kind 对应的结果字段、错误码非法、`export.shots` 与任务请求的分镜/摄像机、导出方式或按摄像机导出时的 `frame`（含缺省 0）不一致，或显式 `null` 非法字段。任务不变 | 修正 |
 | 404 | `not_found` | 任务不存在或不属于当前账号 | 放弃 |
 | 409 | `creative_state_conflict` | 任务已不是 `claimed`、令牌不匹配或租约已失效；或前台关联运行复查不通过（运行已结束，任务已取消） | 丢弃产物；任务会被重新认领、已过期或已取消 |
 | 409 | `creative_upload_unavailable` | 暂存上传不存在、已过期或已被消费 | 租约仍有效时重新上传，用新的 operation id 重试 |
 | 409 | `idempotency_conflict` | 公共约定 | — |
 
 ### 交互规则
-- **背景模式校验**（`scene-transparent-background`）：由任务请求中显式的 `transparent_background`（含 `false`）覆盖实际渲染修订的场景开关，得到白模和材质光照的期望背景模式。含白模或材质光照，且任务显式覆盖或期望值为 `true` 时，`export.effective_transparent_background` 必传。仅线稿的期望值为 `false`，可省略。字段存在时必须匹配期望，显式 `null` 或其他非布尔输入返回 `400 validation_failed`（任务不变）。应传而缺少或值不匹配时，任务按 `invalid_result` 失败并返回 200，提示「导出背景设置不一致，请刷新页面后重新导出」。校验在消费暂存图和创建节点前执行，整批拒绝。已识别失败的新页面丢弃暂存图，旧页面遗留的暂存图由现有过期清理回收。刷新后重新发起导出。
-- **原子性**：结果落库与任务终态在同一事务里。前台在同一事务记录助手工具任务终态并续跑，存量任务沿用原有续跑路径。后台在同一事务标记待收尾，随后由收尾器发布完成通知。场景写入和导出的画布放置在保存点内执行，冲突、结果不合规或无法放置时回滚到保存点，任务记为 `failed`（带原因），前台运行或后台通知随后将结果送给助手。导出的节点只在任务成功时创建。
-- **幂等**：沿用公共约定。网络中断后用同一 key 重试或查回执。
-
-### 调用示例
-```json
-{"operation_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "client_created_at": "2026-10-22T10:05:12Z",
- "payload": {"claim_token": "clm_Q2w3E4r5T6y7U8i9", "outcome": "succeeded", "render": {"image_upload_id": "ccup_cc33", "scene_revision": "12"}}}
-```
-```json
-{"job_id": "csjob_1f2e3d4c-5b6a-4789-8a9b-0c1d2e3f4a5b", "state": "succeeded",
- "result": {"image_upload_id": "ccup_cc33", "content_revision_id": "ccrv_77aa", "scene_revision": "12"}}
-```
-烘焙成功示例（请求）：
-```json
-{"operation_id": "5d6e7f80-1a2b-4c3d-8e4f-5a6b7c8d9e0f", "client_created_at": "2026-10-22T10:06:40Z",
- "payload": {"claim_token": "clm_Z9y8X7w6V5u4T3s2", "outcome": "succeeded",
-             "bake": {"glb_upload_id": "ccup_g1", "thumbnail_upload_id": "ccup_t1",
-                      "manifest": {"bounds": {"min": [-0.5, 0, -0.5], "max": [0.5, 6, 0.5]}, "triangles": 64,
-                                   "slots": [{"id": "stone", "hint": "stone"}], "parts": [], "anchors": []},
-                      "module": {"params_schema": {"height": {"type": "number", "default": 6, "min": 2, "max": 20}},
-                                 "params": {"height": 6}, "mount": "floor"}}}}
-```
-编译失败示例（请求）：
-```json
-{"operation_id": "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", "client_created_at": "2026-10-22T10:07:00Z",
- "payload": {"claim_token": "clm_Z9y8X7w6V5u4T3s2", "outcome": "failed",
-             "error": {"code": "compile_error", "message": "ReferenceError: archCount is not defined (line 12)"}}}
-```
-导出成功示例（请求，修订 v8）：
-```json
-{"operation_id": "7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e", "client_created_at": "2026-10-25T14:02:30Z",
- "payload": {"claim_token": "clm_K1j2H3g4F5d6S7a8", "outcome": "succeeded",
-             "export": {"scene_revision": "18",
-                        "shots": [{"camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ",
-                                   "images": [{"pass": "clay", "upload_id": "ccup_dd44"}, {"pass": "line", "upload_id": "ccup_ee55"}]}]}}}
-```
+- **背景模式校验、原子性与幂等**：沿用现行契约。按摄像机导出时的帧号核对同样在消费暂存图和创建节点前执行，拒绝时任务不变且不消费上传。
 
 ### 兼容与变更
-首次定义。修订 v6：`bake` 增加 `module`；`render` 增加 `scene_revision`；错误码增加 `host_error`；暂存上传不可用改用 `creative_upload_unavailable`（与 `api: 场景模型命令` 一致）；冲突与结果不合规记为任务 `failed` 并返回 200（`creativeops` 只提交 2xx 回执）；完成时复查关联运行。修订 v8（C4 起草时）：`export` 由 `{export_operation_id}` 改为 `{scene_revision, shots}`，导出节点在完成事务里创建，不再经 `api: 导出分镜`。C3 只做了占位（服务端对 `export` 结果直接拒绝，没有调用方），不需要兼容。修订 v13（C5b）：`bake` 增加可选的 `faces`；旧渲染端烘焙时不带 `faces`，等于全部作废，服务端照常写入。
-- 本次扩展后台任务的完成准入和收尾。后台任务在本账号内核对已受理的对话、目标、任务期限和租约，来源运行可已终止；不复核外发同意。前台任务的完成事务照旧续跑运行。后台任务归属、终态和通知语义见「助手耗时工具任务与完成通知」。
-- `scene-transparent-background`：任务完成的 `export` 增设条件必传的背景模式回报。传统不透明任务和仅线稿任务仍接受旧请求外形。
+- 按摄像机导出的 `export.shots[].frame` 省略按 `0` 核对，与旧任务无 `frame` 字段保持兼容；若任务指定了非零 `frame` 而回报缺省或帧号不符，或任务未指定 `frame` 而回报非零帧，均返回 `400 validation_failed`。
 
 ## 列出场景客户端任务
 
@@ -1112,8 +1071,9 @@ Content-Type: application/json
 | `scene_revision` | CreativeRevision | 是 | 出图时的场景修订；必须等于或早于当前修订，并且仍存在 |
 | `effective_transparent_background` | boolean | 条件必传 | 渲染端实际给白模、材质光照使用的背景模式。含任一该导出方式且 `scene_revision` 对应的场景开关为 `true` 时必传。仅线稿的有效值为 `false` |
 | `shots` | array，1–32 | 是 | 每个分镜（或每台摄像机）一项；节点按这个顺序逐行排列 |
-| `shots[].marker_id` | string | 与 `camera_object_id` 二选一 | 在 `scene_revision` 的 `timeline.markers` 里存在，且绑定的摄像机在该修订里存在、`kind=camera`。分镜不重复。渲染端按这个分镜的帧求值、用它的摄像机出图 |
-| `shots[].camera_object_id` | string | 与 `marker_id` 二选一 | 在 `scene_revision` 里存在且 `kind=camera`；按第 0 帧求值。摄像机不重复。只用于没有分镜的场景和旧客户端 |
+| `shots[].marker_id` | string | 与 `camera_object_id` 二选一 | 在 `scene_revision` 的 `timeline.markers` 里存在，且绑定的摄像机在该修订里存在、`kind=camera`。分镜不重复。不可与 `frame` 同传；渲染端按这个分镜的帧求值、用它的摄像机出图 |
+| `shots[].camera_object_id` | string | 与 `marker_id` 二选一 | 在 `scene_revision` 里存在且 `kind=camera`；摄像机不重复。无论场景是否有分镜均可用于按摄像机 + 指定帧导出 |
+| `shots[].frame` | integer `0…100000` | 否 | 仅与 `camera_object_id` 同用（与 `marker_id` 同传返回 400）；指定渲染与落位求值的帧号，省略缺省为 `0`（向后兼容旧客户端） |
 | `shots[].images` | array，1–3 | 是 | `{pass:"clay"\|"line"\|"lit", upload_id}`，同一镜头内 `pass` 不重复；暂存图片就绪、未消费、类型为图片。全部镜头合计 ≤ 48 张 |
 
 一次请求里的 `shots` 只能全部用 `marker_id`，或全部用 `camera_object_id`。
@@ -1124,14 +1084,14 @@ Content-Type: application/json
 ### 成功响应
 200：`{change_id, scene_revision, nodes:[{marker_id, camera_object_id, pass, node_id, content_revision_id, lens}]}`。
 - `marker_id` 在按摄像机导出时为 null；`camera_object_id` 总是返回，是渲染所用的摄像机。
-- 节点经画布命令层在一次修改里创建，可以在画布上一次撤销。`lens` 与节点 `based_on.lens` 相同，按这个分镜那一帧求值后的摄像机计算。
+- 节点经画布命令层在一次修改里创建，可以在画布上一次撤销。`lens` 与节点 `based_on.lens` 相同，按本次求值帧的摄像机计算；`based_on.frame` 记录实际求值帧号（按摄像机且为 0 帧时可省略，读取按 0 处理）。
 - 位置：从场景节点右侧 80 起，每个镜头一行、每种方式一列（按 `clay`、`line`、`lit` 的顺序），节点宽 300、高按这一帧摄像机的画幅；整块与同一父级下的已有节点相交时，下移到相交节点下方。
-- 标题：按分镜导出时，分镜名非空就用分镜名，否则用「分镜 N」（N 是它在帧序里的序号）；按摄像机导出时，摄像机 `label` 非空就用它，否则用物件名。后面接「 · clay」「 · 线稿」或「 · 材质光照」。
+- 标题：按分镜导出时，分镜名非空就用分镜名，否则用「分镜 N」（N 是它在列表里的序号）；按摄像机导出时，摄像机 `label` 非空就用它，否则用物件名（非 0 帧时附「 · 第 N 帧」）。后面接「 · clay」「 · 线稿」或「 · 材质光照」。
 
 ### 失败响应
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |
 |---|---|---|---|
-| 400 | `validation_failed` | 外形非法；`pass` 重复；分镜或摄像机重复；同一请求混用 `marker_id` 和 `camera_object_id`；分镜不存在于该修订、未绑定摄像机或绑定的摄像机不存在；摄像机不存在于该修订；`scene_revision` 晚于当前修订或不存在 | 修正 |
+| 400 | `validation_failed` | 外形非法；`pass` 重复；分镜或摄像机重复；同一请求混用 `marker_id` 和 `camera_object_id`；`marker_id` 与 `frame` 同传；`frame` 超出 `0…100000`；分镜不存在于该修订、未绑定摄像机或绑定的摄像机不存在；摄像机不存在于该修订；`scene_revision` 晚于当前修订或不存在 | 修正 |
 | 404 | `not_found` | 场景、画布或场景节点不存在，不属于当前账号，或场景节点不指向这个场景 | 停止 |
 | 409 | `archived_read_only` | 画布已归档（沿用画布现有错误码） | 恢复画布后重新导出 |
 | 409 | `creative_state_conflict` | 场景在回收站 | 丢弃暂存图片 |
@@ -1146,28 +1106,24 @@ Content-Type: application/json
 
 ### 调用示例
 ```json
-{"operation_id": "4d5e6f70-8192-4a3b-9c4d-5e6f708192a3", "client_created_at": "2026-11-10T14:00:00Z",
+{"operation_id": "4d5e6f70-8192-4a3b-9c4d-5e6f708192a3", "client_created_at": "2026-12-01T14:00:00Z",
  "payload": {"canvas_id": "ccv_12ab", "scene_node_id": "cnode_34cd", "scene_revision": "42",
-   "shots": [{"marker_id": "smk_L1m2N3o4P5q6R7s8T9u0V",
+   "shots": [{"camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ", "frame": 25,
               "images": [{"pass": "clay", "upload_id": "cupl_dd44"}, {"pass": "line", "upload_id": "cupl_ee55"}]}]}}
 ```
 ```json
 {"change_id": "cchg_56ef", "scene_revision": "42", "nodes": [
-  {"marker_id": "smk_L1m2N3o4P5q6R7s8T9u0V", "camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ", "pass": "clay", "node_id": "cnode_78a1", "content_revision_id": "ccrev_a1b2",
+  {"marker_id": null, "camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ", "pass": "clay", "node_id": "cnode_78a1", "content_revision_id": "ccrev_a1b2",
    "lens": {"focal_mm": 50, "depth_of_field": false, "f_stop": 2.8, "focus_m": 10, "focus_object_name": ""}},
-  {"marker_id": "smk_L1m2N3o4P5q6R7s8T9u0V", "camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ", "pass": "line", "node_id": "cnode_78a2", "content_revision_id": "ccrev_a1b3",
+  {"marker_id": null, "camera_object_id": "sobj_3kTMd9Qp2xLw7nB0cR5yZ", "pass": "line", "node_id": "cnode_78a2", "content_revision_id": "ccrev_a1b3",
    "lens": {"focal_mm": 50, "depth_of_field": false, "f_stop": 2.8, "focus_m": 10, "focus_object_name": ""}}]}
 ```
 ```json
-{"error": {"code": "validation_failed", "message": "分镜 smk_L1m2N3o4P5q6R7s8T9u0V 在修订 42 中未绑定摄像机"}}
+{"error": {"code": "validation_failed", "message": "分镜 smk_L1m2N3o4P5q6R7s8T9u0V 绑定的摄像机在修订 42 中已删除"}}
 ```
 
 ### 兼容与变更
-首次定义。图片节点 `config` 新增 `based_on`，节点快照新增可选的 `based_on_state`，都属于兼容扩展；旧读取端忽略这些字段。修订 v8（C4 起草时）：错误码对齐画布与暂存的现有实现（归档为 `archived_read_only`，暂存不可用为 `creative_upload_unavailable`）；合计 48 张上限（画布一次修改最多牵动 100 个对象，每张图占节点和版本两个）；响应增加 `scene_revision`；只服务手动导出，去掉 `job_id`，助手导出改随完成任务提交；`based_on` 增加 `content_revision_id` 和 `fingerprint`；写明位置、标题和重试规则。修订 v9（C4 验收中）：`based_on` 和响应的节点增加镜头快照 `lens`，兼容扩展。
-
-`scene-pose-system` 子项 1：`shots[]` 增加 `marker_id`，与 `camera_object_id` 二选一；响应节点增加 `marker_id`。旧客户端只发 `camera_object_id`，行为不变（没有通道的场景按第 0 帧求值就是现在的快照）。前端同一版本上线。
-
-`scene-transparent-background`：增设条件必传的背景模式回报。旧页面提交不透明来源修订或仅线稿时可省略；需要该字段的请求须刷新后重新出图。
+- `shots[]` 新增可选字段 `frame`（仅配合 `camera_object_id` 使用，省略缺省 `0`），属于向后兼容扩展；旧客户端不传 `frame` 时行为完全不变。
 
 ## 模型存入资产库
 
@@ -1654,7 +1610,7 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 ## 场景时间线命令
 
 ### 用途与调用
-- **用途**：编辑分镜标记、播放区间、场景级关键帧通道、物件关键帧通道和角色基础姿态。
+- **用途**：编辑分镜书签、播放区间、场景级关键帧通道、物件关键帧通道和角色基础姿态。
 - **消费者**：前端场景编辑器（outbox）；助手工具 `edit_scene` 经同一领域命令，不经 HTTP。
 - **调用**：与 `api: 提交场景命令` 同一端点和外层（`POST /api/v1/creative/documents/{id}/commands`，`Idempotency-Key` 必填，`application/json`）。外壳规则不变：整批原子、按单元乐观并发、每个单元在一批里最多出现一次。
 - **权限**：场景属于当前账号，且不在回收站（同 `api: 提交场景命令`）。
@@ -1665,7 +1621,7 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 
 | op | 字段 | 规则 | 涉及单元 |
 |---|---|---|---|
-| `set_timeline` | `timeline`：按键合并，至少写一项：`fps`（integer 1…120）、`markers`（整体替换分镜列表，服务端按 `frame` 升序存储）、`range`（`{start, end}` 或 `null` 清除播放区间） | 一批内 `set_timeline` 最多一个 | `timeline` |
+| `set_timeline` | `timeline`：按键合并，至少写一项：`fps`（integer 1…120）、`markers`（整体替换分镜列表，服务端按 `frame` 非降序稳定存储，允许同帧多个分镜）、`range`（`{start, end}` 或 `null` 清除播放区间） | 一批内 `set_timeline` 最多一个；整批全部操作应用后校验：新增或改绑 `camera_object_id` 的分镜必须指向修改后场景中存在的 `kind = camera` 物件（非空）；既有分镜若 `camera_object_id` 未变且原本为空串或指向已删机位则允许留存 | `timeline` |
 | `set_environment` | `environment`（可选，整体替换环境，同 `api: 提交场景命令`）；`animation`（可选，`AnimationPatch`，仅允许 `environment.*` 路径）；二者至少写一项 | 同时携带时先应用 `environment` 再应用 `animation`，可在切换 `sky.kind` 或关雾时同批 `clear` 不兼容通道，或在清通道时同批回写基础值 | `environment` |
 | `set_render` | `render`（可选，按键合并渲染设置，同 `api: 提交场景命令`）；`animation`（可选，`AnimationPatch`，仅允许 `render.*` 路径）；二者至少写一项 | 同时携带时先应用 `render` 再应用 `animation`，可在清通道时同批回写基础值 | `render` |
 | `add_objects` | `objects[].animation`（完整通道对象）；`objects[].pose`（完整基础姿态） | 外形与校验见 `data: 场景时间线` 与 `data: 场景文档`；用于复制带动画或姿态的物件、撤销删除 | 同 `add_objects` |
@@ -1675,13 +1631,12 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 
 | 字段 | 类型 | 必传 | 说明与约束 |
 |---|---|---|---|
-| `marker_id` | `string`（`smk_<21 位 nanoid>`） | 否 | **分镜隔离写入只读依赖守卫**：仅「只改当前分镜」作用域写入（编辑器分镜帧隔离打帧、`onlyInShot`、助手 `edit_scene(shot=S)`）携带，自由帧写入省略。存在时：① `expected` 必须额外携带计算时的 `timeline` 单元修订号，服务端在文档行锁内校验其未过期，过期返回 409 `creative_document_conflict`（`conflicts` 含 `unit: "timeline"`），调用方重读最新快照按分镜新位置重算后重试；② 该分镜必须存在于当前 `scene.timeline.markers` 且 `set` 至少包含该分镜当前帧号，且同批不得与 `set_timeline` 混用；③ **`timeline` 仅为只读依赖：提交成功后不推进 `unit_revs.timeline`，也不将 `timeline` 写入 `changed_units`、`annotated_units`、`removed_units` 或 `RunChanges`** |
 | `clear` | `string[]` | 否 | 删除整条通道；路径须在对应范围白名单内 |
 | `delete` | `Array<{path: string, frame: int}>` | 否 | 删除该帧的关键帧，帧上无关键帧时忽略 |
 | `set` | `Array<{path: string, frame: int, value: any, interp?: string}>` | 否 | 按帧插入或覆盖；同一路径同一帧在一项内只能写一次；`interp` 为 `constant` \| `linear` \| `ease_in` \| `ease_out` \| `ease_in_out`（省略按属性连续性补 `linear` 或 `constant`） |
 
 - `AnimationPatch` 至少包含 `clear`、`delete`、`set` 之一，严格按 `clear → delete → set` 顺序应用；通道删空后自动从快照移除。
-- **不再要求在分镜帧补齐关键帧**：调用方可在任意帧自由增删改关键帧，不再因分镜帧无直接关键帧被服务端拒绝。
+- **已移除 `marker_id`（BREAKING）**：关键帧命令不再接受 `marker_id`，不产生对 `timeline` 单元的只读依赖，可与 `set_timeline` 同批或跨标签页并发提交。
 
 ### 成功响应
 200（同一 `Idempotency-Key` 相同请求回放原回执），外形与 `api: 提交场景命令` 完全相同：`revision`、`changed_units`、`annotated_units`、`removed_units`、`reset_required`（均必返，无新增字段）。
@@ -1690,54 +1645,38 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |
 |---|---|---|---|
-| 400 | `validation_failed` | `set_timeline` 缺少所有字段或 `range` 不满足 `0 <= start < end <= 100000`；标记 ID 重复或格式不对、帧号重复或越界、`camera_object_id` 不指向摄像机；`set_environment`/`set_render` 缺少 `environment`/`render` 与 `animation` 或 `animation` 写了非本单元前缀路径；`animation.marker_id` 格式不对、对应分镜不存在、`set` 不含该分镜帧、与 `set_timeline` 混用或 `expected` 缺少 `timeline`；通道路径不在白名单、与物件 `kind`/`light.type`/`sky.kind`/`fog` 不兼容（含切换灯光/天空类型或关雾后未在同批 `clear` 旧通道）；关键帧帧号不递增、越界、值越界、四元数长度偏差超 `1e-3`、离散属性写了非 `constant` 插值或写了未知 `interp`；`focus_object_id` 关键帧不可对焦；`expected` 缺少涉及单元；姿态不兼容（`details.incompatible` 同既有规则）。`details.field` 指出字段路径（例如 `operations[0].animation.set[0].value`）。**原 P8 缺帧拒绝（`details.missing`）已移除** | 修正后重新提交，不可原样重试 |
+| 400 | `validation_failed` | `set_timeline` 缺少所有字段或 `range` 不满足 `0 <= start < end <= 100000`；标记 ID 重复或格式不对、帧号越界；新增或改绑分镜的 `camera_object_id` 为空、不存在或不是摄像机；`set_environment`/`set_render` 缺少 `environment`/`render` 与 `animation` 或 `animation` 写了非本单元前缀路径；`animation` 包含已移除的 `marker_id` 等未知字段；通道路径不在白名单、与物件 `kind`/`light.type`/`sky.kind`/`fog` 不兼容（含切换灯光/天空类型或关雾后未在同批 `clear` 旧通道）；关键帧帧号不递增、越界、值越界、四元数长度偏差超 `1e-3`、离散属性写了非 `constant` 插值或写了未知 `interp`；`focus_object_id` 关键帧不可对焦；`expected` 缺少涉及单元；姿态不兼容（`details.incompatible` 同既有规则）。`details.field` 指出字段路径 | 修正后重新提交，不可原样重试 |
 | 404 | `not_found` | 场景不存在或不属于当前账号 | 关闭编辑视图 |
-| 409 | `creative_document_conflict` | 任一涉及单元（含 `animation.marker_id` 声明的只读依赖 `timeline`）的 `rev` 与 `expected` 不符，`details.conflicts` 同现有规则 | 重读最新修订后按新状态重算（如仅 `timeline` 冲突且目标分镜仍在则自动按新帧号重算隔离关键帧）或交冲突界面处理 |
+| 409 | `creative_document_conflict` | 任一涉及单元的 `rev` 与 `expected` 不符，`details.conflicts` 同现有规则 | 重读最新修订后重新应用或交冲突界面处理 |
 | 409 | `creative_state_conflict` | 场景在回收站 | 先恢复场景 |
 | 409 | `idempotency_conflict` | 同一 `Idempotency-Key` 用于不同请求体 | 核对原回执或更换幂等键 |
 | 413 | `creative_size_limit` | 分镜 > 200、单通道关键帧 > 1000、全场景关键帧（含 `scene.animation`）> 20000，或应用后快照 > 512 KiB；`details.limit` 给出触发的上限 | 减少分镜或关键帧 |
 
 ### 交互规则
-- **原子性、幂等、并发**：同 `api: 提交场景命令`；整批全成或全败。
+- **原子性、幂等、并发**：同 `api: 提交场景命令`；整批全成或全败；分镜（`timeline`）与关键帧（对象/环境/渲染单元）并发互不阻塞。
 - **姿态与模型的兼容**：同既有规则（`set_instance_model` 带 `drop_incompatible_pose: true` 清理不兼容姿态与骨骼通道并在 `poses_cleared` 返回）。
-- **与助手 `read_scene` / `edit_scene` 的协同**：`read_scene` 移除 `shot_key_gaps`；`edit_scene` 支持在分镜或指定帧写入灯光与场景级环境/曝光通道及 5 档 `interp`。
 - **不适用**：分页、异步任务、独立限流（沿用全局请求体上限）。
 
 ### 调用示例
 
-示例 1（自由关键帧 + 场景级环境/曝光 + 灯光 5 档缓动 + 播放区间，单批原子提交）：给分镜外的第 15 帧与第 60 帧为轮廓灯强度、太阳高度和曝光打 `ease_in_out` 关键帧，并设置播放区间 `0…80`：
+示例 1（同帧双机位分镜 + 自由关键帧单批提交）：在第 24 帧创建全景与特写两个分镜，同时在第 0 帧与第 24 帧为轮廓灯强度写入 `ease_in_out` 关键帧：
 
 ```json
 {
   "operation_id": "2c8e1f4a-9b3d-4e70-a112-6f9c8d0e1a23",
-  "client_created_at": "2026-11-24T09:00:00Z",
+  "client_created_at": "2026-12-01T10:00:00Z",
   "payload": {
     "expected": {
       "timeline": "3",
-      "environment": "5",
-      "render": "2",
       "object:sobj_Light7xQ2mN9pL4tR6vW8y:content": "4"
     },
     "operations": [
       {
         "op": "set_timeline",
-        "timeline": { "range": { "start": 0, "end": 80 } }
-      },
-      {
-        "op": "set_environment",
-        "animation": {
-          "set": [
-            { "path": "environment.sky.sun_elevation_deg", "frame": 0, "value": 32, "interp": "ease_in_out" },
-            { "path": "environment.sky.sun_elevation_deg", "frame": 60, "value": 4, "interp": "linear" }
-          ]
-        }
-      },
-      {
-        "op": "set_render",
-        "animation": {
-          "set": [
-            { "path": "render.exposure_ev", "frame": 0, "value": 0, "interp": "ease_in_out" },
-            { "path": "render.exposure_ev", "frame": 60, "value": 1.8, "interp": "linear" }
+        "timeline": {
+          "markers": [
+            { "id": "smk_Wide11111111111111111", "name": "全景", "frame": 24, "camera_object_id": "sobj_CamWide1111111111111" },
+            { "id": "smk_Close2222222222222222", "name": "特写", "frame": 24, "camera_object_id": "sobj_CamClose222222222222" }
           ]
         }
       },
@@ -1748,8 +1687,8 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
             "object_id": "sobj_Light7xQ2mN9pL4tR6vW8y",
             "animation": {
               "set": [
-                { "path": "light.intensity", "frame": 15, "value": 180, "interp": "ease_in_out" },
-                { "path": "light.color", "frame": 15, "value": "#ffd29b", "interp": "ease_out" }
+                { "path": "light.intensity", "frame": 0, "value": 80, "interp": "ease_in_out" },
+                { "path": "light.intensity", "frame": 24, "value": 240, "interp": "linear" }
               ]
             }
           }
@@ -1766,9 +1705,7 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 {
   "revision": "43",
   "changed_units": [
-    "environment",
     "object:sobj_Light7xQ2mN9pL4tR6vW8y:content",
-    "render",
     "timeline"
   ],
   "annotated_units": [],
@@ -1777,40 +1714,26 @@ scene-pose-system 子项 3：`file` 放宽到 `.png`，`Content-Type` 随扩展�
 }
 ```
 
-示例 2（失败 400 — 聚光切换为点光时未同批清除 `light.angle` 通道）：
+示例 2（失败 400 — 新建分镜未绑定摄像机）：
 
 ```json
 {
   "error": {
     "code": "validation_failed",
-    "message": "物件 sobj_Light7xQ2mN9pL4tR6vW8y：点光（point）不支持通道 light.angle，请在同一次更新的 animation.clear 中清除",
+    "message": "分镜 smk_Wide11111111111111111 必须绑定有效的摄像机",
     "details": {
-      "field": "operations[0].updates[0].light.type"
-    }
-  }
-}
-```
-
-示例 3（失败 409 — 场景环境单元已被助手修改）：
-
-```json
-{
-  "error": {
-    "code": "creative_document_conflict",
-    "message": "文档已被修改",
-    "details": {
-      "conflicts": [
-        { "unit": "environment", "expected_rev": "5", "current_rev": "6" }
-      ]
+      "field": "operations[0].timeline.markers[0].camera_object_id"
     }
   }
 }
 ```
 
 ### 兼容与变更
-- `set_environment`、`set_render`、`set_timeline` 与 `update_objects` 的扩展均向后兼容既有请求体；旧客户端发送的请求仍完全合法。
-- 移除服务端 P8（`details.missing`）校验属于放宽校验约束，对既有客户端与存量场景无破坏。
-- OpenAPI 更新 `CreativeScene`（加可选 `animation`）、`CreativeSceneTimeline`（加可选 `range`）、`CreativeSceneKey.interp`（扩展至 5 档枚举）、`CreativeSceneAnimationPatch`（加可选 `marker_id` 只读依赖守卫）、`CreativeSceneSetEnvironment` / `CreativeSceneSetRender`（均允许可选 `animation` 且本体可选，由 `minProperties` 保证至少写一项）及 `CreativeSceneSetTimeline`（加可选 `range`），并移除未再使用的 `CreativeShotKeysDetails` / `CreativeShotKeyGap`，经 `make generate` 同步生成物；前后端同一版本上线。
+- **破坏性变更（BREAKING）**：
+  - 移除 `CreativeSceneAnimationPatch.marker_id`（客户端若继续提交将触发未知字段 400）；
+  - 新建分镜或修改分镜 `camera_object_id` 时拒绝空串（须绑定有效摄像机）。
+- **放宽约束**：允许多个分镜共用同一帧号（移除同帧重复 400 校验）。
+- 同步更新 `api/openapi.yaml` 并经 `make generate` 更新 Go/TS 生成物；前后端同一版本上线。
 
 ## 导入模型到资产库
 
@@ -2382,19 +2305,36 @@ Content-Type: application/json
 
 ## 助手场景工具的输入与写入结果
 
-### `edit_scene@1`
+### `read_scene@1`（BREAKING）
 
-已获场景权限的调用者通过既有的场景文档 ID 和读取基线提交原子批次。普通写入需要 `based_on_revision`。单独撤回按现有撤回规则执行。
+| 字段 | 类型 / 必传 | 说明与约束 |
+|---|---|---|
+| `document_id` | string，必传 | 场景文档 ID |
+| `frame` | integer `0…100000`，可选 | 替换已移除的 `shot` 参数（显式 `null` 返回拒绝）；指定后按该帧求值返回场景环境、曝光与物件状态（响应附 `at_frame`），省略时返回基础值 |
+| `object_ids` | string[]，可选（≤ 200） | 只读这些物件的完整详情 |
+| `include_code` | string[]，可选（≤ 3） | 附对应模型修订的代码 |
+
+- 返回 `timeline.shots[]`（每项含 `id`、`name`、`frame`、`camera_object_id`、`camera_name`）与可选 `timeline.range`，作为助手定位分镜坐标的索引。
+- 顶层 `animation` 返回场景级关键帧通道（有通道时返回）；物件详情（未裁剪时）返回 `animated` 通道路径列表及 `animation` 实际关键帧数据。当结果超过工具返回字节预算时，优先保留目标帧求值结果与 `animated` 路径清单，按序裁剪 `code` → `objects[].animation` → 顶层 `animation` → 物件细节 → 尾部物件，并附明确截断说明（建议通过 `object_ids` 缩小范围，若单物件或顶层关键帧仍超预算则改用 `read_scene(frame=...)` 按需读目标帧求值）。传入已移除的 `shot` 参数或显式 `"frame": null` 返回 `creative_tool_refused`。
+
+### `edit_scene@1`（BREAKING）
+
+已获场景权限的调用者通过既有的场景文档 ID 和读取基线提交原子批次。普通写入需要 `based_on_revision`。单独撤回按现有撤回规则执行。已提交的同一步骤恢复时先按既有操作回执重放，不因升级后新参数校验把历史已成功步骤错判失败。
 
 | 字段 | 可省略与含义 |
 |---|---|
-| `add_objects.objects[].id` | 省略则服务端生成合法物件 ID |
+| `frame` | 可选整数 `0…100000`（替换已移除的 `shot`；显式 `null` 返回拒绝，不回落为全局写入）。传入时将本批 `update_objects`（原生支持 `transform`、`look_at`、`yaw_deg`、`visible`、`camera`、`light`、`pose`）、`set_environment`、`set_render` 中的可动画字段写入该帧关键帧；禁止同批执行全局结构操作（`add_objects`、`remove_objects`、`reparent_objects`、`set_instance_model`、`derive_model`、`add_shot`、`update_shot`、`remove_shot`、`revert_run`）或改动不可动画全局字段（如 `light.cast_shadow`、`sky.kind`、`render.engine`），也禁止与显式 `animation` 混用 |
+| `preserve_frames` | 可选整数数组（≤ 200 项，每项 `0…100000`，显式 `null` 返回拒绝），仅允许与 `frame` 同时传入。在写入目标 `frame` 的同时，服务端按修改前对每个保护帧的求值结果自动锚定会被外推或插值波及的其他帧，确保这些其他帧的画面不变（同帧多分镜共享该帧人物与环境，仅各自绑定的不同摄像机属性独立）；**服务端不读取 `timeline.markers`，不产生 `timeline` 单元依赖或变更** |
+| `add_shot` | `{id?, name?, frame, camera_object_id}`：纯分镜书签新增，`frame`（`0…100000`）与有效 `camera_object_id` 必填（允许同帧多个分镜）；移除 `copy_from`，绝不修改任何关键帧 |
+| `update_shot` | `{id, name?, frame?, camera_object_id?}`：纯分镜书签修改，改绑 `camera_object_id` 须指向有效摄像机，改帧绝不搬移或修改任何关键帧 |
+| `remove_shot` | `{id}`：纯分镜书签删除，绝不删除任何关键帧 |
+| `add_objects.objects[].id` | 省略则服务端生成合法物件 ID；移除 `only_in_shot` |
 | `parent_id`、`visible`、`locked`、`order` | 新增时分别默认根级、可见、未锁定和在同级末尾追加 |
 | `transform` | 新增时缺省为原点、单位旋转、单位缩放，更新时只应用传入的分量。新物件使用 `look_at` 时须提供 `position` |
 | `look_at`、`yaw_deg`、`transform.rotation` | 三者至多给一个。目标点是世界坐标，水平旋转是局部 Y 轴的角度 |
-| `added_object_ids` | 写入新增物件时按新增输入的顺序返回 ID |
+| `added_object_ids` / `added_shots` | 分别按输入顺序返回本次新增的物件 ID 与分镜 ID |
 
-分镜更新只写相关关键帧。缺失、错位和互斥参数返回 `creative_tool_refused`，整批回滚。修订冲突和回执重放沿用既有语义。存量调用保持有效。
+不传 `frame` 时可直接写全局结构、基础值（对已有通道的属性须同项 `animation.clear`，否则报错提示改用 `frame` / `animation` 或先清除通道）或经 `animation` 写任意多帧曲线。传入已移除的 `shot` / `only_in_shot` / `copy_from`、显式 `null`、缺失或互斥参数返回 `creative_tool_refused`，整批回滚。修订冲突和回执重放沿用既有语义。
 
 ### `write_model@1`
 
@@ -2402,9 +2342,9 @@ Content-Type: application/json
 
 ### `export_shots@1`
 
-除既有的 `document_id`、`shots`、`camera_object_ids`、`passes` 外，支持可选布尔参数 `transparent_background`（`scene-transparent-background`）：
-- 显式传入 `true` 或 `false` 时，本次导出的 `clay`、`lit` 直接按该透明背景状态出图并记入导出节点的 `based_on.transparent_background`，不修改场景文档 `scene.render.transparent_background`、不产生场景修订，也不受场景开关当前取值或其他标签页切换开关的影响；`line` 始终为白底。传入非布尔值返回 `creative_tool_refused`。
-- 省略时，按渲染端执行任务时读取到的 `scene.render.transparent_background` 出图。
+除既有的 `document_id`、`shots`（`marker_ids`）、`camera_object_ids`、`passes`、`transparent_background` 外，新增可选整数参数 `frame`（`0…100000`，默认 `0`，显式 `null` 返回拒绝）：
+- `frame` 仅用于按摄像机导出（传 `camera_object_ids`，或场景无分镜且同时省略 `shots` 与 `camera_object_ids` 时）；凡解析后为按分镜导出（显式传 `shots`，或场景已有分镜且同时省略 `shots` 与 `camera_object_ids`）时携带 `frame`（含 `0`）均返回 `creative_tool_refused`。
+- `transparent_background` 语义不变：显式传入 `true` / `false` 时覆盖本次 `clay`/`lit` 导出背景模式并写入 `based_on.transparent_background`；省略时跟随导出时刻的场景开关。
 
 ## 读取内置模型文件
 

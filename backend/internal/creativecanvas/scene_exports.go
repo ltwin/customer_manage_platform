@@ -50,8 +50,8 @@ type SceneExportBasedOn struct {
 	SceneDocumentID string               `json:"scene_document_id"`
 	SceneRevision   creativeops.Revision `json:"scene_revision"`
 	// MarkerID and Frame are the shot exported and its frame then (data:
-	// 导出图来源). An export by camera, like every node placed before shots
-	// existed, has neither: no shot, frame 0.
+	// 导出图来源). An export by camera leaves MarkerID empty and records the
+	// evaluated frame (omitted when 0; legacy nodes read as frame 0).
 	MarkerID       string `json:"marker_id,omitempty"`
 	Frame          int    `json:"frame,omitempty"`
 	CameraObjectID string `json:"camera_object_id"`
@@ -242,6 +242,7 @@ type ExportSource struct {
 	DocumentID string
 	// MarkerID is the shot exported, empty for an export by camera.
 	MarkerID              string
+	Frame                 int
 	CameraObjectID        string
 	Pass                  string
 	Fingerprint           string
@@ -289,7 +290,7 @@ func exportSource(n Node) (ExportSource, bool) {
 	if !ok {
 		return ExportSource{}, false
 	}
-	return ExportSource{NodeID: n.ID, DocumentID: b.SceneDocumentID, MarkerID: b.MarkerID, CameraObjectID: b.CameraObjectID, Pass: b.Pass, Fingerprint: b.Fingerprint, TransparentBackground: b.TransparentBackground}, true
+	return ExportSource{NodeID: n.ID, DocumentID: b.SceneDocumentID, MarkerID: b.MarkerID, Frame: b.Frame, CameraObjectID: b.CameraObjectID, Pass: b.Pass, Fingerprint: b.Fingerprint, TransparentBackground: b.TransparentBackground}, true
 }
 
 // fillBasedOn sets BasedOnState on export image nodes. documents already

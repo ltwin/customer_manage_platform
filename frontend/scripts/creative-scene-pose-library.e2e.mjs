@@ -1781,22 +1781,26 @@ check('AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤�
     const inserted = await command(p, server, () => keyAtEditor(p, 'KeyI'), 'I with no bones selected')
     assert.deepEqual([...new Set(keyWrites(inserted).map(({ path }) => path))].sort(), [arm, 'pose.head.rotation'].sort(),
       'empty-selection I must key exact pending pose paths (arm draft + head baseline) without touching hips position')
-    assert.ok(keyWrites(inserted).some(({ frame, path }) => frame === 30 && path === arm))
-    assert.ok(keyWrites(inserted).some(({ frame, path }) => frame === 30 && path === 'pose.head.rotation'))
+    assert.deepEqual(keyWrites(inserted).filter(({ path }) => path === arm).map(({ frame }) => frame), [30])
+    assert.deepEqual(keyWrites(inserted).filter(({ path }) => path === 'pose.head.rotation').map(({ frame }) => frame), [30])
     assert.ok(!keyWrites(inserted).some(({ path }) => path === 'pose.hips.position'))
+    assert.equal(stored(server).pose.head, undefined, 'base head restored after keying')
     for (const f of [0, 60]) {
       const evaluated = evaluateAt(server.scene, f).objects[0].pose
-      assertRotation(evaluated.leftUpperArm?.rotation ?? identity, identity, `shot frame ${f} keeps arm`)
-      assert.equal(evaluated.head, undefined, `shot frame ${f} restores head baseline`)
-      assertVector(evaluated.hips.position, hipsOffset, `shot frame ${f} keeps hips offset`)
+      assertRotation(evaluated.leftUpperArm?.rotation ?? identity, identity, `frame ${f} keeps explicit arm key`)
+      assertVector(evaluated.hips.position, hipsOffset, `frame ${f} keeps hips offset`)
     }
     await draftPill(p).waitFor({ state: 'detached' })
   })
 })
 
-check('AC-6 自动关键帧只改分镜 2，首尾分镜姿态与像素保留', async (browser) => {
-  const server = singleFigure({ shots: true, animation: armAnimation, pose: { hips: { position: hipsOffset } } })
-  const id = server.seedPose('仅第二分镜抬臂转头', mixedPose)
+check('AC-6 自动关键帧仅在当前帧打帧，不污染基础姿态与已有关键帧，删同帧分镜不打断姿态预览', async (browser) => {
+  const keyedBoth = {
+    [arm]: { keys: [0, 60].map((f) => key(f, identity)) },
+    'pose.head.rotation': { keys: [0, 60].map((f) => key(f, identity)) },
+  }
+  const server = singleFigure({ shots: true, animation: keyedBoth, pose: { hips: { position: hipsOffset } } })
+  const id = server.seedPose('仅当前帧抬臂转头', mixedPose)
   await withPage(browser, server, async (p) => {
     await enterPose(p)
     await frame(p)
@@ -1810,22 +1814,37 @@ check('AC-6 自动关键帧只改分镜 2，首尾分镜姿态与像素保留', 
     await shot(p, 2)
     await autoKey(p, true)
     await personal(p, server, id)
-    const ops = await command(p, server, () => applyCard(p, id), 'auto-key the current shot with both keyed arm and unkeyed head')
+    const ops = await command(p, server, () => applyCard(p, id), 'auto-key current frame 30 with arm and head')
     assert.deepEqual([...new Set(keyWrites(ops).map(({ path }) => path))].sort(), [arm, 'pose.head.rotation'].sort())
-    assert.ok(keyWrites(ops).some(({ frame, path }) => frame === 30 && path === arm))
-    assert.ok(keyWrites(ops).some(({ frame, path }) => frame === 30 && path === 'pose.head.rotation'))
-    assert.equal(stored(server).pose.head, undefined, 'unkeyed head must not overwrite shared base pose')
+    assert.deepEqual(keyWrites(ops).map(({ frame }) => frame), [30, 30])
+    assert.equal(stored(server).pose.head, undefined, 'base pose stays clean')
     const shot2Pose = evaluateAt(server.scene, 30).objects[0].pose
     const rig = await liveRig(p, hero)
-    assertStandardRotation(rig, 'leftUpperArm', shot2Pose.leftUpperArm.rotation, armGoal, 'shot 2 holds applied arm rotation')
-    assertStandardRotation(rig, 'head', shot2Pose.head.rotation, headGoal, 'shot 2 holds applied head rotation')
+    assertStandardRotation(rig, 'leftUpperArm', shot2Pose.leftUpperArm.rotation, armGoal, 'frame 30 holds applied arm rotation')
+    assertStandardRotation(rig, 'head', shot2Pose.head.rotation, headGoal, 'frame 30 holds applied head rotation')
     for (const [n, sample] of samples) {
       await shot(p, n)
-      await until(async () => matches(await boneDirection(p), sample.bones), `shot ${n} bones unchanged`)
+      await until(async () => matches(await boneDirection(p), sample.bones), `frame ${markers[n - 1].frame} bones unchanged`)
       assert.deepEqual(evaluateAt(server.scene, markers[n - 1].frame).objects[0].pose, sample.pose)
       await raf(p)
-      assert.ok(await meanPixelDelta(p, sample.image, await view(p).screenshot()) < 0.8, `shot ${n} viewport pixels unchanged`)
+      assert.ok(await meanPixelDelta(p, sample.image, await view(p).screenshot()) < 0.8, `frame ${markers[n - 1].frame} viewport pixels unchanged`)
     }
+    // Deleting shot 2 at frame 30 remotely does NOT cancel an active pose preview on frame 30!
+    await shot(p, 2)
+    await openShelf(p)
+    await card(p, id).click()
+    await blendHUD(p).waitFor()
+    server.scene.timeline.markers = server.scene.timeline.markers.filter((m) => m.id !== 'shot2')
+    server.sceneRevision += 1
+    server.unitRevs.timeline = String(server.sceneRevision)
+    await p.evaluate(async () => {
+      const { notifyCanvasInvalidate } = await import('/src/creative-canvas/editor/canvasEvents.ts')
+      notifyCanvasInvalidate()
+    })
+    await until(async () => await p.evaluate(() => window.qa.sync()) === server.sceneRevision, 'shot 2 deletion synced')
+    assert.equal(await blendHUD(p).isVisible(), true, 'pose preview survives same-frame shot deletion')
+    await p.keyboard.press('Escape')
+    await stopped(p)
   })
 })
 

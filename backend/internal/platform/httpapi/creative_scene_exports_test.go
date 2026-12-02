@@ -142,6 +142,8 @@ func TestCreativeSceneExportHTTP(t *testing.T) {
 	}
 	want("49 images", post(payload("", many...)), 413, "creative_size_limit")
 	want("camera missing", post(payload("u", map[string]any{"camera_object_id": "sobj_C00000000000000000009", "images": []any{map[string]any{"pass": "clay", "upload_id": "u"}}})), 400, "validation_failed")
+	want("camera export at frame 25", post(payload("", map[string]any{"camera_object_id": cam, "frame": 25, "images": []any{map[string]any{"pass": "clay", "upload_id": stageForHTTP(t, db, scope, "image", creativeglb.Manifest{})}}})), 200, "")
+	want("camera export null frame refused", post(payload("", map[string]any{"camera_object_id": cam, "frame": nil, "images": []any{map[string]any{"pass": "clay", "upload_id": "u"}}})), 400, "validation_failed")
 	if _, err := db.Exec(`UPDATE creative_projects SET archived_at=clock_timestamp() WHERE id=$1`, p.ProjectID); err != nil {
 		t.Fatal(err)
 	}

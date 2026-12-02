@@ -335,16 +335,11 @@ func TestAssistantPoses(t *testing.T) {
 	cam, her := objectID(1), objectID(2)
 	addObjects(t, f.a, doc, camera(cam, 1), body(her, 2, testFemale))
 	a := shotAgent{t: t, scope: f.a, doc: doc}
-	res := a.mustEdit("", addShot("回头", cam), addShot("拔剑", cam), addShot("收剑", cam))
-	one, two, three := res.AddedShots[0], res.AddedShots[1], res.AddedShots[2]
-	frames := map[string]int{}
-	for _, m := range readScene(t, f.a, doc).Scene.Timeline.Markers {
-		frames[m.ID] = m.Frame
-	}
-	poseAt := func(shot string) creativescene.Pose {
+	a.mustEdit(nil, nil, addShotAt("回头", 0, cam), addShotAt("拔剑", 10, cam), addShotAt("收剑", 20, cam))
+	poseAt := func(frame int) creativescene.Pose {
 		t.Helper()
 		s := readScene(t, f.a, doc).Scene
-		for _, o := range creativescene.EvaluateAt(s, frames[shot]).Objects {
+		for _, o := range creativescene.EvaluateAt(s, frame).Objects {
 			if o.ID == her {
 				return o.Pose
 			}
@@ -352,57 +347,54 @@ func TestAssistantPoses(t *testing.T) {
 		t.Fatal("no body")
 		return nil
 	}
-	print := func(shot string) string {
+	print := func(frame int) string {
 		t.Helper()
-		fp, ok := creativescene.Fingerprint(creativescene.EvaluateAt(readScene(t, f.a, doc).Scene, frames[shot]), cam, creativescene.PassLit)
+		fp, ok := creativescene.Fingerprint(creativescene.EvaluateAt(readScene(t, f.a, doc).Scene, frame), cam, creativescene.PassLit)
 		if !ok {
 			t.Fatal("no camera")
 		}
 		return fp
 	}
-	beforeOne, beforeThree := print(one), print(three)
+	beforeOne, beforeThree := print(0), print(20)
 
 	raised := []float64{0, 0, 0.5, 0.866025}
-	a.mustEdit(two, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": raised}}}}})
-	if got := poseAt(two)["leftUpperArm"].Rotation; !reflect.DeepEqual(got, raised) {
-		t.Fatalf("shot 2 arm %v", got)
+	a.mustEdit(intPtr(10), []int{0, 20}, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": raised}}}}})
+	if got := poseAt(10)["leftUpperArm"].Rotation; !reflect.DeepEqual(got, raised) {
+		t.Fatalf("frame 10 arm %v", got)
 	}
-	if poseAt(one) != nil || poseAt(three) != nil {
-		t.Fatalf("other shots posed: %v %v", poseAt(one), poseAt(three))
+	if poseAt(0) != nil || poseAt(20) != nil {
+		t.Fatalf("other frames posed: %v %v", poseAt(0), poseAt(20))
 	}
 	if stored := readScene(t, f.a, doc).object(t, her); stored.Pose != nil || len(stored.Animation["pose.leftUpperArm.rotation"].Keys) != 3 {
 		t.Fatalf("stored %+v %+v", stored.Pose, stored.Animation)
 	}
-	if print(one) != beforeOne || print(three) != beforeThree {
-		t.Fatal("the rest keys at shots 1 and 3 changed their fingerprints")
+	if print(0) != beforeOne || print(20) != beforeThree {
+		t.Fatal("the rest keys at frames 0 and 20 changed their fingerprints")
 	}
 
-	// Without a shot the pose is every shot's; a keyed bone is refused there.
+	// Without a frame the pose is every frame's; a keyed bone is refused there.
 	tilted := []float64{0.258819, 0, 0, 0.965926}
-	a.mustEdit("", op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"head": map[string]any{"rotation": tilted}}}}})
-	for _, shot := range []string{one, two, three} {
-		if got := poseAt(shot)["head"].Rotation; !reflect.DeepEqual(got, tilted) {
-			t.Fatalf("head at %s: %v", shot, got)
+	a.mustEdit(nil, nil, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"head": map[string]any{"rotation": tilted}}}}})
+	for _, fr := range []int{0, 10, 20} {
+		if got := poseAt(fr)["head"].Rotation; !reflect.DeepEqual(got, tilted) {
+			t.Fatalf("head at frame %d: %v", fr, got)
 		}
 	}
-	if _, err := a.edit("", op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": tilted}}}}}); !errors.Is(err, creativeops.ErrValidation) || !strings.Contains(publicMessage(err), "pose.leftUpperArm.rotation") {
+	if _, err := a.edit(nil, nil, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": tilted}}}}}); !errors.Is(err, creativeops.ErrValidation) || !strings.Contains(publicMessage(err), "pose.leftUpperArm.rotation") {
 		t.Fatalf("base write to a keyed bone: %v", err)
 	}
 
-	// Cleared with the pose to stay in (S5), every shot shows shot 2's arm.
-	a.mustEdit("", op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her,
+	// Cleared with the pose to stay in, every frame shows frame 10's arm.
+	a.mustEdit(nil, nil, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her,
 		"pose":      map[string]any{"leftUpperArm": map[string]any{"rotation": raised}},
 		"animation": map[string]any{"clear": []any{"pose.leftUpperArm.rotation"}}}}})
-	for _, shot := range []string{one, two, three} {
-		if got := poseAt(shot)["leftUpperArm"].Rotation; !reflect.DeepEqual(got, raised) {
-			t.Fatalf("arm at %s after the clear: %v", shot, got)
+	for _, fr := range []int{0, 10, 20} {
+		if got := poseAt(fr)["leftUpperArm"].Rotation; !reflect.DeepEqual(got, raised) {
+			t.Fatalf("arm at frame %d after the clear: %v", fr, got)
 		}
 	}
 }
 
-// AC-13: read_scene shows a model instance's pose, the base one without a
-// shot and the one the shot shows with it; its bone channels are among the
-// animated properties.
 func TestAssistantReadsPoses(t *testing.T) {
 	useTestBodies(t)
 	f := setup(t)
@@ -411,23 +403,22 @@ func TestAssistantReadsPoses(t *testing.T) {
 	tilted := []float64{0.258819, 0, 0, 0.965926}
 	addObjects(t, f.a, doc, camera(cam, 1), posedBody(her, 2, map[string]any{"head": map[string]any{"rotation": tilted}}))
 	a := shotAgent{t: t, scope: f.a, doc: doc}
-	res := a.mustEdit("", addShot("回头", cam), addShot("拔剑", cam))
-	one, two := res.AddedShots[0], res.AddedShots[1]
+	a.mustEdit(nil, nil, addShotAt("回头", 0, cam), addShotAt("拔剑", 10, cam))
 	raised := []float64{0, 0, 0.5, 0.866025}
-	a.mustEdit(two, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": raised}}}}})
+	a.mustEdit(intPtr(10), []int{0}, op{"op": "update_objects", "updates": []any{map[string]any{"object_id": her, "pose": map[string]any{"leftUpperArm": map[string]any{"rotation": raised}}}}})
 
-	base := a.object("", her)
+	base := a.object(nil, her)
 	if !reflect.DeepEqual(base.Pose, creativescene.Pose{"head": {Rotation: tilted}}) {
 		t.Fatalf("base pose %+v", base.Pose)
 	}
 	if !slices.Contains(base.Animated, "pose.leftUpperArm.rotation") {
 		t.Fatalf("animated %v", base.Animated)
 	}
-	if got := a.object(two, her).Pose; !reflect.DeepEqual(got, creativescene.Pose{"head": {Rotation: tilted}, "leftUpperArm": {Rotation: raised}}) {
-		t.Fatalf("pose at shot 2 %+v", got)
+	if got := a.object(intPtr(10), her).Pose; !reflect.DeepEqual(got, creativescene.Pose{"head": {Rotation: tilted}, "leftUpperArm": {Rotation: raised}}) {
+		t.Fatalf("pose at frame 10 %+v", got)
 	}
-	if got := a.object(one, her).Pose; !reflect.DeepEqual(got, creativescene.Pose{"head": {Rotation: tilted}}) {
-		t.Fatalf("pose at shot 1 %+v", got)
+	if got := a.object(intPtr(0), her).Pose; !reflect.DeepEqual(got, creativescene.Pose{"head": {Rotation: tilted}}) {
+		t.Fatalf("pose at frame 0 %+v", got)
 	}
 }
 
@@ -443,10 +434,10 @@ func TestAssistantSwapDropsPose(t *testing.T) {
 	a := shotAgent{t: t, scope: f.a, doc: doc}
 
 	// Between the bodies nothing goes.
-	if res := a.mustEdit("", swapModel(her, map[string]any{"builtin": testMale})); res.PosesCleared != nil {
+	if res := a.mustEdit(nil, nil, swapModel(her, map[string]any{"builtin": testMale})); res.PosesCleared != nil {
 		t.Fatalf("body to body cleared %+v", res.PosesCleared)
 	}
-	res := a.mustEdit("", swapModel(her, map[string]any{"content_revision_id": placed.ContentRevisionID}))
+	res := a.mustEdit(nil, nil, swapModel(her, map[string]any{"content_revision_id": placed.ContentRevisionID}))
 	if want := []creativescene.PoseConflict{{ObjectID: her, Key: "leftUpperArm"}}; !reflect.DeepEqual(res.PosesCleared, want) {
 		t.Fatalf("poses cleared %+v", res.PosesCleared)
 	}

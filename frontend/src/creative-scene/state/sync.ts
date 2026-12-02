@@ -2,7 +2,6 @@ import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { CommandReceipt, SceneDocument, SceneObject } from '../api.ts'
 import { newIntentID } from '../ids.ts'
 import { rebaseReparent, refitReparent } from '../grouping.ts'
-import { rebaseShotEdit, unitChangedOnlyByShotMove } from '../timeline/keys.ts'
 import {
   applyOp,
   instanceTargets,
@@ -28,7 +27,6 @@ import {
   resolveAfter,
   resolveModelIDs,
   sendable,
-  touchedUnits,
   type ExpectedRev,
   type Intent,
 } from './intents.ts'
@@ -133,6 +131,10 @@ const toState = (doc: SceneDocument): SceneState => ({
 })
 
 const revision = (r: string) => Number(r)
+
+const overwritesTimeline = (op: WireOp) =>
+  (op.op === 'set_timeline' && op.timeline.markers !== undefined) ||
+  (op.op === 'restore_units' && op.units.includes('timeline'))
 
 /** The intent places or switches to a model revision the snapshot has no summary of. */
 export function namesUnknownModel(intent: Pick<Intent, 'ops'>, known: Readonly<Record<string, unknown>> | undefined): boolean {
@@ -245,7 +247,7 @@ export class SceneSession {
   edit(
     requested: WireOp[],
     label: string,
-    options: { held?: boolean; projection?: ProjectionPatch; step?: Intent['step']; merge?: string; baseline?: string; id?: string; inverse?: Intent['inverse']; shotEdit?: Intent['shotEdit']; coupledID?: string; historyOrder?: number } = {},
+    options: { held?: boolean; projection?: ProjectionPatch; step?: Intent['step']; merge?: string; baseline?: string; id?: string; inverse?: Intent['inverse']; coupledID?: string; historyOrder?: number } = {},
   ): Intent | null {
     const { base, view, queue, trashed, missing } = this.state
     if (!base || !view || trashed || missing) return null
@@ -530,13 +532,14 @@ export class SceneSession {
   }
 
   /**
-   * Rebuild a shot edit after a timeline conflict, or an add/reparent
-   * after an objects-only conflict. Other conflicts need a decision.
+   * Rebuild an add/reparent after an objects-only conflict. Full-list marker
+   * timeline conflicts reload the latest shots instead of allowing blind
+   * overwrite reapply; other conflicts need a decision.
    */
   private async conflict(intent: Intent, f: FailureLike) {
     const units = this.conflictUnits(f)
-    if (units.includes('timeline') && intent.shotEdit && !this.rebased.has(intent.id)) {
-      await this.rebaseShot(intent, units)
+    if (intent.ops.some(overwritesTimeline)) {
+      this.reject(intent, 'invalid', '分镜列表刚被其他人修改，已加载最新分镜，请重新操作')
       return
     }
     if (!intent.projection && intent.ops.length > 0 && intent.ops.every((op) => op.op === 'reparent_objects')) {
@@ -569,47 +572,6 @@ export class SceneSession {
       return
     }
     rebased.expected = { ...intent.expected, objects: doc.unit_revs.objects ?? null }
-    this.set({ queue: this.state.queue.map((i) => (i.id === intent.id ? rebased : i)) })
-    this.pump()
-  }
-
-  private async rebaseShot(intent: Intent, conflicts: string[]) {
-    const prevBase = this.state.base
-    this.rebased.add(intent.id)
-    // Keep later edits queued while fetching the baseline and rebuilding this operation.
-    this.inflight = intent.id
-    let doc: SceneDocument | null = null
-    try {
-      this.rebase(await this.transport.read(this.documentID))
-      doc = this.state.base
-    } catch {
-      // Rejection below uses the same conflict UI as an unsuccessful rebase.
-    } finally {
-      this.inflight = null
-    }
-    if (!this.state.queue.some((i) => i.id === intent.id)) return this.pump()
-    if (!doc || this.state.trashed || this.state.missing) {
-      this.reject(intent, 'conflict', this.conflictMessage(intent, ['timeline']))
-      return
-    }
-    const state = toState(doc)
-    const associated = new Set([...conflicts, ...Object.keys(intent.expected), ...intent.ops.flatMap((op) => touchedUnits(op, state))])
-    const changed = [...associated].filter((unit) => unit !== 'timeline' &&
-      (conflicts.includes(unit) || (doc.unit_revs[unit] ?? null) !== intent.expected[unit]))
-    const shotID = intent.shotEdit?.markerID
-    const oldFrame = prevBase?.scene.timeline.markers.find((marker) => marker.id === shotID)?.frame
-    const newFrame = doc.scene.timeline.markers.find((marker) => marker.id === shotID)?.frame
-    const equivalent = changed.length === 0 || (prevBase && oldFrame !== undefined && newFrame !== undefined && oldFrame !== newFrame &&
-      changed.every((unit) => prevBase.unit_revs[unit] === intent.expected[unit] &&
-        unitChangedOnlyByShotMove(prevBase.scene, doc.scene, unit, oldFrame, newFrame)))
-    const rebased = equivalent ? rebaseShotEdit(doc.scene, intent) : null
-    if (!rebased) {
-      this.reject(intent, 'conflict', this.conflictMessage(intent, changed.length ? changed : ['timeline']))
-      return
-    }
-    rebased.expected = { ...intent.expected, timeline: doc.unit_revs.timeline ?? null }
-    for (const unit of changed) rebased.expected[unit] = doc.unit_revs[unit] ?? null
-    rebased.state = 'pending'
     this.set({ queue: this.state.queue.map((i) => (i.id === intent.id ? rebased : i)) })
     this.pump()
   }
@@ -699,11 +661,42 @@ export class SceneSession {
    */
   reapply(groupID: string) {
     const found = this.state.conflicts.find((g) => g.id === groupID)
-    if (!found || this.state.trashed) return
-    this.set({ conflicts: this.state.conflicts.filter((g) => g.id !== groupID) })
+    if (!found || this.state.trashed || found.kind === 'invalid') return
     // Coupled steps already rolled their draft back. A new pose application
-    // must route both halves again against the current scene.
-    const group = { ...found, intents: found.intents.filter((intent) => !intent.coupledID) }
+    // must route both halves again against the current scene. Whole-timeline
+    // writes (set_timeline.markers / restore_units timeline) may replay only
+    // when timeline's server revision has not moved since they were queued.
+    const currentTimeline = this.state.base?.unit_revs.timeline ?? null
+    const safeTimeline = new Set<string>()
+    const replayable: Intent[] = []
+    const staleTimeline: Intent[] = []
+    for (const intent of found.intents) {
+      if (intent.coupledID) continue
+      if (intent.ops.some(overwritesTimeline)) {
+        const exp = intent.expected.timeline
+        const ok = exp !== undefined && (typeof exp === 'object' && exp !== null ? safeTimeline.has(exp.after) : exp === currentTimeline)
+        if (ok) {
+          safeTimeline.add(intent.id)
+          replayable.push(intent)
+        } else {
+          staleTimeline.push(intent)
+        }
+        continue
+      }
+      replayable.push(intent)
+    }
+    const remaining = this.state.conflicts.filter((g) => g.id !== groupID)
+    if (staleTimeline.length) {
+      remaining.push({
+        id: staleTimeline[0].id,
+        kind: 'invalid',
+        intents: staleTimeline,
+        message: '分镜列表刚被其他人修改，已加载最新分镜，请重新操作',
+        deletes: false,
+      })
+    }
+    this.set({ conflicts: remaining })
+    const group = { ...found, intents: replayable }
     if (!group.intents.length) return
     const present = new Set(this.state.view?.scene.objects.map((o) => o.id) ?? [])
     const updatesOnly = group.intents.every((i) => !i.projection && i.ops.every((op) => op.op === 'update_objects' && op.updates.every((u) => !u.animation)))
@@ -728,23 +721,6 @@ export class SceneSession {
       })
       let ops = withUsedRefs(i.ops.map((op) => keepPresent(op, present)).filter((op): op is WireOp => !!op))
       if (!ops.length) continue
-      let shotEdit = i.shotEdit
-      if (shotEdit) {
-        const base = this.state.base
-        const scene = this.state.view?.scene
-        if (!base || !scene) continue
-        const baseState = toState(base)
-        const writtenUnits = [...new Set(ops.flatMap((op) => touchedUnits(op, baseState)))]
-        const latestExpected = expectedFor(writtenUnits, base.unit_revs, baseState, this.state.queue)
-        const latestBaseUnits = new Set(writtenUnits.filter((unit) => {
-          const expected = i.expected[unit]
-          return latestExpected[unit] !== expected || (expected !== null && typeof expected === 'object')
-        }))
-        const rebuilt = rebaseShotEdit(scene, { ...i, ops }, { latestBaseUnits })
-        if (!rebuilt) continue
-        ops = rebuilt.ops
-        shotEdit = rebuilt.shotEdit
-      }
       // A grouping edit keeps where things are now, with its way back to match.
       let inverse = i.inverse
       if (inverse) {
@@ -753,7 +729,7 @@ export class SceneSession {
         ops = [fitted.op]
         inverse = fitted.inverse
       }
-      const again = this.edit(ops, i.label, { projection: i.projection, step: i.step, shotEdit, ...(inverse ? { inverse } : {}) })
+      const again = this.edit(ops, i.label, { projection: i.projection, step: i.step, ...(inverse ? { inverse } : {}) })
       if (again) renamed.set(i.id, again.id)
     }
   }

@@ -9,6 +9,7 @@ import { TraceNotReady } from '../render/trace/base.ts'
 import type { CompileInput } from '../sandbox/host.ts'
 import { isRecord, measureStage, type CompileError } from '../sandbox/protocol.ts'
 import { bake, uploadBake, type Baked, type BakeDeps, type BakeOutcome } from './bake.ts'
+import { MAX_TIMELINE_FRAME } from '../timeline/dopeSheet.ts'
 import { ExportSizeLimitError, shotsOf, uploadShots, type ExportPass, type ExportPlan, type RenderedShots } from './exportShots.ts'
 import type { RenderRequest } from './framing.ts'
 import { leaseEveryMs, type CompletePayload, type Completion, type JobApi, type JobErrorCode, type SceneJob } from './jobs.ts'
@@ -316,15 +317,19 @@ async function uploadOne(deps: Pick<BakeDeps, 'upload'>, file: File, signal: Abo
 }
 
 function exportPlan(request: Record<string, unknown>): ExportPlan | null {
-  const { camera_object_ids: cameras, marker_ids: markers, passes, transparent_background: transparent } = request
+  const { camera_object_ids: cameras, marker_ids: markers, passes, transparent_background: transparent, frame } = request
   const strings = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string')
   if (!strings(passes)) return null
   if ('transparent_background' in request && transparent !== undefined && typeof transparent !== 'boolean') return null
+  if ('frame' in request && frame !== undefined && (typeof frame !== 'number' || !Number.isInteger(frame) || frame < 0 || frame > MAX_TIMELINE_FRAME)) return null
   const override = typeof transparent === 'boolean' ? { transparentBackground: transparent } : {}
   // By shot or by camera, never both (data: 场景时间线「客户端任务的分镜字段」).
-  if (strings(markers)) return { cameraObjectIDs: [], markerIDs: markers, passes: passes as ExportPass[], ...override }
+  if (strings(markers)) {
+    if (frame !== undefined) return null
+    return { cameraObjectIDs: [], markerIDs: markers, passes: passes as ExportPass[], ...override }
+  }
   if (!strings(cameras)) return null
-  return { cameraObjectIDs: cameras, passes: passes as ExportPass[], ...override }
+  return { cameraObjectIDs: cameras, ...(typeof frame === 'number' ? { frame } : {}), passes: passes as ExportPass[], ...override }
 }
 
 function bakeInput(request: Record<string, unknown>): CompileInput | null {

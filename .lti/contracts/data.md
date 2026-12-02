@@ -476,19 +476,20 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
 - `bake_model`：`{code, params, lib_version, name_hint, target, expected}`。
   - `target` 为 `{op:"add", object:{…}}`（新物件的名称、变换、父级等，字段同 `add_objects` 的条目，不含 `model`），或 `{op:"replace", object_id, scope:"this"|"all_instances", object_ids}`；`all_instances` 时 `object_ids` 是建任务时共用同一模型修订的全部实例，此后不再展开。
   - `expected`：建任务时冻结的替换目标内容单元版本（`{"object:<id>:content": rev}`）；`add` 为空对象，完成时按当时的 `objects` 版本写入。
-- `render_view`：三选一，加上 `mode`（`clay` 或 `lit`，缺省 `clay`；`lit` 自修订 v10 起，与 `lit` 导出同一套渲染：材质、灯光物件、天空、阴影和 AO）：
-  - `{camera_object_id}`：按场景里的摄像机，画幅取摄像机的比例；
-  - `{viewpoint:{position, target, focal_mm}}`：临时视点，4:3；
-  - `{preset:"overview"|"top"|"front"|"side"}`：按全部可见物件的包围盒自动取景，4:3（总览为斜上方 3/4 视角）。
-  - `depth_of_field`（修订 v8，可选，默认 `false`）：`true` 时按这台摄像机的光圈和对焦渲染虚化，画面与白模导出同一套渲染（含 AO），长边仍为 1024。只能与 `camera_object_id` 一起用，并且建任务时这台摄像机的 `depth_of_field` 必须为 `true`，否则工具直接返回错误、不建任务；渲染时按当时快照里的光圈和对焦，不再检查开关。缺省时全清晰。修订 v9：截图与编辑器视口、白模导出同一套渲染，带 AO；`depth_of_field` 只决定是否虚化。
-- `export_shots`：`{camera_object_ids, passes, canvas_id, scene_node_id, transparent_background?}`（C4；分镜字段见 `data: 场景时间线`「客户端任务的分镜字段」；`transparent_background` 自 `scene-transparent-background` 起）。
-  - `camera_object_ids`：建任务时当前快照里的摄像机（工具未指定时为全部摄像机，按物件顺序）；`passes`：`clay` / `line` / `lit` 的子集，不重复。图片总数 ≤ 48（`api: 导出分镜` 的上限）。
+- `render_view`：四选一（`marker_id`、`camera_object_id`、`viewpoint`、`preset`），加上 `frame`（可选整数 `0…100000`，默认 `0`；与 `marker_id` 互斥时以分镜帧为准）与 `mode`（`clay` 或 `lit`，缺省 `clay`）：
+  - `{marker_id}`：按分镜当前帧与绑定摄像机渲染；
+  - `{camera_object_id, frame?}`：按场景里的摄像机在 `frame` 帧渲染，画幅取摄像机的比例；
+  - `{viewpoint:{position, target, focal_mm}, frame?}`：临时视点，4:3；
+  - `{preset:"overview"|"top"|"front"|"side", frame?}`：按全部可见物件的包围盒自动取景，4:3（总览为斜上方 3/4 视角）。
+  - `depth_of_field`（可选，默认 `false`）：`true` 时按这台摄像机的光圈和对焦渲染虚化，画面与白模导出同一套渲染（含 AO），长边仍为 1024。只能与 `camera_object_id` 或 `marker_id` 一起用，并且建任务时这台摄像机在目标帧求值后的 `depth_of_field` 必须为 `true`，否则工具直接返回错误、不建任务；渲染时按当时快照里的光圈和对焦，不再检查开关。缺省时全清晰。
+- `export_shots`：`{marker_ids?, camera_object_ids?, frame?, passes, canvas_id, scene_node_id, transparent_background?}`。
+  - `marker_ids` 与 `camera_object_ids` 二选一：传 `marker_ids` 时按各分镜帧号与绑定机位导出（不可带 `frame`）；传 `camera_object_ids` 时按 `frame`（可选整数 `0…100000`，省略缺省 `0`）求值导出（即使场景存在分镜亦可按摄像机 + 帧号导出）；两者皆省略时，场景有分镜则导出全部分镜，无分镜则导出全部摄像机（第 `frame` 帧）。`passes`：`clay` / `line` / `lit` 的子集，不重复。图片总数 ≤ 48（`api: 导出分镜` 的上限）。
   - `canvas_id`、`scene_node_id`：运行所在画布，以及该画布上这个场景的节点（有多个时取最早创建的）；建任务时确定，场景不在该画布上时不建任务。
   - `transparent_background`（可选布尔值）：助手调用 `export_shots` 显式指定本次导出的 `clay`、`lit` 是否使用透明背景（`line` 恒为白底），直接覆盖执行时场景快照的 `render.transparent_background` 而不改写场景文档，也不受其他标签页切换场景开关的影响；省略时渲染端按执行时刻场景快照的 `render.transparent_background` 出图。服务端在完成事务里以实际渲染修订和任务覆盖值核对渲染端回报的 `effective_transparent_background`。校验通过后，显式覆盖值原样写入导出节点的 `based_on.transparent_background`（见 `api: 完成场景客户端任务`、`data: 导出图来源`）。
   - 渲染端出图上传后，把图片清单随完成任务提交（`api: 完成场景客户端任务` 的 `export`），节点在完成事务里创建。任务没有成功，画布上就没有节点；同一任务最多一组节点。
 
 `result`：
-- 成功：`bake_model` 为 `{content_id, content_revision_id, object_ids, revision}`；`render_view` 为 `{image_upload_id, content_revision_id, scene_revision}`（暂存截图及其实际渲染的场景修订）；`export_shots` 与 `api: 导出分镜` 的成功响应相同：`{change_id, scene_revision, nodes:[{camera_object_id, pass, node_id, content_revision_id, lens}]}`（`lens` 见 `data: 导出图来源`，修订 v9）。
+- 成功：`bake_model` 为 `{content_id, content_revision_id, object_ids, revision}`；`render_view` 为 `{image_upload_id, content_revision_id, scene_revision}`（暂存截图及其实际渲染的场景修订）；`export_shots` 与 `api: 导出分镜` 的成功响应相同：`{change_id, scene_revision, nodes:[{marker_id, camera_object_id, pass, node_id, content_revision_id, lens}]}`（`lens` 见 `data: 导出图来源`，修订 v9）。
 - 失败：`{code, message}`。`code` 取完成接口的错误码，或服务端写入的 `conflict`（场景单元冲突）、`invalid_result`（结果不合规，例如 manifest 与 GLB 不符、物件超出上限、父级不存在；导出无法放置，例如画布已归档、场景节点已不在画布）、`host_error`（第 3 次租约过期）、`expired`、`cancelled`。`conflict` 时另带 `conflicts`（单元、预期与当前版本、改动者）和 `bake`（`{glb_upload_id, thumbnail_upload_id, module, manifest}`），助手重试时复用这份烘焙产物，不重新编译。
 
 索引：`(account_id, state, created_at)`，用于账号级认领；`(account_id, document_id, state, created_at)`，用于按场景认领；`(state, deadline)`，用于过期扫描；`(run_id)`，用于取消运行时找到它的任务。
@@ -502,13 +503,13 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
 
 ### 生命周期与演进
 - 终态任务保留 30 天后由维护任务删除；只删任务行，不影响产物。
-- 新增 `kind` 时扩展 CHECK，并在 `request` 定义新外形；渲染端只认领自己能执行的 kind（认领请求的 `kinds`）。C3 实现 `bake_model`、`render_view`，`export_shots` 由 C4 实现。修订 v10：`render_view` 的 `mode` 增加 `lit`（C5），请求外形不变，旧任务缺省按 `clay`。`scene-transparent-background`：`export_shots` 的 `request` 增加可选布尔字段 `transparent_background`，未带该字段的任务照旧按渲染时刻的场景设置出图。
+- 新增 `kind` 时扩展 CHECK，并在 `request` 定义新外形；渲染端只认领自己能执行的 kind（认领请求的 `kinds`）。`export_shots` 的 `request` 新增可选 `frame`（缺省 `0`），旧任务无该字段时照常按第 0 帧导出。
 
 ## 导出图来源
 
-- **用途**：记录画布图片节点由哪个场景、哪个修订、哪个分镜（或哪台摄像机）、哪种导出方式生成，用于提示过时。
+- **用途**：记录画布图片节点由哪个场景、哪个修订、哪个分镜（或哪台摄像机与帧号）、哪种导出方式生成，用于提示过时。
 - **存储**：`creative_nodes.config` 内的 `based_on` 对象，只对导出产生的 `core.image` 节点写入：`{scene_document_id, scene_revision: CreativeRevision, marker_id, frame, camera_object_id, pass:"clay"|"line"|"lit", content_revision_id, fingerprint, lens, transparent_background?}`。
-  - `marker_id`、`frame`（`scene-pose-system` 子项 1）：按分镜导出时为分镜 ID 和导出时它的帧号；按摄像机导出时 `marker_id` 为 null、`frame` 为 0。旧节点没有这两个字段，按 null 和 0 读取。
+  - `marker_id`、`frame`：按分镜导出时为分镜 ID 和导出时它的帧号；按摄像机导出时 `marker_id` 为 null（JSON 省略）、`frame` 为导出时求值的帧号（第 0 帧时 JSON 省略）。旧节点没有这两个字段，按 null 和 0 读取。
   - `camera_object_id` 是渲染所用的摄像机（按分镜导出时取导出时分镜绑定的摄像机）。
   - `content_revision_id` 是导出时放进节点的那份图片内容修订。
   - `fingerprint` 是 `scene_revision` 的快照按 `frame` 求值后，对这台摄像机、这种导出方式的渲染指纹（带版本前缀，如 `v1:`），客户端只当不透明字符串。
@@ -522,11 +523,11 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
   - `stale`：有，前端显示「场景已更新」。
 - **助手读取**（修订 v9）：`read_canvas` 返回的节点里，`based_on` 生效的导出图带 `export_source: {scene_document_id, scene_revision, marker_id, frame, camera_object_id, pass, lens, state}`，`state` 即 `based_on_state`。画布的 HTTP 节点快照不变，仍只返回 `based_on_state`。
 - **过时判断**：读取时计算，不落库。对场景当前快照按同样的方式求值、算同一种导出方式的渲染指纹，与 `fingerprint` 比较，不同即 `stale`：
-  - 按分镜导出的节点：在当前快照里按 `marker_id` 找到分镜，按它**当前的**帧号求值，用它**当前绑定的**摄像机算指纹。分镜已删除、未绑定摄像机或摄像机已删除，都算 `stale`。
-    - 分镜挪到别的帧（关键帧随它一起挪），求值结果相同时不算过时。
+  - 按分镜导出的节点（`marker_id != ""`）：在当前快照里按 `marker_id` 找到分镜，按它**当前的**帧号求值，用它**当前绑定的**摄像机算指纹。分镜已删除、未绑定摄像机或摄像机已删除，都算 `stale`。
+    - 分镜挪到别的帧，若求值结果相同则不算过时，若新帧画面变化则算 `stale`。
     - **分镜换绑另一台摄像机算 `stale`**，即使两台摄像机的参数和位置完全相同：指纹计入摄像机 ID，这一点与本条修改之前相同，旧图的指纹因此不变。
-  - 按摄像机导出的节点（含旧节点）：按第 0 帧求值，用 `camera_object_id` 算指纹；这台摄像机已不在当前快照里算 `stale`。
-  - 指纹只计入求值结果，不计入 `timeline` 和通道本身。所以只改别的分镜的关键帧，这一张不会过时；没有通道和分镜的场景，指纹与本条修改之前完全相同，**指纹版本不升级**。
+  - 按摄像机导出的节点（`marker_id == ""`，含旧节点）：按 `based_on.frame`（旧节点缺省为 `0`）求值，用 `camera_object_id` 算指纹；这台摄像机已不在当前快照里算 `stale`。只修改其他帧关键帧不影响 `based_on.frame` 处画面时不算过时。
+  - 指纹只计入求值结果，不计入 `timeline` 和通道本身。所以只改其他帧关键帧或增删无关分镜，这一张不会过时；没有通道和分镜的场景，指纹与本条修改之前完全相同，**指纹版本 `v1:` 不升级**。
   - 指纹计入哪些内容见 `scene-editor-3d` design「渲染模式与导出」，按导出方式区分。改动后又改回原样不算过时。指纹版本与当前不同时算 `stale`，不读旧快照重算（修订 v9，读画布不增加查询；指纹版本只在渲染规则变化时升级，届时旧图本来就该重新导出）。
   - 透明背景（`scene-transparent-background`）：`clay` 和 `lit` 的渲染指纹计入有效透明背景布尔值，`line` 不计入（线稿恒为白底）。落位指纹以 `scene_revision` 对应的实际渲染快照计算，过时检查以画布读取时的当前快照计算。节点 `based_on.transparent_background` 存在（助手按次显式指定导出）时，两次计算均用该布尔值替代各自快照的场景开关，因此单独切换场景开关不影响过时状态。几何、摄像机、材质、灯光等相关改动仍照常触发 `stale`，包括渲染完成后、落位前发生的改动。覆盖值省略时按各自快照的场景开关计算，其他渲染输入相同的情况下，切换开关使 `clay`、`lit` 变为 `stale`、切回恢复 `current`。有效值为 `false` 时从指纹输入里省略该键，指纹版本前缀 `v1:` 与上线前导出的图哈希保持不变。
 
@@ -1133,7 +1134,7 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 ## 场景时间线
 
 ### 用途与存储角色
-- **用途**：扩展 `data: 场景文档`，记录分镜标记、播放区间、场景级环境/曝光关键帧通道和物件属性关键帧通道。一个场景因此可以既承载多分镜构图切换，也支持任意帧自由插帧与实时动画过渡预览，没有通道的属性所有帧共用基础值。
+- **用途**：扩展 `data: 场景文档`，独立记录两层正交数据：① 时间线播放参数（`fps`、`range`）与高层业务分镜书签（`markers`）；② 场景级环境/曝光与物件属性的关键帧通道（`scene.animation`、`objects[].animation`）。没有通道的属性所有帧共用基础值。
 - **存储**：与场景文档相同，位于快照载荷（`schema_version = 1`）内：`scene.timeline` 在 `timeline` 单元内；`scene.animation` 按路径前缀归入 `environment` 和 `render` 单元；`objects[].animation` 按属性归入物件现有的两个单元（见下「单元」）。不新增表、列或并发单元。
 - **角色**：权威主数据。按帧求值的结果是派生量，不落库（`patterns: 关键帧求值`）。
 - **所有权**：只有 `creativescene` 经场景命令写入（`api: 场景时间线命令`），写入者是摄影师（编辑器）或助手（`edit_scene`）。读取方是编辑器、渲染端、渲染指纹和助手工具。
@@ -1145,13 +1146,13 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 | 路径 | 类型 / 约束 | 必须 | 缺省 / 说明 |
 |---|---|---|---|
 | `scene.timeline` | object | 否 | 读取没有这个字段的快照时补 `{fps: 24, markers: []}` |
-| `timeline.fps` | integer 1…120 | 是 | 24。用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态分镜导出 |
+| `timeline.fps` | integer 1…120 | 是 | 24。用于时间线刻度显示与编辑器实时播放帧率换算，不影响静态导出 |
 | `timeline.range` | `{start: integer, end: integer}` 或省略 | 否 | 编辑器播放循环起止帧区间；约束 `0 <= start < end <= 100000`。旧快照省略此字段，读取不强制补齐，由编辑器按分镜与关键帧范围推算显示 |
-| `timeline.markers[]` | array，≤ 200 | 是 | 按 `frame` 升序存储（服务端写入时排序） |
+| `timeline.markers[]` | array，≤ 200 | 是 | 按 `frame` 非降序稳定存储（同帧保持写入顺序，服务端写入时用稳定排序） |
 | `markers[].id` | string，`smk_<21 位 nanoid>` | 是 | 客户端生成，场景内唯一，删除后不复用（同物件 ID 的规则） |
-| `markers[].name` | string ≤ 80 字符 | 是 | 可为空串；界面上为空时显示「分镜 N」（按帧序编号） |
-| `markers[].frame` | integer 0…100000 | 是 | **场景内不重复** |
-| `markers[].camera_object_id` | string，物件 ID 或 `""` | 是 | 写入时非空就必须指向修改后场景里 `kind = camera` 的物件；之后摄像机被删除不算违反契约，这个分镜视为「未绑定摄像机」，不能导出或回看，编辑器和助手工具都会提示 |
+| `markers[].name` | string ≤ 80 字符 | 是 | 可为空串；界面上为空时显示「分镜 N」（按列表顺序编号） |
+| `markers[].frame` | integer 0…100000 | 是 | **允许多个分镜落在同一帧**（例如同一时刻挂载全景与特写两台机位） |
+| `markers[].camera_object_id` | string，摄像机物件 ID | 是 | **写入约束**：新增分镜或修改既有分镜的 `camera_object_id` 时，必须非空且指向修改后场景中 `kind = camera` 的物件；场景无摄像机时禁止创建分镜。**事后删机位与历史兼容**：已存在的分镜若绑定的摄像机在后续操作中被删除（或来自历史快照的空串 `""`），保留该分镜记录并在编辑其他分镜时允许其 `camera_object_id` 原样留存不阻塞提交，界面标示为「机位已删，需换绑」（历史空串标示「未绑定摄像机」），在换绑有效摄像机前不能用于导出或按分镜回看 |
 
 `scene.animation` 与 `objects[].animation` 共用通道结构：
 
@@ -1161,7 +1162,7 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 | `objects[].animation` | object，键为物件级通道路径 | 否 | 缺省 `{}`；没有通道时存储时去掉这个字段 |
 | `animation.<path>.keys[]` | array，1…1000 项 | 是 | 帧号严格递增；没有关键帧的通道不存储 |
 | `keys[].frame` | integer 0…100000 | 是 | — |
-| `keys[].value` | 按路径的类型 | 是 | 约束与对应的基础值字段相同；四元数写入时长度与 1 的差 ≤ 1e-3，存储时归一化；颜色遵循既有 `^#[0-9a-fA-F]{6}$` 正则并原样存储（与基础颜色字段一致，不强制改写大小写，确保分镜隔离锚定历史场景时不改变其他分镜渲染指纹） |
+| `keys[].value` | 按路径的类型 | 是 | 约束与对应的基础值字段相同；四元数写入时长度与 1 的差 ≤ 1e-3，存储时归一化；颜色遵循既有 `^#[0-9a-fA-F]{6}$` 正则并原样存储（与基础颜色字段一致，不强制改写大小写） |
 | `keys[].interp` | `"constant"` \| `"linear"` \| `"ease_in"` \| `"ease_out"` \| `"ease_in_out"` | 否 | 连续属性（`number`、`vector`、`quaternion`、`color`、`time_hhmm`）缺省 `linear`，离散属性只允许并缺省 `constant`；存储时补齐 |
 
 可动画的路径白名单（唯一真源 `backend/internal/creativescene/channels.json`，经 `make generate` 同步至前端）：
@@ -1208,13 +1209,13 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 - `near`、`far`、`label`、物件的名称/锁定/父级/顺序/模型/材质槽、以及未列入上表的场景设置不能打关键帧。
 - **骨骼通道**：基础值、校验、小数位（四元数保留 6 位且保留符号供最短弧 slerp、位移保留 5 位）与 `set_instance_model` 的 `drop_incompatible_pose` 规则不变。
 
-### 自由关键帧与分镜标记
-- **规则**（取代原不变量 P8）：通道只要有 `1…1000` 个帧号严格递增且值合法的关键帧即合法，**不再强制要求在每个分镜帧上都有直接关键帧**。任意帧均可自由插入、移动、复制、删除关键帧。
-- **求值与渲染**：每个分镜标记（`timeline.markers[]`）表示一个命名采样帧与绑定摄像机；渲染、渲染指纹、导出和助手按分镜读取统一调用 `EvaluateAt(scene, marker.frame)`（见 `patterns: 关键帧求值`）。即使通道在某分镜帧上无直接关键帧，其值也由前后关键帧插值或首尾端点钳位确定性得出。
-- **协作辅助语义（由客户端/助手层提供，服务端不强拦）**：
-  - **「只改当前分镜」隔离保护与并发读依赖**：助手 `edit_scene(shot=S)` 以及编辑器在分镜帧首次为无通道属性打帧（或开启自动关键帧在分镜帧写入）时，在写入目标帧的同时自动比对其他所有已命名分镜的求值结果，凡会被首尾外推或区间插值波及的其他分镜帧自动同批锚定其修改前的求值结果，确保其他分镜画面与渲染指纹 100% 不变；此类分镜隔离写入携带 `animation.marker_id` 并在 `expected` 中附带计算时的 `timeline` 修订号作为**只读依赖**，防止并发挪镜/增删分镜导致关键帧落到过期帧号（见 `api: 场景时间线命令`）；
-  - **「自由过渡」编辑**：摄影师在摄影表自由插/删/挪帧、在非分镜帧打帧或助手按自由帧号写过渡动画时，不自动补锚点、不携带 `marker_id`、仅校验被写属性自身单元；若通道在某分镜帧上无直接关键帧，编辑器时间线仅呈现温和的插值点标记，不报错、不阻拦写入；
-  - **分镜增删改与联动挪镜**：编辑器与助手在新建/复制/删除分镜或联动挪动分镜（`linkKeys = true` / `update_shot`）时，仅搬移或删除**源分镜帧上已存在的直接关键帧**（搬移到目标帧时若目标帧该通道已有自由关键帧，则由被搬移的分镜关键帧替换）；源分镜帧上没有直接关键帧的纯插值通道**不补造关键帧**，在新帧位置按求值规则自然重新采样（并保留目标帧该通道原有自由关键帧）。非联动挪动分镜（`linkKeys = false`）仅修改 `marker.frame`，不改动任何关键帧。
+### 分镜与关键帧彻底正交规则
+- **数据正交**：通道只要有 `1…1000` 个帧号严格递增且值合法的关键帧即合法，完全不依赖是否存在分镜；分镜标记只定义「命名采样帧 + 绑定摄像机」，不拥有任何关键帧。
+- **求值与渲染**：按分镜渲染/导出或按指定帧摄像机渲染/导出，统一调用 `EvaluateAt(scene, frame)`（见 `patterns: 关键帧求值`）。
+- **操作零副作用**：
+  - 编辑器与助手的新建、重命名、换绑机位、挪帧、删除分镜操作**仅修改 `scene.timeline.markers`**，绝不新增、重置、搬移或删除任何 `scene.animation` / `objects[].animation` 关键帧；
+  - 编辑器在任意帧（无论该帧是否有分镜、无论场景是否有分镜）执行「自动关键帧」、`I` / `Alt+I`、属性菱形切键、摄影表编辑与多帧草稿记录，行为 100% 一致：仅写入目标帧关键帧，不在其他分镜帧隐式补插锚点；本地未记录草稿仅按绝对帧号归档，不受分镜增删挪影响；
+  - 命令层移除 `AnimationPatch.marker_id` 与 `timeline` 只读依赖，并发改分镜与并发改关键帧彼此独立、互不冲突。
 
 ### 单元
 - `timeline` 单元存 `scene.timeline` 的全部内容（含 `fps`、`range`、`markers`）。
@@ -1225,23 +1226,24 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
   - 物件内容类路径（`camera.*`、`light.*`、`pose.*`）归入 `object:<id>:content`。
 - 改通道与改同一属性的基础值在同一单元做并发控制；单元总数（上限 4096）保持不变。
 
-### 客户端任务的分镜字段
-`render_view`（`marker_id`、`frame`）与 `export_shots`（`marker_ids`、`nodes[].marker_id`）的字段外形与规则保持不变，求值均走新版 `patterns: 关键帧求值`（包含场景级环境/曝光与灯光通道、5 档插值）。
+### 客户端任务的分镜与帧字段
+- `render_view` 支持 `(camera_object_id, frame)` 或便捷 `marker_id`（取该分镜当前帧与绑定摄像机）；
+- `export_shots` 支持 `marker_ids`（按分镜导出）或 `camera_object_ids` + 可选 `frame`（按指定帧摄像机导出，省略缺省 `0`），求值均走 `patterns: 关键帧求值`。
 
 ### 访问模式与保证
 - **写**：按 `api: 场景时间线命令` 在文档行锁内校验并应用，与其他场景命令同一事务。由应用保证：
-  - 标记 ID 唯一、帧号不重复、摄像机引用合法；`range`（如提供）满足 `0 <= start < end <= 100000`。
+  - 标记 ID 唯一、帧号合法（允许同帧多标记）、按 `frame` 非降序稳定存储、新增与改绑标记的 `camera_object_id` 非空且指向有效摄像机；`range`（如提供）满足 `0 <= start < end <= 100000`。
   - 通道路径在白名单内，并与 `scene` / 物件 `kind` / 当前 `light.type` / `sky.kind` / `fog` 状态兼容。
   - 关键帧帧号严格递增、插值枚举合法、值域合法。
   - 全场景关键帧总数（`scene.animation` 与 `objects[].animation` 合计）≤ 20000，快照仍 ≤ 512 KiB。
-- **读**：读取场景时随快照原样返回；服务端解码时补齐 `timeline` 缺省值与各通道关键帧缺省 `interp`。
+- **读**：读取场景时随快照原样返回；服务端解码时补齐 `timeline` 缺省值与各通道关键帧缺省 `interp`；允许读取历史含空 `camera_object_id` 或已删机位的分镜。
 - **求值**：按 `patterns: 关键帧求值`。渲染指纹、导出放置和助手读取在服务端求值；编辑器和渲染端在浏览器里求值。
-- **删除**：删除物件时，它的通道随物件一起删除；被删的摄像机仍可能被分镜引用。
+- **删除**：删除物件时，它的通道随物件一起删除；被删的摄像机仍可能被既有分镜引用（界面标示「机位已删，需换绑」）。
 - **恢复**：`restore` 和 `restore_units` 按单元恢复：`timeline` 单元恢复分镜标记与播放区间；`environment` 单元恢复环境及 `scene.animation` 中的 `environment.*` 通道；`render` 单元恢复渲染设置及 `scene.animation` 中的 `render.*` 通道；物件单元恢复时，该单元对应的通道一起恢复。
 
 ### 生命周期与演进
-- 不迁移：无 `scene.animation`、`timeline.range`、仅含 `linear`/`constant` 的存量快照直接可读，求值结果、画面与渲染指纹完全不变。
-- 前后端同一版本上线：旧后端不认识 `scene.animation`、`timeline.range`、新增 `light.*` 路径和 `ease_*` 插值，写入后的修订仅做前向修复（与既有策略一致）。
+- 不迁移：既有快照（含空 `camera_object_id` 分镜、无 `scene.animation`、无 `timeline.range`）全部直接可读，求值结果、画面与渲染指纹不变。
+- 前后端同一版本上线：旧客户端若发送已移除的 `animation.marker_id` 或以空 `camera_object_id` 新建分镜将收到 400 拒绝，仅做前向修复。
 - 后续：
   - `interp = "bezier"` 及曲线控制柄（Graph Editor 时扩展）；
   - 材质参数动画通道；

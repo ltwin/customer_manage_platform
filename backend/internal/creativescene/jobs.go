@@ -991,6 +991,7 @@ func CreateRenderJobInTx(ctx context.Context, tx store.TxAccountScope, r RenderI
 type ExportRequest struct {
 	MarkerIDs             []string `json:"marker_ids,omitempty"`
 	CameraObjectIDs       []string `json:"camera_object_ids,omitempty"`
+	Frame                 *int     `json:"frame,omitempty"`
 	Passes                []string `json:"passes"`
 	CanvasID              string   `json:"canvas_id"`
 	SceneNodeID           string   `json:"scene_node_id"`
@@ -1007,6 +1008,7 @@ type ExportJobInput struct {
 	CanvasID              string
 	MarkerIDs             []string
 	CameraObjectIDs       []string
+	Frame                 *int
 	Passes                []string
 	TransparentBackground *bool
 }
@@ -1037,6 +1039,9 @@ func CreateExportJobInTx(ctx context.Context, tx store.TxAccountScope, in Export
 	if err != nil {
 		return Job{}, err
 	}
+	if in.Frame != nil && (*in.Frame < 0 || *in.Frame > maxFrame) {
+		return Job{}, invalid("frame 须在 0…%d 之间", maxFrame)
+	}
 	if len(in.MarkerIDs) > 0 && len(in.CameraObjectIDs) > 0 {
 		return Job{}, invalid("shots（marker_ids）与 camera_object_ids 只能给一个")
 	}
@@ -1055,6 +1060,9 @@ func CreateExportJobInTx(ctx context.Context, tx store.TxAccountScope, in Export
 		if len(markers) == 0 && len(cameras) == 0 {
 			return Job{}, invalid("场景里还没有摄像机：先用 edit_scene 添加摄像机再导出")
 		}
+	}
+	if len(markers) > 0 && in.Frame != nil {
+		return Job{}, invalid("按分镜导出时帧号由分镜决定，不能传 frame；若要导出指定帧请传 camera_object_ids")
 	}
 	if err := checkExportMarkers(scene, markers); err != nil {
 		return Job{}, err
@@ -1095,7 +1103,7 @@ func CreateExportJobInTx(ctx context.Context, tx store.TxAccountScope, in Export
 	if err != nil {
 		return Job{}, err
 	}
-	req := ExportRequest{MarkerIDs: markers, CameraObjectIDs: cameras, Passes: passes, CanvasID: in.CanvasID, SceneNodeID: node, TransparentBackground: in.TransparentBackground}
+	req := ExportRequest{MarkerIDs: markers, CameraObjectIDs: cameras, Frame: in.Frame, Passes: passes, CanvasID: in.CanvasID, SceneNodeID: node, TransparentBackground: in.TransparentBackground}
 	return CreateJob(ctx, tx, NewJob{DocumentID: in.DocumentID, Kind: KindExportShots, Request: req, RunID: in.RunID, ToolCallID: in.ToolCallID})
 }
 

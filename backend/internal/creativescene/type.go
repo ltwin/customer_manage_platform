@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
@@ -102,73 +101,7 @@ func (sceneType) Touched(_ context.Context, _ store.TxAccountScope, cur creative
 			out = append(out, unit)
 		}
 	}
-	markers, err := markerAnimations(ops)
-	if err != nil {
-		return nil, err
-	}
-	// Touched drives expected checks under the document row lock. Only
-	// apply's changes advance a unit's revision.
-	if len(markers) > 0 && !seen[unitTimeline] {
-		out = append(out, unitTimeline)
-	}
 	return out, nil
-}
-
-type markerAnimation struct {
-	patch *animationPatch
-	op    int
-	path  string
-}
-
-func (m markerAnimation) invalid(format string, args ...any) error {
-	return &creativeops.FieldError{
-		Err: creativeops.ErrValidation, Op: m.op, Path: m.path + ".marker_id",
-		Message: fmt.Sprintf(format, args...),
-	}
-}
-
-func markerAnimations(ops []sceneOp) ([]markerAnimation, error) {
-	var markers []markerAnimation
-	writesTimeline := false
-	for i, op := range ops {
-		switch v := op.(type) {
-		case *setTimelineOp:
-			writesTimeline = true
-		case *setEnvironmentOp:
-			if p := v.Animation; p != nil && p.MarkerID != nil {
-				markers = append(markers, markerAnimation{patch: p, op: i, path: "animation"})
-			}
-		case *setRenderOp:
-			if p := v.Animation; p != nil && p.MarkerID != nil {
-				markers = append(markers, markerAnimation{patch: p, op: i, path: "animation"})
-			}
-		case *updateObjectsOp:
-			for j, u := range v.Updates {
-				if p := u.Animation; p != nil && p.MarkerID != nil {
-					markers = append(markers, markerAnimation{patch: p, op: i, path: fmt.Sprintf("updates[%d].animation", j)})
-				}
-			}
-		}
-	}
-	if writesTimeline && len(markers) > 0 {
-		return nil, markers[0].invalid("按分镜写入关键帧不能与 set_timeline 同批提交")
-	}
-	return markers, nil
-}
-
-func checkMarkerAnimations(t *Timeline, markers []markerAnimation) error {
-	for _, m := range markers {
-		id := *m.patch.MarkerID
-		i := slices.IndexFunc(t.Markers, func(marker Marker) bool { return marker.ID == id })
-		if i < 0 {
-			return m.invalid("分镜 %s 不存在", id)
-		}
-		frame := t.Markers[i].Frame
-		if !slices.ContainsFunc(m.patch.Set, func(w keyWrite) bool { return w.Frame == frame }) {
-			return m.invalid("按%s写入关键帧时，animation.set 须包含第 %d 帧", markerLabel(*t, id), frame)
-		}
-	}
-	return nil
 }
 
 func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current, _ creativedocument.Actor, retain creativedocument.Retain, raws []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
@@ -180,18 +113,12 @@ func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 	if err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
-	markers, err := markerAnimations(ops)
-	if err != nil {
-		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
-	}
-	if err := checkMarkerAnimations(s.Timeline, markers); err != nil {
-		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
-	}
 	env := newOpEnv(ctx, tx, retain, cur)
 	if err := env.verifyExisting(ops); err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
 	before := slices.Clone(s.Objects)
+	beforeMarkers := markerCameraMap(s.Timeline)
 	c := newChangeSet()
 	for i, op := range ops {
 		if err := op.apply(env, &s, c); err != nil {
@@ -200,6 +127,9 @@ func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 				field.Op = i
 			}
 			return creativedocument.Snapshot{}, creativedocument.Changes{}, err
+		}
+		if _, ok := op.(*setTimelineOp); ok && c.markers {
+			c.markersOp = i
 		}
 	}
 	response, err := env.finish(s)
@@ -210,7 +140,11 @@ func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
 	if c.markers {
-		if err := checkMarkerCameras(&s); err != nil {
+		if err := checkMarkerCameras(beforeMarkers, c.markerIndex, &s); err != nil {
+			var field *creativeops.FieldError
+			if errors.As(err, &field) {
+				field.Op = c.markersOp
+			}
 			return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 		}
 	}

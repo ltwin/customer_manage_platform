@@ -1358,26 +1358,27 @@ check('AC-2 base pose, first-key baseline, auto keys, hips, Auto-IK and model re
     await enterPose(p)
     await autoKey(p, false)
     const x = field(posePanel(p), arm)
-    const before = otherShots(server, hero)
     const writeBase = () => command(p, server, () => number(x, 25), 'unkeyed channel writes base pose once')
     const base = await writeBase()
     assert.ok(base.some((op) => op.updates?.some((item) => item.object_id === hero &&
       item.pose?.leftUpperArm?.rotation && !item.animation)))
     await reverse(p, server)
     assert.equal(objAt(server, hero, 30).pose?.leftUpperArm, undefined)
+    const storedHero = () => server.scene.objects.find((o) => o.id === hero)
     await writeBase()
     await editor(p).focus()
-    await command(p, server, () => p.keyboard.press('KeyI'), 'first key fills other shots from the baseline')
-    assert.deepEqual(otherShots(server, hero).map((o) => o.pose?.leftUpperArm), before.map((o) => o.pose?.leftUpperArm))
+    await command(p, server, () => p.keyboard.press('KeyI'), 'first key writes single frame 30 and restores base')
+    assert.equal(storedHero().pose?.leftUpperArm, undefined, 'base pose restored to rest')
+    assert.deepEqual(storedHero().animation?.[arm]?.keys.map((k) => k.frame), [30])
     assert.ok(objAt(server, hero, 30).pose?.leftUpperArm?.rotation)
 
     await autoKey(p, true)
     const at30 = objAt(server, hero, 30).pose.leftUpperArm.rotation
     const ops = await command(p, server, () => number(x, 35), 'auto key writes one command')
     const patches = ops.flatMap((op) => op.updates?.filter((item) => item.object_id === hero).map((item) => item.animation) ?? [])
-    assert.deepEqual(patches.map((patch) => patch?.marker_id), ['shot2'])
+    assert.equal(patches.every((patch) => patch && !('marker_id' in patch)), true)
     assert.ok(patches[0].set.some(({ path, frame }) => path === arm && frame === 30))
-    assert.deepEqual(otherShots(server, hero).map((o) => o.pose?.leftUpperArm), before.map((o) => o.pose?.leftUpperArm))
+    assert.equal(storedHero().pose?.leftUpperArm, undefined)
     await reverse(p, server)
     assertRotation(objAt(server, hero, 30).pose.leftUpperArm.rotation, at30)
 
@@ -1414,16 +1415,15 @@ check('AC-2 base pose, first-key baseline, auto keys, hips, Auto-IK and model re
     const hand = await boneSpot(p, 'leftHand', 'leftMiddleProximal')
     await p.mouse.click(...hand)
     await posePanel(p).getByRole('button', { name: '左手', exact: true }).waitFor()
-    const lowerBefore = otherShots(server, hero).map((o) => o.pose?.leftLowerArm)
     await drag(p, hand, [hand[0] - 35, hand[1] - 25])
     // The selected hand's drag records its pending upper/lower arm paths.
     await waitFor(async () => (await readBridge(p))?.revision === server.revision, 'IK command converges')
     await editor(p).focus()
     await command(p, server, () => p.keyboard.press('KeyI'), 'I includes the Auto-IK chain')
-    const animation = server.scene.objects.find((o) => o.id === hero).animation
-    assert.ok(animation[arm].keys.some((k) => k.frame === 30))
-    assert.ok(animation[lowerArm].keys.some((k) => k.frame === 30))
-    assert.deepEqual(otherShots(server, hero).map((o) => o.pose?.leftLowerArm), lowerBefore)
+    const animation = storedHero().animation
+    assert.deepEqual(animation[arm].keys.map((k) => k.frame), [30])
+    assert.deepEqual(animation[lowerArm].keys.map((k) => k.frame), [30])
+    assert.equal(storedHero().pose?.leftLowerArm, undefined)
 
     await mode(p, 'object')
     await prop(p, '骨骼姿态').click()

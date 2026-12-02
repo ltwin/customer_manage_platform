@@ -125,9 +125,10 @@ func TestCompactionSmallWindowCanContinue(t *testing.T) {
 	// textures, mappings and shadow budget (about 2.6 KB), the built-in models
 	// (about 1 KB), edit_scene's structured operations schema
 	// (agent-scene-tool-inputs), the pose schema/guidance (scene-pose-mode),
-	// and character card / web image guidance in base.md (agent-character-cards)
+	// and character card / web image guidance in base.md (agent-character-cards),
+	// and shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling)
 	// were added.
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 30600 })
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 31000 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	for i := 0; i < 4; i++ {
@@ -154,9 +155,10 @@ func TestCompactionOriginalsLeaveRoomForRecentTurns(t *testing.T) {
 	// textures, mappings and shadow budget (about 2.6 KB), the built-in models
 	// (about 1 KB), edit_scene's structured operations schema
 	// (agent-scene-tool-inputs), the pose schema/guidance (scene-pose-mode),
-	// and character card / web image guidance in base.md (agent-character-cards)
+	// and character card / web image guidance in base.md (agent-character-cards),
+	// and shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling)
 	// were added.
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 30600 })
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 31000 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	for _, text := range []string{strings.Repeat("x", 20000), strings.Repeat("y", 20000), "最近方案甲", "最近方案乙"} {
@@ -309,9 +311,10 @@ func TestCompactionReplacementAtSameCoverageUsesNewSummary(t *testing.T) {
 	// 0.6 KB), the textures, mappings and shadow budget (about 2.6 KB), the
 	// built-in models (about 1 KB), edit_scene's structured operations schema
 	// (agent-scene-tool-inputs), the pose schema/guidance (scene-pose-mode),
-	// and character card / web image guidance in base.md (agent-character-cards)
+	// and character card / web image guidance in base.md (agent-character-cards),
+	// and shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling)
 	// were added.
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 22600 })
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 23000 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	f.vendor.script = compactionScript(testSummary + "\nreplacement-small-summary")

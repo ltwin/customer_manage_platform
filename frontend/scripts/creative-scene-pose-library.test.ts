@@ -365,9 +365,10 @@ test('a rotation-only pose routes a keyed field to the draft and leaves the base
   assert.ok(!written.includes(hipsPosition))
 })
 
-test('auto-key isolates both keyed and unkeyed pose bones to the current shot without mutating base or other shots', () => {
+test('auto-key keys pose bones at current frame identically with 0 or N shots without mutating base or auto-anchoring', () => {
   const baseScene = poseScene(true)
-  const scene: Scene = {
+  const zeroShotScene: Scene = { ...baseScene, timeline: { fps: 24, markers: [] } }
+  const multiShotScene: Scene = {
     ...baseScene,
     timeline: {
       fps: 24,
@@ -379,20 +380,21 @@ test('auto-key isolates both keyed and unkeyed pose bones to the current shot wi
     },
   }
   const state = { ...createEditorStore('mouse').getState(), frame: 30, autoKey: true }
-  const routed = routePose(scene, state, { hips: turnHips, leftUpperArm: turnArm })
+  const routed = routePose(multiShotScene, state, { hips: turnHips, leftUpperArm: turnArm })
+  const routedZero = routePose(zeroShotScene, state, { hips: turnHips, leftUpperArm: turnArm })
+  assert.deepEqual(routed.ops, routedZero.ops, '0-shot and N-shot auto-key emit identical ops')
   assert.equal(routed.unkeyed, state.unkeyed)
   const op = routed.ops[0]
   assert.equal(op.op, 'update_objects')
-  const writtenPaths = [...new Set(op.updates[0].animation?.set?.map(({ path }) => path) ?? [])].sort()
-  assert.deepEqual(writtenPaths, [hipsRotation, armRotation].sort())
-  const applied = applyOps({ scene, title: '' }, routed.ops).scene
-  assert.equal(poseFields(applied)?.leftUpperArm, undefined)
+  const written = op.updates[0].animation?.set ?? []
+  assert.deepEqual(written.map(({ path, frame }) => [path, frame]).sort(), [[hipsRotation, 30], [armRotation, 30]].sort())
+  const applied = applyOps({ scene: multiShotScene, title: '' }, routed.ops).scene
+  assert.equal(poseFields(applied)?.leftUpperArm, undefined, 'base pose stays untouched')
   assert.deepEqual(evaluateAt(applied, 30).objects[0].pose?.hips?.rotation, turnHips.rotation)
   assert.deepEqual(evaluateAt(applied, 30).objects[0].pose?.leftUpperArm?.rotation, turnArm.rotation)
-  for (const otherFrame of [0, 60]) {
-    assert.deepEqual(evaluateAt(applied, otherFrame).objects[0].pose?.hips?.rotation ?? [0, 0, 0, 1], [0, 0, 0, 1])
-    assert.equal(evaluateAt(applied, otherFrame).objects[0].pose?.leftUpperArm, undefined)
-  }
+  // hips already had an explicit key at frame 0, so frame 0 keeps rest; leftUpperArm has a single key at frame 30.
+  assert.deepEqual(evaluateAt(applied, 0).objects[0].pose?.hips?.rotation ?? [0, 0, 0, 1], [0, 0, 0, 1])
+  assert.deepEqual(applied.objects[0].animation?.[armRotation]?.keys.map((k) => k.frame), [30])
 })
 
 async function poseSession(scene: Scene) {
@@ -584,7 +586,7 @@ test('blend session detects concurrent remote drift on affected bones while allo
   const asset = humanoid({ leftUpperArm: { rotation: turn([0, 0, 1], 45).toArray() } })
   const baseContext = (pose?: PoseTarget['pose']): BlendContext => ({
     documentID: 'doc_1', objectID: actorID, modelKey: 'builtin:body_female@1',
-    frame: 0, shotID: 'shot_a', selectedBones: [], autoKey: false,
+    frame: 0, selectedBones: [], autoKey: false,
     target: { ...target, pose },
   })
   const frozen = baseContext({ leftUpperArm: { rotation: [0, 0, 0, 1] } })

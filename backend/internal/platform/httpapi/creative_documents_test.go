@@ -408,33 +408,37 @@ func TestCreativeSceneDocumentHTTP(t *testing.T) {
 		"operations": []any{map[string]any{"op": "update_objects", "updates": []any{map[string]any{"object_id": missing, "visible": false}}}}}), 400, "validation_failed")
 	want("command on another account's", post(other, base+"/commands", move("3")), 404, "not_found")
 
-	// A free key at frame 10 is valid even with a shot at frame 0.
+	// Empty camera_object_id on a new marker is refused; adding a camera + same-frame markers + free key succeeds.
 	const secondShot = "smk_000000000000000000002"
 	const keyedRevision = "4"
+	emptyShots := map[string]any{"op": "set_timeline", "timeline": map[string]any{"markers": []any{
+		map[string]any{"id": "smk_000000000000000000001", "name": "", "frame": 0, "camera_object_id": ""}}}}
+	want("marker without camera refused", post(token, base+"/commands", map[string]any{
+		"expected": map[string]any{"timeline": "1"}, "operations": []any{emptyShots},
+	}), 400, "validation_failed")
+	camID := "sobj_C90000000000000000001"
+	camObj := boxObject(camID, 2)
+	camObj["kind"] = "camera"
+	delete(camObj, "primitive")
+	camObj["camera"] = map[string]any{"focal_mm": 35, "sensor_mm": []float64{36, 24}, "aspect": "3:2", "near": 0.1, "far": 1000, "label": ""}
 	shots := map[string]any{"op": "set_timeline", "timeline": map[string]any{"markers": []any{
-		map[string]any{"id": "smk_000000000000000000001", "name": "", "frame": 0, "camera_object_id": ""},
-		map[string]any{"id": secondShot, "name": "", "frame": 10, "camera_object_id": ""}}}}
+		map[string]any{"id": "smk_000000000000000000001", "name": "", "frame": 10, "camera_object_id": camID},
+		map[string]any{"id": secondShot, "name": "", "frame": 10, "camera_object_id": camID}}}}
 	animation := map[string]any{"set": []any{map[string]any{"path": "transform.position", "frame": 10, "value": []float64{2, 0, -3}}}}
 	keyed := map[string]any{"op": "update_objects", "updates": []any{map[string]any{"object_id": a, "animation": animation}}}
-	want("free key at frame 10", post(token, base+"/commands", map[string]any{
-		"expected": map[string]any{"timeline": "1", "object:" + a: "3"}, "operations": []any{shots, keyed},
+	want("same-frame shots + free key at frame 10", post(token, base+"/commands", map[string]any{
+		"expected": map[string]any{"objects": "2", "timeline": "1", "object:" + a: "3"},
+		"operations": []any{
+			map[string]any{"op": "add_objects", "objects": []any{camObj}},
+			shots, keyed,
+		},
 	}), 200, "")
 
-	// A shot edit with a current placement revision still checks the timeline.
+	// Removed animation.marker_id is rejected with 400 validation_failed.
 	animation["marker_id"] = secondShot
-	w = post(token, base+"/commands", map[string]any{
-		"expected": map[string]any{"timeline": "1", "object:" + a: keyedRevision}, "operations": []any{keyed},
-	})
-	want("stale timeline for shot edit", w, 409, "creative_document_conflict")
-	var shotError docErr
-	if err := json.Unmarshal(w.Body.Bytes(), &shotError); err != nil || len(shotError.Error.Details.Conflicts) != 1 {
-		t.Fatalf("shot conflict details %s", w.Body.String())
-	}
-	conflict := shotError.Error.Details.Conflicts[0]
-	unit, current := conflict["unit"], conflict["current_rev"]
-	if unit == nil || *unit != "timeline" || current == nil || *current != keyedRevision {
-		t.Fatalf("shot conflict details %s", w.Body.String())
-	}
+	want("removed animation.marker_id refused", post(token, base+"/commands", map[string]any{
+		"expected": map[string]any{"object:" + a: keyedRevision}, "operations": []any{keyed},
+	}), 400, "validation_failed")
 
 	// A pose the model cannot take comes back as details.incompatible.
 	body := boxObject("sobj_B00000000000000000001", 9)
@@ -443,7 +447,7 @@ func TestCreativeSceneDocumentHTTP(t *testing.T) {
 	body["model"] = map[string]any{"builtin": "body_female@1"}
 	body["material_slots"] = map[string]any{}
 	body["pose"] = map[string]any{"node:9999": map[string]any{"rotation": []float64{0, 0, 1, 0}}}
-	w = post(token, base+"/commands", map[string]any{"expected": map[string]any{"objects": "2"}, "operations": []any{map[string]any{"op": "add_objects", "objects": []any{body}}}})
+	w = post(token, base+"/commands", map[string]any{"expected": map[string]any{"objects": keyedRevision}, "operations": []any{map[string]any{"op": "add_objects", "objects": []any{body}}}})
 	want("pose the model cannot take", w, 400, "validation_failed")
 	var poses struct {
 		Error struct {
@@ -466,13 +470,13 @@ func TestCreativeSceneDocumentHTTP(t *testing.T) {
 		c["camera"] = map[string]any{"focal_mm": 35, "sensor_mm": []float64{36, 24}, "aspect": "3:2", "near": 0.1, "far": 1000, "label": ""}
 		cameras[i] = c
 	}
-	want("too many cameras", post(token, base+"/commands", map[string]any{"expected": map[string]any{"objects": "2"}, "operations": []any{map[string]any{"op": "add_objects", "objects": cameras}}}), 413, "creative_size_limit")
+	want("too many cameras", post(token, base+"/commands", map[string]any{"expected": map[string]any{"objects": keyedRevision}, "operations": []any{map[string]any{"op": "add_objects", "objects": cameras}}}), 413, "creative_size_limit")
 	addLight := func(fields map[string]any) map[string]any {
 		l := boxObject("sobj_L00000000000000000001", 50)
 		l["kind"] = "light"
 		delete(l, "primitive")
 		l["light"] = fields
-		return map[string]any{"expected": map[string]any{"objects": "2"}, "operations": []any{map[string]any{"op": "add_objects", "objects": []any{l}}}}
+		return map[string]any{"expected": map[string]any{"objects": keyedRevision}, "operations": []any{map[string]any{"op": "add_objects", "objects": []any{l}}}}
 	}
 	want("light field from before v7", post(token, base+"/commands", addLight(map[string]any{"type": "point", "range_m": 7})), 400, "validation_failed")
 	want("three.js point light", post(token, base+"/commands", addLight(map[string]any{"type": "point", "color": "#ff963d", "intensity": 45, "distance": 7, "decay": 2})), 200, "")

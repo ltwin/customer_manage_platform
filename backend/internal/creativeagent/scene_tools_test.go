@@ -109,7 +109,11 @@ func (f *fixture) hostCompletes(failure ...string) creativescene.CompleteRespons
 				for _, pass := range req.Passes {
 					images = append(images, map[string]any{"pass": pass, "upload_id": f.stageUpload("image")})
 				}
-				shots = append(shots, map[string]any{key: row, "images": images})
+				shotRow := map[string]any{key: row, "images": images}
+				if len(req.MarkerIDs) == 0 && req.Frame != nil {
+					shotRow["frame"] = *req.Frame
+				}
+				shots = append(shots, shotRow)
 			}
 			in["export"] = map[string]any{"scene_revision": strconv.FormatInt(revision, 10), "shots": shots}
 			break
@@ -557,6 +561,67 @@ func TestSceneWritesReplayTheirReceipt(t *testing.T) {
 	}
 	if n := f.count("creative_document_revisions", "document_id=$1 AND run_id=$2", doc, run.ID); n != 1 {
 		t.Fatalf("revisions after a replay: %d", n)
+	}
+	// Pre-upgrade legacy payload (with removed shot key) replays stored receipt before strictArguments.
+	legacyArgs, _ := json.Marshal(map[string]any{"document_id": doc, "based_on_revision": 1, "shot": "smk_000000000000000000001", "operations": []any{}})
+	replayedLegacy, err := execution.runtime.editScene(t.Context(), "step-replayed", string(legacyArgs))
+	if err != nil {
+		t.Fatalf("legacy receipt replay failed: %v", err)
+	}
+	var replayedMap map[string]any
+	if json.Unmarshal(replayedLegacy.(json.RawMessage), &replayedMap) != nil || fmt.Sprint(a) != fmt.Sprint(replayedMap) {
+		t.Fatalf("legacy receipt replay mismatch: %s vs %s", replayedLegacy, first)
+	}
+}
+
+func TestSceneToolsRejectRemovedShotAndNullFrame(t *testing.T) {
+	f, c, consent, doc := visualScene(t, false)
+	f.vendor.script = (&script{}).answer
+	run, err := f.startRun(f.alice, c.ID, consent.ID, InstructionSegment{Type: "text", Text: "检查参数校验"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.service.claimRun(t.Context(), f.alice, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution, err := f.service.newRunExecution(t.Context(), f.alice, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execution.runtime.readScene(t.Context(), `{"document_id":"`+doc+`","shot":"smk_000000000000000000001"}`); err == nil || !strings.Contains(err.Error(), "shot 参数已移除") {
+		t.Fatalf("read_scene with shot = %v", err)
+	}
+	if _, err := execution.runtime.readScene(t.Context(), `{"document_id":"`+doc+`","frame":null}`); err == nil || !strings.Contains(err.Error(), "不能为 null") {
+		t.Fatalf("read_scene with null frame = %v", err)
+	}
+	if _, err := execution.runtime.editScene(t.Context(), "step-bad-shot", `{"document_id":"`+doc+`","based_on_revision":1,"shot":"smk_000000000000000000001","operations":[]}`); err == nil || !strings.Contains(err.Error(), "shot 参数已移除") {
+		t.Fatalf("edit_scene with shot = %v", err)
+	}
+	if _, err := execution.runtime.editScene(t.Context(), "step-null-frame", `{"document_id":"`+doc+`","based_on_revision":1,"frame":null,"operations":[]}`); err == nil || !strings.Contains(err.Error(), "frame 不能为 null") {
+		t.Fatalf("edit_scene with null frame = %v", err)
+	}
+	if _, err := execution.runtime.editScene(t.Context(), "step-null-preserve", `{"document_id":"`+doc+`","based_on_revision":1,"frame":10,"preserve_frames":null,"operations":[]}`); err == nil || !strings.Contains(err.Error(), "preserve_frames 不能为 null") {
+		t.Fatalf("edit_scene with null preserve_frames = %v", err)
+	}
+	beforeRead, err := execution.runtime.readScene(t.Context(), `{"document_id":"`+doc+`"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeRev := beforeRead.(creativescene.SceneRead).Revision
+	nullElemArgs := fmt.Sprintf(`{"document_id":%q,"based_on_revision":%d,"frame":10,"preserve_frames":[null],"operations":[{"op":"set_render","render":{"exposure_ev":1.5}}]}`, doc, beforeRev)
+	if _, err := execution.runtime.editScene(t.Context(), "step-null-preserve-elem", nullElemArgs); err == nil || !strings.Contains(err.Error(), "preserve_frames 不能包含 null") {
+		t.Fatalf("edit_scene with [null] preserve_frames = %v", err)
+	}
+	afterRead, err := execution.runtime.readScene(t.Context(), `{"document_id":"`+doc+`"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRev := afterRead.(creativescene.SceneRead).Revision; afterRev != beforeRev {
+		t.Fatalf("refused preserve_frames:[null] advanced revision from %d to %d", beforeRev, afterRev)
+	}
+	if _, err := execution.runtime.exportShots(t.Context(), "step-null-exp-frame", `{"document_id":"`+doc+`","frame":null}`); !errors.Is(err, errToolArguments) {
+		t.Fatalf("export_shots with null frame = %v, want errToolArguments", err)
 	}
 }
 

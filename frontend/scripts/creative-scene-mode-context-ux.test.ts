@@ -309,8 +309,10 @@ const edit = (id: string, operations: unknown[], args: Detail['arguments'] = {},
   receipt(id, { document_id: doc, operations, ...args }, result)
 
 const cases = [
-  { name: 'single-shot bone', receipts: [edit('arm', [armShot], { shot: 'shot2' })], id: hero, level: 'L1', auto: 30, frames: [30], paths: [arm], shot: 'shot2' },
-  { name: 'single-shot light', receipts: [edit('light', [lightShot], { shot: 'shot2' })], id: light, level: 'L1', auto: 30, frames: [30], paths: [intensity], shot: 'shot2' },
+  { name: 'single-frame bone (new args.frame)', receipts: [edit('arm-f', [armShot], { frame: 30 })], id: hero, level: 'L1', auto: 30, frames: [30], paths: [arm] },
+  { name: 'single-frame light (new args.frame)', receipts: [edit('light-f', [lightShot], { frame: 30 })], id: light, level: 'L1', auto: 30, frames: [30], paths: [intensity] },
+  { name: 'single-shot bone (legacy args.shot)', receipts: [edit('arm', [armShot], { shot: 'shot2' })], id: hero, level: 'L1', auto: 30, frames: [30], paths: [arm], shot: 'shot2' },
+  { name: 'single-shot light (legacy args.shot)', receipts: [edit('light', [lightShot], { shot: 'shot2' })], id: light, level: 'L1', auto: 30, frames: [30], paths: [intensity], shot: 'shot2' },
   { name: 'multi-frame light', receipts: [edit('light-many', [update(light, { animation: { set: keys(intensity, 60, 30) } })])], id: light, level: 'L2', auto: null, frames: [30, 60], paths: [intensity] },
   { name: 'global rename plus bone key', receipts: [edit('renamed', [update(hero, { name: '改名', animation: { set: keys(arm, 30) } })])], id: hero, level: 'L2', auto: null, frames: [30], paths: [arm] },
   { name: 'channel clear plus bone key', receipts: [edit('clear', [update(hero, { animation: { clear: [arm], set: keys(arm, 30) } })])], id: hero, level: 'L2', auto: null, frames: [30], paths: [arm] },
@@ -442,7 +444,7 @@ test('missing detail in another document does not downgrade a fully covered docu
   assert.equal(extract(['5']).get(hero)?.incomplete, true, 'unreadable receipt in the current document')
 })
 
-test('shot receipts account for indirect object and scene key writes', () => {
+test('pure bookmark shot ops only attribute to timeline without polluting object or global frame locating', () => {
   const environment = { op: 'set_environment', animation: { set: keys('environment.ambient.intensity', 30) } }
   const render = { op: 'set_render', animation: { set: keys('render.exposure_ev', 30) } }
   const direct = edit('direct', [update(hero, { animation: { set: keys(arm, 30) } }),
@@ -450,23 +452,31 @@ test('shot receipts account for indirect object and scene key writes', () => {
   for (const op of [
     { op: 'remove_shot', id: 'shot3' },
     { op: 'update_shot', id: 'shot3', frame: 72 },
-    { op: 'add_shot', frame: 72 },
+    { op: 'add_shot', frame: 72, camera_object_id: 'cam1' },
   ]) {
     const writes = (receipt: Record<string, unknown>) => evidenceFor([direct, edit('shot', [op], {}, {
       written_revision: 5, ...receipt,
     })], ['4', '5'])
-    const complete = writes({ changed_objects: [hero], changed_count: 1 })
-    const resolve = (entry: RunChange, evidence = complete) => resolveEntryLocation(entry, evidence, markers)
-    const indirect = resolve(objectEntry())
-    assert.deepEqual([indirect.level, indirect.autoFrame, indirect.frames], ['L2', null, [30]])
-    assert.equal(resolve(objectEntry(light)).level, 'L1')
-    for (const unit of ['environment', 'render']) assert.equal(resolve(unitEntry(unit)).autoFrame, null)
-    if (op.op !== 'add_shot') {
-      assert.equal(resolve(objectEntry(), writes({})).level, 'L2')
-    }
+    const pure = writes({})
+    const resolve = (entry: RunChange, evidence = pure) => resolveEntryLocation(entry, evidence, markers)
+    // Pure bookmark writes never touch objects, environment, or render: all keep L1/L3 autoFrame=30.
+    assert.deepEqual([resolve(objectEntry()).level, resolve(objectEntry()).autoFrame], ['L1', 30])
+    assert.deepEqual([resolve(objectEntry(light)).level, resolve(objectEntry(light)).autoFrame], ['L1', 30])
+    for (const unit of ['environment', 'render']) assert.equal(resolve(unitEntry(unit)).autoFrame, 30)
+    // Legacy historical receipts that still report changed_objects continue to degrade those targets safely.
+    const legacy = writes({ changed_objects: [hero], changed_count: 1 })
+    assert.deepEqual([resolve(objectEntry(), legacy).level, resolve(objectEntry(), legacy).autoFrame], ['L2', null])
+    assert.equal(resolve(objectEntry(light), legacy).level, 'L1')
     const truncated = writes({ changed_objects: [hero], changed_count: 2 })
     assert.deepEqual([resolve(objectEntry(light), truncated).level, resolve(objectEntry(light), truncated).autoFrame], ['L2', null])
   }
+  // Top-level numeric frame on edit_scene also enables L3 single-frame auto-jump for environment and render.
+  const framedGlobals = evidenceFor([edit('framed-globals', [
+    { op: 'set_environment', environment: { ambient: { intensity: 0.9 } } },
+    { op: 'set_render', render: { exposure_ev: 1.5 } },
+  ], { frame: 30 })], ['5'])
+  assert.deepEqual([resolveEntryLocation(unitEntry('environment'), framedGlobals, markers).level, resolveEntryLocation(unitEntry('environment'), framedGlobals, markers).autoFrame], ['L3', 30])
+  assert.deepEqual([resolveEntryLocation(unitEntry('render'), framedGlobals, markers).level, resolveEntryLocation(unitEntry('render'), framedGlobals, markers).autoFrame], ['L3', 30])
 })
 
 test('set_timeline does not mark sibling targets incomplete, and only_in_shot add_objects marks touchedData', () => {

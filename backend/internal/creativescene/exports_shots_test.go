@@ -107,27 +107,90 @@ func TestExportByShot(t *testing.T) {
 	send1([]string{"timeline"}, setMarkers(named(1, 0, "回头", camA), named(2, 15, "", camB), named(3, 20, "拔剑", camA)))
 	expect("shot 2 rebound", "current", "stale", "current")
 
-	// A deleted shot, or one left without a camera, is stale.
+	// A deleted shot, or one whose camera was deleted, is stale.
+	remove(t, f.a, sc.doc, []string{camA}, camA)
 	send1([]string{"timeline", placement(subject)},
-		setMarkers(named(1, 0, "回头", ""), named(2, 15, "", camB)),
+		setMarkers(named(1, 0, "回头", camA), named(2, 15, "", camB)),
 		animate(subject, op{"delete": []any{op{"path": "transform.position", "frame": 20}}}))
-	expect("shot 1 unbound, shot 3 deleted", "stale", "stale", "stale")
+	expect("shot 1 camera deleted, shot 3 deleted", "stale", "stale", "stale")
 
 	rev := readScene(t, f.a, sc.doc).Revision
 	for _, c := range []struct {
 		name  string
 		shots []any
 	}{
-		{"marker and camera mixed", []any{shotExport(markerID(2), img("clay", "u1")), shot(camA, img("clay", "u2"))}},
+		{"marker and camera mixed", []any{shotExport(markerID(2), img("clay", "u1")), shot(camB, img("clay", "u2"))}},
 		{"both on one shot", []any{map[string]any{"marker_id": markerID(2), "camera_object_id": camB, "images": []any{img("clay", "u")}}}},
+		{"marker with frame", []any{map[string]any{"marker_id": markerID(2), "frame": 15, "images": []any{img("clay", "u")}}}},
+		{"camera with null frame", []any{map[string]any{"camera_object_id": camB, "frame": nil, "images": []any{img("clay", "u")}}}},
+		{"camera with out of range frame", []any{map[string]any{"camera_object_id": camB, "frame": 100001, "images": []any{img("clay", "u")}}}},
 		{"repeated shot", []any{shotExport(markerID(2), img("clay", "u1")), shotExport(markerID(2), img("line", "u2"))}},
 		{"missing shot", []any{shotExport(markerID(3), img("clay", "u"))}},
-		{"shot without a camera", []any{shotExport(markerID(1), img("clay", "u"))}},
+		{"shot with deleted camera", []any{shotExport(markerID(1), img("clay", "u"))}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := export(t, f.a, exportPayload(sc, rev, c.shots...))
 			wantErr(t, err, creativeops.ErrValidation)
 		})
+	}
+}
+
+func TestExportByCameraAtFrameAndFreshness(t *testing.T) {
+	f := setup(t)
+	sc := newSceneCanvas(t, f.a)
+	cam, subject := objectID(1), objectID(2)
+	addObjects(t, f.a, sc.doc, camera(cam, 1), box(subject, nil, 2))
+	v := readScene(t, f.a, sc.doc)
+	mustSend(t, f.a, batch{DocumentID: sc.doc, Expected: v.expect(placement(subject)), Operations: []any{
+		animate(subject, sets(
+			keyAt("transform.position", 0, []float64{0, 0, 0}),
+			keyAt("transform.position", 25, []float64{3, 0, 0}),
+		)),
+	}})
+	rev := readScene(t, f.a, sc.doc).Revision
+
+	// Export frame 0 (legacy omit frame) and frame 25 via the same camera.
+	res0, err := export(t, f.a, exportPayload(sc, rev, shot(cam, img("clay", stage(t, f, f.a, "image")))))
+	if err != nil || len(res0.Nodes) != 1 {
+		t.Fatalf("frame 0 export = %+v, err=%v", res0, err)
+	}
+	res25, err := export(t, f.a, exportPayload(sc, rev, map[string]any{
+		"camera_object_id": cam, "frame": 25, "images": []any{img("clay", stage(t, f, f.a, "image"))},
+	}))
+	if err != nil || len(res25.Nodes) != 1 {
+		t.Fatalf("frame 25 export = %+v, err=%v", res25, err)
+	}
+	node0 := canvasNode(t, f.a, sc.canvas, res0.Nodes[0].NodeID)
+	node25 := canvasNode(t, f.a, sc.canvas, res25.Nodes[0].NodeID)
+	if !strings.Contains(node25.Title, "第 25 帧") || strings.Contains(node0.Title, "第 0 帧") {
+		t.Fatalf("titles: frame0=%q frame25=%q", node0.Title, node25.Title)
+	}
+	if b0 := basedOn(t, node0); b0["marker_id"] != nil || b0["frame"] != nil {
+		t.Fatalf("frame 0 based_on = %v", b0)
+	}
+	if b25 := basedOn(t, node25); b25["marker_id"] != nil || b25["frame"] != float64(25) {
+		t.Fatalf("frame 25 based_on = %v", b25)
+	}
+	if node0.BasedOnState != creativecanvas.BasedOnCurrent || node25.BasedOnState != creativecanvas.BasedOnCurrent {
+		t.Fatalf("initial states: frame0=%s frame25=%s", node0.BasedOnState, node25.BasedOnState)
+	}
+
+	// Mutating only frame 0 marks frame 0 stale while frame 25 stays current.
+	v = readScene(t, f.a, sc.doc)
+	mustSend(t, f.a, batch{DocumentID: sc.doc, Expected: v.expect(placement(subject)), Operations: []any{
+		animate(subject, sets(keyAt("transform.position", 0, []float64{1, 0, 0}))),
+	}})
+	if s0, s25 := canvasNode(t, f.a, sc.canvas, node0.ID).BasedOnState, canvasNode(t, f.a, sc.canvas, node25.ID).BasedOnState; s0 != creativecanvas.BasedOnStale || s25 != creativecanvas.BasedOnCurrent {
+		t.Fatalf("after frame 0 edit: frame0=%s frame25=%s, want stale/current", s0, s25)
+	}
+
+	// Mutating frame 25 marks frame 25 stale as well.
+	v = readScene(t, f.a, sc.doc)
+	mustSend(t, f.a, batch{DocumentID: sc.doc, Expected: v.expect(placement(subject)), Operations: []any{
+		animate(subject, sets(keyAt("transform.position", 25, []float64{5, 0, 0}))),
+	}})
+	if s25 := canvasNode(t, f.a, sc.canvas, node25.ID).BasedOnState; s25 != creativecanvas.BasedOnStale {
+		t.Fatalf("after frame 25 edit: frame25=%s, want stale", s25)
 	}
 }
 

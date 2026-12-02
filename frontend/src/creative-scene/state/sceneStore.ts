@@ -1,6 +1,6 @@
 import type { CoupledDraftEvent } from './undo.ts'
 import { createStore } from 'zustand/vanilla'
-import type { Scene, SceneObject } from '../api.ts'
+import type { Marker, Scene, SceneObject } from '../api.ts'
 import type { FaceEdit } from '../faceEdit/state.ts'
 import { closedWheel, modesFor, type Mode, type Wheel } from '../modes/modes.ts'
 import type { PoseMode } from '../pose/state.ts'
@@ -15,7 +15,7 @@ import { emittingArea, maxLightIntensity, sameValue, worldAreaScale } from './ap
 import { SCENE_TARGET, baseValue, channelLabel, sceneBaseValue } from '../timeline/channels.ts'
 import { MAX_TIMELINE_FRAME, channelKey, playbackCameraAt } from '../timeline/dopeSheet.ts'
 import type { PathValues } from '../timeline/evaluate.ts'
-import { forgetUnits, pruneEdits, shotTitle, withDraftValue, withoutDraftPaths } from '../timeline/keys.ts'
+import { forgetUnits, pruneEdits, withDraftValue, withoutDraftPaths } from '../timeline/keys.ts'
 
 // Editor UI state, never part of the document: what is selected, which tool
 // and panels are showing, open menus and prompts. The selection, tool,
@@ -107,16 +107,40 @@ export type Backend = { kind: 'webgpu' | 'webgl2'; compatibility: boolean }
 /** A revision from the history list, with the models its snapshot names. */
 export type Preview = { revision: string; scene: Scene; models: Record<string, SceneModel>; compare?: { runID: string; viewLock: CompareViewLock } }
 
+export type NoticeLevel = 'info' | 'warning' | 'error'
+
+const ERROR_NOTICE_PATTERN = /失败|读不出来|读不到|没有保存|没有生效|未完成|不可用|没能放进|不兼容|无法套用|已删除或未绑定|不在场景中|已失效|出错|错误/
+const WARNING_NOTICE_PATTERN = /还没有|没有摄像机|需重新绑定|先选中|请先|不能|无法|只能|已达|上限|已跳过|已清空|去掉了|已取消|已退出|已变化|正在保存|正在修改|请稍后|请重新|剪贴板里没有|剪贴板暂无|不在剪贴板|没有关键帧|没有可动画|没有可收录|没有可镜像|没有对应|没有变化|需要确认|跳变|锁定的物件|不是代码模型|没有落在|多个材质槽|把材质拖到|把指针放在|拖动具有完整/
+
+export function inferNoticeLevel(text: string): NoticeLevel {
+  if (!text) return 'info'
+  if (ERROR_NOTICE_PATTERN.test(text)) return 'error'
+  if (WARNING_NOTICE_PATTERN.test(text)) return 'warning'
+  return 'info'
+}
+
+export function noticeDurationMs(level: NoticeLevel): number {
+  if (level === 'error') return 6500
+  if (level === 'warning') return 5500
+  return 4000
+}
+
+export function noticePatch(
+  state: Pick<EditorUI, 'noticeSeq'>,
+  text: string,
+  level?: NoticeLevel,
+): Pick<EditorUI, 'notice' | 'noticeLevel' | 'noticeSeq'> {
+  if (!text) return { notice: '', noticeLevel: 'info', noticeSeq: state.noticeSeq }
+  return { notice: text, noticeLevel: level ?? inferNoticeLevel(text), noticeSeq: state.noticeSeq + 1 }
+}
+
 export type DopeMode = 'summary' | 'dopesheet'
 export type DraftBoneCheck = (object: SceneObject, bone: string) => boolean
 type LightOrigin = { type: LightType; area?: number }
 type LightType = NonNullable<SceneObject['light']>['type']
 export type DraftReviewReason = { kind: 'light-type-changed'; fromType: LightType; toType: LightType }
 export type ActiveDraftMeta = {
-  markerID: string | null
-  detachedShot?: { name: string; originalFrame: number }
   reviewItems?: Readonly<Record<string, DraftReviewReason>>
-  freeFrame?: boolean
   lightOrigins?: Readonly<Record<string, LightOrigin>>
 }
 export type DraftBucket = ActiveDraftMeta & { key: string; frame: number; unkeyed: PathValues; baseline: PathValues }
@@ -126,7 +150,6 @@ export type PendingDraftGroup = ActiveDraftMeta & {
   bucketKey: string
   frame: number
   entries: PendingDraftEntry[]
-  markerName?: string
 }
 
 export type EditorUI = {
@@ -164,6 +187,8 @@ export type EditorUI = {
   modal: string | null
   boxing: boolean
   notice: string
+  noticeLevel: NoticeLevel
+  noticeSeq: number
   device: DevicePreference
   guessed: Device | null
   ortho: boolean
@@ -200,10 +225,11 @@ export type EditorUI = {
   wheel: Wheel
   /** The timeline's current frame: the viewport shows the scene evaluated there. */
   frame: number
+  /** The active shot bookmark focused by the ruler popover, toolbar, and output panel. */
+  activeMarkerID: string | null
   playing: boolean
   loop: boolean
   followShotCamera: boolean
-  linkShotKeys: boolean
   dopeMode: DopeMode
   mutedChannels: ReadonlySet<string>
   activeDraftMeta: ActiveDraftMeta
@@ -213,9 +239,9 @@ export type EditorUI = {
   /** 自动关键帧: a change to a keyed property writes a key at the current frame. Kept per browser, off by default. */
   autoKey: boolean
   /**
-   * 首次插帧的基线 (Epic design): the value a property had before it was first
-   * changed here without a channel, by object and path, for the first key to
-   * keep in the other shots.
+   * 首次插帧的基线: the value a property had before it was first changed here
+   * without a channel, by object and path, restored to the base when the first
+   * keyframe is recorded.
    */
   baseline: PathValues
 }
@@ -249,25 +275,34 @@ export const atFrame = (frame: number): Pick<EditorUI, 'frame' | 'unkeyed' | 'ba
 type DraftValues = Pick<EditorUI, 'unkeyed' | 'baseline' | 'activeDraftMeta' | 'stashedDrafts'>
 export type DraftState = DraftValues & Pick<EditorUI, 'frame' | 'playing'>
 
-const emptyDraftMeta: ActiveDraftMeta = { markerID: null }
+const emptyDraftMeta: ActiveDraftMeta = {}
 const intensityPath = 'light.intensity'
-// A detached draft keeps its original bucket identity when it becomes active.
-const detachedKey = Symbol('detached draft key')
-type DetachedShot = NonNullable<ActiveDraftMeta['detachedShot']> & { [detachedKey]?: string }
 
-export const draftBucketKey = (frame: number, markerID: string | null): string =>
-  markerID ? `shot:${markerID}` : `frame:${frame}`
+export const draftBucketKey = (frame: number): string => `frame:${frame}`
 
-export function activeBucketKey(frame: number, { markerID, detachedShot }: ActiveDraftMeta): string {
-  if (detachedShot) {
-    return (detachedShot as DetachedShot)[detachedKey] ?? `detached:${detachedShot.name}@${detachedShot.originalFrame}`
-  }
-  return draftBucketKey(frame, markerID)
+export function activeBucketKey(frame: number): string {
+  return draftBucketKey(frame)
 }
 
-function withDetachedKey(shot: NonNullable<ActiveDraftMeta['detachedShot']>, key: string): DetachedShot {
-  if ((shot as DetachedShot)[detachedKey] === key) return shot
-  return Object.defineProperty({ ...shot }, detachedKey, { value: key })
+export function resolveActiveMarkerID(
+  markers: readonly Marker[],
+  frame: number,
+  activeMarkerID: string | null,
+  activeCamera?: string | null,
+): string | null {
+  const atCurrent = markers.filter((m) => m.frame === frame)
+  if (!atCurrent.length) return null
+  const current = activeMarkerID ? atCurrent.find((m) => m.id === activeMarkerID) : undefined
+  if (current) {
+    if (!activeCamera || current.camera_object_id === activeCamera) return current.id
+    const byCamera = atCurrent.find((m) => m.camera_object_id === activeCamera)
+    return byCamera ? byCamera.id : current.id
+  }
+  if (activeCamera) {
+    const byCamera = atCurrent.find((m) => m.camera_object_id === activeCamera)
+    if (byCamera) return byCamera.id
+  }
+  return atCurrent[0].id
 }
 
 export function hasPathValues(values: PathValues): boolean {
@@ -286,11 +321,8 @@ function retainEntries<T>(record: Readonly<Record<string, T>> | undefined, keep:
   return kept.length === 0 ? undefined : kept.length === entries.length ? record : Object.fromEntries(kept)
 }
 
-function draftMetaOf({ markerID, freeFrame, detachedShot, reviewItems, lightOrigins }: ActiveDraftMeta): ActiveDraftMeta {
+function draftMetaOf({ reviewItems, lightOrigins }: ActiveDraftMeta): ActiveDraftMeta {
   return {
-    markerID,
-    ...(freeFrame ? { freeFrame } : {}),
-    ...(detachedShot ? { detachedShot } : {}),
     ...(reviewItems ? { reviewItems } : {}),
     ...(lightOrigins ? { lightOrigins } : {}),
   }
@@ -304,7 +336,7 @@ function cleanMeta(meta: ActiveDraftMeta, unkeyed: PathValues, baseline: PathVal
   })
   const lightOrigins = retainEntries(meta.lightOrigins, (id) =>
     unkeyed[id]?.[intensityPath] !== undefined || baseline[id]?.[intensityPath] !== undefined)
-  return draftMetaOf({ ...meta, reviewItems, lightOrigins })
+  return draftMetaOf({ reviewItems, lightOrigins })
 }
 
 function lightOrigin(scene: Scene, id: string): LightOrigin | undefined {
@@ -332,13 +364,10 @@ function normalizeDraftIntensity(
 }
 
 export function stampActiveDraftMeta(
-  scene: Scene | undefined, frame: number, unkeyed: PathValues, baseline: PathValues,
+  scene: Scene | undefined, unkeyed: PathValues, baseline: PathValues,
   prevMeta: ActiveDraftMeta, freshLightIDs?: ReadonlySet<string>,
 ): ActiveDraftMeta {
   if (!hasPathValues(unkeyed) && !hasPathValues(baseline)) return emptyDraftMeta
-  const owner = prevMeta.markerID || prevMeta.detachedShot || prevMeta.freeFrame
-    ? prevMeta : { markerID: scene?.timeline.markers.find((m) => m.frame === frame)?.id ?? null }
-  const freeFrame = owner.freeFrame || (!owner.markerID && !owner.detachedShot) || undefined
   let lightOrigins = prevMeta.lightOrigins
   let reviewItems = prevMeta.reviewItems
   for (const id of intensityIDs(unkeyed, baseline)) {
@@ -350,13 +379,12 @@ export function stampActiveDraftMeta(
     const key = channelKey(id, intensityPath)
     if (fresh) reviewItems = retainEntries(reviewItems, (path) => path !== key)
   }
-  const meta = cleanMeta({ ...owner, freeFrame, lightOrigins, reviewItems }, unkeyed, baseline)
+  const meta = cleanMeta({ lightOrigins, reviewItems }, unkeyed, baseline)
   return sameDraftMeta(meta, prevMeta) ? prevMeta : meta
 }
 
 function sameDraftMeta(a: ActiveDraftMeta, b: ActiveDraftMeta): boolean {
-  return a.markerID === b.markerID && a.freeFrame === b.freeFrame && a.detachedShot === b.detachedShot &&
-    a.lightOrigins === b.lightOrigins && a.reviewItems === b.reviewItems
+  return a.lightOrigins === b.lightOrigins && a.reviewItems === b.reviewItems
 }
 
 function withStashedBucket(stashed: StashedDrafts, key: string, bucket?: DraftBucket): StashedDrafts {
@@ -368,7 +396,7 @@ function withStashedBucket(stashed: StashedDrafts, key: string, bucket?: DraftBu
 
 function activeBucket(state: DraftState): DraftBucket {
   const { activeDraftMeta: meta, frame, unkeyed, baseline } = state
-  return { ...meta, key: activeBucketKey(frame, meta), frame, unkeyed, baseline }
+  return { ...meta, key: activeBucketKey(frame), frame, unkeyed, baseline }
 }
 
 function stashActive(state: DraftState): StashedDrafts {
@@ -385,23 +413,18 @@ export function draftsAfterFrameEdit(current: DraftState, edited: DraftState): D
   }
   const stash = stashActive(edited)
   const stashedDrafts = hasPathValues(current.unkeyed) || hasPathValues(current.baseline)
-    ? withStashedBucket(stash, activeBucketKey(current.frame, current.activeDraftMeta))
+    ? withStashedBucket(stash, activeBucketKey(current.frame))
     : stash
   return { unkeyed: current.unkeyed, baseline: current.baseline, activeDraftMeta: current.activeDraftMeta, stashedDrafts }
 }
 
-function restoreAt(frame: number, stashedDrafts: StashedDrafts, scene?: Scene, bucketKey?: string): Partial<EditorUI> {
-  const marker = scene?.timeline.markers.find((m) => m.frame === frame)
-  const buckets = Object.values(stashedDrafts).filter((bucket) => bucket.frame === frame)
-  const bucket = bucketKey !== undefined ? buckets.find((candidate) => candidate.key === bucketKey) : (marker && buckets.find((candidate) => candidate.markerID === marker.id))
-    ?? buckets.find((candidate) => candidate.markerID)
-    ?? buckets.find((candidate) => candidate.key === draftBucketKey(frame, null))
-    ?? buckets.find((candidate) => candidate.detachedShot)
+function restoreAt(frame: number, stashedDrafts: StashedDrafts): Partial<EditorUI> {
+  const key = draftBucketKey(frame)
+  const bucket = stashedDrafts[key]
   if (!bucket) return { ...atFrame(frame), activeDraftMeta: emptyDraftMeta, stashedDrafts }
-  const { key, frame: _, unkeyed, baseline, ...meta } = bucket
-  if (meta.detachedShot) meta.detachedShot = withDetachedKey(meta.detachedShot, key)
+  const { unkeyed, baseline } = bucket
   return {
-    frame, unkeyed, baseline, activeDraftMeta: meta,
+    frame, unkeyed, baseline, activeDraftMeta: draftMetaOf(bucket),
     stashedDrafts: withStashedBucket(stashedDrafts, key),
   }
 }
@@ -409,21 +432,25 @@ function restoreAt(frame: number, stashedDrafts: StashedDrafts, scene?: Scene, b
 const clampedFrame = (frame: number) => Math.max(0, Math.min(MAX_TIMELINE_FRAME, Math.round(frame)))
 const cameraPatch = (camera?: string | null) => camera ? { cameraView: camera, lastCamera: camera } : {}
 
-export function navigateFrame(state: EditorUI, targetFrame: number, options?: { scene?: Scene; camera?: string | null; bucketKey?: string }): Partial<EditorUI> | null {
+export function navigateFrame(
+  state: EditorUI,
+  targetFrame: number,
+  options?: { scene?: Scene; camera?: string | null; activeMarkerID?: string | null },
+): Partial<EditorUI> | null {
   if (state.preview || Number.isNaN(targetFrame)) return null
   const frame = clampedFrame(targetFrame)
   const camera = cameraPatch(options?.camera)
-  const bucketKey = options?.bucketKey
-  if (bucketKey && state.stashedDrafts[bucketKey]?.frame === frame) {
-    return { ...restoreAt(frame, state.playing ? state.stashedDrafts : stashActive(state), options?.scene, bucketKey), playing: false, ...camera }
-  }
-  if (state.playing) return { ...stopPlaybackState(state, options?.scene, frame), ...camera }
-  if (frame !== state.frame) return { ...restoreAt(frame, stashActive(state), options?.scene), ...camera }
+  const nextMarker = options?.activeMarkerID !== undefined
+    ? options.activeMarkerID
+    : options?.scene ? resolveActiveMarkerID(options.scene.timeline.markers, frame, state.activeMarkerID, options.camera ?? state.cameraView) : state.activeMarkerID
+  const markerPatch = nextMarker !== state.activeMarkerID ? { activeMarkerID: nextMarker } : {}
+  if (state.playing) return { ...stopPlaybackState(state, options?.scene, frame), ...camera, ...markerPatch }
+  if (frame !== state.frame) return { ...restoreAt(frame, stashActive(state)), ...camera, ...markerPatch }
   if (!hasPathValues(state.unkeyed) && !hasPathValues(state.baseline) &&
-      Object.values(state.stashedDrafts).some((bucket) => bucket.frame === frame)) {
-    return { ...restoreAt(frame, state.stashedDrafts, options?.scene), ...camera }
+      state.stashedDrafts[draftBucketKey(frame)]) {
+    return { ...restoreAt(frame, state.stashedDrafts), ...camera, ...markerPatch }
   }
-  return options?.camera ? camera : null
+  return options?.camera || 'activeMarkerID' in markerPatch ? { ...camera, ...markerPatch } : null
 }
 
 export function frameNavigation(state: EditorUI, frame: number, camera?: string | null, scene?: Scene): Partial<EditorUI> | null {
@@ -434,13 +461,22 @@ export function startPlaybackState(state: EditorUI, scene: Scene, range: { start
   if (state.playing || state.preview || state.modal || state.pickFocus || state.exporting) return null
   const { start, end } = range
   const frame = clampedFrame(state.frame < start || state.frame > end || (!state.loop && state.frame === end) ? start : state.frame)
-  const camera = state.followShotCamera ? playbackCameraAt(scene.timeline.markers, scene.objects, null, frame) : null
-  return { ...atFrame(frame), playing: true, activeDraftMeta: emptyDraftMeta, stashedDrafts: stashActive(state), ...cameraPatch(camera) }
+  const camera = state.followShotCamera ? playbackCameraAt(scene.timeline.markers, scene.objects, null, frame, state.cameraView) : null
+  const nextMarker = resolveActiveMarkerID(scene.timeline.markers, frame, state.activeMarkerID, camera ?? state.cameraView)
+  const markerPatch = nextMarker !== state.activeMarkerID ? { activeMarkerID: nextMarker } : {}
+  return { ...atFrame(frame), playing: true, activeDraftMeta: emptyDraftMeta, stashedDrafts: stashActive(state), ...cameraPatch(camera), ...markerPatch }
 }
 
 export function stopPlaybackState(state: EditorUI, scene?: Scene, at = state.frame): Partial<EditorUI> {
   const frame = clampedFrame(Number.isNaN(at) ? state.frame : at)
-  if (state.playing) return { ...restoreAt(frame, state.stashedDrafts, scene), playing: false }
+  if (state.playing) {
+    const nextMarker = scene ? resolveActiveMarkerID(scene.timeline.markers, frame, state.activeMarkerID, state.cameraView) : state.activeMarkerID
+    return {
+      ...restoreAt(frame, state.stashedDrafts),
+      playing: false,
+      ...(nextMarker !== state.activeMarkerID ? { activeMarkerID: nextMarker } : {}),
+    }
+  }
   return navigateFrame(state, frame, { scene }) ?? {}
 }
 
@@ -479,31 +515,10 @@ export function reconcileDrafts(
   prevScene: Scene | undefined, nextScene: Scene, state: DraftState, options?: { movedUnits?: readonly string[]; canKeyBone?: DraftBoneCheck },
 ): { patch: Partial<EditorUI> | null; notices: string[] } {
   const patch: Partial<EditorUI> = {}
-  const notices: string[] = []
-  const markers = nextScene.timeline.markers
 
   const reconcileBucket = (bucket: DraftBucket, active: boolean): DraftBucket => {
-    let { unkeyed, baseline, frame, markerID, freeFrame, detachedShot, key, lightOrigins, reviewItems } = bucket
-    if (markerID) {
-      const marker = markers.find((m) => m.id === markerID)
-      if (marker) {
-        if (active && hasPathValues(unkeyed) && marker.frame !== frame) {
-          notices.push(`「${shotTitle(markers, marker.id)}」已移至第 ${marker.frame} 帧，未记录修改已跟随`)
-        }
-        frame = marker.frame
-      } else {
-        const name = shotTitle(prevScene?.timeline.markers ?? [], markerID) || '分镜'
-        if (hasPathValues(unkeyed)) {
-          key = detachedBucketKey(markerID, frame)
-          detachedShot = withDetachedKey({ name, originalFrame: frame }, key)
-          notices.push(`原分镜「${name}」已删除，第 ${frame} 帧的未记录修改已保留待确认`)
-        } else {
-          key = draftBucketKey(frame, null)
-          freeFrame = true
-        }
-        markerID = null
-      }
-    }
+    let { unkeyed, baseline, lightOrigins, reviewItems } = bucket
+    const { frame, key } = bucket
 
     if (!active && prevScene && prevScene !== nextScene) {
       for (const [id, paths] of Object.entries(changedDraftBaselines(prevScene, nextScene, baseline))) {
@@ -531,13 +546,12 @@ export function reconcileDrafts(
         if (nextValue !== prior) baseline = withDraftValue(baseline, id, intensityPath, nextValue)
       }
     }
-    const pruned = pruneEdits(nextScene, unkeyed, baseline, !!detachedShot, options?.canKeyBone)
+    const pruned = pruneEdits(nextScene, unkeyed, baseline, options?.canKeyBone)
     unkeyed = pruned.unkeyed
     baseline = pruned.baseline
     if (options?.movedUnits?.length) baseline = forgetUnits(baseline, options.movedUnits)
-    const meta = cleanMeta({ markerID, freeFrame, detachedShot, lightOrigins, reviewItems }, unkeyed, baseline)
-    if (unkeyed === bucket.unkeyed && baseline === bucket.baseline && frame === bucket.frame &&
-        key === bucket.key && sameDraftMeta(meta, bucket)) return bucket
+    const meta = cleanMeta({ lightOrigins, reviewItems }, unkeyed, baseline)
+    if (unkeyed === bucket.unkeyed && baseline === bucket.baseline && sameDraftMeta(meta, bucket)) return bucket
     return { ...meta, key, frame, unkeyed, baseline }
   }
 
@@ -545,25 +559,19 @@ export function reconcileDrafts(
   for (const [key, bucket] of Object.entries(state.stashedDrafts)) {
     const next = reconcileBucket(bucket, false)
     const hasDraft = hasPathValues(next.unkeyed) || hasPathValues(next.baseline)
-    if (!hasDraft || next.key !== key) stashed = withStashedBucket(stashed, key)
-    if (hasDraft) stashed = withStashedBucket(stashed, next.key, next)
+    if (!hasDraft) stashed = withStashedBucket(stashed, key)
+    else if (next !== bucket) stashed = withStashedBucket(stashed, key, next)
   }
   if (!state.playing) {
     const bucket = activeBucket(state)
-    const { unkeyed, baseline, frame, key, ...meta } = reconcileBucket(bucket, true)
-    if (frame !== state.frame && (hasPathValues(unkeyed) || hasPathValues(baseline))) {
-      stashed = withStashedBucket(stashed, key, { ...meta, unkeyed, baseline, frame, key })
-      patch.unkeyed = {}
-      patch.baseline = {}
-      patch.activeDraftMeta = emptyDraftMeta
-    } else {
-      if (unkeyed !== state.unkeyed) patch.unkeyed = unkeyed
-      if (baseline !== state.baseline) patch.baseline = baseline
-      if (!sameDraftMeta(meta, state.activeDraftMeta)) patch.activeDraftMeta = meta
-    }
+    const { unkeyed, baseline, ...rest } = reconcileBucket(bucket, true)
+    const meta = draftMetaOf(rest)
+    if (unkeyed !== state.unkeyed) patch.unkeyed = unkeyed
+    if (baseline !== state.baseline) patch.baseline = baseline
+    if (!sameDraftMeta(meta, state.activeDraftMeta)) patch.activeDraftMeta = meta
   }
   if (stashed !== state.stashedDrafts) patch.stashedDrafts = stashed
-  return { patch: Object.keys(patch).length ? patch : null, notices }
+  return { patch: Object.keys(patch).length ? patch : null, notices: [] }
 }
 
 export function collectPendingDrafts(
@@ -581,28 +589,23 @@ export function collectPendingDrafts(
         entries.push({ id, path, label: `${target}的${channelLabel(path)}`, value, ...(review ? { review } : {}) })
       }
     }
-    if (entries.length) groups.push({
-      ...draftMetaOf(meta), bucketKey, frame, entries,
-      ...(meta.markerID ? { markerName: shotTitle(scene.timeline.markers, meta.markerID) } : {}),
-    })
+    if (entries.length) groups.push({ ...draftMetaOf(meta), bucketKey, frame, entries })
   }
-  if (!state.playing) collect(state.frame, activeBucketKey(state.frame, state.activeDraftMeta), state.activeDraftMeta, state.unkeyed)
+  if (!state.playing) collect(state.frame, activeBucketKey(state.frame), state.activeDraftMeta, state.unkeyed)
   for (const [key, bucket] of Object.entries(state.stashedDrafts)) collect(bucket.frame, key, bucket, bucket.unkeyed)
   return groups.sort((a, b) => a.frame - b.frame || a.bucketKey.localeCompare(b.bucketKey))
 }
 
 const lightTypeLabels: Record<LightType, string> = { area: '面光', directional: '平行光', point: '点光', spot: '聚光' }
 
-export function formatPendingDraftLines(groups: readonly PendingDraftGroup[], scene: Scene, currentFrame: number): string[] {
+export function formatPendingDraftLines(groups: readonly PendingDraftGroup[], _scene: Scene, currentFrame: number): string[] {
   return groups.flatMap((group) => {
-    const name = group.markerID && shotTitle(scene.timeline.markers, group.markerID)
-    const location = name ? `「${name}」第 ${group.frame} 帧` : `第 ${group.frame} 帧`
+    const location = `第 ${group.frame} 帧`
     return group.entries.map(({ label, review }) => {
-      const reasons: string[] = []
-      if (group.detachedShot) reasons.push(`原分镜「${group.detachedShot.name}」已删除（第 ${group.detachedShot.originalFrame} 帧）`)
-      if (review) reasons.push(`灯型已从${lightTypeLabels[review.fromType]}改为${lightTypeLabels[review.toType]}，强度待确认`)
-      const detail = reasons.length ? `（${reasons.join('，')}）` : ''
-      const showFrame = groups.length > 1 || group.frame !== currentFrame || reasons.length > 0
+      const detail = review
+        ? `（灯型已从${lightTypeLabels[review.fromType]}改为${lightTypeLabels[review.toType]}，强度待确认）`
+        : ''
+      const showFrame = groups.length > 1 || group.frame !== currentFrame || !!review
       return showFrame ? `${location} · ${label}${detail}` : label
     })
   })
@@ -612,7 +615,7 @@ export function removeDraftPaths(
   state: DraftState, bucketKey: string, pathsByID: Readonly<Record<string, readonly string[]>>,
 ): Partial<EditorUI> {
   const stashed = state.stashedDrafts[bucketKey]
-  const active = !stashed && !state.playing && activeBucketKey(state.frame, state.activeDraftMeta) === bucketKey
+  const active = !stashed && !state.playing && activeBucketKey(state.frame) === bucketKey
   const bucket = stashed ?? (active ? activeBucket(state) : undefined)
   if (!bucket) return {}
   let { unkeyed, baseline } = bucket
@@ -631,18 +634,10 @@ export function removeDraftPaths(
 export function restoreDraftEntries(
   state: DraftState, group: PendingDraftGroup, entries: readonly PendingDraftEntry[] = group.entries, scene?: Scene, canKeyBone?: DraftBoneCheck,
 ): Partial<EditorUI> {
-  if (scene && group.markerID) {
-    const marker = scene.timeline.markers.find((shot) => shot.id === group.markerID)
-    if (marker) group = { ...group, frame: marker.frame }
-    else {
-      const detachedShot = { name: group.markerName || '分镜', originalFrame: group.frame }
-      group = { ...group, bucketKey: detachedBucketKey(group.markerID, group.frame), detachedShot, markerID: null }
-    }
-  }
-  const stashed = state.stashedDrafts[group.bucketKey]
+  const key = draftBucketKey(group.frame)
+  const stashed = state.stashedDrafts[key]
   const hasActive = hasPathValues(state.unkeyed) || hasPathValues(state.baseline)
-  const active = !stashed && !state.playing && state.frame === group.frame &&
-    (!hasActive || activeBucketKey(state.frame, state.activeDraftMeta) === group.bucketKey)
+  const active = !stashed && !state.playing && state.frame === group.frame
   const meta: ActiveDraftMeta = stashed ?? (active && hasActive ? state.activeDraftMeta : group)
   const baseline = stashed?.baseline ?? (active ? state.baseline : {})
   const previous = stashed?.unkeyed ?? (active ? state.unkeyed : {})
@@ -651,7 +646,7 @@ export function restoreDraftEntries(
   for (const entry of entries) {
     const { id, path } = entry
     if (entry.value === undefined || unkeyed[id]?.[path] !== undefined) continue
-    if (scene && !pruneEdits(scene, { [id]: { [path]: entry.value } }, {}, !!meta.detachedShot, canKeyBone).unkeyed[id]) continue
+    if (scene && !pruneEdits(scene, { [id]: { [path]: entry.value } }, {}, canKeyBone).unkeyed[id]) continue
     let value: unknown = entry.value
     let review = entry.review
     if (path === intensityPath) {
@@ -663,15 +658,14 @@ export function restoreDraftEntries(
       if (reconciled.origin) lightOrigins = { ...lightOrigins, [id]: reconciled.origin }
     }
     unkeyed = withDraftValue(unkeyed, id, path, value)
-    const key = channelKey(id, path)
-    if (review) reviewItems = { ...reviewItems, [key]: review }
+    const reviewKey = channelKey(id, path)
+    if (review) reviewItems = { ...reviewItems, [reviewKey]: review }
   }
   if (unkeyed === previous) return {}
-  const detachedShot = meta.detachedShot && withDetachedKey(meta.detachedShot, group.bucketKey)
-  const activeDraftMeta = draftMetaOf({ ...meta, freeFrame: meta.freeFrame || (!meta.markerID && !detachedShot) || undefined, detachedShot, reviewItems, lightOrigins })
+  const activeDraftMeta = draftMetaOf({ reviewItems, lightOrigins })
   if (active) return { unkeyed, activeDraftMeta }
-  const bucket = { ...activeDraftMeta, key: group.bucketKey, frame: stashed?.frame ?? group.frame, unkeyed, baseline }
-  return { stashedDrafts: withStashedBucket(state.stashedDrafts, group.bucketKey, bucket) }
+  const bucket = { ...activeDraftMeta, key, frame: stashed?.frame ?? group.frame, unkeyed, baseline }
+  return { stashedDrafts: withStashedBucket(state.stashedDrafts, key, bucket) }
 }
 
 export function discardDrafts(state: DraftValues & Partial<Pick<EditorUI, 'frame' | 'playing'>>, bucketKey?: string): Partial<EditorUI> {
@@ -693,8 +687,8 @@ export function discardDrafts(state: DraftValues & Partial<Pick<EditorUI, 'frame
   }
   const stashedBucket = state.stashedDrafts[bucketKey]
   if (stashedBucket) return { stashedDrafts: withStashedBucket(state.stashedDrafts, bucketKey, clearBucketUnkeyed(stashedBucket)) }
-  const { activeDraftMeta: meta, frame = meta.detachedShot?.originalFrame } = state
-  const key = frame !== undefined || meta.markerID ? activeBucketKey(frame ?? 0, meta) : null
+  const { activeDraftMeta: meta, frame } = state
+  const key = frame !== undefined ? activeBucketKey(frame) : null
   if (!state.playing && (bucketKey === key || (key === null && /^frame:\d+$/.test(bucketKey))) && hasPathValues(state.unkeyed)) {
     const activeMeta = hasPathValues(state.baseline)
       ? cleanMeta(meta, {}, state.baseline)
@@ -768,22 +762,14 @@ export function diffDraftDeltas(before: DraftState, after: DraftState, includeBa
   return deltas
 }
 
-function detachedBucketKey(markerID: string, frame: number): string {
-  return `detached:${markerID}@${frame}`
-}
-
-function findDetachedBucket(stashed: StashedDrafts, markerID: string): DraftBucket | undefined {
-  return Object.values(stashed).find((bucket) => bucket.detachedShot && bucket.key === detachedBucketKey(markerID, bucket.frame))
-}
-
 export function applyDraftDeltas(
   state: DraftState, deltas: readonly DraftPathDelta[], direction: 'undo' | 'redo', scene?: Scene, canKeyBone?: DraftBoneCheck, stayAtFrame = false,
 ): Partial<EditorUI> {
   let stashed = draftBuckets(state)
   let target: { key: string; frame: number } | undefined
-  const activeKey = activeBucketKey(state.frame, state.activeDraftMeta)
+  const activeKey = activeBucketKey(state.frame)
   for (const delta of deltas) {
-    const { id, path, bucketKey } = delta
+    const { id, path } = delta
     const rawValue = direction === 'undo' ? delta.before : delta.after
     const rawExpected = direction === 'undo' ? delta.after : delta.before
     const source = (direction === 'undo' ? delta.beforeMeta : delta.afterMeta) ?? delta.meta
@@ -797,15 +783,12 @@ export function applyDraftDeltas(
     const expected = path === intensityPath
       ? normalizeDraftIntensity(rawExpected, targetMeta.lightOrigins?.[id], nextLight).value
       : rawExpected
-    const marker = scene?.timeline.markers.find((m) => m.id === source.markerID)
-    const detached = source.markerID && !marker && findDetachedBucket(stashed, source.markerID)
-    const key = detached ? detached.key : bucketKey
+    const key = draftBucketKey(delta.frame)
     const bucket = stashed[key]
     const meta = bucket ?? source
-    const frame = marker?.frame ?? bucket?.frame ?? delta.frame
+    const frame = bucket?.frame ?? delta.frame
     if (value !== undefined && scene) {
-      if (meta.markerID && !marker) continue
-      if (pruneEdits(scene, { [id]: { [path]: value } }, {}, !!meta.detachedShot, canKeyBone).unkeyed[id]?.[path] === undefined) continue
+      if (pruneEdits(scene, { [id]: { [path]: value } }, {}, canKeyBone).unkeyed[id]?.[path] === undefined) continue
     }
     if (!sameValue(bucket?.unkeyed[id]?.[path], expected)) continue
     let baseline = bucket?.baseline ?? {}
@@ -818,19 +801,19 @@ export function applyDraftDeltas(
     }
     let unkeyed = bucket?.unkeyed ?? {}
     unkeyed = value === undefined ? withoutDraftPaths(unkeyed, id, [path]) : withDraftValue(unkeyed, id, path, value)
-    let reviewItems = retainEntries(meta.reviewItems, (key) => key !== reviewKey)
+    let reviewItems = retainEntries(meta.reviewItems, (reviewItemKey) => reviewItemKey !== reviewKey)
     if (value !== undefined && normalized.review) reviewItems = { ...reviewItems, [reviewKey]: normalized.review }
     const lightOrigins = value !== undefined && normalized.origin
       ? { ...meta.lightOrigins, [id]: normalized.origin } : meta.lightOrigins
-    const nextMeta = cleanMeta({ ...meta, reviewItems, lightOrigins }, unkeyed, baseline)
+    const nextMeta = cleanMeta({ reviewItems, lightOrigins }, unkeyed, baseline)
     stashed = withStashedBucket(stashed, key, hasPathValues(unkeyed) || hasPathValues(baseline)
       ? { ...nextMeta, key, frame, unkeyed, baseline } : undefined)
     if (!target || key === activeKey) target = { key, frame }
   }
   if (!target) return {}
   if (stayAtFrame && state.playing) return { stashedDrafts: stashed }
-  return stayAtFrame ? restoreAt(state.frame, stashed, scene, activeKey)
-    : { ...restoreAt(target.frame, stashed, scene, target.key), playing: false }
+  return stayAtFrame ? restoreAt(state.frame, stashed)
+    : { ...restoreAt(target.frame, stashed), playing: false }
 }
 
 export function pushDraftHistory(
@@ -854,11 +837,7 @@ export function evictedCoupledIDs(before: DraftHistory, after: DraftHistory): st
 export function pruneDraftHistoryPaths(history: DraftHistory, bucketKey: string, pathsByID: Readonly<Record<string, readonly string[]>>, throughOrder = Infinity): DraftHistory {
   const prune = (steps: DraftHistoryStep[]) => steps.flatMap((step) => {
     if (step.order > throughOrder) return [step]
-    const deltas = step.deltas.filter(({ bucketKey: key, id, path }) => {
-      // A formerly bound shot can be confirmed as a detached free-frame recording.
-      const sameBucket = key === bucketKey || (key.startsWith('shot:') && bucketKey.startsWith(`detached:${key.slice(5)}@`))
-      return !sameBucket || !pathsByID[id]?.includes(path)
-    })
+    const deltas = step.deltas.filter(({ bucketKey: key, id, path }) => key !== bucketKey || !pathsByID[id]?.includes(path))
     return deltas.length ? [{ ...step, deltas }] : []
   })
   return { ...history, undo: prune(history.undo), redo: prune(history.redo) }
@@ -875,7 +854,6 @@ type PrunedBucket = { bucket: DraftBucket; intents: Set<string> }
 /** Remembers only the paths an optimistic projection removed. */
 export class OptimisticDraftPrunes {
   private pruned: PrunedBucket[] = []
-  private detached = new Map<string, Set<string>>()
   private readonly canKeyBone?: DraftBoneCheck
 
   constructor(canKeyBone?: DraftBoneCheck) {
@@ -887,15 +865,10 @@ export class OptimisticDraftPrunes {
       record.intents.delete(id)
       return record.intents.size > 0
     })
-    for (const [shot, intents] of this.detached) {
-      intents.delete(id)
-      if (!intents.size) this.detached.delete(shot)
-    }
   }
 
   clear() {
     this.pruned = []
-    this.detached.clear()
   }
 
   forgetEdited(deltas: readonly DraftPathDelta[]) {
@@ -914,10 +887,7 @@ export class OptimisticDraftPrunes {
     if (!ids.length) return
     const next = draftBuckets(after)
     for (const old of Object.values(draftBuckets(before))) {
-      const detached = old.markerID && !scene.timeline.markers.some((m) => m.id === old.markerID)
-        ? next[detachedBucketKey(old.markerID, old.frame)] : undefined
-      if (detached && old.markerID) this.detached.set(old.markerID, new Set(ids))
-      const remaining = detached ?? next[old.key]
+      const remaining = next[old.key]
       const removed = (from: PathValues, to: PathValues = {}): PathValues => {
         let values: PathValues = {}
         for (const [id, paths] of Object.entries(from)) {
@@ -928,7 +898,7 @@ export class OptimisticDraftPrunes {
         return values
       }
       // Recover structural pruning only. A stale baseline from a base-value edit stays invalid.
-      const legal = pruneEdits(scene, old.unkeyed, old.baseline, !!(old.detachedShot || detached), this.canKeyBone)
+      const legal = pruneEdits(scene, old.unkeyed, old.baseline, this.canKeyBone)
       const unkeyed = removed(removed(old.unkeyed, legal.unkeyed), remaining?.unkeyed)
       const baseline = removed(removed(old.baseline, legal.baseline), remaining?.baseline)
       if (hasPathValues(unkeyed) || hasPathValues(baseline)) {
@@ -938,10 +908,9 @@ export class OptimisticDraftPrunes {
   }
 
   restore(state: DraftState, scene: Scene, queued: ReadonlySet<string>): Partial<EditorUI> {
-    if (!this.pruned.length && !this.detached.size) return {}
+    if (!this.pruned.length) return {}
     const stashedBefore = draftBuckets(state)
     let stashed = stashedBefore
-    let activeKey = activeBucketKey(state.frame, state.activeDraftMeta)
     const failed = (ids: Set<string>) => [...ids].some((id) => !queued.has(id))
     const pending = (ids: Set<string>) => [...ids].some((id) => queued.has(id))
     const merge = (bucket: DraftBucket) => {
@@ -969,25 +938,10 @@ export class OptimisticDraftPrunes {
         stashed = withStashedBucket(stashed, bucket.key, { ...meta, key: bucket.key, frame: bucket.frame, unkeyed, baseline })
       }
     }
-    for (const [markerID, ids] of this.detached) {
-      if (!failed(ids)) continue
-      const marker = scene.timeline.markers.find((shot) => shot.id === markerID)
-      const bucket = findDetachedBucket(stashed, markerID)
-      if (marker || !pending(ids)) this.detached.delete(markerID)
-      if (!marker || !bucket) continue
-      const key = draftBucketKey(marker.frame, markerID)
-      stashed = withStashedBucket(stashed, bucket.key)
-      merge({ ...bucket, key, frame: marker.frame, markerID, detachedShot: undefined })
-      if (activeKey === bucket.key && marker.frame === state.frame) activeKey = key
-    }
     this.pruned = this.pruned.filter(({ bucket, intents }) => {
       if (!failed(intents)) return true
-      const marker = scene.timeline.markers.find((shot) => shot.id === bucket.markerID)
-      if (!marker && bucket.markerID) return pending(intents)
-      const legal = pruneEdits(scene, bucket.unkeyed, bucket.baseline, !!bucket.detachedShot, this.canKeyBone)
-      const frame = marker?.frame ?? bucket.frame
-      if (!stashed[activeKey] && frame === state.frame) activeKey = bucket.key
-      merge({ ...bucket, ...legal, frame })
+      const legal = pruneEdits(scene, bucket.unkeyed, bucket.baseline, this.canKeyBone)
+      merge({ ...bucket, ...legal })
       for (const [id, paths] of Object.entries(legal.unkeyed)) {
         bucket.unkeyed = withoutDraftPaths(bucket.unkeyed, id, Object.keys(paths))
       }
@@ -998,7 +952,7 @@ export class OptimisticDraftPrunes {
     })
     if (stashed === stashedBefore) return {}
     if (state.playing) return { stashedDrafts: stashed }
-    return restoreAt(state.frame, stashed, scene, activeKey)
+    return restoreAt(state.frame, stashed)
   }
 }
 
@@ -1046,6 +1000,8 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     modal: null,
     boxing: false,
     notice: '',
+    noticeLevel: 'info',
+    noticeSeq: 0,
     device,
     guessed: null,
     ortho: saved?.camera?.ortho ?? false,
@@ -1069,10 +1025,10 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     outlinerFocus: null,
     wheel: closedWheel,
     frame: 0,
+    activeMarkerID: null,
     playing: false,
     loop: true,
     followShotCamera: true,
-    linkShotKeys: true,
     dopeMode: saved?.dopeMode ?? 'dopesheet',
     mutedChannels: new Set(),
     activeDraftMeta: emptyDraftMeta,

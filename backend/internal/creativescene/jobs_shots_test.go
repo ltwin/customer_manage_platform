@@ -47,17 +47,20 @@ func TestRenderViewByShot(t *testing.T) {
 		t.Fatalf("camera at frame 10 with depth of field: %v", err)
 	}
 
+	brokenCam := objectID(9)
+	addObjects(t, f.a, doc, camera(brokenCam, 9))
 	v = readScene(t, f.a, doc)
 	mustSend(t, f.a, batch{DocumentID: doc, Expected: v.expect("timeline", content(cam)), Operations: []any{
-		setMarkers(shotMarker(1, 0, cam), shotMarker(2, 10, cam), shotMarker(3, 20, "")),
+		setMarkers(shotMarker(1, 0, cam), shotMarker(2, 10, cam), shotMarker(3, 20, brokenCam)),
 		animate(cam, sets(keyAt("camera.depth_of_field", 20, false)))}})
+	remove(t, f.a, doc, []string{brokenCam}, brokenCam)
 	for name, c := range map[string]struct {
 		in   creativescene.RenderInput
 		want string
 	}{
 		"depth of field off in shot 1":    {creativescene.RenderInput{MarkerID: markerID(1), DepthOfField: true}, "没有打开景深"},
 		"depth of field off at frame 0":   {creativescene.RenderInput{CameraObjectID: cam, DepthOfField: true}, "没有打开景深"},
-		"shot without a camera":           {creativescene.RenderInput{MarkerID: markerID(3)}, "未绑定摄像机"},
+		"shot with deleted camera":        {creativescene.RenderInput{MarkerID: markerID(3)}, "已删除"},
 		"missing shot":                    {creativescene.RenderInput{MarkerID: markerID(9)}, "不存在"},
 		"shot and camera":                 {creativescene.RenderInput{MarkerID: markerID(1), CameraObjectID: cam}, "其中一个"},
 		"shot and frame":                  {creativescene.RenderInput{MarkerID: markerID(1), Frame: 5}, "不要再写 frame"},
@@ -87,17 +90,23 @@ func TestExportShotsByShot(t *testing.T) {
 	if req := exportRequest(t, job); !slices.Equal(req.MarkerIDs, []string{markerID(1), markerID(2)}) || req.CameraObjectIDs != nil {
 		t.Fatalf("default request %+v", req)
 	}
-	if _, err := exportJob(t, f.a, creativescene.ExportJobInput{DocumentID: sc.doc, CanvasID: sc.canvas, CameraObjectIDs: []string{cam}}); err != nil {
-		t.Fatalf("by camera on a scene with shots: %v", err)
+	frame25, frame0, frameBad := 25, 0, 100001
+	if jobCam, err := exportJob(t, f.a, creativescene.ExportJobInput{DocumentID: sc.doc, CanvasID: sc.canvas, CameraObjectIDs: []string{cam}, Frame: &frame25}); err != nil {
+		t.Fatalf("by camera with frame on a scene with shots: %v", err)
+	} else if req := exportRequest(t, jobCam); req.Frame == nil || *req.Frame != 25 || !slices.Equal(req.CameraObjectIDs, []string{cam}) {
+		t.Fatalf("camera frame request = %+v, want frame 25", req)
 	}
 
 	for name, c := range map[string]struct {
 		in   creativescene.ExportJobInput
 		want string
 	}{
-		"shots and cameras": {creativescene.ExportJobInput{MarkerIDs: []string{markerID(1)}, CameraObjectIDs: []string{cam}}, "只能给一个"},
-		"repeated shot":     {creativescene.ExportJobInput{MarkerIDs: []string{markerID(1), markerID(1)}}, "重复"},
-		"missing shot":      {creativescene.ExportJobInput{MarkerIDs: []string{markerID(9)}}, "不存在"},
+		"shots and cameras":          {creativescene.ExportJobInput{MarkerIDs: []string{markerID(1)}, CameraObjectIDs: []string{cam}}, "只能给一个"},
+		"shots with frame":           {creativescene.ExportJobInput{MarkerIDs: []string{markerID(1)}, Frame: &frame25}, "不能传 frame"},
+		"default shots with frame 0": {creativescene.ExportJobInput{Frame: &frame0}, "不能传 frame"},
+		"frame out of range":         {creativescene.ExportJobInput{CameraObjectIDs: []string{cam}, Frame: &frameBad}, "frame 须在"},
+		"repeated shot":              {creativescene.ExportJobInput{MarkerIDs: []string{markerID(1), markerID(1)}}, "重复"},
+		"missing shot":               {creativescene.ExportJobInput{MarkerIDs: []string{markerID(9)}}, "不存在"},
 	} {
 		c.in.DocumentID, c.in.CanvasID = sc.doc, sc.canvas
 		if _, err := exportJob(t, f.a, c.in); !errors.Is(err, creativeops.ErrValidation) || !strings.Contains(publicMessage(err), c.want) {
@@ -105,11 +114,13 @@ func TestExportShotsByShot(t *testing.T) {
 		}
 	}
 
-	// Every shot without a camera is listed, the deleted camera's too.
-	remove(t, f.a, sc.doc, []string{other}, other)
+	// Every shot whose camera was deleted is listed.
+	other2 := objectID(3)
+	addObjects(t, f.a, sc.doc, camera(other2, 3))
 	v = readScene(t, f.a, sc.doc)
 	mustSend(t, f.a, batch{DocumentID: sc.doc, Expected: v.expect("timeline"), Operations: []any{
-		setMarkers(shotMarker(1, 0, ""), shotMarker(2, 10, cam), shotMarker(3, 20, ""))}})
+		setMarkers(shotMarker(1, 0, other), shotMarker(2, 10, cam), shotMarker(3, 20, other2))}})
+	remove(t, f.a, sc.doc, []string{other, other2}, other, other2)
 	_, err = exportJob(t, f.a, creativescene.ExportJobInput{DocumentID: sc.doc, CanvasID: sc.canvas})
 	if msg := publicMessage(err); !errors.Is(err, creativeops.ErrValidation) || !strings.Contains(msg, markerID(1)) || !strings.Contains(msg, markerID(3)) || strings.Contains(msg, markerID(2)) {
 		t.Fatalf("unbound shots: %v", err)
@@ -147,5 +158,71 @@ func TestCompleteExportByShot(t *testing.T) {
 	if *nodes[0].MarkerID != markerID(1) || *nodes[1].MarkerID != markerID(2) {
 		raw, _ := json.Marshal(nodes)
 		t.Fatalf("nodes %s, want rows in the job's shot order", raw)
+	}
+}
+
+func TestCompleteExportByCameraFrameMismatchRejected(t *testing.T) {
+	f := setup(t)
+	waiter := &fakeWaiter{}
+	creativescene.SetJobWaiterForTest(t, waiter)
+	sc := newSceneCanvas(t, f.a)
+	cam := objectID(1)
+	addObjects(t, f.a, sc.doc, camera(cam, 1))
+
+	// Case 1: non-zero frame job rejects omitted frame and wrong frame, accepts matching frame.
+	frame25 := 25
+	job25, err := exportJob(t, f.a, creativescene.ExportJobInput{DocumentID: sc.doc, CanvasID: sc.canvas, CameraObjectIDs: []string{cam}, Frame: &frame25, Passes: []string{"clay"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed := claimOne(t, f.a)
+	rev := readScene(t, f.a, sc.doc).Revision
+	up := stage(t, f, f.a, "image")
+	for _, bad := range []map[string]any{
+		shot(cam, img("clay", up)),
+		{"camera_object_id": cam, "frame": 10, "images": []any{img("clay", up)}},
+		{"camera_object_id": cam, "frame": nil, "images": []any{img("clay", up)}},
+	} {
+		if _, err := completeExportJob(t, f.a, map[string]any{
+			"job_id": job25.ID, "claim_token": claimed.ClaimToken, "outcome": "succeeded",
+			"export": map[string]any{"scene_revision": jsonRevision(rev), "shots": []any{bad}},
+		}); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatalf("mismatched shot %v: got %v, want validation error", bad, err)
+		}
+	}
+	resp, err := completeExportJob(t, f.a, map[string]any{
+		"job_id": job25.ID, "claim_token": claimed.ClaimToken, "outcome": "succeeded",
+		"export": map[string]any{"scene_revision": jsonRevision(rev), "shots": []any{
+			map[string]any{"camera_object_id": cam, "frame": 25, "images": []any{img("clay", up)}},
+		}},
+	})
+	if err != nil || resp.State != creativescene.JobSucceeded || len(resp.Result.Export.Nodes) != 1 {
+		t.Fatalf("matching frame 25 complete = %+v, err=%v", resp, err)
+	}
+	node := canvasNode(t, f.a, sc.canvas, resp.Result.Export.Nodes[0].NodeID)
+	if b := basedOn(t, node); b["frame"] != float64(25) || b["marker_id"] != nil {
+		t.Fatalf("completed camera frame 25 based_on = %v", b)
+	}
+
+	// Case 2: default frame-0 job rejects unexpected non-zero frame report.
+	job0, err := exportJob(t, f.a, creativescene.ExportJobInput{DocumentID: sc.doc, CanvasID: sc.canvas, CameraObjectIDs: []string{cam}, Passes: []string{"clay"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed0 := claimOne(t, f.a)
+	up0 := stage(t, f, f.a, "image")
+	if _, err := completeExportJob(t, f.a, map[string]any{
+		"job_id": job0.ID, "claim_token": claimed0.ClaimToken, "outcome": "succeeded",
+		"export": map[string]any{"scene_revision": jsonRevision(rev), "shots": []any{
+			map[string]any{"camera_object_id": cam, "frame": 25, "images": []any{img("clay", up0)}},
+		}},
+	}); !errors.Is(err, creativeops.ErrValidation) {
+		t.Fatalf("frame-0 job accepted non-zero frame report: %v", err)
+	}
+	if resp0, err := completeExportJob(t, f.a, map[string]any{
+		"job_id": job0.ID, "claim_token": claimed0.ClaimToken, "outcome": "succeeded",
+		"export": map[string]any{"scene_revision": jsonRevision(rev), "shots": []any{shot(cam, img("clay", up0))}},
+	}); err != nil || resp0.State != creativescene.JobSucceeded {
+		t.Fatalf("frame-0 job matching completion = %+v, err=%v", resp0, err)
 	}
 }

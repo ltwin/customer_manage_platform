@@ -72,12 +72,12 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 			Name: readSceneTool,
 			Desc: "读取场景的标题、环境、渲染设置和物件。" + sceneConventions + "模型实例带 bounds_m、参数及其定义。导入模型 imported 为 true，无代码和参数。物件多时只列名称、类型、位置，用 object_ids 查细节。" +
 				"写入基线取 revision。changes_since_last_write 列本会话上次写入后别人的改动。" +
-				"timeline.shots 列分镜 id、name、frame 和机位，timeline.range 为可选播放区间。animated 列有关键帧的属性，顶层列环境和曝光。带 shot 读分镜帧（at_shot），省略读基础值。物理天空按地点和时间放太阳时带 sun（太阳参考）和 moon（月亮参考）。" +
+				"timeline.shots 列分镜 id、name、frame 和机位坐标，timeline.range 为可选播放区间。animated 列有关键帧的属性，顶层与物件详情的 animation 返回实际关键帧数组（超字节预算时按序省略并提示）。带 frame 按该帧求值读取（返回 at_frame），省略读基础值。物理天空按地点和时间放太阳时带 sun（太阳参考）和 moon（月亮参考）。" +
 				"材质槽带 maps、mapping、alpha_mode（已补默认值）。模型 uv 为 false 表示网格无 UV，uv_fallback_slots 列回退到三平面映射的槽位。灯光 shadow 为 on 时投影，off 时关闭或隐藏，over_budget 时超出阴影上限。",
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"document_id":  doc,
-				"shot":         str("分镜 ID"),
-				"object_ids":   strs("只读这些物件的完整信息，最多 200 个"),
+				"frame":        {Type: schema.Integer, Desc: "按该帧求值读取场景（0…100000）；省略则读取基础值"},
+				"object_ids":   strs("只读这些物件的完整信息（含关键帧），最多 200 个"),
 				"include_code": strs("附 model.content_revision_id 对应的代码，最多 3 个。导入的模型无代码"),
 			}),
 		}, nil
@@ -146,10 +146,10 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"撤回改动：单独一项 {op:\"revert_run\", run_id:\"previous\"(本会话上次改过本场景的运行)|运行 ID, object_ids?}，不需要基线，之后被别人改过的跳过并列出。" +
 				"物件动画通道有 transform、visible、pose、camera.{focal_mm,sensor_mm,aspect,depth_of_field,f_stop,focus,focus_object_id,iso,shutter_s,exposure_mode,exposure_compensation}、light.{intensity,color,distance,angle,penumbra}。" +
 				"场景通道有 environment.sky.{sun_elevation_deg,sun_azimuth_deg,local_time}、environment.ambient.{color,intensity}、environment.fog.{color,near,far}、render.{exposure_ev,exposure_ev100,exposure_compensation}。" +
-				"add_shot{id?,name,frame?,camera_object_id,copy_from?} 的 id 为 smk_+21 位，可自动生成（见 added_shots）。frame 默认末镜 +10，首镜为 0。有 copy_from 取源镜，否则取基础值。" +
-				"update_shot{id,name?,frame?,camera_object_id?} 改帧只搬直接关键帧，插值按新帧求值。remove_shot{id}。三种分镜操作可同批，禁与 shot、only_in_shot、animation 混用。" +
-				"update_objects、set_environment、set_render 带 shot 只改该镜通道并自动保护其余分镜，省略 shot 可用 animation 写自由过渡。未变的全局字段可回传。全局变更（如 light.cast_shadow、sky.kind、render.engine、删物件、改挂、换模型）须不带 shot 单独提交。add_objects 带 shot 时每项须 only_in_shot:true。" +
-				"animation 格式为 set:[{path,frame,value,interp?}]、delete:[{path,frame}]、clear:[路径]。frame 为整数，value 类型随 path，interp 可选 constant、linear、ease_in、ease_out、ease_in_out。改已动画的基础值须同项 clear。" +
+				"add_shot{id?,name?,frame,camera_object_id} 纯新增分镜书签：id 为 smk_+21 位（省略自动生成，见 added_shots），frame（0…100000）与有效 camera_object_id 必填，允许同帧，不改关键帧。" +
+				"update_shot{id,name?,frame?,camera_object_id?} 纯改书签（挪帧不搬关键帧，改绑机位须有效）。remove_shot{id} 纯删书签（不删关键帧）。" +
+				"按帧写关键帧：顶层传 frame（0…100000）把 update_objects（支持 transform/look_at/yaw_deg/visible/camera/light/pose）、set_environment、set_render 的可动画字段写入该帧；可选 preserve_frames（≤200 帧）由服务端自动锚定修改前求值以保护这些帧（不读写 timeline）。带 frame 禁止全局结构操作（add/remove/reparent_objects、set_instance_model、derive_model、add/update/remove_shot、revert_run）、显式 animation 或改动不可动画全局字段（未变可原样回传）。" +
+				"省略 frame 时可写全局结构、基础值或 animation（set/delete/clear）多帧曲线；改已设关键帧属性的基础值须同项 clear。" +
 				"姿态 pose（带骨骼的模型实例，含素体）：键是标准人形骨骼名（hips、spine、chest、upperChest、neck、head、left/right 的 Shoulder、UpperArm、LowerArm、Hand、UpperLeg、LowerLeg、Foot、Toes 及手指），没有人形映射的骨架用 node:<节点下标>；" +
 				"rotation 是标准空间（Y 上，角色面朝 +Z，左手边 +X）里相对这个模型静止姿势的单位四元数 [x,y,z,w]，[0,0,0,1] 即静止；position 只用于 hips，是骨盆位移（米）；null 让这根骨骼回到静止。" +
 				"清除骨骼通道（pose.<骨骼>.rotation、pose.hips.position）时，同项写入要保留的 pose。" +
@@ -158,7 +158,8 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"document_id":       doc,
 				"based_on_revision": {Type: schema.Integer, Desc: base.Desc + "；仅单独执行 revert_run 时可省略"},
-				"shot":              str("分镜 ID，仅编辑该分镜"),
+				"frame":             {Type: schema.Integer, Desc: "目标帧号（0…100000）；传入时把本批可动画字段写入该帧关键帧"},
+				"preserve_frames":   {Type: schema.Array, Desc: "仅与 frame 同用：需要保持修改前画面不变的其他帧号列表（最多 200 项）", ElemInfo: &schema.ParameterInfo{Type: schema.Integer}},
 				"operations":        {Type: schema.Array, Required: true, Desc: "1 到 50 项；每项按 op 只给对应字段", ElemInfo: sceneEditOperation()},
 			}),
 		}, nil
@@ -199,14 +200,15 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 	case exportShotsTool:
 		params := map[string]*schema.ParameterInfo{
 			"document_id":            doc,
-			"shots":                  strs("要导出的分镜 ID，省略时有分镜导出全部分镜（按帧序），没有分镜导出全部摄像机；最多 32 个；未绑定摄像机的分镜会被列出并拒绝"),
-			"camera_object_ids":      strs("没有分镜的场景按摄像机导出：省略为全部摄像机（按物件顺序），最多 32 台；不能和 shots 同用"),
+			"shots":                  strs("要导出的分镜 ID，省略时有分镜全导（按帧序）、无分镜导全部摄像机；最多 32 个；失效机位分镜会拒绝"),
+			"camera_object_ids":      strs("按摄像机导出（有分镜也可用）：最多 32 台，可配 frame；与 shots 互斥"),
+			"frame":                  {Type: schema.Integer, Desc: "按摄像机导出时的帧号（0…100000，缺省 0）；按分镜导出时不可传"},
 			"passes":                 {Type: schema.Array, Desc: "导出方式，省略为 clay 和 line；配了材质和灯光时加 lit", ElemInfo: &schema.ParameterInfo{Type: schema.String, Enum: []string{"clay", "line", "lit"}}},
 			"transparent_background": {Type: schema.Boolean, Desc: "白模、材质光照去底；省略随场景"},
 		}
 		return &schema.ToolInfo{
 			Name: exportShotsTool,
-			Desc: t.handler.offerBackground("把场景的分镜导出成图，放到当前画布上这个场景节点的右侧：有分镜时每个分镜一行（按分镜的帧和它绑定的摄像机出图，标题用分镜名），没有分镜时每台摄像机一行；clay（白模：固定的工作室光，不受环境和灯光影响，打开景深的摄像机按光圈虚化）、line（线稿）和 lit（材质光照：与 render_view 的 lit 同一套渲染，景深同 clay）各一列，节点记下来源修订和镜头（lens：焦距、景深开关、光圈、对焦距离和对焦物件），场景之后改了会提示过时。"+
+			Desc: t.handler.offerBackground("把场景的分镜或指定帧摄像机导出成图，放到当前画布上这个场景节点的右侧：按分镜导出每镜一行，按摄像机导出每台一行（按 frame 求值，默认 0 帧，有分镜也可用）；clay（白模：固定的工作室光，不受环境和灯光影响，打开景深的摄像机按光圈虚化）、line（线稿）和 lit（材质光照：与 render_view 的 lit 同一套渲染，景深同 clay）各一列，节点记下来源修订、帧号和镜头（lens：焦距、景深开关、光圈、对焦距离和对焦物件），场景之后改了会提示过时。"+
 				"图在创作者的页面渲染，材质光照按场景的渲染器，白模和线稿按工作台；长边按 render.resolution（缺省 2k 即 2048）。透明背景的白模、材质光照以及线稿在 1K 至 8K 均为无损 PNG；4K、8K 的不透明白模和材质光照为 JPEG。分镜原图单张可上传 320 MiB。按创作者指定的分辨率导出，失败时告知具体原因。调用等到图放上画布后返回节点 ID，不返回图片；要看画面先用 render_view。场景须已在当前画布上。", params, sceneBackgroundNote),
 			ParamsOneOf: schema.NewParamsOneOfByParams(params),
 		}, nil
@@ -311,10 +313,31 @@ func sceneConsentInTx(ctx context.Context, tx store.TxAccountScope, consentID st
 	return nil
 }
 
+func rawTopFields(raw string) map[string]json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &fields) != nil {
+		return nil
+	}
+	return fields
+}
+
+func isRawNull(fields map[string]json.RawMessage, key string) bool {
+	v, ok := fields[key]
+	return ok && strings.TrimSpace(string(v)) == "null"
+}
+
 func (h *runtimeHandler) readScene(ctx context.Context, raw string) (any, error) {
+	if fields := rawTopFields(raw); fields != nil {
+		if _, hasShot := fields["shot"]; hasShot {
+			return nil, refuseTool("read_scene 的 shot 参数已移除：请先从 timeline.shots 读取分镜的 frame，再传 frame 参数读取该帧")
+		}
+		if isRawNull(fields, "frame") {
+			return nil, refuseTool("frame 不能为 null；读取基础值请省略 frame")
+		}
+	}
 	var args struct {
 		DocumentID  string   `json:"document_id"`
-		Shot        string   `json:"shot"`
+		Frame       *int     `json:"frame"`
 		ObjectIDs   []string `json:"object_ids"`
 		IncludeCode []string `json:"include_code"`
 	}
@@ -330,7 +353,7 @@ func (h *runtimeHandler) readScene(ctx context.Context, raw string) (any, error)
 		if err != nil {
 			return err
 		}
-		out, err = creativescene.AgentReadInTx(ctx, tx, creativescene.ReadInput{DocumentID: args.DocumentID, Shot: args.Shot, ObjectIDs: args.ObjectIDs,
+		out, err = creativescene.AgentReadInTx(ctx, tx, creativescene.ReadInput{DocumentID: args.DocumentID, Frame: args.Frame, ObjectIDs: args.ObjectIDs,
 			IncludeCode: args.IncludeCode, ConversationRuns: runs, MaxBytes: h.service.limits.ToolResultBytes - 1024})
 		return err
 	})
@@ -393,14 +416,44 @@ func (r *revisionArg) UnmarshalJSON(raw []byte) error {
 }
 
 func (h *runtimeHandler) editScene(ctx context.Context, step, raw string) (any, error) {
+	// Replay an already-committed receipt BEFORE strict argument checks so
+	// recovery of pre-upgrade steps never fails on newly tightened schemas.
+	operation := toolOperation(h.held.RunID + "/" + step)
+	if receipt, err := (creativeops.Executor{}).Lookup(ctx, h.scope, operation); err == nil {
+		return json.RawMessage(receipt.Outcome.Response), nil
+	} else if !errors.Is(err, creativeops.ErrNotFound) {
+		return nil, err
+	}
+	if fields := rawTopFields(raw); fields != nil {
+		if _, hasShot := fields["shot"]; hasShot {
+			return nil, refuseTool("edit_scene 的 shot 参数已移除：请先用 read_scene 从 timeline.shots 查出分镜的 frame，再传 frame 与可选 preserve_frames 写入关键帧")
+		}
+		if isRawNull(fields, "frame") {
+			return nil, refuseTool("frame 不能为 null；全局修改请省略 frame")
+		}
+		if isRawNull(fields, "preserve_frames") {
+			return nil, refuseTool("preserve_frames 不能为 null；无需保护其他帧时请省略")
+		}
+	}
 	var args struct {
-		DocumentID string            `json:"document_id"`
-		BasedOn    revisionArg       `json:"based_on_revision"`
-		Shot       string            `json:"shot"`
-		Operations []json.RawMessage `json:"operations"`
+		DocumentID     string            `json:"document_id"`
+		BasedOn        revisionArg       `json:"based_on_revision"`
+		Frame          *int              `json:"frame"`
+		PreserveFrames []*int            `json:"preserve_frames"`
+		Operations     []json.RawMessage `json:"operations"`
 	}
 	if err := strictArguments(raw, &args); err != nil {
 		return nil, err
+	}
+	var preserveFrames []int
+	if args.PreserveFrames != nil {
+		preserveFrames = make([]int, len(args.PreserveFrames))
+		for i, pf := range args.PreserveFrames {
+			if pf == nil {
+				return nil, refuseTool("preserve_frames 不能包含 null")
+			}
+			preserveFrames[i] = *pf
+		}
 	}
 	if len(args.Operations) == 0 || len(args.Operations) > 50 {
 		return nil, refuseTool("operations 需要 1 到 50 项")
@@ -410,7 +463,8 @@ func (h *runtimeHandler) editScene(ctx context.Context, step, raw string) (any, 
 		if err != nil {
 			return nil, err
 		}
-		return creativescene.AgentEditInTx(ctx, tx, creativescene.EditInput{DocumentID: args.DocumentID, RunID: h.held.RunID, Shot: args.Shot,
+		return creativescene.AgentEditInTx(ctx, tx, creativescene.EditInput{DocumentID: args.DocumentID, RunID: h.held.RunID,
+			Frame: args.Frame, PreserveFrames: preserveFrames,
 			BasedOn: int64(args.BasedOn), Operations: args.Operations, ConversationRuns: runs,
 			// A texture is one the run may read, or one a readable material holds.
 			ReadableImage: func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error) {
@@ -502,20 +556,41 @@ func (h *runtimeHandler) renderView(ctx context.Context, step, raw string) (any,
 // canvas, beside the scene node; the nodes are made when the page completes
 // the job.
 func (h *runtimeHandler) exportShots(ctx context.Context, step, raw string) (any, error) {
-	var args struct {
-		DocumentID            string   `json:"document_id"`
-		Shots                 []string `json:"shots"`
-		CameraObjectIDs       []string `json:"camera_object_ids"`
-		Passes                []string `json:"passes"`
-		TransparentBackground *bool    `json:"transparent_background"`
+	// Replay an existing job created for this step BEFORE strict argument checks.
+	var existing creativescene.Job
+	found := false
+	if err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		job, err := creativescene.ReadRunJob(ctx, tx, h.held.RunID, step)
+		if errors.Is(err, creativedocument.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		existing, found = job, true
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	raw, background, err := h.backgroundArgument(ctx, raw)
 	if err != nil {
 		return nil, err
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(raw), &fields) == nil {
-		if v, ok := fields["transparent_background"]; ok && strings.TrimSpace(string(v)) == "null" {
+	if found {
+		return h.parkOnJob(ctx, func(context.Context, store.TxAccountScope) (creativescene.Job, any, error) {
+			return existing, nil, nil
+		}, raw, background)
+	}
+	var args struct {
+		DocumentID            string   `json:"document_id"`
+		Shots                 []string `json:"shots"`
+		CameraObjectIDs       []string `json:"camera_object_ids"`
+		Frame                 *int     `json:"frame"`
+		Passes                []string `json:"passes"`
+		TransparentBackground *bool    `json:"transparent_background"`
+	}
+	if fields := rawTopFields(raw); fields != nil {
+		if isRawNull(fields, "transparent_background") || isRawNull(fields, "frame") {
 			return nil, errToolArguments
 		}
 	}
@@ -527,7 +602,7 @@ func (h *runtimeHandler) exportShots(ctx context.Context, step, raw string) (any
 		if err := tx.QueryRow(ctx, "creative_agent_conversations", "canvas_id", "id=$2", h.held.ConversationID).Scan(&canvasID); err != nil {
 			return creativescene.Job{}, nil, err
 		}
-		in := creativescene.ExportJobInput{DocumentID: args.DocumentID, RunID: h.held.RunID, ToolCallID: step, MarkerIDs: args.Shots, CameraObjectIDs: args.CameraObjectIDs, Passes: args.Passes, TransparentBackground: args.TransparentBackground}
+		in := creativescene.ExportJobInput{DocumentID: args.DocumentID, RunID: h.held.RunID, ToolCallID: step, MarkerIDs: args.Shots, CameraObjectIDs: args.CameraObjectIDs, Frame: args.Frame, Passes: args.Passes, TransparentBackground: args.TransparentBackground}
 		if canvasID != nil {
 			in.CanvasID = *canvasID
 		}

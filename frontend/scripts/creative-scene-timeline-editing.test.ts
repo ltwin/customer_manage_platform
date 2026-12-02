@@ -114,41 +114,39 @@ const edit = (extra: Partial<TimelineEdit> = {}): TimelineEdit => ({
   ...extra,
 });
 
-test("AC-2: moved then I in shot 2, or moved with auto keying, changes shot 2 only", () => {
-  const s = sceneOf([box(2)], shots);
-  // Off: the base value moves in every shot, the value before is kept.
-  const off = routeEdit(s, [move(0, -2)], edit());
-  assert.deepEqual(off.baseline, {
-    [subject]: { "transform.position": at(0) },
-  });
-  const moved = apply(s, off.ops);
-  assert.deepEqual(position(moved, 0), at(0, 0, -2), "all shots move first");
-  const i = insertKeys(moved, [subject], { ...edit(), baseline: off.baseline });
-  assert.equal(i.adopted, false);
-  assert.deepEqual(i.baseline, {}, "I uses the baseline up");
-  const keyed = apply(moved, i.ops);
-  assert.deepEqual(
-    [0, 10, 20].map((f) => position(keyed, f)),
-    [at(0), at(0, 0, -2), at(0)],
-  );
-  assert.deepEqual(
-    keyed.objects[0].transform.position,
-    at(0),
-    "the default state goes back",
-  );
+test("AC-1 & AC-2: moved then I or moved with auto keying writes a single key at current frame and restores base", () => {
+  for (const markers of [[], shots]) {
+    const s = sceneOf([box(2)], markers);
+    // Off: the base value moves globally, the value before is kept in baseline.
+    const off = routeEdit(s, [move(0, -2)], edit());
+    assert.deepEqual(off.baseline, {
+      [subject]: { "transform.position": at(0) },
+    });
+    const moved = apply(s, off.ops);
+    assert.deepEqual(position(moved, 0), at(0, 0, -2), "base moved globally first");
+    const i = insertKeys(moved, [subject], { ...edit(), baseline: off.baseline });
+    assert.deepEqual(i.baseline, {}, "I uses the baseline up");
+    const keyed = apply(moved, i.ops);
+    assert.deepEqual(
+      keyed.objects[0].animation?.["transform.position"].keys.map((k) => [k.frame, k.value]),
+      [[10, at(0, 0, -2)]],
+    );
+    assert.deepEqual(
+      keyed.objects[0].transform.position,
+      at(0),
+      "the default base value goes back",
+    );
 
-  // On: the same keys at once.
-  const on = routeEdit(s, [move(0, -2)], edit({ autoKey: true }));
-  assert.deepEqual(on.baseline, {});
-  const direct = apply(s, on.ops);
-  assert.deepEqual(
-    [0, 10, 20].map((f) => position(direct, f)),
-    [at(0), at(0, 0, -2), at(0)],
-  );
-  assert.deepEqual(direct.objects[0].animation, keyed.objects[0].animation);
+    // On: the same single-frame key at once, identically for 0 shots and N shots.
+    const on = routeEdit(s, [move(0, -2)], edit({ autoKey: true }));
+    assert.deepEqual(on.baseline, {});
+    const direct = apply(s, on.ops);
+    assert.deepEqual(direct.objects[0].animation, keyed.objects[0].animation);
+    assert.deepEqual(direct.objects[0].transform.position, at(0));
+  }
 });
 
-test("I without a baseline keys the current value in every shot and says so", () => {
+test("I without a baseline keys the current value at the current frame only", () => {
   const s = sceneOf(
     [
       box(2, {
@@ -162,7 +160,6 @@ test("I without a baseline keys the current value in every shot and says so", ()
     shots,
   );
   const i = insertKeys(s, [subject], edit());
-  assert.equal(i.adopted, true);
   const keyed = apply(s, i.ops);
   assert.deepEqual(
     Object.keys(keyed.objects[0].animation ?? {}).sort(),
@@ -170,12 +167,12 @@ test("I without a baseline keys the current value in every shot and says so", ()
     "an object changed nowhere keys its transform",
   );
   assert.deepEqual(
-    [0, 10, 20].map((f) => position(keyed, f)),
-    [at(3), at(3), at(3)],
+    keyed.objects[0].animation?.["transform.position"].keys.map((k) => [k.frame, k.value]),
+    [[10, at(3)]],
   );
 });
 
-test("a keyed property waits unkeyed with auto keying off and takes a key on", () => {
+test("a keyed property waits unkeyed with auto keying off and takes a single-frame key on", () => {
   let s = sceneOf([box(2)], shots);
   s = apply(s, insertKeys(s, [subject], edit()).ops);
   const off = routeEdit(s, [move(5)], edit());
@@ -208,10 +205,7 @@ test("a keyed property waits unkeyed with auto keying off and takes a key on", (
         {
           object_id: subject,
           animation: {
-            marker_id: shots[1].id,
-            set: [0, 10, 20].map((frame) => ({
-              path: "transform.position", frame, value: at(frame === 10 ? 6 : 0), interp: "linear",
-            })),
+            set: [{ path: "transform.position", frame: 10, value: at(6), interp: "linear" }],
           },
         },
       ],
@@ -397,15 +391,13 @@ const lightID = id(4);
 const degrees = (v: number) => v * (Math.PI / 180);
 const spot = () => object(4, "light", { light: mergeLight({ type: "spot" }, { angle: degrees(42), color: "#AABBCC" }) ?? undefined });
 
-test("frame 5 creates one free key and restores the baseline with auto key or I", () => {
+test("frame 5 creates one key and restores the baseline with auto key or I", () => {
   const s = sceneOf([box(2)], shots.slice(0, 2));
   const t = edit({ frame: 5 });
   const off = routeEdit(s, [move(7)], t);
   const moved = apply(s, off.ops);
   const manual = insertKeys(moved, [subject], { ...t, baseline: off.baseline });
   const auto = routeEdit(s, [move(7)], { ...t, autoKey: true });
-  assert.equal(manual.shotEdit, undefined);
-  assert.equal(auto.shotEdit, undefined);
   const patch = manual.ops[0];
   assert.equal(patch.op, "update_objects");
   if (patch.op !== "update_objects") return;
@@ -418,7 +410,7 @@ test("frame 5 creates one free key and restores the baseline with auto key or I"
   assert.deepEqual([0, 10].map((f) => position(saved, f)), [at(7), at(7)]);
 });
 
-test("auto key keeps editing the base in a scene with no markers or tracks", () => {
+test("AC-1: auto key writes keyframes directly at current frame even with zero markers or tracks", () => {
   const s = sceneOf([box(2)], []);
   const routed = routeEdit(s, [
     move(7),
@@ -426,15 +418,17 @@ test("auto key keeps editing the base in a scene with no markers or tracks", () 
     { op: "set_render", render: { exposure_ev: 1, transparent_background: true } },
   ], edit({ autoKey: true }));
   const saved = apply(s, routed.ops);
-  assert.deepEqual(saved.objects[0].transform.position, at(7));
-  assert.equal(saved.objects[0].animation, undefined);
-  assert.equal(saved.environment.ambient.intensity, 1);
-  assert.equal(saved.render.exposure_ev, 1);
+  // Base values stay untouched; keys are written at frame 10; non-animatable field updates globally.
+  assert.deepEqual(saved.objects[0].transform.position, at(0));
+  assert.deepEqual(saved.objects[0].animation?.["transform.position"]?.keys.map((k) => [k.frame, k.value]), [[10, at(7)]]);
+  assert.equal(saved.environment.ambient.intensity, 0.4);
+  assert.deepEqual(saved.animation?.["environment.ambient.intensity"]?.keys.map((k) => [k.frame, k.value]), [[10, 1]]);
+  assert.equal(saved.render.exposure_ev, 0);
   assert.equal(saved.render.transparent_background, true);
-  assert.equal(saved.animation, undefined);
+  assert.deepEqual(saved.animation?.["render.exposure_ev"]?.keys.map((k) => [k.frame, k.value]), [[10, 1]]);
 });
 
-test("shot isolation preserves 42 degree angles and historical color case with auto key or I", () => {
+test("auto key and I write identical single-frame keys preserving 42 degree base and historical color case", () => {
   const s = sceneOf([spot()], threeShots);
   const update: WireOp = { op: "update_objects", updates: [{ object_id: lightID, light: { angle: degrees(60), color: "#aabbcc" } }] };
   const t = edit({ frame: 30 });
@@ -442,19 +436,15 @@ test("shot isolation preserves 42 degree angles and historical color case with a
   const moved = apply(s, off.ops);
   const manual = insertKeys(moved, [lightID], { ...t, baseline: off.baseline });
   const auto = routeEdit(s, [update], { ...t, autoKey: true });
-  assert.deepEqual(manual.shotEdit, auto.shotEdit);
-  assert.equal(auto.shotEdit?.markerID, threeShots[1].id);
   const saved = apply(s, auto.ops);
   assert.deepEqual(saved, apply(moved, manual.ops));
-  assert.deepEqual(threeShots.map(({ frame }) => evaluateAt(saved, frame).objects[0].light?.angle), [42, 60, 42].map(degrees));
-  assert.deepEqual(threeShots.map(({ frame }) => evaluateAt(saved, frame).objects[0].light?.color), ["#AABBCC", "#aabbcc", "#AABBCC"]);
-  for (const f of [0, 60]) {
-    assert.deepEqual(evaluateAt(saved, f), evaluateAt(s, f));
-    assert.equal(JSON.stringify(evaluateAt(saved, f)), JSON.stringify(evaluateAt(s, f)));
-  }
+  assert.equal(saved.objects[0].light?.angle, degrees(42));
+  assert.equal(saved.objects[0].light?.color, "#AABBCC");
+  assert.deepEqual(saved.objects[0].animation?.["light.angle"]?.keys.map((k) => [k.frame, k.value]), [[30, degrees(60)]]);
+  assert.deepEqual(saved.objects[0].animation?.["light.color"]?.keys.map((k) => [k.frame, k.value]), [[30, "#aabbcc"]]);
 });
 
-test("isolating a shot on an existing free track only anchors affected shots", () => {
+test("auto key on an existing track writes only the current frame without anchoring other shots", () => {
   const s = sceneOf([{
     ...spot(),
     animation: { "light.angle": { keys: [{ frame: 10, value: degrees(42), interp: "linear" }] } },
@@ -463,8 +453,8 @@ test("isolating a shot on an existing free track only anchors affected shots", (
     { op: "update_objects", updates: [{ object_id: lightID, light: { angle: degrees(60) } }] },
   ], edit({ frame: 30, autoKey: true }));
   const saved = apply(s, r.ops);
-  assert.deepEqual(saved.objects[0].animation?.["light.angle"]?.keys.map((k) => k.frame), [10, 30, 60]);
-  assert.deepEqual(threeShots.map(({ frame }) => evaluateAt(saved, frame).objects[0].light?.angle), [42, 60, 42].map(degrees));
+  assert.deepEqual(saved.objects[0].animation?.["light.angle"]?.keys.map((k) => k.frame), [10, 30]);
+  assert.deepEqual([10, 30].map((frame) => evaluateAt(saved, frame).objects[0].light?.angle), [42, 60].map(degrees));
 });
 
 test("switching light and sky types and disabling fog clears incompatible tracks and drafts", () => {
@@ -549,10 +539,13 @@ test("editing the environment panel preserves the base fog range behind the show
     const saved = apply(s, routed.ops);
     assert.equal(saved.environment.fog?.far, 10);
     assert.deepEqual(farAtShots(saved), expectedFar);
-    assert.deepEqual(
-      threeShots.map(({ frame }) => evaluateAt(saved, frame).environment.ambient.intensity),
-      autoKey ? [0.4, 2, 0.4] : [2, 2, 2],
-    );
+    assert.equal(saved.environment.ambient.intensity, autoKey ? 0.4 : 2);
+    assert.equal(evaluateAt(saved, 30).environment.ambient.intensity, 2);
+    if (autoKey) {
+      assert.deepEqual(saved.animation?.["environment.ambient.intensity"]?.keys.map((k) => [k.frame, k.value]), [[30, 2]]);
+    } else {
+      assert.equal(saved.animation?.["environment.ambient.intensity"], undefined);
+    }
   }
 
   const sky = routeEdit(s, [{
@@ -679,7 +672,7 @@ test("I resolves selected objects, pending scene edits and the active exposure f
   assert.deepEqual(forgetUnits(changed, ["render"]), { [SCENE_TARGET]: { [sun]: 35 } });
 });
 
-test("empty selection on the Environment tab keys just the current shot through I, frame switches and reload", () => {
+test("empty selection on the Environment tab keys the current frame through I, frame switches and reload", () => {
   const s = sceneOf([], threeShots);
   const editor = createEditorStore("auto");
   editor.setState({ ...atFrame(30), propertiesTab: "environment", autoKey: false });
@@ -695,15 +688,13 @@ test("empty selection on the Environment tab keys just the current shot through 
   assert.deepEqual(target, { ids: [SCENE_TARGET], paths: [sun] });
   assert.ok(target);
   const keyed = insertKeys(editing, target.ids, keyContext, target.paths);
-  assert.equal(keyed.shotEdit?.markerID, threeShots[1].id);
   assert.deepEqual(keyed.baseline, {});
   const saved = apply(editing, keyed.ops);
   assert.equal(saved.environment.sky.sun_elevation_deg, 35);
   assert.deepEqual(Object.keys(saved.animation ?? {}), [sun]);
-  const readShots = (scene: Scene) => scene.timeline.markers.map(({ frame }) => {
-    editor.setState(atFrame(frame));
-    return shownAt(scene, editor.getState().frame, editor.getState().unkeyed).environment.sky.sun_elevation_deg;
-  });
-  assert.deepEqual(readShots(saved), [35, 12, 35]);
-  assert.deepEqual(readShots(JSON.parse(JSON.stringify(saved)) as Scene), [35, 12, 35]);
+  assert.deepEqual(saved.animation?.[sun]?.keys.map((k) => [k.frame, k.value]), [[30, 12]]);
+  const reloaded = JSON.parse(JSON.stringify(saved)) as Scene;
+  editor.setState(atFrame(30));
+  assert.equal(shownAt(saved, editor.getState().frame, editor.getState().unkeyed).environment.sky.sun_elevation_deg, 12);
+  assert.equal(shownAt(reloaded, editor.getState().frame, editor.getState().unkeyed).environment.sky.sun_elevation_deg, 12);
 });

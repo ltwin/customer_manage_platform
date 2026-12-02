@@ -121,23 +121,24 @@ func TestRunChanges(t *testing.T) {
 
 	t.Run("timeline write has a display name", func(t *testing.T) {
 		me, agent := newScene(t)
-		agent.send([]string{"timeline"}, setMarkers(shotMarker(1, 10, "")))
+		me.add(camera(a, 10))
+		agent.send([]string{"timeline"}, setMarkers(shotMarker(1, 10, a)))
 		got := runChanges(t, f.a, me.doc, run)
 		if len(got.Entries) != 1 || got.Entries[0].Target.Unit != "timeline" || got.Entries[0].Name != "时间线" {
 			t.Fatalf("timeline changes: %+v", got.Entries)
 		}
 	})
 
-	t.Run("read dependency is absent from changes and undo", func(t *testing.T) {
+	t.Run("keyframe write has no timeline dependency in changes and undo", func(t *testing.T) {
 		me, agent := newScene(t)
-		me.send([]string{"timeline"}, setMarkers(shotMarker(1, 10, "")))
+		me.add(camera(a, 10))
+		me.send([]string{"timeline"}, setMarkers(shotMarker(1, 10, a)))
 		p := sets(keyAt("render.exposure_ev", 10, 2))
-		p["marker_id"] = markerID(1)
-		agent.send([]string{"timeline", "render"}, animateScene("render", p))
+		agent.send([]string{"render"}, animateScene("render", p))
 		got := runChanges(t, f.a, me.doc, run)
 		if len(got.Entries) != 1 || got.Entries[0].Target.Unit != "render" || len(got.UndoAll) != 1 ||
 			!slices.Equal(got.UndoAll[0].Units, []string{"render"}) {
-			t.Fatalf("marker write changes: %+v", got)
+			t.Fatalf("keyframe write changes: %+v", got)
 		}
 		if _, ok := got.UndoAll[0].Expected["timeline"]; ok {
 			t.Fatalf("undo retained timeline dependency: %+v", got.UndoAll[0])

@@ -27,7 +27,6 @@ export type DopeChannelRow = {
   sample: Sample
   keys: readonly Key[]
   draftFrames: readonly number[]
-  interpHintFrames: readonly number[]
 }
 
 export type DopeGroupNode = {
@@ -92,13 +91,9 @@ export function buildDopeTree(
       const sample = sampleOf(path)
       if (!sample) continue
       const keys = animation?.[path]?.keys ?? []
-      const keyFrames = new Set(keys.map((key) => key.frame))
       rows.push({
         kind: 'channel', key: channelKey(id, path), targetId: id, path, label: channelLabel(path), sample, keys,
         draftFrames: sortedFrames(draftPaths?.get(path) ?? []),
-        interpHintFrames: keys.length
-          ? sortedFrames(scene.timeline.markers.map((m) => m.frame).filter((frame) => !keyFrames.has(frame)))
-          : [],
       })
     }
 
@@ -405,6 +400,27 @@ export function advancePlaybackFrame(frame: number, steps: number, range: { star
   return { nextFrame: Math.min(raw, end), stopped: raw >= end, wrapped: false }
 }
 
+export type MarkerGroup = { frame: number; markers: Marker[] }
+
+export function groupMarkersByFrame(markers: readonly Marker[]): MarkerGroup[] {
+  const sorted = [...markers].sort((a, b) => a.frame - b.frame)
+  const groups: MarkerGroup[] = []
+  for (const marker of sorted) {
+    const last = groups.at(-1)
+    if (last && last.frame === marker.frame) last.markers.push(marker)
+    else groups.push({ frame: marker.frame, markers: [marker] })
+  }
+  return groups
+}
+
+export function latestShotFrameAtOrBefore(markers: readonly Marker[], frame: number): number | null {
+  let latest: number | null = null
+  for (const marker of markers) {
+    if (marker.frame <= frame && (latest === null || marker.frame > latest)) latest = marker.frame
+  }
+  return latest
+}
+
 export function latestShotAtOrBefore(markers: readonly Marker[], frame: number): Marker | null {
   let latest: Marker | null = null
   for (const marker of markers) {
@@ -413,11 +429,23 @@ export function latestShotAtOrBefore(markers: readonly Marker[], frame: number):
   return latest
 }
 
-export function playbackCameraAt(markers: readonly Marker[], objects: readonly SceneObject[], prevFrame: number | null, nextFrame: number): string | null {
-  const nextShot = latestShotAtOrBefore(markers, nextFrame)
-  if (!nextShot || (prevFrame !== null && latestShotAtOrBefore(markers, prevFrame)?.id === nextShot.id)) return null
-  const camera = nextShot.camera_object_id
-  return camera && objects.some((o) => o.id === camera && o.kind === 'camera') ? camera : null
+export function playbackCameraAt(
+  markers: readonly Marker[],
+  objects: readonly SceneObject[],
+  prevFrame: number | null,
+  nextFrame: number,
+  activeCamera?: string | null,
+): string | null {
+  const nextGroupFrame = latestShotFrameAtOrBefore(markers, nextFrame)
+  if (nextGroupFrame === null) return null
+  if (prevFrame !== null && prevFrame <= nextFrame && latestShotFrameAtOrBefore(markers, prevFrame) === nextGroupFrame) return null
+  const validCameras = new Set(objects.filter((o) => o.kind === 'camera').map((o) => o.id))
+  const cameras = markers
+    .filter((m) => m.frame === nextGroupFrame && Boolean(m.camera_object_id) && validCameras.has(m.camera_object_id))
+    .map((m) => m.camera_object_id)
+  if (!cameras.length) return null
+  if (activeCamera && cameras.includes(activeCamera)) return activeCamera
+  return cameras[0]
 }
 
 const nearer = (candidate: number, nearest: number, dir: -1 | 1) => dir * (candidate - nearest) < 0
