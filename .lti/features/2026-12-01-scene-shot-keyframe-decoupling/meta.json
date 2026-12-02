@@ -1,12 +1,26 @@
 {
   "uid": "5c087233-a5bd-4e36-b3c2-22f6fbaf2ac3",
-  "revision": 9,
+  "revision": 10,
   "id": "scene-shot-keyframe-decoupling",
   "kind": "feature",
   "assurance": "governed",
   "state": "closed",
   "createdAt": "2026-12-01T09:48:01.654Z",
-  "updatedAt": "2026-12-02T16:43:23.674Z",
+  "updatedAt": "2026-12-02T17:02:16.549Z",
+  "integration": {
+    "by": "Samson Lee",
+    "at": "2026-12-02T17:02:16.422Z",
+    "summary": "feature/scene-shot-keyframe-decoupling (3212ad60) 已通过 --no-ff 合并入 develop (5d40163b)，主检出 make check-merge 全绿通过。",
+    "method": "manual",
+    "limitations": ".lti/config.yaml 未配置内置 checks；已在主检出合并态实际完整执行 make check-merge（build、lint、generate-check、前端全量 1421/1421 含 Chromium 沙箱及全仓 Go ./... 测试）全绿通过，且分支验收已跑通 4 套真实 Chromium E2E（50/50）与 Codex gpt-6.2-astra high Code Review 8 项修复回归。",
+    "sourceCommit": "3212ad60d0bc485d652578beffa325c57e21d06c",
+    "targetCommit": "5d40163b513cd059d111f40f1dfc26d9971919da",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "8e838a827fb3827ecf26ee55f0bffa2a6f9574721d13713cfc2b08a1d61a6b30"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "contract-break",
