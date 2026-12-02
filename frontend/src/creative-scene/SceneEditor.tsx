@@ -464,6 +464,7 @@ export default function SceneEditor({
   const savePanel = (key: keyof SavedLayout, value: number) => writeLayout(storage(), { ...panelSizes, [key]: value })
   const handle = useRef<ViewportHandle | null>(null)
   const [poseViewport, setPoseViewport] = useState<HTMLDivElement | null>(null)
+  const cancelPosePreviewRef = useRef<(() => boolean) | null>(null)
   const [poseSave, setPoseSave] = useState<PoseCapture | null>(null)
   const [poseSaveOpen, setPoseSaveOpen] = useState(false)
   const [poseRefresh, setPoseRefresh] = useState(0)
@@ -1067,6 +1068,7 @@ export default function SceneEditor({
   }
   const openPoseSave = () => {
     if (poseSaveReason) return
+    cancelPosePreviewRef.current?.()
     const snapshot = poseSave ?? captureCurrentPose()
     if (snapshot) {
       setPoseSave(snapshot)
@@ -3497,7 +3499,10 @@ export default function SceneEditor({
                   onDropMaterial={dropMaterial}
                   faceMeshes={faceMeshes?.state === 'ready' ? faceMeshes.meshes : null}
                   onFacePick={facePick}
-                  onBonePick={(key, shift) => selectBones((sel) => clickBone(sel, key, shift))}
+                  onBonePick={(key, shift) => {
+                    if (key === null && !shift && cancelPosePreviewRef.current?.()) return
+                    selectBones((sel) => clickBone(sel, key, shift))
+                  }}
                   onPoseCommit={(id, pose, text, ikEnd) => {
                     if (!applyPoseEdit(id, pose, text) || !ikEnd) return
                     // The bones this drag changed go along when the hand or foot is keyed (design「按 I 时带上 IK 链」).
@@ -3674,6 +3679,7 @@ export default function SceneEditor({
                         apply={applyLibraryPose}
                         commitBlend={commitLibraryPose}
                         setDragging={(dragging) => session.setDragging(dragging, { allowReads: true })}
+                        cancelPreviewRef={cancelPosePreviewRef}
                         pickDrop={pickPoseDrop}
                         notify={notify}
                         viewport={poseViewport}

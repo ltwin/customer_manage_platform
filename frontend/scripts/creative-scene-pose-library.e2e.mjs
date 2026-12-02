@@ -889,14 +889,28 @@ async function startDrag(p, source, destination) {
   await p.mouse.down()
   await p.mouse.move(...(typeof destination === 'number' ? [x + destination, y] : destination), { steps: 5 })
 }
-async function startBlend(p, id, pixels = 95) {
-  await startDrag(p, card(p, id), pixels)
+const blendSlider = (p) => blendHUD(p).getByRole('slider', { name: '混合强度', exact: true })
+const applyPreviewBtn = (p) => exact(blendHUD(p), '应用')
+const cancelPreviewBtn = (p) => exact(blendHUD(p), '取消')
+async function setBlendPercent(p, percent) {
+  await blendSlider(p).fill(String(percent))
+  await blendHUD(p).locator('output').filter({ hasText: new RegExp(`^${percent}%$`) }).waitFor()
+}
+async function startBlend(p, id, percent = 60, clickOptions) {
+  await card(p, id).click(clickOptions)
   await blendHUD(p).waitFor()
+  if (percent !== 100) await setBlendPercent(p, percent)
   const session = await until(() => live(p), 'live blend pose')
   assert.equal(session.objectID, hero)
   assert.match(session.owner, /^pose-shelf-blend:/)
   assert.equal(await p.evaluate(() => window.qa.dragTransitions.at(-1)), true)
   return session
+}
+async function applyCard(p, id, clickOptions) {
+  await card(p, id).click(clickOptions)
+  await blendHUD(p).waitFor()
+  await applyPreviewBtn(p).click()
+  await stopped(p)
 }
 async function stopped(p) {
   await blendHUD(p).waitFor({ state: 'detached' })
@@ -1310,7 +1324,7 @@ check('AC-3 跨角色人形换算、选区限制与腿长钳位', async (browser
     await frame(p)
     await selectUpperArm(p)
     await personal(p, server, asset.id)
-    await command(p, server, () => card(p, asset.id).click(), 'only the selected upper arm applies')
+    await command(p, server, () => applyCard(p, asset.id), 'only the selected upper arm applies')
     assert.deepEqual(Object.keys(stored(server, target).pose), ['leftUpperArm'])
     await undo(p, server)
 
@@ -1351,7 +1365,7 @@ const matches = (a, b) => a && b && Math.hypot(...a.map((n, i) => n - b[i])) < 1
 const wheel = (p) => p.getByRole('menu', { name: '模式轮盘' })
 const frameSlider = (p) => p.getByRole('slider', { name: '当前帧', exact: true })
 
-check('AC-4 卡片键盘焦点、拖动混合、原姿态对比与单步撤销', async (browser) => {
+check('AC-4 卡片预览、混合强度滑条、原姿态对比、点击空白退出与单步撤销', async (browser) => {
   const server = singleFigure()
   const below = server.seedPose('工作姿态 B', humanoid({ leftUpperArm: rotation([0, 0, 1], -28) }))
   const above = server.seedPose('工作姿态 A', armPose)
@@ -1361,28 +1375,50 @@ check('AC-4 卡片键盘焦点、拖动混合、原姿态对比与单步撤销',
     await frame(p)
     await personal(p, server, above)
     await personal(p, server, below)
-    await command(p, server, () => card(p, above).click(), 'click applies a pose')
-    await command(p, server, () => card(p, above).press('ArrowRight'), 'grid arrow applies the next pose')
-    assert.equal(await card(p, below).evaluate((el) => document.activeElement === el), true)
-    await noWrite(p, server, () => card(p, below).press('ArrowRight'), 'last card does not wrap')
+    const basePose = structuredClone(stored(server).pose)
+    const rest = await boneDirection(p)
+
     await noWrite(p, server, async () => {
+      await card(p, above).click()
+      await blendHUD(p).waitFor()
+      assert.match(await blendHUD(p).locator('output').innerText(), /^100%$/)
+      await until(async () => moved(await boneDirection(p), rest), 'single click previews without writing')
+      await card(p, above).press('ArrowRight')
+      assert.equal(await card(p, below).evaluate((el) => document.activeElement === el), true)
+      await blendHUD(p).getByText('工作姿态 B', { exact: true }).waitFor()
+      await card(p, below).press('ArrowRight')
+      assert.equal(await card(p, below).getAttribute('aria-pressed'), 'true')
       await shelf(p).getByRole('searchbox', { name: '搜索姿态' }).press('ArrowLeft')
       assert.equal(await card(p, below).getAttribute('aria-pressed'), 'true')
-      // Mouse movement places the global editor shortcuts over the real viewport.
+      // Click blank area in the shelf to exit preview without writing.
+      const scrollBox = await shelf(p).locator('.cc-pose-cards-scroll').boundingBox()
+      await p.mouse.click(scrollBox.x + scrollBox.width - 12, scrollBox.y + scrollBox.height - 12)
+      await stopped(p)
+      await until(async () => matches(await boneDirection(p), rest), 'blank shelf click restores original pose')
+    }, 'click and arrow browsing preview with zero writes and exit on blank shelf click')
+
+    await noWrite(p, server, async () => {
+      await startBlend(p, above, 100)
+      await until(async () => moved(await boneDirection(p), rest), 'preview moves arm')
+      // Click blank area in 3D viewport (top-left corner away from character) to exit preview.
+      const vpBox = await view(p).boundingBox()
+      await p.mouse.click(vpBox.x + 24, vpBox.y + 40)
+      await stopped(p)
+      await until(async () => matches(await boneDirection(p), rest), 'blank viewport click restores original pose')
+    }, 'blank viewport click exits preview cleanly')
+
+    await noWrite(p, server, async () => {
       await p.mouse.move(...await point(view(p)))
       await keyAtEditor(p, 'ArrowRight')
-      assert.equal(await card(p, below).getAttribute('aria-pressed'), 'true')
-    }, 'search and viewport arrows never apply shelf cards')
+    }, 'viewport arrow never previews shelf cards')
     await p.getByRole('tab', { name: '时间线', exact: true }).click()
     assert.equal(await frameSlider(p).getAttribute('aria-valuenow'), '1', 'viewport arrow still advances the playhead')
     await openShelf(p)
     await personal(p, server, above)
-    const basePose = structuredClone(stored(server).pose)
-    const rest = await boneDirection(p)
 
-    for (const finish of ['release', 'Enter']) {
+    for (const finish of ['button', 'Enter']) {
       await noWrite(p, server, async () => {
-        await startBlend(p, above)
+        await startBlend(p, above, 60)
         await until(async () => moved(await boneDirection(p), rest), 'live skin moves')
         await p.keyboard.press('Tab')
         await blendHUD(p).getByText('原姿态', { exact: true }).waitFor()
@@ -1390,75 +1426,59 @@ check('AC-4 卡片键盘焦点、拖动混合、原姿态对比与单步撤销',
         assert.deepEqual((await live(p)).pose, {})
         await until(async () => matches(await boneDirection(p), rest), 'comparison restores original bones')
         if (finish === 'Enter') await p.keyboard.press('Enter')
-        await p.mouse.up()
+        else await applyPreviewBtn(p).click()
         await stopped(p)
         assert.equal(await wheel(p).count(), 0)
-      }, `confirming the original by ${finish} writes nothing`)
+      }, `confirming while comparing original by ${finish} writes nothing`)
     }
 
-    for (const [modifier, finish] of [['Control', 'Escape'], ['Alt', 'right click']]) {
+    for (const cancelWay of ['Escape', 'button']) {
       await noWrite(p, server, async () => {
-        const session = await startBlend(p, above, 215)
+        const session = await startBlend(p, above, 100)
         assert.match(await blendHUD(p).locator('output').innerText(), /^100%$/)
-        await p.keyboard.down(modifier)
+        await exact(blendHUD(p), '镜像').click()
         await blendHUD(p).getByText('左右镜像', { exact: true }).waitFor()
         const mirrored = await live(p)
         assert.equal(mirrored.owner, session.owner)
         assert.ok(mirrored.pose.rightUpperArm)
         assert.equal(mirrored.pose.leftUpperArm, undefined)
-        await p.keyboard.press('KeyE')
-        await blendHUD(p).getByText('外推', { exact: true }).waitFor()
-        assert.ok(parseInt(await blendHUD(p).locator('output').innerText(), 10) > 100)
-        await p.keyboard.up(modifier)
+        await exact(blendHUD(p), '外推').click()
+        await blendHUD(p).locator('.cc-pose-badges b', { hasText: '外推' }).waitFor()
+        await setBlendPercent(p, 135)
+        await exact(blendHUD(p), '镜像').click()
         await blendHUD(p).getByText('左右镜像', { exact: true }).waitFor({ state: 'detached' })
-        if (finish === 'Escape') await p.keyboard.press('Escape')
-        else {
-          await p.mouse.down({ button: 'right' })
-          await p.mouse.up({ button: 'right' })
-        }
-        await p.mouse.up()
+        if (cancelWay === 'Escape') await p.keyboard.press('Escape')
+        else await cancelPreviewBtn(p).click()
         await stopped(p)
         await until(async () => matches(await boneDirection(p), rest), 'cancel restores the original skin')
         assert.equal(await poseMode(p).getAttribute('data-value'), 'pose')
-      }, `${modifier} mirror, extrapolation and ${finish} cancellation`)
+      }, `mirror toggle, extrapolation slider and ${cancelWay} cancellation`)
     }
 
     await noWrite(p, server, async () => {
-      await startBlend(p, above)
-      await p.evaluate(() => window.dispatchEvent(new Event('blur')))
-      await p.mouse.up()
-      await stopped(p)
-    }, 'window blur cancels the drag')
-    await noWrite(p, server, async () => {
-      await startBlend(p, above)
-      await card(p, above).evaluate((element) => {
-        element.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: window.qa.primaryPointer }))
-      })
-      await p.mouse.up()
-      await stopped(p)
-    }, 'pointercancel restores the original pose')
-    await noWrite(p, server, async () => {
-      const origin = await point(card(p, above))
-      await startBlend(p, above)
-      await p.mouse.move(...origin, { steps: 4 })
-      await blendHUD(p).locator('output').filter({ hasText: /^0%$/ }).waitFor()
-      await p.mouse.up()
+      await startBlend(p, above, 60)
+      await setBlendPercent(p, 0)
+      await applyPreviewBtn(p).click()
       await stopped(p)
     }, 'zero blend confirms without a command')
 
-    const prospective = await startBlend(p, above)
-    await command(p, server, () => p.mouse.up(), 'mouse release commits exactly one edit')
+    const prospective = await startBlend(p, above, 65)
+    await command(p, server, () => applyPreviewBtn(p).click(), 'Apply button commits exactly one edit')
     await stopped(p)
-    assertRotation(stored(server).pose.leftUpperArm.rotation, prospective.pose.leftUpperArm.rotation, 'release commits the preview')
+    assertRotation(stored(server).pose.leftUpperArm.rotation, prospective.pose.leftUpperArm.rotation, 'Apply commits the preview')
     await undo(p, server)
     assert.deepEqual(stored(server).pose, basePose)
-    const enterPreview = await startBlend(p, above)
-    await command(p, server, async () => {
-      await p.keyboard.press('Enter')
-      await p.mouse.up()
-    }, 'Enter confirms once even if the pointer is subsequently released')
+
+    const enterPreview = await startBlend(p, above, 55)
+    await command(p, server, () => p.keyboard.press('Enter'), 'Enter confirms blended preview once')
     await stopped(p)
     assertRotation(stored(server).pose.leftUpperArm.rotation, enterPreview.pose.leftUpperArm.rotation, 'Enter commits the preview')
+    await undo(p, server)
+    assert.deepEqual(stored(server).pose, basePose)
+
+    await command(p, server, () => card(p, above).dblclick(), 'double click quick-applies 100% pose')
+    await stopped(p)
+    assertStandardRotation(await liveRig(p, hero), 'leftUpperArm', stored(server).pose.leftUpperArm.rotation, armGoal, 'double click commits full pose')
   })
 })
 
@@ -1527,7 +1547,7 @@ for (const triangles of [60_000, 60_001]) {
       for (const cancel of [true, false]) {
         const before = await traceReady(p)
         const statsBefore = await p.evaluate(() => window.__sceneGPU.poseDrag.frames)
-        await startBlend(p, id, 160)
+        await startBlend(p, id, 100)
         const skin = await until(async () => {
           const { skin } = await liveRig(p, hero)
           return skin.length && skin.every((part) => part.live?.culled === !refit) && skin
@@ -1540,7 +1560,7 @@ for (const triangles of [60_000, 60_001]) {
         }, refit ? 'tlas points exclusively at live refit segments' : 'tlas marks the over-budget skin invisible')
         assert.ok(duringRows.every((row, index) => refit ? row.segment !== baseRows[index].segment :
           row.segment === baseRows[index].segment))
-        assert.equal(during.built, before.built, 'no worker rebuild while the pointer is held')
+        assert.equal(during.built, before.built, 'no worker rebuild while previewing')
         const refits = await p.evaluate(() => window.__sceneGPU.poseDrag.frames)
         if (refit) assert.ok(refits > statsBefore, 'trace geometry actually refits')
         else assert.equal(refits, statsBefore, 'over-budget skin is not refit')
@@ -1550,12 +1570,11 @@ for (const triangles of [60_000, 60_001]) {
         if (cancel) {
           await noWrite(p, server, async () => {
             await p.keyboard.press('Escape')
-            await p.mouse.up()
             await stopped(p)
           }, 'trace cancellation writes nothing')
           await until(async () => matches(await boneDirection(p), rest), 'cancel restores rest skin')
         } else {
-          await command(p, server, () => p.mouse.up(), 'commit the live trace pose')
+          await command(p, server, () => applyPreviewBtn(p).click(), 'commit the live trace pose')
           await stopped(p)
           assertStandardRotation(await liveRig(p, hero), 'leftUpperArm',
             stored(server).pose.leftUpperArm.rotation, armGoal, 'committed trace pose')
@@ -1716,7 +1735,7 @@ check('AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤�
     const rest = await boneDirection(p)
     await personal(p, server, keyed)
     await noWrite(p, server, async () => {
-      await card(p, keyed).click()
+      await applyCard(p, keyed)
       await draftPill(p).filter({ hasText: /未记录：1 帧 · 1 项/ }).waitFor()
       await until(async () => moved(await boneDirection(p), rest), 'keyed arm moves in local draft')
     }, 'pure keyed application stays local')
@@ -1731,7 +1750,7 @@ check('AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤�
     }, 'pure draft undo stays local')
 
     await personal(p, server, baseOnly)
-    const baseWrite = await command(p, server, () => card(p, baseOnly).click(), 'pure unkeyed application writes a base edit')
+    const baseWrite = await command(p, server, () => applyCard(p, baseOnly), 'pure unkeyed application writes a base edit')
     assert.deepEqual(keyWrites(baseWrite), [])
     assertRotation(stored(server).pose.head.rotation, headGoal, 'base head')
     assert.deepEqual(stored(server).animation, initial.animation)
@@ -1739,7 +1758,7 @@ check('AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤�
     assert.equal(stored(server).pose.head, undefined)
 
     await personal(p, server, mixed)
-    const mixedWrite = await command(p, server, () => card(p, mixed).click(), 'mixed application writes only the base side')
+    const mixedWrite = await command(p, server, () => applyCard(p, mixed), 'mixed application writes only the base side')
     assert.deepEqual(keyWrites(mixedWrite), [])
     assert.equal(stored(server).pose.leftUpperArm, undefined)
     assertRotation(stored(server).pose.head.rotation, headGoal, 'mixed base head')
@@ -1791,7 +1810,7 @@ check('AC-6 自动关键帧只改分镜 2，首尾分镜姿态与像素保留', 
     await shot(p, 2)
     await autoKey(p, true)
     await personal(p, server, id)
-    const ops = await command(p, server, () => card(p, id).click(), 'auto-key the current shot with both keyed arm and unkeyed head')
+    const ops = await command(p, server, () => applyCard(p, id), 'auto-key the current shot with both keyed arm and unkeyed head')
     assert.deepEqual([...new Set(keyWrites(ops).map(({ path }) => path))].sort(), [arm, 'pose.head.rotation'].sort())
     assert.ok(keyWrites(ops).some(({ frame, path }) => frame === 30 && path === arm))
     assert.ok(keyWrites(ops).some(({ frame, path }) => frame === 30 && path === 'pose.head.rotation'))
@@ -2030,7 +2049,7 @@ check('AC-8 场景姿态架内置品类、搜索、只读目录与镜像', async
     await search.fill(label)
     assert.equal(await shelf(p).locator('[data-pose-card]').count(), 1)
     await search.fill('')
-    await command(p, server, () => card(p, 'fist_right@1').click({ modifiers: ['Alt'] }), 'mirror a built-in hand pose')
+    await command(p, server, () => applyCard(p, 'fist_right@1', { modifiers: ['Alt'] }), 'mirror a built-in hand pose')
     const keys = Object.keys(stored(server).pose)
     assert.ok(keys.length > 3)
     assert.ok(keys.every((key) => /^left(Thumb|Index|Middle|Ring|Little)/.test(key)), 'built-in fist only rotates the mirrored fingers')
@@ -2045,7 +2064,7 @@ check('AC-11 历史版本预览的姿态架只读与回可编辑态', async (bro
   await withPage(browser, server, async (p) => {
     await enterPose(p)
     await personal(p, server, id)
-    await command(p, server, () => card(p, id).click(), 'working copy edit before opening history')
+    await command(p, server, () => applyCard(p, id), 'working copy edit before opening history')
     assert.ok(await exact(shelf(p), '存为姿态…').isEnabled())
     await exact(p, '历史').click()
     await p.getByRole('button', { name: /第 1 版/ }).click()
@@ -2115,11 +2134,10 @@ if (shotsDir) {
 
       await enterPose(p)
       await openShelf(p, '内置')
-      await startBlend(p, 'walk_stride@1', 115)
+      await startBlend(p, 'walk_stride@1', 72)
       await raf(p)
       await shotPNG(p, '04-blend-hud-and-picker.png')
       await p.keyboard.press('Escape')
-      await p.mouse.up()
       await stopped(p)
     })
   })

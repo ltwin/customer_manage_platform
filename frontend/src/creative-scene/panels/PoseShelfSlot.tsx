@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Bone, Grid2X2, Grid3X3, Plus, Search } from 'lucide-react'
 import { currentAccount } from '../../creative-canvas/editor/api.ts'
@@ -42,6 +42,7 @@ export type PoseShelfSlotProps = {
   apply(card: ShelfPose, id: string, mirror: boolean, selectedBones?: readonly string[]): void
   commitBlend(id: string, patch: PosePatch, title: string): void
   setDragging(dragging: boolean): void
+  cancelPreviewRef?: MutableRefObject<(() => boolean) | null>
   notify(message: string): void
   viewport: HTMLElement | null
 }
@@ -185,10 +186,19 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
   const menuCard = cards.find((card) => card.id === menu?.id)
   const context = visible && poseMode ? props.getBlendContext() : null
   const gesture = usePoseShelfGesture({
-    ...props, blocked: blocked || !visible || !!picker || !!exporting || !!menu,
+    ...props,
+    blocked: blocked || !visible || !!picker || !!exporting || !!menu,
     onMirrorChange: setMirror,
     applyDrop: (card, id, mirror) => props.apply(card, id, mirror),
   })
+  const { cancelPreviewRef } = props
+  useLayoutEffect(() => {
+    if (!cancelPreviewRef) return
+    cancelPreviewRef.current = gesture.cancelPreview
+    return () => {
+      cancelPreviewRef.current = null
+    }
+  }, [cancelPreviewRef, gesture.cancelPreview])
   useEffect(() => {
     if (!visible || blocked) {
       setPicker(undefined)
@@ -198,15 +208,16 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
   }, [visible, blocked])
 
   const asPose = (card: Card): ShelfPose | null => card.pose ? { id: card.id, title: card.title, pose: card.pose } : null
-  function activate(card: Card, mirrorIt: boolean) {
+  function activate(card: Card, mirrorHint?: boolean) {
     select(card.id)
     if (!poseMode || blocked) return
     const target = props.getBlendContext()
     const ready = asPose(card)
     if (!target || !ready) return notify(card.error ?? (target ? '姿态正在加载' : '当前角色无法套用姿态'))
-    props.apply(ready, target.objectID, mirrorIt, target.selectedBones)
+    gesture.startPreview(ready, mirrorHint)
   }
   function chooseTarget(card: Card, mirrorIt = false) {
+    gesture.cancelPreview()
     const ready = asPose(card)
     if (ready && !blocked) setPicker({ card: ready, mirror: mirrorIt })
   }
@@ -222,7 +233,7 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
     const next = cards[Math.max(0, Math.min(cards.length - 1, index + step))]
     if (next && next.id !== cards[index]?.id) {
       grid.current?.querySelector<HTMLButtonElement>(`[data-pose-card="${CSS.escape(next.id)}"]`)?.focus()
-      activate(next, e.ctrlKey || e.altKey)
+      activate(next, e.ctrlKey || e.altKey ? true : undefined)
     }
   }
 
@@ -310,16 +321,22 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
     const action = (label: string, hint: string | undefined, run: () => void) => ({ label, hint, disabled: !!hint, run })
     return [...list,
       action('用当前姿态替换', replaceReason, () => {
+        gesture.cancelPreview()
         const now = props.capture()
         const pose = now && capturePose(now, 'all', defaultHips(now, 'all'))
         if (now && pose) update(card, pose, () => now.render())
         else notify('当前角色没有可收录的骨骼')
       }),
       action('加入选中骨骼', addReason, () => {
+        gesture.cancelPreview()
         if (originalPose && incoming) update(card, mergePoseAssetBones(originalPose, incoming))
       }),
-      action('移除选中骨骼', removeReason, () => { if (removed?.pose) update(card, removed.pose) }),
+      action('移除选中骨骼', removeReason, () => {
+        gesture.cancelPreview()
+        if (removed?.pose) update(card, removed.pose)
+      }),
       action('重新生成缩略图', thumbReason, () => {
+        gesture.cancelPreview()
         const now = props.capture()
         if (!now || !originalPose) return
         const compat = checkPoseCompatibility(originalPose, now.target)
@@ -330,6 +347,7 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
         update(card, originalPose, () => now.render(keys, renderedPose))
       }),
       action('导出为内置姿态 JSON', specific ?? (card.pose?.rig_kind !== 'humanoid' ? '仅标准人形姿态支持' : undefined), () => {
+        gesture.cancelPreview()
         const ready = asPose(card)
         if (ready) setExport(ready)
       }),
@@ -338,10 +356,10 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
 
   return <section className="cc-scene-pose-shelf" aria-label="姿态架" hidden={!visible}
     onKeyDown={(e) => { if (e.key === 'Escape' && menu) { e.preventDefault(); e.stopPropagation(); setMenu(undefined) } }}>
-    <div className="cc-pose-toolbar">
+    <div className="cc-pose-toolbar" onClick={(e) => { if (e.target === e.currentTarget) gesture.cancelPreview() }}>
       <div className="cc-pose-segment" role="group" aria-label="姿态来源">
-        <button type="button" aria-pressed={source === 'mine'} onClick={() => { setSource('mine'); select(undefined) }}>我的</button>
-        <button type="button" aria-pressed={source === 'builtin'} onClick={() => { setSource('builtin'); select(undefined) }}>内置</button>
+        <button type="button" aria-pressed={source === 'mine'} onClick={() => { gesture.cancelPreview(); setSource('mine'); select(undefined) }}>我的</button>
+        <button type="button" aria-pressed={source === 'builtin'} onClick={() => { gesture.cancelPreview(); setSource('builtin'); select(undefined) }}>内置</button>
       </div>
       <label className="cc-pose-search"><Search size={14} /><input type="search" aria-label="搜索姿态" value={query} placeholder="搜索姿态" onChange={(e) => setQuery(e.target.value)} /></label>
       {source === 'builtin' ?
@@ -354,7 +372,9 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
         <button type="button" aria-label="紧凑卡片" title="紧凑卡片" aria-pressed={!large} onClick={() => setLarge(false)}><Grid3X3 size={14} /></button>
         <button type="button" aria-label="大卡片" title="大卡片" aria-pressed={large} onClick={() => setLarge(true)}><Grid2X2 size={14} /></button>
       </div>
-      <button type="button" className="btn is-sm cc-pose-save-button" title={props.saveReason} disabled={!!props.saveReason || blocked} onClick={props.onSave}><Plus size={14} />存为姿态…</button>
+      <span className="cc-pose-mode-hint">{poseMode ? '单击预览调强度 · 双击直接套用' : '拖到角色或双击选择目标'}</span>
+      <button type="button" className="btn is-sm cc-pose-save-button" title={props.saveReason} disabled={!!props.saveReason || blocked}
+        onClick={() => { gesture.cancelPreview(); props.onSave() }}><Plus size={14} />存为姿态…</button>
     </div>
     {readOnly && <p className="cc-pose-note" role="status">当前场景只读</p>}
     {source === 'mine' && (personal.error || catalogError) && <div className="cc-pose-error" role="alert">{personal.error || catalogError} <button className="btn is-sm" type="button" onClick={onRefresh}>重新加载</button></div>}
@@ -365,25 +385,43 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
       }}>重试保存</button>}
       {!savingRevision && (!revision.current || !revision.current.write.pendingReplay) && <button type="button" className="btn is-sm" onClick={() => { revision.current = null; setRevisionError('') }}>关闭提示</button>}
     </div>}
-    <div className="cc-pose-cards-scroll">
+    <div className="cc-pose-cards-scroll" onClick={(e) => {
+      if (e.target === e.currentTarget || (e.target instanceof HTMLElement && e.target.classList.contains('cc-pose-grid'))) {
+        gesture.cancelPreview()
+        select(undefined)
+      }
+    }}>
     {source === 'mine' && personal.loading ? <p className="cc-pose-note" role="status">正在加载个人姿态…</p> :
       cards.length === 0 && <p className="cc-pose-note" role="status">{query || group || tag || category ? '没有匹配的姿态' : '还没有个人姿态'}</p>}
     <div ref={grid} className={`cc-pose-grid${large ? ' is-large' : ''}`} role="group" aria-label="姿态卡片" onKeyDown={navigate}>
       {cards.map((card) => {
         const ready = asPose(card)
+        const previewing = gesture.hud?.cardID === card.id
         const reason = card.error ?? (!ready ? '姿态正在加载' : undefined) ??
           (poseMode && context && ready ? checkPoseCompatibility(ready.pose, context.target, {
-            mirror, selectedBones: context.selectedBones,
+            mirror: gesture.hud?.mirror ?? mirror, selectedBones: context.selectedBones,
           }).reason : poseMode && !context && !readOnly ? '当前角色无法套用姿态' : null)
         const kind = card.pose?.rig_kind ?? card.asset?.pose?.rig_kind
         const boneKeys = card.pose && Object.keys(card.pose.bones)
         const count = boneKeys?.length ?? card.asset?.pose?.bone_count
         const local = kind === 'humanoid' && boneKeys && new Set(boneKeys.map(poseBodyChain)).size <= 3
-        return <button type="button" key={card.id} className={`cc-pose-card${reason ? ' is-dim' : ''}`} data-pose-card={card.id}
+        return <button type="button" key={card.id} className={`cc-pose-card${reason ? ' is-dim' : ''}${previewing ? ' is-previewing' : ''}`} data-pose-card={card.id}
           aria-pressed={card.id === selection} title={reason ?? card.title}
-          onPointerDown={(e) => { if (ready) gesture.start(e, ready) }}
-          onClick={(e) => { if (!gesture.consumeClick(e.detail) && !(poseMode && e.detail > 1)) activate(card, e.ctrlKey || e.altKey) }}
-          onDoubleClick={(e) => { if (!poseMode && !gesture.consumeClick(e.detail)) chooseTarget(card, e.altKey) }}
+          onPointerDown={(e) => { if (ready && !poseMode) gesture.startDrop(e, ready) }}
+          onClick={(e) => {
+            if (gesture.consumeClick(e.detail)) return
+            if (poseMode && e.detail > 1) return
+            activate(card, e.ctrlKey || e.altKey ? true : undefined)
+          }}
+          onDoubleClick={(e) => {
+            if (gesture.consumeClick(e.detail)) return
+            if (poseMode) {
+              const pose = asPose(card)
+              if (pose && !blocked) gesture.quickApply(pose, e.ctrlKey || e.altKey ? true : undefined)
+            } else {
+              chooseTarget(card, e.altKey)
+            }
+          }}
           onContextMenu={(e) => {
             e.preventDefault()
             e.stopPropagation()
@@ -413,11 +451,65 @@ export function PoseShelfSlot(props: PoseShelfSlotProps) {
       initialMirror={picker.mirror} onClose={() => setPicker(undefined)}
       onApply={(id, mirrorIt) => { props.apply(picker.card, id, mirrorIt); setPicker(undefined) }} />}
     {visible && !readOnly && exporting && <ExportPoseDialog title={exporting.title} pose={exporting.pose} onClose={() => setExport(undefined)} />}
-    {gesture.hud && props.viewport && createPortal(<div className="cc-pose-blend" role="status">
-      <div><strong>{gesture.hud.title}</strong><output>{gesture.hud.comparing ? 0 : Math.round(gesture.hud.factor * 100)}%</output>
-        <span className="cc-pose-badges">{gesture.hud.mirror && <b>左右镜像</b>}{gesture.hud.extrapolate && <b>外推</b>}{gesture.hud.comparing && <b>原姿态</b>}</span></div>
-      <small>{gesture.hud.comparing ? `Tab 回到混合 ${Math.round(gesture.hud.factor * 100)}% · 确认时保留原姿态` : gesture.hud.reason ?? 'Tab 对比 · Ctrl / Alt 镜像 · E 外推 · Enter 确认 · Esc 取消'}</small>
-    </div>, props.viewport)}
+    {gesture.hud && props.viewport && createPortal(
+      <div className="cc-pose-blend" role="region" aria-label="姿态混合预览"
+        onPointerDown={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}>
+        <div className="cc-pose-blend-head">
+          <div className="cc-pose-blend-title">
+            <span className="cc-pose-blend-tag">预览</span>
+            <strong>{gesture.hud.title}</strong>
+            {gesture.hud.selectedCount > 0 && <span className="cc-pose-blend-scope">仅选中 {gesture.hud.selectedCount} 骨</span>}
+            <span className="cc-pose-badges">
+              {gesture.hud.mirror && <b>左右镜像</b>}
+              {gesture.hud.extrapolate && <b>外推</b>}
+              {gesture.hud.comparing && <b>原姿态</b>}
+            </span>
+          </div>
+          <div className="cc-pose-blend-actions">
+            <button type="button" className="btn is-sm" onClick={() => gesture.cancelPreview()}>取消</button>
+            <button type="button" className="btn btn-primary is-sm" data-pose-apply="true"
+              disabled={!!gesture.hud.reason}
+              title={gesture.hud.reason ?? '应用当前混合姿态（Enter）'}
+              onClick={() => gesture.applyPreview()}>应用</button>
+          </div>
+        </div>
+        <div className="cc-pose-blend-controls">
+          <label className="cc-pose-blend-slider">
+            <span>混合强度</span>
+            <input type="range" aria-label="混合强度"
+              min={gesture.hud.extrapolate ? -200 : 0}
+              max={gesture.hud.extrapolate ? 200 : 100}
+              step={1}
+              value={Math.round(gesture.hud.factor * 100)}
+              onChange={(e) => gesture.setFactor(Number(e.target.value) / 100)} />
+            <output>{gesture.hud.comparing ? 0 : Math.round(gesture.hud.factor * 100)}%</output>
+          </label>
+          <div className="cc-pose-blend-toggles" role="group" aria-label="混合选项">
+            <button type="button" className="btn is-sm"
+              aria-pressed={gesture.hud.mirror}
+              disabled={gesture.hud.rigKind !== 'humanoid'}
+              title={gesture.hud.rigKind !== 'humanoid' ? '镜像只支持标准人形姿态' : '左右镜像混合'}
+              onClick={() => gesture.toggleMirror()}>镜像</button>
+            <button type="button" className="btn is-sm"
+              aria-pressed={gesture.hud.comparing}
+              title="切换对比原姿态（Tab）"
+              onClick={() => gesture.toggleComparing()}>对比原姿态</button>
+            <button type="button" className="btn is-sm"
+              aria-pressed={gesture.hud.extrapolate}
+              title="开启 -200% 至 200% 外推（E）"
+              onClick={() => gesture.toggleExtrapolate()}>外推</button>
+          </div>
+        </div>
+        <small className="cc-pose-blend-hint">
+          {gesture.hud.comparing
+            ? `原姿态对比中 · 再点「对比原姿态」或按 Tab 回到 ${Math.round(gesture.hud.factor * 100)}%`
+            : gesture.hud.reason ?? '可旋转视角检查效果 · Enter 应用 · Esc 或点击空白处取消'}
+        </small>
+      </div>,
+      props.viewport,
+    )}
     {gesture.drop && createPortal(<div className="cc-pose-drop" data-compatible={!gesture.drop.reason}
       style={{ left: Math.max(8, Math.min(window.innerWidth - 240, gesture.drop.x + 16)), top: Math.max(8, Math.min(window.innerHeight - 62, gesture.drop.y + 14)) }} role="status">
       <strong>{gesture.drop.title}{gesture.drop.mirror && ' · 镜像'}</strong>

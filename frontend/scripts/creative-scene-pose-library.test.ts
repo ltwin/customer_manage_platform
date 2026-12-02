@@ -17,7 +17,7 @@ import { ApiError } from '../src/api/transport.ts'
 import type { CommandReceipt, Scene, SceneDocument, SceneObject } from '../src/creative-scene/api.ts'
 import { defaultHips, defaultPoseScope, type PoseCapture } from '../src/creative-scene/pose/capture.ts'
 import { poseWriteAttempt, type PoseReplayEnvelope } from '../src/creative-scene/pose/api.ts'
-import { blendFactorForDrag, blendSessionFailure, poseFieldsDrifted, type BlendContext } from '../src/creative-scene/pose/shelfGesture.ts'
+import { blendSessionFailure, clampBlendFactor, poseFieldsDrifted, type BlendContext } from '../src/creative-scene/pose/shelfGesture.ts'
 import { applyOps, contentUnit, withoutNoops, type WireOp } from '../src/creative-scene/state/apply.ts'
 import {
   applyDraftDeltas, createEditorStore, diffDraftDeltas, emptyDraftHistory, evictedCoupledIDs, pendingPosePaths, pushDraftHistory, settleCoupledDraft,
@@ -597,8 +597,10 @@ test('blend session detects concurrent remote drift on affected bones while allo
   assert.equal(blendSessionFailure(asset, frozen, baseContext({ rightUpperArm: { rotation: [0, 0.6, 0, 0.8] } }), { blocked: false, mirror: true }), 'drift')
   // Frame change triggers context cancellation.
   assert.equal(blendSessionFailure(asset, frozen, { ...frozen, frame: 30 }, { blocked: false, mirror: false }), 'context')
-  assert.equal(blendFactorForDrag(160, false), 1)
-  assert.equal(blendFactorForDrag(-320, true), -2)
+  assert.equal(clampBlendFactor(1.4, false), 1)
+  assert.equal(clampBlendFactor(-0.5, false), 0)
+  assert.equal(clampBlendFactor(-2.5, true), -2)
+  assert.equal(clampBlendFactor(2.4, true), 2)
   assert.equal(poseFieldsDrifted({ leftUpperArm: { rotation: [0, 0.6, 0, 0.8] } }, undefined, undefined), false)
 })
 
