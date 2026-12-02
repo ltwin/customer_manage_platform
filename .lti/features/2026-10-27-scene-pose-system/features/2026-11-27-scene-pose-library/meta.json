@@ -1,6 +1,6 @@
 {
   "uid": "f3ea26f5-49da-4169-8e12-0a77c7d5f66e",
-  "revision": 8,
+  "revision": 9,
   "id": "scene-pose-library",
   "kind": "feature",
   "assurance": "governed",
@@ -55,7 +55,21 @@
   },
   "state": "closed",
   "createdAt": "2026-11-26T16:55:58.283Z",
-  "updatedAt": "2026-12-02T03:33:49.496Z",
+  "updatedAt": "2026-12-02T03:48:32.428Z",
+  "integration": {
+    "by": "Samson Lee",
+    "at": "2026-12-02T03:48:32.325Z",
+    "summary": "feature/scene-pose-library (ca772d95) 已通过 --no-ff 合并入 develop (dc99c064)，主检出 make check-merge 全绿通过。",
+    "method": "manual",
+    "limitations": ".lti/config.yaml 未配置内置 checks；已在主检出合并态实际完整执行 make check-merge（build、lint、generate-check、前端全量单测与全仓 Go 测试）全绿通过，且分支验收已跑通 4 套真实 Chromium E2E（60/60）。",
+    "sourceCommit": "ca772d954978dc490f9416011c05ce94c9d56ec6",
+    "targetCommit": "dc99c0645745105463e5c105c43ef753c126b429",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "817087dfd3bf4c2cca879e10d65dff3b92283c8ac0ff059567e783f94853dfa1"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "trust-boundary",
