@@ -109,6 +109,7 @@ paths:
           - model
           - material
           - character
+          - pose
       - name: character_ip
         in: query
         schema: {type: string, maxLength: 60}
@@ -2427,6 +2428,88 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CreativeAssetCreateResult'}
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/assets/poses:
+    post:
+      tags: [creative-foundation]
+      operationId: createCreativePose
+      summary: 新建姿态资产并保存第一个版本
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateCreativePoseRequest'}
+      responses:
+        "201":
+          description: 姿态资产已创建
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeAssetCreateResult'}
+        "400": {$ref: '#/components/responses/ValidationFailed'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403":
+          description: forbidden，账号无创意空间写入权限。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409":
+          description: creative_upload_unavailable 或 idempotency_conflict。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/assets/{id}/pose-revisions:
+    post:
+      tags: [creative-foundation]
+      operationId: saveCreativePoseRevision
+      summary: 在姿态资产上保存完整的新版本
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema: {type: string}
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveCreativePoseRevisionRequest'}
+      responses:
+        "200":
+          description: 保存成功。姿态核心字段相同且未提供新缩略图时复用当前版本
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeAssetCreateResult'}
+        "400": {$ref: '#/components/responses/ValidationFailed'}
+        "401": {$ref: '#/components/responses/Unauthorized'}
+        "403":
+          description: forbidden，账号无创意空间写入权限。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+        "404": {$ref: '#/components/responses/NotFound'}
+        "409":
+          description: creative_revision_conflict、creative_asset_trashed、creative_upload_unavailable 或 idempotency_conflict。
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
         default:
           description: 请求失败
           content:
@@ -7908,6 +7991,110 @@ components:
       - $ref: '#/components/schemas/CreativeModelPreviewPayload'
       - $ref: '#/components/schemas/CreativeMaterialPayload'
       - $ref: '#/components/schemas/CreativeCharacterContentPayload'
+      - $ref: '#/components/schemas/CreativePoseContentPayload'
+    CreativePoseContentPayload:
+      type: object
+      additionalProperties: false
+      required: [pose]
+      properties:
+        pose: {$ref: '#/components/schemas/CreativePosePayload'}
+    CreativePosePayload:
+      type: object
+      additionalProperties: false
+      required: [rig_kind, bones]
+      description: 姿态快照上限为 64 KiB。保留收录骨骼的单位四元数和零位移。
+      properties:
+        rig_kind: {type: string, enum: [humanoid, skeleton]}
+        skeleton_fingerprint:
+          type: string
+          pattern: '^s1-[0-9a-f]{16}$'
+          description: 非人形骨架必填，人形禁止。
+        leg_length_m:
+          type: number
+          format: double
+          minimum: 0.05
+          maximum: 5
+          description: 人形角色可选的模型根空间静止腿长，单位为米。
+        bones:
+          type: object
+          minProperties: 1
+          maxProperties: 512
+          description: 人形使用标准骨骼名，非人形使用 node:0 至 node:999999（无前导零）。
+          additionalProperties: {$ref: '#/components/schemas/CreativePoseBone'}
+        source: {$ref: '#/components/schemas/CreativePoseSource'}
+    CreativePoseBone:
+      type: object
+      additionalProperties: false
+      description: 至少填写 rotation 或 position。非人形只允许 rotation。
+      properties:
+        rotation:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: {type: number, format: double}
+          description: 单位四元数 [x, y, z, w]，长度误差不超过 0.001。
+        position:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number, format: double, minimum: -100, maximum: 100}
+          description: 仅人形 hips 支持，单位为米。
+    CreativePoseSource:
+      type: object
+      additionalProperties: false
+      description: 仅供展示的来源信息。ID 上限为 80 字节。
+      properties:
+        document_id: {type: string, maxLength: 80}
+        object_id: {type: string, maxLength: 80}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        frame: {type: integer, minimum: 0, maximum: 100000}
+        model_revision_id: {type: string, maxLength: 80}
+        builtin_model_id: {type: string, maxLength: 80}
+        model_name: {type: string, maxLength: 120}
+    CreativePoseBrief:
+      type: object
+      additionalProperties: false
+      required: [rig_kind, bone_count, regions, has_hips_position, has_fingers]
+      properties:
+        rig_kind: {type: string, enum: [humanoid, skeleton]}
+        skeleton_fingerprint: {type: string, pattern: '^s1-[0-9a-f]{16}$'}
+        bone_count: {type: integer, minimum: 1, maximum: 512}
+        regions:
+          type: array
+          items: {type: string, enum: [torso, arms, legs, head, fingers]}
+        has_hips_position: {type: boolean}
+        has_fingers: {type: boolean}
+        source: {$ref: '#/components/schemas/CreativePoseSource'}
+    CreateCreativePoseRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, client_created_at, payload]
+      properties:
+        operation_id: {type: string, format: uuid}
+        client_created_at: {type: string, format: date-time}
+        payload:
+          type: object
+          additionalProperties: false
+          required: [pose, thumbnail_upload_id, target]
+          properties:
+            pose: {$ref: '#/components/schemas/CreativePosePayload'}
+            thumbnail_upload_id: {type: string, minLength: 1, description: 已验证的 256 × 256 PNG 暂存上传。}
+            target: {$ref: '#/components/schemas/CreativeUploadAssetTarget'}
+    SaveCreativePoseRevisionRequest:
+      type: object
+      additionalProperties: false
+      required: [operation_id, client_created_at, payload]
+      properties:
+        operation_id: {type: string, format: uuid}
+        client_created_at: {type: string, format: date-time}
+        payload:
+          type: object
+          additionalProperties: false
+          required: [expected_revision, pose]
+          properties:
+            expected_revision: {$ref: '#/components/schemas/CreativeRevision'}
+            pose: {$ref: '#/components/schemas/CreativePosePayload'}
+            thumbnail_upload_id: {type: string, minLength: 1, description: 已验证的 256 × 256 PNG 暂存上传。省略时复用当前缩略图。}
     CreativeCharacterContentPayload:
       type: object
       additionalProperties: false
@@ -8364,6 +8551,7 @@ components:
           - model
           - material
           - character
+          - pose
         sequence:
           $ref: '#/components/schemas/CreativeRevision'
         payload:
@@ -8429,6 +8617,7 @@ components:
           - model
           - material
           - character
+          - pose
         revision:
           $ref: '#/components/schemas/CreativeRevision'
         content_id:
@@ -8439,6 +8628,8 @@ components:
           $ref: '#/components/schemas/CreativeContentRevision'
         character:
           $ref: '#/components/schemas/CreativeCharacterBrief'
+        pose:
+          $ref: '#/components/schemas/CreativePoseBrief'
         unavailable:
           type: boolean
         is_favorite:
@@ -8679,6 +8870,7 @@ components:
           - model
           - material
           - character
+          - pose
           properties:
             text:
               type: integer
@@ -8702,6 +8894,9 @@ components:
               type: integer
               format: int64
             character:
+              type: integer
+              format: int64
+            pose:
               type: integer
               format: int64
         tags:
@@ -8777,7 +8972,7 @@ components:
             type: string
         reused:
           type: boolean
-          description: 从节点存入时同一内容修订已在库中，只追加所选分组/标签而没有新建资产。
+          description: 复用现有资产或当前内容修订时为 true。新建资产和追加内容修订时为 false。
     CreativeProject:
       type: object
       additionalProperties: false

@@ -125,6 +125,10 @@ func DiscoverAssets(ctx context.Context, sc store.AccountScope, query Search, bu
 				if b, ok := creativecontent.MaterialBriefOf(a.Content.Payload); ok {
 					item["material"] = b
 				}
+			} else if a.Content != nil && a.Kind == creativecontent.PoseKind {
+				if f, ok := creativecontent.PoseFactsOf(a.Content.Payload); ok {
+					item["pose"] = f
+				}
 			} else if a.Content != nil && a.Content.Payload.Character != nil {
 				card := a.Content.Payload.Character
 				aliases := card.Aliases

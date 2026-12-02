@@ -57,6 +57,7 @@ import { expandByPieces } from './render/pieces.ts'
 import type { Ghost } from './modelEdits.ts'
 import type { Placeholder } from './agentActivity.ts'
 import { GhostModel, SceneObjects } from './objects/SceneObjects.tsx'
+import type { PoseThumbnailInput } from './library/poseThumbnail.ts'
 import { aimRaycaster, firstPickableObject } from './objects/pickLines.ts'
 import { Lighting } from './objects/Lighting.tsx'
 import { effectiveEngine, engineOf } from './render/engines.ts'
@@ -115,6 +116,8 @@ export type ViewportHandle = {
   toggleOrtho(): boolean
   frame(ids: readonly string[]): void
   /** Where the viewport looks from, in document space: a new camera stands there. */
+  pickObjectForPoseDrop(clientX: number, clientY: number): string | null
+  poseThumbnailView(id: string): Pick<PoseThumbnailInput, 'viewportCamera' | 'objectWorldMatrix'>
   captureViewLock(): CompareViewLock | null
   viewPose(): { position: number[]; rotation: number[] }
   /** What the view's centre hits, or 3 m ahead when nothing: where a new empty goes (document space). */
@@ -785,6 +788,36 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
 
     const handle = latest.current.handle
     handle.current = {
+      pickObjectForPoseDrop: (x, y) => {
+        const r = rect()
+        if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) return null
+        const byID = objectsByID()
+        const nearest = (surfaceOnly: boolean) => {
+          aimAt(x, y, surfaceOnly)
+          for (const hit of raycaster.intersectObjects(scene.children, true)) {
+            const id = objectOf(hit.object)
+            if (id && byID.get(id)?.visible) return { id, distance: hit.distance }
+          }
+          return null
+        }
+        const hit = nearest(false)
+        const { ui, scene: displayed } = latest.current
+        if (displayOf(ui.getState(), displayed.render) !== 'wireframe') return hit?.id ?? null
+        // The wire look draws edges, but its posed surfaces still occlude.
+        const surface = nearest(true)
+        return surface && (!hit || surface.distance < hit.distance) ? surface.id : hit?.id ?? null
+      },
+      poseThumbnailView: (id) => {
+        const object = node(id)
+        object?.updateWorldMatrix(true, false)
+        const view = get().camera as PerspectiveCamera | OrthographicCamera
+        view.updateWorldMatrix(true, false)
+        const copy = view.clone()
+        view.getWorldPosition(copy.position)
+        view.getWorldQuaternion(copy.quaternion)
+        copy.updateMatrixWorld(true)
+        return { viewportCamera: copy, objectWorldMatrix: object?.matrixWorld.clone().multiply(new Matrix4().makeRotationFromQuaternion(docToView)) }
+      },
       cancelPointerGesture: cancelGesture,
       startTransform: (mode, ids, options) => begin(mode, ids, options),
       startBoneTransform: (objectID, keys, mode) => beginBones(objectID, keys, mode),

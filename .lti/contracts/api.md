@@ -3098,3 +3098,190 @@ IP 与作品按归一后的值返回（例如传 `{"name": "Genshin"}` 返回 `{
 
 ### 兼容与变更
 首次定义，新增两个工具，不改 `search_web`、`read_webpage`。Firecrawl 用同一个 API key，多了图片搜索的计费。外部助手的工具目录不变。
+
+## 姿态存入资产库
+
+### 用途与调用
+- **用途**（scene-pose-system 子项 5，修订 v14）：把摄影师在 3D 场景编辑器中摆好的角色姿态（全部骨骼或选中的局部骨骼）连同白模缩略图存为新的个人姿态资产。
+- **消费者**：3D 场景编辑器「存为姿态…」对话框（姿态模式 / 骨骼姿态面板 / 姿态架工具条 / 姿态菜单）。
+- **调用**：`POST /api/v1/creative/assets/poses`，`Content-Type: application/json`，`Idempotency-Key` 必填，外层沿用公共约定 `{operation_id, client_created_at, payload}`（`Idempotency-Key == operation_id`）。
+- **权限**：网页登录态（Bearer 认证），账号须具备创意空间写入权限（`manual_write`）；仅写入当前账号资产库，缩略图暂存上传须归属当前账号。
+
+### 请求
+| 字段路径 | 位置 | 类型 / 格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `Idempotency-Key` | header | uuid | 是 | 否 | 缺失报 400 | 等于 `operation_id` |
+| `operation_id` | body | uuid | 是 | 否 | 缺失报 400 | 公共约定 |
+| `client_created_at` | body | date-time | 是 | 否 | 缺失报 400 | 公共约定 |
+| `payload.pose` | body | `CreativePosePayload` | 是 | 否 | 缺失报 400 | 完整姿态载荷，结构与规范化约束见 `data: 姿态资产`「结构与身份」 |
+| `payload.thumbnail_upload_id` | body | string | 是 | 否 | 缺失报 400 | 暂存上传 ID（声明类型 `image`、已就绪、MIME 须为 `image/png` 且已验证像素尺寸为 `256 × 256`），成功后消费 |
+| `payload.target` | body | `CreativeUploadAssetTarget` | 是 | 否 | 缺失报 400 | 沿用现有结构：`title` 必填（1…200 码点）、`description`（≤ 1000 码点）、`group_ids`、`tag_ids`、`new_tags`、`is_favorite` 可选 |
+
+### 成功响应
+- `201 Created`，响应体复用 `CreativeAssetCreateResult`（服务端响应包装显式序列化 `"reused": false`，不省略）：
+
+| 字段路径 | 类型 / 格式 | 必返或出现条件 | 可为 null | 业务含义与约束 |
+|---|---|---|---|---|
+| `asset_id` | string | 必返 | 否 | 新建姿态资产 ID `ccas_…` |
+| `revision` | `CreativeRevision` | 必返 | 否 | 资产行修订，新建为 `"1"` |
+| `content_revision_id` | string | 必返 | 否 | 姿态内容第 1 个版本 `ccrv_…` |
+| `library_revision` | `CreativeRevision` | 必返 | 否 | 递增后的资产库修订 |
+| `tag_mapping` | object | 必返 | 否 | `new_tags` 客户端键到标签 ID 的映射 |
+| `reused` | boolean | 必返 | 否 | 恒为 `false`（姿态新建不合并去重，JSON 中必显式返回） |
+| `title` / `description` | string | 必返 | 否 | 资产标题与描述 |
+| `tags_created` / `tags_reused` | array | 传入 `new_tags` 时 | 否 | 同现有语义 |
+
+### 失败响应
+错误体为公共 `ErrorEnvelope`。
+
+| HTTP 状态码 | 业务错误码 | 触发条件 | 调用方处理 / 是否可重试 |
+|---|---|---|---|
+| 400 | `validation_failed` | `pose` 字段缺失、空 `bones`、超 512 骨、非单位四元数、非法键、`skeleton` 缺指纹（`^s1-[0-9a-f]{16}$`）或传 `leg_length_m`/`hips.position`、`target` 非法、或缩略图不是 `256 × 256` PNG；`details.field` 指出出错路径 | 修正后重试，不可原样重试 |
+| 403 | `forbidden` | 账号无创意空间写入权限 | 不可重试 |
+| 404 | `not_found` | `target` 引用的分组或标签不存在或不属于当前账号 | 重读资产库目录后重试 |
+| 409 | `creative_upload_unavailable` | `thumbnail_upload_id` 不存在、属他人、未就绪、已过期或已消费 | 重新渲染并暂存上传新缩略图，更换新 `operation_id` 重试 |
+| 409 | `idempotency_conflict` | 同一 `operation_id` 用于不同请求载荷或不同 `client_created_at` | 更换新 `operation_id` |
+
+### 交互规则
+- **写操作与原子性**：外层走公共 `creativeops.Executor`（回执查询优先于暂存消费与业务校验）；单事务内校验、建姿态内容与第 1 修订、绑定缩略图 blob、建资产行、写分组标签、更新搜索索引并消费暂存上传；任一步失败全部回滚且缩略图不被消费。不锁、不改任何场景文档。
+- **幂等**：沿用公共约定。断网、超时或结果未知时，客户端必须重放**原 `operation_id`、原 `client_created_at` 与原 `thumbnail_upload_id`**（即使原上传已在上次提交中被消费，服务端仍先命中回执重放首次 `201`，避免重复建资产）；仅当明确收到 `409 creative_upload_unavailable` 时才重新上传缩略图并换新 `operation_id`。
+- **不适用**：分页、并发更新冲突（新建无版本条件）、异步任务。
+
+### 调用示例
+```http
+POST /api/v1/creative/assets/poses
+Authorization: Bearer <token>
+Idempotency-Key: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+Content-Type: application/json
+```
+```json
+{
+  "operation_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "client_created_at": "2026-11-27T01:00:00Z",
+  "payload": {
+    "pose": {
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.89241,
+      "bones": {
+        "leftUpperArm": {"rotation": [0, 0, -0.573576, 0.819152]},
+        "leftLowerArm": {"rotation": [0, 0.34202, 0, 0.939693]}
+      },
+      "source": {"document_id": "cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10", "object_id": "sobj_V1StGXR8_Z5jdHi6B-myT", "frame": 0, "builtin_model_id": "body_female@1", "model_name": "女素体"}
+    },
+    "thumbnail_upload_id": "ccup_6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8091a2",
+    "target": {"title": "左手轻抬", "description": "局部手臂动作", "group_ids": ["ccag_2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"]}
+  }
+}
+```
+201：
+```json
+{
+  "asset_id": "ccas_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "revision": "1",
+  "content_revision_id": "ccrv_4d5e6f7a-8b9c-4d0e-8f1a-2b3c4d5e6f7a",
+  "library_revision": "218",
+  "tag_mapping": {},
+  "reused": false,
+  "title": "左手轻抬",
+  "description": "局部手臂动作"
+}
+```
+400（`bones` 为空）：
+```json
+{
+  "error": {"code": "validation_failed", "message": "pose.bones 至少包含一根骨骼", "details": {"field": "pose.bones"}}
+}
+```
+
+### 兼容与变更
+首次定义。同步将 `pose` 加入资产相关 OpenAPI 枚举（`CreativeContentRevisionKind`、`CreativeLibraryAssetKind`、`ListCreativeAssetsParamsKind`、`CreativeAssetFacets.kinds`、`CreativeContentPayload.pose`）；旧前端遇未知 kind 按既有兜底处理，前后端同一版本上线。套用姿态不新增接口：编辑器按 `patterns: 标准人形骨骼` 换算后经既有场景命令或本地草稿写入。
+
+## 姿态存新版本
+
+### 用途与调用
+- **用途**（scene-pose-system 子项 5，修订 v14）：修改已有个人姿态资产的内容或缩略图（对应 Blender 姿态库的「用当前姿态替换」「加入选中骨骼」「移除选中骨骼」「重新生成缩略图」），在同一 `content_id` 上追加新修订并将资产行指向新版本。
+- **消费者**：3D 场景编辑器姿态架卡片右键菜单与资产详情操作。
+- **调用**：`POST /api/v1/creative/assets/{id}/pose-revisions`，`Content-Type: application/json`，`Idempotency-Key` 必填，外层沿用公共约定 `{operation_id, client_created_at, payload}`。
+- **权限**：网页登录态（Bearer 认证），账号须具备创意空间写入权限，且路径中的资产属于当前账号。
+
+### 请求
+| 字段路径 | 位置 | 类型 / 格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `id` | path | string | 是 | 否 | — | 姿态资产 ID `ccas_…` |
+| `Idempotency-Key` | header | uuid | 是 | 否 | 缺失报 400 | 等于 `operation_id` |
+| `operation_id` | body | uuid | 是 | 否 | 缺失报 400 | 公共约定 |
+| `client_created_at` | body | date-time | 是 | 否 | 缺失报 400 | 公共约定 |
+| `payload.expected_revision` | body | `CreativeRevision` | 是 | 否 | 缺失报 400 | 资产行当前 `revision`，乐观并发校验 |
+| `payload.pose` | body | `CreativePosePayload` | 是 | 否 | 缺失报 400 | **完整**新姿态载荷（非补丁）；约束同 `api: 姿态存入资产库` |
+| `payload.thumbnail_upload_id` | body | string | 否 | 否 | 省略时复用当前版本的缩略图 blob | 可选的新 `256 × 256` PNG 缩略图暂存上传 ID；提供时校验 PNG 与尺寸、绑定新缩略图并消费上传（即便 `pose` 核心字段相同也写新版本，用于重新生成缩略图） |
+
+### 成功响应
+- `200 OK`，响应体复用 `CreativeAssetCreateResult`（JSON 必显式返回 `reused`）：
+  - 写入新版本（HTTP `200`）：`reused = false`，`revision` 递增 1，`content_revision_id` 为新修订，`library_revision` 递增 1，`tag_mapping = {}`。
+  - 规范化后的 `pose` 核心字段（`rig_kind`、`skeleton_fingerprint`、`leg_length_m`、`bones`，不含 `source`）与当前版本相等且未传 `thumbnail_upload_id`（HTTP `200`）：不写新修订，返回当前 `revision` / `content_revision_id` / `library_revision`，`reused = true`。
+
+### 失败响应
+错误体为公共 `ErrorEnvelope`。
+
+| HTTP 状态码 | 业务错误码 | 触发条件 | 调用方处理 / 是否可重试 |
+|---|---|---|---|
+| 400 | `validation_failed` | 资产不是 `pose` 类型；`pose` 载荷不合法；`thumbnail_upload_id` 不是 `256 × 256` PNG 图片 | 修正后重试 |
+| 403 | `forbidden` | 无创意空间写入权限 | 不可重试 |
+| 404 | `not_found` | 资产不存在或不属于当前账号 | 重读姿态列表 |
+| 409 | `creative_revision_conflict` | `expected_revision` 与资产行当前修订不符 | 重读该姿态资产后确认是否覆盖 |
+| 409 | `creative_asset_trashed` | 资产已在回收站 | 先从回收站恢复 |
+| 409 | `creative_upload_unavailable` | 传入的 `thumbnail_upload_id` 不可用或已过期 | 重新渲染上传缩略图并更换新 `operation_id` 后重试 |
+| 409 | `idempotency_conflict` | 同一 `operation_id` 用于不同路径资产 ID、不同载荷或不同 `client_created_at` | 更换新 `operation_id` |
+
+### 交互规则
+- **写操作与原子性**：HTTP 封装把路径 `id` 注入载荷 `asset_id` 纳入 `creativeops.Executor` 请求哈希（防止同一 `operation_id` 跨资产重放）；单事务内锁库根与资产行，校验 `expected_revision`，追加新内容修订，绑定新缩略图或复用旧修订的 `thumbnail` blob，更新资产行 `content_revision_id` / `revision` 与检索索引，并（如提供）消费新缩略图上传。
+- **并发与解耦**：以资产行 `revision` 做乐观并发控制（改分组/标签/元数据亦推进 `revision`，防止并发覆盖）；已套用过该姿态的场景实例保持解耦不受影响。
+- **幂等**：沿用公共约定，结果未知时重放原封套/原时间/原上传 ID；**不适用**：分页、异步。
+
+### 调用示例
+```http
+POST /api/v1/creative/assets/ccas_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d/pose-revisions
+Authorization: Bearer <token>
+Idempotency-Key: 2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e
+Content-Type: application/json
+```
+```json
+{
+  "operation_id": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+  "client_created_at": "2026-11-27T01:15:00Z",
+  "payload": {
+    "expected_revision": "1",
+    "pose": {
+      "rig_kind": "humanoid",
+      "leg_length_m": 0.89241,
+      "bones": {
+        "leftUpperArm": {"rotation": [0, 0, -0.573576, 0.819152]},
+        "leftLowerArm": {"rotation": [0, 0.34202, 0, 0.939693]},
+        "leftHand": {"rotation": [0, 0, 0.173648, 0.984808]}
+      }
+    }
+  }
+}
+```
+200：
+```json
+{
+  "asset_id": "ccas_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+  "revision": "2",
+  "content_revision_id": "ccrv_7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d",
+  "library_revision": "219",
+  "tag_mapping": {},
+  "reused": false,
+  "title": "左手轻抬",
+  "description": "局部手臂动作"
+}
+```
+409（另一个窗口已修改该姿态资产）：
+```json
+{
+  "error": {"code": "creative_revision_conflict", "message": "内容已被其他窗口修改，本机这次修改未保存"}
+}
+```
+
+### 兼容与变更
+首次定义，无已有消费者迁移。

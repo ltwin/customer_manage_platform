@@ -42,6 +42,8 @@ export type Intent = {
   projection?: ProjectionPatch
   /** The undo step this intent reverses or replays. */
   step?: { kind: 'undo' | 'redo'; seq: number }
+  coupledID?: string
+  historyOrder?: number
   /**
    * One continuous edit, such as typing in one properties field: its commits
    * fold together while unsent. Without a key an edit is a step of its own.
@@ -335,6 +337,7 @@ export function enqueue(
   queue: readonly Intent[],
   next: Intent,
 ): { queue: Intent[]; holder: string } {
+  if (next.coupledID) return { queue: [...queue, next], holder: next.id }
   const update = onlyUpdate(next)
   if (update) {
     const ids = new Set(update.updates.map((u) => u.object_id))

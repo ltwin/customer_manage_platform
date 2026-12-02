@@ -37,6 +37,8 @@ export type Prepared = {
   restQ: ReadonlyMap<string, Quaternion>
   /** Where the hips are at rest, in root space: a pose's hips offset moves them from here. */
   hipsRest: Vector3
+  /** Rest hip-to-foot height in model root space, in metres. */
+  legLengthM: number | null
 }
 
 /** o's matrix in root's space: its own and its ancestors' below root. */
@@ -164,6 +166,15 @@ function palmRoll(root: Object3D, b: string, m: Mapping, facing: Quaternion, axi
 export function prepare(root: Object3D, m: Mapping): Prepared | null {
   if (checkGeometry(root, m).problem) return null
   const facing = facingOf(root, m)!
+  const hipsRest = posIn(root, m.hips!)
+  const up = new Vector3(0, 1, 0).applyQuaternion(facing)
+  const leg = m.hips && m.leftFoot && m.rightFoot
+    ? Math.max(
+      hipsRest.clone().sub(posIn(root, m.leftFoot)).dot(up),
+      hipsRest.clone().sub(posIn(root, m.rightFoot)).dot(up),
+    )
+    : Number.NaN
+  const legLengthM = Number.isFinite(leg) && leg >= 0.05 && leg <= 5 ? Number(leg.toFixed(5)) : null
   const rest = new Map(humanBones.flatMap((b) => (m[b] ? [[m[b], m[b].quaternion.clone()] as const] : [])))
   const restIn = new Map(humanBones.flatMap((b) => (m[b] ? [[b, quatIn(root, m[b])] as const] : [])))
   const corrected: Record<string, number> = {}
@@ -187,7 +198,7 @@ export function prepare(root: Object3D, m: Mapping): Prepared | null {
   }
   const tPose = new Map(humanBones.flatMap((b) => (m[b] ? [[b, quatIn(root, m[b])] as const] : [])))
   for (const [o, q] of rest) o.quaternion.copy(q)
-  return { facing, tPose, corrected, restQ: restRotations(facing, restIn, tPose), hipsRest: posIn(root, m.hips!) }
+  return { facing, tPose, corrected, restQ: restRotations(facing, restIn, tPose), hipsRest, legLengthM }
 }
 
 /**

@@ -10,7 +10,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import type { Asset } from '../editor/api.ts'
-import { isCanvasAsset } from '../editor/assetPlacement.ts'
+import { hasPoseAsset, isCanvasAsset, posePlacementNotice } from '../editor/assetPlacement.ts'
 import { anchorPoint, type Point } from './popover.ts'
 export type Action =
   | 'group'
@@ -62,8 +62,8 @@ export function ActionButtons({
           { key: 'download', label: '下载', Icon: Download },
           { key: 'trash', label: '移到回收站', Icon: Trash2 },
         ] as const)
-  // 模型只能放进 3D 场景：一项能放进画布的都没有时不显示「放入项目」。
-  const placeable = assets.some(isCanvasAsset)
+  // 模型和材质只能放进 3D 场景；混选含姿态时统一拒绝放入项目。
+  const placeable = assets.some(isCanvasAsset) && !hasPoseAsset(assets)
   return (
     <>
       {entries
@@ -102,6 +102,9 @@ export default function BatchBar({
     <div className="al-batch" role="toolbar" aria-label="批量操作">
       <strong>已选 {assets.length} 项</strong>
       {assets.length > 100 && <span>一次最多处理 100 项</span>}
+      {hasPoseAsset(assets.filter((asset) => !asset.deleted_at)) && (
+        <span>{posePlacementNotice}</span>
+      )}
       {extra}
       <ActionButtons
         assets={assets}

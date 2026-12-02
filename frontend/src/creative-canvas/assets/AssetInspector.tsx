@@ -1,3 +1,4 @@
+import { assetPoseRows } from '../viewer/poseInfo.ts'
 import { Fragment } from 'react'
 import AssetDescriptionInput from "./AssetDescriptionInput.tsx"
 import { SHAPES, shapeOf } from './appearance.ts'
@@ -231,6 +232,7 @@ export default function AssetInspector({
             {[
               ...(model ? modelRows(model) : []),
               ...(material ? materialRows(material) : []),
+            ...assetPoseRows(single),
             ].map(([label, value], i) => (
                 <Fragment key={i}>
                   <dt>{label}</dt>

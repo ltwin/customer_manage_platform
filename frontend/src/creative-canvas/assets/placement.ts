@@ -6,12 +6,15 @@ import {
   assetWidth,
   type CanvasAsset,
   isCanvasAsset,
+  hasPoseAsset,
+  posePlacementNotice,
 } from '../editor/assetPlacement.ts'
 
 export class PlacementError extends Error {}
 export function validatePlacementAssets(
   assets: Asset[],
 ): asserts assets is CanvasAsset[] {
+  if (hasPoseAsset(assets)) throw new PlacementError(posePlacementNotice)
   if (
     !assets.length ||
     assets.length > 100 ||

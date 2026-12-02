@@ -7,9 +7,10 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// rollbackCharacterUndoHold undoes 0086.
+// rollbackCharacterUndoHold undoes 0087 and then 0086.
 func rollbackCharacterUndoHold(t *testing.T, url string) {
 	t.Helper()
+	rollbackPoseAssets(t, url)
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal("rollback creative-character-undo-hold", err)
 	}
@@ -30,6 +31,7 @@ VALUES('cchd_test_undo','acct','ccrv_test_undo','undo',clock_timestamp()+interva
 	if _, err := db.Exec(insertUndoHold); err != nil {
 		t.Fatal(err)
 	}
+	rollbackPoseAssets(t, url)
 	if err := store.MigrateDownOneForTest(url); err == nil || !strings.Contains(err.Error(), "character undo revision holds exist") {
 		t.Fatalf("lossy rollback accepted: %v", err)
 	}

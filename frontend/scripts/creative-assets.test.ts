@@ -330,3 +330,16 @@ test('character filters only travel with the character kind', () => {
     ),
   )
 })
+
+test('pose filters keep account organization and keyword search, excluding unrelated facets', () => {
+  const query = readQuery(params('kind=pose&group=g1&tags=t1,t2&rating=4&shape=square&color=ff0000&character_ip=x&q=回眸'))
+  const search = new URL(listPath(query, 60), 'http://x').searchParams
+  assert.equal(search.get('kind'), 'pose')
+  assert.equal(search.get('q'), '回眸')
+  assert.equal(search.get('group_id'), 'g1')
+  assert.equal(search.get('tag_ids'), 't1,t2')
+  assert.equal(search.get('min_rating'), '4')
+  assert.equal(search.get('include_facets'), 'true')
+  for (const key of ['category', 'source', 'shape', 'color', 'character_ip']) assert.equal(search.has(key), false)
+  assert.equal(writeQuery(query).get('kind'), 'pose')
+})

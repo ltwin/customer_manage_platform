@@ -702,3 +702,12 @@ body:has(.viewer-back) :is(.menu, .popover) {
 .viewer :is(.v-nav, .v-zoom) {
   border: 0;
 }
+
+.v-pose-still {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 85%;
+  max-height: 85%;
+  object-fit: contain;
+}

@@ -124,7 +124,7 @@ function rig(keys: readonly string[], humanoid = true, constrained: number[] = [
     instance: { root, nodes, skinned: [] },
     skeleton: { fingerprint: 'test', joints: keys.map((name, node) => ({ name, node, parent: null })) },
     mapping: humanoid ? Object.fromEntries(keys.map((key, index) => [key, nodes.get(index)])) : {},
-    prepared: humanoid ? { facing: new Quaternion(), tPose: new Map(), corrected: {}, restQ: new Map(), hipsRest: new Vector3() } : null,
+    prepared: humanoid ? { facing: new Quaternion(), tPose: new Map(), corrected: {}, restQ: new Map(), hipsRest: new Vector3(), legLengthM: null } : null,
     constraints: [], constrained: new Set(constrained), rest: new Map(),
   }
 }

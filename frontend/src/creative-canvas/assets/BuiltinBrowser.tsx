@@ -1,11 +1,15 @@
 import { Maximize2, Search } from 'lucide-react'
 import { useState } from 'react'
+import { builtinPoseCategories, builtinPoses, filterBuiltinPoses, type BuiltinPose } from '../../creative-scene/pose/builtin.ts'
+import { PoseSourceSwitch } from './AssetBrowser.tsx'
 import type { BuiltinModel } from '../../creative-scene/models/catalog.ts'
 import {
   builtinCategories,
   builtinMaterials,
   builtinModelCategories,
   builtinModelThumbnail,
+  builtinPoseThumbnail,
+  groupBuiltinPoses,
   filterBuiltin,
   filterBuiltinModels,
   groupBuiltin,
@@ -124,7 +128,7 @@ function BuiltinTile({
   onOpen,
 }: {
   id: string
-  kind: 'material' | 'model'
+  kind: 'material' | 'model' | 'pose'
   label: string
   thumbnail: string
   caption: string
@@ -162,6 +166,7 @@ function BuiltinTile({
       </button>
       <div className="al-thumb">
         <img src={thumbnail} alt="" loading="lazy" draggable={false} />
+        {kind === 'pose' && <span className="cl-video-badge">姿态</span>}
       </div>
       <div className="al-cap">
         <span>{label}</span>
@@ -236,6 +241,79 @@ export function BuiltinModelBrowser({
             <span>换个名称试试。</span>
           </div>
         )}
+      </div>
+    </section>
+  )
+}
+
+export function BuiltinPoseBrowser({
+  size,
+  onMine,
+  onOpen,
+}: {
+  size: number
+  onMine: () => void
+  onOpen: (items: BuiltinPose[], id: string) => void
+}) {
+  const [q, setQ] = useState('')
+  const [category, setCategory] = useState('')
+  const found = filterBuiltinPoses(q, category)
+  const groups = groupBuiltinPoses(found)
+  const open = (id: string) => onOpen(groups.flatMap((group) => group.items), id)
+  return (
+    <section className="al-board" aria-label="内置姿态" tabIndex={-1}>
+      <header className="al-head">
+        <div className="al-crumb"><h2>姿态</h2><small>{found.length} 项</small></div>
+        <label className="al-search">
+          <Search size={14} />
+          <input
+            type="search"
+            aria-label="搜索内置姿态"
+            placeholder="搜索名称、品类、标签"
+            maxLength={200}
+            value={q}
+            onChange={(e) => setQ(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || e.nativeEvent.isComposing || !q) return
+              e.preventDefault()
+              setQ('')
+            }}
+          />
+        </label>
+      </header>
+      <div className="al-filters">
+        <PoseSourceSwitch builtin onChange={onMine} />
+        <div className="al-seg" role="group" aria-label="品类">
+          <button type="button" aria-pressed={!category} onClick={() => setCategory('')}>
+            全部<small>{builtinPoses.length}</small>
+          </button>
+          {builtinPoseCategories.map(({ id, label }) => (
+            <button type="button" key={id} aria-pressed={category === id} onClick={() => setCategory(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="al-scroll">
+        {groups.map((group) => (
+          <section key={group.category} className="al-builtin-group" aria-label={group.label}>
+            <h3>{group.label}</h3>
+            <div className="al-tiles is-grid" style={{ '--al-size': `${size}px` } as React.CSSProperties}>
+              {group.items.map((pose) => (
+                <BuiltinTile
+                  key={pose.id}
+                  id={pose.id}
+                  kind="pose"
+                  label={pose.label}
+                  thumbnail={builtinPoseThumbnail(pose.id)}
+                  caption={group.label}
+                  onOpen={open}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+        {!found.length && <div className="al-empty"><strong>没有符合条件的内置姿态</strong></div>}
       </div>
     </section>
   )

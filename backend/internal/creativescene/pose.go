@@ -88,7 +88,7 @@ func validateBonePose(key string, b BonePose) error {
 		if len(b.Rotation) != 4 || !allFinite(b.Rotation) {
 			return errors.New("rotation 须为四元数 [x, y, z, w]")
 		}
-		if math.Abs(quatLength(b.Rotation)-1) > quaternionSlack {
+		if n := quatLength(b.Rotation); n < 1-quaternionSlack || n > 1+quaternionSlack {
 			return fmt.Errorf("rotation 须为单位四元数，长度与 1 的差不能超过 %g", quaternionSlack)
 		}
 	}

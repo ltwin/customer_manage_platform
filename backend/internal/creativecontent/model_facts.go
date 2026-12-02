@@ -1,10 +1,14 @@
 package creativecontent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativeglb"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -279,4 +283,88 @@ func TextureImagesInTx(ctx context.Context, tx store.TxAccountScope, ids []strin
 		out[id] = img
 	}
 	return out, nil
+}
+
+// PoseFacts is the brief plus a bounded sample of bone keys for discovery.
+type PoseFacts struct {
+	PoseBrief
+	BonesPreview []string `json:"bones_preview"`
+}
+
+var humanoidPreviewOrder = func() map[string]int {
+	bones := []string{
+		"hips", "spine", "chest", "upperChest", "neck", "head",
+		"leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
+		"rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand",
+		"leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes",
+		"rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes",
+		"leftEye", "rightEye", "jaw",
+	}
+	for _, side := range []string{"left", "right"} {
+		for _, link := range []string{"ThumbMetacarpal", "ThumbProximal", "ThumbDistal"} {
+			bones = append(bones, side+link)
+		}
+		for _, finger := range []string{"Index", "Middle", "Ring", "Little"} {
+			for _, link := range []string{"Proximal", "Intermediate", "Distal"} {
+				bones = append(bones, side+finger+link)
+			}
+		}
+	}
+	order := make(map[string]int, len(bones))
+	for i, name := range bones {
+		order[name] = i
+	}
+	return order
+}()
+
+func parseNodeBone(key string) (int, bool) {
+	rest, ok := strings.CutPrefix(key, "node:")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	return n, err == nil && n >= 0
+}
+
+func PoseFactsOf(p Payload) (PoseFacts, bool) {
+	brief, ok := PoseBriefOf(p)
+	if !ok {
+		return PoseFacts{}, false
+	}
+	keys := slices.Collect(maps.Keys(p.Pose.Bones))
+	if p.Pose.RigKind == "humanoid" {
+		slices.SortFunc(keys, func(a, b string) int {
+			oa, aok := humanoidPreviewOrder[a]
+			ob, bok := humanoidPreviewOrder[b]
+			switch {
+			case aok && bok:
+				return cmp.Compare(oa, ob)
+			case aok:
+				return -1
+			case bok:
+				return 1
+			default:
+				return cmp.Compare(a, b)
+			}
+		})
+	} else {
+		slices.SortFunc(keys, func(a, b string) int {
+			na, aok := parseNodeBone(a)
+			nb, bok := parseNodeBone(b)
+			switch {
+			case aok && bok:
+				if c := cmp.Compare(na, nb); c != 0 {
+					return c
+				}
+				return cmp.Compare(a, b)
+			case aok:
+				return -1
+			case bok:
+				return 1
+			default:
+				return cmp.Compare(a, b)
+			}
+		})
+	}
+	return PoseFacts{PoseBrief: brief, BonesPreview: keys[:min(12, len(keys))]}, true
 }

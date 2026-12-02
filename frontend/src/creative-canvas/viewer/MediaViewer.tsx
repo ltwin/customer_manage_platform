@@ -47,6 +47,7 @@ export type ViewerItem = {
   unavailable?: boolean
   /** 内置贴图材质（C5c2）：没有内容修订，直接给槽位和打包进来的缩略图。 */
   builtin?: { slot: MaterialSlot; thumbnail: string }
+  builtinPoseThumbnail?: string
   /** 内置模型（data: 内置模型库）：按模型键加载，带条目的 manifest、材质和打包进来的缩略图。 */
   builtinModel?: { key: string; manifest: components['schemas']['CreativeModelManifest']; materials: components['schemas']['CreativeSceneMaterialSlots']; thumbnail: string }
 }
@@ -194,6 +195,8 @@ export default function MediaViewer({
                   key={`${item.id}:${item.content?.id ?? ''}`}
                   item={item}
                 />
+              ) : item.kind === 'pose' ? (
+                <PoseStage key={`${item.id}:${item.content?.id ?? ''}`} item={item} />
               ) : item.kind === 'character' ? (
                 <CharacterStage
                   item={item}
@@ -256,6 +259,27 @@ export default function MediaViewer({
       </div>
     </div>,
     document.querySelector('.cc-workspace') ?? document.body,
+  )
+}
+
+function PoseStage({ item }: { item: ViewerItem }) {
+  const ticket = useMediaURL(item.content?.id, item.content?.media, 'thumbnail', !item.builtinPoseThumbnail)
+  const [failed, setFailed] = useState(false)
+  const src = item.builtinPoseThumbnail ?? ticket.url
+  const available = item.builtinPoseThumbnail || item.content?.media?.some((media) => media.role === 'thumbnail')
+  if (ticket.error || failed)
+    return (
+      <div className="v-state" role="alert">
+        <p>{ticket.error || '姿态缩略图加载失败'}</p>
+        {!item.builtinPoseThumbnail && (
+          <button type="button" className="btn" onClick={() => { setFailed(false); ticket.retry() }}>重试</button>
+        )}
+      </div>
+    )
+  return src ? (
+    <img className="v-pose-still" src={src} alt={item.title} width={256} height={256} draggable={false} onError={() => setFailed(true)} />
+  ) : (
+    <div className="v-state" role="status">{available ? '正在加载姿态缩略图…' : '姿态缩略图当前不可用'}</div>
   )
 }
 

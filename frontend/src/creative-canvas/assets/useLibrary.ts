@@ -84,7 +84,7 @@ type ListState = {
  * 条件变化时用请求序号丢弃过期的响应；refresh 变化时原地重读，不先清空。
  * 挂载时先显示上次的首屏；loadedRefresh 仍是 -1，本轮首屏读到之前不按旧游标翻页。
  */
-export function useAssetList(query: LibraryQuery, refresh: number) {
+export function useAssetList(query: LibraryQuery, refresh: number, enabled = true) {
   const key = listPath(query, PAGE)
   const [state, setState] = useState<ListState>(() => {
     const cached = firstPages.get(key)
@@ -102,6 +102,7 @@ export function useAssetList(query: LibraryQuery, refresh: number) {
   const current = state.key === key ? state : null
 
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     const mine = ++seq.current
     const stamp = readStamp()
@@ -139,7 +140,7 @@ export function useAssetList(query: LibraryQuery, refresh: number) {
           setState((s) => ({ ...s, key, error: assetListError(e) }))
       })
     return () => controller.abort()
-  }, [key, refresh])
+  }, [key, refresh, enabled])
 
   const page = current?.page ?? null
   const busy = current?.more === 'loading'

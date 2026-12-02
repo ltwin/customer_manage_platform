@@ -3,9 +3,10 @@ import CharacterDialog from './CharacterDialog.tsx'
 import { useAssetImport } from './AssetImport.tsx'
 import TrashControls from './TrashControls.tsx'
 import AssetViewer from '../viewer/AssetViewer.tsx'
-import BuiltinViewer, { BuiltinModelViewer } from '../viewer/BuiltinViewer.tsx'
-import BuiltinBrowser, { BuiltinModelBrowser } from './BuiltinBrowser.tsx'
+import BuiltinViewer, { BuiltinModelViewer, BuiltinPoseViewer } from '../viewer/BuiltinViewer.tsx'
+import BuiltinBrowser, { BuiltinModelBrowser, BuiltinPoseBrowser } from './BuiltinBrowser.tsx'
 import type { BuiltinMaterial } from './builtin.ts'
+import type { BuiltinPose } from '../../creative-scene/pose/builtin.ts'
 import type { BuiltinModel } from '../../creative-scene/models/catalog.ts'
 import { useOrganization } from './useOrganization.tsx'
 import { useEffect, useRef, useState } from 'react'
@@ -55,7 +56,14 @@ function Assets({ account }: { account: string }) {
   // 「内置材质」「内置模型」不是账号素材的视图，单独记在网址的 source 上；换视图或分组时自然清掉。
   const builtinMaterialsView = params.get('source') === 'builtin'
   const builtinModelsView = params.get('source') === 'builtin-models'
-  const builtin = builtinMaterialsView || builtinModelsView
+  const builtinPosesView = query.kind === 'pose' && params.get('source') === 'builtin-poses'
+  const builtin = builtinMaterialsView || builtinModelsView || builtinPosesView
+  const switchingToBuiltin = useRef(false)
+  switchingToBuiltin.current = builtin
+  const [builtinPoseViewer, setBuiltinPoseViewer] = useState<{
+    items: BuiltinPose[]
+    initialID: string
+  } | null>(null)
   const [builtinViewer, setBuiltinViewer] = useState<{
     items: BuiltinMaterial[]
     initialID: string
@@ -79,7 +87,7 @@ function Assets({ account }: { account: string }) {
   const returnFocus = useRef<string | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
   const { catalog, error: catalogError } = useCatalog(refresh)
-  const rawList = useAssetList(query, refresh)
+  const rawList = useAssetList(query, refresh, !builtinPosesView)
   const actions = useActions(account, reload)
   useEffect(() => {
     if (viewer || !returnFocus.current || rawList.refreshing) return
@@ -143,6 +151,7 @@ function Assets({ account }: { account: string }) {
       !!characterDialog ||
       !!builtinViewer ||
       !!builtinModelViewer ||
+      !!builtinPoseViewer ||
       !!popup ||
       !!confirm ||
       !!menu,
@@ -313,18 +322,26 @@ function Assets({ account }: { account: string }) {
           blocked={actions.blocked}
           builtin={builtinMaterialsView}
           onBuiltin={() => {
+            switchingToBuiltin.current = true
             clear()
             setPopup(null)
             setParams({ source: 'builtin' })
           }}
           builtinModels={builtinModelsView}
           onBuiltinModels={() => {
+            switchingToBuiltin.current = true
             clear()
             setPopup(null)
             setParams({ source: 'builtin-models' })
           }}
         />
-        {builtinModelsView ? (
+        {builtinPosesView ? (
+          <BuiltinPoseBrowser
+            size={prefs.size}
+            onMine={() => go(query, true)}
+            onOpen={(items, initialID) => setBuiltinPoseViewer({ items, initialID })}
+          />
+        ) : builtinModelsView ? (
           <BuiltinModelBrowser
             size={prefs.size}
             onOpen={(items, initialID) =>
@@ -378,7 +395,15 @@ function Assets({ account }: { account: string }) {
           list={list}
           prefs={prefs}
           selected={selection.ids}
-          onQuery={(q) => go(q)}
+          onQuery={(q) => { if (!switchingToBuiltin.current) go(q) }}
+          onBuiltinPoses={() => {
+            switchingToBuiltin.current = true
+            clear()
+            setPopup(null)
+            const next = writeQuery(query)
+            next.set('source', 'builtin-poses')
+            setParams(next)
+          }}
           onView={(v) => go(enter(query, v), true)}
           onGroup={(id) => go(enter(query, 'all', id), true)}
           onPrefs={(p) => {
@@ -431,6 +456,18 @@ function Assets({ account }: { account: string }) {
         />
       )}
 
+      {builtinPoseViewer && (
+        <BuiltinPoseViewer
+          {...builtinPoseViewer}
+          onClose={() => {
+            const id = builtinPoseViewer.initialID
+            setBuiltinPoseViewer(null)
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLElement>(`[data-builtin="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }),
+            )
+          }}
+        />
+      )}
       {builtinModelViewer && (
         <BuiltinModelViewer
           {...builtinModelViewer}

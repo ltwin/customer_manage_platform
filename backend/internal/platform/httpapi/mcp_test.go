@@ -20,6 +20,7 @@ import (
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativeagent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/auth"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
@@ -44,6 +45,7 @@ type mcpFixture struct {
 	canvasID string
 	st       *store.Store
 	db       *sql.DB
+	objects  *versionedfs.Local
 }
 
 // newMCPFixture serves the real router with the external agent endpoint on,
@@ -87,6 +89,13 @@ func newMCPFixture(t *testing.T, enabled bool) mcpFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	mediaConfig := creativemedia.DefaultConfig()
+	media, err := creativemedia.NewService(mediaConfig, objects, creativemedia.NewVerifier(mediaConfig), []byte(strings.Repeat("m", 32)), "/creative/media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.SetImageReader(media)
 	var authServer *oauth.Service
 	if enabled {
 		if authServer, err = oauth.New(oauth.Config{BaseURL: mcpBase, Secret: testSecret, Store: s}); err != nil {
@@ -111,7 +120,7 @@ func newMCPFixture(t *testing.T, enabled bool) mcpFixture {
 	}
 	mine := canvas(testAcctID, "九月，向海而行")
 	canvas("mcp-other", "别人的项目")
-	return mcpFixture{server: server, web: issueToken(t, tokens, testAcctID), otherWeb: issueToken(t, tokens, "mcp-other"), canvasID: mine, st: s, db: db}
+	return mcpFixture{server: server, web: issueToken(t, tokens, testAcctID), otherWeb: issueToken(t, tokens, "mcp-other"), canvasID: mine, st: s, db: db, objects: objects}
 }
 
 var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

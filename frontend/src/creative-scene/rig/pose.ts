@@ -169,8 +169,16 @@ export function posableOf(t: SkeletonTemplate, rig: Rig | undefined, skeleton: S
 /** The posable each drawn instance poses, by object ID (objects/SkinnedModel.tsx): what pose mode draws and picks bones on. */
 export const shownPosables = createStore<Readonly<Record<string, Posable>>>(() => ({}))
 
-/** Registers what object id is drawn with; the returned function takes it back, if it is still that one. */
-export function showPosable(id: string, p: Posable): () => void {
+const shownModelKeys = new WeakMap<Posable, string>()
+
+export function shownPosableForRevision(id: string, modelKey: string | undefined): Posable | null {
+  const instance = shownPosables.getState()[id]
+  return instance && modelKey && shownModelKeys.get(instance) === modelKey ? instance : null
+}
+
+/** Registers the drawn skeleton until that model instance unmounts. */
+export function showPosable(id: string, p: Posable, modelKey: string): () => void {
+  shownModelKeys.set(p, modelKey)
   shownPosables.setState({ ...shownPosables.getState(), [id]: p }, true)
   return () => {
     const { [id]: now, ...rest } = shownPosables.getState()

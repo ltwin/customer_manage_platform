@@ -1,6 +1,6 @@
 {
   "uid": "f3ea26f5-49da-4169-8e12-0a77c7d5f66e",
-  "revision": 3,
+  "revision": 8,
   "id": "scene-pose-library",
   "kind": "feature",
   "assurance": "governed",
@@ -53,9 +53,9 @@
       "patterns:标准人形骨骼"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-11-26T16:55:58.283Z",
-  "updatedAt": "2026-11-26T18:28:45.816Z",
+  "updatedAt": "2026-12-02T03:33:49.496Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -77,8 +77,658 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "aa198058301e91e092d536d6de622e8d1cc757d4",
+    "at": "2026-11-26T18:29:23.359Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "dceb5972f4e84ab7733f0bcf25e61e010491d2c437797ee8e3640efa0effbdc9"
+    },
+    "preExisting": [
+      ".lti/snapshots/dceb5972f4e84ab7733f0bcf25e61e010491d2c437797ee8e3640efa0effbdc9.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-01T11:55:52.130Z",
+      "assessment": {
+        "method": "manual",
+        "limitations": "AC-12 的跨体型观感与接触点 IK 修正体验最终裁定需由 Owner 审阅实拍对照图与本机体验后确认；技术侧已提供 4 张 1440x900 实拍对照图（基于仓库合成骨架；本地未配置可选真实素体 GLB 路径），其余 AC-1~AC-11 均已通过完整前后端测试与 4 套真实 Chromium E2E 自动验证。",
+        "coverage": [
+          {
+            "criterionId": "AC-260aba09906d",
+            "status": "verified",
+            "evidence": "AC-1 sub-criteria verified by backend (creativescene/pose_asset.go, httpapi/creative_poses_test.go), frontend unit tests (creative-scene-pose-library.test.ts), and Chromium E2E (creative-scene-pose-library.e2e.mjs AC-1)."
+          },
+          {
+            "criterionId": "AC-d541219c21a3",
+            "status": "verified",
+            "evidence": "library/poseThumbnail.ts + panels/SavePoseDialog.tsx + creativescene/pose_asset.go SavePoseToLibrary; verified by httpapi/creative_poses_test.go, creative-scene-pose-library.test.ts (extraction scopes & white model isolation), and Chromium E2E 'AC-1 白模 PNG、局部范围、幂等重试与暂存失效'."
+          },
+          {
+            "criterionId": "AC-b8127619e436",
+            "status": "verified",
+            "evidence": "library/poseThumbnail.ts framePoseThumbnailCamera + creativescene/pose_asset.go lockPoseThumbnail; verified by creative-scene-pose-library.test.ts (square thumbnails reframe tiny/clipped/behind-camera in persp+ortho), httpapi/creative_poses_test.go, and E2E 'AC-1 暂存上传契约拒绝尺寸错误或非 PNG 缩略图'."
+          },
+          {
+            "criterionId": "AC-4fc8363c9d20",
+            "status": "verified",
+            "evidence": "pose/api.ts + SavePoseDialog.tsx + creativeops.Executor idempotency; verified by creative-scene-pose-library.test.ts (replay identity & stage ID until explicit 409 upload refusal), httpapi/creative_poses_test.go, and E2E 'AC-1 白模 PNG、局部范围、幂等重试与暂存失效'."
+          },
+          {
+            "criterionId": "AC-028f7196ca37",
+            "status": "verified",
+            "evidence": "AC-2 sub-criteria verified by creativescene/pose_asset.go, creativelibrary/pose.go, creativemedia/pose_gc_test.go, httpapi/creative_poses_test.go, and Chromium E2E AC-2."
+          },
+          {
+            "criterionId": "AC-003654a1808a",
+            "status": "verified",
+            "evidence": "creativescene/pose_asset.go SavePoseRevision + samePosePayload + pose/library.ts mergePoseAssetBones/removePoseAssetBones; verified by httpapi/creative_poses_test.go, creative-scene-pose-library.test.ts, and E2E 'AC-2 续版、缩略图复用、JSON 导出与并发冲突'."
+          },
+          {
+            "criterionId": "AC-9e0372f54807",
+            "status": "verified",
+            "evidence": "httpapi/creative_poses.go creativeWrite('asset_id', id) + creativelibrary.LockPoseAssetForRevisionInTx; verified by httpapi/creative_poses_test.go (409 creative_revision_conflict & 409 idempotency_conflict) and E2E AC-2."
+          },
+          {
+            "criterionId": "AC-9c9267a2ecf0",
+            "status": "verified",
+            "evidence": "creativemedia/gc.go unheldMediaRevision + creativecontent/content.go WritePoseAndRetain; verified by Postgres container integration test creativemedia/pose_gc_test.go (all passed)."
+          },
+          {
+            "criterionId": "AC-f1f18f622ac9",
+            "status": "verified",
+            "evidence": "AC-3 verified by rig/retarget.ts legLengthM, pose/library.ts extractPoseAsset/computePosePatch, creative-scene-pose-library.test.ts, and E2E AC-3."
+          },
+          {
+            "criterionId": "AC-8b5124dbeaf7",
+            "status": "verified",
+            "evidence": "rig/retarget.ts Prepared.legLengthM + pose/library.ts computePosePatch/legRatio; verified by creative-scene-pose-library.test.ts (round-trip <1e-3 deg, leg clamp [0.2, 5.0]) and E2E 'AC-3 跨角色人形换算、选区限制与腿长钳位'."
+          },
+          {
+            "criterionId": "AC-89e6d27e9978",
+            "status": "verified",
+            "evidence": "AC-4 verified by panels/PoseShelfSlot.tsx, pose/shelfGesture.ts, objects/SkinnedModel.tsx, creative-scene-pose-library.test.ts, and E2E AC-4 (3 Chromium suites)."
+          },
+          {
+            "criterionId": "AC-fa30f4ba9861",
+            "status": "verified",
+            "evidence": "panels/PoseShelfSlot.tsx + pose/library.ts checkPoseCompatibility/computePosePatch; verified by creative-scene-pose-library.test.ts and E2E 'AC-4 卡片键盘焦点、拖动混合、原姿态对比与单步撤销'."
+          },
+          {
+            "criterionId": "AC-3eb883df087b",
+            "status": "verified",
+            "evidence": "pose/shelfGesture.ts + pose/library.ts computePosePatch (t=0 noop, 180 deg deterministic axis, Tab compare, Ctrl/Alt mirror, E extrapolate, Esc/right-click/blur cancel); verified by creative-scene-pose-library.test.ts and E2E AC-4."
+          },
+          {
+            "criterionId": "AC-9330dc0564ae",
+            "status": "verified",
+            "evidence": "objects/SkinnedModel.tsx + pose/shelfGesture.ts session.setDragging; verified by Chromium Metal WebGPU E2E 'AC-4 追踪层 60000 三角形的混合、取消与提交恢复' and 'AC-4 追踪层 60001 三角形的混合、取消与提交恢复'."
+          },
+          {
+            "criterionId": "AC-d6d95cb61b2a",
+            "status": "verified",
+            "evidence": "AC-5 verified by panels/PoseShelfSlot.tsx, panels/PoseTargetPicker.tsx, Viewport.tsx pickObjectForPoseDrop, panels/Outliner.tsx, and E2E AC-5."
+          },
+          {
+            "criterionId": "AC-0d60d4c54e18",
+            "status": "verified",
+            "evidence": "panels/PoseShelfSlot.tsx object-mode selection only; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框' and workspace-shell E2E Review P2-10."
+          },
+          {
+            "criterionId": "AC-c51a0f44de85",
+            "status": "verified",
+            "evidence": "Viewport.tsx pickObjectForPoseDrop (does not skip locked objects) + panels/Outliner.tsx data-pose-drop-object-id + pose/shelfGesture.ts; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框'."
+          },
+          {
+            "criterionId": "AC-7a74b5573de9",
+            "status": "verified",
+            "evidence": "panels/PoseTargetPicker.tsx + panels/PoseShelfSlot.tsx; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框'."
+          },
+          {
+            "criterionId": "AC-872a0e89a7ed",
+            "status": "verified",
+            "evidence": "AC-6 verified by timeline/keys.ts poseBaseWithoutChannel, state/undo.ts & sceneStore.ts coupledID, SceneEditor.tsx empty-selection I, creative-scene-pose-library.test.ts, and E2E AC-6."
+          },
+          {
+            "criterionId": "AC-b01821ec449c",
+            "status": "verified",
+            "evidence": "state/undo.ts + state/sceneStore.ts coupledID + timeline/keys.ts poseBaseWithoutChannel; verified by creative-scene-pose-library.test.ts (all 3 paths + refused rollback/cap eviction) and E2E 'AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤销重做'."
+          },
+          {
+            "criterionId": "AC-6c2524e47417",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx insertBoneKeys pending pose.* paths; verified by E2E 'AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤销重做'."
+          },
+          {
+            "criterionId": "AC-0ddfe6a7e2b3",
+            "status": "verified",
+            "evidence": "timeline/keys.ts autoKey isolation; verified by creative-scene-pose-library.test.ts and E2E 'AC-6 自动关键帧只改分镜 2，首尾分镜姿态与像素保留'."
+          },
+          {
+            "criterionId": "AC-cb25c13a7f96",
+            "status": "verified",
+            "evidence": "AC-7 verified by creativescene/pose_asset.go, pose/library.ts, creative-scene-pose-library.test.ts, and E2E AC-7."
+          },
+          {
+            "criterionId": "AC-9893afaa1977",
+            "status": "verified",
+            "evidence": "creativescene/pose_asset.go poseFingerprint ^s1-[0-9a-f]{16}$ + pose/library.ts extractPoseAsset; verified by creativescene/pose_asset_internal_test.go, creative-scene-pose-library.test.ts, and E2E 'AC-7 非人形 GLB 指纹、关节成员校验与镜像禁用'."
+          },
+          {
+            "criterionId": "AC-e540c941788c",
+            "status": "verified",
+            "evidence": "pose/library.ts checkPoseCompatibility (fingerprint + manifest.skeleton.joints + mirror disabled) + shelfGesture.ts frozen context; verified by creative-scene-pose-library.test.ts and E2E AC-7."
+          },
+          {
+            "criterionId": "AC-f06ca0b27610",
+            "status": "verified",
+            "evidence": "AC-8 verified by creativescene/builtin_poses.go, poses.json, 6 WebP thumbnails, builtin_poses_test.go, make generate-check, dist/assets/*.webp build check, and E2E AC-8."
+          },
+          {
+            "criterionId": "AC-d85a5bdb2bc8",
+            "status": "verified",
+            "evidence": "creativescene/poses.json + builtin_thumbnails/poses/*.webp + frontend/src/creative-canvas/assets/builtin.ts + pose/builtin.ts; verified by builtin_poses_test.go, creative-assets-builtin.test.ts, dist build (6 WebPs), and E2E 'AC-8/9' & 'AC-8 场景姿态架内置品类、搜索、只读目录与镜像'."
+          },
+          {
+            "criterionId": "AC-5cf26a89db0e",
+            "status": "verified",
+            "evidence": "Makefile generate/generate-check + creativescene/builtin_poses.go parseBuiltinPoses/loadBuiltinPoseThumbnails + docs/dev/builtin-poses.md + render-pose-thumbnails.mjs; verified by make generate-check (0 drift) and creativescene/builtin_poses_test.go."
+          },
+          {
+            "criterionId": "AC-aad70c04afbb",
+            "status": "verified",
+            "evidence": "AC-9 verified by creative-canvas/assets/*, viewer/poseInfo.ts & MediaViewer.tsx, creativecanvas/graph_commands.go kindMismatch, creative-asset-pose.test.ts, creativecanvas/pose_asset_test.go, and E2E AC-8/9 & AC-9."
+          },
+          {
+            "criterionId": "AC-9615200731ea",
+            "status": "verified",
+            "evidence": "creative-canvas/assets/{AssetsPage,AssetBrowser,BuiltinBrowser,query}.ts + viewer/{MediaViewer,BuiltinViewer,poseInfo}.ts; verified by creative-asset-pose.test.ts (zero eager 3D deps), creative-assets.test.ts, and E2E 'AC-8/9 资产库类型与来源、六张 WebP、双查看浮窗零 3D'."
+          },
+          {
+            "criterionId": "AC-84b71e8f3ec0",
+            "status": "verified",
+            "evidence": "creative-canvas/assets/{assetMenu,placement,BatchBar}.ts + editor/{assetPlacement,WorkspacePage}.tsx + backend creativecanvas/{graph_commands,prompt}.go; verified by creativecanvas/pose_asset_test.go, creative-asset-pose.test.ts, and E2E 'AC-9 真实画布抽屉拒绝姿态拖放与直连命令契约'."
+          },
+          {
+            "criterionId": "AC-325e996cbb44",
+            "status": "verified",
+            "evidence": "AC-10 verified by backend creativeagent/{library_tools,builtin_assets,asset_tool_info,context,external_read}.go, creativeagent/pose_assets_test.go, and platform/httpapi/mcp_poses_test.go."
+          },
+          {
+            "criterionId": "AC-3ce9ee5cc8ce",
+            "status": "verified",
+            "evidence": "All 3 paths (in-app account with media_metadata + withoutThumbnail, in-app builtin exempt from library consent, external MCP OAuth with budget/isolation) verified by creativeagent/pose_assets_test.go and platform/httpapi/mcp_poses_test.go (both passed)."
+          },
+          {
+            "criterionId": "AC-3664accc2c28",
+            "status": "verified",
+            "evidence": "AC-11 verified by static diff scan, make generate-check, frontend lint/build/unit tests, and 4 Chromium E2E suites."
+          },
+          {
+            "criterionId": "AC-e6a5ee4b8d3c",
+            "status": "verified",
+            "evidence": "Static diff scan confirmed 0 <select>, 0 backdrop-filter, 0 window.prompt/confirm, 0 '用户', 0 diff on SSRTraceNode.js; make generate-check 0 drift; oxlint 0 errors; tsc -b & vite build passed; 1419+11 frontend unit tests passed; Chromium E2E workspace-shell 19/19, mode-context-ux 8/8, dope-sheet-playback 17/17, pose-library 16/16 all passed."
+          },
+          {
+            "criterionId": "AC-e276b922050a",
+            "status": "unverified",
+            "evidence": "4 visual comparison screenshots captured by E2E AC-12 (01-pose-shelf-builtin.png, 02-save-pose-dialog.png, 03-cross-body-compare.png, 04-blend-hud-and-picker.png) and presented in scene-pose-library-walkthrough.md; awaiting Owner visual & tactile verdict."
+          },
+          {
+            "criterionId": "AC-c5e517af753f",
+            "status": "unverified",
+            "evidence": "Captured synthetic cross-body comparison screenshots (female T-pose -> male T-pose & imported A-pose with arm, finger, and crouch hips offset) and presented to Owner; final AC-12 acceptance requires Owner's explicit judgment on real/target characters, fingers, and IK touch-up experience."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "技术验收（AC-1~AC-11 全覆盖 + AC-12 实拍就绪）：make generate-check 零漂移；静态红线 0 违规；后端 8 组受影响 Go 包全绿（含 0087 迁移升降级、受限写入隔离、GC 容器链、内置姿态与助手/MCP 三路径）；前端 oxlint 0 errors、tsc -b/vite build 产出 6 张内置 WebP、1419+11 项单测全绿；4 套真实 Chromium E2E（pose-library 16/16、workspace-shell 19/19、mode-context-ux 8/8、dope-sheet-playback 17/17）全绿；6 项契约与 5 项 Living Spec delta 全部 applicable。等待 Owner 裁定 AC-12 实拍体验及确认 design.md 第 146 行构图阈值微调。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "55e2a4f9a59246cd4692ef92514b7c8e41c4c30233ed8e52a96fd871fbfc2698"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-02T03:33:24.704Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-260aba09906d",
+            "status": "verified",
+            "evidence": "AC-1 sub-criteria verified by backend (creativescene/pose_asset.go, httpapi/creative_poses_test.go), frontend unit tests (creative-scene-pose-library.test.ts), and Chromium E2E (creative-scene-pose-library.e2e.mjs AC-1)."
+          },
+          {
+            "criterionId": "AC-d541219c21a3",
+            "status": "verified",
+            "evidence": "library/poseThumbnail.ts + panels/SavePoseDialog.tsx + creativescene/pose_asset.go SavePoseToLibrary; verified by httpapi/creative_poses_test.go, creative-scene-pose-library.test.ts (extraction scopes & white model isolation), and Chromium E2E 'AC-1 白模 PNG、局部范围、幂等重试与暂存失效'."
+          },
+          {
+            "criterionId": "AC-b8127619e436",
+            "status": "verified",
+            "evidence": "library/poseThumbnail.ts framePoseThumbnailCamera + creativescene/pose_asset.go lockPoseThumbnail; verified by creative-scene-pose-library.test.ts (square thumbnails reframe tiny/clipped/behind-camera in persp+ortho), httpapi/creative_poses_test.go, and E2E 'AC-1 暂存上传契约拒绝尺寸错误或非 PNG 缩略图'."
+          },
+          {
+            "criterionId": "AC-4fc8363c9d20",
+            "status": "verified",
+            "evidence": "pose/api.ts + SavePoseDialog.tsx + creativeops.Executor idempotency; verified by creative-scene-pose-library.test.ts (replay identity & stage ID until explicit 409 upload refusal), httpapi/creative_poses_test.go, and E2E 'AC-1 白模 PNG、局部范围、幂等重试与暂存失效'."
+          },
+          {
+            "criterionId": "AC-028f7196ca37",
+            "status": "verified",
+            "evidence": "AC-2 sub-criteria verified by creativescene/pose_asset.go, creativelibrary/pose.go, creativemedia/pose_gc_test.go, httpapi/creative_poses_test.go, and Chromium E2E AC-2."
+          },
+          {
+            "criterionId": "AC-003654a1808a",
+            "status": "verified",
+            "evidence": "creativescene/pose_asset.go SavePoseRevision + samePosePayload + pose/library.ts mergePoseAssetBones/removePoseAssetBones; verified by httpapi/creative_poses_test.go, creative-scene-pose-library.test.ts, and E2E 'AC-2 续版、缩略图复用、JSON 导出与并发冲突'."
+          },
+          {
+            "criterionId": "AC-9e0372f54807",
+            "status": "verified",
+            "evidence": "httpapi/creative_poses.go creativeWrite('asset_id', id) + creativelibrary.LockPoseAssetForRevisionInTx; verified by httpapi/creative_poses_test.go (409 creative_revision_conflict & 409 idempotency_conflict) and E2E AC-2."
+          },
+          {
+            "criterionId": "AC-9c9267a2ecf0",
+            "status": "verified",
+            "evidence": "creativemedia/gc.go unheldMediaRevision + creativecontent/content.go WritePoseAndRetain; verified by Postgres container integration test creativemedia/pose_gc_test.go (all passed)."
+          },
+          {
+            "criterionId": "AC-f1f18f622ac9",
+            "status": "verified",
+            "evidence": "AC-3 verified by rig/retarget.ts legLengthM, pose/library.ts extractPoseAsset/computePosePatch, creative-scene-pose-library.test.ts, and E2E AC-3."
+          },
+          {
+            "criterionId": "AC-8b5124dbeaf7",
+            "status": "verified",
+            "evidence": "rig/retarget.ts Prepared.legLengthM + pose/library.ts computePosePatch/legRatio; verified by creative-scene-pose-library.test.ts (round-trip <1e-3 deg, leg clamp [0.2, 5.0]) and E2E 'AC-3 跨角色人形换算、选区限制与腿长钳位'."
+          },
+          {
+            "criterionId": "AC-89e6d27e9978",
+            "status": "verified",
+            "evidence": "AC-4 verified by panels/PoseShelfSlot.tsx, pose/shelfGesture.ts, objects/SkinnedModel.tsx, creative-scene-pose-library.test.ts, and E2E AC-4 (3 Chromium suites)."
+          },
+          {
+            "criterionId": "AC-fa30f4ba9861",
+            "status": "verified",
+            "evidence": "panels/PoseShelfSlot.tsx + pose/shelfGesture.ts (click/arrow preview-first, double-click quick apply, selected-bone scoping & mirror toggle); verified by creative-scene-pose-library.test.ts and Chromium E2E 'AC-4 卡片预览、混合强度滑条、原姿态对比、点击空白退出与单步撤销'."
+          },
+          {
+            "criterionId": "AC-3eb883df087b",
+            "status": "verified",
+            "evidence": "pose/shelfGesture.ts + PoseShelfSlot.tsx floating blend bar (explicit intensity range slider 0..100% / -200..200% extrapolate, mirror toggle, Tab compare, Apply/Enter single-step commit, Esc/Cancel/blank-click cancel, free viewport orbit); verified by creative-scene-pose-library.test.ts and E2E AC-4."
+          },
+          {
+            "criterionId": "AC-9330dc0564ae",
+            "status": "verified",
+            "evidence": "objects/SkinnedModel.tsx + pose/shelfGesture.ts session.setDragging; verified by Chromium Metal WebGPU E2E 'AC-4 追踪层 60000 三角形的混合、取消与提交恢复' and 'AC-4 追踪层 60001 三角形的混合、取消与提交恢复'."
+          },
+          {
+            "criterionId": "AC-d6d95cb61b2a",
+            "status": "verified",
+            "evidence": "AC-5 verified by panels/PoseShelfSlot.tsx, panels/PoseTargetPicker.tsx, Viewport.tsx pickObjectForPoseDrop, panels/Outliner.tsx, and E2E AC-5."
+          },
+          {
+            "criterionId": "AC-0d60d4c54e18",
+            "status": "verified",
+            "evidence": "panels/PoseShelfSlot.tsx object-mode selection only; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框' and workspace-shell E2E Review P2-10."
+          },
+          {
+            "criterionId": "AC-c51a0f44de85",
+            "status": "verified",
+            "evidence": "Viewport.tsx pickObjectForPoseDrop (does not skip locked objects) + panels/Outliner.tsx data-pose-drop-object-id + pose/shelfGesture.ts; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框'."
+          },
+          {
+            "criterionId": "AC-7a74b5573de9",
+            "status": "verified",
+            "evidence": "panels/PoseTargetPicker.tsx + panels/PoseShelfSlot.tsx; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框'."
+          },
+          {
+            "criterionId": "AC-872a0e89a7ed",
+            "status": "verified",
+            "evidence": "AC-6 verified by timeline/keys.ts poseBaseWithoutChannel, state/undo.ts & sceneStore.ts coupledID, SceneEditor.tsx empty-selection I, creative-scene-pose-library.test.ts, and E2E AC-6."
+          },
+          {
+            "criterionId": "AC-b01821ec449c",
+            "status": "verified",
+            "evidence": "state/undo.ts + state/sceneStore.ts coupledID + timeline/keys.ts poseBaseWithoutChannel; verified by creative-scene-pose-library.test.ts (all 3 paths + refused rollback/cap eviction) and E2E 'AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤销重做'."
+          },
+          {
+            "criterionId": "AC-6c2524e47417",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx insertBoneKeys pending pose.* paths; verified by E2E 'AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤销重做'."
+          },
+          {
+            "criterionId": "AC-0ddfe6a7e2b3",
+            "status": "verified",
+            "evidence": "timeline/keys.ts autoKey isolation; verified by creative-scene-pose-library.test.ts and E2E 'AC-6 自动关键帧只改分镜 2，首尾分镜姿态与像素保留'."
+          },
+          {
+            "criterionId": "AC-cb25c13a7f96",
+            "status": "verified",
+            "evidence": "AC-7 verified by creativescene/pose_asset.go, pose/library.ts, creative-scene-pose-library.test.ts, and E2E AC-7."
+          },
+          {
+            "criterionId": "AC-9893afaa1977",
+            "status": "verified",
+            "evidence": "creativescene/pose_asset.go poseFingerprint ^s1-[0-9a-f]{16}$ + pose/library.ts extractPoseAsset; verified by creativescene/pose_asset_internal_test.go, creative-scene-pose-library.test.ts, and E2E 'AC-7 非人形 GLB 指纹、关节成员校验与镜像禁用'."
+          },
+          {
+            "criterionId": "AC-e540c941788c",
+            "status": "verified",
+            "evidence": "pose/library.ts checkPoseCompatibility (fingerprint + manifest.skeleton.joints + mirror disabled) + shelfGesture.ts frozen context; verified by creative-scene-pose-library.test.ts and E2E AC-7."
+          },
+          {
+            "criterionId": "AC-f06ca0b27610",
+            "status": "verified",
+            "evidence": "AC-8 verified by creativescene/builtin_poses.go, poses.json, 6 WebP thumbnails, builtin_poses_test.go, make generate-check, dist/assets/*.webp build check, and E2E AC-8."
+          },
+          {
+            "criterionId": "AC-d85a5bdb2bc8",
+            "status": "verified",
+            "evidence": "creativescene/poses.json + builtin_thumbnails/poses/*.webp + frontend/src/creative-canvas/assets/builtin.ts + pose/builtin.ts; verified by builtin_poses_test.go, creative-assets-builtin.test.ts, dist build (6 WebPs), and E2E 'AC-8/9' & 'AC-8 场景姿态架内置品类、搜索、只读目录与镜像'."
+          },
+          {
+            "criterionId": "AC-5cf26a89db0e",
+            "status": "verified",
+            "evidence": "Makefile generate/generate-check + creativescene/builtin_poses.go parseBuiltinPoses/loadBuiltinPoseThumbnails + docs/dev/builtin-poses.md + render-pose-thumbnails.mjs; verified by make generate-check (0 drift) and creativescene/builtin_poses_test.go."
+          },
+          {
+            "criterionId": "AC-aad70c04afbb",
+            "status": "verified",
+            "evidence": "AC-9 verified by creative-canvas/assets/*, viewer/poseInfo.ts & MediaViewer.tsx, creativecanvas/graph_commands.go kindMismatch, creative-asset-pose.test.ts, creativecanvas/pose_asset_test.go, and E2E AC-8/9 & AC-9."
+          },
+          {
+            "criterionId": "AC-9615200731ea",
+            "status": "verified",
+            "evidence": "creative-canvas/assets/{AssetsPage,AssetBrowser,BuiltinBrowser,query}.ts + viewer/{MediaViewer,BuiltinViewer,poseInfo}.ts; verified by creative-asset-pose.test.ts (zero eager 3D deps), creative-assets.test.ts, and E2E 'AC-8/9 资产库类型与来源、六张 WebP、双查看浮窗零 3D'."
+          },
+          {
+            "criterionId": "AC-84b71e8f3ec0",
+            "status": "verified",
+            "evidence": "creative-canvas/assets/{assetMenu,placement,BatchBar}.ts + editor/{assetPlacement,WorkspacePage}.tsx + backend creativecanvas/{graph_commands,prompt}.go; verified by creativecanvas/pose_asset_test.go, creative-asset-pose.test.ts, and E2E 'AC-9 真实画布抽屉拒绝姿态拖放与直连命令契约'."
+          },
+          {
+            "criterionId": "AC-325e996cbb44",
+            "status": "verified",
+            "evidence": "AC-10 verified by backend creativeagent/{library_tools,builtin_assets,asset_tool_info,context,external_read}.go, creativeagent/pose_assets_test.go, and platform/httpapi/mcp_poses_test.go."
+          },
+          {
+            "criterionId": "AC-3ce9ee5cc8ce",
+            "status": "verified",
+            "evidence": "All 3 paths (in-app account with media_metadata + withoutThumbnail, in-app builtin exempt from library consent, external MCP OAuth with budget/isolation) verified by creativeagent/pose_assets_test.go and platform/httpapi/mcp_poses_test.go (both passed)."
+          },
+          {
+            "criterionId": "AC-3664accc2c28",
+            "status": "verified",
+            "evidence": "AC-11 verified by static diff scan, make generate-check, frontend lint/build/unit tests, and 4 Chromium E2E suites."
+          },
+          {
+            "criterionId": "AC-e6a5ee4b8d3c",
+            "status": "verified",
+            "evidence": "Static diff scan confirmed 0 <select>, 0 backdrop-filter, 0 window.prompt/confirm, 0 '用户', 0 diff on SSRTraceNode.js; make generate-check 0 drift; oxlint 0 errors; tsc -b & vite build passed; 1419+11 frontend unit tests passed; Chromium E2E workspace-shell 19/19, mode-context-ux 8/8, dope-sheet-playback 17/17, pose-library 16/16 all passed."
+          },
+          {
+            "criterionId": "AC-e276b922050a",
+            "status": "verified",
+            "evidence": "4 visual comparison screenshots captured by E2E AC-12 (01-pose-shelf-builtin.png, 02-save-pose-dialog.png, 03-cross-body-compare.png, 04-blend-hud-and-picker.png) presented in scene-pose-library-walkthrough.md and hands-on verified by Owner Samson Lee on live dev server (2026-12-02: 'OK，你可以继续收尾了')."
+          },
+          {
+            "criterionId": "AC-c5e517af753f",
+            "status": "verified",
+            "evidence": "Cross-body comparison shots and live preview-first pose shelf blend experience reviewed and explicitly accepted by Owner Samson Lee ('OK，你可以继续收尾了')."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "最终技术验收全绿（含点击预览+底部悬浮混合强度条优化与 specs.md 同步）：make generate-check 零漂移；静态红线 0 违规；后端 8 组受影响 Go 包全绿（0087 迁移升降级、受限写入口、GC 容器链、6 组内置姿态与助手/MCP 三路径）；前端 oxlint 0 errors / 修改文件 0 warnings、tsc -b + vite build 产出 6 张内置 WebP、75 项姿态/资产单测及 1419 项回归单测全绿；真实 Chromium E2E（pose-library 16/16 含新版 AC-4 预览混合条与 60k/60k+1 追踪层、workspace-shell 19/19、mode-context-ux 8/8、dope-sheet-playback 17/17）全绿；6 项契约与 5 项 Living Spec delta 全部 applicable。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "395dddfff2c778322e085f21449c92ebd8c7f9a6c8fa3f67676939666a1bf7df"
+      }
+    },
+    {
+      "by": "Samson Lee",
+      "at": "2026-12-02T03:33:32.547Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-260aba09906d",
+            "status": "verified",
+            "evidence": "AC-1 sub-criteria verified by backend (creativescene/pose_asset.go, httpapi/creative_poses_test.go), frontend unit tests (creative-scene-pose-library.test.ts), and Chromium E2E (creative-scene-pose-library.e2e.mjs AC-1)."
+          },
+          {
+            "criterionId": "AC-d541219c21a3",
+            "status": "verified",
+            "evidence": "library/poseThumbnail.ts + panels/SavePoseDialog.tsx + creativescene/pose_asset.go SavePoseToLibrary; verified by httpapi/creative_poses_test.go, creative-scene-pose-library.test.ts (extraction scopes & white model isolation), and Chromium E2E 'AC-1 白模 PNG、局部范围、幂等重试与暂存失效'."
+          },
+          {
+            "criterionId": "AC-b8127619e436",
+            "status": "verified",
+            "evidence": "library/poseThumbnail.ts framePoseThumbnailCamera + creativescene/pose_asset.go lockPoseThumbnail; verified by creative-scene-pose-library.test.ts (square thumbnails reframe tiny/clipped/behind-camera in persp+ortho), httpapi/creative_poses_test.go, and E2E 'AC-1 暂存上传契约拒绝尺寸错误或非 PNG 缩略图'."
+          },
+          {
+            "criterionId": "AC-4fc8363c9d20",
+            "status": "verified",
+            "evidence": "pose/api.ts + SavePoseDialog.tsx + creativeops.Executor idempotency; verified by creative-scene-pose-library.test.ts (replay identity & stage ID until explicit 409 upload refusal), httpapi/creative_poses_test.go, and E2E 'AC-1 白模 PNG、局部范围、幂等重试与暂存失效'."
+          },
+          {
+            "criterionId": "AC-028f7196ca37",
+            "status": "verified",
+            "evidence": "AC-2 sub-criteria verified by creativescene/pose_asset.go, creativelibrary/pose.go, creativemedia/pose_gc_test.go, httpapi/creative_poses_test.go, and Chromium E2E AC-2."
+          },
+          {
+            "criterionId": "AC-003654a1808a",
+            "status": "verified",
+            "evidence": "creativescene/pose_asset.go SavePoseRevision + samePosePayload + pose/library.ts mergePoseAssetBones/removePoseAssetBones; verified by httpapi/creative_poses_test.go, creative-scene-pose-library.test.ts, and E2E 'AC-2 续版、缩略图复用、JSON 导出与并发冲突'."
+          },
+          {
+            "criterionId": "AC-9e0372f54807",
+            "status": "verified",
+            "evidence": "httpapi/creative_poses.go creativeWrite('asset_id', id) + creativelibrary.LockPoseAssetForRevisionInTx; verified by httpapi/creative_poses_test.go (409 creative_revision_conflict & 409 idempotency_conflict) and E2E AC-2."
+          },
+          {
+            "criterionId": "AC-9c9267a2ecf0",
+            "status": "verified",
+            "evidence": "creativemedia/gc.go unheldMediaRevision + creativecontent/content.go WritePoseAndRetain; verified by Postgres container integration test creativemedia/pose_gc_test.go (all passed)."
+          },
+          {
+            "criterionId": "AC-f1f18f622ac9",
+            "status": "verified",
+            "evidence": "AC-3 verified by rig/retarget.ts legLengthM, pose/library.ts extractPoseAsset/computePosePatch, creative-scene-pose-library.test.ts, and E2E AC-3."
+          },
+          {
+            "criterionId": "AC-8b5124dbeaf7",
+            "status": "verified",
+            "evidence": "rig/retarget.ts Prepared.legLengthM + pose/library.ts computePosePatch/legRatio; verified by creative-scene-pose-library.test.ts (round-trip <1e-3 deg, leg clamp [0.2, 5.0]) and E2E 'AC-3 跨角色人形换算、选区限制与腿长钳位'."
+          },
+          {
+            "criterionId": "AC-89e6d27e9978",
+            "status": "verified",
+            "evidence": "AC-4 verified by panels/PoseShelfSlot.tsx, pose/shelfGesture.ts, objects/SkinnedModel.tsx, creative-scene-pose-library.test.ts, and E2E AC-4 (3 Chromium suites)."
+          },
+          {
+            "criterionId": "AC-fa30f4ba9861",
+            "status": "verified",
+            "evidence": "panels/PoseShelfSlot.tsx + pose/shelfGesture.ts (click/arrow preview-first, double-click quick apply, selected-bone scoping & mirror toggle); verified by creative-scene-pose-library.test.ts and Chromium E2E 'AC-4 卡片预览、混合强度滑条、原姿态对比、点击空白退出与单步撤销'."
+          },
+          {
+            "criterionId": "AC-3eb883df087b",
+            "status": "verified",
+            "evidence": "pose/shelfGesture.ts + PoseShelfSlot.tsx floating blend bar (explicit intensity range slider 0..100% / -200..200% extrapolate, mirror toggle, Tab compare, Apply/Enter single-step commit, Esc/Cancel/blank-click cancel, free viewport orbit); verified by creative-scene-pose-library.test.ts and E2E AC-4."
+          },
+          {
+            "criterionId": "AC-9330dc0564ae",
+            "status": "verified",
+            "evidence": "objects/SkinnedModel.tsx + pose/shelfGesture.ts session.setDragging; verified by Chromium Metal WebGPU E2E 'AC-4 追踪层 60000 三角形的混合、取消与提交恢复' and 'AC-4 追踪层 60001 三角形的混合、取消与提交恢复'."
+          },
+          {
+            "criterionId": "AC-d6d95cb61b2a",
+            "status": "verified",
+            "evidence": "AC-5 verified by panels/PoseShelfSlot.tsx, panels/PoseTargetPicker.tsx, Viewport.tsx pickObjectForPoseDrop, panels/Outliner.tsx, and E2E AC-5."
+          },
+          {
+            "criterionId": "AC-0d60d4c54e18",
+            "status": "verified",
+            "evidence": "panels/PoseShelfSlot.tsx object-mode selection only; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框' and workspace-shell E2E Review P2-10."
+          },
+          {
+            "criterionId": "AC-c51a0f44de85",
+            "status": "verified",
+            "evidence": "Viewport.tsx pickObjectForPoseDrop (does not skip locked objects) + panels/Outliner.tsx data-pose-drop-object-id + pose/shelfGesture.ts; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框'."
+          },
+          {
+            "criterionId": "AC-7a74b5573de9",
+            "status": "verified",
+            "evidence": "panels/PoseTargetPicker.tsx + panels/PoseShelfSlot.tsx; verified by E2E 'AC-5 显性目标、锁定前景、大纲镜像与搜索选框'."
+          },
+          {
+            "criterionId": "AC-872a0e89a7ed",
+            "status": "verified",
+            "evidence": "AC-6 verified by timeline/keys.ts poseBaseWithoutChannel, state/undo.ts & sceneStore.ts coupledID, SceneEditor.tsx empty-selection I, creative-scene-pose-library.test.ts, and E2E AC-6."
+          },
+          {
+            "criterionId": "AC-b01821ec449c",
+            "status": "verified",
+            "evidence": "state/undo.ts + state/sceneStore.ts coupledID + timeline/keys.ts poseBaseWithoutChannel; verified by creative-scene-pose-library.test.ts (all 3 paths + refused rollback/cap eviction) and E2E 'AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤销重做'."
+          },
+          {
+            "criterionId": "AC-6c2524e47417",
+            "status": "verified",
+            "evidence": "SceneEditor.tsx insertBoneKeys pending pose.* paths; verified by E2E 'AC-6 自由关键帧的纯已有通道、纯基础值与耦合一步撤销重做'."
+          },
+          {
+            "criterionId": "AC-0ddfe6a7e2b3",
+            "status": "verified",
+            "evidence": "timeline/keys.ts autoKey isolation; verified by creative-scene-pose-library.test.ts and E2E 'AC-6 自动关键帧只改分镜 2，首尾分镜姿态与像素保留'."
+          },
+          {
+            "criterionId": "AC-cb25c13a7f96",
+            "status": "verified",
+            "evidence": "AC-7 verified by creativescene/pose_asset.go, pose/library.ts, creative-scene-pose-library.test.ts, and E2E AC-7."
+          },
+          {
+            "criterionId": "AC-9893afaa1977",
+            "status": "verified",
+            "evidence": "creativescene/pose_asset.go poseFingerprint ^s1-[0-9a-f]{16}$ + pose/library.ts extractPoseAsset; verified by creativescene/pose_asset_internal_test.go, creative-scene-pose-library.test.ts, and E2E 'AC-7 非人形 GLB 指纹、关节成员校验与镜像禁用'."
+          },
+          {
+            "criterionId": "AC-e540c941788c",
+            "status": "verified",
+            "evidence": "pose/library.ts checkPoseCompatibility (fingerprint + manifest.skeleton.joints + mirror disabled) + shelfGesture.ts frozen context; verified by creative-scene-pose-library.test.ts and E2E AC-7."
+          },
+          {
+            "criterionId": "AC-f06ca0b27610",
+            "status": "verified",
+            "evidence": "AC-8 verified by creativescene/builtin_poses.go, poses.json, 6 WebP thumbnails, builtin_poses_test.go, make generate-check, dist/assets/*.webp build check, and E2E AC-8."
+          },
+          {
+            "criterionId": "AC-d85a5bdb2bc8",
+            "status": "verified",
+            "evidence": "creativescene/poses.json + builtin_thumbnails/poses/*.webp + frontend/src/creative-canvas/assets/builtin.ts + pose/builtin.ts; verified by builtin_poses_test.go, creative-assets-builtin.test.ts, dist build (6 WebPs), and E2E 'AC-8/9' & 'AC-8 场景姿态架内置品类、搜索、只读目录与镜像'."
+          },
+          {
+            "criterionId": "AC-5cf26a89db0e",
+            "status": "verified",
+            "evidence": "Makefile generate/generate-check + creativescene/builtin_poses.go parseBuiltinPoses/loadBuiltinPoseThumbnails + docs/dev/builtin-poses.md + render-pose-thumbnails.mjs; verified by make generate-check (0 drift) and creativescene/builtin_poses_test.go."
+          },
+          {
+            "criterionId": "AC-aad70c04afbb",
+            "status": "verified",
+            "evidence": "AC-9 verified by creative-canvas/assets/*, viewer/poseInfo.ts & MediaViewer.tsx, creativecanvas/graph_commands.go kindMismatch, creative-asset-pose.test.ts, creativecanvas/pose_asset_test.go, and E2E AC-8/9 & AC-9."
+          },
+          {
+            "criterionId": "AC-9615200731ea",
+            "status": "verified",
+            "evidence": "creative-canvas/assets/{AssetsPage,AssetBrowser,BuiltinBrowser,query}.ts + viewer/{MediaViewer,BuiltinViewer,poseInfo}.ts; verified by creative-asset-pose.test.ts (zero eager 3D deps), creative-assets.test.ts, and E2E 'AC-8/9 资产库类型与来源、六张 WebP、双查看浮窗零 3D'."
+          },
+          {
+            "criterionId": "AC-84b71e8f3ec0",
+            "status": "verified",
+            "evidence": "creative-canvas/assets/{assetMenu,placement,BatchBar}.ts + editor/{assetPlacement,WorkspacePage}.tsx + backend creativecanvas/{graph_commands,prompt}.go; verified by creativecanvas/pose_asset_test.go, creative-asset-pose.test.ts, and E2E 'AC-9 真实画布抽屉拒绝姿态拖放与直连命令契约'."
+          },
+          {
+            "criterionId": "AC-325e996cbb44",
+            "status": "verified",
+            "evidence": "AC-10 verified by backend creativeagent/{library_tools,builtin_assets,asset_tool_info,context,external_read}.go, creativeagent/pose_assets_test.go, and platform/httpapi/mcp_poses_test.go."
+          },
+          {
+            "criterionId": "AC-3ce9ee5cc8ce",
+            "status": "verified",
+            "evidence": "All 3 paths (in-app account with media_metadata + withoutThumbnail, in-app builtin exempt from library consent, external MCP OAuth with budget/isolation) verified by creativeagent/pose_assets_test.go and platform/httpapi/mcp_poses_test.go (both passed)."
+          },
+          {
+            "criterionId": "AC-3664accc2c28",
+            "status": "verified",
+            "evidence": "AC-11 verified by static diff scan, make generate-check, frontend lint/build/unit tests, and 4 Chromium E2E suites."
+          },
+          {
+            "criterionId": "AC-e6a5ee4b8d3c",
+            "status": "verified",
+            "evidence": "Static diff scan confirmed 0 <select>, 0 backdrop-filter, 0 window.prompt/confirm, 0 '用户', 0 diff on SSRTraceNode.js; make generate-check 0 drift; oxlint 0 errors; tsc -b & vite build passed; 1419+11 frontend unit tests passed; Chromium E2E workspace-shell 19/19, mode-context-ux 8/8, dope-sheet-playback 17/17, pose-library 16/16 all passed."
+          },
+          {
+            "criterionId": "AC-e276b922050a",
+            "status": "verified",
+            "evidence": "4 visual comparison screenshots captured by E2E AC-12 (01-pose-shelf-builtin.png, 02-save-pose-dialog.png, 03-cross-body-compare.png, 04-blend-hud-and-picker.png) presented in scene-pose-library-walkthrough.md and hands-on verified by Owner Samson Lee on live dev server (2026-12-02: 'OK，你可以继续收尾了')."
+          },
+          {
+            "criterionId": "AC-c5e517af753f",
+            "status": "verified",
+            "evidence": "Cross-body comparison shots and live preview-first pose shelf blend experience reviewed and explicitly accepted by Owner Samson Lee ('OK，你可以继续收尾了')."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Owner Samson Lee 审阅全部检查项、AC-12 实拍对照图并在本机实测新版「点击预览 + 悬浮混合强度条」手感后明确确认通过（2026-12-02：'OK，你可以继续收尾了'），同步认可 design.md 第 146 行缩略图构图阈值微调，授权结案并合入 develop。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "395dddfff2c778322e085f21449c92ebd8c7f9a6c8fa3f67676939666a1bf7df"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-02T03:33:49.159Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

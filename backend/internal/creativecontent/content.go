@@ -42,6 +42,7 @@ type Payload struct {
 	// (data: 材质资产); creativescene validates it before the one write.
 	Material  json.RawMessage   `json:"material,omitempty"`
 	Character *CharacterPayload `json:"character,omitempty"`
+	Pose      *PosePayload      `json:"pose,omitempty"`
 }
 
 // maxScenePayload matches the document snapshot limit; a model payload (code up
@@ -75,10 +76,13 @@ type ObjectBinding struct {
 // IsMediaKind reports whether a content kind stores its payload as blobs.
 func IsMediaKind(kind string) bool { return kind == "image" || kind == "video" || kind == "audio" }
 
-// hasObjects reports whether revisions of a kind are bound to verified blobs:
-// media, models (GLB plus thumbnail) and materials (thumbnail). Models and
-// materials are not media to callers outside this package.
-func hasObjects(kind string) bool { return IsMediaKind(kind) || kind == "model" || kind == "material" }
+// hasObjects reports which stored revisions load verified blob bindings.
+func hasObjects(kind string) bool {
+	return IsMediaKind(kind) || kind == "model" || kind == "material" || kind == PoseKind
+}
+
+// mediaPublishable is the allowlist for the generic verified-media publisher.
+func mediaPublishable(kind string) bool { return IsMediaKind(kind) || kind == "model" }
 
 // RightsDeclarationInput exposes only the current display declaration fields.
 // Generation consent is intentionally absent from this namespace.
@@ -125,8 +129,8 @@ type Revision struct {
 // (WriteDocumentAndRetain) after checking the type's schema; models by the
 // media worker (WriteMediaAndRetain, staged form) and by scene commands
 // (WriteModelAndRetain, complete form); materials by saving a slot into the
-// library (WriteMaterialAndRetain); character cards by the library's dedicated writer.
-var restrictedKinds = map[string]bool{"scene": true, "model": true, "material": true, "character": true}
+// library (WriteMaterialAndRetain); character cards and poses by their dedicated writers.
+var restrictedKinds = map[string]bool{"scene": true, "model": true, "material": true, "character": true, PoseKind: true}
 
 // Validate checks content submitted directly; restricted kinds are refused.
 func Validate(d Draft) error {
@@ -138,7 +142,8 @@ func Validate(d Draft) error {
 
 func validate(d Draft) error {
 	if d.Kind != "scene" && len(d.Payload.Scene) != 0 || d.Kind != "model" && len(d.Payload.Model) != 0 ||
-		d.Kind != "material" && len(d.Payload.Material) != 0 || d.Kind != "character" && d.Payload.Character != nil {
+		d.Kind != "material" && len(d.Payload.Material) != 0 || d.Kind != "character" && d.Payload.Character != nil ||
+		d.Kind != PoseKind && d.Payload.Pose != nil {
 		return creativeops.ErrValidation
 	}
 	switch d.Kind {
@@ -181,6 +186,10 @@ func validate(d Draft) error {
 		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || p.Character == nil {
 			return creativeops.ErrValidation
 		}
+	case PoseKind:
+		if !validPoseDraft(d.Payload) {
+			return creativeops.ErrValidation
+		}
 	default:
 		return creativeops.ErrValidation
 	}
@@ -219,7 +228,7 @@ func WriteDocumentAndRetain(ctx context.Context, tx store.TxAccountScope, draft 
 // staged form of a model. Objects are trusted bindings established by the
 // media publisher inside the same transaction.
 func WriteMediaAndRetain(ctx context.Context, tx store.TxAccountScope, draft Draft, objects []ObjectBinding, retain func(Revision) error) (Revision, error) {
-	if !hasObjects(draft.Kind) || len(objects) == 0 {
+	if !mediaPublishable(draft.Kind) || len(objects) == 0 {
 		return Revision{}, creativeops.ErrValidation
 	}
 	return write(ctx, tx, draft, writeOptions{objects: objects}, retain, validate)
@@ -355,13 +364,24 @@ func write(ctx context.Context, tx store.TxAccountScope, draft Draft, opts write
 	if err != nil {
 		return Revision{}, err
 	}
-	provenance := json.RawMessage(`{}`)
+	provenanceFields := map[string]string{}
 	if sourceID != "" {
-		var err error
-		provenance, err = json.Marshal(map[string]string{"source_revision_id_snapshot": source.ID, "source_content_id_snapshot": source.ContentID})
-		if err != nil {
+		provenanceFields["source_revision_id_snapshot"] = source.ID
+		provenanceFields["source_content_id_snapshot"] = source.ContentID
+	}
+	if draft.Kind == PoseKind && opts.baseContentID != "" {
+		// Keep lineage as provenance. A previous revision can still be reclaimed.
+		var parent string
+		if err := tx.QueryRow(ctx, "creative_content_revisions", "id", "content_id=$2 AND sequence=$3",
+			result.ContentID, int64(result.Sequence)-1).Scan(&parent); err == nil {
+			provenanceFields["parent_revision_id"] = parent
+		} else if !errors.Is(err, store.ErrNoRows) {
 			return Revision{}, err
 		}
+	}
+	provenance, err := json.Marshal(provenanceFields)
+	if err != nil {
+		return Revision{}, err
 	}
 	if err := tx.Insert(ctx, "creative_content_revisions", []string{"id", "content_id", "sequence", "schema_version", "payload", "rights_declaration_id", "provenance_snapshot"}, result.ID, result.ContentID, int64(result.Sequence), 1, payload, result.DeclarationID, provenance); err != nil {
 		return Revision{}, err

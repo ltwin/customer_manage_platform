@@ -1,3 +1,4 @@
+import { assetPoseRows } from './poseInfo.ts'
 import { CharacterImage } from '../assets/CharacterFields.tsx'
 import { characterIdentity, characterOf, characterViewLabel } from '../assets/character.ts'
 import { Fragment } from 'react'
@@ -96,6 +97,7 @@ export default function AssetInfoPanel({
           {[
             ...(model ? modelRows(model) : []),
             ...(material ? materialRows(material) : []),
+            ...assetPoseRows(asset),
           ].map(([label, value], i) => (
               <Fragment key={i}>
                 <dt>{label}</dt>

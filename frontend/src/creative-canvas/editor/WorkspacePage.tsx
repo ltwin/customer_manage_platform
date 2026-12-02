@@ -33,7 +33,7 @@ import { errorMessage, isWithdrawn } from './queue.ts'
 import type { Draft } from './journal.ts'
 
 import * as api from './api.ts'
-import { acceptsCharacterReference, assetActions, isCanvasAsset } from './assetPlacement.ts'
+import { acceptsCharacterReference, assetActions, hasPoseAsset, isCanvasAsset, posePlacementNotice } from './assetPlacement.ts'
 import CharacterDialog from '../assets/CharacterDialog.tsx'
 import { useCanvasSnapshot } from './useCanvasSnapshot.ts'
 import {
@@ -968,6 +968,10 @@ function Workspace({ account }: { account: string }) {
     y?: number,
   ): Promise<boolean> {
     if (!view || !editable) return Promise.resolve(false)
+    if (hasPoseAsset(dropped)) {
+      setCopyNotice(posePlacementNotice)
+      return Promise.resolve(false)
+    }
     const live = dropped.filter((a) => !a.unavailable)
     const usable = live.filter(isCanvasAsset)
     if (!usable.length) {
@@ -1008,6 +1012,7 @@ function Workspace({ account }: { account: string }) {
   })
   // 空节点直接用这份素材，不另建节点；节点没有名称时沿用素材名。
   function fillNode(id: string, asset: api.Asset) {
+    if (asset.kind === 'pose') return setCopyNotice(posePlacementNotice)
     const n = view?.nodes.find((v) => v.id === id)
     if (
       !n ||
@@ -1033,6 +1038,7 @@ function Workspace({ account }: { account: string }) {
   function pickReferences(targetID: string, list: api.Asset[]) {
     const target = view?.nodes.find((n) => n.id === targetID)
     if (!view || !target || !queue || !editable) return
+    if (hasPoseAsset(list)) return setCopyNotice(posePlacementNotice)
     const picked = list.filter(isCanvasAsset).filter(
       (asset) => asset.kind !== 'character' || acceptsCharacterReference(target.metadata.type_key),
     )

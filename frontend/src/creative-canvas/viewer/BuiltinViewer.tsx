@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { builtinModelCategories, builtinModelThumbnail, builtinSlot, type BuiltinMaterial } from '../assets/builtin.ts'
+import { Fragment, useState } from 'react'
+import { builtinPoseRows } from './poseInfo.ts'
+import type { BuiltinPose } from '../../creative-scene/pose/builtin.ts'
+import { builtinModelCategories, builtinModelThumbnail, builtinPoseThumbnail, builtinSlot, type BuiltinMaterial } from '../assets/builtin.ts'
 import type { BuiltinModel } from '../../creative-scene/models/catalog.ts'
 import { builtinKey } from '../../creative-scene/models/key.ts'
 import MediaViewer from './MediaViewer.tsx'
@@ -150,6 +152,45 @@ export function BuiltinModelViewer({
           <p className="v-note">
             平台内置的素体，可在 3D 场景的资产面板「内置」或「添加 &gt; 素体」放进场景；不能整理或删除。
           </p>
+        </div>
+      }
+    />
+  )
+}
+
+export function BuiltinPoseViewer({
+  items,
+  initialID,
+  onClose,
+}: {
+  items: BuiltinPose[]
+  initialID: string
+  onClose: () => void
+}) {
+  const [index, setIndex] = useState(() => Math.max(0, items.findIndex((pose) => pose.id === initialID)))
+  const pose = items[index]!
+  return (
+    <MediaViewer
+      item={{ id: pose.id, kind: 'pose', title: pose.label, builtinPoseThumbnail: builtinPoseThumbnail(pose.id) }}
+      index={index}
+      count={items.length}
+      blocked={false}
+      loading={false}
+      error=""
+      onRetry={() => {}}
+      onStep={(d) => setIndex((i) => Math.min(items.length - 1, Math.max(0, i + d)))}
+      onClose={onClose}
+      onRate={() => {}}
+      label="查看内置姿态"
+      panel={
+        <div className="v-body">
+          <span className="v-kind">内置姿态</span>
+          <h2 className="v-title v-title-text">{pose.label}</h2>
+          <dl className="v-rows">
+            {builtinPoseRows(pose).map(([label, value]) => (
+              <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>
+            ))}
+          </dl>
         </div>
       }
     />

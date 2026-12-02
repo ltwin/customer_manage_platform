@@ -1358,6 +1358,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/assets/poses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 新建姿态资产并保存第一个版本 */
+        post: operations["createCreativePose"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/assets/{id}/pose-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在姿态资产上保存完整的新版本 */
+        post: operations["saveCreativePoseRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/character-ips": {
         parameters: {
             query?: never;
@@ -3465,7 +3499,78 @@ export interface components {
             };
         };
         /** @description 响应里的内容载荷。资产列表与资产读取中的模型不含代码（CreativeModelPreviewPayload）；代码经 GET /creative/content-revisions/{id} 读取。 */
-        CreativeContentRevisionPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeModelPreviewPayload"] | components["schemas"]["CreativeMaterialPayload"] | components["schemas"]["CreativeCharacterContentPayload"];
+        CreativeContentRevisionPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeModelPreviewPayload"] | components["schemas"]["CreativeMaterialPayload"] | components["schemas"]["CreativeCharacterContentPayload"] | components["schemas"]["CreativePoseContentPayload"];
+        CreativePoseContentPayload: {
+            pose: components["schemas"]["CreativePosePayload"];
+        };
+        /** @description 姿态快照上限为 64 KiB。保留收录骨骼的单位四元数和零位移。 */
+        CreativePosePayload: {
+            /** @enum {string} */
+            rig_kind: "humanoid" | "skeleton";
+            /** @description 非人形骨架必填，人形禁止。 */
+            skeleton_fingerprint?: string;
+            /**
+             * Format: double
+             * @description 人形角色可选的模型根空间静止腿长，单位为米。
+             */
+            leg_length_m?: number;
+            /** @description 人形使用标准骨骼名，非人形使用 node:0 至 node:999999（无前导零）。 */
+            bones: {
+                [key: string]: components["schemas"]["CreativePoseBone"];
+            };
+            source?: components["schemas"]["CreativePoseSource"];
+        };
+        /** @description 至少填写 rotation 或 position。非人形只允许 rotation。 */
+        CreativePoseBone: {
+            /** @description 单位四元数 [x, y, z, w]，长度误差不超过 0.001。 */
+            rotation?: number[];
+            /** @description 仅人形 hips 支持，单位为米。 */
+            position?: number[];
+        };
+        /** @description 仅供展示的来源信息。ID 上限为 80 字节。 */
+        CreativePoseSource: {
+            document_id?: string;
+            object_id?: string;
+            revision?: components["schemas"]["CreativeRevision"];
+            frame?: number;
+            model_revision_id?: string;
+            builtin_model_id?: string;
+            model_name?: string;
+        };
+        CreativePoseBrief: {
+            /** @enum {string} */
+            rig_kind: "humanoid" | "skeleton";
+            skeleton_fingerprint?: string;
+            bone_count: number;
+            regions: ("torso" | "arms" | "legs" | "head" | "fingers")[];
+            has_hips_position: boolean;
+            has_fingers: boolean;
+            source?: components["schemas"]["CreativePoseSource"];
+        };
+        CreateCreativePoseRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: {
+                pose: components["schemas"]["CreativePosePayload"];
+                /** @description 已验证的 256 × 256 PNG 暂存上传。 */
+                thumbnail_upload_id: string;
+                target: components["schemas"]["CreativeUploadAssetTarget"];
+            };
+        };
+        SaveCreativePoseRevisionRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: {
+                expected_revision: components["schemas"]["CreativeRevision"];
+                pose: components["schemas"]["CreativePosePayload"];
+                /** @description 已验证的 256 × 256 PNG 暂存上传。省略时复用当前缩略图。 */
+                thumbnail_upload_id?: string;
+            };
+        };
         CreativeCharacterContentPayload: {
             character: components["schemas"]["CreativeCharacterPayload"];
         };
@@ -3746,7 +3851,7 @@ export interface components {
             id: string;
             content_id: string;
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose";
             sequence: components["schemas"]["CreativeRevision"];
             payload: components["schemas"]["CreativeContentRevisionPayload"];
             media?: components["schemas"]["CreativeMediaObject"][];
@@ -3762,12 +3867,13 @@ export interface components {
             }[];
             rating: components["schemas"]["CreativeAssetRating"];
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose";
             revision: components["schemas"]["CreativeRevision"];
             content_id: string;
             content_revision_id: string;
             content?: components["schemas"]["CreativeContentRevision"];
             character?: components["schemas"]["CreativeCharacterBrief"];
+            pose?: components["schemas"]["CreativePoseBrief"];
             unavailable: boolean;
             is_favorite: boolean;
             /** Format: date-time */
@@ -3875,6 +3981,8 @@ export interface components {
                 material: number;
                 /** Format: int64 */
                 character: number;
+                /** Format: int64 */
+                pose: number;
             };
             tags: {
                 tag_id: string;
@@ -3903,7 +4011,7 @@ export interface components {
             tag_mapping: {
                 [key: string]: string;
             };
-            /** @description 从节点存入时同一内容修订已在库中，只追加所选分组/标签而没有新建资产。 */
+            /** @description 复用现有资产或当前内容修订时为 true。新建资产和追加内容修订时为 false。 */
             reused?: boolean;
         };
         CreativeProject: {
@@ -9145,7 +9253,7 @@ export interface operations {
                 view?: "all" | "recent" | "favorites" | "unclassified" | "trash";
                 group_id?: string;
                 include_descendants?: boolean;
-                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character";
+                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose";
                 /** @description 按角色卡所属 IP 的目录 key、名称或别名筛选 */
                 character_ip?: string;
                 /** @description 按角色卡作品的名称或别名筛选。别名有歧义时返回候选 */
@@ -11979,6 +12087,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreativeAssetCreateResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativePose: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCreativePoseRequest"];
+            };
+        };
+        responses: {
+            /** @description 姿态资产已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeAssetCreateResult"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthorized"];
+            /** @description forbidden，账号无创意空间写入权限。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description creative_upload_unavailable 或 idempotency_conflict。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    saveCreativePoseRevision: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCreativePoseRevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description 保存成功。姿态核心字段相同且未提供新缩略图时复用当前版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeAssetCreateResult"];
+                };
+            };
+            400: components["responses"]["ValidationFailed"];
+            401: components["responses"]["Unauthorized"];
+            /** @description forbidden，账号无创意空间写入权限。 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description creative_revision_conflict、creative_asset_trashed、creative_upload_unavailable 或 idempotency_conflict。 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description 请求失败 */

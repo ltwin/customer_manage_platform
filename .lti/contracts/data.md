@@ -1114,10 +1114,10 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 - **启动检查**：服务启动后在后台按清单检查一遍对象是否存在，缺失时记错误日志（列出缺失的条目），不阻止启动。
 - **不变量的保证方**：文件内容与文件名一致，由导入命令校验 sha256 保证；条目外形、`maps` 引用的文件都在 `files` 里、`defaults` 的键和范围，由目录加载时校验（同现有 `loadMaterials`，不合法时启动失败）和单元测试保证。
 - **展现**（修订 v20）：资产库页面、场景编辑器的资产面板和材质槽的「从资产库选」在材质下提供「内置」来源，与「我的」切换浏览，不混排。内置项来自前端的目录副本，前端按名称、品类本地过滤，不分页；不能评分、打标签、分组、收藏、进回收站，没有资产 ID、修订和入库时间。用到槽位时写 `{preset: "<id>", params: {}}`，与选程序化预设相同。`listed = false` 的条目不展示（scene-pose-system 子项 3）。
-- **助手**（修订 v20）：
-  - `search_assets` 增加可选参数 `source`：`account`（缺省，现有行为不变）或 `builtin`。`builtin` 只查目录，按 `query` 匹配名称、品类和来源资产名，可用 `kind: "material"`（不含 `listed = false` 的条目）和 `kind: "model"`（`data: 内置模型库`，scene-pose-system 子项 3），其他种类返回空；忽略分组、标签、评分、画面和排序条件，按目录顺序一次返回全部匹配项，`has_more = false`。每项给 `builtin_id`（条目 ID）、名称、品类、真实尺寸 `size_m` 和可直接写进 `material_slots` 的 `slot`（`{preset}`），不给资产 ID 和修订。
-  - `read_asset` 增加可选参数 `builtin_id`，与现有的内容修订 ID 二选一：返回条目的要点、`slot` 和参数缺省值，缩略图作为图片附件（条件同材质资产）；不给贴图原文件。
-  - 内置来源不是账号数据，不检查资产库授权（consent），也不计入资产库的读取记录。未知的 `builtin_id` 返回工具错误并列出可用 ID。
+- **助手**（修订 v20，scene-pose-system 子项 3 / 子项 5 扩展）：
+  - `search_assets` 增加可选参数 `source`：`account`（缺省，现有行为不变）或 `builtin`。`builtin` 只查平台内置目录，按 `query` 匹配名称、品类、标签和来源资产名，可用 `kind: "material"`（不含 `listed = false` 的条目）、`kind: "model"`（`data: 内置模型库`，scene-pose-system 子项 3）与 `kind: "pose"`（`data: 内置姿态库`，scene-pose-system 子项 5），省略 `kind` 时依次合并材质、模型、姿态三类结果，其他种类返回空；忽略分组、标签、评分、画面和排序条件，按目录顺序一次返回全部匹配项，`has_more = false`。三类目录的 `builtin_id` 跨目录全局唯一（启动与单测强制检查）。材质项给 `builtin_id`（条目 ID）、名称、品类、真实尺寸 `size_m` 和可直接写进 `material_slots` 的 `slot`（`{preset}`），不给资产 ID 和修订；模型与姿态项格式见各自数据契约。
+  - `read_asset` 增加可选参数 `builtin_id`，与现有的内容修订 ID 二选一：按全局唯一 `builtin_id` 分派到内置贴图材质、内置模型或内置姿态，返回对应要点/完整载荷，缩略图作为图片附件（站内助手遵守 `imageCapable` 与 `image_preview` 外发条件；外部助手遵循 OAuth 连接与外发约定）；不给贴图/模型原文件。
+  - 内置来源不是账号数据，不检查账号资产库检索授权（consent），也不计入资产库的读取记录。未知的 `builtin_id` 返回工具错误并列出可用 ID。
   - 外部助手的同名工具（`api: MCP 只读工具`，由活动 Epic `creative-mcp-server` 负责）按「与内置同名」随之获得这两个可选参数，入参只增不改。
 - **与账号内容无关**：不进 `creative_document_content_refs`、`creative_content_revision_refs`，不登记 GC 持有方，不受媒体 GC 管理，不计账号配额；读取场景的 `images` 不列它们，单场景 64 张图片的上限也不计入。
 
@@ -1128,6 +1128,7 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 - 对象存储里不再被任何条目引用的文件不自动清理，数量很少，需要时手工删除。
 - 回滚：旧后端不认识 `textured`，目录加载会失败；回滚须连同目录一起回滚，已写进场景的内置贴图材质在旧编辑器里显示为中性灰。只做前向修复。
 - scene-pose-system 子项 3：条目加 `listed`，品类加 `character`，文件可以是 `.png`，`url` 可省，来源站加 `quaternius`，导入命令加 `--dir`。只放宽，不迁移；旧后端不认识新品类和 `.png`，目录加载会失败，回滚须连同目录一起回滚，只做前向修复。
+- scene-pose-system 子项 5（修订 v14）：`search_assets(source="builtin")` 扩展 `kind: "pose"`（省略 `kind` 时合并材质、模型、姿态）及 `read_asset(builtin_id)` 支持内置姿态，并要求三类目录 `builtin_id` 全局唯一。只增不改，无迁移。
 
 ## 场景时间线
 
@@ -1614,3 +1615,135 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
 - 对话存在期间保留系统消息、终态卡片的最小投影及待送达任务。关闭或删除对话后抑制尚未写出的通知，任务源按照自身期限结束。对话永久删除时按账号和对话清理完成消息的引用及终态关联，仍在执行的任务留下结算和执行所需字段，终态后由维护扫描清除。运行、源记录或执行事件到期不会删除仍由对话持有的终态卡片与消息。
 - 迁移增加表、索引、源状态触发器和可空字段，无存量回填。回滚先撤回后台入口和自动唤醒，让兼容 worker 完成任务与停止清理。已有任务及通知随数据保留，反向迁移在有这些记录时拒绝破坏性删除，保留 schema 并前向修复。
 - 访问例：同账号两次收到一个执行的终态信号，收尾第一次提交 `succeeded + pending + notification_message_id`，第二次读取既有结果。若运行在 dispatch intent 前被停止，新的人工运行仍按对话查到 `pending`。
+
+## 姿态资产
+
+### 用途与存储角色
+- **业务用途与边界**（scene-pose-system 子项 5，修订 v14）：资产库可以存放 `pose` 资产，即一组骨骼的姿态快照（标准人形骨骼的 `q_b` 旋转与可选骨盆位移，或非人形骨架的节点旋转）及一张白模缩略图，供摄影师在 3D 场景的「姿态架」跨角色、跨场景套用与按比例混合，也供助手检索与参考。姿态资产不存网格、材质或场景灯光，套用到场景后与资产本身解耦（改场景姿态不影响资产，改资产不影响已套用的场景）。
+- **存储**：PostgreSQL，沿用创意空间内容与资产表（不新建表）：
+  - 迁移 `0086_creative_pose_assets`：`creative_contents.kind` 与 `creative_assets.kind` 的 CHECK 均追加 `'pose'`。
+  - 资产库现有的分组、标签、评分、收藏、重命名/改描述、搜索、回收站与彻底删除对 `pose` 一视同仁；按画面筛选（主色、画幅）和角色卡筛选（`character_ip`、`character_work`）不命中姿态资产。
+  - 姿态内容属于受限内容类型（`creativecontent.restrictedKinds["pose"] = true`），通用内容写入与资产创建入口一律拒绝；仅允许经 `api: 姿态存入资产库` 和 `api: 姿态存新版本` 通过专用写入口 `creativecontent.WritePoseAndRetain` 写入。
+  - 支持多版本演进（同 `data: 角色卡`）：首次存入创建 `creative_contents`（`kind = 'pose'`，`sequence = 1`）与资产行；后续在场景中「用当前姿态替换 / 加入选中骨骼 / 移除选中骨骼 / 重新生成缩略图」时在同一 `content_id` 上追加新修订（`sequence + 1`），资产行改指新修订并递增 `revision`。
+- **对象标识**：内容 `ccnt_…`、内容修订 `ccrv_…`、资产 `ccas_…`；缩略图对象存于 `creative_content_objects`（`role = 'thumbnail'`，256 × 256 PNG，引用已校验的 `creative_blobs`）。
+- **角色与所有权**：`creative_content_revisions.payload.pose` 是权威主数据，`creative_assets` 是资产库入口，`creative_asset_search` 是派生的全文检索投影（同事务更新）。写入所有权归 `creativescene` / `creativelibrary` 姿态资产命令；读取方为资产库列表/详情、场景编辑器姿态架、资产查看浮窗、内置与外部助手只读工具。
+
+### 结构与身份
+- 载荷位于 `creative_content_revisions.payload.pose`（`schema_version = 1`），整份 `payload.pose` 序列化后不超过 64 KiB：
+
+| 路径 | 类型与表示 | 必须存在 | 缺失 / null / 默认行为 | 业务含义与约束 |
+|---|---|---|---|---|
+| `pose.rig_kind` | `"humanoid"` \| `"skeleton"` | 是 | 缺失或非枚举报 400 | 骨架种类：`humanoid` 为标准人形骨骼（跨人形角色复用）；`skeleton` 为非人形骨架（仅同指纹骨架复用） |
+| `pose.bones` | `object`（键 → `BonePose`） | 是 | 缺失或空对象报 400 | 收录的骨骼集合，1…512 项。**与场景 `objects[].pose` 不同，姿态资产保留单位四元数 `[0,0,0,1]` 与零位移 `[0,0,0]`**，以显式标明「哪些骨骼属于此姿态（含归位到 T 姿势/原位）」，未出现的键在套用时保持目标角色原状 |
+| `pose.bones.<key>.rotation` | `number[4]` 单位四元数 `[x, y, z, w]` | 条件（`skeleton` 必填；`humanoid` 至少与 `position` 二选一） | 省略时不改该骨旋转；不得为 null | 长度与 1 的差 ≤ 1e-3，写入时归一化并取 `w ≥ 0`（`w = 0` 取首个非零分量为正）保留 6 位小数。`humanoid` 键须为 55 根标准人形骨骼名且存标准空间相对 T 姿势旋转 **q_b**；`skeleton` 键须为 `node:<非负无前导零整数>`（0…999999）且存相对节点静止局部旋转 |
+| `pose.bones.hips.position` | `number[3]` `[x, y, z]`（米） | 否（仅 `rig_kind = "humanoid"` 且键为 `hips` 允许） | 省略时不改骨盆位移；非 `hips` 或 `skeleton` 传入报 400 | 标准空间骨盆位移，每轴有限且在 ±100 m 以内，写入时保留 5 位小数；`[0,0,0]` 原样保留 |
+| `pose.leg_length_m` | `number`（米） | 否（仅 `rig_kind = "humanoid"` 允许） | 省略时跨角色套用骨盆位移缩放因子取 1；`skeleton` 传入报 400 | 来源角色的静止腿长（见 `patterns: 标准人形骨骼`），范围 `0.05…5.0`，写入时保留 5 位小数 |
+| `pose.skeleton_fingerprint` | `string` | 条件（`rig_kind = "skeleton"` 必传；`humanoid` 禁止） | 违反条件报 400 | 非人形骨架的结构指纹，匹配 `^s1-[0-9a-f]{16}$`（与 `data: 模型内容` 的 `manifest.skeleton.fingerprint` 一致，SHA-256 前 16 位十六进制）；仅允许套用到同指纹角色 |
+| `pose.source` | `object` | 否 | 省略时不展示来源信息 | 展示用来源说明，不构成引用、不阻挡来源场景/模型删除，且**不参与修订判等**：`{document_id?, object_id?, revision?, frame?, model_revision_id?, builtin_model_id?, model_name?}`；字符串字段长度受限（ID ≤ 80 字节、`model_name` ≤ 120 码点、`frame` 0…100000） |
+
+- 对象绑定：`creative_content_objects` 必有且仅有 1 行 `role = 'thumbnail'`（256 × 256 PNG 缩略图，服务端按 `creative_blobs` 已验证的 `mime = 'image/png'` 与 `width = 256, height = 256` 强制校验；存新版本未传新缩略图时复用当前版本的 `blob_id`）。不写 `creative_content_revision_refs`（姿态不持有外部图片修订）。
+
+### 访问模式与保证
+- **写与更新**：
+  - 外层走公共 `creativeops.Executor`（账号写屏障、权限检查与幂等回执优先重放）；领域内事务锁序：
+    - 新建（`api: 姿态存入资产库`）：库根 → 暂存缩略图 → 写内容、修订与缩略图对象绑定 → 建资产与归类 → 更新检索索引 → 消费暂存上传；单事务原子完成。新建不做内容查重（`reused = false`），允许摄影师先建两份相似姿态再分别迭代。
+    - 更新（`api: 姿态存新版本`）：库根 → 锁资产行核对 `expected_revision` →（如有新缩略图）锁暂存上传 → 锁内容行追加修订 → 改指资产行并重算索引 → 消费暂存上传。当规范化后的核心字段（`rig_kind`、`skeleton_fingerprint`、`leg_length_m`、`bones`，**不含 `source`**）与当前版本相等且未传 `thumbnail_upload_id` 时，不写新版本，返回 `reused = true`；传入 `thumbnail_upload_id` 时即使姿态内容未变也写入新版本以支持重新生成缩略图。
+- **读与筛选**：沿用 `GET /api/v1/creative/assets?kind=pose`（带 `include_facets=true` 返回 `facets.kinds.pose`）、`GET /api/v1/creative/assets/{id}`、`GET /api/v1/creative/content-revisions/{id}` 与 `POST /api/v1/creative/media-access-tickets`（`role = "thumbnail"`、`purpose = "display"`）。个人库检索沿用 `creative_asset_search` 既有字段（标题、描述、标签；不含 `pose.source.model_name` 或内部骨骼键名）；元数据修改（`POST /creative/assets/{id}/metadata`）允许改 `title`、`description`、`is_favorite`。
+- **GC**：`creativemedia` 可回收种类清单 `unheldMediaRevision` 加入 `'pose'`，`creativecontent.hasObjects`（读取加载 blob）加入 `kind == "pose"`，且严格与 `WriteMediaAndRetain` 允许发布的媒体类型解耦（通用媒体发布入口拒绝 `pose`）。修订回收以 `creativereference.LiveOwnerCondition` 判定（资产改指后，仅当旧姿态修订无其他存活持有者如消息/读 pin 时才被标为 `deleted`）；被新修订复用的 `thumbnail` blob 只要仍被任何存活修订引用即不被回收；资产彻底删除且全部持有者消失后，已计额度的缩略图 blob 按 `creativemedia` 既定规则先置 `deleting` 并经历 24 小时宽限期（`gcBookedGrace`），宽限到期后由后续 GC 物理删除并释放额度。
+- **画布隔离**：姿态资产不能放到 2D 画布（无 `core.pose` 节点类型；前端画布抽屉、批量「放入项目…」与后端 `creativecanvas` 画布命令 `kindMismatch` 均拒绝并提示「姿态只能用到 3D 场景里的带骨骼角色上」）。
+- **助手可读**：
+  - `search_assets(kind="pose")` 返回 `pose` 摘要：`{rig_kind, bone_count, has_hips_position, has_fingers, skeleton_fingerprint?, bones_preview}`（最多列前 12 根代表骨骼名，避免占满上下文预算）。
+  - `read_asset(content_revision_id)` 返回完整 `pose` 载荷与 PNG 缩略图附件（`creativemedia.AgentImage` 增加 `pose` 分支读 `thumbnail`）：站内助手校验 `media_metadata`、模型 `imageCapable` 与 `image_preview` 外发同意（`withoutThumbnail` 在发送前失权时保留姿态正文仅省图）；外部 MCP 助手遵循 OAuth 连接鉴权与账号隔离（`externalReadAccess` 始终附图）。
+- **隔离与不变量保证**：账号隔离（ADR-001）与 `kind` CHECK 由数据库及 repository 基座强制；四元数单位长度、规范化符号、键与 `rig_kind` 一致性、`skeleton_fingerprint` 条件约束、专用写入隔离和 256 × 256 PNG 缩略图校验由应用层强制。
+
+### 生命周期与演进
+- 迁移 `0086_creative_pose_assets.{up,down}.sql`：在 0082 的类型清单之上放宽 `creative_contents_kind_check`（保留 `scene`）与 `creative_assets_kind_check` 追加 `'pose'`；down 迁移若任一表内已有 `kind = 'pose'` 记录则拒绝回滚（前向修复），空表回滚保留 `material` 与 `character`。
+- 首次定义，无存量数据迁移；前后端同一版本上线。
+
+### 表达与样例自查
+人形姿态载荷样例：
+```json
+{
+  "pose": {
+    "rig_kind": "humanoid",
+    "leg_length_m": 0.89241,
+    "bones": {
+      "hips": {"rotation": [0, 0.087156, 0, 0.996195], "position": [0, -0.02, 0]},
+      "spine": {"rotation": [0.034899, 0, 0, 0.999391]},
+      "leftUpperArm": {"rotation": [0, 0, -0.573576, 0.819152]},
+      "leftLowerArm": {"rotation": [0, 0.34202, 0, 0.939693]}
+    },
+    "source": {"document_id": "cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10", "object_id": "sobj_V1StGXR8_Z5jdHi6B-myT", "frame": 12, "builtin_model_id": "body_female@1", "model_name": "女素体"}
+  }
+}
+```
+非人形姿态载荷样例：
+```json
+{
+  "pose": {
+    "rig_kind": "skeleton",
+    "skeleton_fingerprint": "s1-4f3c2b1a09876543",
+    "bones": {
+      "node:3": {"rotation": [0, 0, 0.382683, 0.92388]},
+      "node:4": {"rotation": [0, 0, 0, 1]}
+    },
+    "source": {"model_name": "RobotExpressive"}
+  }
+}
+```
+关键访问语义：`GET /api/v1/creative/assets?kind=pose&group_id=<gid>&q=回眸&include_facets=true` 返回当前账号未进回收站的匹配姿态资产及 `facets.kinds.pose`；`POST /api/v1/creative/media-access-tickets`（`role: "thumbnail", purpose: "display"`）签发缩略图短期访问票据；`POST /api/v1/creative/assets/{id}/pose-revisions` 携带 `expected_revision` 原子追加新修订并刷新索引。
+
+## 内置姿态库
+
+### 用途与存储角色
+- **业务用途与边界**（scene-pose-system 子项 5，修订 v14）：平台内置的标准人形姿态目录，所有账号只读可用，用于开箱即用的基础动作套用与跨角色换算验证，也作为助手摆姿态（子项 6）的免授权内置参考。owner 后续可随时在姿态模式中制作并追加/发版新条目。
+- **存储**（不建数据库表、不进对象存储、无单独下载接口）：
+  - **清单**：`backend/internal/creativescene/poses.json`，经 Go `//go:embed poses.json` 嵌入服务端二进制；`make generate` 原样复制到 `frontend/src/creative-scene/builtinPoses.gen.json`，`make generate-check` 比对零漂移，前端不得手写副本。单条姿态 JSON 仅约 1–3 KiB，随清单发布无对象存储同步依赖与 503 风险。
+  - **缩略图**：离线白模渲染的 256 × 256 WebP，提交在 `backend/internal/creativescene/builtin_thumbnails/poses/<id 中 @ 换成 _>.webp`，后端嵌入二进制供助手 `read_asset(builtin_id)` 读取，`make generate` 随内置缩略图目录一并复制到 `frontend/src/creative-canvas/assets/builtin/poses/` 打包。
+- **角色与所有权**：`poses.json` 是权威主数据，随代码库版本发布；不属于任何账号，ADR-001 账号隔离不适用，仅受登录态与创意空间读权限约束。
+
+### 结构与身份
+清单顶层为 `{"categories": [{id, label}], "poses": [...]}`。单条 `poses[]` 结构：
+
+| 字段 | 类型与表示 | 必须存在 | 缺失 / null / 默认行为 | 业务含义与约束 |
+|---|---|---|---|---|
+| `id` | `string` | 是 | 缺失报错 | `^[a-z0-9_]+@[1-9][0-9]*$`，内置姿态独立命名空间（不与内置材质/内置模型重名）；已发布条目内容不变，改动发新版本 |
+| `label` | `string` | 是 | 缺失报错 | 中文界面名称（1…80 码点），如「自然站姿」「回眸」 |
+| `category` | `"stand"` \| `"sit"` \| `"action"` \| `"hand"` \| `"portrait"` | 是 | 缺失或不在清单 `categories` 报错 | 品类 ID，用于姿态架与资产库「内置」分组筛选 |
+| `tags` | `string[]` | 否 | 缺省 `[]` | 搜索关键词（中文/英文，≤ 16 项，每项 ≤ 32 码点） |
+| `rig_kind` | `"humanoid"` | 是 | 非 `"humanoid"` 报错 | 内置姿态只收录标准人形姿态，确保全平台所有人形角色通用 |
+| `leg_length_m` | `number` | 否 | 缺省无缩放（1.0） | 基准腿长（米，`0.05…5.0`，默认对应内置素体），供 `hips.position` 跨体型缩放 |
+| `bones` | `object` | 是 | 空对象报错 | 与 `data: 姿态资产` 的 `humanoid` `bones` 完全同构并复用同一校验规则（标准骨骼名、单位四元数 `q_b`、可选 `hips.position`、保留单位值） |
+| `source` | `{author, license, note?}` | 是 | 缺失报错 | 制作者与许可记录（如 `{"author": "Platform", "license": "CC0"}`），仅作展示与致谢 |
+
+### 访问模式与保证
+- **启动校验（`mustLoadBuiltinPoses`）**：服务启动与单元测试时严格校验清单（允许 `poses` 为空数组，非空时每条均须通过）：`id` 唯一、品类合法、`bones` 经统一姿态校验通过、缩略图与条目一一对应（不得缺图，也不得有多余孤立缩略图）。不合法时启动即 panic。
+- **展现**：
+  - 资产库页面 `kind = pose` 与场景编辑器底部「姿态架」提供「我的 / 内置」来源切换，互不混排（与 `data: 内置模型库`、`data: 内置贴图库` 一致）。
+  - 「内置」项直接读前端 `builtinPoses.gen.json` 副本，本地按名称、品类、标签即时过滤，不分页；只读，不能评分、打标签、分组、收藏、替换更新或进回收站。
+- **助手**：
+  - `search_assets(source="builtin", kind="pose")`（以及省略 `kind` 时紧随材质与模型之后）按 `query` 匹配 `label`、`category`、品类中文名与 `tags`，一次返回全部匹配项（`has_more = false`），每项含 `builtin_id`、`kind: "pose"`、`label`、`category`、`tags`、`bone_count`、`has_hips_position`、`has_fingers`。
+  - `read_asset(builtin_id)` 支持内置姿态 ID，返回完整姿态条目与 WebP 缩略图附件（前缀 `builtin-pose:`，不进媒体库也不计入资产库读取记录）；无需资产库授权（consent）。外部 MCP 同名只读工具随之支持。
+- **与账号内容无关**：不进数据库表、不进引用表、不进 GC、不计账号配额。
+
+### 生命周期与演进
+- 新增条目：在姿态模式摆好动作并导出 JSON 追加至 `poses.json`，运行离线白模缩略图脚本 `frontend/scripts/render-pose-thumbnails.mjs` 生成对应 `.webp`，跑单测与 `make generate` 一并提交。
+- 不修改或删除已发布条目 ID；调整动作发布 `@2` 新版本。
+- 首次定义，无迁移；旧后端不认识 `poses.json` 不影响旧数据读取。
+
+### 表达与样例自查
+```json
+{
+  "id": "natural_stand@1",
+  "label": "自然站姿",
+  "category": "stand",
+  "tags": ["站姿", "基础", "全身"],
+  "rig_kind": "humanoid",
+  "leg_length_m": 0.89241,
+  "bones": {
+    "leftUpperArm": {"rotation": [0, 0, -0.642788, 0.766044]},
+    "rightUpperArm": {"rotation": [0, 0, 0.642788, 0.766044]}
+  },
+  "source": {"author": "Platform", "license": "CC0", "note": "基于内置女素体基准制作"}
+}
+```

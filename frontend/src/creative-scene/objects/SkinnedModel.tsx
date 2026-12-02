@@ -95,7 +95,7 @@ export function SkinnedModel({ modelKey, skeleton, summary, objectId, pose, inte
   useLayoutEffect(() => { wireMaterial.color.set(edge ?? wireColor) }, [wireMaterial, edge])
   useEffect(() => () => wireMaterial.dispose(), [wireMaterial])
   // Pose mode draws and picks the bones of the interactive viewport instance on screen.
-  useEffect(() => (interactive && objectId ? showPosable(objectId, p) : undefined), [interactive, objectId, p])
+  useEffect(() => (interactive && objectId ? showPosable(objectId, p, modelKey) : undefined), [interactive, objectId, p, modelKey])
   const [geometries, setGeometries] = useState<ReadonlyMap<string, BufferGeometry>>(skeleton.rest)
   const [wireGeometries, setWireGeometries] = useState<ReadonlyMap<string, BufferGeometry> | null>(null)
   const baseHeldRef = useRef<Held | null>(null)

@@ -80,6 +80,7 @@ export default function AssetBrowser({
   drawer = false,
   views = false,
   onCardDrag,
+  onBuiltinPoses,
 }: {
   query: LibraryQuery
   catalog: LibraryCatalog | null
@@ -106,6 +107,7 @@ export default function AssetBrowser({
   views?: boolean
   /** 自定义卡片拖出的数据（抽屉拖进画布）。 */
   onCardDrag?: (asset: api.Asset, e: React.DragEvent) => void
+  onBuiltinPoses?: () => void
 }) {
   const [dropping, setDropping] = useState(false)
   const groups = catalog?.groups ?? []
@@ -122,9 +124,8 @@ export default function AssetBrowser({
     onQuery({
       ...query,
       kind,
-      ...(kind === 'character'
-        ? { color: '', shape: '' }
-        : { characterIP: '', characterWork: '' }),
+      ...(kind !== 'character' && { characterIP: '', characterWork: '' }),
+      ...((kind === 'character' || kind === 'pose') && { color: '', shape: '' }),
     })
   const children =
     group && !query.q ? groups.filter((g) => g.parent_id === group.id) : []
@@ -203,7 +204,11 @@ export default function AssetBrowser({
           </h2>
           {list.page && <small>{list.page.total_count} 项</small>}
         </div>
-        <SearchBox value={query.q} onSearch={(q) => onQuery({ ...query, q })} />
+        <SearchBox
+          value={query.q}
+          placeholder={query.kind === 'pose' ? '搜索标题、备注、标签' : '搜索标题、备注、正文、网址、标签'}
+          onSearch={(q) => onQuery({ ...query, q })}
+        />
         <Picker
           label="排序"
           options={SORTS.map((s) => ({ value: s.value, label: s.label }))}
@@ -284,7 +289,7 @@ export default function AssetBrowser({
             全部{total !== null && <small>{total}</small>}
           </button>
           {KINDS.filter(
-            (k) => query.kind === k.key || (kinds?.[k.key] ?? 0) > 0 || (!drawer && k.key === 'character'),
+            (k) => query.kind === k.key || (kinds?.[k.key] ?? 0) > 0 || (!drawer && (k.key === 'character' || k.key === 'pose')),
           ).map((k) => (
             <button
               key={k.key}
@@ -297,7 +302,10 @@ export default function AssetBrowser({
             </button>
           ))}
         </div>
-        {query.kind !== 'character' && (
+        {query.kind === 'pose' && onBuiltinPoses && (
+          <PoseSourceSwitch builtin={false} onChange={onBuiltinPoses} />
+        )}
+        {query.kind !== 'character' && query.kind !== 'pose' && (
           <>
         <button
           type="button"
@@ -552,9 +560,11 @@ function Pill({ label, onRemove }: { label: string; onRemove: () => void }) {
 /** 搜索框：输入防抖 300ms 再生效，输入法组字时不提交；按 / 聚焦。 */
 function SearchBox({
   value,
+  placeholder,
   onSearch,
 }: {
   value: string
+  placeholder: string
   onSearch: (q: string) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
@@ -598,7 +608,7 @@ function SearchBox({
         ref={input}
         type="search"
         aria-label="搜索素材"
-        placeholder="搜索标题、备注、正文、网址、标签"
+        placeholder={placeholder}
         maxLength={200}
         value={text}
         onChange={(e) => setDraft({ q: value, text: e.currentTarget.value })}
@@ -942,7 +952,7 @@ function AssetCard({
   selection: string[]
 }) {
   const visual =
-    a.kind === 'image' || a.kind === 'video' || a.kind === 'model' || a.kind === 'material' || a.kind === 'character'
+    a.kind === 'image' || a.kind === 'video' || a.kind === 'model' || a.kind === 'material' || a.kind === 'character' || a.kind === 'pose'
   const identity = a.character ? characterIdentity(a.character) : ''
   return (
     <div
@@ -1062,5 +1072,14 @@ function CharacterFilters({ query, onQuery }: { query: LibraryQuery; onQuery: (n
       }} />
       <button type="submit" className="btn">筛选</button>
     </form>
+  )
+}
+
+export function PoseSourceSwitch({ builtin, onChange }: { builtin: boolean; onChange: () => void }) {
+  return (
+    <div className="al-seg" role="group" aria-label="姿态来源">
+      <button type="button" aria-pressed={!builtin} onClick={builtin ? onChange : undefined}>我的</button>
+      <button type="button" aria-pressed={builtin} onClick={builtin ? undefined : onChange}>内置</button>
+    </div>
   )
 }

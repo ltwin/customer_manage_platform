@@ -1,8 +1,9 @@
+import { builtinPoses, filterBuiltinPoses } from '../src/creative-scene/pose/builtin.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { builtinCategories, builtinMaterial, builtinMaterials, builtinSlot, filterBuiltin, groupBuiltin } from '../src/creative-canvas/assets/builtin.ts'
+import { builtinCategories, builtinMaterial, builtinMaterials, builtinSlot, filterBuiltin, groupBuiltin, builtinPoseThumbnail, groupBuiltinPoses } from '../src/creative-canvas/assets/builtin.ts'
 
 const ids = (items: readonly { id: string }[]) => items.map((m) => m.id)
 
@@ -42,4 +43,17 @@ test('groups follow the catalog’s category order and skip empty ones', () => {
     ],
   )
   assert.deepEqual(groupBuiltin(builtinMaterials).map((g) => g.category), ['wood', 'stone', 'brick', 'concrete', 'metal', 'fabric', 'ground', 'tiles', 'roofing', 'leather'])
+})
+
+test('built-in poses group in category order and resolve all six static thumbnails', () => {
+  assert.deepEqual(groupBuiltinPoses(filterBuiltinPoses('')).map((group) => [group.label, group.items.length]), [
+    ['站姿', 1], ['坐姿', 1], ['动作', 1], ['手势', 1], ['人像', 2],
+  ])
+  const groups = groupBuiltinPoses(filterBuiltinPoses('回眸', 'portrait'))
+  assert.deepEqual(groups.map((group) => ids(group.items)), [['look_back@1']])
+  for (const pose of builtinPoses) {
+    const path = fileURLToPath(builtinPoseThumbnail(pose.id))
+    assert.ok(path.endsWith(`/builtin/poses/${pose.id.replace('@', '_')}.webp`))
+    assert.ok(existsSync(path))
+  }
 })

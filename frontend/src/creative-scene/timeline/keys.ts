@@ -393,6 +393,7 @@ export function onlyInShotEdit(scene: Scene, ids: readonly string[], markerID: s
 export type TimelineEdit = {
   frame: number;
   autoKey: boolean;
+  poseBaseWithoutChannel?: boolean;
   unkeyed: PathValues;
   baseline: PathValues;
 };
@@ -672,7 +673,13 @@ export function routeEdit(scene: Scene, ops: readonly WireOp[], t: TimelineEdit)
           if (o.animation?.[path] && !writesPath(u.animation, path))
             next = withBase(next, o, path, baseValue(o, path));
         const set: Patch["set"] = [];
-        for (const [path, value] of written(shown, u)) {
+        const writes = written(shown, u);
+        if (t.poseBaseWithoutChannel) {
+          for (const path of poseWrites(u).keys()) {
+            if (!writes.has(path)) next = withBase(next, o, path, baseValue(o, path));
+          }
+        }
+        for (const [path, value] of writes) {
           // Light type changes supply base settings, including unit conversion of intensity.
           if ((retyped && path.startsWith("light.")) || writesPath(u.animation, path)) continue;
           const spec = objectSpec(o, path);
