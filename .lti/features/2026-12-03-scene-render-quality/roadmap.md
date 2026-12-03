@@ -1,0 +1,62 @@
+# Roadmap
+
+## 子项
+
+串行推进（`policy: serial`）：前一项结案并合回 `develop` 之后，下一项才进入实施；后续子项可在前一项实施期间提前准备设计。
+
+**排序原则**：
+- **先留存基线、止痛并打好清晰度与探针底座（Q1–Q2，P0）**：Q1 开工前即固化 3 个新参考场景并留存同条件改前基线；优先解决“实时 GI 画面发糊”“面光源斜条纹”“薄墙漏光”“室内粗糙面泛蓝”四大显性短板，同时为后续逐像素追踪打好清晰度、统一深度语义与干净二次反弹探针源。
+- **再做有界技术穿刺（Q3，P1）**：一次实测回答每灯最终可见性遮罩替换点、三阶段 16 纹理预算、逐像素 Final Gather 参数、视口冷/暖零重编译切换与 Reversed-Z 独立兼容性，并标定双设备耗时与全部 AC 数值阈值。
+- **再分步交付核心追踪能力（Q4–Q5，P1）**：先交付与 Reversed-Z 解耦的最小贯通场景（Q4 光追阴影 + 单 pass 失败隔离），再交付改写漫反射合成的 Q5（Final Gather，同步供给 `seen` 与合成），确保每一步独立可验。
+- **最后统一视口体验、光学收口与指纹升版（Q6，P1/P2）**：将出图画质经静止渐进精化带入视口，补齐 Bloom（透明背景关闭）与现成 `SSRTraceNode.binaryRefine` 对照（按需再建 Hi-Z），在全部导出画质改动落地后统一将 `worldTraceVersion` 升至 `2` 并完整交付三份目标契约。
+
+| # | 子项 ID（暂定） | 优先级 | 本批成立的场景 | 消除的不确定性 | 依赖 | 交付契约 |
+|---|---|---|---|---|---|---|
+| Q1 | `scene-gi-sharpness-aa` | **P0** | **改前基线固化 + 彻底去糊 + 公共 `cubePCSS` 条纹修复**：<br>1. 固化 3 个新参考场景（「落地物件」「硬表面近景」「渗色与细纹理」）与同条件改前基线图/指标；<br>2. 导出与 `render_view` 绕过 TRAA 混合，建立**唯一相机 Halton 抖动所有者**（分离预热/稳定帧/有效样本序号），并明确绕过反射 `RecurrentDenoiseNode` 后的 SSR 多反弹历史来源（AC-1、AC-5、AC-7）；<br>3. 视口解除 `pixelRatio: 1` 硬锁：明确各 pass 分辨率解耦约束（防止 `SSGINode` 随 DPR 4× 膨胀）与历史作废触发点；实测对比**本地修复版 TAAU**（修复双附件/移除 lock + `meanLuma` 除零 + 核对抖动单位）与**原生 DPR 主渲染 + 0.5× 双边效果**，升级 5-tap Catmull-Rom + YCoCg + 仅对欠采样材质贴图试验负 `mipBias`；<br>4. AgX 后接入带纯黑/纯白除零守卫与透明轮廓覆盖率约束的温和 RCAS（`SharpenNode`），透明模式保住 4D 裁剪与空天空精确零（AC-7）；<br>5. 约定原始深度/比较深度/view-Z 三种深度辅助语义；<br>6. 作为公共灯光模型缺陷修复 `cubePCSS` 坡度自适应深度余量（工作台与实时 GI 同步消条纹），遵从现行 `data: 光源尺寸` 规则在同次提交将 `lightModelVersion` 升至 `lights-v3`（AC-3、AC-9）。 | 本地修复版 TAAU vs「原生 DPR + 0.5× 双边效果」在 2× Retina 屏的帧时、细线锁与清晰度对照；导出绕过 `specDenoised` 后 SSR 多反弹历史策略及 64/16 帧对 0.3~0.8 粗糙度的残余噪点；`cubePCSS` 坡度余量在掠射角无条纹且无漏影。 | 无 | 无（遵循现行 `data: 光源尺寸` 递增 `lightModelVersion`；TRAA/TAAU fork 守卫在 Q1 建单测，最终随 Q6 合入 `patterns`） |
+| Q2 | `scene-probe-leak-hardening` | **P0** | **DDGI 探针抗漏光单变量加固 + 视口粗糙反射回退**：<br>1. 固定 FP32 历史为线性，统一 `updateKernel`、`rescaleKernel` 与八面体边界写入的编码/解码协议，解码先于级联覆盖与曝光换算；<br>2. 深度矩改为平方前归一化 `u = min(d, F) / F` 累计 `(E[u], E[u²])`，查询用 `d / F` 与 `max(m.y - m.x², 0)`，补齐常量光场/天空尺度往返/单距离零方差三项数值单测；<br>3. 拆分几何法线与辐照度查询方向（`probeIrradiance(probes, P, nGeom, queryDir, V)`），视口 `roughness > 0.5` 屏幕外反射沿 `r` 读 `E/π` 后经材质高光响应混合（AC-5）；<br>4. 基于固定终态参考与 S2 基线做**单变量对照实验**（感知编码变体、背面权重、偏移、`coverage → 0` 回退保护，避免封闭暗室退回无遮挡 `A_env` 变亮），并保存 Q2 修订基线（AC-2）；<br>5. 重定位用候选位移方向障碍距离约束，按单面隔断、双面薄片、封闭盒三类几何分别验收；评估运动视口短半径 AO / Bent Normal。 | NVIDIA RTXGI `γ/2`+平方 vs 跨探针 5 次幂编码、背面保底、偏移及 `coverage` 回退在 `cornell`/`thin-wall`/`backlit-room`/`physical-noon` 的真实漏光与能量平衡；单面/双面/封闭几何重定位表现；运动视口短 AO / Bent Normal 性价比。 | Q1 | 无 |
+| Q3 | `scene-traced-lighting-spike` | **P1** | **有界技术穿刺（原型留在 `discovery/`，不合入产品代码）**：<br>1. 验证每灯最终可见性遮罩替换点（覆盖 `size = 0` 并绕过 `ShadowNode`/`PointShadowNode` 视锥裁切），以及不透明 GI 材质仅绑遮罩在 Metal 上材质/追踪/合成三阶段均 ≤ 16 纹理绑定；<br>2. 验证 `render/trace` 最小有限距离可见性与可配置一阶采集接口及参数（K、追原始/代理、全程/限距、纯 BVH/混合、空间滤波、`ao` 来源）；<br>3. 独立验证 `reversedDepthBuffer` 对全模式（含工作台/白模/线稿/正交/WebGL2）与 GI 各 pass 的兼容性；<br>4. 验证视口冷首次停手与暖再次停手的零重编译动静切换及运动期半分辨率采集性价比；<br>5. 在 M4 Pro 与低端参考设备实测并提出全部 AC 数值阈值提案。 | `design.md` 未决事项 U4–U11；阴影接入点与三阶段绑定上限；Reversed-Z 是否存在 r186 阻断项；双设备 2K 导出与冷/暖交互帧时与噪点阈值。 | Q2 | 无（结论写入 research，经 Epic 修订回填 `design.md` 和 AC 阈值） |
+| Q4 | `scene-traced-shadows` | **P1** | **逐像素追踪公共底座 + 每灯最终可见性光追软阴影**：<br>1. 按 Q3 结论启用 Reversed-Z（**若 Q3 发现阻断则正向深度独立交付，不阻塞阴影**）；<br>2. 在 `render/trace` 暴露最小有限距离可见性（复用 `clip` 重试）与光源发光面取点，建成 `render/traced/` 公共起点与确定性采样底座；<br>3. 实时 GI 出图对全部投射阴影灯（含 `size = 0` 与有尺寸灯）生成每灯单通道可见性遮罩，不透明 GI 材质在每灯最终可见性层读遮罩（不绑阴影贴图、不受旧视锥裁切），主光追踪时关闭屏幕接触阴影，玻璃与体积保留阴影贴图（AC-3、AC-7）；<br>4. 拆分单 pass 失败隔离（失败仅关闭该 pass、保留 Q2 探针与反射；导出中途降级样本清零重出）并更新出图时限（AC-7、AC-8）。 | 零尺寸灯、CSM 边界、透明裁切 `clip`、满预算材质在 Metal 三阶段 ≤ 16 纹理的实机通过率；第 2 档（仅代理）自阴影偏移；单 pass 失败降级无混帧。 | Q3 | 无 |
+| Q5 | `scene-pixel-final-gather` | **P1** | **逐像素漫反射 Final Gather（消除一阶薄墙漏光与补齐接触遮挡）**：<br>1. 在 `render/trace` 暴露可配置一阶采集接口，明确原始/代理、真 miss/限距截断、背面与 `covered`（预通道不透明且材质被拆分，不含 blend/transmission）语义；<br>2. 实时 GI 出图每像素发一阶漫反射光线，命中点读 Q2 加固探针承接多反弹；同一份 `E_gather` 同时供给 `seen`（镜中反射）与最终合成（AC-2、AC-4、AC-5）；<br>3. 重新标定环境光填充与出图时限，验证 64 帧导出与 16 帧 `render_view` 平坦区残余噪点（AC-7、AC-8）；<br>4. 产出改前/改后下游重绘对照样例交 owner 评审（AC-8）。 | 64 帧与 16 帧在暗区与 `backlit-room` 的残余噪点；与固定逐像素参考的区域误差；低端设备出图时限。 | Q4 | 无（`data` 契约与 `worldTraceVersion → 2` 随 Q6 全部导出改动一并交付） |
+| Q6 | `scene-viewport-refine-and-optics` | **P1/P2** | **视口静止精化 + 光学/反射收口 + 指纹升版与契约交付**：<br>1. 视口停止操作后零重编译（冷/暖停手均验）切至原生 DPR 渐进收敛，达到目标帧数停止重绘（降级设备在交互收敛后即停止重绘不空转）；编辑物件/灯光/材质后立即清空累积并按新状态收敛无旧位置残影（AC-6）；<br>2. AgX 前接入克制物理 `BloomNode`（**透明背景导出关闭 Bloom**，守住 alpha 契约）；<br>3. 先实测打开 `SSRTraceNode` 现成的 `binaryRefine` 开关，仅当粗步进漏交仍占主导时才建设 Hi-Z；<br>4. 在 `fingerprint.go` 将 `worldTraceVersion` 从 `1` 升至 `2`（AC-9）；双设备整体验收复测，统一交付全部三份目标契约。 | 冷/暖停手零重编译与编辑清零无残影；`binaryRefine` 对屏幕边缘接缝与穿透的改善是否已足够；全屏合成含 Bloom/体积/辅助对象在 Metal ≤ 16 纹理上限。 | Q5 | `data: 场景文档`、`architecture: 场景模块`、`patterns: 场景着色写法` |
+
+### Q3 穿刺清单（`scene-traced-lighting-spike`）
+
+继承原 `scene-traced-lighting` S0 穿刺并补齐评审识别的关键风险验证：
+1. **光追阴影接入点与三阶段绑定预算**：用一盏 `size = 0` 灯、CSM 边界和满预算贴图/clip/体积/辅助对象场景，验证“每灯最终可见性”替换点（绕过 `ShadowNode`/`PointShadowNode` 视锥与范围裁切），实测不透明 GI 材质仅绑遮罩时材质/追踪/合成三阶段各自纹理绑定数（Metal ≤ 16）；测 64 帧与 1024-sample 可见性参考的误差与超差像素比；测第 2 档代理自阴影。
+2. **逐像素 Final Gather 与 `render/trace` 接口**：比较每帧 K = 1/2/4、追原始 vs 追代理、全程 vs 限距（1~2 m + 探针，明确截距处理）、纯 BVH vs Screen-Space + BVH、加/不加空间滤波在 64 帧与 16 帧后的残余噪点与区域偏差；评估 `ao` 来源（保留短半径 SSGI 或复用采集命中距离）。
+3. **Reversed-Z 独立兼容性**：验证 `WebGPURenderer({ reversedDepthBuffer: true })` 下预通道世界坐标/几何法线重建、CSM、体积、雾/空气透视、SSR、SSGI、TAAU、辅助对象深度比较与玻璃，以及工作台/白模/线稿/正交/WebGL2 像素对照；确认无阻断才纳入 Q4，否则允许 Q4 正向深度独立交付。
+4. **视口冷/暖零重编译切换与性能**：验证首次冷停手与再次停手是否零重编译；测原生 DPR 渐进收敛帧数与墙钟时间；评估运动中半分辨率采集的性价比。
+5. **双设备实测与阈值提案**：在 M4 Pro 与低端参考设备上测齐冷/暖交互帧时与 2K 参考/压力导出耗时，提出全部 AC 数值阈值并经 Epic 修订回填。
+
+### 验收责任
+
+- 每个子项按各自 `proposal.md` 验收，owner 明确接受后结案。
+- 以下画质主观项**必须由 owner 并排看图/实机操作判断**，自动化检查通过不代表画质通过：
+  - Q1：2× 屏视口清晰度改善、导出真 SSAA 锐度与无振铃、工作台与实时 GI 面光源斜条纹消失（AC-1、AC-3）；
+  - Q2：薄墙房间、单面隔断与双面薄片漏光压制且暗室不偏亮、室内粗糙表面无泛蓝（AC-2、AC-5）；
+  - Q4：有尺寸灯软阴影自然度与无尺寸灯清晰贴合边（AC-3）；
+  - Q5：接触遮挡落地感、近场渗色及下游重绘对比（AC-4、AC-8）；
+  - Q6：视口冷/暖停手渐进精化体验、编辑无残影与 Bloom 观感（AC-6）。
+- Q6 结案后，按本 Epic `proposal.md` AC-1 至 AC-9 进行整体验收。
+
+## 与其他 Epic 及存量议题的关系
+
+- **`scene-traced-lighting`（`active`，0 个子项）**：本 Epic 完整吸收其全部目标（光追阴影、逐像素采集、视口静止收敛）并补齐其缺失的清晰度/抗锯齿、探针抗漏光、反射精修与深度精度。**待本 Epic 修订稿获 owner 接受后**，由 owner 执行完整命令记录取代与激活：
+  ```bash
+  lti epic supersede scene-traced-lighting --by <owner> --reason "完整整合并扩展至统一实时 GI 渲染质量专项 Epic scene-render-quality" --successor scene-render-quality
+  lti epic activate scene-render-quality --by <owner>
+  ```
+- **`scene-world-space-gi`（`accepted`）**：本 Epic 直接复用其光追底座（`render/trace/`）、探针体框架（`render/probes/`）和精度分档机制，在其基础上加固探针算法、暴露最小可见性与采集接口、新增逐像素追踪层并升级抗锯齿与合成链路。
+- **`scene-editor-3d`（`active`，剩余草稿子项 `scene-hdri`）**：摄影棚与室内外内置 HDRI 资产由 `scene-hdri` 交付；两者解耦，HDRI 上线后自动经由 `scene.environment` 同步增强光栅、探针、反射补追与 Final Gather。
+- **`scene-pose-system`（`active`）**：其 `data: 场景文档` 与 `architecture: 场景模块` 均已交付，与本 Epic 无契约冲突；蒙皮角色的实时 refit 追踪层直接被光追阴影和 Final Gather 复用。
+- **`scene-performance`（`active`）**：负责 draw call 批次与渲染负载观测，契约不重叠；本 Epic 新增 pass 遵从 `patterns: 场景渲染批次` 记录额外 draw 开销。
+- **存量未动工草稿 issue（`lti status` 可见）**：
+  - `scene-probe-thin-wall-bias`：与 Q2 直接重合，Q2 落地后由 owner 评估取消或归并；
+  - `scene-probe-mirror-grazing-dots` / `scene-gi-box-room-mirror`：与 Q1/Q2 反射降噪及探针光泽回退高度相关，在 Q1/Q2 实施时一并复核；
+  - `scene-gi-stalls`：已部分落入 `develop`（`deferredBuild.ts` / `setupOnce`），Q1/Q6 改动 `realtimeGI.ts` 时严守不引入新的首帧同步编译卡顿。
+
+## 远期演进（不在本 Epic）
+
+- **实时 60 fps 运动期近场 GI 升级**：若 Q6 后仍有对旋转/动画播放中 60 fps Lumen 级近场 GI 的更高诉求，后续可单独立项引入 8×8 贴表面 Screen Probes 或 Screen-Space ReSTIR GI。
+- **物理真值路径追踪渲染器（Path Tracing + OIDN-WebGPU）与受遮挡面光源严格高光积分**：复用光追底座与 Q4 发光面取点，新增 `render.engine = "path_tracing"` 档位供极高画质静帧出图。
+- **放开 8 张阴影预算上限与半透明/体积光追阴影**：后续按复杂打光场景需求单独扩展。

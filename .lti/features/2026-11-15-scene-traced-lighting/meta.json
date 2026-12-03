@@ -1,10 +1,10 @@
 {
   "uid": "78c3ce7c-2be8-4125-b5dc-8bef4ecd7bef",
-  "revision": 2,
+  "revision": 3,
   "id": "scene-traced-lighting",
   "createdAt": "2026-11-16T07:09:01.020Z",
-  "updatedAt": "2026-11-16T07:36:42.555Z",
-  "state": "active",
+  "updatedAt": "2026-12-03T06:28:45.150Z",
+  "state": "superseded",
   "designBaselines": [
     {
       "version": 1,
@@ -79,7 +79,13 @@
     "docHash": "f5f7fe35a7463ae02cc811389b8e3dbdf0974ed808cf6d11e9a33c7ee1b2d64d"
   },
   "verifications": [],
+  "terminalDecision": {
+    "by": "samson",
+    "reason": "完整整合并扩展至统一实时 GI 渲染质量专项 Epic scene-render-quality",
+    "at": "2026-12-03T06:28:44.721Z"
+  },
+  "successorUid": "218824f6-b7b7-4a77-8eb2-17cb8c874b56",
   "resolutions": [],
   "type": "epic",
-  "stage": "develop"
+  "stage": "closed"
 }
