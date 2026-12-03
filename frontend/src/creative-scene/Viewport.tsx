@@ -1420,6 +1420,7 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
     view.zoom = zoom
     view.updateProjectionMatrix()
     controls.update(0)
+    view.updateMatrixWorld()
     invalidate()
   }, [lock, camera, controls, invalidate, size.width, size.height])
   useFrame(() => {
@@ -1430,7 +1431,11 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
     camera.quaternion.fromArray(lock.quaternion)
     camera.updateMatrixWorld()
   }, -0.5)
-  useEffect(() => {
+  // Sync in the same commit as SceneObjects / SkinnedModel so playback never renders
+  // an intermediate frame with new object transforms and the previous frame's camera,
+  // and update(0) settles CameraControls outside useFrame so it does not trigger a
+  // redundant redraw on the next vsync.
+  useLayoutEffect(() => {
     if (lock || !id) return
     if (!framing || 'error' in framing) {
       ui.setState({ cameraView: null })
@@ -1450,6 +1455,8 @@ function CameraViewRig({ scene, ui }: { scene: EvaluatedScene; ui: EditorStore }
     void controls.setLookAt(position.x, position.y, position.z, target.x, target.y, target.z, false)
     persp.fov = cameraViewFov(framing.fov, framing.width / framing.height, size.width / Math.max(size.height, 1))
     persp.updateProjectionMatrix()
+    controls.update(0)
+    persp.updateMatrixWorld()
     invalidate()
   }, [lock, id, framing, camera, controls, size.width, size.height, ui, invalidate])
   useEffect(() => {
@@ -1572,7 +1579,7 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
   // up to its frame count, and stops; any frame it did not ask for, a camera move or an edit starts the count again.
   // With the probes drawn, the count is theirs: their slowest level caught up and settled (S2 design「收敛与重绘」).
   const drawn = useRef({ count: 0, view: '', asked: false, changed: true })
-  useEffect(() => {
+  useLayoutEffect(() => {
     drawn.current.changed = true
     invalidate()
   }, [scene, lensKey, wire, lit, viewerKey, engine, playing, invalidate])
@@ -1584,6 +1591,9 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
     const ratio = state.viewport.dpr
     const box = lens && !wire && frameBox(state.size, lens.aspect)
     const d = drawn.current
+    // CameraControls.update() ends in camera.lookAt(), which writes quaternion after
+    // updating matrixWorld; refresh before reading matrixWorld or entering TRAA.
+    state.camera.updateMatrixWorld()
     const view = `${state.camera.matrixWorld.elements.join()}|${state.camera.projectionMatrix.elements.join()}|${state.size.width}x${state.size.height}@${ratio}`
     if (!d.asked || d.changed || view !== d.view) d.count = 0
     d.asked = false

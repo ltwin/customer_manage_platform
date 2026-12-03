@@ -1097,6 +1097,10 @@ export class SceneRenderer {
   render(camera: Camera, frame: Frame): boolean {
     const started = performance.now()
     if (camera !== this.camera) throw new Error('SceneRenderer 只画构造时的摄像机')
+    // Keep camera.matrixWorld / matrixWorldInverse current before prepareAerial,
+    // prepareVolumes, TRAANode.updateBefore and TemporalReprojectNode.updateBefore
+    // snapshot them ahead of prepass's own _updateCamera().
+    camera.updateMatrixWorld()
     const renderer = this.gpu.renderer
     const { look, probes, dof } = this.lookOf(camera, frame)
     this.tracing?.setPaused(Boolean(frame.playing))

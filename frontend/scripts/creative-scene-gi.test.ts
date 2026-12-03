@@ -328,6 +328,35 @@ test('the velocity binds one projection whatever TRAA hands it, filled each draw
   assert.deepEqual(bound.elements, camera.projectionMatrix.elements, 'no TRAA: the camera’s')
 })
 
+test('the velocity keeps an object’s previous world matrix across two prepasses in the same frameId', () => {
+  const object = new Mesh()
+  const camera = new PerspectiveCamera(50, 16 / 9, 0.05, 1e4)
+  object.position.set(1, 0, 0)
+  object.updateMatrixWorld()
+  const f1 = { frameId: 101, camera, object } as unknown as NodeFrame
+  velocity.update(f1)
+  velocity.updateAfter(f1)
+
+  // Move the object on the next frame; simulate `next` pipeline prepass followed by `built` prepass in the same frameId.
+  object.position.set(2, 0, 0)
+  object.updateMatrixWorld()
+  const f2 = { frameId: 102, camera, object } as unknown as NodeFrame
+  velocity.update(f2)
+  assert.equal(velocity.previousModelWorldMatrix.value.elements[12], 1, 'first prepass sees frame 1 position')
+  velocity.updateAfter(f2)
+
+  velocity.update(f2)
+  assert.equal(velocity.previousModelWorldMatrix.value.elements[12], 1, 'second prepass in the same frameId still sees frame 1 position')
+  velocity.updateAfter(f2)
+
+  // Next frame advances previous to frame 2.
+  object.position.set(3, 0, 0)
+  object.updateMatrixWorld()
+  const f3 = { frameId: 103, camera, object } as unknown as NodeFrame
+  velocity.update(f3)
+  assert.equal(velocity.previousModelWorldMatrix.value.elements[12], 2, 'subsequent frame advances previous matrix to frame 2')
+})
+
 // --- the renderer in effect ---------------------------------------------------------
 
 test('the renderer in effect: the scene’s for the rendered view and lit in perspective, the workbench for the rest', async () => {

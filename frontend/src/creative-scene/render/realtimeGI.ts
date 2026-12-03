@@ -69,10 +69,29 @@ let given: Matrix4 | null = null
 velocity.projectionMatrix = unjittered
 velocity.setProjectionMatrix = (projection) => void (given = projection)
 const updateVelocity = velocity.update.bind(velocity)
+// Key each object's previous matrixWorld by frameId (matching VelocityNode's camera tracking):
+// while SceneRenderer builds a `next` pipeline alongside `built`, both prepasses run in the same
+// frameId and `next`'s updateAfter() otherwise overwrites the object's previous matrix with the
+// current frame's, making `built` see only camera motion on moving objects.
+const objectMatrices = new WeakMap<object, { frameId: number; previous: Matrix4; current: Matrix4 }>()
 velocity.update = (frame) => {
   const projection = given ?? frame.camera?.projectionMatrix
   if (projection) unjittered.copy(projection)
-  return updateVelocity(frame)
+  const result = updateVelocity(frame)
+  const object = frame.object
+  if (object) {
+    let data = objectMatrices.get(object)
+    if (!data) {
+      data = { frameId: frame.frameId, previous: object.matrixWorld.clone(), current: object.matrixWorld.clone() }
+      objectMatrices.set(object, data)
+    } else if (data.frameId !== frame.frameId) {
+      data.frameId = frame.frameId
+      data.previous.copy(data.current)
+      data.current.copy(object.matrixWorld)
+    }
+    velocity.previousModelWorldMatrix.value.copy(data.previous)
+  }
+  return result
 }
 
 // The passes' outputs, one node each for every pipeline: three keys a pass's
