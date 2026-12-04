@@ -237,3 +237,283 @@ test('retired probes keep kernels, buffers and atlases until compute compilation
     assert.deepEqual(events, [...(failed ? [] : ['pipeline created']), 'rays', 'update', 'rescale', 'buffer released', 'atlas released', 'device released'])
   }
 })
+
+test('SceneRenderer keeps the first compatible GI next pipeline until it breaks black screen, then upgrades to +trace/+probes, but drops immediately on mode/DOF/trace invalidation', async () => {
+  const { Color, PerspectiveCamera, Scene } = await import('three')
+  const { SceneRenderer } = await import('../src/creative-scene/render/sceneRenderer.ts')
+
+  const makeHarness = () => {
+    const r = renderer()
+    // Minimal renderer hooks used by SceneRenderer.render()
+    Object.assign(r.internals, {
+      toneMappingExposure: 1,
+      info: { render: { drawCalls: 0, triangles: 0 } },
+      getPixelRatio: () => 1,
+      setPixelRatio: () => {},
+      getSize: (t: { set(w: number, h: number): unknown }) => t.set(640, 360),
+      setSize: () => {},
+      getClearColor: (c: InstanceType<typeof Color>) => c.set(0x000000),
+      render: () => {},
+    })
+    const gpu = {
+      renderer: r.gpu,
+      backend: 'webgpu' as const,
+      compatibility: false,
+      maxTextureSize: 8192,
+      trace: { supported: true, maxBytes: 1e9 },
+      isLost: () => false,
+      lost: new Promise<never>(() => {}),
+      capture: () => new Blob(),
+      settle: async () => {},
+      advanceFrame: () => {},
+      holdCanvas: () => {},
+      resetFrames: () => {},
+      compile: async () => {},
+      compiler: null,
+      cache: <T extends { dispose(): void }>(_k: string, create: () => T) => create(),
+      release: () => {},
+      pipelineFailed: () => false,
+      computeFailed: () => false,
+      onError: () => () => {},
+      dispose: () => {},
+    }
+    const scene = new Scene()
+    const camera = new PerspectiveCamera(50, 16 / 9, 0.1, 100)
+    const sr = new SceneRenderer(gpu as never, scene, camera, { aside: () => [], top: () => [] }, () => {})
+
+    let traceHandle: { key: string } | null = null
+    let probesWarm = false
+    const builtKeys: string[] = []
+    const disposedKeys: string[] = []
+
+    const stubTrace = {
+      handle: () => traceHandle,
+      setPaused: () => {},
+      sync: () => {},
+      drawn: () => {},
+      fail: () => {},
+      redraw: null,
+    }
+    const stubProbes = {
+      get warm() {
+        return probesWarm
+      },
+      outgrown: false,
+      layer: null,
+      nodes: {},
+      stats: { drawn: false },
+      step: () => {},
+      dispose: () => {},
+    }
+    const priv = sr as unknown as {
+      built: { key: string } | null
+      next: { key: string } | null
+      view: { bind(): void } | null
+      build(look: { gi: boolean; blur: boolean; wireframe: boolean; transparent: boolean; trace: { key: string } | null; world: unknown }): unknown
+      trace(): unknown
+      probesFor(): unknown
+    }
+    priv.view = { bind() {} }
+    priv.trace = () => stubTrace
+    priv.probesFor = () => stubProbes
+    priv.build = (look) => {
+      const key = look.wireframe
+        ? 'wire'
+        : `${look.gi ? `gi-interactive${look.trace ? `+trace-${look.trace.key}` : ''}${look.world ? '+probes' : ''}` : 'shaded'}${look.blur ? '+dof' : ''}${look.transparent ? '+transparent' : ''}`
+      builtKeys.push(key)
+      return {
+        key,
+        look,
+        scenePasses: [],
+        passes: [],
+        ao: null,
+        aoOn: null,
+        nightLook: { value: 0 },
+        dof: null,
+        background: { value: new Color() },
+        gi: null,
+        accumulate: null,
+        settleWarmup: 0,
+        pipeline: {
+          render() {
+            r.internals._renderObjectDirect()
+          },
+          dispose() {},
+        },
+        dispose() {
+          disposedKeys.push(key)
+        },
+      }
+    }
+
+    const baseFrame = { width: 640, height: 360, pixelRatio: 1, dof: null, engine: 'realtime_gi' as const, quality: 'interactive' as const }
+    return {
+      sr,
+      r,
+      priv,
+      camera,
+      baseFrame,
+      builtKeys,
+      disposedKeys,
+      setTrace: (k: string | null) => {
+        traceHandle = k ? { key: k } : null
+      },
+      setProbesWarm: (w: boolean) => {
+        probesWarm = w
+      },
+    }
+  }
+
+  // Scenario A: built === null starts compiling gi-interactive -> +trace and +probes arrive mid-compile ->
+  // keeps gi-interactive until promoted to built, THEN upgrades in background to gi-interactive+trace-full#1+probes.
+  {
+    const h = makeHarness()
+    h.r.unready()
+    h.sr.render(h.camera, h.baseFrame)
+    assert.equal(h.priv.built, null)
+    assert.equal(h.priv.next?.key, 'gi-interactive')
+
+    h.setTrace('full#1')
+    h.sr.render(h.camera, h.baseFrame)
+    assert.equal(h.priv.next?.key, 'gi-interactive', '+trace arrival must NOT discard first GI next during black screen')
+    assert.deepEqual(h.disposedKeys, [])
+
+    h.setProbesWarm(true)
+    h.sr.render(h.camera, h.baseFrame)
+    assert.equal(h.priv.next?.key, 'gi-interactive', '+probes arrival must NOT discard first GI next during black screen')
+    assert.deepEqual(h.disposedKeys, [])
+
+    // First next finishes background shader + pipeline compilation -> promoted to built, breaking black screen!
+    await builds(h.r.gpu)
+    h.sr.render(h.camera, h.baseFrame)
+    assert.equal(h.priv.built?.key, 'gi-interactive', 'first GI pipeline promoted to built')
+    assert.equal(h.priv.next, null)
+
+    // Next frame: built is now shown, so SceneRenderer starts background upgrade to +trace+probes.
+    h.r.unready()
+    h.sr.render(h.camera, h.baseFrame)
+    assert.equal(h.priv.built?.key, 'gi-interactive', 'built stays live on screen during upgrade')
+    assert.equal(h.priv.next?.key, 'gi-interactive+trace-full#1+probes', 'background upgrade starts once built exists')
+    h.sr.dispose()
+  }
+
+  // Scenario B: built === null drops next immediately on blur/transparent/wireframe toggle or trace invalidation.
+  {
+    const h = makeHarness()
+    h.r.unready()
+    h.setTrace('full#1')
+    h.sr.render(h.camera, h.baseFrame)
+    assert.equal(h.priv.next?.key, 'gi-interactive+trace-full#1')
+
+    // Trace key changes -> immediately drop old next
+    h.setTrace('full#2')
+    h.sr.render(h.camera, h.baseFrame)
+    assert.equal(h.priv.next?.key, 'gi-interactive+trace-full#2')
+    assert.ok(h.disposedKeys.includes('gi-interactive+trace-full#1'))
+
+    // DOF enabled -> immediately drop old next
+    h.sr.render(h.camera, { ...h.baseFrame, dof: { focalMm: 50, sensorWidthMm: 36, fStop: 2.8, focusDistance: 2 } })
+    assert.equal(h.priv.next?.key, 'gi-interactive+trace-full#2+dof')
+
+    // Transparent toggled -> immediately drop old next
+    h.sr.render(h.camera, { ...h.baseFrame, transparent: true })
+    assert.equal(h.priv.next?.key, 'gi-interactive+trace-full#2+transparent')
+
+    // Wireframe toggled -> immediately drop old next
+    h.sr.render(h.camera, { ...h.baseFrame, wireframe: true })
+    assert.equal(h.priv.next?.key, 'wire')
+    h.sr.dispose()
+  }
+})
+
+test('P1-4: runExportPreCaptureFrames compensates for mid-export trace fallback reset and respects abort/bound', async () => {
+  const { runExportPreCaptureFrames } = await import('../src/creative-scene/render/sceneRenderer.ts')
+
+  // 1. Normal path (18 frames = 2 warmup + 16 samples): draws exact 17 pre-capture frames -> capture draws k = 15.
+  {
+    const warmup = 2
+    let drawnExportFrames = 0
+    const drawnKs: number[] = []
+    const attempts = await runExportPreCaptureFrames({
+      frames: 18,
+      trackExportGI: true,
+      drawnExportCount: () => drawnExportFrames,
+      drawOne: () => {
+        drawnKs.push(drawnExportFrames - warmup)
+        drawnExportFrames++
+      },
+      settle: async () => {},
+      isLost: () => false,
+    })
+    assert.equal(attempts, 17, 'normal path draws exact frames - 1 pre-capture frames')
+    assert.equal(drawnExportFrames, 17)
+    // Capture draws the final 18th frame at k = 17 - 2 = 15.
+    assert.equal(drawnExportFrames - warmup, 15)
+    assert.equal(drawnKs[0], -2)
+    assert.equal(drawnKs[drawnKs.length - 1], 14)
+  }
+
+  // 2. Mid-export fallback (pipelineFailed triggers trace().fail(true) on frame 2 -> frame 3 rebuilds & resets drawnExportFrames = 0):
+  // keeps drawing until the fallback pipeline reaches drawnExportFrames === 17 so capture still renders full k = 15 (16 valid samples).
+  {
+    const warmup = 2
+    let drawnExportFrames = 0
+    let fallbackTriggered = false
+    let totalDraws = 0
+    const fallbackKs: number[] = []
+    const attempts = await runExportPreCaptureFrames({
+      frames: 18,
+      trackExportGI: true,
+      drawnExportCount: () => drawnExportFrames,
+      drawOne: () => {
+        totalDraws++
+        if (totalDraws === 3 && !fallbackTriggered) {
+          // Simulates SceneRenderer rebuilding built without trace and resetting drawnExportFrames = 0 before drawing.
+          fallbackTriggered = true
+          drawnExportFrames = 0
+        }
+        const k = drawnExportFrames - warmup
+        if (fallbackTriggered) fallbackKs.push(k)
+        drawnExportFrames++
+      },
+      settle: async () => {},
+      isLost: () => false,
+    })
+    assert.equal(attempts, 19, 'draws 2 failed-pipeline frames + 17 full fallback pre-capture frames')
+    assert.equal(drawnExportFrames, 17, 'fallback pipeline reached frames - 1 before capture')
+    assert.equal(drawnExportFrames - warmup, 15, 'final capture draws k = frames - 1 - settleWarmup (15)')
+    assert.deepEqual(fallbackKs, [-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+  }
+
+  // 3. Hard upper bound stops pathological infinite reset loop (attempts <= frames * 2), and signal.aborted aborts immediately.
+  {
+    const attempts = await runExportPreCaptureFrames({
+      frames: 6,
+      trackExportGI: true,
+      drawnExportCount: () => 0,
+      drawOne: () => {},
+      settle: async () => {},
+      isLost: () => false,
+    })
+    assert.equal(attempts, 12, 'bounded by frames * 2 when drawnExportCount never advances')
+
+    const ac = new AbortController()
+    let calls = 0
+    await assert.rejects(
+      runExportPreCaptureFrames({
+        frames: 18,
+        trackExportGI: true,
+        drawnExportCount: () => calls,
+        drawOne: () => {
+          calls++
+          if (calls === 2) ac.abort()
+        },
+        settle: async () => {},
+        isLost: () => false,
+        signal: ac.signal,
+      }),
+      (err: unknown) => err instanceof DOMException && err.name === 'AbortError',
+    )
+    assert.equal(calls, 2, 'stops immediately when signal aborts')
+  }
+})

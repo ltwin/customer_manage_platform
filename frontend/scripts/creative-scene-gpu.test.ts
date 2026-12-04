@@ -348,3 +348,138 @@ test('canvasPngBlob rejects with DeviceLostError when the device is lost during 
   )
   assert.equal(ok.type, 'image/png')
 })
+
+test('bindUnifiedDispose routes bare renderer.dispose() and SceneGPU.dispose() through one idempotent teardown path', async () => {
+  const { BuildLifetime } = await import('../src/creative-scene/render/buildLifetime.ts')
+  const { bindUnifiedDispose, gpuTestHooks } = await import('../src/creative-scene/render/gpu.ts')
+
+  // 1. Bare renderer.dispose() (R3F unmount) cleans gpuTestHooks.live, device cache, BuildLifetime, rawDispose, and WebGL context once;
+  // subsequent gpu.dispose() and renderer.dispose() are strictly idempotent no-ops with zero recursion.
+  {
+    const events: string[] = []
+    let rawCalls = 0
+    const mockRenderer = {
+      dispose: async () => {
+        rawCalls++
+        events.push('rawDispose')
+      },
+    }
+    const lifetime = new BuildLifetime()
+    const device = deviceState()
+    device.cache('trace-cache', () => ({ dispose: () => events.push('cacheDisposed') }))
+    const hook = { role: 'viewport' as const, info: {} as never, lose: () => {}, programs: 0 }
+    gpuTestHooks.live.add(hook)
+
+    const gpuDispose = bindUnifiedDispose(
+      mockRenderer,
+      lifetime,
+      device,
+      () => {
+        gpuTestHooks.live.delete(hook)
+        events.push('hookDeleted')
+      },
+      () => {
+        events.push('loseContext')
+      },
+    )
+
+    await mockRenderer.dispose()
+    gpuDispose()
+    await mockRenderer.dispose()
+
+    assert.equal(gpuTestHooks.live.has(hook), false, 'bare renderer.dispose() removes gpuTestHooks.live entry')
+    assert.equal(lifetime.closed, true, 'BuildLifetime closed')
+    assert.equal(device.disposed, true, 'DeviceState disposed')
+    assert.equal(rawCalls, 1, 'rawDispose invoked exactly once without recursion')
+    assert.deepEqual(events, ['hookDeleted', 'cacheDisposed', 'rawDispose', 'loseContext'])
+  }
+
+  // 2. Reverse order (gpu.dispose() then renderer.dispose()) while a tracked build is pending:
+  // deletes live hook & closes lifetime immediately, defers cache + rawDispose until build settles, runs once.
+  {
+    let resolveBuild!: () => void
+    const pendingBuild = new Promise<void>((r) => {
+      resolveBuild = r
+    })
+    const events: string[] = []
+    const mockRenderer = {
+      dispose: async () => {
+        events.push('rawDispose')
+      },
+    }
+    const lifetime = new BuildLifetime()
+    lifetime.track(pendingBuild)
+    const device = deviceState()
+    device.cache('sky-cache', () => ({ dispose: () => events.push('cacheDisposed') }))
+    const hook = { role: 'viewport' as const, info: {} as never, lose: () => {}, programs: 0 }
+    gpuTestHooks.live.add(hook)
+
+    const gpuDispose = bindUnifiedDispose(
+      mockRenderer,
+      lifetime,
+      device,
+      () => {
+        gpuTestHooks.live.delete(hook)
+        events.push('hookDeleted')
+      },
+      () => {
+        events.push('loseContext')
+      },
+    )
+
+    gpuDispose()
+    const secondPromise = mockRenderer.dispose()
+    assert.equal(gpuTestHooks.live.has(hook), false, 'hook removed immediately on close')
+    assert.equal(lifetime.closed, true, 'lifetime marked closed immediately')
+    assert.deepEqual(events, ['hookDeleted'], 'cache & rawDispose wait for pending build')
+
+    resolveBuild()
+    await secondPromise
+    assert.deepEqual(events, ['hookDeleted', 'cacheDisposed', 'rawDispose', 'loseContext'])
+  }
+
+  // 3. P2-2: async rawDispose() is awaited before renderer.dispose() resolves and before any optional onAfterRawDispose runs;
+  // gpu.ts make() does NOT synchronously force WEBGL_lose_context ahead of Three r186's async WebGLBackend.dispose().
+  {
+    let finishRaw!: () => void
+    const rawPending = new Promise<void>((r) => {
+      finishRaw = r
+    })
+    const events: string[] = []
+    const mockRenderer = {
+      dispose: async () => {
+        events.push('rawStart')
+        await rawPending
+        events.push('rawEnd')
+      },
+    }
+    const lifetime = new BuildLifetime()
+    const device = deviceState()
+    bindUnifiedDispose(
+      mockRenderer,
+      lifetime,
+      device,
+      () => events.push('hookDeleted'),
+      () => events.push('afterRaw'),
+    )
+    let resolved = false
+    const p = mockRenderer.dispose().then(() => {
+      resolved = true
+    })
+    await Promise.resolve()
+    assert.equal(resolved, false, 'renderer.dispose() waits for async rawDispose() to settle')
+    assert.deepEqual(events, ['hookDeleted', 'rawStart'], 'onAfterRawDispose does not fire prematurely before rawDispose settles')
+
+    finishRaw()
+    await p
+    assert.equal(resolved, true)
+    assert.deepEqual(events, ['hookDeleted', 'rawStart', 'rawEnd', 'afterRaw'])
+  }
+
+  // 4. Structural guard: gpu.ts make() wires bindUnifiedDispose without forcing premature WEBGL_lose_context,
+  // and never recursively calls renderer.dispose() inside lifetime.close.
+  const gpuSrc = readFileSync(new URL('../src/creative-scene/render/gpu.ts', import.meta.url), 'utf8')
+  assert.match(gpuSrc, /const dispose = bindUnifiedDispose\(renderer, lifetime, device,/, 'make() delegates WebGL context loss to async WebGLBackend.dispose()')
+  assert.match(gpuSrc, /const rawDispose = renderer\.dispose\.bind\(renderer\)/, 'captures rawDispose before overriding')
+  assert.match(gpuSrc, /renderer\.dispose = teardown/, 'overrides renderer.dispose for R3F unmount')
+})

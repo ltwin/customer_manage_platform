@@ -1,18 +1,19 @@
-import { DirectionalLight as RayLight, HalfFloatType, Matrix4, SRGBColorSpace, UnsignedByteType, Vector3, type Camera, type Color, type DataTexture, type DirectionalLight, type Layers, type PerspectiveCamera, type Scene, type SpotLight } from 'three'
-import { convertToTexture, Fn, float, getViewPosition, max, mix, mrt, normalize, normalView, output as outputNode, packNormalToRGB, pass, perspectiveDepthToViewZ, roughness, sample, screenUV, select, smoothstep, uniform, unpackRGBToNormal, vec2, vec3, vec4, velocity } from 'three/tsl'
-import { PassNode, TextureNode, type Node, type UniformNode } from 'three/webgpu'
+import { DirectionalLight as RayLight, HalfFloatType, Matrix4, SRGBColorSpace, UnsignedByteType, Vector2, Vector3, type Camera, type Color, type DataTexture, type DirectionalLight, type Layers, type PerspectiveCamera, type Scene, type SpotLight } from 'three'
+import { abs, clamp, convertToTexture, Fn, float, floor, getViewPosition, ivec2, max, mix, mrt, normalize, normalView, output as outputNode, packNormalToRGB, pass, roughness, sample, screenUV, select, smoothstep, texture, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity } from 'three/tsl'
+import { NodeMaterial, PassNode, QuadMesh, RenderTarget, RendererUtils, TextureNode, type Node, type NodeFrame, type UniformNode } from 'three/webgpu'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
-import { recurrentDenoise } from 'three/addons/tsl/display/RecurrentDenoiseNode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
 import { sss } from 'three/addons/tsl/display/SSSNode.js'
-import { temporalReproject } from 'three/addons/tsl/display/TemporalReprojectNode.js'
-import { traa } from 'three/addons/tsl/display/TRAANode.js'
-import { GI_INTENSITY, ssgiQuality, type Quality } from './engines.ts'
+import { DEFAULT_EXPORT_REFLECT_MODE, GI_INTENSITY, ssgiQuality, type ExportReflectMode, type Quality } from './engines.ts'
+import { isNearerOrEqual, isSurfaceDepth, rawDepthToViewZ } from './depth.ts'
+import { MAX_OUTPUT } from './gpu.ts'
 import { sizeOf } from './lightModel/lights.ts'
 import { giAmbient, giBase, giEnvSpec, GILightingPass, installGISplit } from './giSplit.ts'
+import { recurrentDenoise } from './nodes/RecurrentDenoiseNode.js'
 import { ssgi } from './nodes/SSGINode.js'
 import { ssrTrace } from './nodes/SSRTraceNode.js'
-import { transparentTRAA } from './nodes/TransparentTRAANode.js'
+import { sharpTRAA } from './nodes/SharpTRAANode.js'
+import { temporalReproject } from './nodes/TemporalReprojectNode.js'
 import type { HitShading } from './trace/hit.ts'
 import { probeIrradiance, type ProbeNodes } from './probes/lookup.ts'
 import { aerialBehind } from '../world/atmosphere/aerial.ts'
@@ -55,6 +56,268 @@ export const MIRROR_ROUGHNESS = 0.06
 
 /** Where an SSR sample missed: the ray length three writes for the environment. */
 const MISSED = 1e3
+
+/**
+ * Explicit decay alpha written to the fixed RGBA16F `rawReflectHistory` RT in export mode
+ * (Q1 design「关键机制 2」): SSR's `reprojectHitPointHistory` multiplies history RGB by
+ * `(1 - history.a)`, so writing `0.1` keeps bounded positive energy retention `0.9` even
+ * when raw `reflect.a` holds world ray distance `> 1` or the `1e4` environment miss sentinel.
+ */
+export const RAW_HISTORY_DECAY_ALPHA = 0.1
+
+/** Roughness ramp for the Q1-U2 `'spatial-high-rough'` pure-spatial export reflection option. */
+const HIGH_ROUGH_SPATIAL_START = 0.25
+const HIGH_ROUGH_SPATIAL_END = 0.45
+
+const rawHistorySize = /*@__PURE__*/ new Vector2()
+let rawHistoryState: ReturnType<typeof RendererUtils.resetRendererState> | undefined
+
+/**
+ * Guards `specDenoised._renderTarget` against mid-submit WebGPU texture destruction when
+ * `reflect.setHistory(specDenoised, vel)` binds `specDenoised`'s RT before `specDenoised.updateBefore()`
+ * executes in the same frame: syncs RT dimensions and clears to `(0, 0, 0, 1)` BEFORE `reflect` samples it
+ * on frame 0, discrete history cuts (`markClear()`), and window resizes.
+ */
+export function attachSpecHistoryGuard(
+  reflect: { updateBefore(frame: NodeFrame): unknown },
+  specDenoised: { resolutionScale?: number; getRenderTarget(): RenderTarget; setSize(width: number, height: number): void },
+): { markClear(): void } {
+  let pendingSpecHistoryClear = true
+  const origReflectUpdate = reflect.updateBefore.bind(reflect)
+  reflect.updateBefore = (frame: NodeFrame) => {
+    const renderer = frame.renderer!
+    const size = renderer.getDrawingBufferSize(rawHistorySize)
+    if (size.width > 0 && size.height > 0) {
+      const rt = specDenoised.getRenderTarget()
+      const scale = specDenoised.resolutionScale ?? 1
+      const targetW = Math.max(1, Math.round(scale * size.width))
+      const targetH = Math.max(1, Math.round(scale * size.height))
+      const specResized = rt.width !== targetW || rt.height !== targetH
+      if (pendingSpecHistoryClear || specResized) {
+        if (specResized) specDenoised.setSize(size.width, size.height)
+        rawHistoryState = RendererUtils.resetRendererState(renderer, rawHistoryState as never)
+        renderer.setMRT(null)
+        renderer.initRenderTarget(rt)
+        renderer.setRenderTarget(rt)
+        renderer.setClearColor(0x000000, 1)
+        renderer.clear()
+        RendererUtils.restoreRendererState(renderer, rawHistoryState)
+        pendingSpecHistoryClear = false
+      }
+    }
+    return origReflectUpdate(frame)
+  }
+  return {
+    markClear() {
+      pendingSpecHistoryClear = true
+    },
+  }
+}
+
+/**
+ * Fragment node that sanitizes raw SSR output into the fixed `rawReflectHistory` protocol:
+ * clamps non-finite/negative RGB to `[0, MAX_OUTPUT]` and replaces the ray-length alpha
+ * channel with `RAW_HISTORY_DECAY_ALPHA` (`0.1`, so `1 - a = 0.9 > 0`).
+ */
+export function rawReflectHistoryFragment(srcTex: N): N {
+  return Fn(() => {
+    const s = srcTex.sample(uv()).toConst()
+    const safe = (c: N) => c.equal(c).select(clamp(c, float(0), float(MAX_OUTPUT)), float(0))
+    return vec4(safe(s.r), safe(s.g), safe(s.b), float(RAW_HISTORY_DECAY_ALPHA))
+  })()
+}
+
+/**
+ * Nearest-depth 2x2 bilateral upsample for low-resolution SSR back into the native-DPR
+ * composite (Q1 design「关键机制 3」): loads the 4 enclosing discrete low-res SSR texels
+ * without linear filtering so `reflect.a` (ray length vs `1e4` miss sentinel) is never
+ * linearly averaged across depth silhouettes or hit/miss edges, avoiding false `cover` fringes.
+ */
+export function upsampleLowResReflect(reflectTex: N, depth: N): N {
+  return Fn(() => {
+    const uvNode: N = uv()
+    const clampNode: N = clamp
+    const ivec2Node: N = ivec2
+    // Cast TextureSizeNode (uvec2 in TSL) to ivec2 before .toConst() for WebGL2 GLSL ES 3.00 safety.
+    const ssrSizeI: N = ivec2Node(reflectTex.size()).toConst()
+    const ssrSizeF: N = vec2(ssrSizeI).toConst()
+    const maxSsr: N = ssrSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+
+    const depthSizeI: N = ivec2Node(depth.size()).toConst()
+    const depthSizeF: N = vec2(depthSizeI).toConst()
+    const maxDepth: N = depthSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+
+    const centerDepth: N = depth.r.toConst()
+    const pos: N = uvNode.mul(ssrSizeF).sub(0.5).toConst()
+    const base: N = ivec2Node(floor(pos)).toConst()
+
+    const tapCoord = (dx: number, dy: number): N => clampNode(base.add(ivec2Node(dx, dy)), ivec2Node(0), maxSsr).toConst()
+    const c00 = tapCoord(0, 0)
+    const c10 = tapCoord(1, 0)
+    const c01 = tapCoord(0, 1)
+    const c11 = tapCoord(1, 1)
+
+    // Unconditional discrete loads before any select (zero divergent sampling, zero ray-length blending).
+    const s00 = reflectTex.load(c00).toConst()
+    const s10 = reflectTex.load(c10).toConst()
+    const s01 = reflectTex.load(c01).toConst()
+    const s11 = reflectTex.load(c11).toConst()
+
+    const depthAt = (c: N): N => {
+      const centerUV = vec2(c).add(0.5).div(ssrSizeF)
+      const dCoord = clampNode(ivec2Node(floor(centerUV.mul(depthSizeF))), ivec2Node(0), maxDepth)
+      return depth.load(dCoord).r.toConst()
+    }
+    const d00 = depthAt(c00)
+    const d10 = depthAt(c10)
+    const d01 = depthAt(c01)
+    const d11 = depthAt(c11)
+
+    const score = (d: N, c: N) => {
+      const delta = pos.sub(vec2(c))
+      return abs(d.sub(centerDepth)).add(delta.dot(delta).mul(1e-6)).toConst()
+    }
+    const e00 = score(d00, c00)
+    const e10 = score(d10, c10)
+    const e01 = score(d01, c01)
+    const e11 = score(d11, c11)
+
+    const bestS = s00.toVar()
+    const bestE = e00.toVar()
+
+    const pick10 = e10.lessThan(bestE).toConst()
+    bestS.assign(pick10.select(s10, bestS))
+    bestE.assign(pick10.select(e10, bestE))
+
+    const pick01 = e01.lessThan(bestE).toConst()
+    bestS.assign(pick01.select(s01, bestS))
+    bestE.assign(pick01.select(e01, bestE))
+
+    const pick11 = e11.lessThan(bestE).toConst()
+    bestS.assign(pick11.select(s11, bestS))
+
+    return bestS
+  })()
+}
+
+/**
+ * Depth-weighted 2x2 bilateral upsample for smooth low-resolution denoised signals
+ * (`specDenoised`, no-probe diffuse `denoised`) back into the native-DPR composite
+ * (Q1 Option B+): smoothly interpolates across continuous surfaces while rejecting
+ * sky/depth silhouettes (`isSurfaceDepth` + relative perspective-depth tolerance),
+ * with nearest-depth fallback so thin edges never drop out or bleed.
+ */
+export function upsampleLowResBilateral(lowTex: N, depth: N): N {
+  return Fn(() => {
+    const uvNode: N = uv()
+    const clampNode: N = clamp
+    const ivec2Node: N = ivec2
+    // Cast TextureSizeNode (uvec2 in TSL) to ivec2 before .toConst() for WebGL2 GLSL ES 3.00 safety.
+    const lowSizeI: N = ivec2Node(lowTex.size()).toConst()
+    const lowSizeF: N = vec2(lowSizeI).toConst()
+    const maxLow: N = lowSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+
+    const depthSizeI: N = ivec2Node(depth.size()).toConst()
+    const depthSizeF: N = vec2(depthSizeI).toConst()
+    const maxDepth: N = depthSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+
+    const centerDepth: N = depth.r.toConst()
+    const invCenterSpan: N = float(1).div(max(float(1).sub(centerDepth), float(1e-4))).toConst()
+    const pos: N = uvNode.mul(lowSizeF).sub(0.5).toConst()
+    const base: N = ivec2Node(floor(pos)).toConst()
+    const f: N = clampNode(pos.sub(vec2(base)), vec2(0), vec2(1)).toConst()
+
+    const tapCoord = (dx: number, dy: number): N => clampNode(base.add(ivec2Node(dx, dy)), ivec2Node(0), maxLow).toConst()
+    const c00 = tapCoord(0, 0)
+    const c10 = tapCoord(1, 0)
+    const c01 = tapCoord(0, 1)
+    const c11 = tapCoord(1, 1)
+
+    // Unconditional discrete loads before any select (WGSL & GLSL ES 3.00 safe, 0 extra textures).
+    const s00 = lowTex.load(c00).toConst()
+    const s10 = lowTex.load(c10).toConst()
+    const s01 = lowTex.load(c01).toConst()
+    const s11 = lowTex.load(c11).toConst()
+
+    const depthAt = (c: N): N => {
+      const centerUV = vec2(c).add(0.5).div(lowSizeF)
+      const dCoord = clampNode(ivec2Node(floor(centerUV.mul(depthSizeF))), ivec2Node(0), maxDepth)
+      return depth.load(dCoord).r.toConst()
+    }
+    const d00 = depthAt(c00)
+    const d10 = depthAt(c10)
+    const d01 = depthAt(c01)
+    const d11 = depthAt(c11)
+
+    const depthWeight = (d: N, bilW: N): N => {
+      // Relative perspective depth difference |z_i - z_c| / z_i ≈ |d_i - d_c| / (1 - d_c).
+      const rel = abs(d.sub(centerDepth)).mul(invCenterSpan).div(0.025)
+      const sim = float(1).div(float(1).add(rel.mul(rel)))
+      return isSurfaceDepth(d).select(bilW.mul(sim), float(0)).toConst()
+    }
+    const w00 = depthWeight(d00, f.x.oneMinus().mul(f.y.oneMinus()))
+    const w10 = depthWeight(d10, f.x.mul(f.y.oneMinus()))
+    const w01 = depthWeight(d01, f.x.oneMinus().mul(f.y))
+    const w11 = depthWeight(d11, f.x.mul(f.y))
+    const wSum: N = w00.add(w10).add(w01).add(w11).toConst()
+    const blended: N = s00.mul(w00).add(s10.mul(w10)).add(s01.mul(w01)).add(s11.mul(w11)).div(max(wSum, float(1e-5))).toConst()
+
+    // Nearest-depth fallback when all 4 taps cross a silhouette boundary.
+    const err00 = abs(d00.sub(centerDepth)).toConst()
+    const err10 = abs(d10.sub(centerDepth)).toConst()
+    const err01 = abs(d01.sub(centerDepth)).toConst()
+    const err11 = abs(d11.sub(centerDepth)).toConst()
+    const bestS = s00.toVar()
+    const bestE = err00.toVar()
+    const p10 = err10.lessThan(bestE).toConst()
+    bestS.assign(p10.select(s10, bestS))
+    bestE.assign(p10.select(err10, bestE))
+    const p01 = err01.lessThan(bestE).toConst()
+    bestS.assign(p01.select(s01, bestS))
+    bestE.assign(p01.select(err01, bestE))
+    const p11 = err11.lessThan(bestE).toConst()
+    bestS.assign(p11.select(s11, bestS))
+
+    return wSum.greaterThan(1e-4).select(blended, bestS)
+  })()
+}
+
+/**
+ * Merges `envSpec * ao` into raw SSR miss pixels (`r.a >= MISSED`) at 1x CSS before
+ * `TemporalReprojectNode` + `RecurrentDenoiseNode` so rough-surface sky/environment
+ * reflections are denoised alongside geometric hits instead of bypassing through raw
+ * 1-SPP binary `cover` (eliminating 2x-upsampled RNoise lattice artifacts on shadowed
+ * rough surfaces while leaving `SSRTraceNode` untouched at 16/16 Metal textures).
+ *
+ * Reads `reflectTex` with discrete `textureLoad` (`ivec2`-cast sizes for GLSL ES 3.00)
+ * so odd-dimension rounding (`RTTNode` floor vs `SSRTraceNode` round) never linearly
+ * blends valid ray lengths with the `1e4` miss sentinel, and maps `envSpec` to the
+ * center-aligned native-DPR texel matching `TemporalReprojectNode.texelFromResolve`.
+ * Preserves `r.a` verbatim for downstream `envProbability` / `hasEnvRay` logic.
+ */
+export function mergeReflectWithEnv(reflectTex: N, envSpec: N, ao: N): N {
+  return Fn(() => {
+    const uvNode: N = uv()
+    const clampNode: N = clamp
+    const ivec2Node: N = ivec2
+    // Cast TextureSizeNode (uvec2 in TSL) to ivec2 before .toConst() for WebGL2 GLSL ES 3.00 safety.
+    const ssrSizeI: N = ivec2Node(reflectTex.size()).toConst()
+    const ssrSizeF: N = vec2(ssrSizeI).toConst()
+    const maxSsr: N = ssrSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+    const ssrCoord: N = clampNode(ivec2Node(floor(uvNode.mul(ssrSizeF))), ivec2Node(0), maxSsr).toConst()
+    const r: N = reflectTex.load(ssrCoord).toConst()
+
+    const envSizeI: N = ivec2Node(envSpec.size()).toConst()
+    const envSizeF: N = vec2(envSizeI).toConst()
+    const maxEnv: N = envSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+    const centerUV: N = vec2(ssrCoord).add(0.5).div(ssrSizeF)
+    const envCoord: N = clampNode(ivec2Node(floor(centerUV.mul(envSizeF))), ivec2Node(0), maxEnv).toConst()
+    const env: N = envSpec.load(envCoord).rgb.mul(ao).toConst()
+
+    const hit: N = r.a.lessThan(MISSED)
+    return vec4(hit.select(r.rgb, env), r.a)
+  })()
+}
 
 /** The roughness below which the reflections retrace what the screen missed (S1 design「反射补追」, Epic U3): all of it in a picture to keep. */
 export const retraceBelow: Record<Quality, number> = { interactive: 0.5, final: 1 }
@@ -122,9 +385,51 @@ function setupOnce<T extends { setup(builder: unknown): N }>(node: T, later?: (b
 }
 
 /** convertToTexture, its render-to-texture node set up once: a later graph reading it sets its texture up alone. */
-const textureOf = (n: N): N => {
-  const t: N = convertToTexture(n)
+export const textureOf = (n: N, options?: { type?: typeof HalfFloatType; resolutionScale?: number }): N => {
+  const t: N = options ? convertToTexture(n, null, null, options) : convertToTexture(n)
   return t.isRTTNode ? setupOnce(t, (builder) => TextureNode.prototype.setup.call(t, builder as never)) : t
+}
+
+/**
+ * Wraps an `RTTNode` with `Math.max(1, Math.round(scale * size))` sizing (matching
+ * `SSRTraceNode`, `TemporalReprojectNode`, and `RecurrentDenoiseNode`) instead of upstream
+ * `RTTNode`'s `Math.floor(size * scale)`, which drifts by 1px under odd or fractional DPR
+ * (e.g. `837x387 @ 1.5x -> 1255` physical -> `floor = 836` vs `round = 837`).
+ * Preserves `HalfFloatType`, `setupOnce`, `setResolutionScale`, and `dispose()`.
+ */
+export function createRoundedSpecInput(node: N, initialScale: number): N {
+  // Explicit 1x1 dimensions set `autoResize === false` on RTTNode so its base `updateBefore`
+  // skips its own `Math.floor` resize while our wrapper sizes the HalfFloat RT via `Math.round`.
+  const rttNode: N = convertToTexture(node, 1, 1, { type: HalfFloatType })
+  if (!rttNode.isRTTNode) return rttNode
+  const wrapped: N = setupOnce(rttNode, (builder) => TextureNode.prototype.setup.call(rttNode, builder as never))
+  let scale = initialScale
+  const size = new Vector2()
+  const origUpdateBefore = wrapped.updateBefore.bind(wrapped)
+  wrapped.setResolutionScale = (next: number) => {
+    scale = next
+    wrapped._resolutionScale = next
+    return wrapped
+  }
+  wrapped.getResolutionScale = () => scale
+  wrapped.setSize = (width: number, height: number) => {
+    const effectiveWidth = Math.max(1, Math.round(scale * width))
+    const effectiveHeight = Math.max(1, Math.round(scale * height))
+    if (effectiveWidth !== wrapped.renderTarget.width || effectiveHeight !== wrapped.renderTarget.height) {
+      wrapped.renderTarget.setSize(effectiveWidth, effectiveHeight)
+      wrapped.textureNeedsUpdate = true
+    }
+  }
+  wrapped.updateBefore = (frame: NodeFrame) => {
+    if (wrapped.textureNeedsUpdate === false && wrapped.autoUpdate === false) return
+    frame.renderer!.getDrawingBufferSize(size)
+    if (size.width > 0 && size.height > 0) {
+      wrapped.setSize(size.width, size.height)
+    }
+    return origUpdateBefore(frame)
+  }
+  wrapped.setResolutionScale(initialScale)
+  return wrapped
 }
 
 export type RealtimeGIOptions = {
@@ -167,12 +472,18 @@ export type RealtimeGIOptions = {
    * than a probe cell.
    */
   world: { probes: ProbeNodes; ambient: Color; fill: number; ao?: number | null } | null
-  /** Transparent sky/background pass: clears to (0, 0, 0, 0) and uses 4D TRAA. */
+  /** Transparent sky/background pass: clears to (0, 0, 0, 0) and uses 4D SharpTRAA. */
   transparent?: boolean
+  /** Multi-frame export / render_view SSAA accumulation: bypasses TRAA and temporal specular denoise. */
+  accumulate?: boolean
+  /** Q1-U2 export reflection strategy (only used when quality === 'final' && accumulate). */
+  exportReflectMode?: ExportReflectMode
+  /** Resolution scale (effectPixelRatio / pixelRatio) for heavy 1x CSS effects (SSGI, SSR, probeLight, SSS). */
+  effectScale?: number
 }
 
 export type RealtimeGI = {
-  /** The linear HDR picture, antialiased, before depth of field and tone mapping. */
+  /** The linear HDR picture, antialiased (viewport) or raw linear for SSAA (export), before depth of field and tone mapping. */
   color: Node<'vec4'>
   /** The prepass's depth: the depth of field reads it. */
   depth: TextureNode
@@ -187,6 +498,10 @@ export type RealtimeGI = {
   retraceMaxDefault: number
   /** The prepass, its velocity read back by the e2e (SceneRenderer.velocityAt). */
   prepass: PassNode
+  /** Updates resolution scale for 1x CSS heavy effects (SSGI, SSR, probeLight, SSS, AO denoise); never touches VolumeNode. */
+  setEffectScale(scale: number): void
+  /** Explicitly invalidates temporal history (SharpTRAANode + TemporalReprojectNode + RecurrentDenoiseNode) on discrete events. */
+  resetHistory(): void
   dispose(): void
 }
 
@@ -243,7 +558,7 @@ function probeLight(world: NonNullable<RealtimeGIOptions['world']>, depth: N, no
     const P = cameraWorld.mul(vec4(getViewPosition(screenUV, d, projectionInverse), 1)).xyz.toVar()
     const n = normalize(cameraWorld.mul(vec4(normal.sample(screenUV).xyz, 0)).xyz).toVar()
     const { pre, coverage } = probeIrradiance(world.probes, P, n, normalize((eye as N).sub(P)))
-    return select(d.lessThan(1), vec4(pre.div(max(coverage, 1e-6)), coverage), vec4(0))
+    return select(isSurfaceDepth(d), vec4(pre.div(max(coverage, 1e-6)), coverage), vec4(0))
   })()
   const probe: N = own(textureOf(light))
   const ambient = new Vector3()
@@ -284,8 +599,17 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   lit.getTexture('base').colorSpace = SRGBColorSpace
 
   const final = options.quality === 'final'
+  const exportAccumulate = final && options.accumulate === true
+  const reflectMode: ExportReflectMode = options.exportReflectMode ?? DEFAULT_EXPORT_REFLECT_MODE
+  const initialScale = Math.min(1, Math.max(0.1, options.effectScale ?? 1))
   const world = options.world
+
+  const temporalReprojects: N[] = []
+  const scaledDenoisers: N[] = []
+  let clearSpecHistory: (() => void) | null = null
+
   const gi = own(setupOnce(ssgi(output, depth, normal, persp)))
+  gi.resolutionScale = initialScale
   // With the probes the SSGI gives the AO alone: its light is not composited (Epic I6, S2 design D10).
   gi.giIntensity.value = world ? 0 : GI_INTENSITY
   if (world?.ao) {
@@ -297,33 +621,46 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const giAO: N = gi.getTextureNode()
   // Filtered in space with depth and normals, as the AO is; the fixed noise keeps a picture the same every time.
   // A node made into a texture here is freed with the rest; one the display nodes convert themselves would be left behind.
-  const filtered = (n: N): N => {
-    const d: N = own(denoise(own(textureOf(n)), depth, normal, camera))
+  const filtered = (n: N, scale = 1): { node: N; input: N } => {
+    const input: N = own(textureOf(n))
+    if (input.isRTTNode) input.setResolutionScale(scale)
+    const d: N = own(denoise(input, depth, normal, camera))
     ;(d.noiseNode as { value: DataTexture }).value = own(options.noise())
-    return d
+    return { node: d, input }
   }
   // Flicker suppression weighs bright samples down: steadier while moving, darker highlights in a picture.
   const flicker = final ? 0 : 1
   let indirect: N = vec3(0)
+  let indirectInput: N = null
   if (world) {
     // The SSGI's light goes nowhere: no denoising chain for it.
   } else if (final) {
-    indirect = filtered(vec4(giAO.rgb, 1)).rgb
+    const f = filtered(vec4(giAO.rgb, 1), initialScale)
+    indirectInput = f.input
+    indirect = f.node.rgb
   } else {
     const reprojected: N = own(temporalReproject(giAO, depth, normalPacked, vel, camera, { mode: 'diffuse', accumulate: false }))
     const denoised: N = own(recurrentDenoise(reprojected, camera, { depth, normal: normalPacked, raw: giAO, mode: 'diffuse', accumulate: true }))
+    reprojected.resolutionScale = initialScale
+    denoised.resolutionScale = initialScale
     // raw.a is the AO: it sets the kernel and keeps AO edges.
     denoised.alphaSource = 'ao'
     // The history is last frame's denoised result; the denoiser is the one accumulator.
     reprojected.setHistoryTexture(denoised)
     reprojected.flickerSuppression.value = flicker
     denoised.flickerSuppression.value = flicker
-    indirect = denoised.rgb
+    temporalReprojects.push(reprojected)
+    scaledDenoisers.push(denoised)
+    indirect = upsampleLowResBilateral(denoised.getTextureNode(), depth).rgb
   }
-  // The recurrent denoiser does not give back a denoised AO: the AO is filtered on its own.
-  const aoClean: N = filtered(vec4(vec3(giAO.a), 1))
+  // The recurrent denoiser does not give back a denoised AO: the AO is filtered on its own,
+  // baked once at effectScale (1x CSS in viewport) so seen & shaded share one lookup instead of
+  // running the 16-tap Poisson filter twice at native DPR (also saving 1 texture binding in aerial).
+  const aoFiltered = filtered(vec4(vec3(giAO.a), 1), initialScale)
+  const aoBaked: N = own(textureOf(aoFiltered.node))
+  if (aoBaked.isRTTNode) aoBaked.setResolutionScale(initialScale)
   const aoOn = uniform(1)
-  const ao = mix(float(1), aoClean.r, aoOn)
+  const ao = mix(float(1), aoBaked.r, aoOn)
 
   // Contact shadows from the main light, along its direction (a spot's as if parallel: the rays are short).
   // SSSNode traces maxDistance times light − target, not made a unit: the sun stands 60 m from its target
@@ -336,6 +673,7 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const toLight = uniform(new Vector3())
   const contactOn = uniform(0)
   const shadow: N = own(sss(depth, camera, ray))
+  shadow.resolutionScale = initialScale
   const before = shadow.updateBefore.bind(shadow)
   shadow.updateBefore = (frame: unknown) => {
     // A sized main light's shadow is soft already: the screen's trace would lay a hard dark band on it (U4).
@@ -360,8 +698,9 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
 
   // Where the prepass saw a surface (not the background), and the lighting pass took a material apart there
   // (its c, above 0: giSplit.ts diffuseShare).
-  const opaque = depth.r.lessThan(1).select(1, 0)
+  const opaque = isSurfaceDepth(depth.r).select(1, 0)
   const probes = world ? { ...probeLight(world, depth, normal, camera, own), probeAO: world.ao ? ao : undefined } : undefined
+  if (probes?.probe?.isRTTNode) probes.probe.setResolutionScale(initialScale)
   const split = ambient.a.greaterThan(0).select(opaque, 0)
   // What a ray the screen-space march ends on shows, with the layer: the picture as the composite lights it, less
   // the reflections and the environment's specular (S2 tasks 5.2b). The lighting pass's own output has the
@@ -373,32 +712,117 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const reflected = { stochastic: true, diffuseNode: base, metalnessNode: base.a, roughnessNode: normalPacked.a, camera }
   const retraceMaxDefault = retraceBelow[options.quality]
   const reflect: N = own(setupOnce(options.trace ? ssrTrace(seen, depth, normal, { ...reflected, trace: options.trace, rMax: retraceMaxDefault }) : ssr(output, depth, normal, reflected)))
-  const specReprojected: N = own(temporalReproject(reflect.getTextureNode(), depth, normalPacked, vel, camera, { mode: 'specular', accumulate: false }))
-  const specDenoised: N = own(
-    recurrentDenoise(specReprojected, camera, {
-      depth,
-      normal: normalPacked,
-      raw: reflect,
-      metalRoughness: sample((uv: N) => vec2(base.sample(uv).a, normalPacked.sample(uv).a)),
-      mode: 'specular',
-      accumulate: true,
-    }),
-  )
-  specDenoised.alphaSource = 'raylength'
-  // Multi-bounce: the reflection reads last frame's.
-  reflect.setHistory(specDenoised, vel)
-  specReprojected.setHistoryTexture(specDenoised)
-  specReprojected.flickerSuppression.value = flicker
-  specDenoised.flickerSuppression.value = flicker
-  // A mirror's reflection is left out of the denoiser where the layer draws (S1 design A11): its lobe has little
-  // noise to filter, while the spatial filter's radius has a floor (√roughness at least 0.01) and grows with the
-  // ray's length, so a retraced ray's mirror took eight taps from up to some 7 pixels off, other objects' colours
-  // among them. The denoiser's temporal accumulation goes with it (specDenoised is both): a mirror's edges are
-  // antialiased by the TRAA alone. Up to MIRROR_ROUGHNESS this frame's colour, faded into the denoised one by
-  // twice that.
-  const reflection: N = options.trace ? mix(reflect.rgb, specDenoised.rgb, smoothstep(MIRROR_ROUGHNESS, MIRROR_ROUGHNESS * 2, normalPacked.a)) : specDenoised.rgb
-  // Where this frame's ray hit something on screen (design 未决事项 L2).
-  const cover: N = reflect.a.lessThan(MISSED).select(1, 0)
+  reflect.resolutionScale = initialScale
+
+  let reflection: N
+  let cover: N
+  let specInput: N = null
+  if (exportAccumulate) {
+    // Export / render_view SSAA (Q1 design「关键机制 2」): bypass RecurrentDenoiseNode 8-tap spatial blur &
+    // TemporalReprojectNode. Use fixed RGBA16F rawReflectHistory RT writing (reflect.rgb, RAW_HISTORY_DECAY_ALPHA)
+    // so multi-bounce feedback stays positive and bounded while preserving raw reflect.a ray length for cover.
+    if (reflectMode !== 'raw-no-bounce') {
+      const historyRT = own(new RenderTarget(1, 1, { depthBuffer: false, type: HalfFloatType }))
+      historyRT.texture.name = 'RealtimeGI.rawReflectHistory'
+      // Bind the fixed texture reference once before setup() (works for both traced ssrTrace and untraced upstream ssr).
+      reflect.setHistory(historyRT.texture, vel)
+      const copyMat = own(new NodeMaterial())
+      copyMat.name = 'RealtimeGI.rawReflectHistoryCopy'
+      copyMat.fog = false
+      copyMat.fragmentNode = rawReflectHistoryFragment(texture(reflect.getRenderTarget().texture))
+      const copyQuad = new QuadMesh(copyMat)
+      copyQuad.name = 'SSR [ RawHistoryCopy ]'
+      const origUpdateBefore = reflect.updateBefore.bind(reflect)
+      let initialized = false
+      reflect.updateBefore = (frame: NodeFrame) => {
+        const renderer = frame.renderer!
+        const size = renderer.getDrawingBufferSize(rawHistorySize)
+        const w = Math.max(1, Math.round(reflect.resolutionScale * size.width))
+        const h = Math.max(1, Math.round(reflect.resolutionScale * size.height))
+        if (!initialized || historyRT.width !== w || historyRT.height !== h) {
+          historyRT.setSize(w, h)
+          rawHistoryState = RendererUtils.resetRendererState(renderer, rawHistoryState as never)
+          renderer.setMRT(null)
+          renderer.initRenderTarget(historyRT)
+          renderer.setRenderTarget(historyRT)
+          renderer.setClearColor(0x000000, 1)
+          renderer.clear()
+          RendererUtils.restoreRendererState(renderer, rawHistoryState)
+          initialized = true
+        }
+        const res = origUpdateBefore(frame)
+        const target = reflect.getRenderTarget()
+        if (target.width > 0 && target.height > 0) {
+          if (historyRT.width !== target.width || historyRT.height !== target.height) historyRT.setSize(target.width, target.height)
+          rawHistoryState = RendererUtils.resetRendererState(renderer, rawHistoryState as never)
+          renderer.setMRT(null)
+          renderer.setRenderTarget(historyRT)
+          copyQuad.render(renderer)
+          RendererUtils.restoreRendererState(renderer, rawHistoryState)
+        }
+        return res
+      }
+    }
+    if (reflectMode === 'spatial-high-rough') {
+      const spatialSpec = filtered(vec4(reflect.rgb, 1), 1)
+      const spatialSpecBaked: N = own(textureOf(spatialSpec.node))
+      reflection = mix(reflect.rgb, spatialSpecBaked.rgb, smoothstep(HIGH_ROUGH_SPATIAL_START, HIGH_ROUGH_SPATIAL_END, normalPacked.a))
+    } else {
+      reflection = reflect.rgb
+    }
+    cover = reflect.a.lessThan(MISSED).select(1, 0)
+  } else {
+    // Merge envSpec * ao into SSR miss pixels at 1x CSS BEFORE TemporalReprojectNode + RecurrentDenoiseNode
+    // (HalfFloatType preserves r.a = 1e4 miss sentinel; Math.round sizing matches SSR & both denoisers
+    // under odd/fractional DPR; SSRTraceNode stays untouched at 16/16 textures).
+    const reflectTex: N = reflect.getTextureNode()
+    specInput = own(createRoundedSpecInput(mergeReflectWithEnv(reflectTex, envSpec, ao), initialScale))
+
+    const specReprojected: N = own(temporalReproject(specInput, depth, normalPacked, vel, camera, { mode: 'specular', accumulate: false }))
+    const specDenoised: N = own(
+      recurrentDenoise(specReprojected, camera, {
+        depth,
+        normal: normalPacked,
+        raw: specInput,
+        metalRoughness: sample((u: N) => vec2(base.sample(u).a, normalPacked.sample(u).a)),
+        mode: 'specular',
+        accumulate: true,
+      }),
+    )
+    specReprojected.resolutionScale = initialScale
+    specDenoised.resolutionScale = initialScale
+    specDenoised.alphaSource = 'raylength'
+    // Multi-bounce: the reflection reads last frame's.
+    reflect.setHistory(specDenoised, vel)
+    specReprojected.setHistoryTexture(specDenoised)
+    specReprojected.flickerSuppression.value = flicker
+    specDenoised.flickerSuppression.value = flicker
+    temporalReprojects.push(specReprojected)
+    scaledDenoisers.push(specDenoised)
+    const specHistory = attachSpecHistoryGuard(reflect, specDenoised)
+    clearSpecHistory = specHistory.markClear
+    // Edge-safe depth-aware upsample of low-res denoised rough specular back to native DPR:
+    // smooth specDenoised uses depth-weighted 2x2 bilateral upsampling (zero silhouette/sky bleed);
+    // traced mirrors keep discrete nearest-depth upsampledReflect so ray length vs 1e4 is never blended.
+    const upsampledSpecDenoised: N = upsampleLowResBilateral(specDenoised.getTextureNode(), depth)
+    if (options.trace) {
+      // A mirror's reflection is left out of the denoiser where the layer draws (S1 design A11): its lobe has little
+      // noise to filter, while the spatial filter's radius has a floor (√roughness at least 0.01) and grows with the
+      // ray's length, so a retraced ray's mirror took eight taps from up to some 7 pixels off, other objects' colours
+      // among them. The denoiser's temporal accumulation goes with it (specDenoised is both): a mirror's edges are
+      // antialiased by the TRAA alone. Up to MIRROR_ROUGHNESS this frame's colour, faded into the denoised one by
+      // twice that. Mirror misses still take envSpec * ao via (1 - rawCover), while rough surfaces (m -> 1) already
+      // carry denoised envSpec * ao inside specDenoised so cover -> 1 preserves exact energy conservation.
+      const upsampledReflect: N = upsampleLowResReflect(reflectTex, depth)
+      const m: N = smoothstep(MIRROR_ROUGHNESS, MIRROR_ROUGHNESS * 2, normalPacked.a)
+      const rawCover: N = upsampledReflect.a.lessThan(MISSED).select(float(1), float(0))
+      reflection = mix(upsampledReflect.rgb, upsampledSpecDenoised.rgb, m)
+      cover = mix(rawCover, float(1), m)
+    } else {
+      reflection = upsampledSpecDenoised.rgb
+      cover = float(1)
+    }
+  }
 
   const shaded = composite({ output, base, ambient, envSpec, gi: indirect, ao, contact, reflection, cover, split, world: probes })
   // The fog as three's rangeFogFactor has it, by the view depth of the opaque surface: glass takes the fog of
@@ -410,23 +834,33 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const foggedLinear: N = mix(
     shaded,
     fog.color.mul(output.a),
-    smoothstep(fog.near, fog.far, perspectiveDepthToViewZ(depth.r, cameraNear, cameraFar).negate()).mul(fog.on).mul(opaque),
+    smoothstep(fog.near, fog.far, rawDepthToViewZ(depth.r, cameraNear, cameraFar).negate()).mul(fog.on).mul(opaque),
   )
   const aerial: N = aerialBehind(vec4(foggedLinear, output.a), depth, camera)
   // The volumes after the lighting pass, which draws the shadow maps they read (same fixed noise: an export needs no settled frames).
   // With the helpers over it, over the picture so far as a texture of its own: in the one pass, its textures, the
   // volumes' and the helpers' were 17, over WebGPU's 16 a stage, and the viewport drew nothing. An export has no helpers.
+  // VolumeNode keeps its own 0.5 / dpr half-CSS resolution baseline untouched.
   let picture: N = applyVolumes(options.aside ? own(textureOf(aerial)) : aerial, depth, camera, own(new VolumeNode(depth, camera, [output], options.redraw)))
   if (options.aside) {
     // Premultiplied, in front of the opaque scene as one pass's depth test would have it; over glass always.
     const { color: over, depth: overDepth } = options.aside
-    const front: N = overDepth.r.lessThanEqual(depth.r).select(1, 0)
+    const front: N = isNearerOrEqual(overDepth.r, depth.r).select(1, 0)
     const overAlpha: N = over.a.mul(front)
     picture = vec4(picture.rgb.mul(overAlpha.oneMinus()).add(over.rgb.mul(front)), mix(picture.a, float(1), overAlpha))
   }
-  const color: N = own((options.transparent ? transparentTRAA : traa)(own(textureOf(picture)), depth, vel, camera))
-  // TRAA's stand-in for the previous depth, drawn with on the first frame and then replaced: its dispose() leaves it.
-  own(color._previousDepthNode.value as { dispose(): void })
+
+  let sharpAA: ReturnType<typeof sharpTRAA> | null = null
+  let color: N
+  if (exportAccumulate) {
+    // Export / render_view SSAA bypasses TRAA completely and never accesses _previousDepthNode.
+    color = picture
+  } else {
+    sharpAA = own(sharpTRAA(own(textureOf(picture)), depth, vel, camera, options.transparent === true))
+    // SharpTRAANode inherits TRAANode's stand-in for the previous depth, drawn with on the first frame and then replaced: dispose() leaves it.
+    own((sharpAA as unknown as { _previousDepthNode: { value: { dispose(): void } } })._previousDepthNode.value)
+    color = sharpAA
+  }
 
   return {
     color,
@@ -441,6 +875,24 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     retraceMax: options.trace ? (reflect as unknown as { rMax: { value: number } }).rMax : null,
     retraceMaxDefault,
     prepass,
+    setEffectScale(scale: number) {
+      const clamped = Math.min(1, Math.max(0.1, scale))
+      gi.resolutionScale = clamped
+      reflect.resolutionScale = clamped
+      shadow.resolutionScale = clamped
+      for (const r of temporalReprojects) r.resolutionScale = clamped
+      for (const d of scaledDenoisers) d.resolutionScale = clamped
+      if (probes?.probe?.isRTTNode) probes.probe.setResolutionScale(clamped)
+      if (aoFiltered.input?.isRTTNode) aoFiltered.input.setResolutionScale(clamped)
+      if (aoBaked?.isRTTNode) aoBaked.setResolutionScale(clamped)
+      if (indirectInput?.isRTTNode) indirectInput.setResolutionScale(clamped)
+      if (specInput?.isRTTNode) specInput.setResolutionScale(clamped)
+    },
+    resetHistory() {
+      sharpAA?.resetHistory()
+      clearSpecHistory?.()
+      for (const r of temporalReprojects) r.resetHistory()
+    },
     dispose() {
       for (const d of disposables) d.dispose()
     },

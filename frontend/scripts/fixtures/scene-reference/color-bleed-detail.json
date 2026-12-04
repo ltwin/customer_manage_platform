@@ -1,0 +1,1804 @@
+{
+  "environment": {
+    "sky": {
+      "kind": "color",
+      "color": "#14161a"
+    },
+    "ambient": {
+      "color": "#ffffff",
+      "intensity": 0.03
+    },
+    "fog": null
+  },
+  "render": {
+    "mode": "lit",
+    "exposure_ev": 0,
+    "engine": "workbench",
+    "resolution": "2k"
+  },
+  "objects": [
+    {
+      "id": "sobj_ground",
+      "kind": "primitive",
+      "name": "地面",
+      "parent_id": null,
+      "order": 0,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": true,
+      "primitive": {
+        "builtin": "ground@1",
+        "params": {
+          "size": 40
+        }
+      }
+    },
+    {
+      "id": "sobj_floor0000000000000000",
+      "kind": "primitive",
+      "name": "white_floor",
+      "parent_id": null,
+      "order": 1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          -0.6
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 5.4,
+          "height": 0.02,
+          "depth": 4.8
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#e4e4e0",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_backwall0000000000000",
+      "kind": "primitive",
+      "name": "white_back_wall",
+      "parent_id": null,
+      "order": 2,
+      "transform": {
+        "position": [
+          0,
+          0.02,
+          -2.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 5.4,
+          "height": 3.1,
+          "depth": 0.12
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#e4e4e0",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_redwall00000000000000",
+      "kind": "primitive",
+      "name": "red_left_wall",
+      "parent_id": null,
+      "order": 3,
+      "transform": {
+        "position": [
+          -2.05,
+          0.02,
+          -0.4
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 3.1,
+          "depth": 4.3
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#c41c16",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_ceiling00000000000000",
+      "kind": "primitive",
+      "name": "white_ceiling",
+      "parent_id": null,
+      "order": 4,
+      "transform": {
+        "position": [
+          0.1,
+          3.12,
+          -0.6
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 5,
+          "height": 0.1,
+          "depth": 4.2
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#e0e0dc",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_whitecube000000000000",
+      "kind": "primitive",
+      "name": "white_bleed_cube",
+      "parent_id": null,
+      "order": 5,
+      "transform": {
+        "position": [
+          -1.25,
+          0.02,
+          -1.25
+        ],
+        "rotation": [
+          0,
+          0.139173,
+          0,
+          0.990268
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.64,
+          "height": 0.64,
+          "depth": 0.64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#ecece8",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_blueblock000000000000",
+      "kind": "primitive",
+      "name": "blue_bleed_pillar",
+      "parent_id": null,
+      "order": 6,
+      "transform": {
+        "position": [
+          -0.48,
+          0.02,
+          -1.92
+        ],
+        "rotation": [
+          0,
+          -0.121869,
+          0,
+          0.992546
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.5,
+          "height": 1.05,
+          "depth": 0.5
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#1452cc",
+            "roughness": 0.82
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_greenbox0000000000000",
+      "kind": "primitive",
+      "name": "green_accent_box",
+      "parent_id": null,
+      "order": 7,
+      "transform": {
+        "position": [
+          0.58,
+          0.02,
+          -0.05
+        ],
+        "rotation": [
+          0,
+          0.241922,
+          0,
+          0.970296
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.3,
+          "height": 0.28,
+          "depth": 0.3
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#18963e",
+            "roughness": 0.8
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_finetile0000000000000",
+      "kind": "primitive",
+      "name": "fine_tile_panel",
+      "parent_id": null,
+      "order": 8,
+      "transform": {
+        "position": [
+          0.06,
+          0.02,
+          -0.78
+        ],
+        "rotation": [
+          0,
+          -0.069756,
+          0,
+          0.997564
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.72,
+          "height": 0.48,
+          "depth": 0.05
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "tile@1",
+          "params": {
+            "color": "#ecece8",
+            "grout_color": "#181a1e",
+            "tile_size": 0.055,
+            "roughness": 0.25
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_fineweave000000000000",
+      "kind": "primitive",
+      "name": "fine_weave_panel",
+      "parent_id": null,
+      "order": 9,
+      "transform": {
+        "position": [
+          -0.68,
+          0.02,
+          -0.42
+        ],
+        "rotation": [
+          0,
+          0.156434,
+          0,
+          0.987688
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.48,
+          "height": 0.44,
+          "depth": 0.06
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "fabric@1",
+          "params": {
+            "color": "#cfc2ac",
+            "scale": 0.014,
+            "roughness": 0.9
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_strut1000000000000000",
+      "kind": "primitive",
+      "name": "diagonal_strut_18",
+      "parent_id": null,
+      "order": 10,
+      "transform": {
+        "position": [
+          -0.05,
+          0.62,
+          -2.18
+        ],
+        "rotation": [
+          0,
+          0,
+          0.156434,
+          0.987688
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.022,
+          "height": 0.92,
+          "depth": 0.022
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#16181c",
+            "roughness": 0.45,
+            "metalness": 0.2
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_strut2000000000000000",
+      "kind": "primitive",
+      "name": "diagonal_strut_34",
+      "parent_id": null,
+      "order": 11,
+      "transform": {
+        "position": [
+          0.22,
+          0.62,
+          -2.18
+        ],
+        "rotation": [
+          0,
+          0,
+          0.292372,
+          0.956305
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.022,
+          "height": 0.92,
+          "depth": 0.022
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#16181c",
+            "roughness": 0.45,
+            "metalness": 0.2
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_strut3000000000000000",
+      "kind": "primitive",
+      "name": "diagonal_strut_m26",
+      "parent_id": null,
+      "order": 12,
+      "transform": {
+        "position": [
+          0.46,
+          0.62,
+          -2.18
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.224951,
+          0.97437
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.022,
+          "height": 0.92,
+          "depth": 0.022
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#16181c",
+            "roughness": 0.45,
+            "metalness": 0.2
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_metal1200000000000000",
+      "kind": "primitive",
+      "name": "metal_rough_012",
+      "parent_id": null,
+      "order": 13,
+      "transform": {
+        "position": [
+          0.8,
+          0.02,
+          -0.62
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.18,
+          "radius_bottom": 0.18,
+          "height": 0.7,
+          "radial_segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#d8dce2",
+            "metalness": 1,
+            "roughness": 0.12,
+            "anisotropy": 0.75
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_metal2800000000000000",
+      "kind": "primitive",
+      "name": "metal_rough_028",
+      "parent_id": null,
+      "order": 14,
+      "transform": {
+        "position": [
+          1.26,
+          0.02,
+          -0.44
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "sphere@1",
+        "params": {
+          "radius": 0.21,
+          "segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "metal@1",
+          "params": {
+            "color": "#cfd4dc",
+            "rust": 0,
+            "roughness": 0.28,
+            "metalness": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_metal5000000000000000",
+      "kind": "primitive",
+      "name": "metal_rough_050",
+      "parent_id": null,
+      "order": 15,
+      "transform": {
+        "position": [
+          1.32,
+          0.02,
+          -1.16
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.18,
+          "radius_bottom": 0.18,
+          "height": 0.6,
+          "radial_segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "metal@1",
+          "params": {
+            "color": "#c8ced6",
+            "rust": 0,
+            "roughness": 0.5,
+            "metalness": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_brushed00000000000000",
+      "kind": "primitive",
+      "name": "brushed_metal_plate",
+      "parent_id": null,
+      "order": 16,
+      "transform": {
+        "position": [
+          0.88,
+          0.02,
+          -1.46
+        ],
+        "rotation": [
+          0,
+          -0.190809,
+          0,
+          0.981627
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.58,
+          "height": 0.52,
+          "depth": 0.03
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#d4d8e0",
+            "metalness": 1,
+            "roughness": 0.22,
+            "anisotropy": 0.9,
+            "anisotropy_rotation": 0.4
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_mirror100000000000000",
+      "kind": "primitive",
+      "name": "mirror_back_right",
+      "parent_id": null,
+      "order": 17,
+      "transform": {
+        "position": [
+          1.5,
+          0.02,
+          -2.02
+        ],
+        "rotation": [
+          0,
+          -0.241922,
+          0,
+          0.970296
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 1.02,
+          "height": 1.62,
+          "depth": 0.04
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#ffffff",
+            "metalness": 1,
+            "roughness": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_mirror200000000000000",
+      "kind": "primitive",
+      "name": "mirror_side_right",
+      "parent_id": null,
+      "order": 18,
+      "transform": {
+        "position": [
+          2.08,
+          0.02,
+          -1
+        ],
+        "rotation": [
+          0,
+          -0.62932,
+          0,
+          0.777146
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.92,
+          "height": 1.62,
+          "depth": 0.04
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#ffffff",
+            "metalness": 1,
+            "roughness": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbboard00000000000000",
+      "kind": "primitive",
+      "name": "checker_board_dark",
+      "parent_id": null,
+      "order": 20,
+      "transform": {
+        "position": [
+          0.1584,
+          0.7129,
+          -1.32
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.76,
+          "height": 0.76,
+          "depth": 0.028
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#14161a",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt0x0000000000000000",
+      "kind": "primitive",
+      "name": "checker_0_0",
+      "parent_id": null,
+      "order": 21,
+      "transform": {
+        "position": [
+          -0.1366,
+          0.6546,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt0x2000000000000000",
+      "kind": "primitive",
+      "name": "checker_0_2",
+      "parent_id": null,
+      "order": 22,
+      "transform": {
+        "position": [
+          0.0952,
+          0.7167,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt0x4000000000000000",
+      "kind": "primitive",
+      "name": "checker_0_4",
+      "parent_id": null,
+      "order": 23,
+      "transform": {
+        "position": [
+          0.327,
+          0.7789,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt1x1000000000000000",
+      "kind": "primitive",
+      "name": "checker_1_1",
+      "parent_id": null,
+      "order": 24,
+      "transform": {
+        "position": [
+          -0.0518,
+          0.8016,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt1x3000000000000000",
+      "kind": "primitive",
+      "name": "checker_1_3",
+      "parent_id": null,
+      "order": 25,
+      "transform": {
+        "position": [
+          0.1801,
+          0.8637,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt1x5000000000000000",
+      "kind": "primitive",
+      "name": "checker_1_5",
+      "parent_id": null,
+      "order": 26,
+      "transform": {
+        "position": [
+          0.4119,
+          0.9258,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt2x0000000000000000",
+      "kind": "primitive",
+      "name": "checker_2_0",
+      "parent_id": null,
+      "order": 27,
+      "transform": {
+        "position": [
+          -0.1987,
+          0.8864,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt2x2000000000000000",
+      "kind": "primitive",
+      "name": "checker_2_2",
+      "parent_id": null,
+      "order": 28,
+      "transform": {
+        "position": [
+          0.0331,
+          0.9486,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt2x4000000000000000",
+      "kind": "primitive",
+      "name": "checker_2_4",
+      "parent_id": null,
+      "order": 29,
+      "transform": {
+        "position": [
+          0.2649,
+          1.0107,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt3x1000000000000000",
+      "kind": "primitive",
+      "name": "checker_3_1",
+      "parent_id": null,
+      "order": 30,
+      "transform": {
+        "position": [
+          -0.1139,
+          1.0334,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt3x3000000000000000",
+      "kind": "primitive",
+      "name": "checker_3_3",
+      "parent_id": null,
+      "order": 31,
+      "transform": {
+        "position": [
+          0.118,
+          1.0955,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt3x5000000000000000",
+      "kind": "primitive",
+      "name": "checker_3_5",
+      "parent_id": null,
+      "order": 32,
+      "transform": {
+        "position": [
+          0.3498,
+          1.1576,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt4x0000000000000000",
+      "kind": "primitive",
+      "name": "checker_4_0",
+      "parent_id": null,
+      "order": 33,
+      "transform": {
+        "position": [
+          -0.2608,
+          1.1183,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt4x2000000000000000",
+      "kind": "primitive",
+      "name": "checker_4_2",
+      "parent_id": null,
+      "order": 34,
+      "transform": {
+        "position": [
+          -0.029,
+          1.1804,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt4x4000000000000000",
+      "kind": "primitive",
+      "name": "checker_4_4",
+      "parent_id": null,
+      "order": 35,
+      "transform": {
+        "position": [
+          0.2028,
+          1.2425,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt5x1000000000000000",
+      "kind": "primitive",
+      "name": "checker_5_1",
+      "parent_id": null,
+      "order": 36,
+      "transform": {
+        "position": [
+          -0.176,
+          1.2652,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt5x3000000000000000",
+      "kind": "primitive",
+      "name": "checker_5_3",
+      "parent_id": null,
+      "order": 37,
+      "transform": {
+        "position": [
+          0.0558,
+          1.3274,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_cbt5x5000000000000000",
+      "kind": "primitive",
+      "name": "checker_5_5",
+      "parent_id": null,
+      "order": 38,
+      "transform": {
+        "position": [
+          0.2877,
+          1.3895,
+          -1.302
+        ],
+        "rotation": [
+          0,
+          0,
+          0.130526,
+          0.991445
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.12,
+          "height": 0.12,
+          "depth": 0.008
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#f0f0ec",
+            "roughness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_keyarea00000000000000",
+      "kind": "light",
+      "name": "overhead_area",
+      "parent_id": null,
+      "order": 70,
+      "transform": {
+        "position": [
+          0.35,
+          2.72,
+          0.85
+        ],
+        "rotation": [
+          -0.37043,
+          0.108192,
+          0.043491,
+          0.921512
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "light": {
+        "type": "area",
+        "color": "#fffcf7",
+        "intensity": 16,
+        "cast_shadow": true,
+        "shape": "rectangle",
+        "width": 1.8,
+        "height": 1.2
+      }
+    },
+    {
+      "id": "sobj_bleedspot000000000000",
+      "kind": "light",
+      "name": "red_wall_spot",
+      "parent_id": null,
+      "order": 71,
+      "transform": {
+        "position": [
+          0.55,
+          2.45,
+          0.3
+        ],
+        "rotation": [
+          -0.223789,
+          0.476128,
+          0.126707,
+          0.840932
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "light": {
+        "type": "spot",
+        "color": "#fff6ea",
+        "intensity": 32,
+        "cast_shadow": true,
+        "distance": 0,
+        "decay": 2,
+        "angle": 0.75,
+        "penumbra": 0.45,
+        "radius_m": 0.12
+      }
+    },
+    {
+      "id": "sobj_shot00000000000000000",
+      "kind": "camera",
+      "name": "shot",
+      "parent_id": null,
+      "order": 90,
+      "transform": {
+        "position": [
+          0.1,
+          1.2,
+          2.95
+        ],
+        "rotation": [
+          -0.061521,
+          0.014254,
+          0.000879,
+          0.998004
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "camera": {
+        "focal_mm": 35
+      }
+    }
+  ]
+}

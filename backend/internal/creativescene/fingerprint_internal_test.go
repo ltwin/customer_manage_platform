@@ -117,6 +117,8 @@ func pinnedScene(t *testing.T, render string) Scene {
 const (
 	proceduralSky = `{"kind":"procedural","sun_elevation_deg":35,"sun_azimuth_deg":135,"turbidity":3}`
 	physicalSky   = `{"kind":"physical","date":"2026-06-21"}`
+	plainColorSky = `{"kind":"color","color":"#808080"}`
+	hdriSky       = `{"kind":"hdri","hdri":"studio@1"}`
 )
 
 // sceneOf is pinnedScene with its sky, render settings and camera fields as JSON.
@@ -136,6 +138,14 @@ func payloadOf(sky, render, camera string) creativecontent.Payload {
 		"transform":{"position":[0,1,5],"rotation":[0,0,0,1],"scale":[1,1,1]},"visible":true,"locked":false,"camera":` + camera + `},
 		{"id":"sobj_000000000000000000002","kind":"light","name":"","parent_id":null,"order":1,
 		"transform":{"position":[0,3,0],"rotation":[0,0,0,1],"scale":[1,1,1]},"visible":true,"locked":false,"light":{"type":"point","intensity":50}}]}`
+	return creativecontent.Payload{Scene: json.RawMessage(raw)}
+}
+
+// payloadWithoutLights is payloadOf without the point light object.
+func payloadWithoutLights(sky, render, camera string) creativecontent.Payload {
+	raw := `{"environment":{"sky":` + sky + `,"ambient":{"color":"#ffffff","intensity":0.4},"fog":null},
+		"render":` + render + `,"objects":[{"id":"sobj_000000000000000000001","kind":"camera","name":"","parent_id":null,"order":0,
+		"transform":{"position":[0,1,5],"rotation":[0,0,0,1],"scale":[1,1,1]},"visible":true,"locked":false,"camera":` + camera + `}]}`
 	return creativecontent.Payload{Scene: json.RawMessage(raw)}
 }
 
@@ -272,8 +282,9 @@ func TestFingerprintIsolatedShotAnimation(t *testing.T) {
 // The fingerprints of pinnedScene at exposure 0 on the workbench. beforeW1
 // were taken before W1 (scene-display-look) gave clay the fixed studio light
 // and clay and lit AgX; pinned are the ones since. Line art did not change.
-// pinned's lit is the one since S1 (scene-light-radius) gave lights a size:
-// beforeLightSize has the one before.
+// pinned's lit is the one since Q1 (scene-gi-sharpness-aa) gave cubePCSS a
+// slope-scaled depth margin: beforeCubePcssSlope has the lights-v2 one before
+// Q1, and beforeLightSize has the one before S1 (scene-light-radius).
 var (
 	beforeW1 = map[string]string{
 		PassClay: "v1:97cf4a21ba8b318b9d4f7127a87cde66902afca4c4ff687c0658dbe14eb5e92e",
@@ -283,7 +294,7 @@ var (
 	pinned = map[string]string{
 		PassClay: "v1:ec5e772a3a1246db4f4e3c3be75f06963297881456d8ab0d70f0b275415d0d9b",
 		PassLine: beforeW1[PassLine],
-		PassLit:  "v1:017c21a8353edf239350cc4d6c7a1794c773ccdd08d45282d19a295e9a59ad4c",
+		PassLit:  "v1:902bcd1ed1eafa4ab72f356676c569952aa2fb9a91016a2bcb4fdaf1b40119d9",
 	}
 )
 
@@ -293,6 +304,139 @@ var beforeLightSize = map[string]string{
 	PassClay: pinned[PassClay],
 	PassLine: pinned[PassLine],
 	PassLit:  "v1:ae03e71833a7ac86908f92c525e29e0c1682df2b502e7b11d8992ad47e504208",
+}
+
+// beforeCubePcssSlope are pinnedScene's fingerprints under lights-v2, before Q1
+// (scene-gi-sharpness-aa) gave cubePCSS a slope-scaled depth margin.
+var beforeCubePcssSlope = map[string]string{
+	PassClay: pinned[PassClay],
+	PassLine: pinned[PassLine],
+	PassLit:  "v1:017c21a8353edf239350cc4d6c7a1794c773ccdd08d45282d19a295e9a59ad4c",
+}
+
+type lightModelV3Case struct {
+	name      string
+	payload   creativecontent.Payload
+	beforeLit string
+	stale     bool
+}
+
+// lightModelV3Cases anchors the lights-v2 fingerprints before Q1
+// (scene-gi-sharpness-aa, AC-Q1-5) across workbench and realtime_gi.
+func lightModelV3Cases() []lightModelV3Case {
+	const (
+		bench = `{"mode":"lit"}`
+		gi    = `{"mode":"lit","engine":"realtime_gi"}`
+	)
+	return []lightModelV3Case{
+		{"pinned light and procedural sky (workbench)", payloadOf(proceduralSky, bench, `{}`), beforeCubePcssSlope[PassLit], true},
+		{"pinned light and procedural sky (realtime_gi)", payloadOf(proceduralSky, gi, `{}`), "v1:6ae7ebae4c63f50f00291abf195af1bc02d3b3034f6889505dfc28e40a19fbe4", true},
+		{"light under plain colour (workbench)", payloadOf(plainColorSky, bench, `{}`), "v1:22948b54e3ea11782daec09f2642b360e4ca056b908985d47eabc908903944b6", true},
+		{"light under plain colour (realtime_gi)", payloadOf(plainColorSky, gi, `{}`), "v1:73d08cbd2aa2eb3ed6e6c65de348fd5958b2cc4d534bb41c920c7693e149ba02", true},
+		{"procedural sky without lights (workbench)", payloadWithoutLights(proceduralSky, bench, `{}`), "v1:d352e436a6702cc9b0855fbd53296443d8a6056e57f68bff941909da156f28bb", true},
+		{"procedural sky without lights (realtime_gi)", payloadWithoutLights(proceduralSky, gi, `{}`), "v1:9662cd04e737be30da1f5e667889d0ede9f44c0d9e7272fb6626a76ce55bc224", true},
+		{"physical sky without lights (workbench)", payloadWithoutLights(physicalSky, bench, `{}`), "v1:35c643b819f4a587576a8572a80dfc747cf47724d1d3cb483b26107eb9fb5402", true},
+		{"physical sky without lights (realtime_gi)", payloadWithoutLights(physicalSky, gi, `{}`), "v1:e8f98c8aaab5c783b92b75555ecff141d556077fbc22f7e7c2e975a50baac39a", true},
+		{"plain colour without lights (workbench)", payloadWithoutLights(plainColorSky, bench, `{}`), "v1:425d5dbe7e9817274f1970f85d613d55d7b9fdaa3b5a0719b8d5c3f15d3d954e", false},
+		{"plain colour without lights (realtime_gi)", payloadWithoutLights(plainColorSky, gi, `{}`), "v1:ddd2e32595dd9927ce8a88a67afb7581a781cf0fc569cb138efff3c044c778f6", false},
+		{"hdri without lights (workbench)", payloadWithoutLights(hdriSky, bench, `{}`), "v1:c6a99fe4675fcd37fc0dfd20ff3ab15f85a578b65debb2a22b0041e58101cc30", false},
+		{"hdri without lights (realtime_gi)", payloadWithoutLights(hdriSky, gi, `{}`), "v1:b014dab2a6811e38e453f6346906d6e50d288594401d3125679e7fefda1adb4c", false},
+	}
+}
+
+// Q1 (scene-gi-sharpness-aa, AC-Q1-5): bumping lightModelVersion from
+// lights-v2 to lights-v3 stales lit images of scenes with lights or a
+// procedural/physical sky (both workbench and realtime_gi), while clay, line
+// art, and lightless plain-colour or HDRI scenes stay current.
+func TestFingerprintCubePcssSlopeStalesLitOnce(t *testing.T) {
+	if got, ok := Fingerprint(pinnedScene(t, `{"mode":"lit"}`), pinnedCamera, PassLit); !ok || got != pinned[PassLit] {
+		t.Fatalf("pinned lit: %s (ok=%v), want %s", got, ok, pinned[PassLit])
+	}
+	if pinned[PassLit] == beforeCubePcssSlope[PassLit] {
+		t.Fatalf("pinned lit did not change from lights-v2 %s", beforeCubePcssSlope[PassLit])
+	}
+	for _, tc := range lightModelV3Cases() {
+		s, err := decodeScene(tc.payload)
+		if err != nil {
+			t.Fatalf("%s: decodeScene: %v", tc.name, err)
+		}
+		before := map[string]string{
+			PassClay: pinned[PassClay],
+			PassLine: pinned[PassLine],
+			PassLit:  tc.beforeLit,
+		}
+		for _, pass := range Passes {
+			got, ok := Fingerprint(s, pinnedCamera, pass)
+			if !ok {
+				t.Fatalf("%s, %s: missing camera", tc.name, pass)
+			}
+			if want := tc.stale && pass == PassLit; (got != before[pass]) != want {
+				t.Errorf("%s, %s: %s against lights-v2 %s, want stale %v", tc.name, pass, got, before[pass], want)
+			}
+		}
+	}
+}
+
+// AC-Q1-5 as a canvas reads it: lights-v2 exports checked against lights-v3
+// mark only lit exports with lights or procedural/physical sky stale (both
+// workbench and realtime_gi), and recover to current once re-exported.
+func TestFreshnessCubePcssSlopeLightModelV3(t *testing.T) {
+	cases := lightModelV3Cases()
+	current := make(map[string]creativecontent.Revision, len(cases))
+	var sources []creativecanvas.ExportSource
+	wantStale := map[string]bool{}
+	for i, tc := range cases {
+		docID := fmt.Sprintf("cwdoc_q1_%d", i)
+		current[docID] = creativecontent.Revision{Payload: tc.payload}
+		before := map[string]string{
+			PassClay: pinned[PassClay],
+			PassLine: pinned[PassLine],
+			PassLit:  tc.beforeLit,
+		}
+		for _, pass := range Passes {
+			nodeID := fmt.Sprintf("cwnode_q1_%d_%s", i, pass)
+			sources = append(sources, creativecanvas.ExportSource{
+				NodeID:         nodeID,
+				DocumentID:     docID,
+				CameraObjectID: pinnedCamera,
+				Pass:           pass,
+				Fingerprint:    before[pass],
+			})
+			wantStale[nodeID] = tc.stale && pass == PassLit
+		}
+	}
+	states := Freshness{}.Check(sources, current)
+	for _, src := range sources {
+		want := creativecanvas.BasedOnCurrent
+		if wantStale[src.NodeID] {
+			want = creativecanvas.BasedOnStale
+		}
+		if states[src.NodeID] != want {
+			t.Errorf("%s (%s %s): got %s, want %s", src.NodeID, src.DocumentID, src.Pass, states[src.NodeID], want)
+		}
+	}
+
+	// Re-exporting stale nodes with lights-v3 fingerprints restores current.
+	for i := range sources {
+		if !wantStale[sources[i].NodeID] {
+			continue
+		}
+		s, err := decodeScene(current[sources[i].DocumentID].Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fp, ok := Fingerprint(s, pinnedCamera, sources[i].Pass)
+		if !ok {
+			t.Fatalf("%s: missing camera", sources[i].NodeID)
+		}
+		sources[i].Fingerprint = fp
+	}
+	after := Freshness{}.Check(sources, current)
+	for _, src := range sources {
+		if after[src.NodeID] != creativecanvas.BasedOnCurrent {
+			t.Errorf("after re-export %s: got %s, want current", src.NodeID, after[src.NodeID])
+		}
+	}
 }
 
 // data: 光源尺寸「渲染指纹」, AC-S1-9: a lit image of a scene with a light,

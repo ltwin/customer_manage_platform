@@ -228,6 +228,8 @@ export type EditorUI = {
   /** The active shot bookmark focused by the ruler popover, toolbar, and output panel. */
   activeMarkerID: string | null
   playing: boolean
+  /** Monotonic tick incremented on non-wrapped playback advances (unchanged on loop wrap or manual seek). */
+  playbackTick: number
   loop: boolean
   followShotCamera: boolean
   dopeMode: DopeMode
@@ -1027,6 +1029,7 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     frame: 0,
     activeMarkerID: null,
     playing: false,
+    playbackTick: 0,
     loop: true,
     followShotCamera: true,
     dopeMode: saved?.dopeMode ?? 'dopesheet',

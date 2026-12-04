@@ -2,7 +2,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla'
 import { onCanvasInvalidate } from '../creative-canvas/editor/canvasEvents.ts'
 import { listSceneJobs, readRevisions, type RevisionItem, type SceneJobSummary, type SceneObject, type SceneTransform } from './api.ts'
 import type { After } from './sandbox/host.ts'
-import { objectOfUnit } from './state/apply.ts'
+import { objectOfUnit, sameValue } from './state/apply.ts'
 import { SCENE_TARGET, sceneChannelUnit } from './timeline/channels.ts'
 
 // What the assistant is doing to the open scene, for the editor to show:
@@ -189,8 +189,9 @@ export class AgentActivity {
     ])
     if (signal.aborted) return
     const now = this.deps.now()
+    const prev = this.store.getState()
     const next: Partial<ActivityState> = {}
-    if (jobs.status === 'fulfilled') next.jobs = jobs.value
+    if (jobs.status === 'fulfilled' && !sameValue(jobs.value, prev.jobs)) next.jobs = jobs.value
     if (revisions.status === 'fulfilled') {
       const first = this.newest === null
       const items = revisions.value
@@ -203,10 +204,11 @@ export class AgentActivity {
         const at = first ? Math.min(Date.parse(item.created_at), now) : now
         if (now - at < recentMs) seen.push({ revision: item.revision, at, objects: revisionObjects(item), units: revisionUnits(item) })
       }
-      const known = new Set(this.store.getState().recent.map((r) => r.revision))
-      next.recent = [...this.live(now), ...seen.filter((r) => !known.has(r.revision)).reverse()]
+      const known = new Set(prev.recent.map((r) => r.revision))
+      const recent = [...this.live(now), ...seen.filter((r) => !known.has(r.revision)).reverse()]
+      if (!sameValue(recent, prev.recent)) next.recent = recent
     }
-    this.store.setState(next)
+    if (next.jobs !== undefined || next.recent !== undefined) this.store.setState(next)
     this.schedule()
   }
 
@@ -223,7 +225,9 @@ export class AgentActivity {
     const wait = Math.max(oldest.at + recentMs - this.deps.now(), 0)
     this.expiry = this.deps.after(wait, () => {
       this.expiry = null
-      this.store.setState({ recent: this.live(this.deps.now()) })
+      const prev = this.store.getState().recent
+      const live = this.live(this.deps.now())
+      if (!sameValue(live, prev)) this.store.setState({ recent: live })
       this.schedule()
     })
   }

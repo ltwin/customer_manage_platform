@@ -398,7 +398,7 @@ export default function SceneEditor({
         const { steps, next } = stepPlaybackClock(clock, now, scene.timeline.fps || 24, 250)
         clock = next
         if (steps >= 1) {
-          const { nextFrame, stopped } = advancePlaybackFrame(state.frame, steps, range, state.loop)
+          const { nextFrame, stopped, wrapped } = advancePlaybackFrame(state.frame, steps, range, state.loop)
           const cam = state.followShotCamera ? playbackCameraAt(scene.timeline.markers, scene.objects, state.frame, nextFrame, state.cameraView) : null
           const camera = cam ? { cameraView: cam, lastCamera: cam } : {}
           const nextMarker = resolveActiveMarkerID(scene.timeline.markers, nextFrame, state.activeMarkerID, cam ?? state.cameraView)
@@ -408,7 +408,12 @@ export default function SceneEditor({
             if (cam || 'activeMarkerID' in markerPatch) ui.setState({ ...camera, ...markerPatch })
             return
           }
-          ui.setState({ frame: nextFrame, ...camera, ...markerPatch })
+          ui.setState({
+            frame: nextFrame,
+            playbackTick: wrapped ? state.playbackTick : state.playbackTick + 1,
+            ...camera,
+            ...markerPatch,
+          })
         }
       }
       animation = requestAnimationFrame(tick)
@@ -3474,6 +3479,7 @@ export default function SceneEditor({
                 <Viewport
                   capture={capture}
                   scene={drawn ?? shown}
+                  sourceScene={stored}
                   models={models}
                   ghost={u.preview ? null : baking.ghost}
                   highlighted={u.preview ? noObjects : recentlyChangedObjects}

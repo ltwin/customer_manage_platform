@@ -9,7 +9,8 @@
 //  - the sampling pattern turns by golden-ratio steps every frame instead of
 //    a 6 × 4 cycle (R0), so averaging an export's frames keeps lowering the
 //    noise;
-//  - the background clears to no GI rather than white.
+//  - the background clears to no GI rather than white;
+//  - resolutionScale scales the effect ONCE in setSize (Q1 task 5.1).
 /* eslint-disable no-unused-vars */
 
 // fork: one half-float target.
@@ -208,7 +209,12 @@ class SSGINode extends TempNode {
 		 * @type {boolean}
 		 * @default true
 		 */
+		// fork: resolutionScale so SSGI stays at 1x CSS when the viewport draws at native DPR (Q1 task 5.1).
 		this.useTemporalFiltering = true;
+		this.resolutionScale = 1;
+		// fork: was
+//		this.useTemporalFiltering = true;
+		// fork: end
 
 		// private uniforms
 
@@ -384,7 +390,14 @@ class SSGINode extends TempNode {
 	 */
 	setSize( width, height ) {
 
+		// fork: scale ONCE inside setSize so _resolution, RT, and _halfProjScale stay aligned (Q1 task 5.1).
+		width = Math.max( 1, Math.round( this.resolutionScale * width ) );
+		height = Math.max( 1, Math.round( this.resolutionScale * height ) );
+
 		this._resolution.value.set( width, height );
+		// fork: was
+//		this._resolution.value.set( width, height );
+		// fork: end
 		this._ssgiRenderTarget.setSize( width, height );
 
 		this._halfProjScale.value = height / ( Math.tan( this._camera.fov * MathUtils.DEG2RAD * 0.5 ) * 2 ) * 0.5;

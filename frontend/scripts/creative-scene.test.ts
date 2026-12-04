@@ -1338,3 +1338,182 @@ test('set_render transparent_background projects, dedupes no-ops, and undoes via
   assert.equal(transport.sent.length, 2)
   assert.deepEqual(transport.sent[1].payload.operations, [{ op: 'restore_units', from_revision: '3', units: ['render'] }])
 })
+
+test('same-revision heartbeat reads keep view.scene reference and skip store notifications; metadata merges and real scene changes still propagate', async () => {
+  const { shouldInvalidateViewportHistory } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  const { transport, clock, session } = await started([box(1)])
+  const initialBase = session.state.base!
+  const initialView = session.state.view!
+  const initialScene = initialView.scene
+  const historyKey = (scene: object) => ({ cameraView: null, playing: false, timelineFrame: 0, scene })
+
+  let notifications = 0
+  const unsub = session.store.subscribe(() => { notifications++ })
+  let observedReads = 0
+  const unobserve = session.observe({ read: () => { observedReads++ } })
+
+  // 1. Four consecutive 15s same-revision unchanged invalidate() reads (SSE heartbeats).
+  for (let i = 0; i < 4; i++) {
+    clock.advance(15_000)
+    session.invalidate()
+    await tick()
+    await tick()
+    assert.equal(session.state.base, initialBase, `heartbeat ${i + 1}: base reference preserved`)
+    assert.equal(session.state.view, initialView, `heartbeat ${i + 1}: view reference preserved`)
+    assert.equal(session.state.view!.scene, initialScene, `heartbeat ${i + 1}: view.scene reference preserved`)
+    assert.equal(
+      shouldInvalidateViewportHistory(historyKey(initialScene), historyKey(session.state.view!.scene)),
+      false,
+      `heartbeat ${i + 1}: viewport history is not invalidated`,
+    )
+  }
+  assert.equal(transport.reads, 5, 'initial read + 4 heartbeat reads executed')
+  assert.equal(observedReads, 4, 'read observer semantics preserved on same-revision reads')
+  assert.equal(notifications, 0, 'zero spurious store notifications (including empty pump)')
+
+  // 2. Same-revision models & images summary update keeps view.scene identical while merging metadata.
+  transport.doc = {
+    ...structuredClone(transport.doc),
+    updated_at: '2026-12-04T03:00:15Z',
+    models: {
+      ccrv_model_1: {
+        content_id: 'ccnt_model_1',
+        content_revision_id: 'ccrv_model_1',
+        title: 'Chair',
+        asset_url: '/models/chair.glb',
+        faces: null,
+        rig: null,
+        trashed_at: null,
+      } as SceneDocument['models'][string],
+    },
+    images: {
+      ccrv_img_1: {
+        content_id: 'ccnt_img_1',
+        content_revision_id: 'ccrv_img_1',
+        title: 'Wood',
+        width: 1024,
+        height: 1024,
+        trashed_at: null,
+      } as SceneDocument['images'][string],
+    },
+  }
+  clock.advance(15_000)
+  session.invalidate()
+  await tick()
+  await tick()
+  assert.equal(notifications, 1, 'metadata update notifies once (empty pump adds no extra notify)')
+  assert.ok(session.state.base!.models.ccrv_model_1, 'same-revision model summary merged')
+  assert.ok(session.state.base!.images?.ccrv_img_1, 'same-revision image summary merged')
+  assert.equal(session.state.base!.updated_at, '2026-12-04T03:00:15Z', 'updated_at merged')
+  assert.equal(session.state.view, initialView, 'view reference stays identical when scene/title unchanged')
+  assert.equal(session.state.view!.scene, initialScene, 'view.scene reference stays identical when scene content unchanged')
+  assert.equal(
+    shouldInvalidateViewportHistory(historyKey(initialScene), historyKey(session.state.view!.scene)),
+    false,
+    'metadata-only refresh does not invalidate viewport history',
+  )
+
+  // 3. Same-revision authoritative scene correction updates view.scene and invalidates viewport history.
+  const corrected = structuredClone(transport.doc)
+  corrected.scene.objects[0].transform.position = [4, 0, 0]
+  transport.doc = corrected
+  clock.advance(15_000)
+  session.invalidate()
+  await tick()
+  await tick()
+  const correctedScene = session.state.view!.scene
+  assert.notEqual(correctedScene, initialScene, 'authoritative same-revision scene change replaces view.scene')
+  assert.equal(position(session, 1), 4)
+  assert.equal(
+    shouldInvalidateViewportHistory(historyKey(initialScene), historyKey(correctedScene)),
+    true,
+    'same-revision scene correction invalidates viewport history',
+  )
+
+  // 4. Newer revision updates view.scene and invalidates viewport history.
+  const rev4 = sceneDoc([box(1)], 4)
+  rev4.scene.objects[0].transform.position = [7, 0, 0]
+  transport.doc = rev4
+  clock.advance(15_000)
+  session.invalidate()
+  await tick()
+  await tick()
+  const rev4Scene = session.state.view!.scene
+  assert.notEqual(rev4Scene, correctedScene, 'newer revision replaces view.scene')
+  assert.equal(session.state.base!.revision, '4')
+  assert.equal(position(session, 1), 7)
+  assert.equal(
+    shouldInvalidateViewportHistory(historyKey(correctedScene), historyKey(rev4Scene)),
+    true,
+    'newer revision invalidates viewport history',
+  )
+
+  unsub()
+  unobserve()
+})
+
+test('same-revision heartbeat while an edit is in flight keeps view.scene identical and skips redundant notifications', async () => {
+  const { shouldInvalidateViewportHistory } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  const { transport, clock, session } = await started([box(1)])
+  const historyKey = (scene: object) => ({ cameraView: null, playing: false, timelineFrame: 0, scene })
+
+  // Start an edit and keep its command in flight (queue non-empty, state === 'sent').
+  session.edit([moveTo([id(1)], 5)], '移动')
+  assert.equal(session.state.queue.length, 1)
+  assert.equal(transport.sent.length, 1)
+  assert.equal(position(session, 1), 5)
+
+  const inflightBase = session.state.base!
+  const inflightView = session.state.view!
+  const inflightScene = inflightView.scene
+
+  let notifications = 0
+  const unsub = session.store.subscribe(() => { notifications++ })
+
+  // 1. Equal-revision unchanged heartbeat while edit is still in flight preserves view & emits 0 notifications.
+  clock.advance(15_000)
+  session.invalidate()
+  await tick()
+  await tick()
+  assert.equal(transport.reads, 2)
+  assert.equal(session.state.base, inflightBase)
+  assert.equal(session.state.view, inflightView)
+  assert.equal(session.state.view!.scene, inflightScene)
+  assert.equal(notifications, 0, 'no spurious store notification during in-flight heartbeat')
+  assert.equal(shouldInvalidateViewportHistory(historyKey(inflightScene), historyKey(session.state.view!.scene)), false)
+
+  // 2. Equal-revision metadata refresh while edit is still in flight updates base.models without recomputing view.
+  transport.doc = {
+    ...structuredClone(transport.doc),
+    updated_at: '2026-12-04T08:00:00Z',
+    models: {
+      ccrv_model_2: {
+        content_id: 'ccnt_model_2',
+        content_revision_id: 'ccrv_model_2',
+        title: 'Lamp',
+        asset_url: '/models/lamp.glb',
+        faces: null,
+        rig: null,
+        trashed_at: null,
+      } as SceneDocument['models'][string],
+    },
+  }
+  clock.advance(15_000)
+  session.invalidate()
+  await tick()
+  await tick()
+  assert.equal(notifications, 1, 'metadata refresh notifies once')
+  assert.ok(session.state.base!.models.ccrv_model_2, 'base.models updated while edit is in flight')
+  assert.equal(session.state.view, inflightView, 'view reference preserved when queue/scene/title unchanged')
+  assert.equal(session.state.view!.scene, inflightScene, 'view.scene reference preserved')
+  assert.equal(shouldInvalidateViewportHistory(historyKey(inflightScene), historyKey(session.state.view!.scene)), false)
+
+  // 3. Another local edit changes queue reference and recomputes view normally.
+  session.edit([moveTo([id(1)], 9)], '再移动')
+  assert.notEqual(session.state.view, inflightView)
+  assert.notEqual(session.state.view!.scene, inflightScene)
+  assert.equal(position(session, 1), 9)
+  assert.equal(shouldInvalidateViewportHistory(historyKey(inflightScene), historyKey(session.state.view!.scene)), true)
+
+  unsub()
+})

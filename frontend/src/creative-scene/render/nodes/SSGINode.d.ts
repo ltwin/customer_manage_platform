@@ -17,8 +17,11 @@ declare class SSGINode extends TempNode<"vec4"> {
     useLinearThickness: UniformNode<"bool", boolean>;
     backfaceLighting: UniformNode<"float", number>;
     useTemporalFiltering: boolean;
+    resolutionScale: number;
 
     constructor(beautyNode: Node, depthNode: Node, normalNode: Node, camera: PerspectiveCamera);
+
+    setSize(width: number, height: number): void;
 
     /** The fork's one texture: vec4(GI, AO). */
     getTextureNode(): TextureNode<"vec4">;

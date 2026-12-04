@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, AgXToneMapping, Color, DataTexture, DataUtils, Group, HalfFloatType, Layers, NoToneMapping, RepeatWrapping, Scene, SRGBColorSpace, UnsignedByteType, Vector2, Vector3, type Camera, type DirectionalLight, type Light, type LightShadow, type Mesh, type Object3D, type PerspectiveCamera, type SpotLight } from 'three'
-import { Fn, abs, dot, float, max, mix, mrt, normalView, pass, renderOutput, step, texture, uniform, uv, vec2, vec4 } from 'three/tsl'
+import { Fn, abs, context, dot, float, max, mix, mrt, normalView, pass, renderOutput, step, texture, uniform, uv, vec2, vec4 } from 'three/tsl'
 import { MeshBasicNodeMaterial, NodeMaterial, NodeUpdateType, PassNode, QuadMesh, RenderPipeline, RenderTarget, RendererUtils, TempNode, type Node, type NodeBuilder, type NodeFrame } from 'three/webgpu'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { smaa } from 'three/addons/tsl/display/SMAANode.js'
@@ -7,14 +7,16 @@ import { SimplexNoise } from 'three/addons/math/SimplexNoise.js'
 import type { DepthOfField } from '../cameraOptics.ts'
 import type { TSLNode } from '../materials/patterns.ts'
 import { depthOfField, type Dof } from './dof.ts'
-import { convergeFrames, PICTURE_AFTER_WARMUP, type Engine, type Quality } from './engines.ts'
-import { gpuTestHooks, pageYields, yieldToPage, type SceneGPU } from './gpu.ts'
+import { DEFAULT_EXPORT_REFLECT_MODE, exportWarmupFrames, PICTURE_AFTER_WARMUP, type Engine, type ExportReflectMode, type Quality } from './engines.ts'
+import { DeviceLostError, gpuTestHooks, pageYields, ShotTimeout, yieldToPage, type SceneGPU } from './gpu.ts'
+import { withExportJitter } from './jitter.ts'
 import { builds, drawBuilt } from './deferredBuild.ts'
 import { ao } from './nodes/GTAONode.js'
+import { DEFAULT_SHARPNESS, safeSharpen } from './nodes/SafeSharpenNode.js'
 import { GILightingPass } from './giSplit.ts'
 import { transparentContext, type PassContext } from './passContext.ts'
 import { installTransparentTransmission } from './transparentTransmission.ts'
-import { realtimeGI, type RealtimeGI } from './realtimeGI.ts'
+import { realtimeGI, textureOf, type RealtimeGI } from './realtimeGI.ts'
 import { aimStudio } from './studio.ts'
 import { cascadeSunShadow } from './sunShadow.ts'
 import { shadowTurning } from './lightModel/shadowFilter.ts'
@@ -94,6 +96,13 @@ export type Frame = {
    * laid over the full-resolution picture. An export works it out in full.
    */
   aoPixelRatio?: number
+  /**
+   * The pixel ratio heavy real-time GI screen-space effects (SSGI, SSR, probeLight, SSS)
+   * run at when lower than `pixelRatio` (Option B: 1× CSS on a 2× Retina viewport, while
+   * `prepass`, `lit`, `seen`, `aside`, `SharpTRAANode`, `DOF`, `AgX` and `SafeSharpenNode`
+   * stay at native DPR, and `VolumeNode` keeps its 0.5× CSS baseline). Exports default to `pixelRatio`.
+   */
+  effectPixelRatio?: number
   /** Blurs by this lens; null keeps the picture sharp. */
   dof: DepthOfField | null
   /** The long side of the camera's picture in device pixels, when it is not the whole frame. */
@@ -123,13 +132,53 @@ export type Frame = {
   /** Timeline playback in the viewport uses the last warmed probes. */
   playing?: boolean
   /**
-   * Averages this renderer's frames after the first convergeFrames, after
+   * Averages this renderer's frames after exportWarmupFrames, after
    * the depth of field and before tone mapping: an export's or render_view's
-   * frames (R2 design「累积与出图」). The viewport does not.
+   * frames (R2 design「累积与出图」, Q1 design「关键机制 1」). The viewport does not.
    */
   accumulate?: boolean
   /** Transparent sky/background pass (only used for transparent clay/lit exports and rendered viewport). */
   transparent?: boolean
+  /**
+   * One-shot discrete temporal history invalidation (camera ID switch, timeline seek,
+   * play/pause toggle, scene edit). Never set for continuous orbit or smooth playback.
+   */
+  invalidateHistory?: boolean
+}
+
+export type ViewportHistoryKey = {
+  cameraView: string | null
+  playing: boolean
+  timelineFrame: number
+  playbackTick?: number
+  scene: object
+  sourceScene?: object
+}
+
+/**
+ * Decides whether a viewport state transition requires one-shot temporal history invalidation
+ * (Q1 design「关键机制 3」): discrete camera ID cut, play/pause toggle, manual timeline seek or
+ * loop jump, or scene edit — NEVER continuous orbit or smooth playback advance (including
+ * multi-step playback catch-up signalled by `playbackTick`).
+ */
+export function shouldInvalidateViewportHistory(prev: ViewportHistoryKey | null, next: ViewportHistoryKey): boolean {
+  if (!prev) return false
+  if (prev.cameraView !== next.cameraView) return true
+  if (prev.playing !== next.playing) return true
+  const isPlaybackAdvance =
+    prev.playing &&
+    next.playing &&
+    (next.playbackTick !== undefined && prev.playbackTick !== undefined
+      ? next.playbackTick !== prev.playbackTick
+      : next.timelineFrame === prev.timelineFrame + 1)
+  if (prev.timelineFrame !== next.timelineFrame && !isPlaybackAdvance) return true
+  if (prev.sourceScene !== undefined && next.sourceScene !== undefined) {
+    if (prev.sourceScene !== next.sourceScene) return true
+    if (!isPlaybackAdvance && prev.scene !== next.scene) return true
+    return false
+  }
+  if (prev.scene !== next.scene) return !isPlaybackAdvance
+  return false
 }
 
 /**
@@ -422,10 +471,23 @@ export function mainLight(scene: Object3D): Shadowing | null {
  * workbench; the real-time GI's world-space layer, once ready (S1); its
  * probes, once warm (S2).
  */
-type Look = { wireframe: boolean; blur: boolean; transparent: boolean; gi: boolean; quality: Quality; accumulate: boolean; trace: TraceHandle | null; world: ProbeView | null }
+type Look = {
+  wireframe: boolean
+  blur: boolean
+  transparent: boolean
+  gi: boolean
+  quality: Quality
+  accumulate: boolean
+  exportReflectMode: ExportReflectMode
+  exportSharpen: number | null
+  trace: TraceHandle | null
+  world: ProbeView | null
+}
 
-const keyOf = ({ wireframe, blur, transparent, gi, quality, accumulate, trace, world }: Look) =>
-  wireframe ? 'wire' : `${gi ? `gi-${quality}${trace ? `+trace-${trace.key}` : ''}${world ? '+probes' : ''}` : 'shaded'}${blur ? '+dof' : ''}${transparent ? '+transparent' : ''}${accumulate ? '+acc' : ''}`
+const keyOf = ({ wireframe, blur, transparent, gi, quality, accumulate, exportReflectMode, exportSharpen, trace, world }: Look) =>
+  wireframe
+    ? 'wire'
+    : `${gi ? `gi-${quality}${trace ? `+trace-${trace.key}` : ''}${world ? '+probes' : ''}` : 'shaded'}${blur ? '+dof' : ''}${transparent ? '+transparent' : ''}${accumulate ? '+acc' : ''}${exportReflectMode !== DEFAULT_EXPORT_REFLECT_MODE ? `+ref-${exportReflectMode}` : ''}${exportSharpen !== null ? `+sharp-${exportSharpen}` : ''}`
 
 /** A picture's warm-up frames dispatched in one run, some 40 ms of the page's time (warm). */
 const WARM_CHUNK = 16
@@ -438,6 +500,23 @@ const WARM_CHUNK = 16
  */
 const keeps = (a: Look, b: Look) => b.gi && a.wireframe === b.wireframe && a.transparent === b.transparent && (!a.trace || a.trace.key === b.trace?.key) && (!a.world || b.world !== null)
 
+/**
+ * While the viewport has no built pipeline on screen yet (`built === null`), let the first
+ * compatible GI `next` pipeline finish compiling and break the black screen instead of discarding
+ * it mid-compile when `+trace` or `+probes` arrive; user mode/DOF/transparency toggles or trace
+ * invalidation still drop `next` immediately.
+ */
+export const shouldKeepFirstNext = (
+  built: Pick<Look, 'gi'> | null,
+  next: Pick<Look, 'gi' | 'blur' | 'wireframe' | 'transparent' | 'trace' | 'world'> | null,
+  target: Pick<Look, 'gi' | 'blur' | 'wireframe' | 'transparent' | 'trace' | 'world'>,
+): boolean =>
+  !built &&
+  next !== null &&
+  keeps(next as Look, target as Look) &&
+  next.gi === target.gi &&
+  next.blur === target.blur
+
 /** The pipeline's structure apart from what it draws with (keyOf without the layer's and probes' serials): its passes draw at the same depths. */
 const shapeOf = (look: Look) => `${look.gi}|${look.wireframe}|${look.transparent}|${look.quality}|${look.blur}|${look.accumulate}|${look.trace !== null}|${look.world !== null}`
 
@@ -449,14 +528,61 @@ const canvasSize = /*@__PURE__*/ new Vector2()
 let accumulateState: ReturnType<typeof RendererUtils.resetRendererState> | undefined
 
 /**
- * The running average of a picture's frames, in linear half float:
- * acc = mix(acc, frame, 1 / n), n the frames since the warm-up. The
- * warm-up frames are kept, not averaged: the temporal nodes' first frame is
- * far off in HDR (one frame of it brightened a 16-frame average by half, R2
- * tasks 5.1), and they settle within the viewport's convergeFrames. Two
- * targets in turn; the node is the latest average.
+ * Equal-weight running-average blend factor for zero-based sample index `k`:
+ * `1` on warmup (`k < 0`) and the first valid sample (`k === 0`, overwriting the buffer),
+ * and `1 / (k + 1)` for `k > 0`.
  */
-class AccumulateNode extends TempNode {
+export function accumulateWeight(sampleIndex: number): number {
+  return sampleIndex <= 0 ? 1 : 1 / (sampleIndex + 1)
+}
+
+/**
+ * Drives pre-capture frames before `g.capture()` draws the final (`frames`-th) frame.
+ * For `realtime_gi` accumulation (`trackExportGI`), continues drawing until `drawnExportCount()`
+ * reaches `frames - 1` so a mid-export `trace().fail(true)` pipeline fallback still delivers
+ * a full sample sequence (`k = frames - 1 - settleWarmup` on capture), bounded by `maxAttempts`
+ * (`frames * 2`) alongside `signal`, `isLost`, and `deadline`.
+ */
+export async function runExportPreCaptureFrames(opts: {
+  frames: number
+  trackExportGI: boolean
+  drawnExportCount: () => number
+  drawOne: () => void
+  settle: () => Promise<void>
+  isLost: () => boolean
+  signal?: AbortSignal
+  deadline?: number
+  onProgress?: (completed: number) => void
+  maxAttempts?: number
+}): Promise<number> {
+  const target = opts.frames - 1
+  if (target <= 0) return 0
+  const limit = opts.maxAttempts ?? opts.frames * 2
+  let attempts = 0
+  let completed = 0
+  while (completed < target && attempts < limit) {
+    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    attempts++
+    opts.drawOne()
+    await opts.settle()
+    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (opts.isLost()) throw new DeviceLostError()
+    if (opts.deadline !== undefined && performance.now() > opts.deadline) throw new ShotTimeout()
+    completed = opts.trackExportGI ? opts.drawnExportCount() : attempts
+    if (completed > 0 && (completed % 4 === 0 || completed === target)) opts.onProgress?.(Math.min(completed, target))
+  }
+  return attempts
+}
+
+/**
+ * The running equal-weight average of a picture's frames, in linear half float:
+ * for zero-based sample index `k` (shared with `withExportJitter` in GI export):
+ * - `k < 0`: warmup/settle frame (evaluates upstream input, overwritten cleanly at `k = 0`);
+ * - `k === 0`: exact overwrite (`weight = 1`, hard-selected so stale/uninitialized target data never blends in);
+ * - `k > 0`: `mix(previous, input, 1 / (k + 1))`.
+ * Two targets in turn; the node is the latest average.
+ */
+export class AccumulateNode extends TempNode {
   private readonly input: Node<'vec4'>
   private readonly warmup: number
   private targets: [RenderTarget, RenderTarget] = [new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false }), new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false })]
@@ -466,6 +592,9 @@ class AccumulateNode extends TempNode {
   private readonly material = new NodeMaterial()
   private readonly quad = new QuadMesh(this.material)
   private frames = 0
+  private externalSampleIndex: number | null = null
+  private _lastSampleIndex = -1
+  private _lastWeight = 1
 
   constructor(input: Node<'vec4'>, warmup: number) {
     super('vec4')
@@ -474,8 +603,36 @@ class AccumulateNode extends TempNode {
     this.updateBeforeType = NodeUpdateType.FRAME
   }
 
-  setup() {
-    this.material.fragmentNode = mix(this.previous.sample(uv()), this.input, this.weight)
+  /** Latches the zero-based sample index `k` shared with `withExportJitter` before `pipeline.render()`. */
+  setSampleIndex(k: number | null) {
+    this.externalSampleIndex = k
+  }
+
+  /** Resets frame counter and shared sample index for a fresh accumulation sequence. */
+  reset() {
+    this.frames = 0
+    this.externalSampleIndex = null
+    this._lastSampleIndex = -1
+    this._lastWeight = 1
+    this.weight.value = 1
+  }
+
+  get lastSampleIndex(): number {
+    return this._lastSampleIndex
+  }
+
+  get lastWeight(): number {
+    return this._lastWeight
+  }
+
+  setup(builder?: NodeBuilder) {
+    this.material.fog = false
+    const shared = (builder as unknown as { getSharedContext?: () => unknown } | undefined)?.getSharedContext?.()
+    if (shared) this.material.contextNode = context(shared as never)
+    const prev = this.previous.sample(uv()).toConst()
+    const curr = this.input.toConst()
+    const blended = mix(prev, curr, this.weight).toConst()
+    this.material.fragmentNode = this.weight.greaterThanEqual(1).select(curr, blended)
     this.material.needsUpdate = true
     return this.latest
   }
@@ -485,11 +642,16 @@ class AccumulateNode extends TempNode {
     const { width, height } = renderer.getDrawingBufferSize(accumulateSize)
     for (const t of this.targets) t.setSize(width, height)
     const [read, write] = this.targets
+    const k = this.externalSampleIndex !== null ? this.externalSampleIndex : this.frames - this.warmup
     this.frames++
-    this.weight.value = 1 / Math.max(1, this.frames - this.warmup)
+    this._lastSampleIndex = k
+    const w = accumulateWeight(k)
+    this._lastWeight = w
+    this.weight.value = w
     this.previous.value = read.texture
     // Made on the first call (three's own nodes keep theirs the same way).
     accumulateState = RendererUtils.resetRendererState(renderer, accumulateState as never)
+    renderer.setMRT(null)
     renderer.setRenderTarget(write)
     this.quad.render(renderer)
     RendererUtils.restoreRendererState(renderer, accumulateState)
@@ -628,6 +790,10 @@ type Built = {
   background: { value: Color }
   /** The real-time GI's graph, when this is one. */
   gi: RealtimeGI | null
+  /** Multi-frame accumulation node (exports / render_view), driven by shared zero-based sample index `k` in GI export. */
+  accumulate: AccumulateNode | null
+  /** Unjittered settle warmup frames skipped before equal-weight export SSAA begins (`0` or `2`). */
+  settleWarmup: number
   dispose(): void
 }
 
@@ -649,6 +815,9 @@ export class SceneRenderer {
   private height = -1
   private pixelRatio = -1
   private aoPixelRatio = -1
+  private effectPixelRatio = -1
+  /** Monotonic count of export/render_view frames actually rendered by this SceneRenderer (Q1 design「关键机制 1」). */
+  private drawnExportFrames = 0
   /**
    * The last compile's stand-in, kept until the next compile is done: three
    * frees a pipeline nothing draws with, and the meshes it stood in for take
@@ -767,7 +936,7 @@ export class SceneRenderer {
     )
   }
 
-  private build(look: Look): Built {
+  private build(look: Look, effectScale = 1): Built {
     const { wireframe, blur } = look
     const { scene, camera, gpu } = this
     const disposables: { dispose(): void }[] = []
@@ -780,6 +949,8 @@ export class SceneRenderer {
     let aoOn: { value: number } | null = null
     let dof: Dof | null = null
     let gi: RealtimeGI | null = null
+    let accumulateNode: AccumulateNode | null = null
+    const settleWarmup = look.gi && look.accumulate ? exportWarmupFrames('realtime_gi', look.exportReflectMode) : 0
     if (look.gi) {
       // The viewport's helpers, apart from the GI and laid over it (realtimeGI.ts aside); an export has none.
       let aside: PassNode | null = null
@@ -801,6 +972,9 @@ export class SceneRenderer {
           trace: look.trace && hitShading(look.trace.reflect, look.trace.tables, scene, look.world && { probes: look.world, fill: AMBIENT_FILL }),
           world: look.trace && look.world ? { probes: look.world, ambient: look.trace.tables.ambient, fill: AMBIENT_FILL, ao: gpuTestHooks.probeAO } : null,
           transparent: look.transparent,
+          accumulate: look.accumulate,
+          exportReflectMode: look.exportReflectMode,
+          effectScale,
         }),
       )
       passes = aside ? [...gi.passes, { node: aside, layers: layers(ASIDE_LAYER) }] : gi.passes
@@ -811,7 +985,10 @@ export class SceneRenderer {
         disposables.push(dof)
         picture = dof.output
       }
-      if (look.accumulate) picture = own(new AccumulateNode(picture, convergeFrames('realtime_gi'))) as unknown as Node<'vec4'>
+      if (look.accumulate) {
+        accumulateNode = own(new AccumulateNode(picture, settleWarmup))
+        picture = accumulateNode as unknown as Node<'vec4'>
+      }
     } else {
       const beautyLayers = look.transparent ? layers(0, ASIDE_LAYER) : layers(0, ASIDE_LAYER, SKY_LAYER)
       const beauty = own(
@@ -862,7 +1039,10 @@ export class SceneRenderer {
           picture = dof.output
         }
         // The soft shadows' turning kernels averaged, frame one on (scene-light-radius design「workbench 的出图累积」).
-        if (look.accumulate) picture = own(new AccumulateNode(picture, 0)) as unknown as Node<'vec4'>
+        if (look.accumulate) {
+          accumulateNode = own(new AccumulateNode(picture, 0))
+          picture = accumulateNode as unknown as Node<'vec4'>
+        }
       }
     }
     // The night look before the tone mapping (Epic revision v5): at 0 the picture is as it was. Wireframe's lines keep their colours.
@@ -873,7 +1053,14 @@ export class SceneRenderer {
     // lines and colours stay exactly what they were.
     let output = vec4Of(renderOutput(picture, wireframe ? ACESFilmicToneMapping : AgXToneMapping, SRGBColorSpace))
     if (wireframe) output = vec4(output.rgb.add(vec4Of(renderOutput(vec4(background, 1), NoToneMapping, SRGBColorSpace)).rgb.mul(output.a.oneMinus())), 1)
-    // The real-time GI is antialiased by its TRAA.
+    // Premultiplied-safe, div-by-zero-safe gentle RCAS on real-time GI after AgX and before OVERLAY_LAYER Gizmo
+    // (Q1 design「关键机制 4」). Explicitly owns both its input RTT and node for clean disposal.
+    const sharpenStops = look.gi ? (this.viewport ? DEFAULT_SHARPNESS : look.exportSharpen) : null
+    if (sharpenStops !== null) {
+      const sharpenInput = own(textureOf(output))
+      output = vec4Of(own(safeSharpen(sharpenInput, sharpenStops, true, look.transparent)))
+    }
+    // The real-time GI is antialiased by its SharpTRAA (viewport) or SSAA accumulation (export).
     if (msaa === 0 && !gi) {
       const aa = own(smaa(output))
       if (look.transparent) installTransparentSMAA(aa as unknown as SmaaInternals)
@@ -905,6 +1092,8 @@ export class SceneRenderer {
       nightLook,
       background,
       gi,
+      accumulate: accumulateNode,
+      settleWarmup,
       dispose() {
         pipeline.dispose()
         for (const d of disposables) d.dispose()
@@ -940,6 +1129,11 @@ export class SceneRenderer {
   /** What the last render() drew (e2e performance checks, P2's statistics overlay). */
   get lastFrame(): FrameStats {
     return this.stats
+  }
+
+  /** Valid frames drawn by the current export GI accumulation pipeline (resets to 0 on pipeline fallback rebuild). */
+  get drawnExportCount(): number {
+    return this.drawnExportFrames
   }
 
   /**
@@ -1051,14 +1245,23 @@ export class SceneRenderer {
     const perspective = (camera as PerspectiveCamera).isPerspectiveCamera === true
     const dof = !wireframe && perspective ? frame.dof : null
     const gi = frame.engine === 'realtime_gi' && !wireframe && perspective
+    const quality = frame.quality ?? 'interactive'
+    const accumulate = !wireframe && frame.accumulate === true
+    const exportReflectMode =
+      !this.viewport && gi && quality === 'final' && accumulate
+        ? (gpuTestHooks.exportReflectMode ?? DEFAULT_EXPORT_REFLECT_MODE)
+        : DEFAULT_EXPORT_REFLECT_MODE
+    const exportSharpen = !this.viewport && gi ? gpuTestHooks.exportSharpen : null
     const look: Look = {
       wireframe,
       blur: dof !== null,
       transparent: !wireframe && frame.transparent === true,
       gi,
-      quality: frame.quality ?? 'interactive',
+      quality,
       // The real-time GI's frames, or the workbench's soft shadows' (host/render.ts).
-      accumulate: !wireframe && frame.accumulate === true,
+      accumulate,
+      exportReflectMode,
+      exportSharpen,
       // As last frame's sync left it: becoming ready asks for the frame that draws with it (base.ts).
       trace: gi ? this.trace().handle() : null,
       world: null,
@@ -1085,6 +1288,7 @@ export class SceneRenderer {
     if (this.built?.key !== key) {
       this.built?.dispose()
       this.built = this.build(look)
+      this.drawnExportFrames = 0
       this.width = -1
     }
     const built = this.built
@@ -1105,6 +1309,10 @@ export class SceneRenderer {
     const { look, probes, dof } = this.lookOf(camera, frame)
     this.tracing?.setPaused(Boolean(frame.playing))
     const { wireframe, gi } = look
+    const ratio = frame.pixelRatio ?? 1
+    const aoRatio = Math.min(frame.aoPixelRatio ?? ratio, ratio)
+    const effectRatio = Math.min(frame.effectPixelRatio ?? ratio, ratio)
+    const effectScale = effectRatio / ratio
     const key = keyOf(look)
     if (this.built?.key === key) {
       this.dropNext()
@@ -1112,24 +1320,38 @@ export class SceneRenderer {
       // The pipeline shown so far keeps drawing, or none is yet, while the next one's shaders build in the
       // background (scene-gi-stalls): the reflections' alone held the page 0.3 s as the layer or the probes came on,
       // the scene's lit materials and the GI's nodes some 0.2 s twice as the rendered view opened.
-      if (this.next?.key !== key) {
+      if (this.next?.key !== key && !shouldKeepFirstNext(this.built?.look ?? null, this.next?.look ?? null, look)) {
         this.dropNext()
-        this.next = this.build(look)
+        this.next = this.build(look, effectScale)
       }
     } else {
       this.dropNext()
       this.built?.dispose()
-      this.built = this.build(look)
+      this.built = this.build(look, effectScale)
+      this.drawnExportFrames = 0
       this.width = -1
     }
     const built = this.built
     const next = this.next
-    const ratio = frame.pixelRatio ?? 1
-    const aoRatio = Math.min(frame.aoPixelRatio ?? ratio, ratio)
+    const prevPhysW = Math.round(this.width * this.pixelRatio)
+    const prevPhysH = Math.round(this.height * this.pixelRatio)
+    const physW = Math.max(1, Math.round(frame.width * ratio))
+    const physH = Math.max(1, Math.round(frame.height * ratio))
+    const resized =
+      this.width > 0 &&
+      (physW !== prevPhysW || physH !== prevPhysH || effectRatio !== this.effectPixelRatio)
     // R3F sets the renderer's pixel ratio on resizes of its own: it is checked as well as remembered.
-    if (ratio !== this.pixelRatio || renderer.getPixelRatio() !== ratio || aoRatio !== this.aoPixelRatio || frame.width !== this.width || frame.height !== this.height) {
+    if (
+      ratio !== this.pixelRatio ||
+      renderer.getPixelRatio() !== ratio ||
+      aoRatio !== this.aoPixelRatio ||
+      effectRatio !== this.effectPixelRatio ||
+      frame.width !== this.width ||
+      frame.height !== this.height
+    ) {
       this.pixelRatio = ratio
       this.aoPixelRatio = aoRatio
+      this.effectPixelRatio = effectRatio
       this.width = frame.width
       this.height = frame.height
       // The canvas's size only when it changes: set at all, even to the same, it is blank till drawn again (WebGPU),
@@ -1140,12 +1362,19 @@ export class SceneRenderer {
         renderer.setSize(frame.width, frame.height, false)
       }
       if (built?.ao) built.ao.resolutionScale = aoRatio / ratio
-      built?.dof?.setSize(Math.round(frame.width * ratio), Math.round(frame.height * ratio))
+      built?.gi?.setEffectScale(effectScale)
+      built?.dof?.setSize(physW, physH)
     }
     if (next) {
-      // Its own size every frame: the shown pipeline's is set above on a change alone.
+      // Synchronize the live next pipeline alongside built on every tick/resize.
       if (next.ao) next.ao.resolutionScale = aoRatio / ratio
-      next.dof?.setSize(Math.round(frame.width * ratio), Math.round(frame.height * ratio))
+      next.gi?.setEffectScale(effectScale)
+      next.dof?.setSize(physW, physH)
+    }
+    if (resized || frame.invalidateHistory === true) {
+      // Discrete history invalidation & resize synchronize across BOTH live built and next pipelines.
+      built?.gi?.resetHistory()
+      next?.gi?.resetHistory()
     }
     const bg = this.scene.background
     for (const b of [built, next]) {
@@ -1222,7 +1451,22 @@ export class SceneRenderer {
           }
           if (!whole && built) {
             turning(built)
-            built.pipeline.render()
+            const exportGI = !this.viewport && built.look.gi && built.look.quality === 'final' && built.look.accumulate
+            if (exportGI) {
+              // Latch zero-based sample index k ONCE synchronously so Halton64 jitter and
+              // AccumulateNode equal weights 1/(k+1) stay locked from cold frame 0 through final capture.
+              const k = this.drawnExportFrames - built.settleWarmup
+              built.accumulate?.setSampleIndex(k)
+              const drawingSize = renderer.getDrawingBufferSize(canvasSize)
+              const jitterW = drawingSize.width > 0 ? drawingSize.width : physW
+              const jitterH = drawingSize.height > 0 ? drawingSize.height : physH
+              withExportJitter(camera as PerspectiveCamera, jitterW, jitterH, k, () => {
+                built.pipeline.render()
+              })
+              this.drawnExportFrames++
+            } else {
+              built.pipeline.render()
+            }
           }
         },
         started,

@@ -1,0 +1,915 @@
+{
+  "environment": {
+    "sky": {
+      "kind": "color",
+      "color": "#14161a"
+    },
+    "ambient": {
+      "color": "#ffffff",
+      "intensity": 0.02
+    },
+    "fog": null
+  },
+  "render": {
+    "mode": "lit",
+    "exposure_ev": 0,
+    "engine": "workbench",
+    "resolution": "2k"
+  },
+  "objects": [
+    {
+      "id": "sobj_ground",
+      "kind": "primitive",
+      "name": "地面",
+      "parent_id": null,
+      "order": 0,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": true,
+      "primitive": {
+        "builtin": "ground@1",
+        "params": {
+          "size": 40
+        }
+      }
+    },
+    {
+      "id": "sobj_deck00000000000000000",
+      "kind": "primitive",
+      "name": "studio_deck",
+      "parent_id": null,
+      "order": 1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          -1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 5.5,
+          "height": 0.04,
+          "depth": 6
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#a8aab0",
+            "roughness": 0.65,
+            "metalness": 0.05
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_drum00000000000000000",
+      "kind": "primitive",
+      "name": "curved_drum",
+      "parent_id": null,
+      "order": 2,
+      "transform": {
+        "position": [
+          -0.54,
+          0.04,
+          -0.45
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.4,
+          "radius_bottom": 0.4,
+          "height": 0.88,
+          "radial_segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#c4c6cc",
+            "roughness": 0.5,
+            "metalness": 0.1
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_drumcap00000000000000",
+      "kind": "primitive",
+      "name": "drum_chamfer_collar",
+      "parent_id": null,
+      "order": 3,
+      "transform": {
+        "position": [
+          -0.54,
+          0.92,
+          -0.45
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.3,
+          "radius_bottom": 0.4,
+          "height": 0.12,
+          "radial_segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#b8bcc4",
+            "roughness": 0.38,
+            "metalness": 0.25
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_drumhub00000000000000",
+      "kind": "primitive",
+      "name": "drum_hub",
+      "parent_id": null,
+      "order": 4,
+      "transform": {
+        "position": [
+          -0.54,
+          1.04,
+          -0.45
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.2,
+          "radius_bottom": 0.2,
+          "height": 0.14,
+          "radial_segments": 48
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#989ca6",
+            "roughness": 0.25,
+            "metalness": 0.75
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_housing00000000000000",
+      "kind": "primitive",
+      "name": "chamfer_housing",
+      "parent_id": null,
+      "order": 5,
+      "transform": {
+        "position": [
+          0.38,
+          0.04,
+          -0.42
+        ],
+        "rotation": [
+          0.051761,
+          0.147607,
+          -0.007736,
+          0.98766
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.68,
+          "height": 0.54,
+          "depth": 0.64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#c4c6cc",
+            "roughness": 0.52,
+            "metalness": 0.08
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_bevel0000000000000000",
+      "kind": "primitive",
+      "name": "chamfer_bevel",
+      "parent_id": null,
+      "order": 6,
+      "transform": {
+        "position": [
+          0.4653,
+          0.4765,
+          -0.1409
+        ],
+        "rotation": [
+          0.425782,
+          0.133411,
+          -0.063634,
+          0.892671
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.66,
+          "height": 0.1,
+          "depth": 0.1
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#ccd0d8",
+            "roughness": 0.32,
+            "metalness": 0.3
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_dome00000000000000000",
+      "kind": "primitive",
+      "name": "smooth_dome",
+      "parent_id": null,
+      "order": 7,
+      "transform": {
+        "position": [
+          0.4,
+          0.58,
+          -0.44
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "sphere@1",
+        "params": {
+          "radius": 0.25,
+          "segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#c6c8ce",
+            "roughness": 0.42,
+            "metalness": 0.15
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_contactpad00000000000",
+      "kind": "primitive",
+      "name": "contact_receiver_pad",
+      "parent_id": null,
+      "order": 8,
+      "transform": {
+        "position": [
+          0.16,
+          0.04,
+          0.42
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.88,
+          "height": 0.02,
+          "depth": 0.58
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#c6c8cc",
+            "roughness": 0.65,
+            "metalness": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_gapbar000000000000000",
+      "kind": "primitive",
+      "name": "small_gap_bar",
+      "parent_id": null,
+      "order": 9,
+      "transform": {
+        "position": [
+          0.16,
+          0.084,
+          0.4
+        ],
+        "rotation": [
+          0,
+          0.069756,
+          0,
+          0.997564
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.44,
+          "height": 0.045,
+          "depth": 0.075
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#585c66",
+            "roughness": 0.35,
+            "metalness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_shiml0000000000000000",
+      "kind": "primitive",
+      "name": "gap_shim_left",
+      "parent_id": null,
+      "order": 10,
+      "transform": {
+        "position": [
+          -0.04,
+          0.06,
+          0.428
+        ],
+        "rotation": [
+          0,
+          0.069756,
+          0,
+          0.997564
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.024,
+          "height": 0.024,
+          "depth": 0.05
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#585c66",
+            "roughness": 0.4,
+            "metalness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_shimr0000000000000000",
+      "kind": "primitive",
+      "name": "gap_shim_right",
+      "parent_id": null,
+      "order": 11,
+      "transform": {
+        "position": [
+          0.36,
+          0.06,
+          0.372
+        ],
+        "rotation": [
+          0,
+          0.069756,
+          0,
+          0.997564
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.024,
+          "height": 0.024,
+          "depth": 0.05
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#585c66",
+            "roughness": 0.4,
+            "metalness": 0.55
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_flushlug0000000000000",
+      "kind": "primitive",
+      "name": "flush_contact_lug",
+      "parent_id": null,
+      "order": 12,
+      "transform": {
+        "position": [
+          -0.18,
+          0.06,
+          0.48
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.14,
+          "height": 0.09,
+          "depth": 0.11
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#6c707a",
+            "roughness": 0.42,
+            "metalness": 0.45
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_thinslab0000000000000",
+      "kind": "primitive",
+      "name": "thin_double_sided_slab",
+      "parent_id": null,
+      "order": 13,
+      "transform": {
+        "position": [
+          1.1,
+          0.04,
+          -0.58
+        ],
+        "rotation": [
+          0,
+          -0.292372,
+          0,
+          0.956305
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.64,
+          "height": 0.74,
+          "depth": 0.016
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#c4c7ce",
+            "roughness": 0.52,
+            "metalness": 0.15
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_farwall00000000000000",
+      "kind": "primitive",
+      "name": "far_receiver_wall",
+      "parent_id": null,
+      "order": 14,
+      "transform": {
+        "position": [
+          0.1,
+          0.04,
+          -2.55
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 5,
+          "height": 2.2,
+          "depth": 0.08
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#aeb1b8",
+            "roughness": 0.7,
+            "metalness": 0.05
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_farcol000000000000000",
+      "kind": "primitive",
+      "name": "far_curved_column",
+      "parent_id": null,
+      "order": 15,
+      "transform": {
+        "position": [
+          0.02,
+          0.04,
+          -2.1
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.28,
+          "radius_bottom": 0.28,
+          "height": 1.35,
+          "radial_segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#c2c4ca",
+            "roughness": 0.5,
+            "metalness": 0.1
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_farfin000000000000000",
+      "kind": "primitive",
+      "name": "far_occluder_fin",
+      "parent_id": null,
+      "order": 16,
+      "transform": {
+        "position": [
+          -0.68,
+          0.52,
+          -2.4
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.42,
+          "height": 0.2,
+          "depth": 0.02
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#6e727c",
+            "roughness": 0.45,
+            "metalness": 0.3
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_rectkey00000000000000",
+      "kind": "light",
+      "name": "rect_area_key",
+      "parent_id": null,
+      "order": 20,
+      "transform": {
+        "position": [
+          -2.25,
+          0.68,
+          0.72
+        ],
+        "rotation": [
+          -0.050545,
+          -0.529057,
+          -0.031591,
+          0.846491
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "light": {
+        "type": "area",
+        "color": "#fff8f0",
+        "intensity": 32,
+        "cast_shadow": true,
+        "shape": "rectangle",
+        "width": 1.15,
+        "height": 0.8
+      }
+    },
+    {
+      "id": "sobj_ellipserim00000000000",
+      "kind": "light",
+      "name": "ellipse_area_rim",
+      "parent_id": null,
+      "order": 21,
+      "transform": {
+        "position": [
+          2.35,
+          1.35,
+          -1.25
+        ],
+        "rotation": [
+          -0.16069,
+          0.662265,
+          0.148503,
+          0.71661
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "light": {
+        "type": "area",
+        "color": "#cfe0ff",
+        "intensity": 11,
+        "cast_shadow": true,
+        "shape": "ellipse",
+        "width": 0.85,
+        "height": 0.5
+      }
+    },
+    {
+      "id": "sobj_spherelamp00000000000",
+      "kind": "light",
+      "name": "sphere_fill_light",
+      "parent_id": null,
+      "order": 22,
+      "transform": {
+        "position": [
+          2.05,
+          1.15,
+          -0.25
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "light": {
+        "type": "point",
+        "color": "#ffe4c4",
+        "intensity": 7,
+        "cast_shadow": true,
+        "distance": 0,
+        "decay": 2,
+        "radius_m": 0.18
+      }
+    },
+    {
+      "id": "sobj_shot00000000000000000",
+      "kind": "camera",
+      "name": "shot",
+      "parent_id": null,
+      "order": 40,
+      "transform": {
+        "position": [
+          0.22,
+          0.96,
+          2.58
+        ],
+        "rotation": [
+          -0.099112,
+          0.016689,
+          0.001662,
+          0.994935
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "camera": {
+        "focal_mm": 42
+      }
+    }
+  ]
+}
