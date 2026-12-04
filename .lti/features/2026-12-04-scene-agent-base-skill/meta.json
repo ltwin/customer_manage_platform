@@ -1,0 +1,98 @@
+{
+  "uid": "636b2d47-1734-4059-a4e3-69106e330418",
+  "revision": 3,
+  "id": "scene-agent-base-skill",
+  "title": "通用基础 3D 场景 Skill（渐进式加载且与专项 Skill 共存）",
+  "kind": "feature",
+  "assurance": "governed",
+  "state": "in-progress",
+  "createdAt": "2026-12-04T09:35:53.059Z",
+  "updatedAt": "2026-12-04T10:54:24.082Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-04T10:53:28.162Z",
+      "contentHash": "6bc10b663611dccd"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-04T10:53:28.162Z",
+      "contentHash": "0c1fe6a1d330ccdc",
+      "deltaHash": "6ee1ee3bac3934ac"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "baseline": {
+    "commit": "4402d1f71206f4101218f7b604b3e058429d614a",
+    "at": "2026-12-04T10:54:23.917Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "cf54a9ef778ae6a0900a9efe025ead3d442bfc50729dc602437e2c9cbb6a4a76"
+    },
+    "preExisting": [
+      ".lti/features/2026-10-21-creative-mcp-server/contracts.md",
+      ".lti/features/2026-10-21-creative-mcp-server/design.md",
+      ".lti/features/2026-10-21-creative-mcp-server/features/2026-10-23-mcp-write-generate/design.md",
+      ".lti/features/2026-10-21-creative-mcp-server/features/2026-10-23-mcp-write-generate/proposal.md",
+      ".lti/features/2026-10-21-creative-mcp-server/proposal.md",
+      ".lti/features/2026-10-21-creative-mcp-server/roadmap.md",
+      ".lti/features/2026-11-11-lens-style-presets/discovery/brainstorm.md",
+      ".lti/features/2026-11-11-lens-style-presets/meta.json",
+      ".lti/features/2026-11-17-scene-particle-system/contracts.md",
+      ".lti/features/2026-11-17-scene-particle-system/design.md",
+      ".lti/features/2026-11-17-scene-particle-system/discovery/brainstorm.md",
+      ".lti/features/2026-11-17-scene-particle-system/discovery/research/simulation-and-timeline-evolution.md",
+      ".lti/features/2026-11-17-scene-particle-system/meta.json",
+      ".lti/features/2026-11-17-scene-particle-system/proposal.md",
+      ".lti/features/2026-11-17-scene-particle-system/roadmap.md",
+      ".lti/features/2026-11-27-prop-equipment-cards/discovery/brainstorm.md",
+      ".lti/features/2026-11-27-prop-equipment-cards/meta.json",
+      ".lti/features/2026-11-27-visual-style-system/discovery/brainstorm.md",
+      ".lti/features/2026-11-27-visual-style-system/meta.json",
+      ".lti/features/2026-12-01-platform-infrastructure/discovery/brainstorm.md",
+      ".lti/features/2026-12-01-platform-infrastructure/meta.json",
+      ".lti/features/2026-12-04-runninghub-minimax-h3-video/contracts.md",
+      ".lti/features/2026-12-04-runninghub-minimax-h3-video/design.md",
+      ".lti/features/2026-12-04-runninghub-minimax-h3-video/meta.json",
+      ".lti/features/2026-12-04-runninghub-minimax-h3-video/proposal.md",
+      ".lti/features/2026-12-04-runninghub-minimax-h3-video/specs.md",
+      ".lti/features/2026-12-04-scene-agent-base-skill/contracts.md",
+      ".lti/features/2026-12-04-scene-agent-base-skill/design.md",
+      ".lti/features/2026-12-04-scene-agent-base-skill/discovery/brainstorm.md",
+      ".lti/features/2026-12-04-scene-agent-base-skill/meta.json",
+      ".lti/features/2026-12-04-scene-agent-base-skill/proposal.md",
+      ".lti/features/2026-12-04-scene-agent-base-skill/specs.md",
+      ".lti/features/2026-12-04-scene-agent-base-skill/tasks.md",
+      ".lti/features/2026-12-04-scene-exposure-dynamic-range/contracts.md",
+      ".lti/features/2026-12-04-scene-exposure-dynamic-range/design.md",
+      ".lti/features/2026-12-04-scene-exposure-dynamic-range/meta.json",
+      ".lti/features/2026-12-04-scene-exposure-dynamic-range/proposal.md",
+      ".lti/features/2026-12-04-scene-exposure-dynamic-range/specs.md",
+      ".lti/features/2026-12-04-scene-procedural-world/discovery/brainstorm.md",
+      ".lti/features/2026-12-04-scene-procedural-world/meta.json",
+      ".lti/features/2026-12-04-scene-simulation-system/contracts.md",
+      ".lti/features/2026-12-04-scene-simulation-system/design.md",
+      ".lti/features/2026-12-04-scene-simulation-system/discovery/research/threejs-particle-fluids-eval.md",
+      ".lti/features/2026-12-04-scene-simulation-system/features/2026-12-04-scene-sim-cache-rigidbody/design.md",
+      ".lti/features/2026-12-04-scene-simulation-system/features/2026-12-04-scene-sim-cache-rigidbody/meta.json",
+      ".lti/features/2026-12-04-scene-simulation-system/features/2026-12-04-scene-sim-cache-rigidbody/proposal.md",
+      ".lti/features/2026-12-04-scene-simulation-system/features/2026-12-04-scene-sim-cache-rigidbody/specs.md",
+      ".lti/features/2026-12-04-scene-simulation-system/meta.json",
+      ".lti/features/2026-12-04-scene-simulation-system/proposal.md",
+      ".lti/features/2026-12-04-scene-simulation-system/roadmap.md",
+      ".lti/snapshots/cf54a9ef778ae6a0900a9efe025ead3d442bfc50729dc602437e2c9cbb6a4a76.json",
+      "docs/research/creative-agent-deadlock-audit.md"
+    ]
+  },
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "develop"
+}
