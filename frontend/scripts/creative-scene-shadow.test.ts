@@ -185,3 +185,146 @@ test("a merged model's cascades are fitted to its parts' boxes, value for value"
   // One box over the slot (the geometry without its pieces) fits otherwise.
   assert.notDeepEqual(fitted([{ ...merged[0], geometry: merged[0].geometry.clone() }]), expected)
 })
+
+// --- cubePCSS grazing-angle slope-scaled compare margin (Q1 Task 3.2) ------------
+
+import { MeshStandardNodeMaterial, WebGPURenderer, type NodeMaterial } from 'three/webgpu'
+import { SceneAreaLight, SceneSphereLight, SceneSpotLight, SceneSunLight, type SizedLight } from '../src/creative-scene/render/lightModel/lights.ts'
+import { installLightModel } from '../src/creative-scene/render/lightModel/nodes.ts'
+import { attachSoftShadow, CUBE_EPS_FLOOR, CUBE_EPS_TEXELS, CUBE_MAX_SLOPE, CUBE_SLOPE_WEIGHT, cubeCompareMargin } from '../src/creative-scene/render/lightModel/shadowFilter.ts'
+
+function compileShadowFragment(light: SizedLight | SceneAreaLight, { forceWebGL = false, final = false } = {}): string {
+  const renderer = new WebGPURenderer({ forceWebGL, canvas: { style: {} } as never })
+  Object.assign(renderer, { hasFeature: () => false, hasCompatibility: () => false })
+  renderer.shadowMap.enabled = true
+  if (forceWebGL) {
+    const backend = renderer.backend as unknown as {
+      renderer: unknown
+      parameters: { maxSamples: number }
+      extensions: { has(name: string): boolean; get(name: string): unknown }
+    }
+    backend.renderer = renderer
+    backend.parameters = { maxSamples: 0 }
+    backend.extensions = { has: () => true, get: () => ({}) }
+  }
+  installLightModel(renderer)
+  light.castShadow = true
+  light.shadow.mapSize.set(1024, 1024)
+  attachSoftShadow(light, final)
+  const scene = new Scene()
+  scene.add(light)
+  if ('target' in light && light.target) scene.add(light.target)
+  const mesh = new Mesh(new BoxGeometry(), new MeshStandardNodeMaterial({ color: 0xc4c6cc, roughness: 0.5 }))
+  mesh.receiveShadow = true
+  scene.add(mesh)
+  scene.updateMatrixWorld(true)
+  const camera = new PerspectiveCamera(45, 1.5, 0.1, 100)
+  camera.position.set(0, 1, 3)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld(true)
+  const lightsNode = renderer.lighting.getNode(scene)
+  lightsNode.setLights([light])
+  const builder = (
+    renderer.backend as unknown as {
+      createNodeBuilder(
+        o: Mesh,
+        r: WebGPURenderer,
+      ): {
+        scene: Scene
+        camera: PerspectiveCamera
+        material: NodeMaterial
+        lightsNode: unknown
+        build(): void
+        fragmentShader: string
+      }
+    }
+  ).createNodeBuilder(mesh, renderer)
+  builder.scene = scene
+  builder.camera = camera
+  builder.material = mesh.material as NodeMaterial
+  builder.lightsNode = lightsNode
+  builder.build()
+  return builder.fragmentShader
+}
+
+test('cubeCompareMargin matches prior fixed margin at normal incidence, grows monotonically at grazing angles, and stays finite and bounded', () => {
+  const mapSize = 1024
+  const texel = 2 / mapSize
+  // Normal incidence (cosTheta = ±1 -> tanTheta = 0) is bit-for-bit identical to pre-Q1 fixed eps.
+  for (const dR of [0.5, 2.4, 10]) {
+    const prior = dR * texel * CUBE_EPS_TEXELS + CUBE_EPS_FLOOR
+    assert.equal(cubeCompareMargin(dR, mapSize, 1), prior, `dR=${dR} cos=+1`)
+    assert.equal(cubeCompareMargin(dR, mapSize, -1), prior, `dR=${dR} cos=-1`)
+  }
+  // Strictly monotonic with incidence angle up to CUBE_MAX_SLOPE, finite even at exact 90° or >1 rounding.
+  const anglesDeg = [0, 30, 60, 75, 80, 83.5]
+  const margins = anglesDeg.map((deg) => cubeCompareMargin(2.4, mapSize, Math.cos((deg * Math.PI) / 180)))
+  for (let i = 1; i < margins.length; i++) assert.ok(margins[i] > margins[i - 1], `angle ${anglesDeg[i]}° > ${anglesDeg[i - 1]}°`)
+  for (const edgeCos of [0, 1e-9, -1e-9, 1 + 1e-6, -1 - 1e-6]) {
+    const m = cubeCompareMargin(2.4, mapSize, edgeCos)
+    assert.ok(Number.isFinite(m) && m > 0, `finite margin at cos=${edgeCos}: ${m}`)
+  }
+  // Capped at CUBE_MAX_SLOPE: at dR = 10 m, never inflates toward mapPCSS's MAX_SLOPE = 20 (~0.62 m).
+  const capAt10m = cubeCompareMargin(10, mapSize, 0)
+  const expectedCap10m = 10 * texel * CUBE_EPS_TEXELS * (1 + CUBE_MAX_SLOPE * CUBE_SLOPE_WEIGHT) + CUBE_EPS_FLOOR
+  assert.ok(Math.abs(capAt10m - expectedCap10m) < 1e-12)
+  assert.ok(capAt10m < 0.25, `10 m grazing cap stays far below mapPCSS 0.62 m bloat: ${capAt10m}`)
+
+  // Dual-ROI physical sanity bounds matching hard-surface-closeup & area-studio geometry:
+  // 1) Grazing 83.5° at dR=2.4m covers worst-case nearest-texel radial quantization shift (√2/2 * dR * texel * tan θ).
+  const theta835 = (83.5 * Math.PI) / 180
+  const quantErr835 = Math.SQRT1_2 * 2.4 * texel * Math.tan(theta835)
+  assert.ok(cubeCompareMargin(2.4, mapSize, Math.cos(theta835)) > quantErr835, 'clears 83.5° nearest-texel quantization')
+  // 2) Small-gap 2.4 cm contact at dR=2.51m, θ=75.7° stays well below the 0.024 / cos(75.7°) ≈ 0.097 m radial blocker separation.
+  const cos757 = Math.cos((75.7 * Math.PI) / 180)
+  const gapRadialSep = 0.024 / cos757
+  assert.ok(cubeCompareMargin(2.51, mapSize, cos757) < gapRadialSep * 0.5, 'preserves 2.4 cm grazing contact shadow')
+  // 3) area-studio board_005_contact (5 cm gap, dR=5.55m, θ=10.9°) stays well below 5 cm.
+  assert.ok(cubeCompareMargin(5.55, mapSize, Math.cos((10.9 * Math.PI) / 180)) < 0.035, 'preserves 5 cm wall contact shadow')
+})
+
+test('cubePCSS compiles cleanly in both WGSL and GLSL ES 3.00 for rect area, ellipse area, and sized sphere lights', () => {
+  const makeLights = (): Array<[string, () => SizedLight | SceneAreaLight, boolean]> => [
+    ['rect area (viewport)', () => Object.assign(new SceneAreaLight(0xffffff, 20, 1.15, 0.8), { shape: 'rectangle' as const }), false],
+    ['rect area (final)', () => Object.assign(new SceneAreaLight(0xffffff, 20, 1.15, 0.8), { shape: 'rectangle' as const }), true],
+    ['ellipse area (viewport)', () => Object.assign(new SceneAreaLight(0xffffff, 15, 0.85, 0.5), { shape: 'ellipse' as const }), false],
+    ['sphere light (r=0.18)', () => Object.assign(new SceneSphereLight(0xffffff, 10), { size: 0.18 }), false],
+  ]
+  const capPattern = new RegExp(`\\b${CUBE_MAX_SLOPE}\\.0\\b`)
+  const weightPattern = new RegExp(`\\b${CUBE_SLOPE_WEIGHT}\\b`)
+
+  for (const [label, make, final] of makeLights()) {
+    const wgsl = compileShadowFragment(make(), { forceWebGL: false, final })
+    assert.match(wgsl, /sqrt\(\s*max\(/, `${label} WGSL: non-negative sqrt guard for sin(theta)`)
+    assert.match(wgsl, /max\([^;\n]*0\.0001|max\([^;\n]*1e-4/, `${label} WGSL: div-by-zero guard on cos(theta)`)
+    assert.match(wgsl, capPattern, `${label} WGSL: CUBE_MAX_SLOPE cap present`)
+    assert.match(wgsl, weightPattern, `${label} WGSL: CUBE_SLOPE_WEIGHT present`)
+    assert.match(wgsl, /textureSampleLevel\([^;\n]*0u\s*\)/, `${label} WGSL: explicit integer 0u cube depth read`)
+
+    const glsl = compileShadowFragment(make(), { forceWebGL: true, final })
+    assert.match(glsl, /sqrt\(\s*max\(/, `${label} GLSL: non-negative sqrt guard for sin(theta)`)
+    assert.match(glsl, /max\([^;\n]*0\.0001|max\([^;\n]*1e-4/, `${label} GLSL: div-by-zero guard on cos(theta)`)
+    assert.match(glsl, capPattern, `${label} GLSL: CUBE_MAX_SLOPE cap present`)
+    assert.match(glsl, weightPattern, `${label} GLSL: CUBE_SLOPE_WEIGHT present`)
+    assert.doesNotMatch(glsl, /\b0u\b/, `${label} GLSL: no WGSL 0u literal in GLSL cube read`)
+  }
+})
+
+test('size=0 point lights skip attachSoftShadow and mapPCSS (spot/sun) keeps its receiverPlane slope filter untouched', () => {
+  const pointZero = new SceneSphereLight(0xffffff, 10)
+  pointZero.size = 0
+  pointZero.castShadow = true
+  attachSoftShadow(pointZero)
+  assert.equal(pointZero.shadow.filterNode, undefined, 'size=0 point light keeps three default shadow filter')
+
+  for (const [label, make] of [
+    ['spot (r=0.1)', () => Object.assign(new SceneSpotLight(0xffffff, 10), { size: 0.1 })],
+    ['sun (0.5 deg)', () => Object.assign(new SceneSunLight(0xffffff, 3), { size: 0.5 })],
+  ] as const) {
+    const wgsl = compileShadowFragment(make(), { forceWebGL: false })
+    const glsl = compileShadowFragment(make(), { forceWebGL: true })
+    assert.ok(wgsl.includes('20.0') && glsl.includes('20.0'), `${label}: mapPCSS keeps MAX_SLOPE=20`)
+    assert.doesNotMatch(wgsl, /sqrt\(\s*max\(/, `${label} WGSL: mapPCSS does not use cubePCSS tan(theta)`)
+    assert.doesNotMatch(glsl, /sqrt\(\s*max\(/, `${label} GLSL: mapPCSS does not use cubePCSS tan(theta)`)
+  }
+})

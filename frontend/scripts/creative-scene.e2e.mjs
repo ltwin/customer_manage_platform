@@ -5518,6 +5518,14 @@ const traceReferenceNames = ['backlit-room', 'thin-wall', 'mirror-board']
  */
 const lightReferenceNames = ['frame-two-lights', 'occluder-wall', 'area-studio']
 
+/**
+ * scene-render-quality Q1's reference scenes: grounded objects with contact zones,
+ * a hard-surface closeup exposing grazing area/sphere self-shadow stripes and small-gap
+ * contact shadows, and color-bleed with high-frequency detail and medium-roughness metals.
+ * Apart from referenceNames and giBaselineNames so stored S0/W1/R1 baselines stay intact.
+ */
+const qualityReferenceNames = ['grounded-objects', 'hard-surface-closeup', 'color-bleed-detail']
+
 /** The editor's saved view (viewState.ts), orthographic from front right above, in view space (Z up). */
 const obliqueOrtho = {
   camera: { position: [7, -9, 7], target: [0, 0, 0.5], ortho: true, zoom: 80 },
@@ -5559,7 +5567,7 @@ function referenceScene(server, name, edit) {
 }
 
 await check('reference scenes: each opens and draws in clay and rendered without errors', async () => {
-  for (const name of [...referenceNames, ...traceReferenceNames, ...lightReferenceNames]) {
+  for (const name of [...referenceNames, ...traceReferenceNames, ...lightReferenceNames, ...qualityReferenceNames]) {
     const server = new SceneServer()
     referenceScene(server, name)
     const { context, page, errors } = await open(server)
@@ -6327,8 +6335,14 @@ function turnedBox(shot, facing, yaw, point) {
 /** Rec. 709 luma of a region's mean [r, g, b]. */
 const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
-/** Frame times while the viewport turns, in a scene's rendered view in real-time GI. */
-async function giFrameTimes(gpu, name) {
+/**
+ * Frame times while the viewport turns, in a scene's rendered view in real-time GI:
+ * captures both the cold first-second orbit window immediately after shaders finish
+ * compiling and the following warm 3-second orbit window, plus canvas pixel dimensions.
+ * When shotPath is provided, looks through the scene's first stored camera (Digit0),
+ * waits for GI convergence, and saves a full-window 2× settled viewport PNG.
+ */
+async function giFrameTimes(gpu, name, { shotPath, frameShotPath } = {}) {
   const context = await gpu.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 })
   const server = new SceneServer()
   referenceScene(server, name, realtimeGI)
@@ -6337,11 +6351,55 @@ async function giFrameTimes(gpu, name) {
   await waitFor(async () => (await page.evaluate(() => window.__sceneGPU.compiling)) === 0, `${name}: compiled`, 60_000)
   const { x, y } = await viewportCenter(page)
   await page.mouse.move(x, y)
-  await orbitFrames(page, 1000)
-  const stats = frameStats(await orbitFrames(page, 3000))
+  const cold = frameStats(await orbitFrames(page, 1000))
+  const warm = frameStats(await orbitFrames(page, 3000))
+  const canvas = await page.evaluate(() => {
+    const c = document.querySelector('.cc-scene-editor canvas')
+    return { width: c.width, height: c.height, clientWidth: c.clientWidth, clientHeight: c.clientHeight, dpr: window.devicePixelRatio }
+  })
+  let viewportShot = null
+  if (shotPath) {
+    const cam = server.scene.objects.find((o) => o.kind === 'camera')
+    if (cam) {
+      await page.getByRole('treeitem', { name: cam.name }).first().click()
+      await page.keyboard.press('Digit0')
+      await page.locator('.cc-scene-camframe').waitFor({ timeout: 10_000 }).catch(() => {})
+    }
+    await page.mouse.move(5, 5)
+    await waitFor(async () => {
+      const s = await page.evaluate(() => ({
+        compiling: window.__sceneGPU.compiling,
+        trace: window.__sceneGPU.traceStats?.state,
+        probes: window.__sceneGPU.probeStats?.drawn,
+      }))
+      if (s.compiling !== 0) return false
+      if (s.trace && s.trace !== 'ready' && s.trace !== 'off' && s.trace !== 'unsupported') return false
+      if (s.trace === 'ready' && s.probes === false) return false
+      return true
+    }, `${name}: viewport GI ready`, 60_000)
+    await viewportStill(page, `${name} viewport`)
+    const { box } = await viewportCenter(page)
+    await settledShot(page, box)
+    const fullPng = await page.screenshot()
+    await writeFile(shotPath, fullPng)
+    const frameEl = page.locator('.cc-scene-camframe')
+    let clip = box
+    if (await frameEl.count()) {
+      const fb = await frameEl.first().boundingBox()
+      if (fb && fb.width > 0 && fb.height > 0) clip = { x: Math.round(fb.x), y: Math.round(fb.y), width: Math.round(fb.width), height: Math.round(fb.height) }
+    }
+    const cropPng = await page.screenshot({ clip })
+    if (frameShotPath) await writeFile(frameShotPath, cropPng)
+    viewportShot = {
+      file: shotPath.split('/').at(-1),
+      ...pngSize(fullPng),
+      camera: cam?.name ?? null,
+      frame: { ...pngSize(cropPng), ...(await lumaStats(page, cropPng)) },
+    }
+  }
   assert.deepEqual(errors, [], `${name}: ${errors.join('\n')}`)
   await context.close()
-  return stats
+  return { ...warm, cold, warm, canvas, ...(viewportShot ? { viewport_shot: viewportShot } : {}) }
 }
 
 // --- W1 scene-display-look: the looks it changes and the ones it keeps ----------
@@ -7779,7 +7837,13 @@ const orbitFrames = (page, ms) =>
 const gaps = (times) => times.slice(1).map((t, i) => t - times[i])
 const frameStats = (times) => {
   const g = gaps(times).sort((a, b) => a - b)
-  return { mean: g.reduce((a, b) => a + b, 0) / g.length, p95: g[Math.floor(g.length * 0.95)], max: g.at(-1), frames: g.length }
+  return {
+    mean: g.reduce((a, b) => a + b, 0) / g.length,
+    p50: g[Math.floor(g.length * 0.5)],
+    p95: g[Math.floor(g.length * 0.95)],
+    max: g.at(-1),
+    frames: g.length,
+  }
 }
 
 if (process.env.SCENE_E2E_PERF) await check('AC-9: frame times of the reference scene at 1600 × 1000, 2× pixels, on this machine’s GPU', async () => {
@@ -8926,9 +8990,13 @@ window.__ready = true;
 // AC-S2-5 and AC-S2-1 hold these against the archive taken before S2.
 if (process.env.SCENE_E2E_GI_BASELINE) await check('gi-baseline: the reference scenes in real-time GI before the world-space layer, on this machine’s GPU', async () => {
   const dir = process.env.SCENE_E2E_GI_BASELINE
-  const only = process.env.SCENE_E2E_GI_SCENES?.split(',')
+  await mkdir(dir, { recursive: true })
+  const only = process.env.SCENE_E2E_GI_SCENES?.split(',').map((s) => s.trim()).filter(Boolean)
+  const backendFilter = process.env.SCENE_E2E_GI_BACKENDS?.split(',').map((s) => s.trim()).filter(Boolean)
+  const workbenchScenes = new Set(process.env.SCENE_E2E_GI_WORKBENCH_SCENES?.split(',').map((s) => s.trim()).filter(Boolean) ?? [])
   /** [file label, the backend the renderer reports, exportReference's options]. */
-  const backends = [['webgpu', 'webgpu', {}], ['webgl2', 'webgl2', { forceWebGL: true }]]
+  const allBackends = [['webgpu', 'webgpu', {}], ['webgl2', 'webgl2', { forceWebGL: true }]]
+  const backends = backendFilter?.length ? allBackends.filter(([b]) => backendFilter.includes(b)) : allBackends
   if (process.env.SCENE_E2E_GI_COMPAT) backends.push(['webgpu-compat', 'webgpu', { forceCompatibility: true }])
   if (process.env.SCENE_E2E_GI_OFF) backends.push(['webgpu-unsupported', 'webgpu', { hooks: 'traceUnsupported' }], ['webgpu-off', 'webgpu', { hooks: 'traceOff' }])
   const gpu = await chromium.launch({ headless: true, args: metal })
@@ -8951,7 +9019,17 @@ if (process.env.SCENE_E2E_GI_BASELINE) await check('gi-baseline: the reference s
         for (const [region, rect] of Object.entries(giRegions[name] ?? {})) regions[region] = await lumaStats(page, await cropPNG(page, img.png, rect))
         entry.exports[backend] = { file, ...pngSize(img.png), export_ms: out.exportMs, all: await lumaStats(page, img.png), regions }
       }
-      entry.viewport = await giFrameTimes(gpu, name)
+      if (workbenchScenes.has(name)) {
+        const out = await exportReference(gpu, name, { litOnly: true, edit: (s) => { s.render.engine = 'workbench' } })
+        record.renderer ??= out.renderer
+        const [img] = out.images
+        const file = img.file.replace('-lit.png', '-workbench-webgpu-lit.png')
+        await writeFile(`${dir}/${file}`, img.png)
+        const regions = {}
+        for (const [region, rect] of Object.entries(giRegions[name] ?? {})) regions[region] = await lumaStats(page, await cropPNG(page, img.png, rect))
+        entry.exports['workbench-webgpu'] = { file, ...pngSize(img.png), export_ms: out.exportMs, all: await lumaStats(page, img.png), regions }
+      }
+      entry.viewport = await giFrameTimes(gpu, name, { shotPath: `${dir}/${name}-viewport-2x-lit.png` })
       console.log(`gi-baseline ${name}: ${JSON.stringify(entry.viewport)}`)
     }
     if (!only || only.includes('backlit-room')) {
@@ -16968,6 +17046,689 @@ await check('pose-audit-fixes: render_view ignores uncommitted live pose, wirefr
 
   assert.deepEqual(errors, [])
   await context.close()
+})
+
+// --- Q1 scene-gi-sharpness-aa: Metal GPU verification checks (AC-Q1-2, AC-Q1-4, AC-Q1-5, AC-Q1-6) ----------
+
+const q1BaselineFile = new URL('../../.lti/features/2026-12-03-scene-render-quality/features/2026-12-03-scene-gi-sharpness-aa/discovery/research/baseline/gi-baseline.json', import.meta.url)
+const q1BaselineDir = new URL('./', q1BaselineFile)
+
+/**
+ * Computes spatial sharpness (gradients, Laplacian RMS) and periodic stripe energy
+ * (4–30 px wavelength 2D radix-2 FFT bandpass std, p99, and peak/median ratio) on a PNG crop.
+ */
+async function roiFrequencyStats(page, png) {
+  return page.evaluate(async (src) => {
+    const img = await new Promise((resolve) => { const i = new Image(); i.onload = () => resolve(i); i.src = src })
+    const w = img.width, h = img.height
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const ctx = c.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    const p = ctx.getImageData(0, 0, w, h).data
+    const n = w * h
+    const luma = new Float64Array(n)
+    let sum = 0
+    for (let i = 0; i < n; i++) {
+      const l = 0.2126 * p[i * 4] + 0.7152 * p[i * 4 + 1] + 0.0722 * p[i * 4 + 2]
+      luma[i] = l
+      sum += l
+    }
+    const mean = sum / Math.max(1, n)
+    let vSum = 0
+    for (let i = 0; i < n; i++) vSum += (luma[i] - mean) ** 2
+    const std = Math.sqrt(vSum / Math.max(1, n))
+    let gxSum = 0, gySum = 0, lapSum = 0, lapN = 0
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x
+        if (x + 1 < w) gxSum += Math.abs(luma[i + 1] - luma[i])
+        if (y + 1 < h) gySum += Math.abs(luma[i + w] - luma[i])
+        if (x > 0 && x + 1 < w && y > 0 && y + 1 < h) {
+          const lap = luma[i] * 4 - luma[i - 1] - luma[i + 1] - luma[i - w] - luma[i + w]
+          lapSum += lap * lap
+          lapN++
+        }
+      }
+    }
+    // Separable radix-2 2D FFT on centered power-of-2 window (up to 256×256) for 4–30 px periodic stripe metrics.
+    const pow2 = (v) => { let s = 16; while (s * 2 <= v && s < 256) s *= 2; return s }
+    const fft1d = (re, im, inv) => {
+      const N = re.length
+      for (let i = 1, j = 0; i < N; i++) {
+        let bit = N >> 1
+        for (; j & bit; bit >>= 1) j ^= bit
+        j ^= bit
+        if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]] }
+      }
+      for (let len = 2; len <= N; len <<= 1) {
+        const ang = ((inv ? 2 : -2) * Math.PI) / len
+        const wRe = Math.cos(ang), wIm = Math.sin(ang)
+        for (let i = 0; i < N; i += len) {
+          let uRe = 1, uIm = 0
+          for (let j = 0; j < (len >> 1); j++) {
+            const a = i + j, b = a + (len >> 1)
+            const tRe = re[b] * uRe - im[b] * uIm
+            const tIm = re[b] * uIm + im[b] * uRe
+            re[b] = re[a] - tRe; im[b] = im[a] - tIm
+            re[a] += tRe; im[a] += tIm
+            const nextRe = uRe * wRe - uIm * wIm
+            uIm = uRe * wIm + uIm * wRe
+            uRe = nextRe
+          }
+        }
+      }
+      if (inv) for (let i = 0; i < N; i++) { re[i] /= N; im[i] /= N }
+    }
+    const fw = pow2(w), fh = pow2(h)
+    const ox = Math.max(0, (w - fw) >> 1), oy = Math.max(0, (h - fh) >> 1)
+    const re = new Float64Array(fw * fh), im = new Float64Array(fw * fh)
+    let fMean = 0
+    for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) fMean += luma[(oy + y) * w + (ox + x)]
+    fMean /= fw * fh
+    for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) re[y * fw + x] = luma[(oy + y) * w + (ox + x)] - fMean
+    const rowRe = new Float64Array(fw), rowIm = new Float64Array(fw)
+    for (let y = 0; y < fh; y++) {
+      for (let x = 0; x < fw; x++) { rowRe[x] = re[y * fw + x]; rowIm[x] = im[y * fw + x] }
+      fft1d(rowRe, rowIm, false)
+      for (let x = 0; x < fw; x++) { re[y * fw + x] = rowRe[x]; im[y * fw + x] = rowIm[x] }
+    }
+    const colRe = new Float64Array(fh), colIm = new Float64Array(fh)
+    for (let x = 0; x < fw; x++) {
+      for (let y = 0; y < fh; y++) { colRe[y] = re[y * fw + x]; colIm[y] = im[y * fw + x] }
+      fft1d(colRe, colIm, false)
+      for (let y = 0; y < fh; y++) { re[y * fw + x] = colRe[y]; im[y * fw + x] = colIm[y] }
+    }
+    const mags = []
+    let peakMag = 0
+    for (let y = 0; y < fh; y++) {
+      const fy = (y <= fh / 2 ? y : y - fh) / fh
+      for (let x = 0; x < fw; x++) {
+        const fx = (x <= fw / 2 ? x : x - fw) / fw
+        const r = Math.hypot(fx, fy)
+        const idx = y * fw + x
+        if (r >= 1 / 30 && r <= 1 / 4) {
+          const m = Math.hypot(re[idx], im[idx])
+          mags.push(m)
+          if (m > peakMag) peakMag = m
+        } else {
+          re[idx] = 0
+          im[idx] = 0
+        }
+      }
+    }
+    mags.sort((a, b) => a - b)
+    const medMag = mags.length ? mags[mags.length >> 1] : 1
+    const fftRatio = peakMag / Math.max(medMag, 1e-6)
+    for (let y = 0; y < fh; y++) {
+      for (let x = 0; x < fw; x++) { rowRe[x] = re[y * fw + x]; rowIm[x] = im[y * fw + x] }
+      fft1d(rowRe, rowIm, true)
+      for (let x = 0; x < fw; x++) { re[y * fw + x] = rowRe[x]; im[y * fw + x] = rowIm[x] }
+    }
+    for (let x = 0; x < fw; x++) {
+      for (let y = 0; y < fh; y++) { colRe[y] = re[y * fw + x]; colIm[y] = im[y * fw + x] }
+      fft1d(colRe, colIm, true)
+      for (let y = 0; y < fh; y++) { re[y * fw + x] = colRe[y]; im[y * fw + x] = colIm[y] }
+    }
+    let bpSq = 0
+    const absBp = new Float64Array(re.length)
+    for (let i = 0; i < re.length; i++) { bpSq += re[i] * re[i]; absBp[i] = Math.abs(re[i]) }
+    absBp.sort()
+    return {
+      mean: Number(mean.toFixed(2)),
+      std: Number(std.toFixed(2)),
+      gx: Number((gxSum / Math.max(1, (w - 1) * h)).toFixed(3)),
+      gy: Number((gySum / Math.max(1, w * (h - 1))).toFixed(3)),
+      lap_rms: Number(Math.sqrt(lapSum / Math.max(1, lapN)).toFixed(2)),
+      bp_std: Number(Math.sqrt(bpSq / Math.max(1, re.length)).toFixed(2)),
+      bp_p99: Number(absBp[Math.floor(absBp.length * 0.99)].toFixed(2)),
+      fft_ratio: Number(fftRatio.toFixed(1)),
+    }
+  }, `data:image/png;base64,${png.toString('base64')}`)
+}
+
+// AC-Q1-2 + AC-Q1-6: native 2× Retina DPR in realtime_gi, odd/non-square resize resilience,
+// continuous orbit stability, discrete identical-lens camera switch history reset (zero ghosting),
+// Metal 16-texture budget, and cold/warm 2× motion frame-time comparison vs Q1 baseline.
+await check('q1-viewport-sharpness: AC-Q1-2 native 2x DPR, odd resize, identical-lens camera switch reset, and cold/warm metrics', async () => {
+  const outDir = process.env.SCENE_E2E_Q1_OUT || null
+  if (outDir) await mkdir(outDir, { recursive: true })
+  const baseline = existsSync(q1BaselineFile) ? JSON.parse(readFileSync(q1BaselineFile, 'utf8')) : null
+  const scenes = process.env.SCENE_E2E_Q1_SCENES?.split(',').map((s) => s.trim()).filter(Boolean) ?? ['color-bleed-detail', 'hard-surface-closeup', 'grounded-objects']
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  try {
+    // 1. Native 2× DPR, Metal <= 16 fragment textures, odd non-square resize, and continuous orbit stability.
+    const ctx = await gpu.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 })
+    await recordWGSL(ctx)
+    const server = new SceneServer()
+    referenceScene(server, 'color-bleed-detail', realtimeGI)
+    const { page, errors } = await open(server, { context: ctx })
+    await shading(page, '最终渲染')
+    await waitFor(async () => (await page.evaluate(() => window.__sceneGPU.compiling)) === 0, 'q1 viewport compiled', 60_000)
+    await viewportStill(page, 'q1 viewport initial')
+    const canvasAt2x = await page.evaluate(() => {
+      const c = document.querySelector('.cc-scene-editor canvas')
+      return { width: c.width, height: c.height, clientWidth: c.clientWidth, clientHeight: c.clientHeight, dpr: window.devicePixelRatio }
+    })
+    assert.equal(canvasAt2x.dpr, 2, `expected 2x DPR: ${JSON.stringify(canvasAt2x)}`)
+    assert.equal(canvasAt2x.width, Math.round(canvasAt2x.clientWidth * 2), `native 2x width: ${JSON.stringify(canvasAt2x)}`)
+    assert.equal(canvasAt2x.height, Math.round(canvasAt2x.clientHeight * 2), `native 2x height: ${JSON.stringify(canvasAt2x)}`)
+    const maxTex = mostFragmentTextures(await page.evaluate(() => window.__wgsl ?? []))
+    assert.ok(maxTex > 0 && maxTex <= 16, `Metal fragment texture budget <= 16 (got ${maxTex})`)
+
+    // Non-square odd viewport resize (1117 × 743 @ 2x) + orbit + recovery.
+    await page.setViewportSize({ width: 1117, height: 743 })
+    await waitFor(async () => {
+      const c = await page.evaluate(() => {
+        const el = document.querySelector('.cc-scene-editor canvas')
+        return { w: el.width, h: el.height, cw: el.clientWidth, ch: el.clientHeight }
+      })
+      return c.cw > 0 && c.cw !== canvasAt2x.clientWidth && c.w === Math.round(c.cw * 2) && c.h === Math.round(c.ch * 2)
+    }, 'odd resize backed at 2x', 15_000)
+    const oddCanvas = await page.evaluate(() => {
+      const c = document.querySelector('.cc-scene-editor canvas')
+      return { width: c.width, height: c.height, clientWidth: c.clientWidth, clientHeight: c.clientHeight }
+    })
+    const oddCenter = await viewportCenter(page)
+    await page.mouse.move(oddCenter.x, oddCenter.y)
+    const oddOrbit = frameStats(await orbitFrames(page, 600))
+    assert.ok(oddOrbit.frames >= 3, `odd resize orbit rendered frames: ${JSON.stringify(oddOrbit)}`)
+    await viewportStill(page, 'q1 viewport after odd resize')
+    assert.deepEqual(errors, [], `viewport sharpness errors: ${errors.join('\n')}`)
+    await ctx.close()
+
+    // 2. Discrete camera switch between two distinct cameras with IDENTICAL lens parameters (zero history ghosting).
+    const cutCtx = await gpu.newContext({ viewport: { width: 1280, height: 820 }, deviceScaleFactor: 2 })
+    const cutServer = new SceneServer()
+    cutServer.scene = {
+      environment: { sky: { kind: 'color', color: '#14161a' }, ambient: { color: '#ffffff', intensity: 0.25 }, fog: null },
+      render: { mode: 'lit', exposure_ev: 0, engine: 'realtime_gi', resolution: '1k', exposure_mode: 'ambient', exposure_compensation: 0, exposure_ev100: 15 },
+      objects: [
+        { id: 'sobj_ground', kind: 'primitive', name: '地面', parent_id: null, order: 0, transform: identity(), visible: true, locked: true, primitive: { builtin: 'ground@1', params: { size: 40 } } },
+        { id: 'sobj_redwall00000000000000', kind: 'primitive', name: '红墙', parent_id: null, order: 1, transform: { position: [0, 0, -2.5], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 8, height: 5, depth: 0.1 } }, material_slots: { main: { preset: 'emissive@1', params: { color: '#e02020', strength: 2.2 } } } },
+        { id: 'sobj_bluewall0000000000000', kind: 'primitive', name: '蓝墙', parent_id: null, order: 2, transform: { position: [0, 0, 2.5], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false, primitive: { builtin: 'box@1', params: { width: 8, height: 5, depth: 0.1 } }, material_slots: { main: { preset: 'emissive@1', params: { color: '#2050e8', strength: 2.2 } } } },
+        // Identical lens parameters (35mm, 36x24, 3:2, near 0.1, far 1000); only cameraId & pose differ!
+        { id: 'sobj_camred000000000000000', kind: 'camera', name: 'cam_red', parent_id: null, order: 3, transform: { position: [0, 1.8, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false, camera: { focal_mm: 35, sensor_mm: [36, 24], aspect: '3:2', near: 0.1, far: 1000, exposure_mode: 'manual', exposure_compensation: 0 } },
+        { id: 'sobj_camblue00000000000000', kind: 'camera', name: 'cam_blue', parent_id: null, order: 4, transform: { position: [0, 1.8, 0], rotation: [0, 1, 0, 0], scale: [1, 1, 1] }, visible: true, locked: false, camera: { focal_mm: 35, sensor_mm: [36, 24], aspect: '3:2', near: 0.1, far: 1000, exposure_mode: 'manual', exposure_compensation: 0 } },
+      ],
+    }
+    cutServer.unitRevs = { meta: '1', environment: '1', render: '1', objects: '1' }
+    for (const o of cutServer.scene.objects) { cutServer.unitRevs[placement(o.id)] = '1'; cutServer.unitRevs[content(o.id)] = '1' }
+    cutServer.history[0] = cutServer.record(['*'], [], null)
+    const cut = await open(cutServer, { context: cutCtx })
+    await shading(cut.page, '最终渲染')
+    await waitFor(async () => (await cut.page.evaluate(() => window.__sceneGPU.compiling)) === 0, 'cam cut compiled', 60_000)
+    await cut.page.getByRole('treeitem', { name: 'cam_red' }).first().click()
+    await cut.page.keyboard.press('Digit0')
+    await cut.page.locator('.cc-scene-camframe').waitFor({ timeout: 10_000 })
+    await viewportStill(cut.page, 'cam_red settled')
+    const cutBox = (await viewportCenter(cut.page)).box
+    const centerPatch = { x: Math.round(cutBox.x + cutBox.width * 0.4), y: Math.round(cutBox.y + cutBox.height * 0.4), width: Math.round(cutBox.width * 0.2), height: Math.round(cutBox.height * 0.2) }
+    const redStats = await lumaStats(cut.page, await cut.page.screenshot({ clip: centerPatch }))
+    assert.ok(redStats.r > redStats.b + 40, `cam_red sees red wall: ${JSON.stringify(redStats)}`)
+
+    // Direct discrete switch to cam_blue (identical lens!) -> capture immediately after 2 rAFs (before slow TRAA decay could hide ghosting).
+    await cut.page.getByRole('treeitem', { name: 'cam_blue' }).first().click()
+    await cut.page.keyboard.press('Digit0')
+    await cut.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const immediateBluePng = await cut.page.screenshot({ clip: centerPatch })
+    const immediateBlue = await lumaStats(cut.page, immediateBluePng)
+    await viewportStill(cut.page, 'cam_blue settled')
+    const settledBluePng = await cut.page.screenshot({ clip: centerPatch })
+    const settledBlue = await lumaStats(cut.page, settledBluePng)
+    assert.ok(immediateBlue.b > immediateBlue.r + 40, `cam_blue immediate frame is cleanly blue with no red ghosting: ${JSON.stringify({ immediateBlue, settledBlue })}`)
+    assert.ok(Math.abs(immediateBlue.r - settledBlue.r) < 18 && Math.abs(immediateBlue.b - settledBlue.b) < 18, `cam_blue immediate frame matches settled blue (no TRAA tail ghost): ${JSON.stringify({ immediateBlue, settledBlue })}`)
+    assert.deepEqual(cut.errors, [], `cam cut errors: ${cut.errors.join('\n')}`)
+    await cutCtx.close()
+
+    // 3. Cold + warm 2× orbit frame times & 2× viewport shots across Q1 hero scenes vs #12 baseline.
+    const report = { machine: machineInfo(), chromium: gpu.version(), max_fragment_textures: maxTex, odd_resize_canvas: oddCanvas, camera_cut: { redStats, immediateBlue, settledBlue }, scenes: {} }
+    for (const name of scenes) {
+      const shotPath = outDir ? `${outDir}/${name}-viewport-2x-lit.png` : undefined
+      const vp = await giFrameTimes(gpu, name, shotPath ? { shotPath } : {})
+      assert.equal(vp.canvas.dpr, 2, `${name}: 2x DPR`)
+      assert.equal(vp.canvas.width, Math.round(vp.canvas.clientWidth * 2), `${name}: native 2x canvas width`)
+      assert.equal(vp.canvas.height, Math.round(vp.canvas.clientHeight * 2), `${name}: native 2x canvas height`)
+      const baseVp = baseline?.scenes?.[name]?.viewport ?? null
+      report.scenes[name] = { after: vp, baseline: baseVp ? { cold: baseVp.cold, warm: baseVp.warm, canvas: baseVp.canvas } : null }
+      const fmt = (s) => `p50=${s.p50.toFixed(1)} p95=${s.p95.toFixed(1)} mean=${s.mean.toFixed(1)}ms`
+      console.log(`q1-viewport ${name} (${vp.canvas.width}x${vp.canvas.height}): cold[${fmt(vp.cold)}] warm[${fmt(vp.warm)}]${baseVp ? ` | base cold[${fmt(baseVp.cold)}] warm[${fmt(baseVp.warm)}]` : ''}`)
+    }
+    if (outDir) await writeFile(`${outDir}/q1-viewport-sharpness.json`, `${JSON.stringify(report, null, 2)}\n`)
+  } finally {
+    await gpu.close()
+  }
+})
+
+// AC-Q1-4 + AC-Q1-6: RCAS-enabled transparent realtime_gi viewport + 2K PNG export (glass, DOF,
+// pure black/white high-contrast edges, constant-color varying-coverage edge, empty sky) + opaque render_view.
+await check('q1-transparent-rcas: AC-Q1-4 RCAS-on transparent viewport, 2K PNG pixel readback & black/white composite, and opaque render_view', async () => {
+  const outDir = process.env.SCENE_E2E_Q1_OUT || null
+  if (outDir) await mkdir(outDir, { recursive: true })
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  try {
+    const physNoon = JSON.parse(readFileSync(new URL('fixtures/scene-reference/physical-noon.json', import.meta.url), 'utf8'))
+    const buildTransparentScene = (dof = false) => ({
+      environment: { sky: structuredClone(physNoon.environment.sky), ambient: structuredClone(physNoon.environment.ambient), fog: null },
+      render: { mode: 'lit', exposure_ev: 0, engine: 'realtime_gi', resolution: '2k', exposure_mode: 'manual', exposure_ev100: 15, exposure_compensation: 0, transparent_background: true },
+      timeline: { fps: 24, markers: [] },
+      objects: [
+        { id: 'sobj_ground', kind: 'primitive', name: '地', parent_id: null, order: 0, transform: identity(), visible: true, locked: true, primitive: { builtin: 'ground@1', params: { size: 10 } } },
+        // Tilted constant-color box against empty sky (varying-coverage silhouette edge, 16° tilt stays cleanly right of top-left sky ROI)
+        { id: 'sobj_constedge000000000000', kind: 'primitive', name: '恒色斜柱', parent_id: null, order: 1, transform: { position: [-0.95, 0.35, 0], rotation: [0, 0, Math.sin(0.14), Math.cos(0.14)], scale: [0.95, 2.3, 0.95] }, visible: true, locked: false, primitive: { builtin: 'box@1' }, material_slots: { main: { preset: 'principled@1', params: { color: '#c8c8c8', roughness: 0.85 } } } },
+        // Pure-black & pure-white adjacent high-contrast blocks (SafeSharpenNode mx4=0 / mn4=1 zero-denom guard)
+        { id: 'sobj_pureblk00000000000000', kind: 'primitive', name: '纯黑块', parent_id: null, order: 2, transform: { position: [-0.05, 0.35, 0.25], rotation: [0, 0, 0, 1], scale: [0.55, 1.7, 0.55] }, visible: true, locked: false, primitive: { builtin: 'box@1' }, material_slots: { main: { preset: 'principled@1', params: { color: '#000000', roughness: 1 } } } },
+        { id: 'sobj_purewht00000000000000', kind: 'primitive', name: '纯白块', parent_id: null, order: 3, transform: { position: [0.50, 0.35, 0.25], rotation: [0, 0, 0, 1], scale: [0.55, 1.7, 0.55] }, visible: true, locked: false, primitive: { builtin: 'box@1' }, material_slots: { main: { preset: 'principled@1', params: { color: '#ffffff', roughness: 0.15 } } } },
+        // Glass prism straddling white block and open sky
+        { id: 'sobj_glass0000000000000000', kind: 'primitive', name: '玻璃', parent_id: null, order: 4, transform: { position: [1.35, 0.35, 0.15], rotation: [0, 0, 0, 1], scale: [0.9, 1.9, 0.22] }, visible: true, locked: false, primitive: { builtin: 'box@1' }, material_slots: { main: { preset: 'principled@1', params: { color: '#ffffff', transmission: 1, roughness: 0.08, ior: 1.5, thickness: 0.3 } } } },
+        // Constant-color semi-transparent blend card in front of open sky
+        { id: 'sobj_semicard0000000000000', kind: 'primitive', name: '半透卡', parent_id: null, order: 5, transform: { position: [0.15, 1.75, 0.9], rotation: [0, 0, 0, 1], scale: [0.85, 0.55, 0.04] }, visible: true, locked: false, primitive: { builtin: 'box@1' }, material_slots: { main: { preset: 'principled@1', params: { color: '#d09050', roughness: 0.6, opacity: 0.5 }, alpha_mode: 'blend' } } },
+        { id: 'sobj_cam', kind: 'camera', name: 'shot', parent_id: null, order: 6, transform: { position: [0, 1.45, 6.2], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false, camera: { focal_mm: 40, sensor_mm: [36, 24], aspect: '3:2', near: 0.1, far: 200, label: '', depth_of_field: dof, f_stop: 1.4, focus: 2.2, focus_object_id: '', exposure_mode: 'manual', iso: 100, shutter_s: 1 / 125, exposure_compensation: 0 } },
+      ],
+    })
+
+    // 1. Live editor 2× viewport check (RCAS active in realtime_gi + transparent_background, Metal <= 16 textures, 0 errors).
+    const vpCtx = await gpu.newContext({ viewport: { width: 1280, height: 820 }, deviceScaleFactor: 2 })
+    await recordWGSL(vpCtx)
+    const vpServer = new SceneServer()
+    vpServer.scene = buildTransparentScene(false)
+    vpServer.unitRevs = { meta: '1', environment: '1', render: '1', objects: '1' }
+    for (const o of vpServer.scene.objects) { vpServer.unitRevs[placement(o.id)] = '1'; vpServer.unitRevs[content(o.id)] = '1' }
+    vpServer.history[0] = vpServer.record(['*'], [], null)
+    const vpOpen = await open(vpServer, { context: vpCtx })
+    await shading(vpOpen.page, '最终渲染')
+    await waitFor(async () => (await vpOpen.page.evaluate(() => window.__sceneGPU.compiling)) === 0, 'q1 transparent vp compiled', 60_000)
+    await vpOpen.page.getByRole('treeitem', { name: 'shot' }).first().click()
+    await vpOpen.page.keyboard.press('Digit0')
+    await viewportStill(vpOpen.page, 'q1 transparent vp settled')
+    const vpClass = (await vpOpen.page.locator('.cc-scene-viewport').getAttribute('class')) ?? ''
+    assert.match(vpClass, /is-transparent/, `viewport shows transparent class: ${vpClass}`)
+    const vpMaxTex = mostFragmentTextures(await vpOpen.page.evaluate(() => window.__wgsl ?? []))
+    assert.ok(vpMaxTex > 0 && vpMaxTex <= 16, `transparent GI viewport fragment textures <= 16 (got ${vpMaxTex})`)
+    if (outDir) await vpOpen.page.screenshot({ path: `${outDir}/q1-transparent-viewport-2x.png` })
+    assert.deepEqual(vpOpen.errors, [], `transparent viewport errors: ${vpOpen.errors.join('\n')}`)
+    await vpCtx.close()
+
+    // 2. Direct RCAS-on interactive transparent viewport readback + 2K PNG export + DOF PNG export + opaque render_view.
+    const ctx = await gpu.newContext()
+    const page = await ctx.newPage()
+    const pageErrors = []
+    page.on('pageerror', (e) => pageErrors.push(e.message))
+    page.on('console', (m) => m.type() === 'error' && pageErrors.push(m.text()))
+    await page.goto(`${base}/.scene-gi-qa.html`)
+    await page.waitForFunction(() => window.__ready === true)
+
+    const result = await page.evaluate(async ([sceneReg, sceneDof, saveOut]) => {
+      const { openShooter, renderView } = await import('/src/creative-scene/host/render.ts')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const { createRenderer, gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+      const { SceneRenderer } = await import('/src/creative-scene/render/sceneRenderer.ts')
+      const THREE = window.__THREE
+
+      const blobToBase64 = async (blob) => {
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        let bin = ''
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+        return btoa(bin)
+      }
+      const decode = async (blob) => {
+        const bm = await createImageBitmap(blob)
+        const c = new OffscreenCanvas(bm.width, bm.height)
+        const g = c.getContext('2d')
+        g.drawImage(bm, 0, 0)
+        const d = g.getImageData(0, 0, bm.width, bm.height).data
+        bm.close()
+        return { w: c.width, h: c.height, d, blob }
+      }
+      const compositePNG = async (img, bgHex) => {
+        const bm = await createImageBitmap(img.blob)
+        const c = new OffscreenCanvas(bm.width, bm.height)
+        const g = c.getContext('2d')
+        g.fillStyle = bgHex
+        g.fillRect(0, 0, bm.width, bm.height)
+        g.drawImage(bm, 0, 0)
+        bm.close()
+        return blobToBase64(await c.convertToBlob({ type: 'image/png' }))
+      }
+      const analyzeTransparent = (img) => {
+        const { w, h, d } = img
+        // Empty sky patch at top-left (x: 2..16%, y: 2..14%) and top-right (x: 84..98%, y: 2..14%).
+        let skyMaxA = 0, skyMaxRGB = 0
+        for (const [x0, x1] of [[0.02, 0.16], [0.84, 0.98]]) {
+          for (let y = Math.floor(h * 0.02); y < Math.floor(h * 0.14); y++) {
+            for (let x = Math.floor(w * x0); x < Math.floor(w * x1); x++) {
+              const k = (y * w + x) * 4
+              if (d[k + 3] > skyMaxA) skyMaxA = d[k + 3]
+              skyMaxRGB = Math.max(skyMaxRGB, d[k], d[k + 1], d[k + 2])
+            }
+          }
+        }
+        // Sample all 2px-eroded opaque pixels of the tilted box (front + visible shaded side faces) across the exact same
+        // scan window (x: 16..43%, y: 14..56%) so a darker shaded side face is not misclassified as a black halo.
+        let intMinL = 255, intMaxL = 0
+        const isOpaque = (px, py) => d[(py * w + px) * 4 + 3] === 255
+        for (let y = Math.floor(h * 0.14); y < Math.floor(h * 0.56); y++) {
+          for (let x = Math.floor(w * 0.16); x < Math.floor(w * 0.43); x++) {
+            if (!isOpaque(x, y) || !isOpaque(x - 2, y) || !isOpaque(x + 2, y) || !isOpaque(x, y - 2) || !isOpaque(x, y + 2)) continue
+            const k = (y * w + x) * 4
+            const l = 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2]
+            if (l < intMinL) intMinL = l
+            if (l > intMaxL) intMaxL = l
+          }
+        }
+        let transEdge = 0, badBlackHaloWhite = 0, badWhiteHaloBlack = 0, nonFinite = 0, zeroAlphaMaxRGB = 0
+        for (let i = 0; i < d.length; i += 4) {
+          if (!Number.isFinite(d[i]) || !Number.isFinite(d[i + 1]) || !Number.isFinite(d[i + 2]) || !Number.isFinite(d[i + 3])) nonFinite++
+          if (d[i + 3] === 0) zeroAlphaMaxRGB = Math.max(zeroAlphaMaxRGB, d[i], d[i + 1], d[i + 2])
+        }
+        for (let y = Math.floor(h * 0.14); y < Math.floor(h * 0.56); y++) {
+          for (let x = Math.floor(w * 0.16); x < Math.floor(w * 0.43); x++) {
+            const k = (y * w + x) * 4
+            const a = d[k + 3]
+            if (a > 0 && a < 255) {
+              transEdge++
+              const af = a / 255
+              const lW = 0.2126 * (d[k] * af + 255 * (1 - af)) + 0.7152 * (d[k + 1] * af + 255 * (1 - af)) + 0.0722 * (d[k + 2] * af + 255 * (1 - af))
+              const lB = 0.2126 * (d[k] * af) + 0.7152 * (d[k + 1] * af) + 0.0722 * (d[k + 2] * af)
+              if (lW < intMinL - 6) badBlackHaloWhite++
+              if (lB > intMaxL + 6) badWhiteHaloBlack++
+            }
+          }
+        }
+        // Check pure-black & pure-white interiors for zero NaN/div-by-zero speckles.
+        let blackMax = 0, blackN = 0, whiteMin = 255, whiteN = 0
+        for (let y = Math.floor(h * 0.44); y < Math.floor(h * 0.56); y++) {
+          for (let x = Math.floor(w * 0.47); x < Math.floor(w * 0.51); x++) {
+            const k = (y * w + x) * 4
+            if (d[k + 3] === 255) { blackMax = Math.max(blackMax, d[k], d[k + 1], d[k + 2]); blackN++ }
+          }
+          for (let x = Math.floor(w * 0.56); x < Math.floor(w * 0.61); x++) {
+            const k = (y * w + x) * 4
+            if (d[k + 3] === 255) { whiteMin = Math.min(whiteMin, d[k], d[k + 1], d[k + 2]); whiteN++ }
+          }
+        }
+        return { w, h, skyMaxA, skyMaxRGB, zeroAlphaMaxRGB, intMinL: Number(intMinL.toFixed(1)), intMaxL: Number(intMaxL.toFixed(1)), transEdge, badBlackHaloWhite, badWhiteHaloBlack, nonFinite, blackMax, blackN, whiteMin, whiteN }
+      }
+
+      // Enable SafeSharpenNode RCAS explicitly across interactive & 2K/DOF transparent readback (AC-Q1-4, design.md:142).
+      const prevSharpen = gpuTestHooks.exportSharpen
+      let vpReadback, vpHalfFloat, export2kImg, export2k, exportDofImg, exportDof
+      gpuTestHooks.exportSharpen = 1.8
+      try {
+        // 2a. Interactive 2× RCAS-on transparent realtime_gi viewport direct RGBA + raw HalfFloat GPU readback (checks exact empty sky, zero NaN/Inf, and premultiplied 0 <= rgb <= alpha on pure black/white + tilted box).
+        const canvas = document.createElement('canvas')
+        canvas.width = 1024
+        canvas.height = 684
+        const renderer = await createRenderer({ canvas, output: 'pipeline', role: 'offscreen', alpha: true })
+        const threeScene = new THREE.Scene()
+        const cam = new THREE.PerspectiveCamera(40, 1024 / 684, 0.1, 100)
+        cam.position.set(0, 1.4, 6.2)
+        cam.lookAt(0, 1.0, 0)
+        const sun = new THREE.DirectionalLight('#ffffff', 3.2)
+        sun.position.set(2, 4, 5)
+        threeScene.add(sun)
+        threeScene.add(new THREE.AmbientLight('#ffffff', 0.35))
+        const tilted = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.3, 1.0), new THREE.MeshStandardMaterial({ color: '#c8c8c8', roughness: 0.85 }))
+        tilted.position.set(-1.1, 1.25, 0)
+        tilted.rotation.z = 0.28
+        const pureBlack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.8, 0.6), new THREE.MeshStandardMaterial({ color: '#000000', roughness: 1 }))
+        pureBlack.position.set(-0.05, 0.9, 0.2)
+        const pureWhite = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.8, 0.6), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.15 }))
+        pureWhite.position.set(0.55, 0.9, 0.2)
+        threeScene.add(tilted, pureBlack, pureWhite)
+        const sr = new SceneRenderer(renderer, threeScene, cam)
+        const frame = { width: 512, height: 342, pixelRatio: 2, effectPixelRatio: 1, aoPixelRatio: 1, dof: null, exposure: 1, wireframe: false, engine: 'realtime_gi', quality: 'interactive', transparent: true }
+        try {
+          for (let i = 0; i < 14; i++) { renderer.advanceFrame(); sr.render(cam, frame); await renderer.settle() }
+          const vpBlob = await renderer.capture(() => { renderer.advanceFrame(); sr.render(cam, frame) }, 'image/png')
+          vpReadback = analyzeTransparent(await decode(vpBlob))
+
+          // Direct raw HalfFloat/Float GPU texture readback from SafeSharpenNode._renderTarget (bypasses 8-bit PNG clamping).
+          const sharpenOut = sr.built?.pipeline?.outputNode
+          const sharpenRT = sharpenOut?.isSafeSharpenNode ? sharpenOut._renderTarget : null
+          if (!sharpenRT) throw new Error('SafeSharpenNode HalfFloat renderTarget missing on SceneRenderer pipeline')
+          const rtw = sharpenRT.width, rth = sharpenRT.height
+          const raw = await renderer.renderer.readRenderTargetPixelsAsync(sharpenRT, 0, 0, rtw, rth)
+          const isHalf = raw instanceof Uint16Array
+          const isFloat = raw instanceof Float32Array
+          if (!isHalf && !isFloat) throw new Error(`unexpected SafeSharpenNode readback buffer type: ${raw?.constructor?.name}`)
+          const decodeCh = isHalf ? THREE.DataUtils.fromHalfFloat : (v) => v
+          const rowStride = raw.length === rtw * rth * 4 ? rtw * 4 : Math.ceil((rtw * 4 * raw.BYTES_PER_ELEMENT) / 256) * (256 / raw.BYTES_PER_ELEMENT)
+          let nonFinite = 0, zeroAlphaPixels = 0, badZeroAlpha = 0, badAlphaRange = 0, badPremul = 0
+          let skyPixels = 0, skyNonZero = 0, opaquePixels = 0, semiTransPixels = 0
+          let maxPremulExcess = 0, minChannel = Infinity, maxAlpha = -Infinity
+          const skyY0 = Math.floor(rth * 0.02), skyY1 = Math.floor(rth * 0.14)
+          const skyL0 = Math.floor(rtw * 0.02), skyL1 = Math.floor(rtw * 0.16)
+          const skyR0 = Math.floor(rtw * 0.84), skyR1 = Math.floor(rtw * 0.98)
+          for (let y = 0; y < rth; y++) {
+            const rowBase = y * rowStride
+            const inSkyY = y >= skyY0 && y < skyY1
+            for (let x = 0; x < rtw; x++) {
+              const k = rowBase + x * 4
+              const r = decodeCh(raw[k])
+              const g = decodeCh(raw[k + 1])
+              const b = decodeCh(raw[k + 2])
+              const a = decodeCh(raw[k + 3])
+              if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || !Number.isFinite(a)) {
+                nonFinite++
+                continue
+              }
+              if (r < minChannel) minChannel = r
+              if (g < minChannel) minChannel = g
+              if (b < minChannel) minChannel = b
+              if (a > maxAlpha) maxAlpha = a
+              if (inSkyY && ((x >= skyL0 && x < skyL1) || (x >= skyR0 && x < skyR1))) {
+                skyPixels++
+                if (r !== 0 || g !== 0 || b !== 0 || a !== 0) skyNonZero++
+              }
+              if (a <= 1e-5) {
+                zeroAlphaPixels++
+                if (r !== 0 || g !== 0 || b !== 0 || a !== 0) badZeroAlpha++
+              } else if (a >= 0.99) {
+                opaquePixels++
+              } else if (a > 1e-3) {
+                semiTransPixels++
+              }
+              if (a < 0 || a > 1 + 1e-3) badAlphaRange++
+              const excess = Math.max(r - a, g - a, b - a)
+              if (excess > maxPremulExcess) maxPremulExcess = excess
+              if (r < -1e-4 || g < -1e-4 || b < -1e-4 || r > a + 1e-3 || g > a + 1e-3 || b > a + 1e-3) badPremul++
+            }
+          }
+          vpHalfFloat = {
+            w: rtw,
+            h: rth,
+            bufferType: raw.constructor.name,
+            nonFinite,
+            zeroAlphaPixels,
+            badZeroAlpha,
+            skyPixels,
+            skyNonZero,
+            badAlphaRange,
+            badPremul,
+            opaquePixels,
+            semiTransPixels,
+            minChannel: Number(minChannel.toFixed(6)),
+            maxAlpha: Number(maxAlpha.toFixed(6)),
+            maxPremulExcess: Number(maxPremulExcess.toFixed(6)),
+          }
+        } finally {
+          sr.dispose()
+          renderer.dispose()
+        }
+
+        // 2b. 2K transparent realtime_gi lit export with SafeSharpenNode RCAS enabled (glass + pure black/white + constant-color edge + semi-transparent card + empty sky).
+        const shootLit = async (scene, side, dof) => {
+          const s = await openShooter(scene, {}, 'lit')
+          try {
+            return await decode(await s.shoot(cameraFraming(scene, 'sobj_cam', side), { kind: 'lit', type: 'image/png', depthOfField: dof, transparent: true }))
+          } finally {
+            s.close()
+          }
+        }
+        export2kImg = await shootLit(sceneReg, 2048, false)
+        export2k = analyzeTransparent(export2kImg)
+        exportDofImg = await shootLit(sceneDof, 1024, true)
+        exportDof = analyzeTransparent(exportDofImg)
+      } finally {
+        gpuTestHooks.exportSharpen = prevSharpen
+      }
+
+      // 2c. render_view MUST ignore transparent_background = true and return opaque alpha = 255.
+      const rv = await renderView('doc', { camera_object_id: 'sobj_cam', mode: 'lit' }, async () => ({ scene: sceneReg, models: {}, revision: '1' }))
+      if (!rv.ok) throw new Error(`renderView failed: ${rv.message}`)
+      const rvImg = await decode(rv.image)
+      let rvMinA = 255, rvSkyMaxRGB = 0
+      for (let i = 3; i < rvImg.d.length; i += 4) if (rvImg.d[i] < rvMinA) rvMinA = rvImg.d[i]
+      for (let y = Math.floor(rvImg.h * 0.02); y < Math.floor(rvImg.h * 0.14); y++) {
+        for (let x = Math.floor(rvImg.w * 0.02); x < Math.floor(rvImg.w * 0.16); x++) {
+          const k = (y * rvImg.w + x) * 4
+          rvSkyMaxRGB = Math.max(rvSkyMaxRGB, rvImg.d[k], rvImg.d[k + 1], rvImg.d[k + 2])
+        }
+      }
+      const rvStats = { w: rvImg.w, h: rvImg.h, type: rv.image.type, minAlpha: rvMinA, skyMaxRGB: rvSkyMaxRGB }
+      const saved = saveOut ? {
+        png2k: await blobToBase64(export2kImg.blob),
+        onBlack: await compositePNG(export2kImg, '#000000'),
+        onWhite: await compositePNG(export2kImg, '#ffffff'),
+      } : null
+      return { vpReadback, vpHalfFloat, export2k, exportDof, rvStats, saved }
+    }, [buildTransparentScene(false), buildTransparentScene(true), Boolean(outDir)])
+
+    console.log(`q1-transparent-rcas vp=${JSON.stringify(result.vpReadback)} hf=${JSON.stringify(result.vpHalfFloat)} 2k=${JSON.stringify(result.export2k)} dof=${JSON.stringify(result.exportDof)} rv=${JSON.stringify(result.rvStats)}`)
+    const hf = result.vpHalfFloat
+    assert.equal(hf.nonFinite, 0, `halfFloat readback: zero NaN/Inf channels: ${JSON.stringify(hf)}`)
+    assert.equal(hf.badZeroAlpha, 0, `halfFloat readback: every a<=1e-5 pixel is exact vec4(0): ${JSON.stringify(hf)}`)
+    assert.equal(hf.skyNonZero, 0, `halfFloat readback: empty sky corners are exact vec4(0): ${JSON.stringify(hf)}`)
+    assert.equal(hf.badAlphaRange, 0, `halfFloat readback: every alpha in [0, 1+1e-3]: ${JSON.stringify(hf)}`)
+    assert.equal(hf.badPremul, 0, `halfFloat readback: every pixel satisfies -1e-4 <= rgb <= alpha+1e-3: ${JSON.stringify(hf)}`)
+    assert.ok(hf.skyPixels > 1000 && hf.opaquePixels > 10000 && hf.semiTransPixels > 20, `halfFloat readback: non-trivial sky/opaque/semi-transparent coverage: ${JSON.stringify(hf)}`)
+    for (const [label, st] of [['viewport', result.vpReadback], ['export2k', result.export2k], ['exportDof', result.exportDof]]) {
+      assert.equal(st.nonFinite, 0, `${label}: zero non-finite channels`)
+      assert.equal(st.skyMaxA, 0, `${label}: empty sky exact alpha=0: ${JSON.stringify(st)}`)
+      assert.equal(st.skyMaxRGB, 0, `${label}: empty sky exact rgb=0: ${JSON.stringify(st)}`)
+      assert.equal(st.zeroAlphaMaxRGB, 0, `${label}: every alpha=0 pixel has exact rgb=0: ${JSON.stringify(st)}`)
+      assert.equal(st.badBlackHaloWhite, 0, `${label}: zero black halo on white backdrop: ${JSON.stringify(st)}`)
+      assert.equal(st.badWhiteHaloBlack, 0, `${label}: zero white halo on black backdrop: ${JSON.stringify(st)}`)
+      assert.ok(st.transEdge > 20, `${label}: semi-transparent silhouette pixels exercised: ${JSON.stringify(st)}`)
+      assert.ok(st.blackN > 20 && st.blackMax < 120, `${label}: pure black box has zero NaN/white spikes: ${JSON.stringify(st)}`)
+      assert.ok(st.whiteN > 20 && st.whiteMin > 100, `${label}: pure white box has zero NaN/black spikes: ${JSON.stringify(st)}`)
+    }
+    assert.equal(result.export2k.w, 2048, '2K transparent export width')
+    assert.equal(result.rvStats.minAlpha, 255, `render_view stays opaque: ${JSON.stringify(result.rvStats)}`)
+    assert.ok(result.rvStats.skyMaxRGB > 20, `render_view draws opaque sky: ${JSON.stringify(result.rvStats)}`)
+    assert.deepEqual(pageErrors, [], `q1-transparent-rcas errors: ${pageErrors.join('\n')}`)
+
+    if (outDir && result.saved) {
+      await writeFile(`${outDir}/q1-transparent-2k-lit.png`, Buffer.from(result.saved.png2k, 'base64'))
+      await writeFile(`${outDir}/q1-transparent-2k-on-black.png`, Buffer.from(result.saved.onBlack, 'base64'))
+      await writeFile(`${outDir}/q1-transparent-2k-on-white.png`, Buffer.from(result.saved.onWhite, 'base64'))
+      await writeFile(`${outDir}/q1-transparent-rcas.json`, `${JSON.stringify({ machine: machineInfo(), chromium: gpu.version(), vpMaxTex, vpReadback: result.vpReadback, vpHalfFloat: result.vpHalfFloat, export2k: result.export2k, exportDof: result.exportDof, rvStats: result.rvStats }, null, 2)}\n`)
+    }
+    await ctx.close()
+  } finally {
+    await gpu.close()
+  }
+})
+
+// AC-Q1-5: cubePCSS slope-bias calibration across hard-surface-closeup and area-studio in both
+// realtime_gi and workbench (2K lit exports), measuring grazing stripe FFT reduction AND
+// small-gap contact shadow preservation against #12 pre-change baseline.
+await check('q1-cube-pcss-calibration: AC-Q1-5 hard-surface-closeup & area-studio GI + workbench 2K ROIs & stripe FFT vs baseline', async () => {
+  const outDir = process.env.SCENE_E2E_Q1_OUT || null
+  if (outDir) await mkdir(outDir, { recursive: true })
+  const baseline = existsSync(q1BaselineFile) ? JSON.parse(readFileSync(q1BaselineFile, 'utf8')) : null
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  try {
+    const helperCtx = await gpu.newContext()
+    const helperPage = await helperCtx.newPage()
+    await helperPage.goto(`${base}/.scene-gi-qa.html`)
+    await helperPage.waitForFunction(() => window.__ready === true)
+    const report = { machine: machineInfo(), chromium: gpu.version(), scenes: {} }
+    // Interior of chamfer_housing 83.5°–88° grazing face (inside grazing_stripes, clear of the bevel cast-shadow edge).
+    const grazingInteriorRect = [0.53, 0.57, 0.70, 0.65]
+    for (const name of ['hard-surface-closeup', 'area-studio']) {
+      report.scenes[name] = {}
+      for (const [engine, label] of [['realtime_gi', 'webgpu'], ['workbench', 'workbench-webgpu']]) {
+        const out = await exportReference(gpu, name, { litOnly: true, edit: (s) => { s.render.engine = engine } })
+        const [img] = out.images
+        const file = img.file.replace('-lit.png', `-${label}-lit.png`)
+        if (outDir) await writeFile(`${outDir}/${file}`, img.png)
+        const basePngUrl = new URL(file, q1BaselineDir)
+        const basePng = existsSync(basePngUrl) ? readFileSync(basePngUrl) : null
+        const regions = {}
+        const baseRegions = baseline?.scenes?.[name]?.exports?.[label]?.regions ?? {}
+        const roiEntries = Object.entries(giRegions[name] ?? {})
+        if (name === 'hard-surface-closeup') roiEntries.push(['grazing_interior', grazingInteriorRect])
+        for (const [region, rect] of roiEntries) {
+          const crop = await cropPNG(helperPage, img.png, rect)
+          const luma = await lumaStats(helperPage, crop)
+          const freq = await roiFrequencyStats(helperPage, crop)
+          const baseFreq = basePng ? await roiFrequencyStats(helperPage, await cropPNG(helperPage, basePng, rect)) : null
+          const baseMean = baseRegions[region]?.mean ?? baseFreq?.mean ?? null
+          regions[region] = {
+            ...luma,
+            ...freq,
+            baseline_mean: baseMean === null ? null : Number(baseMean.toFixed(2)),
+            delta_mean: baseMean === null ? null : Number((luma.mean - baseMean).toFixed(2)),
+            ...(baseFreq ? {
+              baseline_bp_std: baseFreq.bp_std,
+              baseline_fft_ratio: baseFreq.fft_ratio,
+              baseline_lap_rms: baseFreq.lap_rms,
+            } : {}),
+          }
+        }
+        report.scenes[name][label] = { file, ...pngSize(img.png), export_ms: out.exportMs, all: await lumaStats(helperPage, img.png), regions }
+        const summary = Object.entries(regions).map(([r, v]) => `${r}:mean=${v.mean.toFixed(1)}(Δ${v.delta_mean === null ? '?' : (v.delta_mean >= 0 ? '+' : '') + v.delta_mean.toFixed(1)},bp=${v.bp_std},fft=${v.fft_ratio})`).join(' | ')
+        console.log(`q1-cube-pcss ${name} [${engine}]: ${summary}`)
+      }
+      // Anti-regression guards: stripe suppression on grazing ROIs AND contact shadow preservation.
+      if (name === 'hard-surface-closeup') {
+        const giRegionsOut = report.scenes[name].webgpu.regions
+        const wbRegionsOut = report.scenes[name]['workbench-webgpu'].regions
+        const giDrum = giRegionsOut.drum_grazing
+        const wbDrum = wbRegionsOut.drum_grazing
+        const giInt = giRegionsOut.grazing_interior
+        const wbInt = wbRegionsOut.grazing_interior
+        // 1. Grazing self-shadow stripe suppression (strictly fails pre-fix baseline).
+        assert.ok(wbInt.lap_rms < 1.1, `hard-surface-closeup WB grazing_interior stripes eliminated (lap_rms=${wbInt.lap_rms}, pre-fix=1.98)`)
+        if (giDrum.baseline_fft_ratio !== undefined) {
+          assert.ok(giDrum.fft_ratio < giDrum.baseline_fft_ratio * 0.92, `hard-surface-closeup GI drum_grazing FFT reduced (${giDrum.fft_ratio} vs base ${giDrum.baseline_fft_ratio})`)
+          assert.ok(giDrum.bp_std < giDrum.baseline_bp_std, `hard-surface-closeup GI drum_grazing bp_std reduced (${giDrum.bp_std} vs base ${giDrum.baseline_bp_std})`)
+        }
+        if (wbDrum.baseline_fft_ratio !== undefined) {
+          assert.ok(wbDrum.fft_ratio < wbDrum.baseline_fft_ratio * 0.96, `hard-surface-closeup WB drum_grazing FFT reduced (${wbDrum.fft_ratio} vs base ${wbDrum.baseline_fft_ratio})`)
+          assert.ok(wbDrum.bp_std < wbDrum.baseline_bp_std, `hard-surface-closeup WB drum_grazing bp_std reduced (${wbDrum.bp_std} vs base ${wbDrum.baseline_bp_std})`)
+        }
+        if (wbInt.baseline_lap_rms !== undefined) {
+          assert.ok(wbInt.lap_rms < wbInt.baseline_lap_rms * 0.5, `hard-surface-closeup WB grazing_interior lap_rms cut >50% (${wbInt.lap_rms} vs base ${wbInt.baseline_lap_rms})`)
+          assert.ok(wbInt.bp_std < wbInt.baseline_bp_std * 0.9, `hard-surface-closeup WB grazing_interior bp_std reduced (${wbInt.bp_std} vs base ${wbInt.baseline_bp_std})`)
+        }
+        if (giInt.baseline_fft_ratio !== undefined) {
+          assert.ok(giInt.fft_ratio < giInt.baseline_fft_ratio * 0.8, `hard-surface-closeup GI grazing_interior FFT reduced (${giInt.fft_ratio} vs base ${giInt.baseline_fft_ratio})`)
+          assert.ok(giInt.bp_std < giInt.baseline_bp_std, `hard-surface-closeup GI grazing_interior bp_std reduced (${giInt.bp_std} vs base ${giInt.baseline_bp_std})`)
+        }
+        // 2. Contact shadow preservation on small_gap_contact (no brightening/detachment from over-biasing).
+        const giContact = giRegionsOut.small_gap_contact
+        const wbContact = wbRegionsOut.small_gap_contact
+        assert.ok(giContact.mean < 115, `hard-surface-closeup GI small_gap_contact shadow kept dark (mean=${giContact.mean})`)
+        assert.ok(wbContact.mean < 75, `hard-surface-closeup WB small_gap_contact shadow kept dark (mean=${wbContact.mean})`)
+        if (giContact.delta_mean !== null) assert.ok(giContact.delta_mean <= 10, `hard-surface-closeup GI small_gap_contact delta_mean <= 10 (got ${giContact.delta_mean})`)
+        if (wbContact.delta_mean !== null) assert.ok(wbContact.delta_mean <= 10, `hard-surface-closeup WB small_gap_contact delta_mean <= 10 (got ${wbContact.delta_mean})`)
+      }
+      if (name === 'area-studio') {
+        const giBoard = report.scenes[name].webgpu.regions.board_005_contact
+        const wbBoard = report.scenes[name]['workbench-webgpu'].regions.board_005_contact
+        if (giBoard.delta_mean !== null) assert.ok(giBoard.delta_mean <= 10, `area-studio GI board_005_contact delta_mean <= 10 (got ${giBoard.delta_mean})`)
+        if (wbBoard.delta_mean !== null) assert.ok(wbBoard.delta_mean <= 10, `area-studio WB board_005_contact delta_mean <= 10 (got ${wbBoard.delta_mean})`)
+      }
+    }
+    if (outDir) await writeFile(`${outDir}/q1-cube-pcss-calibration.json`, `${JSON.stringify(report, null, 2)}\n`)
+    await helperCtx.close()
+  } finally {
+    await gpu.close()
+  }
 })
 
 await browser.close()

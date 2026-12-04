@@ -10,7 +10,7 @@ import { DeviceLostError } from '../src/creative-scene/render/gpu.ts'
 import type { SceneModel } from '../src/creative-scene/models/cache.ts'
 import type { CompileResult } from '../src/creative-scene/sandbox/host.ts'
 import type { Manifest } from '../src/creative-scene/sandbox/inspect.ts'
-import { activityText, AgentActivity, editedObjects, highlightedObjects, jobPlaceholders, revisionObjects, type ActivityDeps } from '../src/creative-scene/agentActivity.ts'
+import { activityText, AgentActivity, editedObjects, highlightedObjects, jobPlaceholders, recentMs, revisionObjects, type ActivityDeps } from '../src/creative-scene/agentActivity.ts'
 import type { RestoreBatch, RevisionItem, SceneJobSummary } from '../src/creative-scene/api.ts'
 import { blockedText, documentOf, finishedDetail, outcomeText, restorePayload, screenshotRevision, submitBatches, type Detail } from '../src/creative-canvas/editor/agentScene.ts'
 import { currentStep, type RunView } from '../src/creative-canvas/editor/agentBlocks.ts'
@@ -1034,6 +1034,73 @@ test('the editor reads on opening, then at most once a second after notification
   stop()
   assert.equal(s.listener, null)
   assert.equal(s.clock.pending.length, 0)
+})
+
+test('AgentActivity skips store.setState on equivalent jobs/recent polls and notifies on real changes', async () => {
+  const s = new FakeActivityServer()
+  // Clone responses on every read to mirror real JSON-decoded HTTP payloads.
+  const baseDeps = s.deps
+  const deps: ActivityDeps = {
+    ...baseDeps,
+    listJobs: async (id, signal) => structuredClone(await baseDeps.listJobs(id, signal)),
+    readRevisions: async (id, since, signal) => structuredClone(await baseDeps.readRevisions(id, since, signal)),
+  }
+  const activity = new AgentActivity('cwdoc_1', deps)
+  let notifications = 0
+  const unsub = activity.store.subscribe(() => { notifications++ })
+
+  const stop = activity.start()
+  await s.clock.advance(0)
+  assert.equal(notifications, 0, 'empty initial read skips store notification')
+
+  // Repeated 15s SSE heartbeats returning fresh empty arrays trigger zero store writes.
+  for (let i = 0; i < 4; i++) {
+    s.listener?.()
+    await s.clock.advance(1_000)
+  }
+  assert.equal(notifications, 0, '4 empty polls skip store.setState')
+
+  // New active job notifies once, then equivalent cloned polls skip notifications and keep references.
+  s.jobs = [jobSummary('csj_1', 'bake_model', { op: 'replace', object_ids: [objA] })]
+  s.listener?.()
+  await s.clock.advance(1_000)
+  assert.equal(notifications, 1, 'new job notifies once')
+  const jobsAfterAdd = activity.store.getState().jobs
+  const recentAfterAdd = activity.store.getState().recent
+
+  s.listener?.()
+  await s.clock.advance(1_000)
+  assert.equal(notifications, 1, 'equivalent cloned job list skips store.setState')
+  assert.equal(activity.store.getState().jobs, jobsAfterAdd, 'jobs reference preserved')
+  assert.equal(activity.store.getState().recent, recentAfterAdd, 'recent reference preserved')
+
+  // New agent revision notifies once (keeping unchanged jobs reference), then equivalent poll skips.
+  s.revisions.push(revisionItem('10', 'agent', s.clock.now, [`object:${objB}`]))
+  s.listener?.()
+  await s.clock.advance(1_000)
+  assert.equal(notifications, 2, 'new agent revision notifies once')
+  assert.equal(activity.store.getState().jobs, jobsAfterAdd, 'unchanged jobs reference preserved')
+  const recentAfterRev = activity.store.getState().recent
+
+  s.listener?.()
+  await s.clock.advance(1_000)
+  assert.equal(notifications, 2, 'equivalent jobs + live recent poll skips store.setState')
+  assert.equal(activity.store.getState().recent, recentAfterRev, 'recent reference preserved')
+
+  // Expiry after recentMs notifies once and clears recent.
+  await s.clock.advance(recentMs)
+  assert.equal(notifications, 3, 'scheduled expiry still fires and notifies')
+  assert.deepEqual(activity.store.getState().recent, [])
+
+  // Clearing jobs notifies once.
+  s.jobs = []
+  s.listener?.()
+  await s.clock.advance(1_000)
+  assert.equal(notifications, 4, 'job removal notifies once')
+  assert.deepEqual(activity.store.getState().jobs, [])
+
+  unsub()
+  stop()
 })
 
 // --- the panel: screenshots and the run's change list ----------------------

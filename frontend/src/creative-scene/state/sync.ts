@@ -7,6 +7,7 @@ import {
   instanceTargets,
   objectOfUnit,
   parsePlaceholder,
+  sameValue,
   withoutNoops,
   type ProjectionPatch,
   type SceneState,
@@ -222,10 +223,30 @@ export class SceneSession {
   }
 
   private set(patch: Partial<SessionState>) {
-    const next = { ...this.state, ...patch }
+    const prev = this.state
+    const next = { ...prev, ...patch }
     const base = next.base
-    next.view = base ? project(toState(base), next.queue) : null
+    next.view = !base
+      ? null
+      : next.queue === prev.queue &&
+          prev.view &&
+          prev.base &&
+          base.scene === prev.base.scene &&
+          base.title === prev.base.title
+        ? prev.view
+        : project(toState(base), next.queue)
     next.status = this.statusOf(next)
+    if (
+      next.base === prev.base &&
+      next.queue === prev.queue &&
+      next.view === prev.view &&
+      next.conflicts === prev.conflicts &&
+      next.trashed === prev.trashed &&
+      next.missing === prev.missing &&
+      next.readError === prev.readError &&
+      next.status === prev.status
+    )
+      return
     this.store.setState(next, true)
   }
 
@@ -410,7 +431,20 @@ export class SceneSession {
   private rebase(doc: SceneDocument) {
     const base = this.state.base
     const newer = !base || revision(doc.revision) >= revision(base.revision)
-    const next = newer ? doc : { ...base, trashed_at: doc.trashed_at, updated_at: doc.updated_at }
+    let next: SceneDocument
+    if (!base) {
+      next = doc
+    } else if (revision(doc.revision) === revision(base.revision)) {
+      const scene = sameValue(doc.scene, base.scene) ? base.scene : doc.scene
+      const candidate = scene === doc.scene ? doc : { ...doc, scene }
+      next = scene === base.scene && sameValue(candidate, base) ? base : candidate
+    } else if (newer) {
+      next = doc
+    } else {
+      next = doc.trashed_at === base.trashed_at && doc.updated_at === base.updated_at
+        ? base
+        : { ...base, trashed_at: doc.trashed_at, updated_at: doc.updated_at }
+    }
     this.set({ base: next, trashed: !!doc.trashed_at, readError: '' })
     if (newer) for (const o of this.observers) o.read?.(doc)
     const moved = newer && base ? Object.keys(doc.unit_revs).filter((u) => doc.unit_revs[u] !== base.unit_revs[u]) : []

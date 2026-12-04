@@ -1,6 +1,6 @@
 {
   "uid": "40c1cba5-f6e9-4f19-a76b-e34b92b975b3",
-  "revision": 3,
+  "revision": 7,
   "id": "scene-gi-sharpness-aa",
   "kind": "feature",
   "assurance": "governed",
@@ -17,9 +17,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-03T06:29:16.274Z",
-  "updatedAt": "2026-12-03T07:46:51.881Z",
+  "updatedAt": "2026-12-04T10:10:17.722Z",
   "risk": {
     "factors": [
       "perf-sensitive",
@@ -40,8 +40,144 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "2e7167b3dfa5496aa65555b38ab723340f9545bd",
+    "at": "2026-12-03T07:48:56.517Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "aa9013122cf2322071d7d8cd545dfcbdcc8e0470475ef49740c4f51083fb9076"
+    },
+    "preExisting": [
+      ".lti/snapshots/aa9013122cf2322071d7d8cd545dfcbdcc8e0470475ef49740c4f51083fb9076.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-04T09:11:43.269Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b58f553035f4",
+            "status": "verified",
+            "evidence": "3 reference fixtures (grounded-objects.json, hard-surface-closeup.json, color-bleed-detail.json) + gi-regions.json locked prior to render edits; pre-change 2x viewport cold/warm timings, 2x screenshots, and 2K exports recorded in discovery/research/q1-baseline.md & baseline/."
+          },
+          {
+            "criterionId": "AC-6aa6dbdfdb40",
+            "status": "verified",
+            "evidence": "Viewport.tsx pixelRatio=ratio + Option B+ (SSGINode/TemporalReprojectNode/RecurrentDenoiseNode 1x CSS, VolumeNode 0.5x CSS, SharpTRAANode + SafeSharpenNode native DPR); q1-viewport-sharpness PASS (2496x1288, odd resize 1674x774, identical-lens cut ΔRGB<0.3, fractional 1.25x/1.5x RT alignment PASS, 15s heartbeat flicker & reopen slowdown live-verified by Owner; hard-surface-closeup 3x cubePCSS 2x timing documented as Owner-accepted Q1 exception slated for Q4 traced shadows in q1-aa-ab.md)."
+          },
+          {
+            "criterionId": "AC-ea886cb6ead3",
+            "status": "verified",
+            "evidence": "render/jitter.ts (HALTON_64 + withExportJitter) + sceneRenderer.ts AccumulateNode shared k + host/render.ts runExportPreCaptureFrames + realtimeGI.ts rawReflectHistory (warmup=2, RGBA16F decay alpha=0.1); verified by creative-scene-gi.test.ts, creative-scene-builds.test.ts, and q1-aa-ab.md 64f/16f Metal comparisons (medium_rough_metal grad +93%, mirror_bounce +70%, flat noise -38%, zero NaN/negative)."
+          },
+          {
+            "criterionId": "AC-bf67fe3a34d0",
+            "status": "verified",
+            "evidence": "SafeSharpenNode.js + q1-transparent-rcas Metal PASS (19.5s): direct HalfFloat GPU readback of SafeSharpenNode._renderTarget (1024x684, nonFinite=0, zeroAlphaPixels=574111 badZeroAlpha=0, skyNonZero=0, badAlphaRange=0, badPremul=0, maxPremulExcess=0) + 2K/DOF PNG black/white composite 0/0 halos + render_view minAlpha=255."
+          },
+          {
+            "criterionId": "AC-0eefc2c49f6e",
+            "status": "verified",
+            "evidence": "shadowFilter.ts cubePCSS slope bias (CUBE_SLOPE_WEIGHT=0.5, CUBE_MAX_SLOPE=8) verified by creative-scene-shadow.test.ts and q1-cube-pcss-calibration Metal PASS (34.2s): hard-surface-closeup grazing_interior WB lap_rms 1.98->0.64 (-67.7%), GI FFT 35.3->21.6 (-38.8%), drum_grazing FFT reduced in GI & WB, small_gap_contact delta +0.42 GI / -0.02 WB, area-studio board_005_contact delta -0.23 GI / 0.00 WB."
+          },
+          {
+            "criterionId": "AC-1d35cefd92b9",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/fingerprint.go lightModelVersion bumped lights-v2 -> lights-v3; fingerprint_internal_test.go + make check-go PKG=./internal/creativescene/... PASS (0 lint issues, -count=1 all tests green)."
+          },
+          {
+            "criterionId": "AC-644dc3471dfa",
+            "status": "verified",
+            "evidence": "Worktree technical gates PASS: make check-frontend 1445/1445 PASS (oxlint 0 errors, tsc -b + vite build clean, 4/4 unfork guards), make check-go PKG=./internal/creativescene/... PASS, Metal fragment textures 16<=16 (SSRTraceNode untouched), SwiftShader + forced WebGL2 + async dispose PASS, mirror-board 9/9=0px & cornell back-to-back 18/18=0px. Pending Owner decision: sporadic 5px +/-1 LSB (0.00018%) on cornell hidden-tab untouched mapPCSS metal ball edge; merge gate make check-merge runs in main checkout upon Owner merge approval."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "Q1 technical verification PASS after Codex high 9-fix pass: make check-frontend 1445/1445, make check-go creativescene PASS, serial Metal GPU q1-transparent-rcas (incl. raw HalfFloat readback), q1-cube-pcss-calibration (stripe anti-regression), q1-viewport-sharpness (6 scenes), WebGL2 + fractional DPR + async dispose PASS. Awaiting Owner acceptance & decision on cornell 5px +/-1 LSB and commit/merge authorization.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "ee28baf9cbba4b24cfeb0a9f62a49d0ba110892cb7e660e9024d311afc8c30f9"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-04T10:09:59.967Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-b58f553035f4",
+            "status": "verified",
+            "evidence": "3 reference fixtures (grounded-objects.json, hard-surface-closeup.json, color-bleed-detail.json) + gi-regions.json locked prior to render edits; pre-change 2x viewport cold/warm timings, 2x screenshots, and 2K exports recorded in discovery/research/q1-baseline.md & baseline/."
+          },
+          {
+            "criterionId": "AC-6aa6dbdfdb40",
+            "status": "verified",
+            "evidence": "Viewport.tsx pixelRatio=ratio + Option B+ (SSGINode/TemporalReprojectNode/RecurrentDenoiseNode 1x CSS, VolumeNode 0.5x CSS, SharpTRAANode + SafeSharpenNode native DPR); q1-viewport-sharpness PASS (2496x1288, odd resize 1674x774, identical-lens cut ΔRGB<0.3, fractional 1.25x/1.5x RT alignment PASS, 15s heartbeat flicker & reopen slowdown live-verified by Owner; hard-surface-closeup 3x cubePCSS 2x timing documented as Owner-accepted Q1 exception slated for Q4 traced shadows in q1-aa-ab.md)."
+          },
+          {
+            "criterionId": "AC-ea886cb6ead3",
+            "status": "verified",
+            "evidence": "render/jitter.ts (HALTON_64 + withExportJitter) + sceneRenderer.ts AccumulateNode shared k + host/render.ts runExportPreCaptureFrames + realtimeGI.ts rawReflectHistory (warmup=2, RGBA16F decay alpha=0.1); verified by creative-scene-gi.test.ts, creative-scene-builds.test.ts, and q1-aa-ab.md 64f/16f Metal comparisons (medium_rough_metal grad +93%, mirror_bounce +70%, flat noise -38%, zero NaN/negative)."
+          },
+          {
+            "criterionId": "AC-bf67fe3a34d0",
+            "status": "verified",
+            "evidence": "SafeSharpenNode.js + q1-transparent-rcas Metal PASS (19.5s): direct HalfFloat GPU readback of SafeSharpenNode._renderTarget (1024x684, nonFinite=0, zeroAlphaPixels=574111 badZeroAlpha=0, skyNonZero=0, badAlphaRange=0, badPremul=0, maxPremulExcess=0) + 2K/DOF PNG black/white composite 0/0 halos + render_view minAlpha=255."
+          },
+          {
+            "criterionId": "AC-0eefc2c49f6e",
+            "status": "verified",
+            "evidence": "shadowFilter.ts cubePCSS slope bias (CUBE_SLOPE_WEIGHT=0.5, CUBE_MAX_SLOPE=8) verified by creative-scene-shadow.test.ts and q1-cube-pcss-calibration Metal PASS (34.2s): hard-surface-closeup grazing_interior WB lap_rms 1.98->0.64 (-67.7%), GI FFT 35.3->21.6 (-38.8%), drum_grazing FFT reduced in GI & WB, small_gap_contact delta +0.42 GI / -0.02 WB, area-studio board_005_contact delta -0.23 GI / 0.00 WB."
+          },
+          {
+            "criterionId": "AC-1d35cefd92b9",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/fingerprint.go lightModelVersion bumped lights-v2 -> lights-v3; fingerprint_internal_test.go + make check-go PKG=./internal/creativescene/... PASS (0 lint issues, -count=1 all tests green)."
+          },
+          {
+            "criterionId": "AC-644dc3471dfa",
+            "status": "verified",
+            "evidence": "Worktree technical gates PASS: make check-frontend 1445/1445 PASS (oxlint 0 errors, tsc -b + vite build clean, 4/4 unfork guards), make check-go PKG=./internal/creativescene/... PASS, Metal fragment textures 16<=16 (SSRTraceNode untouched), SwiftShader + forced WebGL2 + async dispose PASS, mirror-board 9/9=0px & cornell back-to-back 18/18=0px. Pending Owner decision: sporadic 5px +/-1 LSB (0.00018%) on cornell hidden-tab untouched mapPCSS metal ball edge; merge gate make check-merge runs in main checkout upon Owner merge approval."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner samson 验收通过 Q1 scene-gi-sharpness-aa：实机确认 2x 清晰度、金属编织纹消除、15s 静止无闪动与重开黑屏改善；接受 hard-surface-closeup 3 盏 cubePCSS 2x 帧时例外（留待 Q4 光追阴影）与 cornell 隐藏标签页未改动 mapPCSS 金属球边缘偶发 5px ±1 LSB 舍入特性（不放宽断言）；批准进入结案、提交与合回 develop。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "ee28baf9cbba4b24cfeb0a9f62a49d0ba110892cb7e660e9024d311afc8c30f9"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-04T10:10:17.306Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

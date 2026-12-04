@@ -91,9 +91,37 @@ export function framesFor(engine: Engine, use: Use, softShadows = false): number
   return use === 'export' ? 64 : 16
 }
 
-/** The frames a picture draws: the real-time GI's settle first (convergeFrames), then the ones averaged; the workbench has no settle. */
-export const drawnFrames = (engine: Engine, use: Use, softShadows = false): number =>
-  engine === 'workbench' ? framesFor(engine, use, softShadows) : convergeFrames(engine) + framesFor(engine, use)
+/**
+ * Q1-U2 export reflection strategy:
+ * - `'raw-history'`: fixed RGBA16F raw multi-bounce history (2 unjittered warmup frames, shipped default);
+ * - `'raw-no-bounce'`: no export multi-bounce history (0 warmup frames);
+ * - `'spatial-high-rough'`: fixed raw history (2 warmup frames) + pure-spatial fixed-noise denoise on rough surfaces only.
+ */
+export type ExportReflectMode = 'raw-history' | 'raw-no-bounce' | 'spatial-high-rough'
+
+/** Shipped default export reflection strategy (Q1 design「关键机制 2」). */
+export const DEFAULT_EXPORT_REFLECT_MODE: ExportReflectMode = 'raw-history'
+
+/**
+ * Unjittered settle warmup frames skipped before export / render_view equal-weight SSAA
+ * accumulation begins (Q1 design「领域模型与业务规则 1」), strictly decoupled from the
+ * viewport's `convergeFrames('realtime_gi') = 12`.
+ */
+export function exportWarmupFrames(engine: Engine, reflectMode: ExportReflectMode = DEFAULT_EXPORT_REFLECT_MODE): number {
+  if (engine !== 'realtime_gi') return 0
+  return reflectMode === 'raw-no-bounce' ? 0 : 2
+}
+
+/** The frames a picture draws: the real-time GI's export warmup first (exportWarmupFrames), then the ones averaged; the workbench has no warmup. */
+export const drawnFrames = (
+  engine: Engine,
+  use: Use,
+  softShadows = false,
+  reflectMode: ExportReflectMode = DEFAULT_EXPORT_REFLECT_MODE,
+): number =>
+  engine === 'workbench'
+    ? framesFor(engine, use, softShadows)
+    : exportWarmupFrames(engine, reflectMode) + framesFor(engine, use)
 
 /** The reference device's time per pixel and frame, and per pixel encoded, rounded up. */
 const frameNs: Record<Engine, number> = { workbench: 15, realtime_gi: 30 }

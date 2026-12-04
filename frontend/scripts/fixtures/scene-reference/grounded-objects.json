@@ -1,0 +1,697 @@
+{
+  "environment": {
+    "sky": {
+      "kind": "procedural",
+      "sun_elevation_deg": 16,
+      "sun_azimuth_deg": 315,
+      "turbidity": 5
+    },
+    "ambient": {
+      "color": "#ffffff",
+      "intensity": 0.08
+    },
+    "fog": null
+  },
+  "render": {
+    "mode": "lit",
+    "exposure_ev": 0,
+    "engine": "workbench",
+    "resolution": "2k"
+  },
+  "objects": [
+    {
+      "id": "sobj_ground",
+      "kind": "primitive",
+      "name": "地面",
+      "parent_id": null,
+      "order": 0,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": true,
+      "primitive": {
+        "builtin": "ground@1",
+        "params": {
+          "size": 40
+        }
+      }
+    },
+    {
+      "id": "sobj_floor0000000000000000",
+      "kind": "primitive",
+      "name": "matte_floor",
+      "parent_id": null,
+      "order": 1,
+      "transform": {
+        "position": [
+          0,
+          0,
+          -0.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 8,
+          "height": 0.02,
+          "depth": 8
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#c8c4bc",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_backwall0000000000000",
+      "kind": "primitive",
+      "name": "back_wall",
+      "parent_id": null,
+      "order": 2,
+      "transform": {
+        "position": [
+          0,
+          0.02,
+          -2.7
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 8,
+          "height": 3.4,
+          "depth": 0.16
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#d4d0c8",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_leftwall0000000000000",
+      "kind": "primitive",
+      "name": "left_wall",
+      "parent_id": null,
+      "order": 3,
+      "transform": {
+        "position": [
+          -2.7,
+          0.02,
+          -0.08
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.16,
+          "height": 3.4,
+          "depth": 5.4
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#cac6be",
+            "roughness": 0.85
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_gbox00000000000000000",
+      "kind": "primitive",
+      "name": "grounded_box",
+      "parent_id": null,
+      "order": 4,
+      "transform": {
+        "position": [
+          -1.75,
+          0.02,
+          -1.55
+        ],
+        "rotation": [
+          0,
+          0.190809,
+          0,
+          0.981627
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.72,
+          "height": 0.72,
+          "depth": 0.72
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#c4beb2",
+            "roughness": 0.82
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_gcyl00000000000000000",
+      "kind": "primitive",
+      "name": "grounded_cylinder",
+      "parent_id": null,
+      "order": 5,
+      "transform": {
+        "position": [
+          -0.82,
+          0.02,
+          -1.12
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.3,
+          "radius_bottom": 0.3,
+          "height": 0.92,
+          "radial_segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#ccc8be",
+            "roughness": 0.78
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_gsph00000000000000000",
+      "kind": "primitive",
+      "name": "grounded_sphere",
+      "parent_id": null,
+      "order": 6,
+      "transform": {
+        "position": [
+          -0.25,
+          0.02,
+          -0.22
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "sphere@1",
+        "params": {
+          "radius": 0.28,
+          "segments": 64
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#d0ccc4",
+            "roughness": 0.45,
+            "metalness": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_tabletop0000000000000",
+      "kind": "primitive",
+      "name": "table_top",
+      "parent_id": null,
+      "order": 7,
+      "transform": {
+        "position": [
+          0.78,
+          0.72,
+          -1.15
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 1.56,
+          "height": 0.06,
+          "depth": 0.92
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "wood@1",
+          "params": {
+            "color": "#9c7450",
+            "roughness": 0.65,
+            "scale": 0.6
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_legfl0000000000000000",
+      "kind": "primitive",
+      "name": "table_leg_fl",
+      "parent_id": null,
+      "order": 8,
+      "transform": {
+        "position": [
+          0.08,
+          0.02,
+          -0.77
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.07,
+          "height": 0.7,
+          "depth": 0.07
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#46413b",
+            "roughness": 0.72
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_legfr0000000000000000",
+      "kind": "primitive",
+      "name": "table_leg_fr",
+      "parent_id": null,
+      "order": 9,
+      "transform": {
+        "position": [
+          1.48,
+          0.02,
+          -0.77
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.07,
+          "height": 0.7,
+          "depth": 0.07
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#46413b",
+            "roughness": 0.72
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_legbl0000000000000000",
+      "kind": "primitive",
+      "name": "table_leg_bl",
+      "parent_id": null,
+      "order": 10,
+      "transform": {
+        "position": [
+          0.08,
+          0.02,
+          -1.53
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.07,
+          "height": 0.7,
+          "depth": 0.07
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#46413b",
+            "roughness": 0.72
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_legbr0000000000000000",
+      "kind": "primitive",
+      "name": "table_leg_br",
+      "parent_id": null,
+      "order": 11,
+      "transform": {
+        "position": [
+          1.48,
+          0.02,
+          -1.53
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "box@1",
+        "params": {
+          "width": 0.07,
+          "height": 0.7,
+          "depth": 0.07
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#46413b",
+            "roughness": 0.72
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_tcup00000000000000000",
+      "kind": "primitive",
+      "name": "table_cylinder",
+      "parent_id": null,
+      "order": 12,
+      "transform": {
+        "position": [
+          0.46,
+          0.78,
+          -1.06
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "cylinder@1",
+        "params": {
+          "radius_top": 0.13,
+          "radius_bottom": 0.13,
+          "height": 0.3,
+          "radial_segments": 48
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "paint@1",
+          "params": {
+            "color": "#c45b3a",
+            "roughness": 0.58
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_tball0000000000000000",
+      "kind": "primitive",
+      "name": "table_sphere",
+      "parent_id": null,
+      "order": 13,
+      "transform": {
+        "position": [
+          1.06,
+          0.78,
+          -1.24
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "primitive": {
+        "builtin": "sphere@1",
+        "params": {
+          "radius": 0.14,
+          "segments": 48
+        }
+      },
+      "material_slots": {
+        "main": {
+          "preset": "principled@1",
+          "params": {
+            "color": "#d8d4ca",
+            "roughness": 0.28,
+            "metalness": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "sobj_keyarea00000000000000",
+      "kind": "light",
+      "name": "area_key",
+      "parent_id": null,
+      "order": 20,
+      "transform": {
+        "position": [
+          1.55,
+          2.35,
+          1.35
+        ],
+        "rotation": [
+          -0.264627,
+          0.282671,
+          0.081449,
+          0.918388
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "light": {
+        "type": "area",
+        "color": "#fff6ea",
+        "intensity": 18,
+        "cast_shadow": true,
+        "shape": "rectangle",
+        "width": 1.8,
+        "height": 1.2
+      }
+    },
+    {
+      "id": "sobj_shot00000000000000000",
+      "kind": "camera",
+      "name": "shot",
+      "parent_id": null,
+      "order": 40,
+      "transform": {
+        "position": [
+          0.35,
+          1.38,
+          3.05
+        ],
+        "rotation": [
+          -0.096564,
+          0.058933,
+          0.005728,
+          0.993564
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "visible": true,
+      "locked": false,
+      "camera": {
+        "focal_mm": 35
+      }
+    }
+  ]
+}

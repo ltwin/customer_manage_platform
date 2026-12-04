@@ -28,10 +28,11 @@ const (
 	// off the picture: 1 since S2's probes (scene-probe-gi).
 	worldTraceVersion = 1
 	// lightModelVersion is how lights are drawn (data: 光源尺寸「渲染指纹」):
-	// lights-v2 since they have a size (scene-light-radius). It counts in a
-	// lit image of a scene with a light or whose sky's sun casts. A change
-	// that redraws existing documents' lights bumps it in the same commit.
-	lightModelVersion = "lights-v2"
+	// lights-v2 since they have a size (scene-light-radius), lights-v3 since Q1
+	// (scene-gi-sharpness-aa) gave cubePCSS a slope-scaled depth margin. It
+	// counts in a lit image of a scene with a light or whose sky's sun casts. A
+	// change that redraws existing documents' lights bumps it in the same commit.
+	lightModelVersion = "lights-v3"
 )
 
 // Passes in node column order.

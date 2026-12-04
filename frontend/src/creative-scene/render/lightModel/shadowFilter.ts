@@ -37,7 +37,7 @@ import { SceneAreaLight, SceneSphereLight, SceneSunLight, type SizedLight, type 
 
 type Op = (...args: TSLNode[]) => TSLNode
 const T = tsl as unknown as Record<string, Op>
-const { Fn, Loop, abs, clamp, cross, cubeTexture, dot, expression, float, interleavedGradientNoise, length, max, min, normalize, perspectiveDepthToViewZ, reference, select, texture, uint, uniform, vec2, vec3, vec4, vogelDiskSample } = T
+const { Fn, Loop, abs, clamp, cross, cubeTexture, dot, expression, float, interleavedGradientNoise, length, max, min, normalize, perspectiveDepthToViewZ, reference, select, sqrt, texture, uint, uniform, vec2, vec3, vec4, vogelDiskSample } = T
 const { frameId, normalWorldGeometry, positionWorld, renderGroup, screenCoordinate, shadowPositionWorld } = tsl as unknown as Record<string, TSLNode>
 
 /** Blocker search samples. */
@@ -53,9 +53,19 @@ const MAX_SLOPE = 20
 /** The 2D maps' compare margin: texels of the plane's gradient, and a floor in the map's depth. */
 const EPS_TEXELS = 2.5
 const EPS_FLOOR = 1e-4
-/** The cube maps' compare margin: texels at the receiver's distance, and a floor in metres. */
-const CUBE_EPS_TEXELS = 1.5
-const CUBE_EPS_FLOOR = 0.005
+/** The cube maps' compare margin: texels at the receiver's distance, its grazing-angle slope weight and cap, and a floor in metres. */
+export const CUBE_EPS_TEXELS = 1.5
+export const CUBE_EPS_FLOOR = 0.005
+export const CUBE_SLOPE_WEIGHT = 0.5
+export const CUBE_MAX_SLOPE = 8
+
+/** CPU mirror of cubePCSS's slope-scaled compare margin (metres), for dual-ROI calibration and unit tests. */
+export function cubeCompareMargin(dR: number, mapSize: number, cosTheta: number): number {
+  const c = Math.abs(cosTheta)
+  const tanTheta = Math.min(Math.sqrt(Math.max(1 - c * c, 0)) / Math.max(c, 1e-4), CUBE_MAX_SLOPE)
+  const texel = 2 / mapSize
+  return dR * texel * CUBE_EPS_TEXELS * (1 + tanTheta * CUBE_SLOPE_WEIGHT) + CUBE_EPS_FLOOR
+}
 
 type Builder = { renderer: { backend: { isWebGLBackend?: boolean } } }
 type Inputs = Record<string, TSLNode>
@@ -311,7 +321,12 @@ function cubePCSS({ kernel = 'disc', search = SEARCH, filter = FILTER, maxTexels
     }
     /** The receiver's plane's distance along d, held near the receiver's own where the plane runs along d. */
     const receiverAt = (d: TSLNode) => clamp(planeDistance.div(min(dot(n, d), -1e-4)), dR.mul(0.5), dR.mul(2))
-    const eps = dR.mul(texel).mul(CUBE_EPS_TEXELS).add(CUBE_EPS_FLOOR).toVar()
+    // Grazing-angle slope margin: receiverAt(d) projects taps onto the receiver plane, while this
+    // bounded tan(theta) term absorbs nearest-texel quantization and curved-mesh facet error without
+    // mapPCSS's MAX_SLOPE = 20 bloat at large distances.
+    const cosTheta = abs(dot(n, bd3D)).toVar()
+    const tanTheta = min(sqrt(max(float(1).sub(cosTheta.mul(cosTheta)), float(0))).div(max(cosTheta, float(1e-4))), float(CUBE_MAX_SLOPE))
+    const eps = dR.mul(texel).mul(CUBE_EPS_TEXELS).mul(float(1).add(tanTheta.mul(CUBE_SLOPE_WEIGHT))).add(CUBE_EPS_FLOOR).toVar()
     const phi = turn().toVar()
     const searchAxes = axes(stretch.search)
     const searchK = min(dR.sub(near).div(dR.mul(near)), texel.mul(maxTexels).div(longest(stretch.search))).toVar()

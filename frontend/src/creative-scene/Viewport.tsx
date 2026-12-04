@@ -27,7 +27,7 @@ import {
   type MeshBasicMaterial,
 } from 'three'
 import { SelectionBox } from 'three/addons/interactive/SelectionBox.js'
-import type { EvaluatedScene, SceneObject } from './api.ts'
+import type { EvaluatedScene, Scene, SceneObject } from './api.ts'
 import { axisHeadAt, axisWidget, buttonActions, classifyWheel, orbitAngles, resolveDevice, wheelAction, type WheelSample } from './input/navigation.ts'
 import { pickable, topmost } from './input/selection.ts'
 import { displayOf, modeOf, type CompareViewLock, type DisplayMode, type EditorStore, type MenuKind, type Tool } from './state/sceneStore.ts'
@@ -67,7 +67,7 @@ import type { CameraView } from './viewState.ts'
 import { aspectOf, cameraViewFov } from './cameraOptics.ts'
 import { cameraExposure, cameraFraming } from './host/framing.ts'
 import { sceneLowSun, sceneLux } from './world/exposure.ts'
-import { ASIDE_LAYER, OVERLAY_LAYER, SceneRenderer, overlayColor, type Frame } from './render/sceneRenderer.ts'
+import { ASIDE_LAYER, OVERLAY_LAYER, SceneRenderer, overlayColor, shouldInvalidateViewportHistory, type Frame, type ViewportHistoryKey } from './render/sceneRenderer.ts'
 import type { TraceStatus } from './render/trace/base.ts'
 import { InfiniteGrid } from './objects/InfiniteGrid.tsx'
 import { createRenderer, gpuOf, gpuTestHooks, lossCounter, type SceneGPU } from './render/gpu.ts'
@@ -142,6 +142,8 @@ export type DragModel = { assetID: string; revision: string; summary: SceneModel
 
 export type ViewportProps = {
   scene: EvaluatedScene
+  /** Unevaluated document/preview scene snapshot, used to distinguish playback evaluation from real scene edits. */
+  sourceScene?: Scene
   /** Summaries of the models the scene names, by content revision. */
   models: Readonly<Record<string, SceneModel>>
   /** A new code model being baked, drawn translucent where it will land. */
@@ -361,7 +363,7 @@ export function Viewport(props: ViewportProps) {
             <Gizmo tool={tool} scene={props.scene} ui={props.ui} ids={topmost(selection.selected, props.scene.objects)} mac={props.mac} onCommit={onCommit} onDragging={props.onDragging} />
           )}
           {showOverlays && <AxisGizmo />}
-          <LookView scene={props.scene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
+          <LookView scene={props.scene} sourceScene={props.sourceScene} ui={props.ui} grid={grid} display={display} capture={props.capture} />
           <Controller {...props} onCommit={onCommit} setBox={setBox} tool={tool} />
         </Canvas>
       )}
@@ -1527,7 +1529,7 @@ function frameBox(size: Size, aspect: number) {
  * the gizmo is drawn on top, sharp. In wireframe there are no surfaces to
  * shade: the scene is drawn as it is.
  */
-function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
+function LookView({ scene, sourceScene, ui, grid, display, capture }: { scene: EvaluatedScene; sourceScene?: Scene; ui: EditorStore; grid: RefObject<Object3D | null>; display: DisplayMode; capture?: MutableRefObject<CaptureViewport | null> }) {
   const wire = display === 'wireframe'
   const ortho = useStore(ui, (s) => s.preview?.compare?.viewLock.ortho ?? s.ortho)
   const playing = useStore(ui, (s) => s.playing)
@@ -1545,6 +1547,8 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
     }
   }, [capture, invalidate])
   const id = useStore(ui, (s) => s.cameraView)
+  const timelineFrame = useStore(ui, (s) => s.frame)
+  const playbackTick = useStore(ui, (s) => s.playbackTick)
   const preview = useStore(ui, (s) => s.dofPreview)
   // The camera view at the camera's own exposure whether or not the depth of field is previewed (framing below is only then).
   const viewed = id ? scene.objects.find((o) => o.id === id)?.camera : undefined
@@ -1579,6 +1583,17 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
   // up to its frame count, and stops; any frame it did not ask for, a camera move or an edit starts the count again.
   // With the probes drawn, the count is theirs: their slowest level caught up and settled (S2 design「收敛与重绘」).
   const drawn = useRef({ count: 0, view: '', asked: false, changed: true })
+  const historyKey = useRef<ViewportHistoryKey | null>(null)
+  const pendingHistoryReset = useRef(false)
+  useLayoutEffect(() => {
+    const nextKey: ViewportHistoryKey = { cameraView: id, playing, timelineFrame, playbackTick, scene, sourceScene }
+    if (shouldInvalidateViewportHistory(historyKey.current, nextKey)) {
+      pendingHistoryReset.current = true
+      drawn.current.changed = true
+      invalidate()
+    }
+    historyKey.current = nextKey
+  }, [id, playing, timelineFrame, playbackTick, scene, sourceScene, invalidate])
   useLayoutEffect(() => {
     drawn.current.changed = true
     invalidate()
@@ -1599,16 +1614,20 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
     d.asked = false
     d.changed = false
     d.view = view
+    const invalidateHistory = pendingHistoryReset.current
+    pendingHistoryReset.current = false
     gpuOf(state.gl).advanceFrame()
     // Exposed as it is drawn: ambient metering meters E, which PhysicalLighting writes after this component renders.
     const { exposure, preExposure, nightLook } = frameExposure(scene, lit, viewer, sceneLux(state.scene), sceneLowSun(state.scene))
     const frame: Frame = {
       width: state.size.width,
       height: state.size.height,
-      // The real-time GI at device pixels on a 2× screen takes about five times as long (R0): CSS pixels.
-      pixelRatio: engine === 'realtime_gi' ? 1 : ratio,
+      // Option B (Q1 design「关键机制 3」): native DPR for prepass/lit/seen/aside/SharpTRAA/DOF/AgX/RCAS,
+      // while heavy screen-space effects stay at 1× CSS (effectPixelRatio: 1) and VolumeNode stays at 0.5× CSS.
+      pixelRatio: ratio,
       // On a 2× screen, AO at device pixels doubles the frame time for a difference only seen up close.
       aoPixelRatio: 1,
+      effectPixelRatio: 1,
       dof: (!wire && lens?.optics) || null,
       pictureLongSide: box ? Math.max(box.width, box.height) * ratio : undefined,
       exposure,
@@ -1620,6 +1639,7 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
       quality: 'interactive',
       playing: isPlaying,
       transparent: lit && scene.render.transparent_background === true,
+      invalidateHistory,
     }
     if (r.render(state.camera, frame)) screenshot.current?.afterFrame(state.gl.domElement)
     // The layer ready, its probes warming in the background: the render panel still says it prepares.
@@ -1662,10 +1682,11 @@ function LookView({ scene, ui, grid, display, capture }: { scene: EvaluatedScene
       }
       const gpu = gpuOf(state.gl)
       gpuTestHooks.redrawViewport = async (n) => {
+        const steadyFrame: Frame = { ...frame, invalidateHistory: false }
         const started = performance.now()
         for (let i = 0; i < n; i++) {
           gpu.advanceFrame()
-          r.render(state.camera, frame)
+          r.render(state.camera, steadyFrame)
         }
         await gpu.settle()
         return performance.now() - started

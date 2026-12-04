@@ -3,11 +3,11 @@ import { createRoot, extend } from '@react-three/fiber'
 import * as THREE from 'three'
 import { readScene, type EvaluatedScene, type SceneDocument } from '../api.ts'
 import type { SceneModel } from '../models/cache.ts'
-import { drawnFrames, effectiveEngine, engineOf, PROBE_WARMUP, softShadowsIn, traceWaitMs, type ImageType, type Use } from '../render/engines.ts'
+import { DEFAULT_EXPORT_REFLECT_MODE, drawnFrames, effectiveEngine, engineOf, PROBE_WARMUP, softShadowsIn, traceWaitMs, type ImageType, type Use } from '../render/engines.ts'
 import { frameExposure } from '../render/litLook.ts'
 import { applyExposure, preExposure, sceneLowSun, sceneLux } from '../world/exposure.ts'
-import { SceneRenderer } from '../render/sceneRenderer.ts'
-import { createRenderer, DeviceLostError, gpuOf, gpuTestHooks, ShotTimeout, type SceneGPU } from '../render/gpu.ts'
+import { runExportPreCaptureFrames, SceneRenderer } from '../render/sceneRenderer.ts'
+import { createRenderer, DeviceLostError, gpuOf, gpuTestHooks, type SceneGPU } from '../render/gpu.ts'
 import { LineRenderer } from '../render/lineArt.ts'
 import { TraceNotReady, traceBase } from '../render/trace/base.ts'
 import { backgroundTicker } from './ticker.ts'
@@ -254,7 +254,8 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
         const picture = options.kind === 'line' ? null : new SceneRenderer(g, three, camera)
         const engine = options.kind === 'line' ? 'workbench' : effectiveEngine(engineOf(scene.render), options.kind, true)
         const soft = options.kind === 'lit' && softShadowsIn(scene)
-        const frames = drawnFrames(engine, options.use ?? 'export', soft)
+        const reflectMode = gpuTestHooks.exportReflectMode ?? DEFAULT_EXPORT_REFLECT_MODE
+        const frames = drawnFrames(engine, options.use ?? 'export', soft, reflectMode)
         // The workbench's frames see one camera: after the first, the shadow maps are what they were, only the
         // kernels turn (scene-light-radius design「workbench 的出图累积」). Drawn again once the picture is done.
         const freezes = engine === 'workbench' && frames > 1
@@ -270,7 +271,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
           accumulate: frames > 1,
           transparent,
         }
-        let thaw: (() => void) | null = null
+        const thaw: { undo: (() => void) | null } = { undo: null }
         try {
           // The probes from a cold start before the first frame (S2 design「导出预热与时限」).
           const started = performance.now()
@@ -298,17 +299,22 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
           // Its lit materials built in the background, not in its first frame (SceneRenderer.prepare).
           await picture?.prepare(camera, frame)
           if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-          for (let i = 1; i < frames; i++) {
-            if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-            g.advanceFrame()
-            picture!.render(camera, frame)
-            if (freezes && !thaw) thaw = freezeShadows(three)
-            await g.settle()
-            if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-            if (g.isLost()) throw new DeviceLostError()
-            if (options.deadline !== undefined && performance.now() > options.deadline) throw new ShotTimeout()
-            if (i % 4 === 0 || i === frames - 1) options.onFrame?.(warmTotal + i, warmTotal + frames)
-          }
+          const trackExportGI = picture !== null && engine === 'realtime_gi' && frame.accumulate
+          await runExportPreCaptureFrames({
+            frames,
+            trackExportGI,
+            drawnExportCount: () => picture?.drawnExportCount ?? 0,
+            drawOne: () => {
+              g.advanceFrame()
+              picture!.render(camera, frame)
+              if (freezes && !thaw.undo) thaw.undo = freezeShadows(three)
+            },
+            settle: () => g.settle(),
+            isLost: () => g.isLost(),
+            signal: options.signal,
+            deadline: options.deadline,
+            onProgress: (completed) => options.onFrame?.(warmTotal + completed, warmTotal + frames),
+          })
           if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
           // The last frame is drawn and encoded in one go (SceneGPU.capture).
           const shot = await g.capture(
@@ -346,7 +352,7 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
           }
           return shot
         } finally {
-          thaw?.()
+          thaw.undo?.()
           picture?.dispose()
         }
       },

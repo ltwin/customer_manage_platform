@@ -4,13 +4,14 @@ import { NodeMaterial, ViewportTextureNode, WebGPURenderer, type Node, type Node
 import type { TSLNode } from '../materials/patterns.ts'
 import { backgroundTicker } from '../host/ticker.ts'
 import { adapter } from './probe.ts'
+import type { ExportReflectMode } from './engines.ts'
 import type { FrameStats } from './sceneRenderer.ts'
 import { capabilityOf, type Capability, type StorageLimits } from './trace/capacity.ts'
 import type { DepthCheck, HitReport } from './trace/checks.ts'
 import type { ShadeMode } from './trace/hit.ts'
 import { installLightModel } from './lightModel/nodes.ts'
 import { transparentMark } from './passContext.ts'
-import { buildLifetime } from './buildLifetime.ts'
+import { buildLifetime, type BuildLifetime } from './buildLifetime.ts'
 
 // The one place a renderer is made (design「渲染器创建入口」): the viewport,
 // the asset preview, the offscreen shooter and the thumbnails all get theirs
@@ -419,6 +420,10 @@ export const gpuTestHooks = {
   poseDrag: { frames: 0, skinMs: 0, refitMs: 0, uploadMs: 0 } as { frames: number; skinMs: number; refitMs: number; uploadMs: number },
   /** Refit triangle cap override for AC-8 benchmarking; null uses capacity.ts REFIT_TRIANGLES. */
   refitTriangles: null as number | null,
+  /** Q1-U2 comparison: export reflection mode override; null uses DEFAULT_EXPORT_REFLECT_MODE ('raw-history'). */
+  exportReflectMode: null as ExportReflectMode | null,
+  /** Q1-U2 comparison: optional export SafeSharpenNode sharpness stops (e.g. 2.2); null disables export RCAS. */
+  exportSharpen: null as number | null,
 }
 
 let pendingPoseSkinMs = 0
@@ -617,6 +622,11 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
 
   const compatibility = backendInfo.compatibilityMode === true || gpuTestHooks.forceCompatibility
   const lifetime = buildLifetime(renderer)
+  // Three r186 WebGLBackend.dispose() is async and already calls WEBGL_lose_context after super.dispose()
+  // and textureUtils.dispose(); do not force a premature synchronous loseContext() ahead of rawDispose().
+  const dispose = bindUnifiedDispose(renderer, lifetime, device, () => {
+    gpuTestHooks.live.delete(hook)
+  })
   const gpu: SceneGPU = {
     renderer,
     backend,
@@ -693,18 +703,47 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
       errorListeners.add(listener)
       return () => errorListeners.delete(listener)
     },
-    dispose() {
-      gpuTestHooks.live.delete(hook)
-      // compute compilation cannot be cancelled in three r186. Its shaders may still reference the cached trace
-      // layer, so keep both the device and its cached resources until those builds (and their cleanup) finish.
-      lifetime.close(() => {
-        device.dispose()
-        void renderer.dispose()
-        gl?.getExtension('WEBGL_lose_context')?.loseContext()
-      })
-    },
+    dispose,
   }
   return gpu
+}
+
+/**
+ * Binds Three's bare `renderer.dispose()` (called by R3F on unmount) and `SceneGPU.dispose()`
+ * onto one strictly idempotent teardown path: captures `rawDispose`, closes `BuildLifetime`
+ * once (releasing device caches and awaiting `rawDispose()` without recursion after in-flight
+ * async compiles settle), and overwrites `renderer.dispose`.
+ */
+export function bindUnifiedDispose(
+  renderer: Pick<WebGPURenderer, 'dispose'>,
+  lifetime: BuildLifetime,
+  device: Pick<DeviceState, 'dispose'>,
+  onDisposeStart: () => void,
+  onAfterRawDispose?: () => void,
+): () => void {
+  const rawDispose = renderer.dispose.bind(renderer)
+  let disposed = false
+  let done: Promise<void> | null = null
+  const teardown = (): Promise<void> => {
+    if (disposed) return done ?? Promise.resolve()
+    disposed = true
+    onDisposeStart()
+    // compute compilation cannot be cancelled in three r186. Its shaders may still reference the cached trace
+    // layer, so keep both the device and its cached resources until those builds (and their cleanup) finish.
+    let rawDone: Promise<void> = Promise.resolve()
+    const closed = lifetime.close(() => {
+      device.dispose()
+      rawDone = Promise.resolve(rawDispose()).then(() => {
+        onAfterRawDispose?.()
+      })
+    })
+    done = closed ? closed.then(() => rawDone) : rawDone
+    return done
+  }
+  renderer.dispose = teardown
+  return () => {
+    void teardown()
+  }
 }
 
 export type DeviceState = {
