@@ -24,14 +24,17 @@ import (
 // here; bakes, screenshots and exports are client jobs a page executes, and
 // the call parks until the job's result is written back (see scene_waiter.go).
 const (
-	readSceneTool   = "read_scene"
-	editSceneTool   = "edit_scene"
-	writeModelTool  = "write_model"
-	renderViewTool  = "render_view"
-	exportShotsTool = "export_shots"
+	readSceneTool     = "read_scene"
+	editSceneTool     = "edit_scene"
+	poseCharacterTool = "pose_character"
+	writeModelTool    = "write_model"
+	renderViewTool    = "render_view"
+	exportShotsTool   = "export_shots"
 )
 
-func sceneWriteTool(name string) bool { return name == editSceneTool || name == writeModelTool }
+func sceneWriteTool(name string) bool {
+	return name == editSceneTool || name == writeModelTool || name == poseCharacterTool
+}
 
 // sceneResources lets reads, bakes and screenshots of one scene run side by
 // side, and keeps an edit in the order the model gave it.
@@ -163,6 +166,8 @@ func (t *sceneTool) Info(context.Context) (*schema.ToolInfo, error) {
 				"operations":        {Type: schema.Array, Required: true, Desc: "1 到 50 项；每项按 op 只给对应字段", ElemInfo: sceneEditOperation()},
 			}),
 		}, nil
+	case poseCharacterTool:
+		return t.handler.poseCharacterInfo(), nil
 	case writeModelTool:
 		base.Required = true
 		params := map[string]*schema.ParameterInfo{
@@ -248,6 +253,8 @@ func (t *sceneTool) InvokableRun(ctx context.Context, raw string, _ ...tool.Opti
 		out, err = h.readScene(ctx, raw)
 	case editSceneTool:
 		out, err = h.editScene(ctx, step, raw)
+	case poseCharacterTool:
+		out, err = h.poseCharacter(ctx, step, raw)
 	case writeModelTool:
 		out, err = h.writeModel(ctx, step, raw)
 	case exportShotsTool:
@@ -746,6 +753,8 @@ func sceneToolResult(ctx context.Context, tx store.TxAccountScope, job creatives
 		out, err = renderSucceeded(ctx, tx, job, *res.Render)
 	case res.Export != nil:
 		out = exportSucceeded(*res.Export)
+	case res.SolvePose != nil:
+		out = poseSucceeded(*res.SolvePose)
 	case res.Failure != nil:
 		failed = true
 		switch res.Failure.Code {

@@ -32,6 +32,7 @@ const (
 	KindBakeModel   JobKind = "bake_model"
 	KindRenderView  JobKind = "render_view"
 	KindExportShots JobKind = "export_shots"
+	KindSolvePose   JobKind = "solve_pose"
 )
 
 const (
@@ -50,12 +51,14 @@ const (
 	maxActiveJobs  = 50
 )
 
-// knownKinds are the kinds a claim may ask for; executableKinds are the ones a
-// render host can run.
+// legacyDefaultKinds are claimed when a host omits or sends empty kinds (old
+// pages that do not know solve_pose). knownKinds are all kinds a claim may ask
+// for; executableKinds are the ones a host can run.
 var (
-	knownKinds      = []string{string(KindBakeModel), string(KindRenderView), string(KindExportShots)}
-	executableKinds = []string{string(KindBakeModel), string(KindRenderView), string(KindExportShots)}
-	editorSession   = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+	legacyDefaultKinds = []string{string(KindBakeModel), string(KindRenderView), string(KindExportShots)}
+	knownKinds         = []string{string(KindBakeModel), string(KindRenderView), string(KindExportShots), string(KindSolvePose)}
+	executableKinds    = []string{string(KindBakeModel), string(KindRenderView), string(KindExportShots), string(KindSolvePose)}
+	editorSession      = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 )
 
 var (
@@ -177,10 +180,11 @@ type Conflict struct {
 // JobResult is what a terminal job holds in result and what the waiter turns
 // into the tool result. Exactly one field is set.
 type JobResult struct {
-	Bake    *BakeResult
-	Render  *RenderResult
-	Export  *ExportResult
-	Failure *JobFailure
+	Bake      *BakeResult
+	Render    *RenderResult
+	Export    *ExportResult
+	SolvePose *SolvePoseResult
+	Failure   *JobFailure
 }
 
 func (r JobResult) state(expired, cancelled bool) string {
@@ -203,6 +207,8 @@ func (r JobResult) MarshalJSON() ([]byte, error) {
 		return json.Marshal(r.Render)
 	case r.Export != nil:
 		return json.Marshal(r.Export)
+	case r.SolvePose != nil:
+		return json.Marshal(r.SolvePose)
 	case r.Failure != nil:
 		return json.Marshal(r.Failure)
 	}
@@ -227,6 +233,9 @@ func ResultOf(job Job) (JobResult, error) {
 	case job.Kind == KindExportShots:
 		res.Export = &ExportResult{}
 		target = res.Export
+	case job.Kind == KindSolvePose:
+		res.SolvePose = &SolvePoseResult{}
+		target = res.SolvePose
 	default:
 		return JobResult{}, fmt.Errorf("creative scene: job %s of kind %s", job.ID, job.Kind)
 	}
@@ -465,7 +474,7 @@ func Claim(ctx context.Context, scope store.AccountScope, in ClaimInput) (*Claim
 	}
 	kinds := in.Kinds
 	if len(kinds) == 0 {
-		kinds = knownKinds
+		kinds = legacyDefaultKinds
 	}
 	for _, k := range kinds {
 		if !slices.Contains(knownKinds, k) {

@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import { ApiError } from '../../api/transport.ts'
 import { onCanvasInvalidate } from '../../creative-canvas/editor/canvasEvents.ts'
-import { jobApi, leaseEveryMs, newEditorSessionID, pageJobKinds, type JobApi, type SceneJob } from './jobs.ts'
+import { cpuJobKinds, jobApi, leaseEveryMs, newEditorSessionID, pageJobKinds, type JobApi, type JobKind, type SceneJob } from './jobs.ts'
 import { probeRender, recoverDevice } from '../render/probe.ts'
 import { LeaveGuard } from './leaveGuard.ts'
 import { backgroundTicker, type Ticker } from './ticker.ts'
@@ -18,11 +18,14 @@ import { backgroundTicker, type Ticker } from './ticker.ts'
 /** The executor as loaded for this page. */
 export type PageRunner = { run(job: SceneJob): Promise<unknown>; dispose(): void }
 
+/** What jobs this page can claim: full (GPU + CPU), cpu (pure-CPU solve_pose only), or none (tablet/narrow window). */
+export type DeviceCapability = 'full' | 'cpu' | 'none'
+
 export type LauncherDeps = {
   api: JobApi
   ticker: Ticker
-  /** Whether this device can run jobs; asked once, before the first claim. */
-  probe(): Promise<boolean>
+  /** Whether this device can run GPU jobs (`true`/`'full'`), CPU-only (`false`/`'cpu'`), or none (`'none'`); asked once, before the first claim. */
+  probe(): Promise<boolean | DeviceCapability>
   /** Loads the executor; called on the first job. */
   load(): Promise<PageRunner>
   /** After a device loss: whether a device can be had again (render/probe.ts). */
@@ -35,7 +38,7 @@ export type HostState = {
   holding: { id: string; documentID: string; kind: SceneJob['kind'] } | null
   /** The first job this page took over after another page let it go, for 「已继续助手的任务」. */
   resumed: string | null
-  /** False when the device probe failed or the executor would not load: this page claims nothing. */
+  /** False when the GPU device probe failed or the executor would not load (pure-CPU solve_pose may still run unless probe returned 'none' or chunk load failed). */
   capable: boolean
 }
 
@@ -48,6 +51,8 @@ export class SceneJobLauncher {
   private readonly deps: LauncherDeps
   private readonly preferred: string[] = []
   private probing: Promise<void> | null = null
+  private capability: DeviceCapability | null = null
+  private loadFailed = false
   /** When the device was last lost or last tried for since; null while the page has one. */
   private lostAt: number | null = null
   private tookOver = false
@@ -114,18 +119,22 @@ export class SceneJobLauncher {
   }
 
   private async loop() {
-    if (this.stopped || !(await this.capable())) return
+    if (this.stopped) return
+    await this.probeOnce()
+    if (this.stopped || this.loadFailed || this.capability === 'none') return
     if (this.busy) {
       this.again = true
       return
     }
     this.busy = true
     try {
-      while (!this.stopped && this.store.getState().capable && (await this.recovered())) {
+      while (!this.stopped) {
+        const kinds = await this.claimableKinds()
+        if (!kinds.length) break
         this.again = false
         let job: SceneJob | null
         try {
-          job = await this.claim()
+          job = await this.claim(kinds)
         } catch {
           // Offline or refused: the next notification, focus or reconnect tries again.
           break
@@ -139,24 +148,36 @@ export class SceneJobLauncher {
     }
   }
 
-  private async capable(): Promise<boolean> {
+  private async probeOnce(): Promise<void> {
     this.probing ??= this.deps.probe().then(
-      (ok) => {
-        if (!ok) this.store.setState({ capable: false })
+      (result) => {
+        const cap: DeviceCapability = result === true ? 'full' : result === false ? 'cpu' : result
+        this.capability = cap
+        if (cap !== 'full') this.store.setState({ capable: false })
       },
-      () => this.store.setState({ capable: false }),
+      () => {
+        this.capability = 'cpu'
+        this.store.setState({ capable: false })
+      },
     )
     await this.probing
-    return this.store.getState().capable
   }
 
-  private async claim(): Promise<SceneJob | null> {
+  private async claimableKinds(): Promise<JobKind[]> {
+    if (this.loadFailed) return []
+    await this.probeOnce()
+    if (this.loadFailed || this.capability === 'none') return []
+    if (this.capability === 'cpu') return cpuJobKinds
+    return (await this.recovered()) ? pageJobKinds : cpuJobKinds
+  }
+
+  private async claim(kinds: JobKind[]): Promise<SceneJob | null> {
     const documentID = this.preferred.at(-1)
     if (documentID) {
-      const job = await this.deps.api.claim({ documentID, kinds: pageJobKinds })
+      const job = await this.deps.api.claim({ documentID, kinds })
       if (job) return job
     }
-    return this.deps.api.claim({ kinds: pageJobKinds })
+    return this.deps.api.claim({ kinds })
   }
 
   private async execute(job: SceneJob) {
@@ -186,6 +207,7 @@ export class SceneJobLauncher {
     } catch (err) {
       // A chunk that failed to load stays failed for this page: stop claiming,
       // and tell the assistant now instead of after three lease timeouts.
+      this.loadFailed = true
       this.store.setState({ capable: false })
       if (!lost) {
         const message = `页面没能加载渲染模块：${err instanceof Error ? err.message : String(err)}`
@@ -217,14 +239,18 @@ export class SceneJobLauncher {
   }
 }
 
-/** A renderer (WebGL2 or WebGPU), Workers, a precise pointer and a desktop-wide window: a tablet's canvas page would claim jobs only to fail them. */
-export async function probeDevice(): Promise<boolean> {
+/**
+ * A renderer (WebGL2 or WebGPU), Workers, a precise pointer and a desktop-wide
+ * window: a tablet's canvas page claims nothing ('none'), while a desktop page
+ * without a GPU renderer still runs pure-CPU solve_pose jobs ('cpu').
+ */
+export async function probeDevice(): Promise<DeviceCapability> {
   try {
-    if (typeof Worker === 'undefined') return false
-    if (!window.matchMedia('(pointer: fine)').matches || window.innerWidth < 1024) return false
-    return await probeRender()
+    if (typeof Worker === 'undefined') return 'none'
+    if (!window.matchMedia('(pointer: fine)').matches || window.innerWidth < 1024) return 'none'
+    return (await probeRender()) ? 'full' : 'cpu'
   } catch {
-    return false
+    return 'cpu'
   }
 }
 

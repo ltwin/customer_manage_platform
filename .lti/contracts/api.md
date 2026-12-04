@@ -3225,3 +3225,311 @@ Content-Type: application/json
 
 ### 兼容与变更
 首次定义，无已有消费者迁移。
+
+## 助手角色摆姿工具
+
+### 用途与调用
+- **用途**（scene-pose-system 子项 6，修订 v15–v16）：为助手提供面向标准人形角色的高层语义摆姿工具 `pose_character@1`（一条流水线完成姿态库套用/混合/镜像、自然垂臂 0° 关节语义角微调、高层手指手势、头部 `look_at` 与四肢 IK 对准物件/挂点，并原子写入目标帧与保护帧），同时在 `read_scene@1` 中增量暴露摆姿必需的骨架摘要 `model.rig` 与物件挂点 `model.anchors`。底层 `edit_scene@1` 的 `pose` 写入与清除能力保持完全不变。
+- **消费者**：内置创意助手（`creativeagent`）、执行 `solve_pose` 客户端任务的创意空间页面宿主（`frontend/src/creative-scene/host/`）。
+- **调用**：
+  - 助手工具：`pose_character@1`（内置工具，与 `edit_scene@1` / `write_model@1` / `render_view@1` / `export_shots@1` 同属场景工具集，支持前台等待与可选 `run_in_background` 后台完成通知）。
+  - 客户端任务协议（复用于现有端点，按 `kind = "solve_pose"` 扩展）：
+    - 认领：`POST /api/v1/creative/scene-jobs/claim`（`solve_pose` 必须由页面在 `kinds` 中显式上报；省略或传空 `kinds` 时服务端保持旧三种默认集，确保旧页面不误认领；且 `solve_pose` 为纯 CPU 任务，页面 GPU 探测失败或 device-lost 时仍可单独认领）；
+    - 完成：`POST /api/v1/creative/scene-jobs/{job_id}/complete`（`Idempotency-Key` 必填，外层沿用公共约定 `{operation_id, client_created_at, payload}`，`payload` 新增条件字段 `solve_pose`）。
+  - 场景读取增量：`read_scene@1`（原有调用与入参不变，响应中的 `objects[].model` 增量增加 `rig` 与 `anchors`）。
+- **权限**：
+  - `pose_character@1` 入队沿用助手写入口权限（`agent_start`）、目标场景属于当前账号（ADR-001）且未进回收站，并满足本轮 `canvas_metadata` 外发同意；引用账号姿态资产 `content_revision_id` 时，服务端必须在入队事务内直接按本账号校验「资产未删除（未进回收站）、所求修订归属该姿态资产、`libraryAllowed(ctx, true)`（含有效库范围与 `media_metadata` 同意）、内容可用且 `rig_kind == "humanoid"`」（不依赖仅查历史消息引用的 `readable(..., true)`）；内置姿态 `builtin_id` 免账号资产库授权（同 `data: 内置姿态库`）。
+  - `claim` 沿用 `creative_read`、`complete` 沿用 `manual_write`（含 Bearer 认证、账号隔离、`claim_token` 与租约校验）。
+
+### 请求
+
+#### 1. 助手工具 `pose_character@1` 参数
+
+| 字段路径 | 位置 | 类型 / 格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `document_id` | tool arg | string | 是 | 否 | 缺失拒绝 | 目标场景文档 ID |
+| `object_id` | tool arg | string | 是 | 否 | 缺失拒绝 | 目标角色物件 ID；须为场景内存在且具备标准人形映射的 `model_instance` |
+| `based_on_revision` | tool arg | integer（或十进制数字串） | 是 | 否 | 缺失拒绝 | 最近一次 `read_scene` 或冲突结果给出的场景修订（`written_revision` 不能当基线） |
+| `frame` | tool arg | integer `0…100000` | 否 | 否 | 省略写基础姿态 | 传入时把结果写入该帧骨骼关键帧（同 `edit_scene`）；显式 `null` 拒绝 |
+| `preserve_frames` | tool arg | integer[]（≤ 200 项，每项 `0…100000`） | 否 | 否 | 省略不额外锚定 | 仅允许与 `frame` 同传；服务端按修改前求值自动锚定这些帧，不读写 `timeline`；显式 `null` 或含 `null` 元素拒绝 |
+| `base_pose` | tool arg | object | 否 | 否 | 默认 `{mode: "keep"}` | 阶段 1 底姿：`{mode: "keep" \| "reset" \| "asset", builtin_id?, content_revision_id?, blend?, mirror?, parts?, reset_unlisted?}` |
+| `base_pose.mode` | tool arg | `"keep"` \| `"reset"` \| `"asset"` | 是（传 `base_pose` 时） | 否 | `"keep"` | `keep` 保留当前姿态；`reset` 清回静止；`asset` 套用指定人形姿态资产 |
+| `base_pose.builtin_id` / `content_revision_id` | tool arg | string | `mode = "asset"` 时二选一 | 否 | 缺失或同传拒绝 | 引用的内置姿态 ID（如 `look_back@1`）或账号姿态内容修订 ID；非 `asset` 时传则拒绝 |
+| `base_pose.blend` | tool arg | number | 否 | 否 | `1.0` | `mode = "asset"` 时有效，范围 `0…1`（含），按 `patterns: 标准人形骨骼` 最短弧球面混合；`blend = 0` 不混合资产骨骼（若 `reset_unlisted = true` 仍复位未命中部位的非静止骨；若 `reset_unlisted = false` 且后续阶段无改动则允许产出空补丁 `unchanged: true`） |
+| `base_pose.mirror` | tool arg | boolean | 否 | 否 | `false` | `mode = "asset"` 时有效，`true` 按标准镜像规则左右互换套用 |
+| `base_pose.parts` | tool arg | string[] | 否 | 否 | `["all"]` | `mode = "asset"` 时有效，按**镜像后的目标骨名**过滤，枚举子集：`all`、`torso`、`head`、`upper`、`lower`、`left_arm`（含 `leftShoulder`/`leftUpperArm`/`leftLowerArm`/`leftHand`）、`right_arm`（同右侧）、`left_hand`（左 15 指骨）、`right_hand`（右 15 指骨）、`legs`；`hips.position` 归属 `torso` / `lower` / `all` |
+| `base_pose.reset_unlisted` | tool arg | boolean | 否 | 否 | `false` | `mode = "asset"` 时有效；`true` 先把当前未命中资产/部位的骨骼归回静止再套资产，`false` 保持未涉及骨骼原状 |
+| `joint_mode` | tool arg | `"set"` \| `"add"` | 否 | 否 | `"set"` | 阶段 2 `joints` 的作用方式：`set` 覆盖对应骨骼角度，`add` 在阶段 1 结果上增量叠加 |
+| `joints` | tool arg | object（骨骼名 → 角度对象） | 否 | 否 | 不修改关节 | 键为 `patterns: 人形关节语义与手势映射` 定义的 **25 根核心骨骼名**，值为该骨骼对应的语义角度字段（有限数值，单位度）；未知骨骼名或未知轴名拒绝 |
+| `hips_position` | tool arg | number[3] `[x, y, z]` | 否 | 否 | 维持阶段 1 结果 | 阶段 2 标准空间骨盆位移（米），每轴有限且在 `±100` 以内；`joint_mode = "add"` 时在阶段 1 位移上累加 |
+| `left_hand_pose` / `right_hand_pose` | tool arg | object | 否 | 否 | 不修改该侧手指 | `{preset?: "relax"\|"open"\|"fist"\|"grip"\|"point"\|"pinch", strength?: 0…1（缺省 1）, fingers?: {thumb?, index?, middle?, ring?, little?}}`，每指为 `{curl?: 0…1, spread?: -1…1}`；`preset` 与 `fingers` 至少给一项 |
+| `head_look_at` | tool arg | object | 否 | 否 | 不调整头部朝向 | 阶段 3 头部朝向目标：`position`（世界坐标 `[x,y,z]`）与 `object_id`（场景内物件或摄像机 ID，可选配合 `anchor` 挂点名与世界偏移 `offset_m: [x,y,z]`）二选一；不可指向角色自身 |
+| `ik` | tool arg | object[]（≤ 4 项，`end` 不可重复） | 否 | 否 | 不做 IK | 阶段 4 四肢末端 IK：`{end: "leftHand"\|"rightHand"\|"leftFoot"\|"rightFoot", position?: [x,y,z], object_id?: string, anchor?: string, offset_m?: [x,y,z], pole_hint?: "out"\|"in"\|"back"\|"forward"\|"up"\|"down" \| [x,y,z]}`；`position` 与 `object_id` 二选一 |
+| `run_in_background` | tool arg | boolean | 否 | 否 | `false` | 沿用现有耗时场景工具的后台模式约定 |
+
+- `base_pose`（非纯 `keep`）、`joints`、`hips_position`、`left_hand_pose`、`right_hand_pose`、`head_look_at`、`ik` 至少提供一项实际改动，全为空操作时直接拒绝。
+
+#### 2. 客户端任务 `solve_pose` 的 `request`（由服务端入队写入 `creative_scene_jobs.request`）
+
+- `{object_id, frame?, preserve_frames?, frozen_scene_revision, expected, world_deps?, base_pose, resolved_asset?: {bones, leg_length_m?}, joint_mode, joints?, hips_position?, left_hand_pose?, right_hand_pose?, head_look_at?, ik?}`：
+  - `frozen_scene_revision`：建任务时读取的场景修订，用于约束宿主提交的 `scene_revision` 不得早于该冻结基线。
+  - `expected`：建任务时冻结的目标角色内容单元版本 `{"object:<object_id>:content": rev}`。
+  - `world_deps`：仅当请求含世界空间依赖（`head_look_at` 或 `ik`）时由服务端在目标帧求值并冻结：`{character_world: number[16], targets?: [{object_id, world: number[16], model_content_revision_id?, anchor_id?, anchor_local_m?: number[3]}]}`，供完成事务在场景锁内复核角色/目标/父组是否发生漂移（无关物件修改仍放行）。
+  - `resolved_asset`：仅 `base_pose.mode == "asset"` 时由服务端把已鉴权的内置/账号人形姿态资产核心字段（规范化 `bones` 与可选 `leg_length_m`，沿用 64 KiB 姿态载荷上限）直接装入任务载荷，页面端无需另行鉴权读库。
+
+#### 3. 客户端完成提交 `POST /api/v1/creative/scene-jobs/{job_id}/complete` 增量字段
+
+| 字段路径 | 位置 | 类型 / 格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `payload.solve_pose` | body | object | `kind = "solve_pose"` 且 `outcome = "succeeded"` 时必传 | 否 | 缺失报 400 | 渲染端求解结果，结构见下 |
+| `payload.solve_pose.scene_revision` | body | `CreativeRevision` | 是 | 否 | — | 渲染端求解所依据的场景修订（须满足 `frozen_scene_revision ≤ scene_revision ≤ cur.Revision`） |
+| `payload.solve_pose.pose` | body | object（标准骨骼名 → `BonePose \| null`） | 是 | 否 | — | 相对目标角色静止姿势的**字段级** `p_b` 补丁，须为本次请求允许写入的 `(bone, field)` 白名单子集；对 `hips` 仅旋转与位移同时归回静止时才用 `null`，单清旋转写 `{rotation: [0,0,0,1]}`、单清位移写 `{position: [0,0,0]}`；若本次求解无实际骨骼变化允许提交空对象 `{}` |
+| `payload.solve_pose.clamped` | body | object[]（≤ 64 项） | 否 | 否 | `[]` | `[{bone, axis, requested_deg, applied_deg, reason}]`：被 ROM 钳位的明细 |
+| `payload.solve_pose.ik_results` | body | object[]（≤ 4 项） | 请求含 `ik` 时必传且 `end` 一一对应 | 否 | `[]` | `[{end, target_world_m: [3], reached_world_m: [3], residual_m: number, reached: boolean}]`；服务端校验 `residual_m` 有限非负且 `reached == (residual_m <= 0.01)` |
+| `payload.solve_pose.head_look_at_result` | body | object | 请求含 `head_look_at` 时必传 | 否 | 省略 | `{target_world_m: [3], yaw_error_deg: number, pitch_error_deg: number, clamped: boolean, reached?: boolean}`；角度误差须有限 |
+| `payload.solve_pose.landmarks` | body | object | 否 | 否 | 省略 | 求解后目标帧关键部位的世界坐标（米，保留 3 位小数）：`{hips?, head?, leftHand?, rightHand?, leftFoot?, rightFoot?}`，每项 `[x, y, z]` |
+
+### 成功响应
+
+#### 1. `pose_character@1` 工具成功结果（由 `sceneToolResult` 从 `creative_scene_jobs.result` 统一投影）
+
+| 字段路径 | 类型 / 格式 | 必返或出现条件 | 可为 null | 业务含义与约束 |
+|---|---|---|---|---|
+| `status` | `"succeeded"` | 必返 | 否 | 本次姿态求解已完成（若 `unchanged: true` 则未产生新场景修订） |
+| `written_revision` | integer（数值型，非字符串） | 产生写入时必返；`unchanged: true` 时省略 | 否 | 写入后的新场景修订（数值 `int64`，不能作为下一次写入的 `based_on_revision`） |
+| `unchanged` | boolean | 仅求解结果无变化（空补丁）时返回 `true` | 否 | 为 `true` 时表示未写新场景修订、无改动清单撤回项 |
+| `object_id` | string | 必返 | 否 | 被修改的角色物件 ID |
+| `frame` | integer | 请求带 `frame` 时必返 | 否 | 写入关键帧的目标帧号 |
+| `applied_bones` | string[] | 必返 | 否 | 本次写入或重置的标准骨骼名列表（按字典序；无变化时为 `[]`） |
+| `clamped` | object[] | 有钳位时返回 | 否 | 与 `solve_pose.clamped` 同构，告知助手哪些角度触达了生理上限 |
+| `ik_results` | object[] | 请求带 `ik` 时必返 | 否 | 每个四肢 IK 末端是否够到（`reached`）、误差米数（`residual_m`）与实际落点 |
+| `head_look_at_result` | object | 请求带 `head_look_at` 时必返 | 否 | 头部注视目标点及残余角度误差 |
+| `landmarks` | object | 渲染端提供时返回 | 否 | 求解后关键部位世界坐标（米），便于助手后续摆道具、设相机 `look_at` 或核对脚底贴地 |
+
+#### 2. `read_scene@1` 响应增量字段（位于 `objects[].model`）
+
+| 字段路径 | 类型 / 格式 | 必返或出现条件 | 可为 null | 业务含义与约束 |
+|---|---|---|---|---|
+| `model.rig` | object | 仅带骨架的模型实例返回 | 否 | `{kind: "humanoid" \| "skeleton", has_fingers?: boolean, missing_optional?: string[], joint_count?: integer, skeleton_fingerprint?: string}`；`humanoid` 时 `has_fingers` 须显式输出（包括 `false`）；无骨架模型省略 |
+| `model.anchors` | object[] | 仅 `manifest.anchors` 非空时返回 | 否 | `[{id: string, local_m: [number, number, number], world_m: [number, number, number]}]`；服务端在整场按当前读取帧（省略 `frame` 按基础值）求值后先算 `sceneWorld(scene.Objects).worldMatrix(id)` 再按 `object_ids` 过滤，确保隐藏在 `object_ids` 外的父组变换完整计入；受既有 `fit()` 字节预算约束 |
+
+### 失败响应
+- 助手工具拒绝沿用 `creative_tool_refused` 文本或结构化 `WriteConflict`（`status: "conflict"`）；客户端任务完成接口沿用公共 `ErrorEnvelope`。
+
+| 状态码 / 失败信号 | 业务错误码 | 触发条件 | 调用方处理 / 是否可重试 |
+|---|---|---|---|
+| 工具拒绝 | `creative_tool_refused` | 目标物件不存在或非标准人形模型（如基础体/静态模型/非人形骨架）；参数缺失、显式 `null`、互斥或未知骨骼/轴；引用的姿态资产不存在、已进回收站、缺 `media_metadata`/库读权限或 `rig_kind != "humanoid"`；省略 `frame` 但要写入的骨骼字段已有 `pose.*` 关键帧通道；引用的 `head_look_at` / `ik` 目标物件或挂点不存在 | 修正参数后重调（非人形骨架改用 `edit_scene` 的 `node:<index>`；已有通道则改传 `frame`） |
+| 结构化冲突 | `status: "conflict"` | `based_on_revision` 之后或任务执行期间，`object:<id>:content` 被其他写入者修改，或（含 `head_look_at`/`ik` 时）角色/目标物件或其祖先摆放、目标模型挂点发生位移/漂移（附 `conflicts`、`changes_since` 与新 `revision`，不带烘焙用 `retry_job_id`） | 先审视冲突并按新 `revision` 重调 `pose_character`，绝不盲覆盖 |
+| 任务失败 | `solve_error` | 页面端无法求解（如模型 GLB 加载失败或骨架几何退化无法构造 `Prepared`）；需加入 `hostErrorCodes` 与 OpenAPI 错误码枚举 | 告知创作者检查模型或改用其他模型 |
+| 任务失败 | `invalid_result` / `host_error` / `expired` / `cancelled` | 省略 `frame` 但完成时发现待写字段已被插入关键帧通道（`invalid_result`）、第 3 次租约过期、页面未打开超期或运行取消 | `invalid_result` 改传 `frame` 后重调；`expired` 提醒创作者打开创意空间页面后重试；其余如实汇报 |
+| HTTP 400（`complete`） | `validation_failed` | `kind = "solve_pose"` 缺少 `solve_pose` 载荷、`pose` 含请求白名单外的骨骼/字段或非法四元数、`scene_revision` 越界（`< frozen_scene_revision` 或 `> cur.Revision`）、缺失必需的 `ik_results`/`head_look_at_result` 或诊断数值不合法；任务保持 `claimed` 不变 | 修正回报载荷 |
+| HTTP 404 / 409（`complete`） | `not_found` / `creative_state_conflict` / `idempotency_conflict` | 沿用 `api: 完成场景客户端任务` 既有触发条件与处理 | 同现行契约 |
+
+### 交互规则
+- **写操作与原子性**：单次 `pose_character` 仅写目标角色的内容单元 `object:<id>:content`（不修改 `timeline` 单元、不修改其他物件）；若求解产出空补丁（无实质变化），服务端直接成功终结任务且不推新场景修订；若有变化，服务端在 `complete` 保存点事务内校验请求白名单与 `pose` 兼容性、按字段级 `frame` + `preserve_frames`（`isolateFrameKeys`）或基础姿态一次原子落库，并记录写入者为本次助手 `run_id`，可通过画布助手改动清单「恢复这一处／撤销本轮」或助手 `edit_scene({op: "revert_run"})` 撤回（不污染创作者编辑器的个人 `Cmd/Ctrl+Z` 撤销栈）。
+- **并发更新**：建任务前按 `based_on_revision` 校验目标角色内容单元（以及含世界空间 `head_look_at`/`ik` 时角色与引用目标在目标帧的世界矩阵/挂点）无他人改动，并在 `request` 中冻结 `frozen_scene_revision`、`expected` 与 `world_deps`；完成事务在场景锁内复核 `out.SceneRevision >= frozen_scene_revision`、目标内容单元版本与 `world_deps` 未漂移（无关物件修改放行），若漂移则任务转 `failed(code = "conflict")` 且场景不变，助手收到 `status: "conflict"` 与最新 `revision`。
+- **异步生命周期与能力协商**：沿用 `data: 场景客户端任务` 租约（30 秒）、重试（最多 3 次）与 30 分钟期限，以及 `creative_agent_tool_tasks` 前台阻塞等待 / `run_in_background` 后台完成通知（含原运行先结束后的后台落库与通知）。页面端须在 `POST /scene-jobs/claim` 的 `kinds` 显式声明 `"solve_pose"`（省略或空列表保持旧三种默认集，旧页面不会认领）；纯 CPU 的 `solve_pose` 不受页面 WebGPU 探测失败或 device-lost 阻挡。
+- **幂等**：异步工具层沿用 `parkOnJob` 按 `(run_id, tool_call_id)` 复用已有 `creative_scene_jobs` 记录，终态统一经 `ResultOf` 与 `sceneToolResult` 投影；`complete` 接口按 `Idempotency-Key` 幂等。
+- **不适用**：分页（单角色单次摆姿，无列表分页）、资产库写入（助手只读参考姿态库，不创建/更新姿态资产）。
+
+### 调用示例
+
+1. 助手调用 `pose_character@1`（A7 典型场景：第 24 帧基于内置「回眸看镜头」底姿，右手 IK 扶剑柄挂点 `anchor:grip` 并握持，同时保护第 0 帧不变）：
+```json
+{
+  "document_id": "cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10",
+  "object_id": "sobj_femaleHero0000000001",
+  "based_on_revision": 14,
+  "frame": 24,
+  "preserve_frames": [0],
+  "base_pose": {
+    "mode": "asset",
+    "builtin_id": "look_back@1",
+    "blend": 0.85,
+    "reset_unlisted": true
+  },
+  "joints": {
+    "leftUpperArm": {"raise": 8, "abduct": 14, "twist": 5},
+    "leftLowerArm": {"bend": 18}
+  },
+  "right_hand_pose": {
+    "preset": "grip",
+    "strength": 0.9
+  },
+  "head_look_at": {
+    "object_id": "sobj_mainCamera0000000001"
+  },
+  "ik": [
+    {
+      "end": "rightHand",
+      "object_id": "sobj_swordProp00000000001",
+      "anchor": "grip",
+      "pole_hint": "back"
+    }
+  ]
+}
+```
+
+成功返回：
+```json
+{
+  "status": "succeeded",
+  "written_revision": 15,
+  "object_id": "sobj_femaleHero0000000001",
+  "frame": 24,
+  "applied_bones": [
+    "chest",
+    "head",
+    "hips",
+    "leftLowerArm",
+    "leftUpperArm",
+    "neck",
+    "rightHand",
+    "rightIndexDistal",
+    "rightIndexIntermediate",
+    "rightIndexProximal",
+    "rightLowerArm",
+    "rightUpperArm",
+    "spine"
+  ],
+  "clamped": [],
+  "ik_results": [
+    {
+      "end": "rightHand",
+      "target_world_m": [-0.28, 0.96, 0.14],
+      "reached_world_m": [-0.28, 0.96, 0.14],
+      "residual_m": 0.002,
+      "reached": true
+    }
+  ],
+  "head_look_at_result": {
+    "target_world_m": [0.4, 1.55, 2.8],
+    "yaw_error_deg": 0.0,
+    "pitch_error_deg": 0.0,
+    "clamped": false
+  },
+  "landmarks": {
+    "hips": [0.0, 0.92, 0.0],
+    "head": [0.01, 1.62, 0.02],
+    "leftHand": [0.34, 0.86, 0.08],
+    "rightHand": [-0.28, 0.96, 0.14],
+    "leftFoot": [0.12, 0.0, 0.04],
+    "rightFoot": [-0.14, 0.0, -0.06]
+  }
+}
+```
+
+2. 失败示例（并发冲突：任务执行期间创作者修改了该角色的姿态）：
+```json
+{
+  "status": "conflict",
+  "message": "提交修改期间，场景里你要改的内容已被他人更新，本次没有写入。",
+  "revision": 16,
+  "conflicts": [
+    {
+      "object_id": "sobj_femaleHero0000000001",
+      "name": "女素体",
+      "part": "内容",
+      "changed_by": "创作者",
+      "current": {
+        "id": "sobj_femaleHero0000000001",
+        "name": "女素体",
+        "kind": "model_instance"
+      }
+    }
+  ],
+  "changes_since": {
+    "document_id": "cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10",
+    "title": "竹林对峙",
+    "since_revision": 14,
+    "revision": 16,
+    "lines": ["创作者修改了「女素体」(sobj_femaleHero0000000001)的内容"]
+  }
+}
+```
+
+3. 渲染端完成 `solve_pose` 客户端任务示例：
+```http
+POST /api/v1/creative/scene-jobs/csjob_9f8e7d6c-5b4a-4321-89ab-0c1d2e3f4a5b/complete
+Authorization: Bearer <token>
+Content-Type: application/json
+Idempotency-Key: 4d3c2b1a-5e6f-4789-8a9b-0c1d2e3f4a5b
+```
+```json
+{
+  "operation_id": "4d3c2b1a-5e6f-4789-8a9b-0c1d2e3f4a5b",
+  "client_created_at": "2026-12-03T08:15:00Z",
+  "payload": {
+    "claim_token": "clm_Q2w3E4r5T6y7U8i9",
+    "outcome": "succeeded",
+    "solve_pose": {
+      "scene_revision": "14",
+      "pose": {
+        "rightUpperArm": {"rotation": [-0.142108, 0.219834, 0.521041, 0.812403]},
+        "rightLowerArm": {"rotation": [0.0, 0.422618, 0.0, 0.906308]}
+      },
+      "clamped": [],
+      "ik_results": [
+        {
+          "end": "rightHand",
+          "target_world_m": [-0.28, 0.96, 0.14],
+          "reached_world_m": [-0.28, 0.96, 0.14],
+          "residual_m": 0.002,
+          "reached": true
+        }
+      ],
+      "landmarks": {
+        "hips": [0.0, 0.92, 0.0],
+        "head": [0.01, 1.62, 0.02],
+        "rightHand": [-0.28, 0.96, 0.14]
+      }
+    }
+  }
+}
+```
+
+4. `read_scene@1` 增量返回 `model.rig` 与 `model.anchors` 片段：
+```json
+{
+  "objects": [
+    {
+      "id": "sobj_femaleHero0000000001",
+      "name": "女素体",
+      "kind": "model_instance",
+      "model": {
+        "builtin": "body_female@1",
+        "usable": true,
+        "name_hint": "女素体",
+        "rig": {
+          "kind": "humanoid",
+          "has_fingers": true,
+          "missing_optional": ["leftEye", "rightEye", "jaw"]
+        }
+      }
+    },
+    {
+      "id": "sobj_swordProp00000000001",
+      "name": "长剑",
+      "kind": "model_instance",
+      "model": {
+        "content_revision_id": "ccrv_1a2b3c4d-5e6f-4789-8a9b-0c1d2e3f4a5b",
+        "usable": true,
+        "name_hint": "长剑",
+        "anchors": [
+          {
+            "id": "grip",
+            "local_m": [0.0, 0.12, 0.0],
+            "world_m": [-0.28, 0.96, 0.14]
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+### 兼容与变更
+- 首次定义 `pose_character@1` 工具与 `solve_pose` 客户端任务类型，属于向后兼容的新增扩展；**不改变或削弱 `edit_scene@1` 的底层 `pose` 能力**。
+- `read_scene@1` 的 `model.rig` 与 `model.anchors` 仅在对应模型存在骨架或挂点时附加，不改变现有字段含义与旧调用方行为。
+- OpenAPI 同步扩展 `CreativeSceneJobKind`（追加 `solve_pose`）、`CreativeSceneJobCompletePayload.solve_pose`、任务失败码 `solve_error` 与工具任务卡 `tool_key` 枚举（追加 `pose_character`），运行 `make generate` 且保证 `make generate-check` 零漂移。
+- 前后端同一版本上线；页面端通过 `claim.kinds` 显式上报 `"solve_pose"`（省略/空列表保留旧三种默认集，旧页面不会认领）。数据库迁移 `0088` 同步放宽 `creative_scene_jobs.kind` CHECK、`creative_agent_tool_tasks.tool_key` CHECK 与 `creative_scene_jobs_tool_task` 触发器参数，存在新记录时拒绝 down 回滚（前向修复）。

@@ -13,6 +13,7 @@ import { MAX_TIMELINE_FRAME } from '../timeline/dopeSheet.ts'
 import { ExportSizeLimitError, shotsOf, uploadShots, type ExportPass, type ExportPlan, type RenderedShots } from './exportShots.ts'
 import type { RenderRequest } from './framing.ts'
 import { leaseEveryMs, type CompletePayload, type Completion, type JobApi, type JobErrorCode, type SceneJob } from './jobs.ts'
+import { parseSolvePoseRequest, SolvePoseError, type SolvePosePayload, type SolvePoseRequest } from '../pose/solvePose.ts'
 import type { Ticker } from './ticker.ts'
 
 // Runs one claimed scene job to its end: renews the lease while working,
@@ -36,6 +37,8 @@ export type ExecutorDeps = BakeDeps & {
   /** Draws an export's images from the scene's confirmed snapshot. */
   exportImages(documentID: string, plan: ExportPlan): Promise<RenderedShots>
   uploadExport(file: File, declared: Generated, target: NonNullable<UploadTarget['scene_export']>, signal: AbortSignal): Promise<Upload>
+  /** Pure-CPU 4-stage humanoid pose solver (api: 助手角色摆姿工具). */
+  solvePose?(documentID: string, request: SolvePoseRequest): Promise<SolvePosePayload>
   /** The device was lost while drawing (render/gpu.ts): the page stops claiming until it has one again. */
   deviceLost(): void
 }
@@ -76,6 +79,7 @@ export class SceneExecutor {
       if (job.kind === 'bake_model') return await this.bakeModel(job, hold)
       if (job.kind === 'render_view') return await this.renderView(job, hold)
       if (job.kind === 'export_shots') return await this.exportShots(job, hold)
+      if (job.kind === 'solve_pose') return await this.solvePose(job, hold)
       return { state: 'abandoned', reason: `这个页面不能执行 ${job.kind} 任务` }
     } finally {
       hold.release()
@@ -219,6 +223,35 @@ export class SceneExecutor {
       }),
       send,
     )
+  }
+
+  private async solvePose(job: SceneJob, hold: Hold): Promise<JobOutcome> {
+    if (!this.deps.solvePose) return { state: 'abandoned', reason: '这个页面不能执行 solve_pose 任务' }
+    const req = parseSolvePoseRequest(job.request)
+    if (!req) return this.fail(job, 'host_error', '任务内容不完整')
+    const timer = new AbortController()
+    const stopTimer = () => timer.abort()
+    hold.signal.addEventListener('abort', stopTimer, { once: true })
+    const solving = this.deps.solvePose(job.document_id, req)
+    solving.catch(() => {})
+    let payload: SolvePosePayload | 'timeout' | 'stopped'
+    try {
+      payload = await Promise.race([
+        solving,
+        this.deps.ticker.wait(renderTimeoutMs, timer.signal).then(() => 'timeout' as const, () => 'stopped' as const),
+      ])
+    } catch (err) {
+      if (hold.lost()) return { state: 'lost' }
+      if (err instanceof SolvePoseError) return this.fail(job, 'solve_error', err.message)
+      return this.fail(job, 'host_error', `姿态求解失败：${reason(err)}`)
+    } finally {
+      timer.abort()
+      hold.signal.removeEventListener('abort', stopTimer)
+    }
+    if (hold.lost() || payload === 'stopped') return { state: 'lost' }
+    if (payload === 'timeout') return this.fail(job, 'host_error', `姿态求解超过 ${Math.round(renderTimeoutMs / 1000)} 秒没有完成`)
+    const reported = await this.report(job, { claim_token: job.claim_token, outcome: 'succeeded', solve_pose: payload })
+    return reported.state === 'unavailable' ? { state: 'abandoned', reason: '提交摆姿结果时上传不可用' } : reported
   }
 
   /**

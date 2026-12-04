@@ -7,6 +7,7 @@ import type { PageRunner } from './launcher.ts'
 import { readScene } from '../api.ts'
 import { renderShots } from './exportShots.ts'
 import { loadModels } from './loadModels.ts'
+import { solvePose } from '../pose/solvePose.ts'
 import { openShooter, renderView } from './render.ts'
 import { backgroundTicker } from './ticker.ts'
 
@@ -38,6 +39,7 @@ export function createPageExecutor(api: JobApi, deviceLost: () => void): PageRun
     },
     exportImages: (documentID, plan) =>
       renderShots({ read: readScene, loadModels: (doc) => loadModels(doc.scene, doc.models), open: (doc, look) => openShooter(doc.scene, doc.models, look) }, documentID, plan),
+    solvePose: (documentID, request) => solvePose(documentID, request),
     deviceLost,
   })
   return {

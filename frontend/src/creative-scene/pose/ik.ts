@@ -64,7 +64,7 @@ function frameTurn(x: Vector3, n: Vector3, x2: Vector3, n2: Vector3): Quaternion
  * swing-transported from the initial reach direction to the target direction
  * so crossing ±c.normal stays smooth instead of flipping 180°.
  */
-export function solveTwoBone(c: TwoBone, target: Vector3): { upper: Quaternion; lower: Quaternion; mid: Vector3; end: Vector3 } {
+export function solveTwoBone(c: TwoBone, target: Vector3, poleDir?: Vector3): { upper: Quaternion; lower: Quaternion; mid: Vector3; end: Vector3 } {
   const a = c.upper
   const b = c.lower
   const span0 = c.end.clone().sub(c.root)
@@ -74,11 +74,13 @@ export function solveTwoBone(c: TwoBone, target: Vector3): { upper: Quaternion; 
   // The target on the shoulder points nowhere: keep the way the limb pointed.
   const dir = reach > 1e-9 ? toTarget.divideScalar(reach) : dir0.clone()
   const d = Math.min(Math.max(reach, Math.abs(a - b) + 1e-4), a + b - 1e-4)
-  // Minimal-rotation transport of the bend plane from dir0 to dir: exact for
-  // in-plane moves (zero twist) and continuous across ±c.normal; only the
-  // antipode dir ≈ -dir0 falls back to keeping c.normal in the orthogonal plane.
+  // Explicit poleDir places the mid joint in the poleDir half-space (dir × normal = side);
+  // otherwise swing-transport c.normal from dir0 to dir so interactive drags stay smooth.
+  const poleSide = poleDir ? acrossOf(poleDir, dir) : null
   let normal: Vector3
-  if (dir0.dot(dir) > -1 + 1e-6) {
+  if (poleSide) {
+    normal = poleSide.clone().cross(dir).normalize()
+  } else if (dir0.dot(dir) > -1 + 1e-6) {
     const transported = c.normal.clone().applyQuaternion(new Quaternion().setFromUnitVectors(dir0, dir))
     normal = acrossOf(transported, dir) ?? across(dir)
   } else {

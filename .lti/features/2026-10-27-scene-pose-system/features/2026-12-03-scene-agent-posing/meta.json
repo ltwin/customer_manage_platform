@@ -1,6 +1,6 @@
 {
   "uid": "f4ecaf9f-1fdf-4e90-9b93-b6a49e1087e6",
-  "revision": 4,
+  "revision": 8,
   "id": "scene-agent-posing",
   "kind": "feature",
   "assurance": "governed",
@@ -29,9 +29,9 @@
       "api:助手角色摆姿工具"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-03T08:35:04.638Z",
-  "updatedAt": "2026-12-04T02:51:10.956Z",
+  "updatedAt": "2026-12-04T11:28:05.191Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -54,8 +54,268 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "8464b500ddaa02b34cc4946cd6d253e48b5c841e",
+    "at": "2026-12-04T02:52:32.224Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "abedf22887b6d2fe7620f1ecd7d0fd9b78c2ffdf8a180df6b1c8c55de724052d"
+    },
+    "preExisting": [
+      ".lti/snapshots/abedf22887b6d2fe7620f1ecd7d0fd9b78c2ffdf8a180df6b1c8c55de724052d.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-04T11:27:45.918Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-722eb9f484a6",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go + jobs_pose_test.go TestAgentReadRigAndAnchors PASS"
+          },
+          {
+            "criterionId": "AC-7d0fda6a2ae0",
+            "status": "verified",
+            "evidence": "TestAgentReadRigAndAnchors covers builtin female, fingerless humanoid (has_fingers:false), non-humanoid skeleton, hidden animated parent world_m before object_ids filter, narrow fit()"
+          },
+          {
+            "criterionId": "AC-6a77bf080cb6",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/semantic.ts + semanticVectors.json + creative-scene-agent-posing.test.ts PASS"
+          },
+          {
+            "criterionId": "AC-485e658e8166",
+            "status": "verified",
+            "evidence": "16/16 frontend unit tests verify 25 core bones, arm-down 0 deg, conjugated add raise L/R, hand_on_hip@1 + 0 identity, foot eversion, shared-gaze eyes, mirror symmetry, fist_right@1 & pinch gestures, ROM + cumulative ±20 deg wrist anti-pinch"
+          },
+          {
+            "criterionId": "AC-66edd98bff8a",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/{ik.ts,solvePose.ts} + creative-scene-agent-posing.{test.ts,e2e.mjs} PASS"
+          },
+          {
+            "criterionId": "AC-b486dc507511",
+            "status": "verified",
+            "evidence": "4-stage posableOf + rig/pose.ts:pose() pipeline, poleDir half-space assertion, world-space post-Stage-4 head_look_at, A/T-pose cross-body solve & empty-patch unchanged:true verified in unit & Chromium E2E"
+          },
+          {
+            "criterionId": "AC-d625f09a5ea9",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/scene_pose_tool.go + scene_pose_integration_test.go + jobs_pose_test.go PASS"
+          },
+          {
+            "criterionId": "AC-a9796cb5b20f",
+            "status": "verified",
+            "evidence": "Post-mirror parts filter, field-level hips, builtin no-library-auth, strict in-tx personal pose auth (active asset content_id R1/R2 allowed, trashed-even-if-referenced & missing media_metadata refused)"
+          },
+          {
+            "criterionId": "AC-349b8e48d2ad",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/jobs_pose.go + creativeagent/{scene_pose_tool,tool_tasks,service,scene_waiter}.go + agentScene.ts PASS"
+          },
+          {
+            "criterionId": "AC-9e9d14928534",
+            "status": "verified",
+            "evidence": "TestSolvePoseFrameIsolationAndRevertRun + TestPoseCharacterForegroundAndBackgroundCompletion + agentScene.ts foreground/background L1 evidence tests PASS"
+          },
+          {
+            "criterionId": "AC-2e6f142e46a6",
+            "status": "verified",
+            "evidence": "TestSolvePoseFieldLevelChannelProtection verifies hips.rotation allowed with hips.position channel while keyed field returns invalid_result without advancing revision"
+          },
+          {
+            "criterionId": "AC-dee8a4261f5a",
+            "status": "verified",
+            "evidence": "TestSolvePoseWorldConcurrency + TestSolvePoseABAWorldDepsRace + TestSolvePoseConcurrentDeletionAndSolveErrorUpgrade verify parent move, A->B->A, deletion -> conflict (no retry_job_id), unrelated light succeeds"
+          },
+          {
+            "criterionId": "AC-1a1ab2387046",
+            "status": "verified",
+            "evidence": "TestEditSceneLowLevelPoseNonRegression + TestEditSceneLowLevelPoseZeroRegression + full creativescene & creativeagent suites PASS"
+          },
+          {
+            "criterionId": "AC-00ac65a391bd",
+            "status": "verified",
+            "evidence": "backend/internal/platform/{store,httpapi} + frontend/src/creative-scene/host/{jobs,launcher,executor,pageExecutor}.ts PASS"
+          },
+          {
+            "criterionId": "AC-47dc4fc2e532",
+            "status": "verified",
+            "evidence": "TestCreativeSceneSolvePoseJobsHTTP (legacyDefaultKinds, 403, 400 keeping claimed, 409) + launcher.ts GPU-less/deviceLost pure-CPU solve_pose unit & Chromium E2E PASS"
+          },
+          {
+            "criterionId": "AC-957943b424db",
+            "status": "verified",
+            "evidence": "0088 dual-table CHECK & trigger migration + TestCreativeSceneSolvePoseMigration + all 18 store migration & rollback chain tests PASS"
+          },
+          {
+            "criterionId": "AC-095423943cbf",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-posing.v1 + base.md + TestPoseCharacterClosedSchemaAcceptsRealisticCall + TestScenePosingModelVisibleTextHasNoForbiddenWords + compaction_regression_test PASS"
+          },
+          {
+            "criterionId": "AC-b72533b9006d",
+            "status": "verified",
+            "evidence": "TestBuiltInSkillPackagesOnlyNameRegisteredTools, closed llmgateway schema validation (joints/fingers/pole_hint/pole_vector), dual-word guard (0 摄影师 / 0 用户), compaction_regression_test PASS"
+          },
+          {
+            "criterionId": "AC-6b4b79eacb51",
+            "status": "verified",
+            "evidence": "Chromium Playwright E2E (body_female@1 cold solve + render_view + independent replay <=0.01m, A-pose solve + replay, GPU-less CPU host) PASS; Codex gpt-6.2-astra high CR fixes verified; Owner samson explicitly approved wrap-up on 2026-12-04"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "全部 17 项任务完成，经 Codex gpt-6.2-astra high Code Review 复核并修复 2 P0 + 6 P1 + 2 P2；make generate-check 零漂移，store/creativescene/httpapi/creativeagent/creativeskill 五个 Go 包 -count=1 全绿，golangci-lint 0 issues，前端 tsc -b / oxlint / 347 项受影响单测及 3/3 Chromium Playwright E2E 全绿，零禁用词与零非计划生产文件改动。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "1e7bb4e24c494f94f296ca5b2bc9f28ceb3b43bca2e202fced6e2fd826088ff6"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-04T11:27:55.128Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-722eb9f484a6",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go + jobs_pose_test.go TestAgentReadRigAndAnchors PASS"
+          },
+          {
+            "criterionId": "AC-7d0fda6a2ae0",
+            "status": "verified",
+            "evidence": "TestAgentReadRigAndAnchors covers builtin female, fingerless humanoid (has_fingers:false), non-humanoid skeleton, hidden animated parent world_m before object_ids filter, narrow fit()"
+          },
+          {
+            "criterionId": "AC-6a77bf080cb6",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/semantic.ts + semanticVectors.json + creative-scene-agent-posing.test.ts PASS"
+          },
+          {
+            "criterionId": "AC-485e658e8166",
+            "status": "verified",
+            "evidence": "16/16 frontend unit tests verify 25 core bones, arm-down 0 deg, conjugated add raise L/R, hand_on_hip@1 + 0 identity, foot eversion, shared-gaze eyes, mirror symmetry, fist_right@1 & pinch gestures, ROM + cumulative ±20 deg wrist anti-pinch"
+          },
+          {
+            "criterionId": "AC-66edd98bff8a",
+            "status": "verified",
+            "evidence": "frontend/src/creative-scene/pose/{ik.ts,solvePose.ts} + creative-scene-agent-posing.{test.ts,e2e.mjs} PASS"
+          },
+          {
+            "criterionId": "AC-b486dc507511",
+            "status": "verified",
+            "evidence": "4-stage posableOf + rig/pose.ts:pose() pipeline, poleDir half-space assertion, world-space post-Stage-4 head_look_at, A/T-pose cross-body solve & empty-patch unchanged:true verified in unit & Chromium E2E"
+          },
+          {
+            "criterionId": "AC-d625f09a5ea9",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/scene_pose_tool.go + scene_pose_integration_test.go + jobs_pose_test.go PASS"
+          },
+          {
+            "criterionId": "AC-a9796cb5b20f",
+            "status": "verified",
+            "evidence": "Post-mirror parts filter, field-level hips, builtin no-library-auth, strict in-tx personal pose auth (active asset content_id R1/R2 allowed, trashed-even-if-referenced & missing media_metadata refused)"
+          },
+          {
+            "criterionId": "AC-349b8e48d2ad",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/jobs_pose.go + creativeagent/{scene_pose_tool,tool_tasks,service,scene_waiter}.go + agentScene.ts PASS"
+          },
+          {
+            "criterionId": "AC-9e9d14928534",
+            "status": "verified",
+            "evidence": "TestSolvePoseFrameIsolationAndRevertRun + TestPoseCharacterForegroundAndBackgroundCompletion + agentScene.ts foreground/background L1 evidence tests PASS"
+          },
+          {
+            "criterionId": "AC-2e6f142e46a6",
+            "status": "verified",
+            "evidence": "TestSolvePoseFieldLevelChannelProtection verifies hips.rotation allowed with hips.position channel while keyed field returns invalid_result without advancing revision"
+          },
+          {
+            "criterionId": "AC-dee8a4261f5a",
+            "status": "verified",
+            "evidence": "TestSolvePoseWorldConcurrency + TestSolvePoseABAWorldDepsRace + TestSolvePoseConcurrentDeletionAndSolveErrorUpgrade verify parent move, A->B->A, deletion -> conflict (no retry_job_id), unrelated light succeeds"
+          },
+          {
+            "criterionId": "AC-1a1ab2387046",
+            "status": "verified",
+            "evidence": "TestEditSceneLowLevelPoseNonRegression + TestEditSceneLowLevelPoseZeroRegression + full creativescene & creativeagent suites PASS"
+          },
+          {
+            "criterionId": "AC-00ac65a391bd",
+            "status": "verified",
+            "evidence": "backend/internal/platform/{store,httpapi} + frontend/src/creative-scene/host/{jobs,launcher,executor,pageExecutor}.ts PASS"
+          },
+          {
+            "criterionId": "AC-47dc4fc2e532",
+            "status": "verified",
+            "evidence": "TestCreativeSceneSolvePoseJobsHTTP (legacyDefaultKinds, 403, 400 keeping claimed, 409) + launcher.ts GPU-less/deviceLost pure-CPU solve_pose unit & Chromium E2E PASS"
+          },
+          {
+            "criterionId": "AC-957943b424db",
+            "status": "verified",
+            "evidence": "0088 dual-table CHECK & trigger migration + TestCreativeSceneSolvePoseMigration + all 18 store migration & rollback chain tests PASS"
+          },
+          {
+            "criterionId": "AC-095423943cbf",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-posing.v1 + base.md + TestPoseCharacterClosedSchemaAcceptsRealisticCall + TestScenePosingModelVisibleTextHasNoForbiddenWords + compaction_regression_test PASS"
+          },
+          {
+            "criterionId": "AC-b72533b9006d",
+            "status": "verified",
+            "evidence": "TestBuiltInSkillPackagesOnlyNameRegisteredTools, closed llmgateway schema validation (joints/fingers/pole_hint/pole_vector), dual-word guard (0 摄影师 / 0 用户), compaction_regression_test PASS"
+          },
+          {
+            "criterionId": "AC-6b4b79eacb51",
+            "status": "verified",
+            "evidence": "Chromium Playwright E2E (body_female@1 cold solve + render_view + independent replay <=0.01m, A-pose solve + replay, GPU-less CPU host) PASS; Codex gpt-6.2-astra high CR fixes verified; Owner samson explicitly approved wrap-up on 2026-12-04"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Owner samson 复核全部实现、Codex Code Review 修复与二轮全量门禁复验结果后确认通过，批准结案合入。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "1e7bb4e24c494f94f296ca5b2bc9f28ceb3b43bca2e202fced6e2fd826088ff6"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-04T11:28:04.826Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }
