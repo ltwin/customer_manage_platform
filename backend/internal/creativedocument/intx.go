@@ -37,6 +37,18 @@ func ReadHeadInTx(ctx context.Context, tx store.TxAccountScope, id, typeKey stri
 	return head, nil
 }
 
+// ReadHeadInSnapshot is the read-only snapshot counterpart of ReadHeadInTx.
+func ReadHeadInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, id, typeKey string) (Document, error) {
+	head, err := readHead(ctx, tx, id)
+	if err != nil {
+		return Document{}, err
+	}
+	if head.TypeKey != typeKey {
+		return Document{}, ErrNotFound
+	}
+	return head, nil
+}
+
 // ReadCurrentInTx reads a document's current head and snapshot in the caller's
 // transaction without locking the head, for checks that a later command in the
 // same transaction will repeat under the lock.

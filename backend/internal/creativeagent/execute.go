@@ -686,23 +686,25 @@ func (s *Service) admitRunConsentRevisionInTx(ctx context.Context, tx store.TxAc
 	if err := tx.RequireCreativeCapability(ctx, "agent_start"); err != nil {
 		return Consent{}, 0, err
 	}
-	now, err := tx.CreativeNow(ctx)
-	if err != nil {
-		return Consent{}, 0, err
-	}
-	if !now.Before(held.Deadline) {
-		return Consent{}, 0, llmgateway.ErrDeadline
-	}
 	var state string
 	var epoch int64
 	var cancelRequested, leaseUntil *time.Time
-	err = tx.QueryRowForUpdate(ctx, "creative_agent_runs", "state,execution_epoch,cancel_requested_at,lease_until",
+	err := tx.QueryRowForUpdate(ctx, "creative_agent_runs", "state,execution_epoch,cancel_requested_at,lease_until",
 		"id=$2 AND claim_token=$3", held.RunID, held.Token).Scan(&state, &epoch, &cancelRequested, &leaseUntil)
 	if errors.Is(err, store.ErrNoRows) {
 		return Consent{}, 0, ErrRunState
 	}
 	if err != nil {
 		return Consent{}, 0, err
+	}
+	// Read DB clock after acquiring the run row lock so waiting on the lock
+	// never validates deadline or lease_until against a stale timestamp.
+	now, err := tx.CreativeNow(ctx)
+	if err != nil {
+		return Consent{}, 0, err
+	}
+	if !now.Before(held.Deadline) {
+		return Consent{}, 0, llmgateway.ErrDeadline
 	}
 	if state != RunRunning || epoch != held.Epoch || cancelRequested != nil || leaseUntil == nil || !now.Before(*leaseUntil) {
 		return Consent{}, 0, ErrRunState
@@ -804,98 +806,109 @@ func (s *Service) prepareModelStep(ctx context.Context, scope store.AccountScope
 	if err != nil {
 		return "", "", err
 	}
-	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		var ordinal int64
-		var state string
-		var epoch int64
-		if err := tx.QueryRowForUpdate(ctx, "creative_agent_runs", "next_step_ordinal,state,execution_epoch",
-			"id=$2 AND claim_token=$3", held.RunID, held.Token).Scan(&ordinal, &state, &epoch); err != nil {
-			if errors.Is(err, store.ErrNoRows) {
+	var committedStepID, committedBindingKey string
+	err = store.RetryConfirmedRollback(ctx, 4, func() error {
+		var localStepID, localBindingKey string
+		txErr := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			var ordinal int64
+			var state string
+			var epoch int64
+			if err := tx.QueryRowForUpdate(ctx, "creative_agent_runs", "next_step_ordinal,state,execution_epoch",
+				"id=$2 AND claim_token=$3", held.RunID, held.Token).Scan(&ordinal, &state, &epoch); err != nil {
+				if errors.Is(err, store.ErrNoRows) {
+					return ErrRunState
+				}
+				return err
+			}
+			if state != RunRunning || epoch != held.Epoch {
 				return ErrRunState
 			}
-			return err
-		}
-		if state != RunRunning || epoch != held.Epoch {
-			return ErrRunState
-		}
-		var previousOrdinal int64
-		if previousModel != "" {
-			if err := tx.QueryRow(ctx, "creative_agent_steps", "ordinal", "id=$2 AND run_id=$3 AND kind='model'", previousModel, held.RunID).Scan(&previousOrdinal); err != nil {
-				return errCheckpointJournal
+			var previousOrdinal int64
+			if previousModel != "" {
+				if err := tx.QueryRow(ctx, "creative_agent_steps", "ordinal", "id=$2 AND run_id=$3 AND kind='model'", previousModel, held.RunID).Scan(&previousOrdinal); err != nil {
+					if errors.Is(err, store.ErrNoRows) {
+						return errCheckpointJournal
+					}
+					return err
+				}
 			}
-		}
-		// The predecessor frame selects the next recorded turn. Identical
-		// prompts in different positions remain different paid calls.
-		rows, err := tx.QueryPage(ctx, "creative_agent_steps", "id,ordinal,input_hash,input", "run_id=$2 AND kind='model' AND ordinal>$3", []store.OrderBy{{Column: "ordinal"}}, 1, 0, held.RunID, previousOrdinal)
-		if err != nil {
-			return err
-		}
-		var existingOrdinal int64
-		var existingHash string
-		var existingInput []byte
-		if rows.Next() {
-			err = rows.Scan(&stepID, &existingOrdinal, &existingHash, &existingInput)
-		}
-		rowErr := rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if rowErr != nil {
-			return rowErr
-		}
-		if stepID != "" {
-			if !matchesStepHash(existingHash, hash, existingInput, chat, held.FrozenSnapshot) {
-				return errCheckpointJournal
-			}
-			bindingKey = turnBindingKey(held.RunID, existingOrdinal)
-			// A replayed turn may return the result it paid for without a
-			// dispatch, so the inputs it carried are marked here too.
-			if err := markInputsDeliveredInTx(ctx, tx, held.RunID, replayed); err != nil {
+			// The predecessor frame selects the next recorded turn. Identical
+			// prompts in different positions remain different paid calls.
+			rows, err := tx.QueryPage(ctx, "creative_agent_steps", "id,ordinal,input_hash,input", "run_id=$2 AND kind='model' AND ordinal>$3", []store.OrderBy{{Column: "ordinal"}}, 1, 0, held.RunID, previousOrdinal)
+			if err != nil {
 				return err
 			}
-			return markNoticesDeliveredInTx(ctx, tx, stepID, notices)
-		}
-		pending, err := tx.Count(ctx, "creative_agent_steps", "run_id=$2 AND kind='tool' AND state='prepared'", held.RunID)
-		if err != nil {
-			return err
-		}
-		if pending > 0 {
-			return ErrRunState
-		}
-		if stepID, err = creativeops.NewResourceID("ccst"); err != nil {
-			return err
-		}
-		bindingKey = turnBindingKey(held.RunID, ordinal)
-		now, err := tx.CreativeNow(ctx)
-		if err != nil {
-			return err
-		}
-		// The notices the request carries, frozen with it for a replay; the
-		// task rows, not this list, say what was delivered (review C5).
-		var carried any
-		if len(notices) > 0 {
-			if carried, err = json.Marshal(notices); err != nil {
+			var existingOrdinal int64
+			var existingHash string
+			var existingInput []byte
+			if rows.Next() {
+				err = rows.Scan(&localStepID, &existingOrdinal, &existingHash, &existingInput)
+			}
+			rowErr := rows.Err()
+			rows.Close()
+			if err != nil {
 				return err
 			}
-		}
-		if err := tx.Insert(ctx, "creative_agent_steps",
-			[]string{"id", "run_id", "ordinal", "kind", "state", "execution_epoch", "input_hash", "input", "started_at",
-				"input_text_bytes", "input_image_count", "context_composition", "background_notification_ids"},
-			stepID, held.RunID, ordinal, "model", "prepared", held.Epoch, hash, payload, now,
-			composition.textBytes(), composition.Images, measured, carried); err != nil {
+			if rowErr != nil {
+				return rowErr
+			}
+			if localStepID != "" {
+				if !matchesStepHash(existingHash, hash, existingInput, chat, held.FrozenSnapshot) {
+					return errCheckpointJournal
+				}
+				localBindingKey = turnBindingKey(held.RunID, existingOrdinal)
+				// A replayed turn may return the result it paid for without a
+				// dispatch, so the inputs it carried are marked here too.
+				if err := markInputsDeliveredInTx(ctx, tx, held.RunID, replayed); err != nil {
+					return err
+				}
+				return markNoticesDeliveredInTx(ctx, tx, localStepID, notices)
+			}
+			pending, err := tx.Count(ctx, "creative_agent_steps", "run_id=$2 AND kind='tool' AND state='prepared'", held.RunID)
+			if err != nil {
+				return err
+			}
+			if pending > 0 {
+				return ErrRunState
+			}
+			if localStepID, err = creativeops.NewResourceID("ccst"); err != nil {
+				return err
+			}
+			localBindingKey = turnBindingKey(held.RunID, ordinal)
+			now, err := tx.CreativeNow(ctx)
+			if err != nil {
+				return err
+			}
+			// The notices the request carries, frozen with it for a replay; the
+			// task rows, not this list, say what was delivered (review C5).
+			var carried any
+			if len(notices) > 0 {
+				if carried, err = json.Marshal(notices); err != nil {
+					return err
+				}
+			}
+			if err := tx.Insert(ctx, "creative_agent_steps",
+				[]string{"id", "run_id", "ordinal", "kind", "state", "execution_epoch", "input_hash", "input", "started_at",
+					"input_text_bytes", "input_image_count", "context_composition", "background_notification_ids"},
+				localStepID, held.RunID, ordinal, "model", "prepared", held.Epoch, hash, payload, now,
+				composition.textBytes(), composition.Images, measured, carried); err != nil {
+				return err
+			}
+			// A model step has no block of its own: its text block appears with the
+			// first streamed words, and its tool blocks with the answer.
+			_, err = tx.Update(ctx, "creative_agent_runs",
+				"next_step_ordinal=next_step_ordinal+1, updated_at=$3", "id=$2", held.RunID, now)
 			return err
+		})
+		if txErr == nil {
+			committedStepID, committedBindingKey = localStepID, localBindingKey
 		}
-		// A model step has no block of its own: its text block appears with the
-		// first streamed words, and its tool blocks with the answer.
-		_, err = tx.Update(ctx, "creative_agent_runs",
-			"next_step_ordinal=next_step_ordinal+1, updated_at=$3", "id=$2", held.RunID, now)
-		return err
+		return txErr
 	})
 	if err != nil {
 		return "", "", err
 	}
-	return stepID, bindingKey, nil
+	return committedStepID, committedBindingKey, nil
 }
 
 // matchesStepHash verifies a replayed step against its persisted input hash.
@@ -1016,6 +1029,9 @@ func (s *Service) finishRun(ctx context.Context, scope store.AccountScope, held 
 		}
 		s.logger.WarnContext(ctx, "creative agent run did not complete",
 			slog.String("run_id", held.RunID), slog.String("error_code", code),
+			slog.String("failure_stage", failureStage(turnErr)),
+			slog.String("sqlstate", store.SQLState(turnErr)),
+			slog.Bool("commit_outcome_unknown", errors.Is(turnErr, store.ErrCommitOutcomeUnknown)),
 			slog.String("error", turnErr.Error()))
 	}
 	settlement := s.settlementOfRun(ctx, scope, held.RunID, outcome.RequestID)
@@ -1066,7 +1082,7 @@ func (s *Service) finishRun(ctx context.Context, scope store.AccountScope, held 
 		})
 		// Only retry errors that prove the transaction rolled back. A failed
 		// COMMIT acknowledgement is not permission to repeat unknown effects.
-		if !store.IsSerializationFailure(err) || ctx.Err() != nil {
+		if errors.Is(err, store.ErrCommitOutcomeUnknown) || !store.IsSerializationFailure(err) || ctx.Err() != nil {
 			return err
 		}
 	}
@@ -1145,6 +1161,12 @@ func (s *Service) closeRunInTx(ctx context.Context, tx store.TxAccountScope, exp
 	if err := s.gateway.ReleaseUnusedGroupInTx(ctx, tx, callerService, runID); err != nil {
 		return false, err
 	}
+	// Abandon pending gateway consumers before updating the run row, matching
+	// endControlledRun's gateway -> run order. If the guarded run update below
+	// matches zero rows, returning ErrRunState rolls back both gateway writes.
+	if err := s.gateway.AbandonCallerGroupResultsInTx(ctx, tx, callerService, runID); err != nil {
+		return false, err
+	}
 	updated, err := tx.Update(ctx, "creative_agent_runs",
 		"state=$3, error_code=$4, settlement_state=$5, finished_at=$6, lease_until=NULL, revision=revision+1, updated_at=$6",
 		"id=$2 AND claim_token=$7 AND execution_epoch=$8 AND state=$9 AND finished_at IS NULL", runID, state, nullableText(code), settlement, now, token, expected.Epoch, expected.State)
@@ -1155,9 +1177,6 @@ func (s *Service) closeRunInTx(ctx context.Context, tx store.TxAccountScope, exp
 		// The guarded transition did not commit. Roll back budget cleanup too;
 		// a no-op close must never leave earlier writes behind.
 		return false, ErrRunState
-	}
-	if err := s.gateway.AbandonCallerGroupResultsInTx(ctx, tx, callerService, runID); err != nil {
-		return false, err
 	}
 	if err := releaseSlotInTx(ctx, tx, runID, token, now); err != nil {
 		return false, err
@@ -1278,6 +1297,32 @@ func nullableText(value string) any {
 // failureCode is what the photographer is told. Each case names something they
 // can act on; anything unrecognised stays generic rather than leaking the
 // internals of a failure they cannot do anything about.
+// failureStage classifies the internal execution phase for structured logs
+// without changing the external error_code contract.
+func failureStage(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "failed to save checkpoint"):
+		return "checkpoint_save"
+	case errors.Is(err, errCheckpointMissing), errors.Is(err, errCheckpointVersion),
+		errors.Is(err, errCheckpointJournal), errors.Is(err, errCheckpointConflict):
+		return "checkpoint"
+	case errors.Is(err, store.ErrCommitOutcomeUnknown):
+		return "commit_unknown"
+	case store.SQLState(err) != "":
+		return "database"
+	case errors.Is(err, llmgateway.ErrDeadline), errors.Is(err, llmgateway.ErrBudget),
+		errors.Is(err, llmgateway.ErrUnknown), errors.Is(err, llmgateway.ErrUnavailable),
+		errors.Is(err, llmgateway.ErrProvidersExhausted):
+		return "gateway"
+	default:
+		return "runtime"
+	}
+}
+
 func failureCode(err error) string {
 	var refused *llmgateway.ProviderError
 	switch {

@@ -479,31 +479,34 @@ func (s *Service) finishSuccess(
 	now := s.now().UTC()
 	// The paid, complete result is committed on its own. Accounting is a
 	// separate fact: a settlement problem must never roll back a result the
-	// provider already charged for.
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := lockSharedAdmission(ctx, tx, limits, permit.LimitKey); err != nil {
-			return err
-		}
-		if err := s.lockBudgetForRequest(ctx, tx, permit.RequestID, now); err != nil {
-			return err
-		}
-		if err := s.lockFinishingAttempt(ctx, tx, permit); err != nil {
-			return err
-		}
-		if _, err := tx.Update(ctx, "llm_attempts",
-			"dispatch_state='succeeded',provider_request_id=$3,finished_at=$4,transport_finished_at=$4,updated_at=$4",
-			"id=$2 AND dispatch_state IN ('dispatching','streaming','unknown')",
-			permit.AttemptID, nullableText(result.ProviderRequestID), now); err != nil {
-			return err
-		}
-		if _, err := tx.Update(ctx, "llm_requests",
-			"state='succeeded',result_payload=$3,result_hash=$4,result_revision=result_revision+1,"+
-				"revision=revision+1,updated_at=$5",
-			"id=$2 AND state IN ('dispatching','streaming','unknown')",
-			permit.RequestID, stored, resultHash, now); err != nil {
-			return err
-		}
-		return s.releasePermit(ctx, tx, limits, permit, now)
+	// provider already charged for. Retry confirmed DB rollbacks in place while
+	// this process still holds the permit and paid result.
+	if err := store.RetryConfirmedRollback(ctx, 4, func() error {
+		return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			if err := lockSharedAdmission(ctx, tx, limits, permit.LimitKey); err != nil {
+				return err
+			}
+			if err := s.lockBudgetForRequest(ctx, tx, permit.RequestID, now); err != nil {
+				return err
+			}
+			if err := s.lockFinishingAttempt(ctx, tx, permit); err != nil {
+				return err
+			}
+			if _, err := tx.Update(ctx, "llm_attempts",
+				"dispatch_state='succeeded',provider_request_id=$3,finished_at=$4,transport_finished_at=$4,updated_at=$4",
+				"id=$2 AND dispatch_state IN ('dispatching','streaming','unknown')",
+				permit.AttemptID, nullableText(result.ProviderRequestID), now); err != nil {
+				return err
+			}
+			if _, err := tx.Update(ctx, "llm_requests",
+				"state='succeeded',result_payload=$3,result_hash=$4,result_revision=result_revision+1,"+
+					"revision=revision+1,updated_at=$5",
+				"id=$2 AND state IN ('dispatching','streaming','unknown')",
+				permit.RequestID, stored, resultHash, now); err != nil {
+				return err
+			}
+			return s.releasePermit(ctx, tx, limits, permit, now)
+		})
 	}); err != nil {
 		return err
 	}

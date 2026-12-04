@@ -78,9 +78,15 @@ func accountScope(libraryAccess bool) ConsentScope {
 	return ConsentScope{Mode: mode, DataClasses: slices.Clone(dataClasses)}
 }
 
+// consentRowReader is the read surface shared by write transactions and
+// read-only snapshots when loading immutable consent rows.
+type consentRowReader interface {
+	QueryRow(ctx context.Context, table, columns, cond string, args ...any) store.Row
+}
+
 // readConsentRow reads one consent row unlocked. Its content never changes
 // once written, so the lock that matters is the one on the state row.
-func readConsentRow(ctx context.Context, q store.TxAccountScope, id string) (Consent, error) {
+func readConsentRow(ctx context.Context, q consentRowReader, id string) (Consent, error) {
 	var c Consent
 	var revision int64
 	var conversationID *string
@@ -111,7 +117,7 @@ type consentStateRow struct {
 }
 
 // consentState builds the client view from a state row (nil: never answered).
-func consentState(ctx context.Context, q store.TxAccountScope, row *consentStateRow) (ConsentState, error) {
+func consentState(ctx context.Context, q consentRowReader, row *consentStateRow) (ConsentState, error) {
 	state := ConsentState{PolicyVersion: policyVersion, Revision: "0"}
 	if row == nil {
 		return state, nil
@@ -148,8 +154,8 @@ const consentStateColumns = "current_consent_id, last_revoked_at, revision"
 // ReadAccountConsent returns the account's consent as the client sees it.
 func (s *Service) ReadAccountConsent(ctx context.Context, scope store.AccountScope) (ConsentState, error) {
 	var state ConsentState
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		row, err := scanConsentState(tx.QueryRow(ctx, "creative_egress_consent_states", consentStateColumns, ""))

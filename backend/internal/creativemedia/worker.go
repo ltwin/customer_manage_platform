@@ -66,68 +66,92 @@ func decodeJob(job jobs.Request) (string, error) {
 
 // claim takes execution authority for one external stage: the state/phase
 // must match, no live lease may exist and the session must not be expired.
-// Every later write checks the returned epoch.
+// Every later write checks the returned epoch. A live lease held by another
+// worker returns jobs.Defer so the queue snoozes instead of burning attempts.
 func (s *Service) claim(ctx context.Context, scope store.AccountScope, id, state, phase string, budget time.Duration) (upload, bool, error) {
 	var u upload
 	claimed := false
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "media_write"); err != nil {
-			return err
-		}
-		var err error
-		u, err = lockUpload(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		now, err := tx.CreativeNow(ctx)
-		if err != nil {
-			return err
-		}
-		// A promotion whose worker died holds a preallocated blob and a lapsed
-		// lease. Nothing can resume an external write it cannot verify, so it
-		// fails explicitly; the deleting blob rows keep the objects for
-		// reconciliation instead of leaking a silent 24h stall.
-		if u.State == "verifying" && u.IOPhase == "promoting" && (u.Lease == nil || !now.Before(*u.Lease)) {
-			s.logger.Warn("creative media promotion interrupted; failing session for reconciliation",
-				slog.String("upload_id", u.ID), slog.String("account_id", scope.AccountID()), slog.Int64("epoch", u.Epoch))
-			return s.finish(ctx, tx, u, "failed", "promote_interrupted")
-		}
-		if u.State != state || u.IOPhase != phase {
+	var waitOutLease time.Duration
+	err := store.RetryConfirmedRollback(ctx, 4, func() error {
+		var next upload
+		nextClaimed := false
+		var nextWait time.Duration
+		txErr := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			if err := tx.RequireCreativeCapability(ctx, "media_write"); err != nil {
+				return err
+			}
+			var err error
+			next, err = lockUpload(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			now, err := tx.CreativeNow(ctx)
+			if err != nil {
+				return err
+			}
+			// A promotion whose worker died holds a preallocated blob and a lapsed
+			// lease. Nothing can resume an external write it cannot verify, so it
+			// fails explicitly; the deleting blob rows keep the objects for
+			// reconciliation instead of leaking a silent 24h stall.
+			if next.State == "verifying" && next.IOPhase == "promoting" && (next.Lease == nil || !now.Before(*next.Lease)) {
+				s.logger.Warn("creative media promotion interrupted; failing session for reconciliation",
+					slog.String("upload_id", next.ID), slog.String("account_id", scope.AccountID()), slog.Int64("epoch", next.Epoch))
+				return s.finish(ctx, tx, next, "failed", "promote_interrupted")
+			}
+			if next.State != state || next.IOPhase != phase {
+				return nil
+			}
+			if !now.Before(next.ExpiresAt) {
+				return s.finish(ctx, tx, next, "expired", "expired")
+			}
+			if next.Lease != nil && now.Before(*next.Lease) {
+				// Another worker owns a live lease: snooze until it lapses rather
+				// than consuming queue retry attempts with ErrEpoch.
+				nextWait = next.Lease.Sub(now) + time.Second
+				return nil
+			}
+			next.Epoch++
+			lease := now.Add(budget)
+			next.Lease = &lease
+			if _, err = tx.Update(ctx, "creative_uploads", "execution_epoch=$2,lease_until=$3,updated_at=clock_timestamp()", "id=$4", next.Epoch, lease, next.ID); err != nil {
+				return err
+			}
+			nextClaimed = true
 			return nil
+		})
+		if txErr == nil {
+			u, claimed, waitOutLease = next, nextClaimed, nextWait
 		}
-		if !now.Before(u.ExpiresAt) {
-			return s.finish(ctx, tx, u, "expired", "expired")
-		}
-		if u.Lease != nil && now.Before(*u.Lease) {
-			return ErrEpoch
-		}
-		u.Epoch++
-		lease := now.Add(budget)
-		u.Lease = &lease
-		if _, err = tx.Update(ctx, "creative_uploads", "execution_epoch=$2,lease_until=$3,updated_at=clock_timestamp()", "id=$4", u.Epoch, lease, u.ID); err != nil {
-			return err
-		}
-		claimed = true
-		return nil
+		return txErr
 	})
-	return u, claimed, err
+	if err != nil {
+		return u, false, err
+	}
+	if waitOutLease > 0 {
+		return u, false, jobs.Defer(waitOutLease)
+	}
+	return u, claimed, nil
 }
 
 // withEpoch applies a state transition only while this worker still owns the
-// session; a stale epoch is reported, never silently overwritten.
+// session; a stale epoch is reported, never silently overwritten. Confirmed
+// DB serialization/deadlock rollbacks are retried in place so already-completed
+// external storage effects (such as CompleteMultipart) are not lost.
 func (s *Service) withEpoch(ctx context.Context, scope store.AccountScope, u upload, apply func(store.TxAccountScope, upload) error) error {
-	return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "media_write"); err != nil {
-			return err
-		}
-		current, err := lockUpload(ctx, tx, u.ID)
-		if err != nil {
-			return err
-		}
-		if current.Epoch != u.Epoch || current.State != u.State || current.IOPhase != u.IOPhase {
-			return ErrEpoch
-		}
-		return apply(tx, current)
+	return store.RetryConfirmedRollback(ctx, 4, func() error {
+		return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			if err := tx.RequireCreativeCapability(ctx, "media_write"); err != nil {
+				return err
+			}
+			current, err := lockUpload(ctx, tx, u.ID)
+			if err != nil {
+				return err
+			}
+			if current.Epoch != u.Epoch || current.State != u.State || current.IOPhase != u.IOPhase {
+				return ErrEpoch
+			}
+			return apply(tx, current)
+		})
 	})
 }
 func (s *Service) fail(ctx context.Context, scope store.AccountScope, u upload, code string, cause error) error {
@@ -316,86 +340,89 @@ func (s *Service) workVerify(ctx context.Context, scope store.AccountScope, job 
 // shared lock order, content creation and the ready handoff in one transaction.
 func (s *Service) publish(ctx context.Context, scope store.AccountScope, u upload, blobID, originalVersion, displayID, displayVersion string, verified Verified) error {
 	command := creativeops.Command{OperationID: u.PublishOperation, CreatedAt: u.CreatedAt, Payload: creativegraph.Canonical(map[string]any{"action": "publish_upload", "upload_id": u.ID, "blob_id": blobID})}
-	_, err := run(ctx, scope, "media.publish_upload", command, func(map[string]any) error { return nil }, func(ctx context.Context, tx store.TxAccountScope, _ map[string]any) (creativeops.Outcome, error) {
-		// Library root first: asset targets and node targets share this order.
-		if _, err := creativelibrary.LockLibraryInTx(ctx, tx); err != nil {
-			return creativeops.Outcome{}, err
-		}
-		current, err := lockUpload(ctx, tx, u.ID)
-		if err != nil {
-			return creativeops.Outcome{}, err
-		}
-		if current.Epoch != u.Epoch || current.State != "verifying" || current.IOPhase != "promoting" || current.BlobID == nil || *current.BlobID != blobID {
-			return creativeops.Outcome{}, ErrEpoch
-		}
-		now, err := tx.CreativeNow(ctx)
-		if err != nil {
-			return creativeops.Outcome{}, err
-		}
-		if !now.Before(current.ExpiresAt) {
-			if err := s.finish(ctx, tx, current, "expired", "expired"); err != nil {
+	err := store.RetryConfirmedRollback(ctx, 4, func() error {
+		_, runErr := run(ctx, scope, "media.publish_upload", command, func(map[string]any) error { return nil }, func(ctx context.Context, tx store.TxAccountScope, _ map[string]any) (creativeops.Outcome, error) {
+			// Library root first: asset targets and node targets share this order.
+			if _, err := creativelibrary.LockLibraryInTx(ctx, tx); err != nil {
 				return creativeops.Outcome{}, err
 			}
-			return outcome(200, "upload", u.ID, creativeops.Revision(current.Revision+1), map[string]string{"state": "expired"})
-		}
-
-		stored := verified.Size
-		if verified.Display != nil {
-			stored += verified.Display.Size
-		}
-		// Renditions were not part of the reservation; settle only when the
-		// total still fits, otherwise fail the session instead of tripping the
-		// quota constraint mid-transaction.
-		var reserved, storedNow, limit int64
-		if err := tx.QueryRowForUpdate(ctx, "creative_media_quotas", "reserved_bytes,stored_bytes,limit_bytes", "").Scan(&reserved, &storedNow, &limit); err != nil {
-			return creativeops.Outcome{}, err
-		}
-		if reserved-current.Reserved+storedNow+stored > limit {
-			if err := s.finish(ctx, tx, current, "failed", "quota_exceeded"); err != nil {
-				return creativeops.Outcome{}, err
-			}
-			return outcome(200, "upload", u.ID, creativeops.Revision(current.Revision+1), map[string]string{"state": "failed"})
-		}
-		// Only book blobs after the full original + rendition quota check.
-		// A rejected upload keeps verifying blobs for finish to retire unbooked.
-		if _, err := tx.Update(ctx, "creative_blobs", "state='ready',object_version=$2,verified_at=$3,quota_booked_at=$3", "id=$4 AND state='verifying'", originalVersion, now, blobID); err != nil {
-			return creativeops.Outcome{}, err
-		}
-		if err := creativepalette.WriteInTx(ctx, tx, blobID, verified.Palette); err != nil {
-			return creativeops.Outcome{}, err
-		}
-		objects := []creativecontent.ObjectBinding{{Role: "original", BlobID: blobID}}
-		if displayID != "" {
-			if _, err := tx.Update(ctx, "creative_blobs", "state='ready',object_version=$2,verified_at=$3,quota_booked_at=$3", "id=$4 AND state='verifying'", displayVersion, now, displayID); err != nil {
-				return creativeops.Outcome{}, err
-			}
-			objects = append(objects, creativecontent.ObjectBinding{Role: "display", BlobID: displayID})
-		}
-		if _, err := tx.Update(ctx, "creative_media_quotas", "reserved_bytes=GREATEST(reserved_bytes-$2,0),stored_bytes=stored_bytes+$3,revision=revision+1", "", current.Reserved, stored); err != nil {
-			return creativeops.Outcome{}, err
-		}
-		target, err := targetOf(current)
-		if err != nil {
-			return creativeops.Outcome{}, err
-		}
-		draft := creativecontent.Draft{Kind: current.Kind, DeclarationID: current.DeclarationID}
-		if verified.Manifest != nil {
-			// The staged form of a model carries the manifest the server
-			// computed; commit_model compares the client's against it.
-			model, err := json.Marshal(stagedModel{Format: "glb", Manifest: *verified.Manifest})
+			current, err := lockUpload(ctx, tx, u.ID)
 			if err != nil {
 				return creativeops.Outcome{}, err
 			}
-			draft.Payload.Model = model
-		}
-		publication, err := s.bindOrCandidate(ctx, tx, current, target, draft, objects, command.OperationID, now)
-		if err != nil {
-			return creativeops.Outcome{}, err
-		}
-		if _, err := tx.Update(ctx, "creative_uploads", "state='ready',io_phase='none',blob_id=NULL,handed_off_at=$2,published_blob_id_snapshot=$3,publication_result_kind=$4,publication_result_id=$5,publication_result_revision=$6,reserved_bytes=0,quota_settled_at=$2,lease_until=NULL,execution_epoch=execution_epoch+1,revision=revision+1,updated_at=clock_timestamp()", "id=$7", now, blobID, publication.Kind, publication.ID, int64(publication.Revision), current.ID); err != nil {
-			return creativeops.Outcome{}, err
-		}
-		return outcome(200, "upload", current.ID, creativeops.Revision(current.Revision+1), publication)
+			if current.Epoch != u.Epoch || current.State != "verifying" || current.IOPhase != "promoting" || current.BlobID == nil || *current.BlobID != blobID {
+				return creativeops.Outcome{}, ErrEpoch
+			}
+			now, err := tx.CreativeNow(ctx)
+			if err != nil {
+				return creativeops.Outcome{}, err
+			}
+			if !now.Before(current.ExpiresAt) {
+				if err := s.finish(ctx, tx, current, "expired", "expired"); err != nil {
+					return creativeops.Outcome{}, err
+				}
+				return outcome(200, "upload", u.ID, creativeops.Revision(current.Revision+1), map[string]string{"state": "expired"})
+			}
+
+			stored := verified.Size
+			if verified.Display != nil {
+				stored += verified.Display.Size
+			}
+			// Renditions were not part of the reservation; settle only when the
+			// total still fits, otherwise fail the session instead of tripping the
+			// quota constraint mid-transaction.
+			var reserved, storedNow, limit int64
+			if err := tx.QueryRowForUpdate(ctx, "creative_media_quotas", "reserved_bytes,stored_bytes,limit_bytes", "").Scan(&reserved, &storedNow, &limit); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			if reserved-current.Reserved+storedNow+stored > limit {
+				if err := s.finish(ctx, tx, current, "failed", "quota_exceeded"); err != nil {
+					return creativeops.Outcome{}, err
+				}
+				return outcome(200, "upload", u.ID, creativeops.Revision(current.Revision+1), map[string]string{"state": "failed"})
+			}
+			// Only book blobs after the full original + rendition quota check.
+			// A rejected upload keeps verifying blobs for finish to retire unbooked.
+			if _, err := tx.Update(ctx, "creative_blobs", "state='ready',object_version=$2,verified_at=$3,quota_booked_at=$3", "id=$4 AND state='verifying'", originalVersion, now, blobID); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			if err := creativepalette.WriteInTx(ctx, tx, blobID, verified.Palette); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			objects := []creativecontent.ObjectBinding{{Role: "original", BlobID: blobID}}
+			if displayID != "" {
+				if _, err := tx.Update(ctx, "creative_blobs", "state='ready',object_version=$2,verified_at=$3,quota_booked_at=$3", "id=$4 AND state='verifying'", displayVersion, now, displayID); err != nil {
+					return creativeops.Outcome{}, err
+				}
+				objects = append(objects, creativecontent.ObjectBinding{Role: "display", BlobID: displayID})
+			}
+			if _, err := tx.Update(ctx, "creative_media_quotas", "reserved_bytes=GREATEST(reserved_bytes-$2,0),stored_bytes=stored_bytes+$3,revision=revision+1", "", current.Reserved, stored); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			target, err := targetOf(current)
+			if err != nil {
+				return creativeops.Outcome{}, err
+			}
+			draft := creativecontent.Draft{Kind: current.Kind, DeclarationID: current.DeclarationID}
+			if verified.Manifest != nil {
+				// The staged form of a model carries the manifest the server
+				// computed; commit_model compares the client's against it.
+				model, err := json.Marshal(stagedModel{Format: "glb", Manifest: *verified.Manifest})
+				if err != nil {
+					return creativeops.Outcome{}, err
+				}
+				draft.Payload.Model = model
+			}
+			publication, err := s.bindOrCandidate(ctx, tx, current, target, draft, objects, command.OperationID, now)
+			if err != nil {
+				return creativeops.Outcome{}, err
+			}
+			if _, err := tx.Update(ctx, "creative_uploads", "state='ready',io_phase='none',blob_id=NULL,handed_off_at=$2,published_blob_id_snapshot=$3,publication_result_kind=$4,publication_result_id=$5,publication_result_revision=$6,reserved_bytes=0,quota_settled_at=$2,lease_until=NULL,execution_epoch=execution_epoch+1,revision=revision+1,updated_at=clock_timestamp()", "id=$7", now, blobID, publication.Kind, publication.ID, int64(publication.Revision), current.ID); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			return outcome(200, "upload", current.ID, creativeops.Revision(current.Revision+1), publication)
+		})
+		return runErr
 	})
 	switch {
 	case err == nil:
@@ -403,11 +430,10 @@ func (s *Service) publish(ctx context.Context, scope store.AccountScope, u uploa
 	case errors.Is(err, creativeops.ErrConflict):
 		// The receipt exists only if the ready handoff committed with it.
 		return nil
-	case errors.Is(err, ErrEpoch), errors.Is(err, store.ErrCommitOutcomeUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		// Someone else owns the session, or the commit outcome is unknown. The
-		// error is surfaced as-is; a later claim finds the session still in
-		// promoting and fails it explicitly (publication is never re-run), and
-		// the written objects stay behind deleting blob rows for reconciliation.
+	case errors.Is(err, ErrEpoch), errors.Is(err, store.ErrCommitOutcomeUnknown), store.IsSerializationFailure(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		// Someone else owns the session, the commit outcome is unknown, or DB
+		// serialization retries were exhausted. Never mark a valid upload as
+		// permanent publish_failed on a transient database conflict.
 		return err
 	default:
 		// A definite business failure lands as failed with its reason; the

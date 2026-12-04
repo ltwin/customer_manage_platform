@@ -63,6 +63,9 @@ func (s *Service) newRunExecution(ctx context.Context, scope store.AccountScope,
 			ReasoningEffort: held.ReasoningEffort,
 			OutputLimit:     held.Model.Capability.MaxOutputTokens,
 			Deadline:        held.Deadline,
+			Prelock: func(ctx context.Context, tx store.TxAccountScope) error {
+				return tx.LockCreativeWrite(ctx)
+			},
 			// The last check, inside the transaction that records the dispatch
 			// intent. An authorisation withdrawn in a transaction that commits
 			// first stops the bytes; one withdrawn after is honestly too late.

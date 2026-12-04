@@ -11,6 +11,7 @@ import (
 
 func rollbackSceneSolvePose(t *testing.T, url string) {
 	t.Helper()
+	rollbackSceneToolTaskTrigger(t, url)
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal("rollback creative-scene-solve-pose-job", err)
 	}
@@ -46,7 +47,7 @@ func TestCreativeSceneSolvePoseMigration(t *testing.T) {
 		t.Fatal("pose_character task due before scene job state change")
 	}
 	listener := listenToolTasks(t, url)
-	if _, err := db.Exec(`UPDATE creative_scene_jobs SET state='claimed',claim_token='tok',editor_session_id='tab',lease_until=now()+interval '1 minute' WHERE id=$1`, solvePoseJobID("11")); err != nil {
+	if _, err := db.Exec(`UPDATE creative_scene_jobs SET state='succeeded',claim_token=NULL,editor_session_id=NULL,lease_until=NULL,result='{}' WHERE id=$1`, solvePoseJobID("11")); err != nil {
 		t.Fatal(err)
 	}
 	if !solvePoseDueAt(t, db, "11").Valid {
@@ -77,6 +78,8 @@ func TestCreativeSceneSolvePoseMigration(t *testing.T) {
 				}
 			}
 
+			// Roll back 0089 first so MigrateDownOneForTest exercises 0088's lossy-rollback guard.
+			rollbackSceneToolTaskTrigger(t, url)
 			if err := store.MigrateDownOneForTest(url); err == nil || !strings.Contains(err.Error(), "solve_pose jobs or pose_character tool tasks exist") {
 				t.Fatalf("lossy rollback accepted: %v", err)
 			}
@@ -106,7 +109,9 @@ func TestCreativeSceneSolvePoseMigration(t *testing.T) {
 				}
 			}
 
-			rollbackSceneSolvePose(t, url)
+			if err := store.MigrateDownOneForTest(url); err != nil {
+				t.Fatal("rollback creative-scene-solve-pose-job", err)
+			}
 
 			if err := db.QueryRow("SELECT count(*) FROM creative_scene_jobs WHERE kind='bake_model'").Scan(&count); err != nil || count != 1 {
 				t.Fatalf("creative_scene_jobs lost existing rows after rollback: %d, %v", count, err)

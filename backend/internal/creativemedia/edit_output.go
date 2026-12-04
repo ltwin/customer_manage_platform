@@ -27,7 +27,7 @@ func (s *Service) OpenEditSource(ctx context.Context, scope store.AccountScope, 
 	var src EditSource
 	var key, version string
 	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		rev, err := creativecontent.RequireUsable(ctx, tx, revisionID, "display")
+		rev, err := creativecontent.RequireUsableShared(ctx, tx, revisionID, "display")
 		if err != nil {
 			return err
 		}

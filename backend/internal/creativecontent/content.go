@@ -642,12 +642,12 @@ func requireRoot(ctx context.Context, tx contentReader, revision Revision) error
 
 func Read(ctx context.Context, scope store.AccountScope, id string) (Revision, error) {
 	var result Revision
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		var err error
-		result, err = RequireUsable(ctx, tx, id, "display")
+		result, err = ReadInSnapshot(ctx, tx, id, "display")
 		// A snapshot can outlive its final reference after another editor saves.
 		// This public read is unavailable; creation-time missing roots remain errors.
 		if errors.Is(err, ErrMissingRoot) {

@@ -105,7 +105,7 @@ type referenceOpener struct {
 }
 
 func (o *referenceOpener) OpenGenerationReference(ctx context.Context, ref llmgateway.GenerationReference) (io.ReadCloser, error) {
-	key, version, err := o.pin(ctx, ref, o.svc.cfg.ReadPinTTL)
+	key, version, _, err := o.pin(ctx, ref, o.svc.cfg.ReadPinTTL)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func (o *referenceOpener) LinkGenerationReference(ctx context.Context, ref llmga
 	if !ok {
 		return "", fmt.Errorf("%w: %s storage cannot sign public reference links", llmgateway.ErrUnavailable, o.svc.adapter.Driver())
 	}
-	key, version, err := o.pin(ctx, ref, referenceLinkTTL)
+	key, version, expiresAt, err := o.pin(ctx, ref, referenceLinkTTL)
 	if err != nil {
 		return "", err
 	}
@@ -145,21 +145,27 @@ func (o *referenceOpener) LinkGenerationReference(ctx context.Context, ref llmga
 	if stat.Size != ref.ByteSize {
 		return "", fmt.Errorf("%w: stored object size %d != frozen %d", creativecontent.ErrNotFound, stat.Size, ref.ByteSize)
 	}
-	location, err := signer.SignVersionRead(ctx, key, version, time.Now().Add(referenceLinkTTL))
+	location, err := signer.SignVersionRead(ctx, key, version, expiresAt)
 	if err != nil {
 		return "", fmt.Errorf("object storage sign: %w", err)
 	}
 	return location, nil
 }
 
-// pin 复查生成用途授权与冻结身份，并登记读pin，返回固定对象版本。
-func (o *referenceOpener) pin(ctx context.Context, ref llmgateway.GenerationReference, ttl time.Duration) (string, string, error) {
+// pin 复查生成用途授权与冻结身份，在共享屏障与行共享锁下登记读pin，返回固定对象版本与精确到期时刻。
+func (o *referenceOpener) pin(ctx context.Context, ref llmgateway.GenerationReference, ttl time.Duration) (string, string, time.Time, error) {
 	if err := validGenerationReference(ref); err != nil {
-		return "", "", fmt.Errorf("reference identity: %w", err)
+		return "", "", time.Time{}, fmt.Errorf("reference identity: %w", err)
 	}
 	var key, version string
+	var expiresAt time.Time
 	err := o.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		rev, err := creativecontent.RequireGenerationReferenceRow(ctx, tx, tx.QueryRow, ref.RevisionID)
+		// Shared account barrier + FOR SHARE blob lock serialize against GC's
+		// LockCreativeWrite + FOR UPDATE deleting mark, closing the TOCTOU window.
+		if err := tx.LockCreativeRead(ctx); err != nil {
+			return err
+		}
+		rev, err := creativecontent.RequireGenerationReferenceRow(ctx, tx, tx.QueryRowForShare, ref.RevisionID)
 		if err != nil {
 			return fmt.Errorf("revision or generation grant: %w", err)
 		}
@@ -174,7 +180,7 @@ func (o *referenceOpener) pin(ctx context.Context, ref llmgateway.GenerationRefe
 			}
 		}
 		var objectVersion *string
-		if err := tx.QueryRow(ctx, "creative_blobs", "object_key,object_version", "id=$2 AND state='ready'", blobID).Scan(&key, &objectVersion); err != nil {
+		if err := tx.QueryRowForShare(ctx, "creative_blobs", "object_key,object_version", "id=$2 AND state='ready'", blobID).Scan(&key, &objectVersion); err != nil {
 			return fmt.Errorf("blob %s not ready: %w", blobID, err)
 		}
 		if objectVersion == nil || meta.ByteSize != ref.ByteSize {
@@ -185,13 +191,14 @@ func (o *referenceOpener) pin(ctx context.Context, ref llmgateway.GenerationRefe
 		if err != nil {
 			return err
 		}
-		if err := tx.Insert(ctx, "creative_blob_read_pins", []string{"id", "blob_id", "owner_kind", "expires_at"}, "ccpn_"+uuid.NewString(), blobID, "processing", now.Add(ttl)); err != nil {
+		expiresAt = now.Add(ttl)
+		if err := tx.Insert(ctx, "creative_blob_read_pins", []string{"id", "blob_id", "owner_kind", "expires_at"}, "ccpn_"+uuid.NewString(), blobID, "processing", expiresAt); err != nil {
 			return fmt.Errorf("read pin: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
-		return "", "", err
+		return "", "", time.Time{}, err
 	}
-	return key, version, nil
+	return key, version, expiresAt, nil
 }

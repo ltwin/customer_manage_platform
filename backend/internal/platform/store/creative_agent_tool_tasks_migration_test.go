@@ -118,7 +118,7 @@ VALUES('ccrn_00000000-0000-4000-8000-0000000000b1','acct','c','canvas','m','cons
 		t.Fatal("a change other than state marked the task due")
 	}
 	for _, q := range []string{
-		`UPDATE creative_scene_jobs SET state='claimed',claim_token='x',editor_session_id='tab',lease_until=now()+interval '1 minute' WHERE account_id='acct'`,
+		`UPDATE creative_scene_jobs SET state='failed',claim_token=NULL,editor_session_id=NULL,lease_until=NULL,result='{}' WHERE account_id='acct'`,
 		`UPDATE creative_image_edit_renders SET state='ready' WHERE account_id='acct'`,
 		`UPDATE creative_node_executions SET apply_state='applied' WHERE account_id='acct'`,
 	} {

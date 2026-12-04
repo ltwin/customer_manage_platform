@@ -649,8 +649,8 @@ func (s *Service) ListConversations(ctx context.Context, scope store.AccountScop
 		return ConversationPage{}, err
 	}
 	page := ConversationPage{Items: []Conversation{}}
-	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err = scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		cond := "canvas_id=$2 AND archived_at IS NULL"
@@ -709,8 +709,8 @@ func (s *Service) ListMessages(ctx context.Context, scope store.AccountScope, co
 		before = parsed
 	}
 	page := MessagePage{Items: []Message{}}
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		var revision int64

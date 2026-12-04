@@ -165,6 +165,14 @@ func (sc AccountScope) withinTx(ctx context.Context, fn func(AccountScope) error
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
+		// An authoritative PostgreSQL ErrorResponse (such as deferred
+		// constraint, serialization 40001, or deadlock 40P01) proves the
+		// server rolled the transaction back. Only a lost or ambiguous
+		// acknowledgement (transport/timeout/EOF) is ErrCommitOutcomeUnknown.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return fmt.Errorf("commit scoped tx: %w", err)
+		}
 		return fmt.Errorf("commit scoped tx: %w: %w", ErrCommitOutcomeUnknown, err)
 	}
 	return nil

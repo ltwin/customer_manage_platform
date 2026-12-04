@@ -3,6 +3,8 @@ package creativelibrary
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -81,7 +83,11 @@ func (s *TrashExpiry) SchedulePage(ctx context.Context, db *store.Store, after s
 	if err != nil {
 		return after, err
 	}
+	var errs []error
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return after, errors.Join(append(errs, ctx.Err())...)
+		}
 		err := db.ScopeFor(auth.AccountContext{AccountID: id}).WithTxScope(ctx, func(tx store.TxAccountScope) error {
 			due, err := tx.Exists(ctx, "creative_assets", "deleted_at IS NOT NULL AND purge_after <= clock_timestamp()")
 			if err != nil {
@@ -99,15 +105,15 @@ func (s *TrashExpiry) SchedulePage(ctx context.Context, db *store.Store, after s
 			_, err = jobs.EnqueueInTx(ctx, tx.Jobs(s.runtime), expiryRequest())
 			return err
 		})
-		if err != nil {
-			return after, err
-		}
 		after = id
+		if err != nil {
+			errs = append(errs, fmt.Errorf("trash expiry %s: %w", id, err))
+		}
 	}
 	if len(ids) < 100 {
-		return "", nil
+		return "", errors.Join(errs...)
 	}
-	return after, nil
+	return after, errors.Join(errs...)
 }
 
 // Run schedules on startup and hourly, independently of any page or API call.

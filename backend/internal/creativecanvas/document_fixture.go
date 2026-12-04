@@ -40,30 +40,23 @@ func CreateInternalDocument(ctx context.Context, scope store.AccountScope, c cre
 		return outcome(201, "document", d.ID, d.Revision, d)
 	})
 }
-func readDocument(ctx context.Context, tx store.TxAccountScope, id string) (Document, error) {
-	var d Document
-	var revision int64
-	err := tx.QueryRow(ctx, "creative_documents", "id,type_key,title,content_revision_id,revision", "id=$2", id).Scan(&d.ID, &d.TypeKey, &d.Title, &d.ContentRevisionID, &revision)
-	if err != nil {
-		return d, notFound(err)
-	}
-	d.Revision = creativeops.Revision(revision)
-	r, err := creativecontent.RequireUsable(ctx, tx, d.ContentRevisionID, "display")
-	if err != nil {
-		return d, err
-	}
-	d.Content = &r
-	return d, nil
-}
 func ReadDocument(ctx context.Context, scope store.AccountScope, id string) (Document, error) {
 	var d Document
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
-		var err error
-		d, err = readDocument(ctx, tx, id)
-		return err
+		var revision int64
+		if err := tx.QueryRow(ctx, "creative_documents", "id,type_key,title,content_revision_id,revision", "id=$2", id).Scan(&d.ID, &d.TypeKey, &d.Title, &d.ContentRevisionID, &revision); err != nil {
+			return notFound(err)
+		}
+		d.Revision = creativeops.Revision(revision)
+		r, err := creativecontent.ReadInSnapshot(ctx, tx, d.ContentRevisionID, "display")
+		if err != nil {
+			return err
+		}
+		d.Content = &r
+		return nil
 	})
 	return d, err
 }

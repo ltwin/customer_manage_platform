@@ -95,8 +95,8 @@ type CatalogView struct {
 func (s *Service) Catalog(ctx context.Context, scope store.AccountScope) (CatalogView, error) {
 	// Capability first: a caller without creative access learns nothing about
 	// this deployment, not even an empty shape built from real configuration.
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return tx.RequireCreativeCapability(ctx, "creative_read")
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		return tx.RequireCreativeRead(ctx)
 	}); err != nil {
 		return CatalogView{}, err
 	}
@@ -125,8 +125,8 @@ func (s *Service) Catalog(ctx context.Context, scope store.AccountScope) (Catalo
 // catalog arrive as one list, because a photographer choosing one does not care
 // which side of that line it came from.
 func (s *Service) ListSkills(ctx context.Context, scope store.AccountScope, query, cursor string, limit int) (SkillPage, error) {
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return tx.RequireCreativeCapability(ctx, "creative_read")
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		return tx.RequireCreativeRead(ctx)
 	}); err != nil {
 		return SkillPage{}, err
 	}
@@ -162,8 +162,8 @@ func (s *Service) listSkills(ctx context.Context, scope store.AccountScope, quer
 // before it was withdrawn. Discovery hides a withdrawn version; a message that
 // already references it still has to render.
 func (s *Service) SkillVersion(ctx context.Context, scope store.AccountScope, skillID, versionID string) (SkillVersionView, error) {
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return tx.RequireCreativeCapability(ctx, "creative_read")
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		return tx.RequireCreativeRead(ctx)
 	}); err != nil {
 		return SkillVersionView{}, err
 	}

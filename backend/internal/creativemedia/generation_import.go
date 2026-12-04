@@ -238,8 +238,14 @@ func (s *Service) publishImportBlobs(ctx context.Context, scope store.AccountSco
 			if current.epoch != p.epoch || current.state != "writing" {
 				return ErrEpoch
 			}
-			_, err = tx.Update(ctx, "creative_blobs", "object_version=$3", "id=$2 AND state='verifying'", blob, version)
-			return err
+			n, err := tx.Update(ctx, "creative_blobs", "object_version=$3", "id=$2 AND state='verifying'", blob, version)
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return ErrEpoch
+			}
+			return nil
 		})
 		return version, err
 	}

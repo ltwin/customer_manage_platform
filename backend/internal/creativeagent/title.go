@@ -107,8 +107,10 @@ func (s *Service) workTitle(ctx context.Context, scope store.AccountScope, reque
 	}
 	// Giving up is final, so what the call left behind is handed back here: the
 	// run's own cleanup only reaches the run's caller service.
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return s.abandonTitleInTx(ctx, tx, task.RunID)
+	if err := store.RetryConfirmedRollback(ctx, 3, func() error {
+		return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			return s.abandonTitleInTx(ctx, tx, task.RunID)
+		})
 	}); err != nil {
 		s.logger.ErrorContext(ctx, "creative agent title call was not released",
 			slog.String("run_id", task.RunID), slog.String("error", err.Error()))
@@ -121,13 +123,15 @@ func (s *Service) workTitle(ctx context.Context, scope store.AccountScope, reque
 // Requests whose outcome is unknown keep their accounting for reconciliation.
 // A task that never reached the gateway has no group, and nothing to give up.
 func (s *Service) abandonTitleInTx(ctx context.Context, tx store.TxAccountScope, runID string) error {
-	if err := s.gateway.ReleaseUnusedGroupInTx(ctx, tx, titleCallerService, runID); err != nil {
-		return err
-	}
+	// Lock the caller group before budget/request rows so abandonment matches
+	// redispatch's group -> budget -> request order.
 	if _, err := s.gateway.LockCallerGroupInTx(ctx, tx, titleCallerService, runID); err != nil {
 		if errors.Is(err, llmgateway.ErrNotFound) {
 			return nil
 		}
+		return err
+	}
+	if err := s.gateway.ReleaseUnusedGroupInTx(ctx, tx, titleCallerService, runID); err != nil {
 		return err
 	}
 	return s.gateway.AbandonCallerGroupResultsInTx(ctx, tx, titleCallerService, runID)
@@ -178,6 +182,9 @@ func (s *Service) nameConversation(ctx context.Context, scope store.AccountScope
 		ModelKey:      model.ModelKey,
 		OutputLimit:   min(titleOutputLimit, model.Capability.MaxOutputTokens),
 		Deadline:      deadline,
+		Prelock: func(ctx context.Context, tx store.TxAccountScope) error {
+			return tx.LockCreativeWrite(ctx)
+		},
 		Admit: func(tx store.TxAccountScope) error {
 			return admitTitleInTx(ctx, tx, task)
 		},

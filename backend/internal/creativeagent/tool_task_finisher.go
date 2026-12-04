@@ -161,18 +161,19 @@ func (s *Service) RunToolTaskFinisher(ctx context.Context, db *store.Store) {
 }
 
 // FinishDueToolTasks handles one page of due tasks across accounts, each in
-// its own account scope and transaction, and reports how many it looked at.
+// its own account scope and transaction, and reports how many tasks advanced.
 // A failing task is pushed back by toolTaskRetryDelay instead of blocking the
-// page.
+// page or spinning the outer batch loop.
 func (s *Service) FinishDueToolTasks(ctx context.Context, db *store.Store, batch int) (int, error) {
 	refs, err := db.DueToolTasks(ctx, batch)
 	if err != nil {
 		return 0, err
 	}
+	advanced := 0
 	var errs []error
 	for _, ref := range refs {
 		if ctx.Err() != nil {
-			return len(refs), errors.Join(append(errs, ctx.Err())...)
+			return advanced, errors.Join(append(errs, ctx.Err())...)
 		}
 		scope := db.ScopeFor(auth.AccountContext{AccountID: ref.AccountID})
 		if err := s.finishToolTask(ctx, scope, ref.ID, nil); err != nil {
@@ -180,9 +181,11 @@ func (s *Service) FinishDueToolTasks(ctx context.Context, db *store.Store, batch
 			if retryErr := deferToolTask(ctx, scope, ref.ID); retryErr != nil {
 				errs = append(errs, retryErr)
 			}
+			continue
 		}
+		advanced++
 	}
-	return len(refs), errors.Join(errs...)
+	return advanced, errors.Join(errs...)
 }
 
 func deferToolTask(ctx context.Context, scope store.AccountScope, id string) error {
@@ -208,6 +211,13 @@ func (s *Service) finishToolTask(ctx context.Context, scope store.AccountScope, 
 			return nil
 		}
 		if err != nil {
+			return err
+		}
+		// Acquire the bare account write barrier before the project row so a
+		// foreground finish (admitRun -> RequireCreativeCapability) never
+		// inverts L1 -> L3 against CreateRun or ArchiveProject, while still
+		// allowing disabled accounts to settle in-flight tasks.
+		if err := tx.LockCreativeWrite(ctx); err != nil {
 			return err
 		}
 		if err := lockTaskProject(ctx, tx, canvasID); err != nil {
