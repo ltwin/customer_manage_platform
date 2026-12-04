@@ -1,6 +1,6 @@
 {
   "uid": "f4ecaf9f-1fdf-4e90-9b93-b6a49e1087e6",
-  "revision": 8,
+  "revision": 9,
   "id": "scene-agent-posing",
   "kind": "feature",
   "assurance": "governed",
@@ -31,7 +31,21 @@
   },
   "state": "closed",
   "createdAt": "2026-12-03T08:35:04.638Z",
-  "updatedAt": "2026-12-04T11:28:05.191Z",
+  "updatedAt": "2026-12-04T12:06:18.642Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-04T12:06:18.520Z",
+    "summary": "在主检出 develop 合入 feature/scene-agent-posing (0f844be0) 后完整通过 make check-merge（前端构建与 1461/1461 单测、make generate-check 零漂移、golangci-lint、全仓受影响 Go 包集成测试与 deploy/ops 契约测试），并在 worktree 通过 3/3 Chromium Playwright E2E 与 Codex gpt-6.2-astra high Code Review 复验。",
+    "method": "manual",
+    "limitations": ".lti/config.yaml 未配置 LTI checks 自动 runner，改为按 AGENTS.md 合并门禁人工执行完整 make check-merge 及浏览器 E2E。",
+    "sourceCommit": "b699ef099d71b83ce7aa331010b52346f441188e",
+    "targetCommit": "5ac417ec85548e9a4bd667112234e82e3068950f",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "2bc2952fd3dc33a01af195f9186ce1949b424fbeffffbf242ac0860e42a84cca"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "trust-boundary",
