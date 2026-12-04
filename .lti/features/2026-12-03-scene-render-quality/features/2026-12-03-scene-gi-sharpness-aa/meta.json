@@ -1,6 +1,6 @@
 {
   "uid": "40c1cba5-f6e9-4f19-a76b-e34b92b975b3",
-  "revision": 7,
+  "revision": 8,
   "id": "scene-gi-sharpness-aa",
   "kind": "feature",
   "assurance": "governed",
@@ -19,7 +19,21 @@
   },
   "state": "closed",
   "createdAt": "2026-12-03T06:29:16.274Z",
-  "updatedAt": "2026-12-04T10:10:17.722Z",
+  "updatedAt": "2026-12-04T10:21:15.185Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-04T10:21:15.067Z",
+    "summary": "feature/scene-gi-sharpness-aa (d65e8609) 已通过 --no-ff 合并入 develop (85295e05)，主检出 make check-merge 全绿通过。",
+    "method": "manual",
+    "limitations": ".lti/config.yaml 未配置内置 checks；已在主检出合并态完整执行 make check-merge（build、oxlint、tsc -b、vite build、generate-check、前端全量 1445/1445 单测及受影响的 Go creativescene/creativeagent/planshare/httpapi 等包）一次性全绿通过，且分支验收已通过本机 Metal GPU 4 项串行回归（含原始 HalfFloat 读回、cubePCSS 条纹防回归、6 场景 2x 视口、WebGL2 与分数 DPR 对齐）与 Codex gpt-6.2-astra high Code Review 9 项修复回归。",
+    "sourceCommit": "d65e8609c02757832788eb29dc485e48141804dd",
+    "targetCommit": "85295e05a3083ebb0238ea941e705939039162e4",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "5f4c966848a56c40ba12714fa34b0b3ecfc799ac84890b152fac51f07072b79d"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "perf-sensitive",
