@@ -147,6 +147,7 @@ func compactionOriginalsText(p historyProjection) string {
 // frozen identity. It is an index, never the instructions themselves.
 type skillIndexEntry struct {
 	SkillID       string `json:"skill_id"`
+	Slug          string `json:"slug,omitempty"`
 	VersionID     string `json:"skill_version_id"`
 	VersionNumber int    `json:"version_number"`
 	Digest        string `json:"digest"`

@@ -60,6 +60,7 @@ import { GhostModel, SceneObjects } from './objects/SceneObjects.tsx'
 import type { PoseThumbnailInput } from './library/poseThumbnail.ts'
 import { aimRaycaster, firstPickableObject } from './objects/pickLines.ts'
 import { Lighting } from './objects/Lighting.tsx'
+import { initialViewportTrace } from './render/capability.ts'
 import { effectiveEngine, engineOf } from './render/engines.ts'
 import { frameExposure } from './render/litLook.ts'
 import { docToView, positionToDoc, positionToView, transformToDoc } from './space.ts'
@@ -321,9 +322,10 @@ export function Viewport(props: ViewportProps) {
             createRenderer({ canvas: canvas as HTMLCanvasElement, output: 'pipeline', role: 'viewport', alpha: true }).then((g) => {
               current.current?.dispose()
               current.current = g
-              props.ui.setState({ backend: { kind: g.backend, compatibility: g.compatibility } })
+              props.ui.setState({ backend: { kind: g.backend, compatibility: g.compatibility, maxTextureSize: g.maxTextureSize } })
               void g.lost.then(() => {
                 if (current.current !== g) return
+                props.ui.setState({ backend: null, trace: null })
                 if (losses(performance.now()) === 'rebuild') setCanvasEpoch((n) => n + 1)
                 else setDeviceGone(true)
               })
@@ -1561,10 +1563,10 @@ function LookView({ scene, sourceScene, ui, grid, display, capture }: { scene: E
     renderer.current = r
     // The world-space layer's state for the render panel: off and why at once, the rest as the lit look syncs it.
     const base = r.trace()
-    ui.setState({ trace: base.state.state === 'off' ? base.state : null })
+    ui.setState({ trace: initialViewportTrace(base.state) })
     // Only when what the panel shows changes (RenderPanel traceNote: the state, why it is off, the tier): not the
     // counts a large scene's preparing moves through, each of which would draw the whole editor again.
-    const shown = (t: TraceStatus | null) => t && `${t.state}/${t.state === 'off' ? t.reason : t.state === 'ready' ? t.tier : ''}`
+    const shown = (t: TraceStatus | null) => t && `${t.state}/${t.state === 'off' ? t.reason : t.state === 'ready' ? `${t.tier}:${t.mapsOver ?? 0}` : ''}`
     const unsubscribe = base.subscribe((trace) => {
       if (shown(trace) !== shown(ui.getState().trace)) ui.setState({ trace })
     })

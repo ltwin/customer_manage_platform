@@ -4546,6 +4546,7 @@ export interface components {
                  * @description 已弃用：选中的物件改由指令里的 scene_ref 表达，新页面固定传空数组。 非空时仍按原规则在消息末尾追加 scene_selection 块。
                  */
                 selected_object_ids: string[];
+                render_capability?: components["schemas"]["CreativeSceneRenderCapability"];
             };
         };
         CreateCreativeAgentRunRequest: {
@@ -8509,6 +8510,18 @@ export interface components {
             /** Format: date-time */
             lease_until: string;
         };
+        /** @description 客户端渲染能力与实时 GI 世界空间层运行态快照（封闭白名单，用于 3D 编辑器 scene_context 事前感知与 render_view/export_shots 完成回执事后核实）。 已完成的场景任务回执禁止 world_trace.state=preparing。 */
+        CreativeSceneRenderCapability: {
+            /** @enum {string} */
+            backend: "webgpu" | "compatibility";
+            max_texture_size?: number;
+            world_trace?: {
+                /** @enum {string} */
+                state: "ready_full" | "ready_proxy" | "preparing" | "off_compatibility" | "off_device" | "off_disabled" | "too_large" | "failed";
+                /** @description 超出纹理数组层数或显存预算的贴图数量；仅当 state 为 ready_full 或 ready_proxy 时允许传入。 */
+                maps_over?: number;
+            };
+        };
         CreativeSceneJobCompletePayload: {
             claim_token: string;
             /** @enum {string} */
@@ -8534,6 +8547,7 @@ export interface components {
             render?: {
                 image_upload_id: string;
                 scene_revision: components["schemas"]["CreativeRevision"];
+                render_capability?: components["schemas"]["CreativeSceneRenderCapability"];
             };
             /** @description export_shots 成功时必填：实际渲染的场景修订、图片清单和实际背景模式，必须正好覆盖任务 request 的分镜或摄像机、导出方式及按摄像机导出时的 frame（省略按 0 核对）。 含白模或材质光照且任务显式指定 transparent_background 或期望为 true 时，effective_transparent_background 必传（缺失或不匹配记为 failed invalid_result，显式 null 或非布尔返回 400）。 服务端在完成事务里按导出分镜的规则放置节点；无法放置时任务记为 failed（invalid_result）并返回 200。 */
             export?: {
@@ -8541,6 +8555,7 @@ export interface components {
                 shots: components["schemas"]["CreativeSceneExportShots"];
                 /** @description 渲染端实际给白模、材质光照使用的背景模式；仅线稿的有效值为 false，可省略。 */
                 effective_transparent_background?: boolean;
+                render_capability?: components["schemas"]["CreativeSceneRenderCapability"];
             };
             solve_pose?: components["schemas"]["CreativeSceneSolvePosePayload"];
         };
@@ -8601,7 +8616,7 @@ export interface components {
             job_id: string;
             /** @enum {string} */
             state: "succeeded" | "failed";
-            /** @description 见契约 data:场景客户端任务 的 result；export_shots 成功时同 CreativeSceneExportResult */
+            /** @description 见契约 data:场景客户端任务 的 result；export_shots 成功时包含 CreativeSceneExportResult 字段并可附带可选 render_capability（CreativeSceneRenderCapability） */
             result: {
                 [key: string]: unknown;
             };

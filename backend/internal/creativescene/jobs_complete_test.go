@@ -94,6 +94,9 @@ func completeCommand(t *testing.T, scope store.AccountScope, cmd creativeops.Com
 	case strings.Contains(string(out.Result), "image_upload_id"):
 		resp.Result.Render = &creativescene.RenderResult{}
 		_ = json.Unmarshal(out.Result, resp.Result.Render)
+	case strings.Contains(string(out.Result), "change_id"):
+		resp.Result.Export = &creativescene.ExportResult{}
+		_ = json.Unmarshal(out.Result, resp.Result.Export)
 	default:
 		resp.Result.Bake = &creativescene.BakeResult{}
 		_ = json.Unmarshal(out.Result, resp.Result.Bake)
@@ -361,4 +364,132 @@ func TestCompleteRenderKeepsTheScreenshotStaged(t *testing.T) {
 func jsonRevision(r creativeops.Revision) string {
 	raw, _ := json.Marshal(r)
 	return strings.Trim(string(raw), `"`)
+}
+
+func TestCompleteRenderAndExportWithRenderCapability(t *testing.T) {
+	f := setup(t)
+	waiter := &fakeWaiter{}
+	creativescene.SetJobWaiterForTest(t, waiter)
+	sc := newSceneCanvas(t, f.a)
+	cam := objectID(1)
+	addObjects(t, f.a, sc.doc, camera(cam, 1))
+	head := readScene(t, f.a, sc.doc).Revision
+
+	// 1. render_view: invalid render_capability payloads fail before side effects.
+	rJob := newJob(t, f.a, creativescene.NewJob{DocumentID: sc.doc, Kind: creativescene.KindRenderView, RunID: "ccrn_rc", ToolCallID: "step-rc-r",
+		Request: creativescene.RenderRequest{Preset: "overview", Mode: "lit"}})
+	rClaimed := claimOne(t, f.a)
+	rImg := stage(t, f, f.a, "image")
+
+	for name, renderPayload := range map[string]map[string]any{
+		"preparing disallowed": {"image_upload_id": rImg, "scene_revision": jsonRevision(head), "render_capability": map[string]any{"backend": "webgpu", "world_trace": map[string]any{"state": "preparing"}}},
+		"explicit null":        {"image_upload_id": rImg, "scene_revision": jsonRevision(head), "render_capability": nil},
+		"case folded key":      {"image_upload_id": rImg, "scene_revision": jsonRevision(head), "Render_Capability": map[string]any{"backend": "webgpu"}},
+		"bad enum":             {"image_upload_id": rImg, "scene_revision": jsonRevision(head), "render_capability": map[string]any{"backend": "webgl2"}},
+		"maps_over on failed":  {"image_upload_id": rImg, "scene_revision": jsonRevision(head), "render_capability": map[string]any{"backend": "webgpu", "world_trace": map[string]any{"state": "failed", "maps_over": 2}}},
+	} {
+		_, err := completeJob(t, f.a, uuid.NewString(), map[string]any{
+			"job_id": rJob.ID, "claim_token": rClaimed.ClaimToken, "outcome": "succeeded", "render": renderPayload,
+		})
+		wantErr(t, err, creativeops.ErrValidation)
+		if name == "" {
+			t.Fatal("unreachable")
+		}
+	}
+
+	// Valid render_capability completes, persists flat JSON, and respects idempotency.
+	validRender := map[string]any{
+		"job_id": rJob.ID, "claim_token": rClaimed.ClaimToken, "outcome": "succeeded",
+		"render": map[string]any{
+			"image_upload_id": rImg,
+			"scene_revision":  jsonRevision(head),
+			"render_capability": map[string]any{
+				"backend":          "webgpu",
+				"max_texture_size": 8192,
+				"world_trace":      map[string]any{"state": "ready_proxy"},
+			},
+		},
+	}
+	renderCmd := command(t, validRender)
+	resp, err := completeCommand(t, f.a, renderCmd)
+	if err != nil || resp.State != creativescene.JobSucceeded || resp.Result.Render == nil || resp.Result.Render.RenderCapability == nil {
+		t.Fatalf("render complete: %+v err=%v", resp, err)
+	}
+	rc := resp.Result.Render.RenderCapability
+	if rc.Backend != "webgpu" || rc.MaxTextureSize == nil || *rc.MaxTextureSize != 8192 || rc.WorldTrace == nil || rc.WorldTrace.State != "ready_proxy" {
+		t.Fatalf("unexpected render_capability: %+v", rc)
+	}
+	flat, err := json.Marshal(resp.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flatMap map[string]any
+	if err := json.Unmarshal(flat, &flatMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := flatMap["render_capability"]; !ok {
+		t.Fatalf("expected flat render_capability in JobResult JSON, got %s", flat)
+	}
+	if _, nested := flatMap["Render"]; nested {
+		t.Fatalf("unexpected nested Render key in JobResult JSON: %s", flat)
+	}
+	// Same operation_id + same payload replays receipt; different payload returns 409 conflict.
+	replay, err := completeCommand(t, f.a, renderCmd)
+	if err != nil || replay.Result.Render == nil || replay.Result.Render.RenderCapability == nil || replay.Result.Render.RenderCapability.Backend != "webgpu" {
+		t.Fatalf("replay failed: %+v err=%v", replay, err)
+	}
+	conflictCmd := command(t, map[string]any{
+		"job_id": rJob.ID, "claim_token": rClaimed.ClaimToken, "outcome": "succeeded",
+		"render": map[string]any{
+			"image_upload_id": rImg,
+			"scene_revision":  jsonRevision(head),
+			"render_capability": map[string]any{
+				"backend": "compatibility",
+			},
+		},
+	})
+	conflictCmd.OperationID = renderCmd.OperationID
+	_, err = completeCommand(t, f.a, conflictCmd)
+	wantErr(t, err, creativeops.ErrConflict)
+
+	// 2. export_shots: rejects preparing/null, succeeds with valid render_capability and without it.
+	eJob, err := exportJob(t, f.a, creativescene.ExportJobInput{DocumentID: sc.doc, CanvasID: sc.canvas, CameraObjectIDs: []string{cam}, Passes: []string{"lit"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eClaimed := claimOne(t, f.a)
+	eImg := stage(t, f, f.a, "image")
+	shots := []map[string]any{{"camera_object_id": cam, "images": []map[string]any{{"pass": "lit", "upload_id": eImg}}}}
+	_, err = completeJob(t, f.a, uuid.NewString(), map[string]any{
+		"job_id": eJob.ID, "claim_token": eClaimed.ClaimToken, "outcome": "succeeded",
+		"export": map[string]any{
+			"scene_revision":    jsonRevision(head),
+			"shots":             shots,
+			"render_capability": map[string]any{"backend": "webgpu", "world_trace": map[string]any{"state": "preparing"}},
+		},
+	})
+	wantErr(t, err, creativeops.ErrValidation)
+
+	eResp, err := completeJob(t, f.a, uuid.NewString(), map[string]any{
+		"job_id": eJob.ID, "claim_token": eClaimed.ClaimToken, "outcome": "succeeded",
+		"export": map[string]any{
+			"scene_revision": jsonRevision(head),
+			"shots":          shots,
+			"render_capability": map[string]any{
+				"backend":          "compatibility",
+				"max_texture_size": 4096,
+				"world_trace":      map[string]any{"state": "off_compatibility"},
+			},
+		},
+	})
+	if err != nil || eResp.State != creativescene.JobSucceeded || eResp.Result.Export == nil || eResp.Result.Export.RenderCapability == nil {
+		t.Fatalf("export complete: %+v err=%v", eResp, err)
+	}
+	if got := eResp.Result.Export.RenderCapability; got.Backend != "compatibility" || got.WorldTrace == nil || got.WorldTrace.State != "off_compatibility" {
+		t.Fatalf("unexpected export render_capability: %+v", got)
+	}
+	eFlat, _ := json.Marshal(eResp.Result)
+	if !strings.Contains(string(eFlat), `"render_capability"`) {
+		t.Fatalf("expected flat render_capability in export result JSON: %s", eFlat)
+	}
 }

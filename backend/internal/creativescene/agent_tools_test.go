@@ -905,3 +905,129 @@ func TestAgentPartialTransformKeepsOtherShotChannels(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentReadReturnsVolumeAndConflictEcho(t *testing.T) {
+	f := setup(t)
+	doc := createScene(t, f.a)
+	volID, boxID := objectID(1), objectID(2)
+	a := shotAgent{t: t, scope: f.a, doc: doc}
+	a.mustEdit(nil, nil, op{
+		"op": "add_objects",
+		"objects": []any{
+			map[string]any{
+				"id": volID, "kind": "volume", "name": "窗前薄雾",
+				"volume": map[string]any{
+					"shape":              "sphere",
+					"scatter_color":      "#dceeff",
+					"scatter_density":    0.18,
+					"anisotropy":         0.6,
+					"absorption_color":   "#ffddcc",
+					"absorption_density": 0.04,
+					"edge_falloff":       0.35,
+					"cast_shadow":        true,
+				},
+			},
+			map[string]any{"id": boxID, "kind": "primitive", "name": "桌子", "primitive": map[string]any{"builtin": "box@1"}},
+		},
+	})
+
+	checkVol := func(label string, v *creativescene.Volume, wantDensity float64) {
+		t.Helper()
+		if v == nil {
+			t.Fatalf("%s: expected volume, got nil", label)
+		}
+		if v.Shape == nil || *v.Shape != "sphere" ||
+			v.ScatterColor == nil || *v.ScatterColor != "#dceeff" ||
+			v.ScatterDensity == nil || *v.ScatterDensity != wantDensity ||
+			v.Anisotropy == nil || *v.Anisotropy != 0.6 ||
+			v.AbsorptionColor == nil || *v.AbsorptionColor != "#ffddcc" ||
+			v.AbsorptionDensity == nil || *v.AbsorptionDensity != 0.04 ||
+			v.EdgeFalloff == nil || *v.EdgeFalloff != 0.35 ||
+			v.CastShadow == nil || !*v.CastShadow {
+			t.Fatalf("%s: unexpected volume %+v", label, *v)
+		}
+	}
+
+	// Base read, narrowed object_ids read, and frame-evaluated read all return full volume.
+	for name, in := range map[string]creativescene.ReadInput{
+		"base":       {DocumentID: doc},
+		"object_ids": {DocumentID: doc, ObjectIDs: []string{volID, boxID}},
+		"at_frame":   {DocumentID: doc, Frame: intPtr(0)},
+	} {
+		got, err := agentRead(t, f.a, in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got.Brief {
+			t.Fatalf("%s: unexpected brief", name)
+		}
+		var sawVol, sawBox bool
+		for _, o := range got.Objects {
+			switch o.ID {
+			case volID:
+				sawVol = true
+				checkVol(name, o.Volume, 0.18)
+			case boxID:
+				sawBox = true
+				if o.Volume != nil {
+					t.Fatalf("%s: non-volume object carries volume %+v", name, o.Volume)
+				}
+				raw, _ := json.Marshal(o)
+				if strings.Contains(string(raw), `"volume"`) {
+					t.Fatalf("%s: non-volume JSON unexpectedly contains volume: %s", name, raw)
+				}
+			}
+		}
+		if !sawVol || !sawBox {
+			t.Fatalf("%s: missing expected objects", name)
+		}
+	}
+
+	// Small byte budget drops to brief listing and keeps volume omitted.
+	briefRead, err := agentRead(t, f.a, creativescene.ReadInput{DocumentID: doc, MaxBytes: 900})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !briefRead.Brief {
+		t.Fatalf("expected brief read under small MaxBytes, got %+v", briefRead)
+	}
+	for _, o := range briefRead.Objects {
+		if o.Volume != nil {
+			t.Fatalf("brief listing must omit volume, got %+v", o.Volume)
+		}
+	}
+
+	// Conflict echo in edit_scene also carries full volume on conflicts[].current.
+	baseRev := int64(readScene(t, f.a, doc).Revision)
+	a.mustEdit(nil, nil, op{
+		"op": "update_objects",
+		"updates": []any{map[string]any{
+			"object_id": volID,
+			"volume":    map[string]any{"scatter_density": 0.45},
+		}},
+	})
+	gotConflict, err := agentEdit(t, f.a, creativescene.EditInput{
+		DocumentID: doc,
+		RunID:      "ccrn_other",
+		BasedOn:    baseRev,
+		Operations: raws(t, op{
+			"op": "update_objects",
+			"updates": []any{map[string]any{
+				"object_id": volID,
+				"volume":    map[string]any{"scatter_density": 0.9},
+			}},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflict, ok := gotConflict.(*creativescene.WriteConflict)
+	if !ok || conflict == nil || len(conflict.Conflicts) == 0 {
+		t.Fatalf("expected conflict, got %#v", gotConflict)
+	}
+	cur, ok := conflict.Conflicts[0].Current.(creativescene.ObjectView)
+	if !ok {
+		t.Fatalf("expected ObjectView in conflict.Current, got %T", conflict.Conflicts[0].Current)
+	}
+	checkVol("conflict.current", cur.Volume, 0.45)
+}

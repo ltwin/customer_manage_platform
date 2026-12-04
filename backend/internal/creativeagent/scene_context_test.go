@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -157,7 +159,7 @@ func TestSceneInputsAreFrozenWithTheRun(t *testing.T) {
 	}
 	assembled := func() string {
 		t.Helper()
-		messages, _, _, err := f.service.assemble(t.Context(), f.alice, held)
+		messages, _, _, _, err := f.service.assemble(t.Context(), f.alice, held)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -660,7 +662,7 @@ func TestSceneReferencesAreFrozenWithTheRun(t *testing.T) {
 	}
 	assembled := func() string {
 		t.Helper()
-		messages, _, _, err := f.service.assemble(t.Context(), f.alice, held)
+		messages, _, _, _, err := f.service.assemble(t.Context(), f.alice, held)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -865,5 +867,235 @@ func TestAReferenceThatOutgrowsTheMessageIsRefused(t *testing.T) {
 	}
 	if n := f.count("creative_agent_messages", "conversation_id=$1", c.ID); n != 0 {
 		t.Fatalf("refused run left %d messages", n)
+	}
+}
+
+func TestSceneContextRenderCapabilityValidationAndFreezing(t *testing.T) {
+	f := setup(t)
+	f.queue()
+	c := f.conversation(f.alice, f.canvasID)
+	consent := f.sceneConsent(c.ID)
+	doc := f.sceneDocument()
+
+	// Invalid render_capability payloads are rejected with ErrValidation before side effects.
+	for name, scene := range map[string]map[string]any{
+		"explicit null":     {"document_id": doc, "selected_object_ids": []string{}, "render_capability": nil},
+		"case folded key":   {"document_id": doc, "selected_object_ids": []string{}, "Render_Capability": map[string]any{"backend": "webgpu"}},
+		"bad backend enum":  {"document_id": doc, "selected_object_ids": []string{}, "render_capability": map[string]any{"backend": "webgl2"}},
+		"zero texture size": {"document_id": doc, "selected_object_ids": []string{}, "render_capability": map[string]any{"backend": "webgpu", "max_texture_size": 0}},
+		"maps_over invalid": {"document_id": doc, "selected_object_ids": []string{}, "render_capability": map[string]any{"backend": "webgpu", "world_trace": map[string]any{"state": "too_large", "maps_over": 2}}},
+	} {
+		if _, err := f.startSceneRun(c.ID, consent.ID, scene); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatalf("%s: got %v, want ErrValidation", name, err)
+		}
+	}
+	if n := f.count("creative_agent_runs", "conversation_id=$1", c.ID); n != 0 {
+		t.Fatalf("refused runs left %d rows", n)
+	}
+
+	// Valid viewport capability (including preparing and compatibility) freezes fixed Chinese summary.
+	run, err := f.startSceneRun(c.ID, consent.ID, map[string]any{
+		"document_id":         doc,
+		"selected_object_ids": []string{},
+		"render_capability": map[string]any{
+			"backend":          "compatibility",
+			"max_texture_size": 4096,
+			"world_trace":      map[string]any{"state": "off_compatibility"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.service.claimRun(t.Context(), f.alice, run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _, _, hasSceneContext, err := f.service.assemble(t.Context(), f.alice, held)
+	if err != nil || !hasSceneContext {
+		t.Fatalf("assemble: hasSceneContext=%v err=%v", hasSceneContext, err)
+	}
+	var combined strings.Builder
+	for _, m := range messages {
+		combined.WriteString(m.Content + "\n")
+	}
+	got := combined.String()
+	for _, want := range []string{"兼容模式（最大纹理 4096 px）", "未启用（兼容模式，仅屏幕空间）", "仅代表当前视口"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("frozen editor prompt missing %q:\n%s", want, got)
+		}
+	}
+	var snapRaw []byte
+	if err := f.db.QueryRow(`SELECT source_revision_snapshot FROM creative_run_inputs WHERE run_id=$1 AND input_role='selection' AND source_revision_snapshot->>'kind'='scene_context'`, run.ID).Scan(&snapRaw); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(snapRaw), `"off_compatibility"`) {
+		t.Fatalf("snapshot missing render_capability: %s", snapRaw)
+	}
+}
+
+func TestSceneFundamentalsHintMatrix(t *testing.T) {
+	platformItem := skillIndexEntry{
+		SkillID:     "ccsk_plat_sf",
+		Slug:        "scene-fundamentals",
+		VersionID:   "ccsv_plat_sf_v2",
+		DisplayName: "3D 场景基础指南",
+		Origin:      "platform",
+	}
+	userSameSlug := skillIndexEntry{
+		SkillID:     "ccsk_user_sf",
+		Slug:        "scene-fundamentals",
+		VersionID:   "ccsv_user_sf_v1",
+		DisplayName: "我的同名技能",
+		Origin:      "account",
+	}
+	pageWithPlatform := skillDiscoveryPage{Items: []skillIndexEntry{userSameSlug, platformItem}}
+
+	// 1. 2D canvas (no scene_context): never emits hint.
+	if got := sceneFundamentalsHint(false, pageWithPlatform, nil, nil); got != "" {
+		t.Fatalf("2D canvas got unexpected hint: %q", got)
+	}
+	// 2. First 3D editor turn: emits 1-line hint pointing specifically to platform version_id.
+	hint := sceneFundamentalsHint(true, pageWithPlatform, nil, nil)
+	if !strings.Contains(hint, "ccsv_plat_sf_v2") || strings.Contains(hint, "ccsv_user_sf_v1") {
+		t.Fatalf("unexpected hint: %q", hint)
+	}
+	// 3. Only user's own same-slug skill on page and no next page: never matches user's skill.
+	if got := sceneFundamentalsHint(true, skillDiscoveryPage{Items: []skillIndexEntry{userSameSlug}}, nil, nil); got != "" {
+		t.Fatalf("matched non-platform skill: %q", got)
+	}
+	// 4. Explicitly selected by SkillID: no hint.
+	selected := &creativeskill.Snapshot{Version: creativeskill.Version{SkillID: "ccsk_plat_sf", ID: "ccsv_plat_sf_v1"}, Origin: "platform"}
+	if got := sceneFundamentalsHint(true, pageWithPlatform, selected, nil); got != "" {
+		t.Fatalf("selected skill still hinted: %q", got)
+	}
+	// 5. Carried from history by SkillID even after platform upgraded v1 -> v2: no hint.
+	carriedV1 := []skillIndexEntry{{SkillID: "ccsk_plat_sf", VersionID: "ccsv_plat_sf_v1", Origin: "platform"}}
+	if got := sceneFundamentalsHint(true, pageWithPlatform, nil, carriedV1); got != "" {
+		t.Fatalf("carried v1 still hinted against v2 catalog: %q", got)
+	}
+	// 6. Pushed past first 20 items (NextCursor != ""): falls back to search_skills reminder.
+	overflowPage := skillDiscoveryPage{Items: []skillIndexEntry{userSameSlug}, NextCursor: "cursor_next"}
+	fallback := sceneFundamentalsHint(true, overflowPage, nil, nil)
+	if !strings.Contains(fallback, "search_skills") || !strings.Contains(fallback, "3D 场景基础指南") {
+		t.Fatalf("unexpected overflow fallback hint: %q", fallback)
+	}
+	// 7. Overflow page when already carried: suppressed.
+	if got := sceneFundamentalsHint(true, overflowPage, nil, []skillIndexEntry{platformItem}); got != "" {
+		t.Fatalf("overflow carried still hinted: %q", got)
+	}
+}
+
+func TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence(t *testing.T) {
+	// Text-only model (ImageInput=false) and account consent without library access.
+	f, c, consent, doc := visualScene(t, false)
+	f.service.SetWebFetcher(&stubFetcher{})
+	if _, err := f.skills.SyncPlatform(t.Context(), os.DirFS("../../../deploy/creative-skills")); err != nil {
+		t.Fatal(err)
+	}
+	sfPage, err := f.service.ListSkills(t.Context(), f.alice, "scene-fundamentals", "", 20)
+	if err != nil || len(sfPage.Items) != 1 {
+		t.Fatalf("scene-fundamentals missing: %+v err=%v", sfPage, err)
+	}
+	sf := sfPage.Items[0]
+	cpPage, err := f.service.ListSkills(t.Context(), f.alice, "cosplay-shoot-planning", "", 20)
+	if err != nil || len(cpPage.Items) != 1 {
+		t.Fatalf("cosplay-shoot-planning missing: %+v err=%v", cpPage, err)
+	}
+	cp := cpPage.Items[0]
+
+	// 2D canvas run (no scene_context) must not include the 3D editor reminder.
+	var canvasReq llmgateway.ProviderRequest
+	f.vendor.script = func(_ context.Context, r llmgateway.ProviderRequest, _ int) (llmgateway.Result, error) {
+		canvasReq = r
+		return scriptedResult(r), nil
+	}
+	run2D, err := f.startRefRun(c.ID, consent.ID, nil, InstructionSegment{Type: "text", Text: "聊一聊普通画布排版"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resume(run2D.ID); got.State != RunSucceeded {
+		t.Fatalf("2D run failed: %s %s", got.State, got.ErrorCode)
+	}
+	if strings.Contains(requestText(canvasReq), "当前正在编辑 3D 场景") {
+		t.Fatalf("2D canvas run unexpectedly received 3D editor hint")
+	}
+
+	// Turn 1 inside 3D editor with explicit specialized Skill + viewport render_capability:
+	// model sees the 1-line hint + compatibility summary, loads scene-fundamentals and reads
+	// references/render-and-output.md in the same turn alongside cosplay-shoot-planning.
+	sceneCtx := map[string]any{
+		"document_id":         doc,
+		"selected_object_ids": []string{},
+		"render_capability": map[string]any{
+			"backend":          "compatibility",
+			"max_texture_size": 4096,
+			"world_trace":      map[string]any{"state": "off_compatibility"},
+		},
+	}
+	var turn1Reqs []llmgateway.ProviderRequest
+	f.vendor.script = func(_ context.Context, r llmgateway.ProviderRequest, _ int) (llmgateway.Result, error) {
+		turn1Reqs = append(turn1Reqs, r)
+		switch len(turn1Reqs) {
+		case 1:
+			return scriptedResult(r, llmgateway.ToolCall{
+				ID:        "load-sf",
+				Name:      loadSkillTool,
+				Arguments: json.RawMessage(`{"skill_version_id":"` + sf.VersionID + `"}`),
+			}), nil
+		case 2:
+			return scriptedResult(r, llmgateway.ToolCall{
+				ID:        "read-res",
+				Name:      readSkillTool,
+				Arguments: json.RawMessage(`{"skill_version_id":"` + sf.VersionID + `","path":"references/render-and-output.md"}`),
+			}), nil
+		default:
+			return scriptedResult(r), nil
+		}
+	}
+	run1, err := f.startRefRun(c.ID, consent.ID, sceneCtx,
+		InstructionSegment{Type: "skill_ref", SkillID: cp.SkillID, SkillVersionID: cp.VersionID},
+		InstructionSegment{Type: "text", Text: "帮我策划这个 3D 室内分镜，先切实时 GI 并按 8K 导出"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resume(run1.ID); got.State != RunSucceeded {
+		t.Fatalf("turn 1 failed: %s %s", got.State, got.ErrorCode)
+	}
+	if len(turn1Reqs) < 3 {
+		t.Fatalf("expected >=3 model turns in run1, got %d", len(turn1Reqs))
+	}
+	firstPrompt := requestText(turn1Reqs[0])
+	for _, want := range []string{"当前正在编辑 3D 场景", sf.VersionID, "兼容模式（最大纹理 4096 px）", "本轮已激活"} {
+		if !strings.Contains(firstPrompt, want) {
+			t.Fatalf("turn 1 prompt missing %q:\n%s", want, firstPrompt)
+		}
+	}
+	if loaded := lastTool(turn1Reqs[1]); loaded["skill_version_id"] != sf.VersionID {
+		t.Fatalf("load_skill result unexpected: %v", loaded)
+	}
+	if resText := requestText(turn1Reqs[2]); !strings.Contains(resText, "workbench") || !strings.Contains(resText, "ready_full") {
+		t.Fatalf("read_skill_resource result missing expected render-and-output content:\n%s", resText)
+	}
+
+	// Turn 2 inside 3D editor: scene-fundamentals is carried automatically; the
+	// 1-line 3D editor reminder is suppressed and no duplicate load_skill is needed.
+	var turn2Req llmgateway.ProviderRequest
+	f.vendor.script = func(_ context.Context, r llmgateway.ProviderRequest, _ int) (llmgateway.Result, error) {
+		turn2Req = r
+		return scriptedResult(r), nil
+	}
+	run2, err := f.startRefRun(c.ID, consent.ID, sceneCtx, InstructionSegment{Type: "text", Text: "好的，先按工作台 2K 出草图吧"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resume(run2.ID); got.State != RunSucceeded {
+		t.Fatalf("turn 2 failed: %s %s", got.State, got.ErrorCode)
+	}
+	if strings.Contains(requestText(turn2Req), "当前正在编辑 3D 场景") {
+		t.Fatalf("turn 2 should not repeat 3D editor hint after scene-fundamentals was carried")
+	}
+	if n := f.count("creative_run_skills", "run_id=$1 AND skill_version_id=$2 AND activated_at IS NOT NULL", run2.ID, sf.VersionID); n != 1 {
+		t.Fatalf("expected scene-fundamentals carried into run2, count=%d", n)
 	}
 }

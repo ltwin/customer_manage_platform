@@ -16,8 +16,12 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-const searchSkillsTool = "search_skills"
-const skillDiscoveryBytes = 16 << 10
+const (
+	searchSkillsTool             = "search_skills"
+	skillDiscoveryBytes          = 16 << 10
+	sceneFundamentalsSlug        = "scene-fundamentals"
+	sceneFundamentalsDisplayName = "3D 场景基础指南"
+)
 
 // This is a frozen discovery page, never a live pointer to a recommended version.
 type skillDiscoveryPage struct {
@@ -212,6 +216,7 @@ func (h *runtimeHandler) discoverSkills(ctx context.Context, query, cursor, step
 			continue
 		}
 		e := skillEntry(s)
+		e.Slug = entry.Slug
 		// Bound each page, not just its item count; search remains available for
 		// candidates omitted from an initial summary.
 		e.Description = utf8Prefix(e.Description, 192)
@@ -250,9 +255,9 @@ func (h *runtimeHandler) discoverSkills(ctx context.Context, query, cursor, step
 	})
 	return page, err
 }
-func (h *runtimeHandler) initializeSkills(ctx context.Context) (string, error) {
+func (h *runtimeHandler) initializeSkillPage(ctx context.Context) (skillDiscoveryPage, bool, error) {
 	if !h.held.Model.Capability.ToolCalling {
-		return "", nil
+		return skillDiscoveryPage{}, false, nil
 	}
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := h.service.admitRunInTx(ctx, tx, h.held); err != nil {
@@ -269,15 +274,23 @@ func (h *runtimeHandler) initializeSkills(ctx context.Context) (string, error) {
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return skillDiscoveryPage{}, false, err
 	}
 	if s := h.held.Skill; s != nil {
 		if _, err := h.activateSkill(ctx, s.ID); err != nil {
-			return "", err
+			return skillDiscoveryPage{}, false, err
 		}
 	}
 	page, err := h.discoverSkills(ctx, "", "", "")
 	if err != nil {
+		return skillDiscoveryPage{}, false, err
+	}
+	return page, true, nil
+}
+
+func (h *runtimeHandler) initializeSkills(ctx context.Context) (string, error) {
+	page, ok, err := h.initializeSkillPage(ctx)
+	if err != nil || !ok {
 		return "", err
 	}
 	return skillDiscoveryText(page, h.held.Skill)
@@ -286,7 +299,14 @@ func (h *runtimeHandler) initializeSkills(ctx context.Context) (string, error) {
 // Trim only the optional directory, using encoded bytes. The frozen candidate
 // identities remain registered and search can retrieve anything omitted here.
 func skillDiscoveryText(page skillDiscoveryPage, selected *creativeskill.Snapshot) (string, error) {
+	return skillDiscoveryTextWithHint(page, selected, "")
+}
+
+func skillDiscoveryTextWithHint(page skillDiscoveryPage, selected *creativeskill.Snapshot, hint string) (string, error) {
 	prefix := "按任务选择相关 Skill；先用 load_skill 加载方法，再按清单读取资源。手动指定的方法优先。目录未覆盖时用 search_skills 按名称或描述查找。加载不会改变业务权限。"
+	if hint != "" {
+		prefix += "\n" + hint
+	}
 	if selected != nil {
 		active, err := json.Marshal(struct {
 			Version   string                   `json:"skill_version_id"`
@@ -318,6 +338,44 @@ func skillDiscoveryText(page skillDiscoveryPage, selected *creativeskill.Snapsho
 	}
 }
 
+// sceneFundamentalsHint emits a single-line on-demand loading reminder only
+// when chatting inside the 3D scene editor and the platform base 3D skill is
+// not already active or carried by SkillID.
+func sceneFundamentalsHint(hasSceneContext bool, page skillDiscoveryPage, selected *creativeskill.Snapshot, carried []skillIndexEntry) string {
+	if !hasSceneContext {
+		return ""
+	}
+	carriedSkillID := func(skillID string) bool {
+		for _, e := range carried {
+			if e.SkillID == skillID {
+				return true
+			}
+		}
+		return false
+	}
+	for _, item := range page.Items {
+		if item.Origin != "platform" || item.Slug != sceneFundamentalsSlug {
+			continue
+		}
+		if (selected != nil && selected.SkillID == item.SkillID) || carriedSkillID(item.SkillID) {
+			return ""
+		}
+		return "当前正在编辑 3D 场景：需要决定渲染器、分辨率、天空/大气/体积雾、灯光/曝光或镜头/材质组合时，可按需用 load_skill（skill_version_id=" + item.VersionID + "）加载「" + sceneFundamentalsDisplayName + "」。"
+	}
+	if page.NextCursor == "" {
+		return ""
+	}
+	if selected != nil && selected.Origin == "platform" && selected.DisplayName == sceneFundamentalsDisplayName {
+		return ""
+	}
+	for _, e := range carried {
+		if e.Origin == "platform" && (e.Slug == sceneFundamentalsSlug || e.DisplayName == sceneFundamentalsDisplayName) {
+			return ""
+		}
+	}
+	return "当前正在编辑 3D 场景：需要决定渲染器、分辨率、天空/大气/体积雾、灯光/曝光或镜头/材质组合时，可按需用 search_skills 查找并加载「" + sceneFundamentalsDisplayName + "」。"
+}
+
 const skillHistoryUnloaded = "历史 Skill 方法或资源本轮不可用；需要沿用时按会话索引重新加载固定版本。"
 
 func skillHistoryTool(name string) bool { return name == loadSkillTool || name == readSkillTool }
@@ -333,29 +391,39 @@ type historySkill struct {
 // active in this run while its body is still in history: loaded once, not on
 // every turn, until compaction drops it (shoot-plan design §6.6). Activation
 // rechecks the version, so a withdrawn or unrunnable one is not resent.
-func (h *runtimeHandler) carrySkills(ctx context.Context, history []historySkill) error {
-	carried := map[string]bool{}
+func (h *runtimeHandler) carrySkills(ctx context.Context, history []historySkill) ([]skillIndexEntry, error) {
+	type outcome struct {
+		entry skillIndexEntry
+		ok    bool
+	}
+	carried := map[string]outcome{}
+	var active []skillIndexEntry
 	for _, item := range history {
-		ok, seen := carried[item.version]
+		res, seen := carried[item.version]
 		if !seen {
 			var err error
-			if ok, err = h.carrySkill(ctx, item.version); err != nil {
-				return err
+			res.entry, res.ok, err = h.carrySkill(ctx, item.version)
+			if err != nil {
+				return nil, err
 			}
-			carried[item.version] = ok
+			carried[item.version] = res
+			if res.ok {
+				active = append(active, res.entry)
+			}
 		}
-		if !ok {
+		if !res.ok {
 			item.message.Content = skillHistoryUnloaded
 		}
 	}
-	return nil
+	return active, nil
 }
 
-func (h *runtimeHandler) carrySkill(ctx context.Context, version string) (bool, error) {
+func (h *runtimeHandler) carrySkill(ctx context.Context, version string) (skillIndexEntry, bool, error) {
 	if !h.held.Model.Capability.ToolCalling {
-		return false, nil
+		return skillIndexEntry{}, false, nil
 	}
 	found := false
+	var entry skillIndexEntry
 	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := h.service.admitRunInTx(ctx, tx, h.held); err != nil {
 			return err
@@ -372,22 +440,21 @@ func (h *runtimeHandler) carrySkill(ctx context.Context, version string) (bool, 
 		if err != nil {
 			return err
 		}
-		var e skillIndexEntry
-		if err := json.Unmarshal(raw, &e); err != nil {
+		if err := json.Unmarshal(raw, &entry); err != nil {
 			return err
 		}
 		found = true
-		return registerSkillInTx(ctx, tx, h.held.RunID, "history", e)
+		return registerSkillInTx(ctx, tx, h.held.RunID, "history", entry)
 	})
 	if err != nil || !found {
-		return false, err
+		return skillIndexEntry{}, false, err
 	}
 	_, err = h.activateSkill(ctx, version)
 	var refused *toolRefusal
 	if errors.As(err, &refused) || errors.Is(err, creativeskill.ErrContentMismatch) {
-		return false, nil
+		return skillIndexEntry{}, false, nil
 	}
-	return err == nil, err
+	return entry, err == nil, err
 }
 
 func (h *runtimeHandler) activateSkill(ctx context.Context, version string) (creativeskill.Snapshot, error) {

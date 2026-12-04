@@ -102,9 +102,10 @@ type ExportNode struct {
 
 // ExportResult is the export response and export_shots' job result.
 type ExportResult struct {
-	ChangeID      string               `json:"change_id"`
-	SceneRevision creativeops.Revision `json:"scene_revision"`
-	Nodes         []ExportNode         `json:"nodes"`
+	ChangeID         string               `json:"change_id"`
+	SceneRevision    creativeops.Revision `json:"scene_revision"`
+	Nodes            []ExportNode         `json:"nodes"`
+	RenderCapability *RenderCapability    `json:"render_capability,omitempty"`
 }
 
 // validateShots checks the shape: 1–32 shots, all by marker or all by

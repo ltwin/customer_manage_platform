@@ -2921,6 +2921,60 @@ func (e CreativeSceneRenderResolution) Valid() bool {
 	}
 }
 
+// Defines values for CreativeSceneRenderCapabilityBackend.
+const (
+	Compatibility CreativeSceneRenderCapabilityBackend = "compatibility"
+	Webgpu        CreativeSceneRenderCapabilityBackend = "webgpu"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneRenderCapabilityBackend enum.
+func (e CreativeSceneRenderCapabilityBackend) Valid() bool {
+	switch e {
+	case Compatibility:
+		return true
+	case Webgpu:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneRenderCapabilityWorldTraceState.
+const (
+	CreativeSceneRenderCapabilityWorldTraceStateFailed           CreativeSceneRenderCapabilityWorldTraceState = "failed"
+	CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility CreativeSceneRenderCapabilityWorldTraceState = "off_compatibility"
+	CreativeSceneRenderCapabilityWorldTraceStateOffDevice        CreativeSceneRenderCapabilityWorldTraceState = "off_device"
+	CreativeSceneRenderCapabilityWorldTraceStateOffDisabled      CreativeSceneRenderCapabilityWorldTraceState = "off_disabled"
+	CreativeSceneRenderCapabilityWorldTraceStatePreparing        CreativeSceneRenderCapabilityWorldTraceState = "preparing"
+	CreativeSceneRenderCapabilityWorldTraceStateReadyFull        CreativeSceneRenderCapabilityWorldTraceState = "ready_full"
+	CreativeSceneRenderCapabilityWorldTraceStateReadyProxy       CreativeSceneRenderCapabilityWorldTraceState = "ready_proxy"
+	CreativeSceneRenderCapabilityWorldTraceStateTooLarge         CreativeSceneRenderCapabilityWorldTraceState = "too_large"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneRenderCapabilityWorldTraceState enum.
+func (e CreativeSceneRenderCapabilityWorldTraceState) Valid() bool {
+	switch e {
+	case CreativeSceneRenderCapabilityWorldTraceStateFailed:
+		return true
+	case CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility:
+		return true
+	case CreativeSceneRenderCapabilityWorldTraceStateOffDevice:
+		return true
+	case CreativeSceneRenderCapabilityWorldTraceStateOffDisabled:
+		return true
+	case CreativeSceneRenderCapabilityWorldTraceStatePreparing:
+		return true
+	case CreativeSceneRenderCapabilityWorldTraceStateReadyFull:
+		return true
+	case CreativeSceneRenderCapabilityWorldTraceStateReadyProxy:
+		return true
+	case CreativeSceneRenderCapabilityWorldTraceStateTooLarge:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeSceneRunChangeChange.
 const (
 	Added    CreativeSceneRunChangeChange = "added"
@@ -3904,19 +3958,19 @@ func (e PricingMode) Valid() bool {
 
 // Defines values for ReminderStatus.
 const (
-	Dismissed ReminderStatus = "dismissed"
-	Done      ReminderStatus = "done"
-	Pending   ReminderStatus = "pending"
+	ReminderStatusDismissed ReminderStatus = "dismissed"
+	ReminderStatusDone      ReminderStatus = "done"
+	ReminderStatusPending   ReminderStatus = "pending"
 )
 
 // Valid indicates whether the value is a known member of the ReminderStatus enum.
 func (e ReminderStatus) Valid() bool {
 	switch e {
-	case Dismissed:
+	case ReminderStatusDismissed:
 		return true
-	case Done:
+	case ReminderStatusDone:
 		return true
-	case Pending:
+	case ReminderStatusPending:
 		return true
 	default:
 		return false
@@ -5676,6 +5730,9 @@ type CreativeAgentRunPayload struct {
 	// SceneContext 在场景编辑视图里发起时带上：document_id 是正在编辑的场景（不计入 scene_ref 的 5 个场景上限）。 画布视图里发起时不带。
 	SceneContext *struct {
 		DocumentId string `json:"document_id"`
+
+		// RenderCapability 客户端渲染能力与实时 GI 世界空间层运行态快照（封闭白名单，用于 3D 编辑器 scene_context 事前感知与 render_view/export_shots 完成回执事后核实）。 已完成的场景任务回执禁止 world_trace.state=preparing。
+		RenderCapability *CreativeSceneRenderCapability `json:"render_capability,omitempty"`
 
 		// SelectedObjectIds 已弃用：选中的物件改由指令里的 scene_ref 表达，新页面固定传空数组。 非空时仍按原规则在消息末尾追加 scene_selection 块。
 		// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
@@ -8255,6 +8312,9 @@ type CreativeSceneJobCompletePayload struct {
 		// EffectiveTransparentBackground 渲染端实际给白模、材质光照使用的背景模式；仅线稿的有效值为 false，可省略。
 		EffectiveTransparentBackground *bool `json:"effective_transparent_background,omitempty"`
 
+		// RenderCapability 客户端渲染能力与实时 GI 世界空间层运行态快照（封闭白名单，用于 3D 编辑器 scene_context 事前感知与 render_view/export_shots 完成回执事后核实）。 已完成的场景任务回执禁止 world_trace.state=preparing。
+		RenderCapability *CreativeSceneRenderCapability `json:"render_capability,omitempty"`
+
 		// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 		SceneRevision CreativeRevision `json:"scene_revision"`
 
@@ -8264,6 +8324,9 @@ type CreativeSceneJobCompletePayload struct {
 	Outcome CreativeSceneJobCompletePayloadOutcome `json:"outcome"`
 	Render  *struct {
 		ImageUploadId string `json:"image_upload_id"`
+
+		// RenderCapability 客户端渲染能力与实时 GI 世界空间层运行态快照（封闭白名单，用于 3D 编辑器 scene_context 事前感知与 render_view/export_shots 完成回执事后核实）。 已完成的场景任务回执禁止 world_trace.state=preparing。
+		RenderCapability *CreativeSceneRenderCapability `json:"render_capability,omitempty"`
 
 		// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 		SceneRevision CreativeRevision `json:"scene_revision"`
@@ -8290,7 +8353,7 @@ type CreativeSceneJobCompleteRequest struct {
 type CreativeSceneJobCompletion struct {
 	JobId string `json:"job_id"`
 
-	// Result 见契约 data:场景客户端任务 的 result；export_shots 成功时同 CreativeSceneExportResult
+	// Result 见契约 data:场景客户端任务 的 result；export_shots 成功时包含 CreativeSceneExportResult 字段并可附带可选 render_capability（CreativeSceneRenderCapability）
 	Result map[string]interface{}          `json:"result"`
 	State  CreativeSceneJobCompletionState `json:"state"`
 }
@@ -8607,6 +8670,23 @@ type CreativeSceneRenderMode string
 
 // CreativeSceneRenderResolution 输出分辨率，导出图的长边 1024、2048、4096、8192 px；不影响视口、render_view 和缩略图。之前保存的场景读出为 2k。
 type CreativeSceneRenderResolution string
+
+// CreativeSceneRenderCapability 客户端渲染能力与实时 GI 世界空间层运行态快照（封闭白名单，用于 3D 编辑器 scene_context 事前感知与 render_view/export_shots 完成回执事后核实）。 已完成的场景任务回执禁止 world_trace.state=preparing。
+type CreativeSceneRenderCapability struct {
+	Backend        CreativeSceneRenderCapabilityBackend `json:"backend"`
+	MaxTextureSize *int                                 `json:"max_texture_size,omitempty"`
+	WorldTrace     *struct {
+		// MapsOver 超出纹理数组层数或显存预算的贴图数量；仅当 state 为 ready_full 或 ready_proxy 时允许传入。
+		MapsOver *int                                         `json:"maps_over,omitempty"`
+		State    CreativeSceneRenderCapabilityWorldTraceState `json:"state"`
+	} `json:"world_trace,omitempty"`
+}
+
+// CreativeSceneRenderCapabilityBackend defines model for CreativeSceneRenderCapability.Backend.
+type CreativeSceneRenderCapabilityBackend string
+
+// CreativeSceneRenderCapabilityWorldTraceState defines model for CreativeSceneRenderCapability.WorldTrace.State.
+type CreativeSceneRenderCapabilityWorldTraceState string
 
 // CreativeSceneRestoreBatch 一条 restore_units 命令的内容：来源修订、单元和预期版本。
 type CreativeSceneRestoreBatch struct {

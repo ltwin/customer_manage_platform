@@ -466,6 +466,7 @@ type ObjectView struct {
 	Slots  []creativecontent.Slot `json:"slots,omitempty"`
 	Light  *LightView             `json:"light,omitempty"`
 	Camera *Camera                `json:"camera,omitempty"`
+	Volume *Volume                `json:"volume,omitempty"`
 	// Pose is a model instance's pose (data: 场景文档「姿态」): the base pose,
 	// or at a frame the pose that frame shows, as the scene read is evaluated.
 	Pose Pose `json:"pose,omitempty"`
@@ -642,7 +643,7 @@ func placedModelsInTx(ctx context.Context, tx store.TxAccountScope, ids []string
 // objectView is an object in detail; shadows are the scene's shadowStates and
 // world is the full-scene hierarchy evaluated at the read frame.
 func objectView(o Object, models map[string]placedModel, shadows map[string]string, world *lookAtScene) ObjectView {
-	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Pose: o.Pose}
+	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Volume: o.Volume, Pose: o.Pose}
 	if o.Light != nil {
 		v.Light = &LightView{Light: *o.Light, Shadow: shadows[o.ID]}
 	}

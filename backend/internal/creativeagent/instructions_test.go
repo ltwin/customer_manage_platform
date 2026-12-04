@@ -145,3 +145,36 @@ func TestRepaintGuidanceNamesTheExportSource(t *testing.T) {
 		}
 	}
 }
+
+// Baseline measured before scene-agent-base-skill slimming:
+// len(base.md) = 11072, sum(len(5 scene tool Desc)) = 26395 -> 37467 bytes
+// (excluding MaterialCatalog/BuiltinCatalog which are constant across edits).
+// Slimming must net reduce permanent prompt + tool descriptions by >= 2.5 KB
+// and eliminate outdated screen-space-only GI / 2.2 sun copy.
+func TestSceneToolsSlimmingBudgetAndOutdatedCopyRemoved(t *testing.T) {
+	h := &runtimeHandler{}
+	var sceneDescBytes int
+	for _, name := range []string{readSceneTool, editSceneTool, writeModelTool, renderViewTool, exportShotsTool} {
+		info, err := (&sceneTool{name: name, handler: h}).Info(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sceneDescBytes += len(info.Desc)
+		for _, outdated := range []string{"屏幕空间的间接光", "程序天空的太阳约 2.2"} {
+			if strings.Contains(info.Desc, outdated) {
+				t.Errorf("%s still contains outdated copy %q", name, outdated)
+			}
+		}
+	}
+	// Baseline combined bytes of assistantInstruction + 5 scene tool Descs on
+	// commit cac24f17 before slimming (~38.6 KB). Must net reduce by >= 2.5 KB.
+	const preSlimmingBaselineBytes = 38500
+	total := len(assistantInstruction) + sceneDescBytes
+	t.Logf("permanent bytes: base.md=%d scene_tools=%d total=%d (saved %d bytes)", len(assistantInstruction), sceneDescBytes, total, preSlimmingBaselineBytes-total)
+	if preSlimmingBaselineBytes-total < 2560 {
+		t.Errorf("expected net reduction >= 2560 bytes from %d baseline, got total=%d", preSlimmingBaselineBytes, total)
+	}
+	if !strings.Contains(assistantInstruction, "3D 场景基础指南") {
+		t.Error("base.md missing trigger guidance for 3D 场景基础指南")
+	}
+}

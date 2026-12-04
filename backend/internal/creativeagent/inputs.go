@@ -627,8 +627,9 @@ func (s *Service) freezeRequestInputsInTx(ctx context.Context, tx store.TxAccoun
 // editor and the objects selected there. A run started from the canvas has
 // none.
 type SceneContext struct {
-	DocumentID        string   `json:"document_id"`
-	SelectedObjectIDs []string `json:"selected_object_ids"`
+	DocumentID        string                          `json:"document_id"`
+	SelectedObjectIDs []string                        `json:"selected_object_ids"`
+	RenderCapability  *creativescene.RenderCapability `json:"render_capability,omitempty"`
 }
 
 const (
@@ -649,7 +650,10 @@ func (c *SceneContext) valid() bool {
 	if c.DocumentID == "" || len(c.SelectedObjectIDs) > maxSceneSelection {
 		return false
 	}
-	return !slices.Contains(c.SelectedObjectIDs, "")
+	if slices.Contains(c.SelectedObjectIDs, "") {
+		return false
+	}
+	return creativescene.ValidateRenderCapability(c.RenderCapability, true) == nil
 }
 
 // sceneInput is one scene line a run is told at its start. It is frozen with
@@ -688,8 +692,16 @@ func sceneInputsInTx(ctx context.Context, tx store.TxAccountScope, conversationI
 			snapshots[scene.DocumentID] = snapshot
 		}
 		editor := snapshot.EditorContext(scene.SelectedObjectIDs)
-		line := sceneInput{Text: editor.Prompt, Snapshot: map[string]any{"kind": "scene_context",
-			"document_id": editor.DocumentID, "revision": editor.Revision, "selected_object_ids": editor.Selected}}
+		prompt := editor.Prompt
+		snap := map[string]any{"kind": "scene_context",
+			"document_id": editor.DocumentID, "revision": editor.Revision, "selected_object_ids": editor.Selected}
+		if scene.RenderCapability != nil {
+			if summary := scene.RenderCapability.EditorSummary(); summary != "" {
+				prompt += "\n" + summary
+			}
+			snap["render_capability"] = scene.RenderCapability
+		}
+		line := sceneInput{Text: prompt, Snapshot: snap}
 		if len(editor.Objects) > 0 {
 			line.Selection = &BlockScene{DocumentID: editor.DocumentID, Title: editor.Title}
 			for _, o := range editor.Objects {
