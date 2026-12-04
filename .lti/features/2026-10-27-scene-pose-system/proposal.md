@@ -47,6 +47,7 @@
 | `patterns: ADD 标准人形骨骼`、`glossary: ADD 素体`、`glossary: ADD 标准人形骨骼`、`data: ADD 内置模型库`、`api: ADD 读取内置模型文件`；在现行契约上再改 `data: MODIFY 模型内容`（蒙皮子集、骨架摘要、`rig`）、`data: MODIFY 场景文档`（`model.builtin`）、`data: MODIFY 模型资产`、`api: MODIFY 导入模型到资产库`（`rig`）、`api: MODIFY 场景模型命令`、`data: MODIFY 内置贴图库`、`api: MODIFY 读取内置贴图` | 3（修订 v6） |
 | 骨骼通道 | 4（起草前修订 Epic） |
 | `data: ADD 姿态资产`、`data: ADD 内置姿态库`、`data: MODIFY 内置贴图库`（开放 `source: builtin` 的 `pose` 检索与跨目录唯一 ID）、`api: ADD 姿态存入资产库`、`api: ADD 姿态存新版本`、`patterns: MODIFY 标准人形骨骼`（模型根空间腿长缩放与姿态库混合换算） | 5（修订 v14） |
+| `patterns: ADD 人形关节语义与手势映射`、`api: ADD 助手角色摆姿工具`（`pose_character@1`、`solve_pose` 客户端任务与 `read_scene` 的 `model.rig`/`model.anchors` 增量） | 6（修订 v15–v16） |
 
 ## 验收标准
 
@@ -65,7 +66,7 @@
   - **几何正确**：拖动中任何时刻，画面（含反射和屏幕外的间接光）都没有旧姿态的残影。
   - **光照收敛**：松手后若干帧内，视口与导出图一致。
 - **A6 姿态库跨角色复用**：WHEN 把女素体上的一个姿态存进姿态库，再单击套到男素体和一个导入角色上，THEN 两个角色摆出同一个动作；拖动可以按比例混合，Tab 可以对比原姿态，按住 Ctrl 混合镜像姿态，Esc 取消。体型不同造成的接触点偏差可以用 IK 修正。
-- **A7 助手摆姿态**：WHEN 摄影师要求「女性角色回头看镜头，右手扶剑」的一个分镜，THEN 助手选女素体，参考姿态库写出姿态，按分镜回看并自检；WHEN 助手判断不出角色性别，THEN 先问摄影师。**质量由 owner 判断**，样例每例至少跑两次。
+- **A7 助手摆姿态**（修订 v15 对齐分镜与关键帧解耦基线及称谓规范）：WHEN 创作者要求「女性角色回头看镜头，右手扶剑」的一个分镜，THEN 助手选女素体，先查姿态库参考，按目标帧（`frame` / `preserve_frames`）经高层摆姿工具用关节语义、手势、头部 `look_at` 与四肢 IK（支持对准物件或 `anchor:<id>` 挂点）写出姿态，并调用 `render_view` 回看自检；WHEN 助手判断不出角色性别，THEN 先在对话里询问创作者确认。底层 `edit_scene` 姿态读写与清除能力保持兼容不受破坏。**质量由 owner 判断**，真实模型样例每例至少跑两次。
 - **A8 旧场景不受影响**：WHEN 打开本 Epic 之前建的场景，THEN 画面和已有导出图的过时状态都不变；没有分镜标记时，导出仍然按摄像机进行。
 
 ## 交付路线
@@ -97,3 +98,5 @@
 | 2026-11-10 | 修订 v7（子项 3 方案评审）：约束的被约束节点和源限定为关节，aim 的依赖含被约束节点父链；带骨骼的模型暂不支持面级材质分配；`set_instance_model` 可带 `material_slots`，素体互换时重置为目标材质；人形映射加骨架几何条件 | 评审复现：aim 先于父级约束求值会瞄错；骨架摘要只有关节链，无法校验非关节源；现有面分配路径不保留蒙皮；只换模型引用会留下原素体的贴图；退化骨架算不出朝向 |
 | 2026-11-10 | 修订 v6（子项 3 起草前）：采纳两项穿刺的结论（换算规则、拖动时 6 万三角形以内同步 refit、超出则剔除）；内置素体用 Quaternius Universal Base Characters 的男、女角色（CC0）；场景实例直接引用内置模型 ID；素体贴图做成不上架的内置贴图材质；手腕大角度扭转捏起记为已知局限（owner 2026-11-10 接受，后续优化） | 穿刺①的合成变体与真实角色误差为 0；owner 提供的素体没有骨骼且要求署名；贴图走材质预设可沿用现有的内置贴图渲染与助手链路 |
 | 2026-11-27 | 修订 v14（子项 5 起草前）：补齐 `data: 姿态资产`、`data: 内置姿态库`、`api: 姿态存入资产库`、`api: 姿态存新版本` 与 `patterns: 标准人形骨骼` 跨体型骨盆位移缩放及混合规则；内置姿态随 `poses.json` 清单内嵌发布无需对象存储；姿态架挂载至 `scene-editor-ux-redesign` 交付的底部工作区「姿态架」页签，兼顾姿态模式完整 Blender 单击/混合/对比/镜像体验与非姿态模式拖拽到物件/带搜索目标选框显性指定规则 | 姿态数据体积极小直接内嵌零 503 风险；按 `q_b` 存姿态并保留单位值才能同时支持跨 A/T 姿势复用与局部手势；对接已交付工作区外壳和 owner 2026-11-24 显性目标选择决定 |
+| 2026-12-03 | 修订 v15（子项 6 起草前）：① 对齐已合入的 `scene-shot-keyframe-decoupling` 解耦基线（纯书签分镜 + `frame`/`preserve_frames`）与模型可见区禁用「摄影师」称谓规则，关闭 CG-27 未决项（缺性别时直接在对话里询问创作者）；② 补齐 `patterns: ADD 人形关节语义与手势映射` 与 `api: ADD 助手角色摆姿工具`；③ 保留 `edit_scene` 底层 `pose` 能力不动，新增独立高层工具 `pose_character@1`，走前端轻量客户端任务 `solve_pose` 复用现成 `retarget.ts`/`ik.ts` 求解 `q_b ↔ p_b` 换算、自然垂臂 0° 语义关节角（含生理 ROM 与手腕防捏起保护）、高层手指手势、头部 `look_at` 与四肢 IK（对准世界点/物件/`anchor:<id>` 挂点），回传落点 `landmarks`/残差/钳位诊断并沿用场景单元并发控制落库；④ `read_scene` 增量暴露 `model.rig` 与 `model.anchors`（含世界坐标）；⑤ 详尽摆姿指南沉淀进内置 Skill `scene-posing`，`base.md` 仅补强约束；明确助手不写姿态资产库、语义摆姿与 IK 仅限标准人形骨骼 | 服务端无静止骨架 `r_b`、朝向与骨长，走前端客户端任务可零重复 3D 骨架/IK 代码、零存量导入模型迁移并天然兼容 A/T 姿势角色；独立高层工具避免膨胀 `edit_scene` 且完整保留底层能力；以自然垂臂为手臂 0° 基准与高层手势显著降低 LLM 摆姿翻车率；用两条 `ADD` 契约避免覆盖 `creative-mcp-server` 与 `scene-agent-modeling` 占用的既有目标契约 |
+| 2026-12-03 | 修订 v16（子项 6 设计评审修订）：① 修正 4 项 P0：上臂 `add` 改用共轭公式 `q_base · B⁻¹ · Δ · B` 且零增量原样保留底姿；IK `pole_hint` 改用 `normal = side × dir`（保留起始 `c.normal` 作 `frameTurn` 基准，直肢回退按标准方向）；世界空间请求在入队/完成锁内追加冻结 `frozen_scene_revision` 与角色/目标世界矩阵/挂点 `world_deps` 复核；迁移 `0088` 同步扩展 `creative_agent_tool_tasks.tool_key` CHECK 与 `creative_scene_jobs_tool_task` 触发器参数；② 补齐 10 项 P1：修正 25 根非指骨计数、足外翻 `R_z(s·roll)` 与双眼共同视向镜像例外；给出经 `fist_right@1` 校准的 6 种单侧手势数值表与无预设覆盖规则；统一 `head_look_at` 颈父链基准与退化边界；统一字段级 `hips` 补丁、服务端允许写骨白名单与诊断校验、事务内个人姿态严格库读权限（排除回收站并校验 `media_metadata`）、空补丁 `unchanged: true`、数值 `written_revision`、异步 `(run_id, tool_call_id)` 幂等与无烘焙 `retry_job_id` 冲突投影、省略 `kinds` 保持旧默认集且纯 CPU `solve_pose` 不受 GPU 探测阻挡、以及对齐助手改动清单撤回口径 | 基于 Codex（`gpt-6.2-astra` `high`）对照真实骨架夹具与源码的实测评审，提前消除数学符号反号、世界空间竞态、任务表 CHECK 回滚与前后台能力/协议断层 |

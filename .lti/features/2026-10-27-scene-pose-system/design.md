@@ -88,11 +88,12 @@ stateDiagram-v2
 
 ### 助手写入规则
 
-- 读：`read_scene` 返回分镜标记，以及每个物件有哪些通道；指定分镜时返回这一帧的求值结果。
-- 写：`edit_scene` 每次写入要指明是哪个分镜（或哪一帧），写进这一帧的关键帧。不指明时改基础值。
-- **不指明分镜去改一个有通道的属性时，工具直接报错**，提示指定分镜或先删掉动画，避免改动被通道覆盖。这条规则只在助手的工具层执行，命令接口本身不区分写入者。
-- 回看和导出都按分镜：`render_view` 可以指定分镜标记，`export_shots` 按分镜标记列出（`data: 场景时间线`「客户端任务的分镜字段」）。
-- 指明分镜写入一个还没有通道的属性时按 S1；新建分镜按 S2a，复制分镜按 S2b，挪动、删除分镜按 S3、S4；添加人片等只属于一个分镜的物件按 S6。规则与编辑器相同，由工具层写出。
+> **现行演进说明（修订 v15）**：独立 Feature `scene-editor-ux-redesign` 与 `scene-shot-keyframe-decoupling` 已将分镜彻底解耦为纯书签（允许同帧多机位、不改写关键帧），取代了上文子项 1 阶段的 P3/P8 与 S1–S6。子项 6 直接基于现行契约（`api: 助手场景工具的输入与写入结果`）演进：
+
+- 读：`read_scene` 返回 `timeline.shots`（纯分镜书签坐标）、每个物件的 `animated` / `animation`；指定 `frame` 返回该帧求值结果；子项 6 增量补齐 `model.rig` 与 `model.anchors`（含当前帧世界坐标）。
+- 写：`edit_scene` 传入 `frame`（及可选 `preserve_frames`）将可动画字段写入目标帧并自动锚定受保护帧（不触碰 `timeline`）；省略 `frame` 时写全局结构、基础值或显式 `animation` 曲线；**不指明 `frame` 去改一个已有关键帧通道的属性时工具直接报错**，避免改动被通道覆盖。`edit_scene` 的底层 `pose` 能力保持不变。
+- 高层摆姿（子项 6，修订 v15）：新增专用工具 `pose_character@1` 承接姿态库套用/混合/镜像、关节语义角度、高层手指手势、头部 `look_at` 与四肢 IK，沿用同一套 `based_on_revision` + `frame` / `preserve_frames` 写入与撤回语义。
+- 回看和导出：`render_view` 支持分镜 `shot` 或 `camera_object_id` / `viewpoint` / `preset` + `frame`；`export_shots` 支持按分镜或按 `camera_object_ids` + `frame` 导出。
 
 ## 架构设计
 
@@ -300,6 +301,41 @@ sequenceDiagram
 - **渲染指纹**：按求值后的 `pose` 计入（物件整体计入指纹，修订 v9）。只有改了分镜所在帧的姿态，这个分镜的导出图才会过时；没有姿态的场景指纹不变（A8）。
 - **拖动时的追踪层**：按「蒙皮渲染」的规则：6 万三角形以内的角色每帧同步 refit，超出的在拖动期间从追踪层剔除，松手后在 worker 里重建。超出的角色拖动时也不做每帧的 CPU 蒙皮，取景和拾取沿用松手前的几何，松手后更新（子项 3 实测：190 万三角形的角色一次 CPU 蒙皮约 0.1 秒）。
 
+### 助手摆姿态（子项 6，修订 v15–v16）
+
+**架构分水岭：为什么摆姿求解走前端客户端任务（`solve_pose`），而非服务端复制骨架与 IK 几何？**
+
+- 场景存储的是相对该角色静止姿势的 `p_b`，姿态资产与语义角度都在标准空间 `q_b`；换算 `q_b = r_b · p_b`、跨体型腿长缩放 `leg_length_m`、以及两段式解析 IK 所需的关节静止位置与肢体长度，目前全部在前端（`rig/pose.ts`、`rig/retarget.ts`、`pose/ik.ts`）从 GLB 实时算出；服务端 `models.json` 与 `manifest.skeleton` 故意不存静止几何。
+- 若服务端强行把姿态库 `q_b` 或语义角当成 `p_b` 写入，在 A 姿势导入角色上会产生 30°–45° 的严重偏歪，且无法求解「手扶剑柄」类接触点 IK；而在 Go 里另写一套 T 姿势校正 + 骨骼链 FK + 两段式 IK 并为存量导入模型补读 GLB 会引入双份复杂几何实现。
+- 场景助手本就以页面在线为既定前提（`write_model`、`render_view`、`export_shots` 均由页面执行）。因此采用扩展 `creative_scene_jobs` 新增纯 CPU 轻量任务 `kind = "solve_pose"` 的方案：零重复 3D 骨架/IK 代码、零存量导入模型迁移、天然兼容内置素体与历史 A/T 姿势导入角色（含节点约束），且不受页面 WebGPU 探测失败阻挡。
+
+**关键链路（`pose_character@1` → `solve_pose`）：**
+
+```mermaid
+sequenceDiagram
+  participant A as creativeagent
+  participant S as creativescene
+  participant H as 页面宿主 (host)
+  A->>S: pose_character(document_id, object_id, based_on_revision, frame?, preserve_frames?, base_pose?, joints?, hands?, head_look_at?, ik?)
+  S->>S: 校验目标为标准人形、检查 based_on_revision 冲突、事务内严校参考姿态资产、冻结 object:<id>:content 与世界空间依赖(world_deps)
+  S->>H: 同事务入队 creative_scene_jobs (kind=solve_pose) + creative_agent_tool_tasks (tool_key=pose_character)
+  H->>H: posableOf 独立克隆骨架 → 复用 rig/pose.ts:pose() 跑四阶段纯 CPU 求解 → 按字段级换算回 p_b
+  H->>S: POST /scene-jobs/{id}/complete (solve_pose: {scene_revision, pose, clamped, ik_results, head_look_at_result, landmarks})
+  S->>S: 复核准入/租约/白名单/content版本/world_deps未漂移 → 空补丁直结或复用 isolateFrameKeys(preserve_frames) 原子落库（写 run_id）
+  S->>A: 返回 status + 数值 written_revision + clamped + ik_results + landmarks（冲突则返 status=conflict 不覆盖）
+```
+
+**四阶段确定性求解流水线**（详细公式、轴向与 ROM 见 `patterns: 人形关节语义与手势映射`）：
+1. **底姿**：`keep`（维持目标帧当前姿态，缺省）| `reset`（归回静止）| `asset`（套用服务端随任务下发的内置或账号人形姿态资产，支持 `blend` `0…1`、`mirror`、按镜像后目标骨过滤的 `parts`、`reset_unlisted` 与 `leg_length_m` 骨盆缩放）。
+2. **语义关节角与高层手指手势**：25 根核心骨用无歧义解剖学语义角度（**手臂侧抬 `abduct` 以自然垂臂为 0°**，`add` 模式经 `q_base · B⁻¹ · Δ · B` 共轭叠加且零增量恒等保留底姿；除双眼共同视向外左右自动镜像）；30 根手指骨支持经 `fist_right@1` 校准的 6 种确定性单侧手势预设（`relax`/`open`/`fist`/`grip`/`point`/`pinch`）与逐指覆盖；超出 ROM 自动硬钳位（含前臂旋前/旋后分担与手腕 `±20°` 防捏起上限）并记录 `clamped[]`。
+3. **头部朝向（可选 `head_look_at`）**：在阶段 2 完整 FK 后的颈父链参考系下，对准世界点、目标物件中心、摄像机或物件挂点，覆盖分配至 `neck`（35%，触限顺延）与 `head`（65%），最终由 FK 头前向重测残差。
+4. **四肢 IK（可选 `ik[]`）**：复用 `pose/ik.ts:solveTwoBone`（新增可选 `poleDir` 显式目标平面 `normal = side × dir`，保持 `c.normal` 为起始基准；直肢无提示按标准方向回退）将腕/踝末端拉向世界坐标或 `{object_id, anchor?, offset_m?}`，输出 `reached`、`residual_m` 与落点世界坐标。
+
+**工作流指导与范围边界**：
+- **不破坏底层能力**：`edit_scene` 的底层 `pose` 字段（含 `node:<index>` 非人形骨骼写入与清除）完整保留，不作破坏性变更。
+- **指令与内置 Skill 分层**：`backend/internal/creativeagent/instructions/base.md` 仅补 2–3 句强约束（选内置男/女素体、性别不明先在对话里问创作者、先查姿态库参考再调姿、改完调用 `render_view` 回看自检）；详细的关节语义速查表、手势模板、IK 极向量与多角度自检清单沉淀为内置 Skill 包 `deploy/creative-skills/scene-posing.v1/` 按需 `load_skill`。
+- **明确非目标**：① 助手只读与参考姿态库，不直接创建或修改账号姿态资产（存库仍由创作者在姿态架操作）；② `pose_character@1` 仅面向标准人形骨骼，非人形骨架维持 `edit_scene` 底层 `node:<index>` 写法不扩围。
+
 ## 接口设计
 
 - 子项 1 的接口条目见 `contracts.md`：
@@ -324,7 +360,9 @@ sequenceDiagram
   - `api: ADD 姿态存入资产库`：`POST /api/v1/creative/assets/poses`，由浏览器在完成 `p_b → q_b` 换算与白模缩略图暂存上传后提交完整 `pose` 载荷（服务端严校规范化），写新内容修订与资产（`reused = false`），不锁不改场景。
   - `api: ADD 姿态存新版本`：`POST /api/v1/creative/assets/{id}/pose-revisions`，携带资产 `expected_revision` 追加新版本（支持 Blender 的「替换 / 加入选中骨骼 / 移除选中骨骼 / 重新生成缩略图」；省略 `thumbnail_upload_id` 时复用当前缩略图 blob）。
   - 读取沿用现有 `GET /api/v1/creative/assets?kind=pose`、`GET /api/v1/creative/assets/{id}`、`GET /api/v1/creative/content-revisions/{id}` 与 `search_assets` / `read_asset`（含 `source: "builtin", kind: "pose"` 与 `builtin_id`），不新增读接口。套用姿态走现有场景命令与自由关键帧/多帧草稿语义（已由 `scene-editor-ux-redesign` 取代原 P8）。
-- 子项 6 的接口在起草前由 Epic 修订补全：助手工具的姿态读写与关节语义说明。
+- 子项 6（修订 v15）：
+  - `patterns: ADD 人形关节语义与手势映射`：定义标准人形核心骨骼解剖语义轴（手臂自然垂臂 0° 基准）、高层手指手势映射、解剖学 ROM 与手腕防捏起保护，以及与 `q_b` 的确定性换算规则（配 JSON 测试向量）。
+  - `api: ADD 助手角色摆姿工具`：定义高层工具 `pose_character@1`、前端轻量客户端任务 `solve_pose`（`claim` 能力协商 `kinds`、`complete` 载荷、并发冲突与诊断回执），以及 `read_scene` 增量暴露的 `model.rig` 与 `model.anchors`（含当前帧世界坐标）。不覆盖其他活动 Epic 负责的 `data: 场景客户端任务` 与 `api: 助手场景工具的输入与写入结果` 契约节（串行代码协调见 `roadmap.md`）；`edit_scene` 底层 `pose` 能力保持完全兼容。
 
 ## 数据与存储设计
 
@@ -351,6 +389,10 @@ sequenceDiagram
   - `data: ADD 内置姿态库` 与 `data: MODIFY 内置贴图库`：清单 `backend/internal/creativescene/poses.json`（Go `embed`，`make generate` 复制到 `frontend/src/creative-scene/builtinPoses.gen.json`）与离线白模缩略图 `builtin_thumbnails/poses/<id>.webp`（复制至前端并嵌入 Go 供助手读取）；同步在 `data: 内置贴图库` 开放 `search_assets(source="builtin")` 的 `kind: "pose"`（省略 `kind` 按材质/模型/姿态顺序合并）并约束三类目录 `builtin_id` 全局唯一。单条姿态 JSON 仅 1–3 KiB，直接随清单发布，无需对象存储或 `creativectl` 导入。
   - `patterns: MODIFY 标准人形骨骼`：补定模型根空间静止腿长 `leg_length_m`（`max(dot(hips − leftFoot, up), dot(hips − rightFoot, up))`）与跨体型 `hips.position` `[0.2, 5.0]` 缩放规则、姿态资产保留单位四元数约定，以及最短弧四元数幂混合 `q_start · (q_start⁻¹ · q_goal)^t`（含 180° 确定轴符号与外推）。
   - **姿态架落位与双态交互**（与已交付的 `scene-editor-ux-redesign` 底部工作区对齐）：挂载于编辑器底部工作区「姿态架」页签（替换 `PoseShelfSlot` 占位），提供「我的 / 内置」切换。在**姿态模式**下已锁定目标角色，提供完整 Blender 姿态架交互（单击/方向键套用选中骨骼或全收录骨骼、左右拖动按比例混合、Tab 原姿态对比、按住 Ctrl/Alt 镜像混合、E 切换外推、Esc/右键取消、右键替换/增删骨骼/重绘缩略图）；在**非姿态模式**下绝不静默猜测目标角色，支持拖到 3D 视口（最近可见命中、不穿透前景锁定物）或大纲物件精确应用（即时提示无骨骼/骨骼不适配/已锁定）或点击「套用姿态…」弹出带搜索的目标物件选框。套用结果遵循新版自由关键帧与多帧草稿语义，并支持混合有/无通道骨骼的耦合一步撤销及空选区按 `I` 记录本次待存姿态路径。
+- **子项 6**（修订 v15–v16）：
+  - 不新增表，不改动场景文档或姿态资产的存储结构；场景姿态持久化仍完全沿用 `objects[].pose` 与 `pose.*` 关键帧通道（`p_b` 形态）。
+  - 迁移 `0088_creative_scene_solve_pose_job`：同步扩展 `creative_scene_jobs.kind` CHECK（追加 `'solve_pose'`）、`creative_agent_tool_tasks.tool_key` CHECK（追加 `'pose_character'`）以及 `creative_scene_jobs_tool_task` 触发器参数列表（追加 `'pose_character'`）；down 迁移若任一表已存在对应新记录则拒绝回滚（前向修复）。
+  - 内置技能包 `deploy/creative-skills/scene-posing.v1/`（`manifest.json` + `SKILL.md` + `references/joint-guide.md`），依赖 `pose_character@1`、`read_scene@1`、`render_view@1`、`search_assets@2`、`read_asset@1`，随启动同步入库并由 `TestBuiltInSkillPackagesOnlyNameRegisteredTools` 校验。
 
 ## 验证与交付
 
@@ -380,5 +422,5 @@ sequenceDiagram
 | ~~导入资产的来源和授权记录~~ | 子项 2 | **已决定（修订 v3）**：`model.import` 记原文件名、授权说明（用 `asset.copyright` 预填）、来源页面；服务端不核实 | — |
 | ~~模型的大小预算~~ | 子项 2；`data: 模型内容`、几何模块契约 | **已决定（owner 2026-11-09，修订 v5）**：16 MiB / 30 万对外部模型和以后的生成式模型（如扩散模型生成）都太小。所有模型共用一套预算：GLB ≤ 200 MiB、三角形 ≤ 200 万；贴图本来就不在 GLB 里，不计入。代码模型仍受代码 64 KiB、编译 5 秒约束。路径追踪按场景大小自动分档，不另设场景合计上限；子项 2 合入前实测一个接近上限的模型在视口和路径追踪里的耗时 | — |
 | 导入后的画面与 Blender 是否一致 | 子项 2 的换算规则 | 用几个真实素材（带 ORM、法线、自发光、透明、顶点色）在材质预览和最终渲染里与 Blender 对照，由 owner 判断 | 子项 2 验收 |
-| 助手判断不出性别时「先问」的交互：用 `cg-composite` 的助手选项卡（CG-27），还是直接在对话里问 | 子项 6 | 看 CG-27 是否已交付 | 子项 6 起草 |
+| ~~助手判断不出性别时「先问」的交互：用 `cg-composite` 的助手选项卡（CG-27），还是直接在对话里问~~ | 子项 6 | **已决定（修订 v15，2026-12-03）**：`creativeagent/blocks.go` 的 `question` 块类型尚未落地，直接在对话里用自然语言询问创作者确认，不依赖 CG-27 | — |
 | 与 `mcp-write-generate` 修改客户端任务的先后 | 子项 1 的实现 | 按串行顺序合入，后开工的一方在先合入的代码上修改 | 子项 1 开工 |

@@ -1,0 +1,61 @@
+{
+  "uid": "f4ecaf9f-1fdf-4e90-9b93-b6a49e1087e6",
+  "revision": 4,
+  "id": "scene-agent-posing",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-pose-system",
+  "designBinding": {
+    "version": 16,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "patterns:标准人形骨骼",
+      "patterns:人形关节语义与手势映射",
+      "api:助手角色摆姿工具",
+      "data:内置模型库",
+      "data:姿态资产",
+      "data:内置姿态库"
+    ],
+    "delivers": [
+      "patterns:人形关节语义与手势映射",
+      "api:助手角色摆姿工具"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-03T08:35:04.638Z",
+  "updatedAt": "2026-12-04T02:51:10.956Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "data-migration",
+      "concurrency",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-04T02:51:10.547Z",
+      "contentHash": "61f6b254939f82e8"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-04T02:51:10.547Z",
+      "contentHash": "ecc745812103c882"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
