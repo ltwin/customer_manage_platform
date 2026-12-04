@@ -175,6 +175,9 @@ export function messageSteps(
               scene_context: {
                 document_id: message.scene.documentID,
                 selected_object_ids: [],
+                ...(message.scene.renderCapability
+                  ? { render_capability: message.scene.renderCapability }
+                  : {}),
               },
             }
           : {}),

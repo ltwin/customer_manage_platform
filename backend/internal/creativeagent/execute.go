@@ -468,10 +468,11 @@ func (s *Service) stillRunnable(ctx context.Context, scope store.AccountScope, h
 //
 // Nothing here re-reads the conversation: the inputs were fixed when the run
 // was created, and a message appended since belongs to the next run.
-func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held claim) ([]*schema.Message, []string, []historySkill, error) {
+func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held claim) ([]*schema.Message, []string, []historySkill, bool, error) {
 	var messages []*schema.Message
 	var revisions []string
 	var skills []historySkill
+	hasSceneContext := false
 	// Skill results name their version only in the call that produced them.
 	skillCalls := map[string]string{}
 	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
@@ -637,6 +638,12 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 				// Scene lines carry a snapshot and are frozen as worded; the
 				// canvas line has none.
 				if len(item.snapshot) > 0 {
+					var snap struct {
+						Kind string `json:"kind"`
+					}
+					if json.Unmarshal(item.snapshot, &snap) == nil && snap.Kind == "scene_context" {
+						hasSceneContext = true
+					}
 					messages = append(messages, schema.UserMessage(*item.body))
 				} else {
 					messages = append(messages, schema.UserMessage("当前画布概览（详细节点请用 read_canvas）："+*item.body))
@@ -656,12 +663,12 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 		return nil
 	})
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, false, err
 	}
 	if len(messages) == 0 {
-		return nil, nil, nil, creativeops.ErrValidation
+		return nil, nil, nil, false, creativeops.ErrValidation
 	}
-	return messages, revisions, skills, nil
+	return messages, revisions, skills, hasSceneContext, nil
 }
 
 // admitRunInTx fences new work against cancellation, stale claims and withdrawn

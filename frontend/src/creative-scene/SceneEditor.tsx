@@ -102,6 +102,8 @@ import type { LocalTransform, Mode } from './transform/modal.ts'
 import { materialTarget, saveTarget, whenShown, type LibraryAsset, type MaterialTarget, type SaveRequest, type SaveTarget } from './saveModel.ts'
 import { readView, viewKey, ViewSaver } from './viewState.ts'
 import { probeRender } from './render/probe.ts'
+import { effectiveEngine, engineOf } from './render/engines.ts'
+import { viewportRenderCapability } from './render/capability.ts'
 import { Viewport, type DragModel, type ViewportHandle } from './Viewport.tsx'
 import type { Placed } from './placement/snap.ts'
 import { selectShadowCasters } from './objects/shadowBudget.ts'
@@ -864,6 +866,8 @@ export default function SceneEditor({
   }, [selected, bakingIDs, recentlyChangedObjects, ui])
   // The assistant panel sends this with a new run; a scene that cannot be edited is not offered.
   const editable = !!s.base && !s.trashed && !s.missing
+  const previewOrtho = u.preview?.compare?.viewLock.ortho
+  const shownRender = shown?.render
   useEffect(() => {
     if (!editable) return clearSceneContext(documentID)
     const published = selected.filter((id) => byID.has(id))
@@ -872,8 +876,11 @@ export default function SceneEditor({
       const name = byID.get(id)?.name
       if (name) names[id] = name
     }
-    setSceneContext({ documentID, selected: published, names })
-  }, [documentID, selected, editable, byID])
+    const sceneEngine = shownRender ? engineOf(shownRender) : 'workbench'
+    const viewEngine = shownRender ? effectiveEngine(sceneEngine, display, !(previewOrtho ?? u.ortho)) : 'workbench'
+    const renderCapability = viewportRenderCapability(u.backend, u.trace, u.probesWarming, sceneEngine, viewEngine, playing)
+    setSceneContext({ documentID, selected: published, names, ...(renderCapability ? { renderCapability } : {}) })
+  }, [documentID, selected, editable, byID, u.backend, u.trace, u.probesWarming, display, u.ortho, previewOrtho, shownRender, playing])
   useEffect(() => () => clearSceneContext(documentID), [documentID])
   useEffect(() => {
     const { saver } = view

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeglb"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeskill"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -663,14 +665,14 @@ func TestEditSceneDescribesThreejsFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"light 字段同 three.js", "distance", "decay（默认 2）", "angle（弧度，光锥半角，≤π/2，默认 π/3）", "penumbra", "radius_m（发光球半径，0…10 米，默认 0.1", "angular_diameter_deg（角直径，0…30 度，默认 0.545）", "type:directional|point|spot|area", "shape:rectangle|ellipse", "width、height（0.01…20 米，默认 0.25，随物件的世界缩放变化", "亮度 cd/m²（默认 10000）", "按等效发光强度换算", "柔光箱用面光源", "只有 type 必填",
+	for _, want := range []string{"light 字段同 three.js", "distance", "decay（默认 2）", "angle（弧度，光锥半角，≤π/2，默认 π/3）", "penumbra", "radius_m（发光球半径，0…10 米，默认 0.1", "angular_diameter_deg（角直径，0…30 度，默认 0.545）", "type:directional|point|spot|area", "shape:rectangle|ellipse", "width、height（0.01…20 米，默认 0.25，随物件的世界缩放变化", "亮度 cd/m²（默认 10000）", "按等效发光强度换算", "只有 type 必填",
 		"坎德拉", "局部 −Z", "near, far, label, ", "focus_object_id", "均可省略（默认 35、[36,24]、3:2、0.1、1000", "look_at:[x,y,z]", "视场角按画面长边", "fog:{color, near, far}", "0 朝 +Z、90 朝 +X", "light、camera、volume 按键合并",
-		"material_slots 按槽位合并，写 null 清除", "stone_brick@1 石砖(brick_size 0.05–2m", "暂无内置 HDRI", "exposure_ev?:-10…10（物理天空以外的曝光补偿）", "engine?:workbench|realtime_gi, resolution?:1k|2k|4k|8k}}（按键合并）", "点光 20–80 cd", "建议曝光", "mode:lit 回看"} {
+		"material_slots 按槽位合并，写 null 清除", "仅 roughness/metalness/ao 可加 channel?:r|g|b|a 默认 r", "stone_brick@1 石砖(brick_size 0.05–2m", "暂无内置 HDRI", "exposure_ev?:-10…10（物理天空以外的曝光补偿）", "engine?:workbench|realtime_gi, resolution?:1k|2k|4k|8k}}（按键合并）", "mode:lit 回看"} {
 		if !strings.Contains(info.Desc, want) {
 			t.Errorf("edit_scene does not say %q", want)
 		}
 	}
-	for _, old := range []string{"range_m", "angle_deg", "near_m", "far_m", "整体替换", "七个字段", "暂不显示", "先别花调用打光", "{kind:hdri"} {
+	for _, old := range []string{"range_m", "angle_deg", "near_m", "far_m", "整体替换", "七个字段", "暂不显示", "先别花调用打光", "{kind:hdri", "屏幕空间的间接光", "约 2.2", "load_skill"} {
 		if strings.Contains(info.Desc, old) {
 			t.Errorf("edit_scene still says %q", old)
 		}
@@ -752,17 +754,16 @@ func TestSceneToolsSayClayIsTheStudioLight(t *testing.T) {
 }
 
 // W2 scene-physical-sky (AC-W2-10): the physical sky, the exposure and the
-// sun reference as the assistant is told them.
+// sun reference as the assistant is told them (hard contracts in tools;
+// atmosphere presets and EV100 reference tables live in scene-fundamentals).
 func TestSceneToolsDescribeThePhysicalSky(t *testing.T) {
 	descs := map[string][]string{
 		editSceneTool: {
 			"kind:physical", "sun_mode:location", "地点三项（latitude_deg、longitude_deg、timezone）一起写或都不写", "IANA 时区名，大小写与时区库一致", "date:\"YYYY-MM-DD\"（必填）", "local_time:\"HH:MM\"",
 			"north_azimuth_deg", "不能带 turbidity、color",
-			"雾霾 dust_density 12", "高原 altitude_m 4000、dust_density 0.2", "沙尘 dust_density 40",
 			"sun_strength:0…10", "sun_temperature_k:2000…12000", "物理天空下天空光由大气算出，环境光不生效",
 			"exposure_ev100?:-10…20", "iso:25…102400", "shutter_s:1/8000…30",
-			"EV100 = log2(f_stop²/shutter_s) − log2(iso/100)", "晴天 15、阴天 12–13、日落 9–12、蓝调时刻 5–8、城市夜景 3–5、月光 −3、银河 −7",
-			"太阳参考", "scene_azimuth_deg", "黄金时刻（太阳高度 −4°…6°）", "蓝调时刻（−6°…−4°）", "按它选 local_time",
+			"太阳参考", "scene_azimuth_deg",
 		},
 		readSceneTool:  {"带 sun（太阳参考"},
 		renderViewTool: {"临时视点和预设取景按 render 的曝光设置"},
@@ -781,16 +782,17 @@ func TestSceneToolsDescribeThePhysicalSky(t *testing.T) {
 }
 
 // W3: the night sky's fields, the moon reference and, from Epic revision v5,
-// the automatic exposure that makes a night need no exposure change.
+// the automatic exposure that makes a night need no exposure change (hard
+// contracts stay in tools; recipes live in scene-fundamentals).
 func TestSceneToolsDescribeTheNightAndTheExposure(t *testing.T) {
 	descs := map[string][]string{
 		editSceneTool: {
 			"night:{moon:bool", "milky_way:bool", "moon_strength:0…10", "moon_temperature_k:2000…12000", "stars_strength:0…10", "stars_temperature_k:2000…12000", "night_look:0…1",
 			"夜空只在 sun_mode:location 下画", "night_look 照常生效",
-			"aerial_perspective:{enabled:bool, distance_scale:0.1…1000}", "天空背景不受影响", "调到 50–200 才看得出",
-			"月亮参考", "phase", "illumination", "previous_full_moon", "next_full_moon", "previous_new_moon", "next_new_moon", "先按它选 date",
+			"aerial_perspective:{enabled:bool, distance_scale:0.1…1000}", "天空背景不受影响",
+			"月亮参考",
 			"exposure_mode:ambient|manual", "ambient 环境测光", "exposure_compensation:-5…5", "exposure_mode?:ambient|manual", "exposure_compensation?:-5…5",
-			"默认环境测光", "不看画面", "入夜不必改曝光", "只比正午暗 2–4 档", "要按真实相机曝光时写 exposure_mode:manual",
+			"默认环境测光", "不看画面",
 		},
 		readSceneTool:  {"moon（月亮参考）"},
 		renderViewTool: {"摄像机按自己的曝光", "要按那台摄像机回看", "结果的 exposure"},
@@ -902,7 +904,8 @@ func TestTheAssistantCreatesASceneOnTheCanvas(t *testing.T) {
 	}
 }
 
-// W5: the volume object's fields, ranges, limit and a sample.
+// W5: the volume object's fields, ranges and limit stay in edit_scene; density
+// heuristics and sample recipes live in scene-fundamentals.
 func TestSceneToolsDescribeVolumes(t *testing.T) {
 	info, err := (&sceneTool{name: editSceneTool}).Info(t.Context())
 	if err != nil {
@@ -910,10 +913,64 @@ func TestSceneToolsDescribeVolumes(t *testing.T) {
 	}
 	for _, want := range []string{
 		"kind:primitive|light|camera|group|model_instance|volume", "volume{shape:box|sphere", "scatter_density:0…100", "anisotropy:-0.95…0.95",
-		"absorption_color", "edge_falloff:0…1", "cast_shadow", "密度 0.05–0.3 是薄雾，2 以上是浓烟", "每个场景最多 8 个", "例（窗前的雾）", "light、camera、volume 按键合并",
+		"absorption_color", "edge_falloff:0…1", "cast_shadow", "每个场景最多 8 个", "light、camera、volume 按键合并",
 	} {
 		if !strings.Contains(info.Desc, want) {
 			t.Errorf("edit_scene does not say %q", want)
+		}
+	}
+	readInfo, err := (&sceneTool{name: readSceneTool}).Info(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(readInfo.Desc, "volume") {
+		t.Errorf("read_scene does not mention volume: %s", readInfo.Desc)
+	}
+}
+
+// Migrated heuristic recipes from scene_tools.go must remain intact inside the
+// parsed scene-fundamentals.v1 built-in Skill package.
+func TestSceneFundamentalsCarriesMigratedRecipes(t *testing.T) {
+	sub := os.DirFS("../../../deploy/creative-skills/scene-fundamentals.v1")
+	pkg, err := creativeskill.ReadPackage(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]string{"SKILL.md": pkg.Instructions}
+	for _, r := range pkg.Resources {
+		raw, err := fs.ReadFile(sub, r.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byPath[r.Path] = string(raw)
+	}
+	checks := map[string][]string{
+		"references/render-and-output.md": {
+			"workbench", "realtime_gi", "ready_full", "ready_proxy", "off_compatibility", "too_large", "maps_over", "1k", "2k", "4k", "8k", "屏幕外反射使用原始几何",
+		},
+		"references/environment-and-volumes.md": {
+			"color", "procedural", "physical", "雾霾", "12", "4000", "0.2", "40", "50–200",
+			"黄金时刻", "蓝调时刻", "previous_full_moon", "next_new_moon", "phase", "illumination",
+			"密度 0.05–0.3 是薄雾", "2 以上是浓烟", "例（窗前的雾）",
+		},
+		"references/lighting-and-exposure.md": {
+			"点光 20–80 cd", "柔光箱用面光源", "3.2", "over_budget", "入夜不必改曝光", "只比正午暗 2–4 档",
+			"EV100 = log2(f_stop²/shutter_s) − log2(iso/100)",
+			"晴天 15、阴天 12–13、日落 9–12、蓝调时刻 5–8、城市夜景 3–5、月光 −3、银河 −7",
+		},
+		"references/camera-materials-workflow.md": {
+			"render_view", "纯文本模型", "depth_of_field", "focus_object_name", "export_source", "stale",
+		},
+	}
+	for p, wants := range checks {
+		body, ok := byPath[p]
+		if !ok {
+			t.Fatalf("missing resource %s", p)
+		}
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s missing migrated guidance %q", p, want)
+			}
 		}
 	}
 }

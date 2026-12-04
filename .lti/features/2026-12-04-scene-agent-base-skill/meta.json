@@ -1,13 +1,13 @@
 {
   "uid": "636b2d47-1734-4059-a4e3-69106e330418",
-  "revision": 3,
+  "revision": 8,
   "id": "scene-agent-base-skill",
   "title": "通用基础 3D 场景 Skill（渐进式加载且与专项 Skill 共存）",
   "kind": "feature",
   "assurance": "governed",
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-04T09:35:53.059Z",
-  "updatedAt": "2026-12-04T10:54:24.082Z",
+  "updatedAt": "2026-12-04T12:35:19.327Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -91,8 +91,353 @@
       "docs/research/creative-agent-deadlock-audit.md"
     ]
   },
-  "verify": [],
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-04T11:35:50.242Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-4d88d9682a27",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md,references/*.md}; verified by backend/internal/creativeagent/builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, make check-go PKG=./internal/creativeskill/... (0 issues, PASS 9.04s) and make check-go PKG=./internal/creativeagent/... (0 issues, PASS 167.02s)."
+          },
+          {
+            "criterionId": "AC-d03444e645d6",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md}, backend/internal/creativeagent/skill_runtime.go:carrySkills; verified by backend/internal/creativeagent/scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-ce0f8a9c8b93",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/manifest.json (required_tools bound only to unconditional read_scene@1, edit_scene@1, read_skill_resource@2); verified by builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage and scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-eef1ce3148c9",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_tools.go,instructions/base.md}; verified by scene_tools_test.go (hard contracts retained, migrated guidance asserted on parsed skill package) and instructions_test.go:TestSceneToolsSlimmingAndByteBudget (runtime base.md+5 scene tool Descs = 26,352 B, net reduction ~12.2 KB >= 2.5 KB; PASS)."
+          },
+          {
+            "criterionId": "AC-e42407e0ca35",
+            "status": "verified",
+            "evidence": "Verified by instructions_test.go:TestModelVisibleTextNamesNoProfession, creativescene/agent_tools_test.go:TestAgentTextNamesNoProfession, builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, scene_tools_test.go, asset_lookup_test.go, and all 11 TestCompaction* cases in make check-go PKG=./internal/creativeagent/... & ./internal/creativescene/... (PASS)."
+          },
+          {
+            "criterionId": "AC-ef4977cfb32e",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{compaction.go:skillIndexEntry,skill_runtime.go:{initializeSkills,carrySkills,sceneFundamentalsHint},execute.go:assemble,execution.go:newRunExecution}; verified by scene_context_test.go:TestSceneFundamentalsEditorHintMatrix covering 3D hit, 2D omit, active/carried v1->v2 suppression, account same-slug isolation, and >20 pagination search_skills fallback (PASS)."
+          },
+          {
+            "criterionId": "AC-4eb3f8ddbd5c",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence,skill_evaluation_test.go:skillEvalCases}; deterministic scripted run and 10-case eval rubric/continuation tests PASS in make check-go PKG=./internal/creativeagent/... (live LLM eval remains opt-in per design §5)."
+          },
+          {
+            "criterionId": "AC-a3263044314b",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (base read, object_ids, frame, and edit_scene conflicts[].current with all 8 volume fields) in make check-go PKG=./internal/creativescene/... (PASS 49.74s)."
+          },
+          {
+            "criterionId": "AC-af813b12164c",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (brief omits volume, object_ids includes full volume, non-volume omits volume; PASS)."
+          },
+          {
+            "criterionId": "AC-cd6faff5124d",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/render_capability.go:EditorSummary, backend/internal/creativeagent/{inputs.go,runs.go}, frontend/src/creative-scene/{render/capability.ts,Viewport.tsx,SceneEditor.tsx,context.ts}, frontend/src/creative-canvas/editor/agentState.ts; verified by creativeagent/scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary, frontend/scripts/creative-scene-render-capability.test.ts (5/5 PASS), make test-frontend (1450/1450 PASS), npm run lint & build (PASS)."
+          },
+          {
+            "criterionId": "AC-d7307c680cc0",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/{jobs.go,exports.go,jobs_complete.go}, backend/internal/creativeagent/scene_tools.go:{renderSucceeded,exportSucceeded}, frontend/src/creative-scene/host/{render.ts,exportShots.ts,executor.ts}; verified by creativescene/jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, creativeagent/scene_export_tools_test.go:TestSceneRenderAndExportCapabilityPassthrough (foreground + background sceneTaskSource.settle() from 2D canvas), and frontend/scripts/creative-scene-render-capability.test.ts (PASS)."
+          },
+          {
+            "criterionId": "AC-019b01e9f674",
+            "status": "verified",
+            "evidence": "api/openapi.yaml, backend/internal/platform/httpapi/api.gen.go, frontend/src/api/schema.d.ts, backend/internal/creativescene/render_capability.go:{DecodeRenderCapabilityField,DecodeRenderCapabilityStrict}, jobs_complete.go:Complete.Validate, creativeagent/runs.go:CreateRun.Validate; verified by make generate-check (PASS), render_capability_test.go:TestDecodeRenderCapabilityStrict, jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, and scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary (PASS)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "全部 12 项验收标准与 7 项检查通过：OpenAPI 漂移检查、creativescene/creativeskill/creativeagent 后端全量 lint+单测/容器集成测试、前端 1450 项单测与 oxlint+tsc+vite 构建全绿；常驻指令与工具说明净减约 12.2 KB（远超 2.5 KB 目标）。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "69d2090baa491d14a566d2ea6dd5e394f8a9fa8362a2315eb3a7728aefdcf510"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-04T11:56:31.296Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-4d88d9682a27",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md,references/*.md}; verified by backend/internal/creativeagent/builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, make check-go PKG=./internal/creativeskill/... (0 issues, PASS 9.04s) and make check-go PKG=./internal/creativeagent/... (0 issues, PASS 167.02s)."
+          },
+          {
+            "criterionId": "AC-d03444e645d6",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md}, backend/internal/creativeagent/skill_runtime.go:carrySkills; verified by backend/internal/creativeagent/scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-ce0f8a9c8b93",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/manifest.json (required_tools bound only to unconditional read_scene@1, edit_scene@1, read_skill_resource@2); verified by builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage and scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-eef1ce3148c9",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_tools.go,instructions/base.md}; verified by scene_tools_test.go (hard contracts incl. channel restriction on roughness/metalness/ao retained, migrated guidance asserted on parsed skill package) and instructions_test.go:TestSceneToolsSlimmingBudgetAndOutdatedCopyRemoved (net reduction ~12.1 KB >= 2.5 KB; PASS)."
+          },
+          {
+            "criterionId": "AC-e42407e0ca35",
+            "status": "verified",
+            "evidence": "Verified by instructions_test.go:TestModelVisibleTextNamesNoProfession, creativescene/agent_tools_test.go:TestAgentTextNamesNoProfession, builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, scene_tools_test.go, asset_lookup_test.go, and all 11 TestCompaction* cases in make check-go PKG=./internal/creativeagent/... & ./internal/creativescene/... (PASS)."
+          },
+          {
+            "criterionId": "AC-ef4977cfb32e",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{compaction.go:skillIndexEntry,skill_runtime.go:{initializeSkills,carrySkills,sceneFundamentalsHint},execute.go:assemble,execution.go:newRunExecution}; verified by scene_context_test.go:TestSceneFundamentalsEditorHintMatrix covering 3D hit, 2D omit, active/carried v1->v2 suppression, account same-slug isolation, and >20 pagination search_skills fallback (PASS)."
+          },
+          {
+            "criterionId": "AC-4eb3f8ddbd5c",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence,skill_evaluation_test.go:skillEvalCases}; deterministic scripted run and 10-case eval rubric/continuation tests PASS in make check-go PKG=./internal/creativeagent/... (live LLM eval remains opt-in per design §5)."
+          },
+          {
+            "criterionId": "AC-a3263044314b",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (base read, object_ids, frame, and edit_scene conflicts[].current with all 8 volume fields) in make check-go PKG=./internal/creativescene/... (PASS 49.74s)."
+          },
+          {
+            "criterionId": "AC-af813b12164c",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (brief omits volume, object_ids includes full volume, non-volume omits volume; PASS)."
+          },
+          {
+            "criterionId": "AC-cd6faff5124d",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/render_capability.go:EditorSummary, backend/internal/creativeagent/{inputs.go,runs.go}, frontend/src/creative-scene/{render/capability.ts,Viewport.tsx,SceneEditor.tsx,context.ts}, frontend/src/creative-canvas/editor/agentState.ts; verified by creativeagent/scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary, frontend/scripts/creative-scene-render-capability.test.ts (5/5 PASS), make test-frontend (1450/1450 PASS), npm run lint & build (PASS)."
+          },
+          {
+            "criterionId": "AC-d7307c680cc0",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/{jobs.go,exports.go,jobs_complete.go}, backend/internal/creativeagent/scene_tools.go:{renderSucceeded,exportSucceeded}, frontend/src/creative-scene/host/{render.ts,exportShots.ts,executor.ts}; verified by creativescene/jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, creativeagent/scene_export_tools_test.go:TestSceneRenderAndExportCapabilityPassthrough (foreground + background sceneTaskSource.settle() from 2D canvas), and frontend/scripts/creative-scene-render-capability.test.ts (PASS)."
+          },
+          {
+            "criterionId": "AC-019b01e9f674",
+            "status": "verified",
+            "evidence": "api/openapi.yaml, backend/internal/platform/httpapi/api.gen.go, frontend/src/api/schema.d.ts, backend/internal/creativescene/render_capability.go:{DecodeRenderCapabilityField,DecodeRenderCapabilityStrict}, jobs_complete.go:Complete.Validate, creativeagent/runs.go:CreateRun.Validate; verified by make generate-check (PASS), render_capability_test.go:TestDecodeRenderCapabilityStrict, jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, and scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary (PASS)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "已采纳 Codex gpt-6.2-astra(high) 审查中的 9 项真实问题/事实偏差最小修复（拒绝 #6 跨包扩面），复跑 make generate-check、前端 lint/build/76 项受影响单测与后端编译/lint/定向与压缩回归测试全绿，刷新技术验收快照。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "cf17dcb1ba636250e399d6c8c993d9c5772160f4b27eb2c10ffed26ee0b347ab"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-04T12:35:01.974Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-4d88d9682a27",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md,references/*.md}; verified by backend/internal/creativeagent/builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, make check-go PKG=./internal/creativeskill/... (0 issues, PASS 9.04s) and make check-go PKG=./internal/creativeagent/... (0 issues, PASS 167.02s)."
+          },
+          {
+            "criterionId": "AC-d03444e645d6",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md}, backend/internal/creativeagent/skill_runtime.go:carrySkills; verified by backend/internal/creativeagent/scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-ce0f8a9c8b93",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/manifest.json (required_tools bound only to unconditional read_scene@1, edit_scene@1, read_skill_resource@2); verified by builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage and scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-eef1ce3148c9",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_tools.go,instructions/base.md}; verified by scene_tools_test.go (hard contracts incl. channel restriction on roughness/metalness/ao retained, migrated guidance asserted on parsed skill package) and instructions_test.go:TestSceneToolsSlimmingBudgetAndOutdatedCopyRemoved (net reduction ~12.1 KB >= 2.5 KB; PASS)."
+          },
+          {
+            "criterionId": "AC-e42407e0ca35",
+            "status": "verified",
+            "evidence": "Verified by instructions_test.go:TestModelVisibleTextNamesNoProfession, creativescene/agent_tools_test.go:TestAgentTextNamesNoProfession, builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, scene_tools_test.go, asset_lookup_test.go, and all 11 TestCompaction* cases in make check-go PKG=./internal/creativeagent/... & ./internal/creativescene/... (PASS)."
+          },
+          {
+            "criterionId": "AC-ef4977cfb32e",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{compaction.go:skillIndexEntry,skill_runtime.go:{initializeSkills,carrySkills,sceneFundamentalsHint},execute.go:assemble,execution.go:newRunExecution}; verified by scene_context_test.go:TestSceneFundamentalsEditorHintMatrix covering 3D hit, 2D omit, active/carried v1->v2 suppression, account same-slug isolation, and >20 pagination search_skills fallback (PASS)."
+          },
+          {
+            "criterionId": "AC-4eb3f8ddbd5c",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence,skill_evaluation_test.go:skillEvalCases}; deterministic scripted run and 10-case eval rubric/continuation tests PASS in make check-go PKG=./internal/creativeagent/... (live LLM eval remains opt-in per design §5)."
+          },
+          {
+            "criterionId": "AC-a3263044314b",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (base read, object_ids, frame, and edit_scene conflicts[].current with all 8 volume fields) in make check-go PKG=./internal/creativescene/... (PASS 49.74s)."
+          },
+          {
+            "criterionId": "AC-af813b12164c",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (brief omits volume, object_ids includes full volume, non-volume omits volume; PASS)."
+          },
+          {
+            "criterionId": "AC-cd6faff5124d",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/render_capability.go:EditorSummary, backend/internal/creativeagent/{inputs.go,runs.go}, frontend/src/creative-scene/{render/capability.ts,Viewport.tsx,SceneEditor.tsx,context.ts}, frontend/src/creative-canvas/editor/agentState.ts; verified by creativeagent/scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary, frontend/scripts/creative-scene-render-capability.test.ts (5/5 PASS), make test-frontend (1450/1450 PASS), npm run lint & build (PASS)."
+          },
+          {
+            "criterionId": "AC-d7307c680cc0",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/{jobs.go,exports.go,jobs_complete.go}, backend/internal/creativeagent/scene_tools.go:{renderSucceeded,exportSucceeded}, frontend/src/creative-scene/host/{render.ts,exportShots.ts,executor.ts}; verified by creativescene/jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, creativeagent/scene_export_tools_test.go:TestSceneRenderAndExportCapabilityPassthrough (foreground + background sceneTaskSource.settle() from 2D canvas), and frontend/scripts/creative-scene-render-capability.test.ts (PASS)."
+          },
+          {
+            "criterionId": "AC-019b01e9f674",
+            "status": "verified",
+            "evidence": "api/openapi.yaml, backend/internal/platform/httpapi/api.gen.go, frontend/src/api/schema.d.ts, backend/internal/creativescene/render_capability.go:{DecodeRenderCapabilityField,DecodeRenderCapabilityStrict}, jobs_complete.go:Complete.Validate, creativeagent/runs.go:CreateRun.Validate; verified by make generate-check (PASS), render_capability_test.go:TestDecodeRenderCapabilityStrict, jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, and scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary (PASS)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Prompt 最终自检完成并统一 3 处工作台 AO/实时 GI 口径，守卫测试与 lint 全绿（常驻净减 12,119 B），刷新最终技术验收快照。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "0cfa5d182096d6e12f1c73adf7f196650f4555abc5e15cd2cba59e298cca39b6"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-04T12:35:05.222Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-4d88d9682a27",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md,references/*.md}; verified by backend/internal/creativeagent/builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, make check-go PKG=./internal/creativeskill/... (0 issues, PASS 9.04s) and make check-go PKG=./internal/creativeagent/... (0 issues, PASS 167.02s)."
+          },
+          {
+            "criterionId": "AC-d03444e645d6",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/{manifest.json,SKILL.md}, backend/internal/creativeagent/skill_runtime.go:carrySkills; verified by backend/internal/creativeagent/scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-ce0f8a9c8b93",
+            "status": "verified",
+            "evidence": "deploy/creative-skills/scene-fundamentals.v1/manifest.json (required_tools bound only to unconditional read_scene@1, edit_scene@1, read_skill_resource@2); verified by builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage and scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence (PASS)."
+          },
+          {
+            "criterionId": "AC-eef1ce3148c9",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_tools.go,instructions/base.md}; verified by scene_tools_test.go (hard contracts incl. channel restriction on roughness/metalness/ao retained, migrated guidance asserted on parsed skill package) and instructions_test.go:TestSceneToolsSlimmingBudgetAndOutdatedCopyRemoved (net reduction ~12.1 KB >= 2.5 KB; PASS)."
+          },
+          {
+            "criterionId": "AC-e42407e0ca35",
+            "status": "verified",
+            "evidence": "Verified by instructions_test.go:TestModelVisibleTextNamesNoProfession, creativescene/agent_tools_test.go:TestAgentTextNamesNoProfession, builtin_skills_test.go:TestSceneFundamentalsBuiltInSkillPackage, scene_tools_test.go, asset_lookup_test.go, and all 11 TestCompaction* cases in make check-go PKG=./internal/creativeagent/... & ./internal/creativescene/... (PASS)."
+          },
+          {
+            "criterionId": "AC-ef4977cfb32e",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{compaction.go:skillIndexEntry,skill_runtime.go:{initializeSkills,carrySkills,sceneFundamentalsHint},execute.go:assemble,execution.go:newRunExecution}; verified by scene_context_test.go:TestSceneFundamentalsEditorHintMatrix covering 3D hit, 2D omit, active/carried v1->v2 suppression, account same-slug isolation, and >20 pagination search_skills fallback (PASS)."
+          },
+          {
+            "criterionId": "AC-4eb3f8ddbd5c",
+            "status": "verified",
+            "evidence": "backend/internal/creativeagent/{scene_context_test.go:TestSceneFundamentalsTextOnlyNoLibraryAndMultiSkillCoexistence,skill_evaluation_test.go:skillEvalCases}; deterministic scripted run and 10-case eval rubric/continuation tests PASS in make check-go PKG=./internal/creativeagent/... (live LLM eval remains opt-in per design §5)."
+          },
+          {
+            "criterionId": "AC-a3263044314b",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (base read, object_ids, frame, and edit_scene conflicts[].current with all 8 volume fields) in make check-go PKG=./internal/creativescene/... (PASS 49.74s)."
+          },
+          {
+            "criterionId": "AC-af813b12164c",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/agent.go:{ObjectView,objectView}; verified by agent_tools_test.go:TestAgentReadReturnsVolumeAndConflictEcho (brief omits volume, object_ids includes full volume, non-volume omits volume; PASS)."
+          },
+          {
+            "criterionId": "AC-cd6faff5124d",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/render_capability.go:EditorSummary, backend/internal/creativeagent/{inputs.go,runs.go}, frontend/src/creative-scene/{render/capability.ts,Viewport.tsx,SceneEditor.tsx,context.ts}, frontend/src/creative-canvas/editor/agentState.ts; verified by creativeagent/scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary, frontend/scripts/creative-scene-render-capability.test.ts (5/5 PASS), make test-frontend (1450/1450 PASS), npm run lint & build (PASS)."
+          },
+          {
+            "criterionId": "AC-d7307c680cc0",
+            "status": "verified",
+            "evidence": "backend/internal/creativescene/{jobs.go,exports.go,jobs_complete.go}, backend/internal/creativeagent/scene_tools.go:{renderSucceeded,exportSucceeded}, frontend/src/creative-scene/host/{render.ts,exportShots.ts,executor.ts}; verified by creativescene/jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, creativeagent/scene_export_tools_test.go:TestSceneRenderAndExportCapabilityPassthrough (foreground + background sceneTaskSource.settle() from 2D canvas), and frontend/scripts/creative-scene-render-capability.test.ts (PASS)."
+          },
+          {
+            "criterionId": "AC-019b01e9f674",
+            "status": "verified",
+            "evidence": "api/openapi.yaml, backend/internal/platform/httpapi/api.gen.go, frontend/src/api/schema.d.ts, backend/internal/creativescene/render_capability.go:{DecodeRenderCapabilityField,DecodeRenderCapabilityStrict}, jobs_complete.go:Complete.Validate, creativeagent/runs.go:CreateRun.Validate; verified by make generate-check (PASS), render_capability_test.go:TestDecodeRenderCapabilityStrict, jobs_complete_test.go:TestCompleteRenderAndExportWithRenderCapability, and scene_context_test.go:TestSceneContextRenderCapabilityValidationAndSummary (PASS)."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Owner 确认 Codex 审查修复及最终 Prompt 自检结果，验收通过并进入结案。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "0cfa5d182096d6e12f1c73adf7f196650f4555abc5e15cd2cba59e298cca39b6"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-04T12:35:19.046Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "develop"
+  "stage": "closed"
 }

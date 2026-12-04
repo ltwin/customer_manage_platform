@@ -149,6 +149,7 @@ type RenderResult struct {
 	ImageUploadID     string               `json:"image_upload_id"`
 	ContentRevisionID string               `json:"content_revision_id"`
 	SceneRevision     creativeops.Revision `json:"scene_revision"`
+	RenderCapability  *RenderCapability    `json:"render_capability,omitempty"`
 }
 
 // BakeArtifacts is a bake that could not be written; a retry reuses it.

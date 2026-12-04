@@ -10,6 +10,7 @@ import { runExportPreCaptureFrames, SceneRenderer } from '../render/sceneRendere
 import { createRenderer, DeviceLostError, gpuOf, gpuTestHooks, type SceneGPU } from '../render/gpu.ts'
 import { LineRenderer } from '../render/lineArt.ts'
 import { TraceNotReady, traceBase } from '../render/trace/base.ts'
+import { offscreenRenderCapability, type RenderCapability } from '../render/capability.ts'
 import { backgroundTicker } from './ticker.ts'
 import type { Shot } from './executor.ts'
 import { framingFor, type Framing, type RenderRequest } from './framing.ts'
@@ -71,6 +72,8 @@ export type Shooter = {
   readonly maxTextureSize: number
   /** Whether the lit look's pictures draw the world-space layer (its time limit counts it: engines.ts shotBudgetMs). */
   readonly world: boolean
+  /** Diagnostic snapshot of this shooter's real GPU and (for lit + realtime_gi) completed world-space trace state. */
+  capability?(look: Look): RenderCapability
   /**
    * Draws a picture's frames, yielding to the page between them
    * (SceneGPU.settle), then draws the last and encodes it in one go. The
@@ -112,8 +115,9 @@ export async function renderView(documentID: string, request: RenderRequest, rea
   const shooter = await openShooter(scene, doc.models, look)
   try {
     const image = await shooter.shoot(framing, { kind: look, type: 'image/jpeg', depthOfField: request.depth_of_field === true, use: 'view' })
+    const renderCapability = shooter.capability?.(look)
     await shooter.confirm()
-    return { ok: true, image, revision: doc.revision }
+    return { ok: true, image, revision: doc.revision, ...(renderCapability ? { renderCapability } : {}) }
   } finally {
     shooter.close()
   }
@@ -212,6 +216,10 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
       maxTextureSize: g.maxTextureSize,
       get world() {
         return traced(mounted) && traceBase(g, three, { incremental: false }).state.state === 'ready'
+      },
+      capability(forLook) {
+        const trace = traced(forLook) ? traceBase(g, three, { incremental: false }).state : null
+        return offscreenRenderCapability(g, trace)
       },
       async setLook(next) {
         if (next === mounted) return

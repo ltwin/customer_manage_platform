@@ -102,7 +102,7 @@ export function tabAvailability(active: SceneObject | undefined, model: SceneMod
 }
 
 /** The viewport's renderer, for the render tab to show. */
-export type Backend = { kind: 'webgpu' | 'webgl2'; compatibility: boolean }
+export type Backend = { kind: 'webgpu' | 'webgl2'; compatibility: boolean; maxTextureSize?: number }
 
 /** A revision from the history list, with the models its snapshot names. */
 export type Preview = { revision: string; scene: Scene; models: Record<string, SceneModel>; compare?: { runID: string; viewLock: CompareViewLock } }

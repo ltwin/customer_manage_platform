@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
@@ -55,8 +56,9 @@ type BakeOutput struct {
 }
 
 type RenderOutput struct {
-	ImageUploadID string               `json:"image_upload_id"`
-	SceneRevision creativeops.Revision `json:"scene_revision"`
+	ImageUploadID    string               `json:"image_upload_id"`
+	SceneRevision    creativeops.Revision `json:"scene_revision"`
+	RenderCapability *RenderCapability    `json:"render_capability,omitempty"`
 }
 
 // ExportOutput is what the host exported: the revision it rendered, the
@@ -66,6 +68,7 @@ type ExportOutput struct {
 	SceneRevision                  creativeops.Revision `json:"scene_revision"`
 	Shots                          []ExportShot         `json:"shots"`
 	EffectiveTransparentBackground *bool                `json:"effective_transparent_background,omitempty"`
+	RenderCapability               *RenderCapability    `json:"render_capability,omitempty"`
 }
 
 // moduleInfo is the sandbox's module, as the host checked it.
@@ -104,12 +107,30 @@ func Complete(ctx context.Context, scope store.AccountScope, c creativeops.Comma
 			}
 			var top map[string]json.RawMessage
 			if json.Unmarshal(raw, &top) == nil {
-				if expRaw, ok := top["export"]; ok {
-					if err := rejectNullKey(expRaw, "effective_transparent_background"); err != nil {
-						return err
-					}
-					if err := rejectNullShotFrames(expRaw); err != nil {
-						return err
+				for k, v := range top {
+					switch {
+					case strings.EqualFold(k, "render"):
+						rc, err := DecodeRenderCapabilityField(v, false)
+						if err != nil {
+							return err
+						}
+						if in.Render != nil {
+							in.Render.RenderCapability = rc
+						}
+					case strings.EqualFold(k, "export"):
+						if err := rejectNullKey(v, "effective_transparent_background"); err != nil {
+							return err
+						}
+						if err := rejectNullShotFrames(v); err != nil {
+							return err
+						}
+						rc, err := DecodeRenderCapabilityField(v, false)
+						if err != nil {
+							return err
+						}
+						if in.Export != nil {
+							in.Export.RenderCapability = rc
+						}
 					}
 				}
 			}
@@ -171,12 +192,20 @@ func (in CompleteInput) validate() error {
 	if in.Bake != nil && (in.Bake.GLBUploadID == "" || in.Bake.ThumbnailUploadID == "" || len(in.Bake.Manifest) == 0 || len(in.Bake.Module) == 0) {
 		return invalid("bake 缺少上传、manifest 或 module")
 	}
-	if in.Render != nil && (in.Render.ImageUploadID == "" || in.Render.SceneRevision < 1) {
-		return invalid("render 缺少截图上传或 scene_revision")
+	if in.Render != nil {
+		if in.Render.ImageUploadID == "" || in.Render.SceneRevision < 1 {
+			return invalid("render 缺少截图上传或 scene_revision")
+		}
+		if err := ValidateRenderCapability(in.Render.RenderCapability, false); err != nil {
+			return err
+		}
 	}
 	if in.Export != nil {
 		if in.Export.SceneRevision < 1 {
 			return invalid("export 缺少 scene_revision")
+		}
+		if err := ValidateRenderCapability(in.Export.RenderCapability, false); err != nil {
+			return err
 		}
 		return validateShots(in.Export.Shots)
 	}
@@ -426,7 +455,7 @@ func completeRender(ctx context.Context, tx store.TxAccountScope, job Job, out R
 	if staged.Kind != "image" {
 		return JobResult{}, invalid("截图必须是图片上传")
 	}
-	return JobResult{Render: &RenderResult{ImageUploadID: out.ImageUploadID, ContentRevisionID: staged.ContentRevisionID, SceneRevision: out.SceneRevision}}, nil
+	return JobResult{Render: &RenderResult{ImageUploadID: out.ImageUploadID, ContentRevisionID: staged.ContentRevisionID, SceneRevision: out.SceneRevision, RenderCapability: out.RenderCapability}}, nil
 }
 
 // completeExport places the exported images as the run, in a savepoint (E4):
@@ -491,6 +520,7 @@ func completeExport(ctx context.Context, tx store.TxAccountScope, job Job, out E
 	})
 	switch {
 	case err == nil:
+		placed.RenderCapability = out.RenderCapability
 		return JobResult{Export: &placed}, nil
 	case errors.Is(err, ErrUploadUnavailable):
 		return JobResult{}, err

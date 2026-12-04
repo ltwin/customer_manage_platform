@@ -1,11 +1,12 @@
 import { createStore } from 'zustand/vanilla'
+import { sameRenderCapability, type RenderCapability } from './render/capability.ts'
 
 // The open scene editor's scene and selection, for the assistant panel to
 // send as the run's scene_context. No three.js: the panel lives on the
 // canvas page.
 
 // names holds the selected objects that have one, for the panel to show.
-export type SceneContext = { documentID: string; selected: string[]; names?: Record<string, string> }
+export type SceneContext = { documentID: string; selected: string[]; names?: Record<string, string>; renderCapability?: RenderCapability }
 
 export const sceneContext = createStore<SceneContext | null>(() => null)
 
@@ -27,6 +28,7 @@ export function selectedNames(context: SceneContext): string[] {
 
 function same(a: SceneContext | null, b: SceneContext): boolean {
   if (!a || a.documentID !== b.documentID || a.selected.length !== b.selected.length) return false
+  if (!sameRenderCapability(a.renderCapability, b.renderCapability)) return false
   const names = selectedNames(b)
   return selectedNames(a).every((name, i) => a.selected[i] === b.selected[i] && name === names[i])
 }

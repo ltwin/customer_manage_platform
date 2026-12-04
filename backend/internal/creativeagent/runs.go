@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -294,6 +295,21 @@ func (s *Service) CreateRun(ctx context.Context, scope store.AccountScope, comma
 			input = createRun{}
 			if err := creativeops.Decode(raw, &input); err != nil {
 				return err
+			}
+			var top map[string]json.RawMessage
+			if json.Unmarshal(raw, &top) == nil {
+				for k, v := range top {
+					if !strings.EqualFold(k, "scene_context") {
+						continue
+					}
+					rc, err := creativescene.DecodeRenderCapabilityField(v, true)
+					if err != nil {
+						return err
+					}
+					if input.SceneContext != nil {
+						input.SceneContext.RenderCapability = rc
+					}
+				}
 			}
 			if input.ConversationID == "" ||
 				input.Instruction.SchemaVersion != instructionSchemaVersion || !input.SceneContext.valid() {

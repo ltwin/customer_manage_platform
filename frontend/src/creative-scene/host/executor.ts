@@ -6,6 +6,7 @@ import type { SceneModel } from '../models/cache.ts'
 import { codeGenerator } from '../models/generator.ts'
 import { DeviceLostError } from '../render/gpu.ts'
 import { TraceNotReady } from '../render/trace/base.ts'
+import type { RenderCapability } from '../render/capability.ts'
 import type { CompileInput } from '../sandbox/host.ts'
 import { isRecord, measureStage, type CompileError } from '../sandbox/protocol.ts'
 import { bake, uploadBake, type Baked, type BakeDeps, type BakeOutcome } from './bake.ts'
@@ -23,7 +24,7 @@ import type { Ticker } from './ticker.ts'
 // job goes back to the queue, at most three claims in all.
 
 /** A screenshot of the confirmed scene and the revision it shows, or why there is none. */
-export type Shot = { ok: true; image: Blob; revision: string } | { ok: false; message: string }
+export type Shot = { ok: true; image: Blob; revision: string; renderCapability?: RenderCapability } | { ok: false; message: string }
 
 export type ExecutorDeps = BakeDeps & {
   api: JobApi
@@ -155,7 +156,7 @@ export class SceneExecutor {
     if (shot === 'timeout') return this.fail(job, 'host_error', `截图超过 ${Math.round(renderTimeoutMs / 1000)} 秒没有完成`)
     if (!shot.ok) return this.fail(job, 'render_error', shot.message)
     measureStage('shot', started)
-    const { image, revision } = shot
+    const { image, revision, renderCapability } = shot
     const send = (): Promise<Sent> => uploadOne(this.deps, new File([image], 'view.jpg', { type: 'image/jpeg' }), hold.signal)
     const uploading = performance.now()
     const sent = await send()
@@ -165,7 +166,20 @@ export class SceneExecutor {
       return { state: 'lost' }
     }
     if (!sent.ok) return this.fail(job, 'host_error', `截图上传失败：${reason(sent.cause)}`)
-    return this.deliver(job, hold, '截图', sent.uploads, ([upload]) => ({ render: { image_upload_id: upload.id, scene_revision: revision } }), send)
+    return this.deliver(
+      job,
+      hold,
+      '截图',
+      sent.uploads,
+      ([upload]) => ({
+        render: {
+          image_upload_id: upload.id,
+          scene_revision: revision,
+          ...(renderCapability ? { render_capability: renderCapability } : {}),
+        },
+      }),
+      send,
+    )
   }
 
   private async exportShots(job: SceneJob, hold: Hold): Promise<JobOutcome> {
@@ -193,7 +207,7 @@ export class SceneExecutor {
     if (hold.lost() || rendered === 'stopped') return { state: 'lost' }
     if (rendered === 'timeout') return this.fail(job, 'host_error', `导出超过 ${exportTimeoutMs / 60_000} 分钟没有完成`)
     if (!rendered.ok) return this.fail(job, rendered.hostError ? 'host_error' : 'render_error', rendered.message)
-    const { images, revision, effectiveTransparentBackground } = rendered
+    const { images, revision, effectiveTransparentBackground, renderCapability } = rendered
     const send = () => uploadShots(
       (file, declared, signal) => this.deps.uploadExport(file, declared, { canvas_id, scene_node_id }, signal),
       images,
@@ -215,7 +229,12 @@ export class SceneExecutor {
       '导出图',
       sent.uploads,
       (uploads) => ({
-        export: { scene_revision: revision, effective_transparent_background: effectiveTransparentBackground, shots: shotsOf(images, uploads) },
+        export: {
+          scene_revision: revision,
+          effective_transparent_background: effectiveTransparentBackground,
+          shots: shotsOf(images, uploads),
+          ...(renderCapability ? { render_capability: renderCapability } : {}),
+        },
       }),
       send,
     )

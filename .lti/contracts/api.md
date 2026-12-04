@@ -926,38 +926,86 @@ Content-Type: application/json
 
 ### 用途与调用
 - **用途**：渲染端提交任务结果（成功或失败）。服务端在同一事务里落结果、改终态并登记助手任务收尾条件。
-- **调用**：`POST /api/v1/creative/scene-jobs/{job_id}/complete`，`Idempotency-Key` 必填，外层为公共约定。
+- **调用**：`POST /api/v1/creative/scene-jobs/{job_id}/complete`，`Idempotency-Key` 必填（须与 `operation_id` 一致），外层为公共约定。
 - **权限**：任务属于当前账号，`claim_token` 匹配，且租约未过期。
 
 ### 请求
 `payload`：
 
-| 字段 | 类型 | 必传 | 说明 |
-|---|---|---|---|
-| `claim_token` | string | 是 | — |
-| `outcome` | `"succeeded"` \| `"failed"` | 是 | — |
-| `error` | `{code, message}` | 失败时 | `code` 取值：`compile_error`、`compile_timeout`、`limit_exceeded`、`render_error`、`host_error`（宿主侧失败：媒体校验失败、WebGL 上下文丢失、代码加载失败等）；`message` ≤ 4000 字符，会原样交给助手 |
-| `bake` | object | `kind=bake_model` 且成功时 | 同现行契约（`{glb_upload_id, thumbnail_upload_id, manifest, module, faces}`） |
-| `render` | object | `kind=render_view` 且成功时 | `{image_upload_id, scene_revision}`：暂存图片（JPEG，长边 1024），以及渲染端实际渲染的场景修订（不得大于当前修订） |
-| `export` | object | `kind=export_shots` 且成功时 | `{scene_revision, shots, effective_transparent_background?}`：实际渲染修订、图片清单和实际背景模式。`shots` 的结构与 `api: 导出分镜` 相同，必须正好覆盖任务 `request` 的分镜（`marker_ids`）或摄像机（`camera_object_ids`）及导出方式；按摄像机导出时，每项 `shots[].frame`（省略按 `0`）必须与任务 `request.frame`（省略按 `0`）完全一致，按分镜导出时不得携带 `frame`。服务端在保存点内按 `api: 导出分镜` 的规则放置节点（位置、标题、`based_on`），放到任务 `request` 的画布和场景节点旁，写入者记为助手的 `run_id` |
+| 字段 | 类型 | 必传 | 可为 null | 说明 |
+|---|---|---|---|---|
+| `claim_token` | string | 是 | 否 | — |
+| `outcome` | `"succeeded"` \| `"failed"` | 是 | 否 | — |
+| `error` | `{code, message}` | 失败时 | 否 | `code` 取值：`compile_error`、`compile_timeout`、`limit_exceeded`、`render_error`、`host_error`（宿主侧失败：媒体校验失败、WebGL 上下文丢失、代码加载失败、离屏贴图超限等）；`message` ≤ 4000 字符，会原样交给助手 |
+| `bake` | object | `kind=bake_model` 且成功时 | 否 | 同现行契约（`{glb_upload_id, thumbnail_upload_id, manifest, module, faces}`） |
+| `render` | object | `kind=render_view` 且成功时 | 否 | `{image_upload_id, scene_revision, render_capability?}`：暂存图片（JPEG，长边 1024），渲染端实际渲染的场景修订（不得大于当前修订），以及可选的 `render_capability`（`CreativeSceneRenderCapability`，见 `api: 助手指令中的场景引用`；已完成任务禁止 `world_trace.state = "preparing"`，显式 `null`、大小写变体键或非法值返回 `400 validation_failed`） |
+| `export` | object | `kind=export_shots` 且成功时 | 否 | `{scene_revision, shots, effective_transparent_background?, render_capability?}`：实际渲染修订、图片清单、实际背景模式和可选的 `render_capability`（`CreativeSceneRenderCapability`，同 `render` 禁止 `preparing`；多镜导出汇总实际成功绘制的 `lit + realtime_gi` 目标中最严重的降级档位）。`shots` 的结构与 `api: 导出分镜` 相同，必须正好覆盖任务 `request` 的分镜（`marker_ids`）或摄像机（`camera_object_ids`）及导出方式；按摄像机导出时，每项 `shots[].frame`（省略按 `0`）必须与任务 `request.frame`（省略按 `0`）完全一致，按分镜导出时不得携带 `frame`。服务端在保存点内按 `api: 导出分镜` 的规则放置节点（位置、标题、`based_on`），放到任务 `request` 的画布和场景节点旁，写入者记为助手的 `run_id` |
 
 ### 成功响应
-200：`{job_id, state, result}`，`result` 结构见 `data: 场景客户端任务`。`state` 为 `succeeded` 或 `failed`，`conflict` / `invalid_result` 分类同现行契约。
+200：`{job_id, state, result}`，`result` 为按任务类型平铺的结果 JSON（见 `data: 场景客户端任务`）。`state` 为 `succeeded` 或 `failed`，`conflict` / `invalid_result` 分类同现行契约。
 
 ### 失败响应
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |
 |---|---|---|---|
-| 400 | `validation_failed` | 请求外形不对：缺少与 kind 对应的结果字段、错误码非法、`export.shots` 与任务请求的分镜/摄像机、导出方式或按摄像机导出时的 `frame`（含缺省 0）不一致，或显式 `null` 非法字段。任务不变 | 修正 |
+| 400 | `validation_failed` | 请求外形不对：缺少与 kind 对应的结果字段、错误码非法、`export.shots` 与任务请求的分镜/摄像机、导出方式或按摄像机导出时的 `frame`（含缺省 0）不一致，或 `render_capability` 含未知字段、大小写变体键、非法枚举、越界值、`world_trace.state = "preparing"` 或显式 `null`。任务不变 | 修正 |
 | 404 | `not_found` | 任务不存在或不属于当前账号 | 放弃 |
 | 409 | `creative_state_conflict` | 任务已不是 `claimed`、令牌不匹配或租约已失效；或前台关联运行复查不通过（运行已结束，任务已取消） | 丢弃产物；任务会被重新认领、已过期或已取消 |
 | 409 | `creative_upload_unavailable` | 暂存上传不存在、已过期或已被消费 | 租约仍有效时重新上传，用新的 operation id 重试 |
 | 409 | `idempotency_conflict` | 公共约定 | — |
 
+### 调用示例
+```http
+POST /api/v1/creative/scene-jobs/csjob_1/complete
+Content-Type: application/json
+Idempotency-Key: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+```
+```json
+{
+  "operation_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "client_created_at": "2026-12-04T10:01:00Z",
+  "payload": {
+    "claim_token": "tok_abc",
+    "outcome": "succeeded",
+    "render": {
+      "image_upload_id": "ccup_1",
+      "scene_revision": "12",
+      "render_capability": {
+        "backend": "webgpu",
+        "max_texture_size": 8192,
+        "world_trace": {"state": "ready_proxy"}
+      }
+    }
+  }
+}
+```
+成功响应示例（`result` 平铺对应分支）：
+```json
+{
+  "job_id": "csjob_1",
+  "state": "succeeded",
+  "result": {
+    "image_upload_id": "ccup_1",
+    "content_revision_id": "ccrv_1",
+    "scene_revision": "12",
+    "render_capability": {
+      "backend": "webgpu",
+      "max_texture_size": 8192,
+      "world_trace": {"state": "ready_proxy"}
+    }
+  }
+}
+```
+失败示例（完成态误传 `preparing`）：
+```json
+{"error": {"code": "validation_failed", "message": "已完成的渲染任务不能上报 preparing 状态"}}
+```
+
 ### 交互规则
-- **背景模式校验、原子性与幂等**：沿用现行契约。按摄像机导出时的帧号核对同样在消费暂存图和创建节点前执行，拒绝时任务不变且不消费上传。
+- **背景模式校验、原子性与幂等**：沿用现行契约。按摄像机导出时的帧号核对与 `render_capability` 严格校验均在消费暂存图、创建节点与更新任务状态前执行，拒绝时任务不变且不消费上传。按公共幂等约定，重复 `operation_id` 先执行幂等回执判重（同载权重放、异载荷 `409`）。
 
 ### 兼容与变更
 - 按摄像机导出的 `export.shots[].frame` 省略按 `0` 核对，与旧任务无 `frame` 字段保持兼容；若任务指定了非零 `frame` 而回报缺省或帧号不符，或任务未指定 `frame` 而回报非零帧，均返回 `400 validation_failed`。
+- `render.render_capability` 与 `export.render_capability` 为向后兼容可选字段：旧渲染端省略时照常完成任务。发布时须后端先于前端上线；回滚时须先回滚前端并待新页面在途任务退出后再回滚后端，防止旧后端 `DisallowUnknownFields` 400 被渲染执行器转为 `failed/host_error`。
 
 ## 列出场景客户端任务
 
@@ -2315,11 +2363,11 @@ Content-Type: application/json
 | `include_code` | string[]，可选（≤ 3） | 附对应模型修订的代码 |
 
 - 返回 `timeline.shots[]`（每项含 `id`、`name`、`frame`、`camera_object_id`、`camera_name`）与可选 `timeline.range`，作为助手定位分镜坐标的索引。
-- 顶层 `animation` 返回场景级关键帧通道（有通道时返回）；物件详情（未裁剪时）返回 `animated` 通道路径列表及 `animation` 实际关键帧数据。当结果超过工具返回字节预算时，优先保留目标帧求值结果与 `animated` 路径清单，按序裁剪 `code` → `objects[].animation` → 顶层 `animation` → 物件细节 → 尾部物件，并附明确截断说明（建议通过 `object_ids` 缩小范围，若单物件或顶层关键帧仍超预算则改用 `read_scene(frame=...)` 按需读目标帧求值）。传入已移除的 `shot` 参数或显式 `"frame": null` 返回 `creative_tool_refused`。
+- 顶层 `animation` 返回场景级关键帧通道（有通道时返回）；物件详情（未退为 `brief` 且未被字节预算裁去时）返回 `animated` 通道路径列表及 `animation` 实际关键帧数据；对 `kind = "volume"` 的物件，实际返回的非 `brief` 物件详情（基础读取、按 `object_ids` 读取与带 `frame` 求值读取）返回完整 `volume` 参数（`shape`、`scatter_color`、`scatter_density`、`anisotropy`、`absorption_color`、`absorption_density`、`edge_falloff`、`cast_shadow`），`brief` 模式与非体积物件不含 `volume`。当结果超过工具返回字节预算时，优先保留目标帧求值结果与 `animated` 路径清单，按序裁剪 `code` → `objects[].animation` → 顶层 `animation` → 物件细节 → 尾部物件，并附明确截断说明（建议通过 `object_ids` 缩小范围，若单物件或顶层关键帧仍超预算则改用 `read_scene(frame=...)` 按需读目标帧求值）。传入已移除的 `shot` 参数或显式 `"frame": null` 返回 `creative_tool_refused`。
 
 ### `edit_scene@1`（BREAKING）
 
-已获场景权限的调用者通过既有的场景文档 ID 和读取基线提交原子批次。普通写入需要 `based_on_revision`。单独撤回按现有撤回规则执行。已提交的同一步骤恢复时先按既有操作回执重放，不因升级后新参数校验把历史已成功步骤错判失败。
+已获场景权限的调用者通过既有的场景文档 ID 和读取基线提交原子批次。普通写入需要 `based_on_revision`。单独撤回按现有撤回规则执行。已提交的同一步骤恢复时先按既有操作回执重放，不因升级后新参数校验把历史已成功步骤错判失败。工具说明仅保留硬参数契约、枚举、取值范围、互斥/缺省规则与内置目录（不嵌入内置 `load_skill` 引导，保持外部 MCP 复用洁净），场景级选型决策与经验数值指南由内置基础 3D Skill（`scene-fundamentals`）按需提供。
 
 | 字段 | 可省略与含义 |
 |---|---|
@@ -2334,17 +2382,22 @@ Content-Type: application/json
 | `look_at`、`yaw_deg`、`transform.rotation` | 三者至多给一个。目标点是世界坐标，水平旋转是局部 Y 轴的角度 |
 | `added_object_ids` / `added_shots` | 分别按输入顺序返回本次新增的物件 ID 与分镜 ID |
 
-不传 `frame` 时可直接写全局结构、基础值（对已有通道的属性须同项 `animation.clear`，否则报错提示改用 `frame` / `animation` 或先清除通道）或经 `animation` 写任意多帧曲线。传入已移除的 `shot` / `only_in_shot` / `copy_from`、显式 `null`、缺失或互斥参数返回 `creative_tool_refused`，整批回滚。修订冲突和回执重放沿用既有语义。
+不传 `frame` 时可直接写全局结构、基础值（对已有通道的属性须同项 `animation.clear`，否则报错提示改用 `frame` / `animation` 或先清除通道）或经 `animation` 写任意多帧曲线。传入已移除的 `shot` / `only_in_shot` / `copy_from`、显式 `null`、缺失或互斥参数返回 `creative_tool_refused`，整批回滚。修订冲突和回执重放沿用既有语义；冲突响应 `conflicts[].current` 复用 `ObjectView`，对 `kind = "volume"` 物件同步返回完整 `volume`。
 
 ### `write_model@1`
 
 目标保持 `add` 或 `replace` 二选一。新任务给非空 `code` 或可复用的 `base_content_revision_id`。冲突重试给 `retry_job_id`，与前两种来源及 `params` 互斥。参数错误在入队前返回具体提示。
 
+### `render_view@1`
+
+入参沿用 `data: 场景客户端任务` 的 `render_view` 请求结构。成功结果除既有 `image_revision_id`、`content_revision_id`、`scene_revision`、`width`、`height`、`exposure?` 外，当渲染端在完成回执中上报了渲染能力时，经前台等待与后台收尾器统一透传可选 `render_capability`（`CreativeSceneRenderCapability`）。
+
 ### `export_shots@1`
 
-除既有的 `document_id`、`shots`（`marker_ids`）、`camera_object_ids`、`passes`、`transparent_background` 外，新增可选整数参数 `frame`（`0…100000`，默认 `0`，显式 `null` 返回拒绝）：
+除既有的 `document_id`、`shots`（`marker_ids`）、`camera_object_ids`、`passes`、`transparent_background` 外，支持可选整数参数 `frame`（`0…100000`，默认 `0`，显式 `null` 返回拒绝）：
 - `frame` 仅用于按摄像机导出（传 `camera_object_ids`，或场景无分镜且同时省略 `shots` 与 `camera_object_ids` 时）；凡解析后为按分镜导出（显式传 `shots`，或场景已有分镜且同时省略 `shots` 与 `camera_object_ids`）时携带 `frame`（含 `0`）均返回 `creative_tool_refused`。
 - `transparent_background` 语义不变：显式传入 `true` / `false` 时覆盖本次 `clay`/`lit` 导出背景模式并写入 `based_on.transparent_background`；省略时跟随导出时刻的场景开关。
+- 成功结果除既有 `status`、`scene_revision`、`change_id`、`nodes` 外，当渲染端在完成回执中上报了渲染能力时，经前台等待与后台收尾器统一透传可选 `render_capability`（`CreativeSceneRenderCapability`）。
 
 ## 读取内置模型文件
 
@@ -2685,26 +2738,40 @@ Content-Type: application/json
 ## 助手指令中的场景引用
 
 ### 用途与调用
-- **用途**：摄影师在助手消息里按位置引用 3D 场景，也可以引用场景里的部分物件。服务端在创建运行时校验这些引用，把场景标题和物件名冻结成消息快照，并据此告诉助手每处引用指的是什么。
+- **用途**：摄影师在助手消息里按位置引用 3D 场景，也可以引用场景里的部分物件；同时在 3D 场景编辑视图内发起对话时经 `scene_context` 告知当前正在编辑的场景及提交时刻的视口渲染能力。服务端在创建运行时校验这些引用与渲染能力字段，把场景标题、物件名与服务端映射后的视口渲染环境摘要冻结成消息与运行输入快照，并据此告诉助手每处引用与当前视口环境。
 - **消费者**：创意空间助手面板（`AgentPanel`）。外部助手（MCP）不使用。
-- **调用**：`POST /api/v1/creative/conversations/{id}/runs`。请求体是创意写操作的通用信封 `{operation_id, client_created_at, payload}`，`payload` 为 `CreativeAgentRunPayload`。本节只说明 `payload.instruction.instruction_segments[]` 中新增的 `scene_ref` 片段，以及 `scene_context` 的变化。
+- **调用**：`POST /api/v1/creative/conversations/{id}/runs`，`Idempotency-Key` 必填（须与 `operation_id` 一致）。请求体是创意写操作的通用信封 `{operation_id, client_created_at, payload}`，`payload` 为 `CreativeAgentRunPayload`。本节说明 `payload.instruction.instruction_segments[]` 中的 `scene_ref` 片段，以及 `scene_context` 的完整结构。
 - **权限**：已登录，账号具备创意空间能力；会话属于当前账号；账号当前有效的外发同意必须覆盖 `canvas_metadata`，沿用「建运行与重试的外发准入」。引用的场景必须属于当前账号。
 
 ### 请求：`scene_ref` 片段
-| 字段 | 类型 | 必传 | 说明 |
-|---|---|---|---|
-| `type` | string | 是 | 固定为 `"scene_ref"` |
-| `document_id` | string | 是 | 场景文档 ID（`type_key = scene`）。不能为空 |
-| `object_ids` | string[] | 否 | 引用的物件 ID，1…50 个，不能为空串，不能重复。上限按单个片段计算，同一场景的多个片段各自计。省略表示引用整个场景；传 `null` 或空数组算格式错误 |
+| 字段 | 类型 | 必传 | 可为 null | 说明 |
+|---|---|---|---|---|
+| `type` | string | 是 | 否 | 固定为 `"scene_ref"` |
+| `document_id` | string | 是 | 否 | 场景文档 ID（`type_key = scene`）。不能为空 |
+| `object_ids` | string[] | 否 | 否 | 引用的物件 ID，1…50 个，不能为空串，不能重复。上限按单个片段计算，同一场景的多个片段各自计。省略表示引用整个场景；传 `null` 或空数组算格式错误 |
 
 - `scene_ref` 不能带 `text`、`skill_id`、`skill_version_id`、`content_revision_id`、`command`；其他类型的片段不能带 `document_id`、`object_ids`。显式空值也算传入字段。
 - 片段按出现位置组成一条消息。同一个场景可以出现多次，每次是一个独立的引用。一次提交里不同的 `document_id` 最多 5 个。
 - 不同提交之间不去重，也不合并。
 
-### 请求：`scene_context`（变更）
-- `selected_object_ids` 标为 **deprecated**：仍然必传、仍然接受，最多 50 个。新前端固定传 `[]`，选中的物件改由 `scene_ref` 表达。
-- 传入非空的 `selected_object_ids` 时，服务端按原规则处理：在消息末尾追加 `scene_selection` 块，运行输入里写明选中了哪些物件。
-- `document_id` 的含义不变：表示「正在编辑的场景」，不计入 5 个场景的上限。
+### 请求：`scene_context`（扩展）
+| 字段 | 类型 | 必传 | 可为 null | 说明与约束 |
+|---|---|---|---|---|
+| `document_id` | string | 是 | 否 | 「正在编辑的场景」文档 ID，不计入 5 个场景的上限 |
+| `selected_object_ids` | string[] | 是（deprecated） | 否 | 最多 50 个。新前端固定传 `[]`，选中的物件改由 `scene_ref` 表达；传入非空时服务端按原规则在消息末尾追加 `scene_selection` 块并在运行输入里写明选中了哪些物件 |
+| `render_capability` | `CreativeSceneRenderCapability` | 否 | 否 | 新增可选字段：提交时刻当前 3D 编辑器视口的渲染能力快照；省略表示未知/未上报（旧前端兼容）。显式传 `null`、使用大小写变体键或含未知字段返回 `400 validation_failed` |
+
+共享结构 `CreativeSceneRenderCapability`（同时用于 `scene_context.render_capability` 与 `api: 完成场景客户端任务` 的 `render` / `export` 载荷，`additionalProperties: false`，键名精确区分大小写）：
+
+| 字段 | 类型 | 必传 | 可为 null | 约束与说明 |
+|---|---|---|---|---|
+| `backend` | `"webgpu"` \| `"compatibility"` | 是 | 否 | 客户端当前渲染后端（WebGPU 正常模式，或 WebGL2 / WebGPU 兼容模式） |
+| `max_texture_size` | integer | 否 | 否 | `1…65536`（px），设备最大 2D 纹理边长；省略表示未知；显式 `null` 拒绝 |
+| `world_trace` | object | 否 | 否 | 实时 GI 世界空间层状态；工作台、非有效实时 GI 视图或未初始化时可省略；显式 `null` 拒绝 |
+| `world_trace.state` | enum | 是（有 `world_trace` 时） | 否 | 取值：`"ready_full"`（屏幕外反射使用原始几何，探针使用代理）、`"ready_proxy"`（屏幕外反射也使用简化几何代理）、`"preparing"`（底座构建或探针预热中；仅 `scene_context` 视口快照允许，任务完成态禁止）、`"off_compatibility"`、`"off_device"`、`"off_disabled"`、`"too_large"`、`"failed"` |
+| `world_trace.maps_over` | integer | 否 | 否 | `1…10000`，超出纹理数组层数或显存预算的贴图数量；仅当 `world_trace.state` 为 `"ready_full"` 或 `"ready_proxy"` 时允许传入（离屏渲染遇超限会按既有策略报错，故主要出现在视口诊断中），其他状态传入或显式 `null` 返回 `400 validation_failed` |
+
+- 服务端仅依据白名单枚举与整数生成固定的中文视口环境摘要并冻结进运行输入，不拼接任何客户端自由文本。
 
 ### 成功响应
 202，响应体与原来相同。消息体中，每个 `scene_ref` 片段在原位置变成一个 `scene_ref` 消息块：
@@ -2720,30 +2787,32 @@ Content-Type: application/json
 | `scene.objects[].name` | string | 是 | 否 | 发送时的物件名，没有名称为空字符串；`missing` 为 true 时也为空字符串 |
 | `scene.objects[].missing` | boolean | 否 | 否 | 为 true 表示发送时这个物件已经不在场景里；省略即 false |
 
-- 运行的冻结输入里，每个 `scene_ref` 会在原位置写入一行说明，告诉助手引用了哪个场景、哪些物件。已删除的物件只给出物件 ID 和「已不在场景里」，因为服务端只读当前场景，拿不到它的原名。之后重试，使用的是同一份冻结输入。
+- 运行的冻结输入里，每个 `scene_ref` 会在原位置写入一行说明，告诉助手引用了哪个场景、哪些物件。已删除的物件只给出物件 ID 和「已不在场景里」，因为服务端只读当前场景，拿不到它的原名。若请求带有 `scene_context.render_capability`，冻结的编辑器上下文附带服务端生成的固定中文视口渲染环境摘要（明确为当前视口状态）。之后重试，使用的是同一份冻结输入。
 - 本轮输入预算按补齐后的引用说明计算，包括名称、ID、已删除提示和每条消息的开销。
 - 被引用的场景也会加入「自上次写入后的变化」摘要的候选。同一提交里，引用和当前编辑场景的说明及变化摘要以同一版本为准。
 
 ### 失败响应
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |
 |---|---|---|---|
-| 400 | `validation_failed` | `scene_ref` 缺少 `document_id`；`object_ids` 是 `null` 或空数组、含空串、有重复或超过 50 个；带了其他类型片段的字段；其他类型的片段带了 `document_id` / `object_ids` | 视为客户端缺陷，草稿保留 |
+| 400 | `validation_failed` | `scene_ref` 缺少 `document_id`、`object_ids` 是 `null`/空数组/含空串/重复/超 50 个、带了其他类型片段字段、其他类型片段带了 `document_id`/`object_ids`；或 `scene_context.render_capability` 含未知字段、大小写变体键、非法枚举、越界 `max_texture_size`/`maps_over`、在非 `ready_*` 状态传 `maps_over` 或显式 `null` | 视为客户端缺陷，草稿保留 |
 | 413 | `creative_context_limit` | 一次提交中不同的场景超过 5 个；或者补齐标题、物件名和引用说明后，整条消息超过消息长度上限（32 KiB，与现有的消息体上限相同） | 提示「一条消息最多引用 5 个场景」，或提示消息过长 |
 | 404 | `not_found` | 场景不存在、属于其他账号、不是场景类型，或已进入回收站 | 提示「引用的场景已不可用，请重新选择」，草稿保留 |
 | 403 | `creative_egress_required` | 缺少有效的外发同意，或其范围不含 `canvas_metadata` | 走现有的外发授权流程 |
 | 409 | `creative_egress_revoked` | 账号撤回了外发同意 | 重新同意发送前说明 |
+| 409 | `idempotency_conflict` | 公共约定：同一 `operation_id` 提交了不同载荷 | — |
 
-以上失败都不会创建运行、不占用槽位、不写入消息。用同一个 `operation_id` 重放时，返回第一次的回执。
+以上新操作的校验失败都不会创建运行、不占用槽位、不写入消息。按公共幂等约定，用同一个 `operation_id` 重放时先判重：同载荷返回第一次的回执，异载荷返回 `409 idempotency_conflict`。
 
 ### 调用示例
 ```http
 POST /api/v1/creative/conversations/ccnv_1/runs
 Content-Type: application/json
+Idempotency-Key: 6d2f0b8e-5c3a-4f1e-9b7d-2a1c0e9f8b7a
 ```
 ```json
 {
   "operation_id": "6d2f0b8e-5c3a-4f1e-9b7d-2a1c0e9f8b7a",
-  "client_created_at": "2026-11-09T10:00:00Z",
+  "client_created_at": "2026-12-04T10:00:00Z",
   "payload": {
     "model_key": "gpt-6.1-sol",
     "instruction": {
@@ -2751,29 +2820,35 @@ Content-Type: application/json
       "instruction_segments": [
         {"type": "text", "text": "把"},
         {"type": "scene_ref", "document_id": "cwdoc_living", "object_ids": ["sobj_lamp", "sobj_key"]},
-        {"type": "text", "text": "改成金属，"},
-        {"type": "scene_ref", "document_id": "cwdoc_living", "object_ids": ["sobj_sofa", "sobj_table"]},
-        {"type": "text", "text": "改成胡桃木"}
+        {"type": "text", "text": "改成金属并按 8K 实时 GI 导出"}
       ]
     },
-    "scene_context": {"document_id": "cwdoc_living", "selected_object_ids": []}
+    "scene_context": {
+      "document_id": "cwdoc_living",
+      "selected_object_ids": [],
+      "render_capability": {
+        "backend": "compatibility",
+        "max_texture_size": 4096,
+        "world_trace": {"state": "off_compatibility"}
+      }
+    }
   }
 }
 ```
-消息体中对应的块（摘录，`sobj_table` 在发送前已被删除）：
+消息体中对应的块（摘录，`sobj_key` 在发送前已被删除）：
 ```json
 {"type": "scene_ref", "scene": {"document_id": "cwdoc_living", "title": "客厅", "revision": 12,
-  "objects": [{"id": "sobj_sofa", "name": "沙发"}, {"id": "sobj_table", "name": "", "missing": true}]}}
+  "objects": [{"id": "sobj_lamp", "name": "落地灯"}, {"id": "sobj_key", "name": "", "missing": true}]}}
 ```
-失败示例：
+失败示例（非法 `render_capability` 枚举）：
 ```json
-{"error": {"code": "not_found", "message": "文档不存在"}}
+{"error": {"code": "validation_failed", "message": "参数不合法"}}
 ```
 
 ### 兼容与变更
-- 场景引用的字段扩展：片段和块的 `type` 枚举新增 `scene_ref`；`CreativeAgentMessageScene` 新增可选的 `revision` 和 `objects[].missing`，`objects.minItems` 从 1 放宽到 0（只有 `scene_ref` 块可能为空）。
-- 旧前端：遇到 `scene_ref` 块会按未知块显示成通用引用 chip，不会崩溃；它提交的非空 `selected_object_ids` 照常处理。
-- 前后端同一版本上线。弃用的 `selected_object_ids` 等旧页面自然淘汰后另开 change 删除。
+- 场景引用的字段扩展：片段和块的 `type` 枚举支持 `scene_ref`；`CreativeAgentMessageScene` 含可选 `revision` 和 `objects[].missing`，`objects.minItems` 为 0（只有 `scene_ref` 块可能为空）；`scene_context` 新增可选 `render_capability`（`CreativeSceneRenderCapability`）。
+- 旧前端：遇到 `scene_ref` 块会按未知块显示成通用引用 chip，不会崩溃；它提交的非空 `selected_object_ids` 或省略 `render_capability` 均照常处理。
+- 发布与回滚顺序：后端须先于前端上线（因旧后端启用 `DisallowUnknownFields`）；回滚时前端须先于后端回滚。弃用的 `selected_object_ids` 等旧页面自然淘汰后另开 change 删除。
 
 ## 助手创建与修改角色卡
 

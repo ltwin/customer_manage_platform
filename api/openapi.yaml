@@ -9984,6 +9984,8 @@ components:
                 已弃用：选中的物件改由指令里的 scene_ref 表达，新页面固定传空数组。
                 非空时仍按原规则在消息末尾追加 scene_selection 块。
               items: {type: string}
+            render_capability:
+              $ref: '#/components/schemas/CreativeSceneRenderCapability'
     CreateCreativeAgentRunRequest:
       type: object
       additionalProperties: false
@@ -17525,6 +17527,42 @@ components:
       required: [lease_until]
       properties:
         lease_until: {type: string, format: date-time}
+    CreativeSceneRenderCapability:
+      type: object
+      additionalProperties: false
+      required: [backend]
+      description: >-
+        客户端渲染能力与实时 GI 世界空间层运行态快照（封闭白名单，用于 3D 编辑器 scene_context 事前感知与 render_view/export_shots 完成回执事后核实）。
+        已完成的场景任务回执禁止 world_trace.state=preparing。
+      properties:
+        backend:
+          type: string
+          enum: [webgpu, compatibility]
+        max_texture_size:
+          type: integer
+          minimum: 1
+          maximum: 65536
+        world_trace:
+          type: object
+          additionalProperties: false
+          required: [state]
+          properties:
+            state:
+              type: string
+              enum:
+              - ready_full
+              - ready_proxy
+              - preparing
+              - off_compatibility
+              - off_device
+              - off_disabled
+              - too_large
+              - failed
+            maps_over:
+              type: integer
+              minimum: 1
+              maximum: 10000
+              description: 超出纹理数组层数或显存预算的贴图数量；仅当 state 为 ready_full 或 ready_proxy 时允许传入。
     CreativeSceneJobCompletePayload:
       type: object
       additionalProperties: false
@@ -17568,6 +17606,8 @@ components:
           properties:
             image_upload_id: {type: string}
             scene_revision: {$ref: '#/components/schemas/CreativeRevision'}
+            render_capability:
+              $ref: '#/components/schemas/CreativeSceneRenderCapability'
         export:
           type: object
           additionalProperties: false
@@ -17582,6 +17622,8 @@ components:
             effective_transparent_background:
               type: boolean
               description: 渲染端实际给白模、材质光照使用的背景模式；仅线稿的有效值为 false，可省略。
+            render_capability:
+              $ref: '#/components/schemas/CreativeSceneRenderCapability'
     CreativeSceneJobCompleteRequest:
       type: object
       additionalProperties: false
@@ -17602,7 +17644,7 @@ components:
         result:
           type: object
           additionalProperties: true
-          description: 见契约 data:场景客户端任务 的 result；export_shots 成功时同 CreativeSceneExportResult
+          description: 见契约 data:场景客户端任务 的 result；export_shots 成功时包含 CreativeSceneExportResult 字段并可附带可选 render_capability（CreativeSceneRenderCapability）
     CreativeScenePass:
       type: string
       enum: [clay, line, lit]

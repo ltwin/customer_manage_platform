@@ -629,3 +629,130 @@ func TestTheAssistantExportsCameraAtNonZeroFrame(t *testing.T) {
 		t.Fatalf("export_source frame = %v, want 25", foundFrame)
 	}
 }
+
+func TestRenderViewAndExportShotsForwardRenderCapability(t *testing.T) {
+	f, c, consent, doc := visualScene(t, true)
+	f.placeOnCanvas(doc)
+	cam := "sobj_CAM000000000000000021"
+
+	completeWithCap := func(rc map[string]any) {
+		t.Helper()
+		claimed, err := creativescene.Claim(t.Context(), f.alice, creativescene.ClaimInput{EditorSessionID: "tab_0123456789abcdef"})
+		if err != nil || claimed == nil {
+			t.Fatalf("claim %+v %v", claimed, err)
+		}
+		var rev int64
+		if err := f.db.QueryRow(`SELECT revision FROM creative_documents WHERE id=$1`, claimed.DocumentID).Scan(&rev); err != nil {
+			t.Fatal(err)
+		}
+		in := map[string]any{"job_id": claimed.ID, "claim_token": claimed.ClaimToken, "outcome": "succeeded"}
+		if claimed.Kind == string(creativescene.KindRenderView) {
+			in["render"] = map[string]any{
+				"image_upload_id":   f.stageUpload("image"),
+				"scene_revision":    strconv.FormatInt(rev, 10),
+				"render_capability": rc,
+			}
+		} else {
+			in["export"] = map[string]any{
+				"scene_revision": strconv.FormatInt(rev, 10),
+				"shots": []any{map[string]any{
+					"camera_object_id": cam,
+					"images":           []any{map[string]any{"pass": "lit", "upload_id": f.stageUpload("image")}},
+				}},
+				"render_capability": rc,
+			}
+		}
+		if _, err := creativescene.Complete(t.Context(), f.alice, command(t, in)); err != nil {
+			t.Fatalf("complete %s: %v", claimed.Kind, err)
+		}
+	}
+
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, sceneCall("a", editSceneTool, map[string]any{
+				"document_id": doc, "based_on_revision": 1,
+				"operations": []any{
+					map[string]any{"op": "set_render", "render": map[string]any{"engine": "realtime_gi"}},
+					map[string]any{"op": "add_objects", "objects": []any{
+						map[string]any{"id": cam, "kind": "camera", "name": "主机位", "parent_id": nil, "order": 1, "visible": true, "locked": false,
+							"transform": map[string]any{"position": []float64{0, 1.5, 5}}, "look_at": []float64{0, 1, 0}, "camera": map[string]any{}},
+					}},
+				},
+			}))
+		},
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, sceneCall("b", renderViewTool, map[string]any{"document_id": doc, "camera_object_id": cam, "mode": "lit"}))
+		},
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, sceneCall("c", exportShotsTool, map[string]any{"document_id": doc, "camera_object_ids": []string{cam}, "passes": []string{"lit"}}))
+		},
+		func(r llmgateway.ProviderRequest) llmgateway.Result {
+			return scriptedResult(r, sceneCall("d", exportShotsTool, map[string]any{"document_id": doc, "camera_object_ids": []string{cam}, "passes": []string{"lit"}, "run_in_background": true}))
+		},
+	}}
+	f.vendor.script = s.answer
+
+	run, err := f.startRun(f.alice, c.ID, consent.ID, InstructionSegment{Type: "text", Text: "实时 GI 回看并前后台导出"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resume(run.ID); got.State != RunWaitingClient {
+		t.Fatalf("after render_view: %s %s", got.State, got.ErrorCode)
+	}
+	completeWithCap(map[string]any{
+		"backend":          "webgpu",
+		"max_texture_size": 8192,
+		"world_trace":      map[string]any{"state": "ready_proxy"},
+	})
+	if got := f.resume(run.ID); got.State != RunWaitingClient {
+		t.Fatalf("after fg export_shots: %s %s", got.State, got.ErrorCode)
+	}
+	renderResult := lastTool(s.request(3))
+	if rc, _ := renderResult["render_capability"].(map[string]any); rc == nil || rc["backend"] != "webgpu" || rc["world_trace"].(map[string]any)["state"] != "ready_proxy" {
+		t.Fatalf("render_view missing render_capability: %v", renderResult)
+	}
+
+	completeWithCap(map[string]any{
+		"backend":          "compatibility",
+		"max_texture_size": 4096,
+		"world_trace":      map[string]any{"state": "off_compatibility"},
+	})
+	if got := f.resume(run.ID); got.State != RunSucceeded {
+		t.Fatalf("after bg export_shots accept: %s %s", got.State, got.ErrorCode)
+	}
+	fgExportResult := lastTool(s.request(4))
+	if rc, _ := fgExportResult["render_capability"].(map[string]any); rc == nil || rc["backend"] != "compatibility" || rc["world_trace"].(map[string]any)["state"] != "off_compatibility" {
+		t.Fatalf("foreground export_shots missing render_capability: %v", fgExportResult)
+	}
+
+	// Complete the background export job and verify sceneTaskSource.settle reads
+	// the persisted render_capability from creative_scene_jobs.result.
+	completeWithCap(map[string]any{
+		"backend":          "webgpu",
+		"max_texture_size": 16384,
+		"world_trace":      map[string]any{"state": "too_large"},
+	})
+	var bgTask toolTask
+	if err := f.db.QueryRow(`SELECT `+toolTaskColumns+` FROM creative_agent_tool_tasks WHERE source_run_id=$1 AND mode='background'`, run.ID).
+		Scan(&bgTask.ID, &bgTask.ConversationID, &bgTask.CanvasID, &bgTask.SourceRunID, &bgTask.ToolStepID, &bgTask.ToolKey, &bgTask.SourceID, &bgTask.Mode, &bgTask.State, &bgTask.Revision); err != nil {
+		t.Fatalf("load background task: %v", err)
+	}
+	var outcome toolTaskOutcome
+	if err := f.alice.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
+		var err error
+		outcome, err = (sceneTaskSource{}).settle(t.Context(), tx, bgTask)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.Done || outcome.Failed {
+		t.Fatalf("background settle failed: %+v", outcome)
+	}
+	var bgResult map[string]any
+	if err := json.Unmarshal([]byte(outcome.Result), &bgResult); err != nil {
+		t.Fatal(err)
+	}
+	if rc, _ := bgResult["render_capability"].(map[string]any); rc == nil || rc["backend"] != "webgpu" || rc["world_trace"].(map[string]any)["state"] != "too_large" {
+		t.Fatalf("background settle result missing render_capability: %v", bgResult)
+	}
+}

@@ -4,6 +4,7 @@ import type { Generated, Upload, UploadProgress } from '../../creative-canvas/ed
 import type { EvaluatedScene, SceneDocument } from '../api.ts'
 import { DeviceLostError, ShotTimeout } from '../render/gpu.ts'
 import { TraceNotReady } from '../render/trace/base.ts'
+import { mergeWorldTrace, type RenderCapability, type WorldTraceCapability } from '../render/capability.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
 import { cameraFraming, type Framing } from './framing.ts'
 import { drawnFrames, effectiveEngine, engineOf, estimateMs, extensionOf, imageTypeOf, longSideOf, lookBudgetMs, shotBudgetMs, softShadowsIn } from '../render/engines.ts'
@@ -37,7 +38,9 @@ export type ExportPlan = { cameraObjectIDs: readonly string[]; markerIDs?: reado
 /** marker: the shot it is of, in an export by shot; frame: evaluation frame for camera-mode export. */
 export type ShotImage = { camera: string; marker?: string; frame?: number; label?: string; pass: ExportPass; blob: Blob }
 /** hostError: the device cannot draw the chosen resolution; an assistant's job ends as host_error, not back in the queue. */
-export type RenderedShots = { ok: true; revision: string; effectiveTransparentBackground: boolean; images: ShotImage[] } | { ok: false; message: string; hostError?: true }
+export type RenderedShots =
+  | { ok: true; revision: string; effectiveTransparentBackground: boolean; images: ShotImage[]; renderCapability?: RenderCapability }
+  | { ok: false; message: string; hostError?: true }
 export type Progress = {
   stage: 'prepare' | 'render' | 'upload' | 'place'
   done: number
@@ -227,6 +230,11 @@ export async function renderShots(deps: RenderDeps, documentID: string, plan: Ex
     return { ok: false, message: `当前设备最大只能导出长边 ${shooter.maxTextureSize} px 的图，请选更低的输出分辨率`, hostError: true }
   }
   emit({ stage: 'prepare', done: 1, total: 1, fraction: 0.06, currentLabel: '渲染管线就绪' })
+  const initialCap = shooter.capability?.('clay')
+  let baseCapability: RenderCapability | undefined = initialCap
+    ? { backend: initialCap.backend, ...(initialCap.max_texture_size !== undefined ? { max_texture_size: initialCap.max_texture_size } : {}) }
+    : undefined
+  let mergedWorldTrace: WorldTraceCapability | undefined
   const weightOf = (shot: Target, pass: ExportPass) => {
     const engine = effectiveEngine(engineOf(shot.scene.render), pass, true)
     const frames = drawnFrames(engine, 'export', pass === 'lit' && softShadowsIn(shot.scene))
@@ -288,6 +296,13 @@ export async function renderShots(deps: RenderDeps, documentID: string, plan: Ex
     if (now() - started > budget) return slow
     if (now() - began > totalMs) return `导出超过 ${Math.round(totalMs / 1000)} 秒没有完成`
     drawn.set(key(shot.id, pass), blob)
+    if (pass === 'lit' && effectiveEngine(engineOf(shot.scene.render), 'lit', true) === 'realtime_gi') {
+      const cap = shooter.capability?.('lit')
+      if (cap) {
+        baseCapability = { backend: cap.backend, ...(cap.max_texture_size !== undefined ? { max_texture_size: cap.max_texture_size } : {}) }
+        mergedWorldTrace = mergeWorldTrace(mergedWorldTrace, cap.world_trace)
+      }
+    }
     completedWeight += weight
     emit({ stage: 'render', done: drawn.size, total, fraction: renderFraction(completedWeight), currentLabel })
     return null
@@ -327,7 +342,10 @@ export async function renderShots(deps: RenderDeps, documentID: string, plan: Ex
       blob: drawn.get(key(id, pass))!,
     })),
   )
-  return { ok: true, revision: doc.revision, effectiveTransparentBackground, images }
+  const renderCapability: RenderCapability | undefined = baseCapability
+    ? { ...baseCapability, ...(mergedWorldTrace ? { world_trace: mergedWorldTrace } : {}) }
+    : undefined
+  return { ok: true, revision: doc.revision, effectiveTransparentBackground, images, ...(renderCapability ? { renderCapability } : {}) }
 }
 
 export type Uploaded = { ok: true; uploads: Upload[] } | { ok: false; cause: unknown; uploads: Upload[] }

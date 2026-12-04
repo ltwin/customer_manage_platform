@@ -1,0 +1,13 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "3D 场景基础指南",
+  "required_tools": [
+    "read_scene@1",
+    "edit_scene@1",
+    "read_skill_resource@2"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "面向创作者使用通俗自然的中文表达 3D 场景设置（如「工作台」「实时 GI」「环境测光」「兼容模式」），不泄露内部枚举名、字段路径或工具名；若同时激活了其他专项 Skill，以专项 Skill 的阶段流程与输出契约为准，本指南仅补充场景级设置与出图决策依据。"
+}
