@@ -77,6 +77,8 @@ func sceneToolKey(kind creativescene.JobKind) (string, error) {
 		return "render_view", nil
 	case creativescene.KindExportShots:
 		return "export_shots", nil
+	case creativescene.KindSolvePose:
+		return poseCharacterTool, nil
 	}
 	return "", fmt.Errorf("creative agent: no tool for scene job kind %q", kind)
 }
@@ -510,7 +512,7 @@ func (s *Service) cancelSourceInTx(ctx context.Context, tx store.TxAccountScope,
 			return toolTaskOutcome{}, err
 		}
 		return compressOutcome(result, false)
-	case writeModelTool, exportShotsTool:
+	case writeModelTool, exportShotsTool, poseCharacterTool:
 		if err := creativescene.CancelJobInTx(ctx, tx, task.SourceID); err != nil {
 			return toolTaskOutcome{}, err
 		}

@@ -64,11 +64,13 @@ func TestHistoryGuardUsesCurrentToolsAfterConsentUpgrade(t *testing.T) {
 	f := newCompactionFixture(t, testSummary)
 	// Widened from 16000 by the built-in models in search_assets and
 	// read_asset (which come with library access), the pose schema/guidance
-	// added to edit_scene (scene-pose-mode), and create_character /
-	// revise_character tool definitions + base.md guidance (agent-character-cards).
+	// added to edit_scene (scene-pose-mode), create_character /
+	// revise_character tool definitions + base.md guidance (agent-character-cards),
+	// and pose_character's closed joints/fingers/pole_vector tool schema +
+	// base.md guidance (scene-agent-posing, about 6 KB total).
 	// Start with library search off; the upgrade below turns it on.
 	f.consent = contextConsent(t, f.fixture, f.conversation.ID)
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 19600 })
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 22100 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	f.vendor.script = func(_ context.Context, request llmgateway.ProviderRequest, _ int) (llmgateway.Result, error) {
@@ -126,9 +128,10 @@ func TestCompactionSmallWindowCanContinue(t *testing.T) {
 	// (about 1 KB), edit_scene's structured operations schema
 	// (agent-scene-tool-inputs), the pose schema/guidance (scene-pose-mode),
 	// and character card / web image guidance in base.md (agent-character-cards),
-	// and shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling)
+	// shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling),
+	// and pose_character tool schema & base.md guidance (scene-agent-posing)
 	// were added.
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 31000 })
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 35200 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	for i := 0; i < 4; i++ {
@@ -156,9 +159,10 @@ func TestCompactionOriginalsLeaveRoomForRecentTurns(t *testing.T) {
 	// (about 1 KB), edit_scene's structured operations schema
 	// (agent-scene-tool-inputs), the pose schema/guidance (scene-pose-mode),
 	// and character card / web image guidance in base.md (agent-character-cards),
-	// and shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling)
+	// shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling),
+	// and pose_character tool schema & base.md guidance (scene-agent-posing)
 	// were added.
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 31000 })
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 35200 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	for _, text := range []string{strings.Repeat("x", 20000), strings.Repeat("y", 20000), "最近方案甲", "最近方案乙"} {
@@ -190,8 +194,10 @@ func TestCompactionOriginalsYieldToExpandedTools(t *testing.T) {
 	// then by W5's volume objects with the builtins' parameter ranges (together
 	// over what 19000 left), then by the textures, mappings and shadow budget
 	// (about 2.6 KB), then by edit_scene's structured operations schema
-	// (agent-scene-tool-inputs, about 5.6 KB).
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 28400 })
+	// (agent-scene-tool-inputs, about 5.6 KB), then by pose_character's closed
+	// joints/fingers/pole_vector schema + base.md guidance (scene-agent-posing,
+	// about 6 KB).
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 29800 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	script := f.vendor.script
@@ -238,8 +244,10 @@ func TestCompactionSummaryFallsBackWhenCurrentToolsOutgrowWindow(t *testing.T) {
 	// (about 3 KB) were added; the light sizes (scene-light-radius) and then
 	// the textures, mappings and shadow budget (about 2.6 KB) made edit_scene's
 	// longer again, then its structured operations schema
-	// (agent-scene-tool-inputs, about 5.6 KB).
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 21900 })
+	// (agent-scene-tool-inputs, about 5.6 KB), then pose_character's closed
+	// joints/fingers/pole_vector schema + base.md guidance (scene-agent-posing,
+	// about 6 KB).
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 23300 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	summary := testSummary
@@ -312,9 +320,10 @@ func TestCompactionReplacementAtSameCoverageUsesNewSummary(t *testing.T) {
 	// built-in models (about 1 KB), edit_scene's structured operations schema
 	// (agent-scene-tool-inputs), the pose schema/guidance (scene-pose-mode),
 	// and character card / web image guidance in base.md (agent-character-cards),
-	// and shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling)
+	// shot/keyframe decoupling schema & guidance (scene-shot-keyframe-decoupling),
+	// and pose_character tool schema & base.md guidance (scene-agent-posing)
 	// were added.
-	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 23000 })
+	useModel(t, f.fixture, func(m *llmgateway.ModelConfig) { m.ContextWindowTokens = 27200 })
 	f.queue()
 	f.service.limits.AutoCompactPercent = 0
 	f.vendor.script = compactionScript(testSummary + "\nreplacement-small-summary")

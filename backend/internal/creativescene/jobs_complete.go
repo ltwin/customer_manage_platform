@@ -21,17 +21,18 @@ import (
 const completeOperationKey = "creative.scene_job.complete"
 
 // Host-side failure codes a render host may report (api: 完成场景客户端任务).
-var hostErrorCodes = []string{"compile_error", "compile_timeout", "limit_exceeded", "render_error", "host_error"}
+var hostErrorCodes = []string{"compile_error", "compile_timeout", "limit_exceeded", "render_error", "solve_error", "host_error"}
 
 // CompleteInput is the complete request's payload; JobID comes from the path.
 type CompleteInput struct {
-	JobID      string        `json:"job_id"`
-	ClaimToken string        `json:"claim_token"`
-	Outcome    string        `json:"outcome"`
-	Error      *HostError    `json:"error,omitempty"`
-	Bake       *BakeOutput   `json:"bake,omitempty"`
-	Render     *RenderOutput `json:"render,omitempty"`
-	Export     *ExportOutput `json:"export,omitempty"`
+	JobID      string           `json:"job_id"`
+	ClaimToken string           `json:"claim_token"`
+	Outcome    string           `json:"outcome"`
+	Error      *HostError       `json:"error,omitempty"`
+	Bake       *BakeOutput      `json:"bake,omitempty"`
+	Render     *RenderOutput    `json:"render,omitempty"`
+	Export     *ExportOutput    `json:"export,omitempty"`
+	SolvePose  *SolvePoseOutput `json:"solve_pose,omitempty"`
 	// operationID is the completion's operation, recorded on the canvas
 	// change an export makes.
 	operationID string
@@ -133,6 +134,11 @@ func Complete(ctx context.Context, scope store.AccountScope, c creativeops.Comma
 						}
 					}
 				}
+				if spRaw, ok := top["solve_pose"]; ok {
+					if err := validateSolvePoseJSON(spRaw); err != nil {
+						return err
+					}
+				}
 			}
 			in.operationID = c.OperationID
 			return in.validate()
@@ -166,7 +172,7 @@ func (in CompleteInput) validate() error {
 		return creativeops.ErrValidation
 	}
 	results := 0
-	for _, set := range []bool{in.Bake != nil, in.Render != nil, in.Export != nil} {
+	for _, set := range []bool{in.Bake != nil, in.Render != nil, in.Export != nil, in.SolvePose != nil} {
 		if set {
 			results++
 		}
@@ -209,6 +215,9 @@ func (in CompleteInput) validate() error {
 		}
 		return validateShots(in.Export.Shots)
 	}
+	if in.SolvePose != nil {
+		return in.SolvePose.validate()
+	}
 	return nil
 }
 
@@ -241,6 +250,8 @@ func complete(ctx context.Context, tx store.TxAccountScope, in CompleteInput) (C
 	case refusing != nil && refusing.Refusal() != nil:
 		// The job finishes, but its write is not allowed any more.
 		res = JobResult{Failure: refusing.Refusal()}
+	case in.Outcome == JobFailed && job.Kind == KindSolvePose && in.Error.Code == "solve_error":
+		res, err = completeSolvePoseFailure(ctx, tx, job, *in.Error)
 	case in.Outcome == JobFailed:
 		res = JobResult{Failure: &JobFailure{Code: in.Error.Code, Message: in.Error.Message}}
 	case job.Kind == KindBakeModel && in.Bake != nil:
@@ -249,6 +260,8 @@ func complete(ctx context.Context, tx store.TxAccountScope, in CompleteInput) (C
 		res, err = completeRender(ctx, tx, job, *in.Render)
 	case job.Kind == KindExportShots && in.Export != nil:
 		res, err = completeExport(ctx, tx, job, *in.Export, in.operationID)
+	case job.Kind == KindSolvePose && in.SolvePose != nil:
+		res, err = completeSolvePose(ctx, tx, job, *in.SolvePose)
 	default:
 		return CompleteResponse{}, invalid("结果与任务类型 %s 不对应", job.Kind)
 	}

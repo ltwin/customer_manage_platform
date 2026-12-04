@@ -361,7 +361,7 @@ func (s *Service) admitParkedRunRevisionInTx(ctx context.Context, tx store.TxAcc
 // own and report back (agent-tool-background).
 func cancelRunSceneJobsInTx(ctx context.Context, tx store.TxAccountScope, runID string) error {
 	rows, err := tx.Query(ctx, "creative_agent_tool_tasks", "source_id",
-		"source_run_id=$2 AND mode='background' AND state='running' AND tool_key IN ('write_model','export_shots')", runID)
+		"source_run_id=$2 AND mode='background' AND state='running' AND tool_key IN ('write_model','export_shots','pose_character')", runID)
 	if err != nil {
 		return err
 	}

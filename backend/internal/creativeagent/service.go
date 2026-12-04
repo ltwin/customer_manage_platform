@@ -256,7 +256,7 @@ func NewService(gateway *llmgateway.Service, models *llmgateway.Catalog, skills 
 		return nil, err
 	}
 	s := &Service{gateway: gateway, models: models, skills: skills, limits: DefaultLimits(), logger: slog.Default(), unavailableLogged: &sync.Map{},
-		toolSources: map[string]toolTaskSource{"write_model": sceneTaskSource{}, "render_view": sceneTaskSource{}, "export_shots": sceneTaskSource{}}}
+		toolSources: map[string]toolTaskSource{"write_model": sceneTaskSource{}, "render_view": sceneTaskSource{}, "export_shots": sceneTaskSource{}, poseCharacterTool: sceneTaskSource{}}}
 	s.toolSources[generateNodeTool] = generationTaskSource{s: s}
 	s.toolSources[compressImageTool] = compressionTaskSource{s: s}
 	return s, nil

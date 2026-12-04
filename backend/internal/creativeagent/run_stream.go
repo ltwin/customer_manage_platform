@@ -86,7 +86,7 @@ func projectBlockTasks(ctx context.Context, tx store.ReadTxAccountScope, blocks 
 			continue
 		}
 		switch payload.ToolKey {
-		case generateNodeTool, compressImageTool, writeModelTool, renderViewTool, exportShotsTool:
+		case generateNodeTool, compressImageTool, writeModelTool, renderViewTool, exportShotsTool, poseCharacterTool:
 			steps = append(steps, payload.StepID)
 			at[payload.StepID] = i
 		}

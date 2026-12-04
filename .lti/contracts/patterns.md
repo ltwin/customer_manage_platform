@@ -265,3 +265,78 @@ export default function build({ params, THREE, lib, rng }) {
   - 没有节点约束的辅助骨保持静止。这是已知局限：靠扭转骨分担形变的模型和没有扭转骨的模型（含内置素体），手绕前臂大角度转动时手腕会捏起。
   - 体型比例差异造成的肢体接触点偏差（手扶腰、脚踩地）不做自动 IK 校正，由摄影师用姿态模式 IK 微调。
 - 实现：TS 一份（求值、换算、镜像、混合、腿长计算、映射识别与嵌入预检）。Go 只实现必需骨骼、层级嵌入与姿态载荷外形校验。两端的校验共用一份 JSON 测试向量。
+
+## 人形关节语义与手势映射
+
+### 规则
+
+本模式建立在 `patterns: 标准人形骨骼` 的标准空间（右手系：`+Y` 向上、角色面朝 `+Z`、角色左手边为 `+X`；T 姿势下左臂沿 `+X`、右臂沿 `−X`、手背朝 `+Y`、双腿沿 `−Y`）之上，规定助手摆姿工具把解剖学语义角度与高层手势确定性映射为标准空间旋转 `q_b` 的公式、0° 基准与生理活动范围（ROM）。令 `s = +1` 表示左侧（`left*`）、`s = −1` 表示右侧（`right*`），`R_a(θ)` 表示右手定则绕标准轴 `a` 旋转 `θ` 度。
+
+- **左右对称与零歧义约定**：所有语义角度均采用人体解剖学的直观正方向；除 `leftEye` / `rightEye` 的 `yaw` 采用共同视向（正值均朝角色左侧看，便于同时注视同一方向，作为显式镜像例外）外，其余左右肢体同名参数均按 `s` 自动注入镜像符号，使同一组参数在左右肢体上精确满足 `patterns: 标准人形骨骼` 的镜像关系 `(x, y, z, w) ↔ (x, −y, −z, w)`。
+- **核心骨骼语义轴、组合顺序与生理活动范围（ROM）**：共 **25 根非手指标准骨骼**（躯干/头面 9 根、双臂 8 根、双腿 8 根）。未给出的轴取 `0°`（上臂 `set` 模式取垂臂 0° 基准）；超出 ROM 范围时钳位至边界值并在诊断列表 `clamped[]` 中回报，不直接拒绝整次调用。
+
+| 骨骼 | 语义字段（单位：度） | 正方向含义 | 标准空间 `q_b` 组合公式 | 生理活动范围（ROM） |
+|---|---|---|---|---|
+| `hips` | `pitch`, `yaw`, `roll` | 前倾 / 左转 / 右倾 | `R_y(yaw) · R_x(pitch) · R_z(roll)` | `pitch [-45, 90]`, `yaw [-180, 180]`, `roll [-45, 45]` |
+| `spine` | `pitch`, `yaw`, `roll` | 前弯腰 / 左扭腰 / 右侧屈 | `R_y(yaw) · R_x(pitch) · R_z(roll)` | `pitch [-30, 60]`, `yaw [-45, 45]`, `roll [-30, 30]` |
+| `chest` | `pitch`, `yaw`, `roll` | 胸椎前倾 / 左转 / 右倾 | `R_y(yaw) · R_x(pitch) · R_z(roll)` | `pitch [-25, 45]`, `yaw [-40, 40]`, `roll [-25, 25]` |
+| `upperChest` | `pitch`, `yaw`, `roll` | 上胸前倾 / 左转 / 右倾 | `R_y(yaw) · R_x(pitch) · R_z(roll)` | `pitch [-20, 35]`, `yaw [-30, 30]`, `roll [-20, 20]` |
+| `neck` | `pitch`, `yaw`, `roll` | 低头 / 左转 / 右歪 | `R_y(yaw) · R_x(pitch) · R_z(roll)` | `pitch [-35, 40]`, `yaw [-45, 45]`, `roll [-30, 30]` |
+| `head` | `pitch`, `yaw`, `roll` | 低头 / 左转 / 右歪 | `R_y(yaw) · R_x(pitch) · R_z(roll)` | `pitch [-40, 45]`, `yaw [-55, 55]`, `roll [-35, 35]` |
+| `leftEye` / `rightEye` | `pitch`, `yaw` | 下看 / 共同向角色左侧看（镜像例外） | `R_y(yaw) · R_x(pitch)` | `pitch [-25, 25]`, `yaw [-35, 35]` |
+| `jaw` | `open` | 张嘴（向下打开） | `R_x(open)` | `open [0, 35]` |
+| `leftShoulder` / `rightShoulder` | `shrug`, `protract` | 耸肩(+)沉肩(−) / 含胸前收(+)扩胸后展(−) | `R_y(−s·protract) · R_z(s·shrug)` | `shrug [-15, 30]`, `protract [-20, 25]` |
+| `leftUpperArm` / `rightUpperArm` | `raise`, `abduct`, `twist` | **自然垂臂 0° 基准**：前抬(+)后伸(−) / 向外侧抬(+)跨胸内收(−) / 外旋(+)内旋(−) | `R_x(−raise) · R_z(s·abduct) · R_y(s·twist) · R_z(−s·90°)` | `raise [-50, 170]`, `abduct [-35, 170]`, `twist [-85, 95]` |
+| `leftLowerArm` / `rightLowerArm` | `bend`, `twist` | 屈肘(+)（0° 伸直，禁反折） / 前臂旋前(+)旋后(−) | `R_y(−s·bend) · R_x(twist)` | `bend [0, 145]`, `twist [-85, 85]` |
+| `leftHand` / `rightHand` | `flex`, `deviate`, `roll` | 掌屈(+)背伸(−) / 尺偏(+)桡偏(−) / 手腕微滚转（防捏起保护） | `R_y(s·deviate) · R_z(−s·flex) · R_x(roll)` | `flex [-70, 75]`, `deviate [-20, 35]`, `roll [-20, 20]` |
+| `leftUpperLeg` / `rightUpperLeg` | `raise`, `abduct`, `twist` | 前抬腿(+)后伸(−) / 外展(+)内收(−) / 外旋(+)内旋(−) | `R_x(−raise) · R_z(s·abduct) · R_y(s·twist)` | `raise [-35, 125]`, `abduct [-30, 75]`, `twist [-45, 55]` |
+| `leftLowerLeg` / `rightLowerLeg` | `bend` | 屈膝(+)（0° 伸直，禁反折） | `R_x(bend)` | `bend [0, 145]` |
+| `leftFoot` / `rightFoot` | `pitch`, `yaw`, `roll` | 踮脚(+)勾脚(−) / 脚尖外展(+)内扣(−) / 脚踝外翻(+)内翻(−)（足底朝身体外侧为正） | `R_y(s·yaw) · R_x(pitch) · R_z(s·roll)` | `pitch [-35, 55]`, `yaw [-25, 35]`, `roll [-25, 25]` |
+| `leftToes` / `rightToes` | `pitch` | 脚趾下压(+)上翘(−) | `R_x(pitch)` | `pitch [-45, 35]` |
+
+- **自然垂臂 0° 基准校验与奇异位形说明**：令上臂基准偏置 `B = R_z(−s·90°)`。`set` 模式下代入 `raise = 0, abduct = 90, twist = 0` 时 `q_b = [0, 0, 0, 1]`（精确还原 T 姿势）；代入 `raise = 0, abduct = 0, twist = 0` 时双臂沿 `−Y` 垂直自然下垂、掌心贴向大腿内侧、拇指朝 `+Z`。当 `abduct = 90°`（侧平举奇异位形）时，改变 `raise` 会绕水平臂长轴滚转而不改变肘方向；需要水平前摆时应改用 `raise = 90, abduct = 0` 或在当前姿态上用 `add` 叠加。
+- **增量模式（`joint_mode = "add"`）**：
+  - 零增量（传入轴全为 `0°`）必须**精确恒等返回**阶段 1 的 `q_base`，绝不对任意姿态库底姿做强行欧拉反解与覆写（例如 `hand_on_hip@1` 的右前臂含非语义 Z 轴分量，加零后保持原样）。
+  - 输入增量首先按对应骨骼的 ROM 区间限幅并记入 `clamped[]`（不依赖对任意 `q_base` 的有损反解；单轴铰链骨 `LowerArm.bend`、`LowerLeg.bend`、`jaw.open` 在组合后额外核验不反折、不超上限）。
+  - 组合公式：非上臂骨骼按 `q_b = normalize(q_base · q_delta)`；**上臂**将增量共轭回垂臂基准系，即令 `B = R_z(−s·90°)`、`Δ = R_x(−raise) · R_z(s·abduct) · R_y(s·twist)`，按 **`q_b = normalize(q_base · B⁻¹ · Δ · B)`** 叠加。该式在垂臂底姿 `q_base = B` 下精确退化为 `Δ · B`（与 `set` 完全一致）、在 T 姿势 `q_base = I` 下 `add {raise: 30}` 正确使手臂向 `+Z` 前摆 30°、在零增量时恒等返回 `q_base`，且左右精确保持 `(x, −y, −z, w)` 镜像同态。
+- **手腕防捏起保护**：因无扭转骨模型（含内置素体）手腕绕前臂轴滚转超过 90° 会出现明显捏起（见 `patterns: 标准人形骨骼` 已知局限），手掌朝向的旋前/旋后由前臂 `LowerArm.twist`（`[-85°, 85°]`）承担，`Hand.roll` 硬限制在 `[-20°, 20°]`。
+- **高层手指手势映射**（覆盖 30 根标准手指骨，每侧 15 根）：
+  - **单侧确定性映射公式**（以左侧 `s = +1` 为基准定义，右侧 `s = −1` 由公式同态自动满足 `(x, −y, −z, w)` 镜像；所有弯曲度 `curl ∈ [0, 1]`、指缝张开 `spread ∈ [-1, 1]`）：
+    - **四长指（`index` / `middle` / `ring` / `little`）**：满曲角（`curl = 1.0`，按内置 `fist_right@1` 校准，单位度 `[Proximal, Intermediate, Distal]`）与 `Proximal` 满张角（`spread = +1.0` 时绕标准 `+Y` 轴转角，正 `spread` 令食指向 `+Z`、无名/小指向 `−Z` 扇形张开）：
+      - `index`：满曲 `[78, 98, 59]`、张开 `−12° · s · spread`；
+      - `middle`：满曲 `[84, 103, 63]`、张开 `0°`；
+      - `ring`：满曲 `[88, 104, 65]`、张开 `+8° · s · spread`；
+      - `little`：满曲 `[93, 101, 68]`、张开 `+16° · s · spread`；
+      - 旋转公式：`Proximal = R_y(s · spread_deg) · R_z(−s · curl_prox_deg)`、`Intermediate = R_z(−s · curl_inter_deg)`、`Distal = R_z(−s · curl_dist_deg)`。
+    - **拇指（`thumb`，按内置 `fist_right@1` 三节校准）**：
+      - `Metacarpal = R_y(s · clamp(37° · curl − 18° · spread, −25°, 45°)) · R_x(56° · curl)`；
+      - `Proximal = R_z(−s · 16° · curl) · R_x(64° · curl)`；
+      - `Distal = R_x(56° · curl)`。
+  - **6 种预设的单侧 `(curl, spread)` 确定性数值表**（`strength ∈ [0, 1]` 缺省 `1`，将各指 `(curl, spread)` 从 `(0, 0)` 伸直态线性插值至预设值）：
+    - `relax`：`thumb (0.20, 0.10)`、`index (0.22, 0.15)`、`middle (0.28, 0.00)`、`ring (0.34, 0.15)`、`little (0.40, 0.20)`；
+    - `open`：`thumb (0.00, 0.60)`、`index (0.00, 0.50)`、`middle (0.00, 0.00)`、`ring (0.00, 0.50)`、`little (0.00, 0.50)`；
+    - `fist`：`thumb (0.75, 0.00)`、`index (0.95, 0.00)`、`middle (0.95, 0.00)`、`ring (0.95, 0.00)`、`little (0.95, 0.00)`（精确吻合仓库内置 `fist_right@1`）；
+    - `grip`：`thumb (0.55, 0.15)`、`index (0.72, 0.05)`、`middle (0.74, 0.00)`、`ring (0.76, 0.05)`、`little (0.78, 0.05)`；
+    - `point`：`thumb (0.65, −0.10)`、`index (0.00, 0.00)`、`middle (0.90, 0.00)`、`ring (0.90, 0.00)`、`little (0.90, 0.00)`；
+    - `pinch`：`thumb (0.52, −0.15)`、`index (0.58, −0.20)`、`middle (0.25, 0.10)`、`ring (0.30, 0.15)`、`little (0.35, 0.20)`。
+  - **逐指覆盖与无预设边界**：同时传 `preset` 与 `fingers` 时，对应手指以 `fingers.<finger>` 的显式 `{curl?, spread?}` 覆盖预设插值结果（未给的字段沿用预设值）；**省略 `preset` 仅传 `fingers` 时，只修改 `fingers` 中显式点名的手指，未点名的其余手指保持阶段 1 底姿不动**（单指仅传 `curl` 或 `spread` 时另一字段取 `0`）。目标模型缺失对应手指骨骼时静默忽略该骨（与 `patterns: 标准人形骨骼` 一致）。
+- **头部朝向（`head_look_at`）**：
+  - 在阶段 2 完成后的隔离骨架 FK 状态上（经 `rig/pose.ts:pose()` 完整求值），取颈/头父链（优先最近映射的 `upperChest` → `chest` → `spine` → `hips`）的当前世界变换，将目标世界点 `T_world` 与 `head` 世界位置之差转换到**颈与头归零旋转时对应的头部标准空间**，以该参考系 `+Z` 为 `0°` 前向计算目标绝对 `yaw`（`atan2(x, z)`）与 `pitch`（`−atan2(y, hypot(x, z))`），**覆盖**写入 `neck` 与 `head`（不叠加阶段 2 旧转头角）。
+  - 分配规则：`neck` 分担 `35%`、`head` 分担 `65%`；若 `neck` 触达 ROM 上限，未吸收余量顺延给 `head` 并在 `head` ROM 上限处钳位；若模型缺 `neck` 则全部分配给 `head`。
+  - 退化边界：目标与 `head` 距离 `< 1e-4 m` 时不改动颈/头并报 `yaw_error_deg = 0, pitch_error_deg = 0, clamped = false, reached = false`（或在 `head_look_at_result` 标明未对准）；目标在正后方（`z < 0, |x| < 1e-6`）按 `+180°`（向左转）确定打破平局；目标在正上方或正下方（`hypot(x, z) < 1e-6`）令 `yaw = 0` 仅分配 `pitch`。最终 `yaw_error_deg` / `pitch_error_deg` 必须由写入颈头后再次 FK 求值的实际头部世界前向重测。
+- **四肢两段式 IK 与 `pole_hint`**：
+  - 复用 `pose/ik.ts:solveTwoBone`（`leftHand`/`rightHand` 驱动 `UpperArm`+`LowerArm`，**末端落点是腕关节**；`leftFoot`/`rightFoot` 驱动 `UpperLeg`+`LowerLeg`，末端落点是踝关节）。扶剑/握物需对准掌心握点时，通过 `offset_m` 叠加腕点到握点偏移。
+  - `solveTwoBone` 保留现有交互路径的起始平面传输，新增可选目标弯折方向参数 `poleDir`：
+    - 传入 `pole_hint`（方向枚举 `out`/`in`/`back`/`forward`/`up`/`down` 在角色标准空间解释并经 `prepared.facing` 转入根空间，或世界向量 `[x,y,z]` 经角色世界矩阵逆线性部分转入根空间）时，在目标向量 `dir = normalize(T_root − root)` 的垂面内投影得单位侧向 `side = acrossOf(poleDir, dir)`，令目标弯折平面法线 **`normal = side × dir`**（使 `ik.ts` 内的 `dir × normal = side` 精确将肘/膝放在 `poleDir` 所指半空间），同时保持起始骨架的 `c.normal` 供 `frameTurn` 使用；
+    - 未传 `pole_hint` 时沿用当前阶段肢体弯折平面；若肢体近乎伸直（`|u × v| < 1e-6`），回退方向取规格约定的角色标准方向（肘朝 `−Z` 后方、膝朝 `+Z` 前方，经 `prepared.facing` 转至根空间），避免不同导入模型的节点局部 X 造成膝盖反折；
+  - 求解后按 `ikValues` 路径经 `storedRotations` 依父子顺序反解并核验不反折，再由最终 FK 世界矩阵重测实际落点，报告 `reached`（残差 `≤ 0.01 m`）与 `residual_m`。
+
+### 理由
+
+LLM 直接计算 3D 四元数或猜测局部骨骼轴极易出错（轴序混淆、左右镜像反号、把 T 姿势 0° 当成自然垂臂、30 根手指骨消耗大量上下文且易折反）。以自然垂臂为上臂 0°、左右参数同向自动镜像、高层手势加生理 ROM 钳位，使模型只需用贴近摄影与解剖直觉的角度即可产出自然人体动作，同时规避内置素体无扭转骨导致的手腕捏起缺陷。
+
+### 适用边界
+
+- **适用**：带标准人形映射的模型实例（内置男/女素体、VRM/Mixamo/手动映射的导入人形角色）经 `pose_character@1` 求解姿态。
+- **不适用**：非人形骨架（`rig_kind = "skeleton"`）；此类骨架维持 `edit_scene` 底层 `node:<节点下标>` 写法。
+- **实现与测试**：语义角/手势到 `q_b` 的纯函数映射与四阶段流水线在前端 TS 单一实现（复用 `rig/retarget.ts` 与 `pose/ik.ts`），配固定 JSON 测试向量验证左右对称、垂臂/T 姿势恒等、ROM 钳位、手腕滚转上限与 6 种手势展开；服务端 Go 仅做入参外形与回传 `posePatch` 合法性校验。

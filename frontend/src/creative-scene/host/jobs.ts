@@ -14,8 +14,10 @@ export type CompletePayload = components['schemas']['CreativeSceneJobCompletePay
 export type Completion = components['schemas']['CreativeSceneJobCompletion']
 export type JobErrorCode = NonNullable<CompletePayload['error']>['code']
 
-/** The kinds a page runs. */
-export const pageJobKinds: JobKind[] = ['bake_model', 'render_view', 'export_shots']
+/** Pure-CPU kinds a page can run even without a WebGL2/WebGPU device. */
+export const cpuJobKinds: JobKind[] = ['solve_pose']
+/** The kinds a GPU-capable page runs. */
+export const pageJobKinds: JobKind[] = ['bake_model', 'render_view', 'export_shots', 'solve_pose']
 /** Renewal pace; the server's lease is 30 seconds. */
 export const leaseEveryMs = 10_000
 

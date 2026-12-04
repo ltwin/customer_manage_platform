@@ -1216,6 +1216,7 @@ const (
 	CreativeAgentToolTaskToolKeyCompressImage CreativeAgentToolTaskToolKey = "compress_image"
 	CreativeAgentToolTaskToolKeyExportShots   CreativeAgentToolTaskToolKey = "export_shots"
 	CreativeAgentToolTaskToolKeyGenerateNode  CreativeAgentToolTaskToolKey = "generate_node"
+	CreativeAgentToolTaskToolKeyPoseCharacter CreativeAgentToolTaskToolKey = "pose_character"
 	CreativeAgentToolTaskToolKeyRenderView    CreativeAgentToolTaskToolKey = "render_view"
 	CreativeAgentToolTaskToolKeyWriteModel    CreativeAgentToolTaskToolKey = "write_model"
 )
@@ -1228,6 +1229,8 @@ func (e CreativeAgentToolTaskToolKey) Valid() bool {
 	case CreativeAgentToolTaskToolKeyExportShots:
 		return true
 	case CreativeAgentToolTaskToolKeyGenerateNode:
+		return true
+	case CreativeAgentToolTaskToolKeyPoseCharacter:
 		return true
 	case CreativeAgentToolTaskToolKeyRenderView:
 		return true
@@ -2574,6 +2577,7 @@ const (
 	HostError      CreativeSceneJobCompletePayloadErrorCode = "host_error"
 	LimitExceeded  CreativeSceneJobCompletePayloadErrorCode = "limit_exceeded"
 	RenderError    CreativeSceneJobCompletePayloadErrorCode = "render_error"
+	SolveError     CreativeSceneJobCompletePayloadErrorCode = "solve_error"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneJobCompletePayloadErrorCode enum.
@@ -2588,6 +2592,8 @@ func (e CreativeSceneJobCompletePayloadErrorCode) Valid() bool {
 	case LimitExceeded:
 		return true
 	case RenderError:
+		return true
+	case SolveError:
 		return true
 	default:
 		return false
@@ -2635,6 +2641,7 @@ const (
 	CreativeSceneJobKindBakeModel   CreativeSceneJobKind = "bake_model"
 	CreativeSceneJobKindExportShots CreativeSceneJobKind = "export_shots"
 	CreativeSceneJobKindRenderView  CreativeSceneJobKind = "render_view"
+	CreativeSceneJobKindSolvePose   CreativeSceneJobKind = "solve_pose"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneJobKind enum.
@@ -2645,6 +2652,8 @@ func (e CreativeSceneJobKind) Valid() bool {
 	case CreativeSceneJobKindExportShots:
 		return true
 	case CreativeSceneJobKindRenderView:
+		return true
+	case CreativeSceneJobKindSolvePose:
 		return true
 	default:
 		return false
@@ -2804,6 +2813,30 @@ func (e CreativeScenePass) Valid() bool {
 	case CreativeScenePassLine:
 		return true
 	case CreativeScenePassLit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeScenePoseIKEnd.
+const (
+	LeftFoot  CreativeScenePoseIKEnd = "leftFoot"
+	LeftHand  CreativeScenePoseIKEnd = "leftHand"
+	RightFoot CreativeScenePoseIKEnd = "rightFoot"
+	RightHand CreativeScenePoseIKEnd = "rightHand"
+)
+
+// Valid indicates whether the value is a known member of the CreativeScenePoseIKEnd enum.
+func (e CreativeScenePoseIKEnd) Valid() bool {
+	switch e {
+	case LeftFoot:
+		return true
+	case LeftHand:
+		return true
+	case RightFoot:
+		return true
+	case RightHand:
 		return true
 	default:
 		return false
@@ -8202,6 +8235,15 @@ type CreativeSceneFrameRange struct {
 	Start int `json:"start"`
 }
 
+// CreativeSceneHeadLookAtResult defines model for CreativeSceneHeadLookAtResult.
+type CreativeSceneHeadLookAtResult struct {
+	Clamped       bool      `json:"clamped"`
+	PitchErrorDeg float32   `json:"pitch_error_deg"`
+	Reached       *bool     `json:"reached,omitempty"`
+	TargetWorldM  []float32 `json:"target_world_m"`
+	YawErrorDeg   float32   `json:"yaw_error_deg"`
+}
+
 // CreativeSceneImage defines model for CreativeSceneImage.
 type CreativeSceneImage struct {
 	Height nullable.Nullable[int] `json:"height"`
@@ -8243,7 +8285,7 @@ type CreativeSceneJobClaimRequest struct {
 	// EditorSessionId 标签页随机生成的会话 ID
 	EditorSessionId string `json:"editor_session_id"`
 
-	// Kinds 本端能执行的任务类型；缺省为全部已知类型
+	// Kinds 本端能执行的任务类型；省略或传空时默认为 bake_model/render_view/export_shots，solve_pose 须显式上报
 	Kinds *[]CreativeSceneJobKind `json:"kinds,omitempty"`
 }
 
@@ -8289,6 +8331,9 @@ type CreativeSceneJobCompletePayload struct {
 		// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 		SceneRevision CreativeRevision `json:"scene_revision"`
 	} `json:"render,omitempty"`
+
+	// SolvePose solve_pose 成功时必填：渲染端按四阶段纯 CPU 求解器产出的字段级姿态补丁与诊断信息。 scene_revision 须满足任务冻结基线 frozen_scene_revision ≤ scene_revision ≤ 当前场景修订； pose 须为本次请求允许写入的 (bone, field) 白名单子集，无变化时允许提交空对象 {}。
+	SolvePose *CreativeSceneSolvePosePayload `json:"solve_pose,omitempty"`
 }
 
 // CreativeSceneJobCompletePayloadErrorCode defines model for CreativeSceneJobCompletePayload.Error.Code.
@@ -8546,6 +8591,37 @@ type CreativeScenePass string
 // CreativeScenePose 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
 type CreativeScenePose map[string]CreativeSceneBonePose
 
+// CreativeScenePoseClampInfo defines model for CreativeScenePoseClampInfo.
+type CreativeScenePoseClampInfo struct {
+	AppliedDeg   float32 `json:"applied_deg"`
+	Axis         string  `json:"axis"`
+	Bone         string  `json:"bone"`
+	Reason       string  `json:"reason"`
+	RequestedDeg float32 `json:"requested_deg"`
+}
+
+// CreativeScenePoseIKEnd defines model for CreativeScenePoseIKEnd.
+type CreativeScenePoseIKEnd string
+
+// CreativeScenePoseIKResult defines model for CreativeScenePoseIKResult.
+type CreativeScenePoseIKResult struct {
+	End           CreativeScenePoseIKEnd `json:"end"`
+	Reached       bool                   `json:"reached"`
+	ReachedWorldM []float32              `json:"reached_world_m"`
+	ResidualM     float32                `json:"residual_m"`
+	TargetWorldM  []float32              `json:"target_world_m"`
+}
+
+// CreativeScenePoseLandmarks 求解后目标帧关键部位的世界坐标（米，保留 3 位小数），每项 [x, y, z]。
+type CreativeScenePoseLandmarks struct {
+	Head      *[]float32 `json:"head,omitempty"`
+	Hips      *[]float32 `json:"hips,omitempty"`
+	LeftFoot  *[]float32 `json:"leftFoot,omitempty"`
+	LeftHand  *[]float32 `json:"leftHand,omitempty"`
+	RightFoot *[]float32 `json:"rightFoot,omitempty"`
+	RightHand *[]float32 `json:"rightHand,omitempty"`
+}
+
 // CreativeScenePrimitive defines model for CreativeScenePrimitive.
 type CreativeScenePrimitive struct {
 	// Builtin 内置基础体，清单见 frontend/src/creative-scene/builtins.gen.json。
@@ -8727,6 +8803,25 @@ type CreativeSceneSkyKind string
 
 // CreativeSceneSkySunMode location 按地点、日期和当地时刻推算太阳；manual 用 sun_elevation_deg、sun_azimuth_deg。两套字段都保存。缺省 location。
 type CreativeSceneSkySunMode string
+
+// CreativeSceneSolvePosePayload solve_pose 成功时必填：渲染端按四阶段纯 CPU 求解器产出的字段级姿态补丁与诊断信息。 scene_revision 须满足任务冻结基线 frozen_scene_revision ≤ scene_revision ≤ 当前场景修订； pose 须为本次请求允许写入的 (bone, field) 白名单子集，无变化时允许提交空对象 {}。
+type CreativeSceneSolvePosePayload struct {
+	// Clamped 被生理活动范围（ROM）钳位的明细，省略缺省为空数组。
+	Clamped          *[]CreativeScenePoseClampInfo  `json:"clamped,omitempty"`
+	HeadLookAtResult *CreativeSceneHeadLookAtResult `json:"head_look_at_result,omitempty"`
+
+	// IkResults 四肢两段式 IK 求解结果；请求含 ik 时必传且 end 与请求一一对应。
+	IkResults *[]CreativeScenePoseIKResult `json:"ik_results,omitempty"`
+
+	// Landmarks 求解后目标帧关键部位的世界坐标（米，保留 3 位小数），每项 [x, y, z]。
+	Landmarks *CreativeScenePoseLandmarks `json:"landmarks,omitempty"`
+
+	// Pose 相对目标角色静止姿势的字段级 p_b 补丁（标准骨骼名 → CreativeSceneBonePose | null）， 须为本次请求允许写入的 (bone, field) 白名单子集；对 hips 仅旋转与位移同时归回静止时才用 null， 单清旋转写 {rotation: [0,0,0,1]}、单清位移写 {position: [0,0,0]}；无实质变化时允许提交空对象 {}。
+	Pose map[string]*CreativeSceneBonePose `json:"pose"`
+
+	// SceneRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	SceneRevision CreativeRevision `json:"scene_revision"`
+}
 
 // CreativeSceneTexture defines model for CreativeSceneTexture.
 type CreativeSceneTexture struct {

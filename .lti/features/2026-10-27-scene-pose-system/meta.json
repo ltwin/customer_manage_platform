@@ -1,11 +1,11 @@
 {
   "uid": "d4e65c9a-64c5-45c7-9a8b-d66305647bea",
-  "revision": 23,
+  "revision": 25,
   "id": "scene-pose-system",
   "title": "姿态系统：分镜中精准控制主体动作——骨骼绑定与权重绘制、导入外部已绑定资产、姿态库复用、Agent 参考资产库姿态生成新姿态",
   "createdAt": "2026-10-28T04:13:39.136Z",
-  "updatedAt": "2026-12-03T09:31:20.146Z",
-  "state": "active",
+  "updatedAt": "2026-12-04T12:13:01.823Z",
+  "state": "accepted",
   "designBaselines": [
     {
       "version": 1,
@@ -4946,8 +4946,78 @@
     "at": "2026-11-09T01:51:04.260Z",
     "docHash": "51e0eb63b3b4c2b9a4940a84b6cf972d173d26db6ad7ad54318e130378b6a198"
   },
-  "verifications": [],
+  "verifications": [
+    {
+      "at": "2026-12-04T12:06:36.762Z",
+      "summary": "Epic scene-pose-system 全部 6 项子项（scene-timeline-shots、scene-glb-import、scene-skinned-humanoid、scene-pose-mode、scene-pose-library、scene-agent-posing）均已结案并集成至 develop，v16 全部 29 项目标契约均已交付并入项目契约；组合基线已通过主检出 make check-merge（前端构建 + 1461/1461 单测 + generate-check 零漂移 + golangci-lint + 全仓受影响 Go 包集成测试 + deploy/ops 契约测试）及各子项专项 Chromium Playwright E2E 与 Codex Code Review，覆盖 A1–A8 全部场景（其中 A1/A2/A7 已承接合入的 scene-shot-keyframe-decoupling 解耦基线）。",
+      "assessment": {
+        "method": "manual",
+        "limitations": ".lti/config.yaml 未配置 LTI checks 自动 runner，改为组合基线人工执行完整 make check-merge 与各子项专项 E2E 验收；A7 最终摆姿观感保留由 Owner 最终确认后执行 epic accept。"
+      },
+      "result": "pass",
+      "problems": [],
+      "runs": [],
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d1fcae38e28b6928d6bba016f7b489301c5970996636530cc9507dec66e48caf"
+      }
+    }
+  ],
+  "finalAcceptance": {
+    "by": "samson",
+    "at": "2026-12-04T12:13:01.102Z",
+    "summary": "Owner samson 确认验收 Epic scene-pose-system（v16，6/6 子项全部结案并集成至 develop，29/29 目标契约全部交付，组合基线通过 make check-merge 与各子项专项 E2E / Codex Code Review），正式接受收官。",
+    "docHash": "f3539d73b4d2384f4a75786324e5147b57bbc3761a8594e6a3d3b92aeb6ebf74",
+    "integrationEvidence": "Epic scene-pose-system 全部 6 项子项（scene-timeline-shots、scene-glb-import、scene-skinned-humanoid、scene-pose-mode、scene-pose-library、scene-agent-posing）均已结案并集成至 develop，v16 全部 29 项目标契约均已交付并入项目契约；组合基线已通过主检出 make check-merge（前端构建 + 1461/1461 单测 + generate-check 零漂移 + golangci-lint + 全仓受影响 Go 包集成测试 + deploy/ops 契约测试）及各子项专项 Chromium Playwright E2E 与 Codex Code Review，覆盖 A1–A8 全部场景（其中 A1/A2/A7 已承接合入的 scene-shot-keyframe-decoupling 解耦基线）。",
+    "verification": {
+      "at": "2026-12-04T12:06:36.762Z",
+      "summary": "Epic scene-pose-system 全部 6 项子项（scene-timeline-shots、scene-glb-import、scene-skinned-humanoid、scene-pose-mode、scene-pose-library、scene-agent-posing）均已结案并集成至 develop，v16 全部 29 项目标契约均已交付并入项目契约；组合基线已通过主检出 make check-merge（前端构建 + 1461/1461 单测 + generate-check 零漂移 + golangci-lint + 全仓受影响 Go 包集成测试 + deploy/ops 契约测试）及各子项专项 Chromium Playwright E2E 与 Codex Code Review，覆盖 A1–A8 全部场景（其中 A1/A2/A7 已承接合入的 scene-shot-keyframe-decoupling 解耦基线）。",
+      "assessment": {
+        "method": "manual",
+        "limitations": ".lti/config.yaml 未配置 LTI checks 自动 runner，改为组合基线人工执行完整 make check-merge 与各子项专项 E2E 验收；A7 最终摆姿观感保留由 Owner 最终确认后执行 epic accept。"
+      },
+      "result": "pass",
+      "problems": [],
+      "runs": [],
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d1fcae38e28b6928d6bba016f7b489301c5970996636530cc9507dec66e48caf"
+      }
+    },
+    "children": [
+      {
+        "uid": "300fb17e-27ec-4c08-897c-533e63ec8b28",
+        "changeId": "scene-timeline-shots",
+        "outcome": "closed"
+      },
+      {
+        "uid": "e1eb0660-2356-492d-ab1b-e03a0fe032dc",
+        "changeId": "scene-glb-import",
+        "outcome": "closed"
+      },
+      {
+        "uid": "37344ff8-4255-49e5-8949-22d87171f6e6",
+        "changeId": "scene-skinned-humanoid",
+        "outcome": "closed"
+      },
+      {
+        "uid": "b74f9e10-ec62-43c4-8f75-b94958e52d46",
+        "changeId": "scene-pose-mode",
+        "outcome": "closed"
+      },
+      {
+        "uid": "f3ea26f5-49da-4169-8e12-0a77c7d5f66e",
+        "changeId": "scene-pose-library",
+        "outcome": "closed"
+      },
+      {
+        "uid": "f4ecaf9f-1fdf-4e90-9b93-b6a49e1087e6",
+        "changeId": "scene-agent-posing",
+        "outcome": "closed"
+      }
+    ]
+  },
   "resolutions": [],
   "type": "epic",
-  "stage": "develop"
+  "stage": "closed"
 }
