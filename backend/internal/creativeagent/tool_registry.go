@@ -81,6 +81,7 @@ func agentToolDefinitions() []agentToolDefinition {
 		}},
 		{entry: ToolEntry{Key: readSceneTool, Version: 1, DisplayName: "读取场景", EffectClass: "read_only"}, bind: scene(readSceneTool), resources: sceneResources(false)},
 		{entry: ToolEntry{Key: editSceneTool, Version: 1, DisplayName: "修改场景", EffectClass: "write", MaxImpact: 2000}, bind: scene(editSceneTool), resources: sceneResources(true)},
+		{entry: ToolEntry{Key: poseCharacterTool, Version: 1, DisplayName: "角色摆姿态", EffectClass: "write", MaxImpact: 1}, bind: scene(poseCharacterTool), resources: sceneResources(true)},
 		{entry: ToolEntry{Key: writeModelTool, Version: 1, DisplayName: "生成模型", EffectClass: "write", MaxImpact: 1}, bind: scene(writeModelTool), resources: sceneResources(false)},
 		{entry: ToolEntry{Key: renderViewTool, Version: 1, DisplayName: "回看场景", EffectClass: "read_only"}, bind: scene(renderViewTool),
 			allowed: func(h *runtimeHandler) bool { return h.held.Model.Capability.ImageInput }, resources: sceneResources(false)},

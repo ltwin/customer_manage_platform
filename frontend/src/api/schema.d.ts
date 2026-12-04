@@ -4726,7 +4726,7 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
             /** @enum {string} */
-            tool_key: "generate_node" | "compress_image" | "write_model" | "render_view" | "export_shots";
+            tool_key: "generate_node" | "compress_image" | "write_model" | "render_view" | "export_shots" | "pose_character";
             run_id: string;
             tool_step_id: string;
         };
@@ -8475,13 +8475,13 @@ export interface components {
             operations: components["schemas"]["CreativeDocumentOperation"][];
         };
         /** @enum {string} */
-        CreativeSceneJobKind: "bake_model" | "render_view" | "export_shots";
+        CreativeSceneJobKind: "bake_model" | "render_view" | "export_shots" | "solve_pose";
         CreativeSceneJobClaimRequest: {
             /** @description 标签页随机生成的会话 ID */
             editor_session_id: string;
             /** @description 只认领该场景的任务；不传时认领账号里最早的任务 */
             document_id?: string;
-            /** @description 本端能执行的任务类型；缺省为全部已知类型 */
+            /** @description 本端能执行的任务类型；省略或传空时默认为 bake_model/render_view/export_shots，solve_pose 须显式上报 */
             kinds?: components["schemas"]["CreativeSceneJobKind"][];
         };
         CreativeSceneJob: {
@@ -8515,7 +8515,7 @@ export interface components {
             outcome: "succeeded" | "failed";
             error?: {
                 /** @enum {string} */
-                code: "compile_error" | "compile_timeout" | "limit_exceeded" | "render_error" | "host_error";
+                code: "compile_error" | "compile_timeout" | "limit_exceeded" | "render_error" | "host_error" | "solve_error";
                 message: string;
             };
             bake?: {
@@ -8542,6 +8542,53 @@ export interface components {
                 /** @description 渲染端实际给白模、材质光照使用的背景模式；仅线稿的有效值为 false，可省略。 */
                 effective_transparent_background?: boolean;
             };
+            solve_pose?: components["schemas"]["CreativeSceneSolvePosePayload"];
+        };
+        /** @description solve_pose 成功时必填：渲染端按四阶段纯 CPU 求解器产出的字段级姿态补丁与诊断信息。 scene_revision 须满足任务冻结基线 frozen_scene_revision ≤ scene_revision ≤ 当前场景修订； pose 须为本次请求允许写入的 (bone, field) 白名单子集，无变化时允许提交空对象 {}。 */
+        CreativeSceneSolvePosePayload: {
+            scene_revision: components["schemas"]["CreativeRevision"];
+            /** @description 相对目标角色静止姿势的字段级 p_b 补丁（标准骨骼名 → CreativeSceneBonePose | null）， 须为本次请求允许写入的 (bone, field) 白名单子集；对 hips 仅旋转与位移同时归回静止时才用 null， 单清旋转写 {rotation: [0,0,0,1]}、单清位移写 {position: [0,0,0]}；无实质变化时允许提交空对象 {}。 */
+            pose: {
+                [key: string]: components["schemas"]["CreativeSceneBonePose"] | null;
+            };
+            /** @description 被生理活动范围（ROM）钳位的明细，省略缺省为空数组。 */
+            clamped?: components["schemas"]["CreativeScenePoseClampInfo"][];
+            /** @description 四肢两段式 IK 求解结果；请求含 ik 时必传且 end 与请求一一对应。 */
+            ik_results?: components["schemas"]["CreativeScenePoseIKResult"][];
+            head_look_at_result?: components["schemas"]["CreativeSceneHeadLookAtResult"];
+            landmarks?: components["schemas"]["CreativeScenePoseLandmarks"];
+        };
+        CreativeScenePoseClampInfo: {
+            bone: string;
+            axis: string;
+            requested_deg: number;
+            applied_deg: number;
+            reason: string;
+        };
+        /** @enum {string} */
+        CreativeScenePoseIKEnd: "leftHand" | "rightHand" | "leftFoot" | "rightFoot";
+        CreativeScenePoseIKResult: {
+            end: components["schemas"]["CreativeScenePoseIKEnd"];
+            target_world_m: number[];
+            reached_world_m: number[];
+            residual_m: number;
+            reached: boolean;
+        };
+        CreativeSceneHeadLookAtResult: {
+            target_world_m: number[];
+            yaw_error_deg: number;
+            pitch_error_deg: number;
+            clamped: boolean;
+            reached?: boolean;
+        };
+        /** @description 求解后目标帧关键部位的世界坐标（米，保留 3 位小数），每项 [x, y, z]。 */
+        CreativeScenePoseLandmarks: {
+            hips?: number[];
+            head?: number[];
+            leftHand?: number[];
+            rightHand?: number[];
+            leftFoot?: number[];
+            rightFoot?: number[];
         };
         CreativeSceneJobCompleteRequest: {
             /** Format: uuid */

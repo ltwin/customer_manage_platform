@@ -10234,7 +10234,7 @@ components:
           additionalProperties: true
           description: 终态时的领域工具结果；运行中省略。
         finished_at: {type: string, format: date-time}
-        tool_key: {type: string, enum: [generate_node, compress_image, write_model, render_view, export_shots]}
+        tool_key: {type: string, enum: [generate_node, compress_image, write_model, render_view, export_shots, pose_character]}
         run_id: {type: string}
         tool_step_id: {type: string}
     CreativeAgentToolPayload:
@@ -17474,7 +17474,7 @@ components:
             $ref: '#/components/schemas/CreativeDocumentOperation'
     CreativeSceneJobKind:
       type: string
-      enum: [bake_model, render_view, export_shots]
+      enum: [bake_model, render_view, export_shots, solve_pose]
     CreativeSceneJobClaimRequest:
       type: object
       additionalProperties: false
@@ -17490,7 +17490,7 @@ components:
         kinds:
           type: array
           items: {$ref: '#/components/schemas/CreativeSceneJobKind'}
-          description: 本端能执行的任务类型；缺省为全部已知类型
+          description: 本端能执行的任务类型；省略或传空时默认为 bake_model/render_view/export_shots，solve_pose 须显式上报
     CreativeSceneJob:
       type: object
       additionalProperties: false
@@ -17541,7 +17541,7 @@ components:
           properties:
             code:
               type: string
-              enum: [compile_error, compile_timeout, limit_exceeded, render_error, host_error]
+              enum: [compile_error, compile_timeout, limit_exceeded, render_error, host_error, solve_error]
             message: {type: string, maxLength: 4000}
         bake:
           type: object
@@ -17582,6 +17582,123 @@ components:
             effective_transparent_background:
               type: boolean
               description: 渲染端实际给白模、材质光照使用的背景模式；仅线稿的有效值为 false，可省略。
+        solve_pose:
+          $ref: '#/components/schemas/CreativeSceneSolvePosePayload'
+    CreativeSceneSolvePosePayload:
+      type: object
+      additionalProperties: false
+      required: [scene_revision, pose]
+      description: >-
+        solve_pose 成功时必填：渲染端按四阶段纯 CPU 求解器产出的字段级姿态补丁与诊断信息。
+        scene_revision 须满足任务冻结基线 frozen_scene_revision ≤ scene_revision ≤ 当前场景修订；
+        pose 须为本次请求允许写入的 (bone, field) 白名单子集，无变化时允许提交空对象 {}。
+      properties:
+        scene_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        pose:
+          type: object
+          maxProperties: 512
+          description: >-
+            相对目标角色静止姿势的字段级 p_b 补丁（标准骨骼名 → CreativeSceneBonePose | null），
+            须为本次请求允许写入的 (bone, field) 白名单子集；对 hips 仅旋转与位移同时归回静止时才用 null，
+            单清旋转写 {rotation: [0,0,0,1]}、单清位移写 {position: [0,0,0]}；无实质变化时允许提交空对象 {}。
+          additionalProperties:
+            nullable: true
+            allOf:
+            - $ref: '#/components/schemas/CreativeSceneBonePose'
+        clamped:
+          type: array
+          maxItems: 64
+          description: 被生理活动范围（ROM）钳位的明细，省略缺省为空数组。
+          items: {$ref: '#/components/schemas/CreativeScenePoseClampInfo'}
+        ik_results:
+          type: array
+          maxItems: 4
+          description: 四肢两段式 IK 求解结果；请求含 ik 时必传且 end 与请求一一对应。
+          items: {$ref: '#/components/schemas/CreativeScenePoseIKResult'}
+        head_look_at_result:
+          $ref: '#/components/schemas/CreativeSceneHeadLookAtResult'
+        landmarks:
+          $ref: '#/components/schemas/CreativeScenePoseLandmarks'
+    CreativeScenePoseClampInfo:
+      type: object
+      additionalProperties: false
+      required: [bone, axis, requested_deg, applied_deg, reason]
+      properties:
+        bone: {type: string}
+        axis: {type: string}
+        requested_deg: {type: number}
+        applied_deg: {type: number}
+        reason: {type: string}
+    CreativeScenePoseIKEnd:
+      type: string
+      enum: [leftHand, rightHand, leftFoot, rightFoot]
+    CreativeScenePoseIKResult:
+      type: object
+      additionalProperties: false
+      required: [end, target_world_m, reached_world_m, residual_m, reached]
+      properties:
+        end: {$ref: '#/components/schemas/CreativeScenePoseIKEnd'}
+        target_world_m:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        reached_world_m:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        residual_m: {type: number, minimum: 0}
+        reached: {type: boolean}
+    CreativeSceneHeadLookAtResult:
+      type: object
+      additionalProperties: false
+      required: [target_world_m, yaw_error_deg, pitch_error_deg, clamped]
+      properties:
+        target_world_m:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        yaw_error_deg: {type: number}
+        pitch_error_deg: {type: number}
+        clamped: {type: boolean}
+        reached: {type: boolean}
+    CreativeScenePoseLandmarks:
+      type: object
+      additionalProperties: false
+      description: 求解后目标帧关键部位的世界坐标（米，保留 3 位小数），每项 [x, y, z]。
+      properties:
+        hips:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        head:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        leftHand:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        rightHand:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        leftFoot:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+        rightFoot:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
     CreativeSceneJobCompleteRequest:
       type: object
       additionalProperties: false

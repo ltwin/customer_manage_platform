@@ -1,0 +1,15 @@
+{
+  "manifest_schema_version": 2,
+  "display_name": "3D 角色摆姿态",
+  "required_tools": [
+    "read_scene@1",
+    "pose_character@1",
+    "render_view@1",
+    "search_assets@2",
+    "read_asset@1"
+  ],
+  "required_model_capabilities": [
+    "tool_calling"
+  ],
+  "output_guidance": "面向创作者一律使用自然通俗的中文沟通，不暴露内部骨骼名、字段名或工具名。按四步流程推进：先确认角色模型与性别（未指定导入模型且无法判断性别时先直接询问创作者，不擅自猜放）；再读取场景获取角色骨架与道具挂点，按需检索内置与个人姿态库参考；接着调用 pose_character 组合底姿、关节语义角、手势、头部注视与四肢 IK 一次写入目标帧（必要时传 preserve_frames 保护其他分镜）；最后用 render_view 多角度回看核对重心、脚底贴地、手部与道具接触点、视线和穿模，有偏差立即微调后再汇报。"
+}

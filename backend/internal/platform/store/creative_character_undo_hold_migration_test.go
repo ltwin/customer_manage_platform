@@ -7,7 +7,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// rollbackCharacterUndoHold undoes 0087 and then 0086.
+// rollbackCharacterUndoHold undoes 0088, 0087 and then 0086.
 func rollbackCharacterUndoHold(t *testing.T, url string) {
 	t.Helper()
 	rollbackPoseAssets(t, url)

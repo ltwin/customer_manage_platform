@@ -4,7 +4,7 @@ import { ApiError } from '../src/api/transport.ts'
 import type { Upload } from '../src/creative-canvas/editor/media.ts'
 import { bakeFailure, compileFailure, renderTimeoutMs, SceneExecutor, type ExecutorDeps, type Shot } from '../src/creative-scene/host/executor.ts'
 import type { ExportPlan, RenderedShots } from '../src/creative-scene/host/exportShots.ts'
-import { leaseEveryMs, type CompletePayload, type Completion, type SceneJob } from '../src/creative-scene/host/jobs.ts'
+import { cpuJobKinds, leaseEveryMs, pageJobKinds, type CompletePayload, type Completion, type JobKind, type SceneJob } from '../src/creative-scene/host/jobs.ts'
 import type { Ticker } from '../src/creative-scene/host/ticker.ts'
 import { DeviceLostError } from '../src/creative-scene/render/gpu.ts'
 import type { SceneModel } from '../src/creative-scene/models/cache.ts'
@@ -673,6 +673,7 @@ class FakeHost {
   ticker = new ManualTicker()
   queue: SceneJob[] = []
   claims: (string | undefined)[] = []
+  claimedKinds: JobKind[][] = []
   claimGate: ReturnType<typeof deferred<void>> | null = null
   leases: string[] = []
   completes: Call[] = []
@@ -705,11 +706,12 @@ class FakeHost {
         return runner
       },
       api: {
-        claim: async ({ documentID }) => {
+        claim: async ({ documentID, kinds }) => {
           this.claims.push(documentID)
+          this.claimedKinds.push([...kinds])
           if (this.claimGate) await this.claimGate.promise
           if (this.claimError) throw this.claimError
-          const i = this.queue.findIndex((j) => !documentID || j.document_id === documentID)
+          const i = this.queue.findIndex((j) => (!documentID || j.document_id === documentID) && kinds.includes(j.kind))
           return i < 0 ? null : this.queue.splice(i, 1)[0]
         },
         lease: async (jobID) => { this.leases.push(jobID) },
@@ -785,7 +787,7 @@ test('the open editor’s scene is claimed first', async () => {
   assert.equal(host.claims.at(-2), undefined, 'without the editor, the account’s oldest')
 })
 
-test('a device that fails the probe claims nothing', async () => {
+test('a device that fails the GPU probe claims only pure-CPU solve_pose and skips GPU jobs', async () => {
   const host = new FakeHost()
   host.capable = false
   host.queue = [queued('csj_1')]
@@ -793,7 +795,9 @@ test('a device that fails the probe claims nothing', async () => {
   launcher.start()
   launcher.poke()
   await settle()
-  assert.equal(host.claims.length, 0)
+  assert.deepEqual(host.ran, [], 'no GPU bake_model claimed')
+  assert.equal(host.queue.length, 1)
+  assert.ok(host.claimedKinds.length > 0 && host.claimedKinds.every((ks) => ks.length === cpuJobKinds.length && ks[0] === 'solve_pose'))
   assert.equal(launcher.store.getState().capable, false)
 })
 
@@ -1111,7 +1115,7 @@ test('a run started from the scene editor carries its scene, its selection only 
   assert.deepEqual(runStep({ documentID: 'cwdoc_1', selected: many }).payload.scene_context, { document_id: 'cwdoc_1', selected_object_ids: [] })
 })
 
-test('after a device loss the page claims nothing until a wake 10 seconds on finds a device', async () => {
+test('after a device loss the page claims only pure-CPU solve_pose until a wake 10 seconds on finds a device', async () => {
   const host = new FakeHost()
   host.queue = [queued('csj_1'), queued('csj_2'), queued('csj_3')]
   const launcher = new SceneJobLauncher(host.deps())
@@ -1119,13 +1123,15 @@ test('after a device loss the page claims nothing until a wake 10 seconds on fin
   launcher.deviceLost()
   launcher.poke()
   await settle()
-  assert.equal(host.claims.length, 0)
+  assert.deepEqual(host.ran, [], 'no GPU jobs claimed while device is lost')
+  assert.ok(host.claimedKinds.length > 0 && host.claimedKinds.every((ks) => ks.length === 1 && ks[0] === 'solve_pose'))
   assert.equal(host.recovers, 0, 'not tried within 10 seconds')
   host.clock = recoverEveryMs
   launcher.poke()
   await settle()
   assert.equal(host.recovers, 1)
-  assert.equal(host.claims.length, 0, 'still no device')
+  assert.deepEqual(host.ran, [], 'still no GPU device')
+  assert.ok(host.claimedKinds.every((ks) => ks.length === 1 && ks[0] === 'solve_pose'))
   host.clock += recoverEveryMs / 2
   launcher.poke()
   await settle()
@@ -1135,7 +1141,8 @@ test('after a device loss the page claims nothing until a wake 10 seconds on fin
   launcher.poke()
   await settle()
   assert.equal(host.recovers, 2)
-  assert.ok(host.claims.length > 0, 'claiming again')
+  assert.deepEqual(host.ran, ['csj_1', 'csj_2', 'csj_3'], 'GPU jobs resume after recovery')
+  assert.deepEqual(host.claimedKinds.at(-1), pageJobKinds)
 })
 
 

@@ -18,6 +18,7 @@ export type Detail = components['schemas']['CreativeAgentBlockDetail']
 export const sceneWriteTools: ReadonlySet<string> = new Set([
   'edit_scene',
   'write_model',
+  'pose_character',
 ])
 
 const details = new Map<string, Promise<Detail>>()
@@ -162,8 +163,9 @@ export function extractRunEvidence(
     return true
   }
   const add = (target: string, op: OperationEvidence) => {
-    const bones = op.paths && bonesOfPaths(op.paths)
-    const operation = bones?.length ? { ...op, bones } : op
+    const pathBones = op.paths ? bonesOfPaths(op.paths) : []
+    const bones = [...new Set([...(op.bones ?? []), ...pathBones])]
+    const operation = bones.length ? { ...op, bones } : op
     const entry = evidence.get(target)
     if (entry) entry.ops.push(operation)
     else evidence.set(target, { ops: [operation], incomplete: false })
@@ -199,7 +201,7 @@ export function extractRunEvidence(
   for (const block of blocks) {
     const tool = text(block.payload.tool_key)
     if (block.type !== 'tool' || block.state !== 'succeeded' || !sceneWriteTools.has(tool)) continue
-    const task = tool === 'write_model' ? blockTask(block) : undefined
+    const task = tool === 'write_model' || tool === 'pose_character' ? blockTask(block) : undefined
     const background = task?.mode === 'background'
     if (background && task.state !== 'succeeded') continue
     const detail = detailsByBlockID.get(block.id)
@@ -227,6 +229,45 @@ export function extractRunEvidence(
       const targets = written.length ? written : !background && typeof replace === 'string' ? [replace] : []
       if (!targets.length) incomplete = true
       for (const id of targets) add(id, { scope: 'global', touchedData: true })
+      continue
+    }
+    if (tool === 'pose_character') {
+      const receipt = background && typeof result?.written_revision !== 'number' ? task.result : result
+      if (!receipt || receipt.status === 'conflict' || receipt.unchanged === true) continue
+      if (typeof receipt.written_revision !== 'number' ||
+          (!background && receipt.status !== 'succeeded') || !cover(receipt.written_revision)) continue
+      const targetID = typeof receipt.object_id === 'string' && receipt.object_id
+        ? receipt.object_id
+        : typeof detail.arguments.object_id === 'string' && detail.arguments.object_id
+          ? detail.arguments.object_id
+          : ''
+      if (!targetID) {
+        incomplete = true
+        continue
+      }
+      const baseMode = fields(detail.arguments.base_pose)?.mode
+      const baseTouchesHips = baseMode === 'reset' || baseMode === 'asset'
+      const hasHipsPosArg = 'hips_position' in detail.arguments && detail.arguments.hips_position !== undefined
+      const jointsArg = fields(detail.arguments.joints)
+      const hasHipsRotArg = !!jointsArg && 'hips' in jointsArg && jointsArg.hips !== undefined
+      const appliedBones = ids(receipt.applied_bones)
+      const paths = appliedBones.flatMap((bone) => {
+        if (bone !== 'hips') return bonePath(`pose.${bone}.rotation`) ? [`pose.${bone}.rotation`] : []
+        if (baseTouchesHips) return []
+        if (hasHipsPosArg && !hasHipsRotArg) return ['pose.hips.position']
+        if (hasHipsRotArg && !hasHipsPosArg) return ['pose.hips.rotation']
+        return []
+      })
+      const frame = frameNumber(receipt.frame)
+        ? receipt.frame
+        : frameNumber(detail.arguments.frame)
+          ? detail.arguments.frame
+          : undefined
+      if (frame !== undefined) {
+        add(targetID, { scope: 'frame', frameRef: { kind: 'frame', frame }, paths, bones: appliedBones, touchedData: true })
+      } else {
+        add(targetID, { scope: 'global', paths, bones: appliedBones, touchedData: true })
+      }
       continue
     }
     if (!result || result.status === 'conflict') continue

@@ -8,8 +8,10 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+// rollbackPoseAssets undoes 0088 and then 0087.
 func rollbackPoseAssets(t *testing.T, url string) {
 	t.Helper()
+	rollbackSceneSolvePose(t, url)
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal("rollback creative-pose-assets", err)
 	}
@@ -39,6 +41,7 @@ func TestCreativePoseAssetsMigration(t *testing.T) {
 			if err := insertPoseMigrationKind(db, heldTable, "pose", "held"); err != nil {
 				t.Fatal("0087 rejected pose", err)
 			}
+			rollbackSceneSolvePose(t, url)
 			if err := store.MigrateDownOneForTest(url); err == nil || !strings.Contains(err.Error(), "pose content or assets exist") {
 				t.Fatalf("lossy rollback accepted: %v", err)
 			}
@@ -54,7 +57,9 @@ func TestCreativePoseAssetsMigration(t *testing.T) {
 			if _, err := db.Exec("DELETE FROM " + heldTable + " WHERE kind='pose'"); err != nil {
 				t.Fatal(err)
 			}
-			rollbackPoseAssets(t, url)
+			if err := store.MigrateDownOneForTest(url); err != nil {
+				t.Fatal("rollback creative-pose-assets", err)
+			}
 			for _, table := range []string{"creative_contents", "creative_assets"} {
 				if err := db.QueryRow("SELECT count(*) FROM " + table + " WHERE kind IN ('material','character')").Scan(&count); err != nil || count != 2 {
 					t.Fatalf("%s lost existing assets after rollback: %d, %v", table, count, err)

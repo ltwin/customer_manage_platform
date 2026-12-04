@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -498,8 +499,117 @@ type ModelView struct {
 	// UV is whether every mesh has UVs, absent when the model predates it;
 	// UVFallbackSlots are the slots mapped by uv that show triplanar since
 	// it has none.
-	UV              *bool    `json:"uv,omitempty"`
-	UVFallbackSlots []string `json:"uv_fallback_slots,omitempty"`
+	UV              *bool             `json:"uv,omitempty"`
+	UVFallbackSlots []string          `json:"uv_fallback_slots,omitempty"`
+	Rig             *ModelRigView     `json:"rig,omitempty"`
+	Anchors         []ModelAnchorView `json:"anchors,omitempty"`
+}
+
+// ModelRigView summarizes a skinned model's skeleton for read_scene.
+type ModelRigView struct {
+	Kind                string   `json:"kind"`
+	HasFingers          *bool    `json:"has_fingers,omitempty"`
+	MissingOptional     []string `json:"missing_optional,omitempty"`
+	JointCount          int      `json:"joint_count,omitempty"`
+	SkeletonFingerprint string   `json:"skeleton_fingerprint,omitempty"`
+}
+
+// ModelAnchorView is one model anchor (`anchor:<id>`) in local and world metres.
+type ModelAnchorView struct {
+	ID     string     `json:"id"`
+	LocalM [3]float64 `json:"local_m"`
+	WorldM [3]float64 `json:"world_m"`
+}
+
+const anchorCoordScale = 1e4
+
+func isFingerBone(bone string) bool {
+	side := strings.TrimPrefix(strings.TrimPrefix(bone, "left"), "right")
+	if side == bone {
+		return false
+	}
+	for _, digit := range []string{"Thumb", "Index", "Middle", "Ring", "Little"} {
+		if strings.HasPrefix(side, digit) {
+			return true
+		}
+	}
+	return false
+}
+
+var humanoidOptionalNonFingerBones = func() []string {
+	var out []string
+	for _, b := range humanoidBones {
+		if !slices.Contains(requiredBones, b) && !isFingerBone(b) {
+			out = append(out, b)
+		}
+	}
+	return out
+}()
+
+func modelRigView(m *creativeglb.Manifest, rig *Rig) *ModelRigView {
+	if m == nil || m.Skeleton == nil {
+		return nil
+	}
+	if rig != nil && len(rig.Humanoid) > 0 {
+		hasFingers := false
+		for bone := range rig.Humanoid {
+			if isFingerBone(bone) {
+				hasFingers = true
+				break
+			}
+		}
+		var missing []string
+		for _, bone := range humanoidOptionalNonFingerBones {
+			if _, ok := rig.Humanoid[bone]; !ok {
+				missing = append(missing, bone)
+			}
+		}
+		return &ModelRigView{
+			Kind:            rigHumanoid,
+			HasFingers:      &hasFingers,
+			MissingOptional: missing,
+		}
+	}
+	return &ModelRigView{
+		Kind:                rigSkeleton,
+		JointCount:          len(m.Skeleton.Joints),
+		SkeletonFingerprint: m.Skeleton.Fingerprint,
+	}
+}
+
+func roundVec3(v [3]float64, scale float64) [3]float64 {
+	var out [3]float64
+	for i, x := range v {
+		r := math.Round(x*scale) / scale
+		if r == 0 {
+			r = 0 // no -0
+		}
+		out[i] = r
+	}
+	return out
+}
+
+func modelAnchorViews(anchors []creativeglb.Anchor, world *lookAtScene, objectID string) []ModelAnchorView {
+	if len(anchors) == 0 {
+		return nil
+	}
+	w := identity4()
+	if world != nil {
+		if m, ok := world.worldMatrix(objectID); ok {
+			w = m
+		}
+	}
+	out := make([]ModelAnchorView, 0, len(anchors))
+	for _, a := range anchors {
+		wp := w.apply(vec3(a.Position))
+		out = append(out, ModelAnchorView{
+			ID:     a.ID,
+			LocalM: roundVec3(a.Position, anchorCoordScale),
+			WorldM: roundVec3(wp, anchorCoordScale),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 // placedModel is a model revision as a write transaction reads it.
@@ -529,8 +639,9 @@ func placedModelsInTx(ctx context.Context, tx store.TxAccountScope, ids []string
 	return out, nil
 }
 
-// objectView is an object in detail; shadows are the scene's shadowStates.
-func objectView(o Object, models map[string]placedModel, shadows map[string]string) ObjectView {
+// objectView is an object in detail; shadows are the scene's shadowStates and
+// world is the full-scene hierarchy evaluated at the read frame.
+func objectView(o Object, models map[string]placedModel, shadows map[string]string, world *lookAtScene) ObjectView {
 	v := ObjectView{ID: o.ID, Name: o.Name, Kind: o.Kind, ParentID: o.ParentID, MaterialSlots: o.MaterialSlots, Camera: o.Camera, Pose: o.Pose}
 	if o.Light != nil {
 		v.Light = &LightView{Light: *o.Light, Shadow: shadows[o.ID]}
@@ -552,6 +663,8 @@ func objectView(o Object, models map[string]placedModel, shadows map[string]stri
 			if mv.UV != nil && !*mv.UV {
 				mv.UVFallbackSlots = uvMappedSlots(o.MaterialSlots)
 			}
+			mv.Rig = modelRigView(&b.Manifest, b.Rig)
+			mv.Anchors = modelAnchorViews(b.Manifest.Anchors, world, o.ID)
 		}
 		v.Model = mv
 	} else if o.Model != nil {
@@ -564,6 +677,8 @@ func objectView(o Object, models map[string]placedModel, shadows map[string]stri
 			if mv.UV = m.payload.Manifest.UV; mv.UV != nil && !*mv.UV {
 				mv.UVFallbackSlots = uvMappedSlots(o.MaterialSlots)
 			}
+			mv.Rig = modelRigView(&m.payload.Manifest, m.payload.Rig)
+			mv.Anchors = modelAnchorViews(m.payload.Manifest.Anchors, world, o.ID)
 		}
 		v.Model = mv
 	}
@@ -636,6 +751,9 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	if in.Frame != nil {
 		scene = EvaluateAt(stored, *in.Frame)
 	}
+	// Compute full-scene world hierarchy before filtering by object_ids so
+	// animated parents omitted from object_ids still contribute exact world_m.
+	world := sceneWorld(scene.Objects)
 	out := SceneRead{DocumentID: in.DocumentID, Title: cur.Title, Revision: cur.Revision,
 		Environment: scene.Environment, Render: scene.Render, Sun: sunReport(scene.Environment.Sky), Moon: moonReport(scene.Environment.Sky), ObjectCount: len(scene.Objects), Objects: []ObjectView{},
 		Animated: slices.Sorted(maps.Keys(stored.Animation)), Animation: stored.Animation, Timeline: timelineView(stored), AtFrame: in.Frame}
@@ -673,7 +791,7 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, in ReadInput) (
 	shadows := shadowStates(scene)
 	storedIdx := indexObjects(stored.Objects)
 	for _, o := range listed {
-		v := objectView(o, models, shadows)
+		v := objectView(o, models, shadows, world)
 		storedObj := stored.Objects[storedIdx[o.ID]]
 		v.Animated = slices.Sorted(maps.Keys(storedObj.Animation))
 		v.Animation = storedObj.Animation
@@ -918,6 +1036,7 @@ func describeConflict(ctx context.Context, tx store.TxAccountScope, cur creative
 	}
 	out := WriteConflict{Status: "conflict", Conflicts: []ConflictEntry{}, Revision: cur.Revision}
 	shadows := shadowStates(now)
+	world := sceneWorld(now.Objects)
 	sort.Strings(units)
 	for _, u := range units {
 		e := ConflictEntry{ChangedBy: "本次运行"}
@@ -927,7 +1046,7 @@ func describeConflict(ctx context.Context, tx store.TxAccountScope, cur creative
 		if id, content, ok := objectOfUnit(u); ok {
 			e.ObjectID, e.Part = id, partLabels[content]
 			if i, ok := nowIdx[id]; ok {
-				e.Name, e.Current = now.Objects[i].Name, objectView(now.Objects[i], models, shadows)
+				e.Name, e.Current = now.Objects[i].Name, objectView(now.Objects[i], models, shadows, world)
 			} else if i, ok := beforeIdx[id]; ok {
 				e.Name = before.Objects[i].Name
 			}
@@ -1387,9 +1506,9 @@ func agentRevertInTx(ctx context.Context, tx store.TxAccountScope, in EditInput)
 	return out, nil
 }
 
-// JobConflictInTx words a bake that failed on a conflict for the run that
-// asked for it, from the baseline its call was based on: what changed, the
-// new baseline, and the job to retry with.
+// JobConflictInTx words a bake or solve_pose job that failed on a conflict for
+// the run that asked for it, from the baseline its call was based on: what
+// changed, the new baseline, and for bakes the job to retry with.
 func JobConflictInTx(ctx context.Context, tx store.TxAccountScope, job Job, failure JobFailure, base int64) (WriteConflict, error) {
 	if job.RunID == nil {
 		return WriteConflict{}, creativeops.ErrValidation
@@ -1397,6 +1516,12 @@ func JobConflictInTx(ctx context.Context, tx store.TxAccountScope, job Job, fail
 	cur, err := creativedocument.ReadCurrentInTx(ctx, tx, job.DocumentID, TypeKey)
 	if err != nil {
 		return WriteConflict{}, err
+	}
+	if base <= 0 && job.Kind == KindSolvePose {
+		var req SolvePoseRequest
+		if json.Unmarshal(job.Request, &req) == nil && req.FrozenSceneRevision > 0 {
+			base = req.FrozenSceneRevision
+		}
 	}
 	base = min(max(base, 1), cur.Revision)
 	others, err := othersSince(ctx, tx, job.DocumentID, base, *job.RunID)
@@ -1410,6 +1535,10 @@ func JobConflictInTx(ctx context.Context, tx store.TxAccountScope, job Job, fail
 	out, err := describeConflict(ctx, tx, cur, base, *job.RunID, units, others)
 	if err != nil {
 		return WriteConflict{}, err
+	}
+	if job.Kind == KindSolvePose {
+		out.Message = fmt.Sprintf("提交修改期间，场景里你要改的内容已被他人更新，本次没有写入。按它们现在的状态重新决定；再写入时 based_on_revision 用 %d。", cur.Revision)
+		return out, nil
 	}
 	out.RetryJobID = job.ID
 	out.Message = fmt.Sprintf("烘焙期间这些内容被改过，模型没有写入。按它们现在的状态决定后，用 retry_job_id 重试即可写入，不用重新烘焙；based_on_revision 用 %d。", cur.Revision)
