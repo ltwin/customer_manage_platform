@@ -1,0 +1,295 @@
+{
+  "colorBleedDetail": {
+    "export64f": {
+      "raw-history": {
+        "ms": 13112,
+        "all": {
+          "mean": 168.6,
+          "grad": 1.16,
+          "lap": 13.01,
+          "hf": 3.25
+        },
+        "regions": {
+          "floor_red_bleed": {
+            "mean": 188.2,
+            "grad": 0.53,
+            "lap": 5.92,
+            "hf": 1.48
+          },
+          "white_cube_red_face": {
+            "mean": 206.8,
+            "grad": 0.5,
+            "lap": 9.53,
+            "hf": 2.38
+          },
+          "checkerboard_edges": {
+            "mean": 151.2,
+            "grad": 3.3,
+            "lap": 30.35,
+            "hf": 7.59
+          },
+          "medium_rough_metal": {
+            "mean": 150,
+            "grad": 2.45,
+            "lap": 11.41,
+            "hf": 2.85
+          },
+          "mirror_bounce": {
+            "mean": 85.2,
+            "grad": 1.8,
+            "lap": 11.84,
+            "hf": 2.96
+          }
+        }
+      },
+      "spatial-high-rough": {
+        "ms": 8062,
+        "all": {
+          "mean": 168.7,
+          "grad": 1,
+          "lap": 12.58,
+          "hf": 3.15
+        },
+        "regions": {
+          "floor_red_bleed": {
+            "mean": 188.3,
+            "grad": 0.48,
+            "lap": 5.86,
+            "hf": 1.46
+          },
+          "white_cube_red_face": {
+            "mean": 207,
+            "grad": 0.5,
+            "lap": 9.5,
+            "hf": 2.38
+          },
+          "checkerboard_edges": {
+            "mean": 151.2,
+            "grad": 2.99,
+            "lap": 31.03,
+            "hf": 7.76
+          },
+          "medium_rough_metal": {
+            "mean": 150,
+            "grad": 1.8,
+            "lap": 9.05,
+            "hf": 2.26
+          },
+          "mirror_bounce": {
+            "mean": 85.2,
+            "grad": 1.29,
+            "lap": 9.68,
+            "hf": 2.42
+          }
+        }
+      },
+      "raw-no-bounce": {
+        "ms": 8350,
+        "all": {
+          "mean": 167.9,
+          "grad": 1.23,
+          "lap": 13.75,
+          "hf": 3.44
+        },
+        "regions": {
+          "floor_red_bleed": {
+            "mean": 188.2,
+            "grad": 0.52,
+            "lap": 5.91,
+            "hf": 1.48
+          },
+          "white_cube_red_face": {
+            "mean": 206.8,
+            "grad": 0.5,
+            "lap": 9.51,
+            "hf": 2.38
+          },
+          "checkerboard_edges": {
+            "mean": 151.2,
+            "grad": 3.29,
+            "lap": 30.35,
+            "hf": 7.59
+          },
+          "medium_rough_metal": {
+            "mean": 141.7,
+            "grad": 3.12,
+            "lap": 15.92,
+            "hf": 3.98
+          },
+          "mirror_bounce": {
+            "mean": 82.6,
+            "grad": 2.17,
+            "lap": 15.58,
+            "hf": 3.9
+          }
+        }
+      }
+    },
+    "renderView16f": {
+      "raw-history": {
+        "ms": 2832,
+        "all": {
+          "mean": 169.1,
+          "grad": 1.96,
+          "lap": 18.36,
+          "hf": 4.59
+        },
+        "regions": {
+          "floor_red_bleed": {
+            "mean": 188.6,
+            "grad": 1.16,
+            "lap": 8.28,
+            "hf": 2.07
+          },
+          "white_cube_red_face": {
+            "mean": 207.7,
+            "grad": 0.95,
+            "lap": 12.56,
+            "hf": 3.14
+          },
+          "checkerboard_edges": {
+            "mean": 152.5,
+            "grad": 8.1,
+            "lap": 47.56,
+            "hf": 11.89
+          },
+          "medium_rough_metal": {
+            "mean": 150.5,
+            "grad": 6.82,
+            "lap": 35.17,
+            "hf": 8.79
+          },
+          "mirror_bounce": {
+            "mean": 85.2,
+            "grad": 5.16,
+            "lap": 33.28,
+            "hf": 8.32
+          }
+        }
+      },
+      "spatial-high-rough": {
+        "ms": 2430,
+        "all": {
+          "mean": 169.2,
+          "grad": 1.75,
+          "lap": 16.78,
+          "hf": 4.2
+        },
+        "regions": {
+          "floor_red_bleed": {
+            "mean": 188.6,
+            "grad": 1.16,
+            "lap": 8.31,
+            "hf": 2.08
+          },
+          "white_cube_red_face": {
+            "mean": 207.7,
+            "grad": 0.94,
+            "lap": 12.23,
+            "hf": 3.06
+          },
+          "checkerboard_edges": {
+            "mean": 152.6,
+            "grad": 7.71,
+            "lap": 47.42,
+            "hf": 11.85
+          },
+          "medium_rough_metal": {
+            "mean": 150.9,
+            "grad": 4.41,
+            "lap": 24.26,
+            "hf": 6.07
+          },
+          "mirror_bounce": {
+            "mean": 85.4,
+            "grad": 3.11,
+            "lap": 21.61,
+            "hf": 5.4
+          }
+        }
+      },
+      "raw-no-bounce": {
+        "ms": 2321,
+        "all": {
+          "mean": 168.4,
+          "grad": 2.26,
+          "lap": 22.19,
+          "hf": 5.55
+        },
+        "regions": {
+          "floor_red_bleed": {
+            "mean": 188.5,
+            "grad": 1.17,
+            "lap": 8.2,
+            "hf": 2.05
+          },
+          "white_cube_red_face": {
+            "mean": 207.6,
+            "grad": 0.95,
+            "lap": 12.68,
+            "hf": 3.17
+          },
+          "checkerboard_edges": {
+            "mean": 152.5,
+            "grad": 8.32,
+            "lap": 48.17,
+            "hf": 12.04
+          },
+          "medium_rough_metal": {
+            "mean": 142.3,
+            "grad": 9.83,
+            "lap": 51.23,
+            "hf": 12.81
+          },
+          "mirror_bounce": {
+            "mean": 82.6,
+            "grad": 7.13,
+            "lap": 47.25,
+            "hf": 11.81
+          }
+        }
+      }
+    },
+    "rcas2_5": {
+      "ms": 12503,
+      "all": {
+        "mean": 168.5,
+        "grad": 1.27,
+        "lap": 13.67,
+        "hf": 3.42
+      },
+      "regions": {
+        "floor_red_bleed": {
+          "mean": 188.1,
+          "grad": 0.59,
+          "lap": 6.37,
+          "hf": 1.59
+        },
+        "white_cube_red_face": {
+          "mean": 206.7,
+          "grad": 0.57,
+          "lap": 9.91,
+          "hf": 2.48
+        },
+        "checkerboard_edges": {
+          "mean": 151.1,
+          "grad": 3.43,
+          "lap": 31.32,
+          "hf": 7.83
+        },
+        "medium_rough_metal": {
+          "mean": 149.9,
+          "grad": 2.69,
+          "lap": 12.91,
+          "hf": 3.23
+        },
+        "mirror_bounce": {
+          "mean": 85.1,
+          "grad": 1.96,
+          "lap": 13.22,
+          "hf": 3.3
+        }
+      }
+    }
+  }
+}
