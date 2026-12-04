@@ -1,0 +1,36 @@
+{
+  "uid": "fb491a98-575f-4995-b8b7-7a173f6309e6",
+  "revision": 2,
+  "id": "runninghub-minimax-h3-video",
+  "kind": "feature",
+  "assurance": "governed",
+  "state": "approved",
+  "createdAt": "2026-12-04T04:22:24.167Z",
+  "updatedAt": "2026-12-04T11:27:18.210Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "Samson Lee",
+      "at": "2026-12-04T11:27:17.824Z",
+      "contentHash": "d0b0ff5994624f72"
+    },
+    "design": {
+      "by": "Samson Lee",
+      "at": "2026-12-04T11:27:17.824Z",
+      "contentHash": "245dafce14437a08",
+      "deltaHash": "d6a8310580d47b55"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
