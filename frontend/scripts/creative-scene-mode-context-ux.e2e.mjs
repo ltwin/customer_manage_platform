@@ -878,6 +878,23 @@ check('AC-1 modes, pointer dispatch and the 32-slot shared model menu', async (b
     await editor(p).locator('.cc-scene-mode-object').waitFor()
     await button(editor(p).getByRole('toolbar', { name: '工具' }), '框选').waitFor()
     await button(editor(p).getByRole('navigation', { name: '场景菜单' }), '物件').waitFor()
+    await openHeader(p, '添加')
+    const addPopup = p.locator('.cc-scene-menu[role="menu"]')
+    await addPopup.waitFor()
+    assert.deepEqual(
+      await addPopup.locator('.cc-scene-menu-section').allTextContents(),
+      ['基础体', '素体', '灯光', '其他'],
+      'add menu exposes all object categories',
+    )
+    for (const label of ['平行光', '点光', '聚光', '面光源', '摄像机', '空物体', '体积（立方体）', '体积（球体）']) {
+      await menuItem(p, label).waitFor()
+    }
+    assert.equal(await addPopup.evaluate((m) => {
+      const r = m.getBoundingClientRect()
+      const last = m.querySelector('button:last-of-type')?.getBoundingClientRect()
+      return m.scrollHeight <= m.clientHeight && r.top >= 0 && r.bottom <= innerHeight && !!last && last.bottom <= r.bottom + 1
+    }), true, 'add menu displays all categories without clipping on desktop viewports')
+    await p.keyboard.press('Escape')
     assert.equal(await editor(p).locator('.cc-scene-mode').count(), 0)
     const sidebar = button(editor(p), '切换侧栏')
     assert.equal(await sidebar.getAttribute('title'), '切换侧栏')
