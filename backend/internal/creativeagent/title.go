@@ -53,6 +53,10 @@ type titleTask struct {
 	// task was queued. Messages are only ever appended, so a redelivery replays
 	// the paid call with the same input even after the photographer carried on.
 	Through int64 `json:"through"`
+	// AbandonOnly marks a persisted cleanup-only follow-up enqueued when an
+	// earlier naming attempt failed and could not immediately release its
+	// gateway caller group. Retries only clean up and never re-request a title.
+	AbandonOnly bool `json:"abandon_only,omitempty"`
 }
 
 // queueTitleInTx asks for a name once, when the conversation first has an
@@ -96,6 +100,14 @@ func (s *Service) workTitle(ctx context.Context, scope store.AccountScope, reque
 		task.ConsentID == "" || task.Through < 1 {
 		return jobs.ErrInvalidTask
 	}
+	if task.AbandonOnly {
+		if err := s.releaseTitle(ctx, scope, task.RunID); err != nil {
+			s.logger.ErrorContext(ctx, "creative agent title cleanup retry failed",
+				slog.String("run_id", task.RunID), slog.String("error", err.Error()))
+			return err
+		}
+		return nil
+	}
 	err := s.nameConversation(ctx, scope, task)
 	if err == nil {
 		return nil
@@ -106,14 +118,78 @@ func (s *Service) workTitle(ctx context.Context, scope store.AccountScope, reque
 			slog.String("error", err.Error()))
 	}
 	// Giving up is final, so what the call left behind is handed back here: the
-	// run's own cleanup only reaches the run's caller service.
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return s.abandonTitleInTx(ctx, tx, task.RunID)
-	}); err != nil {
-		s.logger.ErrorContext(ctx, "creative agent title call was not released",
-			slog.String("run_id", task.RunID), slog.String("error", err.Error()))
+	// run's own cleanup only reaches the run's caller service. If cleanup fails
+	// transiently, persist a cleanup-only job (or return the error) instead of
+	// silently dropping held reservations/consumers or re-requesting a title.
+	abandonErr := s.releaseTitle(ctx, scope, task.RunID)
+	if abandonErr == nil {
+		return nil
 	}
-	return nil
+	s.logger.ErrorContext(ctx, "creative agent title call was not released",
+		slog.String("run_id", task.RunID), slog.String("error", abandonErr.Error()))
+	if s.runtime != nil {
+		if enqueueErr := s.queueTitleAbandon(ctx, scope, task); enqueueErr == nil {
+			return nil
+		}
+	}
+	return abandonErr
+}
+
+func (s *Service) releaseTitle(ctx context.Context, scope store.AccountScope, runID string) error {
+	err := store.RetryConfirmedRollback(ctx, 3, func() error {
+		return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			return s.abandonTitleInTx(ctx, tx, runID)
+		})
+	})
+	if err != nil && errors.Is(err, store.ErrCommitOutcomeUnknown) {
+		if s.titleGroupClean(ctx, scope, runID) {
+			return nil
+		}
+	}
+	return err
+}
+
+func (s *Service) titleGroupClean(ctx context.Context, scope store.AccountScope, runID string) bool {
+	clean := false
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		pendingConsumers, err := tx.Exists(ctx, "llm_result_consumers",
+			"caller_service=$2 AND state='pending' AND request_id IN (SELECT id FROM llm_requests WHERE account_id=$1 AND caller_service=$2 AND caller_group_id=$3 AND state IN ('succeeded','failed','cancelled'))",
+			titleCallerService, runID)
+		if err != nil || pendingConsumers {
+			return err
+		}
+		unusedHolds, err := tx.Exists(ctx, "llm_usage_reservations",
+			"caller_service=$2 AND caller_group_id=$3 AND settlement_state='reserved' AND (request_id IS NULL OR request_id IN (SELECT id FROM llm_requests WHERE account_id=$1 AND state='prepared'))",
+			titleCallerService, runID)
+		if err != nil || unusedHolds {
+			return err
+		}
+		clean = true
+		return nil
+	})
+	return err == nil && clean
+}
+
+func (s *Service) queueTitleAbandon(ctx context.Context, scope store.AccountScope, task titleTask) error {
+	cleanup := task
+	cleanup.AbandonOnly = true
+	raw, err := json.Marshal(cleanup)
+	if err != nil {
+		return err
+	}
+	return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		now, err := tx.CreativeNow(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = jobs.EnqueueInTx(ctx, tx.Jobs(s.runtime), jobs.Request{
+			Kind:        jobTitleKind,
+			OperationID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(task.RunID+":title-abandon")).String(),
+			CreatedAt:   now,
+			Payload:     raw,
+		})
+		return err
+	})
 }
 
 // abandonTitleInTx releases an unused hold, cancels a request that never went
@@ -121,13 +197,15 @@ func (s *Service) workTitle(ctx context.Context, scope store.AccountScope, reque
 // Requests whose outcome is unknown keep their accounting for reconciliation.
 // A task that never reached the gateway has no group, and nothing to give up.
 func (s *Service) abandonTitleInTx(ctx context.Context, tx store.TxAccountScope, runID string) error {
-	if err := s.gateway.ReleaseUnusedGroupInTx(ctx, tx, titleCallerService, runID); err != nil {
-		return err
-	}
+	// Lock the caller group before budget/request rows so abandonment matches
+	// redispatch's group -> budget -> request order.
 	if _, err := s.gateway.LockCallerGroupInTx(ctx, tx, titleCallerService, runID); err != nil {
 		if errors.Is(err, llmgateway.ErrNotFound) {
 			return nil
 		}
+		return err
+	}
+	if err := s.gateway.ReleaseUnusedGroupInTx(ctx, tx, titleCallerService, runID); err != nil {
 		return err
 	}
 	return s.gateway.AbandonCallerGroupResultsInTx(ctx, tx, titleCallerService, runID)
@@ -178,6 +256,9 @@ func (s *Service) nameConversation(ctx context.Context, scope store.AccountScope
 		ModelKey:      model.ModelKey,
 		OutputLimit:   min(titleOutputLimit, model.Capability.MaxOutputTokens),
 		Deadline:      deadline,
+		Prelock: func(ctx context.Context, tx store.TxAccountScope) error {
+			return tx.LockCreativeWrite(ctx)
+		},
 		Admit: func(tx store.TxAccountScope) error {
 			return admitTitleInTx(ctx, tx, task)
 		},

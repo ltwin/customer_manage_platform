@@ -93,15 +93,17 @@ type CatalogView struct {
 // Catalog answers what this account may actually start right now. Capabilities
 // come from the gateway and the skill directory; the browser never guesses them.
 func (s *Service) Catalog(ctx context.Context, scope store.AccountScope) (CatalogView, error) {
-	// Capability first: a caller without creative access learns nothing about
-	// this deployment, not even an empty shape built from real configuration.
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return tx.RequireCreativeCapability(ctx, "creative_read")
+	// Capability and catalog listing share one REPEATABLE READ snapshot so a
+	// disabled account cannot observe platform skills published after check.
+	var skills SkillPage
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
+			return err
+		}
+		var err error
+		skills, err = s.listSkillsInSnapshot(ctx, tx, "", "", defaultCatalogSkills)
+		return err
 	}); err != nil {
-		return CatalogView{}, err
-	}
-	skills, err := s.listSkills(ctx, scope, "", "", defaultCatalogSkills)
-	if err != nil {
 		return CatalogView{}, err
 	}
 	revision, err := skillCatalogRevision(skills.Items)
@@ -125,16 +127,22 @@ func (s *Service) Catalog(ctx context.Context, scope store.AccountScope) (Catalo
 // catalog arrive as one list, because a photographer choosing one does not care
 // which side of that line it came from.
 func (s *Service) ListSkills(ctx context.Context, scope store.AccountScope, query, cursor string, limit int) (SkillPage, error) {
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return tx.RequireCreativeCapability(ctx, "creative_read")
+	var page SkillPage
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
+			return err
+		}
+		var err error
+		page, err = s.listSkillsInSnapshot(ctx, tx, query, cursor, limit)
+		return err
 	}); err != nil {
 		return SkillPage{}, err
 	}
-	return s.listSkills(ctx, scope, query, cursor, limit)
+	return page, nil
 }
 
-func (s *Service) listSkills(ctx context.Context, scope store.AccountScope, query, cursor string, limit int) (SkillPage, error) {
-	page, err := s.skills.ListAccessibleSkills(ctx, scope, query, cursor, limit)
+func (s *Service) listSkillsInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, query, cursor string, limit int) (SkillPage, error) {
+	page, err := s.skills.ListAccessibleSkillsInSnapshot(ctx, tx, query, cursor, limit)
 	if err != nil {
 		return SkillPage{}, err
 	}
@@ -162,13 +170,15 @@ func (s *Service) listSkills(ctx context.Context, scope store.AccountScope, quer
 // before it was withdrawn. Discovery hides a withdrawn version; a message that
 // already references it still has to render.
 func (s *Service) SkillVersion(ctx context.Context, scope store.AccountScope, skillID, versionID string) (SkillVersionView, error) {
-	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		return tx.RequireCreativeCapability(ctx, "creative_read")
+	var snapshot creativeskill.Snapshot
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
+			return err
+		}
+		var err error
+		snapshot, err = s.skills.ResolveVersionInSnapshot(ctx, tx, skillID, versionID)
+		return err
 	}); err != nil {
-		return SkillVersionView{}, err
-	}
-	snapshot, err := s.skills.ResolveVersion(ctx, scope, skillID, versionID)
-	if err != nil {
 		return SkillVersionView{}, err
 	}
 	available, why := runnableHere(s.registeredToolRefs(), snapshot.Manifest.Dependencies())

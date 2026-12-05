@@ -35,6 +35,7 @@ type Memory struct {
 	mu       sync.Mutex
 	counter  int
 	objects  map[string]map[string][]byte // key -> version -> bytes
+	current  map[string]string            // key -> latest version
 	sessions map[string]map[int][]byte    // key\x00session -> part -> bytes
 }
 
@@ -48,6 +49,7 @@ func NewMemory(driver string) *Memory {
 	return &Memory{
 		driver:   driver,
 		objects:  map[string]map[string][]byte{},
+		current:  map[string]string{},
 		sessions: map[string]map[int][]byte{},
 	}
 }
@@ -200,6 +202,7 @@ func (m *Memory) storeLocked(key string, payload []byte) string {
 		m.objects[key] = map[string][]byte{}
 	}
 	m.objects[key][version] = payload
+	m.current[key] = version
 	return version
 }
 
@@ -220,6 +223,23 @@ func (m *Memory) PublishVerified(ctx context.Context, key string, body io.Reader
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.storeLocked(key, payload), nil
+}
+
+func (m *Memory) StatCurrent(ctx context.Context, key string) (versionedfs.ObjectStat, error) {
+	if err := ctx.Err(); err != nil {
+		return versionedfs.ObjectStat{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	version, ok := m.current[key]
+	if !ok {
+		return versionedfs.ObjectStat{}, versionedfs.ErrNotFound
+	}
+	payload, ok := m.objects[key][version]
+	if !ok {
+		return versionedfs.ObjectStat{}, versionedfs.ErrNotFound
+	}
+	return versionedfs.ObjectStat{Size: int64(len(payload)), Version: version}, nil
 }
 
 func (m *Memory) StatVersion(ctx context.Context, key, version string) (versionedfs.ObjectStat, error) {
@@ -259,6 +279,7 @@ func (m *Memory) DeleteCurrent(ctx context.Context, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.objects, key)
+	delete(m.current, key)
 	return nil
 }
 
@@ -269,5 +290,8 @@ func (m *Memory) DeleteExact(ctx context.Context, key, version string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.objects[key], version)
+	if m.current[key] == version {
+		delete(m.current, key)
+	}
 	return nil
 }

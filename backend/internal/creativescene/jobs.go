@@ -415,7 +415,10 @@ func CreateJob(ctx context.Context, tx store.TxAccountScope, in NewJob) (Job, er
 		job.ID, job.DocumentID, string(job.Kind), request, job.Deadline, in.RunID, in.ToolCallID); err != nil {
 		return Job{}, err
 	}
-	logTransition(Job{ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, RunID: job.RunID}, JobQueued, "", time.Time{})
+	createdJob := Job{ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, RunID: job.RunID}
+	tx.AfterCommit(func() {
+		logTransition(createdJob, JobQueued, "", time.Time{})
+	})
 	return job, nil
 }
 
@@ -483,6 +486,10 @@ func Claim(ctx context.Context, scope store.AccountScope, in ClaimInput) (*Claim
 		}
 	}
 	var out *ClaimedJob
+	var claimedLog *struct {
+		job     Job
+		created time.Time
+	}
 	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
 			return err
@@ -502,10 +509,19 @@ func Claim(ctx context.Context, scope store.AccountScope, in ClaimInput) (*Claim
 		}
 		out = &ClaimedJob{ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, Request: job.Request, Attempt: job.Attempt,
 			ClaimToken: token, LeaseUntil: job.LeaseUntil, Deadline: job.Deadline}
-		logTransition(Job{ID: job.ID, DocumentID: job.DocumentID, Kind: JobKind(job.Kind), State: JobQueued, Attempt: job.Attempt, RunID: job.RunID,
-			EditorSessionID: &in.EditorSessionID, UpdatedAt: job.QueuedAt}, JobClaimed, "", job.CreatedAt)
+		claimedLog = &struct {
+			job     Job
+			created time.Time
+		}{
+			job: Job{ID: job.ID, DocumentID: job.DocumentID, Kind: JobKind(job.Kind), State: JobQueued, Attempt: job.Attempt, RunID: job.RunID,
+				EditorSessionID: &in.EditorSessionID, UpdatedAt: job.QueuedAt},
+			created: job.CreatedAt,
+		}
 		return nil
 	})
+	if err == nil && claimedLog != nil {
+		logTransition(claimedLog.job, JobClaimed, "", claimedLog.created)
+	}
 	return out, err
 }
 
@@ -571,11 +587,11 @@ type ActiveJob struct {
 // ListActive lists a scene's queued and claimed jobs, oldest first.
 func ListActive(ctx context.Context, scope store.AccountScope, documentID string) ([]ActiveJob, error) {
 	out := []ActiveJob{}
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
-		if _, err := requireScene(ctx, tx, documentID); err != nil {
+		if _, err := creativedocument.ReadHeadInSnapshot(ctx, tx, documentID, TypeKey); err != nil {
 			return err
 		}
 		rows, err := tx.QueryPage(ctx, "creative_scene_jobs", jobColumns, "document_id=$2 AND state IN ('queued','claimed')",
@@ -698,7 +714,9 @@ func finishJob(ctx context.Context, tx store.TxAccountScope, job Job, res JobRes
 	if res.Failure != nil {
 		code = res.Failure.Code
 	}
-	logTransition(job, to, code, created)
+	tx.AfterCommit(func() {
+		logTransition(job, to, code, created)
+	})
 	return nil
 }
 

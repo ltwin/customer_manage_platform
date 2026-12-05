@@ -40,11 +40,11 @@ func (e *ImagePreviewLimitError) Unwrap() error { return ErrSizeLimit }
 func (s *Service) AgentImage(ctx context.Context, scope store.AccountScope, revisionID string, maxBytes int64) (*llmgateway.ImageInput, error) {
 	var media creativecontent.MediaObject
 	var digest string
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
-		rev, err := creativecontent.RequireUsable(ctx, tx, revisionID, "display")
+		rev, err := creativecontent.ReadInSnapshot(ctx, tx, revisionID, "display")
 		if err != nil {
 			return err
 		}

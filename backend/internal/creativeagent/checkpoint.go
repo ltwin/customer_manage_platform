@@ -28,6 +28,10 @@ const (
 	// before compaction, so the cap must sit well above four times that; at
 	// 1 MiB it ended runs whose context was a quarter full.
 	checkpointMaxBytes = 16 << 20
+
+	// Bounded retries for confirmed serialization / deadlock rollbacks when
+	// persisting a checkpoint. Only the pure-DB transaction is replayed.
+	checkpointSaveAttempts = 4
 )
 
 var (
@@ -290,80 +294,104 @@ func (c *runCheckpoint) Set(ctx context.Context, key string, payload []byte) err
 		return ErrNotFound
 	}
 	if len(payload) == 0 || len(payload) > checkpointMaxBytes {
-		return fmt.Errorf("%w: checkpoint %d bytes, cap %d", ErrLimit, len(payload), checkpointMaxBytes)
+		return &stagedError{stage: "checkpoint_save", cause: fmt.Errorf("%w: checkpoint %d bytes, cap %d", ErrLimit, len(payload), checkpointMaxBytes)}
 	}
 	modelStep, _ := h.current.get()
 	if modelStep == "" {
-		return errCheckpointJournal
+		return &stagedError{stage: "checkpoint_save", cause: errCheckpointJournal}
 	}
 	nextRevision := c.revision + 1
-	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
-			return err
-		}
-		steps, err := c.journal(ctx, tx)
-		if err != nil {
-			return err
-		}
-		hasParent := false
-		for _, step := range steps {
-			if step.ID == modelStep && step.Kind == "model" && step.State == "succeeded" {
-				hasParent = true
+	payloadDigest := digestBytes(payload)
+	err := store.RetryConfirmedRollback(ctx, checkpointSaveAttempts, func() error {
+		return h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
+				return err
 			}
-		}
-		if !hasParent {
-			return errCheckpointJournal
-		}
-		journal, err := json.Marshal(steps)
-		if err != nil {
-			return err
-		}
-		now, err := tx.CreativeNow(ctx)
-		if err != nil {
-			return err
-		}
-		retained := now.Add(contextRetention)
-		if retained.Before(h.held.Deadline) {
-			retained = h.held.Deadline
-		}
-		var id string
-		var revision int64
-		err = tx.QueryRowForUpdate(ctx, "creative_agent_checkpoints", "id,revision", "run_id=$2", key).Scan(&id, &revision)
-		switch {
-		case errors.Is(err, store.ErrNoRows):
-			if c.revision != 0 {
-				return errCheckpointConflict
-			}
-			id, err = creativeops.NewResourceID("cccp")
+			steps, err := c.journal(ctx, tx)
 			if err != nil {
 				return err
 			}
-			err = tx.Insert(ctx, "creative_agent_checkpoints", []string{"id", "run_id", "runtime_version", "serializer_version", "registry_digest", "skill_catalog_digest", "execution_epoch", "revision", "model_step_id", "journal", "payload", "payload_digest", "created_at", "updated_at", "retained_until"}, id, key, checkpointRuntime, checkpointSerializer, c.registryDigest, c.skillDigest, h.held.Epoch, nextRevision, modelStep, journal, payload, digestBytes(payload), now, now, retained)
-		case err != nil:
-			return err
-		default:
-			if revision != c.revision {
-				return errCheckpointConflict
+			hasParent := false
+			for _, step := range steps {
+				if step.ID == modelStep && step.Kind == "model" && step.State == "succeeded" {
+					hasParent = true
+				}
 			}
-			_, err = tx.Update(ctx, "creative_agent_checkpoints", "execution_epoch=$3,revision=$4,model_step_id=$5,journal=$6,payload=$7,payload_digest=$8,updated_at=$9,retained_until=$10", "id=$2", id, h.held.Epoch, nextRevision, modelStep, journal, payload, digestBytes(payload), now, retained)
-		}
-		if err != nil {
-			return err
-		}
-		if _, err = tx.Delete(ctx, "creative_checkpoint_content_refs", "checkpoint_id=$2", id); err != nil {
-			return err
-		}
-		for _, revision := range h.revisions {
-			if err = tx.Insert(ctx, "creative_checkpoint_content_refs", []string{"checkpoint_id", "content_revision_id"}, id, revision); err != nil {
+			if !hasParent {
+				return errCheckpointJournal
+			}
+			journal, err := json.Marshal(steps)
+			if err != nil {
 				return err
 			}
-		}
-		return nil
+			now, err := tx.CreativeNow(ctx)
+			if err != nil {
+				return err
+			}
+			retained := now.Add(contextRetention)
+			if retained.Before(h.held.Deadline) {
+				retained = h.held.Deadline
+			}
+			var id string
+			var revision int64
+			err = tx.QueryRowForUpdate(ctx, "creative_agent_checkpoints", "id,revision", "run_id=$2", key).Scan(&id, &revision)
+			switch {
+			case errors.Is(err, store.ErrNoRows):
+				if c.revision != 0 {
+					return errCheckpointConflict
+				}
+				id, err = creativeops.NewResourceID("cccp")
+				if err != nil {
+					return err
+				}
+				err = tx.Insert(ctx, "creative_agent_checkpoints", []string{"id", "run_id", "runtime_version", "serializer_version", "registry_digest", "skill_catalog_digest", "execution_epoch", "revision", "model_step_id", "journal", "payload", "payload_digest", "created_at", "updated_at", "retained_until"}, id, key, checkpointRuntime, checkpointSerializer, c.registryDigest, c.skillDigest, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, now, retained)
+			case err != nil:
+				return err
+			default:
+				if revision != c.revision {
+					return errCheckpointConflict
+				}
+				_, err = tx.Update(ctx, "creative_agent_checkpoints", "execution_epoch=$3,revision=$4,model_step_id=$5,journal=$6,payload=$7,payload_digest=$8,updated_at=$9,retained_until=$10", "id=$2", id, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, retained)
+			}
+			if err != nil {
+				return err
+			}
+			if _, err = tx.Delete(ctx, "creative_checkpoint_content_refs", "checkpoint_id=$2", id); err != nil {
+				return err
+			}
+			for _, revision := range h.revisions {
+				if err = tx.Insert(ctx, "creative_checkpoint_content_refs", []string{"checkpoint_id", "content_revision_id"}, id, revision); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 	})
+	if err != nil && errors.Is(err, store.ErrCommitOutcomeUnknown) {
+		if c.verifyCommitted(ctx, key, h.held.Epoch, nextRevision, modelStep, payloadDigest) {
+			err = nil
+		}
+	}
 	if err == nil {
 		c.revision = nextRevision
+		return nil
 	}
-	return err
+	return &stagedError{stage: "checkpoint_save", cause: err}
+}
+
+func (c *runCheckpoint) verifyCommitted(ctx context.Context, runID string, epoch, revision int64, modelStep, payloadDigest string) bool {
+	verified := false
+	err := c.runtime.scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var gotEpoch, gotRevision int64
+		var gotModelStep, gotDigest string
+		if err := tx.QueryRow(ctx, "creative_agent_checkpoints", "execution_epoch,revision,model_step_id,payload_digest", "run_id=$2", runID).
+			Scan(&gotEpoch, &gotRevision, &gotModelStep, &gotDigest); err != nil {
+			return err
+		}
+		verified = gotEpoch == epoch && gotRevision == revision && gotModelStep == modelStep && gotDigest == payloadDigest
+		return nil
+	})
+	return err == nil && verified
 }
 
 func (c *runCheckpoint) Delete(ctx context.Context, key string) error {

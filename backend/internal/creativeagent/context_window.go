@@ -375,10 +375,15 @@ func (h *runtimeHandler) recordMeasureInTx(ctx context.Context, tx store.TxAccou
 	return err
 }
 
+type contextUsageReader interface {
+	QueryRow(ctx context.Context, table, columns, cond string, args ...any) store.Row
+	QueryPage(ctx context.Context, table, columns, cond string, order []store.OrderBy, limit, offset int, args ...any) (store.Rows, error)
+}
+
 // ConversationContextUsage reads what the composer's ring shows. A
 // conversation that has never sent a request has none, and the ring is empty
 // rather than guessed (owner 2026-10-14).
-func (s *Service) conversationUsageInTx(ctx context.Context, tx store.TxAccountScope, conversationID string) (*ContextUsage, error) {
+func (s *Service) conversationUsageInTx(ctx context.Context, tx contextUsageReader, conversationID string) (*ContextUsage, error) {
 	rows, err := tx.QueryPage(ctx, "creative_agent_steps", "run_id,input_tokens,context_composition,updated_at",
 		"kind='model' AND input_tokens IS NOT NULL AND context_composition IS NOT NULL AND run_id IN (SELECT id FROM creative_agent_runs WHERE account_id=$1 AND conversation_id=$2)",
 		[]store.OrderBy{{Column: "updated_at", Desc: true}}, 1, 0, conversationID)

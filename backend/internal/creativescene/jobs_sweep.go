@@ -121,8 +121,12 @@ func settleOnce(ctx context.Context, scope store.AccountScope, id string, counts
 	decide func(job Job, leaseLapsed, overdue bool) (res *JobResult, requeue bool)) error {
 	var gateFailed *runGateError
 	var done SweepCounts
+	var requeuedJob *Job
+	var requeuedCreated time.Time
 	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		done = SweepCounts{}
+		requeuedJob = nil
+		requeuedCreated = time.Time{}
 		job, created, err := scanJob(tx.QueryRow(ctx, "creative_scene_jobs", jobColumns, "id=$2", id))
 		if err != nil {
 			return err
@@ -160,7 +164,8 @@ func settleOnce(ctx context.Context, scope store.AccountScope, id string, counts
 				"state='queued', attempt=attempt+1, claim_token=NULL, editor_session_id=NULL, lease_until=NULL, updated_at=clock_timestamp()", "id=$2", id); err != nil {
 				return err
 			}
-			logTransition(job, JobQueued, "lease_lapsed", created)
+			requeuedJob = &job
+			requeuedCreated = created
 			done.Requeued++
 			return nil
 		}
@@ -192,6 +197,9 @@ func settleOnce(ctx context.Context, scope store.AccountScope, id string, counts
 		return nil
 	}
 	if err == nil {
+		if requeuedJob != nil {
+			logTransition(*requeuedJob, JobQueued, "lease_lapsed", requeuedCreated)
+		}
 		counts.add(done)
 	}
 	return err

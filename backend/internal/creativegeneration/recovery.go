@@ -2,6 +2,8 @@ package creativegeneration
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -20,7 +22,11 @@ func (s *Service) SweepDue(ctx context.Context, db *store.Store, after string, b
 	if err != nil {
 		return after, err
 	}
+	var errs []error
 	for _, id := range accounts {
+		if ctx.Err() != nil {
+			return after, errors.Join(append(errs, ctx.Err())...)
+		}
 		scope := db.ScopeFor(auth.AccountContext{AccountID: id})
 		if err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 			// 第二个分支补投旧版本停在 reconciling 的执行，收为失败后不再命中。
@@ -48,13 +54,14 @@ func (s *Service) SweepDue(ctx context.Context, db *store.Store, after string, b
 			}
 			return nil
 		}); err != nil {
-			return after, err
+			errs = append(errs, fmt.Errorf("generation sweep %s: %w", id, err))
 		}
+		after = id
 	}
 	if len(accounts) == batch {
-		return accounts[len(accounts)-1], nil
+		return accounts[len(accounts)-1], errors.Join(errs...)
 	}
-	return "", nil
+	return "", errors.Join(errs...)
 }
 
 // Resume只恢复导入/核实调度，不重发模型请求。最终派发仍受G3一次性许可保护。
@@ -84,11 +91,9 @@ func (s *Service) RunRecovery(ctx context.Context, db *store.Store, logger *slog
 		sweepCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		var err error
 		if gatewayCursor, err = s.generation.SweepGenerationDue(sweepCtx, db, gatewayCursor, 100); err != nil && ctx.Err() == nil {
-			gatewayCursor = ""
 			logger.Warn("creative generation recovery", slog.String("stage", "gateway"), slog.String("error", err.Error()))
 		}
 		if canvasCursor, err = s.SweepDue(sweepCtx, db, canvasCursor, 100); err != nil && ctx.Err() == nil {
-			canvasCursor = ""
 			logger.Warn("creative generation recovery", slog.String("stage", "handoff"), slog.String("error", err.Error()))
 		}
 		cancel()

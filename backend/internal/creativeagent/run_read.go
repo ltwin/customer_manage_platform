@@ -22,8 +22,8 @@ type StepSummary struct {
 
 func (s *Service) ListRuns(ctx context.Context, scope store.AccountScope, conversationID string) (RunPage, error) {
 	page := RunPage{Items: []Run{}}
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		exists, err := tx.Exists(ctx, "creative_agent_conversations", "id=$2", conversationID)
@@ -54,8 +54,8 @@ func (s *Service) ReadSteps(ctx context.Context, scope store.AccountScope, runID
 		return nil, creativeops.ErrValidation
 	}
 	steps := []StepSummary{}
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		exists, err := tx.Exists(ctx, "creative_agent_runs", "id=$2", runID)

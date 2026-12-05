@@ -85,6 +85,8 @@ func (s *Service) AdvanceCall(ctx context.Context, session CallSession, key stri
 }
 
 // ConsumeCallInTx 将业务结果落库与释放Gateway保留根绑定为同一事务。
+// 若 save 回调内需要获取外层屏障锁（如账号写锁），调用方必须在进入 ConsumeCallInTx
+// 前于同一 tx 中先取得该锁（或在 session.Prelock 中提供），避免先锁 llm_requests 再反取外层锁。
 // save必须只操作调用方传入的事务；其中应复核业务资格，禁止网络或对象存储I/O。
 // 重放已消费结果不会再次调用save；消费失败必须回滚外层事务。
 func (s *Service) ConsumeCallInTx(ctx context.Context, tx store.TxAccountScope, session CallSession, key string, save func(Result) error) (CallOutcome, error) {
@@ -93,6 +95,9 @@ func (s *Service) ConsumeCallInTx(ctx context.Context, tx store.TxAccountScope, 
 	}
 	if tx.AccountID() != session.Scope.AccountID() || save == nil {
 		return CallOutcome{}, ErrValidation
+	}
+	if err := session.prelock(ctx, tx); err != nil {
+		return CallOutcome{}, err
 	}
 	binding := session.bindingOf(key)
 	row, err := boundRequest(ctx, tx, session, binding)

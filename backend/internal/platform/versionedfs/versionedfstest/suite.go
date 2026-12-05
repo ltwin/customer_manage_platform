@@ -201,6 +201,10 @@ func RunAdapterSuite(t *testing.T, identity VersionIdentity, open func(*testing.
 			t.Fatal(err)
 		}
 		want := append(append([]byte(nil), chunks[0]...), chunks[1]...)
+		stat, err := adapter.StatCurrent(t.Context(), suiteKey)
+		if err != nil || stat.Version != version || stat.Size != int64(len(want)) {
+			t.Fatalf("StatCurrent after CompleteMultipart: stat=%+v err=%v, want version=%q size=%d", stat, err, version, len(want))
+		}
 		if got := read(t, adapter, suiteKey, version, nil); !bytes.Equal(got, want) {
 			t.Fatalf("assembled %q", got)
 		}

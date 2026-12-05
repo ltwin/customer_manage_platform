@@ -41,6 +41,7 @@ import (
 func TestMain(m *testing.M) { storetest.Main(m, store.MigrateUp) }
 
 type fixture struct {
+	url     string
 	store   *store.Store
 	db      *sql.DB
 	a, b    store.AccountScope
@@ -85,7 +86,7 @@ func setupWithConfig(t *testing.T, configure func(*creativemedia.Config)) *fixtu
 		configure(&cfg)
 	}
 	key := bytes.Repeat([]byte{7}, 32)
-	f := &fixture{db: db, cfg: cfg, store: st}
+	f := &fixture{url: url, db: db, cfg: cfg, store: st}
 	var svc *creativemedia.Service
 	f.parts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := svc.WriteLocalPart(r.Context(), r.URL.Query().Get("token"), r.Body); err != nil {
@@ -797,8 +798,9 @@ func TestInterruptedPromotionFailsExplicitlyAndReleasesQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ = json.Marshal(map[string]string{"upload_id": second.ID})
-	if err := handler(t.Context(), f.a, jobs.Request{Kind: job.Kind, OperationID: uuid.NewString(), CreatedAt: time.Now(), Payload: raw}); err != nil {
-		t.Fatal(err)
+	var deferred *jobs.DeferredError
+	if err := handler(t.Context(), f.a, jobs.Request{Kind: job.Kind, OperationID: uuid.NewString(), CreatedAt: time.Now(), Payload: raw}); !errors.As(err, &deferred) {
+		t.Fatalf("live promotion must snooze with DeferredError, got %v", err)
 	}
 	if view, _ := f.svc.GetUpload(t.Context(), f.a, second.ID); view.State != "verifying" || view.IOPhase != "promoting" {
 		t.Fatal("live promotion was disturbed", view)

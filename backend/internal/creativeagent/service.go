@@ -178,7 +178,9 @@ func DefaultLimits() Limits {
 type SkillDirectory interface {
 	ReadResource(context.Context, store.AccountScope, string, string, string) ([]byte, error)
 	ListAccessibleSkills(ctx context.Context, scope store.AccountScope, query, cursor string, limit int) (creativeskill.CatalogPage, error)
+	ListAccessibleSkillsInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, query, cursor string, limit int) (creativeskill.CatalogPage, error)
 	ResolveVersion(ctx context.Context, scope store.AccountScope, skillID, versionID string) (creativeskill.Snapshot, error)
+	ResolveVersionInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, skillID, versionID string) (creativeskill.Snapshot, error)
 	// RequireRunnableInTx re-checks the mutable half — may this version still
 	// start work — inside the caller's own transaction, holding the version
 	// control lock. It takes a transaction rather than a scope because that is

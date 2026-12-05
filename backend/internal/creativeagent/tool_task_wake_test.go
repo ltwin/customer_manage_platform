@@ -204,7 +204,7 @@ func TestWakeRechecksNoticeAfterWaitingForProject(t *testing.T) {
 		if err := creativecanvas.LockProjectForWorkInTx(ctx, tx, f.canvasID); err != nil {
 			return err
 		}
-		go func() { done <- f.service.wakeToolTask(ctx, f.alice, handle) }()
+		go func() { _, err := f.service.wakeToolTask(ctx, f.alice, handle); done <- err }()
 		waitRunLock(t, ctx, f, "SELECT % FROM creative_projects%FOR UPDATE", "transactionid")
 		return markNoticesDeliveredInTx(ctx, tx, stepID, []string{handle})
 	}); err != nil {

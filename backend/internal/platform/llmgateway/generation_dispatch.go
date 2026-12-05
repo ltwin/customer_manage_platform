@@ -101,12 +101,19 @@ func (r *GenerationRuntime) advanceGeneration(ctx context.Context, scope store.A
 		}
 		finishCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 		defer finish()
-		err = scope.WithTxScope(finishCtx, func(tx store.TxAccountScope) error {
-			if callErr != nil {
-				return r.failGenerationStage(finishCtx, tx, action.claim, action.kind, callErr)
-			}
-			return r.RecordGenerationObservationInTx(finishCtx, tx, action.claim, event)
+		err = store.RetryConfirmedRollback(finishCtx, 4, func() error {
+			return scope.WithTxScope(finishCtx, func(tx store.TxAccountScope) error {
+				if callErr != nil {
+					return r.failGenerationStage(finishCtx, tx, action.claim, action.kind, callErr)
+				}
+				return r.RecordGenerationObservationInTx(finishCtx, tx, action.claim, event)
+			})
 		})
+		if err != nil && callErr == nil && errors.Is(err, store.ErrCommitOutcomeUnknown) {
+			if r.generationObservationCommitted(finishCtx, scope, action.claim, event) {
+				err = nil
+			}
+		}
 		if err != nil {
 			return GenerationProgress{}, err
 		}
@@ -418,7 +425,10 @@ func (r *GenerationRuntime) failGenerationStage(ctx context.Context, tx store.Tx
 		return nil
 	}
 	// 适配器错误已脱敏（不含地址与凭证），只记分类，供排查供应商抖动。
-	r.gateway.logger.WarnContext(ctx, "generation provider call failed", "request_id", c.RequestID, "attempt_id", c.AttemptID, "deployment_id", task.deploymentID, "action", kind, "failures", task.failures, "error", cause.Error())
+	deploymentID, failures := task.deploymentID, task.failures
+	tx.AfterCommit(func() {
+		r.gateway.logger.WarnContext(ctx, "generation provider call failed", "request_id", c.RequestID, "attempt_id", c.AttemptID, "deployment_id", deploymentID, "action", kind, "failures", failures, "error", cause.Error())
+	})
 	now := r.gateway.now().UTC()
 	if _, err := tx.Update(ctx, "llm_generation_tasks", "lease_until=NULL", "attempt_id=$2", c.AttemptID); err != nil {
 		return err

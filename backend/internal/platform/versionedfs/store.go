@@ -66,6 +66,10 @@ type Adapter interface {
 	// CompleteMultipart fixes the staged object and returns its version.
 	CompleteMultipart(ctx context.Context, key, session string, parts []Part) (string, error)
 	AbortMultipart(ctx context.Context, key, session string) error
+	// StatCurrent inspects the current finalized version of a server-owned key
+	// for recovery when storage succeeded before the database recorded the
+	// version id. Returns ErrNotFound when no finalized object exists at key.
+	StatCurrent(ctx context.Context, key string) (ObjectStat, error)
 	StatVersion(ctx context.Context, key, version string) (ObjectStat, error)
 	// OpenVersion streams a fixed version, optionally one inclusive byte range.
 	OpenVersion(ctx context.Context, key, version string, rng *ByteRange) (io.ReadCloser, ObjectStat, error)

@@ -976,8 +976,8 @@ func (s *Service) ReadRun(ctx context.Context, scope store.AccountScope, runID s
 		return Run{}, creativeops.ErrValidation
 	}
 	var run Run
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		var err error

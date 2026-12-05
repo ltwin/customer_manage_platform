@@ -22,7 +22,13 @@ func (noopSkillDir) ReadResource(context.Context, store.AccountScope, string, st
 func (noopSkillDir) ListAccessibleSkills(context.Context, store.AccountScope, string, string, int) (creativeskill.CatalogPage, error) {
 	return creativeskill.CatalogPage{}, nil
 }
+func (noopSkillDir) ListAccessibleSkillsInSnapshot(context.Context, store.ReadTxAccountScope, string, string, int) (creativeskill.CatalogPage, error) {
+	return creativeskill.CatalogPage{}, nil
+}
 func (noopSkillDir) ResolveVersion(context.Context, store.AccountScope, string, string) (creativeskill.Snapshot, error) {
+	return creativeskill.Snapshot{}, nil
+}
+func (noopSkillDir) ResolveVersionInSnapshot(context.Context, store.ReadTxAccountScope, string, string) (creativeskill.Snapshot, error) {
 	return creativeskill.Snapshot{}, nil
 }
 func (noopSkillDir) RequireRunnableInTx(context.Context, store.TxAccountScope, string, string) error {

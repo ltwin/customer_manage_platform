@@ -247,10 +247,14 @@ func (s *ExecutionService) Request(ctx context.Context, scope store.AccountScope
 	})
 }
 func readExecution(ctx context.Context, tx store.TxAccountScope, target ExecutionTarget) (NodeExecution, error) {
+	return readExecutionRow(ctx, tx.QueryRowForUpdate, target)
+}
+
+func readExecutionRow(ctx context.Context, queryRow func(context.Context, string, string, string, ...any) store.Row, target ExecutionTarget) (NodeExecution, error) {
 	var e NodeExecution
 	var data int64
 	var prompt, reads, result json.RawMessage
-	err := tx.QueryRowForUpdate(ctx, "creative_node_executions", "id,node_id,action_key,state,apply_state,execution_epoch,deadline,change_id,error,canvas_id,created_at,target_data_revision,selected_version_id,prompt_snapshot,read_set,publish_operation_id,result_operation_id,lease_until,executor_version,resume_token,next_step_at,result_payload", "id=$2 AND canvas_id=$3", target.ExecutionID, target.CanvasID).Scan(&e.ID, &e.NodeID, &e.ActionKey, &e.State, &e.ApplyState, &e.Epoch, &e.Deadline, &e.ChangeID, &e.Error, &e.CanvasID, &e.CreatedAt, &data, &e.Selected, &prompt, &reads, &e.PublishOperation, &e.ResultOperation, &e.Lease, &e.ExecutorVersion, &e.ResumeToken, &e.NextStepAt, &result)
+	err := queryRow(ctx, "creative_node_executions", "id,node_id,action_key,state,apply_state,execution_epoch,deadline,change_id,error,canvas_id,created_at,target_data_revision,selected_version_id,prompt_snapshot,read_set,publish_operation_id,result_operation_id,lease_until,executor_version,resume_token,next_step_at,result_payload", "id=$2 AND canvas_id=$3", target.ExecutionID, target.CanvasID).Scan(&e.ID, &e.NodeID, &e.ActionKey, &e.State, &e.ApplyState, &e.Epoch, &e.Deadline, &e.ChangeID, &e.Error, &e.CanvasID, &e.CreatedAt, &data, &e.Selected, &prompt, &reads, &e.PublishOperation, &e.ResultOperation, &e.Lease, &e.ExecutorVersion, &e.ResumeToken, &e.NextStepAt, &result)
 	if err != nil {
 		return e, notFound(err)
 	}
@@ -280,12 +284,12 @@ func readExecution(ctx context.Context, tx store.TxAccountScope, target Executio
 }
 func GetNodeExecution(ctx context.Context, scope store.AccountScope, target ExecutionTarget) (NodeExecution, error) {
 	var e NodeExecution
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := tx.RequireCreativeCapability(ctx, "creative_read"); err != nil {
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		if err := tx.RequireCreativeRead(ctx); err != nil {
 			return err
 		}
 		var err error
-		e, err = readExecution(ctx, tx, target)
+		e, err = readExecutionRow(ctx, tx.QueryRow, target)
 		return err
 	})
 	return e, err

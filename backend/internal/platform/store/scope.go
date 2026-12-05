@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -583,8 +584,71 @@ func (r errRow) Scan(_ ...any) error {
 	return r.err
 }
 
-// IsSerializationFailure reports PostgreSQL serialization / deadlock failures.
+// IsSerializationFailure reports a confirmed PostgreSQL serialization or
+// deadlock rollback (40001 / 40P01). An ambiguous COMMIT outcome is never
+// treated as a confirmed rollback.
 func IsSerializationFailure(err error) bool {
+	if errors.Is(err, ErrCommitOutcomeUnknown) {
+		return false
+	}
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
+}
+
+// SQLState returns the PostgreSQL SQLSTATE code carried by err, or "" if none.
+func SQLState(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code
+	}
+	return ""
+}
+
+var confirmedRollbackBackoff = []time.Duration{
+	25 * time.Millisecond,
+	50 * time.Millisecond,
+	100 * time.Millisecond,
+	200 * time.Millisecond,
+}
+
+// RetryConfirmedRollback retries fn up to attempts times ONLY when fn fails
+// with a confirmed PostgreSQL serialization or deadlock rollback (40001/40P01)
+// and NOT ErrCommitOutcomeUnknown.
+//
+// Callers MUST ensure fn performs only database work inside its transaction
+// with no irreversible external I/O and no outer-closure state mutation that
+// would survive a rollback.
+func RetryConfirmedRollback(ctx context.Context, attempts int, fn func() error) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var err error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			wait := confirmedRollbackBackoff[min(attempt-1, len(confirmedRollbackBackoff)-1)]
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err = fn()
+		if err == nil || errors.Is(err, ErrCommitOutcomeUnknown) || !IsSerializationFailure(err) {
+			return err
+		}
+		if attempt+1 < attempts {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+		}
+	}
+	return err
 }

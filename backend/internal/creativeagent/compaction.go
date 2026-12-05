@@ -93,7 +93,9 @@ type compactionCheckpoint struct {
 // still standing. Recompacting for a smaller window can replace the same
 // coverage, so the most recently created checkpoint wins that tie.
 // A withdrawn authorisation retires all of them at once.
-func latestCompactionInTx(ctx context.Context, tx store.TxAccountScope, conversationID string) (*compactionCheckpoint, error) {
+func latestCompactionInTx(ctx context.Context, tx interface {
+	QueryPage(ctx context.Context, table, columns, cond string, order []store.OrderBy, limit, offset int, args ...any) (store.Rows, error)
+}, conversationID string) (*compactionCheckpoint, error) {
 	rows, err := tx.QueryPage(ctx, "creative_agent_compactions", "id,covers_through_ordinal,summary,model_key,tokens_after,composition,created_at",
 		"conversation_id=$2 AND invalidated_at IS NULL", []store.OrderBy{{Column: "covers_through_ordinal", Desc: true},
 			{Column: "created_at", Desc: true}, {Column: "id", Desc: true}}, 1, 0, conversationID)
@@ -646,6 +648,9 @@ func (s *Service) compactInRun(ctx context.Context, scope store.AccountScope, he
 			ReasoningEffort: held.ReasoningEffort,
 			OutputLimit:     built.Chat.OutputLimit,
 			Deadline:        held.Deadline,
+			Prelock: func(ctx context.Context, tx store.TxAccountScope) error {
+				return tx.LockCreativeWrite(ctx)
+			},
 			Admit: func(tx store.TxAccountScope) error {
 				return s.admitCompactionDispatchInTx(ctx, tx, held, built)
 			},

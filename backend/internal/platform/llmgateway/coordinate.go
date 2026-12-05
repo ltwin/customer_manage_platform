@@ -45,12 +45,22 @@ type CallSession struct {
 	// would admit a call the budget does not actually cover.
 	EstimateInputTokens func(ChatRequest) int64
 
+	// Prelock optionally acquires an outer serialization barrier at the start
+	// of dispatch and result-delivery transactions, before the gateway locks
+	// llm_call_groups, llm_budgets, llm_requests, or llm_result_consumers.
+	// Callers whose Admit or Consume callbacks acquire an outer barrier (such
+	// as an account-wide write lock) must acquire it here so gateway rows are
+	// never locked before that outer barrier.
+	//
+	// Nil means no outer prelock. Must not mutate business rows or consume
+	// inputs; unlike Admit it also runs on result delivery, including replay of
+	// an already-paid result whose consent was later withdrawn.
+	Prelock func(context.Context, store.TxAccountScope) error
+
 	// Admit is the caller's own last check, run inside the transaction that
-	// records the dispatch intent. It exists because some refusals are only
-	// sound when they commit together with that intent: an authorisation
-	// withdrawn in a transaction that commits first must stop the bytes, and a
-	// check in an earlier transaction of its own leaves a window where the
-	// withdrawal commits after the check passed and before the intent does.
+	// records the dispatch intent, after Prelock and gateway row locks are held
+	// so dispatch follows outer -> gateway -> caller-run order. Any error rolls
+	// back the gateway dispatch intent atomically.
 	//
 	// It returns the caller's own error unchanged. Nil means no extra check.
 	Admit func(store.TxAccountScope) error
@@ -314,13 +324,16 @@ func (s *Service) redispatch(
 		reservation Reservation
 	)
 	err := session.Scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := session.admit(tx); err != nil {
+		if err := session.prelock(ctx, tx); err != nil {
 			return err
 		}
 		var err error
 		permit, reservation, err = s.RedispatchInTx(ctx, tx, session.Limits, requestID, generation,
 			session.AccountLimitMicros, session.AccountTokenLimit)
-		return err
+		if err != nil {
+			return err
+		}
+		return session.admit(tx)
 	})
 	if err != nil {
 		return Permit{}, generation, s.compensate(ctx, session, binding, requestID, err)
@@ -331,17 +344,27 @@ func (s *Service) redispatch(
 func (s *Service) beginDispatch(ctx context.Context, session CallSession, binding callBinding, requestID string) (Permit, error) {
 	var permit Permit
 	err := session.Scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		if err := session.admit(tx); err != nil {
+		if err := session.prelock(ctx, tx); err != nil {
 			return err
 		}
 		var err error
 		permit, err = s.BeginDispatchInTx(ctx, tx, session.Limits(tx), requestID)
-		return err
+		if err != nil {
+			return err
+		}
+		return session.admit(tx)
 	})
 	if err != nil {
 		return Permit{}, s.compensate(ctx, session, binding, requestID, err)
 	}
 	return permit, nil
+}
+
+func (s CallSession) prelock(ctx context.Context, tx store.TxAccountScope) error {
+	if s.Prelock == nil {
+		return nil
+	}
+	return s.Prelock(ctx, tx)
 }
 
 func (s CallSession) admit(tx store.TxAccountScope) error {
@@ -417,6 +440,9 @@ func (s *Service) deliver(
 ) (CallOutcome, error) {
 	outcome := CallOutcome{RequestID: view.ID}
 	err := session.Scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		if err := session.prelock(ctx, tx); err != nil {
+			return err
+		}
 		result, already, err := s.ConsumeInTx(ctx, tx, view.ID, session.CallerService, binding.consumerKey,
 			func(r Result) error {
 				if consume == nil {

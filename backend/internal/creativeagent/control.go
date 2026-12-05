@@ -388,12 +388,19 @@ func (s *Service) SweepRuns(ctx context.Context, scope store.AccountScope, batch
 	if err != nil {
 		return 0, err
 	}
-	for i, id := range ids {
-		if err = s.sweepRun(ctx, scope, id); err != nil {
-			return i, err
+	swept := 0
+	var errs []error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return swept, errors.Join(append(errs, ctx.Err())...)
 		}
+		if err = s.sweepRun(ctx, scope, id); err != nil {
+			errs = append(errs, fmt.Errorf("sweep run %s: %w", id, err))
+			continue
+		}
+		swept++
 	}
-	return len(ids), nil
+	return swept, errors.Join(errs...)
 }
 func (s *Service) sweepRun(ctx context.Context, scope store.AccountScope, id string) error {
 	return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {

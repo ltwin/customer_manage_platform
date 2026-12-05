@@ -182,13 +182,15 @@ func (s *Service) PrepareWebImage(ctx context.Context, scope store.AccountScope,
 	var existing PreparedMediaImport
 	var found bool
 	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		// Take the bare account write barrier before caller admission callback
+		// so a callback taking inner row locks can never invert L1 -> inner.
+		if err := tx.LockCreativeWrite(ctx); err != nil {
+			return err
+		}
 		if admitInTx != nil {
 			if err := admitInTx(ctx, tx); err != nil {
 				return err
 			}
-		}
-		if err := tx.LockCreativeWrite(ctx); err != nil {
-			return err
 		}
 		p, err := readGeneratedImport(ctx, tx, id)
 		if errors.Is(err, store.ErrNoRows) {
@@ -270,13 +272,13 @@ func (s *Service) PrepareWebImage(ctx context.Context, scope store.AccountScope,
 	var p PreparedMediaImport
 	alreadyDone := false
 	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		if err := tx.LockCreativeWrite(ctx); err != nil {
+			return err
+		}
 		if admitInTx != nil {
 			if err := admitInTx(ctx, tx); err != nil {
 				return err
 			}
-		}
-		if err := tx.LockCreativeWrite(ctx); err != nil {
-			return err
 		}
 		if _, err := creativelibrary.LockLibraryInTx(ctx, tx); err != nil {
 			return err

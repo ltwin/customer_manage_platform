@@ -55,6 +55,7 @@ func (p *fakeProvider) attempts() int {
 }
 
 type fixture struct {
+	url      string
 	db       *sql.DB
 	database *store.Store
 	a, b     store.AccountScope
@@ -103,7 +104,7 @@ func setupGatewayWith(t *testing.T, budget llmgateway.BudgetPolicy, catalog *llm
 	}
 	t.Cleanup(st.Close)
 
-	f := &fixture{db: db, database: st, provider: &fakeProvider{result: okResult()}, now: time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)}
+	f := &fixture{url: url, db: db, database: st, provider: &fakeProvider{result: okResult()}, now: time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)}
 	f.gateway, err = llmgateway.New(llmgateway.Config{
 		Catalog:       catalog,
 		Providers:     map[llmgateway.ProviderKey]llmgateway.Provider{llmgateway.ProviderOpenAICompatible: f.provider},
