@@ -127,13 +127,13 @@ func (s *TrashExpiry) Run(ctx context.Context, db *store.Store, logger *slog.Log
 			pageCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			next, err := s.SchedulePage(pageCtx, db, cursor)
 			cancel()
-			if err != nil {
-				if ctx.Err() == nil {
-					logger.Warn("library trash expiry schedule", slog.String("error", err.Error()))
-				}
-				break
+			if err != nil && ctx.Err() == nil {
+				logger.Warn("library trash expiry schedule", slog.String("error", err.Error()))
 			}
-			if next == "" || ctx.Err() != nil {
+			// Advance across pages even when individual accounts on this page
+			// errored. Stop only on completion (next == ""), context cancellation,
+			// or a page-level query failure that did not advance the cursor.
+			if next == "" || next == cursor || ctx.Err() != nil {
 				break
 			}
 			cursor = next

@@ -622,6 +622,9 @@ func RetryConfirmedRollback(ctx context.Context, attempts int, fn func() error) 
 	if attempts < 1 {
 		attempts = 1
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var err error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
@@ -634,9 +637,17 @@ func RetryConfirmedRollback(ctx context.Context, attempts int, fn func() error) 
 			case <-timer.C:
 			}
 		}
-		err = fn()
-		if err == nil || errors.Is(err, ErrCommitOutcomeUnknown) || !IsSerializationFailure(err) || ctx.Err() != nil {
+		if err := ctx.Err(); err != nil {
 			return err
+		}
+		err = fn()
+		if err == nil || errors.Is(err, ErrCommitOutcomeUnknown) || !IsSerializationFailure(err) {
+			return err
+		}
+		if attempt+1 < attempts {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 		}
 	}
 	return err

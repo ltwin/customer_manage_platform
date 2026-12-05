@@ -17,6 +17,48 @@ type protectedGenerationEvent struct {
 	Locations map[string]string `json:"locations,omitempty"`
 }
 
+func generationEventDigest(e GenerationEvent) ([]byte, string, error) {
+	raw, err := encodeGenerationEvent(e)
+	if err != nil {
+		return nil, "", err
+	}
+	hash := digest(raw)
+	if e.RefreshableMedia {
+		stable := e
+		stable.Observation.Outputs = append([]GenerationOutput(nil), e.Observation.Outputs...)
+		for i, out := range stable.Observation.Outputs {
+			if out.Media != nil {
+				media := *out.Media
+				media.FetchURL, media.ExpiresAt = "", time.Time{}
+				stable.Observation.Outputs[i].Media = &media
+			}
+		}
+		canonical, err := encodeGenerationEvent(stable)
+		if err != nil {
+			return nil, "", err
+		}
+		hash = digest(canonical)
+	}
+	return raw, hash, nil
+}
+
+func (r *GenerationRuntime) generationObservationCommitted(ctx context.Context, scope store.AccountScope, c GenerationClaim, e GenerationEvent) bool {
+	_, hash, err := generationEventDigest(e)
+	if err != nil {
+		return false
+	}
+	found := false
+	err = scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		ok, err := tx.Exists(ctx, "llm_generation_observations", "attempt_id=$2 AND event_key=$3 AND evidence_digest=$4", c.AttemptID, e.EventKey, hash)
+		if err != nil {
+			return err
+		}
+		found = ok
+		return nil
+	})
+	return err == nil && found
+}
+
 func encodeGenerationEvent(e GenerationEvent) ([]byte, error) {
 	v := protectedGenerationEvent{Event: e, TaskID: e.Observation.TaskID, Locations: make(map[string]string)}
 	for _, o := range e.Observation.Outputs {
@@ -58,26 +100,9 @@ func (r *GenerationRuntime) RecordGenerationObservationInTx(ctx context.Context,
 	if e.EventKey == "" || len(e.EventKey) > maxGenerationEventKeyLen || len(e.ProviderRevision) > 64 || len(e.Usage) > 64 {
 		return ErrProtocol
 	}
-	raw, err := encodeGenerationEvent(e)
+	raw, hash, err := generationEventDigest(e)
 	if err != nil {
 		return err
-	}
-	hash := digest(raw)
-	if e.RefreshableMedia {
-		stable := e
-		stable.Observation.Outputs = append([]GenerationOutput(nil), e.Observation.Outputs...)
-		for i, out := range stable.Observation.Outputs {
-			if out.Media != nil {
-				media := *out.Media
-				media.FetchURL, media.ExpiresAt = "", time.Time{}
-				stable.Observation.Outputs[i].Media = &media
-			}
-		}
-		canonical, err := encodeGenerationEvent(stable)
-		if err != nil {
-			return err
-		}
-		hash = digest(canonical)
 	}
 	now := r.gateway.now().UTC()
 	current := c.Epoch == task.epoch

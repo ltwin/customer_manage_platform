@@ -261,6 +261,46 @@ func validVersion(version string) error {
 	}
 	return nil
 }
+func (l *Local) StatCurrent(ctx context.Context, key string) (ObjectStat, error) {
+	if err := ctx.Err(); err != nil {
+		return ObjectStat{}, err
+	}
+	dir, err := l.dir(key)
+	if err != nil {
+		return ObjectStat{}, err
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "versions"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ObjectStat{}, ErrNotFound
+	}
+	if err != nil {
+		return ObjectStat{}, err
+	}
+	var best ObjectStat
+	var bestTime time.Time
+	found := false
+	for _, entry := range entries {
+		if entry.IsDir() || validVersion(entry.Name()) != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return ObjectStat{}, err
+		}
+		if !found || info.ModTime().After(bestTime) || (info.ModTime().Equal(bestTime) && entry.Name() > best.Version) {
+			best = ObjectStat{Size: info.Size(), Version: entry.Name()}
+			bestTime = info.ModTime()
+			found = true
+		}
+	}
+	if !found {
+		return ObjectStat{}, ErrNotFound
+	}
+	return best, nil
+}
 func (l *Local) StatVersion(ctx context.Context, key, version string) (ObjectStat, error) {
 	if err := ctx.Err(); err != nil {
 		return ObjectStat{}, err

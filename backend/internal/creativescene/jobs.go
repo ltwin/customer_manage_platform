@@ -414,7 +414,10 @@ func CreateJob(ctx context.Context, tx store.TxAccountScope, in NewJob) (Job, er
 		job.ID, job.DocumentID, string(job.Kind), request, job.Deadline, in.RunID, in.ToolCallID); err != nil {
 		return Job{}, err
 	}
-	logTransition(Job{ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, RunID: job.RunID}, JobQueued, "", time.Time{})
+	createdJob := Job{ID: job.ID, DocumentID: job.DocumentID, Kind: job.Kind, RunID: job.RunID}
+	tx.AfterCommit(func() {
+		logTransition(createdJob, JobQueued, "", time.Time{})
+	})
 	return job, nil
 }
 
@@ -710,7 +713,9 @@ func finishJob(ctx context.Context, tx store.TxAccountScope, job Job, res JobRes
 	if res.Failure != nil {
 		code = res.Failure.Code
 	}
-	logTransition(job, to, code, created)
+	tx.AfterCommit(func() {
+		logTransition(job, to, code, created)
+	})
 	return nil
 }
 

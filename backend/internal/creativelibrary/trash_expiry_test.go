@@ -259,3 +259,77 @@ func TestRestoreKeepsFavoriteAndSurvivingGroups(t *testing.T) {
 		t.Fatalf("restore %+v", after)
 	}
 }
+
+// P2-2: TrashExpiry.Run must advance past page 1 (100 accounts) even when an
+// account on page 1 fails so accounts #101+ are never starved.
+func TestTrashExpiryRunAdvancesPastPageWithPartialError(t *testing.T) {
+	url := storetest.NewURL(t)
+	db, err := sql.Open("pgx", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	// Insert 102 active accounts: acct-0001 (on page 1) and acct-0102 (on page 2)
+	// both have expired group deletions; a trigger fails enqueue on acct-0001 only.
+	if _, err := db.Exec(`
+		INSERT INTO accounts(id,password_hash,status)
+		SELECT 'acct-' || lpad(g::text, 4, '0'), 'test', 'active'
+		FROM generate_series(1, 102) g;
+		INSERT INTO creative_asset_group_deletions(id,account_id,group_snapshot,promoted_child_ids,member_asset_ids,hierarchy_revision_after,created_at) VALUES
+			('cagd_1','acct-0001','{}','{}','{}',1,clock_timestamp()-interval '31 days'),
+			('cagd_2','acct-0102','{}','{}','{}',1,clock_timestamp()-interval '31 days');`); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.MigrateCreativeJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`
+		CREATE FUNCTION test_fail_first_acct_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.args->>'account_id' = 'acct-0001' THEN
+				RAISE EXCEPTION 'simulated page-1 account error';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER test_fail_first_acct_enqueue BEFORE INSERT ON creative_jobs.river_job
+		FOR EACH ROW EXECUTE FUNCTION test_fail_first_acct_enqueue();`); err != nil {
+		t.Fatal(err)
+	}
+	worker := creativelibrary.NewTrashExpiry(nil)
+	runtime, err := st.NewJobRuntime([]store.JobHandler{worker.Handler()}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.SetRuntime(runtime)
+
+	runCtx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.Run(runCtx, st, slog.New(slog.DiscardHandler))
+	}()
+	// Wait until page 2's acct-0102 job appears despite page 1's acct-0001 error.
+	deadline := time.Now().Add(10 * time.Second)
+	scheduled := 0
+	for time.Now().Before(deadline) {
+		if err := db.QueryRow(`SELECT count(*) FROM creative_jobs.river_job WHERE args->>'account_id'='acct-0102'`).Scan(&scheduled); err != nil {
+			cancel()
+			<-done
+			t.Fatal(err)
+		}
+		if scheduled == 1 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if scheduled != 1 {
+		t.Fatalf("page-2 account acct-0102 was starved by page-1 error: scheduled=%d", scheduled)
+	}
+}

@@ -3,8 +3,11 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
@@ -24,6 +27,22 @@ func (l toolTaskListener) expectNone(t *testing.T, wait time.Duration) {
 	if err == nil {
 		t.Fatalf("unexpected notification on %s: %q", note.Channel, note.Payload)
 	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unexpected listener error while expecting silence: %v", err)
+	}
+}
+
+func listenChannel(t *testing.T, url, channel string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(t.Context(), "LISTEN "+channel); err != nil {
+		t.Fatal(err)
+	}
+	return conn
 }
 
 // F-06: 0089 narrows creative_scene_jobs_tool_task to terminal job states only
@@ -49,11 +68,23 @@ func TestCreativeSceneToolTaskTerminalTriggerMigration(t *testing.T) {
 	listener.expectNone(t, 120*time.Millisecond)
 
 	// 2) Background task with existing non-NULL next_check_at: queued -> claimed must preserve it.
+	// Also verify claimed -> queued notifies the 0075 editor channel (creative_realtime)
+	// while keeping creative_agent_tool_tasks silent and preserving next_check_at.
+	editorConn := listenChannel(t, url, "creative_realtime")
 	if err := insertSolvePoseJob(db, "42", "bake_model"); err != nil {
 		t.Fatal(err)
 	}
 	if err := insertSolvePoseToolTask(db, "42", "write_model", solvePoseJobID("42"), "background"); err != nil {
 		t.Fatal(err)
+	}
+	// Drain insert notifications on creative_realtime before testing claimed -> queued.
+	for {
+		drainCtx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		_, err := editorConn.WaitForNotification(drainCtx)
+		cancel()
+		if err != nil {
+			break
+		}
 	}
 	existingDue := time.Now().UTC().Add(5 * time.Minute).Truncate(time.Microsecond)
 	if _, err := db.Exec(`UPDATE creative_agent_tool_tasks SET next_check_at=$1 WHERE id=$2`, existingDue, solvePoseTaskID("42")); err != nil {
@@ -66,6 +97,35 @@ func TestCreativeSceneToolTaskTerminalTriggerMigration(t *testing.T) {
 		t.Fatalf("background next_check_at changed on claimed: got=%v want=%v", got, existingDue)
 	}
 	listener.expectNone(t, 120*time.Millisecond)
+	if _, err := db.Exec(`UPDATE creative_scene_jobs SET state='queued',claim_token=NULL,editor_session_id=NULL,lease_until=NULL WHERE id=$1`, solvePoseJobID("42")); err != nil {
+		t.Fatal(err)
+	}
+	editorCtx, editorCancel := context.WithTimeout(t.Context(), time.Second)
+	note, err := editorConn.WaitForNotification(editorCtx)
+	editorCancel()
+	if err != nil || note.Channel != "creative_realtime" {
+		t.Fatalf("claimed -> queued must still notify creative_realtime (0075): note=%+v err=%v", note, err)
+	}
+	if got := solvePoseDueAt(t, db, "42"); !got.Valid || !got.Time.UTC().Equal(existingDue) {
+		t.Fatalf("background next_check_at changed on requeue: got=%v want=%v", got, existingDue)
+	}
+	listener.expectNone(t, 120*time.Millisecond)
+
+	// 2b) Detached task (mode='background', next_check_at IS NULL): job reaching terminal
+	// state marks it due and notifies creative_agent_tool_tasks.
+	if err := insertSolvePoseJob(db, "49", "bake_model"); err != nil {
+		t.Fatal(err)
+	}
+	if err := insertSolvePoseToolTask(db, "49", "write_model", solvePoseJobID("49"), "background"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE creative_scene_jobs SET state='succeeded',result='{}' WHERE id=$1`, solvePoseJobID("49")); err != nil {
+		t.Fatal(err)
+	}
+	if !solvePoseDueAt(t, db, "49").Valid {
+		t.Fatal("detached background task was not marked due on terminal job")
+	}
+	listener.expect(t)
 
 	// 3) All four terminal states mark running tasks due and NOTIFY (including pose_character).
 	terminals := []struct {

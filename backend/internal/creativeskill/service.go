@@ -155,65 +155,11 @@ func (s *Service) ResolveVersion(ctx context.Context, scope store.AccountScope, 
 	if skillID == "" || versionID == "" {
 		return Snapshot{}, creativeops.ErrValidation
 	}
-	snapshot, err := s.resolveIn(ctx, scope, skillID, versionID, false)
-	if errors.Is(err, ErrNotFound) {
-		if publisher := s.platform.AccountID(); publisher != "" && publisher != scope.AccountID() {
-			return s.resolveIn(ctx, s.platform, skillID, versionID, true)
-		}
-	}
-	return snapshot, err
-}
-
-// resolveIn reads one version in exactly one account's scope. platformOnly adds
-// the origin condition, so resolving through the publisher can only ever reach
-// what it published as platform — not its private skills.
-func (s *Service) resolveIn(ctx context.Context, scope store.AccountScope, skillID, versionID string, platformOnly bool) (Snapshot, error) {
-	skillCond := "id=$2"
-	if platformOnly {
-		skillCond = "id=$2 AND origin='platform'"
-	}
 	var snapshot Snapshot
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		var manifest []byte
-		var reason *string
-		err := tx.QueryRow(ctx, "creative_skill_versions", versionColumns, "id=$2 AND skill_id=$3", versionID, skillID).
-			Scan(&snapshot.ID, &snapshot.SkillID, &snapshot.VersionNumber, &snapshot.SchemaVersion,
-				&snapshot.DisplayName, &snapshot.Description, &snapshot.Instructions, &manifest,
-				&snapshot.Digest, &snapshot.ExecutionState, &reason, &snapshot.CreatedAt)
-		if errors.Is(err, store.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if reason != nil {
-			snapshot.DisabledReason = *reason
-		}
-		if snapshot.Manifest, err = decodeManifest(manifest); err != nil {
-			return err
-		}
-		snapshot.OwnerAccountID = tx.AccountID()
-		var revision int64
-		// Origin is read rather than inferred from "is this mine". The publisher
-		// reading its own platform skill would otherwise be told it is an account
-		// skill, and the same skill would have two origins depending on who asked.
-		if err := tx.QueryRow(ctx, "creative_skills", "availability,revision,origin", skillCond, skillID).
-			Scan(&snapshot.SkillAvailability, &revision, &snapshot.Origin); err != nil {
-			if errors.Is(err, store.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-		snapshot.SkillRevision = creativeops.Revision(revision)
-		resources, err := readResourceRows(ctx, tx, versionID)
-		if err != nil {
-			return err
-		}
-		snapshot.Resources = make([]Resource, 0, len(resources))
-		for _, r := range resources {
-			snapshot.Resources = append(snapshot.Resources, Resource{Path: r.Path, Mime: r.Mime, ByteSize: r.ByteSize, SHA256: r.SHA256})
-		}
-		return nil
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var err error
+		snapshot, err = s.ResolveVersionInSnapshot(ctx, tx, skillID, versionID)
+		return err
 	})
 	if err != nil {
 		return Snapshot{}, err
@@ -221,7 +167,78 @@ func (s *Service) resolveIn(ctx context.Context, scope store.AccountScope, skill
 	return snapshot, nil
 }
 
-func readResourceRows(ctx context.Context, tx store.TxAccountScope, versionID string) ([]stagedObject, error) {
+// ResolveVersionInSnapshot reads one fixed version and its declared resources
+// inside the caller's existing REPEATABLE READ, READ ONLY snapshot.
+func (s *Service) ResolveVersionInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, skillID, versionID string) (Snapshot, error) {
+	if skillID == "" || versionID == "" {
+		return Snapshot{}, creativeops.ErrValidation
+	}
+	snapshot, err := s.resolveInSnapshot(ctx, tx, skillID, versionID, false)
+	if errors.Is(err, ErrNotFound) {
+		if publisher := s.platform.AccountID(); publisher != "" && publisher != tx.AccountID() {
+			platformTx, peerErr := tx.PeerInSnapshot(s.platform)
+			if peerErr != nil {
+				return Snapshot{}, peerErr
+			}
+			return s.resolveInSnapshot(ctx, platformTx, skillID, versionID, true)
+		}
+	}
+	return snapshot, err
+}
+
+// resolveInSnapshot reads one version in exactly one account's scope within an
+// active read snapshot. platformOnly adds the origin condition, so resolving
+// through the publisher can only ever reach what it published as platform — not
+// its private skills.
+func (s *Service) resolveInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, skillID, versionID string, platformOnly bool) (Snapshot, error) {
+	skillCond := "id=$2"
+	if platformOnly {
+		skillCond = "id=$2 AND origin='platform'"
+	}
+	var snapshot Snapshot
+	var manifest []byte
+	var reason *string
+	err := tx.QueryRow(ctx, "creative_skill_versions", versionColumns, "id=$2 AND skill_id=$3", versionID, skillID).
+		Scan(&snapshot.ID, &snapshot.SkillID, &snapshot.VersionNumber, &snapshot.SchemaVersion,
+			&snapshot.DisplayName, &snapshot.Description, &snapshot.Instructions, &manifest,
+			&snapshot.Digest, &snapshot.ExecutionState, &reason, &snapshot.CreatedAt)
+	if errors.Is(err, store.ErrNoRows) {
+		return Snapshot{}, ErrNotFound
+	}
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if reason != nil {
+		snapshot.DisabledReason = *reason
+	}
+	if snapshot.Manifest, err = decodeManifest(manifest); err != nil {
+		return Snapshot{}, err
+	}
+	snapshot.OwnerAccountID = tx.AccountID()
+	var revision int64
+	// Origin is read rather than inferred from "is this mine". The publisher
+	// reading its own platform skill would otherwise be told it is an account
+	// skill, and the same skill would have two origins depending on who asked.
+	if err := tx.QueryRow(ctx, "creative_skills", "availability,revision,origin", skillCond, skillID).
+		Scan(&snapshot.SkillAvailability, &revision, &snapshot.Origin); err != nil {
+		if errors.Is(err, store.ErrNoRows) {
+			return Snapshot{}, ErrNotFound
+		}
+		return Snapshot{}, err
+	}
+	snapshot.SkillRevision = creativeops.Revision(revision)
+	resources, err := readResourceRows(ctx, tx, versionID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot.Resources = make([]Resource, 0, len(resources))
+	for _, r := range resources {
+		snapshot.Resources = append(snapshot.Resources, Resource{Path: r.Path, Mime: r.Mime, ByteSize: r.ByteSize, SHA256: r.SHA256})
+	}
+	return snapshot, nil
+}
+
+func readResourceRows(ctx context.Context, tx store.ReadTxAccountScope, versionID string) ([]stagedObject, error) {
 	rows, err := tx.QueryPage(ctx, "creative_skill_version_resources",
 		"path,mime,byte_size,sha256,storage_driver,bucket,object_key,object_version",
 		"skill_version_id=$2", []store.OrderBy{{Column: "path"}}, MaxResourceCount, 0, versionID)

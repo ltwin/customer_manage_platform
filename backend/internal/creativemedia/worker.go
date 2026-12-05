@@ -2,9 +2,12 @@ package creativemedia
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path"
@@ -21,6 +24,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/jobs"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/versionedfs"
 )
 
 // Lease budgets match the job attempt timeouts registered in Handlers: a
@@ -89,16 +93,13 @@ func (s *Service) claim(ctx context.Context, scope store.AccountScope, id, state
 			if err != nil {
 				return err
 			}
-			// A promotion whose worker died holds a preallocated blob and a lapsed
-			// lease. Nothing can resume an external write it cannot verify, so it
-			// fails explicitly; the deleting blob rows keep the objects for
-			// reconciliation instead of leaking a silent 24h stall.
-			if next.State == "verifying" && next.IOPhase == "promoting" && (next.Lease == nil || !now.Before(*next.Lease)) {
-				s.logger.Warn("creative media promotion interrupted; failing session for reconciliation",
-					slog.String("upload_id", next.ID), slog.String("account_id", scope.AccountID()), slog.Int64("epoch", next.Epoch))
-				return s.finish(ctx, tx, next, "failed", "promote_interrupted")
-			}
-			if next.State != state || next.IOPhase != phase {
+			// Re-entry into verifying/promoting occurs when a prior worker
+			// exhausted DB publish retries, hit an ambiguous COMMIT, or died
+			// after preallocating blobs. A live lease snoozes so the queue does
+			// not drop the retry; a lapsed lease claims promoting so workVerify
+			// can inspect storage and recover or explicitly fail.
+			promotingReentry := state == "verifying" && phase == "none" && next.State == "verifying" && next.IOPhase == "promoting"
+			if !promotingReentry && (next.State != state || next.IOPhase != phase) {
 				return nil
 			}
 			if !now.Before(next.ExpiresAt) {
@@ -106,7 +107,8 @@ func (s *Service) claim(ctx context.Context, scope store.AccountScope, id, state
 			}
 			if next.Lease != nil && now.Before(*next.Lease) {
 				// Another worker owns a live lease: snooze until it lapses rather
-				// than consuming queue retry attempts with ErrEpoch.
+				// than consuming queue retry attempts with ErrEpoch or dropping
+				// a verifying/promoting retry.
 				nextWait = next.Lease.Sub(now) + time.Second
 				return nil
 			}
@@ -207,26 +209,41 @@ func (s *Service) workComplete(ctx context.Context, scope store.AccountScope, jo
 	if u.MultipartID == nil {
 		return s.fail(ctx, scope, u, "complete_failed", errors.New("missing multipart session"))
 	}
+	var version string
 	parts, err := s.adapter.ListParts(ctx, u.StagingKey, *u.MultipartID)
 	if err != nil {
-		return s.fail(ctx, scope, u, "complete_failed", err)
-	}
-	sort.Slice(parts, func(i, j int) bool { return parts[i].Number < parts[j].Number })
-	var total int64
-	for i, p := range parts {
-		if p.Number != i+1 {
-			return s.fail(ctx, scope, u, "parts_incomplete", fmt.Errorf("part %d missing", i+1))
+		// If a prior delivery already finalized CompleteMultipart on storage
+		// before its DB write committed (process exit or exhausted retries),
+		// the multipart session is gone while the finalized object exists at
+		// the upload's fixed staging key. Recover its version when size matches.
+		if errors.Is(err, versionedfs.ErrNotFound) || errors.Is(err, versionedfs.ErrState) {
+			if stat, statErr := s.adapter.StatCurrent(ctx, u.StagingKey); statErr == nil && stat.Version != "" && stat.Size == u.Size {
+				version = stat.Version
+				parts = nil
+			} else {
+				return s.fail(ctx, scope, u, "complete_failed", err)
+			}
+		} else {
+			return s.fail(ctx, scope, u, "complete_failed", err)
 		}
-		total += p.Size
+	} else {
+		sort.Slice(parts, func(i, j int) bool { return parts[i].Number < parts[j].Number })
+		var total int64
+		for i, p := range parts {
+			if p.Number != i+1 {
+				return s.fail(ctx, scope, u, "parts_incomplete", fmt.Errorf("part %d missing", i+1))
+			}
+			total += p.Size
+		}
+		if len(parts) != s.partCount(u.Size) || total != u.Size {
+			return s.fail(ctx, scope, u, "parts_incomplete", fmt.Errorf("%d parts / %d bytes", len(parts), total))
+		}
+		version, err = s.adapter.CompleteMultipart(ctx, u.StagingKey, *u.MultipartID, parts)
+		if err != nil {
+			return s.fail(ctx, scope, u, "complete_failed", err)
+		}
 	}
-	if len(parts) != s.partCount(u.Size) || total != u.Size {
-		return s.fail(ctx, scope, u, "parts_incomplete", fmt.Errorf("%d parts / %d bytes", len(parts), total))
-	}
-	version, err := s.adapter.CompleteMultipart(ctx, u.StagingKey, *u.MultipartID, parts)
-	if err != nil {
-		return s.fail(ctx, scope, u, "complete_failed", err)
-	}
-	return s.withEpoch(ctx, scope, u, func(tx store.TxAccountScope, _ upload) error {
+	err = s.withEpoch(ctx, scope, u, func(tx store.TxAccountScope, _ upload) error {
 		for _, p := range parts {
 			if err := tx.Upsert(ctx, "creative_upload_parts", []string{"upload_id", "part_number", "etag", "byte_size"}, []string{"account_id", "upload_id", "part_number"}, []string{"etag", "byte_size"}, u.ID, p.Number, p.ETag, p.Size); err != nil {
 				return err
@@ -241,6 +258,26 @@ func (s *Service) workComplete(ctx context.Context, scope store.AccountScope, jo
 		}
 		return s.enqueue(ctx, tx, jobVerify, job.OperationID, now, u.ID)
 	})
+	if err != nil && errors.Is(err, store.ErrCommitOutcomeUnknown) {
+		if s.stagingVersionCommitted(ctx, scope, u.ID, version) {
+			return nil
+		}
+	}
+	return err
+}
+
+func (s *Service) stagingVersionCommitted(ctx context.Context, scope store.AccountScope, uploadID, version string) bool {
+	committed := false
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var state string
+		var stagingVersion *string
+		if err := tx.QueryRow(ctx, "creative_uploads", "state,staging_version", "id=$2", uploadID).Scan(&state, &stagingVersion); err != nil {
+			return err
+		}
+		committed = state != "uploading" && stagingVersion != nil && *stagingVersion == version
+		return nil
+	})
+	return err == nil && committed
 }
 
 // workVerify: verifying/none → verifying/promoting → ready (or failed). The
@@ -254,6 +291,9 @@ func (s *Service) workVerify(ctx context.Context, scope store.AccountScope, job 
 	u, claimed, err := s.claim(ctx, scope, id, "verifying", "none", verifyLease)
 	if err != nil || !claimed {
 		return err
+	}
+	if u.IOPhase == "promoting" {
+		return s.recoverPromote(ctx, scope, u)
 	}
 	if u.StagingVersion == nil {
 		return s.fail(ctx, scope, u, "verify_failed", errors.New("missing staging version"))
@@ -427,22 +467,152 @@ func (s *Service) publish(ctx context.Context, scope store.AccountScope, u uploa
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, creativeops.ErrConflict):
-		// The receipt exists only if the ready handoff committed with it.
-		return nil
-	case errors.Is(err, ErrEpoch), errors.Is(err, store.ErrCommitOutcomeUnknown), store.IsSerializationFailure(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		// Someone else owns the session, the commit outcome is unknown, or DB
-		// serialization retries were exhausted. Never mark a valid upload as
-		// permanent publish_failed on a transient database conflict.
+	case errors.Is(err, store.ErrCommitOutcomeUnknown):
+		if s.publishCommitted(ctx, scope, u.ID, blobID) {
+			return nil
+		}
+		return err
+	case errors.Is(err, ErrEpoch), store.IsSerializationFailure(err), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		// Someone else owns the session, or DB serialization retries were
+		// exhausted. Never mark a valid upload as permanent publish_failed on a
+		// transient database conflict; the next delivery recovers promoting.
 		return err
 	default:
-		// A definite business failure lands as failed with its reason; the
-		// written objects stay behind deleting blob rows for reconciliation.
+		// A definite business failure (including creativeops.ErrConflict from a
+		// mismatched command hash) lands as failed with its reason; the written
+		// objects stay behind deleting blob rows for reconciliation.
 		if failErr := s.fail(ctx, scope, u, "publish_failed", err); failErr != nil {
 			return failErr
 		}
 		return nil
 	}
+}
+
+func (s *Service) publishCommitted(ctx context.Context, scope store.AccountScope, uploadID, blobID string) bool {
+	committed := false
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var state string
+		var published *string
+		if err := tx.QueryRow(ctx, "creative_uploads", "state,published_blob_id_snapshot", "id=$2", uploadID).Scan(&state, &published); err != nil {
+			return err
+		}
+		committed = state == "ready" && published != nil && *published == blobID
+		return nil
+	})
+	return err == nil && committed
+}
+
+type preallocatedBlob struct {
+	id        string
+	objectKey string
+	sha256    string
+	byteSize  int64
+}
+
+// recoverPromote resumes a verifying/promoting session whose prior worker
+// crashed or exhausted DB retries after preallocating blobs. When the fixed
+// object keys already hold complete, hash-verified objects, it re-runs only the
+// idempotent DB publish under the frozen publish_operation_id. Otherwise it
+// marks the session promote_interrupted and retires verifying blobs.
+func (s *Service) recoverPromote(ctx context.Context, scope store.AccountScope, u upload) error {
+	failInterrupted := func() error {
+		if err := s.withEpoch(ctx, scope, u, func(tx store.TxAccountScope, current upload) error {
+			return s.finish(ctx, tx, current, "failed", "promote_interrupted")
+		}); err != nil {
+			return err
+		}
+		s.logger.Warn("creative media promotion interrupted; failing session for reconciliation",
+			slog.String("upload_id", u.ID), slog.String("account_id", scope.AccountID()), slog.Int64("epoch", u.Epoch))
+		return nil
+	}
+	if u.BlobID == nil || *u.BlobID == "" {
+		return failInterrupted()
+	}
+	blobID := *u.BlobID
+	var orig *preallocatedBlob
+	var disp *preallocatedBlob
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		rows, err := tx.Query(ctx, "creative_blobs", "id,object_key,sha256,byte_size",
+			"(id=$2 OR codec_metadata->>'derived_from'=$2) AND state='verifying'", blobID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b preallocatedBlob
+			if err := rows.Scan(&b.id, &b.objectKey, &b.sha256, &b.byteSize); err != nil {
+				return err
+			}
+			if b.id == blobID {
+				cp := b
+				orig = &cp
+			} else {
+				cp := b
+				disp = &cp
+			}
+		}
+		return rows.Err()
+	}); err != nil {
+		return err
+	}
+	if orig == nil {
+		return failInterrupted()
+	}
+	origStat, err := s.adapter.StatCurrent(ctx, orig.objectKey)
+	if err != nil || origStat.Version == "" || origStat.Size != orig.byteSize {
+		return failInterrupted()
+	}
+	var displayID, displayVersion string
+	if disp != nil {
+		dispStat, err := s.adapter.StatCurrent(ctx, disp.objectKey)
+		if err != nil || dispStat.Version == "" || dispStat.Size != disp.byteSize {
+			return failInterrupted()
+		}
+		dispBody, _, err := s.adapter.OpenVersion(ctx, disp.objectKey, dispStat.Version, nil)
+		if err != nil {
+			return failInterrupted()
+		}
+		h := sha256.New()
+		n, copyErr := io.Copy(h, dispBody)
+		_ = dispBody.Close()
+		if copyErr != nil || n != disp.byteSize || "sha256-"+hex.EncodeToString(h.Sum(nil)) != disp.sha256 {
+			return failInterrupted()
+		}
+		displayID = disp.id
+		displayVersion = dispStat.Version
+	}
+	var target Target
+	if err := json.Unmarshal(u.Target, &target); err != nil {
+		return failInterrupted()
+	}
+	origBody, _, err := s.adapter.OpenVersion(ctx, orig.objectKey, origStat.Version, nil)
+	if err != nil {
+		return failInterrupted()
+	}
+	verified, tmp, err := s.verifier.Verify(ctx, origBody, u.Kind, "", s.uploadMaxBytes(u.Kind, target))
+	_ = origBody.Close()
+	if err != nil {
+		return failInterrupted()
+	}
+	defer func() {
+		_ = os.Remove(tmp)
+		if verified.Display != nil {
+			_ = os.Remove(verified.Display.Path)
+		}
+	}()
+	if verified.SHA256 != orig.sha256 || verified.Size != orig.byteSize {
+		return failInterrupted()
+	}
+	if disp != nil {
+		if verified.Display == nil {
+			verified.Display = &Rendition{}
+		}
+		verified.Display.Size = disp.byteSize
+		verified.Display.SHA256 = disp.sha256
+	} else {
+		verified.Display = nil
+	}
+	return s.publish(ctx, scope, u, blobID, origStat.Version, displayID, displayVersion, verified)
 }
 
 // bindOrCandidate publishes the verified content to the intended target, or,
@@ -529,6 +699,12 @@ func (s *Service) workAbort(ctx context.Context, scope store.AccountScope, job j
 	}
 	if u.StagingVersion != nil {
 		if err := s.adapter.DeleteExact(ctx, u.StagingKey, *u.StagingVersion); err != nil {
+			return err
+		}
+	} else if u.MultipartID != nil {
+		// Clean up any finalized staging object written before a crash left
+		// staging_version unrecorded in the database.
+		if err := s.adapter.DeleteCurrent(ctx, u.StagingKey); err != nil {
 			return err
 		}
 	}

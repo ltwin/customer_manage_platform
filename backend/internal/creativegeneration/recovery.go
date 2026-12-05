@@ -91,11 +91,9 @@ func (s *Service) RunRecovery(ctx context.Context, db *store.Store, logger *slog
 		sweepCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		var err error
 		if gatewayCursor, err = s.generation.SweepGenerationDue(sweepCtx, db, gatewayCursor, 100); err != nil && ctx.Err() == nil {
-			gatewayCursor = ""
 			logger.Warn("creative generation recovery", slog.String("stage", "gateway"), slog.String("error", err.Error()))
 		}
 		if canvasCursor, err = s.SweepDue(sweepCtx, db, canvasCursor, 100); err != nil && ctx.Err() == nil {
-			canvasCursor = ""
 			logger.Warn("creative generation recovery", slog.String("stage", "handoff"), slog.String("error", err.Error()))
 		}
 		cancel()

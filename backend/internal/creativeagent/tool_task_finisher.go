@@ -176,14 +176,17 @@ func (s *Service) FinishDueToolTasks(ctx context.Context, db *store.Store, batch
 			return advanced, errors.Join(append(errs, ctx.Err())...)
 		}
 		scope := db.ScopeFor(auth.AccountContext{AccountID: ref.AccountID})
-		if err := s.finishToolTask(ctx, scope, ref.ID, nil); err != nil {
+		didAdvance, err := s.finishToolTask(ctx, scope, ref.ID, nil)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("tool task %s: %w", ref.ID, err))
 			if retryErr := deferToolTask(ctx, scope, ref.ID); retryErr != nil {
 				errs = append(errs, retryErr)
 			}
 			continue
 		}
-		advanced++
+		if didAdvance {
+			advanced++
+		}
 	}
 	return advanced, errors.Join(errs...)
 }
@@ -201,9 +204,10 @@ func deferToolTask(ctx context.Context, scope store.AccountScope, id string) err
 // (project → slot → run → source → task): the task is read unlocked to learn
 // what to lock, then locked last and rechecked, so two workers that picked
 // the same task serialize on the project and the second finds nothing due.
-func (s *Service) finishToolTask(ctx context.Context, scope store.AccountScope, id string, fixed *toolTaskOutcome) error {
+func (s *Service) finishToolTask(ctx context.Context, scope store.AccountScope, id string, fixed *toolTaskOutcome) (bool, error) {
 	var sceneRefusal *runGateRefused
 	var conclude func(context.Context, store.AccountScope) (toolTaskOutcome, error)
+	advanced := false
 	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		var canvasID string
 		err := tx.QueryRow(ctx, "creative_agent_tool_tasks", "canvas_id", "id=$2", id).Scan(&canvasID)
@@ -236,7 +240,10 @@ func (s *Service) finishToolTask(ctx context.Context, scope store.AccountScope, 
 		if !ok || peek.State != taskRunning {
 			// Foreground scene tasks finish in the scene completion
 			// transaction; nothing here owns this task yet.
-			_, err = tx.Update(ctx, "creative_agent_tool_tasks", "next_check_at=NULL", "id=$2", id)
+			n, err := tx.Update(ctx, "creative_agent_tool_tasks", "next_check_at=NULL", "id=$2 AND next_check_at IS NOT NULL", id)
+			if err == nil && n > 0 {
+				advanced = true
+			}
 			return err
 		}
 		var gate *sceneGate
@@ -277,7 +284,10 @@ func (s *Service) finishToolTask(ctx context.Context, scope store.AccountScope, 
 			return err
 		}
 		if task.State != taskRunning {
-			_, err = tx.Update(ctx, "creative_agent_tool_tasks", "next_check_at=NULL", "id=$2", id)
+			n, err := tx.Update(ctx, "creative_agent_tool_tasks", "next_check_at=NULL", "id=$2 AND next_check_at IS NOT NULL", id)
+			if err == nil && n > 0 {
+				advanced = true
+			}
 			return err
 		}
 		if !outcome.Done {
@@ -287,42 +297,60 @@ func (s *Service) finishToolTask(ctx context.Context, scope store.AccountScope, 
 				conclude = outcome.Conclude
 				_, err = tx.Update(ctx, "creative_agent_tool_tasks",
 					fmt.Sprintf("next_check_at=clock_timestamp()+interval '%d seconds'", int(toolTaskRetryDelay.Seconds())), "id=$2", id)
+				if err == nil {
+					advanced = true
+				}
 				return err
 			}
 			var recheck any
 			if !outcome.RecheckAt.IsZero() {
-				recheck = outcome.RecheckAt
+				now, err := tx.CreativeNow(ctx)
+				if err != nil {
+					return err
+				}
+				nextCheck := outcome.RecheckAt
+				// Clamp an already-lapsed deadline into the future so an
+				// overdue non-terminal scene job cannot spin the finisher loop
+				// and starve WakeDueToolTasks or later accounts.
+				if !nextCheck.After(now) {
+					nextCheck = now.Add(toolTaskRetryDelay)
+				}
+				recheck = nextCheck
 			}
 			_, err = tx.Update(ctx, "creative_agent_tool_tasks", "next_check_at=$3", "id=$2", id, recheck)
+			if err == nil {
+				advanced = true
+			}
 			return err
 		}
 		if err = s.finishTaskInTx(ctx, tx, task, outcome); err != nil {
 			return err
 		}
+		advanced = true
 		if task.Mode == modeForeground && gate != nil {
 			return s.publishForegroundInTx(ctx, tx, gate, task, outcome)
 		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if sceneRefusal != nil {
 		// A waiting run that may no longer write is ended the way the scene
 		// sweep ends one, outside the finishing transaction.
 		if err = (sceneWaiter{s: s}).Abort(ctx, scope, sceneRefusal.runID, sceneRefusal.cause); err != nil {
-			return err
+			return advanced, err
 		}
 	}
 	if conclude == nil {
-		return nil
+		return advanced, nil
 	}
 	concluded, err := conclude(ctx, scope)
 	if err != nil {
-		return err
+		return advanced, err
 	}
 	if !concluded.Done {
-		return fmt.Errorf("creative agent: tool task %s concluded without an answer", id)
+		return advanced, fmt.Errorf("creative agent: tool task %s concluded without an answer", id)
 	}
 	return s.finishToolTask(ctx, scope, id, &concluded)
 }

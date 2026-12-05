@@ -123,6 +123,19 @@ func (s *OSS) AbortMultipart(ctx context.Context, key, session string) error {
 	}
 	return nil
 }
+func (s *OSS) StatCurrent(ctx context.Context, key string) (ObjectStat, error) {
+	if err := validKey(key); err != nil {
+		return ObjectStat{}, err
+	}
+	result, err := s.api.HeadObject(ctx, &oss.HeadObjectRequest{Bucket: oss.Ptr(s.bucket), Key: oss.Ptr(key)})
+	if err != nil {
+		return ObjectStat{}, classify(err)
+	}
+	if result == nil || deref(result.VersionId) == "" {
+		return ObjectStat{}, fmt.Errorf("%w: bucket versioning is required for fixed versions", ErrUnknownResult)
+	}
+	return ObjectStat{Size: result.ContentLength, Version: *result.VersionId}, nil
+}
 func (s *OSS) StatVersion(ctx context.Context, key, version string) (ObjectStat, error) {
 	if err := validKey(key); err != nil {
 		return ObjectStat{}, err

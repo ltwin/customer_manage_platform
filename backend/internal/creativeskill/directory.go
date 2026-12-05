@@ -70,6 +70,23 @@ type CatalogPage struct {
 // reason. A reason is worth showing when the account could act on it, and in
 // this phase no account can publish or re-enable anything through the API.
 func (s *Service) ListAccessibleSkills(ctx context.Context, scope store.AccountScope, query, cursor string, limit int) (CatalogPage, error) {
+	var page CatalogPage
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var err error
+		page, err = s.ListAccessibleSkillsInSnapshot(ctx, tx, query, cursor, limit)
+		return err
+	})
+	if err != nil {
+		return CatalogPage{}, err
+	}
+	return page, nil
+}
+
+// ListAccessibleSkillsInSnapshot reads the account's own skills and the
+// deployment's trusted platform catalog within the caller's existing
+// REPEATABLE READ, READ ONLY snapshot so authorization and catalog data share
+// one MVCC visibility point.
+func (s *Service) ListAccessibleSkillsInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, query, cursor string, limit int) (CatalogPage, error) {
 	if limit < 1 || limit > maxCatalogPage {
 		return CatalogPage{}, creativeops.ErrValidation
 	}
@@ -81,18 +98,25 @@ func (s *Service) ListAccessibleSkills(ctx context.Context, scope store.AccountS
 	// under one query means nothing under another, and rebinding it silently
 	// would skip rows rather than fail.
 	cursorQuery := "creative_skills:" + query
-	key, err := creativeops.DecodePageCursor(cursor, scope.AccountID(), cursorQuery)
+	key, err := creativeops.DecodePageCursor(cursor, tx.AccountID(), cursorQuery)
 	if err != nil {
 		return CatalogPage{}, err
 	}
-	rows, err := s.listSkillRows(ctx, scope, false, query, cursor != "", key, limit+1)
+	rows, err := s.listSkillRowsInSnapshot(ctx, tx, false, query, cursor != "", key, limit+1)
 	if err != nil {
 		return CatalogPage{}, err
 	}
 	// A scope that is the platform owner itself already lists the platform
 	// skills as its own.
-	if platform := s.platform.AccountID(); platform != "" && platform != scope.AccountID() {
-		trusted, err := s.listSkillRows(ctx, s.platform, true, query, cursor != "", key, limit+1)
+	var platformTx store.ReadTxAccountScope
+	hasPlatform := false
+	if platform := s.platform.AccountID(); platform != "" && platform != tx.AccountID() {
+		platformTx, err = tx.PeerInSnapshot(s.platform)
+		if err != nil {
+			return CatalogPage{}, err
+		}
+		hasPlatform = true
+		trusted, err := s.listSkillRowsInSnapshot(ctx, platformTx, true, query, cursor != "", key, limit+1)
 		if err != nil {
 			return CatalogPage{}, err
 		}
@@ -106,12 +130,12 @@ func (s *Service) ListAccessibleSkills(ctx context.Context, scope store.AccountS
 		// dropped below. Deriving it from the surviving entries instead would
 		// make a page of entirely withdrawn skills report no next position and
 		// hide everything behind them.
-		page.NextCursor, err = creativeops.EncodePageCursor(scope.AccountID(), cursorQuery, last.updatedAt, last.id)
+		page.NextCursor, err = creativeops.EncodePageCursor(tx.AccountID(), cursorQuery, last.updatedAt, last.id)
 		if err != nil {
 			return CatalogPage{}, err
 		}
 	}
-	items, err := s.attachVersions(ctx, scope, rows)
+	items, err := s.attachVersionsInSnapshot(ctx, tx, platformTx, hasPlatform, rows)
 	if err != nil {
 		return CatalogPage{}, err
 	}
@@ -144,7 +168,7 @@ const listSkillCond = "current_version_id IS NOT NULL AND availability='active'"
 // platform; anything else filed under it is not part of the catalog.
 const listPlatformSkillCond = listSkillCond + " AND origin='platform'"
 
-func (s *Service) listSkillRows(ctx context.Context, scope store.AccountScope, platformOnly bool,
+func (s *Service) listSkillRowsInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, platformOnly bool,
 	query string, seeking bool, key creativeops.PageCursor, limit int) ([]skillRow, error) {
 	cond := listSkillCond
 	if platformOnly {
@@ -154,27 +178,24 @@ func (s *Service) listSkillRows(ctx context.Context, scope store.AccountScope, p
 	if seeking {
 		since = &key.Time
 	}
-	var rows []skillRow
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		result, err := tx.QueryPage(ctx, "creative_skills",
-			"id,slug,origin,display_name,description,current_version_id,updated_at", cond,
-			[]store.OrderBy{{Column: "updated_at", Desc: true}, {Column: "id", Desc: true}}, limit, 0,
-			since, key.ID, escapeLike(query))
-		if err != nil {
-			return err
-		}
-		defer result.Close()
-		for result.Next() {
-			var r skillRow
-			if err := result.Scan(&r.id, &r.slug, &r.origin, &r.displayName, &r.description, &r.versionID, &r.updatedAt); err != nil {
-				return err
-			}
-			r.ownerAccountID = scope.AccountID()
-			rows = append(rows, r)
-		}
-		return result.Err()
-	})
+	result, err := tx.QueryPage(ctx, "creative_skills",
+		"id,slug,origin,display_name,description,current_version_id,updated_at", cond,
+		[]store.OrderBy{{Column: "updated_at", Desc: true}, {Column: "id", Desc: true}}, limit, 0,
+		since, key.ID, escapeLike(query))
 	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	var rows []skillRow
+	for result.Next() {
+		var r skillRow
+		if err := result.Scan(&r.id, &r.slug, &r.origin, &r.displayName, &r.description, &r.versionID, &r.updatedAt); err != nil {
+			return nil, err
+		}
+		r.ownerAccountID = tx.AccountID()
+		rows = append(rows, r)
+	}
+	if err := result.Err(); err != nil {
 		return nil, err
 	}
 	return rows, nil
@@ -203,7 +224,7 @@ func mergeByRecency(own, trusted []skillRow, limit int) []skillRow {
 // attachVersions reads the recommended version of each listed skill. The rows
 // are grouped by the account they were read under, because a platform skill's
 // version rows are the publisher's and must be read in the publisher's scope.
-func (s *Service) attachVersions(ctx context.Context, scope store.AccountScope, rows []skillRow) ([]CatalogEntry, error) {
+func (s *Service) attachVersionsInSnapshot(ctx context.Context, tx, platformTx store.ReadTxAccountScope, hasPlatform bool, rows []skillRow) ([]CatalogEntry, error) {
 	if len(rows) == 0 {
 		return []CatalogEntry{}, nil
 	}
@@ -213,11 +234,14 @@ func (s *Service) attachVersions(ctx context.Context, scope store.AccountScope, 
 	}
 	versions := map[string]catalogVersion{}
 	for owner, ids := range byOwner {
-		sc := scope
-		if owner != scope.AccountID() {
-			sc = s.platform
+		reader := tx
+		if owner != tx.AccountID() {
+			if !hasPlatform {
+				continue
+			}
+			reader = platformTx
 		}
-		found, err := s.readCatalogVersions(ctx, sc, ids)
+		found, err := s.readCatalogVersionsInSnapshot(ctx, reader, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -259,31 +283,28 @@ type catalogVersion struct {
 	manifest Manifest
 }
 
-func (s *Service) readCatalogVersions(ctx context.Context, scope store.AccountScope, ids []string) (map[string]catalogVersion, error) {
+func (s *Service) readCatalogVersionsInSnapshot(ctx context.Context, tx store.ReadTxAccountScope, ids []string) (map[string]catalogVersion, error) {
 	found := map[string]catalogVersion{}
-	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
-		rows, err := tx.QueryPage(ctx, "creative_skill_versions", "id,skill_id,version_number,digest,manifest",
-			"id = ANY($2::text[]) AND execution_status='active'",
-			[]store.OrderBy{{Column: "id"}}, len(ids), 0, ids)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			var v catalogVersion
-			var manifest []byte
-			if err := rows.Scan(&id, &v.skillID, &v.number, &v.digest, &manifest); err != nil {
-				return err
-			}
-			if v.manifest, err = decodeManifest(manifest); err != nil {
-				return err
-			}
-			found[id] = v
-		}
-		return rows.Err()
-	})
+	rows, err := tx.QueryPage(ctx, "creative_skill_versions", "id,skill_id,version_number,digest,manifest",
+		"id = ANY($2::text[]) AND execution_status='active'",
+		[]store.OrderBy{{Column: "id"}}, len(ids), 0, ids)
 	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var v catalogVersion
+		var manifest []byte
+		if err := rows.Scan(&id, &v.skillID, &v.number, &v.digest, &manifest); err != nil {
+			return nil, err
+		}
+		if v.manifest, err = decodeManifest(manifest); err != nil {
+			return nil, err
+		}
+		found[id] = v
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return found, nil

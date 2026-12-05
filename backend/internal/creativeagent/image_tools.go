@@ -97,7 +97,7 @@ func (h *runtimeHandler) compressImage(ctx context.Context, canvasID, seed, raw 
 	if err != nil {
 		return nil, err
 	}
-	if err := h.service.finishToolTask(ctx, h.scope, ready.ID, &outcome); err != nil {
+	if _, err := h.service.finishToolTask(ctx, h.scope, ready.ID, &outcome); err != nil {
 		return nil, err
 	}
 	return json.RawMessage(outcome.Result), nil

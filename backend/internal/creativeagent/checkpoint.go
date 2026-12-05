@@ -294,13 +294,14 @@ func (c *runCheckpoint) Set(ctx context.Context, key string, payload []byte) err
 		return ErrNotFound
 	}
 	if len(payload) == 0 || len(payload) > checkpointMaxBytes {
-		return fmt.Errorf("%w: checkpoint %d bytes, cap %d", ErrLimit, len(payload), checkpointMaxBytes)
+		return &stagedError{stage: "checkpoint_save", cause: fmt.Errorf("%w: checkpoint %d bytes, cap %d", ErrLimit, len(payload), checkpointMaxBytes)}
 	}
 	modelStep, _ := h.current.get()
 	if modelStep == "" {
-		return errCheckpointJournal
+		return &stagedError{stage: "checkpoint_save", cause: errCheckpointJournal}
 	}
 	nextRevision := c.revision + 1
+	payloadDigest := digestBytes(payload)
 	err := store.RetryConfirmedRollback(ctx, checkpointSaveAttempts, func() error {
 		return h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 			if err := h.service.admitDispatchInTx(ctx, tx, h.held, h.revisions); err != nil {
@@ -343,14 +344,14 @@ func (c *runCheckpoint) Set(ctx context.Context, key string, payload []byte) err
 				if err != nil {
 					return err
 				}
-				err = tx.Insert(ctx, "creative_agent_checkpoints", []string{"id", "run_id", "runtime_version", "serializer_version", "registry_digest", "skill_catalog_digest", "execution_epoch", "revision", "model_step_id", "journal", "payload", "payload_digest", "created_at", "updated_at", "retained_until"}, id, key, checkpointRuntime, checkpointSerializer, c.registryDigest, c.skillDigest, h.held.Epoch, nextRevision, modelStep, journal, payload, digestBytes(payload), now, now, retained)
+				err = tx.Insert(ctx, "creative_agent_checkpoints", []string{"id", "run_id", "runtime_version", "serializer_version", "registry_digest", "skill_catalog_digest", "execution_epoch", "revision", "model_step_id", "journal", "payload", "payload_digest", "created_at", "updated_at", "retained_until"}, id, key, checkpointRuntime, checkpointSerializer, c.registryDigest, c.skillDigest, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, now, retained)
 			case err != nil:
 				return err
 			default:
 				if revision != c.revision {
 					return errCheckpointConflict
 				}
-				_, err = tx.Update(ctx, "creative_agent_checkpoints", "execution_epoch=$3,revision=$4,model_step_id=$5,journal=$6,payload=$7,payload_digest=$8,updated_at=$9,retained_until=$10", "id=$2", id, h.held.Epoch, nextRevision, modelStep, journal, payload, digestBytes(payload), now, retained)
+				_, err = tx.Update(ctx, "creative_agent_checkpoints", "execution_epoch=$3,revision=$4,model_step_id=$5,journal=$6,payload=$7,payload_digest=$8,updated_at=$9,retained_until=$10", "id=$2", id, h.held.Epoch, nextRevision, modelStep, journal, payload, payloadDigest, now, retained)
 			}
 			if err != nil {
 				return err
@@ -366,10 +367,31 @@ func (c *runCheckpoint) Set(ctx context.Context, key string, payload []byte) err
 			return nil
 		})
 	})
+	if err != nil && errors.Is(err, store.ErrCommitOutcomeUnknown) {
+		if c.verifyCommitted(ctx, key, h.held.Epoch, nextRevision, modelStep, payloadDigest) {
+			err = nil
+		}
+	}
 	if err == nil {
 		c.revision = nextRevision
+		return nil
 	}
-	return err
+	return &stagedError{stage: "checkpoint_save", cause: err}
+}
+
+func (c *runCheckpoint) verifyCommitted(ctx context.Context, runID string, epoch, revision int64, modelStep, payloadDigest string) bool {
+	verified := false
+	err := c.runtime.scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var gotEpoch, gotRevision int64
+		var gotModelStep, gotDigest string
+		if err := tx.QueryRow(ctx, "creative_agent_checkpoints", "execution_epoch,revision,model_step_id,payload_digest", "run_id=$2", runID).
+			Scan(&gotEpoch, &gotRevision, &gotModelStep, &gotDigest); err != nil {
+			return err
+		}
+		verified = gotEpoch == epoch && gotRevision == revision && gotModelStep == modelStep && gotDigest == payloadDigest
+		return nil
+	})
+	return err == nil && verified
 }
 
 func (c *runCheckpoint) Delete(ctx context.Context, key string) error {

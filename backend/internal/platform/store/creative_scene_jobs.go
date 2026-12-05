@@ -23,7 +23,14 @@ func (sc TxAccountScope) Savepoint(ctx context.Context, name string, fn func() e
 	if _, err := run.Exec(ctx, "SAVEPOINT "+name); err != nil {
 		return err
 	}
+	hookMark := 0
+	if sc.hooks != nil {
+		hookMark = len(sc.hooks.afterCommit)
+	}
 	if err := fn(); err != nil {
+		if sc.hooks != nil && len(sc.hooks.afterCommit) > hookMark {
+			sc.hooks.afterCommit = sc.hooks.afterCommit[:hookMark]
+		}
 		if _, rollback := run.Exec(ctx, "ROLLBACK TO SAVEPOINT "+name); rollback != nil {
 			return errors.Join(err, rollback)
 		}

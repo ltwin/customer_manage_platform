@@ -508,7 +508,9 @@ func (s *Service) finishSuccess(
 			return s.releasePermit(ctx, tx, limits, permit, now)
 		})
 	}); err != nil {
-		return err
+		if !errors.Is(err, store.ErrCommitOutcomeUnknown) || !s.paidResultCommitted(ctx, scope, permit, resultHash) {
+			return err
+		}
 	}
 
 	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
@@ -521,6 +523,25 @@ func (s *Service) finishSuccess(
 		return nil
 	}
 	return nil
+}
+
+// paidResultCommitted verifies on a fresh read snapshot whether an ambiguous
+// COMMIT actually persisted this exact paid attempt and result payload.
+func (s *Service) paidResultCommitted(ctx context.Context, scope store.AccountScope, permit Permit, resultHash string) bool {
+	verified := false
+	err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		var reqState, attemptState string
+		var reqHash *string
+		if err := tx.QueryRow(ctx, "llm_requests", "state,result_hash", "id=$2", permit.RequestID).Scan(&reqState, &reqHash); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, "llm_attempts", "dispatch_state", "id=$2 AND request_id=$3", permit.AttemptID, permit.RequestID).Scan(&attemptState); err != nil {
+			return err
+		}
+		verified = RequestState(reqState) == StateSucceeded && reqHash != nil && *reqHash == resultHash && RequestState(attemptState) == StateSucceeded
+		return nil
+	})
+	return err == nil && verified
 }
 
 func (s *Service) finishFailure(

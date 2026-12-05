@@ -1294,19 +1294,25 @@ func nullableText(value string) any {
 	return value
 }
 
-// failureCode is what the photographer is told. Each case names something they
-// can act on; anything unrecognised stays generic rather than leaking the
-// internals of a failure they cannot do anything about.
+type stagedError struct {
+	stage string
+	cause error
+}
+
+func (e *stagedError) Error() string { return e.cause.Error() }
+func (e *stagedError) Unwrap() error { return e.cause }
+
 // failureStage classifies the internal execution phase for structured logs
 // without changing the external error_code contract.
 func failureStage(err error) string {
 	if err == nil {
 		return ""
 	}
-	msg := err.Error()
+	var staged *stagedError
+	if errors.As(err, &staged) && staged.stage != "" {
+		return staged.stage
+	}
 	switch {
-	case strings.Contains(msg, "failed to save checkpoint"):
-		return "checkpoint_save"
 	case errors.Is(err, errCheckpointMissing), errors.Is(err, errCheckpointVersion),
 		errors.Is(err, errCheckpointJournal), errors.Is(err, errCheckpointConflict):
 		return "checkpoint"
@@ -1323,6 +1329,9 @@ func failureStage(err error) string {
 	}
 }
 
+// failureCode is what the photographer is told. Each case names something they
+// can act on; anything unrecognised stays generic rather than leaking the
+// internals of a failure they cannot do anything about.
 func failureCode(err error) string {
 	var refused *llmgateway.ProviderError
 	switch {

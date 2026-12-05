@@ -15,10 +15,19 @@ import (
 // retain external objects until reconciliation proves they are unreferenced.
 var ErrCommitOutcomeUnknown = errors.New("commit outcome unknown")
 
+// txHookBucket collects post-commit callbacks for one physical WithTxScope
+// transaction. Savepoint rolls back any hooks registered inside a failed
+// savepoint, and WithTxScope runs the remaining hooks strictly after a
+// confirmed COMMIT.
+type txHookBucket struct {
+	afterCommit []func()
+}
+
 // TxAccountScope 是已开启事务内的账号隔离句柄。它刻意不暴露开启事务的方法，
 // 避免幂等创建 callback 意外把业务写放进另一个事务。
 type TxAccountScope struct {
 	scope AccountScope
+	hooks *txHookBucket
 }
 
 // ReadTxAccountScope is the narrow account-scoped handle for a consistent read snapshot.
@@ -30,6 +39,41 @@ type ReadTxAccountScope struct {
 // AccountID returns the authenticated account bound to this physical transaction.
 // It never accepts or derives an account identifier from request input.
 func (sc TxAccountScope) AccountID() string { return sc.scope.accountID }
+
+// AccountID returns the authenticated account bound to this read snapshot.
+func (sc ReadTxAccountScope) AccountID() string { return sc.scope.accountID }
+
+// PeerInSnapshot binds another already-authorized AccountScope (such as the
+// deployment's platform skill publisher) to the active REPEATABLE READ, READ
+// ONLY transaction so both scopes observe the exact same MVCC snapshot.
+func (sc ReadTxAccountScope) PeerInSnapshot(other AccountScope) (ReadTxAccountScope, error) {
+	if other.accountID == "" {
+		return ReadTxAccountScope{}, ErrEmptyAccountScope
+	}
+	if sc.scope.runner == nil {
+		return ReadTxAccountScope{}, errors.New("ReadTxAccountScope 缺活动只读事务")
+	}
+	return ReadTxAccountScope{scope: AccountScope{
+		pool:      sc.scope.pool,
+		runner:    sc.scope.runner,
+		accountID: other.accountID,
+	}}, nil
+}
+
+// AfterCommit registers a callback to execute only after the enclosing
+// WithTxScope transaction commits with server confirmation. Callbacks
+// registered inside a rolled-back Savepoint or an aborted/unknown transaction
+// are discarded.
+func (sc TxAccountScope) AfterCommit(fn func()) {
+	if fn == nil {
+		return
+	}
+	if sc.hooks == nil {
+		fn()
+		return
+	}
+	sc.hooks.afterCommit = append(sc.hooks.afterCommit, fn)
+}
 
 // BoundAccountScope returns the account-bound scope that owns this transaction.
 // Trusted domain adapters may capture it for post-commit cleanup (for example
@@ -43,9 +87,16 @@ func (sc AccountScope) WithinTx(ctx context.Context, fn func(AccountScope) error
 
 // WithTxScope 是 TxAccountScope 的唯一生产构造入口。
 func (sc AccountScope) WithTxScope(ctx context.Context, fn func(TxAccountScope) error) error {
-	return sc.withinTx(ctx, func(tx AccountScope) error {
-		return fn(TxAccountScope{scope: tx})
-	})
+	hooks := &txHookBucket{}
+	if err := sc.withinTx(ctx, func(tx AccountScope) error {
+		return fn(TxAccountScope{scope: tx, hooks: hooks})
+	}); err != nil {
+		return err
+	}
+	for _, hook := range hooks.afterCommit {
+		hook()
+	}
+	return nil
 }
 
 // WithReadSnapshot runs all callback reads in one REPEATABLE READ, READ ONLY transaction.
@@ -165,12 +216,17 @@ func (sc AccountScope) withinTx(ctx context.Context, fn func(AccountScope) error
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
+		// pgx.ErrTxCommitRollback means the server explicitly replied with a
+		// ROLLBACK command tag instead of COMMIT (confirmed rollback).
+		if errors.Is(err, pgx.ErrTxCommitRollback) {
+			return fmt.Errorf("commit scoped tx: %w", err)
+		}
 		// An authoritative PostgreSQL ErrorResponse (such as deferred
 		// constraint, serialization 40001, or deadlock 40P01) proves the
-		// server rolled the transaction back. Only a lost or ambiguous
-		// acknowledgement (transport/timeout/EOF) is ErrCommitOutcomeUnknown.
+		// server rolled the transaction back — EXCEPT SQLSTATE 08007
+		// (transaction_resolution_unknown), whose commit outcome is ambiguous.
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
+		if errors.As(err, &pgErr) && pgErr.Code != "08007" {
 			return fmt.Errorf("commit scoped tx: %w", err)
 		}
 		return fmt.Errorf("commit scoped tx: %w: %w", ErrCommitOutcomeUnknown, err)

@@ -176,14 +176,17 @@ func (s *Service) WakeDueToolTasks(ctx context.Context, db *store.Store, batch i
 			return advanced, errors.Join(append(errs, ctx.Err())...)
 		}
 		scope := db.ScopeFor(auth.AccountContext{AccountID: ref.AccountID})
-		if err := s.wakeToolTask(ctx, scope, ref.ID); err != nil {
+		didAdvance, err := s.wakeToolTask(ctx, scope, ref.ID)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("wake %s: %w", ref.ID, err))
 			if retryErr := deferWakeToolTask(ctx, scope, ref.ID); retryErr != nil {
 				errs = append(errs, retryErr)
 			}
 			continue
 		}
-		advanced++
+		if didAdvance {
+			advanced++
+		}
 	}
 	return advanced, errors.Join(errs...)
 }
@@ -204,8 +207,9 @@ func deferWakeToolTask(ctx context.Context, scope store.AccountScope, id string)
 // availability) leaves the notices for the photographer's next message.
 // Locks: project, slot, budget, conversation (the run creation order), then
 // the task rows.
-func (s *Service) wakeToolTask(ctx context.Context, scope store.AccountScope, id string) error {
-	return scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+func (s *Service) wakeToolTask(ctx context.Context, scope store.AccountScope, id string) (bool, error) {
+	advanced := false
+	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		task, err := scanWakeTask(tx.QueryRow(ctx, "creative_agent_tool_tasks", wakeTaskColumns, dueWakeTask, id))
 		if errors.Is(err, store.ErrNoRows) {
 			return nil
@@ -236,13 +240,19 @@ func (s *Service) wakeToolTask(ctx context.Context, scope store.AccountScope, id
 			if len(ids) == 0 {
 				return nil
 			}
-			_, err := tx.Update(ctx, "creative_agent_tool_tasks", "wake_after=NULL,wake_skip_reason=$3,updated_at=clock_timestamp()",
+			n, err := tx.Update(ctx, "creative_agent_tool_tasks", "wake_after=NULL,wake_skip_reason=$3,updated_at=clock_timestamp()",
 				"id = ANY($2::text[]) AND notification_state='pending' AND wake_run_id IS NULL", ids, reason)
+			if err == nil && n > 0 {
+				advanced = true
+			}
 			return err
 		}
 		postpone := func(ids []string) error {
-			_, err := tx.Update(ctx, "creative_agent_tool_tasks", "wake_after=clock_timestamp()+$3::interval,updated_at=clock_timestamp()",
+			n, err := tx.Update(ctx, "creative_agent_tool_tasks", "wake_after=clock_timestamp()+$3::interval,updated_at=clock_timestamp()",
 				"id = ANY($2::text[]) AND notification_state='pending' AND wake_run_id IS NULL", ids, fmt.Sprintf("%d milliseconds", wakeRecheck.Milliseconds()))
+			if err == nil && n > 0 {
+				advanced = true
+			}
 			return err
 		}
 		effort, found, err := sourceRunEffortInTx(ctx, tx, task.SourceRunID)
@@ -334,10 +344,17 @@ func (s *Service) wakeToolTask(ctx context.Context, scope store.AccountScope, id
 		// The new run carries the group; should it end before its first
 		// dispatch, the notices wait for the photographer rather than open
 		// another paid turn.
-		_, err = tx.Update(ctx, "creative_agent_tool_tasks", "wake_after=NULL,wake_run_id=$3,updated_at=clock_timestamp()",
+		n, err := tx.Update(ctx, "creative_agent_tool_tasks", "wake_after=NULL,wake_run_id=$3,updated_at=clock_timestamp()",
 			"id = ANY($2::text[]) AND notification_state='pending' AND wake_run_id IS NULL", eligible, runID)
+		if err == nil && n > 0 {
+			advanced = true
+		}
 		return err
 	})
+	if err != nil {
+		return false, err
+	}
+	return advanced, nil
 }
 
 // automaticRunsInARowInTx counts automatic turns since the photographer
