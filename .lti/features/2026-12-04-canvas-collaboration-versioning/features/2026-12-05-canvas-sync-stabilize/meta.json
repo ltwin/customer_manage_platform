@@ -1,0 +1,46 @@
+{
+  "uid": "e179c5b5-6f82-48bf-8f82-ed62f457ec19",
+  "revision": 4,
+  "id": "canvas-sync-stabilize",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "canvas-collaboration-versioning",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:架构设计",
+      "design:关键机制",
+      "api:画布实时失效通知流"
+    ],
+    "delivers": [
+      "api:画布实时失效通知流"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-05T06:01:33.695Z",
+  "updatedAt": "2026-12-06T04:54:33.351Z",
+  "risk": {
+    "factors": [
+      "concurrency",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-06T04:54:32.959Z",
+      "contentHash": "e57f62e8b513fca8"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-06T04:54:32.959Z",
+      "contentHash": "748d912cdf55bcd8"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
