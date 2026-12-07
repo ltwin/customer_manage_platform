@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -354,5 +355,220 @@ func TestBacklogReplayStillReauthenticatesAndEndsOnTime(t *testing.T) {
 	}
 	if len(slow.frames) >= 2000 {
 		t.Fatal("the whole backlog was disclosed after the credential expired")
+	}
+}
+
+type fakeInvalidationSource struct {
+	mu               sync.Mutex
+	invalidationOnly bool
+	authErr          error
+	reads            int
+	auths            int
+}
+
+var (
+	_ Source             = (*fakeInvalidationSource)(nil)
+	_ InvalidationSource = (*fakeInvalidationSource)(nil)
+)
+
+func (s *fakeInvalidationSource) Kind() string           { return "invalidation-test" }
+func (s *fakeInvalidationSource) InvalidationOnly() bool { return s.invalidationOnly }
+func (s *fakeInvalidationSource) Authorize(context.Context, store.AccountScope, string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.auths++
+	return s.authErr
+}
+func (s *fakeInvalidationSource) Cursor(context.Context, store.AccountScope, string, string) (string, error) {
+	return "", nil
+}
+func (s *fakeInvalidationSource) ReadAfter(ctx context.Context, scope store.AccountScope, id, _ string, _ int) ([]Event, bool, error) {
+	if err := s.Authorize(ctx, scope, id); err != nil {
+		return nil, false, err
+	}
+	s.mu.Lock()
+	s.reads++
+	s.mu.Unlock()
+	return []Event{{Type: "invalidate"}}, false, nil
+}
+func (s *fakeInvalidationSource) setAuthErr(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authErr = err
+}
+func (s *fakeInvalidationSource) counts() (reads, auths int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reads, s.auths
+}
+
+func drainFrames(w *frameWriter) []string {
+	var out []string
+	for {
+		select {
+		case f := <-w.frames:
+			out = append(out, f)
+		default:
+			return out
+		}
+	}
+}
+
+func TestInvalidationSourceSilentHeartbeatsAndWakeup(t *testing.T) {
+	n := &fakeNotifier{}
+	source := &fakeInvalidationSource{invalidationOnly: true}
+	w, finished, cancel := serve(t, NewServer(n, Options{Heartbeat: 25 * time.Millisecond}), source, "")
+	defer func() {
+		cancel()
+		<-finished
+	}()
+
+	const wantInvalidate = "event: invalidate\ndata: {}\n\n"
+	const wantHeartbeat = ": heartbeat\n\n"
+
+	if got := next(t, w); got != wantInvalidate {
+		t.Fatalf("initial frame = %q, want %q", got, wantInvalidate)
+	}
+	for i := range 4 {
+		if got := next(t, w); got != wantHeartbeat {
+			t.Fatalf("idle heartbeat #%d = %q, want %q", i+1, got, wantHeartbeat)
+		}
+	}
+	if reads, auths := source.counts(); reads != 1 || auths < 6 {
+		t.Fatalf("after 4 idle heartbeats: reads=%d (want 1), auths=%d (want >=6)", reads, auths)
+	}
+
+	n.wake()
+	gotWake := false
+	for range 10 {
+		f := next(t, w)
+		if f == wantInvalidate {
+			gotWake = true
+			break
+		}
+		if f != wantHeartbeat {
+			t.Fatalf("unexpected frame after wake: %q", f)
+		}
+	}
+	if !gotWake {
+		t.Fatal("real wake-up did not deliver invalidate frame")
+	}
+	if reads, _ := source.counts(); reads != 2 {
+		t.Fatalf("after real wake-up: reads=%d, want 2", reads)
+	}
+}
+
+func TestInvalidationSourceFalseStillDrainsOnHeartbeat(t *testing.T) {
+	n := &fakeNotifier{}
+	source := &fakeInvalidationSource{invalidationOnly: false}
+	w, finished, cancel := serve(t, NewServer(n, Options{Heartbeat: 25 * time.Millisecond}), source, "")
+	defer func() {
+		cancel()
+		<-finished
+	}()
+
+	const wantInvalidate = "event: invalidate\ndata: {}\n\n"
+	const wantHeartbeat = ": heartbeat\n\n"
+
+	if got := next(t, w); got != wantInvalidate {
+		t.Fatalf("initial frame = %q, want %q", got, wantInvalidate)
+	}
+	if got := next(t, w); got != wantHeartbeat {
+		t.Fatalf("first heartbeat = %q, want %q", got, wantHeartbeat)
+	}
+	if got := next(t, w); got != wantInvalidate {
+		t.Fatalf("heartbeat drain when InvalidationOnly()==false = %q, want %q", got, wantInvalidate)
+	}
+}
+
+func TestInvalidationSourceHeartbeatReauthFailureClosesWithoutUnavailable(t *testing.T) {
+	n := &fakeNotifier{}
+	source := &fakeInvalidationSource{invalidationOnly: true}
+	server := NewServer(n, Options{Heartbeat: 25 * time.Millisecond})
+	stream, err := server.Open(t.Context(), store.AccountScope{}, source, "x", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	w := newFrameWriter()
+	var expired atomic.Bool
+	var reauthCalls atomic.Int32
+	finished := make(chan struct{})
+	defer func() {
+		cancel()
+		<-finished
+	}()
+	go func() {
+		stream.Serve(ctx, w, func() error {
+			reauthCalls.Add(1)
+			if expired.Load() {
+				return errors.New("token expired")
+			}
+			return nil
+		})
+		close(finished)
+	}()
+
+	if got := next(t, w); got != "event: invalidate\ndata: {}\n\n" {
+		t.Fatalf("initial frame = %q", got)
+	}
+	if got := next(t, w); got != ": heartbeat\n\n" {
+		t.Fatalf("first idle heartbeat = %q", got)
+	}
+
+	expired.Store(true)
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expired credential must close invalidation stream on heartbeat")
+	}
+	if reauthCalls.Load() < 2 {
+		t.Fatalf("reauthCalls = %d, want >= 2", reauthCalls.Load())
+	}
+	for _, f := range drainFrames(w) {
+		if strings.Contains(f, "unavailable") {
+			t.Fatalf("reauth failure must close without unavailable frame, got %q", f)
+		}
+		if f != ": heartbeat\n\n" {
+			t.Fatalf("unexpected trailing frame after reauth failure: %q", f)
+		}
+	}
+}
+
+func TestInvalidationSourceHeartbeatUnavailableSendsFrameAndCloses(t *testing.T) {
+	n := &fakeNotifier{}
+	source := &fakeInvalidationSource{invalidationOnly: true}
+	w, finished, cancel := serve(t, NewServer(n, Options{Heartbeat: 25 * time.Millisecond}), source, "")
+	defer func() {
+		cancel()
+		<-finished
+	}()
+
+	if got := next(t, w); got != "event: invalidate\ndata: {}\n\n" {
+		t.Fatalf("initial frame = %q", got)
+	}
+	if got := next(t, w); got != ": heartbeat\n\n" {
+		t.Fatalf("first idle heartbeat = %q", got)
+	}
+
+	source.setAuthErr(ErrUnavailable)
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ErrUnavailable on heartbeat must close invalidation stream")
+	}
+
+	remaining := drainFrames(w)
+	if len(remaining) == 0 {
+		t.Fatal("expected unavailable frame before stream close")
+	}
+	const wantUnavailable = "event: unavailable\ndata: {}\n\n"
+	if last := remaining[len(remaining)-1]; last != wantUnavailable {
+		t.Fatalf("last frame = %q, want %q (all remaining: %q)", last, wantUnavailable, remaining)
+	}
+	for _, f := range remaining[:len(remaining)-1] {
+		if f != ": heartbeat\n\n" {
+			t.Fatalf("unexpected frame before unavailable: %q", f)
+		}
 	}
 }

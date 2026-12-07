@@ -1,6 +1,8 @@
 import type { components } from '../../api/schema'
 import type { Canvas, CanvasNode } from './api.ts'
 import { graphReadSet } from './graph.ts'
+import { nodeSizeLimits } from './outbox.ts'
+import { cleanMentions } from './promptReferences.ts'
 
 export type Prompt = components['schemas']['CreativeSavePromptPayload']
 export type GenerationCatalog =
@@ -65,6 +67,93 @@ export function isPromptDraftDirty(
     JSON.stringify(normalizedReferences(prompt.references)) !==
       JSON.stringify(normalizedReferences(saved.references))
   )
+}
+
+export type PromptDraftEvaluation = {
+  dirty: boolean
+  conflict: boolean
+  equivalentToSaved: boolean
+  needsCleanupOnGenerate: boolean
+  displayText: string
+}
+
+/**
+ * 统一评估提示词草稿状态：
+ * - 无显式 local 草稿时绝不因 cleanMentions 展示态判脏（杜绝浏览幽灵保存）；
+ * - 若服务端原文含失效 @ 引用但无 local 草稿，仅标记 needsCleanupOnGenerate 供显式生成前清理；
+ * - 有 local 草稿且未冲突、规范化后与服务端一致时标记 equivalentToSaved，供面板清理无差异草稿；
+ * - expected_draft_revision 滞后于服务端时标记 conflict，绝不自动清理或静默发送。
+ */
+export function evaluatePromptDraft(
+  node: Pick<CanvasNode, 'prompt'>,
+  local: Prompt | undefined,
+  allowed: ReadonlySet<string>,
+): PromptDraftEvaluation {
+  const rawSavedText = node.prompt?.text ?? ''
+  const savedClean = cleanMentions(rawSavedText, allowed)
+  if (!local) {
+    return {
+      dirty: false,
+      conflict: false,
+      equivalentToSaved: false,
+      needsCleanupOnGenerate: savedClean !== rawSavedText,
+      displayText: savedClean,
+    }
+  }
+  const conflict =
+    local.expected_draft_revision !== (node.prompt?.draft_revision ?? null)
+  const localClean = cleanMentions(local.text, allowed)
+  const same =
+    !conflict &&
+    !isPromptDraftDirty(
+      { prompt: node.prompt ? { ...node.prompt, text: savedClean } : null },
+      { ...local, text: localClean },
+    )
+  return {
+    dirty: !conflict && !same,
+    conflict,
+    equivalentToSaved: same,
+    needsCleanupOnGenerate: false,
+    displayText: localClean,
+  }
+}
+
+/**
+ * 计算空图片/视频节点按画幅比例调整后的合法预览尺寸。
+ * 复用 outbox.nodeSizeLimits 钳位宽度与最小高度（>= 100），
+ * 避免如 300 宽选 4:1 算出高度 75 触发服务端 400，同时模型参数仍保留原比例值。
+ * 若节点已有内容、非图片/视频、比例无效或尺寸未变化，返回 null。
+ */
+export function emptyNodePreviewSize(
+  node: Pick<CanvasNode, 'content' | 'metadata' | 'data'>,
+  aspectRatio: string,
+): { width: number; height: number } | null {
+  if (
+    node.content ||
+    node.data.content_revision_id ||
+    !['core.image', 'core.video'].includes(node.metadata.type_key)
+  )
+    return null
+  const parts = aspectRatio.split(':')
+  if (parts.length !== 2) return null
+  const w = Number(parts[0])
+  const h = Number(parts[1])
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0)
+    return null
+  const width = Math.min(
+    nodeSizeLimits.maxWidth,
+    Math.max(nodeSizeLimits.minWidth, node.metadata.width),
+  )
+  const height = Math.max(
+    nodeSizeLimits.minHeight,
+    Math.round((width * h) / w),
+  )
+  if (
+    Math.abs(width - node.metadata.width) < 1 &&
+    Math.abs(height - node.metadata.height) < 1
+  )
+    return null
+  return { width, height }
 }
 
 export function promptFromNode(canvas: Canvas, node: CanvasNode): Prompt {

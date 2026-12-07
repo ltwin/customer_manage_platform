@@ -11,13 +11,21 @@ import type { components } from '../../api/schema'
 import * as api from './api.ts'
 import { graphActionReadSet, graphReadSet, worldPoint } from './graph.ts'
 import { errorMessage, type SaveQueue } from './queue.ts'
+import type { Draft } from './journal.ts'
+import { isLayoutOnlyIntent } from './outbox.ts'
+import {
+  revisionFromResult,
+  type CanvasRefreshOptions,
+  type CanvasRefreshResult,
+} from './snapshotRefresh.ts'
 import {
   assertGenerationSnapshot,
+  emptyNodePreviewSize,
+  evaluatePromptDraft,
   executionLabel,
   generationReadSet,
   imageParameterKeys,
   imageSummary,
-  isPromptDraftDirty,
   parameterValue,
   selectedOption,
   promptFromNode,
@@ -50,7 +58,6 @@ import GenerationReference from './GenerationReference.tsx'
 import CharacterProvenance from './CharacterProvenance.tsx'
 import PromptEditor, { type PromptEditorHandle } from './PromptEditor.tsx'
 import {
-  cleanMentions,
   connectedReferences,
   promptReferences,
 } from './promptReferences.ts'
@@ -63,12 +70,14 @@ type Props = {
   node: api.CanvasNode
   queue: SaveQueue
   disabled: boolean
+  actionDisabled?: boolean
   dragging: boolean
   assets: api.Asset[]
-  refresh: () => Promise<void>
+  refresh: (options?: CanvasRefreshOptions) => Promise<CanvasRefreshResult>
   onPromptSaved?: () => void
   onPickReferences: () => void
   onDisconnect: (edgeID: string) => void
+  onResizeNode: (nodeID: string, width: number, height: number) => void
   referenceRequest: { seq: number; targetID: string; ids: string[] } | null
   onReferencesInserted: () => void
   /** 待处理的聚焦请求：面板解锁后才真正聚焦，随后由 onFocused 清掉。
@@ -99,12 +108,14 @@ export default function NodeGenerationPanel({
   node,
   queue,
   disabled,
+  actionDisabled = false,
   dragging,
   assets,
   refresh,
   onPromptSaved,
   onPickReferences,
   onDisconnect,
+  onResizeNode,
   referenceRequest,
   onReferencesInserted,
   focusRequest,
@@ -125,9 +136,10 @@ export default function NodeGenerationPanel({
   const allowed = new Set(
     connected.flatMap((r) => (r.sourceID ? [r.sourceID] : [])),
   )
+  const draftState = evaluatePromptDraft(node, local, allowed)
   const prompt: Prompt = {
     ...rawPrompt,
-    text: cleanMentions(rawPrompt.text, allowed),
+    text: draftState.displayText,
     // 草稿文字的 CAS 不变；图关系采用当前快照，由生成准入再次复核。
     expected_topology_revision: canvas.topology_revision,
     read_set: graphReadSet(canvas),
@@ -160,13 +172,33 @@ export default function NodeGenerationPanel({
   const [optionsPlace, setOptionsPlace] = useState<CSSProperties>()
   const mounted = useRef(true)
   const busyRef = useRef(false)
-  const autoSaveFlight = useRef<Promise<string | null> | null>(null)
+  const autoSaveFlight = useRef<
+    Promise<{
+      draftRevision: string
+      canvasRevision: string | null
+      syncedCanvas?: api.Canvas
+    } | null> | null
+  >(null)
   const failedSignature = useRef<string | null>(null)
-  const lastSaved = useRef<{ revision: string; signature: string } | null>(null)
+  const lastSaved = useRef<{
+    revision: string
+    canvasRevision: string | null
+    signature: string
+    prompt: Prompt
+    syncedCanvas?: api.Canvas
+  } | null>(null)
   const path = `/canvases/${encodeURIComponent(canvas.id)}`
   const nodePath = `${path}/nodes/${encodeURIComponent(node.id)}`
   const executionID =
     node.status.active_execution_id ?? node.status.latest_execution_id
+  const latestCanvasRef = useRef(canvas)
+  latestCanvasRef.current = canvas
+  const latestNodeRef = useRef(node)
+  latestNodeRef.current = node
+  const latestAssetsRef = useRef(assets)
+  latestAssetsRef.current = assets
+  const latestAllowedRef = useRef(allowed)
+  latestAllowedRef.current = allowed
   const latestRefresh = useRef(refresh)
   latestRefresh.current = refresh
   const latestOnPromptSaved = useRef(onPromptSaved)
@@ -217,7 +249,7 @@ export default function NodeGenerationPanel({
             e.state === 'reconciling' ? 15000 : 3000,
           )
         } else {
-          await latestRefresh.current()
+          await latestRefresh.current({ mode: 'background' })
         }
       } catch (e) {
         if (!controller.signal.aborted) setReadError(errorMessage(e))
@@ -282,13 +314,53 @@ export default function NodeGenerationPanel({
       })
       .catch((e: unknown) => setError(errorMessage(e)))
   }
-  const conflict =
-    !!local &&
-    local.expected_draft_revision !== (node.prompt?.draft_revision ?? null)
-  // 后台自动保存期间不禁用输入框，避免打断输入与焦点；仅在外部只读/未确认队列/显式动作时锁定编辑。
-  const editDisabled = disabled || busy || !!queue.value.job
-  const locked = editDisabled || queue.busy
-  const dirty = isPromptDraftDirty(node, prompt)
+  const { dirty, conflict, equivalentToSaved, needsCleanupOnGenerate } =
+    draftState
+  // 输入后撤回至规范化基线且未冲突时清理无差异草稿，防止误禁「复用参数」或点击生成多发空保存。
+  const equivalentLocalSnapshot =
+    local && equivalentToSaved && !conflict ? JSON.stringify(local) : null
+  useEffect(() => {
+    if (!equivalentLocalSnapshot) return
+    const currentDraft = queue.value.drafts[key]
+    if (!currentDraft?.prompt) return
+    if (JSON.stringify(currentDraft.prompt) !== equivalentLocalSnapshot) return
+    const drafts = { ...queue.value.drafts }
+    delete drafts[key]
+    void queue
+      .update({ ...queue.value, drafts })
+      .catch((e: unknown) => {
+        if (mounted.current) setError(errorMessage(e))
+      })
+  }, [equivalentLocalSnapshot, key, queue])
+
+  const activeJob = queue.value.job
+  const inFlightLayoutJob =
+    queue.busy &&
+    !!activeJob &&
+    activeJob.state !== 'rejected' &&
+    !!activeJob.intent &&
+    queue.outbox.some(
+      (i) =>
+        i.canvasID === canvas.id &&
+        i.id === activeJob.intent &&
+        isLayoutOnlyIntent(i),
+    )
+  const inFlightPromptSave =
+    queue.busy &&
+    !!activeJob &&
+    activeJob.state !== 'rejected' &&
+    !activeJob.intent &&
+    activeJob.draftKey === key
+  const blockingJob = !!activeJob && !inFlightLayoutJob && !inFlightPromptSave
+  // 基础禁用（只读/阻塞/离线/非布局未收敛意图/待收敛图片采用）禁全部；
+  // 仅存在待发纯布局意图或本节点后台自动保存期间不打断输入与画幅参数连续点选。
+  const editDisabled = disabled || busy || blockingJob
+  // 依赖权威状态的动作（生成、版本切换、删除、复用参数）继续等待收敛。
+  const authorityDisabled =
+    editDisabled || actionDisabled || queue.busy || !!activeJob
+  const hasUnconfirmedOutbox = queue.outbox.some(
+    (i) => i.canvasID === canvas.id && i.state !== 'confirmed',
+  )
   const promptSignature = JSON.stringify([
     prompt.expected_draft_revision,
     prompt.text,
@@ -296,10 +368,15 @@ export default function NodeGenerationPanel({
     prompt.parameters,
     prompt.references,
   ])
+  type SavedPromptResult = {
+    draftRevision: string
+    canvasRevision: string | null
+    syncedCanvas?: api.Canvas
+  }
   const persistPrompt = async (
     snapshot: Prompt,
     { refreshAfter = true }: { refreshAfter?: boolean } = {},
-  ): Promise<string> => {
+  ): Promise<SavedPromptResult> => {
     const sentRevision = snapshot.expected_draft_revision
     const signature = JSON.stringify([
       snapshot.expected_draft_revision,
@@ -308,7 +385,19 @@ export default function NodeGenerationPanel({
       snapshot.parameters,
       snapshot.references,
     ])
-    const result = await queue.enqueue(`${path}/commands`, snapshot, key)
+    const draftSnapshot: Draft = {
+      kind: 'text',
+      title: snapshot.model_key,
+      value: snapshot.text,
+      prompt: snapshot,
+    }
+    const result = await queue.enqueue(
+      `${path}/commands`,
+      snapshot,
+      key,
+      undefined,
+      draftSnapshot,
+    )
     if (
       !result ||
       typeof result !== 'object' ||
@@ -317,8 +406,15 @@ export default function NodeGenerationPanel({
     )
       throw new Error('草稿保存结果待确认，请重新读取')
     const savedRevision = result.draft_revision
-    lastSaved.current = { revision: savedRevision, signature }
-    // 自动保存期间如果继续输入了新内容，队列会保留更新后的草稿；推进其保存基线避免误判冲突。
+    const canvasRevision = revisionFromResult(result)
+    const savedPromptCopy = structuredClone(snapshot)
+    lastSaved.current = {
+      revision: savedRevision,
+      canvasRevision,
+      signature,
+      prompt: savedPromptCopy,
+    }
+    // SaveQueue.complete 已原子推进继续编辑草稿的保存基线；仅在外部桩未推进时兜底。
     const pending = queue.value.drafts[key]
     if (
       pending?.prompt &&
@@ -338,15 +434,32 @@ export default function NodeGenerationPanel({
         },
       })
     }
-    if (refreshAfter) await latestRefresh.current()
+    let syncedCanvas: api.Canvas | undefined
+    if (refreshAfter) {
+      const refreshed = await latestRefresh.current({
+        mode: 'explicit',
+        minRevision: canvasRevision,
+      })
+      if (refreshed.status === 'error') {
+        throw refreshed.error instanceof Error
+          ? refreshed.error
+          : new Error(errorMessage(refreshed.error))
+      }
+      if (refreshed.status === 'synced' || refreshed.status === 'stale') {
+        syncedCanvas = refreshed.canvas
+        if (lastSaved.current?.revision === savedRevision) {
+          lastSaved.current = { ...lastSaved.current, syncedCanvas }
+        }
+      }
+    }
     latestOnPromptSaved.current?.()
-    return savedRevision
+    return { draftRevision: savedRevision, canvasRevision, syncedCanvas }
   }
   const latestAutoSave = useRef({
     prompt,
     dirty,
     signature: promptSignature,
-    blocked: editDisabled || conflict,
+    blocked: authorityDisabled || conflict,
     persist: persistPrompt,
     canvasID: canvas.id,
   })
@@ -354,7 +467,7 @@ export default function NodeGenerationPanel({
     prompt,
     dirty,
     signature: promptSignature,
-    blocked: editDisabled || conflict,
+    blocked: authorityDisabled || conflict,
     persist: persistPrompt,
     canvasID: canvas.id,
   }
@@ -375,9 +488,9 @@ export default function NodeGenerationPanel({
       return
     const run = current
       .persist(current.prompt)
-      .then((rev) => {
+      .then((saved) => {
         if (mounted.current) setError('')
-        return rev
+        return saved
       })
       .catch((e: unknown) => {
         failedSignature.current = current.signature
@@ -395,15 +508,15 @@ export default function NodeGenerationPanel({
   useEffect(() => {
     if (
       !dirty ||
-      editDisabled ||
+      authorityDisabled ||
       conflict ||
-      queue.busy ||
+      hasUnconfirmedOutbox ||
       failedSignature.current === promptSignature
     )
       return
     const timer = setTimeout(() => triggerAutoSaveRef.current(), 600)
     return () => clearTimeout(timer)
-  }, [dirty, editDisabled, conflict, queue.busy, promptSignature])
+  }, [dirty, authorityDisabled, conflict, hasUnconfirmedOutbox, promptSignature])
   // 切换选中节点或关闭面板时，把尚未落盘的草稿立即冲刷到服务端。
   useEffect(
     () => () => {
@@ -447,16 +560,31 @@ export default function NodeGenerationPanel({
     node.id,
     onReferencesInserted,
   ])
-  async function act(work: () => Promise<void>) {
-    if (editDisabled || busyRef.current) return
+  type ActResult = {
+    minRevision?: string | null
+    skipRefresh?: boolean
+  }
+  async function act(
+    work: (autoSaved: SavedPromptResult | null) => Promise<ActResult | void>,
+  ) {
+    if (authorityDisabled || busyRef.current) return
     busyRef.current = true
     setBusy(true)
     setError('')
     try {
-      if (autoSaveFlight.current) await autoSaveFlight.current
-      await work()
+      const autoSaved = autoSaveFlight.current
+        ? await autoSaveFlight.current
+        : null
+      const outcome = await work(autoSaved)
       if (mounted.current) {
-        await latestRefresh.current()
+        if (!outcome?.skipRefresh) {
+          const refreshed = await latestRefresh.current({
+            mode: 'explicit',
+            minRevision: outcome?.minRevision ?? null,
+          })
+          if (refreshed.status === 'error' && mounted.current)
+            setError(errorMessage(refreshed.error))
+        }
         setReload((n) => n + 1)
       }
     } catch (e) {
@@ -466,32 +594,143 @@ export default function NodeGenerationPanel({
       if (mounted.current) setBusy(false)
     }
   }
-  async function save() {
-    if (autoSaveFlight.current) await autoSaveFlight.current
+  async function save(
+    autoSaved: SavedPromptResult | null = null,
+  ): Promise<SavedPromptResult> {
+    // 等待自动保存结束后，必须基于最新已知画布与节点快照评估草稿，避免旧渲染闭包误报假冲突。
+    let currentCanvas = latestCanvasRef.current
+    for (const candidate of [autoSaved?.syncedCanvas, lastSaved.current?.syncedCanvas]) {
+      if (
+        candidate &&
+        candidate.id === currentCanvas.id &&
+        BigInt(candidate.revision) > BigInt(currentCanvas.revision)
+      ) {
+        currentCanvas = candidate
+      }
+    }
+    const currentNode =
+      currentCanvas.nodes.find((n) => n.id === node.id) ?? latestNodeRef.current
     const live = queue.value.drafts[key]?.prompt
     if (live) {
-      return persistPrompt(
-        {
-          ...live,
-          text: cleanMentions(live.text, allowed),
-          expected_topology_revision: canvas.topology_revision,
-          read_set: graphReadSet(canvas),
-        },
-        { refreshAfter: false },
-      )
+      const currentAllowed =
+        currentCanvas === latestCanvasRef.current
+          ? latestAllowedRef.current
+          : new Set(
+              connectedReferences(
+                promptReferences(
+                  currentCanvas,
+                  currentNode,
+                  live,
+                  latestAssetsRef.current,
+                ),
+              ).flatMap((r) => (r.sourceID ? [r.sourceID] : [])),
+            )
+      const saved = lastSaved.current
+      // 若刚完成的本机保存已将服务端草稿推进至 saved.revision 且同步推进了 live 的期望基线，
+      // 即使快照刷新尚未落入 React 状态，也以刚保存成功的内容与修订作为评估基线，避免假冲突。
+      const evalNode: Pick<api.CanvasNode, 'prompt'> =
+        saved &&
+        live.expected_draft_revision === saved.revision &&
+        (currentNode.prompt?.draft_revision ?? null) !== saved.revision
+          ? {
+              prompt: {
+                draft_id: currentNode.prompt?.draft_id ?? '',
+                draft_revision: saved.revision,
+                action_key: saved.prompt.action_key,
+                model_key: saved.prompt.model_key,
+                text: saved.prompt.text,
+                parameters: saved.prompt.parameters,
+                references: saved.prompt.references.map((r, idx) => ({
+                  id: `saved:${idx}`,
+                  node_id: currentNode.id,
+                  slot: r.slot,
+                  ordinal: r.ordinal,
+                  role: r.role,
+                  source_node_id: r.source_node_id ?? null,
+                  content_revision_id: r.content_revision_id ?? null,
+                  revision: saved.revision,
+                })),
+              },
+            }
+          : currentNode
+      const liveEval = evaluatePromptDraft(evalNode, live, currentAllowed)
+      if (liveEval.conflict)
+        throw new Error('提示词或参考关系已变化，请先核对本机草稿')
+      if (liveEval.dirty || !evalNode.prompt) {
+        return persistPrompt(
+          {
+            ...live,
+            text: liveEval.displayText,
+            expected_topology_revision: currentCanvas.topology_revision,
+            read_set: graphReadSet(currentCanvas),
+          },
+          { refreshAfter: false },
+        )
+      }
+      const currentDraft = queue.value.drafts[key]
+      if (
+        currentDraft?.prompt &&
+        JSON.stringify(currentDraft.prompt) === JSON.stringify(live)
+      ) {
+        const drafts = { ...queue.value.drafts }
+        delete drafts[key]
+        await queue.update({ ...queue.value, drafts })
+      }
+      return {
+        draftRevision: evalNode.prompt.draft_revision,
+        canvasRevision:
+          saved && evalNode.prompt.draft_revision === saved.revision
+            ? saved.canvasRevision
+            : null,
+      }
     }
+    if (autoSaved) return autoSaved
     if (lastSaved.current?.signature === promptSignature)
-      return lastSaved.current.revision
-    if (node.prompt && !isPromptDraftDirty(node, prompt))
-      return node.prompt.draft_revision
-    return persistPrompt(prompt, { refreshAfter: false })
+      return {
+        draftRevision: lastSaved.current.revision,
+        canvasRevision: lastSaved.current.canvasRevision,
+      }
+    if (currentNode.prompt && !needsCleanupOnGenerate)
+      return {
+        draftRevision: currentNode.prompt.draft_revision,
+        canvasRevision: null,
+      }
+    return persistPrompt(
+      {
+        ...prompt,
+        expected_topology_revision: currentCanvas.topology_revision,
+        read_set: graphReadSet(currentCanvas),
+      },
+      { refreshAfter: false },
+    )
   }
-  async function generate() {
-    const savedRevision = await save()
-    // 保存成功后再读权威版本；失联时停止，不猜测草稿revision或重建操作身份。
-    const fresh = await api.read<api.Canvas>(path)
-    if (!mounted.current) return
-    const n = assertGenerationSnapshot(canvas, fresh, node.id, savedRevision)
+  async function generate(
+    autoSaved: SavedPromptResult | null = null,
+  ): Promise<ActResult> {
+    // 保留点击生成时的快照作为比较基线，防止生成前权威快照与所见版本漂移。
+    const baseline = canvas
+    const { draftRevision, canvasRevision } = await save(autoSaved)
+    // 复用协调器返回并确认覆盖保存水位的权威快照，不再手写裸 api.read。
+    const refreshed = await latestRefresh.current({
+      mode: 'explicit',
+      minRevision: canvasRevision,
+    })
+    if (!mounted.current || refreshed.status === 'aborted') {
+      return { skipRefresh: true }
+    }
+    if (refreshed.status === 'deferred') {
+      throw new Error('当前离线，无法获取最新画布状态，请联网后重试')
+    }
+    if (refreshed.status === 'error') {
+      throw refreshed.error instanceof Error
+        ? refreshed.error
+        : new Error(errorMessage(refreshed.error))
+    }
+    if (refreshed.status === 'stale') {
+      throw new Error('画布尚未同步到刚保存的版本，请稍后重试')
+    }
+    const fresh = refreshed.canvas
+    const n = assertGenerationSnapshot(baseline, fresh, node.id, draftRevision)
     if (!n.prompt) throw new Error('提示词尚未保存')
     const value: components['schemas']['CreativeRequestExecutionPayload'] = {
       configuration_revision: model?.configuration_revision ?? '',
@@ -501,13 +740,16 @@ export default function NodeGenerationPanel({
       expected_data_revision: n.data_revision,
       read_set: generationReadSet(fresh, n.id),
     }
-    await queue.enqueue(`${path}/executions`, value)
+    const result = await queue.enqueue(`${path}/executions`, value)
+    if (queue.value.job) return { skipRefresh: true }
+    return { minRevision: revisionFromResult(result) }
   }
   async function versionAction(
     type: 'select_version' | 'delete_version',
     id: string,
     followLatest = false,
-  ) {
+  ): Promise<ActResult> {
+    const currentCanvas = latestCanvasRef.current
     const actions: api.GraphAction[] = [
       type === 'select_version'
         ? {
@@ -520,11 +762,13 @@ export default function NodeGenerationPanel({
     ]
     const value: api.Command = {
       type: 'batch',
-      expected_topology_revision: canvas.topology_revision,
-      read_set: graphActionReadSet(canvas, actions),
+      expected_topology_revision: currentCanvas.topology_revision,
+      read_set: graphActionReadSet(currentCanvas, actions),
       actions,
     }
-    await queue.enqueue(`${path}/commands`, value)
+    const result = await queue.enqueue(`${path}/commands`, value)
+    if (queue.value.job) return { skipRefresh: true }
+    return { minRevision: revisionFromResult(result) }
   }
   const models = modelsForNode(catalog, node)
   const model = models.find((m) => m.key === prompt.model_key)
@@ -542,7 +786,7 @@ export default function NodeGenerationPanel({
       : node.status.generation_state
   const failure = generationFailure(node.status)
   const canGenerate =
-    !editDisabled &&
+    !authorityDisabled &&
     !conflict &&
     !unsupported &&
     !unavailable &&
@@ -557,7 +801,7 @@ export default function NodeGenerationPanel({
     if (
       !focusRequest?.generate ||
       focusRequest.nodeID !== node.id ||
-      editDisabled ||
+      authorityDisabled ||
       (!catalog && !catalogError)
     )
       return
@@ -610,32 +854,12 @@ export default function NodeGenerationPanel({
     ]
       .filter(Boolean)
       .join(' · ') || '参数'
-  // 空图片/视频节点随比例调整高度，保持当前宽度（V6-021 AC-03）；已有作品不受草稿影响。
-  async function fitEmptyNode(next: string) {
-    const [w, h] = next.split(':').map(Number)
-    if (
-      node.content ||
-      !w ||
-      !h ||
-      !['core.image', 'core.video'].includes(node.metadata.type_key)
-    )
-      return
-    const height = Math.round((node.metadata.width * h) / w)
-    if (Math.abs(height - node.metadata.height) < 1) return
-    const actions: api.GraphAction[] = [
-      {
-        type: 'resize_node',
-        node_id: node.id,
-        width: node.metadata.width,
-        height,
-      },
-    ]
-    await queue.enqueue(`${path}/commands`, {
-      type: 'batch',
-      expected_topology_revision: canvas.topology_revision,
-      read_set: graphActionReadSet(canvas, actions),
-      actions,
-    })
+  // 空图片/视频节点随比例调整预览高度，复用 outbox.nodeSizeLimits 钳位合法高度（>= 100），
+  // 经 onResizeNode 走工作区 outbox 合并发送；模型参数保持原比例（如 4:1）。
+  function fitEmptyNode(next: string) {
+    const size = emptyNodePreviewSize(node, next)
+    if (!size) return
+    onResizeNode(node.id, size.width, size.height)
   }
   // 贴在节点下方 14px（PRD GN-01）。
   const panelTop = `clamp(64px, ${(point.y + renderedHeight) * viewport.zoom + viewport.y + 14}px, max(64px, 100% - ${tab === 'versions' ? 340 : 220}px))`
@@ -736,7 +960,7 @@ export default function NodeGenerationPanel({
                             (_, i) => i !== r.draftIndex,
                           ),
                         })
-                    : r.edgeID
+                    : r.edgeID && !r.edgeID.startsWith('pending:')
                       ? () => onDisconnect(r.edgeID!)
                       : undefined
                 }
@@ -859,9 +1083,7 @@ export default function NodeGenerationPanel({
                             parameters: { ...prompt.parameters, [key]: value },
                           })
                           if (key === 'aspect_ratio')
-                            void fitEmptyNode(String(value)).catch(
-                              (e: unknown) => setError(errorMessage(e)),
-                            )
+                            fitEmptyNode(String(value))
                         }}
                       />
                     )}
@@ -968,7 +1190,9 @@ export default function NodeGenerationPanel({
                   预览
                 </button>
                 <button
-                  disabled={locked || versions.selected_version_id === v.id}
+                  disabled={
+                    authorityDisabled || versions.selected_version_id === v.id
+                  }
                   onClick={() =>
                     void act(() => versionAction('select_version', v.id))
                   }
@@ -976,26 +1200,47 @@ export default function NodeGenerationPanel({
                   用于节点
                 </button>
                 <button
-                  disabled={locked || !!local || v.origin_kind !== 'generation'}
+                  disabled={
+                    authorityDisabled ||
+                    (!!local && !equivalentToSaved) ||
+                    v.origin_kind !== 'generation'
+                  }
                   onClick={() =>
-                    void act(async () => {
-                      await queue.enqueue(`${path}/commands`, {
+                    void act(async (autoSaved) => {
+                      const currentCanvas =
+                        autoSaved?.syncedCanvas &&
+                        autoSaved.syncedCanvas.id === latestCanvasRef.current.id &&
+                        BigInt(autoSaved.syncedCanvas.revision) >
+                          BigInt(latestCanvasRef.current.revision)
+                          ? autoSaved.syncedCanvas
+                          : latestCanvasRef.current
+                      const currentNode =
+                        currentCanvas.nodes.find((n) => n.id === node.id) ??
+                        latestNodeRef.current
+                      const result = await queue.enqueue(`${path}/commands`, {
                         type: 'reuse_version_prompt',
                         node_id: node.id,
                         version_id: v.id,
                         expected_draft_revision:
-                          node.prompt?.draft_revision ?? null,
-                        expected_topology_revision: canvas.topology_revision,
-                        read_set: graphReadSet(canvas, [v.id]),
+                          autoSaved?.draftRevision ??
+                          currentNode.prompt?.draft_revision ??
+                          null,
+                        expected_topology_revision:
+                          currentCanvas.topology_revision,
+                        read_set: graphReadSet(currentCanvas, [v.id]),
                       })
+                      if (queue.value.job) return { skipRefresh: true }
                       setTab('prompt')
+                      return { minRevision: revisionFromResult(result) }
                     })
                   }
                 >
                   复用参数
                 </button>
                 <button
-                  disabled={locked || versions.selected_version_id === v.id}
+                  disabled={
+                    authorityDisabled || versions.selected_version_id === v.id
+                  }
                   onClick={() =>
                     void act(() => versionAction('delete_version', v.id))
                   }

@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { saveStatus } from '../src/creative-canvas/editor/saveStatus.ts'
+import {
+  jobCanvasID,
+  jobOrigin,
+  saveStatus,
+} from '../src/creative-canvas/editor/saveStatus.ts'
 import { SaveQueue } from '../src/creative-canvas/editor/queue.ts'
 import { emptyJournal } from '../src/creative-canvas/editor/journal.ts'
 import type { Job, Journal } from '../src/creative-canvas/editor/journal.ts'
@@ -113,4 +117,118 @@ test('queue marks revision conflicts on the rejected job only', async () => {
   const other = await run('archived_read_only')
   assert.equal(other?.state, 'rejected')
   assert.equal(other?.conflict, undefined)
+})
+
+test('jobCanvasID and jobOrigin recognize canvas commands, executions, projects and workspace jobs', () => {
+  assert.equal(jobCanvasID(job({ path: '/canvases/c1/commands' })), 'c1')
+  assert.equal(jobCanvasID(job({ path: '/canvases/c1/executions' })), 'c1')
+  assert.equal(jobCanvasID(job({ path: '/canvases/c%201/commands' })), 'c 1')
+  assert.equal(jobCanvasID(job({ path: '/projects' })), null)
+  assert.equal(jobCanvasID(job({ path: '/projects/p1/rename' })), null)
+  assert.equal(jobCanvasID(job({ path: '/assets/from-canvas-node' })), null)
+  assert.equal(jobCanvasID(null), null)
+
+  assert.deepEqual(jobOrigin(job({ path: '/canvases/c1/executions' }), 'c1'), {
+    kind: 'current-canvas',
+    canvasID: 'c1',
+  })
+  assert.deepEqual(jobOrigin(job({ path: '/canvases/c2/commands' }), 'c1'), {
+    kind: 'other-canvas',
+    canvasID: 'c2',
+  })
+  assert.deepEqual(jobOrigin(job({ path: '/projects' }), 'c1'), {
+    kind: 'projects',
+  })
+  assert.deepEqual(jobOrigin(job({ path: '/projects/p1/archive' }), 'c1'), {
+    kind: 'projects',
+  })
+  assert.deepEqual(jobOrigin(job({ path: '/assets/from-canvas-node' }), 'c1'), {
+    kind: 'workspace',
+  })
+})
+
+test('current canvas /executions jobs participate in canvas saveStatus', () => {
+  const execJob = (over: Partial<Job> = {}) =>
+    job({ path: '/canvases/c1/executions', ...over })
+  assert.equal(
+    saveStatus({ ...base, job: execJob({ state: 'unknown' }), busy: true }),
+    'saving',
+  )
+  assert.equal(
+    saveStatus({ ...base, job: execJob({ state: 'unknown' }), busy: false }),
+    'unconfirmed',
+  )
+  assert.equal(
+    saveStatus({
+      ...base,
+      job: execJob({ state: 'rejected', code: 'creative_generation_conflict' }),
+      confirmedOnce: true,
+    }),
+    'rejected',
+  )
+  assert.equal(
+    saveStatus({
+      ...base,
+      online: false,
+      job: execJob({ state: 'unknown' }),
+    }),
+    'offline',
+  )
+})
+
+test('settled cross-canvas and workspace blocked jobs surface blocked status without polluting active busy library work', () => {
+  assert.equal(
+    saveStatus({
+      ...base,
+      job: job({ path: '/canvases/c2/commands', state: 'unknown' }),
+      busy: false,
+      confirmedOnce: true,
+    }),
+    'unconfirmed',
+    'another canvas unknown job blocks the single channel and cannot look saved',
+  )
+  assert.equal(
+    saveStatus({
+      ...base,
+      job: job({ path: '/canvases/c2/commands', state: 'rejected' }),
+      busy: false,
+      confirmedOnce: true,
+    }),
+    'rejected',
+  )
+  assert.equal(
+    saveStatus({
+      ...base,
+      job: job({ path: '/canvases/c2/commands', state: 'rejected', conflict: true }),
+      busy: false,
+      confirmedOnce: true,
+    }),
+    'conflict',
+  )
+  assert.equal(
+    saveStatus({
+      ...base,
+      job: job({ path: '/projects', state: 'unknown' }),
+      busy: false,
+    }),
+    'unconfirmed',
+  )
+  assert.equal(
+    saveStatus({
+      ...base,
+      online: false,
+      job: job({ path: '/projects', state: 'rejected' }),
+      busy: false,
+    }),
+    'rejected',
+  )
+  assert.equal(
+    saveStatus({
+      ...base,
+      job: job({ path: '/canvases/c2/commands', state: 'unknown' }),
+      busy: true,
+    }),
+    'idle',
+    'an active in-flight job on another canvas does not claim current canvas is saving',
+  )
 })

@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -30,6 +31,7 @@ import {
   roundBox,
   type Box,
   type CropRatio,
+  type EditLifecycleHooks,
   type Handle,
   type Outcome,
   type Size,
@@ -48,6 +50,11 @@ export function CompressPanel({
   dataRevision,
   onClose,
   onNotice,
+  onBeforeApply,
+  onApplyStarted,
+  onApplied,
+  onApplyFinished,
+  refresh,
 }: {
   node: CanvasNode
   account: string
@@ -55,6 +62,11 @@ export function CompressPanel({
   dataRevision: () => string
   onClose: () => void
   onNotice: (message: string) => void
+  onBeforeApply?: EditLifecycleHooks['onBeforeApply']
+  onApplyStarted?: EditLifecycleHooks['onApplyStarted']
+  onApplied?: EditLifecycleHooks['onApplied']
+  onApplyFinished?: EditLifecycleHooks['onApplyFinished']
+  refresh?: EditLifecycleHooks['refresh']
 }) {
   // 打开时固定源图：之后节点怎么变，这次压缩都只针对它。
   const [source] = useState(() => node.content)
@@ -63,11 +75,21 @@ export function CompressPanel({
   const [typed, setTyped] = useState(String(qualityDefault))
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const open = useRef(true)
-  const { phase, run, cancel } = useEditRun(account, (o) => {
-    if (open.current) setOutcome(o)
-    // 面板已经关了：结果用提示告诉摄影师，不能悄悄吞掉。
-    else onNotice(outcomeSummary(o, 'compress'))
-  })
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
+  const { phase, run, cancel } = useEditRun(
+    account,
+    (o) => {
+      if (open.current) setOutcome(o)
+      // 面板已经关了或已卸载：结果用提示告诉摄影师，不能悄悄吞掉。
+      else onNotice(outcomeSummary(o, 'compress'))
+    },
+    { onBeforeApply, onApplyStarted, onApplied, onApplyFinished, refresh },
+  )
   const close = () => {
     if (phase && !cancel()) {
       open.current = false
@@ -79,7 +101,7 @@ export function CompressPanel({
   const working = phase !== null
   const applied = outcome?.kind === 'applied'
   const apply = () => {
-    if (!source || working) return
+    if (!open.current || !source || working) return
     setOutcome(null)
     run({ canvasID, nodeID: node.id, sourceRevisionID: source.id, action: 'compress', parameters: { quality }, dataRevision })
   }

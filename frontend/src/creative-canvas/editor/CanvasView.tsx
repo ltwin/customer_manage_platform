@@ -135,6 +135,8 @@ import {
   originalOf,
   sourceSize,
   type Box,
+  type EditOutcome,
+  type ImageEditApplyResult,
 } from './imageEditModel.ts'
 
 type FlowNode = Node<
@@ -859,6 +861,11 @@ export default function CanvasView({
   assets,
   account,
   onNotice,
+  onBeforeImageApply,
+  onImageApplyStarted,
+  onImageEditApplied,
+  onImageApplyFinished,
+  onRefreshCanvas,
 }: {
   canvas: Canvas
   selected: string | null
@@ -921,6 +928,22 @@ export default function CanvasView({
   account: string
   /** 画布内操作的说明提示，例如连线被拒的原因、双击断线可撤销。 */
   onNotice: (message: string) => void
+  /** 图片编辑采用发出前门禁：允许工作区等待同画布在途或未吸收编辑收敛。 */
+  onBeforeImageApply?: (
+    canvasID: string,
+    signal: AbortSignal,
+  ) => Promise<boolean | Canvas | void>
+  /** 图片编辑采用请求即将发出（与 onImageApplyFinished 成对调用）。 */
+  onImageApplyStarted?: (canvasID: string) => void
+  /** 图片编辑采用成功完成（含 confirming 命中 applied 无 result），由工作区登记待收敛态。 */
+  onImageEditApplied?: (
+    canvasID: string,
+    result?: ImageEditApplyResult,
+  ) => Promise<void> | void
+  /** 图片编辑采用阶段结束（仅在 onImageApplyStarted 触发后成对调用）。 */
+  onImageApplyFinished?: (canvasID: string, outcome: EditOutcome) => void
+  /** 409 修订冲突时主动拉取最新权威画布快照。 */
+  onRefreshCanvas?: () => Promise<Canvas | null>
 }) {
   // 裁切期间画布快捷键（撤销、删除、移动等）都不生效，避免误改别的东西。
   const croppingRef = useRef(false)
@@ -1256,6 +1279,11 @@ export default function CanvasView({
     canvasID: canvas.id,
     dataRevision: dataRevisionOf,
     onNotice,
+    onBeforeApply: onBeforeImageApply,
+    onApplyStarted: onImageApplyStarted,
+    onApplied: onImageEditApplied,
+    onApplyFinished: onImageApplyFinished,
+    refresh: onRefreshCanvas,
   })
   const { session: cropping, exit: exitCrop, setBox: setCropBox } = crop
   croppingRef.current = !!cropping
@@ -2777,6 +2805,11 @@ export default function CanvasView({
               dataRevision={() => dataRevisionOf(n.id)}
               onClose={() => setCompressing(null)}
               onNotice={onNotice}
+              onBeforeApply={onBeforeImageApply}
+              onApplyStarted={onImageApplyStarted}
+              onApplied={onImageEditApplied}
+              onApplyFinished={onImageApplyFinished}
+              refresh={onRefreshCanvas}
             />
           )
         )

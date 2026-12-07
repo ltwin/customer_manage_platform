@@ -1,6 +1,6 @@
 {
   "uid": "e179c5b5-6f82-48bf-8f82-ed62f457ec19",
-  "revision": 4,
+  "revision": 8,
   "id": "canvas-sync-stabilize",
   "kind": "feature",
   "assurance": "governed",
@@ -16,9 +16,9 @@
       "api:画布实时失效通知流"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-05T06:01:33.695Z",
-  "updatedAt": "2026-12-06T04:54:33.351Z",
+  "updatedAt": "2026-12-07T02:14:07.596Z",
   "risk": {
     "factors": [
       "concurrency",
@@ -39,8 +39,136 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "e98e823dba21ec3713b4a5ce7c67512cc1659666",
+    "at": "2026-12-06T04:56:01.843Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "6ee0497026c9b9766e890f7fc8e05a0036d3fec086868edd940e042f5480dca0"
+    },
+    "preExisting": [
+      ".lti/snapshots/6ee0497026c9b9766e890f7fc8e05a0036d3fec086868edd940e042f5480dca0.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-07T02:13:40.079Z",
+      "assessment": {
+        "method": "code-review",
+        "limitations": "本轮未执行实时浏览器交互走查；全部 3 个受影响后端包真实 Postgres 17 容器集成测试、1488 项前端单测、lint/build、generate-check 及独立代码审查均已全绿通过，由 Owner 确认先收尾合入 develop。",
+        "coverage": [
+          {
+            "criterionId": "AC-d6837771ba4b",
+            "status": "verified",
+            "evidence": "backend/internal/platform/realtime/realtime.go & realtime_test.go (10/10 PASS, 1.36s); backend/internal/creativecanvas/events.go & events_test.go (real Postgres 17 container 4/4 tests & 5/5 subtests PASS, creativecanvas 20.17s); creativeagent 200.15s PASS verifying cursor-backed RunEventSource unaffected."
+          },
+          {
+            "criterionId": "AC-8d0fb0c7e79a",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{generation.ts,NodeGenerationPanel.tsx,queue.ts,WorkspacePage.tsx,uploads.ts}; verified by creative-canvas-sync-stabilize.test.ts & creative-generation.test.ts & creative-save-queue.test.ts (157/157 creative canvas suite PASS) plus independent verifier code review (#13-#14 closure)."
+          },
+          {
+            "criterionId": "AC-6a684b467b36",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{snapshotRefresh.ts,useCanvasSnapshot.ts}; verified 5 terminal states (synced/stale/deferred/aborted/error), bounded catch-up [150,350]ms, A->B->A epoch isolation, result_revision vs change.result_revision extraction, notifyCanvasInvalidate broadcast & keepAlive preservation in creative-canvas-sync-stabilize.test.ts & creative-canvas-events.test.ts."
+          },
+          {
+            "criterionId": "AC-c7c7b9904bf3",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{outbox.ts,NodeGenerationPanel.tsx,imageEditModel.ts,imageEdit.ts,ImageEditor.tsx,CanvasView.tsx,WorkspacePage.tsx}; verified context-aware projected(), object_states node_id preservation, non-pending edge disconnect guard, emptyNodePreviewSize (4:1 -> 300x100) + layout-only non-blocking coalesce, authoritative 409 retry & unknown replay & close-panel convergence in creative-canvas-sync-stabilize.test.ts & creative-image-edit.test.ts."
+          },
+          {
+            "criterionId": "AC-a32e557e31ba",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{queue.ts,saveStatus.ts,tabLock.ts,useJournal.ts,WorkspacePage.tsx}; verified single-slot reconcileUnknown (canvas-only consumption preserving /projects handoff, concurrent stage preservation, 200/404/409 expired), cross-canvas /executions saveStatus & recovery banner, StrictMode barrier, empty-draft tab fork & unsaved-draft non-blocking conflict choice in creative-canvas-sync-stabilize.test.ts & creative-save-status.test.ts."
+          },
+          {
+            "criterionId": "AC-06255cc4a9bc",
+            "status": "verified",
+            "evidence": "Serial gates PASS in worktree: make check-go PKG=./internal/platform/realtime/... (1.36s), ./internal/creativecanvas/... (20.17s), ./internal/creativeagent/... (200.15s); frontend creative-canvas suite 157/157 PASS (3.83s) & full frontend suite 1488/1488 PASS (17.96s); npm run lint (0 warnings/0 errors on all 18 changed files) & npm run build (970ms); make generate-check PASS."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "C1(canvas-sync-stabilize) 22/22 挂载点严格对齐、0 计划外改动、0 禁用词、0 gin 导入；realtime/creativecanvas/creativeagent 后端容器门禁全绿；前端专项 157/157、全量 1488/1488、oxlint/tsc/vite build 与 make generate-check 全部通过。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d982d2c1798b960acb7e1431777d30987887efca3df07e42e4d9c13363328f3c"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-07T02:13:49.983Z",
+      "assessment": {
+        "method": "code-review",
+        "limitations": "本轮未执行实时浏览器交互走查；全部 3 个受影响后端包真实 Postgres 17 容器集成测试、1488 项前端单测、lint/build、generate-check 及独立代码审查均已全绿通过，由 Owner 确认先收尾合入 develop。",
+        "coverage": [
+          {
+            "criterionId": "AC-d6837771ba4b",
+            "status": "verified",
+            "evidence": "backend/internal/platform/realtime/realtime.go & realtime_test.go (10/10 PASS, 1.36s); backend/internal/creativecanvas/events.go & events_test.go (real Postgres 17 container 4/4 tests & 5/5 subtests PASS, creativecanvas 20.17s); creativeagent 200.15s PASS verifying cursor-backed RunEventSource unaffected."
+          },
+          {
+            "criterionId": "AC-8d0fb0c7e79a",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{generation.ts,NodeGenerationPanel.tsx,queue.ts,WorkspacePage.tsx,uploads.ts}; verified by creative-canvas-sync-stabilize.test.ts & creative-generation.test.ts & creative-save-queue.test.ts (157/157 creative canvas suite PASS) plus independent verifier code review (#13-#14 closure)."
+          },
+          {
+            "criterionId": "AC-6a684b467b36",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{snapshotRefresh.ts,useCanvasSnapshot.ts}; verified 5 terminal states (synced/stale/deferred/aborted/error), bounded catch-up [150,350]ms, A->B->A epoch isolation, result_revision vs change.result_revision extraction, notifyCanvasInvalidate broadcast & keepAlive preservation in creative-canvas-sync-stabilize.test.ts & creative-canvas-events.test.ts."
+          },
+          {
+            "criterionId": "AC-c7c7b9904bf3",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{outbox.ts,NodeGenerationPanel.tsx,imageEditModel.ts,imageEdit.ts,ImageEditor.tsx,CanvasView.tsx,WorkspacePage.tsx}; verified context-aware projected(), object_states node_id preservation, non-pending edge disconnect guard, emptyNodePreviewSize (4:1 -> 300x100) + layout-only non-blocking coalesce, authoritative 409 retry & unknown replay & close-panel convergence in creative-canvas-sync-stabilize.test.ts & creative-image-edit.test.ts."
+          },
+          {
+            "criterionId": "AC-a32e557e31ba",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{queue.ts,saveStatus.ts,tabLock.ts,useJournal.ts,WorkspacePage.tsx}; verified single-slot reconcileUnknown (canvas-only consumption preserving /projects handoff, concurrent stage preservation, 200/404/409 expired), cross-canvas /executions saveStatus & recovery banner, StrictMode barrier, empty-draft tab fork & unsaved-draft non-blocking conflict choice in creative-canvas-sync-stabilize.test.ts & creative-save-status.test.ts."
+          },
+          {
+            "criterionId": "AC-06255cc4a9bc",
+            "status": "verified",
+            "evidence": "Serial gates PASS in worktree: make check-go PKG=./internal/platform/realtime/... (1.36s), ./internal/creativecanvas/... (20.17s), ./internal/creativeagent/... (200.15s); frontend creative-canvas suite 157/157 PASS (3.83s) & full frontend suite 1488/1488 PASS (17.96s); npm run lint (0 warnings/0 errors on all 18 changed files) & npm run build (970ms); make generate-check PASS."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner 确认收尾并合入 develop：C1(canvas-sync-stabilize) 22/22 挂载点严格对齐、0 计划外改动、0 禁用词、0 gin 导入；realtime/creativecanvas/creativeagent 后端容器门禁全绿；前端专项 157/157、全量 1488/1488、oxlint/tsc/vite build 与 make generate-check 全部通过。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d982d2c1798b960acb7e1431777d30987887efca3df07e42e4d9c13363328f3c"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-07T02:14:07.120Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

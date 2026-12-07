@@ -3608,3 +3608,72 @@ Idempotency-Key: 4d3c2b1a-5e6f-4789-8a9b-0c1d2e3f4a5b
 - `read_scene@1` 的 `model.rig` 与 `model.anchors` 仅在对应模型存在骨架或挂点时附加，不改变现有字段含义与旧调用方行为。
 - OpenAPI 同步扩展 `CreativeSceneJobKind`（追加 `solve_pose`）、`CreativeSceneJobCompletePayload.solve_pose`、任务失败码 `solve_error` 与工具任务卡 `tool_key` 枚举（追加 `pose_character`），运行 `make generate` 且保证 `make generate-check` 零漂移。
 - 前后端同一版本上线；页面端通过 `claim.kinds` 显式上报 `"solve_pose"`（省略/空列表保留旧三种默认集，旧页面不会认领）。数据库迁移 `0088` 同步放宽 `creative_scene_jobs.kind` CHECK、`creative_agent_tool_tasks.tool_key` CHECK 与 `creative_scene_jobs_tool_task` 触发器参数，存在新记录时拒绝 down 回滚（前向修复）。
+
+## 画布实时失效通知流
+
+### 用途与调用
+- **用途**：向打开画布页的浏览器推送画布及其关联账号级资源的失效通知，驱动客户端按需重读最新快照；空闲期间严格保持注释心跳静默，消除每 15 秒无变化重拉风暴，同时完整保留既有跨画布场景任务认领、后台工具卡片与文档摘要消费链。
+- **消费者**：2D 创作画布页（`WorkspacePage` / `useCanvasSnapshot`）、嵌套 3D 场景编辑视图（`SceneSession` 经 `canvasEvents` 订阅）、场景任务认领器（`launcher.ts`）与助手面板（`AgentPanel.tsx`）。
+- **调用**：`GET /api/v1/creative/canvases/{id}/events`，响应媒体类型 `text/event-stream`。
+- **权限**：Bearer 鉴权 + `creative_read` 能力；画布属于当前账号。每账号最多维持 5 条并发 SSE 连接，单连接最长存续 5 分钟后由服务端断开并由客户端重连。
+
+### 请求
+| 字段路径 | 位置 | 类型/格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
+|---|---|---|---|---|---|---|
+| `id` | path | string | 是 | 否 | 缺失报错 | 目标画布 ID（形如 `cwcan_...`） |
+
+无查询参数与请求体；不使用 `Last-Event-ID`（无历史事件回放）。
+
+### 成功响应
+HTTP `200 OK`，`Content-Type: text/event-stream`。事件帧类型：
+- 注释保活帧：`: heartbeat\n\n`（每 15 秒一次）。
+- 失效事件帧：`event: invalidate` + `data: {}`。
+- 权限/资源失效终结帧：`event: unavailable` + `data: {}`（发送后关闭连接）。
+
+### 失败响应
+建连前错误沿用公共错误信封 `ErrorEnvelope`（`{"error":{"code","message","details?"}}`；`api/openapi.yaml` 以 `200` + `default ErrorEnvelope` 声明，具体状态码映射与 `httpapi/creative_canvas_events.go` 及鉴权中间件完全一致）：
+
+| HTTP 状态码/失败信号 | 业务错误码 | 触发条件 | 调用方处理/是否可重试 |
+|---|---|---|---|
+| 401 | `unauthorized` | 未登录或令牌失效 | 重新鉴权/刷新凭据后重连 |
+| 403 | `forbidden` | 账号无 `creative_read` 能力 | 停止重连并提示无权限 |
+| 404 | `not_found` | 画布不存在或不属于当前账号 | 关闭视图，不重试 |
+| 429 | `realtime_stream_limit` | 账号并发实时连接超过上限（5 条） | 退避重试或提示关闭多余标签页 |
+| 503 | `creative_dependency_unavailable` | 实时服务未装配或通知通道暂不可用 | 退避重试 |
+| SSE 连接直接关闭（EOF） | 无（不发 `unavailable`） | 订阅期间访问令牌过期或失效（`reauth` 失败） | 客户端自动重连，在建连遇到 401 时刷新凭据续期 |
+| SSE `unavailable` 事件 | 无（事件名标识） | 订阅期间画布被删或账号丧失 `creative_read` 能力（`Authorize` 返回 `ErrUnavailable`） | 停止自动重连，刷新权限或离开画布 |
+
+### 交互规则
+- **建连与重连首帧**：订阅就绪、数据库 `LISTEN` 断线恢复以及 5 分钟单连接重建后，服务端立即发送一条 `event: invalidate`（`data: {}`），客户端据此对齐最新快照。
+- **真实唤醒保守推送**：后续仅在真实数据库事务提交触发 `pg_notify` 唤醒时推送 `event: invalidate`；完整保留既有画布级与账号级触发器（涵盖 `creative_documents`、`creative_content_revisions`、`creative_scene_jobs`、`creative_agent_tool_tasks`、`creative_agent_runs` 等），不丢弃跨画布认领或 2D 文档摘要刷新所需的通知。
+- **15 秒保活静默规则**：每 15 秒心跳仅执行令牌复核（`reauth` 失败时直接关闭连接以触发客户端重连续期）与资源权限复核（`Authorize` 报 `ErrUnavailable` 时发送 `event: unavailable` 后关闭），通过后输出 `: heartbeat\n\n`，**不再**对无事件日志的 `creativecanvas.EventSource` 调用 `drain()`，空闲画布输出零 `invalidate` 事件。
+- **丢通知最大陈旧与补偿**：极罕见的单次 `pg_notify` 丢失由两条低成本机制兜底——单连接最长 5 分钟自动重建时的首帧 `invalidate`，以及前端标签页从隐藏切回可见/网络恢复时主动刷新一次。
+- 不适用：分页、幂等键（只读流式接口）。
+
+### 调用示例
+```http
+GET /api/v1/creative/canvases/cwcan_4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d/events
+Authorization: Bearer <token>
+Accept: text/event-stream
+```
+成功流式输出（首帧同步 → 连续空闲心跳静默 → 真实写事务提交推送）：
+```text
+event: invalidate
+data: {}
+
+: heartbeat
+
+: heartbeat
+
+event: invalidate
+data: {}
+```
+建连失败示例（429）：
+```json
+{"error": {"code": "realtime_stream_limit", "message": "同时打开的实时连接过多，请关闭其他窗口后重试"}}
+```
+
+### 兼容与变更
+- **零破坏回归契约**：与既有 `api/openapi.yaml` 关于空闲注释心跳的原始定义完全对齐，不改动现有帧格式，旧版与新版客户端均可无缝消费。
+
+---
