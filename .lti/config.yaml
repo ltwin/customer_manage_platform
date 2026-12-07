@@ -8,10 +8,16 @@ workspaces:
   mode: worktree
 tracking: git
 
-# 验证命令(可选)。`lti verify <id> --run` 会执行它们,把 {命令, 退出码,
-# 输出尾部, 当时的 commit} 记进 change.yaml —— 验收工位据此拿到真实结果,不是转述。
-# checks:
-#   - id: test
-#     command: pnpm test
-#   - id: lint
-#     command: pnpm lint
+# 验证命令。`lti verify <id> --run` 在干净工作树中执行它们，把 {命令, 退出码,
+# 输出尾部, commit, codeDigest} 记进 change meta —— 验收工位据此拿到真实结果，不是转述。
+# 约定：所有命令必须 100% 只读（产物均在 .gitignore 内、不改写代码快照）且无需 Docker；
+# 重型后端容器测试与 ops 契约留在分层门禁（make check-go）及 Gate #2 合并门禁（make check-merge）。
+checks:
+  - id: backend-check
+    command: cd backend && go build ./... && golangci-lint run ./...
+  - id: frontend-check
+    command: make frontend-install && cd frontend && npm run lint && npx tsc -b
+  - id: frontend-test
+    command: make test-frontend
+  - id: generate-check
+    command: make generate-check
