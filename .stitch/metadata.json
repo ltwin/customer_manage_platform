@@ -1,0 +1,101 @@
+{
+  "projectId": "15100946450221990456",
+  "title": "Eurika Creative Image Editor Phase 1 (v6 Darkroom)",
+  "changeId": "2026-10-22-creative-image-editor",
+  "changeUid": "ecd775a0-4409-41a0-b1ac-5b558a54c3bc",
+  "planDraftSha": "45555ea8aa45fa24c32e60eb109d4736ee49331c",
+  "designMdSha256": "6f3caaa6f656d941e03d6debed546dbb67ec4922099ad227b30593af379f1738",
+  "designSystem": {
+    "name": "assets/8324746504056277635",
+    "assetId": "8324746504056277635",
+    "displayName": "Eurika · v6 近黑中性暗房 (Creative Workspace)",
+    "colorMode": "DARK",
+    "colorVariant": "NEUTRAL",
+    "primaryColor": "#f4f4f5",
+    "secondaryColor": "#e2a453",
+    "backgroundColor": "#0b0b0c",
+    "surfaceColors": {
+      "s0": "#101012",
+      "s1": "#151516",
+      "s2": "#1b1b1d",
+      "s3": "#252527",
+      "s4": "#2f2f32"
+    },
+    "fontFamily": "NOTO_SANS",
+    "labelFont": "GEIST",
+    "roundness": "ROUND_EIGHT"
+  },
+  "recommendedScreenId": "81ba7998b6ae4a24bff5adfd2938a793",
+  "screens": [
+    {
+      "screenId": "81ba7998b6ae4a24bff5adfd2938a793",
+      "slug": "01-main-desktop-1440",
+      "role": "recommended-primary",
+      "title": "Eurika 棚拍人像精修工作台（1440px 推荐主视图）",
+      "deviceType": "DESKTOP",
+      "resolution": "2560x2048",
+      "stateCoverage": ["default", "curves-adjustment", "neutral-gray-layers", "agent-panel-coexistence"],
+      "pngSha256": "df47cde7fdc33d6c3f4e9458f3d42bd2d8d77e4b477fc2460e1c9aca7241bc85"
+    },
+    {
+      "screenId": "3c7eb224d7ae46b585bcdc895708a8dc",
+      "slug": "01a-variant-left-dock-1440",
+      "role": "layout-variant-a",
+      "title": "Eurika 棚拍人像精修工作台 · 变体 A（左侧停靠检视器）",
+      "deviceType": "DESKTOP",
+      "resolution": "2560x2048",
+      "stateCoverage": ["layout-variant-left-dock"],
+      "pngSha256": "d67b507fb428109d24625eed229fe0a0242322fc0adf79954defd462433c1c58"
+    },
+    {
+      "screenId": "124f29c6ef304e798f0219bfec0a6bd8",
+      "slug": "01b-variant-tabbed-dock-1440",
+      "role": "layout-variant-b",
+      "title": "Eurika 棚拍人像精修工作台 · 变体 B（视口最大化分页签检视器）",
+      "deviceType": "DESKTOP",
+      "resolution": "2560x2048",
+      "stateCoverage": ["layout-variant-tabbed-dock"],
+      "pngSha256": "4aaf9525f4ec84c15b095bddb23146eaf9d85594f4c0d475547b4efde010e200"
+    },
+    {
+      "screenId": "fb9af289cd4a4b35a9962023a916bd57",
+      "slug": "02-new-layer-dialog-selection",
+      "role": "dialog-new-layer",
+      "title": "Eurika 新建图层弹窗（中性灰 + 剪贴蒙版 + 27 混合模式暗房下拉）与矩形选框",
+      "deviceType": "DESKTOP",
+      "resolution": "2560x2048",
+      "stateCoverage": ["new-layer-dialog", "neutral-fill", "blend-mode-darkroom-select", "selection-options"],
+      "pngSha256": "a59dd1a0faca0884b2f553b0aaab7b0f562a336202524907a7d1150134878262"
+    },
+    {
+      "screenId": "7207dd528daf4163be75867d7a734da6",
+      "slug": "03-export-dialog-code-paint",
+      "role": "dialog-export-code-paint",
+      "title": "Eurika 导出图像文档弹窗与右侧代码作画参数抽屉（调参数重画）",
+      "deviceType": "DESKTOP",
+      "resolution": "2560x2048",
+      "stateCoverage": ["export-dialog", "write-back-option", "code-paint-params-drawer"],
+      "pngSha256": "bae11000cdb325bdd8a2adc50cdcec2b97a1f474e77c0add2d94f32683277414"
+    },
+    {
+      "screenId": "ff5639419d8d492abb97f1ebd0656d1a",
+      "slug": "04-states-empty-loading-errors",
+      "role": "states-matrix",
+      "title": "Eurika 暗房编辑器 · 四大非默认状态规格矩阵（空白 / 骨架 / 导出超限 / WebGPU 恢复）",
+      "deviceType": "DESKTOP",
+      "resolution": "2560x2048",
+      "stateCoverage": ["empty", "loading-skeleton", "error-export-320mib", "error-webgpu-unavailable-and-device-lost"],
+      "pngSha256": "0f0187f0fa2a40251c7811658c1bd81ef5a035f0accc2988b9b3fd62643f9cc4"
+    },
+    {
+      "screenId": "348f3d8a66964b48a1bb74b7b673cea5",
+      "slug": "05-responsive-1280-1024",
+      "role": "responsive-desktop",
+      "title": "Eurika 桌面端三阶响应式布局规范（1280px 紧凑共存 / 1024px 互斥让位）",
+      "deviceType": "DESKTOP",
+      "resolution": "2560x2754",
+      "stateCoverage": ["desktop-medium-1280", "desktop-narrow-1024", "panel-yielding"],
+      "pngSha256": "126f8f552eb53d8e83f3e563ef7a9f97a4ed8d6ab7ef8eea2c4161678dc6accb"
+    }
+  ]
+}
