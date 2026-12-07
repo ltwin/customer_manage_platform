@@ -1,126 +1,85 @@
-# 创意空间图像编辑器（类 Photoshop）探索共识
+# 创意空间图像编辑器探索共识与冲突预检（2026-12-07 Phase 1 修订）
 
-## 目标
+## 目标与 2026-12-07 战略收束
 
-打通拍摄后期全流程：摄影师和专业创作者在创意空间里完成**人像精修**和 **CG 合成**的像素级后期，不必为此离开平台去 Photoshop。
+原 2026-10-22 探索目标为一次性交付 14 个子项的全功能类 Photoshop 编辑器（含人像精修与 CG 合成全部工具）。**2026-12-07 Owner 拍板采用方案 A（瘦身修订现有 `creative-image-editor` Epic，分 Phase 1 / Phase 2 推进）**：
 
-owner 原始诉求（2026-10-22）：在创意空间引入类 Photoshop 的图像编辑器，首版可以简化，但要有核心功能：
-- 图层系统：蒙版、混合模式、剪贴蒙版、图层样式、透明度锁定等，接近 PS 核心图层功能
-- 选区：常规选区工具；技术允许时加智能选区（一键选择主体）
-- 画笔：柔边圆、硬边圆等；支持导入 `.abr` 画笔作为资产（资产库新增画笔类型）
-- 调色：曲线、色相/饱和度、亮度/对比度、色调分离、色彩平衡等
-- 变形：自由变换、透视、扭曲、操控变形
-- 滤镜：液化、高反差保留等修图常用滤镜
-- 这是重型组件，先调研有没有可用的前沿开源项目；AI 选区等重计算如有第三方 API 可优先用
+- **保留架构前向兼容**：仍在 `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，`policy: serial`）上修订，保持与通用文档底座（`layered_image` ↔ `core.layered_image`）及 PSD 图层模型对齐，不推翻重来。
+- **保留 8K 级高分辨率底座**：保留 `I0` 有界技术穿刺、按内容哈希寻址的不可变像素分块存储，以及 WebGPU 分块 mip 合成管线。
+- **Phase 1（MVP，`I0`–`I5` 共 6 项）聚焦核心闭环**：
+  1. 分层图像文档、全屏暗房编辑器、像素图层/组、不透明度与填充不透明度、27 种混合模式、显示/隐藏/排序/复制/合并、四种锁定、带「填充中性色」的新建图层对话框、图层蒙版 + 剪贴蒙版、保存/历史/多标签同步/本人撤销栈、导出回画布或写回原节点（含过时提示）；
+  2. 简单选区（矩形、椭圆、自由套索 + 运算与羽化）；
+  3. 5 种常规调整图层（曲线、色阶、色相/饱和度、亮度/对比度、色彩平衡，带蒙版与剪贴、GPU 实时预览）；
+  4. 轻量级仿 PS 核心工具（移动、自由变换缩放/旋转、裁切与画布尺寸、抓手/缩放、内置柔/硬圆画笔引擎+压感+平滑、橡皮擦、吸管、油漆桶与线性/径向渐变、加深/减淡工具构成中性灰修图闭环）；
+  5. **AI Native 首版完整接入**：读取图层结构与预览图、参数化编辑、沙箱代码作画（输出结构化绘制指令并支持调参数重画）、客户端任务与画布页按需渲染端、对接后台耗时工具通知与账号外发同意、协同改动清单与按 `run_id` 撤回。
+- **明确下移至 Phase 2 / 后续**：`.abr` 导入与画笔包资产库、魔棒/快速选择/多边形套索/快速蒙版、钢笔路径、文字图层与中文字体库、斜切/透视/扭曲/网格/ARAP 操控变形、高斯模糊/高反差保留/USM/液化滤镜、污点修复/修复画笔/仿制图章、AI 智能选区、生成式填充、图层样式与混合颜色带、色调分离/可选颜色、PSD 读写。
 
-## 已定取舍（owner 决定）
+## 已定取舍（含 2026-10-22 基线与 2026-12-07 新决策）
 
-1. **首版同时服务人像精修和 CG 合成，并补上修复类工具**（2026-10-22）：污点修复、修复画笔、仿制图章进入首版。范围最大、工期最长，owner 知情。
-2. **产物形态：分层文档节点 + 导出**（2026-10-22）：
-   - 画布上新增「图像文档」节点，双击进入全屏编辑器，分层工程可以反复打开。
-   - 导出平面图落成画布图片节点，记录来源（`based_on`），文档改了提示过时。
-   - 从图片节点打开编辑器时，可以选择把导出写回原图片节点、作为它的新版本。
-   - 理由：完全复用 3D 场景已经走通的「文档类型 + 全屏编辑视图 + 导出回画布」链路；图片节点的版本语义不变。
-3. **8 位工作精度，PSD 读写放到后续**（2026-10-22）：
-   - 首版导出 PNG / JPEG / WebP。
-   - 图层模型（混合模式、蒙版、剪贴、样式、调整图层）按 PSD 的概念和取值对齐，以后加 PSD 导入导出不用改模型。做法参照场景格式对齐 three.js 的先例。
-4. **选型：自研外壳 + 自研分块 GPU 合成核心 + 构件库**（2026-10-22，owner 大体同意调研推荐）：
-   - 不整体嵌入现成编辑器。
-   - 算法以 PhotoCraft（Apache-2.0）和论文为参考移植；ABR 解析用 ag-psd（MIT）。
-   - Epic 第一个子项做穿刺，同时实测对照组「PhotoCraft 引擎编译成 WASM + 我们自己的 React 界面」。对照组明显更好时再回来改选型。
-5. **AI 选区**（2026-10-22，owner 大体同意）：
-   - 点选/框选交互分割在浏览器端跑（SAM 2.1 / SlimSAM）。
-   - 选择主体先接一家服务端 API，接口按可换供应商设计。
-   - 智能选区成本可忽略，不扣积分。
-   - 不引入非商用或 AGPL 许可的模型。
-6. **助手能力**（2026-10-22）：
-   - 能看合成图和图层结构。
-   - 能做参数化操作：调整图层、图层属性、用智能选区建蒙版、生成式填充、导出。
-   - **能用画笔：以代码的形式作画**（owner 补充）。
-7. **首版范围补充**（2026-10-22）：生成式填充、钢笔、渐变、文字列为首版基本功能。橡皮擦、吸管、抓手/缩放、裁切、油漆桶默认包含。
-8. **画笔资产粒度**（2026-10-22，owner 大体同意）：一个 `.abr` 文件导入后是一份「画笔包」资产，包里的画笔可以单独选用。
-9. **钢笔首版只做路径**（2026-10-22）：画和编辑路径、路径转选区、填充或描边路径。矢量形状图层（矩形、椭圆形状工具）放后续。
-10. **走 Epic**（2026-10-22）：在同一 ID `creative-image-editor` 上建 Epic，预估 13–14 个子项，第一个子项是穿刺。
-11. **首版补上中性灰修图与溶图能力**（2026-10-22，owner 审阅 Epic 草稿时补充）：
-    - 加深 / 减淡工具（中性灰修图），排在 I3。
-    - 混合颜色带（合成溶图），排在 I13。
-    - 新建图层对话框（Photoshop 的 `Ctrl+Shift+N`），选柔光、强光、线性光等有中性色的模式时可以勾选「填充中性色」，排在 I1。
-12. **浏览器保留的组合键**（2026-10-22）：`Ctrl/Cmd+Shift+N` 在 Chrome 和 Safari 里是开无痕窗口，普通标签页拿不到。
-    - 采用：键位按 Photoshop 原样定义。安装成应用的窗口里，或浏览器全屏 + Keyboard Lock 时，直接生效；普通标签页提供替代操作（如 Alt 点新建图层按钮）。
-    - I0 实测各环境；是否把创意空间做成可安装应用，由 owner 决定（Epic design 未决事项 13）。
+1. **路线承继与分期瘦身（2026-12-07 Owner 拍板方案 A）**：14 项收束为 Phase 1 的 6 项串行交付（`I0`–`I5`），优先验证 8K 性能 + 轻量级核心修图 + AI Native 助手闭环；重型模块下移 Phase 2，数据模型保持与 PSD 对齐的前向兼容。
+2. **8K 高分辨率架构不降格（2026-12-07 Owner 拍板）**：坚持分块存储 + WebGPU mip 合成，继续以 `I0` 穿刺消除 8K 性能与存储不确定性。
+3. **产物形态（2026-10-22）**：画布分层图像文档节点 + 全屏编辑器 + 导出为新图片节点或写回来源图片节点（记录 `based_on` 过时提示）。
+4. **8 位 sRGB + PSD 读写放后续（2026-10-22）**：图层模型按 PSD 概念和取值对齐（含 `fill_opacity` 等字段），避免未来加 PSD 时大改数据模型。
+5. **技术选型（2026-10-22）**：自研外壳 + 自研分块 WebGPU 合成核心 + 构件库；不嵌入 Photopea（闭源）、photobaer（AGPL）、PhotoCraft egui 界面；`I0` 实测 PhotoCraft 引擎编译 WASM 作为对照组。
+6. **AI Native 首版完整接入（2026-10-22 & 2026-12-07）**：助手同时具备读取、参数化编辑与沙箱代码作画（输出结构化绘制指令而非像素，支持调参数重画），并在 I5 完整对齐平台最新耗时工具后台化与账号级外发同意契约。
+7. **中性灰修图闭环留在 Phase 1（2026-10-22 & 2026-12-07）**：新建中性色图层对话框（`I1`）+ 加深/减淡工具（`I3`）组成轻量精修核心闭环。
+8. **浏览器保留键位策略（2026-10-22）**：按 Photoshop 2026 定义默认键位，可截获环境（PWA / 全屏 Keyboard Lock）直通原键位，普通标签页提供 PS 原生替代操作及加 Alt 替代键位，由 `I0` 跨浏览器实测定案。
 
-## 事实依据（代码与契约现状）
+## 事实依据（2026-12-07 `origin/develop` 实测核对）
 
-- **已有图片编辑一期**（V6-076，`.codestable/requirements/creative-workspace-v6/items/V6-076.md`）：图片节点工具条「图片编辑」菜单只有「裁切」「压缩」，由服务端 libvips 子进程处理（`backend/internal/creativeimageedit/codec.go`），结果作为节点新版本采用。新编辑器的入口可以挂在这个菜单下。
-- **通用文档底座可复用**（`.lti/contracts/architecture.md`「通用文档底座」、`patterns: 文档类型端口`）：修订、单元并发、恢复、回收站、画布接入都由 `creativedocument` 统一提供；新类型实现 `creativedocument.Type` 并声明唯一的节点类型（如 `scene` ↔ `core.scene`）。
-- **场景的导出链路可复用**（`architecture: 场景模块`「关键数据流」）：前端渲染 → 暂存上传 → 画布命令层建图片节点写 `based_on` → 读画布时经端口算过时状态（`backend/internal/creativecanvas/scene_exports.go`）。
-- **媒体上限**（`backend/internal/creativemedia/config.go:28-39`）：单张图片 ≤ 25 MB、长边 ≤ 12000、像素 ≤ 8192×8192（约 67MP）。60MP 原片在像素上限内，但未压缩的分层像素远超 25 MB，图层像素的存储方式需要专门设计（见未决项）。
-- **资产库加类型有先例**（迁移 `0079_creative_asset_model.up.sql`、`data: 模型资产`）：`creative_assets.kind` 的 CHECK 加值，分组、标签、评分、回收站一视同仁；`model` 只能放进场景、不能放上画布。画笔类型可以照这个模式加。
-- **前端渲染约定**（`patterns: 场景着色写法`）：场景和模型渲染统一走 three.js `WebGPURenderer` + TSL，静态检查禁止 GLSL 字符串和 `ShaderMaterial`。约定的适用范围是 `frontend/src/creative-scene/` 和渲染场景/模型的代码，2D 画布不受约束；图像编辑器的 GPU 合成是否沿用这套约定待定（见未决项）。
-- **协同撤销原则**（owner 2026-10-16）：Cmd+Z 只撤销自己的操作，历史列表可以回退任何人；任何可编辑对象都不做共享时间线。图像文档同样适用。
-- **受众含专业创作者**：交互按专业工具惯例（这里是 Photoshop 的键位和行为），不为新手加特殊兜底。
+1. **媒体与大导出上限已大幅升级**（`backend/internal/creativemedia/config.go:27-46`、`service.go:185-198`）：
+   - `ImageMaxBytes = 50 << 20`（**50 MiB**，较 2026-10-22 的 25 MB 翻倍）；
+   - `SceneExportMaxBytes = 320 << 20`（**320 MiB**，通过 `creativestaging.SceneExportTarget` 为大导出图像放宽体积上限）；
+   - `MaxImageEdge = 20000`（原 12000），`MaxImagePixels = 10240 * 10240`（约 **104.86 MP**，原 67MP），`QuotaLimitBytes = 20 GiB`。
+   - 结论：8K 级文档与大体积 PNG 导出已具备底层上限支撑，无需推翻媒体层，仅需在 `I1` 推广大导出暂存目标并由 `I0` 实测验证体积。
+2. **通用文档底座与安全写入口已成熟**（`backend/internal/creativedocument/registry.go`、`backend/internal/creativecontent/content.go:133`）：
+   - `creativedocument.Register` 注册文档类型端口，要求 `cmd/server` 与 `cmd/creative-worker` 同时导入；
+   - `creativecontent.restrictedKinds` 保护文档专用内容类型，仅允许经 `WriteDocumentAndRetain` 写入（教训 `2026-10-17-shared-content-kind-write-entries`）。
+3. **导出过时端口与图片写回已有可复用模板**（`backend/internal/creativecanvas/scene_exports.go:257-320`、`image_edit.go:62-106`）：
+   - 当前 `ExportFreshness` 为 `scene` 单例，`I1` 需推广为按 `type_key` 分发的多类型注册表；
+   - `image_edit.go` 提供了在画布行锁内向 `core.image` 节点追加可撤销 `edit` 版本并做 `fitMediaSize` 的事务范式。
+4. **画布实时失效流已实现空闲心跳静默**（`backend/internal/creativecanvas/events.go:36`、`api: 画布实时失效通知流`）：
+   - `canvas-collaboration-versioning` C1 已合入 `develop`，15 秒心跳仅输出 `: heartbeat`；
+   - 教训 `2026-12-04-scene-session-rebase-heartbeat-identity` 要求前端收到无变化 `invalidate` 重读时保持对象引用稳定，避免触发 GPU 缓存清空。
+5. **助手长耗时工具后台化与账号级外发同意已交付**（迁移 `0083`、`0085`、`0089`）：
+   - `creative_agent_tool_tasks` 统一承载前台停靠、后台运行（`run_in_background`）、卡片转后台/取消与完成通知自动唤醒；`0089` 明确了源任务表仅在终态触发 `mark_creative_agent_tool_task`；
+   - `creative_egress_consent_states` 实现账号级外发同意，运行准入不再接受旧会话级 `egress_consent_id`。
+6. **视觉与全屏工作台布局规范已沉淀**（`DESIGN.md`、`frontend/src/creative-canvas/editor/workspace.css:252-315`、`frontend/src/creative-scene/layout.ts`、`scene-editor-ux-redesign` 已验收）：
+   - 创意空间唯一视觉主题为 v6 近黑中性暗房（`#0b0b0c`、`--primary: #f4f4f5`、`--run: #e2a453`、零玻璃模糊、零原生 `<select>`）；
+   - `WorkspacePage.tsx:260,2138-2160` 已实现全屏编辑器与右侧共享 `AgentPanel` 的 `parked` 协作，三档宽度让位与 `MIN_VIEWPORT_WIDTH = 520px` 下限可直接复用。
+7. **前端着色器静态检查与后端手写路由约束**（`frontend/scripts/creative-scene-shading.test.ts:21-22,49`、`backend/internal/platform/httpapi/creative_documents.go:17-36`、`creative_agent.go:14`）：
+   - `creative-scene-shading.test.ts` 当前在全 `frontend/src/` 禁用 `wgslFn`/`wgslTagFn`（仅豁免 `creative-scene/render/trace/wgsl.ts`），`I0` 选型须正面评估该守卫；
+   - `httpapi` 中的文档与助手接口路由均需手写注册（教训 `2026-11-12`），`GET /creative/documents/:id/run-changes` 已挂在通用文档前缀下，当前直连 `GetCreativeSceneRunChanges`，`I5` 需扩展为按文档类型分发。
 
-## 调研结论（详见 `research/editor-and-ai-options.md`）
+## 规划期冲突预检报告（2026-12-07，遵循 LTI 冲突分级处置模板 v2.0）
 
-- **没有可以直接嵌进来的现成编辑器**：
-  - Photopea 闭源，要授权费，只能 iframe 嵌入，界面和存储都不是我们的。
-  - PhotoCraft（storytold/photocraft，Apache-2.0 / MIT，Rust + wgpu，可编译为 WASM）能力最全，液化、操控变形、ABR 导入、修复工具都有。但它 2026-09-30 才建库，自评 alpha，25 项性能预算 22 项未达标；界面是 egui，不是 React；自带文档模型；「选择主体」不是 AI。
-  - photobaer 是 AGPL；Graphite 的栅格能力不足；Canvas2D 类编辑器撑不住专业修图。
-- **PhotoCraft 适合当算法参考**：它的液化、ARAP 操控变形、修复、ABR 解析、混合模式和图层样式都是 Apache-2.0 的 clean-room 实现，可以移植。
-- **AI 选区的可用组合**：
-  - 交互分割（点选/框选）：SAM 2.1 / SlimSAM（Apache-2.0）可以在浏览器端用 WebGPU 跑，没有调用费用。
-  - 选择主体：BiRefNet / BEN2（MIT），可以在浏览器端跑（lite 版 fp16 约 115 MB），也可以调用阿里云「通用高清分割」API（输出全尺寸四通道 PNG，边长 < 10000，通用分割约 ¥0.002/次；平台文档已停止维护，长期可用性存疑）。
-  - 发丝细化：先做 GPU 上的导向滤波边缘细化，matting 模型放到后续。
-  - 排除：RMBG-2.0（CC BY-NC）、@imgly/background-removal（AGPL）。SAM 3 是 Meta 自定义许可，要用的话先过法务。
-- **大图是核心技术难点**：60MP 一层 RGBA8 约 241 MB；WebGPU 默认纹理边长上限是 8192。合成核心必须做分块存储、按视口和缩放级别加载，不能一层一张纹理。
+- **检查范围与局限**：`scope: current-workspace`（基于 `origin/develop @ cded25db` 全量扫描 `.lti/contracts/`、`.lti/specs/`、全部 40 个 `.lti/features/` 活跃/拟议/草稿容器，及 Multica 项目 `eurika主线版本` 当前活跃 Issue）。
+- **未检视范围（`unknown`）**：Owner 本机或其他代理尚未推送至 `origin/develop` 的本地工作分支 / worktree 改动，以及本项目外的其他 Multica 工作区规划——**均如实标为 `unknown`，不作「全局无冲突」虚假承诺**。
 
-## 工作假设（待 design 核实，owner 可随时推翻）
+### 分级命中清单
 
-- 编辑器在浏览器里完成交互渲染和合成，服务端不渲染（沿用场景的决定）。
-- **助手代码作画**的形态（细节在对应子项 design 定）：
-  - 助手写绘画代码，在已有的客户端代码沙箱里执行（`patterns: 客户端代码沙箱`：隔离 iframe、禁网、硬超时）。
-  - 代码输出的是**结构化的绘制指令**，不是像素：笔触路径（点、压力、倾斜）、所用画笔（含导入的 ABR 画笔）、颜色、大小，以及填充、渐变、钢笔路径。宿主校验后交给编辑器的画笔引擎渲染。
-  - 推荐理由：
-    - 助手的笔触和摄影师手绘的效果一致，能用画笔资产。
-    - 回传的数据小，好校验。
-    - 结果可以重放；保留代码和参数，可以「调参数重画」，与场景模型「代码 + 参数」的做法对称。
-  - 程序化纹理一类需要逐像素生成的内容，以后再加像素输出通道。
-- **生成式填充**走已有生成链路（gpt-image-2.5 带蒙版局部重绘），按现有积分规则提交即扣、失败退回，结果落成新图层。
+1. **🔴 精确契约/Spec 冲突（已批准基线，针对本次 v1 激活）：无**
+   - 本 Epic 基线 v1 的 `contracts.md` 仅声明 `architecture: ADD 图像文档模块`，与当前 `.lti/contracts/` 全部已交付章节及所有 `active` / `approved` Epic/Change 均**无精确章节冲突**；`I0` 为纯 `discovery/` 有界穿刺、不改业务代码，可直接进入 Owner 批准与 `lti epic activate` 流程。
+2. **🟠 拟改共享契约交叉提醒（非本 v1 阻塞，将在 `I1` / `I5` 开工前触发精确跨 Epic 协同）**：
+   - **`scene-editor-3d`（`active`）& `creative-mcp-server`（`active`）— `data: 场景客户端任务`**：两活跃 Epic 均在各自 `contracts.md` 声明 `data: MODIFY 场景客户端任务`（`creative-mcp-server` 待 C3 交付）。本 Epic `I5` 需客户端渲染任务；**Architect 推荐方案为「Isolate（划界并行）」**——在 `I5` 设计时优先评估独立表 `creative_image_jobs` + 共享前端 `PageLauncher` 分发与 `creative_agent_tool_tasks` 终态触发器，避免与 `creative-mcp-server` C3 争抢 `data: 场景客户端任务` 契约所有权；若届时 C3 已交付再评估是否统一推广。
+   - **`scene-editor-3d`（`active`）& `scene-render-quality`（`active`）— `patterns: 场景着色写法` & `data: 导出图来源`**：
+     - `data: 导出图来源` 已交付入 `.lti/contracts/data.md`，`scene-editor-3d` 当前仅余 `scene-hdri` 草稿不触及该节，`I1` 通过 `lti epic revise` 以 `MODIFY` 兼容扩展即可（推荐 **Isolate**）；
+     - 若 `I0` 选择通过 `wgslFn` 写着色器，将触发 `patterns: 场景着色写法` 与 `frontend/scripts/creative-scene-shading.test.ts` 边界，须在 `I1` 开工前显式划界（推荐 **Isolate**：2D 光栅若用原生 WebGPU `createShaderModule` 则不碰 `wgslFn`，并另立独立 2D 着色模式契约）。
+   - **`canvas-collaboration-versioning`（`active`，C1 已合入 `develop`，C2–C4 进行中）— `creativecanvas` 写路径与归属列**：
+     - C2–C4 正在升级 `creative_changes`（`actor_kind`、`source_run_id`、`change_reason`）及 `image_edit.go` / `scene_exports.go` 后的 `expandGroups`。`I0` 穿刺不受影响；`I1` 开工前须以最新 `develop` 为基线对接新写入者签名（推荐 **Sequence / Isolate**：`I0` 先行，`I1` 承接 C2–C4 已落地接口）。
+3. **🟡 路径/领域模糊重叠（仅参考提示）**：
+   - **`cg-composite`（`proposed`）**：Phase 1 瘦身后，智能选区、生成式填充、PSD 读写已全部移出至 Phase 2，**Phase 1 与 `cg-composite` 零重叠**；Phase 2 届时复用其 CG-11 / CG-41 成果。
+   - **`creative-document-history-cleanup`（`draft`，暂缓）**：同属 `creativedocument` 历史保留与 GC 领域，Phase 1 不做历史清理，保留后续对齐接口。
+   - **`egress-library-read-asset-withhold`（`draft`）**：同属 `creativeagent` 外发同意域，`I5` 复用账号级外发同意门禁即可，无直接冲突。
+   - **`canvas-undo-own-changes`（`draft`）**：已被 `canvas-collaboration-versioning` 收编替代。
 
-## 成功标准（草案，Epic proposal 时由 owner 确认）
+## 选型调研结论（承接 `research/editor-and-ai-options.md`）
 
-- **端到端样张**：两张样张全程在平台内完成并导出。
-  - 人像精修：修复、液化、高反差保留 / 频率分离、调色。
-  - CG 合成：3D 场景导出图 + 抠出的人物 + 变形 + 混合模式 + 调色 + 生成式填充。
-- **大图性能**：在基准设备上，60MP、10 层以上，笔触跟手，图层属性调整实时预览。具体数值由穿刺子项测定后写进 Epic design。
-- **显示与导出一致**：混合模式、调整图层的结果与 Photoshop 参考图的误差在阈值内（参考图集和阈值在 design 定）。
-- **文档可靠**：反复打开图层完整；历史版本可恢复；多标签页同步；摄影师的 Cmd+Z 只撤销自己的操作。
-- **助手**：能读文档、做参数化操作、用代码作画并落成图层；摄影师能从历史回退助手的改动。
+- 不整体嵌入 Photopea（闭源）、photobaer（AGPL）或 PhotoCraft 界面（alpha + egui + 自带文档模型）。
+- 采用「自研 v6 暗房外壳 + 自研 8K 分块 WebGPU 合成核心 + 构件库」，`I0` 同步实测 PhotoCraft 引擎 WASM 作为对照组。
+- Phase 1 不引入任何 AI 分割模型或 `.abr` 解析库，零新增重型第三方许可风险；PhotoCraft（Apache-2.0）仅作为 27 混合模式等算法的 clean-room 参考。
 
-## Epic 拆分草案（顺序和合并在 Epic design 时定）
+## Phase 1 成功标准与拆分总览
 
-| # | 子项 | 内容 |
-|---|---|---|
-| 1 | 穿刺 | 分块 GPU 合成、像素存储方案、PhotoCraft 引擎对照，定性能指标 |
-| 2 | 文档外壳 | 图像文档类型与画布节点、全屏编辑器、像素图层与组、不透明度、混合模式、导出（可回写原图片节点）、保存与历史 |
-| 3 | 选区与蒙版 | 常规选区与羽化、图层蒙版、剪贴蒙版、透明度锁定、快速蒙版 |
-| 4 | 画笔与画笔资产 | 画笔引擎（柔边/硬边/压感）、橡皮擦、ABR 导入、资产库新增画笔包类型 |
-| 5 | 调整图层 | 曲线、色相/饱和度、亮度/对比度、色调分离、色彩平衡 |
-| 6 | 钢笔与渐变 | 路径、路径转选区与填充描边、线性/径向渐变 |
-| 7 | 文字图层 | 字体、排版、编辑 |
-| 8 | 变形 | 自由变换、透视、扭曲、变形网格、操控变形 |
-| 9 | 滤镜 | 高斯模糊、高反差保留、USM、液化 |
-| 10 | 修复工具 | 污点修复、修复画笔、仿制图章 |
-| 11 | 智能选区 | 选择主体（API）、点选分割（浏览器）、边缘细化 |
-| 12 | 图层样式 | 投影、描边、外发光、内阴影等 |
-| 13 | 生成式填充 | 选区 + 提示词局部重绘，结果为新图层 |
-| 14 | 助手接入 | 读取、参数化操作、代码作画 |
-
-## 未决项
-
-| # | 问题 | 影响 | 何时解决 | 需 owner 决定 |
-|---|---|---|---|---|
-| U5 | 图层像素怎么存：分块、无损压缩格式、自动保存粒度、本地工作副本 | 数据契约、上传上限（现单张 25 MB）、历史版本的颗粒度 | 穿刺后的 Epic design | 否（技术） |
-| U6 | GPU 合成是否沿用 three.js WebGPU + TSL 约定，还是直接写 WebGPU compute；是否保留 WebGL2 兜底 | 与场景渲染器共用、静态检查规则、能打开编辑器的设备范围 | 穿刺 | 否（技术，结论影响设备范围时告知 owner） |
-| U8 | 文字图层用什么字体：平台内置一组可商用开源字体（思源黑体/宋体等），还是也允许上传字体作为资产 | 字体授权、中文字体体积（单个数 MB 起）、文档换设备打开是否一致 | 文字子项开工前 | 是 |
-| U10 | 是否用 SAM 3（概念文字分割） | 需法务确认 Meta SAM License 的 SaaS 适用性 | 智能选区子项 | 是（仅在要用时） |
+- **6 项串行交付**：`I0 image-editor-spike` → `I1 image-document-shell` → `I2 image-selection-masks` → `I3 image-brushes-dodge-burn` → `I4 image-adjustments` → `I5 image-agent-integration`。
+- **关键验证**：8K 级（60MP–67MP、10+ 层）流畅编辑与导出、27 混合模式 / 5 调整图层 / 加深减淡与 Photoshop 参考图一致、中性灰修图闭环成立、AI Native 读取/参数化编辑/沙箱代码作画/后台通知与协同撤回完整贯通、Owner 端到端样张验收通过。
