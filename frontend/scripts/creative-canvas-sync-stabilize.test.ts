@@ -15,13 +15,14 @@ import {
   type Receipt,
 } from '../src/creative-canvas/editor/outbox.ts'
 import {
+  effectiveNodePrompt,
   emptyNodePreviewSize,
   evaluatePromptDraft,
   promptFromNode,
   type Prompt,
 } from '../src/creative-canvas/editor/generation.ts'
 import { promptReferences } from '../src/creative-canvas/editor/promptReferences.ts'
-import { jobCanvasID } from '../src/creative-canvas/editor/saveStatus.ts'
+import { jobCanvasID, saveStatus } from '../src/creative-canvas/editor/saveStatus.ts'
 import {
   createCanvasRefresher,
   revisionFromResult,
@@ -1478,4 +1479,498 @@ test('tabLock：含未保存草稿时保留原键并提供非卡死选择（继�
     await tab2.release()
     await tab1.release()
   }
+})
+
+// ---------------------------------------------------------------------------
+// 7. 止血回归：本机确认桥、在途撤回不丢编辑、SSE/ACK 乱序零假红框、合并落盘与不泄漏
+// ---------------------------------------------------------------------------
+
+function makePrompt(
+  nodeID: string,
+  text: string,
+  expectedDraftRevision: string | null,
+): Prompt {
+  return {
+    type: 'save_prompt',
+    node_id: nodeID,
+    expected_draft_revision: expectedDraftRevision,
+    expected_topology_revision: '1',
+    read_set: [],
+    action_key: 'gateway.generation',
+    text,
+    model_key: '',
+    parameters: {},
+    references: [],
+  }
+}
+
+function makeDraft(prompt: Prompt): Draft {
+  return {
+    kind: 'text',
+    title: prompt.model_key,
+    value: prompt.text,
+    prompt,
+  }
+}
+
+test('P0 · 在途保存 A 期间删回空白绝不判等价删除，A 确认后自动以新基线补发清空', async () => {
+  const storage = memoryStorage()
+  const sentPayloads: Prompt[] = []
+  let releaseFirstSend!: () => void
+  const firstEntered = new Promise<void>((resolve) => {
+    void resolve
+  })
+  void firstEntered
+  let firstStarted!: () => void
+  const firstSentPromise = new Promise<void>((resolve) => {
+    firstStarted = resolve
+  })
+  let sendCount = 0
+  const q = new SaveQueue(
+    storage,
+    {
+      send: async (job) => {
+        const body = JSON.parse(job.body) as { payload: Prompt }
+        sentPayloads.push(body.payload)
+        sendCount++
+        if (sendCount === 1) {
+          firstStarted()
+          await new Promise<void>((resolve) => {
+            releaseFirstSend = resolve
+          })
+          return {
+            draft_id: 'd1',
+            draft_revision: '1',
+            change: { result_revision: '5' },
+          }
+        }
+        return {
+          draft_id: 'd1',
+          draft_revision: '2',
+          change: { result_revision: '6' },
+        }
+      },
+      lookup: async () => {
+        throw httpError(404)
+      },
+    },
+    () => {},
+    { draftPersistDelayMs: 0 },
+  )
+
+  const canvas = makeCanvas({ id: 'c1', revision: '4' })
+  const emptyNode = canvas.nodes[0]!
+  const key = 'prompt:c1:n1'
+  const allowed = new Set<string>()
+
+  const promptA = makePrompt(emptyNode.id, '啊a a a ', null)
+  await q.updateDraft(key, makeDraft(promptA))
+
+  // 自动保存 A 在途
+  const firstSave = q.enqueue('/canvases/c1/commands', promptA, key, undefined, makeDraft(promptA))
+  await firstSentPromise
+  assert.equal(q.hasPendingPromptSave(key), true)
+
+  // 在途期间创作者删回空白
+  const promptBlank = makePrompt(emptyNode.id, '', null)
+  await q.updateDraft(key, makeDraft(promptBlank))
+
+  // 对照旧空快照：因本节点有在途保存，绝不能判 equivalentToSaved=true 清理草稿
+  const duringFlight = evaluatePromptDraft(emptyNode, q.value.drafts[key]?.prompt, allowed, {
+    confirmed: q.getConfirmedPrompt(key),
+    inFlightSave: q.hasPendingPromptSave(key),
+  })
+  assert.equal(duringFlight.equivalentToSaved, false)
+  assert.equal(duringFlight.conflict, false)
+  assert.equal(duringFlight.dirty, true)
+  assert.equal(duringFlight.displayText, '')
+
+  // A 的回执到达（此时快照仍未返回，仍是空节点）
+  releaseFirstSend()
+  await firstSave
+
+  // 确认桥已记录 A@rev1，且空白草稿被保留并推进到 expected_draft_revision='1'
+  assert.equal(q.getConfirmedPrompt(key)?.draftRevision, '1')
+  assert.equal(q.getConfirmedPrompt(key)?.prompt.text, '啊a a a ')
+  assert.equal(q.value.drafts[key]?.prompt?.text, '')
+  assert.equal(q.value.drafts[key]?.prompt?.expected_draft_revision, '1')
+
+  const afterAckBeforeGet = evaluatePromptDraft(
+    emptyNode,
+    q.value.drafts[key]?.prompt,
+    allowed,
+    {
+      confirmed: q.getConfirmedPrompt(key),
+      inFlightSave: q.hasPendingPromptSave(key),
+    },
+  )
+  assert.equal(afterAckBeforeGet.conflict, false)
+  assert.equal(afterAckBeforeGet.dirty, true)
+  assert.equal(afterAckBeforeGet.equivalentToSaved, false)
+  assert.equal(afterAckBeforeGet.displayText, '')
+
+  // 随后自动补发清空请求，服务端最终收到 "" 且 expected_draft_revision='1'
+  const secondPayload = q.value.drafts[key]!.prompt!
+  await q.enqueue('/canvases/c1/commands', secondPayload, key, undefined, makeDraft(secondPayload))
+  assert.equal(sentPayloads.length, 2)
+  assert.equal(sentPayloads[0]?.text, '啊a a a ')
+  assert.equal(sentPayloads[1]?.text, '')
+  assert.equal(sentPayloads[1]?.expected_draft_revision, '1')
+  assert.equal(q.getConfirmedPrompt(key)?.prompt.text, '')
+  assert.equal(q.getConfirmedPrompt(key)?.draftRevision, '2')
+  await q.close()
+})
+
+test('P1 · 回执先于 GET 到达时不回退 DOM、立即续打 B 继承基线 1 零假冲突，且 A→AB 与 SSE 先到均零红框', async () => {
+  const storage = memoryStorage()
+  let releaseSend!: () => void
+  let startedSend!: () => void
+  let sendIdx = 0
+  const q = new SaveQueue(
+    storage,
+    {
+      send: async () => {
+        sendIdx++
+        if (sendIdx === 1) {
+          return {
+            draft_id: 'd1',
+            draft_revision: '1',
+            change: { result_revision: '5' },
+          }
+        }
+        startedSend()
+        await new Promise<void>((resolve) => {
+          releaseSend = resolve
+        })
+        return {
+          draft_id: 'd1',
+          draft_revision: '2',
+          change: { result_revision: '6' },
+        }
+      },
+      lookup: async () => {
+        throw httpError(404)
+      },
+    },
+    () => {},
+    { draftPersistDelayMs: 0 },
+  )
+
+  const staleCanvas = makeCanvas({ id: 'c1', revision: '4' })
+  const staleNode = staleCanvas.nodes[0]!
+  const key = 'prompt:c1:n1'
+  const allowed = new Set<string>()
+
+  // 1) A 保存成功，complete 删除 drafts[key]，但 GET 快照尚未到达
+  const promptA = makePrompt('n1', '啊a a a ', null)
+  await q.updateDraft(key, makeDraft(promptA))
+  await q.enqueue('/canvases/c1/commands', promptA, key, undefined, makeDraft(promptA))
+  assert.equal(q.value.drafts[key], undefined)
+
+  // 仍用旧空快照评估：确认桥保证 displayText 仍是 '啊a a a '（绝不回退为空）
+  const bridgedEval = evaluatePromptDraft(staleNode, q.value.drafts[key]?.prompt, allowed, {
+    confirmed: q.getConfirmedPrompt(key),
+    inFlightSave: q.hasPendingPromptSave(key),
+  })
+  assert.equal(bridgedEval.displayText, '啊a a a ')
+  assert.equal(bridgedEval.conflict, false)
+  assert.equal(bridgedEval.dirty, false)
+
+  // 2) GET 未回前创作者立即续打 B：从 effectiveNodePrompt 继承 expected_draft_revision='1'
+  const effectiveBeforeGet = effectiveNodePrompt(staleNode, q.getConfirmedPrompt(key))
+  assert.equal(effectiveBeforeGet?.draft_revision, '1')
+  const promptAB: Prompt = {
+    ...promptFromNode(staleCanvas, { ...staleNode, prompt: effectiveBeforeGet }),
+    text: '啊a a a 啊啊',
+  }
+  assert.equal(promptAB.expected_draft_revision, '1')
+  await q.updateDraft(key, makeDraft(promptAB))
+
+  // GET 到达带回 rev 1（正文 A）：零红框，仍保持 AB 且 dirty=true
+  const canvasRev5 = makeCanvas({
+    id: 'c1',
+    revision: '5',
+    nodes: [
+      makeNode({
+        id: 'n1',
+        prompt: {
+          draft_id: 'd1',
+          draft_revision: '1',
+          action_key: 'gateway.generation',
+          model_key: '',
+          text: '啊a a a ',
+          parameters: {},
+          references: [],
+        },
+      }),
+    ],
+  })
+  await q.pruneOutbox(canvasRev5)
+  assert.equal(q.getConfirmedPrompt(key), undefined, '快照覆盖后自动释放确认桥')
+  const afterGetRev5 = evaluatePromptDraft(
+    canvasRev5.nodes[0]!,
+    q.value.drafts[key]?.prompt,
+    allowed,
+    { confirmed: q.getConfirmedPrompt(key), inFlightSave: q.hasPendingPromptSave(key) },
+  )
+  assert.equal(afterGetRev5.displayText, '啊a a a 啊啊')
+  assert.equal(afterGetRev5.conflict, false)
+  assert.equal(afterGetRev5.dirty, true)
+
+  // 3) 发送 AB 期间继续打成 ABC，且自身 SSE 先触发 GET 把快照刷到 rev 2（HTTP 回执还未返回）
+  const secondStarted = new Promise<void>((resolve) => {
+    startedSend = resolve
+  })
+  const secondSave = q.enqueue('/canvases/c1/commands', promptAB, key, undefined, makeDraft(promptAB))
+  await secondStarted
+  const promptABC: Prompt = { ...promptAB, text: '啊a a a 啊啊aaa' }
+  await q.updateDraft(key, makeDraft(promptABC))
+
+  const sseNodeRev2 = makeNode({
+    id: 'n1',
+    prompt: {
+      draft_id: 'd1',
+      draft_revision: '2',
+      action_key: 'gateway.generation',
+      model_key: '',
+      text: '啊a a a 啊啊',
+      parameters: {},
+      references: [],
+    },
+  })
+  // SSE 抢跑导致快照已是 rev 2，而本地草稿基线仍是 rev 1，但在途期绝不误报冲突
+  const sseRaceEval = evaluatePromptDraft(sseNodeRev2, q.value.drafts[key]?.prompt, allowed, {
+    confirmed: q.getConfirmedPrompt(key),
+    inFlightSave: q.hasPendingPromptSave(key),
+  })
+  assert.equal(sseRaceEval.conflict, false)
+  assert.equal(sseRaceEval.displayText, '啊a a a 啊啊aaa')
+
+  // HTTP 200 返回后，即便快照仍是旧 rev 1，也与确认桥 rev 2 对齐、零红框
+  releaseSend()
+  await secondSave
+  assert.equal(q.value.drafts[key]?.prompt?.expected_draft_revision, '2')
+  const ackBeforeGetEval = evaluatePromptDraft(
+    canvasRev5.nodes[0]!,
+    q.value.drafts[key]?.prompt,
+    allowed,
+    { confirmed: q.getConfirmedPrompt(key), inFlightSave: q.hasPendingPromptSave(key) },
+  )
+  assert.equal(ackBeforeGetEval.conflict, false)
+  assert.equal(ackBeforeGetEval.dirty, true)
+  assert.equal(ackBeforeGetEval.displayText, '啊a a a 啊啊aaa')
+  // 手动“更新基线”读取的也是有效基线 '2'，绝不会倒退回旧快照 '1'
+  assert.equal(
+    effectiveNodePrompt(canvasRev5.nodes[0]!, q.getConfirmedPrompt(key))?.draft_revision,
+    '2',
+  )
+  await q.close()
+})
+
+test('P1 · 真实远端 409 冲突在请求落地后准确提示红框，且 reconcileUnknown 200 同步写入确认桥', async () => {
+  const storage = memoryStorage()
+  let mode: 'conflict' | 'unknown' = 'conflict'
+  const q = new SaveQueue(
+    storage,
+    {
+      send: async () => {
+        if (mode === 'conflict') throw httpError(409, 'creative_revision_conflict')
+        throw new Error('network dropped')
+      },
+      lookup: async () => ({
+        draft_id: 'd1',
+        draft_revision: '3',
+        change: { result_revision: '9' },
+      }),
+    },
+    () => {},
+    { draftPersistDelayMs: 0 },
+  )
+
+  const key = 'prompt:c1:n1'
+  const p1 = makePrompt('n1', 'mine', '1')
+  await q.updateDraft(key, makeDraft(p1))
+  await q.enqueue('/canvases/c1/commands', p1, key, undefined, makeDraft(p1))
+  assert.equal(q.value.job?.state, 'rejected')
+  assert.equal(q.hasPendingPromptSave(key), false)
+
+  const remoteNode = makeNode({
+    id: 'n1',
+    prompt: {
+      draft_id: 'd1',
+      draft_revision: '2',
+      action_key: 'gateway.generation',
+      model_key: '',
+      text: 'remote',
+      parameters: {},
+      references: [],
+    },
+  })
+  const conflictEval = evaluatePromptDraft(remoteNode, q.value.drafts[key]?.prompt, new Set(), {
+    confirmed: q.getConfirmedPrompt(key),
+    inFlightSave: q.hasPendingPromptSave(key),
+  })
+  assert.equal(conflictEval.conflict, true)
+  await q.dismissRejected()
+
+  // 断网 unknown 后通过 reconcileUnknown 200 恢复，确认桥原子落位
+  mode = 'unknown'
+  const p2 = makePrompt('n1', 'recovered', '2')
+  await q.updateDraft(key, makeDraft(p2))
+  await q.enqueue('/canvases/c1/commands', p2, key, undefined, makeDraft(p2))
+  assert.equal(q.value.job?.state, 'unknown')
+  const outcome = await q.reconcileUnknown((job) => jobCanvasID(job) !== null)
+  assert.equal(outcome.outcome, 'completed')
+  assert.equal(q.getConfirmedPrompt(key)?.draftRevision, '3')
+  assert.equal(q.getConfirmedPrompt(key)?.prompt.text, 'recovered')
+  await q.close()
+})
+
+test('P1 · 20 次连续按键合并落盘、不破坏 outbox 引用、回执落盘期无 busy=true/job=null 盲区且无 confirmations 泄漏', async () => {
+  let saved = emptyJournal()
+  let saveCalls = 0
+  let blockCompleteSave = false
+  let releaseCompleteSave: (() => void) | null = null
+  let completeSavePaused!: () => void
+  const completePausedPromise = new Promise<void>((resolve) => {
+    completeSavePaused = resolve
+  })
+  const storage = {
+    load: async () => structuredClone(saved),
+    save: async (v: Journal) => {
+      saveCalls++
+      if (blockCompleteSave && v.job === null) {
+        completeSavePaused()
+        await new Promise<void>((resolve) => {
+          releaseCompleteSave = resolve
+        })
+      }
+      saved = structuredClone(v)
+    },
+  }
+  const q = new SaveQueue(
+    storage,
+    {
+      send: async (job) => {
+        assert.equal(saved.job?.state, 'unknown', '发送前必先持久写入 unknown')
+        const parsed = JSON.parse(job.body) as { payload: { type: string } }
+        if (parsed.payload.type === 'save_prompt') {
+          return {
+            draft_id: 'd1',
+            draft_revision: '1',
+            change: { result_revision: '5' },
+          }
+        }
+        return {
+          change_id: 'ch_1',
+          result_revision: '6',
+          result_topology_revision: '1',
+          object_results: [],
+          created_ids: [],
+          omitted_reference_ids: [],
+        }
+      },
+      lookup: async () => {
+        throw httpError(404)
+      },
+    },
+    () => {},
+    { draftPersistDelayMs: 120 },
+  )
+
+  // 先放一个 outbox 数组用于验证打字不换掉 outbox 引用
+  await q.update({ ...q.value, outbox: [] })
+  const outboxBeforeTyping = q.value.outbox
+  saveCalls = 0
+
+  const key = 'prompt:c1:n1'
+  let lastPrompt = makePrompt('n1', '', null)
+  for (let i = 1; i <= 20; i++) {
+    lastPrompt = makePrompt('n1', '啊'.repeat(i), null)
+    void q.updateDraft(key, makeDraft(lastPrompt))
+    assert.equal(
+      q.value.outbox,
+      outboxBeforeTyping,
+      '普通打字绝不重建 outbox 引用',
+    )
+  }
+  assert.equal(saveCalls, 0, '节流窗内 20 次按键不触发 20 次同步/串行存储')
+
+  // 挂起回执收尾的最后一次落盘，验证 busy=true 时 activeOperation 依然准确标识本节点保存且不进入空闲阻塞态
+  blockCompleteSave = true
+  const savePromise = q.enqueue('/canvases/c1/commands', lastPrompt, key, undefined, makeDraft(lastPrompt))
+  await completePausedPromise
+  assert.equal(q.busy, true)
+  assert.equal(q.value.job, null)
+  assert.equal(q.activeOperation?.isSavePrompt, true)
+  assert.equal(q.activeOperation?.draftKey, key)
+  assert.equal(q.hasPendingPromptSave(key), true)
+  // 输入许可判定只看 idleBlockedJob = !!job && !busy，因此全程为 false
+  assert.equal(!!q.value.job && !q.busy, false)
+
+  releaseCompleteSave!()
+  await savePromise
+  blockCompleteSave = false
+  assert.ok(saveCalls <= 3, `20 次按键 + 1 次保存应合并为 <=3 次落盘，实际 ${saveCalls}`)
+
+  // 验证 50 次快速布局合并不会在 confirmations 留下泄漏条目
+  const c = makeCanvas({ id: 'c1', revision: '5' })
+  const movePromises: Promise<Receipt>[] = []
+  for (let i = 1; i <= 50; i++) {
+    const staged = q.stageIntent('c1', {
+      kind: 'actions',
+      actions: [{ type: 'move_node', node_id: 'n1', x: i * 10, y: 0 }],
+    })
+    movePromises.push(staged.done)
+  }
+  assert.equal(q.outbox.length, 1, '50 次布局应合并为 1 条尾意图')
+  await q.sendNextIntent('c1', c)
+  const receipts = await Promise.all(movePromises)
+  assert.equal(receipts.length, 50)
+  const internalConfirmations = (
+    q as unknown as { confirmations: Map<string, unknown> }
+  ).confirmations
+  assert.equal(internalConfirmations.size, 0, '合并后的子意图不得在 confirmations 中泄漏')
+
+  // 验证 saveStatus 能准确反映未保存提示词草稿与冲突态（不误亮 saved）
+  assert.equal(
+    saveStatus({
+      canvasID: 'c1',
+      outbox: [],
+      job: null,
+      busy: false,
+      online: true,
+      comparing: false,
+      confirmedOnce: true,
+      hasPendingDrafts: true,
+    }),
+    'saving',
+  )
+  assert.equal(
+    saveStatus({
+      canvasID: 'c1',
+      outbox: [],
+      job: null,
+      busy: false,
+      online: true,
+      comparing: false,
+      confirmedOnce: true,
+      hasDraftConflict: true,
+    }),
+    'conflict',
+  )
+  assert.equal(
+    saveStatus({
+      canvasID: 'c1',
+      outbox: [],
+      job: null,
+      busy: false,
+      online: false,
+      comparing: false,
+      confirmedOnce: true,
+      hasPendingDrafts: true,
+    }),
+    'offline',
+  )
+  await q.close()
 })

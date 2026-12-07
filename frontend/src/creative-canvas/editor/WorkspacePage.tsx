@@ -69,7 +69,9 @@ import {
 import {
   revisionFromResult,
   type CanvasRefreshOptions,
+  type CanvasRefreshResult,
 } from './snapshotRefresh.ts'
+import { graphReadSet } from './graph.ts'
 import type {
   EditOutcome,
   ImageEditApplyResult,
@@ -135,8 +137,18 @@ import CharacterNodeViewer from './CharacterNodeViewer.tsx'
 import { characterOf } from '../assets/character.ts'
 import { ViewerImageCache } from '../viewer/imageCache.ts'
 import { getAuthSnapshot, subscribeAuth } from '../../auth/session.ts'
-import { promptFromNode, supportsPromptPanel } from './generation.ts'
-import { mentionToken } from './promptReferences.ts'
+import {
+  effectiveNodePrompt,
+  evaluatePromptDraft,
+  promptFromNode,
+  supportsPromptPanel,
+  type Prompt,
+} from './generation.ts'
+import {
+  connectedReferences,
+  mentionToken,
+  promptReferences,
+} from './promptReferences.ts'
 import { downloadMedia } from './MediaView.tsx'
 import {
   isMediaKind,
@@ -416,16 +428,28 @@ function Workspace({ account }: { account: string }) {
       view.nodes.filter((n) => !confirmed.has(n.id)).map((n) => n.id),
     )
   }, [view, canvas])
-  // 空媒体节点的比例标签跟随面板里尚未保存的选择（V6-021 AC-03）。
+  // 空媒体节点的比例标签跟随面板里尚未保存的选择（V6-021 AC-03）；
+  // 值未变时复用旧引用，避免普通提示词打字每键唤醒 CanvasView 遍历全图节点。
+  const prevDraftRatiosRef = useRef<Record<string, string>>({})
   const draftRatios = useMemo(() => {
     const prefix = `prompt:${view?.id ?? ''}:`
-    const out: Record<string, string> = {}
+    const next: Record<string, string> = {}
     for (const [key, draft] of Object.entries(queue?.value.drafts ?? {})) {
       const ratio = draft.prompt?.parameters.aspect_ratio
       if (key.startsWith(prefix) && typeof ratio === 'string')
-        out[key.slice(prefix.length)] = ratio
+        next[key.slice(prefix.length)] = ratio
     }
-    return out
+    const prev = prevDraftRatiosRef.current
+    const prevKeys = Object.keys(prev)
+    const nextKeys = Object.keys(next)
+    if (
+      prevKeys.length === nextKeys.length &&
+      nextKeys.every((k) => prev[k] === next[k])
+    ) {
+      return prev
+    }
+    prevDraftRatiosRef.current = next
+    return next
   }, [queue?.value.drafts, view?.id])
   useEffect(() => {
     if (!view) return
@@ -513,10 +537,24 @@ function Workspace({ account }: { account: string }) {
   const refresh = useCallback(() => {
     setTick((v) => v + 1)
   }, [])
-  const refreshCanvasDirect = useCallback(
-    (options?: CanvasRefreshOptions) => refreshCanvas.current(options),
+  const refreshForCanvas = useCallback(
+    (originCanvasID: string, options?: CanvasRefreshOptions) => {
+      if (latestCanvasIDRef.current !== originCanvasID) {
+        return Promise.resolve<CanvasRefreshResult>({ status: 'aborted' })
+      }
+      return refreshCanvas.current(options)
+    },
     [refreshCanvas],
   )
+  const refreshActivePanelCanvas = useCallback(
+    (options?: CanvasRefreshOptions) => refreshForCanvas(canvasID, options),
+    [canvasID, refreshForCanvas],
+  )
+  const handlePromptSaved = useCallback((originCanvasID: string) => {
+    if (latestCanvasIDRef.current === originCanvasID) {
+      setConfirmedCanvas(originCanvasID)
+    }
+  }, [])
   const handleRefreshCanvas = useCallback(async () => {
     const res = await refreshCanvas.current({ mode: 'explicit' })
     return res.status === 'synced' || res.status === 'stale' ? res.canvas : null
@@ -549,11 +587,26 @@ function Workspace({ account }: { account: string }) {
       let curCanvas = latestCanvasRef.current
       if (!curCanvas || curCanvas.id !== targetCanvasID) return false
 
-      const hasActiveImageApply = () =>
-        pendingImageApplyRef.current?.canvasID === targetCanvasID
+      const hasInFlightImageApply = () =>
+        pendingImageApplyRef.current?.canvasID === targetCanvasID &&
+        pendingImageApplyRef.current.inFlight
+      const unabsorbedImageApplyRev = () => {
+        const pending = pendingImageApplyRef.current
+        if (
+          !pending ||
+          pending.inFlight ||
+          pending.canvasID !== targetCanvasID ||
+          !pending.minRevision
+        )
+          return null
+        return BigInt(curCanvas!.revision) < BigInt(pending.minRevision)
+          ? pending.minRevision
+          : null
+      }
       const hasPendingWork = () =>
         q.busy ||
-        hasActiveImageApply() ||
+        hasInFlightImageApply() ||
+        unabsorbedImageApplyRev() !== null ||
         q.outbox.some(
           (i) => i.canvasID === targetCanvasID && i.state !== 'confirmed',
         ) ||
@@ -568,11 +621,11 @@ function Workspace({ account }: { account: string }) {
           return false
         if (!latestOnlineRef.current) return false
         let waitedImageApply = false
-        while (q.busy || hasActiveImageApply()) {
+        while (q.busy || hasInFlightImageApply()) {
           if (signal.aborted || latestCanvasIDRef.current !== targetCanvasID)
             return false
           if (!latestOnlineRef.current) return false
-          if (hasActiveImageApply()) waitedImageApply = true
+          if (hasInFlightImageApply()) waitedImageApply = true
           if (++waitTicks > 200) return false
           await sleepStep(30)
         }
@@ -582,6 +635,22 @@ function Workspace({ account }: { account: string }) {
         if (!latestCanvas || latestCanvas.id !== targetCanvasID) return false
         if (BigInt(latestCanvas.revision) > BigInt(curCanvas.revision)) {
           curCanvas = latestCanvas
+        }
+
+        const pendingImageRev = unabsorbedImageApplyRev()
+        if (pendingImageRev !== null) {
+          drained = true
+          const res = await refreshCanvas.current({
+            mode: 'explicit',
+            minRevision: pendingImageRev,
+          })
+          if (res.status !== 'synced') return false
+          curCanvas = res.canvas
+          if (pendingImageApplyRef.current?.canvasID === targetCanvasID) {
+            updatePendingImageApply(null)
+            setImageSyncNotice('')
+          }
+          continue
         }
 
         const unabsorbed = unabsorbedRevision(curCanvas, q.outbox)
@@ -652,7 +721,7 @@ function Workspace({ account }: { account: string }) {
       }
       return true
     },
-    [refreshCanvas],
+    [refreshCanvas, updatePendingImageApply],
   )
   const handleImageApplyStarted = useCallback(
     (targetCanvasID: string) => {
@@ -691,10 +760,14 @@ function Workspace({ account }: { account: string }) {
         minRevision,
       })
       if (pendingImageApplyRef.current?.token !== token) return
-      updatePendingImageApply(null)
       if (res.status === 'synced') {
+        updatePendingImageApply(null)
         setImageSyncNotice('')
       } else {
+        // 若已知目标水位却仅返回 stale/error，保留待吸收门禁直至快照追上，防止同节点后续写带旧 data_revision 撞 409。
+        if (!minRevision) {
+          updatePendingImageApply(null)
+        }
         setImageSyncNotice('已采用，视图待同步')
       }
     },
@@ -835,24 +908,42 @@ function Workspace({ account }: { account: string }) {
       setImageSyncNotice('')
     }
   }, [canvas, canvasID, pendingImageApply, updatePendingImageApply])
-  // 工作区集中观察活跃画布的未吸收已确认非投影意图，主动补读并在收敛后推进裁剪与下一轮发送。
+  // 工作区集中观察活跃画布的未吸收已确认非投影意图，主动补读并在收敛后推进裁剪与下一轮发送；
+  // 遇到 stale / error 时按有界退避重试，避免偶发读滞后或抖动永久冻住队列。
   useEffect(() => {
     if (!canvasID || !online || unabsorbedOutboxRev === null) return
     let active = true
-    void refreshCanvas
-      .current({ mode: 'explicit', minRevision: unabsorbedOutboxRev })
-      .then((res) => {
-        if (!active) return
-        if (res.status === 'synced' && queue) {
-          void queue
-            .pruneOutbox(res.canvas)
-            .catch((e: unknown) => setLocalError(errorMessage(e)))
-        }
-      })
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    const retryDelays = [1000, 2000, 4000]
+    let attempt = 0
+    const pull = () => {
+      void refreshCanvas
+        .current({ mode: 'explicit', minRevision: unabsorbedOutboxRev })
+        .then((res) => {
+          if (!active) return
+          if (res.status === 'synced' && queue) {
+            void queue
+              .pruneOutbox(res.canvas)
+              .catch((e: unknown) => setLocalError(errorMessage(e)))
+            return
+          }
+          if (
+            (res.status === 'stale' || res.status === 'error') &&
+            attempt < retryDelays.length
+          ) {
+            const delay = retryDelays[attempt++]!
+            retryTimer = setTimeout(() => {
+              if (active) pull()
+            }, delay)
+          }
+        })
+    }
+    pull()
     return () => {
       active = false
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
     }
-  }, [canvasID, online, unabsorbedOutboxRev, queue, refreshCanvas])
+  }, [canvasID, online, unabsorbedOutboxRev, queue, refreshCanvas, tick])
   // 启动或恢复在线时，仅对画布作用域的 unknown 任务执行单槽互斥只读自查（绝不误吞首页 /projects 回执）。
   const reconciledUnknownOp = useRef<string | null>(null)
   useEffect(() => {
@@ -882,40 +973,68 @@ function Workspace({ account }: { account: string }) {
   }, [queue, online, unknownJobOp, refreshCanvas])
   // Queued canvas edits leave in order, after a short pause so a burst of
   // moves or a delete-then-undo settles locally before anything is sent.
+  // 按队头意图 ID 与首次可发时间稳定调度：普通打字与无关快照绝不推迟已有队头，
+  // 布局连点保留 250ms 合并窗并封顶 600ms，杜绝饥饿。
+  const headPendingIntent = useMemo(
+    () =>
+      outbox.find((i) => i.canvasID === canvasID && i.state !== 'confirmed') ??
+      null,
+    [outbox, canvasID],
+  )
+  const headPendingID = headPendingIntent?.id ?? ''
+  const headPendingLayoutSig =
+    headPendingIntent && isLayoutOnlyIntent(headPendingIntent)
+      ? JSON.stringify(headPendingIntent.actions ?? [])
+      : ''
+  const queueBusy = !!queue?.busy
+  const hasQueueJob = !!queue?.value.job
+  const headScheduleRef = useRef<{
+    key: string
+    firstEligibleAt: number
+  } | null>(null)
   useEffect(() => {
     if (
       !queue ||
-      !canvas ||
-      canvas.id !== canvasID ||
+      !canvasID ||
+      !headPendingID ||
       !canEditLocal ||
       !online ||
       storageError ||
       localError ||
-      queue.busy ||
-      queue.value.job ||
+      queueBusy ||
+      hasQueueJob ||
       loading ||
-      hasUnabsorbedState ||
-      // A 'sent' intent whose request never reached the journal is resent.
-      !outbox.some((i) => i.canvasID === canvasID && i.state !== 'confirmed')
-    )
+      hasUnabsorbedState
+    ) {
+      if (!headPendingID) headScheduleRef.current = null
       return
+    }
+    const scheduleKey = `${canvasID}:${headPendingID}`
+    const now = Date.now()
+    if (headScheduleRef.current?.key !== scheduleKey) {
+      headScheduleRef.current = { key: scheduleKey, firstEligibleAt: now }
+    }
+    const elapsed = now - headScheduleRef.current.firstEligibleAt
+    const delay = Math.max(0, Math.min(250, 600 - elapsed))
     const timer = window.setTimeout(() => {
+      const liveCanvas = latestCanvasRef.current
+      if (!liveCanvas || liveCanvas.id !== canvasID) return
       void queue
-        .sendNextIntent(canvasID, canvas)
+        .sendNextIntent(canvasID, liveCanvas)
         .catch((e: unknown) => setLocalError(errorMessage(e)))
-    }, 250)
+    }, delay)
     return () => window.clearTimeout(timer)
   }, [
     queue,
-    queue?.value,
-    queue?.busy,
-    canvas,
-    outbox,
     canvasID,
+    headPendingID,
+    headPendingLayoutSig,
     canEditLocal,
     online,
     storageError,
     localError,
+    queueBusy,
+    hasQueueJob,
     loading,
     hasUnabsorbedState,
   ])
@@ -963,10 +1082,7 @@ function Workspace({ account }: { account: string }) {
     if (!queue) return
     setLocalError('')
     void queue
-      .update({
-        ...queue.value,
-        drafts: { ...queue.value.drafts, [key]: value },
-      })
+      .updateDraft(key, value)
       .catch((e: unknown) => setLocalError(errorMessage(e)))
   }
   // stage queues one canvas edit: painted at once, sent in the background.
@@ -1508,29 +1624,28 @@ function Workspace({ account }: { account: string }) {
         if (!latestTarget) return
         // 即使选材期间关闭输入框或同画布切选他节点，引用仍按原目标最新草稿基线写入。
         const key = `prompt:${originCanvasID}:${targetID}`
+        const latestSaved = effectiveNodePrompt(
+          latestTarget,
+          originQueue.getConfirmedPrompt(key),
+        )
         const base =
           originQueue.value.drafts[key]?.prompt ??
-          promptFromNode(currentView, latestTarget)
+          promptFromNode(currentView, { ...latestTarget, prompt: latestSaved })
         const missing = ids.filter(
           (id) => !base.text.includes(mentionToken(id)),
         )
         const next = {
           ...base,
+          read_set: [],
           text: [base.text.trimEnd(), ...missing.map(mentionToken)]
             .filter(Boolean)
             .join(' '),
         }
-        await originQueue.update({
-          ...originQueue.value,
-          drafts: {
-            ...originQueue.value.drafts,
-            [key]: {
-              kind: 'text',
-              title: next.model_key,
-              value: next.text,
-              prompt: next,
-            },
-          },
+        await originQueue.updateDraft(key, {
+          kind: 'text',
+          title: next.model_key,
+          value: next.text,
+          prompt: next,
         })
         if (latestCanvasIDRef.current === originCanvasID) {
           setReferenceRequest({ seq: ++referenceSeq.current, targetID, ids })
@@ -1656,14 +1771,17 @@ function Workspace({ account }: { account: string }) {
     pendingPrefill.current = null
     const key = `prompt:${canvasID}:${n.id}`
     if (queue.value.drafts[key]) return
-    const prompt = { ...promptFromNode(view, n), text: p.text }
+    const latestSaved = effectiveNodePrompt(n, queue.getConfirmedPrompt(key))
+    const prompt = {
+      ...promptFromNode(view, { ...n, prompt: latestSaved }),
+      text: p.text,
+    }
     void queue
-      .update({
-        ...queue.value,
-        drafts: {
-          ...queue.value.drafts,
-          [key]: { kind: 'text', title: prompt.model_key, value: prompt.text, prompt },
-        },
+      .updateDraft(key, {
+        kind: 'text',
+        title: prompt.model_key,
+        value: prompt.text,
+        prompt,
       })
       .catch((e: unknown) => setLocalError(errorMessage(e)))
   })
@@ -1791,26 +1909,9 @@ function Workspace({ account }: { account: string }) {
   const pendingCanvasIntents = activeCanvasOutbox.filter(
     (i) => i.state !== 'confirmed',
   )
-  const hasNonLayoutPending = pendingCanvasIntents.some(
-    (i) => !isLayoutOnlyIntent(i),
-  )
-  const hasOnlyLayoutPending =
-    pendingCanvasIntents.length > 0 && !hasNonLayoutPending
-  const inFlightLayoutJob =
-    !!queue?.busy &&
-    !!job &&
-    job.state !== 'rejected' &&
-    !!job.intent &&
-    activeCanvasOutbox.some(
-      (i) => i.id === job.intent && isLayoutOnlyIntent(i),
-    )
-  const inFlightPromptSave =
-    !!queue?.busy &&
-    !!job &&
-    job.state !== 'rejected' &&
-    !job.intent &&
-    !!job.draftKey &&
-    job.draftKey.startsWith(`prompt:${canvasID}:`)
+  const idleBlockedJob = !!job && !queue?.busy
+  // 输入许可与发送槽解耦：在线可编辑时允许在后台保存、落盘与快照追赶期间继续输入，
+  // 仅在只读、离线、错误、加载或存在待人工处理阻塞任务时锁定输入。
   const panelBaseDisabled =
     !editable ||
     !online ||
@@ -1818,17 +1919,190 @@ function Workspace({ account }: { account: string }) {
     !!storageError ||
     !!localError ||
     loading ||
-    (!!job && !inFlightLayoutJob && !inFlightPromptSave) ||
-    (!!queue.busy && !inFlightLayoutJob && !inFlightPromptSave) ||
-    hasNonLayoutPending ||
-    hasUnabsorbedState
+    idleBlockedJob
   const panelAuthorityDisabled =
     panelBaseDisabled ||
-    hasOnlyLayoutPending ||
-    inFlightLayoutJob ||
-    inFlightPromptSave ||
+    pendingCanvasIntents.length > 0 ||
+    hasUnabsorbedState ||
     !!queue?.busy ||
     !!job
+  const activePanelNodeID =
+    node &&
+    queue &&
+    !inlineEditing &&
+    selection.length <= 1 &&
+    supportsPromptPanel(node)
+      ? node.id
+      : null
+  // 汇总当前画布所有提示词草稿状态：
+  // 1) 让顶部状态栏准确感知未发草稿与冲突（不再误亮「已保存」）；
+  // 2) 为已切走卸载面板的节点在队列空闲后自动续存，杜绝孤立草稿。
+  const queueDrafts = queue?.value.drafts
+  const promptDraftSummary = useMemo(() => {
+    const empty = {
+      hasPendingDrafts: false,
+      hasDraftConflict: false,
+      detachedToClean: [] as string[],
+      detachedToFlush: [] as Array<{
+        key: string
+        prompt: Prompt
+        signature: string
+      }>,
+    }
+    if (!queue || !queueDrafts || !view || view.id !== canvasID) return empty
+    const prefix = `prompt:${canvasID}:`
+    const nodesByID = new Map(view.nodes.map((n) => [n.id, n]))
+    let hasPendingDrafts = false
+    let hasDraftConflict = false
+    const detachedToClean: string[] = []
+    const detachedToFlush: Array<{
+      key: string
+      prompt: Prompt
+      signature: string
+    }> = []
+    for (const [draftKey, draft] of Object.entries(queueDrafts)) {
+      if (!draftKey.startsWith(prefix) || !draft.prompt) continue
+      const nodeID = draftKey.slice(prefix.length)
+      const targetNode = nodesByID.get(nodeID)
+      if (!targetNode) continue
+      void queueBusy
+      const inFlight = queue.hasPendingPromptSave(draftKey)
+      const confirmed = queue.getConfirmedPrompt(draftKey)
+      const refs = connectedReferences(
+        promptReferences(view, targetNode, draft.prompt, assets),
+      )
+      const allowed = new Set(
+        refs.flatMap((r) => (r.sourceID ? [r.sourceID] : [])),
+      )
+      const evaluation = evaluatePromptDraft(targetNode, draft.prompt, allowed, {
+        confirmed,
+        inFlightSave: inFlight,
+      })
+      if (evaluation.conflict) {
+        hasDraftConflict = true
+        continue
+      }
+      if (evaluation.dirty || inFlight) {
+        hasPendingDrafts = true
+      }
+      if (nodeID !== activePanelNodeID && !inFlight) {
+        if (evaluation.equivalentToSaved) {
+          detachedToClean.push(draftKey)
+        } else if (evaluation.dirty) {
+          const toSend: Prompt = {
+            ...draft.prompt,
+            text: evaluation.displayText,
+            read_set: [],
+          }
+          const signature = JSON.stringify([
+            toSend.expected_draft_revision,
+            toSend.text,
+            toSend.model_key,
+            toSend.parameters,
+            toSend.references,
+          ])
+          detachedToFlush.push({ key: draftKey, prompt: toSend, signature })
+        }
+      }
+    }
+    return {
+      hasPendingDrafts,
+      hasDraftConflict,
+      detachedToClean,
+      detachedToFlush,
+    }
+  }, [queue, queueDrafts, queueBusy, view, canvasID, assets, activePanelNodeID])
+  const failedDetachedPromptSigs = useRef(new Map<string, string>())
+  const detachedFlushInFlight = useRef(false)
+  const [detachedFlushTick, setDetachedFlushTick] = useState(0)
+  useEffect(() => {
+    failedDetachedPromptSigs.current.clear()
+  }, [canvasID])
+  useEffect(() => {
+    if (!queue || !canvasID) return
+    for (const key of promptDraftSummary.detachedToClean) {
+      if (!queue.hasPendingPromptSave(key)) {
+        void queue.updateDraft(key, undefined).catch(() => {})
+      }
+    }
+  }, [queue, canvasID, promptDraftSummary.detachedToClean])
+  useEffect(() => {
+    if (
+      !queue ||
+      !canvas ||
+      canvas.id !== canvasID ||
+      !editable ||
+      !online ||
+      storageError ||
+      localError ||
+      loading ||
+      queue.busy ||
+      queue.value.job ||
+      hasUnabsorbedState ||
+      pendingCanvasIntents.length > 0 ||
+      detachedFlushInFlight.current
+    )
+      return
+    const next = promptDraftSummary.detachedToFlush.find(
+      (item) => failedDetachedPromptSigs.current.get(item.key) !== item.signature,
+    )
+    if (!next) return
+    detachedFlushInFlight.current = true
+    const originCanvasID = canvasID
+    const originCanvas = latestCanvasRef.current ?? canvas
+    const wirePayload: Prompt = {
+      ...next.prompt,
+      expected_topology_revision: originCanvas.topology_revision,
+      read_set: graphReadSet(originCanvas),
+    }
+    const draftSnapshot: Draft = {
+      kind: 'text',
+      title: next.prompt.model_key,
+      value: next.prompt.text,
+      prompt: next.prompt,
+    }
+    void queue
+      .enqueue(
+        `/canvases/${encodeURIComponent(originCanvasID)}/commands`,
+        wirePayload,
+        next.key,
+        undefined,
+        draftSnapshot,
+      )
+      .then((result) => {
+        failedDetachedPromptSigs.current.delete(next.key)
+        handlePromptSaved(originCanvasID)
+        const minRevision = revisionFromResult(result)
+        void refreshForCanvas(originCanvasID, {
+          mode: 'background',
+          minRevision,
+        })
+      })
+      .catch(() => {
+        failedDetachedPromptSigs.current.set(next.key, next.signature)
+      })
+      .finally(() => {
+        detachedFlushInFlight.current = false
+        setDetachedFlushTick((n) => n + 1)
+      })
+  }, [
+    queue,
+    canvas,
+    canvasID,
+    editable,
+    online,
+    storageError,
+    localError,
+    loading,
+    queueBusy,
+    hasQueueJob,
+    hasUnabsorbedState,
+    pendingCanvasIntents.length,
+    promptDraftSummary.detachedToFlush,
+    detachedFlushTick,
+    handlePromptSaved,
+    refreshForCanvas,
+  ])
   const status = canvasID
     ? saveStatus({
         canvasID,
@@ -1838,6 +2112,8 @@ function Workspace({ account }: { account: string }) {
         online,
         comparing: !!compare,
         confirmedOnce: confirmedCanvas === canvasID,
+        hasPendingDrafts: promptDraftSummary.hasPendingDrafts,
+        hasDraftConflict: promptDraftSummary.hasDraftConflict,
       })
     : 'idle'
   const showNotice = !!(
@@ -2057,8 +2333,21 @@ function Workspace({ account }: { account: string }) {
                 type="button"
                 className="btn"
                 onClick={() => {
-                  setImageSyncNotice('')
-                  refresh()
+                  const pending = pendingImageApplyRef.current
+                  if (pending?.canvasID === canvasID && pending.minRevision) {
+                    void refreshForCanvas(canvasID, {
+                      mode: 'explicit',
+                      minRevision: pending.minRevision,
+                    }).then((res) => {
+                      if (res.status === 'synced') {
+                        updatePendingImageApply(null)
+                        setImageSyncNotice('')
+                      }
+                    })
+                  } else {
+                    setImageSyncNotice('')
+                    refresh()
+                  }
                 }}
               >
                 重新同步
@@ -2184,8 +2473,8 @@ function Workspace({ account }: { account: string }) {
                   }}
                 >
                   {job.draftKey
-                    ? '查看原因并关闭（保留本地草稿）'
-                    : '查看原因并关闭'}
+                    ? '关闭被拒绝的请求，保留草稿'
+                    : '放弃被拒绝的请求'}
                 </button>
               ) : (
                 job.path !== '/projects' && (
@@ -2484,8 +2773,8 @@ function Workspace({ account }: { account: string }) {
                       leftInset={libraryOpen ? libraryWidth + 80 : 64}
                       disabled={panelBaseDisabled}
                       actionDisabled={panelAuthorityDisabled}
-                      refresh={refreshCanvasDirect}
-                      onPromptSaved={() => setConfirmedCanvas(canvasID)}
+                      refresh={refreshActivePanelCanvas}
+                      onPromptSaved={handlePromptSaved}
                       onPickReferences={() =>
                         openLibraryTask({
                           kind: 'pick',

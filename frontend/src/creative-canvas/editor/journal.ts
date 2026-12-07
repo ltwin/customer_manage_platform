@@ -40,21 +40,51 @@ export const emptyJournal = (): Journal => ({
 export interface JournalStorage {
   load(): Promise<Journal>
   save(value: Journal): Promise<void>
+  close?(): void
 }
 export function journalStorage(key: string): JournalStorage {
-  async function database(): Promise<IDBDatabase> {
-    return new Promise((resolve, reject) => {
+  let dbPromise: Promise<IDBDatabase> | null = null
+  let closed = false
+
+  function database(): Promise<IDBDatabase> {
+    if (closed) {
+      return Promise.reject(new Error('本机草稿存储已关闭'))
+    }
+    if (dbPromise) return dbPromise
+    const pending = new Promise<IDBDatabase>((resolve, reject) => {
       const open = indexedDB.open('creative-canvas-journal', 1)
       open.onupgradeneeded = () => {
         open.result.createObjectStore('journals')
       }
-      open.onsuccess = () => resolve(open.result)
-      open.onerror = () =>
+      open.onsuccess = () => {
+        const db = open.result
+        if (closed) {
+          db.close()
+          reject(new Error('本机草稿存储已关闭'))
+          return
+        }
+        db.onversionchange = () => {
+          db.close()
+          if (dbPromise === pending) dbPromise = null
+        }
+        db.onclose = () => {
+          if (dbPromise === pending) dbPromise = null
+        }
+        resolve(db)
+      }
+      open.onerror = () => {
+        if (dbPromise === pending) dbPromise = null
         reject(new Error('无法打开本机草稿存储，请保留输入后重试'))
-      open.onblocked = () =>
+      }
+      open.onblocked = () => {
+        if (dbPromise === pending) dbPromise = null
         reject(new Error('草稿存储被其他窗口占用，请关闭旧窗口后重试'))
+      }
     })
+    dbPromise = pending
+    return pending
   }
+
   return {
     async load() {
       const db = await database()
@@ -62,7 +92,6 @@ export function journalStorage(key: string): JournalStorage {
         const tx = db.transaction('journals', 'readonly')
         const req = tx.objectStore('journals').get(key)
         tx.oncomplete = () => {
-          db.close()
           const value = req.result as Journal | undefined
           if (
             value &&
@@ -102,7 +131,6 @@ export function journalStorage(key: string): JournalStorage {
           resolve(value ?? emptyJournal())
         }
         tx.onabort = () => {
-          db.close()
           reject(new Error('本机草稿读取失败'))
         }
       })
@@ -111,16 +139,31 @@ export function journalStorage(key: string): JournalStorage {
       const db = await database()
       return new Promise<void>((resolve, reject) => {
         const tx = db.transaction('journals', 'readwrite')
-        tx.objectStore('journals').put(structuredClone(value), key)
+        tx.objectStore('journals').put(value, key)
         tx.oncomplete = () => {
-          db.close()
           resolve()
         }
         tx.onabort = () => {
-          db.close()
           reject(new Error('本机草稿保存失败；请保留输入并确认原操作结果'))
         }
       })
+    },
+    close() {
+      closed = true
+      const current = dbPromise
+      dbPromise = null
+      if (current) {
+        void current.then(
+          (db) => {
+            try {
+              db.close()
+            } catch {
+              // 忽略已关闭连接
+            }
+          },
+          () => {},
+        )
+      }
     },
   }
 }

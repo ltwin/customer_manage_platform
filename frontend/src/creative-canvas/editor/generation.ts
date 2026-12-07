@@ -1,6 +1,6 @@
 import type { components } from '../../api/schema'
 import type { Canvas, CanvasNode } from './api.ts'
-import { graphReadSet } from './graph.ts'
+import type { ConfirmedPrompt } from './queue.ts'
 import { nodeSizeLimits } from './outbox.ts'
 import { cleanMentions } from './promptReferences.ts'
 
@@ -77,19 +77,71 @@ export type PromptDraftEvaluation = {
   displayText: string
 }
 
+export type PromptEvaluationOptions = {
+  /** 与队列回执原子同步、尚未被快照吸收的本机确认结果。 */
+  confirmed?: ConfirmedPrompt | null
+  /** 当前节点是否有本机 save_prompt 正在排队或发送中。 */
+  inFlightSave?: boolean
+}
+
+/**
+ * 计算节点的有效已保存提示词基线：
+ * 若本机已收到更新的 save_prompt 确认回执且权威快照尚未追上，则以该确认结果作为有效基线，
+ * 避免快照到达前输入框回退旧文或将已推进的本地基线误判为冲突。
+ */
+export function effectiveNodePrompt(
+  node: Pick<CanvasNode, 'id' | 'prompt'>,
+  confirmed?: ConfirmedPrompt | null,
+): CanvasNode['prompt'] {
+  const snapshotPrompt = node.prompt ?? null
+  if (!confirmed) return snapshotPrompt
+  const snapshotRev = snapshotPrompt
+    ? BigInt(snapshotPrompt.draft_revision)
+    : null
+  const confirmedRev = BigInt(confirmed.draftRevision)
+  if (snapshotRev !== null && snapshotRev >= confirmedRev) {
+    return snapshotPrompt
+  }
+  return {
+    draft_id: snapshotPrompt?.draft_id ?? '',
+    draft_revision: confirmed.draftRevision,
+    action_key: confirmed.prompt.action_key,
+    model_key: confirmed.prompt.model_key,
+    text: confirmed.prompt.text,
+    parameters: confirmed.prompt.parameters,
+    references: confirmed.prompt.references.map((r, idx) => ({
+      id: `confirmed:${idx}`,
+      node_id: node.id,
+      slot: r.slot,
+      ordinal: r.ordinal,
+      role: r.role,
+      source_node_id: r.source_node_id ?? null,
+      content_revision_id: r.content_revision_id ?? null,
+      revision: confirmed.draftRevision,
+    })),
+  }
+}
+
 /**
  * 统一评估提示词草稿状态：
  * - 无显式 local 草稿时绝不因 cleanMentions 展示态判脏（杜绝浏览幽灵保存）；
  * - 若服务端原文含失效 @ 引用但无 local 草稿，仅标记 needsCleanupOnGenerate 供显式生成前清理；
- * - 有 local 草稿且未冲突、规范化后与服务端一致时标记 equivalentToSaved，供面板清理无差异草稿；
- * - expected_draft_revision 滞后于服务端时标记 conflict，绝不自动清理或静默发送。
+ * - 有本机 save_prompt 在途/排队中时：
+ *   1) 绝不把撤回至旧正文误判为 equivalentToSaved（删除回旧文是更新的编辑意图，必须保留）；
+ *   2) 绝不因自身 SSE 抢先推进快照而提前误报 conflict（等待本机操作回执判定）；
+ * - expected_draft_revision 与有效基线不一致（且非本机在途）时标记 conflict，绝不自动清理或静默发送。
  */
 export function evaluatePromptDraft(
-  node: Pick<CanvasNode, 'prompt'>,
+  node: Pick<CanvasNode, 'prompt'> & { id?: string },
   local: Prompt | undefined,
   allowed: ReadonlySet<string>,
+  options?: PromptEvaluationOptions,
 ): PromptDraftEvaluation {
-  const rawSavedText = node.prompt?.text ?? ''
+  const savedPrompt = effectiveNodePrompt(
+    { id: node.id ?? '', prompt: node.prompt },
+    options?.confirmed,
+  )
+  const rawSavedText = savedPrompt?.text ?? ''
   const savedClean = cleanMentions(rawSavedText, allowed)
   if (!local) {
     return {
@@ -100,13 +152,17 @@ export function evaluatePromptDraft(
       displayText: savedClean,
     }
   }
+  const inFlightSave = !!options?.inFlightSave
   const conflict =
-    local.expected_draft_revision !== (node.prompt?.draft_revision ?? null)
+    !inFlightSave &&
+    (local.expected_draft_revision ?? null) !==
+      (savedPrompt?.draft_revision ?? null)
   const localClean = cleanMentions(local.text, allowed)
   const same =
     !conflict &&
+    !inFlightSave &&
     !isPromptDraftDirty(
-      { prompt: node.prompt ? { ...node.prompt, text: savedClean } : null },
+      { prompt: savedPrompt ? { ...savedPrompt, text: savedClean } : null },
       { ...local, text: localClean },
     )
   return {
@@ -162,7 +218,8 @@ export function promptFromNode(canvas: Canvas, node: CanvasNode): Prompt {
     node_id: node.id,
     expected_draft_revision: node.prompt?.draft_revision ?? null,
     expected_topology_revision: canvas.topology_revision,
-    read_set: graphReadSet(canvas),
+    // 读集仅在发包时基于最新画布现算，避免每次按键把整张画布的节点/边/输入序列化进草稿。
+    read_set: [],
     action_key: 'gateway.generation',
     text: node.prompt?.text ?? '',
     model_key: node.prompt?.model_key ?? '',

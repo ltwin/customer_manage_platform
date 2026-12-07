@@ -44,12 +44,15 @@ export function useJournal(account: string): {
         account,
         signal: controller.signal,
         hasUnsavedData: async (acc, tabID) => {
+          const probe = journalStorage(journalKey(acc, tabID))
           try {
-            const journal = await journalStorage(journalKey(acc, tabID)).load()
+            const journal = await probe.load()
             return journalHasUnsavedData(journal)
           } catch {
             // 无法只读确认原键为空时按存在未保存数据保守处理，绝不静默丢弃原草稿入口。
             return true
+          } finally {
+            probe.close?.()
           }
         },
         onConflict: (conflict) => {
@@ -102,6 +105,15 @@ export function useJournal(account: string): {
       setQueue(q)
     }
 
+    const flushOnHide = () => {
+      if (document.hidden) void activeQueue?.flushPendingWrites().catch(() => {})
+    }
+    const flushOnPageHide = () => {
+      void activeQueue?.flushPendingWrites().catch(() => {})
+    }
+    document.addEventListener('visibilitychange', flushOnHide)
+    window.addEventListener('pagehide', flushOnPageHide)
+
     void initialize().catch((e: unknown) => {
       if (live && !controller.signal.aborted) {
         setLockConflict(null)
@@ -112,6 +124,8 @@ export function useJournal(account: string): {
     return () => {
       live = false
       controller.abort()
+      document.removeEventListener('visibilitychange', flushOnHide)
+      window.removeEventListener('pagehide', flushOnPageHide)
       if (lockHandle) {
         const h = lockHandle
         const q = activeQueue

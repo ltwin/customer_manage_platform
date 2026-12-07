@@ -68,6 +68,8 @@ export function saveStatus({
   online,
   comparing,
   confirmedOnce,
+  hasPendingDrafts = false,
+  hasDraftConflict = false,
 }: {
   canvasID: string
   outbox: Intent[]
@@ -79,6 +81,10 @@ export function saveStatus({
   comparing: boolean
   // 本会话至少有一次画布修改得到服务端确认。
   confirmedOnce: boolean
+  // 当前画布存在尚未同步到服务端的脏提示词草稿或在途保存。
+  hasPendingDrafts?: boolean
+  // 当前画布存在尚未人工处理的提示词基线冲突。
+  hasDraftConflict?: boolean
 }): SaveStatus {
   const waiting = outbox.some(
     (i) => i.canvasID === canvasID && i.state !== 'confirmed',
@@ -91,10 +97,15 @@ export function saveStatus({
     !busy &&
     (job.state === 'rejected' || job.state === 'unknown')
 
-  if (comparing || canvasJob?.conflict || (blockedElsewhere && job.conflict))
+  if (
+    comparing ||
+    hasDraftConflict ||
+    canvasJob?.conflict ||
+    (blockedElsewhere && job.conflict)
+  )
     return 'conflict'
   if (!online) {
-    if (waiting || canvasJob) return 'offline'
+    if (waiting || canvasJob || hasPendingDrafts) return 'offline'
     if (blockedElsewhere)
       return job.state === 'rejected' ? 'rejected' : 'unconfirmed'
     return 'idle'
@@ -103,6 +114,6 @@ export function saveStatus({
   if (canvasJob?.state === 'unknown' && !busy) return 'unconfirmed'
   if (blockedElsewhere)
     return job.state === 'rejected' ? 'rejected' : 'unconfirmed'
-  if (waiting || canvasJob) return 'saving'
+  if (waiting || canvasJob || hasPendingDrafts) return 'saving'
   return confirmedOnce ? 'saved' : 'idle'
 }

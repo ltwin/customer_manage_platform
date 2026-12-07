@@ -6,15 +6,37 @@ import type { Canvas, CanvasNode, Command } from './api.ts'
 import {
   coalesce,
   intentReadSet,
+  isLayoutOnlyIntent,
   localNodeIDs,
   projectCanvas,
   unabsorbedRevision,
   type Intent,
   type Receipt,
 } from './outbox.ts'
+import { jobCanvasID } from './saveStatus.ts'
+import { revisionFromResult } from './snapshotRefresh.ts'
 
 // 消费方先持久接收回执，再由队列清除原操作；失败时保留原身份供恢复。
 export type ReceiptHandoff = (result: unknown, job: Readonly<Job>) => void
+
+export type ConfirmedPrompt = {
+  key: string
+  canvasID: string
+  nodeID: string
+  operation: string
+  draftRevision: string
+  canvasRevision: string | null
+  prompt: NonNullable<Draft['prompt']>
+}
+
+export type ActiveOperation = {
+  path: string
+  canvasID: string | null
+  draftKey?: string
+  layoutOnly: boolean
+  isSavePrompt: boolean
+  expectedDraftRevision: string | null
+}
 
 export type ReconcileUnknownOutcome =
   | { outcome: 'noop' }
@@ -71,9 +93,32 @@ function sameDraft(a: Draft | undefined, b: Draft | undefined): boolean {
   )
 }
 
-function savePromptExpectedRevision(
-  job: Readonly<Job>,
-): { isSavePrompt: true; expected: string | null } | { isSavePrompt: false } {
+type SavePromptSubmission =
+  | {
+      isSavePrompt: true
+      expected: string | null
+      prompt: NonNullable<Draft['prompt']> | null
+    }
+  | { isSavePrompt: false }
+
+function isSavePromptPayload(
+  value: unknown,
+): value is NonNullable<Draft['prompt']> {
+  return (
+    record(value) &&
+    value.type === 'save_prompt' &&
+    typeof value.node_id === 'string' &&
+    typeof value.text === 'string' &&
+    typeof value.model_key === 'string' &&
+    typeof value.action_key === 'string' &&
+    (value.expected_draft_revision === null ||
+      typeof value.expected_draft_revision === 'string') &&
+    record(value.parameters) &&
+    Array.isArray(value.references)
+  )
+}
+
+function savePromptSubmission(job: Readonly<Job>): SavePromptSubmission {
   try {
     const parsed: unknown = JSON.parse(job.body)
     if (
@@ -82,8 +127,14 @@ function savePromptExpectedRevision(
       parsed.payload.type === 'save_prompt'
     ) {
       const expected = parsed.payload.expected_draft_revision
-      if (expected === null || typeof expected === 'string')
-        return { isSavePrompt: true, expected }
+      if (expected === null || typeof expected === 'string') {
+        const prompt = isSavePromptPayload(parsed.payload)
+          ? parsed.payload
+          : job.draftValue?.prompt?.type === 'save_prompt'
+            ? job.draftValue.prompt
+            : null
+        return { isSavePrompt: true, expected, prompt }
+      }
     }
   } catch {
     // 忽略无法解析的 body，回退到草稿副本字段。
@@ -92,9 +143,27 @@ function savePromptExpectedRevision(
     return {
       isSavePrompt: true,
       expected: job.draftValue.prompt.expected_draft_revision ?? null,
+      prompt: job.draftValue.prompt,
     }
   }
   return { isSavePrompt: false }
+}
+
+function activeOperationFromJob(
+  job: Readonly<Job>,
+  outbox: readonly Intent[],
+): ActiveOperation {
+  const submission = savePromptSubmission(job)
+  const canvasID = jobCanvasID(job)
+  const intent = job.intent ? outbox.find((i) => i.id === job.intent) : undefined
+  return {
+    path: job.path,
+    canvasID,
+    draftKey: job.draftKey,
+    layoutOnly: !!intent && isLayoutOnlyIntent(intent),
+    isSavePrompt: submission.isSavePrompt,
+    expectedDraftRevision: submission.isSavePrompt ? submission.expected : null,
+  }
 }
 // Outcomes decided on this machine: the edit never became a server error.
 export const withdrawn = {
@@ -111,28 +180,146 @@ export class SaveQueue {
   value: Journal = emptyJournal()
   busy = false
   localPending = 0
+  activeOperation: Readonly<ActiveOperation> | null = null
   private closed = false
-  private writes: Promise<void> = Promise.resolve()
   private storage: JournalStorage
   private transport: QueueTransport
   private changed: () => void
+  private draftPersistDelayMs: number
+  private persistSeq = 0
+  private persistedSeq = 0
+  private persistTimer: ReturnType<typeof setTimeout> | null = null
+  private persistLoop: Promise<void> | null = null
+  private persistWaiters: Array<{
+    seq: number
+    resolve: () => void
+    reject: (e: unknown) => void
+  }> = []
   private waiters: (() => void)[] = []
   private confirmations = new Map<
     string,
     { resolve: (r: Receipt) => void; reject: (e: Error) => void }
   >()
+  private confirmedPrompts = new Map<string, ConfirmedPrompt>()
+  private queuedPromptKeys = new Map<string, number>()
   constructor(
     storage: JournalStorage,
     transport: QueueTransport,
     changed: () => void,
+    options?: { draftPersistDelayMs?: number },
   ) {
     this.storage = storage
     this.transport = transport
     this.changed = changed
+    this.draftPersistDelayMs = options?.draftPersistDelayMs ?? 120
+  }
+  private clearPersistTimer() {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer)
+      this.persistTimer = null
+    }
+  }
+  private ensurePersistLoop(): Promise<void> {
+    if (this.persistLoop) return this.persistLoop
+    const run = async () => {
+      try {
+        while (this.persistedSeq < this.persistSeq) {
+          const targetSeq = this.persistSeq
+          const snapshot = structuredClone(this.value)
+          try {
+            await this.storage.save(snapshot)
+            this.persistedSeq = Math.max(this.persistedSeq, targetSeq)
+            const remaining: typeof this.persistWaiters = []
+            for (const w of this.persistWaiters) {
+              if (w.seq <= this.persistedSeq) w.resolve()
+              else remaining.push(w)
+            }
+            this.persistWaiters = remaining
+          } catch (error) {
+            this.persistedSeq = Math.max(this.persistedSeq, targetSeq)
+            const remaining: typeof this.persistWaiters = []
+            for (const w of this.persistWaiters) {
+              if (w.seq <= targetSeq) w.reject(error)
+              else remaining.push(w)
+            }
+            this.persistWaiters = remaining
+          }
+        }
+      } finally {
+        this.persistLoop = null
+        if (this.persistedSeq < this.persistSeq && this.persistTimer === null) {
+          void this.ensurePersistLoop()
+        } else if (
+          this.persistTimer === null &&
+          this.persistedSeq >= this.persistSeq &&
+          this.localPending !== 0
+        ) {
+          this.localPending = 0
+          this.changed()
+        }
+      }
+    }
+    this.persistLoop = run()
+    return this.persistLoop
+  }
+  private waitForPersist(seq: number): Promise<void> {
+    if (this.persistedSeq >= seq) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      this.persistWaiters.push({ seq, resolve, reject })
+    })
+  }
+  async flushPendingWrites(): Promise<void> {
+    this.clearPersistTimer()
+    if (this.persistedSeq >= this.persistSeq) {
+      if (this.persistLoop) await this.persistLoop
+      return
+    }
+    const target = this.persistSeq
+    const done = this.waitForPersist(target)
+    void this.ensurePersistLoop()
+    await done
   }
   async close(): Promise<void> {
     this.closed = true
-    await this.writes.catch(() => {})
+    this.clearPersistTimer()
+    if (this.persistedSeq < this.persistSeq) {
+      await this.ensurePersistLoop().catch(() => {})
+    } else if (this.persistLoop) {
+      await this.persistLoop.catch(() => {})
+    }
+    this.storage.close?.()
+  }
+  getConfirmedPrompt(key: string): ConfirmedPrompt | undefined {
+    return this.confirmedPrompts.get(key)
+  }
+  hasPendingPromptSave(draftKey: string): boolean {
+    if ((this.queuedPromptKeys.get(draftKey) ?? 0) > 0) return true
+    return (
+      this.busy &&
+      this.activeOperation?.isSavePrompt === true &&
+      this.activeOperation.draftKey === draftKey
+    )
+  }
+  pruneConfirmedPrompts(canvas: Canvas) {
+    for (const [key, confirmed] of this.confirmedPrompts.entries()) {
+      if (confirmed.canvasID !== canvas.id) continue
+      const node = canvas.nodes.find((n) => n.id === confirmed.nodeID)
+      if (!node) {
+        if (
+          confirmed.canvasRevision !== null &&
+          BigInt(canvas.revision) >= BigInt(confirmed.canvasRevision)
+        ) {
+          this.confirmedPrompts.delete(key)
+        }
+        continue
+      }
+      if (
+        node.prompt &&
+        BigInt(node.prompt.draft_revision) >= BigInt(confirmed.draftRevision)
+      ) {
+        this.confirmedPrompts.delete(key)
+      }
+    }
   }
   async load() {
     const loaded = await this.storage.load()
@@ -169,19 +356,65 @@ export class SaveQueue {
   }
   update(next: Journal): Promise<void> {
     if (this.closed) return Promise.reject(new Error('编辑会话已关闭'))
-    this.value = structuredClone(next)
-    const copy = structuredClone(next)
+    const drafts =
+      next.drafts === this.value.drafts
+        ? this.value.drafts
+        : structuredClone(next.drafts)
+    const outbox =
+      next.outbox === this.value.outbox
+        ? this.value.outbox
+        : next.outbox !== undefined
+          ? structuredClone(next.outbox)
+          : undefined
+    const job =
+      next.job === this.value.job ? this.value.job : structuredClone(next.job)
+    this.value = {
+      version: 1,
+      job,
+      drafts,
+      ...(outbox !== undefined ? { outbox } : {}),
+    }
+    const seq = ++this.persistSeq
+    this.localPending = 1
     this.changed()
-    this.localPending++
-    const write = this.writes
-      .catch(() => {})
-      .then(() => this.storage.save(copy))
-      .finally(() => {
-        this.localPending--
-        this.changed()
-      })
-    this.writes = write
-    return write
+    this.clearPersistTimer()
+    const done = this.waitForPersist(seq)
+    void this.ensurePersistLoop()
+    return done
+  }
+  /** 高频草稿编辑专用：仅克隆单个草稿并保持 outbox/job 引用不变，按短节流窗口合并落盘。 */
+  updateDraft(key: string, draft: Draft | undefined): Promise<void> {
+    if (this.closed) return Promise.reject(new Error('编辑会话已关闭'))
+    if (draft === undefined && !(key in this.value.drafts)) {
+      return Promise.resolve()
+    }
+    const drafts = { ...this.value.drafts }
+    if (draft === undefined) delete drafts[key]
+    else drafts[key] = structuredClone(draft)
+    this.value = { ...this.value, drafts }
+    const seq = ++this.persistSeq
+    this.localPending = 1
+    this.changed()
+    const done = this.waitForPersist(seq)
+    if (this.draftPersistDelayMs <= 0) {
+      this.clearPersistTimer()
+      void this.ensurePersistLoop()
+    } else if (this.persistTimer === null && this.persistLoop === null) {
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null
+        if (!this.closed) void this.ensurePersistLoop()
+      }, this.draftPersistDelayMs)
+      if (
+        typeof this.persistTimer === 'object' &&
+        this.persistTimer !== null &&
+        'unref' in this.persistTimer &&
+        typeof (this.persistTimer as { unref?: () => void }).unref ===
+          'function'
+      ) {
+        ;(this.persistTimer as { unref: () => void }).unref()
+      }
+    }
+    return done
   }
   // claim takes the single request slot once nothing is in flight. The check
   // and the claim run in one continuation, so two callers cannot both win.
@@ -227,21 +460,29 @@ export class SaveQueue {
       stagedAt: new Date().toISOString(),
     }
     const merged = coalesce(this.outbox, next)
+    let resolveNext!: (r: Receipt) => void
+    let rejectNext!: (e: Error) => void
     const done = new Promise<Receipt>((resolve, reject) => {
-      this.confirmations.set(next.id, { resolve, reject })
+      resolveNext = resolve
+      rejectNext = reject
     })
     done.catch(() => {})
-    if (merged.id !== next.id) {
-      // Merged into the tail: settle alongside it.
+    if (merged.id === next.id) {
+      this.confirmations.set(next.id, {
+        resolve: resolveNext,
+        reject: rejectNext,
+      })
+    } else {
+      // Merged into the tail: settle alongside it without leaking next.id in confirmations.
       const tail = this.confirmations.get(merged.id)
       this.confirmations.set(merged.id, {
         resolve: (r) => {
           tail?.resolve(r)
-          this.confirmations.get(next.id)?.resolve(r)
+          resolveNext(r)
         },
         reject: (e) => {
           tail?.reject(e)
-          this.confirmations.get(next.id)?.reject(e)
+          rejectNext(e)
         },
       })
     }
@@ -293,6 +534,7 @@ export class SaveQueue {
   }
   // pruneOutbox forgets confirmed intents once the snapshot includes them.
   pruneOutbox(canvas: Canvas) {
+    this.pruneConfirmedPrompts(canvas)
     const kept = this.outbox.filter(
       (i) =>
         i.canvasID !== canvas.id ||
@@ -326,6 +568,14 @@ export class SaveQueue {
     // snapshot, is the state this intent was made against.
     const view = projectCanvas(canvas, this.outbox.slice(0, headIndex))
     await this.claim()
+    this.activeOperation = {
+      path: `/canvases/${canvasID}/commands`,
+      canvasID,
+      draftKey: head.draftKey,
+      layoutOnly: isLayoutOnlyIntent(head),
+      isSavePrompt: false,
+      expectedDraftRevision: null,
+    }
     let payload: Command
     let changeID: string | undefined
     if (head.kind === 'actions') {
@@ -348,6 +598,7 @@ export class SaveQueue {
           })
         } finally {
           this.busy = false
+          this.activeOperation = null
           this.changed()
           this.release()
         }
@@ -423,18 +674,45 @@ export class SaveQueue {
         : draftKey && this.value.drafts[draftKey] !== undefined
           ? structuredClone(this.value.drafts[draftKey])
           : undefined
-    await this.claim()
-    return this.dispatch(
-      this.value,
-      path,
-      payload,
-      draftKey,
-      undefined,
-      handoff,
-      fixedDraft,
-    )
+    const promptSave = isSavePromptPayload(payload)
+    const trackedPromptKey = promptSave && draftKey ? draftKey : undefined
+    if (trackedPromptKey) {
+      this.queuedPromptKeys.set(
+        trackedPromptKey,
+        (this.queuedPromptKeys.get(trackedPromptKey) ?? 0) + 1,
+      )
+    }
+    try {
+      await this.claim()
+      this.activeOperation = {
+        path,
+        canvasID: jobCanvasID({ path }),
+        draftKey,
+        layoutOnly: false,
+        isSavePrompt: promptSave,
+        expectedDraftRevision: promptSave
+          ? (payload.expected_draft_revision ?? null)
+          : null,
+      }
+      return await this.dispatch(
+        this.value,
+        path,
+        payload,
+        draftKey,
+        undefined,
+        handoff,
+        fixedDraft,
+      )
+    } finally {
+      if (trackedPromptKey) {
+        const nextCount = (this.queuedPromptKeys.get(trackedPromptKey) ?? 1) - 1
+        if (nextCount <= 0) this.queuedPromptKeys.delete(trackedPromptKey)
+        else this.queuedPromptKeys.set(trackedPromptKey, nextCount)
+      }
+    }
   }
-  // dispatch persists the immutable request in the claimed slot, then sends.
+  // dispatch persists the immutable request in the claimed slot, then sends
+  // directly through runFlush without releasing busy in between.
   private async dispatch(
     base: Journal,
     path: string,
@@ -446,6 +724,9 @@ export class SaveQueue {
   ): Promise<unknown> {
     if (this.closed) {
       this.busy = false
+      this.activeOperation = null
+      this.changed()
+      this.release()
       return
     }
     const operation = crypto.randomUUID()
@@ -465,6 +746,7 @@ export class SaveQueue {
         payload,
       }),
     }
+    this.activeOperation = activeOperationFromJob(job, base.outbox ?? [])
     // Preparation is part of the active save, never an idle recovery prompt.
     try {
       await this.update({ ...base, job })
@@ -476,20 +758,41 @@ export class SaveQueue {
           outbox: this.outbox.filter((i) => i.id !== intent.id),
         }).catch(() => {})
       }
-      throw error
-    } finally {
       this.busy = false
+      this.activeOperation = null
       this.changed()
       this.release()
+      throw error
     }
-    return this.flush(false, handoff)
+    return this.runFlush(false, handoff)
   }
   async flush(recover = true, handoff?: ReceiptHandoff): Promise<unknown> {
     if (this.closed || this.busy || !this.value.job) return
-    const job = structuredClone(this.value.job)
-    if (job.state === 'rejected') return
+    if (this.value.job.state === 'rejected') return
     this.busy = true
+    this.activeOperation = activeOperationFromJob(this.value.job, this.outbox)
     this.changed()
+    return this.runFlush(recover, handoff)
+  }
+  private async runFlush(
+    recover = true,
+    handoff?: ReceiptHandoff,
+  ): Promise<unknown> {
+    if (this.closed || !this.value.job) {
+      this.busy = false
+      this.activeOperation = null
+      this.changed()
+      this.release()
+      return
+    }
+    const job = structuredClone(this.value.job)
+    if (job.state === 'rejected') {
+      this.busy = false
+      this.activeOperation = null
+      this.changed()
+      this.release()
+      return
+    }
     let uncertain = recover || job.state === 'unknown'
     try {
       // Durable 'unknown' is written BEFORE dispatch, covering a crash during fetch.
@@ -587,6 +890,7 @@ export class SaveQueue {
       })
     } finally {
       this.busy = false
+      this.activeOperation = null
       this.changed()
       this.release()
     }
@@ -607,6 +911,7 @@ export class SaveQueue {
 
     const op = snapshot.operation
     this.busy = true
+    this.activeOperation = activeOperationFromJob(snapshot, this.outbox)
     this.changed()
     try {
       const result = await this.transport.lookup(op)
@@ -645,6 +950,7 @@ export class SaveQueue {
       }
     } finally {
       this.busy = false
+      this.activeOperation = null
       this.changed()
       this.release()
     }
@@ -667,29 +973,62 @@ export class SaveQueue {
   private async complete(job: Job, result: unknown, handoff?: ReceiptHandoff) {
     handoff?.(result, job)
     const drafts = { ...this.value.drafts }
+    const savePrompt = savePromptSubmission(job)
+    const savedPromptRev =
+      savePrompt.isSavePrompt &&
+      record(result) &&
+      revision(result.draft_revision)
+        ? result.draft_revision
+        : null
+    if (savePrompt.isSavePrompt && savedPromptRev && savePrompt.prompt) {
+      const targetCanvasID = jobCanvasID(job)
+      const confirmedKey =
+        job.draftKey ??
+        (targetCanvasID
+          ? `prompt:${targetCanvasID}:${savePrompt.prompt.node_id}`
+          : undefined)
+      if (targetCanvasID && confirmedKey) {
+        const nextConfirmed: ConfirmedPrompt = {
+          key: confirmedKey,
+          canvasID: targetCanvasID,
+          nodeID: savePrompt.prompt.node_id,
+          operation: job.operation,
+          draftRevision: savedPromptRev,
+          canvasRevision: revisionFromResult(result),
+          prompt: {
+            ...structuredClone(savePrompt.prompt),
+            expected_draft_revision: savedPromptRev,
+            read_set: [],
+          },
+        }
+        const prev = this.confirmedPrompts.get(confirmedKey)
+        if (
+          !prev ||
+          BigInt(nextConfirmed.draftRevision) >= BigInt(prev.draftRevision)
+        ) {
+          this.confirmedPrompts.set(confirmedKey, nextConfirmed)
+        }
+      }
+    }
     if (job.draftKey && job.draftKey in drafts) {
       const currentDraft = drafts[job.draftKey]
       if (sameDraft(currentDraft, job.draftValue)) {
         delete drafts[job.draftKey]
-      } else {
+      } else if (
+        savePrompt.isSavePrompt &&
+        savedPromptRev &&
+        currentDraft?.prompt &&
+        (currentDraft.prompt.expected_draft_revision ?? null) ===
+          savePrompt.expected
+      ) {
         // save_prompt 回执到达时若草稿在等待/发送期间已被继续编辑，且期望基线仍对应原提交，
         // 保留最新内容并把 expected_draft_revision 推进到回执的 draft_revision。
-        const savePrompt = savePromptExpectedRevision(job)
-        if (
-          savePrompt.isSavePrompt &&
-          currentDraft?.prompt &&
-          record(result) &&
-          revision(result.draft_revision) &&
-          (currentDraft.prompt.expected_draft_revision ?? null) ===
-            savePrompt.expected
-        ) {
-          drafts[job.draftKey] = {
-            ...currentDraft,
-            prompt: {
-              ...currentDraft.prompt,
-              expected_draft_revision: result.draft_revision,
-            },
-          }
+        drafts[job.draftKey] = {
+          ...currentDraft,
+          prompt: {
+            ...currentDraft.prompt,
+            expected_draft_revision: savedPromptRev,
+          },
         }
       }
     }
