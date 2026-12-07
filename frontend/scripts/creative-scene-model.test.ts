@@ -912,11 +912,13 @@ test('the outline shell is three’s creased normals at π where corners are a c
   assert.deepEqual(values(shellOf(cards), 'normal').slice(0, 3), [0, 0, 1], 'the two sides of a card part')
 
   // 1.96 million triangles, corners some 3.6 mm apart: three took over three seconds in the browser.
+  // Measure process CPU time so parallel test-runner scheduling jitter does not trip the budget.
   const dense = new THREE.SphereGeometry(0.8, 1400, 700)
-  const started = performance.now()
+  const started = process.cpuUsage()
   const shell = shellOf(dense)
-  const ms = performance.now() - started
-  assert.ok(ms < 1500, `${Math.round(ms)} ms`)
+  const cpu = process.cpuUsage(started)
+  const ms = (cpu.user + cpu.system) / 1000
+  assert.ok(ms < 1500, `${Math.round(ms)} ms CPU`)
   const p = shell.attributes.position!
   const n = shell.attributes.normal!
   let worst = 1

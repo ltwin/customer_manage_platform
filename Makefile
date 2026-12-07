@@ -87,12 +87,12 @@ check-ops: test-ops
 # 用 Go 的测试缓存，只重跑这次合并影响到的包：缓存按包自己和它全部依赖的代码计算，依赖链上
 # 任何代码变了都会重跑，所以不靠人列影响面。缓存跟检出目录绑定（worktree 之间不共用），
 # 在主检出里合并时跑：git merge --no-ff --no-commit feat/x → make check-merge → git commit。
-# scripts/、deploy/、Dockerfile 与 develop 相同时跳过 test-ops。发布前仍用 make check。
+# scripts/、deploy/（不含内置 Skill 目录 deploy/creative-skills）、Dockerfile 与 develop 相同时跳过 test-ops。发布前仍用 make check。
 MERGE_BASE ?= develop
 check-merge: build lint generate-check test-frontend
 	cd backend && go test -p=$(GOTEST_P) ./... -parallel=$(GOTEST_P)
-	@if git diff --quiet $(MERGE_BASE) -- scripts deploy Dockerfile; then \
-		echo "check-merge: scripts/、deploy/、Dockerfile 与 $(MERGE_BASE) 相同，跳过 test-ops"; \
+	@if git diff --quiet $(MERGE_BASE) -- scripts deploy Dockerfile ':(exclude)deploy/creative-skills'; then \
+		echo "check-merge: scripts/、deploy/（不含 creative-skills）、Dockerfile 与 $(MERGE_BASE) 相同，跳过 test-ops"; \
 	else $(MAKE) test-ops; fi
 
 # 图片编辑编解码（creativeimageedit）：本机没有 vips 时这些样张测试会跳过，改动编解码或
