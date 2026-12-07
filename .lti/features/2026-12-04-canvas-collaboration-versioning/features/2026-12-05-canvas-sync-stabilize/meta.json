@@ -1,6 +1,6 @@
 {
   "uid": "e179c5b5-6f82-48bf-8f82-ed62f457ec19",
-  "revision": 8,
+  "revision": 9,
   "id": "canvas-sync-stabilize",
   "kind": "feature",
   "assurance": "governed",
@@ -18,7 +18,21 @@
   },
   "state": "closed",
   "createdAt": "2026-12-05T06:01:33.695Z",
-  "updatedAt": "2026-12-07T02:14:07.596Z",
+  "updatedAt": "2026-12-07T07:15:07.033Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-07T07:15:06.917Z",
+    "summary": "C1(canvas-sync-stabilize) 已通过 make check-merge 合入 develop（ba8b8ec5）。",
+    "method": "code-review",
+    "limitations": "主检出合并门禁 make check-merge 已全绿通过（ba8b8ec5）；未执行实时浏览器交互走查，由 Owner 确认合入 develop。",
+    "sourceCommit": "9ab540a0185fd9d554439208eee6ff0a354d6bcc",
+    "targetCommit": "0804e83345419a6868a4ad0659dc0e33b82ff4f2",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "481872b82c29d050a4a14b1ae6e19166fa370e4368c1c3513b84161a514f6e93"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "concurrency",
