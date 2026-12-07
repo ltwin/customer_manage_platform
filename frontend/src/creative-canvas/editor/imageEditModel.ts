@@ -245,6 +245,17 @@ export type EditOutcome =
   /** 采用请求已发出但结果未知：不能说成功，也不能说没应用。 */
   | { kind: 'unconfirmed'; renderID: string }
 
+export type RefreshedCanvasNode = {
+  id: string
+  data_revision: components['schemas']['CreativeRevision']
+  data?: { content_revision_id?: string | null }
+  content?: { id: string }
+}
+
+export type RefreshedCanvasSnapshot = {
+  nodes: readonly RefreshedCanvasNode[]
+}
+
 export type EditRequest = {
   canvasID: string
   nodeID: string
@@ -253,6 +264,25 @@ export type EditRequest = {
   parameters: { quality: number } | Box
   /** 采用时读取节点当前的数据版本；标题等元数据的改动不应让结果作废。 */
   dataRevision: () => components['schemas']['CreativeRevision']
+  /** 收到 409 修订冲突时主动拉取权威快照，直接消费其中的最新节点数据版本。 */
+  refresh?: () => Promise<RefreshedCanvasSnapshot | null>
+  /** 采用发出前的双向门禁：等待同画布在途或未吸收编辑收敛。返回 false 中止采用；返回最新快照时直接使用其中节点版本。 */
+  beforeApply?: (signal: AbortSignal) => Promise<boolean | RefreshedCanvasSnapshot | void>
+  /** 采用请求即将发出时通知工作区进入在途锁定态。 */
+  onApplyStarted?: () => void
+}
+
+export type EditLifecycleHooks = {
+  /** 采用发出前门禁：允许工作区检查并等待同画布在途未吸收编辑收敛。 */
+  onBeforeApply?: (canvasID: string, signal: AbortSignal) => Promise<boolean | RefreshedCanvasSnapshot | void>
+  /** 采用请求即将发出（与 onApplyFinished 成对调用）。 */
+  onApplyStarted?: (canvasID: string) => void
+  /** 采用成功完成（含 confirming 命中 applied 无 result），面板关闭或卸载后仍会调用。 */
+  onApplied?: (canvasID: string, result?: ImageEditApplyResult) => Promise<void> | void
+  /** 采用阶段结束（仅在 onApplyStarted 触发后成对调用，面板关闭或卸载后仍会调用）。 */
+  onApplyFinished?: (canvasID: string, outcome: EditOutcome) => void
+  /** 409 修订冲突时主动拉取最新权威画布快照。 */
+  refresh?: () => Promise<RefreshedCanvasSnapshot | null>
 }
 
 const pollInterval = 1000
@@ -276,6 +306,8 @@ export function failureMessage(f: EditFailure): string {
       return '图片编辑暂不可用'
     case 'creative_image_edit_colour_unknown':
       return '图片的色彩信息无法可靠识别，没有处理'
+    case 'creative_revision_conflict':
+      return '画布内容已更新，结果尚未应用，请重试'
   }
   return f.message || '处理失败，请重试'
 }
@@ -305,6 +337,32 @@ const asFailure = (e: unknown): EditFailure => {
 }
 // 4xx 是服务端明确的拒绝；5xx 和网络错误不知道是否生效。
 const known = (f: EditFailure) => f.status !== undefined && f.status < 500
+
+function isRefreshedCanvasSnapshot(value: unknown): value is RefreshedCanvasSnapshot {
+  return typeof value === 'object' && value !== null && Array.isArray((value as { nodes?: unknown }).nodes)
+}
+
+function resolveNodeDataRevision(
+  snapshot: RefreshedCanvasSnapshot,
+  nodeID: string,
+  sourceRevisionID: string,
+): { ok: true; dataRevision: components['schemas']['CreativeRevision'] } | { ok: false; message: string } {
+  const node = snapshot.nodes.find((n) => n.id === nodeID)
+  if (!node) {
+    return { ok: false, message: '节点已不存在，结果尚未应用' }
+  }
+  const currentSourceID =
+    node.data?.content_revision_id !== undefined
+      ? node.data.content_revision_id
+      : (node.content?.id ?? null)
+  if (currentSourceID !== sourceRevisionID) {
+    return {
+      ok: false,
+      message: failureMessage({ code: 'creative_image_edit_source_changed', message: '' }),
+    }
+  }
+  return { ok: true, dataRevision: node.data_revision }
+}
 
 /**
  * 点击「应用」后的完整流程。等待期间取消（关闭面板、取消裁切、离开页面）
@@ -366,6 +424,39 @@ export async function runImageEdit(
     await drop(render.id)
     return { kind: 'cancelled' }
   }
+  let expectedDataRevision: components['schemas']['CreativeRevision']
+  if (req.beforeApply) {
+    let gate: boolean | RefreshedCanvasSnapshot | void
+    try {
+      gate = await req.beforeApply(signal)
+    } catch (e) {
+      await drop(render.id)
+      if (signal.aborted) return { kind: 'cancelled' }
+      const message = e instanceof Error && e.message ? e.message : '画布存在未同步的改动，结果尚未应用，请重试'
+      return { kind: 'failed', message }
+    }
+    if (signal.aborted) {
+      await drop(render.id)
+      return { kind: 'cancelled' }
+    }
+    if (gate === false) {
+      await drop(render.id)
+      return { kind: 'failed', message: '画布存在未同步的改动，结果尚未应用，请同步后重试' }
+    }
+    if (isRefreshedCanvasSnapshot(gate)) {
+      const resolved = resolveNodeDataRevision(gate, req.nodeID, req.sourceRevisionID)
+      if (!resolved.ok) {
+        await drop(render.id)
+        return { kind: 'failed', message: resolved.message }
+      }
+      expectedDataRevision = resolved.dataRevision
+    } else {
+      expectedDataRevision = req.dataRevision()
+    }
+  } else {
+    expectedDataRevision = req.dataRevision()
+  }
+  req.onApplyStarted?.()
   onPhase('applying')
   // 每次真正发出的采用请求体；重发必须原样，服务端才会把它当成同一操作回放。
   let sent: ApplyBody | undefined
@@ -376,7 +467,7 @@ export async function runImageEdit(
       payload: {
         render_id: render.id,
         expected_source_revision_id: req.sourceRevisionID,
-        expected_data_revision: req.dataRevision(),
+        expected_data_revision: expectedDataRevision,
       },
     }
     try {
@@ -385,8 +476,33 @@ export async function runImageEdit(
     } catch (e) {
       const f = asFailure(e)
       if (f.code === 'creative_revision_conflict' && attempt < 3) {
-        // 只是标题等元数据变了：等快照刷新后带上新的数据版本，采用同一结果。
+        if (req.refresh) {
+          // 优先主动拉取权威快照，直接取目标节点最新 data_revision，不依赖可能滞后的界面引用。
+          const fresh = await req.refresh().catch(() => null)
+          if (fresh) {
+            const resolved = resolveNodeDataRevision(fresh, req.nodeID, req.sourceRevisionID)
+            if (!resolved.ok) {
+              await drop(render.id)
+              return { kind: 'failed', message: resolved.message }
+            }
+            if (resolved.dataRevision === expectedDataRevision) {
+              await t.sleep(500, new AbortController().signal)
+            }
+            expectedDataRevision = resolved.dataRevision
+            continue
+          }
+          const fallbackRevision = req.dataRevision()
+          if (fallbackRevision !== expectedDataRevision) {
+            await t.sleep(500, new AbortController().signal)
+            expectedDataRevision = fallbackRevision
+            continue
+          }
+          await drop(render.id)
+          return { kind: 'failed', message: failureMessage(f) }
+        }
+        // 只是标题等元数据变了：兼容未注入 refresh 的调用方，等快照更新后带上新的数据版本重试。
         await t.sleep(500, new AbortController().signal)
+        expectedDataRevision = req.dataRevision()
         continue
       }
       if (known(f)) {
@@ -434,6 +550,144 @@ export const phaseLabel: Record<EditPhase, string> = {
 }
 
 export type Outcome = Exclude<EditOutcome, { kind: 'cancelled' }>
+
+export type EditRunner = {
+  mount: () => void
+  unmount: () => void
+  run: (req: EditRequest) => Promise<EditOutcome> | null
+  cancel: () => boolean
+  isRunning: () => boolean
+}
+
+/**
+ * 面板无关的「应用」执行控制器：
+ * - 编码或采用前等待阶段允许取消；一旦采用发出，即使面板关闭/卸载也会确认完成；
+ * - 采用成功（含 confirming 命中 applied 无 result）后始终先通知工作区登记待收敛态，
+ *   待 onApplied 完成后再清理 phase 与派发 onSettled；
+ * - 只要触发过 onApplyStarted，无论成功/失败/面板是否已卸载都成对触发 onApplyFinished。
+ */
+export function createEditRunner(
+  createTransport: () => EditTransport,
+  callbacks: {
+    onPhase: (phase: EditPhase | null) => void
+    onSettled: (outcome: Outcome) => void
+    hooks?: () => EditLifecycleHooks | undefined
+  },
+): EditRunner {
+  let abort: AbortController | null = null
+  let committing = false
+  let running = false
+  let live = true
+
+  const mount = () => {
+    live = true
+  }
+
+  const unmount = () => {
+    live = false
+    // 离开时还在编码或采用前等待就放弃；采用已发出的让它确认完并通知工作区收敛。
+    if (!committing) abort?.abort()
+  }
+
+  const cancel = () => {
+    if (committing) return false
+    abort?.abort()
+    return true
+  }
+
+  const run = (req: EditRequest): Promise<EditOutcome> | null => {
+    if (running) return null
+    running = true
+    const controller = new AbortController()
+    abort = controller
+    committing = false
+    let applyStarted = false
+    const currentHooks = () => callbacks.hooks?.()
+    const hasRefresh = Boolean(req.refresh || currentHooks()?.refresh)
+    const hasBeforeApply = Boolean(req.beforeApply || currentHooks()?.onBeforeApply)
+
+    const mergedReq: EditRequest = {
+      ...req,
+      refresh: hasRefresh
+        ? () => {
+            const fn = req.refresh ?? currentHooks()?.refresh
+            return fn ? fn() : Promise.resolve(null)
+          }
+        : undefined,
+      beforeApply: hasBeforeApply
+        ? (signal) => {
+            if (req.beforeApply) return req.beforeApply(signal)
+            const hook = currentHooks()?.onBeforeApply
+            return hook ? hook(req.canvasID, signal) : Promise.resolve(true)
+          }
+        : undefined,
+      onApplyStarted: () => {
+        committing = true
+        applyStarted = true
+        req.onApplyStarted?.()
+        currentHooks()?.onApplyStarted?.(req.canvasID)
+      },
+    }
+
+    return runImageEdit(createTransport(), mergedReq, controller.signal, (p) => {
+      committing = p !== 'encoding'
+      if (live) callbacks.onPhase(p)
+    }).then(
+      async (o) => {
+        try {
+          if (o.kind === 'applied') {
+            try {
+              await currentHooks()?.onApplied?.(req.canvasID, o.result)
+            } catch {
+              // 工作区收敛登记异常不影响已生效的结果通知与状态清理。
+            }
+          }
+        } finally {
+          if (applyStarted) {
+            try {
+              currentHooks()?.onApplyFinished?.(req.canvasID, o)
+            } catch {
+              // 清理回调异常不影响收尾。
+            }
+          }
+          if (abort === controller) abort = null
+          committing = false
+          running = false
+          if (live) callbacks.onPhase(null)
+        }
+        if (o.kind !== 'cancelled') callbacks.onSettled(o)
+        return o
+      },
+      (err) => {
+        const failed: Outcome = {
+          kind: 'failed',
+          message: err instanceof Error && err.message ? err.message : '处理失败，请重试',
+        }
+        if (applyStarted) {
+          try {
+            currentHooks()?.onApplyFinished?.(req.canvasID, failed)
+          } catch {
+            // 清理回调异常不影响收尾。
+          }
+        }
+        if (abort === controller) abort = null
+        committing = false
+        running = false
+        if (live) callbacks.onPhase(null)
+        callbacks.onSettled(failed)
+        return failed
+      },
+    )
+  }
+
+  return {
+    mount,
+    unmount,
+    run,
+    cancel,
+    isRunning: () => running,
+  }
+}
 
 export function outcomeSummary(o: Outcome, action: 'compress' | 'crop'): string {
   switch (o.kind) {

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { read, send, type CanvasNode, type Content } from './api.ts'
 import {
+  createEditRunner,
   fitRatio,
   isWholeImage,
   outcomeSummary,
   ratioValue,
   roundBox,
-  runImageEdit,
   sourceSize,
   wholeImage,
   type Box,
   type CropRatio,
+  type EditLifecycleHooks,
   type EditPhase,
+  type EditRequest,
   type EditTransport,
   type ImageEditApplyResult,
   type ImageEditCapabilities,
@@ -75,45 +77,38 @@ export function imageEditTransport(account: string): EditTransport {
   }
 }
 
-/** 一次「应用」的执行者：可取消，关闭界面后仍会把已发出的采用确认完。 */
-export function useEditRun(account: string, onSettled: (o: Outcome) => void) {
+/** 一次「应用」的执行者：可取消，关闭界面后仍会把已发出的采用确认完并通知工作区收敛。 */
+export function useEditRun(
+  account: string,
+  onSettled: (o: Outcome) => void,
+  hooks?: EditLifecycleHooks,
+) {
   const [phase, setPhase] = useState<EditPhase | null>(null)
-  const abort = useRef<AbortController | null>(null)
-  const settled = useRef(onSettled)
-  settled.current = onSettled
-  const committing = useRef(false)
-  const live = useRef(true)
-  useEffect(() => {
-    live.current = true
-    return () => {
-      live.current = false
-      // 离开时还在编码就放弃；采用已发出的让它确认完。
-      if (!committing.current) abort.current?.abort()
-    }
-  }, [])
-  const run = useCallback(
-    (req: Parameters<typeof runImageEdit>[1]) => {
-      const controller = new AbortController()
-      abort.current = controller
-      committing.current = false
-      void runImageEdit(imageEditTransport(account), req, controller.signal, (p) => {
-        committing.current = p !== 'encoding'
-        if (live.current) setPhase(p)
-      }).then((o) => {
-        if (abort.current === controller) abort.current = null
-        committing.current = false
-        if (live.current) setPhase(null)
-        if (o.kind !== 'cancelled') settled.current(o)
-      })
-    },
-    [account],
+  const accountRef = useRef(account)
+  accountRef.current = account
+  const settledRef = useRef(onSettled)
+  settledRef.current = onSettled
+  const hooksRef = useRef(hooks)
+  hooksRef.current = hooks
+  const [runner] = useState(() =>
+    createEditRunner(() => imageEditTransport(accountRef.current), {
+      onPhase: setPhase,
+      onSettled: (o) => settledRef.current(o),
+      hooks: () => hooksRef.current,
+    }),
   )
-  /** 还在编码时取消并丢弃；返回 false 表示采用已发出，取消不了。 */
-  const cancel = useCallback(() => {
-    if (committing.current) return false
-    abort.current?.abort()
-    return true
-  }, [])
+  useEffect(() => {
+    runner.mount()
+    return () => runner.unmount()
+  }, [runner])
+  const run = useCallback(
+    (req: EditRequest) => {
+      void runner.run(req)
+    },
+    [runner],
+  )
+  /** 还在编码或采用前等待时取消并丢弃；返回 false 表示采用已发出，取消不了。 */
+  const cancel = useCallback(() => runner.cancel(), [runner])
   return { phase, run, cancel }
 }
 
@@ -134,29 +129,56 @@ export function useImageCrop({
   canvasID,
   dataRevision,
   onNotice,
+  onBeforeApply,
+  onApplyStarted,
+  onApplied,
+  onApplyFinished,
+  refresh,
 }: {
   account: string
   canvasID: string
   dataRevision: (nodeID: string) => string
   onNotice: (message: string) => void
+  onBeforeApply?: EditLifecycleHooks['onBeforeApply']
+  onApplyStarted?: EditLifecycleHooks['onApplyStarted']
+  onApplied?: EditLifecycleHooks['onApplied']
+  onApplyFinished?: EditLifecycleHooks['onApplyFinished']
+  refresh?: EditLifecycleHooks['refresh']
 }) {
   const [session, setSession] = useState<CropSession | null>(null)
   const current = useRef(session)
   current.current = session
-  const { phase, run, cancel } = useEditRun(account, (o) => {
-    const s = current.current
-    if (o.kind === 'applied') {
-      setSession(null)
-      onNotice(outcomeSummary(o, 'crop'))
-      return
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
     }
-    if (!s) {
-      // 裁切界面已经退出：结果只能用提示告诉摄影师。
-      onNotice(outcomeSummary(o, 'crop'))
-      return
-    }
-    setSession({ ...s, error: { message: outcomeSummary(o, 'crop'), busyRenderID: o.kind === 'failed' ? o.busyRenderID : undefined } })
-  })
+  }, [])
+  const { phase, run, cancel } = useEditRun(
+    account,
+    (o) => {
+      const s = current.current
+      if (o.kind === 'applied') {
+        if (mounted.current) setSession(null)
+        onNotice(outcomeSummary(o, 'crop'))
+        return
+      }
+      if (!s || !mounted.current) {
+        // 裁切界面已经退出或组件已卸载：结果只能用提示告诉摄影师。
+        onNotice(outcomeSummary(o, 'crop'))
+        return
+      }
+      setSession({
+        ...s,
+        error: {
+          message: outcomeSummary(o, 'crop'),
+          busyRenderID: o.kind === 'failed' ? o.busyRenderID : undefined,
+        },
+      })
+    },
+    { onBeforeApply, onApplyStarted, onApplied, onApplyFinished, refresh },
+  )
   const start = useCallback((node: CanvasNode) => {
     const size = sourceSize(node.content)
     if (!node.content || !size) return
@@ -181,7 +203,7 @@ export function useImageCrop({
   const reset = useCallback(() => setSession((s) => (s ? { ...s, ratio: 'free', box: wholeImage(s.size), error: null } : s)), [])
   const apply = useCallback(() => {
     const s = current.current
-    if (!s || phase || isWholeImage(s.box, s.size)) return
+    if (!mounted.current || !s || phase || isWholeImage(s.box, s.size)) return
     setSession({ ...s, error: null })
     run({
       canvasID,

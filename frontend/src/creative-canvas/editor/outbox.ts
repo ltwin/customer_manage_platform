@@ -176,6 +176,9 @@ export function fitMediaHeight(
 const layoutOnly = (actions: GraphAction[] | undefined) =>
   !!actions?.length &&
   actions.every((a) => a.type === 'move_node' || a.type === 'resize_node')
+export const isLayoutOnlyIntent = (
+  intent: Pick<Intent, 'kind' | 'actions'>,
+): boolean => intent.kind === 'actions' && layoutOnly(intent.actions)
 const local = (id: string) => id.startsWith('pending:')
 
 // A burst of moves/resizes merges into the still-pending tail: later values
@@ -606,7 +609,24 @@ export function projectCanvas(canvas: Canvas, intents: Intent[]): Canvas {
             )
         }
         states = states.some((s) => s.id === o.id)
-          ? states.map((s) => (s.id === o.id ? o : s))
+          ? states.map((s) =>
+              s.id === o.id
+                ? {
+                    ...s,
+                    is_live: o.is_live,
+                    ...(o.placement_revision !== undefined
+                      ? { placement_revision: o.placement_revision }
+                      : {}),
+                    ...(o.data_revision !== undefined
+                      ? { data_revision: o.data_revision }
+                      : {}),
+                    ...(o.revision !== undefined
+                      ? { revision: o.revision }
+                      : {}),
+                    ...(o.node_id !== undefined ? { node_id: o.node_id } : {}),
+                  }
+                : s,
+            )
           : o.is_live
             ? states
             : [...states, o]
@@ -626,23 +646,110 @@ export function projectCanvas(canvas: Canvas, intents: Intent[]): Canvas {
     : canvas
 }
 
-// Whether every effect of an intent is painted locally; anything else asks
-// for a fresh snapshot once its receipt arrives.
-export function projected(intent: Pick<Intent, 'kind' | 'actions'>): boolean {
-  const painted = new Set([
-    'add_node',
-    'remove_nodes',
-    'move_node',
-    'resize_node',
-    'update_metadata',
-    'replace_content',
-    'connect_reference',
-    'disconnect_reference',
-  ])
-  return (
-    intent.kind === 'actions' &&
-    (intent.actions ?? []).every((a) => painted.has(a.type))
-  )
+// Whether every effect of an intent is painted locally without server-derived
+// side effects; anything else waits for the authoritative snapshot once its
+// receipt arrives.
+export function projected(
+  canvas: Pick<Canvas, 'nodes'> & { node_inputs?: Canvas['node_inputs'] },
+  intent: Pick<Intent, 'kind' | 'actions'>,
+): boolean {
+  if (intent.kind !== 'actions') return false
+  const nodesByID = new Map(canvas.nodes.map((n) => [n.id, n]))
+  const createdTopLevel = new Set<string>()
+  for (const action of intent.actions ?? []) {
+    switch (action.type) {
+      case 'add_node':
+        if (
+          action.parent_id ||
+          action.asset ||
+          action.content ||
+          action.content_revision_id ||
+          action.document_id ||
+          action.document_options ||
+          action.type_key === 'core.scene' ||
+          action.type_key === 'internal.document' ||
+          action.type_key === 'core.character'
+        )
+          return false
+        createdTopLevel.add(action.node_id)
+        break
+      case 'move_node': {
+        if (createdTopLevel.has(action.node_id)) break
+        const node = nodesByID.get(action.node_id)
+        if (!node || node.parent_id) return false
+        break
+      }
+      case 'resize_node': {
+        if (createdTopLevel.has(action.node_id)) break
+        const node = nodesByID.get(action.node_id)
+        if (!node || node.parent_id) return false
+        const isContentMedia =
+          (node.metadata.type_key === 'core.image' ||
+            node.metadata.type_key === 'core.video') &&
+          (!!node.data.content_revision_id || !!node.content)
+        if (isContentMedia) return false
+        break
+      }
+      case 'update_metadata':
+      case 'disconnect_reference':
+        break
+      case 'remove_nodes': {
+        const closure = new Set(action.node_ids)
+        for (const n of parentFirst(canvas.nodes))
+          if (n.parent_id && closure.has(n.parent_id)) closure.add(n.id)
+        const referencedBySurvivorPrompt = canvas.nodes.some((n) => {
+          if (closure.has(n.id) || !n.prompt) return false
+          if (
+            n.prompt.references.some(
+              (r) => !!r.source_node_id && closure.has(r.source_node_id),
+            )
+          )
+            return true
+          for (const removedID of closure) {
+            if (n.prompt.text.includes(`@[${removedID}]`)) return true
+          }
+          return false
+        })
+        if (referencedBySurvivorPrompt) return false
+        const referencedBySurvivorDraftInput = (canvas.node_inputs ?? []).some(
+          (i) =>
+            !!i.draft_id &&
+            !closure.has(i.node_id) &&
+            !!i.source_node_id &&
+            closure.has(i.source_node_id),
+        )
+        if (referencedBySurvivorDraftInput) return false
+        break
+      }
+      default:
+        return false
+    }
+  }
+  return true
+}
+
+// 找出本画布已确认、尚未被权威快照吸收、且无法由本机完整投影的最高修订号。
+// 供 sendNextIntent 与工作区集中收敛共用，按顺序推进投影上下文保持口径一致。
+export function unabsorbedRevision(
+  canvas: Canvas,
+  outbox: Intent[],
+): string | null {
+  let view = canvas
+  let highest: bigint | null = null
+  for (const intent of outbox) {
+    if (intent.canvasID !== canvas.id) continue
+    if (
+      intent.receipt &&
+      BigInt(intent.receipt.result_revision) <= BigInt(canvas.revision)
+    )
+      continue
+    if (intent.receipt && !projected(view, intent)) {
+      const rev = BigInt(intent.receipt.result_revision)
+      if (highest === null || rev > highest) highest = rev
+    }
+    view = projectCanvas(view, [intent])
+  }
+  return highest === null ? null : highest.toString()
 }
 
 // What undo/redo would do next: cancel the still-pending tail, or reverse the

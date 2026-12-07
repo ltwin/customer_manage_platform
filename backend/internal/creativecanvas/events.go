@@ -26,8 +26,14 @@ func CheckReadAccess(ctx context.Context, scope store.AccountScope, id string) e
 type EventSource struct{}
 
 var _ realtime.Source = EventSource{}
+var _ realtime.InvalidationSource = EventSource{}
 
 func (EventSource) Kind() string { return "canvas" }
+
+// InvalidationOnly marks EventSource as a cursorless invalidation stream so
+// periodic keepalive heartbeats stay silent instead of draining into spurious
+// invalidate frames.
+func (EventSource) InvalidationOnly() bool { return true }
 
 func (EventSource) Authorize(ctx context.Context, scope store.AccountScope, id string) error {
 	return lostAccess(CheckReadAccess(ctx, scope, id))
