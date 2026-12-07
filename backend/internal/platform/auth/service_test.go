@@ -22,7 +22,7 @@ func TestDeliveryOutcomeClassificationPrecedence(t *testing.T) {
 		{name: "unclassified", err: errors.New("synthetic adapter failure"), want: DeliveryTemporarilyUnavailable},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			outcome := deliveryOutcome(test.err, MailReceipt{})

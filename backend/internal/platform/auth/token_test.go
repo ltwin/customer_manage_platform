@@ -74,7 +74,6 @@ func TestAccessTokenRejectsLegacyAndMissingRequiredClaims(t *testing.T) {
 		}(),
 	}
 	for name, claims := range tests {
-		name, claims := name, claims
 		t.Run(name, func(t *testing.T) {
 			wire, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(issuer.key)
 			if err != nil {

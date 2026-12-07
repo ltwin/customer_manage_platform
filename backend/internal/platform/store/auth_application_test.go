@@ -478,7 +478,6 @@ func TestAccountAuthApplicationPostgres(t *testing.T) {
 		}
 		results := make(chan result, 2)
 		for index, service := range services {
-			index, service := index, service
 			go func() {
 				<-start
 				dispatch, err := service.Register(context.Background(), syntheticEmail(string(rune('a'+index))), "twelve-bytes", testClientMeta())
@@ -514,7 +513,7 @@ func TestAccountAuthApplicationPostgres(t *testing.T) {
 		start := make(chan struct{})
 		results := make(chan registrationResult, 2)
 		for _, service := range services {
-			service := service
+
 			go func() {
 				<-start
 				dispatch, err := service.Register(context.Background(), syntheticEmail("same"), "twelve-bytes", testClientMeta())

@@ -1,0 +1,34 @@
+# 独立增量复杂度门禁（仅针对相对 develop 的新增/改动代码，0 污染历史代码）。
+# 由 Makefile `lint-go-complexity`（被 `make lint` / `make check-go` / `.lti/config.yaml` 调用）执行。
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - funlen
+    - gocognit
+    - nestif
+    - nolintlint
+  settings:
+    funlen:
+      lines: 100
+      statements: 60
+      ignore-comments: true
+    gocognit:
+      min-complexity: 30
+    nestif:
+      min-complexity: 6
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+    rules:
+      - path: _test\.go
+        linters:
+          - funlen
+          - gocognit
+          - nestif
+
+issues:
+  uniq-by-line: false

@@ -14,7 +14,7 @@ tracking: git
 # 重型后端容器测试与 ops 契约留在分层门禁（make check-go）及 Gate #2 合并门禁（make check-merge）。
 checks:
   - id: backend-check
-    command: cd backend && go build ./... && golangci-lint run ./...
+    command: cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...
   - id: frontend-check
     command: make frontend-install && cd frontend && npm run lint && npx tsc -b
   - id: frontend-test

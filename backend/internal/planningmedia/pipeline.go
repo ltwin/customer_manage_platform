@@ -9,7 +9,7 @@ import (
 	"image/png"
 
 	"github.com/disintegration/imaging"
-	_ "golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // register WebP decoder for image.DecodeConfig
 )
 
 const (

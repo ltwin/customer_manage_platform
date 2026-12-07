@@ -39,7 +39,7 @@ func TestAuthMonitorThresholdBoundaries(t *testing.T) {
 		{name: "legacy active high", args: []string{"auth", "monitor", "--cutover-mode=active"}, events: []authevent.Event{legacyEvent(base, false)}, wantExit: monitorExitAlert, wantCode: "legacy_claim_failure", wantSeverity: "high"},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			stdout, stderr, code := runMonitorFixture(t, test.args, eventLines(t, test.events))
@@ -76,7 +76,7 @@ func TestAuthMonitorExitMatrixAndMalformedLineIsolation(t *testing.T) {
 		{name: "alert and degraded continues", input: canary + "\n" + eventLines(t, []authevent.Event{failedEvent(base, authevent.RefreshReuse, "reuse")}), wantExit: monitorExitAlertDegraded, wantStatus: "alert_degraded"},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			stdout, stderr, code := runMonitorFixture(t, []string{"auth", "monitor"}, test.input)

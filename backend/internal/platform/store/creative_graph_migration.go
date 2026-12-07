@@ -34,6 +34,7 @@ func seedCreativeGraphIdentities(url string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	type entry struct {
 		account, id, canvas string
 		p, d                int64
@@ -44,11 +45,11 @@ func seedCreativeGraphIdentities(url string) error {
 	for rows.Next() {
 		var e entry
 		if err = rows.Scan(&e.account, &e.id, &e.canvas, &e.p, &e.d, &e.created, &e.raw); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		entries = append(entries, e)
 	}
+	// Close before issuing follow-up ExecContext on the same tx connection.
 	_ = rows.Close()
 	if err = rows.Err(); err != nil {
 		return err

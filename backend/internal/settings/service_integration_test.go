@@ -28,7 +28,7 @@ func TestPlanningBusinessRulesFirstWriteCASAndReplacementSemantics(t *testing.T)
 	results := make(chan error, 2)
 	var waitGroup sync.WaitGroup
 	for _, amount := range []int{100, 200} {
-		amount := amount
+
 		waitGroup.Add(1)
 		go func() {
 			defer waitGroup.Done()

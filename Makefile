@@ -1,8 +1,9 @@
 # 命令基线：make check 是全 roadmap 后续 feature 的验证入口（roadmap §6）。
 
-.PHONY: check build lint test generate generate-check db-up migrate-up backend-build frontend-build frontend-install webui-sync planning-ops-safety planning-hardening test-go test-frontend test-ops check-frontend check-go check-ops check-merge check-image-codec
+.PHONY: check build lint lint-go-complexity test generate generate-check db-up migrate-up backend-build frontend-build frontend-install webui-sync planning-ops-safety planning-hardening test-go test-frontend test-ops check-frontend check-go check-ops check-merge check-image-codec
 
 BUILD_REVISION ?= $(shell git rev-parse HEAD 2>/dev/null || printf development)
+LINT_BASE ?= $(shell git rev-parse --verify -q origin/develop >/dev/null 2>&1 && printf origin/develop || (git rev-parse --verify -q develop >/dev/null 2>&1 && printf develop || printf HEAD))
 
 # 后端测试范围，可被分层门禁覆盖：make check-go PKG=./internal/order/...
 PKG ?= ./...
@@ -35,7 +36,13 @@ frontend-install: frontend/node_modules
 
 lint:
 	cd backend && golangci-lint run ./...
+	$(MAKE) lint-go-complexity PKG=./...
 	cd frontend && npm run lint
+
+# 增量复杂度门禁：卡住相对 develop 新增代码中的过长函数（funlen 100/60）、高认知复杂度（gocognit > 30）与深嵌套（nestif >= 6）
+# 使用 cd -P 解析物理路径，避免 macOS /var -> /private/var 符号链接导致 revgrep 路径失配
+lint-go-complexity:
+	cd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=$(LINT_BASE) $(PKG)
 
 # 全量测试 = 三段之和。分段是为了让分层门禁能只取其一（范式见 AGENTS.md），
 # 组合而非各写一份清单：手工清单曾漂移过——三个 test:* 脚本存在却从未进门禁。
@@ -78,6 +85,7 @@ check-frontend: frontend/node_modules
 check-go:
 	cd backend && go build ./...
 	cd backend && golangci-lint run $(PKG)
+	$(MAKE) lint-go-complexity PKG="$(PKG)"
 	$(MAKE) test-go PKG="$(PKG)"
 
 # 部署脚本 / ops 契约改动

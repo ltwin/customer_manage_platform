@@ -102,7 +102,7 @@ func TestShootPlanningOptionsReminderWiringMatrix(t *testing.T) {
 		planningcapability.ArchiveCapabilityCore,
 		planningcapability.ArchiveCapabilityPlanningShare,
 	} {
-		capability := capability
+
 		opts, err := shootPlanningOptionsForCapability(capability)
 		if err != nil {
 			t.Fatalf("%s options: %v", capability, err)

@@ -195,8 +195,10 @@ var zoneChecks sync.Map
 // validTimezone accepts an IANA zone name as the zone database spells it.
 // "" and "Local" load too, as UTC and as the server's own zone.
 func validTimezone(name string) bool {
-	if ok, seen := zoneChecks.Load(name); seen {
-		return ok.(bool)
+	if raw, seen := zoneChecks.Load(name); seen {
+		if ok, valid := raw.(bool); valid {
+			return ok
+		}
 	}
 	ok := name != "" && name != "Local"
 	if ok {

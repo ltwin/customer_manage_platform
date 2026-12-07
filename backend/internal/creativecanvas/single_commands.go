@@ -2,7 +2,6 @@ package creativecanvas
 
 import (
 	"context"
-	"encoding/json"
 	"unicode/utf8"
 
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
@@ -63,5 +62,5 @@ func ReplaceContent(ctx context.Context, scope store.AccountScope, c creativeops
 			return creativeops.Outcome{}, ErrVersionConflict
 		}
 		return singleOutcome(ctx, tx, BatchInput{CanvasID: v.CanvasID, ReadSet: []ObjectRead{{Kind: "node", ID: v.NodeID, DataRevision: v.ExpectedDataRevision}}, Actions: []Action{{Type: "replace_content", NodeID: v.NodeID, Payload: &v.Payload, Rights: v.ContentRights}}}, c.OperationID, v.NodeID)
-	}, func(raw json.RawMessage) error { return requireContentPointer(raw) })
+	}, requireContentPointer)
 }

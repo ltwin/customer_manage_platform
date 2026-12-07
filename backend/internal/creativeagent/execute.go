@@ -117,11 +117,12 @@ func (s *Service) workRun(ctx context.Context, scope store.AccountScope, request
 	queryErr := scope.QueryRow(attemptCtx, "creative_agent_runs", "source_run_id", "id=$2", held.RunID).Scan(&source)
 	var outcome turnOutcome
 	var turnErr error
-	if queryErr != nil {
+	switch {
+	case queryErr != nil:
 		turnErr = queryErr
-	} else if source != nil {
+	case source != nil:
 		outcome, turnErr = s.executeRecordedRetry(attemptCtx, scope, held)
-	} else {
+	default:
 		outcome, turnErr = s.executeWithCompaction(attemptCtx, scope, held)
 	}
 	stopWatch()

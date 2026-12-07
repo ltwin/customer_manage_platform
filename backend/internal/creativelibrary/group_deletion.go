@@ -43,7 +43,7 @@ func snapshotGroup(ctx context.Context, tx store.TxAccountScope, target Group, g
 	return d, rows.Err()
 }
 
-func (d groupDeletion) save(ctx context.Context, tx store.TxAccountScope, hierarchyAfter creativeops.Revision) (string, error) {
+func (d *groupDeletion) save(ctx context.Context, tx store.TxAccountScope, hierarchyAfter creativeops.Revision) (string, error) {
 	snapshot, err := json.Marshal(d.group)
 	if err != nil {
 		return "", err

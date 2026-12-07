@@ -1365,7 +1365,7 @@ const Tolerance = 1e-4
 // ids, hints, the triangle count, uv and the skeleton are exact; bounds and
 // anchor positions agree within Tolerance. other is the server's: one
 // computed before uv was added carries none, and uv then goes uncompared.
-func (m Manifest) Matches(other Manifest) bool {
+func (m *Manifest) Matches(other Manifest) bool {
 	a, b := m.clone(), other.clone()
 	a.Normalize()
 	b.Normalize()
@@ -1399,11 +1399,12 @@ func (m Manifest) Matches(other Manifest) bool {
 	return true
 }
 
-func (m Manifest) clone() Manifest {
-	m.Slots = append([]Slot(nil), m.Slots...)
-	m.Parts = append([]string(nil), m.Parts...)
-	m.Anchors = append([]Anchor(nil), m.Anchors...)
-	return m
+func (m *Manifest) clone() Manifest {
+	out := *m
+	out.Slots = append([]Slot(nil), m.Slots...)
+	out.Parts = append([]string(nil), m.Parts...)
+	out.Anchors = append([]Anchor(nil), m.Anchors...)
+	return out
 }
 
 func near(a, b [3]float64) bool {

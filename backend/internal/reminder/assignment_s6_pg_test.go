@@ -35,7 +35,7 @@ func TestS6MonotonicBudgetThroughBeginCurrentCall(t *testing.T) {
 		{name: "pause_above_remaining", pause: 3600 * time.Millisecond, wantZero: true},
 	}
 	for i, tc := range cases {
-		tc := tc
+
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := startAssignmentReminderPostgresURL(t)
 			accountID := fmt.Sprintf("acc_s6_budget_%d", i)

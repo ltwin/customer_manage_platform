@@ -9,7 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
-	_ "image/png"
+	_ "image/png" // register PNG decoder for image.Decode
 	"io"
 	"time"
 

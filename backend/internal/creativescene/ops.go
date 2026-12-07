@@ -84,7 +84,7 @@ type keyWrite struct {
 }
 
 // paths are the channels p writes, in its order.
-func (p animationPatch) paths() []string {
+func (p *animationPatch) paths() []string {
 	out := slices.Clone(p.Clear)
 	for _, d := range p.Delete {
 		out = append(out, d.Path)
@@ -95,11 +95,11 @@ func (p animationPatch) paths() []string {
 	return out
 }
 
-func (p animationPatch) checkObject(at string) error {
+func (p *animationPatch) checkObject(at string) error {
 	return p.check(at, func(path string) bool { return lookupChannel(path) != nil })
 }
 
-func (p animationPatch) checkScene(at, unit string) error {
+func (p *animationPatch) checkScene(at, unit string) error {
 	return p.check(at, func(path string) bool {
 		spec := lookupSceneChannel(path)
 		return spec != nil && spec.unit == unit
@@ -108,7 +108,7 @@ func (p animationPatch) checkScene(at, unit string) error {
 
 // check validates the patch shape. Compatibility with the resulting scene
 // is checked by Validate, after base fields and channels have been applied.
-func (p animationPatch) check(at string, allowed func(string) bool) error {
+func (p *animationPatch) check(at string, allowed func(string) bool) error {
 	if len(p.Clear) == 0 && len(p.Delete) == 0 && len(p.Set) == 0 {
 		return invalidAt(at, "animation 至少写一项：clear、delete 或 set")
 	}
@@ -142,16 +142,16 @@ func (p animationPatch) check(at string, allowed func(string) bool) error {
 	return nil
 }
 
-func (p animationPatch) apply(o *Object) {
+func (p *animationPatch) apply(o *Object) {
 	// The light type can still change later in update_objects.
 	o.Animation = p.applyChannels(o.Animation, lookupChannel)
 }
 
-func (p animationPatch) applyScene(s *Scene) {
+func (p *animationPatch) applyScene(s *Scene) {
 	s.Animation = p.applyChannels(s.Animation, lookupSceneChannel)
 }
 
-func (p animationPatch) applyChannels(current map[string]Channel, lookup func(string) *channelSpec) map[string]Channel {
+func (p *animationPatch) applyChannels(current map[string]Channel, lookup func(string) *channelSpec) map[string]Channel {
 	anim := make(map[string]Channel, len(current))
 	for path, ch := range current {
 		anim[path] = Channel{Keys: slices.Clone(ch.Keys)}

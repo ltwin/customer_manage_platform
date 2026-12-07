@@ -483,7 +483,6 @@ func (h *runtimeHandler) importWebImages(ctx context.Context, raw string) (strin
 	committed := make(map[int]bool, len(prepared))
 	commits := make(map[int]creativecanvas.WebImageCommitFunc, len(prepared))
 	for idx, p := range prepared {
-		idx, p := idx, p
 		commits[idx] = func(ctx context.Context, tx store.TxAccountScope, retain func(creativecontent.Revision) error) (creativecontent.Revision, error) {
 			rev, err := h.service.webImporter.CommitWebImageInTx(ctx, tx, p, creativecontent.RightsDeclarationInput{}, retain)
 			if err == nil {

@@ -3,10 +3,10 @@ package avatarmedia
 import (
 	"bytes"
 	"image"
-	_ "image/jpeg"
-	_ "image/png"
+	_ "image/jpeg" // register JPEG decoder for image.DecodeConfig
+	_ "image/png"  // register PNG decoder for image.DecodeConfig
 
-	_ "golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // register WebP decoder for image.DecodeConfig
 )
 
 const maxInputDimension = 4096

@@ -347,7 +347,7 @@ func TestLoadAuthPublicConfigurationRejectsUnsafeValues(t *testing.T) {
 		{name: "invalid registration bool", base: "https://app.example.invalid", enabled: "yes", want: ErrAuthPublicRegistrationInvalid},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			setRequiredEnvironment(t)
 			t.Setenv("PUBLIC_BASE_URL", test.base)

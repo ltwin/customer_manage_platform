@@ -60,13 +60,18 @@ import (
 const telegramAPIBaseURL = "https://api.telegram.org"
 
 func main() {
+	os.Exit(runMain())
+}
+
+func runMain() int {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, logger); err != nil {
 		logStartupFailure(logger, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 type startupFailure struct {
@@ -459,16 +464,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		assignmentFreshness,
 		logger,
 	)
-	if telegramErr != nil {
+	switch {
+	case telegramErr != nil:
 		logger.Warn(
 			"telegram integration unavailable",
 			slog.String("status", "invalid_config"),
 			slog.String("config_key", "TELEGRAM_BOT_TOKEN/TELEGRAM_BOT_USERNAME"),
 			slog.String("error_class", "invalid_config"),
 		)
-	} else if telegramRunner == nil {
+	case telegramRunner == nil:
 		logger.Info("telegram integration disabled", slog.String("status", "disabled"))
-	} else {
+	default:
 		logger.Info("telegram integration enabled", slog.String("status", "active"))
 	}
 
@@ -559,7 +565,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		var running sync.WaitGroup
 		running.Add(len(runners))
 		for _, runner := range runners {
-			runner := runner
+
 			go func() {
 				defer running.Done()
 				runner.Run(runCtx)

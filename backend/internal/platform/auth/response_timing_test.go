@@ -19,7 +19,7 @@ func TestLoginUsesOneCostEquivalentCompareAndResponseBudget(t *testing.T) {
 		{name: "existing account wrong password", found: true},
 		{name: "missing account", found: false},
 	} {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			clock := newAuthTimingClock(time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC))
@@ -156,7 +156,7 @@ func TestEveryLimitedPublicAuthActionUsesItsResponseBudget(t *testing.T) {
 		}},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			clock := newAuthTimingClock(time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC))

@@ -158,7 +158,7 @@ func TestAvatarApplicationConcurrentDistinctPUTsUseRevisionCAS(t *testing.T) {
 	}
 	errs := make(chan error, len(contents))
 	for _, content := range contents {
-		content := content
+
 		go func() {
 			_, err := app.Set(ctx, scope, "cus_avatar_concurrent", 0, content)
 			errs <- err

@@ -161,15 +161,16 @@ func (h *runtimeHandler) prepareLibraryPlan(ctx context.Context, name, raw strin
 			var title, description string
 			var deletedAt *time.Time
 			err := tx.QueryRow(ctx, "creative_assets", "revision,title,description,deleted_at", "id=$2", v.ID).Scan(&item.Revision, &title, &description, &deletedAt)
-			if errors.Is(err, store.ErrNoRows) {
+			switch {
+			case errors.Is(err, store.ErrNoRows):
 				item.Status = "not_found"
-			} else if err != nil {
+			case err != nil:
 				return err
-			} else if item.Revision != v.Revision {
+			case item.Revision != v.Revision:
 				item.Status = "conflict"
-			} else if deletedAt != nil && name != restoreAssetsTool {
+			case deletedAt != nil && name != restoreAssetsTool:
 				item.Status = "trashed"
-			} else if deletedAt == nil && name == restoreAssetsTool {
+			case deletedAt == nil && name == restoreAssetsTool:
 				item.Status = "not_trashed"
 			}
 			if item.Status != "" {
@@ -323,11 +324,12 @@ func (h *runtimeHandler) prepareLibraryActions(ctx context.Context, raw string) 
 			}
 			if !strings.HasPrefix(a.Action, "create_") {
 				err := tx.QueryRow(ctx, table, "revision", "id=$2", item.ID).Scan(&item.Revision)
-				if errors.Is(err, store.ErrNoRows) {
+				switch {
+				case errors.Is(err, store.ErrNoRows):
 					item.Status = "not_found"
-				} else if err != nil {
+				case err != nil:
 					return err
-				} else if item.Revision != a.Revision {
+				case item.Revision != a.Revision:
 					item.Status = "conflict"
 				}
 				if a.Action == "edit_tag" && item.Status == "" {

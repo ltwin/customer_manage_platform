@@ -78,7 +78,7 @@ func TestRunBootstrapExitMappingAndRemediation(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var stdout, stderr bytes.Buffer
@@ -134,7 +134,7 @@ func TestRunLegacyClaimExitMappingAndDryRun(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var stdout, stderr bytes.Buffer
@@ -180,7 +180,7 @@ func TestRunRejectsPasswordArgumentAndMapsValidationOrInternal(t *testing.T) {
 		},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var stdout, stderr bytes.Buffer
@@ -230,7 +230,7 @@ func TestRunAuthReadinessRequiresCurrentSchemaLimiterAndLegacyCutover(t *testing
 		},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var stdout, stderr bytes.Buffer

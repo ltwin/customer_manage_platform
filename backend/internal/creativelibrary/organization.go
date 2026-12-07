@@ -266,7 +266,8 @@ func groupCommand(ctx context.Context, sc store.AccountScope, c creativeops.Comm
 				}
 			}
 		}
-		if action == "create" || action == "move" {
+		switch action {
+		case "create", "move":
 			if v.ParentID != nil {
 				if _, ok := byID[*v.ParentID]; !ok {
 					return LibraryResult{}, ErrNotFound
@@ -325,10 +326,10 @@ func groupCommand(ctx context.Context, sc store.AccountScope, c creativeops.Comm
 					}
 				}
 			}
-		} else if action == "rename" {
+		case "rename":
 			target.Name = v.Name
 			byID[target.ID] = target
-		} else if action == "delete" {
+		case "delete":
 			if deletion, err = snapshotGroup(ctx, tx, target, groups); err != nil {
 				return LibraryResult{}, err
 			}

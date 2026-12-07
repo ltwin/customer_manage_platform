@@ -154,7 +154,7 @@ func TestResendClassifiesProviderFailuresWithoutResponseBody(t *testing.T) {
 		{name: "rate limited", status: http.StatusTooManyRequests, want: auth.DeliveryTemporarilyUnavailable, wantCalls: 2},
 	}
 	for _, test := range tests {
-		test := test
+
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var attempts atomic.Int32

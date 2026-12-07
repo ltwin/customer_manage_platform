@@ -117,19 +117,20 @@ func DiscoverAssets(ctx context.Context, sc store.AccountScope, query Search, bu
 			// A model's only sized media is its 256 px thumbnail; its brief says
 			// how big the model is instead.
 			// A material's thumbnail is a material ball; its brief says what it is.
-			if a.Content != nil && a.Kind == "model" {
+			switch {
+			case a.Content != nil && a.Kind == "model":
 				if f, ok := creativecontent.ModelFactsOf(a.Content.Payload); ok {
 					item["model"] = f.Brief()
 				}
-			} else if a.Content != nil && a.Kind == "material" {
+			case a.Content != nil && a.Kind == "material":
 				if b, ok := creativecontent.MaterialBriefOf(a.Content.Payload); ok {
 					item["material"] = b
 				}
-			} else if a.Content != nil && a.Kind == creativecontent.PoseKind {
+			case a.Content != nil && a.Kind == creativecontent.PoseKind:
 				if f, ok := creativecontent.PoseFactsOf(a.Content.Payload); ok {
 					item["pose"] = f
 				}
-			} else if a.Content != nil && a.Content.Payload.Character != nil {
+			case a.Content != nil && a.Content.Payload.Character != nil:
 				card := a.Content.Payload.Character
 				aliases := card.Aliases
 				if aliases == nil {
@@ -147,7 +148,7 @@ func DiscoverAssets(ctx context.Context, sc store.AccountScope, query Search, bu
 				appearance := []rune(card.Appearance)
 				brief["appearance"] = string(appearance[:min(200, len(appearance))])
 				item["character"] = brief
-			} else if a.Content != nil {
+			case a.Content != nil:
 				for _, m := range a.Content.Media {
 					if m.Width != nil && m.Height != nil {
 						item["width"], item["height"] = *m.Width, *m.Height
@@ -290,7 +291,7 @@ func (q *LibraryQuery) normalize() error {
 	}
 	return nil
 }
-func (q LibraryQuery) condition(part libraryPart, args *sqlArgs) string {
+func (q *LibraryQuery) condition(part libraryPart, args *sqlArgs) string {
 	cond := "true"
 	if q.ID != "" {
 		cond += " AND id=" + args.bind(q.ID)

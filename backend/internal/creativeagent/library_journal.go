@@ -454,11 +454,12 @@ func (h *runtimeHandler) setLibraryPhaseOutcome(ctx context.Context, observed li
 			// executor may have since committed the same attempt. Serialize
 			// with execution and prefer its receipt before closing the phase.
 			receipt, err := (creativeops.Executor{}).LookupCommandInTx(ctx, tx, libraryOperationKey(observed.Plan.Items[i].Phases[j].Name), *previous.Command)
-			if err == nil {
+			switch {
+			case err == nil:
 				outcome = libraryPhaseOutcome{Status: "applied", Response: receipt.Outcome.Response}
-			} else if !errors.Is(err, creativeops.ErrNotFound) {
+			case !errors.Is(err, creativeops.ErrNotFound):
 				return err
-			} else if outcome.Status == "applied" {
+			case outcome.Status == "applied":
 				return errLibraryFenced
 			}
 		}
@@ -738,11 +739,12 @@ func (h *runtimeHandler) readLibraryResult(ctx context.Context, raw string) (str
 	}
 	if c.State == "settling" {
 		resolved, e := h.settleLibraryCall(ctx, c)
-		if e == nil {
+		switch {
+		case e == nil:
 			c = resolved
-		} else if errors.Is(e, creativeops.ErrConflict) {
+		case errors.Is(e, creativeops.ErrConflict):
 			return "", refuseTool("result_incompatible：回执与原命令不一致，不能重放或声称已完成，请检查执行记录")
-		} else {
+		default:
 			c.State = "settling"
 		}
 	}

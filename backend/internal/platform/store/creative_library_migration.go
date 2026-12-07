@@ -46,6 +46,7 @@ func rebuildLibraryAccount(ctx context.Context, db *sql.DB, account string) erro
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	type item struct {
 		id, title, text string
 		revision        int64
@@ -56,16 +57,15 @@ func rebuildLibraryAccount(ctx context.Context, db *sql.DB, account string) erro
 		var desc, source string
 		var payload json.RawMessage
 		if err = rows.Scan(&i.id, &i.title, &desc, &source, &i.revision, &payload); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		i.text, err = textindex.Document(i.title, desc, source, payload)
 		if err != nil {
-			_ = rows.Close()
 			return err
 		}
 		items = append(items, i)
 	}
+	// Close before issuing follow-up ExecContext on the same tx connection.
 	_ = rows.Close()
 	if err = rows.Err(); err != nil {
 		return err

@@ -248,12 +248,13 @@ func (a *Application) generateInScope(
 				Public: plan.PublicInputs, Facts: facts.Facts, Rules: rules.Profile,
 				BasePrice: targets.Order.Price, AbsoluteTargetPrice: input.AbsoluteTargetPrice,
 			})
-			if errors.Is(evaluationErr, ErrCalculationOverflow) {
+			switch {
+			case errors.Is(evaluationErr, ErrCalculationOverflow):
 				value := UnavailableCalculation
 				result.OrderAdjustment.Reason = &value
-			} else if evaluationErr != nil {
+			case evaluationErr != nil:
 				return GenerationResult{}, evaluationErr
-			} else {
+			default:
 				orderEvaluation = &evaluation
 			}
 		} else {
