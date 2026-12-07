@@ -6,27 +6,27 @@
   - `proposal.md`：Phase 1（`I0`–`I5`）边界与 `AC-1`–`AC-8`（尤其 `AC-3` 渲染一致性、`AC-4` 中性灰修图、`AC-5` 大导出上限、`AC-7` 8K 性能与稳定性）；
   - `design.md`：「不变量 I1–I8」、「关键机制 §1–§2、§4–§5」、「验证与交付」与「未决事项 `#1`–`#6`、`#8`」（未决事项 `#7` 独立表 `creative_image_jobs` 与 `#9` 工作台布局 `01` 已由 Owner 于 2026-12-08 锁定，本次不再重复讨论）；
   - `roadmap.md`：`I0` 行与「`I0` 穿刺清单（1–6）」；
-  - `discovery/research/phase1-redteam-review.md`（`EURI-4` 红队评审：`B1`、`R1`、`R2`、`R3`、`N1`、`N2`）与 `discovery/research/editor-and-ai-options.md`。
-- **仓库既有代码与契约真值（2026-12-08 `origin/develop` 实测核对）**：
-  - 通用文档快照与单元硬上限：`backend/internal/creativedocument/document.go:36-37,256,265,308-316`（`maxSnapshotBytes = 512 << 10 = 524,288 B`，`maxUnits = 4096`）、`command.go:457-535`、`trash.go:71-106`；HTTP 写请求体上限 `backend/internal/platform/httpapi/creative_canvas.go:265`（`1 << 20 = 1 MiB`）与 `.lti/contracts/api.md:168,196`。
-  - 媒体上限、暂存与 GC：`backend/internal/creativemedia/config.go:27-46`（`ImageMaxBytes = 50 MiB`、`SceneExportMaxBytes = 320 MiB`、`MaxImageEdge = 20000`、`MaxImagePixels = 10240 * 10240`、`QuotaLimitBytes = 20 GiB`、`PartSize = 8 MiB`、`MaxParts = 100`）、`model.go:32-38`、`service.go:136-198,246-265,367-410`、`worker.go:309,592`、`candidates.go:100-106`、`verify.go:38-44,184-221`、`gc.go:36-45,62-72,226-267`、`backend/internal/creativestaging/staging.go:33-53`、`backend/internal/creativereference/projection.go:46-64`、`backend/internal/creativecontent/content.go:50,133-196`。
-  - 着色器契约与静态守卫：`.lti/contracts/patterns.md:93-145`（`patterns: 场景着色写法`）与 `frontend/scripts/creative-scene-shading.test.ts:12,21-22,49,85-93`。
-  - 项目前端依赖基线：`frontend/package.json`（`three@0.186.1`、`react@19.2.7`、`vite@8.1.1`、`playwright@^1.58.2`、`typescript@~5.9.0`、`oxlint@^1.71.0`）；`frontend/vite.config.ts`（不把非 `index.html` 独立 HTML 打包入 `dist/`）；`frontend/tsconfig.app.json:27`（仅 `include: ["src"]`）。
+  - `discovery/research/phase1-redteam-review.md`（`EURI-4` 红队评审）与本子项 `discovery/research/i0-spike-redteam-review.md`（`EURI-6` 异构红队评审，已全量仲裁吸收 `B1`–`B3`、`R1`–`R6`、`N1`–`N2`）。
+- **仓库既有代码与契约真值（2026-12-08 `origin/develop` 核实）**：
+  - 通用文档快照、单元与命令硬上限：`backend/internal/creativedocument/document.go:36-37,249-265,295-316`（`maxSnapshotBytes = 512 << 10 = 524,288 B`，`maxUnits = 4096`）、`command.go:221-243,457-481,510-535`、`trash.go:71-106`；HTTP 写请求体上限 `backend/internal/platform/httpapi/creative_canvas.go:265`（`1 << 20 = 1 MiB`）与 `.lti/contracts/api.md:168,196`。
+  - 共享内容与数据库约束：`backend/internal/creativecontent/content.go:48-54,126-196,259-271,470-526,556-585,625-639`（`maxScenePayload = 512 << 10`、`restrictedKinds`、`RequireUsable("display")` 校验 ready/声明/授权链/活根）；数据库迁移约束 `0081_creative_material_textures.up.sql:9-16`、`0082_creative_character_cards.up.sql:7-9`、`0087_creative_pose_assets.up.sql:1-6`、`0065_asset_digest_lookup.up.sql:2`。
+  - 媒体上限、暂存、写屏障锁序与 GC：`backend/internal/creativemedia/config.go:27-46`（`ImageMaxBytes = 50 MiB`、`SceneExportMaxBytes = 320 MiB`、`MaxImageEdge = 20000`、`MaxImagePixels = 10240 * 10240`、`QuotaLimitBytes = 20 GiB`、`PartSize = 8 MiB`、`MaxParts = 100`）、`model.go:32-38`、`service.go:81,136-198,231-265,367-410`、`worker.go:309,407-460,592,626`、`verify.go:38-44,184-221,255-289`、`candidates.go:100-109`、`gc.go:36-45,62-72,196-267,315-354`、`backend/internal/creativestaging/staging.go:33-53`、`backend/internal/creativereference/projection.go:46-64`、`backend/internal/platform/store/creative_access.go:18-32`、`creative_write_gate.go:8-29`。
+  - 着色器契约与静态守卫：`.lti/contracts/patterns.md:93-145`（`patterns: 场景着色写法`）与 `frontend/scripts/creative-scene-shading.test.ts:12-24,38-49,77-93`。
+  - 前端工具链与依赖：`frontend/package.json`（`three@0.186.1`、`react@19.2.7`、`vite@8.1.1`、`playwright@^1.58.2`、`typescript@~5.9.0`、`oxlint@^1.71.0`）；`frontend/vite.config.ts:49-67`、`frontend/tsconfig.app.json:27`、`frontend/tsconfig.node.json:22`、`frontend/.oxlintrc.json:3-7`、`Makefile:31-35,57-61,119-156`。
 - **先例与项目记忆**：
-  - 穿刺组织模式沿用已归档先例 `scene-webgpu-spike`（R0）与 `scene-trace-spike`（S0）：开发服务器独立穿刺页 + 测量脚本 + 结束前 `git mv` 归档进 `discovery/research/prototype/`；
-  - 遵循 `.lti/memory/lessons/2026-10-21-webgpu-perf-warm-shader-cache.md`（冷/热着色器编译分离测法）、`2026-10-24-webgpu-16-textures-metal-only.md`（Metal 16 纹理绑定硬限）、`2026-10-26-tsl-sample-in-divergent-branch-nan.md`、`2026-10-26-three-storage-buffer-release.md`、`2026-10-27-tsl-loop-fn-hoisted-in-branch.md`、`2026-12-04-three-rttnode-floor-vs-round-fractional-dpr.md` 与 `2026-10-21-epic-revise-sync-planning-root.md`；
-  - 沿用 R0 `environment.md` 已在同机验证的 Playwright WebGPU 启动参数（Metal：`--use-angle=metal --ignore-gpu-blocklist --enable-gpu`；SwiftShader WebGPU：`--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader`；Safari：`open -a Safari` + 本地结果回传）及已知限制（Safari `toDataURL` 不支持 WebP 编码）。
+  - 沿用已归档先例 `scene-webgpu-spike`（R0）与 `scene-trace-spike`（S0）的开发服务器穿刺页 + 归档原型范式，并继承 R0 `environment.md` 在同机实测的 Playwright Metal / SwiftShader / Safari 启动参数与已知行为；
+  - 遵循 `.lti/memory/lessons/`：`2026-10-21-webgpu-perf-warm-shader-cache`、`2026-10-24-webgpu-16-textures-metal-only`、`2026-10-26-tsl-sample-in-divergent-branch-nan`、`2026-10-26-three-storage-buffer-release`、`2026-10-27-tsl-loop-fn-hoisted-in-branch`、`2026-12-04-three-rttnode-floor-vs-round-fractional-dpr` 与 `2026-10-21-epic-revise-sync-planning-root`。
 
 本次交付为纯技术穿刺（`behavior: none`），不新增或变更生产领域聚合与对外契约。
 
 ## 领域模型与业务规则
 
-本次不引入新的生产领域对象，所有模型验证均围绕父 Epic `design.md` 的不变量 `I1`–`I8` 与既有后端硬边界展开：
+本次不引入新的生产领域对象，所有验证均围绕父 Epic `design.md` 不变量 `I1`–`I8` 与既有后端/前端硬边界展开：
 
-- **不变量校验目标**：
-  - `I1`（只引用不可变像素）与 `creativedocument` 硬边界：`len(json.Marshal(payload)) ≤ 524,288 B`、`len(unitRevs) ≤ 4096`、HTTP 命令请求体 `≤ 1,048,576 B`；历史修订引用的分块与清单根在 `Purge` 前绝不可被 GC 误删，在最后持有方 `Purge` 或上传中断 TTL 到期后必须可被 GC 回收并恰好释放一次配额。
-  - `I3`（显示即导出 / 确定性合成）：同一快照与参数下，视口分块合成与离线分条导出、以及连续两次导出，**解码后的直通 8 位 RGBA 像素必须逐像素完全一致（`maxAbsDiff === 0`）**；溶解混合模式按文档整数像素坐标 `(x, y)` 确定性哈希，不读时间或帧号。
-  - 像素保真红线：分块编解码与像素比对全程使用**直通（straight / unpremultiplied）8 位 sRGB RGBA**，**严禁经 Canvas2D `putImageData`/`getImageData` 或预乘路径中转**（验证 `alpha = 1, 2, 16, 128` 往返 RGB 0 bit 失真）。
+- **通用文档与写入口硬边界**：`len(json.Marshal(payload)) ≤ 524,288 B`、`len(unitRevs) ≤ 4096`、HTTP 写请求体 `≤ 1,048,576 B`；任何进入 `Snapshot.Refs` 的引用均须满足 `creativecontent.RequireUsable("display")`（ready、声明有效、未撤销授权、活根），历史修订引用的分块在 `Purge` 前绝不可被 GC 误删，在最后持有方释放或暂存过期后必须可回收并恰好释放一次配额。
+- **确定性合成与直通像素红线（回应 `EURI-6` R4 / R5）**：
+  - 分开度量三层比对口径：① 同一无损编码器连续两次导出解码 RGBA 逐像素 `maxAbsDiff === 0`；② 同一管线/设备/采样参考系下 1:1 合成（整图 vs 分块、视口 vs 导出、`device.lost` 前后）解码 RGBA `maxAbsDiff === 0`；③ 对 Photoshop 2026 参考图采用独立误差阈值（JPEG / 有损 WebP 另记录编码器、质量参数与透明通道处理）。
+  - 分块编解码与比对全程使用**直通（straight / unpremultiplied）8 位 sRGB RGBA**，严禁经 Canvas2D 预乘中转，必须以 `alpha ∈ {0, 1, 2, 4, 16, 128, 255}` 彩条验证 RGB 0 bit 失真（含校验无损 WebP 是否丢弃全透明像素 RGB）。
 
 ## 模块职责与协作
 
@@ -34,189 +34,164 @@
 
 ```mermaid
 flowchart LR
-  GEN[确定性 8K 夹具生成器<br/>fixtures/] --> W1[工作组 1：容量/编码/GC 验证<br/>storage-gc.md]
-  GEN --> W2[工作组 2：WebGPU 穿刺页<br/>frontend/spike-image.html<br/>frontend/spike/image/]
-  GEN --> W3[工作组 3：8K 交互与导出基准<br/>perf-export.md]
+  REAL[真实授权原片样本<br/>fixtures/real-photos.json] --> W1[工作组 1：容量/编解码/PG 实证<br/>storage-gc.md]
+  GEN[确定性程序生成器<br/>fixtures/generate.mjs] --> W1
+  REAL & GEN --> W2[工作组 2：WebGPU 穿刺页<br/>frontend/spike-image.html<br/>frontend/spike/image/]
+  REAL & GEN --> W3[工作组 3：8K 交互与导出基准<br/>perf-export.md]
   GEN --> W4[工作组 4：PhotoCraft WASM<br/>仓库外 /tmp 隔离编译<br/>photocraft-wasm.md]
-  PS[工作组 5：PS 输入套件与比对器<br/>ps-reference-kit/] --> W2
-  W2 --> W6[工作组 6：浏览器快捷键探针<br/>shortcuts.md]
-  W1 & W2 & W3 & W4 & PS & W6 --> SUM[summary.md + epic-revise-draft/<br/>+ git mv 原型入 prototype/]
+  PS[工作组 5：PS 哨兵套件与比对器<br/>ps-reference-kit/] --> W2
+  W2 --> W6[工作组 6：浏览器快捷键实测<br/>shortcuts.md]
+  W1 & W2 & W3 & W4 & PS & W6 --> SUM[summary.md + epic-revise-draft/<br/>+ 归档 prototype/ 与重放校验]
 ```
 
-- **确定性夹具与脚本（Node / Browser 共用纯 ESM）**：产出可复现的 8K 像素瓦片与校验套件，避免将数百 MB 原始图片提交进 Git。
-- **临时前端穿刺页（`frontend/spike-image.html` + `frontend/spike/image/`）**：通过 URL 查询参数（如 `?case=limits|composite|seam|export|brush|device-lost|shortcuts&engine=tsl|wgsl|webgl2&tile=256|512&limits=default|max&cold=1`）切换各穿刺场景；Playwright 测量脚本位于 `frontend/spike/image/measure/`，输出结构化 JSON 与必要对比裁片至 `discovery/research/`；任务 `5.1` 结束时整体 `git mv` 至 `discovery/research/prototype/`。
-- **仓库外临时隔离目录（`/tmp/photocraft-wasm-spike/`）**：仅用于工作组 4 限时编译 PhotoCraft 引擎 crate，严禁修改本仓 `frontend/package.json` 或新增 Cargo 工程文件。
-- **父 Epic v2 修订草案隔离目录（`discovery/research/epic-revise-draft/`）**：存放可直接应用于父 Epic 的修订全文与新增目标契约草案；`I0` 实施分支**绝不直接改写** `.lti/features/2026-10-22-creative-image-editor/{design.md,contracts.md,proposal.md,roadmap.md,meta.json}`，避免破坏 `I0` 自身的 `designBinding.version === 1` 与 `lti verify` / `lti close` 校验。
+- **真实照片 + 确定性夹具双轨（`discovery/research/fixtures/`）**：真实授权高分辨率照片用于 8K 真实压缩比、查缺率与导出字节/耗时实测（运行时自本机缓存读取，仓内只提交清单、SHA-256 与必要小裁片）；确定性程序生成器用于 `seam-1k` 接缝真值、低透明校验条、容量压力与合成最坏高熵对照。
+- **临时前端穿刺页（`frontend/spike-image.html` + `frontend/spike/image/`）**：通过 URL 参数切换各穿刺用例（`?case=limits|compare|full-matrix|seam|export|brush|device-lost|shortcuts&engine=tsl|wgsl|webgl2&tile=256|512&limits=default|max&cold=1`）；交付前将已跟踪文件 `git mv` 归档至 `discovery/research/prototype/`（或将权威源码保存在 `discovery/research/prototype/`、运行时临时同步到 `frontend/` 测完清除），并附含依赖解析目录、启动入口与退出条件的复现 `README.md`。
+- **隔离 Go/PostgreSQL 17 存储验证覆盖层**：仅为工作组 1 胜出首选方案运行一次真实 PostgreSQL 17 集成测试（复用 `storetest.NewURL(t)` 与 `EURI-6` 已验证通过的 6 项基准测试），测完将测试源码与执行日志归档至 `discovery/research/prototype/go-storage-spike/` 并清空 `backend/` 内临时文件。
+- **仓库外临时隔离目录（`/tmp/photocraft-wasm-spike/` + 独立 `CARGO_TARGET_DIR`）**：仅用于工作组 4 限时构建薄 `cdylib` 包装的 PhotoCraft 引擎 WASM，严禁触碰主仓任何源码或依赖。
+- **父 Epic v2 修订草案目录（`discovery/research/epic-revise-draft/`）**：存放完整可执行修订草案，不改写父 Epic 根目录文件，待 `I0` 终验结案并经 Owner 决策后由 `LTI Architect` 合并应用至最新主干并执行 `lti epic revise`。
 
 ## 关键机制
 
-### 1. 确定性 8K 基准文档与真实照片熵分布生成器
+### 1. 真实原片样本集与确定性程序夹具双轨设计（回应 `EURI-6` B2）
 
-为回应红队 `B1` 与 `R2`（透明块与均匀灰无法代表真实照片，纯随机噪声又过于极端），`discovery/research/fixtures/generate.mjs` 提供固定种子（PRNG 如 SplitMix32 / Mulberry32）的确定性图像与分块生成器，按需在内存中按块流式生成像素（避免一次性分配 >2 GiB 爆内存）：
+为同时满足父 Epic `roadmap.md:27,37` 对「真实密集 8K 原片与真实照片导出」的要求与 `≤ 30 MiB` 仓库体积上限：
 
-| 基准档位 | 尺寸 | 像素数 | 层数与蒙版配置 | 主要服务 |
-|---|---|---|---|---|
-| `seam-1k` | `1024 × 1024` | 1.05 MP | 4 层（底图 + 旋转图 + 羽化蒙版 + 曲线/色相调整层） | 工作组 2 跨块边界零误差对照 |
-| `portrait-60mp` | `9504 × 6336` | 60.22 MP | 10 层 / 20 层（含 50% 灰柔光层、非默认蒙版与 5 类调整层） | 工作组 1、2、3 8K 核心人像基准（宽 `> 8192`） |
-| `square-8k` | `8192 × 8192` | 67.11 MP | 10 层 / 20 层 + 20 蒙版（40 份满幅清单） | 工作组 1、2、3、4 8K 1:1 密集压力基准 |
-| `max-10k` | `10240 × 10240` | 104.86 MP | 10 层 / 20 层（平台 `MaxImagePixels` 上限） | 工作组 1 快照边界、工作组 2 分条导出、工作组 3 `320 MiB` 导出边界 |
+1. **真实授权照片样本（`discovery/research/fixtures/real-photos.json`）**：
+   - 选用 2–3 张可复取的开源/免版税高分辨率摄影原片（优先 CC0 / Wikimedia / Unsplash 45MP–60MP+ 实拍人像与高细节风景/织物照片；若本机无法拉取原生 60MP+ 原片，则使用可复取的最高分辨率真实相机原片经明确记录的无失真裁切/放大或拼幅规程构造，并注明由 Owner 在 Gate #2 按需替换为自有 60MP 原片）；
+   - 清单固化每张样本的来源 URL、许可协议、原始文件 SHA-256、色彩配置文件（ICC）、转 8 位 sRGB 及生成 `8192×8192`（67.11 MP）、`9504×6336`（60.22 MP）、`10240×10240`（104.86 MP）的确定性规则与每档解码 RGBA 像素哈希；
+   - 由真实原片派生 10 层 / 20 层 + 有内容蒙版的密集 8K 文档（含 50% 灰柔光层、局部偏移/裁剪副本层、渐变/实拍轮廓蒙版与调整层），作为工作组 1 压缩/查缺与工作组 3 交互/导出基准的权威样本。
+2. **确定性程序夹具生成器（`discovery/research/fixtures/generate.mjs`，固定种子 SplitMix32 按块流式生成）**：
+   - `seam-1k`（`1024×1024`）：工作组 2 跨块零误差真值（底图 + 旋转图 + 羽化蒙版 + 曲线/色相调整层）；
+   - `alpha-strip`：`alpha ∈ {0, 1, 2, 4, 16, 128, 255}` × 高饱和 RGB 直通检验条；
+   - `worst-entropy`：固定种子伪随机 RGBA8（对应红队 `R2` 最坏压缩上界对照）；
+   - 双向向上取整分块数精确对照基准：`9504×6336`（`256px` 为 `38×25 = 950` 块，`512px` 为 `19×13 = 247` 块）、`8192×8192`（`256px` 为 `1024` 块，`512px` 为 `256` 块）、`10240×10240`（`256px` 为 `1600` 块，`512px` 为 `400` 块）。
 
-每种高分辨率基准提供 4 种像素熵剖面：
-1. **纯净棚拍人像分布**：平滑渐变肤色/背景 + 局部锐利五官/发丝高频带（低–中熵）；
-2. **高细节自然/织物纹理分布**：多尺度程序化 fBm + 锐利边缘 + 细密纹样（中–高熵）；
-3. **胶片颗粒人像分布**：剖面 1 叠加真实感高斯/胶片微颗粒（高熵，模拟高 ISO 原片）；
-4. **合成高熵反例**：固定种子伪随机 RGBA8（呼应红队 `R2`，标定最坏压缩上界）。
+### 2. 工作组 1：8K 分块存储、`512 KiB` 快照上限、双路径记账与 Go/PostgreSQL GC 实证
 
-另附 1 组低透明直通 alpha 测试条（`alpha ∈ {0, 1, 2, 4, 16, 128, 255}` × 高饱和 RGB），用于工作组 1 无损编解码与工作组 5 像素比对器的 0 bit 失真校验。
+#### 2.1 分块清单方案矩阵与真实数据库约束核查（回应 `EURI-4` B1 / `EURI-6` B3）
 
-### 2. 工作组 1：8K 分块存储、`512 KiB` 快照防超限、无损编解码与三时点 GC 闭环
+在 `256 × 256` 与 `512 × 512` 边长下，实测对比三套方案（均以真实 Go `json.Marshal` Payload 对照 `524,288 B`、`maxUnits = 4096` 与 `1 MiB` HTTP 命令信封）：
 
-#### 2.1 分块清单存储方案对照（响应 B1）
-
-在 `256 × 256` 与 `512 × 512` 两种分块边长下，实测对比三套方案（所有方案均遵守 `creativedocument/document.go:36-37` 的 `maxSnapshotBytes = 524,288 B`、`maxUnits = 4096` 与 `httpapi/creative_canvas.go:265` 的 `1 MiB` 请求体上限）：
-
-| 方案 | 文档快照内每层像素/蒙版载荷 | 核心验证重点 |
+| 方案 | 必须正面回答的真实代码/DB 约束 | I0 测量与验证内容 |
 |---|---|---|
-| **A1（优先评估）：外置不可变清单根（复用 `creative_content_revisions`）** | 仅存轻量 `manifest_revision_id` + 包围盒 + 块数 + 根哈希（每层约 ~180 B） | 复用底座 `Snapshot.Refs` → `creative_document_content_refs` 持有清单修订；再经 `creative_content_revision_refs` 或专表衔接分块 blob；核查 `creative_content_revisions` 单清单载荷是否受 `maxScenePayload = 512 KiB` 约束及 `10240² @ 256px`（1600 块 ≈ 115 KiB）是否有余量 |
-| **A2（优先评估）：外置不可变清单根（独立 `creative_image_tile_manifests` + `creative_image_tiles` 表）** | 仅存轻量 `manifest_hash` / `manifest_id` + 包围盒 + 块数（每层约 ~160 B） | 单表直接按 `(account_id, manifest_hash)` 去重；必须显式设计每版文档持有映射表（随 `document.purge` 清理）并扩展 `creativemedia/gc.go` 的 `blobHolders`；对比单层改 1 块重写整张清单 vs 分块页（Chunked/HAMT）的 50 步历史写入放大 |
-| **B（对照组）：内联紧凑清单 + 硬上限冻结** | 直接将 `x,y -> sha256`（或紧凑 base64url / 短索引表）写入快照 JSON | 精确测出在覆盖 `I5` 沙箱 `paint_source`（每作画层最高 `64 KiB` 代码 + 参数）与文档外壳后，严格不撞 `524,288 B` 所能承诺的最大「尺寸 × 层数 × 蒙版数」组合边界及拒绝时机 |
+| **A1（优先评估）：外置不可变清单根（复用受控 `creative_content_revisions`）** | ① `creative_contents.kind` CHECK（`0087`）与 `creativecontent/content.go:133,149-195` `restrictedKinds`/`validate` 分支；② `RequireUsable("display")` 的声明与授权链（`content.go:511-639`）；③ `creative_content_revision_refs` 两端均指修订 ID 且 `role` 受 CHECK 约束（`0081`/`0082`），不能直填 blob ID；④ 须纳入 `unheldMediaRevision`（`gc.go:62`）让 GC 先 tombstone 根、删边，再回收最后一份分块 | 测 10 层 / 20 层 + 20 蒙版快照字节、单清单最大字节（`10240² @ 256px = 1600` 块 vs `maxScenePayload = 512 KiB`）、50 步历史写入放大与 GC 行数；明确新 kind、受控写入口、授权来源与同事务 retain 回调 |
+| **A2（优先评估）：外置不可变清单根（独立 `creative_image_tile_manifests` + `creative_image_tiles` 表）** | ① 专表 ID 不可直接塞入 `Snapshot.Refs`（会走内容修订查询失败）；② 须显式建 `(account_id, document_id, revision) → manifest → tile` 每版持有表（`document.purge` 同事务清理）；③ `blobHolders`（`gc.go:66-70`）须精准区分暂存、有效历史持有与已孤立清单，绝不可无条件把清单条目视为永久持有；④ 账号内唯一键与并发上传查重竞态 | 同口径容量、50 步写入放大（含评估单层改 1 块重写整张清单 vs 分页阈值）与持有行数对比；画清表结构、唯一键、历史读与 purge 清理路径 |
+| **B（低成本对照）：内联紧凑清单 + 硬上限冻结** | `8192² @ 256px` 单份 1,024 块，20 层 + 20 蒙版共 40,960 个块位（按块建单元即破 4,096）；按层建单元须以真实 Go Payload 与完整 HTTP 请求体测首个拒绝尺寸 | 作为基线对照，给出精确首个触发 HTTP 413 的「尺寸 × 层数 × 蒙版数」组合边界 |
 
-**四步全链路校验脚本**（以与 `creativedocument` 真实约束 1:1 等价的校验逻辑执行并输出 JSON 证据）：
-1. **新建**：写入 10 层与 20 层 + 20 蒙版 8K 密集文档，记录完整快照字节、命令体字节、单元总数、GC 持有行数与耗时；
-2. **单脏块保存**：仅修改单层 1 个分块，记录增量命令体字节、新快照字节、新写入存储字节、未变层复用率与耗时；
-3. **另标签重开与增量同步**：模拟全量 `Read` + 收到空载荷 `invalidate` 后经 `since_revision` 与 `units` 差集解析变更清单根哈希的往返字节与耗时；
-4. **恢复带蒙版旧版**：回滚至较早含蒙版修订，核验快照载荷、引用重挂、单元数与恢复后分块完整性。
+- **必须附带的外置根吃紧反例（回应 `EURI-6` B3）**：测算若 8 个 `I5` 代码作画层各自内联 `64 KiB` 绘画源码（`8 × 64 KiB = 524,288 B`），仅源码已占满通用文档快照上限、加上文档 JSON 外壳必触发 413。报告必须在「限制单文档内联作画代码总量 / 外置 `paint_source` 代码为不可变根 / 明确 413 拒绝」三者中给出明确推荐，供 `epic-revise-draft` 冻结。
 
-#### 2.2 无损分块 Worker 编解码、上传协议与 OPFS 评估
+#### 2.2 首选方案的隔离 Go/PostgreSQL 17 往返实证（回应 `EURI-6` B3）
 
-- **编解码矩阵（在真实 Chrome 与 Safari 的 Web Worker 内实测）**：
-  1. 原始直通 RGBA8 + 原生 `CompressionStream('deflate')` / `DecompressionStream('deflate')`；
-  2. 原始直通 RGBA8 + 纯 JS/WASM `fflate`（zlib/deflate）或 `zstd`（如评估引入须说明包体积与许可）；
-  3. 纯 JS 直通 RGBA8 无损 PNG（不经 Canvas2D）；
-  4. 无损 WebP（显式记录 Safari 不支持原生编码的兼容性边界）。
-- **必测指标**：`256²` 与 `512²` 单块及 60MP/67MP 整层（256–950 块）Worker 编解码耗时（中位数/p95）、压缩比（3 类真实照片分布 + 50% 灰单块去重）、Worker 内存峰值，以及**低透明像素测试条往返 `maxAbsDiff === 0` 硬断言**。
-- **上传与暂存策略分析**：
-  - 对比「服务端代理批量上传（多 tile 打包或 HTTP/2 并发）」与「对象存储预签名直传（复用 `creativemedia` `versionedfs.PartAuthorization` 模式）」在 60MP 首次上传（~256–950 块）与单笔增量（1–9 块）下的往返次数、延迟、服务端内存压力与阿里云 OSS 签名开销；
-  - 定义批量缺失分块查询接口形态（如按内容哈希批次查询，50% 中性灰柔光层仅 1 个唯一哈希）与连续笔触提交合并窗口建议（如 300–800 ms 或抬笔即合并）；
-  - 实测 Chrome 与 Safari 下 OPFS（`navigator.storage.getDirectory()` + Worker `createSyncAccessHandle`）写入/读取 50 个脏块的耗时，评估「仅内存脏块 + 后台异步上传」vs「OPFS 未提交副本抗刷新/`device.lost` 崩溃」的收益与复杂度；
-  - 明确分块结构校验（同步校验头部/尺寸/解压长度防压缩炸弹 vs 异步校验）与账号 `20 GiB` 配额计费口径（按实际压缩字节入 `stored_bytes` 并去重计费）。
+在完成 JS + Go Payload 容量对比并选定首选外置根方案（A1 或 A2）后，**仅为该首选方案**在本机 PostgreSQL 17（`storetest.NewURL(t)`）运行一条隔离的一次性 Go 集成测试覆盖层，对照既有 6 项基线测试（`TestRestoreReferences`、`TestRestoreUnitsUpToCapacity`、`TestTrashAndPurge`、`TestGCSerializesWithANewReference`、`TestGCReleasesAPurgedAssetsSpaceExactlyOnce`、`TestGCDeletionFailureRetainsQuotaUntilConfirmedRetry`）：
 
-#### 2.3 三时点 GC 持有闭环与锁序设计（响应 R1）
+1. 新建密集带蒙版文档 → 单脏块更新产生修订 2 → 恢复带蒙版旧修订 1，校验 `maxSnapshotBytes`、`maxUnits`、`RequireUsable`（或专表校验）与分块完整可读；
+2. 两份文档共享同一内容哈希分块 → 移入回收站再恢复（`trash`/`untrash`）→ 先 `purge` 文档 A（验证共享块存活、文档 B 可读，旧版独占块可回收）→ 再 `purge` 文档 B 并重复运行 GC（验证共享块物理删除且 `stored_bytes` 恰好释放一次，对象删除失败重试不提前扣减）；
+3. 在真实账号写屏障（`creative_access.go` / `creative_write_gate.go`）下交错执行文档提交与 GC `markUnheldBlobs`，验证零死锁、零误回收。
 
-在 `storage-gc.md` 中绘制完整状态机并明确每条转移的事务边界与表锁顺序（严守项目既定锁序，防止与 `creativemedia/gc.go` 死锁）：
+> 若所选方案的最终落盘依赖尚未合入的正式迁移脚本（如新 CHECK 或新表），则用一次性测试覆盖层在测试库内加载临时 DDL 跑通并如实标明「**有条件可行**（须在 `I1` 正式迁移中补齐并通过同一集成测试套件）」；交付前将测试源码与 `go test -v` 日志归档至 `discovery/research/prototype/go-storage-spike/`，并确保 `backend/` 恢复零改动。
 
-```text
-[1. 分块上传暂存（带 staging TTL，预留配额）]
-   ├── 上传中断 / 命令 409 未提交 / TTL 到期 ──> 暂存过期 ──> GC 标记 deleting（宽限期）──> 物理删除并释放配额
-   └── [2. 文档命令提交（单事务：校验分块归属当前账号且已过结构校验 → 写入新修订与该版持有行 → 转正入 stored_bytes）]
-         ├── 文档继续编辑产生后续修订 ──> 旧修订仍保留各自持有行（历史可读可恢复）
-         ├── 文档移入回收站（trash）──> 仅置 trashed_at，所有历史持有行完整保留（untrash 可完全恢复）
-         └── [3. 彻底删除（purge）] ──> 同事务删除文档、全部修订及全部持有行
-               ├── 仍有其他文档/修订共享同一内容哈希分块 ──> 仍存活（不可回收）
-               └── 已无任何持有方 ──> GC 锁 blob 行重查 unheldBlob ──> 标 deleting（booked grace）──> 事务外删对象 ──> 事务内置 deleted 并恰好释放一次配额
-```
+#### 2.3 Worker 无损编解码、双上传路线记账与写屏障锁序（回应 `EURI-4` R1 / `EURI-6` R1）
 
-并给出 `I1` 必实现的 6 项容器集成测试规程：① 两文档共享相同哈希分块；② 仅旧修订独占的分块；③ 上传中断孤块 TTL 清理；④ 文档提交与 GC `markUnheldBlobs` 并发交错；⑤ 移入回收站再恢复；⑥ 两共享文档依次 `purge`（首次后存活可恢复，二次后恰好回收并释放一次配额）。
+- **Worker 无损编解码实测（Chrome + Safari，真实照片瓦片 + `alpha-strip`）**：对比「原始直通 RGBA + `CompressionStream('deflate')` / `fflate` / `zstd`」、「纯直通无损 PNG」与「无损 WebP」，每次实测记录真实输出 MIME 与文件头魔数，**硬断言 `alpha ∈ {0, 1, 2, 4, 16, 128, 255}` 往返 `maxAbsDiff === 0`**（特别核查无损 WebP 是否破坏 `alpha=0` 的 RGB 通道）。
+- **双上传路线账目与去重对比（严防二次扣费与 MIME 误拒）**：
+  - **路径 1（复用既有 `creativemedia` 上传会话）**：预留发生在 `CreateUpload`（`service.go:257-263`），首次入账 `stored_bytes` 发生在 `worker.go:407-460` 发布原件时，staged candidate 即为持有者（`projection.go:59-62`）；**文档命令提交绝不可再扣一次 `stored_bytes`**！同时如实评估 `verify.go:38-44,184-213` 拒绝 `raw+deflate/zstd` MIME 的限制，以及哈希索引不自动提供并发去重的竞态（`0065_asset_digest_lookup.up.sql:2`）。
+  - **路径 2（专用分块批量上传 / 对象存储直传登记表）**：单列预留时点、首次转正记账事务、同哈希并发双传去重键（唯一约束 + 幂等合并）、409/上传中断 TTL 到期归属、删除失败重试不提前释放配额、以及暂存 TTL / 未记账 `20m` 宽限（`gcUnbookedGrace`） / 已记账 `24h` 宽限（`gcBookedGrace`）的三段独立计时。
+- **严格锁序规范（防与 GC 互等死锁）**：所有涉及分块/文档/GC 的新写者必须遵守既有锁序——**先取账号写屏障（`creative_write_gate`）→ 再锁文档头 / 候选行 / 内容与声明→修订行 / 按稳定 ID 排序的多块 blob 行 → 最后更新 `creative_media_quotas`**，严禁先锁 blob 行再等写屏障！
+- 同步评估批量查缺协议、连续笔触提交合并窗口、同步防压缩炸弹校验 vs 异步校验，以及 Chrome/Safari 下 OPFS（`createSyncAccessHandle`）的实测读写开销与必要性。
 
-### 3. 工作组 2：WebGPU 分块 mip 合成、≤16 绑定、TSL vs WGSL 与跨块一致性（响应 R3）
+### 3. 工作组 2：WebGPU 分块 mip 合成、≤16 绑定、TSL vs WGSL 与同参考系跨块一致性（回应 `EURI-4` R3 / `EURI-6` R3 / R4）
 
-#### 3.1 设备 `limits`、视口裁剪与分块 mip 驻留
+#### 3.1 设备 `limits`、视口裁剪与 ≤16 采样纹理硬边界
 
-- 在参考设备 M4 Pro（Chrome Metal + Safari）及 SwiftShader 上记录完整适配器与设备 `limits`（区分 `requiredLimits: {}` 默认档与适配器上限档）：`maxTextureDimension2D`、`maxSampledTexturesPerShaderStage`、`maxStorageTexturesPerShaderStage`、`maxTextureArrayLayers`、`maxBufferSize`、`maxStorageBufferBindingSize`。
-- 设计固定边长（`256` / `512`）分块 LRU 显存池 + 多级 mip（L0 `1:1`、L1 `1/2`、L2 `1/4`、L3 `1/8` 等），仅将当前视口可见分块与对应缩放 mip 上传显存，任何文档尺寸（含 `9504×6336` 与 `10240×10240`）均**绝不申请边长 `> 8192` 的单张 GPU 纹理**。
-- **≤16 纹理绑定硬守卫**：合成器采用「逐层或每批固定 `K` 层乒乓（ping-pong）累加」策略，池化复用 `2` 张（或穿透/隔离组栈深 `≤ 4` 张）临时分块渲染目标/存储纹理；**每着色阶段绑定数硬封顶 ≤ 8（远低于 16 上限）**，在真实 Metal GPU 上用 20 层像素 + 20 蒙版（共 40 张输入图）实测零黑屏、零校验错误，并记录实际峰值显存（macOS `footprint` + 显式分配统计）。
+- 在 M4 Pro（Chrome Metal + Safari 26.x）及 SwiftShader 上实测记录默认档（`requiredLimits: {}`）与适配器上限档的完整 `device.limits`（明确分列 `maxTextureDimension2D`、`maxSampledTexturesPerShaderStage`、`maxStorageTexturesPerShaderStage`、`maxStorageBufferBindingSize`、`maxBufferSize`、`maxTextureArrayLayers`），并注明每次运行的真实后端（WebGPU Metal / WebGPU SwiftShader / WebGL2）。
+- 视口裁剪 + 固定边长（`256`/`512`）分块 mip 驻留池，确保任何文档尺寸（含 `9504×6336` 与 `10240×10240`）全程零 `> 8192` 单纹理申请。
+- **≤16 采样纹理硬门槛**：父 Epic 硬上限为每着色阶段 sampled texture `≤ 16`（本穿刺按每 pass `≤ 8` 为内部安全余量目标），通过逐层/分批乒乓合成复用固定池化纹理，在真实 Metal GPU 上实测 20 层像素 + 20 蒙版（40 张输入），记录每 pass 绑定布局、零 WebGPU validation error 与峰值显存。
 
-#### 3.2 着色写法实测对比：three.js TSL vs 原生 WebGPU WGSL Compute
+#### 3.2 着色写法对比：核心子集双路线同口径实测 + 主候选全量矩阵（回应 `EURI-6` R3）
 
-在同一 8K 分块基准上构建两条最小可测管线并公平对比：
+为避免在穿刺期把 27 种混合模式 + 5 种调整图层完整写两遍造成低价值重复施工：
 
-| 对比维度 | 路线 T：three.js `WebGPURenderer` + TSL（`three@0.186.1`） | 路线 W：原生 WebGPU API + WGSL Compute（零 three 依赖） |
-|---|---|---|
-| 功能覆盖 | 27 种混合模式 + 穿透/正常组 + 剪贴/图层蒙版 + 5 种调整图层（Curves 256×1 LUT / Levels / HSL / Brightness-Contrast / Color Balance） | 同等完整覆盖 |
-| 关键指标 | 冷编译 / 热编译耗时（按 lesson `webgpu-perf-warm-shader-cache` 加随机常量去缓存）、8K 视口帧时间、8K 分条导出耗时、显存峰值、`I5` 画布按需加载增量包体积 | 同口径实测对比 |
-| 工程与坑点 | 核查 TSL 在 27 分支 `Switch`/`.toVar()`、存储缓冲释放（lesson `three-storage-buffer-release`）、`renderOutput` 预乘 alpha 行为与 `RenderTarget` 分数 DPR 下的稳定性 | 核查 WGSL `texture_2d_array` / `storageTexture` / 显式直通 alpha 精度控制、管线构建代码量与 Safari 26.x 兼容性 |
-| 静态守卫边界 | 天然复用 `patterns: 场景着色写法` 与 `creative-scene-shading.test.ts`（但不享受零 three 轻量包） | 需在 `I1` 前经 Epic v2 修订明确 `creative-image/` 独立的 2D 光栅 WGSL 契约，并将 `frontend/scripts/creative-scene-shading.test.ts:12` 的 `creative-scene` 规则与 `creative-image` 清晰划界（同时为 `creative-image` 增设防 GLSL/WebGL 误用与无墙钟确定性守卫） |
+1. **阶段 A（TSL vs 原生 WGSL Compute 同口径高信号对照）**：在 `three@0.186.1` `WebGPURenderer` + TSL 与原生 WebGPU API + WGSL Compute 两条路线上，使用**完全相同的输入、像素格式与 pass 划分**实现代表性高风险核心子集：
+   - 混合模式：Normal、Soft Light（可分离非线性）、Hue / Luminosity（非可分离 HSL）、Dissolve（文档坐标确定性哈希）；
+   - 结构与蒙版：穿透组（`pass_through`）与隔离组（`normal`）、剪贴蒙版、羽化图层蒙版（含浓度）；
+   - 调整与失效：Curves（256×1 LUT）与底图变更触发上方调整/混合层缓存失效重算。
+   - 同口径采集：冷编译（按 lesson `webgpu-perf-warm-shader-cache` 注入随机常量去缓存）与热编译耗时、8K 视口帧时间 p95、8K 分条导出耗时、按需加载增量包体积（对 `I5` 画布渲染端尤为关键）、误差以及 `frontend/scripts/creative-scene-shading.test.ts:47-69` AST 守卫影响。
+2. **阶段 B（胜出主候选全量验证）**：基于阶段 A 选出明确推荐路线后，在**主候选路线**上以表驱动方式跑通全部 **27 种混合模式 + 5 种调整图层** 验证矩阵（仅当发现后端特有数值或编译偏差时才在另一路线补测对应单项）；报告如实注明阶段 A 子集范围与阶段 B 主候选全量范围，绝不将子集误报为双路线全量通过。
+3. **AST 守卫边界方案**：明确 `creative-scene-shading.test.ts` 当前仅扫描 `frontend/src/` 且无法验证原生 WGSL 字符串本身合规；若推荐原生 WGSL，则提出在 `I1` 经 Epic v2 修订保留既有 `patterns: 场景着色写法` 不变，新增独立 `2D 光栅着色约定` 并为 `creative-image/` 增设独立静态守卫（防 WebGL/GLSL 误用与无墙钟确定性检查）。
 
-#### 3.3 下层缓存失效、跨块边界零误差与分条回读导出
+#### 3.3 同采样参考系跨块零误差、分条导出、WebGL2 退回与 `device.lost`（回应 `EURI-6` R4）
 
-- **下层缓存与上层失效验证**：构造「底层照片 + 活动编辑像素层 + 上方曲线/色相调整层 + 上方正片叠底/柔光层」栈；编辑活动层单块后，校验下方缓存命中跳过重算，且上方所有相交块的非线性调整与依赖下方像素的混合层均被强制失效并重算，与全栈从底重算结果逐像素对比 `maxAbsDiff === 0`。
-- **跨块边界像素一致性验证**：以 `seam-1k`（`1024×1024`）单 pass 整图渲染为参考真值，对比 `256` 与 `512` 两种分块网格合成结果，覆盖三类高危跨块场景：① 像素图层旋转 15° / 缩放 1.37×（双线性/双三次跨块邻域 halo 采样）；② 羽化半径 16 px 的图层蒙版跨块边界；③ 剪贴至旋转图层的非可分离混合模式 + 曲线调整层。**通过判据：全图及接缝 8 px 带内 `maxAbsDiff === 0`**。
-- **分条/分块回读导出（突破 8192 边长与 256 MiB 缓冲上限）**：对 `9504×6336` 与 `10240×10240` 按分块或定高水平条带（如每条宽 ≤ 4096 或整块 512×512）离线渲染、经 `copyTextureToBuffer` + `mapAsync` 回读（显式处理 WebGPU 256 字节 `bytesPerRow` 对齐与直通 alpha），在 Worker 中流式拼接编码。校验：① 全程零 `> 8192` 纹理申请、零 `> 256 MiB` 单缓冲申请；② 连续两次导出解码后 RGBA 像素 `maxAbsDiff === 0`。
-- **WebGPU 强制性 vs WebGL2 兜底评估**：在禁用 WebGPU 仅保留 WebGL2（`--use-angle=swiftshader` 或原生 Metal WebGL2）条件下实测 8K 10 层分块合成帧率、显存、直通 alpha 读回与隐藏标签页行为（结合 R0 `environment.md` 中 WebGL2 后台读回卡住先例），给出明确「是否允许强制 WebGPU + 明确环境诊断页」的决策依据交 Owner 拍板（回答未决 `#3`）。
-- **`device.lost` 恢复验证**：在编辑产生若干未提交脏分块后主动触发 `device.destroy()` 模拟设备丢失，验证 CPU / OPFS 脏分块完好保留、重新请求 adapter/device 并重建管线与常驻分块后，视口与导出结果与未丢失前逐像素一致（`maxAbsDiff === 0`）。
+- **统一采样参考系跨块验证（`seam-1k` `1024×1024`）**：
+  - 先保证整图参考与分块路径运行在**同一设备、同一 shader、同一 pass 顺序、同一 mip 级别、同一像素格式**，所有坐标统一按文档整数像素坐标 `(docX + 0.5, docY + 0.5)` 计算，显式规定边界延拓、插值核、halo 宽度（覆盖双线性/双三次邻域与 16 px 羽化半径）与唯一 8 位量化点；
+  - 覆盖旋转 15°、缩放 1.37×、羽化 16 px 蒙版、四块交汇块角与非整块边缘，验证全图与接缝 8 px 带内 `maxAbsDiff === 0`；若硬件纹理过滤或 WGSL 浮点融合引发末位差异，以 `textureLoad` + 显式权重定位根因，并在任何不匹配时落盘首个差异文档坐标 `(docX, docY)`、双方 RGBA 与差异热力图。
+- **分条/分块回读导出（`9504×6336` 与 `10240×10240`）**：按定高条带或分块离线渲染回读（单纹理 `≤ 8192`、单回读缓冲 `≤ 256 MiB`、显式去除 256 字节 `bytesPerRow` 补齐、保持直通 alpha），验证同一无损编码器连续两次导出解码 RGBA `maxAbsDiff === 0`。
+- **真实 WebGL2 退回评估**：在禁用 WebGPU 仅启用 WebGL2 条件下确认页面实际运行 WebGL2 后端（记录 `renderer` 信息），实测 8K 10 层分块合成帧率、显存、直通 alpha 读回与隐藏标签页行为，给出「是否允许强制 WebGPU + 环境诊断页」的清晰选项交 Owner 拍板（答未决 `#3`）。
+- **`device.lost` 恢复**：编辑产生未提交脏分块后主动触发 `device.destroy()`，验证 CPU/OPFS 脏分块保留、重建设备与管线后合成结果与丢失前 `maxAbsDiff === 0`。
 
-### 4. 工作组 3：8K 端到端交互延迟与真实照片导出体积基准（响应 R2）
+### 4. 工作组 3：8K 交互延迟、真实照片导出体积与 `104.86 MP` 编码峰值基准（回应 `EURI-6` B2 / R5）
 
-- **交互性能基准**（Mac16,8 M4 Pro，Chrome Metal 为主 + Safari 复核关键项）：
-  - 在 `portrait-60mp`（`9504×6336`，10 层含蒙版与调整层）与 `square-8k`（`8192×8192`，10 层与 20 层）上实测并输出 JSON + 表格：
-    1. 冷/热打开首帧就绪耗时（ms）；
-    2. 平移与连续缩放（25% ↔ 200%）视口帧时间（avg / p95 / max ms）；
-    3. 内置柔边圆与硬边圆画笔（半径 32 px / 128 px / 512 px，高速笔触模拟）单笔点到呈现延迟（avg / p95 ms）与脏块数；
-    4. 曲线与色相/饱和度调整层滑块连续拖动 60 帧的帧率与帧时间（avg / p95 ms）；
-    5. 单笔结束后增量保存总耗时（脏块编码 + SHA-256 + 本地模拟提交）；
-    6. 峰值 JS Heap、Worker 内存与 GPU 进程 `footprint`。
-  - 据实测提出 `AC-7` 的具体数值门槛与 Phase 1 单文档图层数上限建议。
-- **真实照片导出体积与 `320 MiB` 策略**：
-  - 对 4 种像素熵剖面 × 3 种尺寸（`8192×8192`、`9504×6336`、`10240×10240`）实测：
-    - PNG（Worker 纯直通编码，对比 fast level 1–3 与 balanced level 6 的体积与耗时）；
-    - JPEG（质量 85 / 92 / 95 / 100）；
-    - WebP（无损与有损 85 / 92 / 95，明确实测 Chrome vs Safari 编码支持情况，确认 Safari 若缺乏原生 WebP 编码时是否需轻量 Worker 编码器或降级说明）。
-  - 核对 `backend/internal/creativemedia/{config,model,service,worker,candidates}.go` 与 `creativestaging/staging.go` 的 `320 MiB` 大导出全链路改动点，核定高熵 `10240²` PNG 超 `320 MiB` 时的明确失败、预留配额回收、推荐切换 WebP/JPEG 重试及对 `20 GiB` 配额消耗的说明。
+- **交互性能基准**（Mac16,8 M4 Pro，Chrome Metal 为主 + Safari 复核，输入为真实原片构成的 60MP `9504×6336` 10+ 层与 67MP `8192×8192` 10–20 层）：
+  - 冷/热打开首帧就绪耗时；
+  - 平移与连续缩放（25% ↔ 200%）视口帧时间（avg / p95 / max）；
+  - 柔边圆与硬边圆画笔（32 / 128 / 512 px 半径，高速连续笔触）**输入事件到画面实际呈现延迟**（`rAF`/呈现帧口径，严禁仅以 GPU 指令提交耗时冒充）；
+  - 曲线与色相/饱和度调整层滑块连续拖动帧率（avg / p95）；
+  - 单笔增量保存：**分开记录**「本地脏块编码+SHA-256」与「含上传+模拟/实测服务端确认 p95」；
+  - 内存监测：同时报告进程内存增量（macOS `footprint`）与显式追踪的 JS/Worker/GPU 分配量（明确注明浏览器无法精确暴露时的口径边界）。
+- **真实照片 + 最坏高熵导出与 `104.86 MP`（400 MiB RGBA）编码内存峰值**：
+  - 在 `8192²`、`9504×6336`、`10240²` 上对真实原片样本与最坏高熵反例实测 PNG（fast vs balanced）、JPEG（85/92/95/100）、WebP（无损与有损 85/92/95）；
+  - **浏览器真实输出核验**：记录浏览器版本、实际返回 MIME 与文件魔数（防 Safari 请求 WebP 静默回落 PNG 被误计为 WebP）、实际编码器、质量参数与 `alpha=0,1,2,16,128` 透明保真；
+  - **分段计时与峰值追踪**：对 `10240²`（单帧 400 MiB RGBA）按「GPU 回读 → Worker 队列/Transferable 零拷贝 vs 拷贝 → 流式/整图编码 → 输出缓冲 → 验证解码」分段计时，记录同时在途条数、进程内存峰值及失败/中止后的内存释放；
+  - **真实后端 `creativemedia` 校验轮次**：以真实照片与最坏熵样本在本地 Go 测试环境中走完 `creativemedia.Verifier.Verify` 及上限判定，验证 `50 MiB` 普通图、`320 MiB` 导出上限、`320 MiB + 1 B` 超限清理与切换重试、`10240²` 整图解码与派生展示图内存/耗时；并在 `epic-revise-draft` 列出 `I1` 全链路改动清单（`config.go:29-42`、`model.go:32-38`、`service.go:81,136-198`、`worker.go:309,592`、`verify.go:255-289`、`candidates.go:100-109`、`creativestaging/staging.go:39-53`，含 `capabilities`、目标作用域、候选采用与旧无作用域场景客户端兼容）。
 
-### 5. 工作组 4：PhotoCraft 引擎 WASM 限时对照组（响应 N1）
+### 5. 工作组 4：PhotoCraft 引擎 WASM 限时对照组（回应 `EURI-6` N1）
 
-- **严格止损与隔离规则**：
-  - 时间盒：**严格上限 2–4 小时**；
-  - 目录隔离：全程在仓库外 `/tmp/photocraft-wasm-spike/` 克隆与编译，**严禁**向本仓提交 `Cargo.toml`、`.wasm` 二进制或修改 `frontend/package.json`。
-- **执行步骤**：
-  1. 锁定 `storytold/photocraft` 具体 commit SHA / tag 与许可证（Apache-2.0 / MIT），清点其 workspace crates，识别不依赖 `egui` 的核心渲染/画笔 crate；
-  2. 若本机尚缺 `wasm32-unknown-unknown` 目标，按需执行 `rustup target add wasm32-unknown-unknown` 尝试最小编译；
-  3. **若在时间盒内编译出可用 `.wasm`**：测量 raw / gzipped 体积、初始化耗时、在 `square-8k`（10 层）下测试 **wasm32 4 GiB 线性内存上限**压力、合成与画笔核心耗时，并评估将其挂接到我方外置分块清单/单元版本文档模型的接口耦合成本；
-  4. **若触及硬阻塞**（如上游 crate 强耦合原生文件系统/多线程/egui 或超 2–4h 无法编通独立引擎接口）：立即止损，完整记录上游 SHA、失败命令、编译器报错摘要与架构解耦代价，写入 `discovery/research/photocraft-wasm.md`；
-  5. 仅当 PhotoCraft WASM 在 8K 性能与体积上**显著优于自研 WebGPU 核心**且无需强绑定其内部文档/历史模型时，才在 `summary.md` 提请 Owner 重议选型。
+- **隔离与双检查点硬止损**：
+  - 目录隔离：全程在 `/tmp/photocraft-wasm-spike/` 与独立 `CARGO_TARGET_DIR=/tmp/photocraft-wasm-spike/target` 构建，**严禁**修改主仓文件或提交任何 `.wasm` / `Cargo.toml`；
+  - 锁定精确上游 `storytold/photocraft` SHA（参考 `47907b0986c3e9bd42342bee476d73658bae2ec9` 或最新验证提交），审阅 `crates/engine/Cargo.toml`；**严禁将含 `egui` 的 `apps/photocraft-web` 充当引擎对照组**；
+  - 用最薄 `cdylib` 包装暴露最小 JS 可调用合成/画笔入口（避免仅编通不可调用的 `rlib`）：
+    - **2 小时检查点**：判定能否编出可从 JS 调用单次合成/画笔样例的 `.wasm`；
+    - **4 小时总硬止损**：覆盖编译、绑定、包体积与 8K 实测总耗时，到点立即收敛交付（无论是否编通/跑完 8K，均交付精确 SHA、依赖树、命令、raw/gzip 体积与数据，或首个硬阻塞日志与耗时，外加 wasm32 4 GiB 线性内存上限与文档模型解耦评估）。
 
-### 6. 工作组 5：Photoshop 2026 一致性输入套件与解码 RGBA 比对框架（响应 N2）
-
-由于参考机未安装 Adobe Photoshop 2026，且父 Epic `roadmap.md:50-51` 明确「Photoshop 参考图集提供」属于 Owner 质量验收协作项，`I0` 交付**即插即用的确定性输入套件、自动化采集脚本与像素比对工具**，在 Gate #2 前完成自校并在 Owner 回传参考图后一键标定最终误差阈值：
+### 6. 工作组 5：Photoshop 2026 一致性基线套件与解码 RGBA 比对框架（回应 `EURI-6` R6）
 
 - **目录 `discovery/research/ps-reference-kit/`**：
-  1. `generate-inputs.mjs`：确定性生成 8 位 sRGB（嵌入 sRGB IEC61966-2.1 ICC profile 或标准无偏差 sRGB）输入测试图（如 `512×512` 标定卡：多通道灰阶、高饱和原色/间色、中性 50% 灰 `#808080`、直通 alpha 渐变、模拟肤色暗部/中间调/高光渐变条）并输出 `inputs.sha256.json`；
-  2. `cases.json`：精确参数向量矩阵，完整覆盖：
-     - **27 种混合模式**（`opacity = 100%` 与 `50%`，含 `pass_through` vs `normal` 图层组对照）；
-     - **5 种常规调整图层**：Curves（RGB S 曲线 + 单通道 R/G/B 控制点）、Levels（输入黑/灰/白 + 输出色阶）、Hue/Saturation（全图与红色范围，着色开/关）、Brightness/Contrast（现代模式与旧版核查）、Color Balance（阴影/中间调/高光 × 保持明度开/关）；
-     - **加深 / 减淡**：阴影 / 中间调 / 高光 × 曝光 15% / 50% × 保护色调开/关（覆盖 50% 灰层与肤色渐变条）。
-  3. `capture-ps2026.jsx` + `ps-capture-guide.md`：Photoshop 2026 ExtendScript 自动化出图脚本与人工逐项核对清单（硬性锁定 8 位/通道 sRGB IEC61966-2.1、关闭「用灰度系数混合 RGB 颜色」默认 sRGB 合成、关闭非预期抖动、导出直通 PNG）。
-  4. `diff-rgba.mjs`：基于纯 Node/zlib 解码 PNG（**严禁经 Canvas2D 预乘 alpha**），逐像素计算 R/G/B/A 四通道的 `MAE`、`RMSE`、`MaxAbsDiff`、`> 1/255` 像素占比、`> 2/255` 占比、`> 4/255` 占比，并可输出放大差异热力图。
-- **I0 内自校与阈值草案**：
-  - 在 `I0` 内先用 `diff-rgba.mjs` 将工作组 2 的 GPU 着色器输出与 CPU float64 W3C Compositing / PhotoCraft（Apache-2.0）clean-room 公式真值逐项比对（要求可分离模式 `maxAbsDiff ≤ 1/255`、两次 GPU 导出 `maxAbsDiff === 0`）；
-  - 据此在 `discovery/research/ps-baseline.md` 提出分级 PS 误差阈值草案（例如可分离混合模式 ≤ `1/255`、非可分离 HSL/明度与曲线样条/保护色调加深减淡 ≤ `2–4/255`，并区分整图平均差与极值占比），待 Owner 于 Gate #2 回传 PS 2026 参考图后直接运行 `diff-rgba.mjs` 落定最终数值。
+  1. `generate-inputs.mjs` + `inputs.sha256.json`：确定性生成 8 位 sRGB（标准 sRGB IEC61966-2.1）标定输入图（灰阶、原色/间色、50% 灰 `#808080`、直通 alpha 渐变、模拟肤色暗/中/高光条）；
+  2. `cases.json`：完整覆盖 27 种混合模式（`100%` / `50%`，含穿透/正常组）、5 种常规调整图层（Curves、Levels、Hue/Saturation、Brightness/Contrast、Color Balance 含保持明度）与加深/减淡（阴影/中间调/高光 × 曝光 15%/50% × 保护色调开/关）；
+  3. **哨兵先行 + 规避 UXP/JSX 混用的采集套件**：
+     - `sentinel-cases.json`：精选 3 项高风险哨兵（Curves 曲线、Color Balance 保持明度、Dodge/Burn 保护色调）供 Owner 在目标 PS 2026 先出样张并核对效果、ICC、8 位/通道、默认 sRGB 合成设置（关闭用灰度系数混合）、笔刷路径与文件哈希，确认无静默失参后再批跑；
+     - `capture-ps2026.jsx`（严格纯 ExtendScript，**严禁混入面向 UXP 的 Adobe Copy As JavaScript / `batchPlay` 代码**）+ `ps-capture-guide.md`（对复杂 Action Manager 项同时提供「在目标 PS 2026 录制 Action」或「按参数表手工操作」兜底规程）；
+  4. `diff-rgba.mjs`：纯 Node/zlib 解码直通 8 位 RGBA PNG（严禁经 Canvas2D），计算四通道 `MAE`、`RMSE`、`MaxAbsDiff`、`> 1/255` / `> 2/255` / `> 4/255` 像素占比与差异热力图；**内置负向自测**（刻意改动 1 个像素的 1 个通道，硬断言工具准确报出 `(x, y)` 坐标与精确差值幅度）。
+- **两段标定口径**：`I0` 内先以 W3C Compositing Level 1（仅其涵盖模式）与 PhotoCraft（Apache-2.0）clean-room float64 公式完成自校，报告明确区分「W3C 标准公式自校」与「PS/clean-room 公式自校（待 Owner Gate #2 PS 2026 参考图校准）」，并提出分级误差阈值草案；Gate #2 Owner 回传 PS 2026 参考图与版本号后直接运行 `diff-rgba.mjs` 落定最终阈值。
 
-### 7. 工作组 6：桌面浏览器可达替代快捷键实测（响应 N1）
+### 7. 工作组 6：桌面浏览器可达替代快捷键实测（回应 `EURI-6` R6）
 
-- 在穿刺页新增 `?case=shortcuts` 交互探测面板，记录每次按下目标组合键时浏览器是否将 `keydown` 派发至页面、`event.preventDefault()` 是否生效、是否触发浏览器保留动作（新建无痕/新标签/关闭标签等），并探测 `navigator.keyboard?.lock` 在普通标签页与全屏模式下的实际支持与返回。
-- 实测环境：本机 **Chrome** 与 **Safari**（普通标签页 + 全屏）；明确注明本机未安装 **Microsoft Edge**，基于 Chromium 引擎同源特性与公开 Edge 保留快捷键清单给出差异核查项，供 Owner 决定是否补做 Windows Edge 抽检。
-- 覆盖清单：全部 Phase 1 Photoshop 2026 键位（`Cmd/Ctrl+Shift+N`、`Cmd/Ctrl+T`、`Cmd/Ctrl+W`、`Cmd/Ctrl+N`、`Cmd/Ctrl+J`、`Cmd/Ctrl+D`、`Cmd/Ctrl+Shift+I`、`Cmd/Ctrl+Z/Shift+Z`、`Cmd/Ctrl+0/1/+/-`、`Space+Drag`、`Alt+Click`、`[`/`]`、`{`/`}`、`0-9`、`D`/`X` 及 11 个工具单键）。
-- 产出 `discovery/research/shortcuts.md`：给出「PS 2026 默认键位 → 浏览器拦截实测（Chrome / Safari / Edge 基线）→ 推荐普通标签页可达替代组合 → PS 原生指针/菜单入口（如 `Alt` 点击新建图层按钮）」完整对照表，并显式确认 **不以 PWA 安装阻塞 `I1`**。
+- 在穿刺页提供 `?case=shortcuts` 探针，**并采用「一次性标签页 + 真实物理按键 + 页外记录表」方式**解决 `Cmd/Ctrl+W`、`Cmd/Ctrl+N`、`Cmd/Ctrl+Shift+N`、`Cmd/Ctrl+T` 等保留键在触发页内回调前先关闭/切走标签导致空日志无法分辨的问题。
+- 逐项分列记录：目标 PS 2026 键位、是否触发系统/浏览器保留动作、页面是否收到 `keydown` 且 `preventDefault()` 生效、推荐普通标签页替代键或按钮（如 `Alt` 点击新建图层按钮）是否真正执行、全屏下 `navigator.keyboard?.lock` 实际返回结果。
+- 实测矩阵：本机 **Chrome** 与 **Safari** 逐项真机实测；**Microsoft Edge** 因本机未安装，如实标为「待测 / Chromium 基线推断」（注明若父卡需三端真机覆盖，由有 Edge 端补测该列），同时明确普通标签页替代入口足以验证 `I1` 可达性，不以 PWA 安装阻塞 `I1`。
 
-### 8. 判定标准、原型归档与 Epic v2 修订草案
+### 8. 判定标准、原型归档重放与 Epic v2 修订交接（回应 `EURI-6` B1 / R2）
 
-| 工作组 | 判定结果形态 | 可行标准 | 对应 Epic 未决事项 |
-|---|---|---|---|
-| 1 存储、快照上限与 GC | 可行 / 有条件可行 / 不可行 | 推荐外置清单根方案在 20 层含蒙版 8K 下快照远小于 `512 KiB`、单元 `≤ 4096`、命令体 `≤ 1 MiB`；Worker 无损直通 alpha 0 bit 失真；三时点 GC 状态机与锁序无死锁/漏释放 | `#1` |
-| 2 WebGPU 合成与着色 | 可行 / 有条件可行 / 不可行 | 真实 Metal GPU 下 20 层+蒙版每 pass 采样纹理 `≤ 16`；TSL vs WGSL 有清晰同口径数据与 AST 守卫建议；跨块边界与上层失效 `maxAbsDiff === 0`；`9504` / `10240` 宽分条导出成功；`device.lost` 恢复 `maxAbsDiff === 0` | `#2`、`#3` |
-| 3 8K 交互与导出基准 | 可行 / 有条件可行 / 不可行 | 参考设备 60MP/67MP 实测数据完整并给出 `AC-7` 数值目标与图层上限；真实照片 `8K`/`10240²` 导出体积及 `320 MiB` 推广与超限恢复口径完整 | `#4`、`#6` |
-| 4 PhotoCraft WASM 对照 | 维持自研 / 建议重议 | 严格 2–4h 时间盒完成仓库外实测或止损归档，有可复现记录与明确选型结论 | `#5` |
-| 5 PS 一致性基线方案 | 就绪待 Owner 采集 | 确定性输入套件、`.jsx` + 人工清单与非 Canvas2D 解码比对工具齐全，已完成 float64 自校与确定性校验，提出待校准阈值草案 | `#4`（`AC-3`/`AC-4`） |
-| 6 桌面浏览器快捷键 | 就绪 | Chrome + Safari 实测完成（Edge 基线注明），输出 `I1` 可直接落地的可达替代对照表，PWA 不阻塞 `I1` | `#8` |
-
-- **原型移出与零污染收尾**：任务 `5.1` 将 `frontend/spike-image.html` 与 `frontend/spike/image/` 整体 `git mv` 移入 `discovery/research/prototype/` 并附 `README.md`（写明放回 `frontend/` 复现运行的命令）；清除仓库内任何临时校验脚本；确认 `git diff origin/develop --stat -- backend/ frontend/ api/` 为空。
-- **Epic v2 修订草案（不破环 `designBinding`）**：在 `discovery/research/epic-revise-draft/` 产出完整可直接替换的 `design.md`、`contracts.md`（补齐 `data: ADD 图像文档`、`data: ADD 像素分块`、`data: MODIFY 导出图来源`、`api: ADD 图像文档命令`、`api: ADD 上传像素分块`、`api: ADD 导出图像文档`，以及若推荐原生 WGSL 时的 2D 光栅着色模式契约）、`proposal.md`（若需补阈值）与 `roadmap.md`。`I0` 终验结案并获 Owner 对 `summary.md` 决策拍板后，由 `LTI Architect` 将定案合回父 Epic 目录并执行 `lti epic revise creative-image-editor --by samson --reason "<reason>" --json`（遵守 lesson `epic-revise-sync-planning-root`），再启动 `I1`。
+- **任务完结 vs 技术可行性分离**：`I0` 是有界穿刺，任何工作组的任务完结标准均为「产出可复现的实测通过证据 **或** 可重放的证伪反例及对 `I1` 的明确影响」，技术结论仍按「可行 / 有条件可行 / 不可行（或维持自研 / 建议重议）」客观落盘，绝不为勾选任务而粉饰结论。
+- **原型归档与重放校验**：
+  - 实施期临时文件需先跟踪后再 `git mv` 移入 `discovery/research/prototype/`（或直接维护源码在 `discovery/research/prototype/`、运行时临时复制至 `frontend/` 并在测完删除），确保 `git mv` 零失败且最终 `frontend/` 无残留；
+  - `discovery/research/prototype/README.md` 必须写明还原位置、依赖解析目录（如 `frontend/node_modules`）、启动入口 URL/命令与成功退出条件；
+  - 在 `CANDIDATE_SHA` 交付前，对归档 `README.md` 执行一次真实重放校验（确认可还原跑通核心样本且关键哈希匹配），并输出 `git ls-tree -r` 与核心产物 SHA-256 清单存入 `summary.md`（弥补 `.lti/config.yaml` 四项检查与 LTI `codeDigest` 不覆盖 `discovery/research/` 的盲区）。
+- **冻结基线零污染检查**：
+  - 严禁与浮动的 `origin/develop` 比对父 Epic `meta.json`；实施收尾一律以 Gate #1 冻结的 **`APPROVED_PLAN_SHA`** 对 **`CANDIDATE_SHA`** 断言：
+    1. `git diff --exit-code <APPROVED_PLAN_SHA> <CANDIDATE_SHA> -- backend/ frontend/ api/` 退出 0；
+    2. `git diff --exit-code <APPROVED_PLAN_SHA> <CANDIDATE_SHA> -- .lti/features/2026-10-22-creative-image-editor/{proposal,design,roadmap,contracts}.md .lti/features/2026-10-22-creative-image-editor/meta.json` 退出 0；
+    3. 核对候选树中父 `meta.json` 保留 `image-editor-spike`（`5bb555d6-4c99-4557-a813-a4a007660c70`）子项登记，且本子项 `meta.json` 保持 `designBinding.version === 1`。
+  - 归档后在干净工作树中运行 `.lti/config.yaml` 全部四项只读检查，并核对 `make generate-check` 运行前后 `git status --short` 均保持完全干净（若出现基线漂移保留失败日志排查，绝不带脏工作树提交）。
+- **Epic v2 修订草案与交接规程**：
+  - `discovery/research/epic-revise-draft/` 备齐就绪草案（保留既有 `architecture: ADD 图像文档模块`，补齐 `I1` 所需的 6+ 份目标契约并核对 `.lti/contracts/data.md:509` 现状，仅在阈值或路线变化时同步起草 `proposal.md` / `roadmap.md` 增量）；
+  - `I0` 在 v1 基线上完成 Gate #2 终验与集成合入 `develop` 后，待 Owner 对 `summary.md` 拍板（并回传 PS 2026 参考图完成阈值校准），由 `LTI Architect` 将定案增量合并应用至最新 `develop` 的父 Epic 根文件（绝不盲目整文件覆盖并行改动），按授权执行 `lti epic revise creative-image-editor --by samson --reason "<reason>" --json`，同步提交根稿与更新后的父 `meta.json` 至远端主干（遵守 lesson `epic-revise-sync-planning-root`），再建档并绑定 `I1`（`epic bind --uses/--deliver` 与 `epic depend --on image-editor-spike`）。
 
 ## 局部设计与偏差
 
-1. **Epic v2 修订草案放进 `discovery/research/epic-revise-draft/` 而非在 `I0` 分支直接修改父 Epic 文件**：区别于本机单分支先例（R0/S0 在 `develop` 工作区直接放未提交修订草稿），Multica `github_repo` 模式下 `I0` 在独立交付分支通过 `CANDIDATE_SHA` 提交并由 `lti verify` / `lti close` 校验 `designBinding`。直接改父 Epic 文件会导致 `I0` 自身 `epicDesignStale` 且越出 Builder 权限边界；放入 `epic-revise-draft/` 既完整交付修订内容，又保持 `I0` 校验 100% 干净。
-2. **所有测试夹具与生成器留在 `I0` 的 `discovery/research/`**：不提前写入 `frontend/scripts/fixtures/` 或修改 `frontend/scripts/*.e2e.mjs`（当前尚未建立 `creative-image` 生产编辑器），确保 `git diff origin/develop -- frontend/ backend/ api/` 为空；`I1` 开工后按需将稳定夹具提升为正式测试数据。
-3. **Photoshop 参考图采取「确定性套件先交付 + Gate #2 Owner 出图校准」两段协作**：避免因本机无 Photoshop 导致 `I0` 实施卡死，同时通过 `.jsx` 脚本与非 Canvas2D 解码比对工具把 Owner 采集成本降到最低。
+1. **Epic v2 修订草案放进 `discovery/research/epic-revise-draft/` 而非直接修改父 Epic 根文件**：保证 `I0` 在 Multica `github_repo` 模式下满足 `designBinding.version === 1` 与 Builder 权限边界，同时提供可直接合并的完整修订内容。
+2. **双路线对比聚焦高信号核心子集 + 主候选跑全量矩阵**：回应 `EURI-6` R3，避免在穿刺期将 27+5 全套公式在 TSL 与 WGSL 重复实现两遍，把工程预算集中在真正影响架构选型的绑定、编译、内存、包体积与跨块边界问题上。
+3. **首选存储方案补一条隔离 Go/PostgreSQL 17 集成往返**：回应 `EURI-6` B3，既避免同时为 A1/A2 两套建完整生产服务，又补齐纯 JS 脚本无法证明的真实 PostgreSQL CHECK/外键/写屏障/GC 实证。
+4. **真实原片样本与确定性生成器双轨**：回应 `EURI-6` B2，真实授权照片支撑真实压缩率与导出体积，程序生成器支撑零误差接缝真值、低透明直通检验与最坏熵对照，同时严守 `≤ 30 MiB` 仓库体积上限。
 
 ## 接口与数据契约
 
@@ -226,21 +201,23 @@ flowchart LR
 
 | 位置 | 动作 | 说明 |
 |---|---|---|
-| `.lti/features/2026-10-22-creative-image-editor/features/2026-12-08-image-editor-spike/discovery/research/` | 新增 | 6 组研究报告、总览报告、确定性 8K 生成器、Photoshop 参考输入套件与比对工具、原型源码快照及父 Epic v2 修订草案（新增总体积 ≤ 30 MiB） |
-| `frontend/spike-image.html` | 临时新增 | 开发服务器专用穿刺页入口，不入产品构建，任务 5.1 整体移入本子项研究原型目录 |
-| `frontend/spike/image/` | 临时新增 | 穿刺原型与 Playwright 测量脚本，任务 5.1 整体移入本子项研究原型目录 |
+| `.lti/features/2026-10-22-creative-image-editor/features/2026-12-08-image-editor-spike/discovery/research/` | 新增 | 6 组研究报告、总览报告、真实原片清单与确定性 8K 生成器、Photoshop 哨兵套件与比对器、归档原型快照与复现说明及父 Epic v2 修订草案（新增总体积 ≤ 30 MiB） |
+| `frontend/spike-image.html` | 临时新增 | 仅实施期开发服务器使用的穿刺页入口，不入产品构建，任务 5.1 归档至本子项研究原型目录并从前端目录移除 |
+| `frontend/spike/image/` | 临时新增 | 仅实施期使用的穿刺原型与 Playwright 测量脚本，任务 5.1 归档至本子项研究原型目录并从前端目录移除 |
+
+> 注：经实测 `lti v0.6.0` 的 `diffMountpoints` 在最终归档后（代码目录净差异为空）会将上述 3 项记为 `planned=3, unplanned=0, untouched=3`（合法无冲突）；归档内容的完整性由 `CANDIDATE_SHA`、`git ls-tree -r` 与原型 `README` 重放校验共同保证。
 
 ## 验证与交付
 
-- **AC-I0-1**：运行 `storage-gc` 确定性容量、四步全链路校验与 Worker 无损直通编解码脚本，核对 `storage-gc.md` 包含完整实测表格、低透明 0 bit 失真断言、上传/OPFS/配额结论与三时点 GC 状态机及 6 类竞态测试规程。
-- **AC-I0-2**：在参考设备 M4 Pro Metal（真实 GPU，非仅 SwiftShader）与 Safari 上运行 `webgpu-compositor` 测量脚本，核对 `≤ 16` 绑定、TSL vs WGSL 冷/热编译与性能表、跨块边界与上层失效 `maxAbsDiff === 0`、`9504`/`10240` 分条导出与 `device.lost` 恢复证据齐全。
-- **AC-I0-3**：运行 `perf-export` 测量脚本，核对 60MP/67MP 交互延迟表、内存/`footprint` 峰值与 4 熵剖面 × 3 尺寸导出体积表，核对 `320 MiB` 全链路推广清单与 `backend/internal/creativemedia/` 源码行号一致。
-- **AC-I0-4**：核对 `photocraft-wasm.md` 记录了精确上游 SHA、2–4h 时间盒执行/止损日志与选型结论，且主仓无任何 Rust/WASM 残留。
-- **AC-I0-5**：在纯净环境执行 `node discovery/research/ps-reference-kit/generate-inputs.mjs` 与 `diff-rgba.mjs` 自校，验证确定性 SHA-256、float64 真值自校通过及 `capture-ps2026.jsx` / `ps-capture-guide.md` 齐全。
-- **AC-I0-6**：核对 `shortcuts.md` 包含 Chrome 与 Safari 实测记录、Edge 基线说明与完整 `I1` 替代键位表。
-- **AC-I0-7**：执行 `git diff origin/develop --stat -- backend/ frontend/ api/` 断言输出为空；核对 `discovery/research/` 新增总大小 `≤ 30 MiB`；按 `.lti/config.yaml` 跑绿全部 4 项只读检查（`backend-check`、`frontend-check`、`frontend-test`、`generate-check`）。
-- **AC-I0-8**：核对 `summary.md` 逐项覆盖 `#1`–`#6`、`#8` 与 Owner 决策选项，`epic-revise-draft/` 含完整可执行修订草案，且 `git diff origin/develop -- .lti/features/2026-10-22-creative-image-editor/{proposal,design,roadmap,contracts}.md .lti/features/2026-10-22-creative-image-editor/meta.json` 为空。
+- **AC-I0-1**：运行容量矩阵（含 8 × 64 KiB 作画代码反例与 Go Payload + HTTP 信封校验）、首选方案隔离 Go/PostgreSQL 17 往返集成测试（对照 6 项既有基线测试）及 Chrome/Safari Worker 无损直通编解码实测，核对 `storage-gc.md` 包含双路径记账表、写屏障锁序、三时点 GC 状态机与 `I1` 6 类竞态测试规程。
+- **AC-I0-2**：在参考设备 M4 Pro Metal（默认与适配器上限两档）、SwiftShader、真实 WebGL2 退回路径与 Safari 运行 `webgpu-compositor` 测量脚本，核对 `limits`、≤16 采样纹理、TSL vs WGSL 核心子集同口径对比、主候选全量 27+5 矩阵、同参考系跨块 `maxAbsDiff === 0`（或完整反例）、`9504`/`10240` 分条导出与 `device.lost` 恢复证据齐全。
+- **AC-I0-3**：核对 `fixtures/real-photos.json` 真实原片来源/SHA-256/解码哈希，运行 60MP/67MP 交互测量（含画笔呈现延迟与本地/上传分离保存耗时）及真实照片 + 最坏高熵 `8192²`/`9504×6336`/`10240²` 导出分段计时与内存峰值测试，并跑通 1 次真实后端 `creativemedia` 校验轮次（`50 MiB` / `320 MiB` / `320 MiB + 1 B` / `10240²`）。
+- **AC-I0-4**：核对 `photocraft-wasm.md` 记录精确上游 SHA、依赖树、仓库外薄 `cdylib` 命令与 2h/4h 检查点日志，且主仓零 Rust/WASM 残留。
+- **AC-I0-5**：独立运行 `ps-reference-kit/generate-inputs.mjs` 与 `diff-rgba.mjs`（含 1 像素 1 通道负向自测），核对哨兵用例、无 UXP 混用的 PS 2026 采集规程/兜底指南及明确标明公式自校边界的 `ps-baseline.md`。
+- **AC-I0-6**：核对 `shortcuts.md` 记录 Chrome/Safari 一次性标签页物理按键与页外日志结果、全屏 `Keyboard Lock` 探测、Edge「待测/Chromium 基线推断」标注及 `I1` 可达替代快捷键表。
+- **AC-I0-7**：对 `CANDIDATE_SHA` 执行 `git diff --exit-code <APPROVED_PLAN_SHA> <CANDIDATE_SHA> -- backend/ frontend/ api/` 断言退出 0；执行归档 `prototype/README.md` 重放校验并记录 `git ls-tree -r`；核对新增总体积 `≤ 30 MiB`；在干净检出中跑绿 `.lti/config.yaml` 全部四项只读检查且确认运行前后 `git status --short` 均为空。
+- **AC-I0-8**：执行 `git diff --exit-code <APPROVED_PLAN_SHA> <CANDIDATE_SHA> -- .lti/features/2026-10-22-creative-image-editor/{proposal,design,roadmap,contracts}.md .lti/features/2026-10-22-creative-image-editor/meta.json` 断言退出 0；核对候选树保留父子登记与 `designBinding.version === 1`；核对 `summary.md` 与 `epic-revise-draft/` 完整就绪。
 
 ## 未决事项
 
-无阻塞 `I0` 开工的未决项（参考设备沿用 Owner 已确认的本机 Mac16,8 Apple M4 Pro；工作台默认布局 `01` 与 `I5` 独立表 `creative_image_jobs` 已由 Owner 于 2026-12-08 锁定）。`I0` 产出的架构选型选项与 Photoshop 参考图采集将于 `I0` Gate #2 终验阶段呈交 Owner 拍板。
+无阻塞 `I0` 开工的未决项（参考设备沿用 Owner 已确认的 Mac16,8 Apple M4 Pro；工作台默认布局 `01` 与 `I5` 独立表 `creative_image_jobs` 已由 Owner 于 2026-12-08 锁定）。`I0` 产出的架构选型选项与 Photoshop 2026 哨兵/参考图采集将于 `I0` Gate #2 终验阶段呈交 Owner 拍板。
