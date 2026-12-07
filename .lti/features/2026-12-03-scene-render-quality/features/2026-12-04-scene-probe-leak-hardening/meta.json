@@ -1,0 +1,47 @@
+{
+  "uid": "07a9c070-88bd-4c74-a13b-23a4e9ac27fa",
+  "revision": 3,
+  "id": "scene-probe-leak-hardening",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-render-quality",
+  "designBinding": {
+    "version": 1,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:验证与交付"
+    ],
+    "delivers": []
+  },
+  "state": "approved",
+  "createdAt": "2026-12-04T11:05:11.477Z",
+  "updatedAt": "2026-12-07T03:15:08.091Z",
+  "risk": {
+    "factors": [
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-07T03:15:07.687Z",
+      "contentHash": "f90525c9a77219a2"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-07T03:15:07.687Z",
+      "contentHash": "09db9a4bc7a51c23"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

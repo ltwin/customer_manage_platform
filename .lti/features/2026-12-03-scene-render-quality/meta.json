@@ -1,9 +1,9 @@
 {
   "uid": "218824f6-b7b7-4a77-8eb2-17cb8c874b56",
-  "revision": 3,
+  "revision": 4,
   "id": "scene-render-quality",
   "createdAt": "2026-12-03T03:23:23.024Z",
-  "updatedAt": "2026-12-03T06:29:16.617Z",
+  "updatedAt": "2026-12-04T11:05:11.843Z",
   "state": "active",
   "designBaselines": [
     {
@@ -101,6 +101,11 @@
     {
       "uid": "40c1cba5-f6e9-4f19-a76b-e34b92b975b3",
       "changeId": "scene-gi-sharpness-aa",
+      "dependsOnUids": []
+    },
+    {
+      "uid": "07a9c070-88bd-4c74-a13b-23a4e9ac27fa",
+      "changeId": "scene-probe-leak-hardening",
       "dependsOnUids": []
     }
   ],
