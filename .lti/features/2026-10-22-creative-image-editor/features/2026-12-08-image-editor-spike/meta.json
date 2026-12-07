@@ -1,0 +1,34 @@
+{
+  "uid": "5bb555d6-4c99-4557-a813-a4a007660c70",
+  "revision": 1,
+  "id": "image-editor-spike",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-image-editor",
+  "designBinding": {
+    "version": 1,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "architecture:图像文档模块"
+    ],
+    "delivers": []
+  },
+  "state": "draft",
+  "createdAt": "2026-12-07T17:56:35.975Z",
+  "updatedAt": "2026-12-07T17:56:36.368Z",
+  "approvals": {},
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
