@@ -90,7 +90,7 @@
 - **Phase 2 扩展预留位（不在 I0–I5 实现）**：`layer_styles`（图层样式）、`blend_if`（混合颜色带）、`text` 图层类型、`paths` 文档级路径列表、扩展调整类型（色调分离/可选颜色等）。
 - **单元划分（假设，I0 后定稿）**：`meta`（标题）、`canvas`（尺寸与分辨率）、`layers`（集合单元：图层树结构、层级与顺序）、`layer:<id>`（图层属性、锁定、蒙版元数据与调整参数）、`layer:<id>:pixels`（像素分块清单）、`layer:<id>:mask`（蒙版分块清单）。当图层增删或层级变化时，`Touched` 必返回集合单元 `layers`（遵循 `patterns: 文档类型端口`）。
 
-## 架构设计与真实挂载点
+## 架构设计
 
 ### 模块依赖图
 
@@ -239,10 +239,13 @@ flowchart LR
   - 在 `I5` 经 `lti epic revise` 具名修订 `patterns: MODIFY 客户端代码沙箱`（协调 `scene-editor-3d`）：复用既有 opaque-origin iframe + `frontend/public/scene-sandbox/csp.txt` + 每次新建 classic Worker + 5 秒硬超时隔离层，**按 `kind` 严格区分 `geometry`（仅接受原 GLB 协议，零放松）与 `paint`（仅接受专用绘制指令协议）**。
   - 在 Chromium（`make check-frontend` 门禁）与 WebKit 安全样例集上扩展绘画专用攻击样例：绘制指令超量、坐标/半径越界、非有限数（`NaN`/`Infinity`）、畸形 JSON 结构、企图访问网络/cookie/父页 DOM，且回归原几何 GLB 安全样例全部通过。
 
-## 接口与数据演进总览
+## 接口设计
 
 - **沿用通用文档底座端点**：`GET/POST /api/v1/creative/documents/{id}[/commands|/revisions|/trash|/untrash|/purge|/conversation]` 及画布 `add_node` 新建/放回文档节点。
 - **`I0` 之后、`I1` 开工前经 `lti epic revise` 补齐**：分块缺失查询与上传、图像文档命令、导出图像文档、预览图写入、`data: 导出图来源` 推广；OpenAPI 变更后执行 `make generate` 提交 Go/TS 两份生成物并手写补齐 `httpapi` 路由注册。
+
+## 数据与存储设计
+
 - **数据存储与迁移**：
   - 当前 `origin/develop` 最新迁移为 `0089_creative_scene_jobs_tool_task_terminal_trigger`，后续迁移号在 `I1`/`I5` 开工时按当时最新编号顺延分配。
   - `creative_contents` 的 `kind` CHECK 扩展 `layered_image`（并列入 `restrictedKinds`）。
@@ -274,9 +277,9 @@ flowchart LR
 | 4 | 参考设备、8K 基准文档、打开/画笔/拖动/保存/导出性能目标、单文档图层数上限与按解码像素判定的 PS 误差阈值 | `AC-3`、`AC-7` | `I0` 实测 + Owner 协助提供 PS 参考图 | `I1` 开工前 |
 | 5 | 限时对照组：PhotoCraft 引擎编译为 WASM（不含 egui）+ 自研 React 外壳 | 核心引擎选型 | `I0` 限时同基准实测；仅在显著更优且集成风险可控时提请 Owner 重议，不演变为第二套编辑器 | `I1` 开工前 |
 | 6 | 8K / `10240²` 导出体积与 `320 MiB` 大导出上限全链路推广（`creativemedia` 创建/校验/暂存/采用），以及高熵 `10240²` PNG 超 `320 MiB` 时的报错恢复策略与 `20 GiB` 配额影响 | `I1` 导出与存储成本 | `I0` 实测 8K 与 `10240²` 真实照片 PNG / JPEG / WebP 实际体积，Owner 确认上限策略 | `I1` 开工前 |
-| 7 | 跨 Epic 共享契约协调：① `I1` 推广 `data: 导出图来源`、`ExportFreshness` 及写回原节点衔接 `canvas-collaboration-versioning` C2–C4；② `I5` 具名修订 `patterns: MODIFY 客户端代码沙箱`（独立 `paint` 协议）与 `api: 读取运行的场景改动`（通用 `run-changes`），并确认客户端任务采用独立 `creative_image_jobs`（推荐，贯通入队通知、单循环调度、清扫与 `creative_agent_tool_tasks`）还是推广 `creative_scene_jobs` | `I1` 导出过时、`I5` 渲染端与跨 Epic 零冲突 | `I1` 前同步 `canvas-collaboration-versioning` 合并态；Gate #1 先请 Owner 确认 `creative_image_jobs` 独立表倾向，`I5` 前定稿 | Gate #1 / `I5` 开工前 |
+| 7 | 跨 Epic 共享契约协调：① `I1` 推广 `data: 导出图来源`、`ExportFreshness` 及写回原节点衔接 `canvas-collaboration-versioning` C2–C4；② `I5` 具名修订 `patterns: MODIFY 客户端代码沙箱`（独立 `paint` 协议）与 `api: 读取运行的场景改动`（通用 `run-changes`），并确认客户端任务采用独立 `creative_image_jobs`（推荐，贯通入队通知、单循环调度、清扫与 `creative_agent_tool_tasks`）还是推广 `creative_scene_jobs` | `I1` 导出过时、`I5` 渲染端与跨 Epic 零冲突 | `I1` 前同步 `canvas-collaboration-versioning` 合并态；Gate #1 先请 Owner 确认 `creative_image_jobs` 独立表倾向，`I5` 前定稿 | 已决（2026-12-08 锁定 `creative_image_jobs`）；其余跨 Epic 协调于 `I1`/`I5` 开工前定稿 |
 | 8 | 桌面浏览器（Chrome / Edge / Safari）普通标签页可达替代快捷键与 Alt 入口实测（**不再以「是否做成可安装 PWA」阻塞 `I1`**，PWA 留作独立产品议题） | `I1` 快捷键对照表 | `I0` 实测并沉淀对照表 | `I1` 开工前 |
-| 9 | 全屏图像编辑器工作台布局定稿选择：主定稿 `01`（推荐，右上下分栏属性+图层）vs 变体 `01A`（左检视器）vs 变体 `01B`（右窄分页签坞）（原型已完成，详见 `discovery/research/ui-ux-prototype.md` 与 EURI-2 冻结附件） | `I1`–`I5` 前端外壳 | Gate #1 由 Owner 一次性拍板确认 | 本 Epic 激活前 |
+| 9 | 全屏图像编辑器工作台布局定稿选择：主定稿 `01`（推荐，右上下分栏属性+图层）vs 变体 `01A`（左检视器）vs 变体 `01B`（右窄分页签坞）（原型已完成，详见 `discovery/research/ui-ux-prototype.md` 与 EURI-2 冻结附件） | `I1`–`I5` 前端外壳 | **已决（owner 2026-12-08 锁定主定稿 `01`）** | 已解决 |
 
 ### Phase 2 远期未决事项（不阻塞 Phase 1 激活与 `I0`–`I5`）
 
