@@ -51,26 +51,27 @@
    - `creative-scene-shading.test.ts` 当前在全 `frontend/src/` 禁用 `wgslFn`/`wgslTagFn`（仅豁免 `creative-scene/render/trace/wgsl.ts`），`I0` 选型须正面评估该守卫；
    - `httpapi` 中的文档与助手接口路由均需手写注册（教训 `2026-11-12`），`GET /creative/documents/:id/run-changes` 已挂在通用文档前缀下，当前直连 `GetCreativeSceneRunChanges`，`I5` 需扩展为按文档类型分发。
 
-## 规划期冲突预检报告（2026-12-07，遵循 LTI 冲突分级处置模板 v2.0）
+## 规划期冲突预检报告（2026-12-07，遵循 LTI 冲突分级处置模板 v2.0，经红队 EURI-4 交叉复核）
 
-- **检查范围与局限**：`scope: current-workspace`（基于 `origin/develop @ cded25db` 全量扫描 `.lti/contracts/`、`.lti/specs/`、全部 40 个 `.lti/features/` 活跃/拟议/草稿容器，及 Multica 项目 `eurika主线版本` 当前活跃 Issue）。
+- **检查范围与局限**：`scope: current-workspace`（基于 `origin/develop @ cded25db` 全量扫描 `.lti/contracts/`、`.lti/specs/`、全部 40 个 `.lti/features/` 活跃/拟议/草稿容器，及 Multica 项目 `eurika主线版本` 当前活跃 Issue）。另据 `EURI-4` 实测：`lti v0.6.0` 原生 `projectConflicts` 对尚未激活的 `proposed` Epic 返回 `own targets incomplete`（工具未解析 Epic 自身未绑定目标），因此已通过 `parseContractDelta` + 全量人工章节核对补齐完整证据链。
 - **未检视范围（`unknown`）**：Owner 本机或其他代理尚未推送至 `origin/develop` 的本地工作分支 / worktree 改动，以及本项目外的其他 Multica 工作区规划——**均如实标为 `unknown`，不作「全局无冲突」虚假承诺**。
 
 ### 分级命中清单
 
 1. **🔴 精确契约/Spec 冲突（已批准基线，针对本次 v1 激活）：无**
-   - 本 Epic 基线 v1 的 `contracts.md` 仅声明 `architecture: ADD 图像文档模块`，与当前 `.lti/contracts/` 全部已交付章节及所有 `active` / `approved` Epic/Change 均**无精确章节冲突**；`I0` 为纯 `discovery/` 有界穿刺、不改业务代码，可直接进入 Owner 批准与 `lti epic activate` 流程。
+   - 本 Epic 基线 v1 的 `contracts.md` 仅声明 `architecture: ADD 图像文档模块`（精确键 `architecture#图像文档模块`），经自动化解析与全仓人工复核，与 `.lti/contracts/` 已交付章节及所有 `active` / `approved` Epic/Change（含已批准的 `runninghub-minimax-h3-video`）均**无同名章节冲突**；`I0` 为纯 `discovery/` 有界穿刺、不改业务代码，可直接进入 Owner 批准与 `lti epic activate` 流程。
 2. **🟠 拟改共享契约交叉提醒（非本 v1 阻塞，将在 `I1` / `I5` 开工前触发精确跨 Epic 协同）**：
-   - **`scene-editor-3d`（`active`）& `creative-mcp-server`（`active`）— `data: 场景客户端任务`**：两活跃 Epic 均在各自 `contracts.md` 声明 `data: MODIFY 场景客户端任务`（`creative-mcp-server` 待 C3 交付）。本 Epic `I5` 需客户端渲染任务；**Architect 推荐方案为「Isolate（划界并行）」**——在 `I5` 设计时优先评估独立表 `creative_image_jobs` + 共享前端 `PageLauncher` 分发与 `creative_agent_tool_tasks` 终态触发器，避免与 `creative-mcp-server` C3 争抢 `data: 场景客户端任务` 契约所有权；若届时 C3 已交付再评估是否统一推广。
-   - **`scene-editor-3d`（`active`）& `scene-render-quality`（`active`）— `patterns: 场景着色写法` & `data: 导出图来源`**：
-     - `data: 导出图来源` 已交付入 `.lti/contracts/data.md`，`scene-editor-3d` 当前仅余 `scene-hdri` 草稿不触及该节，`I1` 通过 `lti epic revise` 以 `MODIFY` 兼容扩展即可（推荐 **Isolate**）；
-     - 若 `I0` 选择通过 `wgslFn` 写着色器，将触发 `patterns: 场景着色写法` 与 `frontend/scripts/creative-scene-shading.test.ts` 边界，须在 `I1` 开工前显式划界（推荐 **Isolate**：2D 光栅若用原生 WebGPU `createShaderModule` 则不碰 `wgslFn`，并另立独立 2D 着色模式契约）。
+   - **`scene-editor-3d`（`active`）— `data#导出图来源`、`patterns#客户端代码沙箱`、`api#读取运行的场景改动`、`data#场景客户端任务`**：
+     - `data#导出图来源`（`I1` 扩展）、`patterns#客户端代码沙箱`（`I5` 具名 `MODIFY` 增加独立 `paint` 协议，不改变原几何 GLB 校验）与 `api#读取运行的场景改动`（`I5` 扩展通用 `run-changes` 按 `type_key` 分发）均为已交付章节，`I1`/`I5` 开工前同步维护方并保留场景兼容即可；
+     - `data#场景客户端任务` 同时被 **`creative-mcp-server`（`active`）** 声明 `MODIFY`（待 C3 交付）：**Architect 推荐方案为「Isolate（划界并行）」**——`I5` 采用独立表 `creative_image_jobs` + 与场景共用前端单调度循环及 `creative_agent_tool_tasks` 终态触发器，彻底避免与 `creative-mcp-server` C3 争抢所有权。
+   - **`scene-editor-3d`（`active`）& `scene-render-quality`（`active`）— `patterns#场景着色写法`**：
+     - `frontend/scripts/creative-scene-shading.test.ts` 扫描全 `frontend/src/` 禁用 `wgslFn`/`wgslTagFn`（仅豁免 `creative-scene/render/trace/wgsl.ts`）；`I0` 确定 TSL 或原生 WebGPU `createShaderModule` 后在 `I1` 前显式划界隔离。
    - **`canvas-collaboration-versioning`（`active`，C1 已合入 `develop`，C2–C4 进行中）— `creativecanvas` 写路径与归属列**：
-     - C2–C4 正在升级 `creative_changes`（`actor_kind`、`source_run_id`、`change_reason`）及 `image_edit.go` / `scene_exports.go` 后的 `expandGroups`。`I0` 穿刺不受影响；`I1` 开工前须以最新 `develop` 为基线对接新写入者签名（推荐 **Sequence / Isolate**：`I0` 先行，`I1` 承接 C2–C4 已落地接口）。
+     - C2–C4 正在升级 `creative_changes`（`actor_kind`、`source_run_id`、`change_reason`）及 `image_edit.go` / `scene_exports.go` 后的 `expandGroups`。`I0` 穿刺不受影响；`I1` 开工前须以最新 `develop` 为基线对接新写入者签名与分组扩展（推荐 **Sequence / Isolate**）。
 3. **🟡 路径/领域模糊重叠（仅参考提示）**：
-   - **`cg-composite`（`proposed`）**：Phase 1 瘦身后，智能选区、生成式填充、PSD 读写已全部移出至 Phase 2，**Phase 1 与 `cg-composite` 零重叠**；Phase 2 届时复用其 CG-11 / CG-41 成果。
+   - **`cg-composite`（`proposed`）**：Phase 1 瘦身后智能选区/生成式填充/PSD 已移至 Phase 2，**v1 无同名契约冲突**；但其 K2/K3 后续仍触及导出来源、客户端任务与 GC 路径，届时按串行合入顺序协调，Phase 2 复用其 CG-11 / CG-41 成果。
    - **`creative-document-history-cleanup`（`draft`，暂缓）**：同属 `creativedocument` 历史保留与 GC 领域，Phase 1 不做历史清理，保留后续对齐接口。
-   - **`egress-library-read-asset-withhold`（`draft`）**：同属 `creativeagent` 外发同意域，`I5` 复用账号级外发同意门禁即可，无直接冲突。
+   - **`egress-library-read-asset-withhold`（`draft`）**：同属 `creativeagent` 外发同意域，`I5` 复用账号级外发同意派发前复核门禁即可。
    - **`canvas-undo-own-changes`（`draft`）**：已被 `canvas-collaboration-versioning` 收编替代。
 
 ## 选型调研结论（承接 `research/editor-and-ai-options.md`）

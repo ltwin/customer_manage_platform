@@ -12,37 +12,33 @@
 
 | # | 子项 ID（暂定） | 本批成立的场景 | 消除的不确定性 | 依赖 | 交付契约 |
 |---|---|---|---|---|---|
-| `I0` | `image-editor-spike` | 有界的技术穿刺，验证原型留在子项 `discovery/` 中，不合入产品代码（详见下方穿刺清单）。确定参考设备、8K 基准文档与 Photoshop 参考图集，沉淀进 evidence | `design.md` 未决事项 1–6、9 | 无 | 无（结论写入 research，经 `lti epic revise` 回填 `design.md` 与 `contracts.md`） |
-| `I1` | `image-document-shell` | 摄影师在画布上新建图像文档，或从已有图片节点选「在编辑器中精修」进入遵循 `DESIGN.md` v6 暗房风格的全屏编辑器（与右侧助手面板按三档桌面宽度共存）。<br>• 图层：像素图层与图层组（穿透/正常）、不透明度与填充不透明度（保留 PSD 字段）、27 种混合模式、显示/隐藏/排序/复制/合并、颜色标记、位置锁定与全部锁定。<br>• 新建图层对话框：名称、颜色标记、模式、不透明度；选中含中性色模式可勾选「填充中性色」。<br>• 快捷键与交互对照表（Photoshop 2026 惯例及浏览器保留组合替代方案）。<br>• 基础工具：置入图片（本机/资产库/画布节点，复制语义）、移动、自由变换（缩放/旋转，GPU 实时预览、确认后重采样）、裁切与画布尺寸（含「删除裁剪的像素」）、抓手/缩放。<br>• 保存与协同：分块增量静默保存、历史版本列表（分组/预览/恢复）、`Cmd+Z` 仅撤销本人、多标签页基于静默心跳 SSE 增量同步。<br>• 预览与导出：画布节点显示预览图；导出 PNG / JPEG / WebP 为新图片节点，或写回来源图片节点作为可撤销新版本；推广 `based_on` 与过时检测端口 | 8K 分块上传/增量保存与撤销在真实写入下的可靠性；自由变换重采样质量与性能；编辑器外壳与画布/共享助手面板布局共存；多类型导出过时端口与写回原节点在 `canvas-collaboration-versioning` 下的协同署名 | `I0` | `architecture: 图像文档模块`，以及 `I0` 后修订补齐的 `data: 图像文档`、`data: 像素分块`、`data: MODIFY 导出图来源`、`api: 图像文档命令`、`api: 上传像素分块`、`api: 导出图像文档`（及若选 WGSL 时的着色模式契约） |
+| `I0` | `image-editor-spike` | 有界的技术穿刺，验证原型留在子项 `discovery/` 中，不合入产品代码（详见下方穿刺清单）。确定参考设备、8K 基准文档（含密集图层与蒙版完整快照及恢复）、Photoshop 参考图集与可达替代快捷键，沉淀进 evidence | `design.md` 未决事项 1–6、8 | 无 | 无（结论写入 research，经 `lti epic revise` 回填 `design.md` 与 `contracts.md`） |
+| `I1` | `image-document-shell` | 摄影师在画布上新建空白图像文档（0 图层禁用导出并给「置入图片 / 新建空白图层」引导），或从已有图片节点选「在编辑器中精修」进入遵循 `DESIGN.md` v6 暗房风格与冻结原型（`ui-ux-prototype.md`）的全屏编辑器（`< 1200px` 保留 `36px` 工具轨，右侧坞与共享 `AgentPanel` 互斥收纳稳守 `≥ 520px` 视口）。<br>• 图层：像素图层与图层组（穿透/正常）、不透明度与填充不透明度（保留 PSD 字段）、27 种混合模式、显示/隐藏/排序/复制/合并、7 档受控颜色标记、位置锁定与全部锁定。<br>• 新建图层对话框：名称、7 档颜色标记、模式、不透明度；选中含中性色模式可勾选「填充中性色」。<br>• 快捷键与交互对照表（Photoshop 2026 惯例及普通浏览器可达替代组合）。<br>• 基础工具：置入图片（本机/资产库/画布节点，复制语义）、移动、自由变换（缩放/旋转，GPU 实时预览、确认后重采样）、裁切与画布尺寸（分离画布可见矩形与裁外像素资源上限，「保留/删除」双路径往返保存校验）、抓手/缩放。<br>• 保存与协同：不可变分块（及外置清单根）静默保存、完整 GC 持有与 purge 释放闭环、历史版本列表（分组/预览/恢复）、`Cmd+Z` 仅撤销本人、多标签基于静默心跳 SSE + `since_revision`/`units` 差集同步及单调修订预览防覆盖。<br>• 预览与导出：画布节点显示预览图；导出 PNG（无质量滑块）/ JPEG / WebP（1–100%）落新节点或写回来源图片节点（支持连续写回更新基线；非图片打开/原节点已删置灰明示；超 `320 MiB` 失败并回收预留，提供切 WebP/JPEG 重试）；推广大导出暂存全链路、`based_on` 与多类型过时端口 | 8K 密集分块（含外置清单根）上传/增量保存、GC 持有与撤销在真实写入下的可靠性；裁外像素保留/删除往返一致性；自由变换重采样质量与性能；编辑器外壳与画布/共享助手面板布局共存；大导出 320 MiB 全链路与连续写回原节点竞争处理 | `I0` | `architecture: 图像文档模块`，以及 `I0` 后修订补齐的 `data: 图像文档`、`data: 像素分块`、`data: MODIFY 导出图来源`、`api: 图像文档命令`、`api: 上传像素分块`、`api: 导出图像文档`（及若选 WGSL 时的 2D 着色模式契约） |
 | `I2` | `image-selection-masks` | • 简单选区：矩形选框、椭圆选框、自由选区（套索）；选区运算（替换/加/减/交叉/反选/全选/取消）与羽化。<br>• 蒙版：图层蒙版（启用/浓度/羽化/默认色）、剪贴蒙版（新建图层对话框同步补齐「使用前一图层创建剪贴蒙版」）。<br>• 锁定：透明度锁定、像素锁定。<br>• 填充与渐变：油漆桶、填充命令、线性/径向渐变工具与渐变编辑器（支持像素图层与蒙版） | 8K 全分辨率选区（8 位灰度覆盖度）的表示、运算与蚂蚁线渲染性能；蒙版作为独立分块单元的并发与存储开销；渐变抖动防断层 | `I1` | 修订时定（增量扩展 `data: 图像文档`、`api: 图像文档命令`） |
 | `I3` | `image-brushes-dodge-burn` | • 内置画笔引擎：柔边圆/硬边圆等内置计算笔尖预设、大小/硬度/不透明度/流量/间距/平滑、Pointer Events 压感控制大小与不透明度；支持像素图层与图层蒙版。<br>• 橡皮擦、吸管（当前图层/全部图层取样，前景色/背景色 `D`/`X`）。<br>• 加深 / 减淡工具（范围：阴影/中间调/高光、曝光度、保护色调）。到此子项，**50% 灰柔光图层 + 加深/减淡中性灰修图闭环**完整成立（不含 `.abr` 导入与画笔包资产库） | 8K 图层上高速画笔输入预测与笔触渲染延迟；加深/减淡三档范围及保护色调与 Photoshop 参考图集的一致性；压感设备（数位板/触控笔）在 Chrome/Safari 下的 Pointer Events 表现 | `I2` | 修订时定（内置画笔预设版本规范） |
 | `I4` | `image-adjustments` | • 5 种常规调整图层：曲线、色阶、色相/饱和度、亮度/对比度、色彩平衡；均支持图层蒙版与剪贴到下方图层。<br>• 调整属性面板（含直方图/曲线节点交互），参数拖动 GPU 实时预览且视口与导出逐像素一致 | 5 种调整算法（尤其曲线样条与色彩平衡保持明度）与 Photoshop 参考图集的误差控制；多层调整叠放下的 8K 视口帧率 | `I3` | 修订时定（调整图层 schema 增量入 `data: 图像文档`、`api: 图像文档命令`） |
-| `I5` | `image-agent-integration` | • 读取：图层树、属性、调整参数、`changes_since_last_write` 与预览图（严格遵守 `data: 账号外发同意` 与模型视觉能力）。<br>• 参数化编辑：图层属性/结构、蒙版参数、5 种调整图层、仿射变换（缩放/旋转/平移）、导出，基于读取基线礼让摄影师。<br>• 沙箱代码作画：复用 `patterns: 客户端代码沙箱` 新增绘画编译入口，输出结构化绘制指令经画笔引擎渲染；图层保留代码/参数/画笔定义副本，支持调参数重画；交付扩展沙箱安全样例集。<br>• 通用客户端任务与按需渲染端：编辑器关闭时画布页按需加载光栅引擎执行（空闲画布零加载）；对接 `data: 助手耗时工具任务与完成通知` 与 `api: 耗时工具的等待参数与结果`（`paint_image` / `export_image` 支持 `run_in_background`，`inspect_image` 仅前台）。<br>• 协同与回退：扩展 `GET /api/v1/creative/documents/{id}/run-changes` 支持图像文档，提供「本轮改动清单」、逐项「恢复这一处」、同视口「对比改前」、活动图层柔光提示与按 `run_id` 撤回 | 真实模型下的代码作画稳定性与质量（每样例至少实测两次）；客户端任务推广到通用文档与 `scene-editor-3d` / `creative-mcp-server` 的契约边界划分；画布页按需加载光栅引擎的包体积与首任务启动耗时 | `I4` | 修订时定（客户端任务契约协调、`data: MODIFY 助手耗时工具任务与完成通知`、`api: MODIFY 耗时工具的等待参数与结果`、图像助手工具契约、通用 `run-changes` 扩展） |
+| `I5` | `image-agent-integration` | • 读取：图层树、属性、调整参数、`changes_since_last_write` 与预览图（派发事务内复核 `data: 账号外发同意` 与模型视觉能力）。<br>• 参数化编辑与渲染端变换：图层属性/结构、蒙版参数、5 种调整图层与图层平移走参数命令；**像素图层缩放/旋转经渲染端客户端任务重采样**（与手工变换逐像素一致，完成事务校验像素单元版本防覆盖并发笔触）。<br>• 沙箱代码作画：经 `patterns: MODIFY 客户端代码沙箱` 扩展独立 `paint` 协议（零放松既有 GLB 协议），输出受专用 schema 校验的结构化绘制指令经画笔引擎渲染；图层保留代码/参数/`initial_params`/画笔定义副本，支持调参数重画与「恢复助手初始参数」；交付扩展沙箱安全样例集（Chromium 门禁 + WebKit 验证）。<br>• 独立图像客户端任务与共享调度循环：编辑器关闭时画布页通过共享单循环按需加载光栅引擎执行（空闲画布零加载）；贯通入队通知、租约清扫与 `creative_agent_tool_tasks`（`paint_image` / `transform_image_layer` / `export_image` 支持 `run_in_background`，`inspect_image` 仅前台）。<br>• 协同与回退：扩展 `GET /api/v1/creative/documents/{id}/run-changes` 支持图像文档（保留场景兼容），提供「本轮改动清单」、逐项「恢复这一处」、同视口「对比改前」、活动图层 `--run` 提示与按 `run_id` 撤回；空文档首屏补齐「让助手起草底图」入口 | 真实模型下的代码作画稳定性与质量（每样例至少实测两次）；独立 `creative_image_jobs` 与共享前端单调度循环、双模式收尾及外发复核的并发一致性；画布页按需加载光栅引擎的包体积与首任务启动耗时 | `I4` | 修订时定（`patterns: MODIFY 客户端代码沙箱`、`data: ADD 图像文档客户端任务`、`data: MODIFY 助手耗时工具任务与完成通知`、`api: MODIFY 耗时工具的等待参数与结果`、图像助手工具契约、通用 `run-changes` 扩展） |
 
 ### `I0` 穿刺清单（聚焦 Phase 1，8K 必答项）
 
-1. **8K 分块存储与无损编解码**：
-   - 分块尺寸（256 vs 512）、无损编码（原始 RGBA + deflate/zstd vs 自编码无损 PNG/WebP，严禁经 Canvas2D 预乘 alpha）及 Worker 编解码耗时。
-   - 批量上传途径（经服务端中转 vs 直传对象存储）与缺失分块查询协议；60MP–67MP（8K 级）原片首次切块上传耗时。
-   - 单笔画完后脏分块增量提交的数据量与端到端耗时；50% 灰中性色图层与历史修订间的内容哈希去重比。
-   - OPFS 本地未提交工作副本的必要性与崩溃恢复开销评估。
-2. **WebGPU 分块 mip 合成管线**：
-   - 分块显存驻留、视口裁剪与按缩放级别（mip）调度（突破单纹理 8192 边长上限）。
-   - 27 种混合模式与 5 种调整图层（曲线/色阶/HSL/亮度对比度/色彩平衡）的着色写法对比：three.js TSL（含 compute）vs 直接 WGSL compute（同步核查 `frontend/scripts/creative-scene-shading.test.ts` 静态检查约束）。
-   - 编辑单层时缓存上下合成结果，仅重算受影响分块的加速比。
-   - 是否强依赖 WebGPU，WebGL2 兜底可行性及设备丢失恢复实测。
-3. **画笔延迟与 8K 端到端基准**：
+1. **8K 分块存储、快照 `512 KiB` 上限与 GC 持有闭环（响应红队 B1 / R1）**：
+   - **快照容量实测（必答）**：使用真实密集 8K 原片（10–20 层 + 蒙版）在 256 / 512 边长下对比**优先方案「每层/每蒙版不可变分块清单外置根引用」**与「内联紧凑清单 + 上限冻结」的完整载荷字节、命令体字节、写入字节、GC 持有行数及耗时；完整验证「新建 → 单脏块保存 → 另一标签重开 → 恢复带蒙版旧版」不撞 `creativedocument` 的 `512 KiB` 快照上限与 `4096` 单元上限。
+   - **无损编解码与上传**：原始 RGBA + deflate/zstd vs 自编码无损 PNG/WebP（严禁经 Canvas2D 预乘 alpha）的 Worker 编解码耗时；批量上传途径（服务端代理 vs 直传）与缺失分块查询协议；60MP–67MP 首次上传与单笔增量耗时；OPFS 未提交副本必要性评估。
+   - **GC 持有时序模型**：画清「上传暂存 TTL → 命令提交同事务交接每版持有 → 回收站保留 → purge 释放最后持有方 → GC 删除并释放额度」完整状态机与锁序。
+2. **WebGPU 分块 mip 合成、≤16 纹理绑定与跨块正确性（响应红队 R3）**：
+   - 分块显存驻留、视口裁剪与 mip 调度（突破单纹理 8192 边长上限）；记录参考设备实际 `limits`、每 pass 绑定数与峰值显存；**验证分批乒乓合成将单着色阶段 sampled texture 严格控制在 ≤ 16 以内**。
+   - 27 种混合模式与 5 种调整图层的着色写法对比：three.js TSL（含 compute）vs 原生 WebGPU WGSL compute（同步核查 `frontend/scripts/creative-scene-shading.test.ts` AST 守卫边界）。
+   - 编辑单层时缓存下方合成结果，并在底图变更时正确失效/重算上方依赖下方像素的调整层与混合块；用小尺寸整图对照验证**跨块旋转插值、羽化蒙版与非线性调整层**的边界像素一致性。
+   - 分条/分块回读导出（严禁在 9504 宽合法文档末端申请整图宽 GPU 纹理）；验证 WebGPU 强制性、WebGL2 兜底可行性及 `device.lost` 保留脏分块恢复。
+3. **画笔延迟与 8K 端到端导出基准（响应红队 R2）**：
    - 8K 级（60MP–67MP，10+ 层）文档下的打开、平移缩放、内置柔/硬圆画笔涂抹延迟、调整图层参数拖动帧率、增量保存与内存峰值。
-   - 8K 整图分块渲染并导出 PNG / JPEG / WebP 的文件体积与耗时，评估直接复用 `creativemedia.SceneExportMaxBytes`（`320 MiB`）大导出上限机制的可行性与账号 `20 GiB` 配额影响。
-4. **对照组（PhotoCraft WASM）**：
-   - 将 PhotoCraft 引擎 crate 编译为 WASM（不含 egui 界面），在同一 8K 基准下实测包体积、内存占用、合成与画笔性能及嵌入边界。
+   - 实测真实照片在 8K（如 `8192×8192` / `9504×6336`）及 `10240×10240` 下导出 PNG / JPEG / WebP 的实际体积、编码耗时与峰值内存（注意高熵 `10240²` PNG 可突破 `320 MiB`），核定复用 `creativemedia` `320 MiB` 大导出上限全链路策略与超限报错恢复口径。
+4. **限时对照组（PhotoCraft WASM，响应红队 N1）**：
+   - 设严格时间盒，仅将 PhotoCraft 引擎 crate 编译为 WASM（不含 egui 界面），在同一 8K 基准下测包体积、内存、合成与画笔核心性能及嵌入边界，不演变为第二套编辑器。
 5. **Photoshop 一致性基线（需 Owner 协助用 Photoshop 出参考图）**：
-   - 27 种混合模式参考图集；
-   - 5 种常规调整图层参考图集；
-   - 加深 / 减淡在阴影 / 中间调 / 高光三种范围及保护色调开关下的灰阶/色阶响应参考图；
-   - 据此定出逐像素误差阈值并写入 `design.md`。
-6. **浏览器保留快捷键实测**：
-   - 在桌面 Chrome / Edge / Safari 上实测 `Cmd/Ctrl+Shift+N`、`Cmd/Ctrl+T`、`Cmd/Ctrl+W`、`Cmd/Ctrl+N` 在普通标签页、浏览器全屏 + Keyboard Lock API、PWA 应用窗口三种环境下的可截获性，输出最终替代键位策略。
+   - 27 种混合模式、5 种常规调整图层、加深 / 减淡在阴影 / 中间调 / 高光三种范围及保护色调下的灰阶/色阶参考图；据此定出按**解码像素逐像素比对**的误差阈值并写入 `design.md`。
+6. **桌面浏览器可达替代快捷键实测（响应红队 N1 收敛）**：
+   - 优先在 Chrome / Edge / Safari 普通标签页验证 Photoshop 常用键位与可达替代组合/Alt 按钮入口；同步记录全屏 Keyboard Lock 现状，**不再将「创意空间是否做成可安装 PWA」作为阻塞 `I1` 开工的前置条件**（仅作为后续独立产品议题备查）。
 
 > 注：原 2026-10-22 `I0` 清单中的「大半径高斯模糊」「液化位移场原型」「混合颜色带参考图」「SAM 2.1 / SlimSAM 浏览器分割 ONNX 预研」均属 Phase 2 能力，已移出 `I0` 阻塞范围，在对应 Phase 2 子项启动前再行专项穿刺。
 
@@ -81,9 +77,9 @@ Phase 1 交付验证后，按优先级择机立项或修订续接，所有图层
 | 关联 Epic / 变更 | 当前状态 | 交叉面与协同策略 |
 |---|---|---|
 | **`canvas-collaboration-versioning`**（C1 已合入 `develop`，C2–C4 进行中） | `active` | • C1 已交付 `api: 画布实时失效通知流`（15s 空闲心跳静默），`I1` 图像编辑器会话直接沿用并在同修订无变化时保持对象引用稳定（防无谓重绘）。<br>• C2–C4 正在升级 `creativecanvas` 的 `creative_changes` 写入者归属（`actor_kind` / `source_run_id` / `change_reason`）与 `fitMediaSize` 后 `expandGroups`。`I1` 的导出落画布与写回原节点须在开工前同步该新签名，避免冲突与遗漏署名。 |
-| **`scene-editor-3d`**（C1–C6 已交付，仅余 `scene-hdri` 草稿） | `active` | • `I1` 需将 `data: 导出图来源` 与 `creativecanvas.ExportFreshness` 从场景专用推广为按 `type_key` 分发的多类型端口。<br>• `I5` 需在开工前协调客户端任务契约归属（推广 `data: 场景客户端任务` vs 新建共享前端分发框架的独立 `creative_image_jobs` 表）。 |
-| **`creative-mcp-server`**（C1 已交付，C2 草稿、C3 待推进） | `active` | • 该 Epic 的 `contracts.md` 声明了 `data: MODIFY 场景客户端任务`（归属 C3 外部连接写入者）。`I5` 开工前必须与该 Epic 协调客户端任务表归属，避免双 Epic 并发改写同一契约；Phase 1 内置助手先行，外部 MCP 图像工具留待后续评审。 |
+| **`scene-editor-3d`**（C1–C6 已交付，仅余 `scene-hdri` 草稿） | `active` | • `I1` 需将 `data: 导出图来源` 与 `creativecanvas.ExportFreshness` 从场景专用推广为按 `type_key` 分发的多类型端口。<br>• `I5` 需具名修订其已交付的 `patterns: 客户端代码沙箱`（新增独立 `paint` 协议，不改变原几何 GLB 校验）与 `api: 读取运行的场景改动`（扩展通用文档 `run-changes` 按 `type_key` 分发）；客户端任务推荐采用独立 `creative_image_jobs` 表与共享前端单循环调度，避免改写 `data: 场景客户端任务`。 |
+| **`creative-mcp-server`**（C1 已交付，C2 草稿、C3 待推进） | `active` | • 该 Epic 的 `contracts.md` 声明了 `data: MODIFY 场景客户端任务`（归属 C3 外部连接写入者）。`I5` 采用独立 `creative_image_jobs` 可彻底避免双 Epic 争抢同一契约；Phase 1 内置助手先行，外部 MCP 图像工具留待后续评审。 |
 | **`scene-render-quality`**（活跃）& **`scene-webgpu-renderer`**（已验收） | `active` / `accepted` | • `frontend/scripts/creative-scene-shading.test.ts` 当前在全 `frontend/src/` 禁止 `wgslFn`/`wgslTagFn`（仅豁免 `creative-scene/render/trace/wgsl.ts`）。`I0` 决定采用 TSL 还是原生 WebGPU WGSL 后，若触及静态检查规则，须在 `I1` 开工前与 `patterns: 场景着色写法` 明确边界隔离。 |
-| **`scene-editor-ux-redesign`** | `accepted` | • 已沉淀全屏嵌入编辑器与共享右侧 `AgentPanel` 的三档桌面宽度布局协议（`frontend/src/creative-scene/layout.ts`：`1440px` / `1200–1439px` / `<1200px`、`MIN_VIEWPORT_WIDTH = 520px`）及暗房控件（`DarkroomSelect`、`SplitHandle`）。`I1` 直接复用其布局让位范式与 `WorkspacePage.tsx` 挂载点。 |
-| **`cg-composite`** | `proposed` | • Phase 1 瘦身后，智能选区、生成式填充、PSD 读写已全部移入 Phase 2，**Phase 1 与 `cg-composite` 零范围冲突**；Phase 2 再复用其 CG-11 选择主体与 CG-41 蒙版重绘验证成果。 |
+| **`scene-editor-ux-redesign`** | `accepted` | • 已沉淀全屏嵌入编辑器与共享右侧 `AgentPanel` 的三档桌面宽度布局协议（`frontend/src/creative-scene/layout.ts`：`1440px` / `1200–1439px` / `<1200px`、`MIN_VIEWPORT_WIDTH = 520px`）及暗房控件（`DarkroomSelect`、`SplitHandle`）。`I1` 直接复用其让位范式与 `WorkspacePage.tsx` 挂载点（并显式声明图像编辑器在 `< 1200px` 保留 `36px` 左侧工具轨的定制差异）。 |
+| **`cg-composite`** | `proposed` | • Phase 1 瘦身后，智能选区、生成式填充、PSD 读写已全部移入 Phase 2，**v1 无同名契约冲突**；`cg-composite` K2/K3 后续仍涉及导出来源、客户端任务与 GC 路径，届时按串行合入顺序协调；Phase 2 复用其 CG-11 选择主体与 CG-41 蒙版重绘验证成果。 |
 | **`creative-document-history-cleanup`** | `draft`（暂缓） | • 均涉及通用文档历史修订清理与 GC 持有边界；Phase 1 保持修订与分块只增不减，后续清理策略与该草稿对齐。 |
