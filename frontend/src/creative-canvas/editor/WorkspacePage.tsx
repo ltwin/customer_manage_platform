@@ -34,6 +34,8 @@ import type { Draft } from './journal.ts'
 
 import * as api from './api.ts'
 import { acceptsCharacterReference, assetActions, hasPoseAsset, isCanvasAsset, posePlacementNotice } from './assetPlacement.ts'
+import { emptyNodeRatio } from './generation.ts'
+import { useGenerationCatalog } from './generationCatalog.ts'
 import CharacterDialog from '../assets/CharacterDialog.tsx'
 import { useCanvasSnapshot } from './useCanvasSnapshot.ts'
 import {
@@ -354,17 +356,24 @@ function Workspace({ account }: { account: string }) {
       view.nodes.filter((n) => !confirmed.has(n.id)).map((n) => n.id),
     )
   }, [view, canvas])
-  // 空媒体节点的比例标签跟随面板里尚未保存的选择（V6-021 AC-03）。
+  const { catalog: generationCatalog } = useGenerationCatalog()
+  // 空媒体节点的比例标签跟随面板里尚未保存的模型与参数选择（V6-021 AC-03）。
   const draftRatios = useMemo(() => {
     const prefix = `prompt:${view?.id ?? ''}:`
     const out: Record<string, string> = {}
-    for (const [key, draft] of Object.entries(queue?.value.drafts ?? {})) {
-      const ratio = draft.prompt?.parameters.aspect_ratio
-      if (key.startsWith(prefix) && typeof ratio === 'string')
-        out[key.slice(prefix.length)] = ratio
+    for (const node of view?.nodes ?? []) {
+      if (node.content) continue
+      if (
+        node.metadata.type_key !== 'core.image' &&
+        node.metadata.type_key !== 'core.video'
+      )
+        continue
+      const draft = queue?.value.drafts[`${prefix}${node.id}`]?.prompt
+      const ratio = emptyNodeRatio(node, draft, generationCatalog)
+      if (ratio) out[node.id] = ratio
     }
     return out
-  }, [queue?.value.drafts, view?.id])
+  }, [queue?.value.drafts, view?.id, view?.nodes, generationCatalog])
   useEffect(() => {
     if (!view) return
     const live = new Set(view.nodes.map((n) => n.id))

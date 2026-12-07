@@ -646,6 +646,24 @@
   font-size: 10px;
 }
 
+.cc-ref-frame-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cc-ref-frame-badge {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--s4);
+  color: var(--fg-2);
+  font-style: normal;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
 /* 图片模型参数：分节按钮与比例网格（参考 owner 2026-10-09 截图）。 */
 .cc-image-params fieldset {
   margin: 0 0 12px;
@@ -676,6 +694,15 @@
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 6px;
+}
+.cc-duration-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+.cc-generation .cc-duration-grid button {
+  padding: 0 2px;
+  font-size: 11px;
 }
 .cc-generation .cc-image-params button {
   min-width: 0;

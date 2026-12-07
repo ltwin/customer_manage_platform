@@ -235,15 +235,58 @@ func (p *Product) submitNode(ctx context.Context, scope store.AccountScope, in A
 		return err
 	}
 	_, err = p.request(ctx, scope, creativeops.Command{OperationID: operation, CreatedAt: time.Now().UTC(), Payload: raw}, in.Admit)
+	if err != nil && m.Kind == "video" {
+		var refusal *Refusal
+		var charErr *creativecanvas.CharacterGenerationError
+		var public creativeops.Public
+		if !errors.As(err, &refusal) && !errors.As(err, &charErr) && !errors.As(err, &public) &&
+			(errors.Is(err, creativeops.ErrValidation) || errors.Is(err, gw.ErrValidation)) {
+			return videoValidationRefusal(m.Key)
+		}
+	}
 	return err
+}
+
+func videoValidationRefusal(modelKey string) error {
+	if modelKey == "minimax-h3-frames" {
+		return refuse("首尾帧视频模型（minimax-h3-frames）需要 1–2 张参考图（JPEG/PNG/WebP，单张不超过 30MB），不支持视频或音频参考，也不支持设置比例（aspect_ratio）参数；提示词需为 1–16000 字")
+	}
+	return refuse("提示词、参数或参考不符合视频模型 %s 的要求（未连媒体参考时不支持 adaptive 自适应比例；多模态参考最多 9 张图≤30MB、3 段 MP4 视频≤50MB、3 段 MP3/WAV 音频≤15MB；提示词需为 1–16000 字）", modelKey)
+}
+
+func formatCharacterAgentRefusal(err *creativecanvas.CharacterGenerationError) error {
+	if err.ImageIndex > 0 && len(err.Characters) > 0 {
+		return refuse("角色卡「%s」的第 %d 张参考图不符合该模型要求或不可用，请检查格式、大小与素材状态", err.Characters[0].Name, err.ImageIndex)
+	}
+	if err.Limit > 0 {
+		parts := make([]string, 0, len(err.Characters))
+		for _, c := range err.Characters {
+			count := c.ViewCount
+			if count <= 0 && c.Images[1] >= c.Images[0] && c.Images[0] > 0 {
+				count = c.Images[1] - c.Images[0] + 1
+			}
+			parts = append(parts, fmt.Sprintf("「%s」%d 张", c.Name, count))
+		}
+		if len(parts) > 0 {
+			return refuse("参考图展开后共 %d 张，超出当前模型上限 %d 张（角色卡：%s）", err.Total, err.Limit, strings.Join(parts, "、"))
+		}
+		return refuse("参考图展开后共 %d 张，超出当前模型上限 %d 张", err.Total, err.Limit)
+	}
+	return refuse("%s", err.Error())
 }
 
 // AgentRefusal 把模型可以理解并转述的业务失败翻成拒绝原因；其余错误原样上抛。
 func AgentRefusal(err error) error {
 	var refusal *Refusal
+	var charErr *creativecanvas.CharacterGenerationError
+	var public creativeops.Public
 	switch {
 	case errors.As(err, &refusal):
 		return err
+	case errors.As(err, &charErr):
+		return formatCharacterAgentRefusal(charErr)
+	case errors.As(err, &public):
+		return refuse("%s", public.PublicMessage())
 	case errors.Is(err, creativecanvas.ErrVersionConflict), errors.Is(err, gw.ErrConflict), errors.Is(err, creativeops.ErrConflict):
 		return refuse("画布刚被改动，请重新读取画布后再试")
 	case errors.Is(err, creativeops.ErrValidation), errors.Is(err, gw.ErrValidation):

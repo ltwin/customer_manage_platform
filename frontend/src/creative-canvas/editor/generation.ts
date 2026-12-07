@@ -1,6 +1,8 @@
 import type { components } from '../../api/schema'
-import type { Canvas, CanvasNode } from './api.ts'
+import type { Asset, Canvas, CanvasNode } from './api.ts'
+import { characterOf } from '../assets/character.ts'
 import { graphReadSet } from './graph.ts'
+import type { PromptReference } from './promptReferences.ts'
 
 export type Prompt = components['schemas']['CreativeSavePromptPayload']
 export type GenerationCatalog =
@@ -176,9 +178,10 @@ export function assertGenerationSnapshot(
 }
 
 // 这些参数有专用控件；其余参数仍走通用表单，接入其他模型时不会丢参数。
-export const imageParameterKeys = [
+export const generationParameterKeys = [
   'quality',
   'resolution',
+  'duration',
   'background',
   'aspect_ratio',
   'count',
@@ -193,11 +196,12 @@ const optionLabels: Record<string, Record<string, string>> = {
     max: '最高画质',
   },
   background: { auto: '自动', opaque: '不透明', transparent: '透明背景' },
-  aspect_ratio: { auto: '自动' },
+  aspect_ratio: { auto: '自动', adaptive: '自适应' },
 }
 
 export function optionLabel(key: string, value: string) {
   if (key === 'count') return `${value}张`
+  if (key === 'duration') return `${value}秒`
   return optionLabels[key]?.[value] ?? value
 }
 
@@ -209,8 +213,8 @@ export function selectedOption(
   return v === undefined || v === null ? (field.default ?? '') : String(v)
 }
 
-/** 底栏 chip 的摘要，例如「2:3 · 标准画质 · 2K · 1张」。 */
-export function imageSummary(
+/** 底栏 chip 的摘要，例如「2:3 · 标准画质 · 2K · 1张」或「16:9 · 2K · 5秒」。 */
+export function generationSummary(
   fields: GenerationParameter[],
   values: Record<string, unknown>,
 ) {
@@ -222,10 +226,109 @@ export function imageSummary(
   return [
     ratio && optionLabel('aspect_ratio', ratio),
     value('quality') && optionLabel('quality', value('quality')),
-    // 自动比例由模型决定尺寸，清晰度不生效。
+    // 仅图片 auto 比例由模型决定尺寸；视频 adaptive 自适应画幅仍可选清晰度。
     ratio !== 'auto' && value('resolution'),
+    value('duration') && optionLabel('duration', value('duration')),
     value('count') && optionLabel('count', value('count')),
   ]
     .filter(Boolean)
     .join(' · ')
+}
+
+/**
+ * 解析空媒体节点当前应展示的比例标识：
+ * - 不暴露 aspect_ratio 参数的模型（如首尾帧图生视频）返回 'first_frame'；
+ * - 其余模型优先本地/服务端草稿显式值，否则回落到目录默认值。
+ */
+export function emptyNodeRatio(
+  node: Pick<CanvasNode, 'prompt'>,
+  draft: Pick<Prompt, 'model_key' | 'parameters'> | undefined,
+  catalog: GenerationCatalog | null,
+): string {
+  const active = draft ?? node.prompt
+  if (!active) return ''
+  const model = catalog?.models.find((m) => m.key === active.model_key)
+  if (model) {
+    const ratioField = model.parameters.find((f) => f.key === 'aspect_ratio')
+    if (!ratioField) return 'first_frame'
+    const explicit = active.parameters?.aspect_ratio
+    if (typeof explicit === 'string' && explicit) return explicit
+    return ratioField.default ?? ''
+  }
+  const raw = active.parameters?.aspect_ratio
+  return typeof raw === 'string' ? raw : ''
+}
+
+const MIN_EMPTY_NODE_WIDTH = 160
+const MAX_EMPTY_NODE_WIDTH = 1200
+const MIN_EMPTY_NODE_HEIGHT = 100
+
+/** 空图片/视频节点按目标宽高比计算合法尺寸，严格满足服务端 width ∈ [160,1200] 且 height ≥ 100。 */
+export function fitEmptyNodeSize(
+  currentWidth: number,
+  currentHeight: number,
+  ratio: string,
+): { width: number; height: number } | null {
+  const [w, h] = ratio.split(':').map(Number)
+  if (!w || !h) return null
+  let width = currentWidth
+  let height = Math.round((width * h) / w)
+  if (height < MIN_EMPTY_NODE_HEIGHT) {
+    height = MIN_EMPTY_NODE_HEIGHT
+    width = Math.min(
+      MAX_EMPTY_NODE_WIDTH,
+      Math.max(MIN_EMPTY_NODE_WIDTH, Math.round((height * w) / h)),
+    )
+  }
+  if (
+    Math.abs(width - currentWidth) < 1 &&
+    Math.abs(height - currentHeight) < 1
+  )
+    return null
+  return { width, height }
+}
+
+/**
+ * 首尾帧模式下，按画布既定参考顺序为前两张类型确定的图片（含角色卡展开视角）标注「首帧 / 尾帧」角标。
+ * 遇到未加载且无法确认真实类型的直接修订引用，或视角数未知的角色卡时停止向后猜标，避免误导创作者。
+ */
+export function framesReferenceBadges(
+  modelKey: string,
+  references: Pick<
+    PromptReference,
+    'key' | 'kind' | 'sourceID' | 'revisionID' | 'content'
+  >[],
+  nodes: CanvasNode[],
+  assets: Asset[] = [],
+): Map<string, string> {
+  const badges = new Map<string, string>()
+  if (modelKey !== 'minimax-h3-frames') return badges
+  let imgIdx = 0
+  for (const r of references) {
+    const source = r.sourceID
+      ? nodes.find((n) => n.id === r.sourceID)
+      : undefined
+    // 无源节点且未加载内容时，promptReferences 仅默认兜底为 image，无法确认真实类型（可能是文本或角色卡），停止猜标。
+    if (!source && !r.content) break
+    if (r.kind === 'image') {
+      imgIdx += 1
+      if (imgIdx === 1) badges.set(r.key, '首帧')
+      else if (imgIdx === 2) badges.set(r.key, '尾帧')
+    } else if (r.kind === 'character') {
+      const asset = r.revisionID
+        ? assets.find((a) => a.content_revision_id === r.revisionID)
+        : undefined
+      const views =
+        source?.character?.view_count ??
+        asset?.character?.view_count ??
+        characterOf(r.content)?.views.length ??
+        0
+      if (views <= 0) break
+      if (imgIdx === 0 && views === 1) badges.set(r.key, '首帧')
+      else if (imgIdx === 0 && views === 2) badges.set(r.key, '首帧/尾帧')
+      else if (imgIdx === 1 && views === 1) badges.set(r.key, '尾帧')
+      imgIdx += views
+    }
+  }
+  return badges
 }

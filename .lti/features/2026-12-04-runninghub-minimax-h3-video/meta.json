@@ -1,12 +1,12 @@
 {
   "uid": "fb491a98-575f-4995-b8b7-7a173f6309e6",
-  "revision": 2,
+  "revision": 5,
   "id": "runninghub-minimax-h3-video",
   "kind": "feature",
   "assurance": "governed",
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-04T04:22:24.167Z",
-  "updatedAt": "2026-12-04T11:27:18.210Z",
+  "updatedAt": "2026-12-07T02:38:47.387Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -29,8 +29,232 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "a6c1c7be7d2136de435d6a68f9bbce25c66d860c",
+    "at": "2026-12-04T12:25:43.357Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "e931921b2893876da39724df01b8879294eec04afa6b867188117850b0cbaffb"
+    },
+    "preExisting": [
+      ".lti/snapshots/e931921b2893876da39724df01b8879294eec04afa6b867188117850b0cbaffb.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-04T13:15:33.440Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-7a32e89053ce",
+            "status": "verified",
+            "evidence": "creativegeneration/compose.go:Compose + video.go:VideoRegistrations + policy_route.go:policyParameters; verified by TestComposeIndependentImageSuppliers (compose_test.go, ok 17.90s)"
+          },
+          {
+            "criterionId": "AC-757716bee992",
+            "status": "verified",
+            "evidence": "creativegeneration/compose.go:Compose supportsVideo ffprobe check + RUNNINGHUB_API_KEY guard; verified by TestComposeIndependentImageSuppliers/unconfigured and no_ffprobe_hides_video_models (compose_test.go)"
+          },
+          {
+            "criterionId": "AC-f5cb406abf7f",
+            "status": "verified",
+            "evidence": "creativecanvas/generation.go + creativegeneration/agent.go:DraftParameters/submitNode; verified by TestVideoGenerationDualModeAndFramesFlow (video_test.go)"
+          },
+          {
+            "criterionId": "AC-3d6f4d385e14",
+            "status": "verified",
+            "evidence": "creativegeneration/compose.go:mergePoliciesByPriority + policy_route.go:prepareGenerationRoute + llmgateway/generation_route.go; verified by TestVideoMultiSupplierPriorityFailoverAndRouteConsistency + TestProductRequestTargetedEnsure (video_test.go)"
+          },
+          {
+            "criterionId": "AC-91516c98d9c3",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go + generation_runninghub_video_policy.go + creativegeneration/video.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment, TestVideoGenerationDualModeAndFramesFlow, and TestLiveRunningHubVideos/text_to_video (123.37s, Verifier pass)"
+          },
+          {
+            "criterionId": "AC-04cf6165389c",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go:uploadReferences/alignRunningHubVideoPrompt + generation_runninghub_video_policy.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment, TestVideoGenerationDualModeAndFramesFlow, and TestLiveRunningHubVideos/multimodal_to_video (159.43s, Verifier pass)"
+          },
+          {
+            "criterionId": "AC-83f95c9d1539",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video_policy.go + creativegeneration/policy_route.go; verified by TestRunningHubVideoPoliciesCompileAndModeExclusivity and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-053152657521",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go:requestBody/alignRunningHubVideoPrompt + generation_runninghub_video_policy.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment, TestVideoGenerationDualModeAndFramesFlow, and TestLiveRunningHubVideos/image_to_video_single_webp + image_to_video_two_frames"
+          },
+          {
+            "criterionId": "AC-38b8c33d3a36",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video_policy.go:runningHubMiniMaxH3FramesPolicy; verified by TestRunningHubVideoPoliciesCompileAndModeExclusivity/frames/* and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-1567da307b31",
+            "status": "verified",
+            "evidence": "creativecanvas/character_node.go:acceptsCharacterReference + frontend/assetPlacement.ts; verified by TestCharacterConnectToVideoNodeAndGCRetention (creativecanvas, ok 20.62s) and TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal (video_test.go)"
+          },
+          {
+            "criterionId": "AC-3acac5d7ab9e",
+            "status": "verified",
+            "evidence": "creativegeneration/policy_route.go:characterPolicyIssue + creativegeneration/agent.go:AgentRefusal/formatCharacterAgentRefusal; verified by TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal (video_test.go)"
+          },
+          {
+            "criterionId": "AC-25fb960aa924",
+            "status": "verified",
+            "evidence": "creativecanvas/character_node.go:acceptsCharacterReference + frontend/assetPlacement.ts; verified by TestCharacterConnectToVideoNodeAndGCRetention (creativecanvas) and creative-generation.test.ts"
+          },
+          {
+            "criterionId": "AC-35fa3da0de4b",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{generation.ts,GenerationParameters.tsx,NodeGenerationPanel.tsx,WorkspacePage.tsx,CanvasView.tsx,generation.css}; verified by 39/39 frontend unit tests (1.35s), oxlint (0 errors), tsc+vite build (1.63s), and Playwright headless Chromium audit (6-col duration grid, adaptive dashed glyph + enabled resolution, 160px 21:9 -> 233x100 resize, frames badges + 随首帧)"
+          },
+          {
+            "criterionId": "AC-fddaa533f296",
+            "status": "verified",
+            "evidence": "creativeagent/canvas_tools.go + creativegeneration/agent.go; verified by make check-go PKG=./internal/creativeagent/... (ok 271.28s), go test ./internal/creativemcp/... (ok 1.04s), and TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal"
+          },
+          {
+            "criterionId": "AC-f128bad4adda",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub.go:RunningHubResultHosts/parseRunningHubSubmitResponse + generation_runninghub_video.go + generation_dispatch.go; verified by TestRunningHubVideosErrorClassificationAndSecurity and TestGenerationDispatchVideoSubmitDeadlineClamping (llmgateway, ok 40.96s)"
+          },
+          {
+            "criterionId": "AC-289a5f8b5518",
+            "status": "verified",
+            "evidence": "llmgateway/runninghub_video_live_test.go:TestLiveRunningHubVideos executed with RUNNINGHUB_VIDEO_LIVE=1 (768P/5s): text_to_video 123.37s, image_to_video_single_webp 113.58s, image_to_video_two_frames 113.24s, multimodal_to_video 159.43s; all 4 outputs passed creativemedia.Verifier as standard video/mp4 (5167ms) on rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "全部 16 条验收标准、29 处声明挂载点（含设计说明删除旧 ImageParameters.tsx 及 1 处既有测试 image_test.go:452 8->10 断言适配）、受影响 Go 4 包全量 check-go + creativemcp 回归、39 项前端单测/lint/build、Playwright 真实浏览器计算样式实测，以及 RUNNINGHUB_VIDEO_LIVE=1 4 项 768P/5s 真机协议抽验 + creativemedia.Verifier 全部通过。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "0c9ddb5f26ad3843480329f49cde63a738d5ef6da541208900166d3067a65afc"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-07T02:38:47.189Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-7a32e89053ce",
+            "status": "verified",
+            "evidence": "creativegeneration/compose.go:Compose + video.go:VideoRegistrations + policy_route.go:policyParameters; verified by TestComposeIndependentImageSuppliers (creativegeneration, ok 19.46s)"
+          },
+          {
+            "criterionId": "AC-757716bee992",
+            "status": "verified",
+            "evidence": "creativegeneration/compose.go:Compose gates video catalog on video/mp4 (ffprobe) while keeping recovery adapter+fetcher when RUNNINGHUB_API_KEY is set; verified by TestComposeIndependentImageSuppliers/no_ffprobe_hides_video_models + TestComposeWithoutFFProbeRetainsInFlightVideoRecovery (creativegeneration, ok 19.46s)"
+          },
+          {
+            "criterionId": "AC-f5cb406abf7f",
+            "status": "verified",
+            "evidence": "creativecanvas/generation.go + creativegeneration/agent.go:DraftParameters/submitNode; verified by TestVideoGenerationDualModeAndFramesFlow (video_test.go)"
+          },
+          {
+            "criterionId": "AC-3d6f4d385e14",
+            "status": "verified",
+            "evidence": "creativegeneration/compose.go:mergePoliciesByPriority + policy_route.go:policyRegistrations/prepareGenerationRoute (dedup upfront, upper-bound/overflow filter) + product.go:LookupCommandLocked before Ensure; verified by TestVideoMultiSupplierPriorityFailoverAndRouteConsistency + TestVideoRouteMixedBillingDuplicateDeploymentAndReplayEnsure + TestProductRequestTargetedEnsure (creativegeneration, ok 19.46s)"
+          },
+          {
+            "criterionId": "AC-91516c98d9c3",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go + generation_runninghub_video_policy.go + creativegeneration/video.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment, TestVideoGenerationDualModeAndFramesFlow, and prior snapshot TestLiveRunningHubVideos/text_to_video (123.37s, Verifier pass)"
+          },
+          {
+            "criterionId": "AC-04cf6165389c",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go:uploadReferences/alignRunningHubVideoPrompt (suffix-anchored & strictly non-expanding <=16000 runes) + generation_runninghub_video_policy.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment (including character lookalike & 16000-rune edge) and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-83f95c9d1539",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video_policy.go + creativegeneration/policy_route.go; verified by TestRunningHubVideoPoliciesCompileAndModeExclusivity and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-053152657521",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go:requestBody/alignRunningHubVideoPrompt + generation_runninghub_video_policy.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-38b8c33d3a36",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video_policy.go:runningHubMiniMaxH3FramesPolicy; verified by TestRunningHubVideoPoliciesCompileAndModeExclusivity/frames/* and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-1567da307b31",
+            "status": "verified",
+            "evidence": "creativecanvas/character_node.go:acceptsCharacterReference + frontend/assetPlacement.ts; verified by TestCharacterConnectToVideoNodeAndGCRetention (real CollectGarbage(GCDelete) + card & 2-view readback, creativecanvas ok 18.64s) and TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal"
+          },
+          {
+            "criterionId": "AC-3acac5d7ab9e",
+            "status": "verified",
+            "evidence": "creativegeneration/policy_route.go:characterPolicyIssue + creativegeneration/agent.go:AgentRefusal/submitNode (preserves CharacterGenerationError & creativeops.Public); verified by TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal (including 9 single-view character cards)"
+          },
+          {
+            "criterionId": "AC-25fb960aa924",
+            "status": "verified",
+            "evidence": "creativecanvas/character_node.go:acceptsCharacterReference + frontend/assetPlacement.ts; verified by TestCharacterConnectToVideoNodeAndGCRetention (creativecanvas) and creative-generation.test.ts"
+          },
+          {
+            "criterionId": "AC-35fa3da0de4b",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{generation.ts,GenerationParameters.tsx,NodeGenerationPanel.tsx,WorkspacePage.tsx,CanvasView.tsx,generation.css}; verified by 40/40 frontend unit tests (1.18s), targeted oxlint --deny-warnings (0 warnings/0 errors), npm run lint (0 errors), tsc+vite build (1.29s), and Playwright Chromium audit (6-col grid, adaptive glyph+enabled resolution, 21:9 233x100 clamp, switch-back 16:9 resize, frames badges + 随首帧)"
+          },
+          {
+            "criterionId": "AC-fddaa533f296",
+            "status": "verified",
+            "evidence": "creativeagent/canvas_tools.go + creativegeneration/agent.go; verified by go test ./internal/creativeagent -run 'TestAsRefusal|TestCanvasTools|TestGeneration|TestCharacter' (4.43s), go test ./internal/creativemcp/... (0.51s), and TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal"
+          },
+          {
+            "criterionId": "AC-f128bad4adda",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub.go:parseRunningHubSubmitResponse (5xx/conflicting taskId -> ErrProtocol, single-submit only) + creativemedia/generation_reference.go:translateReferenceOpenError (permanent revoke/size mismatch -> routeStop) + generation_runninghub_video.go + generation_dispatch.go; verified by TestRunningHubVideosErrorClassificationAndSecurity, TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly, TestGenerationDispatchVideoSubmitDeadlineClamping (llmgateway ok 38.89s), creativemedia (ok 37.75s), and TestVideoRealOpenerRevocationStopsRouteImmediately (creativegeneration ok 19.46s)"
+          },
+          {
+            "criterionId": "AC-289a5f8b5518",
+            "status": "verified",
+            "evidence": "Prior snapshot executed RUNNINGHUB_VIDEO_LIVE=1 TestLiveRunningHubVideos (768P/5s): all 4 cases passed creativemedia.Verifier on direct HTTP 200 rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com (text_to_video 123.37s, image_to_video_single_webp 113.58s, image_to_video_two_frames 113.24s, multimodal_to_video 159.43s); post-review updated runninghub_video_live_test.go to use production GenerationHTTPFetcher (compiled & verified offline per owner direction; live re-run deferred at owner's discretion)"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Post-Codex-review fixes applied (10 accepted + 2 minimal fixes, 1 out-of-scope rejected). Offline checks all green: llmgateway (38.89s), creativemedia (37.75s, 1st run Ryuk container start flake), creativegeneration (19.46s), creativecanvas (18.64s, 1st run Ryuk container start flake), creativeagent targeted (4.43s), creativemcp (0.51s), 40/40 frontend tests, oxlint --deny-warnings (0 warnings/0 errors on 7 touched files), vite build (1.29s), Playwright Chromium audit, git diff --check. Live test updated to GenerationHTTPFetcher and compiled offline per owner direction.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "4930f9446bd5b8f21a50ee0b5f22c619adc716b1fc5fdfc823542c9c0526d8df"
+      }
+    }
+  ],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "verify"
 }

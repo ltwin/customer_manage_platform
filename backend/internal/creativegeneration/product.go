@@ -109,12 +109,30 @@ func (p *Product) Request(ctx context.Context, scope store.AccountScope, c creat
 }
 
 func (p *Product) request(ctx context.Context, scope store.AccountScope, c creativeops.Command, admit func(context.Context, store.TxAccountScope) error) (creativeops.Receipt, error) {
+	// 命中既有回执的幂等重放直接返回原记录，不因目标模型 Ensure 阻塞或报错而破坏重放契约。
 	if p != nil && p.runtime != nil {
-		for _, m := range p.models {
-			if ensure := p.registrations[m.Key].Ensure; ensure != nil {
-				if err := ensure(ctx, scope); err != nil {
-					return creativeops.Receipt{}, err
+		receipt, err := (creativeops.Executor{}).LookupCommandLocked(ctx, scope, "canvas.submit_generation", c)
+		if err == nil {
+			return receipt, nil
+		}
+		if !errors.Is(err, creativeops.ErrNotFound) {
+			return creativeops.Receipt{}, err
+		}
+		// 仅按本次目标草稿的 model_key 精确 Ensure 对应模型部署，避免无关模型登记阻塞提交。
+		var in creativecanvas.RequestExecutionInput
+		if creativeops.Decode(c.Payload, &in) == nil && in.CanvasID != "" && in.NodeID != "" && in.DraftRevision >= 1 {
+			var key string
+			err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+				return tx.QueryRow(ctx, "creative_node_prompt_drafts", "model_key", "canvas_id=$2 AND node_id=$3 AND revision=$4", in.CanvasID, in.NodeID, int64(in.DraftRevision)).Scan(&key)
+			})
+			if err == nil {
+				if ensure := p.registrations[key].Ensure; ensure != nil {
+					if err := ensure(ctx, scope); err != nil {
+						return creativeops.Receipt{}, err
+					}
 				}
+			} else if !errors.Is(err, store.ErrNoRows) {
+				return creativeops.Receipt{}, err
 			}
 		}
 	}

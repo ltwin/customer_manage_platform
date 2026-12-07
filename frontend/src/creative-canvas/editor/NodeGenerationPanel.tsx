@@ -14,9 +14,11 @@ import { errorMessage, type SaveQueue } from './queue.ts'
 import {
   assertGenerationSnapshot,
   executionLabel,
+  fitEmptyNodeSize,
+  framesReferenceBadges,
+  generationParameterKeys,
   generationReadSet,
-  imageParameterKeys,
-  imageSummary,
+  generationSummary,
   isPromptDraftDirty,
   parameterValue,
   selectedOption,
@@ -45,7 +47,7 @@ import {
   X,
 } from 'lucide-react'
 import Picker, { type PickerOption } from './Picker.tsx'
-import ImageParameters, { RatioGlyph } from './ImageParameters.tsx'
+import GenerationParameters, { RatioGlyph } from './GenerationParameters.tsx'
 import GenerationReference from './GenerationReference.tsx'
 import CharacterProvenance from './CharacterProvenance.tsx'
 import PromptEditor, { type PromptEditorHandle } from './PromptEditor.tsx'
@@ -565,14 +567,14 @@ export default function NodeGenerationPanel({
     if (canGenerate && !node.status.active_execution_id) void act(generate)
     else editor.current?.focus()
   })
-  const imageFields =
+  const generationFields =
     model?.parameters.filter(
       (f) =>
-        (imageParameterKeys as readonly string[]).includes(f.key) &&
+        (generationParameterKeys as readonly string[]).includes(f.key) &&
         f.options.length > 0,
     ) ?? []
   const otherFields =
-    model?.parameters.filter((f) => !imageFields.includes(f)) ?? []
+    model?.parameters.filter((f) => !generationFields.includes(f)) ?? []
   const modelOptions: PickerOption[] = [
     ...(prompt.model_key && !model
       ? [{ value: prompt.model_key, label: `${prompt.model_key}（不可用）`, disabled: true }]
@@ -598,11 +600,11 @@ export default function NodeGenerationPanel({
       setError(errorMessage(e))
     }
   }
-  const ratioField = imageFields.find((f) => f.key === 'aspect_ratio')
+  const ratioField = generationFields.find((f) => f.key === 'aspect_ratio')
   const ratio = ratioField ? selectedOption(ratioField, prompt.parameters) : ''
   const parametersLabel =
     [
-      imageSummary(imageFields, prompt.parameters),
+      generationSummary(generationFields, prompt.parameters),
       ...otherFields.map((f) => {
         const value = prompt.parameters[f.key]
         return value === undefined ? '' : String(value)
@@ -610,24 +612,31 @@ export default function NodeGenerationPanel({
     ]
       .filter(Boolean)
       .join(' · ') || '参数'
-  // 空图片/视频节点随比例调整高度，保持当前宽度（V6-021 AC-03）；已有作品不受草稿影响。
+  // 首尾帧模式下，按画布既定参考顺序为前两张类型确定的图片标注轻量「首帧 / 尾帧」角标。
+  const frameBadges = useMemo(
+    () =>
+      framesReferenceBadges(prompt.model_key, references, canvas.nodes, assets),
+    [prompt.model_key, references, canvas.nodes, assets],
+  )
+  // 空图片/视频节点随比例调整尺寸（V6-021 AC-03），并按服务端最小高度 100 等比兜底；已有作品不受草稿影响。
   async function fitEmptyNode(next: string) {
-    const [w, h] = next.split(':').map(Number)
     if (
       node.content ||
-      !w ||
-      !h ||
       !['core.image', 'core.video'].includes(node.metadata.type_key)
     )
       return
-    const height = Math.round((node.metadata.width * h) / w)
-    if (Math.abs(height - node.metadata.height) < 1) return
+    const nextSize = fitEmptyNodeSize(
+      node.metadata.width,
+      node.metadata.height,
+      next,
+    )
+    if (!nextSize) return
     const actions: api.GraphAction[] = [
       {
         type: 'resize_node',
         node_id: node.id,
-        width: node.metadata.width,
-        height,
+        width: nextSize.width,
+        height: nextSize.height,
       },
     ]
     await queue.enqueue(`${path}/commands`, {
@@ -700,48 +709,58 @@ export default function NodeGenerationPanel({
             role="group"
             aria-label="参考素材"
           >
-            {references.map((r) => (
-              <GenerationReference
-                key={r.key}
-                title={r.title}
-                label={r.label}
-                content={r.content}
-                updated={
-                  !!r.sourceID &&
-                  !!versions?.items[0]?.generation_provenance
-                    ?.reference_sources &&
-                  typeof versions.items[0].generation_provenance
-                    .reference_sources === 'object' &&
-                  Object.entries(
-                    versions.items[0].generation_provenance.reference_sources,
-                  ).some(
-                    ([source, revision]) =>
-                      source === r.sourceID &&
-                      typeof revision === 'string' &&
-                      revision !== r.revisionID,
-                  )
-                }
-                disabled={editDisabled}
-                onMention={
-                  (r.connected || r.draftIndex !== undefined) && r.sourceID
-                    ? () => editor.current?.insertReferences([r.sourceID!])
-                    : undefined
-                }
-                onRemove={
-                  r.draftIndex !== undefined
-                    ? () =>
-                        edit({
-                          ...prompt,
-                          references: prompt.references.filter(
-                            (_, i) => i !== r.draftIndex,
-                          ),
-                        })
-                    : r.edgeID
-                      ? () => onDisconnect(r.edgeID!)
+            {references.map((r) => {
+              const badge = frameBadges.get(r.key)
+              const item = (
+                <GenerationReference
+                  key={r.key}
+                  title={r.title}
+                  label={r.label}
+                  content={r.content}
+                  updated={
+                    !!r.sourceID &&
+                    !!versions?.items[0]?.generation_provenance
+                      ?.reference_sources &&
+                    typeof versions.items[0].generation_provenance
+                      .reference_sources === 'object' &&
+                    Object.entries(
+                      versions.items[0].generation_provenance.reference_sources,
+                    ).some(
+                      ([source, revision]) =>
+                        source === r.sourceID &&
+                        typeof revision === 'string' &&
+                        revision !== r.revisionID,
+                    )
+                  }
+                  disabled={editDisabled}
+                  onMention={
+                    (r.connected || r.draftIndex !== undefined) && r.sourceID
+                      ? () => editor.current?.insertReferences([r.sourceID!])
                       : undefined
-                }
-              />
-            ))}
+                  }
+                  onRemove={
+                    r.draftIndex !== undefined
+                      ? () =>
+                          edit({
+                            ...prompt,
+                            references: prompt.references.filter(
+                              (_, i) => i !== r.draftIndex,
+                            ),
+                          })
+                      : r.edgeID
+                        ? () => onDisconnect(r.edgeID!)
+                        : undefined
+                  }
+                />
+              )
+              if (!badge) return item
+              return (
+                <span key={r.key} className="cc-ref-frame-slot">
+                  <em className="cc-ref-frame-badge">{badge}</em>
+                  {item}
+                </span>
+              )
+            })}
             <button
               type="button"
               className="cc-generation-ref-add"
@@ -799,9 +818,16 @@ export default function NodeGenerationPanel({
               minWidth={300}
               empty={catalog ? '暂无可用模型' : '正在读取模型目录…'}
               disabled={editDisabled || unsupported}
-              onChange={(key) =>
+              onChange={(key) => {
                 edit({ ...prompt, model_key: key, parameters: {} })
-              }
+                const nextDefault = catalog?.models
+                  .find((m) => m.key === key)
+                  ?.parameters.find((f) => f.key === 'aspect_ratio')?.default
+                if (nextDefault)
+                  void fitEmptyNode(nextDefault).catch((e: unknown) =>
+                    setError(errorMessage(e)),
+                  )
+              }}
             />
             {!!model?.parameters.length && (
               <div className="cc-generation-options" ref={options}>
@@ -847,9 +873,9 @@ export default function NodeGenerationPanel({
                         <X size={14} />
                       </button>
                     </div>
-                    {imageFields.length > 0 && (
-                      <ImageParameters
-                        fields={imageFields}
+                    {generationFields.length > 0 && (
+                      <GenerationParameters
+                        fields={generationFields}
                         values={prompt.parameters}
                         disabled={editDisabled}
                         onError={setError}

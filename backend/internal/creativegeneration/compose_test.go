@@ -28,6 +28,10 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 	mc := creativemedia.DefaultConfig()
 	media, err := creativemedia.NewService(mc, versionedfstest.NewMemory("local"), creativemedia.NewVerifier(mc), bytes.Repeat([]byte{2}, 32), "/media")
 	must(t, err)
+	videoCount := 0
+	if slices.ContainsFunc(media.Capabilities().Formats, func(f creativemedia.Format) bool { return f.Mime == "video/mp4" }) {
+		videoCount = 2
+	}
 	for _, tc := range []struct {
 		name   string
 		values map[string]string
@@ -38,10 +42,10 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 		{"existing_only", map[string]string{"AICODEWITH_API_KEY": "a"}, 5, ""},
 		{"krill_only", map[string]string{"KRILL_AI_API_KEY": "k"}, 2, ""},
 		{"ai_and_krill", map[string]string{"AICODEWITH_API_KEY": "a", "KRILL_AI_API_KEY": "k"}, 5, ""},
-		{"all", map[string]string{"AICODEWITH_API_KEY": "a", "KRILL_AI_API_KEY": "k", "RUNNINGHUB_API_KEY": "r"}, 8, ""},
-		{"runninghub_only", map[string]string{"RUNNINGHUB_API_KEY": "r"}, 8, ""},
-		{"rh_and_krill", map[string]string{"KRILL_AI_API_KEY": "k", "RUNNINGHUB_API_KEY": "r"}, 8, ""},
-		{"both", map[string]string{"AICODEWITH_API_KEY": "a", "RUNNINGHUB_API_KEY": "r"}, 8, ""},
+		{"all", map[string]string{"AICODEWITH_API_KEY": "a", "KRILL_AI_API_KEY": "k", "RUNNINGHUB_API_KEY": "r"}, 8 + videoCount, ""},
+		{"runninghub_only", map[string]string{"RUNNINGHUB_API_KEY": "r"}, 8 + videoCount, ""},
+		{"rh_and_krill", map[string]string{"KRILL_AI_API_KEY": "k", "RUNNINGHUB_API_KEY": "r"}, 8 + videoCount, ""},
+		{"both", map[string]string{"AICODEWITH_API_KEY": "a", "RUNNINGHUB_API_KEY": "r"}, 8 + videoCount, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := creativegeneration.Compose(gateway, "USD", media, func(k string) (string, bool) { v, ok := tc.values[k]; return v, ok })
@@ -65,6 +69,7 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 				"gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare",
 				"gpt-image-2.6-sunburst", "gpt-image-2.6-flare",
 				"nano-banana-pro", "nano-banana-2", "nano-banana-2.1",
+				"minimax-h3", "minimax-h3-frames",
 			}
 			lastPos := -1
 			seen := map[string]bool{}
@@ -136,6 +141,35 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 					} else if !slices.Equal(bgOpts, []string{"auto"}) || slices.Contains(ratioOpts, "auto") {
 						t.Fatalf("gpt-image-2 runninghub-only options=%v %v", bgOpts, ratioOpts)
 					}
+				case m.Key == "minimax-h3":
+					if m.Kind != "video" || m.ConfigurationRevision != gw.RunningHubMiniMaxH3PolicyVersion {
+						t.Fatalf("minimax-h3 header=%+v", m)
+					}
+					var keys []string
+					var ratioParam creativegeneration.Parameter
+					for _, p := range m.Parameters {
+						keys = append(keys, p.Key)
+						if p.Key == "aspect_ratio" {
+							ratioParam = p
+						}
+					}
+					if !slices.Equal(keys, []string{"resolution", "duration", "aspect_ratio"}) {
+						t.Fatalf("minimax-h3 parameter keys=%v", keys)
+					}
+					if ratioParam.Default != "16:9" || !slices.Equal(ratioParam.Options, []string{"adaptive", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}) {
+						t.Fatalf("minimax-h3 aspect_ratio=%+v", ratioParam)
+					}
+				case m.Key == "minimax-h3-frames":
+					if m.Kind != "video" || m.ConfigurationRevision != gw.RunningHubMiniMaxH3PolicyVersion {
+						t.Fatalf("minimax-h3-frames header=%+v", m)
+					}
+					var keys []string
+					for _, p := range m.Parameters {
+						keys = append(keys, p.Key)
+					}
+					if !slices.Equal(keys, []string{"resolution", "duration"}) {
+						t.Fatalf("minimax-h3-frames parameter keys=%v", keys)
+					}
 				}
 				if m.Key == "nano-banana-2.1" && m.Label != "Nano Banana 2.1" {
 					t.Fatalf("model label %q", m.Label)
@@ -151,6 +185,37 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 			if seen["nano-banana-2.1"] != (tc.values["RUNNINGHUB_API_KEY"] != "") {
 				t.Fatal("Nano Banana 2.1 availability must follow RunningHub key")
 			}
+			wantVideo := videoCount > 0 && tc.values["RUNNINGHUB_API_KEY"] != ""
+			if seen["minimax-h3"] != wantVideo || seen["minimax-h3-frames"] != wantVideo {
+				t.Fatalf("video availability mismatch: got h3=%v frames=%v want=%v", seen["minimax-h3"], seen["minimax-h3-frames"], wantVideo)
+			}
 		})
 	}
+
+	// 运行环境缺少 ffprobe（无 video/mp4 校验能力）时，绝不暴露视频模型，图片模型不受影响。
+	t.Run("no_ffprobe_hides_video_models", func(t *testing.T) {
+		noFFProbe := creativemedia.DefaultConfig()
+		noFFProbe.FFProbe = ""
+		mediaNoAV, err := creativemedia.NewService(noFFProbe, versionedfstest.NewMemory("local"), creativemedia.NewVerifier(noFFProbe), bytes.Repeat([]byte{2}, 32), "/media")
+		must(t, err)
+		c, err := creativegeneration.Compose(gateway, "USD", mediaNoAV, func(k string) (string, bool) {
+			if k == "RUNNINGHUB_API_KEY" {
+				return "r", true
+			}
+			return "", false
+		})
+		must(t, err)
+		queue, err := db.NewJobRuntime(c.Service.Handlers(), nil)
+		must(t, err)
+		c.Service.SetRuntime(queue)
+		models := c.Product.Models()
+		if len(models) != 8 {
+			t.Fatalf("without ffprobe want 8 image models only, got %d (%v)", len(models), models)
+		}
+		for _, m := range models {
+			if m.Kind == "video" {
+				t.Fatalf("unexpected video model exposed without ffprobe: %s", m.Key)
+			}
+		}
+	})
 }

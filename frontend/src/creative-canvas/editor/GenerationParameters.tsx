@@ -1,5 +1,5 @@
 import {
-  imageParameterKeys,
+  generationParameterKeys,
   optionLabel,
   parameterValue,
   selectedOption,
@@ -13,10 +13,11 @@ export function RatioGlyph({
   ratio: string
   size?: number
 }) {
+  const dynamic = ratio === 'auto' || ratio === 'adaptive'
   const [w = 1, h = 1] = ratio.split(':').map(Number)
   const r = w > 0 && h > 0 ? w / h : 1
-  const width = ratio === 'auto' ? 10 : r >= 1 ? 14 : Math.max(5, 14 * r)
-  const height = ratio === 'auto' ? 10 : r >= 1 ? Math.max(5, 14 / r) : 14
+  const width = dynamic ? 10 : r >= 1 ? 14 : Math.max(5, 14 * r)
+  const height = dynamic ? 10 : r >= 1 ? Math.max(5, 14 / r) : 14
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
       <rect
@@ -27,7 +28,7 @@ export function RatioGlyph({
         rx="1.5"
         fill="none"
         stroke="currentColor"
-        strokeDasharray={ratio === 'auto' ? '2 1.5' : undefined}
+        strokeDasharray={dynamic ? '2 1.5' : undefined}
       />
     </svg>
   )
@@ -41,8 +42,8 @@ type Props = {
   onError: (message: string) => void
 }
 
-/** GPT Image 一类模型的分节参数面板：画质、清晰度、背景、比例、数量。 */
-export default function ImageParameters({
+/** 图像与视频生成模型的分节参数面板：画质、清晰度、时长、背景、比例、数量。 */
+export default function GenerationParameters({
   fields,
   values,
   disabled,
@@ -53,11 +54,17 @@ export default function ImageParameters({
   const autoRatio = !!ratio && selectedOption(ratio, values) === 'auto'
   return (
     <div className="cc-image-params">
-      {imageParameterKeys.map((key) => {
+      {generationParameterKeys.map((key) => {
         const field = fields.find((f) => f.key === key)
         if (!field) return null
         const current = selectedOption(field, values)
         const muted = key === 'resolution' && autoRatio
+        const gridClass =
+          key === 'aspect_ratio'
+            ? 'cc-ratio-grid'
+            : key === 'duration'
+              ? 'cc-duration-grid'
+              : 'cc-segment'
         return (
           <fieldset key={key} disabled={disabled || muted}>
             <legend>
@@ -65,7 +72,7 @@ export default function ImageParameters({
               {muted && <small>自动比例由模型决定尺寸</small>}
             </legend>
             <div
-              className={key === 'aspect_ratio' ? 'cc-ratio-grid' : 'cc-segment'}
+              className={gridClass}
               role="radiogroup"
               aria-label={field.label}
             >

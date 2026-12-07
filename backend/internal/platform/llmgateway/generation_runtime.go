@@ -20,6 +20,11 @@ import (
 // transportLifetime 为长时间 thinking 放宽到 15 分钟，生图不能跟着用。
 const generationCallLifetime = 2 * time.Minute
 const generationLease = 3 * time.Minute
+
+// videoSubmitCallLifetime / videoSubmitLease 为视频提交阶段（含多模态音视频参考上传）
+// 提供独立窗口，同时严格短于 Worker 的 5 分钟步长租约。
+const videoSubmitCallLifetime = 3 * time.Minute
+const videoSubmitLease = 4 * time.Minute
 const generationPoll = 15 * time.Second
 const generationRecoveryWindow = 24 * time.Hour
 

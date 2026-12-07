@@ -2,11 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   assertGenerationSnapshot,
+  emptyNodeRatio,
+  fitEmptyNodeSize,
+  framesReferenceBadges,
+  generationSummary,
   isPromptDraftDirty,
+  optionLabel,
   parameterValue,
   promptFromNode,
   supportsPromptPanel,
+  type GenerationCatalog,
+  type GenerationParameter,
 } from '../src/creative-canvas/editor/generation.ts'
+import { acceptsCharacterReference } from '../src/creative-canvas/editor/assetPlacement.ts'
 import type { Canvas, CanvasNode } from '../src/creative-canvas/editor/api.ts'
 
 function fixture(): Canvas {
@@ -227,4 +235,145 @@ test('提示词草稿仅在相对服务端发生实质变更时触发自动保�
     isPromptDraftDirty(n, { ...same, parameters: { count: 3, quality: 'high' } }),
     true,
   )
+})
+
+test('视频与图片参数摘要、时长标签及 adaptive 清晰度联动正确', () => {
+  const h3Fields: GenerationParameter[] = [
+    { key: 'resolution', label: '清晰度', type: 'string', required: false, options: ['768P', '2K'], default: '2K' },
+    { key: 'duration', label: '时长', type: 'string', required: false, options: ['5', '6', '15'], default: '5' },
+    { key: 'aspect_ratio', label: '比例', type: 'string', required: false, options: ['adaptive', '16:9', '21:9'], default: '16:9' },
+  ]
+  const framesFields = h3Fields.slice(0, 2)
+  const imgFields: GenerationParameter[] = [
+    { key: 'aspect_ratio', label: '比例', type: 'string', required: false, options: ['auto', '1:1'], default: '1:1' },
+    { key: 'resolution', label: '清晰度', type: 'string', required: false, options: ['1K', '2K'], default: '2K' },
+    { key: 'count', label: '生成数量', type: 'integer', required: false, options: ['1'], default: '1' },
+  ]
+  assert.equal(optionLabel('duration', '5'), '5秒')
+  assert.equal(optionLabel('aspect_ratio', 'adaptive'), '自适应')
+  assert.equal(generationSummary(h3Fields, {}), '16:9 · 2K · 5秒')
+  assert.equal(
+    generationSummary(h3Fields, { aspect_ratio: 'adaptive', resolution: '768P', duration: '6' }),
+    '自适应 · 768P · 6秒',
+  )
+  assert.equal(generationSummary(framesFields, {}), '2K · 5秒')
+  assert.equal(generationSummary(imgFields, { aspect_ratio: 'auto', resolution: '2K', count: 1 }), '自动 · 1张')
+})
+
+test('空视频节点比例解析覆盖默认 16:9、adaptive 与首尾帧随首帧', () => {
+  const catalog: GenerationCatalog = {
+    disabled_reason: '',
+    models: [
+      {
+        configuration_revision: 'v1',
+        key: 'minimax-h3',
+        label: 'MiniMax H3',
+        kind: 'video',
+        parameters: [
+          { key: 'resolution', label: '清晰度', type: 'string', required: false, options: ['768P', '2K'], default: '2K' },
+          { key: 'duration', label: '时长', type: 'string', required: false, options: ['5'], default: '5' },
+          { key: 'aspect_ratio', label: '比例', type: 'string', required: false, options: ['adaptive', '16:9'], default: '16:9' },
+        ],
+      },
+      {
+        configuration_revision: 'v1',
+        key: 'minimax-h3-frames',
+        label: 'MiniMax H3 · 首尾帧',
+        kind: 'video',
+        parameters: [
+          { key: 'resolution', label: '清晰度', type: 'string', required: false, options: ['768P', '2K'], default: '2K' },
+          { key: 'duration', label: '时长', type: 'string', required: false, options: ['5'], default: '5' },
+        ],
+      },
+    ],
+  }
+  const base = fixture().nodes[0]!
+  base.prompt = {
+    draft_id: 'd',
+    draft_revision: '1',
+    action_key: 'gateway.generation',
+    model_key: 'minimax-h3',
+    text: '镜头',
+    parameters: { aspect_ratio: '16:9' },
+    references: [],
+  }
+  assert.equal(emptyNodeRatio(base, { model_key: 'minimax-h3', parameters: {} }, catalog), '16:9')
+  assert.equal(emptyNodeRatio(base, { model_key: 'minimax-h3', parameters: { aspect_ratio: 'adaptive' } }, catalog), 'adaptive')
+  // 切换为首尾帧时即使服务端旧草稿留有 16:9，也必须立即覆盖为 first_frame。
+  assert.equal(emptyNodeRatio(base, { model_key: 'minimax-h3-frames', parameters: {} }, catalog), 'first_frame')
+})
+
+test('窄空节点选 21:9 严格兜底最小高度 100 且角色卡放行视频节点', () => {
+  assert.deepEqual(fitEmptyNodeSize(160, 160, '21:9'), { width: 233, height: 100 })
+  assert.deepEqual(fitEmptyNodeSize(300, 300, '16:9'), { width: 300, height: 169 })
+  assert.equal(fitEmptyNodeSize(300, 300, 'adaptive'), null)
+  assert.equal(acceptsCharacterReference('core.video'), true)
+  assert.equal(acceptsCharacterReference('core.image'), true)
+  assert.equal(acceptsCharacterReference('core.text'), false)
+})
+
+test('首尾帧参考角标遇到未加载直接引用或未知视角角色卡时停止猜标，已知双视角正常标首尾帧', () => {
+  const c = fixture()
+  const imgNode: CanvasNode = {
+    ...c.nodes[0]!,
+    id: 'img-1',
+    metadata: { ...c.nodes[0]!.metadata, type_key: 'core.image' },
+  }
+  const nodes = [c.nodes[0]!, imgNode]
+
+  // 1. 直接修订未加载（无 source 且无 content，可能是文本修订）+ 一张已连接图片：必须停止猜标，不误标文本为首帧、图片为尾帧。
+  const unknownThenImage = framesReferenceBadges(
+    'minimax-h3-frames',
+    [
+      { key: '0:0', kind: 'image', sourceID: 'rev-text-unloaded', revisionID: 'rev-text-unloaded' },
+      { key: '2:e1', kind: 'image', sourceID: 'img-1', revisionID: 'rev-img-1' },
+    ],
+    nodes,
+  )
+  assert.equal(unknownThenImage.size, 0)
+
+  // 2. 已加载正文的双视角角色卡（即使缺少 asset.character 摘要），仍可从 payload 解析 2 视角并标「首帧/尾帧」。
+  const cardBadges = framesReferenceBadges(
+    'minimax-h3-frames',
+    [
+      {
+        key: '0:card',
+        kind: 'character',
+        sourceID: 'rev-card',
+        revisionID: 'rev-card',
+        content: {
+          id: 'rev-card',
+          content_id: 'cid-card',
+          kind: 'character',
+          schema_version: 1,
+          payload: {
+            character: {
+              name: '芙宁娜',
+              appearance: '蓝白礼服',
+              views: [
+                { content_revision_id: 'v1', view: 'front' },
+                { content_revision_id: 'v2', view: 'side' },
+              ],
+            },
+          },
+          media: [],
+          truncated: false,
+        },
+      },
+    ],
+    nodes,
+  )
+  assert.equal(cardBadges.get('0:card'), '首帧/尾帧')
+
+  // 3. 已连接文本节点 + 已连接图片节点：跳过文本，唯一图片标「首帧」。
+  const textThenImage = framesReferenceBadges(
+    'minimax-h3-frames',
+    [
+      { key: '2:e-text', kind: 'text', sourceID: 'n', revisionID: 'rev-t' },
+      { key: '2:e-img', kind: 'image', sourceID: 'img-1', revisionID: 'rev-i' },
+    ],
+    nodes,
+  )
+  assert.equal(textThenImage.get('2:e-text'), undefined)
+  assert.equal(textThenImage.get('2:e-img'), '首帧')
 })

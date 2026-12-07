@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/versionedfs"
 )
 
 // GenerationSource 是画布按发送顺序给出的参考身份；字节与摘要由本包从存储读出。
@@ -104,18 +106,34 @@ type referenceOpener struct {
 	scope store.AccountScope
 }
 
+// translateReferenceOpenError 在媒体层面向 Gateway 的边界将确定性撤权、缺失与对象尺寸不符
+// 双层包装为 llmgateway.ErrNotFound，同时保留原 creativecontent 语义；对象存储瞬时故障保持原样可重试。
+func translateReferenceOpenError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, creativecontent.ErrUsageDenied) ||
+		errors.Is(err, creativecontent.ErrNotFound) ||
+		errors.Is(err, creativecontent.ErrMissingRoot) ||
+		errors.Is(err, store.ErrNoRows) ||
+		errors.Is(err, versionedfs.ErrNotFound) {
+		return fmt.Errorf("%w: %w", llmgateway.ErrNotFound, err)
+	}
+	return err
+}
+
 func (o *referenceOpener) OpenGenerationReference(ctx context.Context, ref llmgateway.GenerationReference) (io.ReadCloser, error) {
 	key, version, _, err := o.pin(ctx, ref, o.svc.cfg.ReadPinTTL)
 	if err != nil {
-		return nil, err
+		return nil, translateReferenceOpenError(err)
 	}
 	body, stat, err := o.svc.adapter.OpenVersion(ctx, key, version, nil)
 	if err != nil {
-		return nil, fmt.Errorf("object storage open: %w", err)
+		return nil, translateReferenceOpenError(fmt.Errorf("object storage open: %w", err))
 	}
 	if stat.Size != ref.ByteSize {
 		_ = body.Close()
-		return nil, fmt.Errorf("%w: stored object size %d != frozen %d", creativecontent.ErrNotFound, stat.Size, ref.ByteSize)
+		return nil, translateReferenceOpenError(fmt.Errorf("%w: stored object size %d != frozen %d", creativecontent.ErrNotFound, stat.Size, ref.ByteSize))
 	}
 	return body, nil
 }
@@ -136,14 +154,14 @@ func (o *referenceOpener) LinkGenerationReference(ctx context.Context, ref llmga
 	}
 	key, version, expiresAt, err := o.pin(ctx, ref, referenceLinkTTL)
 	if err != nil {
-		return "", err
+		return "", translateReferenceOpenError(err)
 	}
 	stat, err := o.svc.adapter.StatVersion(ctx, key, version)
 	if err != nil {
-		return "", fmt.Errorf("object storage stat: %w", err)
+		return "", translateReferenceOpenError(fmt.Errorf("object storage stat: %w", err))
 	}
 	if stat.Size != ref.ByteSize {
-		return "", fmt.Errorf("%w: stored object size %d != frozen %d", creativecontent.ErrNotFound, stat.Size, ref.ByteSize)
+		return "", translateReferenceOpenError(fmt.Errorf("%w: stored object size %d != frozen %d", creativecontent.ErrNotFound, stat.Size, ref.ByteSize))
 	}
 	location, err := signer.SignVersionRead(ctx, key, version, expiresAt)
 	if err != nil {
