@@ -1,0 +1,50 @@
+{
+  "uid": "674e3b65-af34-487e-b65f-a89687411542",
+  "revision": 2,
+  "id": "image-document-shell",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-image-editor",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "architecture:图像文档模块",
+      "data:图像文档",
+      "data:像素分块",
+      "api:图像文档命令",
+      "api:上传像素分块",
+      "api:导出图像文档",
+      "patterns:图像编辑器分块着色",
+      "data:导出图来源"
+    ],
+    "delivers": [
+      "architecture:图像文档模块",
+      "data:图像文档",
+      "data:像素分块",
+      "api:图像文档命令",
+      "api:上传像素分块",
+      "api:导出图像文档",
+      "patterns:图像编辑器分块着色",
+      "data:导出图来源"
+    ]
+  },
+  "state": "draft",
+  "createdAt": "2026-12-08T09:42:11.513Z",
+  "updatedAt": "2026-12-08T09:42:15.635Z",
+  "approvals": {},
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
