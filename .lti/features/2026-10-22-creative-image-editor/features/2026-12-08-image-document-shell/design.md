@@ -213,12 +213,21 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 
 ### 3. `320 MiB` 作用域隔离、单调预览、写回原节点与多类型过时检测（采纳 B1、R3、R4、R5、R12）
 
-- **五类候选严格隔离与渲染输入一一绑定（采纳 B1、R12）**：
+- **四类暂存形态 × 五个消费入口作用域隔离与渲染输入一一绑定（采纳 B1、R12 及 Owner 2026-12-08 方案 A 裁决）**：
   - `creativestaging` 新增：
     - `ImageExportTarget{CanvasID, DocumentID, DocumentNodeID, RenderedRevision, OutputWidth, OutputHeight, ExpectedMime}`（**不含可选 `SourceNodeID`**，确保写回冲突后同一 `upload_id` 可无缝改存新节点！同时严格绑定 `rendered_revision`、`output_width`、`output_height`、`expected_mime`，杜绝晚到旧 Worker 上传冒充新版或错格式导出！）；
     - `ImagePreviewTarget{DocumentID, RenderedRevision}`（严格绑定预览渲染修订号，杜绝旧像素挂高修订号！）；
   - `creativemedia/model.go` 的 `Target` 与 `service.go` 的 `Target.validate()` / `validateCreate()` 强制 `SceneExport`、`ImageExport`、`ImagePreview` **三者严格互斥**（拒绝混合、显式 JSON `null`、`target.kind != "staged"` 或 `kind != "image"`）；
-  - **严格定义「旧无作用域场景上传」**：仅当 `target_snapshot->'scene_export' IS NULL AND target_snapshot->'image_export' IS NULL AND target_snapshot->'image_preview' IS NULL` 时成立！
+  - **严格遵循 `.lti/contracts/api.md:1130` 与 Owner 方案 A 裁决（「4 类真实数据库形态 × 5 个消费入口」精确矩阵）**：
+    - 数据库中普通画布上传与旧页面场景导出发送完全相同的 `{"kind":"staged"}`（`scene_export` / `image_export` / `image_preview` 三键全缺），合并为**「1. 无作用域通用暂存」**共用兼容池（后续单独优化，见文末未决事项 `#3`）；具名三类严格互斥：
+
+    | 暂存候选形态（`reason='staged'`） | 大小上限 | `Lock`（普通暂存） | `LockSceneExport`（场景导出） | `LockImageExport`（图像导出） | `LockImagePreview`（图像预览） | `AdoptCandidate` |
+    |---|---|---|---|---|---|---|
+    | **1. 无作用域通用暂存** `{"kind":"staged"}`（三键全缺，普通与旧场景共用兼容池） | `50 MiB` | ✅ 允许 | ✅ 允许（兼容 `.lti/contracts/api.md:1130`） | ❌ 拒绝（保 `pending`） | ❌ 拒绝（保 `pending`） | 维持既有规则（`nil`/`staged` 拒） |
+    | **2. 具名场景导出** `scene_export` 非空 | `320 MiB` | ❌ 拒绝（保 `pending`） | ✅ 仅全字段匹配允许 | ❌ 拒绝（保 `pending`） | ❌ 拒绝（保 `pending`） | ❌ 一律拒绝 |
+    | **3. 具名图像导出** `image_export` 非空 | `320 MiB` | ❌ 拒绝（保 `pending`） | ❌ 拒绝（保 `pending`） | ✅ 仅全字段匹配允许 | ❌ 拒绝（保 `pending`） | ❌ 一律拒绝 |
+    | **4. 具名图像预览** `image_preview` 非空 | `50 MiB` | ❌ 拒绝（保 `pending`） | ❌ 拒绝（保 `pending`） | ❌ 拒绝（保 `pending`） | ✅ 仅全字段匹配允许 | ❌ 一律拒绝 |
+
     - `creativestaging.Lock`：要求三键全为 `NULL`；
     - `creativestaging.LockSceneExport`：要求匹配 `scene_export` **OR** 三键全为 `NULL`（彻底封堵旧场景锁误吞图像导出/预览候选！）；
     - `creativestaging.LockImageExport`：严格全字段匹配 `image_export`；
@@ -364,8 +373,8 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
      6. 进出回收站保配额，两份共享分块文档先后 `purge` 后 GC 仅在第二次 `purge` 后物理删除共享块并单次归零配额、`DeleteCurrent` 失败重试不重复扣配额；
      7. 过期 `'created'`/`'uploading'`/`'verifying'` 分块上传对账清扫归还 `reserved_bytes`；
      8. 分块 `GET` 首次命中、到期前 `Cache-Control: private, max-age=<remaining>`、到期后拒绝/`no-store` 及跨账号 404；
-   - **五类作用域交叉隔离、导出与过时集成测试**：
-     - 普通暂存、旧无作用域场景、具名场景、图像导出、图像预览五类候选交叉喂给全部 5 个锁与 `AdoptCandidate`，拒收行保持 `pending`、合格行仅成功一次；
+   - **四类暂存形态 × 五个消费入口作用域隔离、导出与过时集成测试**：
+     - 无作用域通用暂存（三键全缺）、具名 `scene_export`、具名 `image_export`、具名 `image_preview` 四类候选分别喂给全部 5 个消费入口（`Lock` / `LockSceneExport` / `LockImageExport` / `LockImagePreview` / `AdoptCandidate`），严格按上文 4×5 矩阵断言：无作用域通用暂存仅 `Lock` 与 `LockSceneExport` 放行且 `LockImageExport`/`LockImagePreview` 拒收保 `pending`；具名三类仅自身全字段匹配锁放行一次、其余入口一律拒收保 `pending`；
      - `50 MiB`、`320 MiB`、声明 `320 MiB + 1 B` 预留前拒、已预留后 worker 验出 `320 MiB + 1 B` 失败退预留清暂存；
      - 两轮乱序完成的导出与预览验证输入-上传-指纹严格一一对应；单调预览旧版回收/新版存活/`purge` 回收；
      - 落新节点、连续两次写回（含 `source_origin` 核验、嵌套组 `expandGroups`、撤销、来源外部替换冲突保同 `upload_id` 改落新节点）、多类型 `based_on_state`/`based_on_source_type` 切换与 `creativeagent` `SceneExportOf` 零回归；
@@ -392,3 +401,4 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 |---|---|---|---|---|
 | 1 | Photoshop 2026 27 种混合模式最终逐像素误差容限（父 Epic 未决 `#4` 残余项） | `I1` 混合模式渲染与 PS 2026 参考图集误差判定 | `I1` 先按 `I0` 已归档 W3C / clean-room 公式与 27 模式矩阵自校并保证视口与导出逐像素零差；待 Owner 回传 PS 2026 哨兵出图后锁定精确容限并回归 | `I1` 终验或 `I3` 渲染验收前（不阻塞 `I1` 开工） |
 | 2 | 活跃 Epic `canvas-collaboration-versioning` C2 若在 `I1` 实施期间合入 `develop` | 迁移号顺延、`WritebackImageExportInTx` / `PlaceImageExportInTx` 写入者署名参数 | `STAGE1_SHA` 与 Gate #2 合入前复核 `origin/develop` 最新迁移号及 `creativecanvas` 签名，按需顺延或传递署名 | `I1` Gate #2 合并前 |
+| 3 | **【后续优化债务 · Owner 2026-12-08 拍板登记】** 普通画布上传与旧页面场景导出在库中共用三键全缺的 `{"kind":"staged"}` 无作用域记录 | 暂存候选的普通上传 vs 旧场景来源可区分度（不削弱具名场景/图像导出/图像预览的严格隔离） | 本次 `I1` 按方案 A 保留 `.lti/contracts/api.md:1130` 向后兼容；后续择机立项为普通画布上传补显式持久化用途标记，并规划历史无标记旧场景兼容路径的下线窗口 | 后续独立优化专项（不阻塞 `I1`–`I5`） |
