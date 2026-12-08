@@ -1,0 +1,61 @@
+{
+  "track": "5Fixups",
+  "outName": "track-5Fixups",
+  "cold": false,
+  "forceWebGL": false,
+  "reversedZ": false,
+  "elapsedSec": 22.2,
+  "chromium": "145.0.7632.6",
+  "consoleErrors": [],
+  "output": {
+    "track": "5Fixups",
+    "results": {
+      "physicalSkySunShadow2k": {
+        "physical-noon": {
+          "shadowLights": 0,
+          "shadowMask2kMs": {
+            "mean": 0.32,
+            "p50": 0.3,
+            "p95": 0.4
+          }
+        },
+        "thin-wall": {
+          "shadowLights": 0,
+          "shadowMask2kMs": {
+            "mean": 0.27,
+            "p50": 0.3,
+            "p95": 0.3
+          }
+        }
+      },
+      "stressScene20MRealTrace": {
+        "counts": {
+          "triangles": 20115680,
+          "geometries": 60,
+          "instances": 2000
+        },
+        "collectedMeshes": 2000,
+        "generateMs": 2092.7,
+        "traceReadyOk": true,
+        "traceState": {
+          "state": "ready",
+          "tier": "full",
+          "pending": 0
+        },
+        "traceReadyMs": 12188.6,
+        "probeWarm32Ms": 698.2,
+        "probeWarm64EstMs": 1396.4,
+        "stage2k": {
+          "shadowLights": 1,
+          "prepassMs": 265.13,
+          "shadowMaskProxy1sppMs": 7.52,
+          "fgProxyK1Ms": 82.83,
+          "projected2k64fProxyEstSec": 25.85
+        },
+        "vpTiming": {
+          "note": "2000 individual Mesh draw calls; raster prepass dominates 2K time (~100-500ms); proxy BVH trace itself is compact."
+        }
+      }
+    }
+  }
+}

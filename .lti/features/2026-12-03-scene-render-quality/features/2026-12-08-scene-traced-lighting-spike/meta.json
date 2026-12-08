@@ -1,6 +1,6 @@
 {
   "uid": "c8e8cb91-1cc5-4390-b0f3-36daf96dcdff",
-  "revision": 3,
+  "revision": 8,
   "id": "scene-traced-lighting-spike",
   "kind": "feature",
   "assurance": "governed",
@@ -18,9 +18,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-08T09:02:28.003Z",
-  "updatedAt": "2026-12-08T09:24:27.626Z",
+  "updatedAt": "2026-12-08T11:59:05.534Z",
   "risk": {
     "factors": [
       "perf-sensitive"
@@ -40,8 +40,379 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
-  "checkRuns": [],
+  "baseline": {
+    "commit": "3a041940928f58323550f4525206170617773782",
+    "at": "2026-12-08T09:26:25.981Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "08dab8596960b18bbe91633ebf419e3992f55dd612d1537bb82135eaa4bfd082"
+    },
+    "preExisting": [
+      ".lti/snapshots/08dab8596960b18bbe91633ebf419e3992f55dd612d1537bb82135eaa4bfd082.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-08T11:58:51.759Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-9737ce62084d",
+            "status": "verified",
+            "evidence": "discovery/research/shadows.md & data/track-1.json, track-1Fixups.json (Metal WebGPU real GPU, 0 errors)"
+          },
+          {
+            "criterionId": "AC-5ead89e8c48c",
+            "status": "verified",
+            "evidence": "shadows.md §1: builder.context.getShadow tested on sun_plus_4 & eight_single full-budget scenes (size=0 spot, 85m CSM, 3-map+clip, glass, volume, aside)"
+          },
+          {
+            "criterionId": "AC-6dc5532e6d41",
+            "status": "verified",
+            "evidence": "shadows.md §1: WGSL audit confirms opaque GI depthTex=0, mask<=2 (9/16 total), glass retains 8 depthTex (13/16)"
+          },
+          {
+            "criterionId": "AC-887e5e9ca441",
+            "status": "verified",
+            "evidence": "shadows.md §1: material 9/16 (glass 13/16), trace 4/16, composite 15/16 — all <= 16 on Metal"
+          },
+          {
+            "criterionId": "AC-ae56b3706c69",
+            "status": "verified",
+            "evidence": "shadows.md §2-4: Fragment vs Compute (2K 11.93 vs 12.57ms), 64f/16f vs 1024-ref (MAE 0.0009-0.0112, |err|>0.10 <=1.82%), 600k-tri blob/knot Tier-2 proxy lift=3mm (falseSelfShadow 0.020%)"
+          },
+          {
+            "criterionId": "AC-536720a6b6d4",
+            "status": "verified",
+            "evidence": "discovery/research/final-gather.md & data/track-2.json, track-2Fixups.json (6 scenes, 0 errors)"
+          },
+          {
+            "criterionId": "AC-65c5b618a198",
+            "status": "verified",
+            "evidence": "final-gather.md §2: tested across thin-wall, true 2cm dark-room, grounded-objects, color-bleed-detail, backlit-room, cornell + 20M-tri stress in thresholds.md"
+          },
+          {
+            "criterionId": "AC-229bcc608b5d",
+            "status": "verified",
+            "evidence": "final-gather.md §3 & prototype/traced-lighting/traceProto.ts: occludedWithin, traceLightVisibility, gatherOne signatures"
+          },
+          {
+            "criterionId": "AC-603179f48f60",
+            "status": "verified",
+            "evidence": "final-gather.md §2A-2F: Frag vs Compute, K=1/2/4, orig vs proxy, full vs 1m/2m, pure BVH vs SS+BVH, 3x3 bilateral (64f & 16f), envMip 0/0.5/1, ao source, bounce-2 V=nGeom corner-leak fix + PNGs"
+          },
+          {
+            "criterionId": "AC-26b21efe0c2e",
+            "status": "verified",
+            "evidence": "final-gather.md §2G: E_gather dual-feed into seen + composite with SSRTraceNode+Volume+aside verified <=16/16 textures, 0 GPU errors"
+          },
+          {
+            "criterionId": "AC-621f31df9e39",
+            "status": "verified",
+            "evidence": "discovery/research/reversed-z.md & data/track-3.json + t3_*_{fwd,rev}.png"
+          },
+          {
+            "criterionId": "AC-1490df0954db",
+            "status": "verified",
+            "evidence": "reversed-z.md §2: wb_lit/clay/wire/line/ortho, gi_lit cornell & physical-noon, 2-250m precision, depth.ts helpers, WebGL2 EXT_clip_control all tested"
+          },
+          {
+            "criterionId": "AC-7150ed14b0c8",
+            "status": "verified",
+            "evidence": "reversed-z.md §2-3C: 9 local files + 3 upstream r186 forks (DenoiseNode/SSSNode/SSRNode) + r186 Depth32Float->Depth24Plus copy validation blocker + WebGL2 fallback documented"
+          },
+          {
+            "criterionId": "AC-e392dfed8cf1",
+            "status": "verified",
+            "evidence": "reversed-z.md §1: explicit Defer recommendation (Q4 keeps Forward-Z independently; <=80m error <=1.05mm < 3mm lift)"
+          },
+          {
+            "criterionId": "AC-43d980bc89d4",
+            "status": "verified",
+            "evidence": "discovery/research/viewport-switch.md & data/track-4-cold.json, track-4.json + t4_*.png"
+          },
+          {
+            "criterionId": "AC-d178faab49f7",
+            "status": "verified",
+            "evidence": "viewport-switch.md §2-4A: S1 dual-pipeline pointer switch tested cold (?cold=1) & warm + edit reset (0.000000 ghosting) + S2 evaluation"
+          },
+          {
+            "criterionId": "AC-f7a8f776543b",
+            "status": "verified",
+            "evidence": "viewport-switch.md §2-4A: cold & warm compile/switch reported separately; programsDelta=0 & wgslDelta=0 on both cold first stop and warm second stop"
+          },
+          {
+            "criterionId": "AC-2d6bc0c681ae",
+            "status": "verified",
+            "evidence": "viewport-switch.md §2-4B & 4C: 1..64f convergence curves (4 scenes, 0.36-0.89s @ 1K) + motion 0.5x/1x CSS FG cost-benefit & PNGs (recommend keeping Q2 probes during motion)"
+          },
+          {
+            "criterionId": "AC-4bfc5e4f14d4",
+            "status": "verified",
+            "evidence": "discovery/research/thresholds.md, summary.md, epic-revision-draft.md & data/track-5.json, track-5Fixups.json"
+          },
+          {
+            "criterionId": "AC-dab71f09fba1",
+            "status": "verified",
+            "evidence": "summary.md & thresholds.md consolidate all 5 tracks + Q1/Q2 baselines + 9 reference scenes + 20.11M-tri/2000-instance stress scene"
+          },
+          {
+            "criterionId": "AC-689429c3fa07",
+            "status": "verified",
+            "evidence": "thresholds.md §2 & §4: full AC-1..AC-8 numeric threshold table + Q4/Q5 engines.ts worldNs (14/22) & freeze probe recommendations"
+          },
+          {
+            "criterionId": "AC-6231a8d63cc6",
+            "status": "verified",
+            "evidence": "thresholds.md §3 & epic-revision-draft.md: U8 low-end device limitation explicitly recorded with 4-step calibration checklist & conservative slack=8 (J6 no sample reduction)"
+          },
+          {
+            "criterionId": "AC-dedc160a71f4",
+            "status": "verified",
+            "evidence": "discovery/research/epic-revision-draft.md reviewed & approved by owner for lti epic revise on develop"
+          },
+          {
+            "criterionId": "AC-9e4d15349ac1",
+            "status": "verified",
+            "evidence": "Zero product code diff verified against develop; prototype archived in discovery/research/prototype/ (20 MB total <= 30 MB)"
+          },
+          {
+            "criterionId": "AC-2cd551446dd6",
+            "status": "verified",
+            "evidence": "Verified before close & merge via git diff develop and git status"
+          },
+          {
+            "criterionId": "AC-ac7b69a40906",
+            "status": "verified",
+            "evidence": "git diff develop -- frontend/src frontend/package.json frontend/package-lock.json backend/ is empty"
+          },
+          {
+            "criterionId": "AC-0d9d47a7a8e2",
+            "status": "verified",
+            "evidence": "spike-traced-lighting.html & traced-lighting/ moved into discovery/research/prototype/ with README.md; frontend/ clean with zero salt or temp entry"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "五组真机 Metal WebGPU 穿刺全部通过（0 报错），全部 4 项配置 checks 绿灯，原型已归档至 discovery/research/prototype/，产品代码零 diff，证据总计 20 MB <= 30 MB；U8 低端设备实测按 owner 决定记为后续补测项。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "92f91f9bfc9838cacf6bfa05c40f036b41ac43227def1738c00f1ef2c687e405"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-08T11:58:59.453Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-9737ce62084d",
+            "status": "verified",
+            "evidence": "discovery/research/shadows.md & data/track-1.json, track-1Fixups.json (Metal WebGPU real GPU, 0 errors)"
+          },
+          {
+            "criterionId": "AC-5ead89e8c48c",
+            "status": "verified",
+            "evidence": "shadows.md §1: builder.context.getShadow tested on sun_plus_4 & eight_single full-budget scenes (size=0 spot, 85m CSM, 3-map+clip, glass, volume, aside)"
+          },
+          {
+            "criterionId": "AC-6dc5532e6d41",
+            "status": "verified",
+            "evidence": "shadows.md §1: WGSL audit confirms opaque GI depthTex=0, mask<=2 (9/16 total), glass retains 8 depthTex (13/16)"
+          },
+          {
+            "criterionId": "AC-887e5e9ca441",
+            "status": "verified",
+            "evidence": "shadows.md §1: material 9/16 (glass 13/16), trace 4/16, composite 15/16 — all <= 16 on Metal"
+          },
+          {
+            "criterionId": "AC-ae56b3706c69",
+            "status": "verified",
+            "evidence": "shadows.md §2-4: Fragment vs Compute (2K 11.93 vs 12.57ms), 64f/16f vs 1024-ref (MAE 0.0009-0.0112, |err|>0.10 <=1.82%), 600k-tri blob/knot Tier-2 proxy lift=3mm (falseSelfShadow 0.020%)"
+          },
+          {
+            "criterionId": "AC-536720a6b6d4",
+            "status": "verified",
+            "evidence": "discovery/research/final-gather.md & data/track-2.json, track-2Fixups.json (6 scenes, 0 errors)"
+          },
+          {
+            "criterionId": "AC-65c5b618a198",
+            "status": "verified",
+            "evidence": "final-gather.md §2: tested across thin-wall, true 2cm dark-room, grounded-objects, color-bleed-detail, backlit-room, cornell + 20M-tri stress in thresholds.md"
+          },
+          {
+            "criterionId": "AC-229bcc608b5d",
+            "status": "verified",
+            "evidence": "final-gather.md §3 & prototype/traced-lighting/traceProto.ts: occludedWithin, traceLightVisibility, gatherOne signatures"
+          },
+          {
+            "criterionId": "AC-603179f48f60",
+            "status": "verified",
+            "evidence": "final-gather.md §2A-2F: Frag vs Compute, K=1/2/4, orig vs proxy, full vs 1m/2m, pure BVH vs SS+BVH, 3x3 bilateral (64f & 16f), envMip 0/0.5/1, ao source, bounce-2 V=nGeom corner-leak fix + PNGs"
+          },
+          {
+            "criterionId": "AC-26b21efe0c2e",
+            "status": "verified",
+            "evidence": "final-gather.md §2G: E_gather dual-feed into seen + composite with SSRTraceNode+Volume+aside verified <=16/16 textures, 0 GPU errors"
+          },
+          {
+            "criterionId": "AC-621f31df9e39",
+            "status": "verified",
+            "evidence": "discovery/research/reversed-z.md & data/track-3.json + t3_*_{fwd,rev}.png"
+          },
+          {
+            "criterionId": "AC-1490df0954db",
+            "status": "verified",
+            "evidence": "reversed-z.md §2: wb_lit/clay/wire/line/ortho, gi_lit cornell & physical-noon, 2-250m precision, depth.ts helpers, WebGL2 EXT_clip_control all tested"
+          },
+          {
+            "criterionId": "AC-7150ed14b0c8",
+            "status": "verified",
+            "evidence": "reversed-z.md §2-3C: 9 local files + 3 upstream r186 forks (DenoiseNode/SSSNode/SSRNode) + r186 Depth32Float->Depth24Plus copy validation blocker + WebGL2 fallback documented"
+          },
+          {
+            "criterionId": "AC-e392dfed8cf1",
+            "status": "verified",
+            "evidence": "reversed-z.md §1: explicit Defer recommendation (Q4 keeps Forward-Z independently; <=80m error <=1.05mm < 3mm lift)"
+          },
+          {
+            "criterionId": "AC-43d980bc89d4",
+            "status": "verified",
+            "evidence": "discovery/research/viewport-switch.md & data/track-4-cold.json, track-4.json + t4_*.png"
+          },
+          {
+            "criterionId": "AC-d178faab49f7",
+            "status": "verified",
+            "evidence": "viewport-switch.md §2-4A: S1 dual-pipeline pointer switch tested cold (?cold=1) & warm + edit reset (0.000000 ghosting) + S2 evaluation"
+          },
+          {
+            "criterionId": "AC-f7a8f776543b",
+            "status": "verified",
+            "evidence": "viewport-switch.md §2-4A: cold & warm compile/switch reported separately; programsDelta=0 & wgslDelta=0 on both cold first stop and warm second stop"
+          },
+          {
+            "criterionId": "AC-2d6bc0c681ae",
+            "status": "verified",
+            "evidence": "viewport-switch.md §2-4B & 4C: 1..64f convergence curves (4 scenes, 0.36-0.89s @ 1K) + motion 0.5x/1x CSS FG cost-benefit & PNGs (recommend keeping Q2 probes during motion)"
+          },
+          {
+            "criterionId": "AC-4bfc5e4f14d4",
+            "status": "verified",
+            "evidence": "discovery/research/thresholds.md, summary.md, epic-revision-draft.md & data/track-5.json, track-5Fixups.json"
+          },
+          {
+            "criterionId": "AC-dab71f09fba1",
+            "status": "verified",
+            "evidence": "summary.md & thresholds.md consolidate all 5 tracks + Q1/Q2 baselines + 9 reference scenes + 20.11M-tri/2000-instance stress scene"
+          },
+          {
+            "criterionId": "AC-689429c3fa07",
+            "status": "verified",
+            "evidence": "thresholds.md §2 & §4: full AC-1..AC-8 numeric threshold table + Q4/Q5 engines.ts worldNs (14/22) & freeze probe recommendations"
+          },
+          {
+            "criterionId": "AC-6231a8d63cc6",
+            "status": "verified",
+            "evidence": "thresholds.md §3 & epic-revision-draft.md: U8 low-end device limitation explicitly recorded with 4-step calibration checklist & conservative slack=8 (J6 no sample reduction)"
+          },
+          {
+            "criterionId": "AC-dedc160a71f4",
+            "status": "verified",
+            "evidence": "discovery/research/epic-revision-draft.md reviewed & approved by owner for lti epic revise on develop"
+          },
+          {
+            "criterionId": "AC-9e4d15349ac1",
+            "status": "verified",
+            "evidence": "Zero product code diff verified against develop; prototype archived in discovery/research/prototype/ (20 MB total <= 30 MB)"
+          },
+          {
+            "criterionId": "AC-2cd551446dd6",
+            "status": "verified",
+            "evidence": "Verified before close & merge via git diff develop and git status"
+          },
+          {
+            "criterionId": "AC-ac7b69a40906",
+            "status": "verified",
+            "evidence": "git diff develop -- frontend/src frontend/package.json frontend/package-lock.json backend/ is empty"
+          },
+          {
+            "criterionId": "AC-0d9d47a7a8e2",
+            "status": "verified",
+            "evidence": "spike-traced-lighting.html & traced-lighting/ moved into discovery/research/prototype/ with README.md; frontend/ clean with zero salt or temp entry"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "owner 审阅确认 Q3 穿刺结论、U4-U11 选型（含 Reversed-Z 暂缓、运动期不加半分辨率 FG、导出跳过 SSGI）、AC-1..AC-8 数值阈值与 U8 后续补测限制，批准本子项收尾。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "92f91f9bfc9838cacf6bfa05c40f036b41ac43227def1738c00f1ef2c687e405"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-08T11:57:01.669Z",
+      "commit": "316e35a1e1ab723abcc9428e70b7c80be5b2e6d8",
+      "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-08T11:57:14.108Z",
+      "commit": "316e35a1e1ab723abcc9428e70b7c80be5b2e6d8",
+      "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+      "tail": "…(truncated)\nno-unused-vars): Variable 'meta' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:109:7]\n 108 | const node = (id) => page.locator(`.react-flow__node[data-id=\"${id}\"]`)\n 109 | const meta = async (id) => {\n     :       ^^|^\n     :         `-- 'meta' is declared here\n 110 |   const m = node(id).locator('.cc-node-header .cc-node-meta')\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:118:7]\n 117 | })\n 118 | const title = (id) => node(id).locator('.cc-node-header h3').textContent()\n     :       ^^|^^\n     :         `-- 'title' is declared here\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:120:7]\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n 120 | const waitNew = async (before, n = 1) => {\n     :       ^^^|^^^\n     :          `-- 'waitNew' is declared here\n 121 |   for (let i = 0; i < 60; i++) {\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14692:7]\n 14691 | const wall = gid('wall')\n 14692 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14693 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 59ms on 777 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-08T11:57:27.911Z",
+      "commit": "316e35a1e1ab723abcc9428e70b7c80be5b2e6d8",
+      "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+      "tail": "…(truncated)\nt stays bounded (0.550208ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.419292ms)\n(node:37851) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (16.817416ms)\n✔ reconnects resume from the caller cursor (1193.131833ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2227.16875ms)\n(node:37852) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (15.105459ms)\n✔ working windows count as active; idle hours around them collapse (13.229333ms)\n✔ overnight slots keep their hours active before the working window (6.026625ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (4.243042ms)\n✔ filtered-out slot types do not count as active (4.013375ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.474125ms)\n✔ idle runs shorter than two hours do not collapse (3.684666ms)\n✔ segments cover the timeline and honour expanded keys (0.184208ms)\n✔ weekCollapseBandKey is stable across weeks (0.068125ms)\n✔ scale maps minutes through collapsed bands (0.194166ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.054792ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.5625ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.796ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.03875ms)\n✔ cross-month week headings disclose the month of each date (0.050959ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.377334ms)\nℹ tests 1506\nℹ suites 0\nℹ pass 1506\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 13280.465792"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-08T11:57:31.248Z",
+      "commit": "316e35a1e1ab723abcc9428e70b7c80be5b2e6d8",
+      "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [192ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-08T11:59:05.141Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

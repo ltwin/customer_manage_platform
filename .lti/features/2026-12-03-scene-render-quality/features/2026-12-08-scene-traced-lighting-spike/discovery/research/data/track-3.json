@@ -1,0 +1,277 @@
+{
+  "track": "3",
+  "outName": "track-3",
+  "cold": false,
+  "forceWebGL": false,
+  "reversedZ": false,
+  "elapsedSec": 19.9,
+  "chromium": "145.0.7632.6",
+  "consoleErrors": [
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_520\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_520\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_495\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_495\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_520\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_520\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_495\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_495\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_520\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_520\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_495\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_495\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_520\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_520\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_520\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_483_495\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_483_495\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_483_495\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_772\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_772\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_747\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_747\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_772\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_772\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_747\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_747\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_772\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_772\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_747\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_747\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_772\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_772\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_772\"]])\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: Source [Texture \"depth\"] format (TextureFormat::Depth32Float) and destination [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)] format (TextureFormat::Depth24Plus) are not copy compatible.\n - While encoding [CommandEncoder \"copyTextureToTexture_735_747\"].CopyTextureToTexture([Texture \"depth\"], [Texture (unlabeled 512x341 px, TextureFormat::Depth24Plus)], [Extent3D width:512, height:341, depthOrArrayLayers:1]).\n - While finishing [CommandEncoder \"copyTextureToTexture_735_747\"].\n",
+    "THREE.WebGPURenderer: Uncaptured WebGPU GPUValidationError: [Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"] is invalid.\n - While calling [Queue].Submit([[Invalid CommandBuffer from CommandEncoder \"copyTextureToTexture_735_747\"]])\n"
+  ],
+  "output": {
+    "track": 3,
+    "results": {
+      "modeMatrix": {
+        "wb_lit_hard_surface_cubePCSS": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 120.01,
+          "meanB": 120.01,
+          "maeRgb255": 0,
+          "maxDiff255": 8.3,
+          "over5Pct": 0,
+          "over20Pct": 0,
+          "blackRatioB": 0.53,
+          "broken": false
+        },
+        "wb_lit_physical_noon_CSM_aerial": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 121.62,
+          "meanB": 121.53,
+          "maeRgb255": 0.09,
+          "maxDiff255": 2.7,
+          "over5Pct": 0,
+          "over20Pct": 0,
+          "blackRatioB": 0,
+          "broken": false
+        },
+        "wb_clay_cornell_GTAO": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 178.1,
+          "meanB": 178.1,
+          "maeRgb255": 0,
+          "maxDiff255": 0.7,
+          "over5Pct": 0,
+          "over20Pct": 0,
+          "blackRatioB": 0,
+          "broken": false
+        },
+        "wb_wire_cornell": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 93.35,
+          "meanB": 98.54,
+          "maeRgb255": 5.33,
+          "maxDiff255": 242.3,
+          "over5Pct": 3.01,
+          "over20Pct": 2.5,
+          "blackRatioB": 16.68,
+          "broken": false
+        },
+        "wb_line_cornell": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 251.49,
+          "meanB": 251.49,
+          "maeRgb255": 0,
+          "maxDiff255": 0,
+          "over5Pct": 0,
+          "over20Pct": 0,
+          "blackRatioB": 0.79,
+          "broken": false
+        },
+        "wb_ortho_clay_cornell": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 163.92,
+          "meanB": 163.26,
+          "maeRgb255": 0.66,
+          "maxDiff255": 1,
+          "over5Pct": 0,
+          "over20Pct": 0,
+          "blackRatioB": 0,
+          "broken": false
+        },
+        "gi_lit_cornell_SSGI_SSR_TRAA": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 115.63,
+          "meanB": 117.98,
+          "maeRgb255": 15.3,
+          "maxDiff255": 223.3,
+          "over5Pct": 45.38,
+          "over20Pct": 16.58,
+          "blackRatioB": 1.58,
+          "broken": true
+        },
+        "gi_lit_physical_noon_CSM_aerial": {
+          "backend": "webgpu",
+          "actualReversedZ": true,
+          "fwdErrors": [],
+          "revErrors": [],
+          "meanA": 113.98,
+          "meanB": 114.22,
+          "maeRgb255": 1.11,
+          "maxDiff255": 84,
+          "over5Pct": 2.55,
+          "over20Pct": 0.37,
+          "blackRatioB": 0,
+          "broken": false
+        }
+      },
+      "depthPrecisionAndHelpers": {
+        "forwardZ": {
+          "actualReversedZ": false,
+          "skyPixel": {
+            "rawDepth": 1,
+            "isSurface": 0
+          },
+          "isNearerOrEqualPass": true,
+          "distances": {
+            "2m": {
+              "rawDepth": 0.9750097,
+              "viewZ": -2,
+              "reconstructedY": 2,
+              "absErrMm": 0.002,
+              "isSurface": 1
+            },
+            "25m": {
+              "rawDepth": 0.99801,
+              "viewZ": -25.0005,
+              "reconstructedY": 24.9998,
+              "absErrMm": 0.174,
+              "isSurface": 1
+            },
+            "80m": {
+              "rawDepth": 0.999385,
+              "viewZ": -80.0057,
+              "reconstructedY": 79.999,
+              "absErrMm": 1.045,
+              "isSurface": 1
+            },
+            "250m": {
+              "rawDepth": 0.99981,
+              "viewZ": -250.1012,
+              "reconstructedY": 250.0354,
+              "absErrMm": 35.416,
+              "isSurface": 1
+            }
+          }
+        },
+        "reversedZ": {
+          "actualReversedZ": true,
+          "skyPixel": {
+            "rawDepth": 0,
+            "isSurface": 0
+          },
+          "isNearerOrEqualPass": true,
+          "distances": {
+            "2m": {
+              "rawDepth": 0.0249902,
+              "viewZ": -2,
+              "reconstructedY": 2,
+              "absErrMm": 0,
+              "isSurface": 1
+            },
+            "25m": {
+              "rawDepth": 0.00199,
+              "viewZ": -25,
+              "reconstructedY": 25,
+              "absErrMm": 0,
+              "isSurface": 1
+            },
+            "80m": {
+              "rawDepth": 0.000615,
+              "viewZ": -80,
+              "reconstructedY": 80,
+              "absErrMm": 0.008,
+              "isSurface": 1
+            },
+            "250m": {
+              "rawDepth": 0.00019,
+              "viewZ": -250,
+              "reconstructedY": 250,
+              "absErrMm": 0.015,
+              "isSurface": 1
+            }
+          }
+        }
+      },
+      "webgl2Support": {
+        "hasExtClipControlOnThisBrowser": true,
+        "threeWebGLReversedDepthActive": true,
+        "note": "Three r186 WebGLBackend silently falls back to reversedDepthBuffer=false if EXT_clip_control is unavailable."
+      },
+      "codebaseForwardDepthInventory": {
+        "localNodesToModify": [
+          "render/nodes/SSRTraceNode.js:972 (depth >= 1.0 discard)",
+          "render/nodes/SSGINode.js:636 (depth >= 1.0 discard)",
+          "render/nodes/GTAONode.js:454 (depth >= 1.0 discard)",
+          "render/nodes/TemporalReprojectNode.js:930 (depth >= 1.0 discard)",
+          "render/nodes/RecurrentDenoiseNode.js:907 (depth >= 1.0 branch)",
+          "render/realtimeGI.ts:225 (upsampleLowResBilateral 1 - centerDepth span)",
+          "world/atmosphere/aerial.ts:117 (d < 1 sky test)",
+          "render/volumes/lights.ts:43-50 (shadow2D s.z <= 1 & step(z, stored))",
+          "render/lightModel/shadowFilter.ts:202,229,241 (sunGeometry.linear & mapPCSS blocker comparison)"
+        ],
+        "upstreamThreeNodesRequiringNewForks": [
+          "three/addons/tsl/display/DenoiseNode.js:200 (hardcoded depth.greaterThanEqual(1.0) — breaks workbench GTAO & GI AO denoise!)",
+          "three/addons/tsl/display/SSSNode.js:379 (hardcoded depth.greaterThanEqual(1.0) — breaks contact shadows!)",
+          "three/addons/tsl/display/SSRNode.js (untraced SSR fallback — hardcoded depth.greaterThanEqual(1.0)!)"
+        ]
+      }
+    },
+    "images": {
+      "t3_wb_lit_hard_surface_cubePCSS_fwd": "data/images/t3_wb_lit_hard_surface_cubePCSS_fwd.png",
+      "t3_wb_lit_hard_surface_cubePCSS_rev": "data/images/t3_wb_lit_hard_surface_cubePCSS_rev.png",
+      "t3_wb_lit_physical_noon_CSM_aerial_fwd": "data/images/t3_wb_lit_physical_noon_CSM_aerial_fwd.png",
+      "t3_wb_lit_physical_noon_CSM_aerial_rev": "data/images/t3_wb_lit_physical_noon_CSM_aerial_rev.png",
+      "t3_wb_clay_cornell_GTAO_fwd": "data/images/t3_wb_clay_cornell_GTAO_fwd.png",
+      "t3_wb_clay_cornell_GTAO_rev": "data/images/t3_wb_clay_cornell_GTAO_rev.png",
+      "t3_wb_line_cornell_fwd": "data/images/t3_wb_line_cornell_fwd.png",
+      "t3_wb_line_cornell_rev": "data/images/t3_wb_line_cornell_rev.png",
+      "t3_gi_lit_cornell_SSGI_SSR_TRAA_fwd": "data/images/t3_gi_lit_cornell_SSGI_SSR_TRAA_fwd.png",
+      "t3_gi_lit_cornell_SSGI_SSR_TRAA_rev": "data/images/t3_gi_lit_cornell_SSGI_SSR_TRAA_rev.png",
+      "t3_gi_lit_physical_noon_CSM_aerial_fwd": "data/images/t3_gi_lit_physical_noon_CSM_aerial_fwd.png",
+      "t3_gi_lit_physical_noon_CSM_aerial_rev": "data/images/t3_gi_lit_physical_noon_CSM_aerial_rev.png"
+    }
+  }
+}
