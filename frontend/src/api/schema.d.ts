@@ -182,6 +182,159 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/image-tiles/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查找可复用分块 */
+        post: operations["lookupCreativeImageTiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 预留分块空间并授权直传 */
+        post: operations["createCreativeImageTileUploads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/uploads/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 验证并结算不可变分块 */
+        post: operations["completeCreativeImageTileUploads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/read-tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 签发短效分块读票据 */
+        post: operations["issueCreativeImageTileTickets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-tiles/{tile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取分块字节 */
+        get: operations["getCreativeImageTile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-manifests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建或复用不可变清单 */
+        post: operations["createCreativeImageManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-manifests/batch-get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 读取清单与行优先槽位 */
+        post: operations["readCreativeImageManifests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布单调递增的预览 */
+        post: operations["setCreativeImagePreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 落位或写回导出图 */
+        post: operations["exportCreativeImageDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/scene-jobs/claim": {
         parameters: {
             query?: never;
@@ -4108,6 +4261,8 @@ export interface components {
             document_summary?: components["schemas"]["CreativeDocumentSummary"] | null;
             /** @description 只出现在文档节点上；文档在回收站时为 true，摘要照常返回。 */
             document_trashed?: boolean;
+            /** @enum {string} */
+            based_on_source_type?: "scene" | "layered_image";
             /**
              * @description 只读，只出现在场景导出图节点上，且节点当前内容仍是导出时那张图。stale 表示来源场景之后有与这张图相关的修改， 前端显示「场景已更新」；unavailable 表示来源场景不存在、在回收站或不可展示。
              * @enum {string}
@@ -7508,7 +7663,7 @@ export interface components {
              * @description 文档节点类型（core.scene、internal.document）新建时须可新建，放回时须等于文档类型注册的节点类型。
              * @enum {string}
              */
-            type_key: "core.text" | "core.link" | "core.image" | "core.video" | "core.audio" | "core.character" | "core.group" | "core.scene" | "internal.document";
+            type_key: "core.text" | "core.link" | "core.image" | "core.video" | "core.audio" | "core.character" | "core.group" | "core.scene" | "core.layered_image" | "internal.document";
             title?: string;
             x: number;
             y: number;
@@ -7818,7 +7973,241 @@ export interface components {
             execution_id: string;
         };
         /** @description 按 type_key 判别；各文档类型在自己的契约里加分支。 */
-        CreativeDocument: components["schemas"]["CreativeInternalDocument"] | components["schemas"]["CreativeSceneDocument"];
+        CreativeDocument: components["schemas"]["CreativeImageDocument"] | components["schemas"]["CreativeInternalDocument"] | components["schemas"]["CreativeSceneDocument"];
+        CreativeImageBounds: {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+        };
+        CreativeImageCanvas: {
+            width: number;
+            height: number;
+            ppi: number;
+            /** @enum {string} */
+            color_space: "srgb8";
+        };
+        CreativeImageOrigin: {
+            canvas_id: string;
+            node_id: string;
+            initial_content_revision_id: string;
+        };
+        CreativeImageMask: {
+            manifest_root_id?: string;
+            enabled: boolean;
+            density: number;
+            feather: number;
+            /** @enum {string} */
+            default_fill: "white" | "black";
+        };
+        CreativeImageLayer: {
+            id: string;
+            /** @enum {string} */
+            kind: "pixel" | "group";
+            name: string;
+            parent_id: string | null;
+            order: number;
+            visible: boolean;
+            /** @enum {string} */
+            color_tag: "none" | "red" | "orange" | "yellow" | "green" | "blue" | "gray";
+            blend_mode: string;
+            opacity: number;
+            fill_opacity: number;
+            locked_position: boolean;
+            locked_all: boolean;
+            offset_x: number;
+            offset_y: number;
+            pixel_bounds: components["schemas"]["CreativeImageBounds"];
+            manifest_root_id?: string;
+            mask?: components["schemas"]["CreativeImageMask"];
+        };
+        CreativeImageState: {
+            /** @enum {integer} */
+            schema_version: 1;
+            canvas: components["schemas"]["CreativeImageCanvas"];
+            source_origin?: components["schemas"]["CreativeImageOrigin"];
+            layers: components["schemas"]["CreativeImageLayer"][];
+        };
+        CreativeImageDocument: {
+            id: string;
+            title: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type_key: "layered_image";
+            content_revision_id: string;
+            revision: components["schemas"]["CreativeRevision"];
+            unit_revs: components["schemas"]["CreativeDocumentUnitRevisions"];
+            /** Format: date-time */
+            trashed_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            image: components["schemas"]["CreativeImageState"];
+        };
+        CreativeImagePreviewTarget: {
+            document_id: string;
+            rendered_revision: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImageExportTarget: {
+            document_id: string;
+            rendered_revision: components["schemas"]["CreativeRevision"];
+            canvas_id: string;
+            document_node_id: string;
+            output_width: number;
+            output_height: number;
+            /** @enum {string} */
+            expected_mime: "image/png" | "image/jpeg" | "image/webp";
+        };
+        CreativeImageTileDescriptor: {
+            tile_hash: string;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            width: number;
+            height: number;
+        };
+        CreativeImageTileUploadItem: {
+            tile_hash: string;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            width: number;
+            height: number;
+            declared_size: number;
+        };
+        CreativeImageLookupRequest: {
+            document_id: string;
+            items: components["schemas"]["CreativeImageTileDescriptor"][];
+        };
+        CreativeImageTileResult: {
+            /** @enum {string} */
+            status: "ready" | "missing" | "verifying" | "uploading";
+            tile_id?: string;
+            upload_id?: string;
+            part?: components["schemas"]["CreativeUploadPartAuthorization"];
+        };
+        CreativeImageTileResults: {
+            items: components["schemas"]["CreativeImageTileResult"][];
+        };
+        CreativeImageUploadPayload: {
+            document_id: string;
+            items: components["schemas"]["CreativeImageTileUploadItem"][];
+        };
+        CreativeImageUploadRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageUploadPayload"];
+        };
+        CreativeImageCompletePayload: {
+            upload_ids: string[];
+        };
+        CreativeImageCompleteRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageCompletePayload"];
+        };
+        CreativeImageTicketsRequest: {
+            tile_ids: string[];
+        };
+        CreativeImageTicket: {
+            tile_id: string;
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        CreativeImageTickets: {
+            items: components["schemas"]["CreativeImageTicket"][];
+        };
+        CreativeImageCoordinate: {
+            tx: number;
+            ty: number;
+        };
+        CreativeImageSlot: {
+            tx: number;
+            ty: number;
+            tile_id: string;
+        };
+        CreativeImageManifestRequest: {
+            /** @enum {integer} */
+            tile_edge?: 256 | 512;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            bounds: components["schemas"]["CreativeImageBounds"];
+            document_id: string;
+            base_manifest_id?: string;
+            put?: components["schemas"]["CreativeImageSlot"][];
+            remove?: components["schemas"]["CreativeImageCoordinate"][];
+        };
+        CreativeImageManifestRoot: {
+            manifest_id: string;
+        };
+        CreativeImageManifest: {
+            /** @enum {integer} */
+            tile_edge: 256 | 512;
+            /** @enum {string} */
+            pixel_format: "rgba8" | "r8";
+            bounds: components["schemas"]["CreativeImageBounds"];
+            tiles: components["schemas"]["CreativeImageSlot"][];
+        };
+        CreativeImageManifestBatchRequest: {
+            manifest_ids: string[];
+        };
+        CreativeImageManifests: {
+            manifests: {
+                [key: string]: components["schemas"]["CreativeImageManifest"];
+            };
+        };
+        CreativeImagePreviewPayload: {
+            upload_id: string;
+            rendered_revision: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImagePreviewRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImagePreviewPayload"];
+        };
+        CreativeImagePreviewResult: {
+            applied: boolean;
+            current_rendered_revision: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImageExportPayload: {
+            canvas_id: string;
+            document_node_id: string;
+            document_revision: components["schemas"]["CreativeRevision"];
+            upload_id: string;
+            /** @enum {string} */
+            mode: "new_node" | "writeback_source";
+            output_width: number;
+            output_height: number;
+            /** @enum {string} */
+            format: "png" | "jpeg" | "webp";
+            quality?: number;
+            matte_color?: string;
+            title?: string;
+            source_node_id?: string;
+            expected_source_content_revision_id?: string;
+            expected_data_revision?: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImageExportRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageExportPayload"];
+        };
+        CreativeImageExportResult: {
+            node_id: string;
+            change_id: string;
+            content_revision_id: string;
+            data_revision: components["schemas"]["CreativeRevision"];
+        };
         CreativeInternalDocument: {
             id: string;
             title: string;
@@ -8865,6 +9254,11 @@ export interface components {
             schema_version: 1;
             formats: components["schemas"]["CreativeMediaFormat"][];
             /** Format: int64 */
+            image_export_max_bytes: number;
+            max_image_edge: number;
+            /** Format: int64 */
+            max_image_pixels: number;
+            /** Format: int64 */
             image_max_bytes: number;
             /** Format: int64 */
             av_max_bytes: number;
@@ -8892,6 +9286,8 @@ export interface components {
             kind: "asset" | "node" | "staged";
             asset?: components["schemas"]["CreativeUploadAssetTarget"];
             node?: components["schemas"]["CreativeUploadNodeTarget"];
+            image_preview?: components["schemas"]["CreativeImagePreviewTarget"];
+            image_export?: components["schemas"]["CreativeImageExportTarget"];
             /** @description 限 image 的 staged 目标。原图单张最多 320 MiB，仅可通过指定场景的导出操作放上画布 */
             scene_export?: {
                 canvas_id: string;
@@ -9760,6 +10156,315 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreativeNodeVersionPage"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lookupCreativeImageTiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTileResults"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageTileUploads: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTileResults"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    completeCreativeImageTileUploads: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageCompleteRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTileResults"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    issueCreativeImageTileTickets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageTicketsRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageTickets"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeImageTile: {
+        parameters: {
+            query: {
+                ticket: string;
+            };
+            header?: never;
+            path: {
+                tile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageManifestRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageManifestRoot"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    readCreativeImageManifests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageManifestBatchRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageManifests"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    setCreativeImagePreview: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImagePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImagePreviewResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    exportCreativeImageDocument: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageExportRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageExportResult"];
                 };
             };
             /** @description 请求失败 */

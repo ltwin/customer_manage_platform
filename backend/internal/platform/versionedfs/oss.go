@@ -16,6 +16,7 @@ import (
 
 // OSSAPI is the SDK surface the adapter depends on; tests inject a fake.
 type OSSAPI interface {
+	ListMultipartUploads(context.Context, *oss.ListMultipartUploadsRequest, ...func(*oss.Options)) (*oss.ListMultipartUploadsResult, error)
 	InitiateMultipartUpload(context.Context, *oss.InitiateMultipartUploadRequest, ...func(*oss.Options)) (*oss.InitiateMultipartUploadResult, error)
 	ListParts(context.Context, *oss.ListPartsRequest, ...func(*oss.Options)) (*oss.ListPartsResult, error)
 	CompleteMultipartUpload(context.Context, *oss.CompleteMultipartUploadRequest, ...func(*oss.Options)) (*oss.CompleteMultipartUploadResult, error)
@@ -253,4 +254,31 @@ func classify(err error) error {
 		return fmt.Errorf("oss %s (http %d, request %s): %s", serviceErr.Code, serviceErr.StatusCode, serviceErr.RequestID, strings.SplitN(serviceErr.Message, "\n", 2)[0])
 	}
 	return err
+}
+
+func (s *OSS) AbortMultipartAtKey(ctx context.Context, key string) error {
+	if err := validKey(key); err != nil {
+		return err
+	}
+	req := oss.ListMultipartUploadsRequest{Bucket: oss.Ptr(s.bucket), Prefix: oss.Ptr(key)}
+	for {
+		page, err := s.api.ListMultipartUploads(ctx, &req)
+		if err != nil {
+			return classify(err)
+		}
+		for _, u := range page.Uploads {
+			if deref(u.Key) == key && deref(u.UploadId) != "" {
+				if err := s.AbortMultipart(ctx, key, *u.UploadId); err != nil {
+					return err
+				}
+			}
+		}
+		if !page.IsTruncated {
+			return nil
+		}
+		if deref(req.KeyMarker) == deref(page.NextKeyMarker) && deref(req.UploadIdMarker) == deref(page.NextUploadIdMarker) {
+			return ErrUnknownResult
+		}
+		req.KeyMarker, req.UploadIdMarker = page.NextKeyMarker, page.NextUploadIdMarker
+	}
 }

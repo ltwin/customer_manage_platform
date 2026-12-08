@@ -6,10 +6,12 @@ package creativestaging
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path"
 	"strings"
 
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
@@ -36,15 +38,47 @@ type SceneExportTarget struct {
 	SceneNodeID string `json:"scene_node_id"`
 }
 
+// ImageExportTarget binds a rendered upload to its document version and output.
+type ImageExportTarget struct {
+	CanvasID         string               `json:"canvas_id"`
+	DocumentID       string               `json:"document_id"`
+	DocumentNodeID   string               `json:"document_node_id"`
+	RenderedRevision creativeops.Revision `json:"rendered_revision"`
+	OutputWidth      int                  `json:"output_width"`
+	OutputHeight     int                  `json:"output_height"`
+	ExpectedMime     string               `json:"expected_mime"`
+}
+
+type ImagePreviewTarget struct {
+	DocumentID       string               `json:"document_id"`
+	RenderedRevision creativeops.Revision `json:"rendered_revision"`
+}
+
+const unscoped = "NOT (target_snapshot ?| ARRAY['scene_export','image_export','image_preview'])"
+
+func LockImageExport(ctx context.Context, tx store.TxAccountScope, uploadID string, target ImageExportTarget) (Staged, error) {
+	return lockImage(ctx, tx, uploadID, "image_export", target)
+}
+func LockImagePreview(ctx context.Context, tx store.TxAccountScope, uploadID string, target ImagePreviewTarget) (Staged, error) {
+	return lockImage(ctx, tx, uploadID, "image_preview", target)
+}
+func lockImage(ctx context.Context, tx store.TxAccountScope, id, scope string, target any) (Staged, error) {
+	raw, err := json.Marshal(map[string]any{"kind": "staged", scope: target})
+	if err != nil {
+		return Staged{}, err
+	}
+	return lock(ctx, tx, "declared_kind='image' AND target_snapshot=$4::jsonb", id, Reason, raw)
+}
+
 // Lock takes the staged row of an upload for update. Only a pending,
 // unexpired staged row without a scene export target qualifies.
 func Lock(ctx context.Context, tx store.TxAccountScope, uploadID string) (Staged, error) {
-	return lock(ctx, tx, "target_snapshot->'scene_export' IS NULL", uploadID, Reason)
+	return lock(ctx, tx, unscoped, uploadID, Reason)
 }
 
 // LockSceneExport also accepts unscoped uploads from older scene clients.
 func LockSceneExport(ctx context.Context, tx store.TxAccountScope, uploadID string, target SceneExportTarget) (Staged, error) {
-	return lock(ctx, tx, "COALESCE(target_snapshot->'scene_export' = jsonb_build_object('canvas_id',$4::text,'scene_node_id',$5::text), true)", uploadID, Reason, target.CanvasID, target.SceneNodeID)
+	return lock(ctx, tx, "("+unscoped+" OR target_snapshot = jsonb_build_object('kind','staged','scene_export',jsonb_build_object('canvas_id',$4::text,'scene_node_id',$5::text)))", uploadID, Reason, target.CanvasID, target.SceneNodeID)
 }
 
 func lock(ctx context.Context, tx store.TxAccountScope, targetFilter string, args ...any) (Staged, error) {

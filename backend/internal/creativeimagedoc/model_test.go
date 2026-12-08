@@ -1,0 +1,102 @@
+package creativeimagedoc
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+)
+
+func exampleLayer(n int) Layer {
+	return Layer{ID: fmt.Sprintf("lyr_%021d", n), Kind: "pixel", Name: "Layer", Order: n, Color: "none", Blend: "normal", Opacity: 1, Fill: 1, Visible: true}
+}
+func testState() DocumentState {
+	return DocumentState{Version: 1, Canvas: Canvas{Width: 8192, Height: 8192, PPI: 72, ColorSpace: "srgb8"}, Layers: []Layer{exampleLayer(0)}}
+}
+func TestLayerModelLimits(t *testing.T) {
+	if len(blends) != 27 || len(colors) != 7 {
+		t.Fatal("enumerations")
+	}
+	for _, blend := range blends {
+		d := testState()
+		d.Layers[0].Blend = blend
+		if err := d.validate(); err != nil {
+			t.Fatalf("%s: %v", blend, err)
+		}
+	}
+	for name, modify := range map[string]func(*DocumentState){
+		"cycle":               func(d *DocumentState) { l := &d.Layers[0]; l.Kind = "group"; l.Parent = &l.ID },
+		"dangling parent":     func(d *DocumentState) { id := exampleLayer(1).ID; d.Layers[0].Parent = &id },
+		"sibling order":       func(d *DocumentState) { l := exampleLayer(1); l.Order = 0; d.Layers = append(d.Layers, l) },
+		"pixel pass through":  func(d *DocumentState) { d.Layers[0].Blend = "pass_through" },
+		"oversize canvas":     func(d *DocumentState) { d.Canvas.Width = 20000 },
+		"bounds without root": func(d *DocumentState) { d.Layers[0].Bounds.Width = 1 },
+		"fill":                func(d *DocumentState) { d.Layers[0].Fill = 1.1 },
+		"mask feather":        func(d *DocumentState) { d.Layers[0].Mask = &LayerMask{Default: "white", Feather: 251} },
+		"offset":              func(d *DocumentState) { d.Layers[0].X = -100001 },
+		"color":               func(d *DocumentState) { d.Layers[0].Color = "#000" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := testState()
+			modify(&d)
+			if !errors.Is(d.validate(), creativeops.ErrValidation) {
+				t.Fatal("invalid state accepted")
+			}
+		})
+	}
+	d := testState()
+	d.Layers = make([]Layer, 513)
+	if !errors.Is(d.validate(), creativedocument.ErrSizeLimit) {
+		t.Fatal("layer limit bypassed")
+	}
+}
+
+func TestLayerOperationsAndRetainedCrop(t *testing.T) {
+	d := testState()
+	id := d.Layers[0].ID
+	d.Layers[0].X = -3
+	type obj = map[string]any
+	apply := func(op obj) {
+		t.Helper()
+		raw, err := json.Marshal(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.applyOne(raw); err != nil {
+			t.Fatal(op["op"], err)
+		}
+		if err := d.validate(); err != nil {
+			t.Fatal(op["op"], err)
+		}
+	}
+	group := exampleLayer(1)
+	group.Kind = "group"
+	group.Blend = "pass_through"
+	apply(obj{"op": "add_layers", "layers": []Layer{group}})
+	apply(obj{"op": "update_layers", "layers": []obj{{"id": id, "name": "filtered", "color_tag": "gray", "fill_opacity": 0.5}}})
+	apply(obj{"op": "reparent_layers", "layers": []obj{{"id": id, "parent_id": group.ID, "order": 0}}})
+	duplicate := exampleLayer(2).ID
+	apply(obj{"op": "duplicate_layers", "layers": []obj{{"id": duplicate, "source_id": id, "parent_id": group.ID, "order": 1}}})
+	root := "m2_" + strings.Repeat("1", 64)
+	apply(obj{"op": "set_layer_pixels", "id": id, "manifest_root_id": root, "pixel_bounds": Bounds{Width: 8192, Height: 8192}})
+	apply(obj{"op": "set_layer_mask", "id": id, "mask": LayerMask{Default: "black", Enabled: true, Density: 0.5, Feather: 2}})
+	apply(obj{"op": "resize_canvas", "canvas": Canvas{512, 512, 72, "srgb8"}})
+	l, _ := d.find(id)
+	if l.Root != root || l.X != -3 || l.Bounds.Width != 8192 {
+		t.Fatal("non-destructive crop discarded pixels")
+	}
+	apply(obj{"op": "resize_canvas", "canvas": Canvas{8192, 8192, 72, "srgb8"}})
+	cropped := "m2_" + strings.Repeat("2", 64)
+	apply(obj{"op": "set_layer_pixels", "id": id, "manifest_root_id": cropped, "pixel_bounds": Bounds{Width: 512, Height: 512}})
+	apply(obj{"op": "resize_canvas", "canvas": Canvas{512, 512, 72, "srgb8"}})
+	merged := exampleLayer(3)
+	apply(obj{"op": "merge_layers", "ids": []string{id, duplicate}, "layer": merged})
+	apply(obj{"op": "remove_layers", "ids": []string{group.ID}})
+	if len(d.Layers) != 1 || d.Layers[0].ID != merged.ID {
+		t.Fatal(d.Layers)
+	}
+}

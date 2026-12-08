@@ -53,6 +53,7 @@ func registerCreativeMediaBytes(r *gin.RouterGroup, h *handlers) {
 	w := ServerInterfaceWrapper{Handler: h, ErrorHandler: func(c *gin.Context, _ error, status int) {
 		abortError(c, status, CodeValidationFailed, "请求参数不合法")
 	}}
+	r.GET("/creative/image-tiles/:tile_id", w.GetCreativeImageTile)
 	r.PUT("/creative/media-parts", w.PutCreativeMediaPart)
 	r.GET("/creative/media/:revision_id/:role", w.GetCreativeMedia)
 	r.HEAD("/creative/media/:revision_id/:role", w.GetCreativeMedia)

@@ -2,6 +2,7 @@ package creativemedia
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
@@ -31,10 +32,37 @@ type NodeTarget struct {
 
 // Target is a strict union; exactly one branch must be present.
 type Target struct {
-	Kind        string                             `json:"kind"`
-	Asset       *AssetTarget                       `json:"asset,omitempty"`
-	Node        *NodeTarget                        `json:"node,omitempty"`
-	SceneExport *creativestaging.SceneExportTarget `json:"scene_export,omitempty"`
+	ImageExport  *creativestaging.ImageExportTarget  `json:"image_export,omitempty"`
+	ImagePreview *creativestaging.ImagePreviewTarget `json:"image_preview,omitempty"`
+	Kind         string                              `json:"kind"`
+	Asset        *AssetTarget                        `json:"asset,omitempty"`
+	Node         *NodeTarget                         `json:"node,omitempty"`
+	SceneExport  *creativestaging.SceneExportTarget  `json:"scene_export,omitempty"`
+}
+
+func (t *Target) UnmarshalJSON(raw []byte) error {
+	type targetFields Target
+	var parsed targetFields
+	if err := creativeops.Decode(raw, &parsed); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for k, v := range fields {
+		switch strings.ToLower(k) {
+		case "scene_export", "image_export", "image_preview":
+			if string(v) == "null" {
+				return creativeops.ErrValidation
+			}
+		}
+	}
+	*t = Target(parsed)
+	return nil
+}
+func (t Target) scoped() bool {
+	return t.SceneExport != nil || t.ImageExport != nil || t.ImagePreview != nil
 }
 
 type CreateUploadInput struct {
@@ -126,12 +154,15 @@ type CandidatePage struct {
 	Items []Candidate `json:"items"`
 }
 type Capabilities struct {
-	SchemaVersion int      `json:"schema_version"`
-	Formats       []Format `json:"formats"`
-	ImageMaxBytes int64    `json:"image_max_bytes"`
-	AVMaxBytes    int64    `json:"av_max_bytes"`
-	PartSize      int64    `json:"part_size"`
-	BatchLimit    int      `json:"batch_limit"`
+	ImageExportMaxBytes int64    `json:"image_export_max_bytes"`
+	MaxImageEdge        int      `json:"max_image_edge"`
+	MaxImagePixels      int64    `json:"max_image_pixels"`
+	SchemaVersion       int      `json:"schema_version"`
+	Formats             []Format `json:"formats"`
+	ImageMaxBytes       int64    `json:"image_max_bytes"`
+	AVMaxBytes          int64    `json:"av_max_bytes"`
+	PartSize            int64    `json:"part_size"`
+	BatchLimit          int      `json:"batch_limit"`
 }
 type TicketInput struct {
 	ContentRevisionID string `json:"content_revision_id"`

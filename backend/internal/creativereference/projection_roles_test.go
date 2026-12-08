@@ -20,11 +20,14 @@ const (
 )
 
 var referenceColumns = map[string]columnRole{
-	"creative_assets.content_revision_id":                    revisionHolder,
-	"creative_change_content_refs.content_revision_id":       revisionHolder,
-	"creative_checkpoint_content_refs.content_revision_id":   revisionHolder,
-	"creative_context_item_content_refs.content_revision_id": revisionHolder,
-	"creative_documents.content_revision_id":                 revisionHolder,
+	"creative_image_document_previews.preview_content_revision_id": revisionHolder,
+	"creative_image_tiles.blob_id":                                 blobHolder,
+	"creative_image_tile_uploads.blob_id":                          blobHolder,
+	"creative_assets.content_revision_id":                          revisionHolder,
+	"creative_change_content_refs.content_revision_id":             revisionHolder,
+	"creative_checkpoint_content_refs.content_revision_id":         revisionHolder,
+	"creative_context_item_content_refs.content_revision_id":       revisionHolder,
+	"creative_documents.content_revision_id":                       revisionHolder,
 	// Every document revision keeps its snapshot and what it referenced, so
 	// restoring an old version still finds its images (until the document is purged).
 	"creative_document_revisions.content_revision_id":      revisionHolder,

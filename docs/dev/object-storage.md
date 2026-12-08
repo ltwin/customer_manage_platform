@@ -77,7 +77,7 @@ bucket CORS（控制台「数据安全 → 跨域设置」，浏览器直接 PUT
 
 运行配置：`AVATAR_STORAGE_DRIVER` 统一决定驱动；local 下 `CREATIVE_MEDIA_LOCAL_ROOT` 存放 `creative-v2/{account}/staging/{upload}/sessions|versions` 与 `blobs/{blob}/versions/{sha256}`，分片经 API `PUT /creative/media-parts?token=` 写入，token 由服务器 HMAC 签发并绑定 key/会话/分片号/有效期。`CREATIVE_FFPROBE` 指向 ffprobe（音视频探测，不转码；server 与 creative-worker 镜像都装了固定版本的 ffmpeg，API 按它是否存在开放音视频格式）；`CREATIVE_MEDIA_QUOTA_BYTES` 是每账号额度。API 与 `creative-worker` 两个进程都从 `AUTH_TOKEN_SECRET` 派生同一票据密钥；worker 必须在业务迁移 0041 与 River 迁移之后启动，API 只入队不执行上传阶段。
 
-新对象限于 `creative-v2/{account_id}/staging/{upload_id}/original` 和 `creative-v2/{account_id}/blobs/{blob_id}/{rendition}`（rendition 为 original/display）；OSS 以对象版本号固定内容，local 在该 key 下再以 `versions/{sha256}` 存放固定版本。旧先导使用 `creative/{account_id}/assets/…`，它不属于新版孤立对象扫描范围。新 GC 只接受已校验的新前缀与账号，先核对 DB 保留根，再操作精确 key/version；旧文件由原生命周期或显式迁移接管规则负责。
+普通媒体暂存于 `creative-v2/{account_id}/staging/{upload_id}/original`，图像文档分块暂存于 `creative-v2/{account_id}/staging/tile-{upload_id}/payload`。分块过期清扫按完整 staging key 列举并终止未登记的 multipart 会话，避免初始化后进程中断遗留分片。正式对象使用 `creative-v2/{account_id}/blobs/{blob_id}/{rendition}`（rendition 为 original/display）；OSS 以对象版本号固定内容，local 在该 key 下再以 `versions/{sha256}` 存放固定版本。旧先导使用 `creative/{account_id}/assets/…`，它不属于新版孤立对象扫描范围。新 GC 只接受已校验的新前缀与账号，先核对 DB 保留根，再操作精确 key/version；旧文件由原生命周期或显式迁移接管规则负责。
 
 上传采用服务端签发的短期分片 PUT URL；签名绑定准确对象、uploadId、partNumber 和所需请求头，客户端不能选择任意 key，也不获得 STS/长期凭证。完成、列分片和终止由已鉴权 API 发起；完成前服务端核实分片数量/实际大小，发布前仍做全文件校验，不能把签名或 ETag 当真实内容证明。签名过期后必须重新校验账号/会话再续签，取消会话后禁止续签并终止分片；已签 URL 不保证瞬时失效，永远只能写 staging，不能发布正式内容。实现依据：[OSS Go v2 预签名支持](https://github.com/aliyun/alibabacloud-oss-go-sdk-v2/blob/master/DEVGUIDE.md)、[UploadPart](https://www.alibabacloud.com/help/en/oss/developer-reference/uploadpart)。
 

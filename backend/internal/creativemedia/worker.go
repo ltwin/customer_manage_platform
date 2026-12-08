@@ -235,6 +235,13 @@ func (s *Service) workComplete(ctx context.Context, scope store.AccountScope, jo
 			}
 			total += p.Size
 		}
+		var target Target
+		if err := json.Unmarshal(u.Target, &target); err != nil {
+			return s.fail(ctx, scope, u, "complete_failed", err)
+		}
+		if total > s.uploadMaxBytes(u.Kind, target) {
+			return s.fail(ctx, scope, u, "size_limit", ErrSizeLimit)
+		}
 		if len(parts) != s.partCount(u.Size) || total != u.Size {
 			return s.fail(ctx, scope, u, "parts_incomplete", fmt.Errorf("%d parts / %d bytes", len(parts), total))
 		}

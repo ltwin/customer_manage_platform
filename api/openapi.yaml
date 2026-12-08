@@ -589,6 +589,276 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/lookup:
+    post:
+      tags:
+      - creative-foundation
+      operationId: lookupCreativeImageTiles
+      summary: 查找可复用分块
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageLookupRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTileResults'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/uploads:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageTileUploads
+      summary: 预留分块空间并授权直传
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageUploadRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTileResults'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/uploads/complete:
+    post:
+      tags:
+      - creative-foundation
+      operationId: completeCreativeImageTileUploads
+      summary: 验证并结算不可变分块
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageCompleteRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTileResults'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/read-tickets:
+    post:
+      tags:
+      - creative-foundation
+      operationId: issueCreativeImageTileTickets
+      summary: 签发短效分块读票据
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageTicketsRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageTickets'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-tiles/{tile_id}:
+    get:
+      tags:
+      - creative-foundation
+      operationId: getCreativeImageTile
+      summary: 读取分块字节
+      security: []
+      parameters:
+      - in: path
+        name: tile_id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: ticket
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-manifests:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageManifest
+      summary: 创建或复用不可变清单
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageManifestRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageManifestRoot'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/image-manifests/batch-get:
+    post:
+      tags:
+      - creative-foundation
+      operationId: readCreativeImageManifests
+      summary: 读取清单与行优先槽位
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageManifestBatchRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageManifests'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-preview:
+    post:
+      tags:
+      - creative-foundation
+      operationId: setCreativeImagePreview
+      summary: 发布单调递增的预览
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImagePreviewRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImagePreviewResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-exports:
+    post:
+      tags:
+      - creative-foundation
+      operationId: exportCreativeImageDocument
+      summary: 落位或写回导出图
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageExportRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageExportResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /creative/scene-jobs/claim:
     post:
       tags: [creative-foundation]
@@ -9188,6 +9458,7 @@ components:
         document_trashed:
           type: boolean
           description: 只出现在文档节点上；文档在回收站时为 true，摘要照常返回。
+        based_on_source_type: {type: string, enum: [scene, layered_image]}
         based_on_state:
           type: string
           enum: [current, stale, unavailable]
@@ -15116,6 +15387,7 @@ components:
           - core.character
           - core.group
           - core.scene
+          - core.layered_image
           - internal.document
           description: 文档节点类型（core.scene、internal.document）新建时须可新建，放回时须等于文档类型注册的节点类型。
         title:
@@ -15966,13 +16238,698 @@ components:
     CreativeDocument:
       description: 按 type_key 判别；各文档类型在自己的契约里加分支。
       oneOf:
+      - $ref: '#/components/schemas/CreativeImageDocument'
       - $ref: '#/components/schemas/CreativeInternalDocument'
       - $ref: '#/components/schemas/CreativeSceneDocument'
       discriminator:
         propertyName: type_key
         mapping:
+          layered_image: '#/components/schemas/CreativeImageDocument'
           internal.document: '#/components/schemas/CreativeInternalDocument'
           scene: '#/components/schemas/CreativeSceneDocument'
+    CreativeImageBounds:
+      type: object
+      additionalProperties: false
+      required:
+      - x
+      - y
+      - width
+      - height
+      properties:
+        x:
+          type: integer
+        y:
+          type: integer
+        width:
+          type: integer
+        height:
+          type: integer
+    CreativeImageCanvas:
+      type: object
+      additionalProperties: false
+      required:
+      - width
+      - height
+      - ppi
+      - color_space
+      properties:
+        width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        ppi:
+          type: integer
+          minimum: 1
+          maximum: 2400
+        color_space:
+          type: string
+          enum:
+          - srgb8
+    CreativeImageOrigin:
+      type: object
+      additionalProperties: false
+      required:
+      - canvas_id
+      - node_id
+      - initial_content_revision_id
+      properties:
+        canvas_id:
+          type: string
+        node_id:
+          type: string
+        initial_content_revision_id:
+          type: string
+    CreativeImageMask:
+      type: object
+      additionalProperties: false
+      required:
+      - enabled
+      - density
+      - feather
+      - default_fill
+      properties:
+        manifest_root_id:
+          type: string
+        enabled:
+          type: boolean
+        density:
+          type: number
+        feather:
+          type: number
+        default_fill:
+          type: string
+          enum:
+          - white
+          - black
+    CreativeImageLayer:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - kind
+      - name
+      - parent_id
+      - order
+      - visible
+      - color_tag
+      - blend_mode
+      - opacity
+      - fill_opacity
+      - locked_position
+      - locked_all
+      - offset_x
+      - offset_y
+      - pixel_bounds
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+          - pixel
+          - group
+        name:
+          type: string
+        parent_id:
+          type: string
+          nullable: true
+        order:
+          type: integer
+        visible:
+          type: boolean
+        color_tag:
+          type: string
+          enum:
+          - none
+          - red
+          - orange
+          - yellow
+          - green
+          - blue
+          - gray
+        blend_mode:
+          type: string
+        opacity:
+          type: number
+        fill_opacity:
+          type: number
+        locked_position:
+          type: boolean
+        locked_all:
+          type: boolean
+        offset_x:
+          type: integer
+        offset_y:
+          type: integer
+        pixel_bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        manifest_root_id:
+          type: string
+        mask:
+          $ref: '#/components/schemas/CreativeImageMask'
+    CreativeImageState:
+      type: object
+      additionalProperties: false
+      required:
+      - schema_version
+      - canvas
+      - layers
+      properties:
+        schema_version:
+          type: integer
+          enum:
+          - 1
+        canvas:
+          $ref: '#/components/schemas/CreativeImageCanvas'
+        source_origin:
+          $ref: '#/components/schemas/CreativeImageOrigin'
+        layers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageLayer'
+          maxItems: 512
+    CreativeImageDocument:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - type_key
+      - content_revision_id
+      - revision
+      - unit_revs
+      - trashed_at
+      - created_at
+      - updated_at
+      - image
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        type_key:
+          type: string
+          enum:
+          - layered_image
+        content_revision_id:
+          type: string
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        unit_revs:
+          $ref: '#/components/schemas/CreativeDocumentUnitRevisions'
+        trashed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        image:
+          $ref: '#/components/schemas/CreativeImageState'
+    CreativeImagePreviewTarget:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - rendered_revision
+      properties:
+        document_id:
+          type: string
+        rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImageExportTarget:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - rendered_revision
+      - canvas_id
+      - document_node_id
+      - output_width
+      - output_height
+      - expected_mime
+      properties:
+        document_id:
+          type: string
+        rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        canvas_id:
+          type: string
+        document_node_id:
+          type: string
+        output_width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        output_height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        expected_mime:
+          type: string
+          enum:
+          - image/png
+          - image/jpeg
+          - image/webp
+    CreativeImageTileDescriptor:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_hash
+      - pixel_format
+      - width
+      - height
+      properties:
+        tile_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        width:
+          type: integer
+          minimum: 1
+          maximum: 512
+        height:
+          type: integer
+          minimum: 1
+          maximum: 512
+    CreativeImageTileUploadItem:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_hash
+      - pixel_format
+      - width
+      - height
+      - declared_size
+      properties:
+        tile_hash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        width:
+          type: integer
+          minimum: 1
+          maximum: 512
+        height:
+          type: integer
+          minimum: 1
+          maximum: 512
+        declared_size:
+          type: integer
+          minimum: 25
+          maximum: 2097152
+    CreativeImageLookupRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - items
+      properties:
+        document_id:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTileDescriptor'
+          maxItems: 256
+    CreativeImageTileResult:
+      type: object
+      additionalProperties: false
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - ready
+          - missing
+          - verifying
+          - uploading
+        tile_id:
+          type: string
+        upload_id:
+          type: string
+        part:
+          $ref: '#/components/schemas/CreativeUploadPartAuthorization'
+    CreativeImageTileResults:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTileResult'
+          maxItems: 256
+    CreativeImageUploadPayload:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - items
+      properties:
+        document_id:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTileUploadItem'
+          maxItems: 64
+    CreativeImageUploadRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageUploadPayload'
+    CreativeImageCompletePayload:
+      type: object
+      additionalProperties: false
+      required:
+      - upload_ids
+      properties:
+        upload_ids:
+          type: array
+          items:
+            type: string
+          maxItems: 64
+    CreativeImageCompleteRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageCompletePayload'
+    CreativeImageTicketsRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_ids
+      properties:
+        tile_ids:
+          type: array
+          items:
+            type: string
+          maxItems: 256
+    CreativeImageTicket:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_id
+      - url
+      - expires_at
+      properties:
+        tile_id:
+          type: string
+        url:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+    CreativeImageTickets:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageTicket'
+          maxItems: 256
+    CreativeImageCoordinate:
+      type: object
+      additionalProperties: false
+      required:
+      - tx
+      - ty
+      properties:
+        tx:
+          type: integer
+        ty:
+          type: integer
+    CreativeImageSlot:
+      type: object
+      additionalProperties: false
+      required:
+      - tx
+      - ty
+      - tile_id
+      properties:
+        tx:
+          type: integer
+        ty:
+          type: integer
+        tile_id:
+          type: string
+    CreativeImageManifestRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - document_id
+      - pixel_format
+      - bounds
+      properties:
+        tile_edge:
+          type: integer
+          enum:
+          - 256
+          - 512
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        document_id:
+          type: string
+        base_manifest_id:
+          type: string
+        put:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageSlot'
+          maxItems: 4096
+        remove:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageCoordinate'
+          maxItems: 4096
+    CreativeImageManifestRoot:
+      type: object
+      additionalProperties: false
+      required:
+      - manifest_id
+      properties:
+        manifest_id:
+          type: string
+    CreativeImageManifest:
+      type: object
+      additionalProperties: false
+      required:
+      - tile_edge
+      - pixel_format
+      - bounds
+      - tiles
+      properties:
+        tile_edge:
+          type: integer
+          enum:
+          - 256
+          - 512
+        pixel_format:
+          type: string
+          enum:
+          - rgba8
+          - r8
+        bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        tiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreativeImageSlot'
+          maxItems: 4096
+    CreativeImageManifestBatchRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - manifest_ids
+      properties:
+        manifest_ids:
+          type: array
+          items:
+            type: string
+          maxItems: 256
+    CreativeImageManifests:
+      type: object
+      additionalProperties: false
+      required:
+      - manifests
+      properties:
+        manifests:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/CreativeImageManifest'
+    CreativeImagePreviewPayload:
+      type: object
+      additionalProperties: false
+      required:
+      - upload_id
+      - rendered_revision
+      properties:
+        upload_id:
+          type: string
+        rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImagePreviewRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImagePreviewPayload'
+    CreativeImagePreviewResult:
+      type: object
+      additionalProperties: false
+      required:
+      - applied
+      - current_rendered_revision
+      properties:
+        applied:
+          type: boolean
+        current_rendered_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImageExportPayload:
+      type: object
+      additionalProperties: false
+      required:
+      - canvas_id
+      - document_node_id
+      - document_revision
+      - upload_id
+      - mode
+      - output_width
+      - output_height
+      - format
+      properties:
+        canvas_id:
+          type: string
+        document_node_id:
+          type: string
+        document_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        upload_id:
+          type: string
+        mode:
+          type: string
+          enum:
+          - new_node
+          - writeback_source
+        output_width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        output_height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        format:
+          type: string
+          enum:
+          - png
+          - jpeg
+          - webp
+        quality:
+          type: integer
+          minimum: 1
+          maximum: 100
+        matte_color:
+          type: string
+        title:
+          type: string
+        source_node_id:
+          type: string
+        expected_source_content_revision_id:
+          type: string
+        expected_data_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+    CreativeImageExportRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageExportPayload'
+    CreativeImageExportResult:
+      type: object
+      additionalProperties: false
+      required:
+      - node_id
+      - change_id
+      - content_revision_id
+      - data_revision
+      properties:
+        node_id:
+          type: string
+        change_id:
+          type: string
+        content_revision_id:
+          type: string
+        data_revision:
+          $ref: '#/components/schemas/CreativeRevision'
     CreativeInternalDocument:
       type: object
       additionalProperties: false
@@ -18269,10 +19226,13 @@ components:
     CreativeMediaCapabilities:
       type: object
       additionalProperties: false
-      required: [schema_version, formats, image_max_bytes, av_max_bytes, part_size, batch_limit]
+      required: [schema_version, formats, image_max_bytes, image_export_max_bytes, max_image_edge, max_image_pixels, av_max_bytes, part_size, batch_limit]
       properties:
         schema_version: {type: integer, enum: [1]}
         formats: {type: array, items: {$ref: "#/components/schemas/CreativeMediaFormat"}}
+        image_export_max_bytes: {type: integer, format: int64}
+        max_image_edge: {type: integer}
+        max_image_pixels: {type: integer, format: int64}
         image_max_bytes: {type: integer, format: int64}
         av_max_bytes: {type: integer, format: int64}
         part_size: {type: integer, format: int64}
@@ -18306,6 +19266,8 @@ components:
         kind: {type: string, enum: [asset, node, staged]}
         asset: {$ref: "#/components/schemas/CreativeUploadAssetTarget"}
         node: {$ref: "#/components/schemas/CreativeUploadNodeTarget"}
+        image_preview: {$ref: "#/components/schemas/CreativeImagePreviewTarget"}
+        image_export: {$ref: "#/components/schemas/CreativeImageExportTarget"}
         scene_export:
           type: object
           additionalProperties: false

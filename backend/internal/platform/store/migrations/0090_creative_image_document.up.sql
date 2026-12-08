@@ -29,6 +29,7 @@ CREATE TABLE creative_image_tile_uploads (
     execution_epoch bigint NOT NULL DEFAULT 1 CHECK (execution_epoch > 0),
     staging_key text NOT NULL UNIQUE, staging_version text, multipart_id text,
     blob_id text, tile_id text, expires_at timestamptz NOT NULL,
+    staging_cleaned_at timestamptz,
     PRIMARY KEY (account_id,id), UNIQUE (account_id,operation_id,item_index),
     FOREIGN KEY (account_id,blob_id) REFERENCES creative_blobs(account_id,id),
     FOREIGN KEY (account_id,tile_id) REFERENCES creative_image_tiles(account_id,id),

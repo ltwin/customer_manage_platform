@@ -417,3 +417,16 @@ func (l *Local) DeleteCurrent(ctx context.Context, key string) error {
 	}
 	return os.RemoveAll(dir)
 }
+
+// AbortMultipartAtKey removes unfinished sessions for a retired, unique staging key.
+// A crash after InitMultipart may have prevented recording the upload id.
+func (l *Local) AbortMultipartAtKey(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dir, err := l.dir(key)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(dir, "sessions"))
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
@@ -47,6 +48,7 @@ type SceneExportImage struct {
 // reads it back; both go through this type, so a renamed key cannot leave
 // the reader silently finding nothing.
 type SceneExportBasedOn struct {
+	SourceType      string               `json:"source_type,omitempty"`
 	SceneDocumentID string               `json:"scene_document_id"`
 	SceneRevision   creativeops.Revision `json:"scene_revision"`
 	// MarkerID and Frame are the shot exported and its frame then (data:
@@ -238,8 +240,10 @@ func sameParent(a, b *string) bool {
 // ExportSource is the based_on of one export image node whose current content
 // is still the exported image.
 type ExportSource struct {
-	NodeID     string
-	DocumentID string
+	SourceType   string
+	ExportParams ImageExportParams
+	NodeID       string
+	DocumentID   string
 	// MarkerID is the shot exported, empty for an export by camera.
 	MarkerID              string
 	Frame                 int
@@ -258,10 +262,25 @@ type ExportFreshness interface {
 	Check(sources []ExportSource, current map[string]creativecontent.Revision) map[string]string
 }
 
-var exportFreshness ExportFreshness
+var freshnessByType = struct {
+	sync.RWMutex
+	providers map[string]ExportFreshness
+}{providers: make(map[string]ExportFreshness)}
+
+func RegisterExportFreshness(key string, f ExportFreshness) {
+	freshnessByType.Lock()
+	defer freshnessByType.Unlock()
+	freshnessByType.providers[key] = f
+}
+
+func freshnessProvider(key string) ExportFreshness {
+	freshnessByType.RLock()
+	defer freshnessByType.RUnlock()
+	return freshnessByType.providers[key]
+}
 
 // SetExportFreshness registers the freshness check; call it once at start-up.
-func SetExportFreshness(f ExportFreshness) { exportFreshness = f }
+func SetExportFreshness(f ExportFreshness) { RegisterExportFreshness("scene", f) }
 
 const (
 	BasedOnCurrent     = "current"
@@ -278,7 +297,7 @@ func SceneExportOf(n Node) (SceneExportBasedOn, bool) {
 	var cfg struct {
 		BasedOn *SceneExportBasedOn `json:"based_on"`
 	}
-	if json.Unmarshal(n.Config, &cfg) != nil || cfg.BasedOn == nil || cfg.BasedOn.ContentRevisionID != *n.ContentRevisionID || cfg.BasedOn.SceneDocumentID == "" {
+	if json.Unmarshal(n.Config, &cfg) != nil || cfg.BasedOn == nil || cfg.BasedOn.ContentRevisionID != *n.ContentRevisionID || cfg.BasedOn.SceneDocumentID == "" || cfg.BasedOn.SourceType != "" && cfg.BasedOn.SourceType != "scene" {
 		return SceneExportBasedOn{}, false
 	}
 	return *cfg.BasedOn, true
@@ -286,36 +305,45 @@ func SceneExportOf(n Node) (SceneExportBasedOn, bool) {
 
 // exportSource is what the freshness check needs of n's based_on.
 func exportSource(n Node) (ExportSource, bool) {
+	if b, ok := imageExportOf(n); ok {
+		return ExportSource{SourceType: "layered_image", NodeID: n.ID, DocumentID: b.DocumentID, ExportParams: b.Params, Fingerprint: b.Fingerprint}, true
+	}
 	b, ok := SceneExportOf(n)
 	if !ok {
 		return ExportSource{}, false
 	}
-	return ExportSource{NodeID: n.ID, DocumentID: b.SceneDocumentID, MarkerID: b.MarkerID, Frame: b.Frame, CameraObjectID: b.CameraObjectID, Pass: b.Pass, Fingerprint: b.Fingerprint, TransparentBackground: b.TransparentBackground}, true
+	return ExportSource{SourceType: "scene", NodeID: n.ID, DocumentID: b.SceneDocumentID, MarkerID: b.MarkerID, Frame: b.Frame, CameraObjectID: b.CameraObjectID, Pass: b.Pass, Fingerprint: b.Fingerprint, TransparentBackground: b.TransparentBackground}, true
 }
 
 // fillBasedOn sets BasedOnState on export image nodes. documents already
 // holds every source document (fillNodeViews reads them with the others).
 func fillBasedOn(nodes map[string]*Node, sources []ExportSource, documents map[string]creativedocument.NodeSummary) {
-	if len(sources) == 0 || exportFreshness == nil {
-		return
-	}
-	current := map[string]creativecontent.Revision{}
-	var usable []ExportSource
+	groups := map[string][]ExportSource{}
 	for _, s := range sources {
-		d := documents[s.DocumentID]
-		if !d.Exists || d.Trashed || !d.Usable || d.TypeKey != "scene" {
-			nodes[s.NodeID].BasedOnState = BasedOnUnavailable
+		groups[s.SourceType] = append(groups[s.SourceType], s)
+	}
+	for key, group := range groups {
+		provider := freshnessProvider(key)
+		if provider == nil {
 			continue
 		}
-		current[s.DocumentID] = d.Content
-		usable = append(usable, s)
-	}
-	if len(usable) == 0 {
-		return
-	}
-	states := exportFreshness.Check(usable, current)
-	for _, s := range usable {
-		nodes[s.NodeID].BasedOnState = states[s.NodeID]
+		current := map[string]creativecontent.Revision{}
+		usable := make([]ExportSource, 0, len(group))
+		for _, s := range group {
+			n := nodes[s.NodeID]
+			n.BasedOnSourceType = key
+			d := documents[s.DocumentID]
+			if !d.Exists || d.Trashed || !d.Usable || d.TypeKey != key {
+				n.BasedOnState = BasedOnUnavailable
+				continue
+			}
+			current[s.DocumentID] = d.Content
+			usable = append(usable, s)
+		}
+		states := provider.Check(usable, current)
+		for _, s := range usable {
+			nodes[s.NodeID].BasedOnState = states[s.NodeID]
+		}
 	}
 }
 
@@ -338,4 +366,15 @@ func DocumentNodeInTx(ctx context.Context, tx store.TxAccountScope, canvasID, do
 		return "", err
 	}
 	return id, rows.Err()
+}
+
+func ValidateImageExportTargetInTx(ctx context.Context, tx store.TxAccountScope, t creativestaging.ImageExportTarget) error {
+	if _, err := lockCanvas(ctx, tx, t.CanvasID, true); err != nil {
+		return err
+	}
+	ok, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND id=$3 AND type_key='core.layered_image' AND document_id=$4 AND EXISTS (SELECT 1 FROM creative_documents d WHERE d.account_id=creative_nodes.account_id AND d.id=creative_nodes.document_id AND d.type_key='layered_image' AND d.trashed_at IS NULL AND d.revision >= $5)", t.CanvasID, t.DocumentNodeID, t.DocumentID, int64(t.RenderedRevision))
+	if err == nil && !ok {
+		return ErrTargetChanged
+	}
+	return err
 }

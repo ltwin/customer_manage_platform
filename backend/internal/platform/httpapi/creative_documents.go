@@ -11,6 +11,7 @@ import (
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
+	"github.com/samson/customer-manage-platform/backend/internal/creativestaging"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 )
 
@@ -18,6 +19,15 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	w := ServerInterfaceWrapper{Handler: h, ErrorHandler: func(c *gin.Context, _ error, status int) {
 		abortError(c, status, CodeValidationFailed, "请求参数不合法")
 	}}
+
+	r.POST("/creative/image-tiles/lookup", w.LookupCreativeImageTiles)
+	r.POST("/creative/image-tiles/read-tickets", w.IssueCreativeImageTileTickets)
+	r.POST("/creative/image-tiles/uploads", w.CreateCreativeImageTileUploads)
+	r.POST("/creative/image-tiles/uploads/complete", w.CompleteCreativeImageTileUploads)
+	r.POST("/creative/image-manifests", w.CreateCreativeImageManifest)
+	r.POST("/creative/image-manifests/batch-get", w.ReadCreativeImageManifests)
+	r.POST("/creative/documents/:id/image-preview", w.SetCreativeImagePreview)
+	r.POST("/creative/documents/:id/image-exports", w.ExportCreativeImageDocument)
 	r.GET("/creative/documents", w.ListCreativeDocuments)
 	r.GET("/creative/documents/:id", w.GetCreativeDocument)
 	r.POST("/creative/documents/:id/commands", w.CommandCreativeDocument)
@@ -215,6 +225,8 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 			return true
 		}
 		abortErrorWithTypedDetails(c, 409, "creative_document_conflict", "文档已被修改", union)
+	case errors.Is(err, creativestaging.ErrUnavailable):
+		abortError(c, 409, "creative_upload_unavailable", "暂存图片不可用，请重新上传")
 	case errors.Is(err, creativedocument.ErrTrashed):
 		abortError(c, 409, "creative_state_conflict", "文档在回收站，请先恢复")
 	case errors.Is(err, creativedocument.ErrNotTrashed):

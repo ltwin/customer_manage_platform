@@ -11,6 +11,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -292,6 +293,20 @@ func (m *Memory) DeleteExact(ctx context.Context, key, version string) error {
 	delete(m.objects[key], version)
 	if m.current[key] == version {
 		delete(m.current, key)
+	}
+	return nil
+}
+
+func (m *Memory) AbortMultipartAtKey(ctx context.Context, key string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id := range m.sessions {
+		if strings.HasPrefix(id, sessionRef(key, "")) {
+			delete(m.sessions, id)
+		}
 	}
 	return nil
 }

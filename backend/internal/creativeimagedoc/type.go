@@ -1,0 +1,175 @@
+package creativeimagedoc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+type imageType struct{}
+
+func init()                           { creativedocument.Register(imageType{}) }
+func (imageType) Key() string         { return TypeKey }
+func (imageType) NodeTypeKey() string { return NodeTypeKey }
+func (imageType) ContentKind() string { return TypeKey }
+func (imageType) Creatable() bool     { return true }
+
+func (imageType) Empty(ctx context.Context, tx store.TxAccountScope, _ string, opts json.RawMessage) (creativedocument.Snapshot, error) {
+	input := struct {
+		Canvas Canvas        `json:"canvas"`
+		Origin *SourceOrigin `json:"source_origin,omitempty"`
+	}{Canvas: Canvas{Width: 1920, Height: 1080, PPI: 72, ColorSpace: "srgb8"}}
+	if len(opts) > 0 {
+		if err := creativeops.Decode(opts, &input); err != nil {
+			return creativedocument.Snapshot{}, err
+		}
+	}
+	if s := input.Origin; s != nil {
+		ok, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND id=$3 AND type_key='core.image' AND content_revision_id=$4", s.CanvasID, s.NodeID, s.RevisionID)
+		if err != nil {
+			return creativedocument.Snapshot{}, err
+		}
+		if !ok {
+			return creativedocument.Snapshot{}, creativedocument.ErrNotFound
+		}
+	}
+	return (&DocumentState{Version: 1, Canvas: input.Canvas, Origin: input.Origin, Layers: []Layer{}}).snapshot()
+}
+
+func (imageType) Units(p creativecontent.Payload) ([]string, error) {
+	d, err := decodeState(p)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{"canvas", "layers"}
+	for _, l := range d.Layers {
+		k := "layer:" + l.ID
+		out = append(out, k)
+		if l.Kind == "pixel" {
+			out = append(out, k+":pixels")
+		}
+		if l.Mask != nil {
+			out = append(out, k+":mask")
+		}
+	}
+	return out, nil
+}
+
+func (imageType) AfterPersist(ctx context.Context, tx store.TxAccountScope, id string, rev int64, snapshot creativedocument.Snapshot) error {
+	d, err := decodeState(snapshot.Payload)
+	if err != nil {
+		return err
+	}
+	rows := make([][]any, 0, len(d.Layers)*2)
+	manifests := make(map[string]Manifest)
+	count := 0
+	hold := func(face, root, format string, bounds *Bounds) error {
+		if root == "" {
+			return nil
+		}
+		m, ok := manifests[root]
+		if !ok {
+			var err error
+			m, err = readManifest(ctx, tx, root)
+			if err != nil {
+				return err
+			}
+			if err = checkSlots(ctx, tx, m); err != nil {
+				return err
+			}
+			manifests[root] = m
+		}
+		if m.Format != format || bounds != nil && m.Bounds != *bounds {
+			return creativeops.ErrValidation
+		}
+		count += len(m.Tiles)
+		if count > 40960 {
+			return creativedocument.ErrSizeLimit
+		}
+		rows = append(rows, []any{id, rev, face, root})
+		return nil
+	}
+	for _, l := range d.Layers {
+		if err := hold("layer:"+l.ID+":pixels", l.Root, "rgba8", &l.Bounds); err != nil {
+			return err
+		}
+		if l.Mask != nil {
+			if err := hold("layer:"+l.ID+":mask", l.Mask.Root, "r8", nil); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.InsertRows(ctx, "creative_image_document_manifests", []string{"document_id", "revision", "face", "manifest_id"}, rows)
+}
+
+func (imageType) Summary(ctx context.Context, tx store.ReadTxAccountScope, cur creativedocument.Current) (json.RawMessage, error) {
+	d, err := decodeState(cur.Content.Payload)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"width": d.Canvas.Width, "height": d.Canvas.Height, "layer_count": len(d.Layers)}
+	var preview string
+	var rev int64
+	err = tx.QueryRow(ctx, "creative_image_document_previews", "preview_content_revision_id,rendered_revision", "document_id=$2 AND rendered_revision<=$3", cur.Document.ID, cur.Revision).Scan(&preview, &rev)
+	if err == nil {
+		out["preview_content_revision_id"] = preview
+		out["preview_revision"] = creativeops.Revision(rev)
+	} else if !errors.Is(err, store.ErrNoRows) {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"image": out})
+}
+
+func (imageType) View(_ context.Context, _ store.ReadTxAccountScope, cur creativedocument.Current, units []string) (json.RawMessage, error) {
+	d, err := decodeState(cur.Content.Payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(units) == 0 {
+		return json.Marshal(map[string]any{"image": d})
+	}
+	result := make(map[string]any, len(units))
+	for _, u := range units {
+		switch u {
+		case "canvas":
+			result[u] = d.Canvas
+		case "layers":
+			order := make([]any, 0, len(d.Layers))
+			for _, l := range d.Layers {
+				order = append(order, map[string]any{"id": l.ID, "kind": l.Kind, "order": l.Order, "parent_id": l.Parent})
+			}
+			result[u] = order
+		default:
+			parts := strings.Split(u, ":")
+			if len(parts) < 2 || parts[0] != "layer" {
+				continue
+			}
+			i := slices.IndexFunc(d.Layers, func(l Layer) bool { return l.ID == parts[1] })
+			if i < 0 {
+				continue
+			}
+			l := d.Layers[i]
+			switch {
+			case len(parts) == 2:
+				result[u] = propertyView(l)
+			case parts[2] == "pixels":
+				result[u] = map[string]any{"pixel_bounds": l.Bounds, "manifest_root_id": l.Root}
+			case parts[2] == "mask" && l.Mask != nil:
+				result[u] = map[string]any{"manifest_root_id": l.Mask.Root}
+			}
+		}
+	}
+	return json.Marshal(map[string]any{"image_units": result})
+}
+
+func propertyView(l Layer) map[string]any {
+	attr := layerAttributes(l)
+	return map[string]any{"id": attr.ID, "name": attr.Name, "visible": attr.Visible, "color_tag": attr.Color, "blend_mode": attr.Blend, "opacity": attr.Opacity, "fill_opacity": attr.Fill, "locked_position": attr.PositionLocked, "locked_all": attr.Locked, "offset_x": attr.X, "offset_y": attr.Y, "mask": attr.Mask}
+}

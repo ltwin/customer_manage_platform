@@ -1,0 +1,148 @@
+package creativeimagedoc
+
+import (
+	"encoding/json"
+	"math"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+)
+
+const TypeKey = "layered_image"
+const NodeTypeKey = "core.layered_image"
+
+type Canvas struct {
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	PPI        int    `json:"ppi"`
+	ColorSpace string `json:"color_space"`
+}
+type SourceOrigin struct {
+	CanvasID   string `json:"canvas_id"`
+	NodeID     string `json:"node_id"`
+	RevisionID string `json:"initial_content_revision_id"`
+}
+type LayerMask struct {
+	Root    string  `json:"manifest_root_id,omitempty"`
+	Enabled bool    `json:"enabled"`
+	Density float64 `json:"density"`
+	Feather float64 `json:"feather"`
+	Default string  `json:"default_fill"`
+}
+type Layer struct {
+	ID             string     `json:"id"`
+	Kind           string     `json:"kind"`
+	Name           string     `json:"name"`
+	Parent         *string    `json:"parent_id"`
+	Order          int        `json:"order"`
+	Visible        bool       `json:"visible"`
+	Color          string     `json:"color_tag"`
+	Blend          string     `json:"blend_mode"`
+	Opacity        float64    `json:"opacity"`
+	Fill           float64    `json:"fill_opacity"`
+	PositionLocked bool       `json:"locked_position"`
+	Locked         bool       `json:"locked_all"`
+	X              int        `json:"offset_x"`
+	Y              int        `json:"offset_y"`
+	Bounds         Bounds     `json:"pixel_bounds"`
+	Root           string     `json:"manifest_root_id,omitempty"`
+	Mask           *LayerMask `json:"mask,omitempty"`
+}
+type DocumentState struct {
+	Version int           `json:"schema_version"`
+	Canvas  Canvas        `json:"canvas"`
+	Origin  *SourceOrigin `json:"source_origin,omitempty"`
+	Layers  []Layer       `json:"layers"`
+}
+
+var layerID = regexp.MustCompile(`^lyr_[A-Za-z0-9_-]{21}$`)
+var rootID = regexp.MustCompile(`^m2_[0-9a-f]{64}$`)
+var blends = strings.Fields("normal dissolve darken multiply color_burn linear_burn darker_color lighten screen color_dodge linear_dodge lighter_color overlay soft_light hard_light vivid_light linear_light pin_light hard_mix difference exclusion subtract divide hue saturation color luminosity")
+var colors = strings.Fields("none red orange yellow green blue gray")
+
+func between(n, lo, hi float64) bool { return !math.IsNaN(n) && n >= lo && n <= hi }
+
+func (l Layer) valid() bool {
+	if !layerID.MatchString(l.ID) || l.Kind != "pixel" && l.Kind != "group" || l.Order < 0 || strings.TrimSpace(l.Name) == "" || utf8.RuneCountInString(l.Name) > 200 {
+		return false
+	}
+	if !slices.Contains(colors, l.Color) || !slices.Contains(blends, l.Blend) && (l.Kind != "group" || l.Blend != "pass_through") {
+		return false
+	}
+	if !between(l.Opacity, 0, 1) || !between(l.Fill, 0, 1) || !between(float64(l.X), -100000, 100000) || !between(float64(l.Y), -100000, 100000) {
+		return false
+	}
+	if l.Root == "" && (l.Bounds.Width != 0 || l.Bounds.Height != 0) {
+		return false
+	}
+	if l.Root != "" && (l.Kind != "pixel" || !rootID.MatchString(l.Root) || !validateBounds(l.Bounds)) {
+		return false
+	}
+	m := l.Mask
+	return m == nil || (m.Root == "" || rootID.MatchString(m.Root)) && between(m.Density, 0, 1) && between(m.Feather, 0, 250) && (m.Default == "white" || m.Default == "black")
+}
+
+func (d *DocumentState) validate() error {
+	c := d.Canvas
+	if d.Version != 1 || !validDimensions(c.Width, c.Height) || c.PPI < 1 || c.PPI > 2400 || c.ColorSpace != "srgb8" || d.Layers == nil {
+		return creativeops.ErrValidation
+	}
+	if len(d.Layers) > 512 {
+		return creativedocument.ErrSizeLimit
+	}
+	nodes := map[string]Layer{}
+	type position struct {
+		parent string
+		order  int
+	}
+	places := map[position]bool{}
+	for _, l := range d.Layers {
+		if !l.valid() {
+			return creativeops.ErrValidation
+		}
+		if _, ok := nodes[l.ID]; ok {
+			return creativeops.ErrValidation
+		}
+		key := position{order: l.Order}
+		if l.Parent != nil {
+			key.parent = *l.Parent
+		}
+		if places[key] {
+			return creativeops.ErrValidation
+		}
+		places[key] = true
+		nodes[l.ID] = l
+	}
+	for _, l := range nodes {
+		for depth := 0; l.Parent != nil; depth++ {
+			parent, ok := nodes[*l.Parent]
+			if !ok || parent.Kind != "group" || depth >= len(nodes) {
+				return creativeops.ErrValidation
+			}
+			l = parent
+		}
+	}
+	return nil
+}
+
+func decodeState(p creativecontent.Payload) (DocumentState, error) {
+	var d DocumentState
+	err := json.Unmarshal(p.LayeredImage, &d)
+	return d, err
+}
+func (d *DocumentState) snapshot() (creativedocument.Snapshot, error) {
+	if err := d.validate(); err != nil {
+		return creativedocument.Snapshot{}, err
+	}
+	raw, err := json.Marshal(d)
+	s := creativedocument.Snapshot{Payload: creativecontent.Payload{LayeredImage: raw}}
+	if d.Origin != nil {
+		s.Refs = []string{d.Origin.RevisionID}
+	}
+	return s, err
+}

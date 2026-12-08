@@ -66,10 +66,15 @@ const unheldMediaRevision = `state='ready' AND content_id IN (SELECT id FROM cre
 const blobHolders = `EXISTS (SELECT 1 FROM creative_content_objects o JOIN creative_content_revisions ON creative_content_revisions.account_id=o.account_id AND creative_content_revisions.id=o.content_revision_id WHERE o.account_id=$1 AND o.blob_id=creative_blobs.id AND creative_content_revisions.state<>'deleted' AND (` + creativereference.LiveOwnerCondition + `))
 OR EXISTS (SELECT 1 FROM creative_uploads WHERE account_id=$1 AND blob_id=creative_blobs.id AND state IN ('created','uploading','verifying'))
 OR EXISTS (SELECT 1 FROM creative_generation_imports WHERE account_id=$1 AND state IN ('writing','stored') AND creative_blobs.id IN (original_blob,display_blob))
+OR EXISTS (SELECT 1 FROM creative_image_tiles t WHERE t.account_id=$1 AND t.blob_id=creative_blobs.id AND t.state='ready' AND t.staged_expires_at>clock_timestamp())
+OR EXISTS (SELECT 1 FROM creative_image_tiles t JOIN creative_image_manifest_tiles mt ON mt.account_id=t.account_id AND mt.tile_id=t.id
+ JOIN creative_image_document_manifests dm ON dm.account_id=mt.account_id AND dm.manifest_id=mt.manifest_id WHERE t.account_id=$1 AND t.blob_id=creative_blobs.id)
+OR EXISTS (SELECT 1 FROM creative_image_tile_uploads WHERE account_id=$1 AND blob_id=creative_blobs.id AND state IN ('created','uploading','verifying'))
 OR EXISTS (SELECT 1 FROM creative_blob_read_pins WHERE account_id=$1 AND blob_id=creative_blobs.id AND expires_at>clock_timestamp())
 OR EXISTS (SELECT 1 FROM creative_image_edit_renders WHERE account_id=$1 AND state IN ('queued','running','ready') AND expires_at>clock_timestamp() AND creative_blobs.id IN (original_blob_id,display_blob_id))`
 
-const unheldBlob = `state='ready' AND NOT (` + blobHolders + `)`
+const unheldBlob = `(state='ready' OR (state='verifying' AND quota_booked_at IS NULL AND created_at<=clock_timestamp()-interval '20 minutes' AND EXISTS
+(SELECT 1 FROM creative_image_tile_uploads u WHERE u.account_id=$1 AND u.blob_id=creative_blobs.id))) AND NOT (` + blobHolders + `)`
 
 const staleImport = `state IN ('writing','stored') AND (lease_until IS NULL OR lease_until<=clock_timestamp()) AND updated_at<=$2`
 
@@ -78,23 +83,26 @@ const staleImport = `state IN ('writing','stored') AND (lease_until IS NULL OR l
 // 释放额度。每步在自己的短事务里先取账号写屏障，再锁行重查。
 func (s *Service) CollectGarbage(ctx context.Context, scope store.AccountScope, mode GCMode) (GCReport, error) {
 	var r GCReport
-	var err error
+	var err, cleanupErr error
 	switch mode {
 	case GCScan:
 		return s.scanGarbage(ctx, scope)
 	case GCDelete:
+		// Storage cleanup is retryable. A failed staging delete must not
+		// prevent collection of independent, unheld media in this account.
+		cleanupErr = s.expireImageTileUploads(ctx, scope)
 		if r.StaleImports, err = s.resetStaleImports(ctx, scope); err != nil {
-			return r, err
+			return r, errors.Join(err, cleanupErr)
 		}
 		if r.UnheldRevisions, err = s.deleteUnheldRevisions(ctx, scope); err != nil {
-			return r, err
+			return r, errors.Join(err, cleanupErr)
 		}
 		if r.ReclaimableBlobs, err = s.markUnheldBlobs(ctx, scope); err != nil {
-			return r, err
+			return r, errors.Join(err, cleanupErr)
 		}
 		err = s.deleteDueBlobs(ctx, scope, &r)
 	}
-	return r, err
+	return r, errors.Join(err, cleanupErr)
 }
 
 func (s *Service) scanGarbage(ctx context.Context, scope store.AccountScope) (GCReport, error) {
@@ -251,6 +259,11 @@ func (s *Service) markUnheldBlobs(ctx context.Context, scope store.AccountScope)
 			if err != nil {
 				return err
 			}
+			if marked > 0 {
+				if _, err := tx.Update(ctx, "creative_image_tiles", "state='deleting'", "blob_id=$2", id); err != nil {
+					return err
+				}
+			}
 			n += marked
 		}
 		return nil
@@ -270,7 +283,7 @@ func (s *Service) deleteDueBlobs(ctx context.Context, scope store.AccountScope, 
 		if err := tx.CheckCreativeTextReferences(ctx); err != nil {
 			return err
 		}
-		const dueCondition = "state='deleting' AND delete_after<=clock_timestamp()"
+		const dueCondition = "state='deleting' AND delete_after<=clock_timestamp() AND NOT (" + blobHolders + ")"
 		// Count mismatches separately: they must never consume this store's batch.
 		var err error
 		r.SkippedBlobs, err = tx.Count(ctx, "creative_blobs", dueCondition+" AND (storage_driver<>$2 OR bucket<>$3)", s.adapter.Driver(), s.adapter.Bucket())
@@ -352,6 +365,9 @@ func finishBlobDeletion(ctx context.Context, scope store.AccountScope, id string
 				return err
 			}
 		} else if _, err := tx.Update(ctx, "creative_blobs", "state='deleted'", "id=$2", id); err != nil {
+			return err
+		}
+		if _, err := tx.Update(ctx, "creative_image_tiles", "state='deleted'", "blob_id=$2", id); err != nil {
 			return err
 		}
 		// 派生事实随 blob 删除。
