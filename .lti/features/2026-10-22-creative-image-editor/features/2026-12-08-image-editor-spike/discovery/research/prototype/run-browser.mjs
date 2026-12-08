@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {execFile,spawnSync} from 'node:child_process';
 import {promisify} from 'node:util';
 const execute=promisify(execFile);
 async function footprints(session){
@@ -38,6 +38,15 @@ const server=createServer(async(req,res)=>{
   }
   if(backend==='safari-page'&&path==='start-'+nonce){
    let html='<!doctype html><meta charset=utf-8><title>I0 Safari 图像测量</title><script type="importmap">{"imports":{"three/webgpu":"/three.webgpu.js","three/tsl":"/three.tsl.js"}}</script><p id="status">正在本页测量图像分块。</p><script type="module">const report={};try{const m=await import("/bench.js");report.bench=await m.runBench();}catch(e){report.error=String(e)} try{const v=await import("/viewport.js"); report.viewports=[];for(const [width,height,count] of [[9504,6336,10],[8192,8192,20]])report.viewports.push(await v.interactive({width,height,count,webgl:false}));}catch(e){report.viewportError=String(e)}await fetch("/measure-'+nonce+'",{method:"POST",body:JSON.stringify(report)});document.getElementById("status").textContent="采集结束，可以关闭此标签页。";</script>';
+   if(process.argv[6]==='interaction'){
+    const start=html.indexOf('const report={};'),end=html.indexOf('await fetch("/measure-');
+    html=html.slice(0,start)+`const report={ua:navigator.userAgent,rows:[]};try{
+     const {interactive}=await import('/viewport.js');
+     for(const [width,height,count] of [[9504,6336,10],[8192,8192,20]]){
+      report.rows.push(await interactive({width,height,count,webgl:false,trial:'interaction'}));
+     }
+    }catch(e){report.error=String(e)}`+html.slice(end);
+   }
    if(process.argv[6]==='export'){
     const start=html.indexOf('const report={};'),end=html.indexOf('await fetch("/measure-');
     html=html.slice(0,start)+`const report={ua:navigator.userAgent,rows:[]};const m=await import('/exports.js');for(const [width,height] of [[8192,8192],[9504,6336],[10240,10240]]){for(const [format,quality] of [['png',1],['jpeg',85],['webp',85]]){const spec={width,height,format,quality,fixture:'orion'};try{report.rows.push(await m.exportOne(spec));}catch(e){report.rows.push({...spec,error:e.message});}}}const c=document.createElement('canvas');c.width=7;c.height=1;const blob=await new Promise(r=>c.toBlob(r,'image/webp'));report.nativeWebp={type:blob?.type,magic:blob?[...new Uint8Array(await blob.slice(0,12).arrayBuffer())]:null};`+html.slice(end);
@@ -50,8 +59,18 @@ const server=createServer(async(req,res)=>{
   else if(path==='photo-tile.rgba'){data=tile;type='application/octet-stream';}
   else if(['three.webgpu.js','three.tsl.js','three.core.js'].includes(path)){data=await readFile(join(frontend,'node_modules/three/build',path));}
   else if(allowed.has(path)){data=await readFile(join(root,path));if(path.endsWith('html'))type='text/html';}
+  else if(path==='stroke' && req.method==='POST'){
+   const batch=await new Response(req,{headers:{'Content-Type':req.headers['content-type']}}).formData();
+   let tiles=0,bytes=0;
+   for(const [,file] of batch){
+    const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+    if(Buffer.from(digest).toString('hex')!==file.name)throw Error('tile digest mismatch');
+    tiles++;bytes+=file.size;
+   }
+   res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({tiles,bytes}));return;
+  }
   else if(path==='ack' && req.method==='POST'){for await(const ignored of req){}res.writeHead(204).end();return;}
-  else if(/^pixel-tile\/(8192|9504)\/(8192|6336)\/[01]\/\d+\/\d+$/.test(path)){
+  else if(/^pixel-tile\/(8192|9504)\/(8192|6336)\/[012]\/\d+\/\d+$/.test(path)){
    const [,w,h,mip,tx,ty]=path.split('/').map(Number);const step=1<<mip;
    const file=await open(join(cache,'orion-'+w+'x'+h+'.rgba'));data=Buffer.alloc(256*256*4);
    const line=Buffer.alloc(256*step*4);
@@ -123,9 +142,24 @@ try{
    if(!disposable.isClosed())await disposable.close();
   }
   console.log(JSON.stringify({browser:browser.version(),method:'Playwright DOM input; physical browser dispatch unmeasured',rows},null,2));
- }else if(process.argv[6]==='viewport'){
+ }else if(process.argv[6]==='layer-files'){
+  for(const [width,height] of [[9504,6336],[10240,10240]])for(let n=0;n<2;n++){
+   const name='layers-'+width+'-'+n+'.png';
+   await page.evaluate(async({width,height,name})=>{
+    const {exportOne}=await import('/exports.js');
+    const file=await exportOne({width,height,fixture:'orion',format:'png',quality:1,layeredFile:true});
+    const link=document.createElement('a');link.download=name;link.href=URL.createObjectURL(file);
+    window.saveLayerFile=()=>{link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000);};
+   },{width,height,name});
+   const pending=page.waitForEvent('download');
+   await page.evaluate(()=>window.saveLayerFile());
+   await (await pending).saveAs(join(cache,name));
+  }
+  const {stdout}=await execute('python3',[fileURLToPath(new URL('./compare-files.py',import.meta.url)),cache]);
+  process.stdout.write(stdout);
+ }else if(['viewport','interaction','invalidation'].includes(process.argv[6])){
   for(const [width,height,count] of [[9504,6336,10],[8192,8192,20]]){
-   const spec={width,height,count,webgl:backend==='gl'};
+   const spec={width,height,count,webgl:backend==='gl',trial:process.argv[6]};
    const before=await footprints(system);
    const result=await page.evaluate(async s=>(await import('/viewport.js')).interactive(s),spec);
    console.log(JSON.stringify({...result,before,after:await footprints(system)}));
@@ -146,7 +180,12 @@ try{
   }
  }else{
  const output=await page.evaluate(async()=>await (await import('/bench.js')).runBench());
- console.log(JSON.stringify({requestedBackend:backend,browserVersion:browser.version(),...output},null,2));
+ const json=JSON.stringify({requestedBackend:backend,browserVersion:browser.version(),...output},null,2);
+ console.log(json);
+ if(backend==='metal'){
+  const check=spawnSync('python3',[fileURLToPath(new URL('./verify-metal.py',import.meta.url)),'-'],{input:json,encoding:'utf8'});
+  if(check.status!==0)throw Error(check.error?.message||check.stderr||'Metal verification failed');
+ }
  }
  }
 }finally{await browser?.close();server.closeAllConnections();await new Promise(r=>server.close(r));}

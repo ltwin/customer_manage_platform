@@ -23,3 +23,7 @@ Chrome Metal 的柔光同口径四块热驻留工作量为 TSL p95 1.60 ms、WGS
 **WebGL2 兜底。** 禁用 WebGPUService 并确认 requestAdapter 不可用后，真实 WebGL2 ANGLE/Metal 着色路径在 60MP/10 层与 67MP/20 层分别完成画面刷新、调整及读回。直通 FBO 上七档 alpha 的隐藏 RGB 全部保留。原生 Chrome 的前台→后台→前台测试中，文档确实变为 hidden，3 秒内 rAF 帧计数维持 2；恢复可见后计数继续，像素差为 0。`raw/hidden-webgl2.json` 保留状态与像素。后台导出不能依赖 rAF。首版建议 WebGL2 支持预览，完整写入待其 27+5 与 PS 偏差另行验证。
 
 **静态守卫。** `frontend/scripts/creative-scene-shading.test.ts` 扫描整个 frontend/src；限制 WebGLRenderer、手写 GLSL、wgslFn/wgslTagFn 等标识，单个场景 trace 模块有局部例外。归档穿刺在研究目录。I1 如批准原生路线，只为 2D 内核增加独立规则和边界，保留场景路径既有约束。
+
+**跨 mip 失效（第 2 轮）。** `raw/invalidation.jsonl` 中的两种文档都预热了 mip 0 和 1。底层矩形 (496,496) 起的 40×40 px 同时跨越四块，写入后重新执行上方带蒙版柔光与曲线。只写当前级的负对照在半分辨率视图留下 400 个错误通道。原型把底层脏块保存在 0 级，丢弃相交的上级缓存，按相同最近邻规则从已编辑块重建。在保留的合成纹理上，分别用 scissor 只重画受影响的 1,600 / 400 个像素。在 1024×768 可见窗口内，两个 mip 相对独立全量重画的最大通道差均为 0，强制逐出全部 GPU 驻留后仍为 0。参考图相对编辑前实际改变了 1,600 / 400 个通道。I1 应将这条规则接到正式编辑命令和修订存储；换用带滤波的 mip 时，失效范围须包括滤波邻域。
+
+**导出一致性。** 分层输入与最终 PNG 的两次端到端对照、非零隐藏 RGB 和损坏文件负例见 `perf-export.md`。原始 `export-peak` 的单条读回与编码耗时只作性能基线。

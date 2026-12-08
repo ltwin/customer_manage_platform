@@ -33,7 +33,7 @@ func TestI0ManifestHistory(t *testing.T) {
 	// Three independently uploaded booked objects; A and B share one object.
 	createBlob := func() blobRow { return f.blobsOf(t, f.uploadAndPurge(t).ContentRevisionID)[0] }
 	shared, old, newer := createBlob(), createBlob(), createBlob()
-	if old.id == shared.id || newer.id == old.id {
+	if old.id == shared.id || newer.id == old.id || newer.id == shared.id {
 		t.Fatal("fixture requires three object identities")
 	}
 	total := f.storedBytes(t, "media-a")
@@ -47,6 +47,16 @@ func TestI0ManifestHistory(t *testing.T) {
  CROSS JOIN generate_series(0,1023) AS slot ON CONFLICT DO NOTHING`, shared.id)
 	run(`INSERT INTO i0_history SELECT 'media-a','A',rev,plane || n,root FROM i0_history
  CROSS JOIN generate_series(2,20) AS n WHERE doc='A' AND plane IN ('pixels','mask')`)
+	// Freeze revision 1 before the writer runs so a mutation of a shared
+	// manifest or blob cannot change both sides of the comparison.
+	const resolvedSlots = `SELECT h.plane,h.root,t.slot,t.blob_id,b.sha256,b.object_version,b.state
+ FROM i0_history h JOIN i0_tiles t USING(account_id,root)
+ JOIN creative_blobs b ON b.account_id=h.account_id AND b.id=t.blob_id
+ WHERE h.account_id='media-a' AND h.doc='A' AND h.rev=`
+	run("CREATE TABLE i0_expected AS " + resolvedSlots + "1")
+	if f.scalar(t, "SELECT count(*) FROM i0_expected WHERE state='ready'") != "40960" {
+		t.Fatal("incomplete reference revision")
+	}
 	// Restore from revision 1 in a writer transaction. GC must wait for its commit.
 	locked, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
@@ -100,11 +110,25 @@ func TestI0ManifestHistory(t *testing.T) {
 	if err := <-collected; err != nil {
 		t.Fatal(err)
 	}
-	if f.scalar(t, `SELECT count(*) FROM i0_history h JOIN i0_tiles t USING(account_id,root)
- JOIN creative_blobs b ON b.id=t.blob_id AND b.account_id=t.account_id
- WHERE h.doc='A' AND h.rev=3 AND b.state='ready' AND (b.id=$1 OR b.id=$2)`, shared.id, old.id) != "40960" {
-		t.Fatal("restored mask or original pixels unavailable")
+	const delta = "WITH actual AS (" + resolvedSlots + "3) SELECT count(*) FROM (" +
+		"(TABLE actual EXCEPT ALL TABLE i0_expected) UNION ALL (TABLE i0_expected EXCEPT ALL TABLE actual)) d"
+	assertRestored := func() {
+		t.Helper()
+		if n := f.scalar(t, delta); n != "0" {
+			t.Fatalf("restored plane/root/slot/content mismatch: %s differences", n)
+		}
 	}
+	assertRestored()
+	for _, swap := range [][3]string{{"pixels", "mask", "p1"}, {"mask", "p1", "mask"}} {
+		const update = "UPDATE i0_history SET root=$1 WHERE account_id='media-a' AND doc='A' AND rev=3 AND plane=$2"
+		run(update, swap[1], swap[0])
+		if n := f.scalar(t, delta); n != "2048" {
+			t.Fatalf("root swap %s: expected 1024 missing + 1024 unexpected slots, got %s", swap[0], n)
+		}
+		t.Logf("rejected substituted %s root: 2048 slot differences", swap[0])
+		run(update, swap[2], swap[0])
+	}
+	assertRestored()
 	run(`UPDATE i0_documents SET trashed=true WHERE id='A'`)
 	f.collect(t, creativemedia.GCDelete)
 	run(`UPDATE i0_documents SET trashed=false WHERE id='A'`)
