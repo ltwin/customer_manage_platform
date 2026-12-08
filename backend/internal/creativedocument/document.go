@@ -283,6 +283,9 @@ func create(ctx context.Context, tx store.TxAccountScope, t Type, title string, 
 	if err := insertRefs(ctx, tx, d.ID, 1, refs, nil); err != nil {
 		return Document{}, err
 	}
+	if err := afterPersist(ctx, tx, t, d.ID, 1, Snapshot{Payload: draft.Payload, Refs: refs}); err != nil {
+		return Document{}, err
+	}
 	return readHead(ctx, tx, d.ID)
 }
 

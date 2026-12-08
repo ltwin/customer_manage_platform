@@ -533,6 +533,9 @@ func persist(ctx context.Context, tx store.TxAccountScope, t Type, cur Current, 
 	if err := insertRefs(ctx, tx, cur.Document.ID, next, refs, pre); err != nil {
 		return CommandResult{}, err
 	}
+	if err := afterPersist(ctx, tx, t, cur.Document.ID, next, Snapshot{Payload: w.snapshot.Payload, Refs: refs}); err != nil {
+		return CommandResult{}, err
+	}
 	if _, err := tx.Update(ctx, "creative_documents", "revision=$2,content_revision_id=$3,title=$4,unit_revs=$5,updated_at=clock_timestamp()", "id=$6",
 		next, r.ID, w.title, unitJSON, cur.Document.ID); err != nil {
 		return CommandResult{}, err

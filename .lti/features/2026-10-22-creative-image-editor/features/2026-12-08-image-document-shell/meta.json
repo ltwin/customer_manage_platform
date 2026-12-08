@@ -1,6 +1,6 @@
 {
   "uid": "674e3b65-af34-487e-b65f-a89687411542",
-  "revision": 4,
+  "revision": 5,
   "id": "image-document-shell",
   "kind": "feature",
   "assurance": "governed",
@@ -37,9 +37,9 @@
       "data:导出图来源"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-08T09:42:11.513Z",
-  "updatedAt": "2026-12-08T12:13:10.714Z",
+  "updatedAt": "2026-12-08T12:17:53.333Z",
   "risk": {
     "factors": [
       "data-migration",
@@ -75,8 +75,19 @@
     }
   ],
   "revisions": [],
+  "baseline": {
+    "commit": "e553bb52e189883822e5f898e7490e36e51f1d53",
+    "at": "2026-12-08T12:17:53.175Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "d2b29041f5313a67f54c8d5674a9a69eab89725c6d3a55b986056edef0c9cbc5"
+    },
+    "preExisting": [
+      ".lti/snapshots/d2b29041f5313a67f54c8d5674a9a69eab89725c6d3a55b986056edef0c9cbc5.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

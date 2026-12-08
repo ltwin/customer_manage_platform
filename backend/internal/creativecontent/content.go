@@ -26,11 +26,12 @@ var (
 )
 
 type Payload struct {
-	Body        *string `json:"body,omitempty"`
-	URL         *string `json:"url,omitempty"`
-	Title       *string `json:"title,omitempty"`
-	Description *string `json:"description,omitempty"`
-	Caption     *string `json:"caption,omitempty"`
+	LayeredImage json.RawMessage `json:"layered_image,omitempty"`
+	Body         *string         `json:"body,omitempty"`
+	URL          *string         `json:"url,omitempty"`
+	Title        *string         `json:"title,omitempty"`
+	Description  *string         `json:"description,omitempty"`
+	Caption      *string         `json:"caption,omitempty"`
 	// Scene is a scene document snapshot. Only its outer shape is checked
 	// here; creativescene validates the structure before every write.
 	Scene json.RawMessage `json:"scene,omitempty"`
@@ -130,7 +131,7 @@ type Revision struct {
 // media worker (WriteMediaAndRetain, staged form) and by scene commands
 // (WriteModelAndRetain, complete form); materials by saving a slot into the
 // library (WriteMaterialAndRetain); character cards and poses by their dedicated writers.
-var restrictedKinds = map[string]bool{"scene": true, "model": true, "material": true, "character": true, PoseKind: true}
+var restrictedKinds = map[string]bool{"layered_image": true, "scene": true, "model": true, "material": true, "character": true, PoseKind: true}
 
 // Validate checks content submitted directly; restricted kinds are refused.
 func Validate(d Draft) error {
@@ -141,7 +142,7 @@ func Validate(d Draft) error {
 }
 
 func validate(d Draft) error {
-	if d.Kind != "scene" && len(d.Payload.Scene) != 0 || d.Kind != "model" && len(d.Payload.Model) != 0 ||
+	if d.Kind != "layered_image" && len(d.Payload.LayeredImage) != 0 || d.Kind != "scene" && len(d.Payload.Scene) != 0 || d.Kind != "model" && len(d.Payload.Model) != 0 ||
 		d.Kind != "material" && len(d.Payload.Material) != 0 || d.Kind != "character" && d.Payload.Character != nil ||
 		d.Kind != PoseKind && d.Payload.Pose != nil {
 		return creativeops.ErrValidation
@@ -166,9 +167,13 @@ func validate(d Draft) error {
 		if d.Payload.Title != nil && utf8.RuneCountInString(*d.Payload.Title) > 200 || d.Payload.Description != nil && utf8.RuneCountInString(*d.Payload.Description) > 2000 {
 			return creativeops.ErrValidation
 		}
-	case "scene":
+	case "scene", "layered_image":
 		p := d.Payload
-		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || len(p.Scene) > maxScenePayload || !isJSONObject(p.Scene) {
+		raw := p.Scene
+		if d.Kind == "layered_image" {
+			raw = p.LayeredImage
+		}
+		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || len(raw) > maxScenePayload || !isJSONObject(raw) {
 			return creativeops.ErrValidation
 		}
 	case "model":

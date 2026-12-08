@@ -162,3 +162,15 @@ func NodeTypes() []Type {
 	}
 	return out
 }
+
+// PersistHook records type-specific revision holders in the document transaction.
+type PersistHook interface {
+	AfterPersist(context.Context, store.TxAccountScope, string, int64, Snapshot) error
+}
+
+func afterPersist(ctx context.Context, tx store.TxAccountScope, t Type, id string, revision int64, snapshot Snapshot) error {
+	if hook, ok := t.(PersistHook); ok {
+		return hook.AfterPersist(ctx, tx, id, revision, snapshot)
+	}
+	return nil
+}
