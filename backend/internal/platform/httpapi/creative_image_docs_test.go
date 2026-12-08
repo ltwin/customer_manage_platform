@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -141,4 +142,64 @@ func TestImageDocumentHTTP(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(invalid), "validation_failed") {
 		t.Fatal("wrong export response", invalid)
 	}
+
+	command := func(expected map[string]string, ops ...dict) {
+		t.Helper()
+		post("documents/"+doc.ID+"/commands", dict{"expected": expected, "operations": ops}, true, http.StatusOK)
+	}
+	read := func() creativeimagedoc.DocumentState {
+		t.Helper()
+		res := shootPlanningRequest(t, router, "GET", "/api/v1/creative/documents/"+doc.ID, token, "", "")
+		var view struct {
+			Image creativeimagedoc.DocumentState `json:"image"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil || res.Code != http.StatusOK || len(view.Image.Layers) != 2 {
+			t.Fatalf("read cropped document: %d %s (%v)", res.Code, res.Body, err)
+		}
+		return view.Image
+	}
+	testImageCropCommands(t, root, command, read)
+}
+
+func testImageCropCommands(t *testing.T, root string, command func(map[string]string, ...map[string]any), read func() creativeimagedoc.DocumentState) {
+	t.Helper()
+	type dict = map[string]any
+	bounds := creativeimagedoc.Bounds{Width: 2, Height: 1}
+	base := creativeimagedoc.Layer{ID: "lyr_000000000000000000001", Kind: "pixel", Name: "base", Color: "none", Blend: "normal", Visible: true, Opacity: 1, Fill: 1, X: 3, Y: 4, PositionLocked: true, Root: root, Bounds: bounds}
+	locked := base
+	locked.ID, locked.Name, locked.Order = "lyr_000000000000000000002", "locked", 1
+	locked.X, locked.Y, locked.PositionLocked, locked.Locked = 8, 5, false, true
+	command(map[string]string{"layers": "1"}, dict{"op": "add_layers", "layers": []creativeimagedoc.Layer{base, locked}})
+	baseUnit, lockedUnit := "layer:"+base.ID, "layer:"+locked.ID
+	canvas := creativeimagedoc.Canvas{Width: 20, Height: 20, ColorSpace: "srgb8", PPI: 72}
+	resize := dict{"op": "resize_canvas", "canvas": canvas, "shift_x": -3, "shift_y": -4}
+	command(map[string]string{"canvas": "1", baseUnit: "2", lockedUnit: "2"}, resize)
+	base.X, base.Y, locked.X, locked.Y = 0, 0, 5, 1
+	check := func() {
+		t.Helper()
+		got := read()
+		if got.Canvas != canvas || !reflect.DeepEqual(got.Layers, []creativeimagedoc.Layer{base, locked}) {
+			t.Fatalf("unexpected persisted crop: %+v", got)
+		}
+	}
+	check()
+
+	// Crop away both pixels of the base. The fully locked layer keeps its pixels.
+	canvas.Width -= 2
+	resize = dict{"op": "resize_canvas", "canvas": canvas, "shift_x": -2}
+	clear := dict{"op": "set_layer_pixels", "id": base.ID, "pixel_bounds": creativeimagedoc.Bounds{}}
+	command(map[string]string{"canvas": "3", baseUnit: "3", lockedUnit: "3", baseUnit + ":pixels": "2"}, resize, clear)
+	base.X, locked.X, base.Root, base.Bounds = -2, 3, "", creativeimagedoc.Bounds{}
+	check()
+
+	// Translate the origin without resizing. The next resize must expect revision 5 for canvas.
+	command(map[string]string{"canvas": "4", baseUnit: "4", lockedUnit: "4"}, dict{"op": "resize_canvas", "canvas": canvas, "shift_y": 1})
+	base.Y++
+	locked.Y++
+	check()
+
+	canvas.Width = 1920
+	canvas.Height = 1080
+	command(map[string]string{"canvas": "5"}, dict{"op": "resize_canvas", "canvas": canvas})
+	check()
 }

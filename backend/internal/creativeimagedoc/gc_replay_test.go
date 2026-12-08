@@ -148,9 +148,9 @@ func (r replay) upload(t *testing.T, doc, format string, edge int, fill byte) st
 	}
 	return first(t, res).TileID
 }
-func (r replay) root(t *testing.T, doc, format string, edge int) string {
+func (r replay) root(t *testing.T, doc, format string, edge int, fill byte) string {
 	t.Helper()
-	id := r.upload(t, doc, format, edge, 127)
+	id := r.upload(t, doc, format, edge, fill)
 	in := ManifestInput{DocumentID: doc, Edge: edge, Bounds: Bounds{Width: 8192, Height: 8192}, Format: format}
 	for y := 0; y < 8192/edge; y++ {
 		for x := 0; x < 8192/edge; x++ {
@@ -186,11 +186,12 @@ func TestDenseRestoreAndSharedPurge(t *testing.T) {
 		t.Run(fmt.Sprint(edge), func(t *testing.T) {
 			r := setupReplay(t)
 			a, b := r.doc(t), r.doc(t)
-			root, mask := r.root(t, a, "rgba8", edge), r.root(t, a, "r8", edge)
+			root, mask := r.root(t, a, "rgba8", edge, 127), r.root(t, a, "r8", edge, 127)
 			layers := make([]Layer, 20)
 			for i := range layers {
 				layers[i] = Layer{ID: fmt.Sprintf("lyr_%021d", i), Kind: "pixel", Name: "layer", Order: i, Visible: true, Color: "none", Blend: "normal", Opacity: 1, Fill: 1, Bounds: Bounds{Width: 8192, Height: 8192}, Root: root, Mask: &LayerMask{Root: mask, Default: "white", Enabled: true, Density: 1}}
 			}
+			layers[1].Root = r.root(t, a, "rgba8", edge, 23)
 			r.add(t, a, layers)
 			if edge == 256 {
 				extra := layers[0]
@@ -227,60 +228,127 @@ func TestDenseRestoreAndSharedPurge(t *testing.T) {
 					t.Fatalf("slot mismatch %d %v", count, err)
 				}
 			}
-			r.checkSharedPurge(t, a, b)
+			r.checkSharedPurge(t, a, b, edge)
 		})
 	}
 }
-func (r replay) checkSharedPurge(t *testing.T, a, b string) {
+func (r replay) checkSharedPurge(t *testing.T, a, b string, edge int) {
 	t.Helper()
-	if _, err := r.db.Exec("UPDATE creative_image_tiles SET staged_expires_at=now()-interval '1 day'"); err != nil {
+	_, private := tileWire(t, "rgba8", edge, 23)
+	_, pixels := tileWire(t, "rgba8", edge, 127)
+	_, mask := tileWire(t, "r8", edge, 127)
+	sharedBytes := int64(len(pixels) + len(mask))
+	privateBytes := int64(len(private))
+
+	r.sql(t, "UPDATE creative_image_tiles SET staged_expires_at=now()-interval '1 day'")
+	r.checkBalance(t, sharedBytes+privateBytes)
+	r.trashAndPurge(t, a, 3)
+	r.collectBlobs(t, 1, privateBytes)
+	r.checkBalance(t, sharedBytes)
+	r.checkSharedDocument(t, b, edge, pixels, mask)
+
+	// Simulate expiry of the read pins acquired while opening B's objects.
+	r.sql(t, "UPDATE creative_blob_read_pins SET expires_at=now()-interval '1 minute'")
+	r.trashAndPurge(t, b, 2)
+	r.collectBlobs(t, 2, sharedBytes)
+	r.checkBalance(t, 0)
+	if report := r.gc(t); report.ReclaimableBlobs != 0 || report.DeletedBlobs != 0 || report.ReleasedBytes != 0 {
+		t.Fatalf("GC after final release: %+v", report)
+	}
+	r.checkBalance(t, 0)
+}
+
+func (r replay) trashAndPurge(t *testing.T, id string, held int) {
+	t.Helper()
+	call := func(f func(context.Context, store.AccountScope, creativeops.Command) (creativeops.Receipt, error)) {
+		_, err := f(t.Context(), r.scope, makeCommand(t, map[string]string{"document_id": id}))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkHolds := func() {
+		var n int
+		if err := r.db.QueryRow("SELECT count(*) FROM creative_image_tiles WHERE "+historicalTile, "tile-a").Scan(&n); err != nil || n != held {
+			t.Fatalf("history holds %d, want %d: %v", n, held, err)
+		}
+	}
+	call(creativedocument.Trash)
+	checkHolds()
+	call(creativedocument.Untrash)
+	checkHolds()
+	call(creativedocument.Trash)
+	call(creativedocument.Purge)
+}
+
+func (r replay) collectBlobs(t *testing.T, count, size int64) {
+	t.Helper()
+	if report := r.gc(t); report.ReclaimableBlobs != count || report.DeletedBlobs != 0 || report.ReleasedBytes != 0 {
+		t.Fatalf("GC mark: %+v, want %d reclaimable blobs", report, count)
+	}
+	r.sql(t, "UPDATE creative_blobs SET delete_after=now()-interval '1 second' WHERE state='deleting'")
+	if report := r.gc(t); report.DeletedBlobs != count || report.ReleasedBytes != size {
+		t.Fatalf("GC sweep: %+v, want %d blobs and %d bytes", report, count, size)
+	}
+}
+
+func (r replay) checkBalance(t *testing.T, want int64) {
+	t.Helper()
+	if reserved, stored := r.balance(t); reserved != 0 || stored != want {
+		t.Fatalf("quota reserved=%d stored=%d, want 0/%d", reserved, stored, want)
+	}
+}
+
+func (r replay) checkSharedDocument(t *testing.T, id string, edge int, pixels, mask []byte) {
+	t.Helper()
+	raw, err := creativedocument.Read(t.Context(), r.scope, id)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for i, id := range []string{a, b} {
-		call := func(f func(context.Context, store.AccountScope, creativeops.Command) (creativeops.Receipt, error)) {
-			_, err := f(t.Context(), r.scope, makeCommand(t, map[string]string{"document_id": id}))
-			if err != nil {
-				t.Fatal(err)
+	var view struct {
+		Image DocumentState `json:"image"`
+	}
+	if err := json.Unmarshal(raw, &view); err != nil || len(view.Image.Layers) != 1 || view.Image.Layers[0].Mask == nil {
+		t.Fatalf("surviving document missing pixel layer or mask: %v", err)
+	}
+	layer := view.Image.Layers[0]
+	roots := []string{layer.Root, layer.Mask.Root}
+	manifests, err := ReadManifests(t.Context(), r.scope, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][]byte{pixels, mask} {
+		slots := manifests[roots[i]].Tiles
+		if len(slots) != (8192/edge)*(8192/edge) {
+			t.Fatalf("surviving manifest %s has %d slots", roots[i], len(slots))
+		}
+		tile := slots[0].TileID
+		for _, slot := range slots {
+			if slot.TileID != tile {
+				t.Fatalf("surviving manifest %s has unexpected tile %s", roots[i], slot.TileID)
 			}
 		}
-		call(creativedocument.Trash)
-		check := func(want int) {
-			var n int
-			if err := r.db.QueryRow("SELECT count(*) FROM creative_image_tiles WHERE "+historicalTile, "tile-a").Scan(&n); err != nil || n != want {
-				t.Fatalf("history holds %d, want %d: %v", n, want, err)
-			}
-		}
-		check(2)
-		call(creativedocument.Untrash)
-		check(2)
-		call(creativedocument.Trash)
-		call(creativedocument.Purge)
-		report := r.gc(t)
-		if i == 0 && (report.ReclaimableBlobs != 0 || report.DeletedBlobs != 0) {
-			t.Fatal("collected still-shared blob", report)
-		}
-		if i == 1 {
-			if report.ReclaimableBlobs != 2 {
-				t.Fatalf("marked %d blobs", report.ReclaimableBlobs)
-			}
-			r.sql(t, "UPDATE creative_blobs SET delete_after=now()-interval '1 second' WHERE state='deleting'")
-			_, stored := r.balance(t)
-			report = r.gc(t)
-			if stored == 0 || report.ReleasedBytes != stored || report.DeletedBlobs != 2 {
-				t.Fatalf("GC %v, expected %d bytes", report, stored)
-			}
-			if reserved, stored := r.balance(t); reserved != 0 || stored != 0 {
-				t.Fatal("quota", reserved, stored)
-			}
-			if r.gc(t).ReleasedBytes != 0 {
-				t.Fatal("double quota release")
-			}
-		}
-		if i == 0 {
-			check(2)
-		} else {
-			check(0)
-		}
+		r.checkTileBytes(t, tile, want)
+	}
+}
+
+func (r replay) checkTileBytes(t *testing.T, id string, want []byte) {
+	t.Helper()
+	tickets, err := r.service.Media.TileTickets(t.Context(), r.scope, []string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(tickets[0].URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, _, err := r.service.Media.OpenTile(t.Context(), func(string) store.AccountScope { return r.scope }, id, u.Query().Get("ticket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Body.Close() }()
+	got, err := io.ReadAll(stream.Body)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("surviving tile %s bytes differ: %v", id, err)
 	}
 }
 

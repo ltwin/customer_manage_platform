@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,7 +67,7 @@ func TestLayerOperationsAndRetainedCrop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := d.applyOne(raw); err != nil {
+		if err := d.applyOne(op["op"].(string), raw); err != nil {
 			t.Fatal(op["op"], err)
 		}
 		if err := d.validate(); err != nil {
@@ -98,5 +99,38 @@ func TestLayerOperationsAndRetainedCrop(t *testing.T) {
 	apply(obj{"op": "remove_layers", "ids": []string{group.ID}})
 	if len(d.Layers) != 1 || d.Layers[0].ID != merged.ID {
 		t.Fatal(d.Layers)
+	}
+}
+
+func TestResizeCanvasShiftsPixelUnitsOnly(t *testing.T) {
+	d := testState()
+	group := exampleLayer(1)
+	group.Kind = "group"
+	d.Layers[0].Parent = &group.ID
+	d.Layers[0].PositionLocked = true
+	locked := exampleLayer(2)
+	locked.Locked = true
+	d.Layers = append(d.Layers, group, locked)
+	before := d.units()
+	resize := json.RawMessage(`{"op":"resize_canvas","canvas":{"width":512,"height":512,"ppi":72,"color_space":"srgb8"},"shift_x":-12,"shift_y":7}`)
+	if err := d.applyOne("resize_canvas", resize); err != nil {
+		t.Fatal(err)
+	}
+	units, _ := unitDiff(before, d.units())
+	want := []string{"canvas", "layer:" + d.Layers[0].ID, "layer:" + locked.ID}
+	if !slices.Equal(units, want) || !d.Layers[0].PositionLocked || !d.Layers[2].Locked {
+		t.Fatalf("shifted units %v, layers %+v", units, d.Layers)
+	}
+	for _, i := range []int{0, 2} {
+		if d.Layers[i].X != -12 || d.Layers[i].Y != 7 {
+			t.Fatalf("shifted layer %+v", d.Layers[i])
+		}
+	}
+	d.Layers[0].X = -100000
+	if err := d.applyOne("resize_canvas", resize); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(d.validate(), creativeops.ErrValidation) {
+		t.Fatal("out-of-bounds layer offset accepted")
 	}
 }

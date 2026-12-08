@@ -93,14 +93,8 @@ func (d *DocumentState) drop(ids []string) error {
 	return nil
 }
 
-func (d *DocumentState) applyOne(raw json.RawMessage) error {
-	var tag struct {
-		Op string `json:"op"`
-	}
-	if err := json.Unmarshal(raw, &tag); err != nil {
-		return err
-	}
-	switch tag.Op {
+func (d *DocumentState) applyOne(op string, raw json.RawMessage) error {
+	switch op {
 	case "add_layers":
 		return d.addLayers(raw)
 	case "update_layers":
@@ -261,11 +255,21 @@ func (d *DocumentState) resizeCanvas(raw json.RawMessage) error {
 	var v struct {
 		Op     string
 		Canvas Canvas `json:"canvas"`
+		ShiftX int    `json:"shift_x,omitempty"`
+		ShiftY int    `json:"shift_y,omitempty"`
 	}
 	if err := creativeops.Decode(raw, &v); err != nil {
 		return err
 	}
 	d.Canvas = v.Canvas
+	// A new canvas origin changes the coordinate frame, including for locked layers.
+	for i := range d.Layers {
+		layer := &d.Layers[i]
+		if layer.Kind == "pixel" {
+			layer.X += v.ShiftX
+			layer.Y += v.ShiftY
+		}
+	}
 	return nil
 }
 
@@ -331,8 +335,14 @@ func runOps(cur creativedocument.Current, ops []json.RawMessage) (DocumentState,
 		return d, nil, changes, err
 	}
 	for _, raw := range ops {
+		var tag struct {
+			Op string `json:"op"`
+		}
+		if err := json.Unmarshal(raw, &tag); err != nil {
+			return d, nil, changes, err
+		}
 		before := d.units()
-		if err := d.applyOne(raw); err != nil {
+		if err := d.applyOne(tag.Op, raw); err != nil {
 			return d, nil, changes, err
 		}
 		if err := d.validate(); err != nil {
@@ -341,6 +351,11 @@ func runOps(cur creativedocument.Current, ops []json.RawMessage) (DocumentState,
 		units, c := unitDiff(before, d.units())
 		if len(c.Changed)+len(c.Removed) == 0 {
 			return d, nil, changes, creativeops.ErrValidation
+		}
+		// A translated origin revises the canvas even when its dimensions stay the same.
+		if tag.Op == "resize_canvas" && !slices.Contains(units, "canvas") {
+			units = append(units, "canvas")
+			c.Changed = append(c.Changed, "canvas")
 		}
 		touched = append(touched, units...)
 		changes.Changed = append(changes.Changed, c.Changed...)
