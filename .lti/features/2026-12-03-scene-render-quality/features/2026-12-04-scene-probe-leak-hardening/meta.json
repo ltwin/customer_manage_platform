@@ -1,6 +1,6 @@
 {
   "uid": "07a9c070-88bd-4c74-a13b-23a4e9ac27fa",
-  "revision": 7,
+  "revision": 8,
   "id": "scene-probe-leak-hardening",
   "kind": "feature",
   "assurance": "governed",
@@ -19,7 +19,21 @@
   },
   "state": "closed",
   "createdAt": "2026-12-04T11:05:11.477Z",
-  "updatedAt": "2026-12-08T07:19:47.762Z",
+  "updatedAt": "2026-12-08T07:33:25.782Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-08T07:33:25.658Z",
+    "summary": "Integrated Q2 scene-probe-leak-hardening into develop via --no-ff merge with make check-merge 100% green.",
+    "method": "manual",
+    "limitations": "Project .lti/config.yaml has no built-in checks; executed full make check-merge in main checkout develop (frontend build/lint/generate-check/1502 unit tests + all backend Go packages green) plus serial Metal GPU verification across 5 Q2 suites and Codex gpt-6.2-astra high 9/9 review fixes.",
+    "sourceCommit": "e0364029c8f7795800f25b5da67ad10e8348515f",
+    "targetCommit": "13c533805c93360783991c2324a1d34bb14249bd",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "183d7c6b75a625e3456b9f8d336a168bdcafb7dc6d56e7d757d1474edee8f748"
+    },
+    "runs": []
+  },
   "risk": {
     "factors": [
       "perf-sensitive",
