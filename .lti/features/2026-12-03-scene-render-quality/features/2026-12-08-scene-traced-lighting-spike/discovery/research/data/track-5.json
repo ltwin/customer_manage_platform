@@ -1,0 +1,355 @@
+{
+  "track": "5",
+  "outName": "track-5",
+  "cold": false,
+  "forceWebGL": false,
+  "reversedZ": false,
+  "elapsedSec": 104.6,
+  "chromium": "145.0.7632.6",
+  "consoleErrors": [],
+  "output": {
+    "track": 5,
+    "results": {
+      "coldMode": false,
+      "device": "Apple M4 Pro (Mac16,8, WebGPU Metal)",
+      "existingEstimate2K64fMs": 13992,
+      "existingEstimate1K16fMs": 4614,
+      "referenceScenes": {
+        "grounded-objects": {
+          "viewport2x": {
+            "firstFrameCompileMs": 1194.2,
+            "motionMeanMs": 15.75,
+            "motionP50Ms": 16.1,
+            "motionP95Ms": 16.8
+          },
+          "export2kAnd1k": {
+            "shadowLights": 2,
+            "probeLevels": 3,
+            "probeCompileMs": 377.6,
+            "probeWarmup64Ms": 434.1,
+            "probeStepMs": 6.92,
+            "stage2kMs": {
+              "prepass": 1.75,
+              "shadowMask1spp": 5.63,
+              "litTraced": 3.52,
+              "fgOrigK1": 27.7,
+              "fgProxyK1": 27.92,
+              "compAndAccOnly": 3.62,
+              "existingFinalFrameTotal": 82.7,
+              "estSsrAndPost": 77.43,
+              "newFrameTotalNoProbeUpdate": 116.03,
+              "newFrameTotalWithProbeUpdate": 122.95
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 6.46,
+              "new2k64fFrozenProbes": 8.21,
+              "new2k64fUpdatedProbes": 8.66,
+              "new1k16fRenderViewFrozen": 1.05
+            },
+            "nsPerPixel2kNewFrame": 41.5
+          }
+        },
+        "hard-surface-closeup": {
+          "viewport2x": {
+            "firstFrameCompileMs": 919.8,
+            "motionMeanMs": 22.61,
+            "motionP50Ms": 22.6,
+            "motionP95Ms": 24
+          },
+          "export2kAnd1k": {
+            "shadowLights": 3,
+            "probeLevels": 3,
+            "probeCompileMs": 383.7,
+            "probeWarmup64Ms": 435.7,
+            "probeStepMs": 6.9,
+            "stage2kMs": {
+              "prepass": 2.03,
+              "shadowMask1spp": 10.97,
+              "litTraced": 2.67,
+              "fgOrigK1": 25.88,
+              "fgProxyK1": 26.12,
+              "compAndAccOnly": 3.3,
+              "existingFinalFrameTotal": 91.02,
+              "estSsrAndPost": 86.32,
+              "newFrameTotalNoProbeUpdate": 127.87,
+              "newFrameTotalWithProbeUpdate": 134.77
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 7.01,
+              "new2k64fFrozenProbes": 8.99,
+              "new2k64fUpdatedProbes": 9.45,
+              "new1k16fRenderViewFrozen": 1.11
+            },
+            "nsPerPixel2kNewFrame": 45.7
+          }
+        },
+        "color-bleed-detail": {
+          "viewport2x": {
+            "firstFrameCompileMs": 4859.7,
+            "motionMeanMs": 15.34,
+            "motionP50Ms": 15.6,
+            "motionP95Ms": 16.4
+          },
+          "export2kAnd1k": {
+            "shadowLights": 2,
+            "probeLevels": 3,
+            "probeCompileMs": 387.3,
+            "probeWarmup64Ms": 440.4,
+            "probeStepMs": 6.96,
+            "stage2kMs": {
+              "prepass": 2.83,
+              "shadowMask1spp": 4.68,
+              "litTraced": 2.7,
+              "fgOrigK1": 30.03,
+              "fgProxyK1": 29.83,
+              "compAndAccOnly": 3.56,
+              "existingFinalFrameTotal": 78.6,
+              "estSsrAndPost": 73.07,
+              "newFrameTotalNoProbeUpdate": 113.32,
+              "newFrameTotalWithProbeUpdate": 120.28
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 6.2,
+              "new2k64fFrozenProbes": 8.03,
+              "new2k64fUpdatedProbes": 8.49,
+              "new1k16fRenderViewFrozen": 1.04
+            },
+            "nsPerPixel2kNewFrame": 40.5
+          }
+        },
+        "thin-wall": {
+          "viewport2x": {
+            "firstFrameCompileMs": 2342,
+            "motionMeanMs": 7.08,
+            "motionP50Ms": 7.1,
+            "motionP95Ms": 7.9
+          },
+          "export2kAnd1k": {
+            "shadowLights": 0,
+            "probeLevels": 3,
+            "probeCompileMs": 378.7,
+            "probeWarmup64Ms": 338.9,
+            "probeStepMs": 5.24,
+            "stage2kMs": {
+              "prepass": 0.77,
+              "shadowMask1spp": 0.27,
+              "litTraced": 1.72,
+              "fgOrigK1": 14.1,
+              "fgProxyK1": 14.1,
+              "compAndAccOnly": 2.38,
+              "existingFinalFrameTotal": 42.88,
+              "estSsrAndPost": 40.4,
+              "newFrameTotalNoProbeUpdate": 57.25,
+              "newFrameTotalWithProbeUpdate": 62.49
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 3.63,
+              "new2k64fFrozenProbes": 4.23,
+              "new2k64fUpdatedProbes": 4.58,
+              "new1k16fRenderViewFrozen": 0.66
+            },
+            "nsPerPixel2kNewFrame": 20.5
+          }
+        },
+        "backlit-room": {
+          "viewport2x": {
+            "firstFrameCompileMs": 854.2,
+            "motionMeanMs": 7.86,
+            "motionP50Ms": 7.7,
+            "motionP95Ms": 8.7
+          },
+          "export2kAnd1k": {
+            "shadowLights": 0,
+            "probeLevels": 3,
+            "probeCompileMs": 379.5,
+            "probeWarmup64Ms": 364.5,
+            "probeStepMs": 6,
+            "stage2kMs": {
+              "prepass": 0.87,
+              "shadowMask1spp": 0.32,
+              "litTraced": 1.62,
+              "fgOrigK1": 16.72,
+              "fgProxyK1": 16.75,
+              "compAndAccOnly": 2.56,
+              "existingFinalFrameTotal": 46.26,
+              "estSsrAndPost": 43.78,
+              "newFrameTotalNoProbeUpdate": 63.29,
+              "newFrameTotalWithProbeUpdate": 69.29
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 3.93,
+              "new2k64fFrozenProbes": 4.66,
+              "new2k64fUpdatedProbes": 5.05,
+              "new1k16fRenderViewFrozen": 0.71
+            },
+            "nsPerPixel2kNewFrame": 22.6
+          }
+        },
+        "cornell": {
+          "viewport2x": {
+            "firstFrameCompileMs": 2138.7,
+            "motionMeanMs": 9.21,
+            "motionP50Ms": 9.4,
+            "motionP95Ms": 9.8
+          },
+          "export2kAnd1k": {
+            "shadowLights": 1,
+            "probeLevels": 3,
+            "probeCompileMs": 378.4,
+            "probeWarmup64Ms": 388.3,
+            "probeStepMs": 6.26,
+            "stage2kMs": {
+              "prepass": 1.1,
+              "shadowMask1spp": 2.03,
+              "litTraced": 3.85,
+              "fgOrigK1": 28.88,
+              "fgProxyK1": 28.23,
+              "compAndAccOnly": 4,
+              "existingFinalFrameTotal": 58.24,
+              "estSsrAndPost": 53.29,
+              "newFrameTotalNoProbeUpdate": 89.16,
+              "newFrameTotalWithProbeUpdate": 95.42
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 4.76,
+              "new2k64fFrozenProbes": 6.39,
+              "new2k64fUpdatedProbes": 6.8,
+              "new1k16fRenderViewFrozen": 0.87
+            },
+            "nsPerPixel2kNewFrame": 31.9
+          }
+        },
+        "physical-noon": {
+          "viewport2x": {
+            "firstFrameCompileMs": 1475.4,
+            "motionMeanMs": 6.79,
+            "motionP50Ms": 6.5,
+            "motionP95Ms": 8.4
+          },
+          "export2kAnd1k": {
+            "shadowLights": 0,
+            "probeLevels": 3,
+            "probeCompileMs": 385.2,
+            "probeWarmup64Ms": 281.7,
+            "probeStepMs": 4.54,
+            "stage2kMs": {
+              "prepass": 0.93,
+              "shadowMask1spp": 0.33,
+              "litTraced": 2.93,
+              "fgOrigK1": 9.25,
+              "fgProxyK1": 9.23,
+              "compAndAccOnly": 1.86,
+              "existingFinalFrameTotal": 31.84,
+              "estSsrAndPost": 27.97,
+              "newFrameTotalNoProbeUpdate": 41.42,
+              "newFrameTotalWithProbeUpdate": 45.96
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 2.8,
+              "new2k64fFrozenProbes": 3.13,
+              "new2k64fUpdatedProbes": 3.43,
+              "new1k16fRenderViewFrozen": 0.52
+            },
+            "nsPerPixel2kNewFrame": 14.8
+          }
+        },
+        "mirror-board": {
+          "viewport2x": {
+            "firstFrameCompileMs": 790.4,
+            "motionMeanMs": 5.27,
+            "motionP50Ms": 5.2,
+            "motionP95Ms": 5.9
+          },
+          "export2kAnd1k": {
+            "shadowLights": 0,
+            "probeLevels": 3,
+            "probeCompileMs": 373.3,
+            "probeWarmup64Ms": 321.7,
+            "probeStepMs": 5.12,
+            "stage2kMs": {
+              "prepass": 0.48,
+              "shadowMask1spp": 0.3,
+              "litTraced": 0.7,
+              "fgOrigK1": 7.2,
+              "fgProxyK1": 7.05,
+              "compAndAccOnly": 1.28,
+              "existingFinalFrameTotal": 15.66,
+              "estSsrAndPost": 14.48,
+              "newFrameTotalNoProbeUpdate": 23.16,
+              "newFrameTotalWithProbeUpdate": 28.28
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 1.81,
+              "new2k64fFrozenProbes": 1.97,
+              "new2k64fUpdatedProbes": 2.3,
+              "new1k16fRenderViewFrozen": 0.47
+            },
+            "nsPerPixel2kNewFrame": 8.3
+          }
+        },
+        "area-studio": {
+          "viewport2x": {
+            "firstFrameCompileMs": 1312.2,
+            "motionMeanMs": 8.9,
+            "motionP50Ms": 9,
+            "motionP95Ms": 9.2
+          },
+          "export2kAnd1k": {
+            "shadowLights": 1,
+            "probeLevels": 4,
+            "probeCompileMs": 397.7,
+            "probeWarmup64Ms": 445.4,
+            "probeStepMs": 6.96,
+            "stage2kMs": {
+              "prepass": 0.88,
+              "shadowMask1spp": 1.42,
+              "litTraced": 2.33,
+              "fgOrigK1": 8.82,
+              "fgProxyK1": 8.58,
+              "compAndAccOnly": 1.52,
+              "existingFinalFrameTotal": 36.44,
+              "estSsrAndPost": 33.22,
+              "newFrameTotalNoProbeUpdate": 46.67,
+              "newFrameTotalWithProbeUpdate": 53.63
+            },
+            "projectedSec": {
+              "existing2k64fUpdated": 3.42,
+              "new2k64fFrozenProbes": 3.64,
+              "new2k64fUpdatedProbes": 4.1,
+              "new1k16fRenderViewFrozen": 0.71
+            },
+            "nsPerPixel2kNewFrame": 16.7
+          }
+        }
+      },
+      "stressScene20M": {
+        "counts": {
+          "triangles": 20115680,
+          "geometries": 60,
+          "instances": 2000
+        },
+        "generateMs": 2294.3,
+        "traceReadyOk": true,
+        "traceState": {
+          "state": "ready",
+          "tier": "full",
+          "pending": 0
+        },
+        "traceReadyMs": 0.3,
+        "probeWarm32Ms": 88.9,
+        "probeWarm64EstMs": 177.8,
+        "viewport2xInteractiveMs": {
+          "mean": 665.83,
+          "p50": 665.5,
+          "p95": 668.7
+        },
+        "stage2kMs": {
+          "prepass": 498.12,
+          "shadowMaskProxy1spp": 0.7,
+          "fgProxyK1": 0.74,
+          "fgReflectK1": 2.46
+        }
+      }
+    }
+  }
+}

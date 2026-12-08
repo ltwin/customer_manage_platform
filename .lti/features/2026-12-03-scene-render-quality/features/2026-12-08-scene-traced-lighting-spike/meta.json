@@ -1,6 +1,6 @@
 {
   "uid": "c8e8cb91-1cc5-4390-b0f3-36daf96dcdff",
-  "revision": 3,
+  "revision": 4,
   "id": "scene-traced-lighting-spike",
   "kind": "feature",
   "assurance": "governed",
@@ -18,9 +18,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-08T09:02:28.003Z",
-  "updatedAt": "2026-12-08T09:24:27.626Z",
+  "updatedAt": "2026-12-08T09:26:32.025Z",
   "risk": {
     "factors": [
       "perf-sensitive"
@@ -40,8 +40,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "3a041940928f58323550f4525206170617773782",
+    "at": "2026-12-08T09:26:25.981Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "08dab8596960b18bbe91633ebf419e3992f55dd612d1537bb82135eaa4bfd082"
+    },
+    "preExisting": [
+      ".lti/snapshots/08dab8596960b18bbe91633ebf419e3992f55dd612d1537bb82135eaa4bfd082.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

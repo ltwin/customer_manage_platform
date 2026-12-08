@@ -1,0 +1,499 @@
+{
+  "track": "2Fixups",
+  "outName": "track-2Fixups",
+  "cold": false,
+  "forceWebGL": false,
+  "reversedZ": false,
+  "elapsedSec": 44.7,
+  "chromium": "145.0.7632.6",
+  "consoleErrors": [],
+  "output": {
+    "track": "2Fixups",
+    "results": {
+      "thin-wall": {
+        "q2ProbesBaseline": {
+          "meanDifferencePct": 6.57,
+          "regions": {
+            "window_wall_below": {
+              "probeLuma": 0.28456,
+              "refLuma": 0.26704,
+              "deltaLuma": 0.01752,
+              "errorPct": 6.56
+            },
+            "corner": {
+              "probeLuma": 0.30028,
+              "refLuma": 0.28095,
+              "deltaLuma": 0.01934,
+              "errorPct": 6.88
+            },
+            "floor_in_shade": {
+              "probeLuma": 0.31522,
+              "refLuma": 0.28972,
+              "deltaLuma": 0.0255,
+              "errorPct": 8.8
+            },
+            "ceiling": {
+              "probeLuma": 0.30827,
+              "refLuma": 0.29017,
+              "deltaLuma": 0.0181,
+              "errorPct": 6.24
+            }
+          }
+        },
+        "b2_rayBack_withSky": {
+          "meanLuma": 0.31852,
+          "meanRefLuma": 0.29393,
+          "meanDifferencePct": 8.69,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.28156,
+              "refLuma": 0.26704,
+              "deltaLuma": 0.01452,
+              "errorPct": 5.44
+            },
+            "corner": {
+              "fgLuma": 0.3234,
+              "refLuma": 0.28095,
+              "deltaLuma": 0.04245,
+              "errorPct": 15.11
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.33212,
+              "refLuma": 0.28972,
+              "deltaLuma": 0.0424,
+              "errorPct": 14.64
+            },
+            "ceiling": {
+              "fgLuma": 0.34295,
+              "refLuma": 0.29017,
+              "deltaLuma": 0.05279,
+              "errorPct": 18.19
+            }
+          }
+        },
+        "b2_hitNormal_withSky": {
+          "meanLuma": 0.31029,
+          "meanRefLuma": 0.29393,
+          "meanDifferencePct": 5.87,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.28225,
+              "refLuma": 0.26704,
+              "deltaLuma": 0.0152,
+              "errorPct": 5.69
+            },
+            "corner": {
+              "fgLuma": 0.29797,
+              "refLuma": 0.28095,
+              "deltaLuma": 0.01702,
+              "errorPct": 6.06
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.30887,
+              "refLuma": 0.28972,
+              "deltaLuma": 0.01915,
+              "errorPct": 6.61
+            },
+            "ceiling": {
+              "fgLuma": 0.30773,
+              "refLuma": 0.29017,
+              "deltaLuma": 0.01756,
+              "errorPct": 6.05
+            }
+          }
+        },
+        "b2_hitNormal_noSky": {
+          "meanLuma": 0.30979,
+          "meanRefLuma": 0.29393,
+          "meanDifferencePct": 5.75,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.28225,
+              "refLuma": 0.26704,
+              "deltaLuma": 0.0152,
+              "errorPct": 5.69
+            },
+            "corner": {
+              "fgLuma": 0.29775,
+              "refLuma": 0.28095,
+              "deltaLuma": 0.0168,
+              "errorPct": 5.98
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.30887,
+              "refLuma": 0.28972,
+              "deltaLuma": 0.01915,
+              "errorPct": 6.61
+            },
+            "ceiling": {
+              "fgLuma": 0.30695,
+              "refLuma": 0.29017,
+              "deltaLuma": 0.01678,
+              "errorPct": 5.78
+            }
+          }
+        },
+        "b2_hitNormal_lim2m": {
+          "meanLuma": 0.31098,
+          "meanRefLuma": 0.29393,
+          "meanDifferencePct": 6.05,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.28307,
+              "refLuma": 0.26704,
+              "deltaLuma": 0.01603,
+              "errorPct": 6
+            },
+            "corner": {
+              "fgLuma": 0.30374,
+              "refLuma": 0.28095,
+              "deltaLuma": 0.02279,
+              "errorPct": 8.11
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.30746,
+              "refLuma": 0.28972,
+              "deltaLuma": 0.01774,
+              "errorPct": 6.12
+            },
+            "ceiling": {
+              "fgLuma": 0.31113,
+              "refLuma": 0.29017,
+              "deltaLuma": 0.02097,
+              "errorPct": 7.23
+            }
+          }
+        }
+      },
+      "dark-room": {
+        "q2ProbesBaseline": {
+          "meanDifferencePct": 105855830759648240,
+          "regions": {
+            "window_wall_below": {
+              "probeLuma": 0.01051,
+              "refLuma": 0,
+              "deltaLuma": 0.01051,
+              "errorPct": 7090405197162081
+            },
+            "corner": {
+              "probeLuma": 0.01048,
+              "refLuma": 0,
+              "deltaLuma": 0.01048,
+              "errorPct": 4695649225823481
+            },
+            "floor_in_shade": {
+              "probeLuma": 0.01025,
+              "refLuma": 0,
+              "deltaLuma": 0.01025,
+              "errorPct": 3301220730319519
+            },
+            "ceiling": {
+              "probeLuma": 0.0111,
+              "refLuma": 0,
+              "deltaLuma": 0.0111,
+              "errorPct": 1415427655074645.5
+            }
+          }
+        },
+        "b2_rayBack_withSky": {
+          "meanLuma": 0.01838,
+          "meanRefLuma": 0,
+          "meanDifferencePct": 0,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.00767,
+              "refLuma": 0,
+              "deltaLuma": 0.00767,
+              "errorPct": 0
+            },
+            "corner": {
+              "fgLuma": 0.03532,
+              "refLuma": 0,
+              "deltaLuma": 0.03532,
+              "errorPct": 0
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.03675,
+              "refLuma": 0,
+              "deltaLuma": 0.03675,
+              "errorPct": 0
+            },
+            "ceiling": {
+              "fgLuma": 0.05974,
+              "refLuma": 0,
+              "deltaLuma": 0.05974,
+              "errorPct": 0
+            }
+          }
+        },
+        "b2_hitNormal_withSky": {
+          "meanLuma": 0.00872,
+          "meanRefLuma": 0,
+          "meanDifferencePct": 0,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.00813,
+              "refLuma": 0,
+              "deltaLuma": 0.00813,
+              "errorPct": 0
+            },
+            "corner": {
+              "fgLuma": 0.00853,
+              "refLuma": 0,
+              "deltaLuma": 0.00853,
+              "errorPct": 0
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.00886,
+              "refLuma": 0,
+              "deltaLuma": 0.00886,
+              "errorPct": 0
+            },
+            "ceiling": {
+              "fgLuma": 0.01005,
+              "refLuma": 0,
+              "deltaLuma": 0.01005,
+              "errorPct": 0
+            }
+          }
+        },
+        "b2_hitNormal_noSky": {
+          "meanLuma": 0.00872,
+          "meanRefLuma": 0,
+          "meanDifferencePct": 0,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.00813,
+              "refLuma": 0,
+              "deltaLuma": 0.00813,
+              "errorPct": 0
+            },
+            "corner": {
+              "fgLuma": 0.00853,
+              "refLuma": 0,
+              "deltaLuma": 0.00853,
+              "errorPct": 0
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.00886,
+              "refLuma": 0,
+              "deltaLuma": 0.00886,
+              "errorPct": 0
+            },
+            "ceiling": {
+              "fgLuma": 0.01005,
+              "refLuma": 0,
+              "deltaLuma": 0.01005,
+              "errorPct": 0
+            }
+          }
+        },
+        "b2_hitNormal_lim2m": {
+          "meanLuma": 0.00988,
+          "meanRefLuma": 0,
+          "meanDifferencePct": 0,
+          "regions": {
+            "window_wall_below": {
+              "fgLuma": 0.00919,
+              "refLuma": 0,
+              "deltaLuma": 0.00919,
+              "errorPct": 0
+            },
+            "corner": {
+              "fgLuma": 0.00926,
+              "refLuma": 0,
+              "deltaLuma": 0.00926,
+              "errorPct": 0
+            },
+            "floor_in_shade": {
+              "fgLuma": 0.00959,
+              "refLuma": 0,
+              "deltaLuma": 0.00959,
+              "errorPct": 0
+            },
+            "ceiling": {
+              "fgLuma": 0.01115,
+              "refLuma": 0,
+              "deltaLuma": 0.01115,
+              "errorPct": 0
+            }
+          }
+        }
+      },
+      "grounded-objects": {
+        "q2ProbesBaseline": {
+          "meanDifferencePct": 10.78,
+          "regions": {
+            "under_table": {
+              "probeLuma": 0.69436,
+              "refLuma": 0.81265,
+              "deltaLuma": -0.11829,
+              "errorPct": -14.56
+            },
+            "cylinder_contact": {
+              "probeLuma": 0.99968,
+              "refLuma": 0.90971,
+              "deltaLuma": 0.08997,
+              "errorPct": 9.89
+            },
+            "sphere_contact": {
+              "probeLuma": 1.39457,
+              "refLuma": 1.26993,
+              "deltaLuma": 0.12464,
+              "errorPct": 9.81
+            },
+            "wall_corner": {
+              "probeLuma": 0.77251,
+              "refLuma": 0.67993,
+              "deltaLuma": 0.09258,
+              "errorPct": 13.62
+            }
+          }
+        },
+        "b2_rayBack_withSky": {
+          "meanLuma": 0.93385,
+          "meanRefLuma": 0.92522,
+          "meanDifferencePct": 13.85,
+          "regions": {
+            "under_table": {
+              "fgLuma": 0.81583,
+              "refLuma": 0.81265,
+              "deltaLuma": 0.00318,
+              "errorPct": 0.39
+            },
+            "cylinder_contact": {
+              "fgLuma": 0.93387,
+              "refLuma": 0.90971,
+              "deltaLuma": 0.02415,
+              "errorPct": 2.66
+            },
+            "sphere_contact": {
+              "fgLuma": 1.26904,
+              "refLuma": 1.26993,
+              "deltaLuma": -0.00089,
+              "errorPct": -0.07
+            },
+            "wall_corner": {
+              "fgLuma": 0.67146,
+              "refLuma": 0.67993,
+              "deltaLuma": -0.00847,
+              "errorPct": -1.25
+            }
+          }
+        },
+        "b2_hitNormal_withSky": {
+          "meanLuma": 0.93794,
+          "meanRefLuma": 0.92522,
+          "meanDifferencePct": 13.75,
+          "regions": {
+            "under_table": {
+              "fgLuma": 0.82665,
+              "refLuma": 0.81265,
+              "deltaLuma": 0.014,
+              "errorPct": 1.72
+            },
+            "cylinder_contact": {
+              "fgLuma": 0.93152,
+              "refLuma": 0.90971,
+              "deltaLuma": 0.0218,
+              "errorPct": 2.4
+            },
+            "sphere_contact": {
+              "fgLuma": 1.27427,
+              "refLuma": 1.26993,
+              "deltaLuma": 0.00435,
+              "errorPct": 0.34
+            },
+            "wall_corner": {
+              "fgLuma": 0.7031,
+              "refLuma": 0.67993,
+              "deltaLuma": 0.02317,
+              "errorPct": 3.41
+            }
+          }
+        }
+      },
+      "cornell": {
+        "q2ProbesBaseline": {
+          "meanDifferencePct": 12.77,
+          "regions": {
+            "floor_by_red_wall": {
+              "probeLuma": 1.48633,
+              "refLuma": 1.317,
+              "deltaLuma": 0.16933,
+              "errorPct": 12.86
+            },
+            "cube_face_to_red_wall": {
+              "probeLuma": 1.77184,
+              "refLuma": 1.52726,
+              "deltaLuma": 0.24458,
+              "errorPct": 16.01
+            },
+            "ball": {
+              "probeLuma": 2.17708,
+              "refLuma": 2.37404,
+              "deltaLuma": -0.19696,
+              "errorPct": -8.3
+            }
+          }
+        },
+        "b2_rayBack_withSky": {
+          "meanLuma": 2.86054,
+          "meanRefLuma": 2.90996,
+          "meanDifferencePct": 14.47,
+          "regions": {
+            "floor_by_red_wall": {
+              "fgLuma": 1.37829,
+              "refLuma": 1.317,
+              "deltaLuma": 0.0613,
+              "errorPct": 4.65
+            },
+            "cube_face_to_red_wall": {
+              "fgLuma": 1.62214,
+              "refLuma": 1.52726,
+              "deltaLuma": 0.09488,
+              "errorPct": 6.21
+            },
+            "ball": {
+              "fgLuma": 2.40626,
+              "refLuma": 2.37404,
+              "deltaLuma": 0.03223,
+              "errorPct": 1.36
+            }
+          }
+        },
+        "b2_hitNormal_withSky": {
+          "meanLuma": 2.92625,
+          "meanRefLuma": 2.90996,
+          "meanDifferencePct": 13.46,
+          "regions": {
+            "floor_by_red_wall": {
+              "fgLuma": 1.37357,
+              "refLuma": 1.317,
+              "deltaLuma": 0.05657,
+              "errorPct": 4.3
+            },
+            "cube_face_to_red_wall": {
+              "fgLuma": 1.61932,
+              "refLuma": 1.52726,
+              "deltaLuma": 0.09206,
+              "errorPct": 6.03
+            },
+            "ball": {
+              "fgLuma": 2.3928,
+              "refLuma": 2.37404,
+              "deltaLuma": 0.01876,
+              "errorPct": 0.79
+            }
+          }
+        }
+      }
+    },
+    "images": {
+      "t2fix_thin-wall_b2_rayBack_withSky_64f": "data/images/t2fix_thin-wall_b2_rayBack_withSky_64f.png",
+      "t2fix_thin-wall_b2_hitNormal_withSky_64f": "data/images/t2fix_thin-wall_b2_hitNormal_withSky_64f.png",
+      "t2fix_dark-room_b2_rayBack_withSky_64f": "data/images/t2fix_dark-room_b2_rayBack_withSky_64f.png",
+      "t2fix_dark-room_b2_hitNormal_withSky_64f": "data/images/t2fix_dark-room_b2_hitNormal_withSky_64f.png"
+    }
+  }
+}

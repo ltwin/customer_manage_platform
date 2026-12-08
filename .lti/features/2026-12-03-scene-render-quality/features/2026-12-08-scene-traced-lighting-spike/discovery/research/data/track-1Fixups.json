@@ -1,0 +1,499 @@
+{
+  "track": "1Fixups",
+  "outName": "track-1Fixups",
+  "cold": false,
+  "forceWebGL": false,
+  "reversedZ": false,
+  "elapsedSec": 21.3,
+  "chromium": "145.0.7632.6",
+  "consoleErrors": [],
+  "output": {
+    "track": "1Fixups",
+    "results": {
+      "wgslBreakdown": {
+        "sun_plus_4": {
+          "gpuErrors": [],
+          "fragmentShaders": [
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 0,
+              "sampledTex": 0,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 0,
+              "sampledTex": 0,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 0,
+              "sampledTex": 0,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 1,
+              "sampledTex": 1,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_FullBudget_3MapClip",
+              "totalTex": 15,
+              "sampledTex": 15,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_paint@1",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_wood@1",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_FullBudget_3MapClip",
+              "totalTex": 15,
+              "sampledTex": 15,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_ShadowMask_Fragment",
+              "totalTex": 4,
+              "sampledTex": 4,
+              "depthTex": 1,
+              "storageBuf": 6,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_FullBudget_3MapClip",
+              "totalTex": 9,
+              "sampledTex": 9,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 0,
+              "sampledTex": 0,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_paint@1",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_wood@1",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "mipmap",
+              "totalTex": 3,
+              "sampledTex": 3,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment",
+              "totalTex": 13,
+              "sampledTex": 13,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_RenderPipeline",
+              "totalTex": 1,
+              "sampledTex": 1,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            }
+          ]
+        },
+        "eight_single": {
+          "gpuErrors": [],
+          "fragmentShaders": [
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 0,
+              "sampledTex": 0,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 0,
+              "sampledTex": 0,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 0,
+              "sampledTex": 0,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment_ShadowMaterial",
+              "totalTex": 1,
+              "sampledTex": 1,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_FullBudget_3MapClip",
+              "totalTex": 15,
+              "sampledTex": 15,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_paint@1",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_wood@1",
+              "totalTex": 12,
+              "sampledTex": 12,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_FullBudget_3MapClip",
+              "totalTex": 15,
+              "sampledTex": 15,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_ShadowMask_Fragment",
+              "totalTex": 4,
+              "sampledTex": 4,
+              "depthTex": 1,
+              "storageBuf": 6,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_Spike_FullBudget_3MapClip",
+              "totalTex": 9,
+              "sampledTex": 9,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": true,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_paint@1",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_wood@1",
+              "totalTex": 6,
+              "sampledTex": 6,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": true,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "mipmap",
+              "totalTex": 3,
+              "sampledTex": 3,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            },
+            {
+              "label": "fragment",
+              "totalTex": 13,
+              "sampledTex": 13,
+              "depthTex": 8,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": true,
+              "hasMaskLoad": true
+            },
+            {
+              "label": "fragment_RenderPipeline",
+              "totalTex": 1,
+              "sampledTex": 1,
+              "depthTex": 0,
+              "storageBuf": 0,
+              "hasGIAmbient": false,
+              "hasAlphaDiscard": false,
+              "hasShadowCompare": false,
+              "hasMaskLoad": false
+            }
+          ]
+        }
+      },
+      "curvedStressProxy": {
+        "origTriangles": {
+          "blob-00": 300304,
+          "knot-15": 301088
+        },
+        "lift_default_1mm": {
+          "maeVsOrig": 0.00266,
+          "falseSelfShadowPct": 0.171,
+          "falseLightLeakPct": 0.005
+        },
+        "lift_3mm": {
+          "maeVsOrig": 0.00138,
+          "falseSelfShadowPct": 0.02,
+          "falseLightLeakPct": 0.017
+        },
+        "lift_6mm": {
+          "maeVsOrig": 0.00247,
+          "falseSelfShadowPct": 0.031,
+          "falseLightLeakPct": 0.061
+        },
+        "lift_10mm": {
+          "maeVsOrig": 0.00462,
+          "falseSelfShadowPct": 0.098,
+          "falseLightLeakPct": 0.187
+        },
+        "lift_15mm": {
+          "maeVsOrig": 0.00732,
+          "falseSelfShadowPct": 0.179,
+          "falseLightLeakPct": 0.366
+        }
+      },
+      "csmFarBoundary85m": {
+        "shadowedPixelsAt85m": 4807,
+        "litPixelsAt85m": 169785,
+        "castShadowBeyondCSM": true
+      }
+    },
+    "images": {
+      "t1_stress_proxy_1mm": "data/images/t1_stress_proxy_1mm.png",
+      "t1_stress_proxy_6mm": "data/images/t1_stress_proxy_6mm.png",
+      "t1_stress_proxy_10mm": "data/images/t1_stress_proxy_10mm.png",
+      "t1_stress_orig": "data/images/t1_stress_orig.png",
+      "t1_csm_far_85m_mask": "data/images/t1_csm_far_85m_mask.png"
+    }
+  }
+}
