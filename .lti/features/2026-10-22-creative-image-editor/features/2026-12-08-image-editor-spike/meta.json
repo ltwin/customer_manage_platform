@@ -1,6 +1,6 @@
 {
   "uid": "5bb555d6-4c99-4557-a813-a4a007660c70",
-  "revision": 2,
+  "revision": 3,
   "id": "image-editor-spike",
   "kind": "feature",
   "assurance": "governed",
@@ -21,9 +21,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-07T17:56:35.975Z",
-  "updatedAt": "2026-12-08T02:28:30.221Z",
+  "updatedAt": "2026-12-08T02:30:37.410Z",
   "risk": {
     "factors": []
   },
@@ -41,8 +41,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "d7914759cea1f1b54a5e499107dfc4d5df745015",
+    "at": "2026-12-08T02:30:37.147Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "6c82aea1f4398f7d229720eab68bf5eb4f51e17b97b95533df02374b4de054cf"
+    },
+    "preExisting": [
+      ".lti/snapshots/6c82aea1f4398f7d229720eab68bf5eb4f51e17b97b95533df02374b4de054cf.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

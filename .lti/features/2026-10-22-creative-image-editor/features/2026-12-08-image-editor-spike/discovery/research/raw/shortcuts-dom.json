@@ -1,0 +1,645 @@
+{
+  "browser": "158.0.8127.108",
+  "method": "Playwright DOM input; physical browser dispatch unmeasured",
+  "rows": [
+    {
+      "key": "V",
+      "record": {
+        "key": "V",
+        "action": "移动",
+        "time": "2026-12-08T03:09:00.144Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "M",
+      "record": {
+        "key": "M",
+        "action": "选框",
+        "time": "2026-12-08T03:09:00.191Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "选框",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "L",
+      "record": {
+        "key": "L",
+        "action": "套索",
+        "time": "2026-12-08T03:09:00.472Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "套索",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "C",
+      "record": {
+        "key": "C",
+        "action": "裁切",
+        "time": "2026-12-08T03:09:00.521Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "裁切",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "I",
+      "record": {
+        "key": "I",
+        "action": "吸管",
+        "time": "2026-12-08T03:09:00.572Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "吸管",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "B",
+      "record": {
+        "key": "B",
+        "action": "画笔",
+        "time": "2026-12-08T03:09:00.622Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "画笔",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "E",
+      "record": {
+        "key": "E",
+        "action": "橡皮擦",
+        "time": "2026-12-08T03:09:00.790Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "橡皮擦",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "G",
+      "record": {
+        "key": "G",
+        "action": "渐变/油漆桶",
+        "time": "2026-12-08T03:09:00.831Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "渐变/油漆桶",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "O",
+      "record": {
+        "key": "O",
+        "action": "加深/减淡",
+        "time": "2026-12-08T03:09:00.882Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "加深/减淡",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "H",
+      "record": {
+        "key": "H",
+        "action": "抓手",
+        "time": "2026-12-08T03:09:00.923Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "抓手",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Z",
+      "record": {
+        "key": "Z",
+        "action": "缩放",
+        "time": "2026-12-08T03:09:00.997Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "缩放",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "D",
+      "record": {
+        "key": "D",
+        "action": "重置颜色",
+        "time": "2026-12-08T03:09:01.048Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "重置颜色",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "X",
+      "record": {
+        "key": "X",
+        "action": "交换前背景色",
+        "time": "2026-12-08T03:09:01.100Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "交换前背景色",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Space",
+      "record": {
+        "key": "Space",
+        "action": "临时抓手",
+        "time": "2026-12-08T03:09:01.148Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "临时抓手",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "BracketLeft",
+      "record": {
+        "key": "BracketLeft",
+        "action": "缩小画笔",
+        "time": "2026-12-08T03:09:01.186Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 28,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "BracketRight",
+      "record": {
+        "key": "BracketRight",
+        "action": "放大画笔",
+        "time": "2026-12-08T03:09:01.244Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 36,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+Z",
+      "record": {
+        "key": "Cmd+Z",
+        "action": "撤销",
+        "time": "2026-12-08T03:09:01.289Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 0
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+Shift+Z",
+      "record": {
+        "key": "Cmd+Shift+Z",
+        "action": "重做",
+        "time": "2026-12-08T03:09:01.349Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 2
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+S",
+      "record": {
+        "key": "Cmd+S",
+        "action": "保存",
+        "time": "2026-12-08T03:09:01.403Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 2
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+A",
+      "record": {
+        "key": "Cmd+A",
+        "action": "全选",
+        "time": "2026-12-08T03:09:01.454Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": true,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+D",
+      "record": {
+        "key": "Cmd+D",
+        "action": "取消选择",
+        "time": "2026-12-08T03:09:01.508Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+T",
+      "record": {
+        "key": "Cmd+T",
+        "action": "自由变换",
+        "time": "2026-12-08T03:09:01.560Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "自由变换",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+W",
+      "record": {
+        "key": "Cmd+W",
+        "action": "关闭文档",
+        "time": "2026-12-08T03:09:01.611Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": false,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+N",
+      "record": {
+        "key": "Cmd+N",
+        "action": "新建文档",
+        "time": "2026-12-08T03:09:01.667Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Cmd+Shift+N",
+      "record": {
+        "key": "Cmd+Shift+N",
+        "action": "新建图层",
+        "time": "2026-12-08T03:09:01.720Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1,
+          "dialog": true
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Shift+T",
+      "record": {
+        "key": "Shift+T",
+        "action": "自由变换替代",
+        "time": "2026-12-08T03:09:01.790Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "自由变换替代",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Shift+W",
+      "record": {
+        "key": "Shift+W",
+        "action": "关闭文档替代",
+        "time": "2026-12-08T03:09:01.839Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": false,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Shift+N",
+      "record": {
+        "key": "Shift+N",
+        "action": "新建文档替代",
+        "time": "2026-12-08T03:09:01.890Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1
+        },
+        "defaultPrevented": true,
+        "trusted": true
+      }
+    },
+    {
+      "key": "Alt+Click",
+      "record": {
+        "key": "Alt+Click",
+        "action": "新建图层对话框",
+        "time": "2026-12-08T03:09:01.974Z",
+        "browser": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+        "fullscreen": false,
+        "actionExecuted": true,
+        "state": {
+          "documentOpen": true,
+          "layerCount": 1,
+          "tool": "移动",
+          "selection": false,
+          "scale": 1,
+          "brushSize": 32,
+          "revision": 1,
+          "dialog": true
+        },
+        "source": "alt-click"
+      }
+    }
+  ]
+}
