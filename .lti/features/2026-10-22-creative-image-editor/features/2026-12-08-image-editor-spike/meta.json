@@ -1,6 +1,6 @@
 {
   "uid": "5bb555d6-4c99-4557-a813-a4a007660c70",
-  "revision": 7,
+  "revision": 9,
   "id": "image-editor-spike",
   "kind": "feature",
   "assurance": "governed",
@@ -21,9 +21,9 @@
     ],
     "delivers": []
   },
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-07T17:56:35.975Z",
-  "updatedAt": "2026-12-08T08:54:13.144Z",
+  "updatedAt": "2026-12-08T09:21:03.053Z",
   "risk": {
     "factors": []
   },
@@ -92,6 +92,28 @@
         "tests"
       ],
       "summary": "Recorded by lti-architect on clean tree (Node v24.12.0 / npm 11.6.2) after origin/develop advanced to 0ddc8cf5 (Q2 scene-probe-leak-hardening, zero overlap with I0); verified integration CANDIDATE_SHA=4f1753fd2077d01c53a6c85163ed764ff5969d8f (I0 files byte-identical to R2 reviewed 82d076d6, reviewer=4d39869c-afdd-40c3-a016-078068b36803 comment=01a25490-abde-753d-a284-f2bca2cf6d16 lane=combined zero Blocker, zero backend/frontend/api diff vs 0ddc8cf5); all 4 configured checks green",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "8d73e1df88d855b40c4474f48b0da6c34286deceb418756cf16535aaa43c1a96"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-08T09:20:57.921Z",
+      "assessment": {
+        "method": "checks"
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "contracts",
+        "design",
+        "living-specs",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "Authorized-by: tao li (6de12815-00e0-445c-8396-ee40b7c07c1a) via Multica direct room 01a2505f-a772-7208-bffc-2629cbca5b62; VERIFIED_CANDIDATE_SHA=e361d9ea23e12a60e2704dad877d98ce26f8fcc3; VERIFY_REF=refs/heads/lti/verified/5bb555d6-4c99-4557-a813-a4a007660c70/r2/4f1753fd; executed by lti-architect on verified integration tree",
       "snapshotRef": {
         "version": 2,
         "digest": "8d73e1df88d855b40c4474f48b0da6c34286deceb418756cf16535aaa43c1a96"
@@ -172,6 +194,10 @@
       "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [211.2ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
     }
   ],
+  "closed": {
+    "at": "2026-12-08T09:21:02.779Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "verify"
+  "stage": "closed"
 }
