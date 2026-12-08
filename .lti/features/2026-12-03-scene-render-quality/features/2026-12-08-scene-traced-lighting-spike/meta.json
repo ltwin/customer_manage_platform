@@ -1,6 +1,6 @@
 {
   "uid": "c8e8cb91-1cc5-4390-b0f3-36daf96dcdff",
-  "revision": 8,
+  "revision": 9,
   "id": "scene-traced-lighting-spike",
   "kind": "feature",
   "assurance": "governed",
@@ -20,7 +20,57 @@
   },
   "state": "closed",
   "createdAt": "2026-12-08T09:02:28.003Z",
-  "updatedAt": "2026-12-08T11:59:05.534Z",
+  "updatedAt": "2026-12-08T12:00:52.147Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-08T12:00:51.997Z",
+    "summary": "Q3 穿刺分支已 --no-ff 合入 develop，产品代码 0 diff，4 项仓库配置 checks 全绿，五组真机 Metal WebGPU 穿刺报告与归档原型完整落库。",
+    "method": "checks",
+    "sourceCommit": "6d6dad235b2e26af17668bc166e2502b1e04fc32",
+    "targetCommit": "f687f1120e01d8ae753aaf72e1944146bcc7c4f8",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "92f91f9bfc9838cacf6bfa05c40f036b41ac43227def1738c00f1ef2c687e405"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-08T12:00:17.037Z",
+        "commit": "f687f1120e01d8ae753aaf72e1944146bcc7c4f8",
+        "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-08T12:00:30.588Z",
+        "commit": "f687f1120e01d8ae753aaf72e1944146bcc7c4f8",
+        "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+        "tail": "…(truncated)\nOpenDarkroomSelect(): boolean {\n    :                 ^^^^^^^^^^^^^^^^^^^^^\n 31 |   return openCount > 0\n    `----\n\n  ! eslint(no-unused-vars): Variable 'textEditor' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-toolbar.e2e.mjs:128:7]\n 127 | })\n 128 | const textEditor = () => page.getByRole('textbox', { name: '正文', exact: true })\n     :       ^^^^^|^^^^\n     :            `-- 'textEditor' is declared here\n 129 | const prompt = () => page.getByRole('textbox', { name: '提示词', exact: true })\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'activeLabel' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-toolbar.e2e.mjs:150:7]\n 149 | const promptBox = prompt\n 150 | const activeLabel = active\n     :       ^^^^^|^^^^^\n     :            `-- 'activeLabel' is declared here\n 151 | const selectedIDs = selected\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'selectedIDs' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-toolbar.e2e.mjs:151:7]\n 150 | const activeLabel = active\n 151 | const selectedIDs = selected\n     :       ^^^^^|^^^^^\n     :            `-- 'selectedIDs' is declared here\n 152 | \n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14692:7]\n 14691 | const wall = gid('wall')\n 14692 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14693 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 106ms on 777 files with 103 rules using 12 threads."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-08T12:00:46.920Z",
+        "commit": "f687f1120e01d8ae753aaf72e1944146bcc7c4f8",
+        "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+        "tail": "…(truncated)\nays bounded (1.822584ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.904167ms)\n(node:49393) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (47.79025ms)\n✔ reconnects resume from the caller cursor (1191.539041ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2118.748875ms)\n(node:49394) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (24.88375ms)\n✔ working windows count as active; idle hours around them collapse (13.343667ms)\n✔ overnight slots keep their hours active before the working window (5.669458ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.345125ms)\n✔ filtered-out slot types do not count as active (24.647792ms)\n✔ cancelled shoots are ignored unless explicitly shown (7.102833ms)\n✔ idle runs shorter than two hours do not collapse (8.170416ms)\n✔ segments cover the timeline and honour expanded keys (0.214333ms)\n✔ weekCollapseBandKey is stable across weeks (0.07175ms)\n✔ scale maps minutes through collapsed bands (1.374167ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.078666ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (1.82275ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (5.054458ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.077916ms)\n✔ cross-month week headings disclose the month of each date (0.069708ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.385667ms)\nℹ tests 1506\nℹ suites 0\nℹ pass 1506\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 15703.724542"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-08T12:00:49.132Z",
+        "commit": "f687f1120e01d8ae753aaf72e1944146bcc7c4f8",
+        "codeDigest": "56e547a5c21fe29560ba68c398d0dab0745df0b144d6a41a3f567e4875cd3b59",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [194.3ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "perf-sensitive"
