@@ -1,6 +1,6 @@
 # I0 实测结论与 Owner 待决项
 
-冻结基线 `d7914759cea1f1b54a5e499107dfc4d5df745015`，子项 UID `5bb555d6-4c99-4557-a813-a4a007660c70`，绑定父 Epic 设计 v1。批准规格共有 11 项任务。Safari 同版本与物理键盘采集尚有缺口，以下决定均为提交 Owner 的建议。
+冻结基线 `d7914759cea1f1b54a5e499107dfc4d5df745015`，子项 UID `5bb555d6-4c99-4557-a813-a4a007660c70`，绑定父 Epic 设计 v1。批准规格共有 11 项任务。下表列出各项技术建议；本次三项实施验收决定另列于表后。
 
 | 父 Epic 问题 | 可落地的建议 | 实测依据与代价 |
 |---|---|---|
@@ -10,9 +10,9 @@
 | #4 交互和 PS 阈值 | 先以 60–67MP、最多 20 层实测范围定 AC-7，PS 2026 三个哨兵先标定 | M4 Pro 的 GPU、CPU 纹理预算与 rAF 时延分开记录。PS 完整矩阵和 PNG 正负向测试已归档，最终误差容限由真实 PS 输出决定 |
 | #5 PhotoCraft | 维持浏览器原生分块内核 | 仅引擎的 WASM gzip 16,891,477 B；同源照片 10/20 层 flatten 为 3.38/6.41 s。读入、笔触及线性内存已有独立 JS 调用实测 |
 | #6 导出及 320 MiB | 保留硬上限与作用域校验，提供降分辨率重试 | 高熵 10240² PNG 为 419,539,467 B；部分有损编码也会先耗尽编码器内存。后端上限、超限清理及 JPEG 重试已通过 |
-| #8 浏览器快捷键 | 各工具保留可点击入口，先完成两端普通与全屏的物理验证，再冻结替代键 | 29 项 Chrome DOM 路由有回执；Cmd+W/T/N 等系统保留键的页外观察仍需真人。Edge 待测 |
+| #8 浏览器快捷键 | 各工具保留可点击入口，采用候选键表，正式功能体验时修正实际冲突 | 29 项 Chrome DOM 路由有回执；Owner 物理抽测正常，具体键位和模式未记录。Edge 待测 |
 
-**需补证。** 参考机器安装 Safari 27.2。普通标签已测 Worker、WebGPU、交互和照片导出；计划点名 Safari 26.x 的 limits 仍需同版本设备，或由 Owner 明确是否接受版本替代。第二项是物理键表：在一次性标签中按键，返回外部记录页填入浏览器实际动作并保存 JSON。这里没有依据将自动化的 DOM 回执标作物理按键结果。
+**实施验收决定。** Owner 在 EURI-5 评论 `01a25473-3933-7167-9639-bab485fc4ad9` 接受 Safari 27.2 的实测结果。Safari 26.x 未测。任务 4.2 按物理抽测通过，29 项 Chrome DOM 回执作为独立的自动化证据；剩余键位在正式功能体验时按反馈处理。任务 5.1 按新增告警为零验收。
 
 **交接材料。** `storage-gc.md`、`webgpu-compositor.md`、`perf-export.md`、`photocraft-wasm.md`、`ps-baseline.md` 与 `shortcuts.md` 对应六组实验。`raw/` 保存测量输出，`fixtures/` 保存来源和可重算哈希，`ps-reference-kit/` 保存参照套件。`prototype/README.md` 为重放入口。`epic-revise-draft/` 中的 design/contracts 保留冻结 v1 作为合并基线，另附 proposal/roadmap 增量。结案并选型后由 Architect 按最新主干逐项合入，办理 epic revise。
 
@@ -20,7 +20,7 @@
 
 在干净的实施提交 `1776101ecb4e609308409434eaf5f2b8a5d20044` 上，backend-check、frontend-check、frontend-test、generate-check 全部退出 0；Go lint 和复杂度均为 0 issues，前端测试 1493/1493 通过。运行前后 `git status --porcelain` 为空。相对批准 SHA 的 backend、frontend、api 和父 Epic 五个根文件均为空差异。父子登记、子设计绑定 v1、in-progress 与首次 apply 的 snapshotRef 均已核验。
 
-**零告警出列条件仍未满足。** 前端 lint 输出 26 条 warning。将冻结批准提交的 frontend 解包到隔离目录，用相同 lockfile 工具链重跑，26 条诊断的路径、行号、规则与正文逐条一致。两次 frontend 树 OID 均为 `937ba259f8531f5a4b443304a3bc9459b86b9245`。本子项要求生产树对冻结基线零差异；需由门禁负责人明确既有告警的验收口径，或由独立修复与重新冻结基线处理。
+**基线告警比对。** 前端 lint 输出 26 条 warning。将冻结批准提交的 frontend 解包到隔离目录，用相同 lockfile 工具链重跑，26 条诊断的路径、行号、规则与正文逐条一致。两次 frontend 树 OID 均为 `937ba259f8531f5a4b443304a3bc9459b86b9245`。本次穿刺新增告警为零，26 条既有告警保留。
 
 ## 归档重放和对象清单
 
@@ -31,9 +31,9 @@
 | 相对子目录路径 | Git blob | SHA-256 |
 |---|---|---|
 | `epic-revise-draft/contracts.md` | `a7c89878056bf2344196ea689a2a21391e6e1dce` | `3a819cbd9c13309b2ef2fd88e631011bdf2f73a69eeb0d5b9e6ee5699d4ba673` |
-| `epic-revise-draft/design.md` | `9ee5c98a96764c1bd82e9a2ca561841a083ca7e5` | `137df45a6dd5f9e2f267152d9d8300b2d94a85a0000d14f427bc1aab4effdddd` |
+| `epic-revise-draft/design.md` | `e881a2555b6943e8e0bef32a56569110ee5f756a` | `c372da47979feb1eeb5a60f28639df213f61f503ff9cdc5311a58c1d28f3ebfa` |
 | `epic-revise-draft/proposal.md` | `f0e9a2040d89eb35bee2bdd9e5c2a7f2f65c9c34` | `06799d6146c585709279d0d98c8c60973cc79e88b000371b58ae80df354f53f3` |
-| `epic-revise-draft/roadmap.md` | `b3160c72515bd8726d2045483fc3f56395c904a5` | `8a645cc00ceac6bb95b09dfce90452894aefb9fd7298a7f4dfe9522d484497cc` |
+| `epic-revise-draft/roadmap.md` | `e95ae74571176bc3bc2cb60cbdef2c25fbadf21d` | `b19055ecc5bafb3124c36364cd5d795d97f8d5f3914d54295702ea61f5e399fc` |
 | `fixtures/generate.mjs` | `52742b932afea6e931aa449bf85d9f194f912cae` | `65eef39bae377fbc40283aa97419f485212d26027567e7d1115d6093b07811b1` |
 | `fixtures/photos.py` | `34ec8151d50f7d3a36d7f3bebeacc5085d993a31` | `52b4bb87221859249887ba2bff60378fe4688ba0e272bf373422712dac6243cf` |
 | `fixtures/real-photos.json` | `03825a841bcb5d64cd880cd425ef2ac8af443aac` | `65c97894f46f4d0c66345d85b349898b0fd1d5450f54ecefdc74f43e2a30e3b5` |
@@ -89,6 +89,6 @@
 | `raw/swiftshader.json` | `c8708b9667a63bdd8443a0ca38067bb96d83824e` | `e68e67ceed1ef85375b20587661d9cbc715eab4a56a30bbc7a01bf7adc4edba6` |
 | `raw/viewport-metal.jsonl` | `0fb228a07e71877cc9a65038c751d032f5bd64a4` | `9469ecdb0e01011a2e963cfa6e6b7175852add6be8008c16308a81714da286c2` |
 | `raw/viewport-webgl2.jsonl` | `edaf55e05bdc450ed841cbcfb33dea90ca2a2ef0` | `494a155b1372fa5d671e985a47fd975e9af8e2d968fa1f135889c88f3ce7ee68` |
-| `shortcuts.md` | `3391a1f03dc8abede5161909d2408c56f99cfb72` | `5190581b54948234a9016eb380a07fbdc1bf0f68aaf41007c5e9187f183f998a` |
+| `shortcuts.md` | `00a30187bdb78bc4be28861982d775584d9c94c8` | `5964537100a9d6c38da03d1d471f5e08e918dfd7595db3072faf26b26d3defa5` |
 | `storage-gc.md` | `95541b05baa547b4f9ebe10379a6a506ca82991f` | `cbadb99ba3025839b1816d535277be57cfbff8e64dc0d65eacaf2e6a7fa84cc2` |
-| `webgpu-compositor.md` | `46a18f2e9356baac8337514146252e979f36a545` | `11c6e9d61fd091392805518b95c5d06a37c9d06186df1408d3c127ec14cbbb6d` |
+| `webgpu-compositor.md` | `f06123ab50b7f2c076e4a07055911baea14036a2` | `1c8069d80a5291718b52a8637ccdfb044652ada1a637eafa85e8ea35b9790efb` |

@@ -8,7 +8,7 @@
 | Chrome 158，Google SwiftShader | 8192 / 16 / 4 / 8 | 8192 / 16 |
 | M4 Pro，Safari 27.2 | 见 raw/safari.json 的 bench.defaultLimits | 16384 / 44 |
 
-各端完整 limits、实际后端、单缓冲绑定字节上限见 `raw/chrome-metal.json`、`raw/swiftshader.json` 和 `raw/safari.json`。默认 16 绑定档及上限档分别 requestDevice。计划指定的 Safari 26.x 尚缺同版结果，本机 Safari.app 报告 27.2。
+各端完整 limits、实际后端、单缓冲绑定字节上限见 `raw/chrome-metal.json`、`raw/swiftshader.json` 和 `raw/safari.json`。默认 16 绑定档及上限档分别 requestDevice。Owner 接受本机 Safari 27.2 的实测结果用于任务 2.1；Safari 26.x 未实测。
 
 **绑定与驻留。** 20 个 RGBA8 像素面、20 个 R8 蒙版轮流合成，单 pass 读取下层、上层、蒙版和曲线 LUT，共 4 个采样纹理，写一个 storage 纹理，使用一个 16 B uniform。512² 的 20 层工作集显式纹理 28,311,808 B，读回缓冲 1 MiB。真实 Metal 的 validation scope 为空。不同模式逐层交换输出，底层变更后重算相交上层柔光和曲线；恢复底图后输出哈希恢复。全视口另有 256 的 mip 砖缓存，视口外逐出，20 层显式纹理瞬时高水位 163,840,000 B。浏览器无法直接给出驱动所有资源的精确显存，进程 footprint 另见视口原始数据。
 

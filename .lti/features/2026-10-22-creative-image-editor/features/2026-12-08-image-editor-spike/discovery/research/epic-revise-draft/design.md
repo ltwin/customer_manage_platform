@@ -272,7 +272,7 @@ flowchart LR
 3. **基准。** Mac16,8 M4 Pro；使用冻结哈希的 60MP、67MP 照片与 10/20 层蒙版夹具。建议首版发布门槛见本子项 perf-export.md，图层数超过实测上限时先作容量诊断。PS 逐像素阈值由 Gate #2 同版本样张校准。
 4. **导出。** 320 MiB 为单次上传硬上限；10240² 高熵确有 PNG 越界。逐条回读与 Worker 背压后可切 JPEG 或降分辨率，高级编码器失败保留本地编辑和重试入口。只有成功采用的导出才写来源指纹。
 5. **引擎。** PhotoCraft 引擎的包体、线性内存与整图 flatten 延迟支持维持独立分块引擎。不得将其文档历史与服务端修订双写。
-6. **快捷键。** 普通标签提供各工具的按钮入口。关闭标签等系统组合的最终替代表仍待真人物理实测。PWA 安装不作为 I1 准入条件。
+6. **快捷键。** 普通标签提供各工具的按钮入口。Owner 已抽测部分按键。正式功能体验时如遇系统组合冲突，按浏览器和窗口模式复现并调整。PWA 安装不作为 I1 准入条件。
 
 ## 未决事项
 
@@ -287,7 +287,7 @@ flowchart LR
 | 5 | 限时对照组：PhotoCraft 引擎编译为 WASM（不含 egui）+ 自研 React 外壳 | 核心引擎选型 | `I0` 限时同基准实测；仅在显著更优且集成风险可控时提请 Owner 重议，不演变为第二套编辑器 | `I1` 开工前 |
 | 6 | 8K / `10240²` 导出体积与 `320 MiB` 大导出上限全链路推广（`creativemedia` 创建/校验/暂存/采用），以及高熵 `10240²` PNG 超 `320 MiB` 时的报错恢复策略与 `20 GiB` 配额影响 | `I1` 导出与存储成本 | `I0` 实测 8K 与 `10240²` 真实照片 PNG / JPEG / WebP 实际体积，Owner 确认上限策略 | `I1` 开工前 |
 | 7 | 跨 Epic 共享契约协调：① `I1` 推广 `data: 导出图来源`、`ExportFreshness` 及写回原节点衔接 `canvas-collaboration-versioning` C2–C4；② `I5` 具名修订 `patterns: MODIFY 客户端代码沙箱`（独立 `paint` 协议）与 `api: 读取运行的场景改动`（通用 `run-changes`），并确认客户端任务采用独立 `creative_image_jobs`（推荐，贯通入队通知、单循环调度、清扫与 `creative_agent_tool_tasks`）还是推广 `creative_scene_jobs` | `I1` 导出过时、`I5` 渲染端与跨 Epic 零冲突 | `I1` 前同步 `canvas-collaboration-versioning` 合并态；Gate #1 先请 Owner 确认 `creative_image_jobs` 独立表倾向，`I5` 前定稿 | 已决（2026-12-08 锁定 `creative_image_jobs`）；其余跨 Epic 协调于 `I1`/`I5` 开工前定稿 |
-| 8 | 桌面浏览器（Chrome / Edge / Safari）普通标签页可达替代快捷键与 Alt 入口实测（**不再以「是否做成可安装 PWA」阻塞 `I1`**，PWA 留作独立产品议题） | `I1` 快捷键对照表 | `I0` 实测并沉淀对照表 | `I1` 开工前 |
+| 8 | 桌面浏览器（Chrome / Edge / Safari）普通标签页可达替代快捷键与 Alt 入口实测（**不再以「是否做成可安装 PWA」阻塞 `I1`**，PWA 留作独立产品议题） | `I1` 快捷键对照表 | 采用 I0 候选键位和可点击入口 | I0 抽测通过，正式功能体验时跟进冲突 |
 | 9 | 全屏图像编辑器工作台布局定稿选择：主定稿 `01`（推荐，右上下分栏属性+图层）vs 变体 `01A`（左检视器）vs 变体 `01B`（右窄分页签坞）（原型已完成，详见 `discovery/research/ui-ux-prototype.md` 与 EURI-2 冻结附件） | `I1`–`I5` 前端外壳 | **已决（owner 2026-12-08 锁定主定稿 `01`）** | 已解决 |
 
 ### Phase 2 远期未决事项（不阻塞 Phase 1 激活与 `I0`–`I5`）
