@@ -1,0 +1,457 @@
+import type {
+  ImageBounds,
+  ImageCanvas,
+  ImageLayer,
+  ImageMask,
+  ImageOrigin,
+  ImageState,
+} from '../api.ts'
+import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
+
+export type LayerPatch = {
+  id: string
+  name?: string
+  visible?: boolean
+  color_tag?: ImageLayer['color_tag']
+  blend_mode?: string
+  opacity?: number
+  fill_opacity?: number
+  locked_position?: boolean
+  locked_all?: boolean
+  offset_x?: number
+  offset_y?: number
+}
+
+export type LayerPlacement = {
+  id: string
+  parent_id: string | null
+  order: number
+}
+
+export type LayerDuplicateSpec = LayerPlacement & {
+  source_id: string
+}
+
+export type ImageOperation =
+  | { op: 'add_layers'; layers: ImageLayer[] }
+  | { op: 'update_layers'; layers: LayerPatch[] }
+  | { op: 'reparent_layers'; layers: LayerPlacement[] }
+  | { op: 'duplicate_layers'; layers: LayerDuplicateSpec[] }
+  | { op: 'remove_layers'; ids: string[] }
+  | { op: 'merge_layers'; ids: string[]; layer: ImageLayer }
+  | { op: 'set_layer_pixels'; id: string; manifest_root_id: string; pixel_bounds: ImageBounds }
+  | { op: 'set_layer_mask'; id: string; mask: ImageMask | null }
+  | { op: 'resize_canvas'; canvas: ImageCanvas }
+
+function cloneLayer(l: ImageLayer): ImageLayer {
+  return {
+    ...l,
+    pixel_bounds: { ...l.pixel_bounds },
+    mask: l.mask ? { ...l.mask } : undefined,
+  }
+}
+
+export function cloneImageState(state: ImageState): ImageState {
+  return {
+    schema_version: 1,
+    canvas: { ...state.canvas },
+    source_origin: state.source_origin ? { ...state.source_origin } : undefined,
+    layers: state.layers.map(cloneLayer),
+  }
+}
+
+/** Applies a single I1 image operation onto a cloned ImageState (mirrors backend ops.go). */
+export function applyImageOp(state: ImageState, op: ImageOperation): ImageState {
+  const next = cloneImageState(state)
+  const find = (id: string) => next.layers.find((l) => l.id === id)
+
+  switch (op.op) {
+    case 'add_layers':
+      next.layers.push(...op.layers.map(cloneLayer))
+      return next
+
+    case 'update_layers':
+      for (const patch of op.layers) {
+        const target = find(patch.id)
+        if (!target) continue
+        if (target.locked_all && (patch.locked_all === undefined || patch.locked_all)) continue
+        if (target.locked_position && (patch.offset_x !== undefined || patch.offset_y !== undefined)) continue
+        if (patch.name !== undefined) target.name = patch.name
+        if (patch.visible !== undefined) target.visible = patch.visible
+        if (patch.color_tag !== undefined) target.color_tag = patch.color_tag
+        if (patch.blend_mode !== undefined) target.blend_mode = patch.blend_mode
+        if (patch.opacity !== undefined) target.opacity = patch.opacity
+        if (patch.fill_opacity !== undefined) target.fill_opacity = patch.fill_opacity
+        if (patch.locked_all !== undefined) target.locked_all = patch.locked_all
+        if (patch.locked_position !== undefined) target.locked_position = patch.locked_position
+        if (patch.offset_x !== undefined) target.offset_x = patch.offset_x
+        if (patch.offset_y !== undefined) target.offset_y = patch.offset_y
+      }
+      return next
+
+    case 'reparent_layers':
+      for (const p of op.layers) {
+        const target = find(p.id)
+        if (!target || target.locked_all || target.locked_position) continue
+        target.parent_id = p.parent_id
+        target.order = p.order
+      }
+      return next
+
+    case 'duplicate_layers':
+      for (const spec of op.layers) {
+        const src = find(spec.source_id)
+        if (!src) continue
+        const copy = cloneLayer(src)
+        copy.id = spec.id
+        copy.parent_id = spec.parent_id
+        copy.order = spec.order
+        next.layers.push(copy)
+      }
+      return next
+
+    case 'remove_layers': {
+      const gone = new Set(op.ids)
+      next.layers = next.layers.filter((l) => !gone.has(l.id))
+      return next
+    }
+
+    case 'merge_layers': {
+      const gone = new Set(op.ids)
+      next.layers = next.layers.filter((l) => !gone.has(l.id))
+      next.layers.push(cloneLayer(op.layer))
+      return next
+    }
+
+    case 'set_layer_pixels': {
+      const target = find(op.id)
+      if (target && target.kind === 'pixel' && !target.locked_all) {
+        target.manifest_root_id = op.manifest_root_id || undefined
+        target.pixel_bounds = { ...op.pixel_bounds }
+      }
+      return next
+    }
+
+    case 'set_layer_mask': {
+      const target = find(op.id)
+      if (target && !target.locked_all) {
+        target.mask = op.mask ? { ...op.mask } : undefined
+      }
+      return next
+    }
+
+    case 'resize_canvas':
+      next.canvas = { ...op.canvas }
+      return next
+  }
+}
+
+export function applyImageOps(state: ImageState, ops: readonly ImageOperation[]): ImageState {
+  let cur = state
+  for (const op of ops) {
+    cur = applyImageOp(cur, op)
+  }
+  return cur
+}
+
+/** Computes the exact set of existing document units touched by ops for optimistic expected checks. */
+export function touchedUnitsForOps(
+  state: ImageState,
+  ops: readonly ImageOperation[],
+): string[] {
+  const existing = new Set<string>(['canvas', 'layers'])
+  for (const l of state.layers) {
+    existing.add(`layer:${l.id}`)
+    if (l.kind === 'pixel') existing.add(`layer:${l.id}:pixels`)
+    if (l.mask) existing.add(`layer:${l.id}:mask`)
+  }
+  const touched = new Set<string>()
+  const addIfExisting = (u: string) => {
+    if (existing.has(u)) touched.add(u)
+  }
+  for (const op of ops) {
+    switch (op.op) {
+      case 'add_layers':
+      case 'duplicate_layers':
+        addIfExisting('layers')
+        break
+      case 'reparent_layers':
+        addIfExisting('layers')
+        break
+      case 'remove_layers':
+        addIfExisting('layers')
+        for (const id of op.ids) {
+          addIfExisting(`layer:${id}`)
+          addIfExisting(`layer:${id}:pixels`)
+          addIfExisting(`layer:${id}:mask`)
+        }
+        break
+      case 'merge_layers':
+        addIfExisting('layers')
+        for (const id of op.ids) {
+          addIfExisting(`layer:${id}`)
+          addIfExisting(`layer:${id}:pixels`)
+          addIfExisting(`layer:${id}:mask`)
+        }
+        break
+      case 'update_layers':
+        for (const patch of op.layers) {
+          addIfExisting(`layer:${patch.id}`)
+        }
+        break
+      case 'set_layer_pixels':
+        addIfExisting(`layer:${op.id}:pixels`)
+        break
+      case 'set_layer_mask':
+        addIfExisting(`layer:${op.id}`)
+        addIfExisting(`layer:${op.id}:mask`)
+        break
+      case 'resize_canvas':
+        addIfExisting('canvas')
+        break
+    }
+  }
+  return [...touched].sort()
+}
+
+export function expectedMapForUnits(
+  unitRevs: Readonly<Record<string, string>>,
+  units: readonly string[],
+): Record<string, string> {
+  const expected: Record<string, string> = {}
+  for (const u of units) {
+    const rev = unitRevs[u]
+    if (rev !== undefined) expected[u] = rev
+  }
+  return expected
+}
+
+export function isPixelOperation(ops: readonly ImageOperation[]): boolean {
+  return ops.some((o) => o.op === 'set_layer_pixels' || o.op === 'set_layer_mask')
+}
+
+export function collectManifestRootIDs(state: ImageState): Set<string> {
+  const ids = new Set<string>()
+  for (const l of state.layers) {
+    if (l.manifest_root_id) ids.add(l.manifest_root_id)
+    if (l.mask?.manifest_root_id) ids.add(l.mask.manifest_root_id)
+  }
+  return ids
+}
+
+/**
+ * Applies incremental unit view data returned by GET /revisions/{rev}?units=...
+ * alongside net removed_units (B5 multi-tab incremental sync).
+ */
+export function applyUnitViewPatch(
+  base: ImageState,
+  removedUnits: readonly string[],
+  imageUnits: Readonly<Record<string, unknown>>,
+): ImageState {
+  const next = cloneImageState(base)
+  const byID = new Map<string, ImageLayer>(next.layers.map((l) => [l.id, l]))
+
+  // 1. Apply removed_units first (layers and masks).
+  for (const u of removedUnits) {
+    const parts = u.split(':')
+    if (parts[0] !== 'layer' || parts.length < 2) continue
+    const id = parts[1]!
+    if (parts.length === 2) {
+      byID.delete(id)
+    } else if (parts[2] === 'mask') {
+      const target = byID.get(id)
+      if (target) target.mask = undefined
+    } else if (parts[2] === 'pixels') {
+      const target = byID.get(id)
+      if (target) {
+        target.manifest_root_id = undefined
+        target.pixel_bounds = { x: 0, y: 0, width: 0, height: 0 }
+      }
+    }
+  }
+
+  // 2. Canvas update.
+  if (imageUnits.canvas && typeof imageUnits.canvas === 'object') {
+    next.canvas = { ...(imageUnits.canvas as ImageCanvas) }
+  }
+
+  // 3. Collection ordering & existence (`layers` unit).
+  if (Array.isArray(imageUnits.layers)) {
+    const entries = imageUnits.layers as {
+      id: string
+      kind: 'pixel' | 'group'
+      order: number
+      parent_id: string | null
+    }[]
+    const keep = new Set(entries.map((e) => e.id))
+    for (const id of [...byID.keys()]) {
+      if (!keep.has(id)) byID.delete(id)
+    }
+    for (const e of entries) {
+      const existing = byID.get(e.id)
+      if (existing) {
+        existing.kind = e.kind
+        existing.order = e.order
+        existing.parent_id = e.parent_id
+      } else {
+        byID.set(e.id, {
+          id: e.id,
+          kind: e.kind,
+          name: e.kind === 'group' ? '图层组' : '图层',
+          parent_id: e.parent_id,
+          order: e.order,
+          visible: true,
+          color_tag: 'none',
+          blend_mode: e.kind === 'group' ? 'pass_through' : 'normal',
+          opacity: 1,
+          fill_opacity: 1,
+          locked_position: false,
+          locked_all: false,
+          offset_x: 0,
+          offset_y: 0,
+          pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
+        })
+      }
+    }
+  }
+
+  // 4. Per-layer properties (`layer:<id>`), pixels (`layer:<id>:pixels`), and mask (`layer:<id>:mask`).
+  for (const [unit, raw] of Object.entries(imageUnits)) {
+    if (!unit.startsWith('layer:') || !raw || typeof raw !== 'object') continue
+    const parts = unit.split(':')
+    const id = parts[1]!
+    const target = byID.get(id)
+    if (!target) continue
+    if (parts.length === 2) {
+      const props = raw as Partial<ImageLayer>
+      if (props.name !== undefined) target.name = props.name
+      if (props.visible !== undefined) target.visible = props.visible
+      if (props.color_tag !== undefined) target.color_tag = props.color_tag
+      if (props.blend_mode !== undefined) target.blend_mode = props.blend_mode
+      if (props.opacity !== undefined) target.opacity = props.opacity
+      if (props.fill_opacity !== undefined) target.fill_opacity = props.fill_opacity
+      if (props.locked_position !== undefined) target.locked_position = props.locked_position
+      if (props.locked_all !== undefined) target.locked_all = props.locked_all
+      if (props.offset_x !== undefined) target.offset_x = props.offset_x
+      if (props.offset_y !== undefined) target.offset_y = props.offset_y
+      if ('mask' in props) {
+        if (props.mask) {
+          target.mask = {
+            ...props.mask,
+            manifest_root_id: target.mask?.manifest_root_id ?? props.mask.manifest_root_id,
+          }
+        } else {
+          target.mask = undefined
+        }
+      }
+    } else if (parts[2] === 'pixels') {
+      const px = raw as { pixel_bounds?: ImageBounds; manifest_root_id?: string }
+      if (px.pixel_bounds) target.pixel_bounds = { ...px.pixel_bounds }
+      target.manifest_root_id = px.manifest_root_id || undefined
+    } else if (parts[2] === 'mask') {
+      const mk = raw as { manifest_root_id?: string }
+      if (target.mask) {
+        target.mask = { ...target.mask, manifest_root_id: mk.manifest_root_id || undefined }
+      }
+    }
+  }
+
+  next.layers = [...byID.values()]
+  return next
+}
+
+export function nextOrderInParent(layers: readonly ImageLayer[], parentID: string | null): number {
+  let maxOrder = -1
+  for (const l of layers) {
+    if ((l.parent_id ?? null) === parentID && l.order > maxOrder) {
+      maxOrder = l.order
+    }
+  }
+  return maxOrder + 1
+}
+
+export function layerIDOfUnit(unit: string): string | null {
+  if (!unit.startsWith('layer:')) return null
+  const parts = unit.split(':')
+  return parts[1] || null
+}
+
+/**
+ * Determines whether the original canvas image node is still a trusted writeback
+ * target when opening or re-opening a layered image document (design §3 R4).
+ */
+export function evaluateWritebackTrust(args: {
+  origin: ImageOrigin | undefined
+  documentID: string
+  sourceNode: CanvasNode | undefined
+  confirmedWritebackContentID?: string | null
+}): { trusted: true; contentRevisionID: string; dataRevision: string } | { trusted: false; reason: string } {
+  const { origin, documentID, sourceNode, confirmedWritebackContentID } = args
+  if (!origin) {
+    return { trusted: false, reason: '此文档为新建空白文档，无来源图片节点' }
+  }
+  if (!sourceNode) {
+    return { trusted: false, reason: '来源图片节点已删除或不在当前画布' }
+  }
+  if (sourceNode.metadata.type_key !== 'core.image') {
+    return { trusted: false, reason: '来源节点不再是图片节点' }
+  }
+  const currentContentID = sourceNode.content?.id ?? sourceNode.data.content_revision_id
+  if (!currentContentID) {
+    return { trusted: false, reason: '来源图片节点当前无可用图片内容' }
+  }
+  const basedOn = sourceNode.data.config.based_on as
+    | { source_type?: string; document_id?: string; content_revision_id?: string }
+    | undefined
+  const matchesInitial = currentContentID === origin.initial_content_revision_id
+  const matchesConfirmed = Boolean(confirmedWritebackContentID && currentContentID === confirmedWritebackContentID)
+  const matchesDocumentExport =
+    sourceNode.based_on_source_type === 'layered_image' &&
+    basedOn?.source_type === 'layered_image' &&
+    basedOn.document_id === documentID &&
+    basedOn.content_revision_id === currentContentID
+
+  if (matchesInitial || matchesConfirmed || matchesDocumentExport) {
+    return {
+      trusted: true,
+      contentRevisionID: currentContentID,
+      dataRevision: sourceNode.data_revision,
+    }
+  }
+  return { trusted: false, reason: '来源图片节点已被外部替换，请导出为新节点' }
+}
+
+/** Builds solid RGBA8 tiles covering [0..width, 0..height] on the 512 grid (dedup-friendly!). */
+export function buildSolidFillTileGrid(
+  width: number,
+  height: number,
+  rgba: readonly [number, number, number, number],
+  tileEdge = 512,
+): { tx: number; ty: number; width: number; height: number; pixels: Uint8Array }[] {
+  const tilesX = Math.ceil(width / tileEdge)
+  const tilesY = Math.ceil(height / tileEdge)
+  const cache = new Map<string, Uint8Array>()
+  const makeSolid = (w: number, h: number): Uint8Array => {
+    const k = `${w}x${h}`
+    const existing = cache.get(k)
+    if (existing) return existing
+    const buf = new Uint8Array(w * h * 4)
+    for (let i = 0; i < buf.length; i += 4) {
+      buf[i] = rgba[0]
+      buf[i + 1] = rgba[1]
+      buf[i + 2] = rgba[2]
+      buf[i + 3] = rgba[3]
+    }
+    cache.set(k, buf)
+    return buf
+  }
+  const out: { tx: number; ty: number; width: number; height: number; pixels: Uint8Array }[] = []
+  for (let ty = 0; ty < tilesY; ty++) {
+    for (let tx = 0; tx < tilesX; tx++) {
+      const w = Math.min(tileEdge, width - tx * tileEdge)
+      const h = Math.min(tileEdge, height - ty * tileEdge)
+      out.push({ tx, ty, width: w, height: h, pixels: makeSolid(w, h) })
+    }
+  }
+  return out
+}

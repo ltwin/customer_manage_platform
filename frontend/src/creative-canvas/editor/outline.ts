@@ -9,6 +9,7 @@ export const outlineTypes = [
   'core.text',
   'core.link',
   'core.scene',
+  'core.layered_image',
   'core.character',
   'core.group',
 ] as const

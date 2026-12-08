@@ -124,6 +124,7 @@ const defaultActions: Record<string, string[]> = {
   'core.group': ['move', 'rename', 'duplicate', 'remove', 'ungroup'],
   // Document nodes share one definition on the server (documentDefinition).
   'core.scene': ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'],
+  'core.layered_image': ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'],
 }
 const defaultPromptModes: Record<
   string,
@@ -137,6 +138,7 @@ const defaultPromptModes: Record<
   'core.group': 'unavailable',
   'core.character': 'unavailable',
   'core.scene': 'unavailable',
+  'core.layered_image': 'unavailable',
 }
 // 新建节点的默认尺寸，与服务端 defaultNodeSize 一致（PRD CV-14 / CV-B0 / CV-C0）。
 export function defaultNodeSize(typeKey: string): {
@@ -667,6 +669,7 @@ export function projected(
           action.document_id ||
           action.document_options ||
           action.type_key === 'core.scene' ||
+          action.type_key === 'core.layered_image' ||
           action.type_key === 'internal.document' ||
           action.type_key === 'core.character'
         )

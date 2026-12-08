@@ -1,0 +1,477 @@
+import type { components } from '../api/schema'
+import { request } from '../api/transport.ts'
+import { getAuthSnapshot } from '../auth/session.ts'
+import { currentAccount, read } from '../creative-canvas/editor/api.ts'
+import { invalidateReads } from '../creative-canvas/editor/readCache.ts'
+import { TILE_EDGE_DEFAULT, type PixelFormat } from './workers/protocol.ts'
+
+export type ImageDocument = components['schemas']['CreativeImageDocument']
+export type ImageState = components['schemas']['CreativeImageState']
+export type ImageCanvas = components['schemas']['CreativeImageCanvas']
+export type ImageOrigin = components['schemas']['CreativeImageOrigin']
+export type ImageLayer = components['schemas']['CreativeImageLayer']
+export type ImageMask = components['schemas']['CreativeImageMask']
+export type ImageBounds = components['schemas']['CreativeImageBounds']
+export type ImageManifest = components['schemas']['CreativeImageManifest']
+export type ImageSlot = components['schemas']['CreativeImageSlot']
+export type ImageCoordinate = components['schemas']['CreativeImageCoordinate']
+export type ImageTileDescriptor = components['schemas']['CreativeImageTileDescriptor']
+export type ImageTileUploadItem = components['schemas']['CreativeImageTileUploadItem']
+export type ImageTileResult = components['schemas']['CreativeImageTileResult']
+export type ImageTileTicket = components['schemas']['CreativeImageTicket']
+export type ImagePreviewPayload = components['schemas']['CreativeImagePreviewPayload']
+export type ImagePreviewResult = components['schemas']['CreativeImagePreviewResult']
+export type ImageExportPayload = components['schemas']['CreativeImageExportPayload']
+export type ImageExportResult = components['schemas']['CreativeImageExportResult']
+export type CommandReceipt = components['schemas']['CreativeDocumentCommandResult']
+export type RevisionPage = components['schemas']['CreativeDocumentRevisionPage']
+export type RevisionView = components['schemas']['CreativeDocumentRevisionView']
+export type RevisionItem = components['schemas']['CreativeDocumentRevisionItem']
+export type PartAuthorization = components['schemas']['CreativeUploadPartAuthorization']
+
+const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
+
+const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+/** Generates a layer ID matching backend regex `^lyr_[A-Za-z0-9_-]{21}$`. */
+export function generateLayerID(): string {
+  const bytes = new Uint8Array(21)
+  crypto.getRandomValues(bytes)
+  let suffix = ''
+  for (let i = 0; i < 21; i++) {
+    suffix += BASE64URL_ALPHABET[bytes[i]! & 63]!
+  }
+  return `lyr_${suffix}`
+}
+
+export async function readImageDocument(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ImageDocument> {
+  const doc = await read<components['schemas']['CreativeDocument']>(documentPath(id), signal)
+  if (doc.type_key !== 'layered_image') {
+    throw new Error('这不是分层图像文档')
+  }
+  return doc
+}
+
+export function commandImageDocument(
+  account: string,
+  id: string,
+  operationID: string,
+  createdAt: string,
+  payload: unknown,
+  keepalive = false,
+): Promise<CommandReceipt> {
+  if (currentAccount() !== account) {
+    return Promise.reject(new Error('账号已变化，请重新登录原账号'))
+  }
+  const body = JSON.stringify({
+    operation_id: operationID,
+    client_created_at: createdAt,
+    payload,
+  })
+  const before = getAuthSnapshot()
+  return request<CommandReceipt>(`/creative${documentPath(id)}/commands`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': operationID },
+    body,
+    keepalive: keepalive && body.length < 60_000,
+  }).then((value) => {
+    if (
+      currentAccount() !== account ||
+      getAuthSnapshot().sessionEpoch !== before.sessionEpoch
+    ) {
+      throw new Error('登录会话已变化；修改是否保存需要重新确认')
+    }
+    invalidateReads()
+    return value
+  })
+}
+
+export function readImageRevisions(
+  id: string,
+  cursor: string | null,
+  signal?: AbortSignal,
+  filter: { since?: string; limit?: number } = {},
+): Promise<RevisionPage> {
+  const query = new URLSearchParams({ limit: String(filter.limit ?? 50) })
+  if (cursor) query.set('cursor', cursor)
+  if (filter.since) query.set('since_revision', filter.since)
+  return read<RevisionPage>(`${documentPath(id)}/revisions?${query}`, signal)
+}
+
+export function readImageRevision(
+  id: string,
+  revision: string,
+  units?: readonly string[],
+  signal?: AbortSignal,
+): Promise<RevisionView> {
+  const suffix = units && units.length > 0 ? `?units=${encodeURIComponent(units.join(','))}` : ''
+  return read<RevisionView>(
+    `${documentPath(id)}/revisions/${encodeURIComponent(revision)}${suffix}`,
+    signal,
+  )
+}
+
+export async function lookupImageTiles(
+  documentID: string,
+  items: readonly ImageTileDescriptor[],
+  signal?: AbortSignal,
+): Promise<ImageTileResult[]> {
+  const out: ImageTileResult[] = []
+  for (let i = 0; i < items.length; i += 256) {
+    const batch = items.slice(i, i + 256)
+    const res = await request<components['schemas']['CreativeImageTileResults']>(
+      '/creative/image-tiles/lookup',
+      {
+        method: 'POST',
+        signal,
+        body: JSON.stringify({ document_id: documentID, items: batch }),
+      },
+    )
+    out.push(...res.items)
+  }
+  return out
+}
+
+export function createImageTileUploads(
+  account: string,
+  documentID: string,
+  operationID: string,
+  createdAt: string,
+  items: readonly ImageTileUploadItem[],
+  signal?: AbortSignal,
+): Promise<ImageTileResult[]> {
+  if (currentAccount() !== account) {
+    return Promise.reject(new Error('账号已变化，请重新登录原账号'))
+  }
+  return request<components['schemas']['CreativeImageTileResults']>(
+    '/creative/image-tiles/uploads',
+    {
+      method: 'POST',
+      signal,
+      headers: { 'Idempotency-Key': operationID },
+      body: JSON.stringify({
+        operation_id: operationID,
+        client_created_at: createdAt,
+        payload: { document_id: documentID, items },
+      }),
+    },
+  ).then((res) => res.items)
+}
+
+export function completeImageTileUploads(
+  account: string,
+  operationID: string,
+  createdAt: string,
+  uploadIDs: readonly string[],
+  signal?: AbortSignal,
+): Promise<ImageTileResult[]> {
+  if (currentAccount() !== account) {
+    return Promise.reject(new Error('账号已变化，请重新登录原账号'))
+  }
+  return request<components['schemas']['CreativeImageTileResults']>(
+    '/creative/image-tiles/uploads/complete',
+    {
+      method: 'POST',
+      signal,
+      headers: { 'Idempotency-Key': operationID },
+      body: JSON.stringify({
+        operation_id: operationID,
+        client_created_at: createdAt,
+        payload: { upload_ids: uploadIDs },
+      }),
+    },
+  ).then((res) => res.items)
+}
+
+export async function issueImageTileTickets(
+  tileIDs: readonly string[],
+  signal?: AbortSignal,
+): Promise<ImageTileTicket[]> {
+  const unique = [...new Set(tileIDs)]
+  const out: ImageTileTicket[] = []
+  for (let i = 0; i < unique.length; i += 256) {
+    const batch = unique.slice(i, i + 256)
+    const res = await request<components['schemas']['CreativeImageTickets']>(
+      '/creative/image-tiles/read-tickets',
+      {
+        method: 'POST',
+        signal,
+        body: JSON.stringify({ tile_ids: batch }),
+      },
+    )
+    out.push(...res.items)
+  }
+  return out
+}
+
+export async function createImageManifest(
+  input: components['schemas']['CreativeImageManifestRequest'],
+  signal?: AbortSignal,
+): Promise<string> {
+  const res = await request<components['schemas']['CreativeImageManifestRoot']>(
+    '/creative/image-manifests',
+    {
+      method: 'POST',
+      signal,
+      body: JSON.stringify(input),
+    },
+  )
+  return res.manifest_id
+}
+
+export async function batchGetImageManifests(
+  manifestIDs: readonly string[],
+  signal?: AbortSignal,
+): Promise<Record<string, ImageManifest>> {
+  const unique = [...new Set(manifestIDs.filter(Boolean))]
+  const out: Record<string, ImageManifest> = {}
+  for (let i = 0; i < unique.length; i += 256) {
+    const batch = unique.slice(i, i + 256)
+    const res = await request<components['schemas']['CreativeImageManifests']>(
+      '/creative/image-manifests/batch-get',
+      {
+        method: 'POST',
+        signal,
+        body: JSON.stringify({ manifest_ids: batch }),
+      },
+    )
+    Object.assign(out, res.manifests)
+  }
+  return out
+}
+
+export function publishImagePreview(
+  account: string,
+  documentID: string,
+  operationID: string,
+  createdAt: string,
+  payload: ImagePreviewPayload,
+  signal?: AbortSignal,
+): Promise<ImagePreviewResult> {
+  if (currentAccount() !== account) {
+    return Promise.reject(new Error('账号已变化，请重新登录原账号'))
+  }
+  return request<ImagePreviewResult>(`/creative${documentPath(documentID)}/image-preview`, {
+    method: 'POST',
+    signal,
+    headers: { 'Idempotency-Key': operationID },
+    body: JSON.stringify({
+      operation_id: operationID,
+      client_created_at: createdAt,
+      payload,
+    }),
+  }).then((res) => {
+    invalidateReads()
+    return res
+  })
+}
+
+export function exportImageDocument(
+  account: string,
+  documentID: string,
+  operationID: string,
+  createdAt: string,
+  payload: ImageExportPayload,
+  signal?: AbortSignal,
+): Promise<ImageExportResult> {
+  if (currentAccount() !== account) {
+    return Promise.reject(new Error('账号已变化，请重新登录原账号'))
+  }
+  return request<ImageExportResult>(`/creative${documentPath(documentID)}/image-exports`, {
+    method: 'POST',
+    signal,
+    headers: { 'Idempotency-Key': operationID },
+    body: JSON.stringify({
+      operation_id: operationID,
+      client_created_at: createdAt,
+      payload,
+    }),
+  }).then((res) => {
+    invalidateReads()
+    return res
+  })
+}
+
+/** Direct PUT to presigned part URL without depending on response body or ETag. */
+export async function uploadTilePart(
+  part: PartAuthorization,
+  wire: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  const body = new Uint8Array(wire.byteLength)
+  body.set(wire)
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(part.url, {
+        method: part.method,
+        headers: part.headers,
+        body,
+        signal,
+        credentials: 'omit',
+      })
+      if (!res.ok) {
+        throw new Error(`分块直传失败（${res.status}）`)
+      }
+      return
+    } catch (err) {
+      if (attempt >= 2 || signal?.aborted) throw err
+      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)))
+    }
+  }
+}
+
+export type PreparedUploadTile = {
+  tx: number
+  ty: number
+  width: number
+  height: number
+  format: PixelFormat
+  sha256: string
+  wire: Uint8Array
+}
+
+/**
+ * Deduplicates tiles by (sha256, format, width, height), queries lookup, uploads
+ * missing tiles in <= 64 batches, completes them, and creates the immutable A2
+ * manifest root. Returns manifest_id + full manifest object.
+ */
+export async function uploadTilesAndCreateManifest(args: {
+  account: string
+  documentID: string
+  bounds: ImageBounds
+  format: PixelFormat
+  tileEdge?: 256 | 512
+  tiles: readonly PreparedUploadTile[]
+  baseManifestID?: string
+  remove?: readonly ImageCoordinate[]
+  signal?: AbortSignal
+}): Promise<{ manifestID: string; manifest: ImageManifest; tileIDByCoord: Map<string, string> }> {
+  const { account, documentID, bounds, format, tileEdge = TILE_EDGE_DEFAULT as 512, tiles, baseManifestID, remove, signal } = args
+  const keyOf = (t: { sha256: string; format: PixelFormat; width: number; height: number }) =>
+    `${t.sha256}:${t.format}:${t.width}x${t.height}`
+
+  const uniqueByKey = new Map<string, PreparedUploadTile>()
+  for (const t of tiles) {
+    const k = keyOf(t)
+    if (!uniqueByKey.has(k)) uniqueByKey.set(k, t)
+  }
+
+  const uniqueList = [...uniqueByKey.values()]
+  const resolvedTileID = new Map<string, string>()
+
+  if (uniqueList.length > 0) {
+    const lookupRes = await lookupImageTiles(
+      documentID,
+      uniqueList.map((t) => ({
+        tile_hash: t.sha256,
+        pixel_format: t.format,
+        width: t.width,
+        height: t.height,
+      })),
+      signal,
+    )
+
+    const missing: PreparedUploadTile[] = []
+    for (let i = 0; i < uniqueList.length; i++) {
+      const tile = uniqueList[i]!
+      const res = lookupRes[i]
+      if (res?.status === 'ready' && res.tile_id) {
+        resolvedTileID.set(keyOf(tile), res.tile_id)
+      } else {
+        missing.push(tile)
+      }
+    }
+
+    for (let i = 0; i < missing.length; i += 64) {
+      const batch = missing.slice(i, i + 64)
+      const created = await createImageTileUploads(
+        account,
+        documentID,
+        crypto.randomUUID(),
+        new Date().toISOString(),
+        batch.map((t) => ({
+          tile_hash: t.sha256,
+          pixel_format: t.format,
+          width: t.width,
+          height: t.height,
+          declared_size: t.wire.byteLength,
+        })),
+        signal,
+      )
+
+      const toUpload: { tile: PreparedUploadTile; uploadID: string; part: PartAuthorization }[] = []
+      for (let j = 0; j < batch.length; j++) {
+        const tile = batch[j]!
+        const item = created[j]!
+        if (item.status === 'ready' && item.tile_id) {
+          resolvedTileID.set(keyOf(tile), item.tile_id)
+        } else if (item.upload_id && item.part) {
+          toUpload.push({ tile, uploadID: item.upload_id, part: item.part })
+        } else {
+          throw new Error('分块上传授权响应缺少上传会话')
+        }
+      }
+
+      if (toUpload.length > 0) {
+        // Upload up to 6 tiles concurrently.
+        for (let u = 0; u < toUpload.length; u += 6) {
+          const chunk = toUpload.slice(u, u + 6)
+          await Promise.all(chunk.map((item) => uploadTilePart(item.part, item.tile.wire, signal)))
+        }
+        const completed = await completeImageTileUploads(
+          account,
+          crypto.randomUUID(),
+          new Date().toISOString(),
+          toUpload.map((u) => u.uploadID),
+          signal,
+        )
+        for (let j = 0; j < toUpload.length; j++) {
+          const res = completed[j]
+          if (!res?.tile_id) {
+            throw new Error('分块完成结算未返回有效 tile_id')
+          }
+          resolvedTileID.set(keyOf(toUpload[j]!.tile), res.tile_id)
+        }
+      }
+    }
+  }
+
+  const putSlots: ImageSlot[] = tiles.map((t) => {
+    const id = resolvedTileID.get(keyOf(t))
+    if (!id) throw new Error(`缺少分块 ID：${t.tx},${t.ty}`)
+    return { tx: t.tx, ty: t.ty, tile_id: id }
+  })
+  putSlots.sort((a, b) => (a.ty !== b.ty ? a.ty - b.ty : a.tx - b.tx))
+
+  const manifestID = await createImageManifest(
+    {
+      document_id: documentID,
+      base_manifest_id: baseManifestID,
+      tile_edge: tileEdge,
+      pixel_format: format,
+      bounds,
+      put: putSlots,
+      remove: remove ? [...remove] : undefined,
+    },
+    signal,
+  )
+
+  const tileIDByCoord = new Map<string, string>()
+  for (const s of putSlots) {
+    tileIDByCoord.set(`${s.tx},${s.ty}`, s.tile_id)
+  }
+
+  return {
+    manifestID,
+    manifest: {
+      tile_edge: tileEdge,
+      pixel_format: format,
+      bounds,
+      tiles: putSlots,
+    },
+    tileIDByCoord,
+  }
+}

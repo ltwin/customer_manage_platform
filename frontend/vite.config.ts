@@ -49,6 +49,12 @@ function sceneSandbox(): Plugin {
 // dev 期前端流量走 Vite dev server，/api 代理到后端（design D7）
 export default defineConfig({
   plugins: [react(), sceneSandbox()],
+  worker: {
+    format: 'es',
+  },
+  optimizeDeps: {
+    exclude: ['@jsquash/jpeg', '@jsquash/webp'],
+  },
   server: {
     proxy: {
       '/api': 'http://localhost:8080',

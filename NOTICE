@@ -1,0 +1,35 @@
+# Third-Party Notices
+
+This project incorporates third-party open-source software components and
+clean-room algorithm implementations listed below.
+
+## fflate (0.8.4)
+- License: MIT License
+- Copyright (c) 2026 Arjun Barrett
+- Usage: Lossless RFC 1950 zlib deflate/inflate for A2 LTI1 pixel tiles and
+  streaming PNG IDAT compression/verification in `frontend/src/creative-image/workers/`.
+
+## @jsquash/jpeg (1.6.0) and MozJPEG / libjpeg-turbo
+- Package wrapper license: Apache License 2.0 (Copyright 2020 Google Inc.;
+  modifications by Jamie Sinclair).
+- Embedded codec (`mozjpeg_enc.wasm`, `mozjpeg_dec.wasm`): MozJPEG / libjpeg-turbo,
+  covered by the Independent JPEG Group (IJG) License, the Modified (3-clause)
+  BSD License (Copyright (C) 2009-2020 D. R. Commander; Copyright (C) 2015
+  Viktor Szathmáry), and the zlib License.
+- This software is based in part on the work of the Independent JPEG Group.
+- Usage: WebAssembly JPEG encoding/verification in `frontend/src/creative-image/workers/`.
+
+## @jsquash/webp (1.5.0) and Google libwebp
+- Package wrapper license: Apache License 2.0 (Copyright 2020 Google Inc.;
+  modifications by Jamie Sinclair).
+- Embedded codec (`webp_enc_simd.wasm`, `webp_enc.wasm`, `webp_dec.wasm`):
+  Google libwebp, covered by the BSD 3-Clause License (Copyright (c) 2010,
+  Google Inc. All rights reserved).
+- Usage: WebAssembly WebP encoding (SIMD and non-SIMD fallback) and verification
+  in `frontend/src/creative-image/workers/`.
+
+## Clean-Room 2D Compositing & Resampling Shaders
+- Native WebGPU WGSL shaders under `frontend/src/creative-image/engine/shaders/`
+  are clean-room implementations derived from public W3C Compositing and Blending
+  Level 1 specifications, standard Porter-Duff source-over compositing, and
+  standard bilinear affine resampling formulas.

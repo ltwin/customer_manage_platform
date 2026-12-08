@@ -79,6 +79,7 @@ import type {
 import DocumentView from './DocumentView.tsx'
 import SaveModelDialog from './SaveModelDialog.tsx'
 import type { SaveRequest } from '../../creative-scene/saveModel.ts'
+import type { ImageEditorProps } from '../../creative-image/ImageEditor.tsx'
 
 type SceneEditorProps = {
   documentID: string
@@ -105,6 +106,23 @@ const SceneEditor = lazy(() =>
         <section className="cc-maximized-document cc-surface" aria-label="3D 场景">
           <div className="cc-document-body" role="alert">
             <p>3D 编辑器加载失败，请检查网络后刷新页面</p>
+            <button className="btn" onClick={onClose}>
+              回到画布
+            </button>
+          </div>
+        </section>
+      )
+    },
+  })),
+)
+// 2D 分层图像引擎、Worker 与 WASM 仅在打开图像文档时按需加载，空闲画布 0 字节开销。
+const LayeredImageEditor = lazy(() =>
+  import('../../creative-image/ImageEditor.tsx').catch(() => ({
+    default: function LayeredImageEditorUnavailable({ onClose }: ImageEditorProps) {
+      return (
+        <section className="cc-maximized-document cc-surface" aria-label="分层图像编辑器">
+          <div className="cc-document-body" role="alert">
+            <p>图像编辑器加载失败，请检查网络后刷新页面</p>
             <button className="btn" onClick={onClose}>
               回到画布
             </button>
@@ -258,9 +276,12 @@ function Workspace({ account }: { account: string }) {
   const [agentParked, setAgentParked] = useState(false)
   const [agentState, setAgentState] = useState<'run' | 'wait' | undefined>(undefined)
   const editingScene = maximized?.typeKey === 'core.scene'
+  const editingImage = maximized?.typeKey === 'core.layered_image'
+  const editingFullscreen = editingScene || editingImage
+  const pendingOpenLayeredImage = useRef<string | null>(null)
   useEffect(() => {
-    if (!editingScene) setAgentParked(false)
-  }, [editingScene])
+    if (!editingFullscreen) setAgentParked(false)
+  }, [editingFullscreen])
   // 资产库当前已载入的素材（结果网格与分组预览），供画布拖放与参考标题查找。
   const [assets, setAssets] = useState<api.Asset[]>([])
   const [referenceRequest, setReferenceRequest] = useState<{
@@ -513,6 +534,20 @@ function Workspace({ account }: { account: string }) {
       focusNodes.current?.(found)
     })
   }, [canvasID, view, maximized, onSelection])
+  useEffect(() => {
+    const targetNodeID = pendingOpenLayeredImage.current
+    if (!targetNodeID || !view || view.id !== canvasID) return
+    const target = view.nodes.find((n) => n.id === targetNodeID)
+    if (!target || target.metadata.type_key !== 'core.layered_image' || !target.data.document_id) return
+    pendingOpenLayeredImage.current = null
+    setMaximized({
+      id: target.data.document_id,
+      typeKey: 'core.layered_image',
+      libraryOpen,
+      nodeID: target.id,
+    })
+    setLibraryOpen(false)
+  }, [canvasID, view, libraryOpen])
   const node = view?.nodes.find((n) => n.id === selected)
   const { full, error: nodeError, retry: retryNode } = useNodeContent(node)
   const nodeKey = `node:${canvasID}:${selected ?? ''}`
@@ -1865,12 +1900,14 @@ function Workspace({ account }: { account: string }) {
   // 画布编辑走本机 outbox，不被资产库/项目请求占用的单通道阻塞。
   const workspaceRef = useRef<HTMLElement>(null)
   const focusSceneEditor = useCallback(() => {
-    workspaceRef.current?.querySelector<HTMLElement>('.cc-scene-editor')?.focus({ preventScroll: true })
+    workspaceRef.current
+      ?.querySelector<HTMLElement>('.cc-scene-editor, .cc-image-editor')
+      ?.focus({ preventScroll: true })
   }, [])
-  const shortcutsLive = !!view && editable && !editingScene
+  const shortcutsLive = !!view && editable && !editingFullscreen
   useEffect(() => {
     const keydown = (e: KeyboardEvent) => {
-      if (editingScene) return
+      if (editingFullscreen) return
       const t = e.target
       if (
         e.defaultPrevented ||
@@ -1900,7 +1937,7 @@ function Workspace({ account }: { account: string }) {
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [editingScene, shortcutsLive])
+  }, [editingFullscreen, shortcutsLive])
   const job = queue?.value.job
   const blockedOrigin = job ? jobOrigin(job, canvasID) : null
   const hasDraft = !!queue?.value.drafts[nodeKey]
@@ -2142,7 +2179,7 @@ function Workspace({ account }: { account: string }) {
           canvas={view}
           open={agentOpen}
           onOpenChange={setAgentOpen}
-          parked={editingScene && agentParked}
+          parked={editingFullscreen && agentParked}
           onParkedBlur={focusSceneEditor}
           onStateChange={setAgentState}
           selection={maximized ? [] : selection}
@@ -2591,7 +2628,7 @@ function Workspace({ account }: { account: string }) {
                     const n = view.nodes.find((n) => n.id === id)
                     if (
                       n &&
-                      ['internal.document', 'core.scene'].includes(
+                      ['internal.document', 'core.scene', 'core.layered_image'].includes(
                         n.metadata.type_key,
                       ) &&
                       n.data.document_id
@@ -2688,8 +2725,8 @@ function Workspace({ account }: { account: string }) {
                   }}
                   addRequest={addRequest}
                   panMode={panMode}
-                  disabled={!editable}
-                  moveDisabled={!canMove}
+                  disabled={!editable || editingImage}
+                  moveDisabled={!canMove || editingImage}
                   assets={assets}
                   onDropAsset={addAsset}
                   onDropAssets={addAssets}
@@ -2756,6 +2793,42 @@ function Workspace({ account }: { account: string }) {
                   onImageEditApplied={handleImageEditApplied}
                   onImageApplyFinished={handleImageApplyFinished}
                   onRefreshCanvas={handleRefreshCanvas}
+                  onRefineImage={(sourceNode) => {
+                    if (!editable || !sourceNode.content?.id) return
+                    const original = sourceNode.content.media?.find((m) => m.role === 'original')
+                    const width =
+                      original?.width && original.width >= 1 && original.width <= 20000
+                        ? original.width
+                        : 1920
+                    const height =
+                      original?.height && original.height >= 1 && original.height <= 20000
+                        ? original.height
+                        : 1080
+                    const id = `cwnode_${crypto.randomUUID()}`
+                    pendingOpenLayeredImage.current = id
+                    graphActions([
+                      {
+                        type: 'add_node',
+                        node_id: id,
+                        type_key: 'core.layered_image',
+                        title: sourceNode.metadata.title
+                          ? `${sourceNode.metadata.title}（精修）`
+                          : '图像文档',
+                        x: sourceNode.metadata.x + sourceNode.metadata.width + 48,
+                        y: sourceNode.metadata.y,
+                        document_options: {
+                          canvas: { width, height, ppi: 72, color_space: 'srgb8' },
+                          source_origin: {
+                            canvas_id: canvasID,
+                            node_id: sourceNode.id,
+                            initial_content_revision_id: sourceNode.content.id,
+                          },
+                        },
+                      },
+                    ])
+                    onSelection([id])
+                    setSelected(id)
+                  }}
                 />
                 {/* 只在单选支持提示词的节点时出现：多选、文字编辑中、分组、角色卡、场景等不显示。 */}
                 {node &&
@@ -2882,6 +2955,60 @@ function Workspace({ account }: { account: string }) {
             libraryTick={sceneLibraryTick}
             onClose={() => {
               setSavingModel(null)
+              setLibraryOpen(maximized.libraryOpen)
+              setMaximized(null)
+            }}
+          />
+        </Suspense>
+      ) : maximized?.typeKey === 'core.layered_image' ? (
+        <Suspense
+          fallback={
+            <section className="cc-maximized-document cc-surface" aria-label="分层图像编辑器">
+              <div className="cc-document-body" role="status">
+                <p>正在加载分层图像编辑器…</p>
+              </div>
+            </section>
+          }
+        >
+          <LayeredImageEditor
+            documentID={maximized.id}
+            canvasID={canvasID}
+            nodeID={maximized.nodeID}
+            canvasNodes={view?.nodes ?? []}
+            documentNode={view?.nodes.find((n) => n.id === maximized.nodeID)}
+            agentOpen={agentOpen}
+            onToggleAgent={(next) =>
+              setAgentOpen((prev) => (typeof next === 'boolean' ? next : !prev))
+            }
+            onAgentParkedChange={setAgentParked}
+            agentState={agentState}
+            onRenameNode={(title) => {
+              const target = view?.nodes.find((n) => n.id === maximized.nodeID)
+              if (target) {
+                graphActions([
+                  {
+                    type: 'update_metadata',
+                    node_id: target.id,
+                    title,
+                    intent: target.metadata.intent,
+                  },
+                ])
+              }
+            }}
+            onPreviewPublished={() => {
+              void refreshCanvas.current()
+            }}
+            onExported={(exportedNodeID) => {
+              pendingExportFocus.current = { canvasID, ids: [exportedNodeID], select: false }
+              void refreshCanvas.current()
+            }}
+            onFocusExportedNode={(exportedNodeID) => {
+              pendingExportFocus.current = { canvasID, ids: [exportedNodeID], select: true }
+              setLibraryOpen(maximized.libraryOpen)
+              setMaximized(null)
+              void refreshCanvas.current()
+            }}
+            onClose={() => {
               setLibraryOpen(maximized.libraryOpen)
               setMaximized(null)
             }}
