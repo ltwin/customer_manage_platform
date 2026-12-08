@@ -1,6 +1,6 @@
 {
   "uid": "6c7e026d-167b-4eda-8ad9-b4c6f55ce158",
-  "revision": 3,
+  "revision": 4,
   "id": "scene-traced-shadows",
   "kind": "feature",
   "assurance": "governed",
@@ -18,9 +18,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-08T12:14:30.693Z",
-  "updatedAt": "2026-12-08T12:51:30.661Z",
+  "updatedAt": "2026-12-08T12:54:30.911Z",
   "risk": {
     "factors": [
       "perf-sensitive",
@@ -41,8 +41,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "5238396f8c97787d0dfb83c5a464505e4ebf7ff1",
+    "at": "2026-12-08T12:54:28.760Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "2b2579ec035febf6418ebe04570b45819017cb91f96c6472ea4ef523d5497a92"
+    },
+    "preExisting": [
+      ".lti/snapshots/2b2579ec035febf6418ebe04570b45819017cb91f96c6472ea4ef523d5497a92.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

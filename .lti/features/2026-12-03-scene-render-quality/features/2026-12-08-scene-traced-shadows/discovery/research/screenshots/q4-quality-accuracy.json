@@ -1,0 +1,371 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 26.5"
+  },
+  "chromium": "145.0.7632.6",
+  "referenceAccuracy": {
+    "hard-surface-closeup": {
+      "lights": 3,
+      "width": 768,
+      "height": 512,
+      "rtSize": [
+        768,
+        512
+      ],
+      "tableIdxs": [
+        0,
+        1,
+        2
+      ],
+      "mean64": 0.6109,
+      "meanRef": 0.6109,
+      "f64": {
+        "fullImageMAE": 0.00482,
+        "over010Pct": 0.001,
+        "rois": {
+          "grazing_stripes": {
+            "meanBias": 0,
+            "mae": 0.01043
+          },
+          "drum_grazing": {
+            "meanBias": 0,
+            "mae": 0.00394
+          },
+          "small_gap_contact": {
+            "meanBias": -0.00024,
+            "mae": 0.00679
+          },
+          "thin_slab_grazing": {
+            "meanBias": 0.00005,
+            "mae": 0.0017
+          },
+          "far_receiver": {
+            "meanBias": 0.00003,
+            "mae": 0.00553
+          }
+        }
+      },
+      "f16": {
+        "fullImageMAE": 0.01302,
+        "over010Pct": 2.736,
+        "rois": {
+          "grazing_stripes": {
+            "meanBias": -0.00014,
+            "mae": 0.0253
+          },
+          "drum_grazing": {
+            "meanBias": -0.00005,
+            "mae": 0.0107
+          },
+          "small_gap_contact": {
+            "meanBias": -0.00011,
+            "mae": 0.0171
+          },
+          "thin_slab_grazing": {
+            "meanBias": 0.00022,
+            "mae": 0.0042
+          },
+          "far_receiver": {
+            "meanBias": 0.00014,
+            "mae": 0.01706
+          }
+        }
+      }
+    },
+    "grounded-objects": {
+      "lights": 2,
+      "width": 768,
+      "height": 512,
+      "rtSize": [
+        768,
+        512
+      ],
+      "tableIdxs": [
+        0,
+        1
+      ],
+      "mean64": 0.2239,
+      "meanRef": 0.2239,
+      "f64": {
+        "fullImageMAE": 0.00158,
+        "over010Pct": 0,
+        "rois": {
+          "under_table": {
+            "meanBias": -0.00007,
+            "mae": 0.00499
+          },
+          "cylinder_contact": {
+            "meanBias": -0.00007,
+            "mae": 0.0065
+          },
+          "sphere_contact": {
+            "meanBias": 0.00015,
+            "mae": 0.00256
+          },
+          "wall_corner": {
+            "meanBias": 0,
+            "mae": 0
+          }
+        }
+      },
+      "f16": {
+        "fullImageMAE": 0.00413,
+        "over010Pct": 0.811,
+        "rois": {
+          "under_table": {
+            "meanBias": 0,
+            "mae": 0.0127
+          },
+          "cylinder_contact": {
+            "meanBias": 0.00002,
+            "mae": 0.01739
+          },
+          "sphere_contact": {
+            "meanBias": 0.00004,
+            "mae": 0.00642
+          },
+          "wall_corner": {
+            "meanBias": 0,
+            "mae": 0
+          }
+        }
+      }
+    },
+    "area-studio": {
+      "lights": 1,
+      "width": 768,
+      "height": 512,
+      "rtSize": [
+        768,
+        512
+      ],
+      "tableIdxs": [
+        0
+      ],
+      "mean64": 0.9762,
+      "meanRef": 0.9762,
+      "f64": {
+        "fullImageMAE": 0.00039,
+        "over010Pct": 0,
+        "rois": {
+          "sphere_grazing": {
+            "meanBias": 0.00001,
+            "mae": 0.00007
+          },
+          "board_005_contact": {
+            "meanBias": 0.00003,
+            "mae": 0.00011
+          },
+          "gloss_board": {
+            "meanBias": 0,
+            "mae": 0
+          },
+          "wall_lit": {
+            "meanBias": 0,
+            "mae": 0
+          }
+        }
+      },
+      "f16": {
+        "fullImageMAE": 0.00105,
+        "over010Pct": 0.128,
+        "rois": {
+          "sphere_grazing": {
+            "meanBias": 0.00003,
+            "mae": 0.00019
+          },
+          "board_005_contact": {
+            "meanBias": -0.00003,
+            "mae": 0.0002
+          },
+          "gloss_board": {
+            "meanBias": 0,
+            "mae": 0
+          },
+          "wall_lit": {
+            "meanBias": 0,
+            "mae": 0
+          }
+        }
+      }
+    }
+  },
+  "edgeSemantics": {
+    "size0Binary": {
+      "zero": 15996,
+      "one": 158596,
+      "mid": 0,
+      "binaryExact": true
+    },
+    "csmFar85m": {
+      "shadowed": 5549,
+      "lit": 169043
+    },
+    "smoothTerminator": {
+      "stripeOsc": 0,
+      "concaveDark": 5320
+    },
+    "elevatedPlane": {
+      "underPlaneOnlyVis": 1,
+      "underSolidBehindVis": 0
+    },
+    "closePointLight": {
+      "centerVis": 1
+    },
+    "clipCutout": {
+      "openHalfLit": 3623,
+      "openHalfDark": 6321,
+      "backedHalfLit": 0,
+      "backedHalfDark": 9064
+    },
+    "tier2Proxy3mm": {
+      "hardSurfaceCloseup": {
+        "maeVsOrig": 0.00879,
+        "falseSelfShadowPct": 0.0002,
+        "falseLightLeakPct": 0.0628,
+        "perChMae": [
+          0.01064,
+          0.00318,
+          0.01256
+        ],
+        "perChMeanO": [
+          0.611,
+          0.3034,
+          0.5883
+        ],
+        "perChMeanP": [
+          0.6212,
+          0.3063,
+          0.6006
+        ],
+        "reflect3mmVs1mm": 0.00855,
+        "proxy1mmVsOrig1mm": 0.0005,
+        "roiBreakdown": {
+          "grazing_stripes": {
+            "orig": 0.3731,
+            "proxy": 0.3894,
+            "mae": 0.01629
+          },
+          "drum_grazing": {
+            "orig": 0.3496,
+            "proxy": 0.3681,
+            "mae": 0.0186
+          },
+          "small_gap_contact": {
+            "orig": 0.1777,
+            "proxy": 0.1857,
+            "mae": 0.01246
+          },
+          "thin_slab_grazing": {
+            "orig": 0.0318,
+            "proxy": 0.0323,
+            "mae": 0.00056
+          },
+          "far_receiver": {
+            "orig": 0.5051,
+            "proxy": 0.5155,
+            "mae": 0.01107
+          }
+        },
+        "bigDiffCh0": {
+          "count": 1413,
+          "pct": 0.517,
+          "meanXY": [
+            0.508,
+            0.714
+          ],
+          "samples": [
+            [
+              346,
+              8,
+              0.563,
+              0.766
+            ],
+            [
+              335,
+              179,
+              0.672,
+              0.922
+            ],
+            [
+              338,
+              198,
+              0.703,
+              0.953
+            ],
+            [
+              329,
+              223,
+              0.75,
+              1
+            ],
+            [
+              330,
+              244,
+              0.609,
+              0.938
+            ],
+            [
+              328,
+              264,
+              0.719,
+              1
+            ],
+            [
+              331,
+              284,
+              0.547,
+              0.75
+            ],
+            [
+              330,
+              305,
+              0.563,
+              0.766
+            ],
+            [
+              349,
+              342,
+              0.641,
+              0.875
+            ],
+            [
+              189,
+              350,
+              0.766,
+              0.984
+            ],
+            [
+              204,
+              403,
+              0.703,
+              0.953
+            ],
+            [
+              278,
+              404,
+              0.688,
+              0.969
+            ]
+          ]
+        }
+      },
+      "curvedStressMeshes": {
+        "maeVsOrig": 0.00372,
+        "falseSelfShadowPct": 0.0256,
+        "falseLightLeakPct": 0.2411,
+        "perChMae": [
+          0.00372
+        ],
+        "perChMeanO": [
+          0.8884
+        ],
+        "perChMeanP": [
+          0.8911
+        ]
+      }
+    }
+  }
+}
