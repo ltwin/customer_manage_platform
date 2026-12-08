@@ -1,6 +1,7 @@
 import { ApiError } from '../../api/transport.ts'
 import type {
   CommandReceipt,
+  DocumentCommandPayload,
   ImageBounds,
   ImageDocument,
   ImageLayer,
@@ -24,7 +25,47 @@ import {
   type ImageOperation,
 } from './apply.ts'
 import { buildInverseOps, OwnUndoStack } from './undo.ts'
-import type { OpfsDirtyEntry, OpfsDirtyKey } from '../workers/protocol.ts'
+import type { OpfsDirtyEntry, OpfsDirtyKey, OpfsDirtyOpMeta } from '../workers/protocol.ts'
+
+export const TAB_SESSION_STORAGE_KEY = 'creative-image-tab-session-id:v1'
+
+export type TabSessionStorage = Pick<Storage, 'getItem' | 'setItem'>
+
+/**
+ * Returns a stable per-tab session ID persisted in sessionStorage so that
+ * page reloads and React StrictMode remounts recover the same tab's OPFS
+ * dirty tiles while two distinct browser tabs remain strictly isolated.
+ */
+export function resolveTabSessionID(storage?: TabSessionStorage | null): string {
+  const target =
+    storage !== undefined
+      ? storage
+      : (() => {
+          try {
+            return typeof globalThis.sessionStorage !== 'undefined' ? globalThis.sessionStorage : null
+          } catch {
+            return null
+          }
+        })()
+  try {
+    const existing = target?.getItem(TAB_SESSION_STORAGE_KEY)
+    if (existing && /^[A-Za-z0-9._-]+$/.test(existing)) {
+      return existing
+    }
+    const created = crypto.randomUUID()
+    target?.setItem(TAB_SESSION_STORAGE_KEY, created)
+    return created
+  } catch {
+    return crypto.randomUUID()
+  }
+}
+
+export type RecoveredOpfsOperation = {
+  operationID: string
+  tabSessionID: string
+  meta?: OpfsDirtyOpMeta
+  tiles: { tileKey: string; wire: Uint8Array }[]
+}
 
 export type ImageSaveStatus =
   | { kind: 'loading' }
@@ -39,10 +80,11 @@ export type PendingImageCommand = {
   label: string
   ops: ImageOperation[]
   expected: Record<string, string>
-  after?: string
   state: 'pending' | 'sent'
   beforeState: ImageState
   isPixel: boolean
+  /** Marks own-undo / redo batches so HTTP 409 skips instead of replaying over newer writes. */
+  undoOrRedo?: 'undo' | 'redo'
   /** Local pixel manifest payload if pixel 409 needs fallback "未合并的改动" layer. */
   pixelFallback?: {
     sourceLayerName: string
@@ -74,7 +116,7 @@ export type ImageSessionTransport = {
     id: string,
     operationID: string,
     createdAt: string,
-    payload: unknown,
+    payload: DocumentCommandPayload,
     keepalive?: boolean,
   ): Promise<CommandReceipt>
   publishPreview?(
@@ -88,6 +130,13 @@ export type ImageSessionTransport = {
 
 export type OpfsDirtyStore = {
   putDirty(key: OpfsDirtyKey, wire: Uint8Array): Promise<void>
+  putOpMeta?(
+    accountID: string,
+    documentID: string,
+    tabSessionID: string,
+    operationID: string,
+    meta: OpfsDirtyOpMeta,
+  ): Promise<void>
   deleteOperation(accountID: string, documentID: string, tabSessionID: string, operationID: string): Promise<void>
   listDirty(accountID: string, documentID: string, tabSessionID?: string): Promise<OpfsDirtyEntry[]>
 }
@@ -116,6 +165,7 @@ export type ImageSessionSnapshot = {
   firstImportState: 'idle' | 'importing' | 'error'
   firstImportError: string | null
   lastPreviewRevision: string | null
+  recoveredOpfsOps: readonly RecoveredOpfsOperation[]
 }
 
 type SessionListener = (snapshot: ImageSessionSnapshot) => void
@@ -187,13 +237,13 @@ export class ImageSession {
   private revisionEpoch = 0
   private manifests = new Map<string, ImageManifest>()
   private queue: PendingImageCommand[] = []
-  private lastConfirmedOpID: string | undefined = undefined
   private status: ImageSaveStatus = { kind: 'loading' }
   private notice: string | null = null
   private conflictNotice: string | null = null
   private firstImportState: 'idle' | 'importing' | 'error' = 'idle'
   private firstImportError: string | null = null
   private lastPreviewRevision: string | null = null
+  private recoveredOpfsOps: RecoveredOpfsOperation[] = []
 
   private attachedCount = 0
   private detachRequested = false
@@ -210,13 +260,14 @@ export class ImageSession {
     documentID: string
     accountID: string
     tabSessionID?: string
+    tabStorage?: TabSessionStorage | null
     transport: ImageSessionTransport
     clock: SessionClock
     opfs?: OpfsDirtyStore
   }) {
     this.documentID = options.documentID
     this.accountID = options.accountID
-    this.tabSessionID = options.tabSessionID ?? crypto.randomUUID()
+    this.tabSessionID = options.tabSessionID ?? resolveTabSessionID(options.tabStorage)
     this.transport = options.transport
     this.clock = options.clock
     this.opfs = options.opfs
@@ -253,6 +304,7 @@ export class ImageSession {
         firstImportState: this.firstImportState,
         firstImportError: this.firstImportError,
         lastPreviewRevision: this.lastPreviewRevision,
+        recoveredOpfsOps: this.recoveredOpfsOps,
       }
     }
     return this.snapshotCache
@@ -372,7 +424,7 @@ export class ImageSession {
     this.listeners.clear()
   }
 
-  /** Initial load of full document + missing manifest roots. */
+  /** Initial load of full document + missing manifest roots + tab-scoped OPFS dirty recovery. */
   async start(): Promise<ImageDocument> {
     this.status = { kind: 'loading' }
     this.emit()
@@ -383,8 +435,44 @@ export class ImageSession {
     this.revisionEpoch += 1
     this.recomputeProjected()
     this.updateStatus()
+    await this.refreshRecoveredOpfsOps()
     this.emit()
     return doc
+  }
+
+  async refreshRecoveredOpfsOps(): Promise<readonly RecoveredOpfsOperation[]> {
+    if (!this.opfs || this.disposed) return []
+    try {
+      const entries = await this.opfs.listDirty(this.accountID, this.documentID, this.tabSessionID)
+      const grouped = new Map<string, RecoveredOpfsOperation>()
+      for (const entry of entries) {
+        let bucket = grouped.get(entry.operationID)
+        if (!bucket) {
+          bucket = {
+            operationID: entry.operationID,
+            tabSessionID: entry.tabSessionID,
+            meta: entry.meta,
+            tiles: [],
+          }
+          grouped.set(entry.operationID, bucket)
+        } else if (!bucket.meta && entry.meta) {
+          bucket.meta = entry.meta
+        }
+        bucket.tiles.push({ tileKey: entry.tileKey, wire: entry.wire })
+      }
+      this.recoveredOpfsOps = [...grouped.values()]
+      return this.recoveredOpfsOps
+    } catch {
+      return this.recoveredOpfsOps
+    }
+  }
+
+  markRecoveredOpfsConsumed(operationID: string): void {
+    const next = this.recoveredOpfsOps.filter((op) => op.operationID !== operationID)
+    if (next.length !== this.recoveredOpfsOps.length) {
+      this.recoveredOpfsOps = next
+      this.emit()
+    }
   }
 
   private async syncMissingManifests(state: ImageState): Promise<void> {
@@ -400,30 +488,36 @@ export class ImageSession {
   }
 
   /**
-   * Persists dirty tiles into tab-and-operation-isolated OPFS before enqueuing a pixel command.
-   * Tracks in-flight OPFS count so StrictMode detach() never disposes mid-flush.
+   * Persists dirty tiles (and optional replay metadata) into tab-and-operation-isolated OPFS
+   * before enqueuing a pixel command. Tracks in-flight OPFS count so StrictMode detach()
+   * never disposes mid-flush.
    */
   async writeOpfsDirtyTiles(
     operationID: string,
     tiles: readonly { tileKey: string; wire: Uint8Array }[],
+    meta?: OpfsDirtyOpMeta,
   ): Promise<void> {
     if (!this.opfs || tiles.length === 0) return
     this.inFlightOpfsCount += 1
     try {
-      await Promise.all(
-        tiles.map((t) =>
-          this.opfs!.putDirty(
-            {
-              accountID: this.accountID,
-              documentID: this.documentID,
-              tabSessionID: this.tabSessionID,
-              operationID,
-              tileKey: t.tileKey,
-            },
-            t.wire,
-          ),
+      const writes: Promise<void>[] = tiles.map((t) =>
+        this.opfs!.putDirty(
+          {
+            accountID: this.accountID,
+            documentID: this.documentID,
+            tabSessionID: this.tabSessionID,
+            operationID,
+            tileKey: t.tileKey,
+          },
+          t.wire,
         ),
       )
+      if (meta && this.opfs.putOpMeta) {
+        writes.push(
+          this.opfs.putOpMeta(this.accountID, this.documentID, this.tabSessionID, operationID, meta),
+        )
+      }
+      await Promise.all(writes)
     } finally {
       this.inFlightOpfsCount = Math.max(0, this.inFlightOpfsCount - 1)
       this.maybeDispose()
@@ -453,6 +547,7 @@ export class ImageSession {
     opfsOperationID?: string
     pixelFallback?: PendingImageCommand['pixelFallback']
     recordUndo?: boolean
+    undoOrRedo?: 'undo' | 'redo'
     explicitExpected?: Record<string, string>
   }): Promise<CommandReceipt | null> {
     if (this.disposed) {
@@ -474,10 +569,10 @@ export class ImageSession {
       label: args.label,
       ops: args.ops,
       expected,
-      after: this.lastConfirmedOpID,
       state: 'pending',
       beforeState,
       isPixel: isPixelOperation(args.ops),
+      undoOrRedo: args.undoOrRedo,
       pixelFallback: args.pixelFallback,
       opfsOperationID: args.opfsOperationID,
     }
@@ -524,11 +619,10 @@ export class ImageSession {
 
     let settle: (() => void) | null = null
     try {
-      const payload: Record<string, unknown> = {
+      const payload: DocumentCommandPayload = {
         expected: next.expected,
-        ops: next.ops,
+        operations: next.ops,
       }
-      if (next.after) payload.after = next.after
 
       const receipt = await this.transport.command(
         this.documentID,
@@ -543,11 +637,13 @@ export class ImageSession {
         await this.opfs
           .deleteOperation(this.accountID, this.documentID, this.tabSessionID, next.opfsOperationID)
           .catch(() => {})
+        this.recoveredOpfsOps = this.recoveredOpfsOps.filter(
+          (op) => op.operationID !== next.opfsOperationID,
+        )
       }
 
       const confirmedRev = Number(receipt.revision)
       this.undoStack.recordOwnRevision(confirmedRev)
-      this.lastConfirmedOpID = next.operationID
 
       // Apply confirmed ops onto base and update revision / unit_revs cleanly.
       if (this.base) {
@@ -607,129 +703,221 @@ export class ImageSession {
   }
 
   private async handleCommandFailure(cmd: PendingImageCommand, err: unknown): Promise<(() => void) | null> {
-    if (isTrashedError(err)) {
-      if (this.base) {
-        this.base = { ...this.base, trashed_at: new Date(this.clock.now()).toISOString() }
+    try {
+      if (isTrashedError(err)) {
+        if (this.base) {
+          this.base = { ...this.base, trashed_at: new Date(this.clock.now()).toISOString() }
+        }
+        this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
+        this.recomputeProjected()
+        this.updateStatus()
+        this.emit()
+        const resolver = this.pendingResolvers.get(cmd.operationID)
+        this.pendingResolvers.delete(cmd.operationID)
+        return () => resolver?.reject(err)
       }
+
+      if (isConflictError(err)) {
+        const prevRev = this.base?.revision
+        // Refresh authoritative document first.
+        const fresh = await this.transport.readDocument(this.documentID)
+        await this.syncMissingManifests(fresh.image)
+        if (prevRev) {
+          try {
+            const revPage = await this.transport.readRevisions(this.documentID, null, undefined, {
+              since: prevRev,
+              limit: 20,
+            })
+            for (const item of revPage.items) {
+              const actorLabel = ACTOR_LABELS[item.actor_kind] ?? item.actor_kind
+              for (const u of [
+                ...(item.changed_units ?? []),
+                ...(item.annotated_units ?? []),
+                ...(item.removed_units ?? []),
+              ]) {
+                this.unitLastActor.set(u, actorLabel)
+              }
+            }
+          } catch {
+            // Actor lookup is best-effort for conflict notice.
+          }
+        }
+        this.base = fresh
+        this.revisionEpoch += 1
+
+        // Own-undo / redo 409 MUST NEVER replay over a newer external write!
+        if (cmd.undoOrRedo) {
+          const conflictingActors = new Set<string>()
+          for (const u of Object.keys(cmd.expected)) {
+            const label = this.unitLastActor.get(u)
+            if (label) conflictingActors.add(label)
+          }
+          const who = conflictingActors.size > 0 ? [...conflictingActors].join(' / ') : '其他写入者或另一标签页'
+          this.notice =
+            cmd.undoOrRedo === 'undo'
+              ? `已跳过「${cmd.label}」（${who}已更新该图层，避免覆盖新改动）`
+              : `已跳过「${cmd.label}」（后续改动已被${who}覆盖，无法重做）`
+          this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
+          this.recomputeProjected()
+          this.updateStatus()
+          this.emit()
+          const resolver = this.pendingResolvers.get(cmd.operationID)
+          this.pendingResolvers.delete(cmd.operationID)
+          return () => resolver?.resolve(null)
+        }
+
+        if (!cmd.isPixel) {
+          // Attribute 409: replay onto latest revision once using the strict OpenAPI wire format.
+          const touched = touchedUnitsForOps(fresh.image, cmd.ops)
+          if (touched.length === 0) {
+            this.notice = `操作「${cmd.label}」对应的目标已不存在，已同步最新文档`
+            this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
+            this.recomputeProjected()
+            this.updateStatus()
+            this.emit()
+            const resolver = this.pendingResolvers.get(cmd.operationID)
+            this.pendingResolvers.delete(cmd.operationID)
+            return () => resolver?.resolve(null)
+          }
+          const replayedExpected = expectedMapForUnits(fresh.unit_revs, touched)
+          const retryOpID = crypto.randomUUID()
+          const retryReceipt = await this.transport.command(
+            this.documentID,
+            retryOpID,
+            new Date(this.clock.now()).toISOString(),
+            { expected: replayedExpected, operations: cmd.ops },
+          )
+          const revNum = Number(retryReceipt.revision)
+          this.undoStack.recordOwnRevision(revNum)
+          const nextUnitRevs = applyReceiptUnitRevs(fresh.unit_revs, retryReceipt)
+          const nextImage = applyImageOps(fresh.image, cmd.ops)
+          this.base = {
+            ...fresh,
+            revision: retryReceipt.revision,
+            unit_revs: nextUnitRevs,
+            image: nextImage,
+          }
+          const resolver = this.pendingResolvers.get(cmd.operationID)
+          this.pendingResolvers.delete(cmd.operationID)
+          if (resolver?.recordUndo) {
+            const inv = buildInverseOps(fresh.image, cmd.ops)
+            if (inv) {
+              const unitRevsAfter: Record<string, string> = {}
+              const changed = [...(retryReceipt.changed_units ?? []), ...(retryReceipt.removed_units ?? [])]
+              for (const u of changed) {
+                if (this.base.unit_revs[u] !== undefined) {
+                  unitRevsAfter[u] = this.base.unit_revs[u]!
+                }
+              }
+              if (Object.keys(unitRevsAfter).length > 0) {
+                this.undoStack.push({
+                  id: retryOpID,
+                  label: cmd.label,
+                  confirmedRevision: revNum,
+                  unitRevsAfter,
+                  inverseOps: inv.inverseOps,
+                  forwardOps: cmd.ops,
+                  isPixelUndo: inv.isPixelUndo,
+                })
+              }
+            }
+          }
+          this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
+          this.recomputeProjected()
+          this.updateStatus()
+          this.emit()
+          return () => resolver?.resolve(retryReceipt)
+        }
+
+        // Pixel 409: keep server's authoritative layer and save local pixels as new layer "未合并的改动"!
+        if (cmd.pixelFallback) {
+          const fb = cmd.pixelFallback
+          const conflictLayer: ImageLayer = {
+            id: generateLayerID(),
+            kind: 'pixel',
+            name: '未合并的改动',
+            parent_id: null,
+            order: nextOrderInParent(fresh.image.layers, null),
+            visible: true,
+            color_tag: 'orange',
+            blend_mode: 'normal',
+            opacity: 1,
+            fill_opacity: 1,
+            locked_position: false,
+            locked_all: false,
+            offset_x: fb.offsetX,
+            offset_y: fb.offsetY,
+            pixel_bounds: { ...fb.bounds },
+            manifest_root_id: fb.manifestRootID,
+          }
+          const addOps: ImageOperation[] = [{ op: 'add_layers', layers: [conflictLayer] }]
+          const addOpID = crypto.randomUUID()
+          const addReceipt = await this.transport.command(
+            this.documentID,
+            addOpID,
+            new Date(this.clock.now()).toISOString(),
+            {
+              expected: expectedMapForUnits(fresh.unit_revs, ['layers']),
+              operations: addOps,
+            },
+          )
+          if (this.opfs && cmd.opfsOperationID) {
+            await this.opfs
+              .deleteOperation(this.accountID, this.documentID, this.tabSessionID, cmd.opfsOperationID)
+              .catch(() => {})
+            this.recoveredOpfsOps = this.recoveredOpfsOps.filter(
+              (op) => op.operationID !== cmd.opfsOperationID,
+            )
+          }
+          this.undoStack.recordOwnRevision(Number(addReceipt.revision))
+          const nextUnitRevs = applyReceiptUnitRevs(fresh.unit_revs, addReceipt)
+          this.base = {
+            ...fresh,
+            revision: addReceipt.revision,
+            unit_revs: nextUnitRevs,
+            image: applyImageOps(fresh.image, addOps),
+          }
+          this.conflictNotice = `图层「${fb.sourceLayerName}」已被其他写入更新；本机像素改动已另存为新图层「未合并的改动」`
+          this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
+          this.recomputeProjected()
+          this.updateStatus()
+          this.emit()
+          const resolver = this.pendingResolvers.get(cmd.operationID)
+          this.pendingResolvers.delete(cmd.operationID)
+          return () => resolver?.resolve(addReceipt)
+        }
+      }
+
+      // Other errors (or pixel 409 without fallback): drop failed item, keep OPFS dirty tiles intact.
       this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
       this.recomputeProjected()
-      this.updateStatus()
+      this.status = {
+        kind: 'error',
+        message: errorText(err),
+        revision: this.base?.revision ?? '0',
+      }
       this.emit()
       const resolver = this.pendingResolvers.get(cmd.operationID)
       this.pendingResolvers.delete(cmd.operationID)
       return () => resolver?.reject(err)
-    }
-
-    if (isConflictError(err)) {
-      // Refresh authoritative document first.
-      const fresh = await this.transport.readDocument(this.documentID)
-      await this.syncMissingManifests(fresh.image)
-      this.base = fresh
-      this.revisionEpoch += 1
-
-      if (!cmd.isPixel) {
-        // Attribute 409: replay onto latest revision once!
-        const touched = touchedUnitsForOps(fresh.image, cmd.ops)
-        const replayedExpected = expectedMapForUnits(fresh.unit_revs, touched)
-        const retryOpID = crypto.randomUUID()
-        const retryReceipt = await this.transport.command(
-          this.documentID,
-          retryOpID,
-          new Date(this.clock.now()).toISOString(),
-          { expected: replayedExpected, ops: cmd.ops },
-        )
-        const revNum = Number(retryReceipt.revision)
-        this.undoStack.recordOwnRevision(revNum)
-        this.lastConfirmedOpID = retryOpID
-        const nextUnitRevs = applyReceiptUnitRevs(fresh.unit_revs, retryReceipt)
-        this.base = {
-          ...fresh,
-          revision: retryReceipt.revision,
-          unit_revs: nextUnitRevs,
-          image: applyImageOps(fresh.image, cmd.ops),
-        }
-        this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
-        this.recomputeProjected()
-        this.updateStatus()
-        this.emit()
-        const resolver = this.pendingResolvers.get(cmd.operationID)
-        this.pendingResolvers.delete(cmd.operationID)
-        return () => resolver?.resolve(retryReceipt)
+    } catch (recoveryErr) {
+      // Double-failure guard: if re-read or replay throws a second error, NEVER leave promise/status stuck!
+      this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
+      this.recomputeProjected()
+      this.status = {
+        kind: 'error',
+        message: errorText(recoveryErr),
+        revision: this.base?.revision ?? '0',
       }
-
-      // Pixel 409: keep server's authoritative layer and save local pixels as new layer "未合并的改动"!
-      if (cmd.pixelFallback) {
-        const fb = cmd.pixelFallback
-        const conflictLayer: ImageLayer = {
-          id: generateLayerID(),
-          kind: 'pixel',
-          name: '未合并的改动',
-          parent_id: null,
-          order: nextOrderInParent(fresh.image.layers, null),
-          visible: true,
-          color_tag: 'orange',
-          blend_mode: 'normal',
-          opacity: 1,
-          fill_opacity: 1,
-          locked_position: false,
-          locked_all: false,
-          offset_x: fb.offsetX,
-          offset_y: fb.offsetY,
-          pixel_bounds: { ...fb.bounds },
-          manifest_root_id: fb.manifestRootID,
-        }
-        const addOps: ImageOperation[] = [{ op: 'add_layers', layers: [conflictLayer] }]
-        const addOpID = crypto.randomUUID()
-        const addReceipt = await this.transport.command(
-          this.documentID,
-          addOpID,
-          new Date(this.clock.now()).toISOString(),
-          {
-            expected: expectedMapForUnits(fresh.unit_revs, ['layers']),
-            ops: addOps,
-          },
-        )
-        if (this.opfs && cmd.opfsOperationID) {
-          await this.opfs
-            .deleteOperation(this.accountID, this.documentID, this.tabSessionID, cmd.opfsOperationID)
-            .catch(() => {})
-        }
-        this.undoStack.recordOwnRevision(Number(addReceipt.revision))
-        this.lastConfirmedOpID = addOpID
-        const nextUnitRevs = applyReceiptUnitRevs(fresh.unit_revs, addReceipt)
-        this.base = {
-          ...fresh,
-          revision: addReceipt.revision,
-          unit_revs: nextUnitRevs,
-          image: applyImageOps(fresh.image, addOps),
-        }
-        this.conflictNotice = `图层「${fb.sourceLayerName}」已被其他写入更新；本机像素改动已另存为新图层「未合并的改动」`
-        this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
-        this.recomputeProjected()
-        this.updateStatus()
-        this.emit()
-        const resolver = this.pendingResolvers.get(cmd.operationID)
-        this.pendingResolvers.delete(cmd.operationID)
-        return () => resolver?.resolve(addReceipt)
-      }
+      this.emit()
+      const resolver = this.pendingResolvers.get(cmd.operationID)
+      this.pendingResolvers.delete(cmd.operationID)
+      return () => resolver?.reject(recoveryErr)
     }
-
-    // Other errors: drop failed item, keep OPFS dirty tiles intact for recovery, surface error status.
-    this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
-    this.recomputeProjected()
-    this.status = {
-      kind: 'error',
-      message: errorText(err),
-      revision: this.base?.revision ?? '0',
-    }
-    this.emit()
-    const resolver = this.pendingResolvers.get(cmd.operationID)
-    this.pendingResolvers.delete(cmd.operationID)
-    return () => resolver?.reject(err)
   }
 
   /** Own-only Cmd+Z undo (skips externally advanced units; pixel undo swaps root with zero reupload). */
-  async undo(): Promise<{ applied: boolean; notice?: string }> {
+  async undo(): Promise<{ applied: boolean; skipped?: boolean; notice?: string }> {
     if (!this.base || this.queue.length > 0) return { applied: false }
     const decision = this.undoStack.popUndoable(
       this.base.unit_revs,
@@ -741,7 +929,7 @@ export class ImageSession {
     if (decision.kind === 'blocked_all') {
       this.notice = decision.reason
       this.emit()
-      return { applied: false, notice: decision.reason }
+      return { applied: false, skipped: true, notice: decision.reason }
     }
 
     const receipt = await this.commitOps({
@@ -749,6 +937,7 @@ export class ImageSession {
       ops: decision.entry.inverseOps,
       explicitExpected: decision.expected,
       recordUndo: false,
+      undoOrRedo: 'undo',
     })
     if (receipt && this.base) {
       this.undoStack.recordUndone(decision.entry, Number(receipt.revision), this.base.unit_revs)
@@ -758,10 +947,10 @@ export class ImageSession {
       this.emit()
       return { applied: true, notice: decision.skippedReason }
     }
-    return { applied: false }
+    return { applied: false, skipped: true, notice: this.notice ?? undefined }
   }
 
-  async redo(): Promise<{ applied: boolean; notice?: string }> {
+  async redo(): Promise<{ applied: boolean; skipped?: boolean; notice?: string }> {
     if (!this.base || this.queue.length > 0) return { applied: false }
     const decision = this.undoStack.popRedoable(this.base.unit_revs)
     if (decision.kind !== 'apply') {
@@ -769,20 +958,21 @@ export class ImageSession {
         this.notice = decision.reason
         this.emit()
       }
-      return { applied: false }
+      return { applied: false, skipped: decision.kind === 'blocked_all', notice: decision.kind === 'blocked_all' ? decision.reason : undefined }
     }
     const receipt = await this.commitOps({
       label: `重做：${decision.entry.label}`,
       ops: decision.entry.forwardOps,
       explicitExpected: decision.expected,
       recordUndo: false,
+      undoOrRedo: 'redo',
     })
     if (receipt && this.base) {
       this.undoStack.recordRedone(decision.entry, Number(receipt.revision), this.base.unit_revs)
       this.emit()
       return { applied: true }
     }
-    return { applied: false }
+    return { applied: false, skipped: true, notice: this.notice ?? undefined }
   }
 
   /** Whole-document restore to a historical revision (creates a new head revision). */
@@ -794,12 +984,12 @@ export class ImageSession {
       operationID,
       new Date(this.clock.now()).toISOString(),
       {
-        restore: { revision: targetRevision },
+        expected_revision: this.base.revision,
+        operations: [{ op: 'restore', revision: targetRevision }],
       },
     )
     this.undoStack.recordOwnRevision(Number(receipt.revision))
     this.undoStack.clear()
-    this.lastConfirmedOpID = operationID
     const fresh = await this.transport.readDocument(this.documentID)
     await this.syncMissingManifests(fresh.image)
     this.base = fresh

@@ -24,6 +24,7 @@ export type ImagePreviewResult = components['schemas']['CreativeImagePreviewResu
 export type ImageExportPayload = components['schemas']['CreativeImageExportPayload']
 export type ImageExportResult = components['schemas']['CreativeImageExportResult']
 export type CommandReceipt = components['schemas']['CreativeDocumentCommandResult']
+export type DocumentCommandPayload = components['schemas']['CreativeDocumentCommandPayload']
 export type RevisionPage = components['schemas']['CreativeDocumentRevisionPage']
 export type RevisionView = components['schemas']['CreativeDocumentRevisionView']
 export type RevisionItem = components['schemas']['CreativeDocumentRevisionItem']
@@ -60,7 +61,7 @@ export function commandImageDocument(
   id: string,
   operationID: string,
   createdAt: string,
-  payload: unknown,
+  payload: DocumentCommandPayload,
   keepalive = false,
 ): Promise<CommandReceipt> {
   if (currentAccount() !== account) {

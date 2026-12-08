@@ -12,17 +12,21 @@ import type {
 } from '../src/creative-image/api.ts'
 import { generateLayerID } from '../src/creative-image/api.ts'
 import {
+  applyImageOp,
   buildSolidFillTileGrid,
   evaluateWritebackTrust,
+  touchedUnitsForOps,
   type ImageOperation,
 } from '../src/creative-image/state/apply.ts'
 import { groupImageRevisions } from '../src/creative-image/state/history.ts'
 import { resolveImageShortcut } from '../src/creative-image/state/keymap.ts'
 import {
   ImageSession,
+  resolveTabSessionID,
   type ImageSessionTransport,
   type SessionClock,
 } from '../src/creative-image/state/session.ts'
+import { buildInverseOps } from '../src/creative-image/state/undo.ts'
 import { createMemoryOpfsBackend } from '../src/creative-image/workers/opfs.ts'
 
 function makeClock(): { clock: SessionClock; flushTimers: () => void } {
@@ -289,10 +293,13 @@ test('Own-undo skips units advanced by another tab/actor and swaps pixel manifes
     async command(_id, _opID, _at, payload): Promise<CommandReceipt> {
       sentOps.push(payload)
       rev += 1
-      const p = payload as { ops: ImageOperation[] }
+      assert.ok('operations' in payload, 'Wire payload must use operations, never ops')
+      assert.equal('ops' in (payload as Record<string, unknown>), false)
+      assert.equal('after' in (payload as Record<string, unknown>), false)
+      const ops = payload.operations as unknown as ImageOperation[]
       const unit_revs: Record<string, string> = {}
       const changed_units: string[] = []
-      for (const o of p.ops) {
+      for (const o of ops) {
         if (o.op === 'set_layer_pixels') {
           unit_revs[`layer:${o.id}:pixels`] = String(rev)
           changed_units.push(`layer:${o.id}:pixels`)
@@ -339,9 +346,9 @@ test('Own-undo skips units advanced by another tab/actor and swaps pixel manifes
   assert.equal(undoResult.applied, true)
   assert.match(undoResult.notice ?? '', /已跳过/)
   assert.equal(session.snapshot().base?.image.layers[0]?.manifest_root_id, root1)
-  const lastSent = sentOps.at(-1) as { ops: ImageOperation[] }
-  assert.equal(lastSent.ops[0]?.op, 'set_layer_pixels')
-  assert.equal((lastSent.ops[0] as Extract<ImageOperation, { op: 'set_layer_pixels' }>).manifest_root_id, root1)
+  const lastSent = sentOps.at(-1) as { operations: ImageOperation[] }
+  assert.equal(lastSent.operations[0]?.op, 'set_layer_pixels')
+  assert.equal((lastSent.operations[0] as Extract<ImageOperation, { op: 'set_layer_pixels' }>).manifest_root_id, root1)
   session.dispose()
 })
 
@@ -365,11 +372,11 @@ test('Pixel 409 conflict preserves server layer and saves local pixels as "未�
     },
     async command(_id, _opID, _at, payload): Promise<CommandReceipt> {
       commandCalls++
-      const p = payload as { ops: ImageOperation[] }
+      const ops = payload.operations as unknown as ImageOperation[]
       if (commandCalls === 1) {
         throw new ApiError(409, 'creative_document_conflict', '冲突')
       }
-      const added = (p.ops[0] as Extract<ImageOperation, { op: 'add_layers' }>).layers[0]!
+      const added = (ops[0] as Extract<ImageOperation, { op: 'add_layers' }>).layers[0]!
       return {
         revision: '3',
         changed_units: ['layers', `layer:${added.id}`, `layer:${added.id}:pixels`],
@@ -467,4 +474,332 @@ test('Writeback trust evaluation, history grouping, solid neutral tile grid, and
   assert.equal(resolveImageShortcut({ key: 'W', metaKey: false, ctrlKey: false, shiftKey: true, altKey: false }, { hasActiveModalMode: false }), 'doc:close')
   assert.equal(resolveImageShortcut({ key: 'z', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, { hasActiveModalMode: false }), 'edit:undo')
   assert.equal(resolveImageShortcut({ key: 'Enter', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }, { hasActiveModalMode: true }), 'mode:commit')
+})
+
+test('B1: restoreWhole sends strict OpenAPI { expected_revision, operations: [{ op: "restore", revision }] } with zero unknown fields', async () => {
+  const idA = generateLayerID()
+  const doc1 = makeDoc('3', [makeLayer(idA, 0, { name: '最新' })])
+  const docRestored = makeDoc('4', [makeLayer(idA, 0, { name: '历史版本' })])
+  let readCount = 0
+  const sentPayloads: Record<string, unknown>[] = []
+
+  const transport: ImageSessionTransport = {
+    async readDocument() {
+      readCount++
+      return readCount === 1 ? doc1 : docRestored
+    },
+    async readRevisions(): Promise<RevisionPage> { return { items: [], next_cursor: null } },
+    async readRevision(): Promise<RevisionView> { throw new Error('unused') },
+    async batchGetManifests(ids) { return Object.fromEntries(ids.map((id) => [id, sampleManifest(id)])) },
+    async command(_id, _opID, _at, payload): Promise<CommandReceipt> {
+      sentPayloads.push(payload as Record<string, unknown>)
+      return { revision: '4', changed_units: ['*'], annotated_units: [], removed_units: [], reset_required: false }
+    },
+  }
+
+  const { clock } = makeClock()
+  const session = new ImageSession({ documentID: doc1.id, accountID: 'acc_1', transport, clock })
+  await session.start()
+  await session.restoreWhole('1')
+
+  assert.equal(sentPayloads.length, 1)
+  assert.deepEqual(Object.keys(sentPayloads[0]!).sort(), ['expected_revision', 'operations'])
+  assert.equal(sentPayloads[0]!.expected_revision, '3')
+  assert.deepEqual(sentPayloads[0]!.operations, [{ op: 'restore', revision: '1' }])
+  assert.equal(session.snapshot().base?.revision, '4')
+  assert.equal(session.snapshot().base?.image.layers[0]?.name, '历史版本')
+  session.dispose()
+})
+
+test('B3: own-undo 409 before SSE skips without overwriting Tab B rename, and double-failure never hangs or stalls outbox', async () => {
+  const idA = generateLayerID()
+  let serverDoc = makeDoc('1', [makeLayer(idA, 0, { name: '原始名' })])
+  let mode: 'ok' | 'undo_conflict' | 'double_fail_read' | 'double_fail_replay' = 'ok'
+  const sentPayloads: Record<string, unknown>[] = []
+
+  const transport: ImageSessionTransport = {
+    async readDocument() {
+      if (mode === 'double_fail_read') {
+        throw new ApiError(503, 'service_unavailable', '刷新失败')
+      }
+      return serverDoc
+    },
+    async readRevisions(): Promise<RevisionPage> {
+      return {
+        items: [
+          {
+            revision: '3',
+            title: serverDoc.title,
+            actor_kind: 'photographer',
+            run_id: null,
+            restored_from: null,
+            changed_units: [`layer:${idA}`],
+            annotated_units: [],
+            removed_units: [],
+            created_at: '2026-12-08T10:02:00Z',
+          },
+        ],
+        next_cursor: null,
+      }
+    },
+    async readRevision(): Promise<RevisionView> { throw new Error('unused') },
+    async batchGetManifests(ids) { return Object.fromEntries(ids.map((id) => [id, sampleManifest(id)])) },
+    async command(_id, _opID, _at, payload): Promise<CommandReceipt> {
+      sentPayloads.push(payload as Record<string, unknown>)
+      if (mode === 'undo_conflict') {
+        throw new ApiError(409, 'creative_document_conflict', 'version mismatch')
+      }
+      if (mode === 'double_fail_read') {
+        throw new ApiError(409, 'creative_document_conflict', 'conflict before 503 read')
+      }
+      if (mode === 'double_fail_replay') {
+        if (sentPayloads.length === 3) {
+          throw new ApiError(409, 'creative_document_conflict', 'conflict before 503 replay')
+        }
+        throw new ApiError(503, 'service_unavailable', 'replay failed')
+      }
+      const ops = payload.operations as unknown as ImageOperation[]
+      const nextRev = String(Number(serverDoc.revision) + 1)
+      const nextState = applyImageOp(serverDoc.image, ops[0]!)
+      serverDoc = makeDoc(nextRev, nextState.layers)
+      return {
+        revision: nextRev,
+        changed_units: [`layer:${idA}`],
+        annotated_units: [],
+        removed_units: [],
+        reset_required: false,
+      }
+    },
+  }
+
+  const { clock } = makeClock()
+  const session = new ImageSession({ documentID: serverDoc.id, accountID: 'acc_1', transport, clock })
+  await session.start()
+
+  // Tab A renames layer -> rev 2
+  await session.commitOps({
+    label: '重命名图层',
+    ops: [{ op: 'update_layers', layers: [{ id: idA, name: 'Tab A 命名' }] }],
+  })
+  assert.equal(session.snapshot().base?.revision, '2')
+
+  // Tab B advances layer to rev 3 on server BEFORE SSE reaches Tab A!
+  serverDoc = makeDoc('3', [makeLayer(idA, 0, { name: 'Tab B 新命名' })])
+  mode = 'undo_conflict'
+
+  // Tab A presses Cmd+Z -> gets 409 -> MUST skip without replaying, keep Tab B's name, and notify!
+  const beforeCalls = sentPayloads.length
+  const undoRes = await session.undo()
+  assert.equal(undoRes.applied, false)
+  assert.equal(undoRes.skipped, true)
+  assert.match(undoRes.notice ?? '', /已跳过.*避免覆盖新改动/)
+  // Exactly ONE command attempt (the rejected undo), ZERO replay command!
+  assert.equal(sentPayloads.length, beforeCalls + 1)
+  assert.equal(session.snapshot().base?.image.layers[0]?.name, 'Tab B 新命名')
+  assert.equal(session.snapshot().status.kind, 'idle')
+
+  // Double-failure case A: 409 + readDocument 503 -> must settle error, exit saving, keep outbox usable!
+  mode = 'double_fail_read'
+  await assert.rejects(
+    session.commitOps({
+      label: '触发双重失败（刷新）',
+      ops: [{ op: 'update_layers', layers: [{ id: idA, opacity: 0.5 }] }],
+    }),
+    /刷新失败/,
+  )
+  assert.equal(session.snapshot().status.kind, 'error')
+  assert.equal(session.snapshot().pendingCount, 0)
+
+  // Double-failure case B: 409 + replay command 503 -> must settle error, exit saving!
+  mode = 'double_fail_replay'
+  const replayStartLen = sentPayloads.length
+  sentPayloads.length = 2 // reset count so 3rd call throws 409, 4th throws 503
+  await assert.rejects(
+    session.commitOps({
+      label: '触发双重失败（重放）',
+      ops: [{ op: 'update_layers', layers: [{ id: idA, opacity: 0.4 }] }],
+    }),
+    /replay failed/,
+  )
+  assert.equal(session.snapshot().status.kind, 'error')
+  assert.equal(session.snapshot().pendingCount, 0)
+  assert.ok(replayStartLen >= 2)
+
+  // Subsequent normal command succeeds cleanly (outbox NOT jammed!).
+  mode = 'ok'
+  const okReceipt = await session.commitOps({
+    label: '恢复后继续保存',
+    ops: [{ op: 'update_layers', layers: [{ id: idA, opacity: 0.8 }] }],
+  })
+  assert.equal(okReceipt?.revision, '4')
+  assert.equal(session.snapshot().status.kind, 'idle')
+  session.dispose()
+})
+
+test('B4: tabSessionID persists per tab in sessionStorage, start() auto-recovers same-tab OPFS dirty ops, isolates second tab, and cleans only on ACK', async () => {
+  const idA = generateLayerID()
+  const doc = makeDoc('1', [makeLayer(idA, 0, { name: '人像层' })])
+  const opfs = createMemoryOpfsBackend()
+  const makeStorage = () => {
+    const map = new Map<string, string>()
+    return {
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => { map.set(k, v) },
+    }
+  }
+  const tabAStorage = makeStorage()
+  const tabBStorage = makeStorage()
+  const tabA1 = resolveTabSessionID(tabAStorage)
+  const tabA2 = resolveTabSessionID(tabAStorage)
+  const tabB1 = resolveTabSessionID(tabBStorage)
+  assert.equal(tabA1, tabA2, 'Same tab storage must reuse tabSessionID across reload')
+  assert.notEqual(tabA1, tabB1, 'Distinct tabs must get isolated tabSessionIDs')
+
+  let failCommands = true
+  const transport: ImageSessionTransport = {
+    async readDocument() { return doc },
+    async readRevisions(): Promise<RevisionPage> { return { items: [], next_cursor: null } },
+    async readRevision(): Promise<RevisionView> { throw new Error('unused') },
+    async batchGetManifests(ids) { return Object.fromEntries(ids.map((id) => [id, sampleManifest(id)])) },
+    async command(): Promise<CommandReceipt> {
+      if (failCommands) throw new ApiError(503, 'network_down', '离线')
+      return {
+        revision: '2',
+        changed_units: [`layer:${idA}:pixels`],
+        annotated_units: [],
+        removed_units: [],
+        reset_required: false,
+      }
+    },
+  }
+
+  const { clock } = makeClock()
+  const sessionA1 = new ImageSession({
+    documentID: doc.id,
+    accountID: 'acc_1',
+    tabStorage: tabAStorage,
+    transport,
+    clock,
+    opfs,
+  })
+  await sessionA1.start()
+  const opID = 'op_dirty_reload_1'
+  await sessionA1.writeOpfsDirtyTiles(
+    opID,
+    [{ tileKey: '0,0', wire: new Uint8Array([9, 8, 7]) }],
+    {
+      layerID: idA,
+      layerName: '人像层',
+      label: '自由变换',
+      bounds: { x: 0, y: 0, width: 64, height: 64 },
+      offsetX: 0,
+      offsetY: 0,
+      format: 'rgba8',
+      tileEdge: 512,
+    },
+  )
+  // Failed command must NOT delete OPFS entry!
+  await assert.rejects(
+    sessionA1.commitOps({
+      label: '自由变换',
+      ops: [{ op: 'set_layer_pixels', id: idA, manifest_root_id: `m2_${'c'.repeat(64)}`, pixel_bounds: { x: 0, y: 0, width: 64, height: 64 } }],
+      operationID: opID,
+      opfsOperationID: opID,
+    }),
+    /离线/,
+  )
+  assert.equal((await opfs.listDirty('acc_1', doc.id, tabA1)).length, 1)
+  sessionA1.dispose()
+
+  // Tab B opens same document -> MUST NOT see Tab A's uncommitted OPFS entry!
+  const sessionB = new ImageSession({
+    documentID: doc.id,
+    accountID: 'acc_1',
+    tabStorage: tabBStorage,
+    transport,
+    clock,
+    opfs,
+  })
+  await sessionB.start()
+  assert.equal(sessionB.snapshot().recoveredOpfsOps.length, 0)
+  sessionB.dispose()
+
+  // Same Tab A reloads -> start() AUTOMATICALLY recovers opID with metadata + tiles!
+  const sessionA2 = new ImageSession({
+    documentID: doc.id,
+    accountID: 'acc_1',
+    tabStorage: tabAStorage,
+    transport,
+    clock,
+    opfs,
+  })
+  await sessionA2.start()
+  const recovered = sessionA2.snapshot().recoveredOpfsOps
+  assert.equal(recovered.length, 1)
+  assert.equal(recovered[0]?.operationID, opID)
+  assert.equal(recovered[0]?.meta?.layerID, idA)
+  assert.equal(recovered[0]?.tiles.length, 1)
+
+  // Once server ACK succeeds, OPFS entry is deleted and recoveredOpfsOps clears!
+  failCommands = false
+  await sessionA2.commitOps({
+    label: '恢复：自由变换',
+    ops: [{ op: 'set_layer_pixels', id: idA, manifest_root_id: `m2_${'c'.repeat(64)}`, pixel_bounds: { x: 0, y: 0, width: 64, height: 64 } }],
+    operationID: opID,
+    opfsOperationID: opID,
+  })
+  assert.equal((await opfs.listDirty('acc_1', doc.id, tabA1)).length, 0)
+  assert.equal(sessionA2.snapshot().recoveredOpfsOps.length, 0)
+  sessionA2.dispose()
+})
+
+test('B6: atomic resize_canvas(shift_x, shift_y) shifts locked_position & locked_all pixel layers, computes exact expected units, and inverts cleanly', () => {
+  const baseID = generateLayerID()
+  const lockedID = generateLayerID()
+  const grpID = generateLayerID()
+  const state = makeDoc('2', [
+    makeLayer(baseID, 0, { name: '底图', locked_position: true, offset_x: 10, offset_y: 20 }),
+    makeLayer(lockedID, 1, { name: '全锁层', locked_all: true, offset_x: 50, offset_y: 60 }),
+    { ...makeLayer(grpID, 2, { name: '组', kind: 'group', offset_x: 0, offset_y: 0 }), manifest_root_id: undefined },
+  ]).image
+
+  const cropOp: ImageOperation = {
+    op: 'resize_canvas',
+    canvas: { width: 800, height: 600, ppi: 72, color_space: 'srgb8' },
+    shift_x: -10,
+    shift_y: -20,
+  }
+  const touched = touchedUnitsForOps(state, [cropOp])
+  assert.deepEqual(touched, ['canvas', `layer:${baseID}`, `layer:${lockedID}`].sort())
+
+  const afterCrop = applyImageOp(state, cropOp)
+  assert.equal(afterCrop.canvas.width, 800)
+  assert.equal(afterCrop.canvas.height, 600)
+  assert.equal(afterCrop.layers[0]?.offset_x, 0)
+  assert.equal(afterCrop.layers[0]?.offset_y, 0)
+  assert.equal(afterCrop.layers[0]?.locked_position, true)
+  assert.equal(afterCrop.layers[1]?.offset_x, 40)
+  assert.equal(afterCrop.layers[1]?.offset_y, 40)
+  assert.equal(afterCrop.layers[1]?.locked_all, true)
+
+  // Destructive crop batch: resize_canvas + set_layer_pixels on base has ZERO duplicate units!
+  const destructiveOps: ImageOperation[] = [
+    cropOp,
+    { op: 'set_layer_pixels', id: baseID, manifest_root_id: '', pixel_bounds: { x: 0, y: 0, width: 0, height: 0 } },
+  ]
+  const destructiveTouched = touchedUnitsForOps(state, destructiveOps)
+  assert.deepEqual(
+    destructiveTouched,
+    ['canvas', `layer:${baseID}`, `layer:${baseID}:pixels`, `layer:${lockedID}`].sort(),
+  )
+
+  // Inverse op reverses shift_x / shift_y back to original offsets!
+  const inv = buildInverseOps(state, [cropOp])
+  assert.ok(inv !== null)
+  const reverted = applyImageOp(afterCrop, inv.inverseOps[0]!)
+  assert.equal(reverted.canvas.width, 1024)
+  assert.equal(reverted.layers[0]?.offset_x, 10)
+  assert.equal(reverted.layers[0]?.offset_y, 20)
+  assert.equal(reverted.layers[1]?.offset_x, 50)
+  assert.equal(reverted.layers[1]?.offset_y, 60)
 })

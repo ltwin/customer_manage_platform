@@ -17,6 +17,7 @@ export class WebGL2ReadOnlyPreview {
   private fbo: WebGLFramebuffer | null = null
   private imageWidth = 0
   private imageHeight = 0
+  private flipOnBlit = false
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -52,6 +53,7 @@ export class WebGL2ReadOnlyPreview {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
 
     if ('rgba' in source) {
+      this.flipOnBlit = false
       this.imageWidth = source.width
       this.imageHeight = source.height
       gl.texImage2D(
@@ -66,8 +68,12 @@ export class WebGL2ReadOnlyPreview {
         source.rgba,
       )
     } else {
-      this.imageWidth = 'naturalWidth' in source ? source.naturalWidth : source.width
-      this.imageHeight = 'naturalHeight' in source ? source.naturalHeight : source.height
+      // Per WebGL 2.0 spec §5.14.8, UNPACK_FLIP_Y_WEBGL is ignored for ImageBitmap uploads,
+      // so flip Y on blitFramebuffer when source is an ImageBitmap (no naturalWidth).
+      const isHtmlImage = 'naturalWidth' in source
+      this.flipOnBlit = !isHtmlImage
+      this.imageWidth = isHtmlImage ? source.naturalWidth : source.width
+      this.imageHeight = isHtmlImage ? source.naturalHeight : source.height
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
     }
 
@@ -101,13 +107,15 @@ export class WebGL2ReadOnlyPreview {
     const dstX1 = Math.round(dstX0 + dstW)
     const dstY0 = Math.round(dstY1 - dstH)
 
+    const srcY0 = this.flipOnBlit ? this.imageHeight : 0
+    const srcY1 = this.flipOnBlit ? 0 : this.imageHeight
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fbo)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null)
     gl.blitFramebuffer(
       0,
-      0,
+      srcY0,
       this.imageWidth,
-      this.imageHeight,
+      srcY1,
       dstX0,
       dstY0,
       dstX1,

@@ -250,9 +250,17 @@ export function buildInverseOps(
         inverse.push({ op: 'set_layer_mask', id: old.id, mask: old.mask ? { ...old.mask } : null })
         break
       }
-      case 'resize_canvas':
-        inverse.push({ op: 'resize_canvas', canvas: { ...before.canvas } })
+      case 'resize_canvas': {
+        const shiftX = op.shift_x ?? 0
+        const shiftY = op.shift_y ?? 0
+        inverse.push({
+          op: 'resize_canvas',
+          canvas: { ...before.canvas },
+          ...(shiftX !== 0 ? { shift_x: -shiftX } : {}),
+          ...(shiftY !== 0 ? { shift_y: -shiftY } : {}),
+        })
         break
+      }
       case 'merge_layers': {
         const gone = new Set(op.ids)
         const restored = before.layers.filter((l) => gone.has(l.id))

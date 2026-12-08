@@ -7,6 +7,7 @@ import type { ImageGpuDevice } from './device.ts'
 import {
   align256,
   computeCrossMipDirtyRects,
+  expandRect,
   fnv1aHex,
   intersectRect,
   inverseAffineMatrix,
@@ -14,10 +15,16 @@ import {
   sourceSupportRectForDestTile,
   tileCoordsInRect,
   transformedBoundingRect,
+  unionRect,
   type AffineTransform,
   type IntRect,
 } from './geometry.ts'
-import { FrameDropGovernor, GpuPoolTracker, type TierBudget } from './profile.ts'
+import {
+  FrameDropGovernor,
+  GpuPoolTracker,
+  type GpuPoolCategory,
+  type TierBudget,
+} from './profile.ts'
 import { StaleEpochError, type TileWorkerPool } from '../workers/pool.ts'
 import { TILE_EDGE_DEFAULT, type OpfsCleanKey } from '../workers/protocol.ts'
 
@@ -78,10 +85,19 @@ export type CompositorTelemetry = {
   p95FrameMs: number
   coldFirstVisibleMs: number | null
   hdConvergenceMs: number | null
+  hdConvergenceP95Ms: number
+  hdConvergenceSamples: readonly number[]
   poolBytes: number
+  peakPoolBytes: number
   poolLimitBytes: number
+  poolBreakdown: Record<GpuPoolCategory, number>
   residentTiles: number
+  tilesUploadedCount: number
   inFlightTiles: number
+  inFlightVisibleTiles: number
+  belowCacheHits: number
+  belowCacheMisses: number
+  partialScissorUpdates: number
   deviceEpoch: number
   revisionEpoch: number
   tier: TierBudget['tier']
@@ -103,12 +119,151 @@ type TileTextureRecord = {
 type BelowCacheEntry = {
   texture: GPUTexture
   depsHash: string
+  region: IntRect
   width: number
   height: number
   bytes: number
 }
 
+type TrackedScratchTexture = {
+  key: string
+  texture: GPUTexture
+}
+
+function rectsEqual(a: IntRect, b: IntRect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+}
+
+function isPassThroughGroup(l: CompositorLayer): boolean {
+  return l.kind === 'group' && l.blend_mode === 'pass_through' && l.opacity >= 0.999 && !(l.mask?.enabled)
+}
+
+function flattenPassThroughNodes(nodes: readonly LayerTreeNode[]): LayerTreeNode[] {
+  const out: LayerTreeNode[] = []
+  for (const node of nodes) {
+    if (!node.layer.visible) continue
+    if (isPassThroughGroup(node.layer)) {
+      out.push(...flattenPassThroughNodes(node.children))
+    } else {
+      out.push(node)
+    }
+  }
+  return out
+}
+
+function nodeContainsLayer(node: LayerTreeNode, layerID: string): boolean {
+  if (node.layer.id === layerID) return true
+  for (const child of node.children) {
+    if (nodeContainsLayer(child, layerID)) return true
+  }
+  return false
+}
+
+function collectVisibleLayersFromNodes(nodes: readonly LayerTreeNode[]): CompositorLayer[] {
+  const out: CompositorLayer[] = []
+  const visit = (list: readonly LayerTreeNode[]) => {
+    for (const n of list) {
+      if (!n.layer.visible) continue
+      out.push(n.layer)
+      if (n.children.length > 0) visit(n.children)
+    }
+  }
+  visit(nodes)
+  return out
+}
+
+type CompiledDevicePipelines = {
+  composite: GPUComputePipeline
+  resample: GPUComputePipeline
+  downsample: GPUComputePipeline
+  presentByFormat: Map<GPUTextureFormat, GPURenderPipeline>
+  presentModule: GPUShaderModule
+  linearSampler: GPUSampler
+  nearestSampler: GPUSampler
+}
+
+const devicePipelineCache = new WeakMap<GPUDevice, CompiledDevicePipelines>()
+
+function getOrCreatePipelines(
+  device: GPUDevice,
+  preferredFormat: GPUTextureFormat,
+): {
+  composite: GPUComputePipeline
+  resample: GPUComputePipeline
+  downsample: GPUComputePipeline
+  present: GPURenderPipeline
+  linearSampler: GPUSampler
+  nearestSampler: GPUSampler
+} {
+  let cached = devicePipelineCache.get(device)
+  if (!cached) {
+    const compositeModule = device.createShaderModule({ label: 'image-composite', code: compositeWgsl })
+    const resampleModule = device.createShaderModule({ label: 'image-resample', code: resampleWgsl })
+    const downsampleModule = device.createShaderModule({ label: 'image-downsample', code: downsampleWgsl })
+    const presentModule = device.createShaderModule({ label: 'image-present', code: presentWgsl })
+    cached = {
+      composite: device.createComputePipeline({
+        label: 'image-composite-pipeline',
+        layout: 'auto',
+        compute: { module: compositeModule, entryPoint: 'main' },
+      }),
+      resample: device.createComputePipeline({
+        label: 'image-resample-pipeline',
+        layout: 'auto',
+        compute: { module: resampleModule, entryPoint: 'main' },
+      }),
+      downsample: device.createComputePipeline({
+        label: 'image-downsample-pipeline',
+        layout: 'auto',
+        compute: { module: downsampleModule, entryPoint: 'main' },
+      }),
+      presentByFormat: new Map(),
+      presentModule,
+      linearSampler: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
+      nearestSampler: device.createSampler({ magFilter: 'nearest', minFilter: 'nearest' }),
+    }
+    devicePipelineCache.set(device, cached)
+  }
+  let present = cached.presentByFormat.get(preferredFormat)
+  if (!present) {
+    present = device.createRenderPipeline({
+      label: 'image-present-pipeline',
+      layout: 'auto',
+      vertex: { module: cached.presentModule, entryPoint: 'vsMain' },
+      fragment: {
+        module: cached.presentModule,
+        entryPoint: 'fsMain',
+        targets: [{ format: preferredFormat }],
+      },
+      primitive: { topology: 'triangle-list' },
+    })
+    cached.presentByFormat.set(preferredFormat, present)
+  }
+  return {
+    composite: cached.composite,
+    resample: cached.resample,
+    downsample: cached.downsample,
+    present,
+    linearSampler: cached.linearSampler,
+    nearestSampler: cached.nearestSampler,
+  }
+}
+
 const COMP_TILE_SIZE = 512
+
+const manifestSlotMapCache = new WeakMap<CompositorManifest, Map<string, string>>()
+
+function getManifestSlotMap(manifest: CompositorManifest): Map<string, string> {
+  let cached = manifestSlotMapCache.get(manifest)
+  if (!cached) {
+    cached = new Map<string, string>()
+    for (const s of manifest.tiles) {
+      cached.set(`${s.tx},${s.ty}`, s.tile_id)
+    }
+    manifestSlotMapCache.set(manifest, cached)
+  }
+  return cached
+}
 
 function buildLayerTree(layers: readonly CompositorLayer[]): LayerTreeNode[] {
   const byID = new Map<string, LayerTreeNode>()
@@ -148,6 +303,43 @@ function computeP95(samples: readonly number[]): number {
   return sorted[idx]!
 }
 
+function downsampleRgbaToMip(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  mipLevel: number,
+): { rgba: Uint8Array; width: number; height: number } {
+  let cur = rgba
+  let w = width
+  let h = height
+  for (let m = 0; m < mipLevel; m++) {
+    const nw = Math.max(1, Math.ceil(w / 2))
+    const nh = Math.max(1, Math.ceil(h / 2))
+    const next = new Uint8Array(nw * nh * 4)
+    for (let y = 0; y < nh; y++) {
+      const sy0 = y * 2
+      const sy1 = Math.min(h - 1, sy0 + 1)
+      for (let x = 0; x < nw; x++) {
+        const sx0 = x * 2
+        const sx1 = Math.min(w - 1, sx0 + 1)
+        const i00 = (sy0 * w + sx0) * 4
+        const i10 = (sy0 * w + sx1) * 4
+        const i01 = (sy1 * w + sx0) * 4
+        const i11 = (sy1 * w + sx1) * 4
+        const o = (y * nw + x) * 4
+        next[o] = (cur[i00]! + cur[i10]! + cur[i01]! + cur[i11]! + 2) >> 2
+        next[o + 1] = (cur[i00 + 1]! + cur[i10 + 1]! + cur[i01 + 1]! + cur[i11 + 1]! + 2) >> 2
+        next[o + 2] = (cur[i00 + 2]! + cur[i10 + 2]! + cur[i01 + 2]! + cur[i11 + 2]! + 2) >> 2
+        next[o + 3] = (cur[i00 + 3]! + cur[i10 + 3]! + cur[i01 + 3]! + cur[i11 + 3]! + 2) >> 2
+      }
+    }
+    cur = next
+    w = nw
+    h = nh
+  }
+  return { rgba: cur, width: w, height: h }
+}
+
 /**
  * Non-blocking native WebGPU WGSL Compute 2D compositor.
  * - Zero onSubmittedWorkDone and zero await fetch on interactive frames.
@@ -185,6 +377,7 @@ export class ImageCompositor {
   private readonly tileTextures = new Map<string, TileTextureRecord>()
   private readonly localTilePixels = new Map<string, { pixels: Uint8Array; width: number; height: number; format: 'rgba8' | 'r8' }>()
   private readonly inFlightTiles = new Set<string>()
+  private readonly inFlightVisibleTiles = new Set<string>()
   private readonly tileTicketCache = new Map<string, string>()
 
   // Resident viewport composite pyramid tiles keyed by `vp:${mip}:${tx}:${ty}`.
@@ -208,15 +401,34 @@ export class ImageCompositor {
   private camera: ViewportCamera = { zoom: 1, panX: 0, panY: 0 }
 
   private rafID: number | null = null
+  private settleTimer: ReturnType<typeof setTimeout> | null = null
   private needsRecomposite = false
+  private sceneDirtyOtherMips = false
+  private fullRecompositeRequired = true
+  private pendingDirtyDocRect: IntRect | null = null
+  private pendingTileDirtyRect: IntRect | null = null
+  private cameraMovedSinceLastFrame = false
   private disposed = false
+  private inCommandEncoding = false
+  private scratchSeq = 1
   private openedAtMs = performance.now()
   private coldFirstVisibleMs: number | null = null
   private hdRequestStartMs: number | null = null
   private hdConvergenceMs: number | null = null
+  private readonly hdConvergenceSamples: number[] = []
+  private belowCacheHits = 0
+  private belowCacheMisses = 0
+  private tilesUploadedCount = 0
+  private lastCameraMoveMs = 0
+  private lastProgressiveFlushMs = 0
+  private partialScissorUpdates = 0
   private lastFrameMs = 0
   private previewMode: CompositorTelemetry['previewMode'] = 'empty'
   private unsubDevice: (() => void) | null = null
+
+  private readonly pendingDestroyTrackedKeys: string[] = []
+  private readonly pendingDestroyRawTextures: GPUTexture[] = []
+  private readonly pendingDestroyRawBuffers: GPUBuffer[] = []
 
   constructor(options: {
     gpu: ImageGpuDevice
@@ -236,8 +448,11 @@ export class ImageCompositor {
 
     this.unsubDevice = this.gpu.subscribe((ev) => {
       if (ev.type === 'budget') {
+        // Release potentially pinned High-tier viewport pyramids & belowCache before tightening the cap.
+        this.invalidateAll()
         this.tracker.setLimitBytes(ev.budget.maxPoolBytes)
         this.pool.setWorkerCount(ev.budget.workerCount)
+        this.scheduleRender()
       } else if (ev.type === 'lost') {
         this.pool.bumpDeviceEpoch(ev.epoch)
         this.releaseGpuObjects()
@@ -270,40 +485,13 @@ export class ImageCompositor {
     })
     this.ctx = ctx
 
-    const compositeModule = device.createShaderModule({ label: 'image-composite', code: compositeWgsl })
-    const resampleModule = device.createShaderModule({ label: 'image-resample', code: resampleWgsl })
-    const downsampleModule = device.createShaderModule({ label: 'image-downsample', code: downsampleWgsl })
-    const presentModule = device.createShaderModule({ label: 'image-present', code: presentWgsl })
-
-    this.compositePipeline = device.createComputePipeline({
-      label: 'image-composite-pipeline',
-      layout: 'auto',
-      compute: { module: compositeModule, entryPoint: 'main' },
-    })
-    this.resamplePipeline = device.createComputePipeline({
-      label: 'image-resample-pipeline',
-      layout: 'auto',
-      compute: { module: resampleModule, entryPoint: 'main' },
-    })
-    this.downsamplePipeline = device.createComputePipeline({
-      label: 'image-downsample-pipeline',
-      layout: 'auto',
-      compute: { module: downsampleModule, entryPoint: 'main' },
-    })
-    this.presentPipeline = device.createRenderPipeline({
-      label: 'image-present-pipeline',
-      layout: 'auto',
-      vertex: { module: presentModule, entryPoint: 'vsMain' },
-      fragment: {
-        module: presentModule,
-        entryPoint: 'fsMain',
-        targets: [{ format: this.gpu.preferredFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    })
-
-    this.linearSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
-    this.nearestSampler = device.createSampler({ magFilter: 'nearest', minFilter: 'nearest' })
+    const pipes = getOrCreatePipelines(device, this.gpu.preferredFormat)
+    this.compositePipeline = pipes.composite
+    this.resamplePipeline = pipes.resample
+    this.downsamplePipeline = pipes.downsample
+    this.presentPipeline = pipes.present
+    this.linearSampler = pipes.linearSampler
+    this.nearestSampler = pipes.nearestSampler
 
     this.transparent1x1 = this.createSolidTexture(device, new Uint8Array([0, 0, 0, 0]), 'rgba8unorm')
     this.white1x1 = this.createSolidTexture(device, new Uint8Array([255, 255, 255, 255]), 'rgba8unorm')
@@ -349,7 +537,89 @@ export class ImageCompositor {
     return tex
   }
 
+  private destroyTextureSafe(tex: GPUTexture): void {
+    if (this.inCommandEncoding) {
+      this.pendingDestroyRawTextures.push(tex)
+    } else {
+      tex.destroy()
+    }
+  }
+
+  private destroyBufferSafe(buf: GPUBuffer): void {
+    if (this.inCommandEncoding) {
+      this.pendingDestroyRawBuffers.push(buf)
+    } else {
+      buf.destroy()
+    }
+  }
+
+  private allocateTrackedScratchTexture(
+    device: GPUDevice,
+    label: string,
+    width: number,
+    height: number,
+    strict = false,
+  ): TrackedScratchTexture {
+    const key = `scratch:${this.scratchSeq++}:${label}`
+    const bytes = width * height * 4
+    const tex = device.createTexture({
+      label,
+      size: [width, height],
+      format: 'rgba8unorm',
+      usage:
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.STORAGE_BINDING |
+        GPUTextureUsage.RENDER_ATTACHMENT |
+        GPUTextureUsage.COPY_DST |
+        GPUTextureUsage.COPY_SRC,
+    })
+    const ok = this.tracker.allocate({
+      key,
+      category: 'scratch',
+      bytes,
+      pinned: true,
+      dispose: () => {
+        this.destroyTextureSafe(tex)
+      },
+    })
+    if (!ok) {
+      tex.destroy()
+      if (strict) {
+        throw new Error(`GPU 显存池预算不足，无法分配合成临时纹理 (${width}x${height})`)
+      }
+      throw new Error(`GPU 显存池超限，无法分配临时纹理 (${width}x${height})`)
+    }
+    return { key, texture: tex }
+  }
+
+  private allocateTrackedBuffer(
+    device: GPUDevice,
+    label: string,
+    size: number,
+    usage: GPUBufferUsageFlags,
+    pinned = true,
+  ): { key: string; buffer: GPUBuffer } {
+    const key = `buf:${this.scratchSeq++}:${label}`
+    const buf = device.createBuffer({ label, size, usage })
+    const ok = this.tracker.allocate({
+      key,
+      category: 'buffers',
+      bytes: size,
+      pinned,
+      dispose: () => {
+        this.destroyBufferSafe(buf)
+      },
+    })
+    if (!ok) {
+      buf.destroy()
+      throw new Error(`GPU 显存池预算不足，无法分配缓冲区 (${size} B)`)
+    }
+    return { key, buffer: buf }
+  }
+
   private releaseGpuObjects(): void {
+    this.inCommandEncoding = false
+    this.flushPendingDestroy()
     this.tracker.clear()
     this.tileTextures.clear()
     this.compositeTiles.clear()
@@ -357,6 +627,10 @@ export class ImageCompositor {
     this.activePresentTexture = null
     this.belowCache.clear()
     this.inFlightTiles.clear()
+    this.inFlightVisibleTiles.clear()
+    this.pendingDirtyDocRect = null
+    this.pendingTileDirtyRect = null
+    this.fullRecompositeRequired = true
     this.viewportTarget?.destroy()
     this.viewportTarget = null
     this.viewportTargetSize = { width: 0, height: 0 }
@@ -405,12 +679,21 @@ export class ImageCompositor {
   ): void {
     this.localTilePixels.set(tileID, { pixels: pixels.slice(), width, height, format })
     this.uploadTileTexture(tileID, pixels, width, height, format)
+    this.fullRecompositeRequired = true
     this.needsRecomposite = true
     this.scheduleRender()
   }
 
   getLocalTilePixels(tileID: string): { pixels: Uint8Array; width: number; height: number; format: 'rgba8' | 'r8' } | undefined {
     return this.localTilePixels.get(tileID)
+  }
+
+  getGpuDevice(): GPUDevice | null {
+    return this.gpu.device
+  }
+
+  resetPeakPoolBytes(): void {
+    this.tracker.resetPeak()
   }
 
   setActiveLayer(layerID: string | null): void {
@@ -429,18 +712,23 @@ export class ImageCompositor {
       return
     }
     this.camera = { ...camera }
+    this.lastCameraMoveMs = performance.now()
+    this.cameraMovedSinceLastFrame = true
     this.scheduleRender()
   }
 
   setTransformPreview(preview: TransformPreviewState | null): void {
     this.transformPreview = preview
-    this.invalidateAll()
+    // Active layer transform preview keeps belowCache intact and recomposites active+above only.
+    this.fullRecompositeRequired = true
+    this.needsRecomposite = true
     this.scheduleRender()
   }
 
   /**
    * Updates the scene snapshot. Computes exact Old∪New dirty rects across mips
-   * so moving/hiding/editing a layer only invalidates affected tiles & belowCache.
+   * so moving/hiding/editing a layer only invalidates affected dirty rects & belowCache
+   * (keeping belowCache warm when editing the active layer or layers above it).
    */
   setScene(next: CompositorScene): void {
     const prev = this.scene
@@ -452,9 +740,23 @@ export class ImageCompositor {
     } else {
       const nextRects = new Map<string, IntRect | null>()
       let anyDirty = false
+      let dirtyBelow = false
+      let dirtyDocUnion: IntRect | null = null
       const maxMip = this.gpu.effectiveBudget?.maxPyramidMip ?? 3
       const prevByID = new Map(prev.layers.map((l) => [l.id, l]))
       const nextByID = new Map(next.layers.map((l) => [l.id, l]))
+
+      // Determine which layers are strictly below activeLayerID in the new tree.
+      const belowIDs = new Set<string>()
+      if (this.activeLayerID) {
+        const flat = flattenPassThroughNodes(buildLayerTree(next.layers))
+        const activeIdx = flat.findIndex((n) => nodeContainsLayer(n, this.activeLayerID!))
+        if (activeIdx > 0) {
+          for (const l of collectVisibleLayersFromNodes(flat.slice(0, activeIdx))) {
+            belowIDs.add(l.id)
+          }
+        }
+      }
 
       for (const l of next.layers) {
         const curRect = layerWorldRect(l)
@@ -472,25 +774,55 @@ export class ImageCompositor {
           old.order !== l.order ||
           old.parent_id !== l.parent_id ||
           old.manifest_root_id !== l.manifest_root_id ||
+          old.pixel_bounds.x !== l.pixel_bounds.x ||
+          old.pixel_bounds.y !== l.pixel_bounds.y ||
+          old.pixel_bounds.width !== l.pixel_bounds.width ||
+          old.pixel_bounds.height !== l.pixel_bounds.height ||
           old.mask?.manifest_root_id !== l.mask?.manifest_root_id ||
           old.mask?.enabled !== l.mask?.enabled ||
-          old.mask?.density !== l.mask?.density
+          old.mask?.density !== l.mask?.density ||
+          old.mask?.default_fill !== l.mask?.default_fill
 
         if (changed) {
           anyDirty = true
+          if (!old || old.order !== l.order || old.parent_id !== l.parent_id || belowIDs.has(l.id) || l.kind === 'group') {
+            dirtyBelow = true
+          }
+          const layerUnion = unionRect(oldRect, curRect)
+          if (layerUnion) {
+            dirtyDocUnion = unionRect(dirtyDocUnion, layerUnion)
+          } else {
+            this.fullRecompositeRequired = true
+          }
           const mipRects = computeCrossMipDirtyRects(oldRect, curRect, maxMip, 1)
-          this.invalidateMipRects(mipRects)
+          this.invalidateMipRects(mipRects, dirtyBelow)
         }
       }
       for (const [oldID, oldRect] of this.prevLayerRects.entries()) {
         if (!nextByID.has(oldID)) {
           anyDirty = true
+          dirtyBelow = true
+          if (oldRect) {
+            dirtyDocUnion = unionRect(dirtyDocUnion, oldRect)
+          } else {
+            this.fullRecompositeRequired = true
+          }
           const mipRects = computeCrossMipDirtyRects(oldRect, null, maxMip, 1)
-          this.invalidateMipRects(mipRects)
+          this.invalidateMipRects(mipRects, true)
         }
       }
       this.prevLayerRects = nextRects
       if (!anyDirty) return
+      this.sceneDirtyOtherMips = true
+      if (dirtyBelow) {
+        this.tracker.evictCategory('belowCache')
+        this.belowCache.clear()
+      }
+      if (dirtyDocUnion) {
+        this.pendingDirtyDocRect = unionRect(this.pendingDirtyDocRect, dirtyDocUnion)
+      } else {
+        this.fullRecompositeRequired = true
+      }
     }
 
     this.prevLayerRects = new Map(next.layers.map((l) => [l.id, layerWorldRect(l)]))
@@ -498,7 +830,7 @@ export class ImageCompositor {
     this.scheduleRender()
   }
 
-  private invalidateMipRects(mipRects: Map<number, IntRect>): void {
+  private invalidateMipRects(mipRects: Map<number, IntRect>, invalidateBelow = true): void {
     for (const [mip, rect] of mipRects.entries()) {
       const tx0 = Math.floor(rect.x / COMP_TILE_SIZE)
       const ty0 = Math.floor(rect.y / COMP_TILE_SIZE)
@@ -510,15 +842,14 @@ export class ImageCompositor {
           this.dirtyCompositeTiles.add(key)
           this.tracker.release(key)
           this.compositeTiles.delete(key)
-          const bKey = `below:${mip}:${tx}:${ty}`
-          this.tracker.release(bKey)
-          this.belowCache.delete(bKey)
         }
       }
-      this.tracker.release(`vppyr:${mip}`)
-      this.viewportPyramid.delete(mip)
+      if (invalidateBelow) {
+        const bKey = `below:${mip}`
+        this.tracker.release(bKey)
+        this.belowCache.delete(bKey)
+      }
     }
-    this.activePresentTexture = null
   }
 
   invalidateAll(): void {
@@ -529,7 +860,18 @@ export class ImageCompositor {
     this.activePresentTexture = null
     this.belowCache.clear()
     this.dirtyCompositeTiles.clear()
+    this.pendingDirtyDocRect = null
+    this.pendingTileDirtyRect = null
+    this.fullRecompositeRequired = true
     this.needsRecomposite = true
+  }
+
+  /** Evicts all resident GPU tile textures & pyramids (keeping OPFS clean cache intact). */
+  evictGpuTiles(): void {
+    this.tracker.evictCategory('tiles')
+    this.tileTextures.clear()
+    this.invalidateAll()
+    this.previewMode = this.previewTexture ? 'coarse-preview' : 'empty'
   }
 
   scheduleRender(): void {
@@ -582,36 +924,109 @@ export class ImageCompositor {
     const visRect = this.visibleDocRect(cssW, cssH)
 
     if (scene && scene.layers.length > 0) {
-      const missingCount = this.enqueueMissingVisibleTiles(scene, visRect, budget?.prefetchRings ?? 1)
+      const cameraMoving = this.cameraMovedSinceLastFrame
+      this.cameraMovedSinceLastFrame = false
       const cached = this.viewportPyramid.get(mip)
-      const coversVis =
-        !this.needsRecomposite &&
-        cached !== undefined &&
-        visRect.x >= cached.region.x &&
-        visRect.y >= cached.region.y &&
-        visRect.x + visRect.width <= cached.region.x + cached.region.width &&
-        visRect.y + visRect.height <= cached.region.y + cached.region.height
+      const rectCovers = (region: IntRect) =>
+        visRect.x >= region.x &&
+        visRect.y >= region.y &&
+        visRect.x + visRect.width <= region.x + region.width &&
+        visRect.y + visRect.height <= region.y + region.height
+      if (!cameraMoving && this.pendingTileDirtyRect !== null) {
+        if (this.belowCache.size > 0) {
+          this.tracker.evictCategory('belowCache')
+          this.belowCache.clear()
+        }
+        this.pendingDirtyDocRect = unionRect(this.pendingDirtyDocRect, this.pendingTileDirtyRect)
+        this.pendingTileDirtyRect = null
+        this.needsRecomposite = true
+      }
+      const coversVis = !this.needsRecomposite && cached !== undefined && rectCovers(cached.region)
+      // During continuous pan/zoom, if the exact mip pyramid misses visRect but a covering
+      // sibling mip is already resident, present it without stalling the interactive frame
+      // and schedule a crisp settle pass once camera motion pauses.
+      let motionFallback: { mip: number; entry: { texture: GPUTexture; width: number; height: number; region: IntRect } } | null = null
+      if (!this.needsRecomposite && !coversVis && cameraMoving) {
+        const candidates = [...this.viewportPyramid.entries()]
+          .filter(([m, entry]) => m !== mip && rectCovers(entry.region))
+          .sort((a, b) => Math.abs(a[0] - mip) - Math.abs(b[0] - mip))
+        if (candidates.length > 0) {
+          motionFallback = { mip: candidates[0]![0], entry: candidates[0]![1] }
+        }
+      }
+      const fastPyramidHit = (coversVis && cached !== undefined) || motionFallback !== null
+      // Skip streaming transient intermediate-zoom tiles while actively dragging/zooming with a
+      // resident pyramid covering the viewport; the settle timer triggers HD streaming on pause.
+      const missingCount =
+        cameraMoving && fastPyramidHit
+          ? 0
+          : this.enqueueMissingVisibleTiles(scene, visRect, budget?.prefetchRings ?? 1)
       if (coversVis && cached) {
         this.tracker.touch(`vppyr:${mip}`)
         this.activePresentTexture = cached.texture
         this.viewportTargetRegion = cached.region
+        if (cameraMoving || this.pendingTileDirtyRect !== null) {
+          if (this.settleTimer !== null) clearTimeout(this.settleTimer)
+          this.settleTimer = setTimeout(() => {
+            this.settleTimer = null
+            if (!this.disposed) this.scheduleRender()
+          }, 32)
+        }
+      } else if (motionFallback) {
+        this.tracker.touch(`vppyr:${motionFallback.mip}`)
+        this.activePresentTexture = motionFallback.entry.texture
+        this.viewportTargetRegion = motionFallback.entry.region
+        if (this.settleTimer !== null) clearTimeout(this.settleTimer)
+        this.settleTimer = setTimeout(() => {
+          this.settleTimer = null
+          if (!this.disposed) this.scheduleRender()
+        }, 32)
+      } else if (
+        this.needsRecomposite &&
+        !this.fullRecompositeRequired &&
+        this.pendingDirtyDocRect !== null &&
+        cached !== undefined &&
+        rectCovers(cached.region)
+      ) {
+        // Local scissor / dirty sub-rect update into existing viewport pyramid texture!
+        const updated = this.recompositeViewportDirtySubRect(device, scene, cached, mip, this.pendingDirtyDocRect)
+        this.pendingDirtyDocRect = null
+        this.needsRecomposite = false
+        if (this.sceneDirtyOtherMips) {
+          this.sceneDirtyOtherMips = false
+          for (const m of [...this.viewportPyramid.keys()]) {
+            if (m !== mip) {
+              this.tracker.release(`vppyr:${m}`)
+              this.viewportPyramid.delete(m)
+            }
+          }
+        }
+        if (!updated) {
+          this.recompositeViewport(device, scene, visRect, mip)
+        }
       } else {
-        if (this.needsRecomposite) {
+        if (this.needsRecomposite && (this.sceneDirtyOtherMips || this.fullRecompositeRequired)) {
           for (const m of [...this.viewportPyramid.keys()]) {
             this.tracker.release(`vppyr:${m}`)
           }
           this.viewportPyramid.clear()
-          this.needsRecomposite = false
         }
+        this.needsRecomposite = false
+        this.sceneDirtyOtherMips = false
+        this.fullRecompositeRequired = false
+        this.pendingDirtyDocRect = null
         this.recompositeViewport(device, scene, visRect, mip)
       }
-      if (missingCount === 0 && this.inFlightTiles.size === 0) {
+      if (missingCount === 0 && this.inFlightVisibleTiles.size === 0) {
         this.previewMode = 'hd'
         if (this.hdRequestStartMs !== null) {
-          this.hdConvergenceMs = performance.now() - this.hdRequestStartMs
+          const convMs = performance.now() - this.hdRequestStartMs
+          this.hdConvergenceMs = convMs
+          this.hdConvergenceSamples.push(convMs)
+          if (this.hdConvergenceSamples.length > 64) this.hdConvergenceSamples.shift()
           this.hdRequestStartMs = null
         }
-      } else if (this.previewTexture && this.tileTextures.size === 0) {
+      } else {
         this.previewMode = 'coarse-preview'
       }
     } else if (scene) {
@@ -639,21 +1054,7 @@ export class ImageCompositor {
 
   private emitTelemetry(activeMip: number): void {
     if (!this.onTelemetry) return
-    this.onTelemetry({
-      previewMode: this.previewMode,
-      activeMip,
-      lastFrameMs: this.lastFrameMs,
-      p95FrameMs: computeP95(this.frameSamples),
-      coldFirstVisibleMs: this.coldFirstVisibleMs,
-      hdConvergenceMs: this.hdConvergenceMs,
-      poolBytes: this.tracker.totalBytes,
-      poolLimitBytes: this.tracker.limitBytes,
-      residentTiles: this.tileTextures.size,
-      inFlightTiles: this.inFlightTiles.size,
-      deviceEpoch: this.gpu.deviceEpoch,
-      revisionEpoch: this.scene?.revisionEpoch ?? 0,
-      tier: this.gpu.effectiveBudget?.tier ?? 'standard',
-    })
+    this.onTelemetry(this.getTelemetry(activeMip))
   }
 
   private enqueueMissingVisibleTiles(
@@ -661,13 +1062,17 @@ export class ImageCompositor {
     visRect: IntRect,
     prefetchRings: number,
   ): number {
+    const maxMip = this.gpu.effectiveBudget?.maxPyramidMip ?? 3
+    const targetMip = selectMipLevel(this.camera.zoom, maxMip)
     const centerX = visRect.x + visRect.width / 2
     const centerY = visRect.y + visRect.height / 2
+    // Avoid massive offscreen prefetch rings at coarse mip levels where visRect already spans thousands of px.
+    const effPrefetch = targetMip >= 2 ? 0 : prefetchRings
     const expanded = {
-      x: Math.max(0, visRect.x - prefetchRings * TILE_EDGE_DEFAULT),
-      y: Math.max(0, visRect.y - prefetchRings * TILE_EDGE_DEFAULT),
-      width: Math.min(scene.canvasWidth, visRect.width + prefetchRings * TILE_EDGE_DEFAULT * 2),
-      height: Math.min(scene.canvasHeight, visRect.height + prefetchRings * TILE_EDGE_DEFAULT * 2),
+      x: Math.max(0, visRect.x - effPrefetch * TILE_EDGE_DEFAULT),
+      y: Math.max(0, visRect.y - effPrefetch * TILE_EDGE_DEFAULT),
+      width: Math.min(scene.canvasWidth, visRect.width + effPrefetch * TILE_EDGE_DEFAULT * 2),
+      height: Math.min(scene.canvasHeight, visRect.height + effPrefetch * TILE_EDGE_DEFAULT * 2),
     }
 
     type TileNeed = {
@@ -678,6 +1083,8 @@ export class ImageCompositor {
       priority: 0 | 1
       distanceSq: number
       manifestRootID: string
+      uploadMip: number
+      docRect: IntRect
     }
 
     const needed: TileNeed[] = []
@@ -690,24 +1097,28 @@ export class ImageCompositor {
       if (!manifestRootID) return
       const manifest = scene.manifests.get(manifestRootID)
       if (!manifest) return
-      const slotMap = new Map<string, string>()
-      for (const s of manifest.tiles) {
-        slotMap.set(`${s.tx},${s.ty}`, s.tile_id)
-      }
+      const slotMap = getManifestSlotMap(manifest)
       const coords = tileCoordsInRect(expanded, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
       for (const c of coords) {
         const tileID = slotMap.get(`${c.tx},${c.ty}`)
         if (!tileID || seen.has(tileID)) continue
         seen.add(tileID)
-        const cacheKey = `${tileID}:m0`
-        if (this.tileTextures.has(cacheKey)) {
-          this.tracker.touch(cacheKey)
+        const m0Key = `${tileID}:m0`
+        const mipKey = `${tileID}:m${targetMip}`
+        if (this.tileTextures.has(m0Key)) {
+          this.tracker.touch(m0Key)
           continue
         }
-        if (this.inFlightTiles.has(tileID)) continue
+        if (targetMip > 0 && this.tileTextures.has(mipKey)) {
+          this.tracker.touch(mipKey)
+          continue
+        }
+        const uploadMip = targetMip >= 1 ? targetMip : 0
+        const flightKey = `${tileID}:m${uploadMip}`
+        if (this.inFlightTiles.has(flightKey)) continue
         const local = this.localTilePixels.get(tileID)
         if (local) {
-          this.uploadTileTexture(tileID, local.pixels, local.width, local.height, local.format)
+          this.uploadTileTexture(tileID, local.pixels, local.width, local.height, local.format, false, uploadMip)
           continue
         }
         const inView = intersectRect(visRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight }) !== null
@@ -721,6 +1132,10 @@ export class ImageCompositor {
           priority: inView ? 0 : 1,
           distanceSq: dx * dx + dy * dy,
           manifestRootID,
+          // At mip >= 2 (<= 42% zoom), upload downsampled mip tiles directly (16x-64x smaller VRAM!)
+          // so 20-layer 67MP documents never thrash the GPU pool when zoomed out.
+          uploadMip,
+          docRect: { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight },
         })
       }
     }
@@ -733,15 +1148,37 @@ export class ImageCompositor {
       }
     }
 
+    const visibleNeeded = needed.filter((n) => n.priority === 0)
+    const visibleNeededCount = visibleNeeded.length
     if (needed.length === 0) return 0
-    if (this.hdRequestStartMs === null) {
+    // Prioritize visible tiles first; defer offscreen prefetch ring while visible tiles are loading
+    // or while the camera is actively moving so interactive pan/zoom never competes with prefetch uploads.
+    const allowPrefetch =
+      visibleNeededCount === 0 &&
+      this.inFlightVisibleTiles.size === 0 &&
+      performance.now() - this.lastCameraMoveMs >= 180
+    const eligible = allowPrefetch ? needed : visibleNeeded
+    if (eligible.length === 0) return visibleNeededCount
+    eligible.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.distanceSq - b.distanceSq))
+
+    // Sliding-window streaming cap: keep the Worker pool saturated with the closest visible
+    // tiles to the CURRENT camera without queueing thousands of tiles that go stale on pan/zoom.
+    const workerCount = this.gpu.effectiveBudget?.workerCount ?? 4
+    const maxInFlight = Math.max(128, workerCount * 16)
+    const availableSlots = Math.max(0, maxInFlight - this.inFlightTiles.size)
+    if (availableSlots === 0) return visibleNeededCount
+    const toDispatch = eligible.slice(0, availableSlots)
+
+    if (visibleNeededCount > 0 && this.hdRequestStartMs === null) {
       this.hdRequestStartMs = performance.now()
     }
 
     // Batch-resolve tickets asynchronously without blocking this frame.
-    const uncached = needed.map((n) => n.tileID).filter((id) => !this.tileTicketCache.has(id))
-    for (const item of needed) {
-      this.inFlightTiles.add(item.tileID)
+    const uncached = toDispatch.map((n) => n.tileID).filter((id) => !this.tileTicketCache.has(id))
+    for (const item of toDispatch) {
+      const fk = `${item.tileID}:m${item.uploadMip}`
+      this.inFlightTiles.add(fk)
+      if (item.priority === 0) this.inFlightVisibleTiles.add(fk)
     }
 
     const boundDeviceEpoch = this.gpu.deviceEpoch
@@ -757,14 +1194,17 @@ export class ImageCompositor {
             }
           }
         }
-        for (const item of needed) {
+        for (const item of toDispatch) {
+          const fk = `${item.tileID}:m${item.uploadMip}`
           if (this.disposed || this.gpu.deviceEpoch !== boundDeviceEpoch || this.scene?.revisionEpoch !== boundRevEpoch) {
-            this.inFlightTiles.delete(item.tileID)
+            this.inFlightTiles.delete(fk)
+            this.inFlightVisibleTiles.delete(fk)
             continue
           }
           const url = this.tileTicketCache.get(item.tileID)
           if (!url) {
-            this.inFlightTiles.delete(item.tileID)
+            this.inFlightTiles.delete(fk)
+            this.inFlightVisibleTiles.delete(fk)
             continue
           }
           const cleanCache: OpfsCleanKey = { accountID: this.accountID, tileID: item.tileID }
@@ -774,6 +1214,7 @@ export class ImageCompositor {
               expectedHeight: item.height,
               expectedFormat: item.format,
               cleanCache,
+              downsampleMip: item.uploadMip,
               priority: item.priority,
               distanceSq: item.distanceSq,
               epoch: {
@@ -783,7 +1224,8 @@ export class ImageCompositor {
               },
             })
             .then((decoded) => {
-              this.inFlightTiles.delete(item.tileID)
+              this.inFlightTiles.delete(fk)
+              this.inFlightVisibleTiles.delete(fk)
               if (
                 this.disposed ||
                 this.gpu.deviceEpoch !== boundDeviceEpoch ||
@@ -791,26 +1233,61 @@ export class ImageCompositor {
               ) {
                 return
               }
-              this.uploadTileTexture(item.tileID, decoded.pixels, decoded.width, decoded.height, decoded.format)
-              this.needsRecomposite = true
-              this.scheduleRender()
+              this.uploadTileTexture(
+                item.tileID,
+                decoded.pixels,
+                decoded.width,
+                decoded.height,
+                decoded.format,
+                false,
+                item.uploadMip,
+                item.uploadMip > 0 && decoded.format === 'rgba8',
+              )
+              const curMip = selectMipLevel(this.camera.zoom, this.gpu.effectiveBudget?.maxPyramidMip ?? 3)
+              let touchedCurrent = false
+              for (const [m, entry] of [...this.viewportPyramid.entries()]) {
+                if (m === curMip && intersectRect(entry.region, item.docRect)) {
+                  touchedCurrent = true
+                }
+              }
+              if (touchedCurrent || this.viewportPyramid.size === 0 || item.priority === 0) {
+                this.pendingTileDirtyRect = unionRect(this.pendingTileDirtyRect, item.docRect)
+                if (!this.cameraMovedSinceLastFrame) {
+                  // Coalesce multi-layer tile arrivals: composite immediately once the visible
+                  // batch completes, or progressively every 80ms on slow networks (avoids redundant
+                  // 20-layer GPU recomposites on every individual tile arrival).
+                  const now = performance.now()
+                  if (this.inFlightVisibleTiles.size === 0 || now - this.lastProgressiveFlushMs >= 80) {
+                    this.lastProgressiveFlushMs = now
+                    this.scheduleRender()
+                  }
+                }
+              }
             })
             .catch((err) => {
-              this.inFlightTiles.delete(item.tileID)
+              this.inFlightTiles.delete(fk)
+              this.inFlightVisibleTiles.delete(fk)
               if (!(err instanceof StaleEpochError)) {
                 // Allow retry on next navigation if transient.
                 this.tileTicketCache.delete(item.tileID)
+                if (item.priority === 0 && !this.disposed) {
+                  setTimeout(() => {
+                    if (!this.disposed) this.scheduleRender()
+                  }, 40)
+                }
               }
             })
         }
       } catch {
-        for (const item of needed) {
-          this.inFlightTiles.delete(item.tileID)
+        for (const item of toDispatch) {
+          const fk = `${item.tileID}:m${item.uploadMip}`
+          this.inFlightTiles.delete(fk)
+          this.inFlightVisibleTiles.delete(fk)
         }
       }
     }
     void kickOff()
-    return needed.length
+    return visibleNeededCount
   }
 
   private uploadTileTexture(
@@ -819,9 +1296,12 @@ export class ImageCompositor {
     width: number,
     height: number,
     format: 'rgba8' | 'r8',
-  ): void {
+    pinned = false,
+    targetMip = 0,
+    alreadyDownsampled = false,
+  ): boolean {
     const device = this.gpu.device
-    if (!device || this.disposed) return
+    if (!device || this.disposed) return false
 
     // Expand r8 masks into rgba8unorm (R channel) so the 4-sampled-texture pipeline stays uniform.
     let rgba: Uint8Array
@@ -838,34 +1318,45 @@ export class ImageCompositor {
       }
     }
 
-    const bytes = width * height * 4
-    const key = `${tileID}:m0`
+    let upW = width
+    let upH = height
+    if (targetMip > 0 && !alreadyDownsampled) {
+      const ds = downsampleRgbaToMip(rgba, width, height, targetMip)
+      rgba = ds.rgba
+      upW = ds.width
+      upH = ds.height
+    }
+
+    const bytes = upW * upH * 4
+    const key = `${tileID}:m${targetMip}`
     const tex = device.createTexture({
-      size: [width, height],
+      size: [upW, upH],
       format: 'rgba8unorm',
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
     })
     const ok = this.tracker.allocate({
       key,
-      category: 'tiles',
+      category: targetMip === 0 ? 'tiles' : 'mips',
       bytes,
-      pinned: false,
+      pinned,
       dispose: () => {
-        tex.destroy()
+        this.destroyTextureSafe(tex)
         this.tileTextures.delete(key)
       },
     })
     if (!ok) {
       tex.destroy()
-      return
+      return false
     }
     device.queue.writeTexture(
       { texture: tex },
       rgba.buffer,
-      { offset: rgba.byteOffset, bytesPerRow: width * 4 },
-      [width, height],
+      { offset: rgba.byteOffset, bytesPerRow: upW * 4 },
+      [upW, upH],
     )
-    this.tileTextures.set(key, { texture: tex, width, height, mip: 0, bytes })
+    this.tileTextures.set(key, { texture: tex, width: upW, height: upH, mip: targetMip, bytes })
+    this.tilesUploadedCount += 1
+    return true
   }
 
   private ensureViewportTarget(device: GPUDevice, width: number, height: number): GPUTexture {
@@ -888,6 +1379,21 @@ export class ImageCompositor {
     return this.viewportTarget
   }
 
+  private clearTextureOnGpu(encoder: GPUCommandEncoder, tex: GPUTexture): void {
+    const pass = encoder.beginRenderPass({
+      label: 'clear-scratch-patch',
+      colorAttachments: [
+        {
+          view: tex.createView(),
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+        },
+      ],
+    })
+    pass.end()
+  }
+
   private clearTexture(device: GPUDevice, tex: GPUTexture): void {
     const w = tex.width
     const h = tex.height
@@ -904,9 +1410,174 @@ export class ImageCompositor {
     }
   }
 
+  private areNodesTilesResident(
+    scene: CompositorScene,
+    nodes: readonly LayerTreeNode[],
+    docRect: IntRect,
+    mipLevel = 0,
+  ): boolean {
+    const hasTile = (tileID: string): boolean =>
+      this.tileTextures.has(`${tileID}:m0`) || (mipLevel > 0 && this.tileTextures.has(`${tileID}:m${mipLevel}`))
+    const layers = collectVisibleLayersFromNodes(nodes)
+    for (const l of layers) {
+      if (l.kind === 'pixel' && l.manifest_root_id) {
+        const m = scene.manifests.get(l.manifest_root_id)
+        if (!m) return false
+        const slotMap = getManifestSlotMap(m)
+        const coords = tileCoordsInRect(docRect, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
+        for (const c of coords) {
+          const tileID = slotMap.get(`${c.tx},${c.ty}`)
+          if (tileID && !hasTile(tileID)) return false
+        }
+      }
+      if (l.mask?.enabled && l.mask.manifest_root_id) {
+        const m = scene.manifests.get(l.mask.manifest_root_id)
+        if (!m) return false
+        const slotMap = getManifestSlotMap(m)
+        const coords = tileCoordsInRect(docRect, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
+        for (const c of coords) {
+          const tileID = slotMap.get(`${c.tx},${c.ty}`)
+          if (tileID && !hasTile(tileID)) return false
+        }
+      }
+    }
+    return true
+  }
+
+  private splitNodesForBelowCache(scene: CompositorScene): {
+    allNodes: LayerTreeNode[]
+    belowNodes: LayerTreeNode[]
+    aboveNodes: LayerTreeNode[]
+    belowSig: string
+  } {
+    const allNodes = flattenPassThroughNodes(buildLayerTree(scene.layers))
+    if (!this.activeLayerID) {
+      return { allNodes, belowNodes: [], aboveNodes: allNodes, belowSig: '' }
+    }
+    const activeIdx = allNodes.findIndex((n) => nodeContainsLayer(n, this.activeLayerID!))
+    if (activeIdx <= 0) {
+      return { allNodes, belowNodes: [], aboveNodes: allNodes, belowSig: '' }
+    }
+    const belowNodes = allNodes.slice(0, activeIdx)
+    const aboveNodes = allNodes.slice(activeIdx)
+    const belowSig = ImageCompositor.belowDepsSignature(collectVisibleLayersFromNodes(belowNodes))
+    return { allNodes, belowNodes, aboveNodes, belowSig }
+  }
+
+  /**
+   * Local scissor / dirty sub-rect update into an existing cached viewport pyramid
+   * texture using belowCache when layers below activeLayerID did not change.
+   */
+  private recompositeViewportDirtySubRect(
+    device: GPUDevice,
+    scene: CompositorScene,
+    cached: { texture: GPUTexture; width: number; height: number; region: IntRect },
+    mip: number,
+    dirtyDocRect: IntRect,
+  ): boolean {
+    const scale = 1 << mip
+    const expanded = expandRect(dirtyDocRect, 2 * scale)
+    const clipped = intersectRect(cached.region, expanded)
+    if (!clipped) {
+      this.tracker.touch(`vppyr:${mip}`)
+      this.activePresentTexture = cached.texture
+      this.viewportTargetRegion = cached.region
+      return true
+    }
+
+    const pxX0 = Math.max(0, Math.floor((clipped.x - cached.region.x) / scale))
+    const pxY0 = Math.max(0, Math.floor((clipped.y - cached.region.y) / scale))
+    const pxX1 = Math.min(cached.width, Math.ceil((clipped.x + clipped.width - cached.region.x) / scale))
+    const pxY1 = Math.min(cached.height, Math.ceil((clipped.y + clipped.height - cached.region.y) / scale))
+    const subW = pxX1 - pxX0
+    const subH = pxY1 - pxY0
+    if (subW <= 0 || subH <= 0) {
+      this.tracker.touch(`vppyr:${mip}`)
+      this.activePresentTexture = cached.texture
+      this.viewportTargetRegion = cached.region
+      return true
+    }
+    if (subW >= cached.width && subH >= cached.height) {
+      return false
+    }
+
+    const subDocRect: IntRect = {
+      x: cached.region.x + pxX0 * scale,
+      y: cached.region.y + pxY0 * scale,
+      width: subW * scale,
+      height: subH * scale,
+    }
+
+    const encoder = device.createCommandEncoder({ label: `viewport-dirty-subrect-m${mip}` })
+    this.inCommandEncoding = true
+    try {
+      const { allNodes, belowNodes, aboveNodes, belowSig } = this.splitNodesForBelowCache(scene)
+      const belowKey = `below:${mip}`
+      const cachedBelow = this.belowCache.get(belowKey)
+      let pinnedBelowKey: string | null = null
+      let subRes: TrackedScratchTexture
+      try {
+        if (
+          belowNodes.length > 0 &&
+          cachedBelow &&
+          cachedBelow.depsHash === belowSig &&
+          cachedBelow.width === cached.width &&
+          cachedBelow.height === cached.height &&
+          rectsEqual(cachedBelow.region, cached.region)
+        ) {
+          this.belowCacheHits += 1
+          this.tracker.touch(belowKey)
+          this.tracker.setPinned(belowKey, true)
+          pinnedBelowKey = belowKey
+          subRes = this.compositeNodeList(
+            device,
+            encoder,
+            scene,
+            aboveNodes,
+            subDocRect,
+            subW,
+            subH,
+            scale,
+            false,
+            { texture: cachedBelow.texture, srcOriginX: pxX0, srcOriginY: pxY0 },
+          )
+        } else {
+          subRes = this.compositeNodeList(
+            device,
+            encoder,
+            scene,
+            allNodes,
+            subDocRect,
+            subW,
+            subH,
+            scale,
+            false,
+          )
+        }
+        encoder.copyTextureToTexture(
+          { texture: subRes.texture },
+          { texture: cached.texture, origin: [pxX0, pxY0, 0] },
+          [subW, subH],
+        )
+        this.pendingDestroyTrackedKeys.push(subRes.key)
+        device.queue.submit([encoder.finish()])
+        this.partialScissorUpdates += 1
+        this.tracker.touch(`vppyr:${mip}`)
+        this.activePresentTexture = cached.texture
+        this.viewportTargetRegion = cached.region
+        return true
+      } finally {
+        if (pinnedBelowKey) this.tracker.setPinned(pinnedBelowKey, false)
+      }
+    } finally {
+      this.inCommandEncoding = false
+      this.flushPendingDestroy()
+    }
+  }
+
   /**
    * Composites visible document region at the selected mip level using the
-   * 4-sampled-texture WGSL compute pipeline and pooled ping-pong textures.
+   * 4-sampled-texture WGSL compute pipeline, real belowCache, and tracked scratch pool.
    */
   private recompositeViewport(
     device: GPUDevice,
@@ -915,12 +1586,23 @@ export class ImageCompositor {
     mip: number,
   ): void {
     const scale = 1 << mip
-    const padDoc = 320 * scale
-    const paddedX0 = Math.max(0, visRect.x - padDoc)
-    const paddedY0 = Math.max(0, visRect.y - padDoc)
-    const paddedX1 = Math.min(scene.canvasWidth, visRect.x + visRect.width + padDoc)
-    const paddedY1 = Math.min(scene.canvasHeight, visRect.y + visRect.height + padDoc)
+    const padDoc = 256 * scale
     const maxEdge = 2560
+    const maxSpanDoc = maxEdge * scale
+    let paddedX0 = Math.max(0, visRect.x - padDoc)
+    let paddedY0 = Math.max(0, visRect.y - padDoc)
+    let paddedX1 = Math.min(scene.canvasWidth, visRect.x + visRect.width + padDoc)
+    let paddedY1 = Math.min(scene.canvasHeight, visRect.y + visRect.height + padDoc)
+    if (paddedX1 - paddedX0 > maxSpanDoc) {
+      const cx = Math.floor(visRect.x + visRect.width / 2)
+      paddedX0 = Math.max(0, Math.min(scene.canvasWidth - maxSpanDoc, cx - Math.floor(maxSpanDoc / 2)))
+      paddedX1 = Math.min(scene.canvasWidth, paddedX0 + maxSpanDoc)
+    }
+    if (paddedY1 - paddedY0 > maxSpanDoc) {
+      const cy = Math.floor(visRect.y + visRect.height / 2)
+      paddedY0 = Math.max(0, Math.min(scene.canvasHeight - maxSpanDoc, cy - Math.floor(maxSpanDoc / 2)))
+      paddedY1 = Math.min(scene.canvasHeight, paddedY0 + maxSpanDoc)
+    }
     const outW = Math.min(maxEdge, Math.max(1, Math.ceil((paddedX1 - paddedX0) / scale)))
     const outH = Math.min(maxEdge, Math.max(1, Math.ceil((paddedY1 - paddedY0) / scale)))
     const region: IntRect = {
@@ -931,60 +1613,142 @@ export class ImageCompositor {
     }
 
     const encoder = device.createCommandEncoder({ label: `viewport-recomposite-m${mip}` })
-    const result = this.compositeRectToTexture(
-      device,
-      encoder,
-      scene,
-      region,
-      outW,
-      outH,
-      scale,
-    )
+    this.inCommandEncoding = true
+    try {
+      const { allNodes, belowNodes, aboveNodes, belowSig } = this.splitNodesForBelowCache(scene)
+      const belowKey = `below:${mip}`
+      const cachedBelow = this.belowCache.get(belowKey)
+      let pinnedBelowKey: string | null = null
+      let result: TrackedScratchTexture
+      try {
+        if (
+          belowNodes.length > 0 &&
+          cachedBelow &&
+          cachedBelow.depsHash === belowSig &&
+          cachedBelow.width === outW &&
+          cachedBelow.height === outH &&
+          rectsEqual(cachedBelow.region, region)
+        ) {
+          this.belowCacheHits += 1
+          this.tracker.touch(belowKey)
+          this.tracker.setPinned(belowKey, true)
+          pinnedBelowKey = belowKey
+          result = this.compositeNodeList(
+            device,
+            encoder,
+            scene,
+            aboveNodes,
+            region,
+            outW,
+            outH,
+            scale,
+            false,
+            { texture: cachedBelow.texture, srcOriginX: 0, srcOriginY: 0 },
+          )
+        } else if (belowNodes.length > 0 && this.areNodesTilesResident(scene, belowNodes, region, mip)) {
+          this.belowCacheMisses += 1
+          const belowRes = this.compositeNodeList(
+            device,
+            encoder,
+            scene,
+            belowNodes,
+            region,
+            outW,
+            outH,
+            scale,
+            false,
+          )
+          const promotedBelow = this.tracker.reclassify(
+            belowRes.key,
+            belowKey,
+            'belowCache',
+            true,
+            () => {
+              this.destroyTextureSafe(belowRes.texture)
+              if (this.belowCache.get(belowKey)?.texture === belowRes.texture) {
+                this.belowCache.delete(belowKey)
+              }
+            },
+          )
+          if (promotedBelow) {
+            pinnedBelowKey = belowKey
+            this.belowCache.set(belowKey, {
+              texture: belowRes.texture,
+              depsHash: belowSig,
+              region,
+              width: outW,
+              height: outH,
+              bytes: outW * outH * 4,
+            })
+          } else {
+            this.pendingDestroyTrackedKeys.push(belowRes.key)
+          }
+          result = this.compositeNodeList(
+            device,
+            encoder,
+            scene,
+            aboveNodes,
+            region,
+            outW,
+            outH,
+            scale,
+            false,
+            { texture: belowRes.texture, srcOriginX: 0, srcOriginY: 0 },
+          )
+        } else {
+          if (belowNodes.length > 0) this.belowCacheMisses += 1
+          result = this.compositeNodeList(
+            device,
+            encoder,
+            scene,
+            allNodes,
+            region,
+            outW,
+            outH,
+            scale,
+            false,
+          )
+        }
+      } finally {
+        if (pinnedBelowKey) this.tracker.setPinned(pinnedBelowKey, false)
+      }
 
-    const key = `vppyr:${mip}`
-    const bytes = outW * outH * 4
-    let storedTex: GPUTexture | null = null
-    if (result !== this.transparent1x1) {
-      const ok = this.tracker.allocate({
-        key,
-        category: 'mips',
-        bytes,
-        pinned: false,
-        dispose: () => {
-          result.destroy()
-          if (this.viewportPyramid.get(mip)?.texture === result) {
-            this.viewportPyramid.delete(mip)
-          }
-          if (this.activePresentTexture === result) {
-            this.activePresentTexture = null
-          }
-        },
+      const pyrKey = `vppyr:${mip}`
+      const pinPyramid = this.tracker.limitBytes > 200 * 1024 * 1024
+      const promoted = this.tracker.reclassify(result.key, pyrKey, 'mips', pinPyramid, () => {
+        this.destroyTextureSafe(result.texture)
+        if (this.viewportPyramid.get(mip)?.texture === result.texture) {
+          this.viewportPyramid.delete(mip)
+        }
+        if (this.activePresentTexture === result.texture) {
+          this.activePresentTexture = null
+        }
       })
-      if (ok) {
-        storedTex = result
-        this.viewportPyramid.set(mip, { texture: result, width: outW, height: outH, region })
-      }
-    }
 
-    if (storedTex) {
-      device.queue.submit([encoder.finish()])
-      this.activePresentTexture = storedTex
-      this.viewportTargetRegion = region
-    } else {
-      const target = this.ensureViewportTarget(device, outW, outH)
-      encoder.copyTextureToTexture({ texture: result }, { texture: target }, [outW, outH])
-      device.queue.submit([encoder.finish()])
-      if (result !== this.transparent1x1) {
-        result.destroy()
+      if (promoted) {
+        this.viewportPyramid.set(mip, { texture: result.texture, width: outW, height: outH, region })
+        device.queue.submit([encoder.finish()])
+        this.activePresentTexture = result.texture
+        this.viewportTargetRegion = region
+      } else {
+        const target = this.ensureViewportTarget(device, outW, outH)
+        encoder.copyTextureToTexture({ texture: result.texture }, { texture: target }, [outW, outH])
+        this.pendingDestroyTrackedKeys.push(result.key)
+        device.queue.submit([encoder.finish()])
+        this.activePresentTexture = target
+        this.viewportTargetRegion = region
       }
-      this.activePresentTexture = target
-      this.viewportTargetRegion = region
+    } finally {
+      this.inCommandEncoding = false
+      this.flushPendingDestroy()
     }
   }
 
   /**
    * Shared WGSL Compute composite kernel used by BOTH viewport rendering AND
    * striped offscreen export so viewport & exported RGBA match with maxAbsDiff === 0.
+   * Returns a tracked scratch texture whose lifetime is owned by the caller
+   * (must be released/destroyed strictly AFTER device.queue.submit).
    */
   compositeRectToTexture(
     device: GPUDevice,
@@ -994,69 +1758,136 @@ export class ImageCompositor {
     outW: number,
     outH: number,
     mipScale: number,
-  ): GPUTexture {
-    const makeScratch = (label: string) =>
-      device.createTexture({
-        label,
-        size: [outW, outH],
-        format: 'rgba8unorm',
-        usage:
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.STORAGE_BINDING |
-          GPUTextureUsage.COPY_DST |
-          GPUTextureUsage.COPY_SRC,
-      })
-
-    let ping = makeScratch('comp-ping')
-    let pong = makeScratch('comp-pong')
-    const scratchToDestroy: GPUTexture[] = []
-    this.clearTexture(device, ping)
-
+    strictTiles = false,
+  ): TrackedScratchTexture {
     const tree = buildLayerTree(scene.layers)
-    const compositeNodes = (nodes: readonly LayerTreeNode[], base: GPUTexture): GPUTexture => {
-      let cur = base
-      for (const node of nodes) {
+    return this.compositeNodeList(device, encoder, scene, tree, docRect, outW, outH, mipScale, strictTiles)
+  }
+
+  /**
+   * Recursive composite pass with dedicated local ping/pong scratch textures per
+   * isolated group so nested isolated groups NEVER clobber outer ping/pong buffers
+   * and NEVER destroy any texture before queue.submit().
+   */
+  private compositeNodeList(
+    device: GPUDevice,
+    encoder: GPUCommandEncoder,
+    scene: CompositorScene,
+    nodes: readonly LayerTreeNode[],
+    docRect: IntRect,
+    outW: number,
+    outH: number,
+    mipScale: number,
+    strictTiles: boolean,
+    initialBottom?: { texture: GPUTexture; srcOriginX: number; srcOriginY: number },
+  ): TrackedScratchTexture {
+    const ping = this.allocateTrackedScratchTexture(device, 'comp-ping', outW, outH, strictTiles)
+    const pong = this.allocateTrackedScratchTexture(device, 'comp-pong', outW, outH, strictTiles)
+
+    if (initialBottom) {
+      encoder.copyTextureToTexture(
+        { texture: initialBottom.texture, origin: [initialBottom.srcOriginX, initialBottom.srcOriginY, 0] },
+        { texture: ping.texture, origin: [0, 0, 0] },
+        [outW, outH],
+      )
+    }
+    // Freshly allocated WebGPU GPUTextures are guaranteed zero-initialized per W3C WebGPU spec §12.1.
+
+    let cur = ping
+    // Reuse a single GPU-cleared layer scratch & mask scratch across all sibling layers in this
+    // encoder pass (cuts 20-layer peak scratch VRAM by 20x from ~168 MiB down to ~8 MiB).
+    const scratch: { layer: TrackedScratchTexture | null; mask: TrackedScratchTexture | null } = {
+      layer: null,
+      mask: null,
+    }
+    const walkNodes = (list: readonly LayerTreeNode[]) => {
+      for (const node of list) {
         const l = node.layer
         if (!l.visible) continue
         if (l.kind === 'group') {
-          if (l.blend_mode === 'pass_through' && l.opacity >= 0.999) {
-            cur = compositeNodes(node.children, cur)
+          if (isPassThroughGroup(l)) {
+            walkNodes(node.children)
           } else {
-            const isoBase = makeScratch(`iso-${l.id}`)
-            this.clearTexture(device, isoBase)
-            const isoResult = compositeNodes(node.children, isoBase)
+            // Isolated group renders its children into its own private ping/pong textures.
+            const iso = this.compositeNodeList(
+              device,
+              encoder,
+              scene,
+              node.children,
+              docRect,
+              outW,
+              outH,
+              mipScale,
+              strictTiles,
+            )
+            this.pendingDestroyTrackedKeys.push(iso.key)
+
+            let groupMask: TrackedScratchTexture | null = null
+            if (l.mask?.enabled && l.mask.manifest_root_id) {
+              groupMask = this.assembleManifestPatch(
+                device,
+                encoder,
+                scene.manifests.get(l.mask.manifest_root_id),
+                l.offset_x,
+                l.offset_y,
+                docRect,
+                outW,
+                outH,
+                mipScale,
+                strictTiles,
+                scratch.mask ?? undefined,
+              )
+              if (groupMask && !scratch.mask) {
+                scratch.mask = groupMask
+              }
+            }
+
             const dst = cur === ping ? pong : ping
             this.dispatchCompositePass(device, encoder, {
-              bottom: cur,
-              top: isoResult,
-              mask: this.white1x1!,
-              output: dst,
+              bottom: cur.texture,
+              top: iso.texture,
+              mask: groupMask?.texture ?? this.white1x1!,
+              output: dst.texture,
               mode: blendModeCode(l.blend_mode === 'pass_through' ? 'normal' : l.blend_mode),
               docOriginX: docRect.x,
               docOriginY: docRect.y,
               seed: dissolveSeedForLayer(l.id),
               opacity: l.opacity,
               fillOpacity: l.fill_opacity,
-              hasMask: false,
-              maskDefault: 1,
-              maskDensity: 1,
+              hasMask: Boolean(groupMask),
+              maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
+              maskDensity: l.mask?.density ?? 1,
               mipScale,
             })
-            if (isoResult !== isoBase) isoResult.destroy()
-            isoBase.destroy()
             cur = dst
           }
           continue
         }
 
-        const layerTex = this.assembleLayerPatch(device, encoder, scene, l, docRect, outW, outH, mipScale)
-        if (!layerTex) continue
-        scratchToDestroy.push(layerTex)
+        const isTransformed = !strictTiles && this.transformPreview?.layerID === l.id
+        const layerPatch = this.assembleLayerPatch(
+          device,
+          encoder,
+          scene,
+          l,
+          docRect,
+          outW,
+          outH,
+          mipScale,
+          strictTiles,
+          isTransformed ? undefined : (scratch.layer ?? undefined),
+        )
+        if (!layerPatch) continue
+        if (isTransformed) {
+          this.pendingDestroyTrackedKeys.push(layerPatch.key)
+        } else if (!scratch.layer) {
+          scratch.layer = layerPatch
+        }
 
-        let maskTex: GPUTexture | null = null
+        let maskPatch: TrackedScratchTexture | null = null
         const hasMask = Boolean(l.mask?.enabled && l.mask.manifest_root_id)
         if (hasMask && l.mask?.manifest_root_id) {
-          maskTex = this.assembleManifestPatch(
+          maskPatch = this.assembleManifestPatch(
             device,
             encoder,
             scene.manifests.get(l.mask.manifest_root_id),
@@ -1066,50 +1897,52 @@ export class ImageCompositor {
             outW,
             outH,
             mipScale,
+            strictTiles,
+            scratch.mask ?? undefined,
           )
-          if (maskTex) scratchToDestroy.push(maskTex)
+          if (maskPatch && !scratch.mask) {
+            scratch.mask = maskPatch
+          }
         }
 
         const dst = cur === ping ? pong : ping
         this.dispatchCompositePass(device, encoder, {
-          bottom: cur,
-          top: layerTex,
-          mask: maskTex ?? this.white1x1!,
-          output: dst,
+          bottom: cur.texture,
+          top: layerPatch.texture,
+          mask: maskPatch?.texture ?? this.white1x1!,
+          output: dst.texture,
           mode: blendModeCode(l.blend_mode),
           docOriginX: docRect.x,
           docOriginY: docRect.y,
           seed: dissolveSeedForLayer(l.id),
           opacity: l.opacity,
           fillOpacity: l.fill_opacity,
-          hasMask: Boolean(maskTex),
+          hasMask: Boolean(maskPatch),
           maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
           maskDensity: l.mask?.density ?? 1,
           mipScale,
         })
         cur = dst
       }
-      return cur
     }
 
-    const finalTex = compositeNodes(tree, ping)
-    const unused = finalTex === ping ? pong : ping
-    unused.destroy()
-    for (const s of scratchToDestroy) {
-      // Queue deferred cleanup via onSubmittedWorkDone-free pattern: textures referenced in
-      // command buffer remain valid on WebGPU until submitted commands complete; destroy after submit
-      // by handing ownership? Actually in WebGPU destroying a texture BEFORE queue.submit() causes
-      // a validation error! So keep scratch textures alive until right after submit.
-      this.pendingDestroyAfterSubmit.push(s)
-    }
-    return finalTex
+    walkNodes(nodes)
+    if (scratch.layer) this.pendingDestroyTrackedKeys.push(scratch.layer.key)
+    if (scratch.mask) this.pendingDestroyTrackedKeys.push(scratch.mask.key)
+    const unused = cur === ping ? pong : ping
+    this.pendingDestroyTrackedKeys.push(unused.key)
+    return cur
   }
 
-  private readonly pendingDestroyAfterSubmit: GPUTexture[] = []
-
   flushPendingDestroy(): void {
-    while (this.pendingDestroyAfterSubmit.length > 0) {
-      this.pendingDestroyAfterSubmit.pop()!.destroy()
+    while (this.pendingDestroyTrackedKeys.length > 0) {
+      this.tracker.release(this.pendingDestroyTrackedKeys.pop()!)
+    }
+    while (this.pendingDestroyRawTextures.length > 0) {
+      this.pendingDestroyRawTextures.pop()!.destroy()
+    }
+    while (this.pendingDestroyRawBuffers.length > 0) {
+      this.pendingDestroyRawBuffers.pop()!.destroy()
     }
   }
 
@@ -1122,12 +1955,19 @@ export class ImageCompositor {
     outW: number,
     outH: number,
     mipScale: number,
-  ): GPUTexture | null {
+    strictTiles: boolean,
+    reuse?: TrackedScratchTexture,
+  ): TrackedScratchTexture | null {
     if (!layer.manifest_root_id) return null
     const manifest = scene.manifests.get(layer.manifest_root_id)
-    if (!manifest) return null
+    if (!manifest) {
+      if (strictTiles) {
+        throw new Error(`图层 ${layer.id} 缺少分块清单：${layer.manifest_root_id}`)
+      }
+      return null
+    }
 
-    if (this.transformPreview && this.transformPreview.layerID === layer.id) {
+    if (!strictTiles && this.transformPreview && this.transformPreview.layerID === layer.id) {
       return this.renderTransformedPatch(
         device,
         encoder,
@@ -1138,6 +1978,7 @@ export class ImageCompositor {
         docRect,
         outW,
         outH,
+        strictTiles,
       )
     }
 
@@ -1151,6 +1992,8 @@ export class ImageCompositor {
       outW,
       outH,
       mipScale,
+      strictTiles,
+      reuse,
     )
   }
 
@@ -1164,43 +2007,50 @@ export class ImageCompositor {
     outW: number,
     outH: number,
     mipScale: number,
-  ): GPUTexture | null {
+    strictTiles: boolean,
+    reuse?: TrackedScratchTexture,
+  ): TrackedScratchTexture | null {
     if (!manifest || manifest.tiles.length === 0) return null
     const coords = tileCoordsInRect(docRect, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
     if (coords.length === 0) return null
 
-    const slotMap = new Map<string, string>()
-    for (const s of manifest.tiles) {
-      slotMap.set(`${s.tx},${s.ty}`, s.tile_id)
-    }
+    const slotMap = getManifestSlotMap(manifest)
 
+    const mipLevelCheck = mipScale > 1 ? Math.round(Math.log2(mipScale)) : 0
+    let anySlotted = false
     let anyResident = false
     for (const c of coords) {
       const tileID = slotMap.get(`${c.tx},${c.ty}`)
-      if (tileID && this.tileTextures.has(`${tileID}:m0`)) {
+      if (!tileID) continue
+      anySlotted = true
+      if (this.tileTextures.has(`${tileID}:m0`) || (mipLevelCheck > 0 && this.tileTextures.has(`${tileID}:m${mipLevelCheck}`))) {
         anyResident = true
-        break
+      } else if (strictTiles) {
+        throw new Error(`导出/重采样所需分块缺失（未驻留或已被淘汰）：${tileID}`)
       }
     }
-    if (!anyResident) return null
+    if (!anySlotted || !anyResident) return null
 
-    const patch = device.createTexture({
-      size: [outW, outH],
-      format: 'rgba8unorm',
-      usage:
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.STORAGE_BINDING |
-        GPUTextureUsage.COPY_DST |
-        GPUTextureUsage.COPY_SRC,
-    })
-    this.clearTexture(device, patch)
+    let patch: TrackedScratchTexture
+    if (reuse) {
+      patch = reuse
+      this.clearTextureOnGpu(encoder, patch.texture)
+    } else {
+      patch = this.allocateTrackedScratchTexture(device, 'layer-patch', outW, outH, strictTiles)
+      // Freshly allocated WebGPU GPUTextures are guaranteed zero-initialized per W3C WebGPU spec §12.1.
+    }
 
     if (mipScale === 1) {
       for (const c of coords) {
         const tileID = slotMap.get(`${c.tx},${c.ty}`)
         if (!tileID) continue
         const rec = this.tileTextures.get(`${tileID}:m0`)
-        if (!rec) continue
+        if (!rec) {
+          if (strictTiles) {
+            throw new Error(`导出/重采样分块缺失：${tileID}`)
+          }
+          continue
+        }
         this.tracker.touch(`${tileID}:m0`)
         const clip = intersectRect(docRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight })
         if (!clip) continue
@@ -1213,7 +2063,7 @@ export class ImageCompositor {
         if (copyW <= 0 || copyH <= 0) continue
         encoder.copyTextureToTexture(
           { texture: rec.texture, origin: [srcX, srcY, 0] },
-          { texture: patch, origin: [dstX, dstY, 0] },
+          { texture: patch.texture, origin: [dstX, dstY, 0] },
           [copyW, copyH],
         )
       }
@@ -1225,8 +2075,13 @@ export class ImageCompositor {
     for (const c of coords) {
       const tileID = slotMap.get(`${c.tx},${c.ty}`)
       if (!tileID) continue
-      const mipRec = this.ensureTileMip(device, encoder, tileID, mipLevel)
-      if (!mipRec) continue
+      const mipRec = this.ensureTileMip(device, encoder, tileID, mipLevel, strictTiles)
+      if (!mipRec) {
+        if (strictTiles) {
+          throw new Error(`导出/重采样分块 mip 缺失：${tileID}:m${mipLevel}`)
+        }
+        continue
+      }
       const clip = intersectRect(docRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight })
       if (!clip) continue
       const srcX = Math.floor((clip.x - c.docX) / mipScale)
@@ -1238,7 +2093,7 @@ export class ImageCompositor {
       if (copyW <= 0 || copyH <= 0) continue
       encoder.copyTextureToTexture(
         { texture: mipRec.texture, origin: [srcX, srcY, 0] },
-        { texture: patch, origin: [dstX, dstY, 0] },
+        { texture: patch.texture, origin: [dstX, dstY, 0] },
         [copyW, copyH],
       )
     }
@@ -1250,6 +2105,7 @@ export class ImageCompositor {
     encoder: GPUCommandEncoder,
     tileID: string,
     mipLevel: number,
+    strictTiles = false,
   ): TileTextureRecord | null {
     const key = `${tileID}:m${mipLevel}`
     const existing = this.tileTextures.get(key)
@@ -1261,7 +2117,7 @@ export class ImageCompositor {
     if (!base || !this.downsamplePipeline) return null
     if (mipLevel <= 0) return base
 
-    const prev = this.ensureTileMip(device, encoder, tileID, mipLevel - 1)
+    const prev = this.ensureTileMip(device, encoder, tileID, mipLevel - 1, strictTiles)
     if (!prev) return null
     const nextW = Math.max(1, Math.ceil(prev.width / 2))
     const nextH = Math.max(1, Math.ceil(prev.height / 2))
@@ -1280,12 +2136,15 @@ export class ImageCompositor {
       bytes,
       pinned: false,
       dispose: () => {
-        tex.destroy()
+        this.destroyTextureSafe(tex)
         this.tileTextures.delete(key)
       },
     })
     if (!ok) {
       tex.destroy()
+      if (strictTiles) {
+        throw new Error(`GPU 显存池预算不足，无法生成分块 mip：${key}`)
+      }
       return prev
     }
     const bg = device.createBindGroup({
@@ -1315,7 +2174,8 @@ export class ImageCompositor {
     destRect: IntRect,
     outW: number,
     outH: number,
-  ): GPUTexture | null {
+    strictTiles = false,
+  ): TrackedScratchTexture | null {
     if (!this.resamplePipeline) return null
     const inv = inverseAffineMatrix(transform)
     const layerWorld: IntRect = {
@@ -1339,18 +2199,12 @@ export class ImageCompositor {
       supW,
       supH,
       1,
+      strictTiles,
     )
     if (!srcPatch) return null
-    this.pendingDestroyAfterSubmit.push(srcPatch)
+    this.pendingDestroyTrackedKeys.push(srcPatch.key)
 
-    const outTex = device.createTexture({
-      size: [outW, outH],
-      format: 'rgba8unorm',
-      usage:
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.STORAGE_BINDING |
-        GPUTextureUsage.COPY_SRC,
-    })
+    const outTex = this.allocateTrackedScratchTexture(device, 'resample-out', outW, outH, strictTiles)
 
     const uniformData = new ArrayBuffer(80)
     const i32 = new Int32Array(uniformData)
@@ -1376,18 +2230,22 @@ export class ImageCompositor {
     f32[18] = 0
     f32[19] = 0
 
-    const uBuf = device.createBuffer({
-      size: 80,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    })
-    device.queue.writeBuffer(uBuf, 0, uniformData)
+    const uBuf = this.allocateTrackedBuffer(
+      device,
+      'resample-uniform',
+      80,
+      GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      true,
+    )
+    this.pendingDestroyTrackedKeys.push(uBuf.key)
+    device.queue.writeBuffer(uBuf.buffer, 0, uniformData)
 
     const bg = device.createBindGroup({
       layout: this.resamplePipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: srcPatch.createView() },
-        { binding: 1, resource: outTex.createView() },
-        { binding: 2, resource: { buffer: uBuf } },
+        { binding: 0, resource: srcPatch.texture.createView() },
+        { binding: 1, resource: outTex.texture.createView() },
+        { binding: 2, resource: { buffer: uBuf.buffer } },
       ],
     })
     const pass = encoder.beginComputePass()
@@ -1436,11 +2294,15 @@ export class ImageCompositor {
     u32[10] = 0
     u32[11] = 0
 
-    const uBuf = device.createBuffer({
-      size: 48,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    })
-    device.queue.writeBuffer(uBuf, 0, buf)
+    const uBuf = this.allocateTrackedBuffer(
+      device,
+      'comp-uniform',
+      48,
+      GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      true,
+    )
+    this.pendingDestroyTrackedKeys.push(uBuf.key)
+    device.queue.writeBuffer(uBuf.buffer, 0, buf)
 
     const bg = device.createBindGroup({
       layout: this.compositePipeline.getBindGroupLayout(0),
@@ -1449,7 +2311,7 @@ export class ImageCompositor {
         { binding: 1, resource: args.top.createView() },
         { binding: 2, resource: args.mask.createView() },
         { binding: 3, resource: args.output.createView() },
-        { binding: 4, resource: { buffer: uBuf } },
+        { binding: 4, resource: { buffer: uBuf.buffer } },
         { binding: 5, resource: this.identityLut.createView() },
       ],
     })
@@ -1522,72 +2384,145 @@ export class ImageCompositor {
   }
 
   /**
-   * Ensures all required tiles for offscreen export/transform/merge are resident in GPU m0 pool.
-   * Never called on interactive render frames (which stay strictly non-blocking).
+   * Collects the exact unique tile IDs from visible layers & enabled masks whose
+   * document-space rectangles intersect `docRect`.
    */
-  async ensureTilesResident(scene: CompositorScene, onlyTileIDs?: readonly string[]): Promise<void> {
+  collectTileIDsInRect(scene: CompositorScene, docRect: IntRect): string[] {
+    const visibleLayers = collectVisibleLayersFromNodes(buildLayerTree(scene.layers))
+    const ids = new Set<string>()
+    const inspect = (manifestID: string | undefined, offsetX: number, offsetY: number) => {
+      if (!manifestID) return
+      const m = scene.manifests.get(manifestID)
+      if (!m) {
+        throw new Error(`缺少分块清单：${manifestID}`)
+      }
+      const slotMap = new Map<string, string>()
+      for (const s of m.tiles) slotMap.set(`${s.tx},${s.ty}`, s.tile_id)
+      const coords = tileCoordsInRect(docRect, offsetX, offsetY, m.bounds, m.tile_edge)
+      for (const c of coords) {
+        const tileID = slotMap.get(`${c.tx},${c.ty}`)
+        if (tileID) ids.add(tileID)
+      }
+    }
+    for (const l of visibleLayers) {
+      if (l.kind === 'pixel') inspect(l.manifest_root_id, l.offset_x, l.offset_y)
+      if (l.mask?.enabled) inspect(l.mask.manifest_root_id, l.offset_x, l.offset_y)
+    }
+    return [...ids]
+  }
+
+  /**
+   * Loads and pins ONLY the tile IDs required for the current strip / tile rect.
+   * Caller MUST unpin all returned keys via `unpinTiles(pinnedKeys)` in a finally block!
+   */
+  async ensureTilesResidentPinned(
+    tileIDs: readonly string[],
+    strict = true,
+  ): Promise<string[]> {
     const device = this.gpu.device
     if (!device) throw new Error('WebGPU 设备未就绪')
 
-    const wanted = new Set<string>()
-    if (onlyTileIDs) {
-      for (const id of onlyTileIDs) {
-        if (id && !this.tileTextures.has(`${id}:m0`)) wanted.add(id)
+    const unique = [...new Set(tileIDs.filter(Boolean))]
+    const pinnedKeys: string[] = []
+    const toLoad: string[] = []
+
+    const unpinAll = () => {
+      for (const k of pinnedKeys) {
+        this.tracker.setPinned(k, false)
       }
-    } else {
-      for (const layer of scene.layers) {
-        if (!layer.visible || layer.kind !== 'pixel' || !layer.manifest_root_id) continue
-        const manifest = scene.manifests.get(layer.manifest_root_id)
-        if (!manifest) continue
-        for (const s of manifest.tiles) {
-          if (!this.tileTextures.has(`${s.tile_id}:m0`)) wanted.add(s.tile_id)
+    }
+
+    try {
+      for (const tileID of unique) {
+        const key = `${tileID}:m0`
+        if (this.tileTextures.has(key)) {
+          this.tracker.touch(key)
+          this.tracker.setPinned(key, true)
+          pinnedKeys.push(key)
+        } else {
+          toLoad.push(tileID)
         }
-        if (layer.mask?.enabled && layer.mask.manifest_root_id) {
-          const m = scene.manifests.get(layer.mask.manifest_root_id)
-          if (m) {
-            for (const s of m.tiles) {
-              if (!this.tileTextures.has(`${s.tile_id}:m0`)) wanted.add(s.tile_id)
-            }
+      }
+
+      const remoteMissing: string[] = []
+      for (const tileID of toLoad) {
+        const local = this.localTilePixels.get(tileID)
+        if (local) {
+          const ok = this.uploadTileTexture(tileID, local.pixels, local.width, local.height, local.format, true)
+          if (!ok) {
+            if (strict) throw new Error(`导出所需分块超出显存池预算：${tileID}`)
+          } else {
+            pinnedKeys.push(`${tileID}:m0`)
+          }
+        } else {
+          remoteMissing.push(tileID)
+        }
+      }
+
+      if (remoteMissing.length > 0) {
+        const tickets = await this.resolveTickets(remoteMissing)
+        const epoch = this.gpu.deviceEpoch
+        const concurrency = Math.max(2, this.gpu.effectiveBudget?.workerCount ?? 4)
+        for (let i = 0; i < remoteMissing.length; i += concurrency) {
+          const batch = remoteMissing.slice(i, i + concurrency)
+          await Promise.all(
+            batch.map(async (tileID) => {
+              const url = tickets.get(tileID)
+              if (!url) {
+                if (strict) throw new Error(`无法获取分块读票据：${tileID}`)
+                return
+              }
+              const decoded = await this.pool.fetchAndDecodeTile(url, {
+                priority: 0,
+                // Export/transform reads immutable content-addressed tiles for an explicit frozen
+                // scene snapshot; bind only deviceEpoch so concurrent revision bumps don't abort it.
+                epoch: { deviceEpoch: epoch },
+                cleanCache: { accountID: this.accountID, tileID },
+              })
+              if (this.disposed || !this.gpu.device || this.gpu.deviceEpoch !== epoch) {
+                throw new Error('GPU 设备已变更，导出已中止')
+              }
+              const ok = this.uploadTileTexture(
+                tileID,
+                decoded.pixels,
+                decoded.width,
+                decoded.height,
+                decoded.format,
+                true,
+              )
+              if (!ok) {
+                if (strict) throw new Error(`导出所需分块超出显存池预算：${tileID}`)
+              } else {
+                pinnedKeys.push(`${tileID}:m0`)
+              }
+            }),
+          )
+        }
+      }
+
+      if (strict) {
+        for (const tileID of unique) {
+          if (!this.tileTextures.has(`${tileID}:m0`)) {
+            throw new Error(`导出所需分块未能驻留：${tileID}`)
           }
         }
       }
+      return pinnedKeys
+    } catch (err) {
+      unpinAll()
+      throw err
     }
+  }
 
-    const remoteMissing: string[] = []
-    for (const tileID of wanted) {
-      const local = this.localTilePixels.get(tileID)
-      if (local) {
-        this.uploadTileTexture(tileID, local.pixels, local.width, local.height, local.format)
-      } else {
-        remoteMissing.push(tileID)
-      }
-    }
-    if (remoteMissing.length === 0) return
-
-    const tickets = await this.resolveTickets(remoteMissing)
-    const epoch = this.gpu.deviceEpoch
-    const concurrency = Math.max(2, this.gpu.effectiveBudget?.workerCount ?? 4)
-    for (let i = 0; i < remoteMissing.length; i += concurrency) {
-      const batch = remoteMissing.slice(i, i + concurrency)
-      await Promise.all(
-        batch.map(async (tileID) => {
-          const url = tickets.get(tileID)
-          if (!url) return
-          const decoded = await this.pool.fetchAndDecodeTile(url, {
-            priority: 0,
-            epoch: { deviceEpoch: epoch, revisionEpoch: scene.revisionEpoch },
-            cleanCache: { accountID: this.accountID, tileID },
-          })
-          if (this.disposed || !this.gpu.device || this.gpu.deviceEpoch !== epoch) return
-          this.uploadTileTexture(tileID, decoded.pixels, decoded.width, decoded.height, decoded.format)
-        }),
-      )
+  private unpinTiles(pinnedKeys: readonly string[]): void {
+    for (const key of pinnedKeys) {
+      this.tracker.setPinned(key, false)
     }
   }
 
   /**
    * Commits a free transform on GPU across 512px tile boundaries using resample.wgsl,
-   * producing exact edge-cropped RGBA8 tiles with maxAbsDiff === 0 vs full-image transform.
+   * loading & pinning ONLY the source tiles intersecting each output tile's support rect.
    */
   async commitFreeTransform(
     layer: CompositorLayer,
@@ -1599,12 +2534,6 @@ export class ImageCompositor {
   }> {
     const device = this.gpu.device
     if (!device) throw new Error('WebGPU 设备未就绪')
-    if (this.scene) {
-      await this.ensureTilesResident(
-        this.scene,
-        manifest.tiles.map((t) => t.tile_id),
-      )
-    }
 
     const srcWorld: IntRect = {
       x: layer.offset_x + manifest.bounds.x,
@@ -1612,10 +2541,13 @@ export class ImageCompositor {
       width: manifest.bounds.width,
       height: manifest.bounds.height,
     }
+    const inv = inverseAffineMatrix(transform)
     const dstWorld = transformedBoundingRect(srcWorld, transform)
     const edge = manifest.tile_edge || TILE_EDGE_DEFAULT
     const tilesX = Math.ceil(dstWorld.width / edge)
     const tilesY = Math.ceil(dstWorld.height / edge)
+    const slotMap = new Map<string, string>()
+    for (const s of manifest.tiles) slotMap.set(`${s.tx},${s.ty}`, s.tile_id)
     const outTiles: { tx: number; ty: number; width: number; height: number; pixels: Uint8Array }[] = []
 
     for (let ty = 0; ty < tilesY; ty++) {
@@ -1628,53 +2560,86 @@ export class ImageCompositor {
           width: w,
           height: h,
         }
-        const encoder = device.createCommandEncoder({ label: `transform-tile-${tx}-${ty}` })
-        const tex = this.renderTransformedPatch(
-          device,
-          encoder,
-          manifest,
-          layer.offset_x,
-          layer.offset_y,
-          transform,
-          destTile,
-          w,
-          h,
+        const support = sourceSupportRectForDestTile(destTile, inv, srcWorld)
+        if (!support) continue
+        const coords = tileCoordsInRect(support, layer.offset_x, layer.offset_y, manifest.bounds, manifest.tile_edge)
+        const neededTileIDs = coords
+          .map((c) => slotMap.get(`${c.tx},${c.ty}`))
+          .filter((id): id is string => Boolean(id))
+        if (neededTileIDs.length === 0) continue
+
+        const pinnedKeys = await this.ensureTilesResidentPinned(
+          neededTileIDs,
+          true,
         )
-        if (!tex) continue
-        const rowBytes = align256(w * 4)
-        const readback = device.createBuffer({
-          size: rowBytes * h,
-          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-        })
-        encoder.copyTextureToBuffer(
-          { texture: tex },
-          { buffer: readback, bytesPerRow: rowBytes },
-          [w, h],
-        )
-        device.queue.submit([encoder.finish()])
-        await readback.mapAsync(GPUMapMode.READ)
-        const mapped = new Uint8Array(readback.getMappedRange())
-        const pixels = new Uint8Array(w * h * 4)
-        let nonEmpty = false
-        for (let row = 0; row < h; row++) {
-          const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + w * 4)
-          pixels.set(srcRow, row * w * 4)
-          if (!nonEmpty) {
-            for (let i = 3; i < srcRow.length; i += 4) {
-              if (srcRow[i]! !== 0) {
-                nonEmpty = true
-                break
+        let readbackKey: string | null = null
+        let readbackBuf: GPUBuffer | null = null
+        try {
+          const encoder = device.createCommandEncoder({ label: `transform-tile-${tx}-${ty}` })
+          let tex: TrackedScratchTexture | null = null
+          this.inCommandEncoding = true
+          try {
+            tex = this.renderTransformedPatch(
+              device,
+              encoder,
+              manifest,
+              layer.offset_x,
+              layer.offset_y,
+              transform,
+              destTile,
+              w,
+              h,
+              true,
+            )
+            if (!tex) continue
+            this.pendingDestroyTrackedKeys.push(tex.key)
+            const rowBytes = align256(w * 4)
+            const rb = this.allocateTrackedBuffer(
+              device,
+              `transform-readback-${tx}-${ty}`,
+              rowBytes * h,
+              GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+              true,
+            )
+            readbackKey = rb.key
+            readbackBuf = rb.buffer
+            encoder.copyTextureToBuffer(
+              { texture: tex.texture },
+              { buffer: rb.buffer, bytesPerRow: rowBytes },
+              [w, h],
+            )
+            device.queue.submit([encoder.finish()])
+          } finally {
+            this.inCommandEncoding = false
+            this.flushPendingDestroy()
+          }
+
+          if (!readbackBuf) continue
+          const rowBytes = align256(w * 4)
+          await readbackBuf.mapAsync(GPUMapMode.READ)
+          const mapped = new Uint8Array(readbackBuf.getMappedRange())
+          const pixels = new Uint8Array(w * h * 4)
+          let nonEmpty = false
+          for (let row = 0; row < h; row++) {
+            const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + w * 4)
+            pixels.set(srcRow, row * w * 4)
+            if (!nonEmpty) {
+              for (let i = 3; i < srcRow.length; i += 4) {
+                if (srcRow[i]! !== 0) {
+                  nonEmpty = true
+                  break
+                }
               }
             }
           }
-        }
-        readback.unmap()
-        readback.destroy()
-        tex.destroy()
-        this.flushPendingDestroy()
+          readbackBuf.unmap()
 
-        if (nonEmpty) {
-          outTiles.push({ tx, ty, width: w, height: h, pixels })
+          if (nonEmpty) {
+            outTiles.push({ tx, ty, width: w, height: h, pixels })
+          }
+        } finally {
+          if (readbackKey) this.tracker.release(readbackKey)
+          this.unpinTiles(pinnedKeys)
         }
       }
     }
@@ -1691,9 +2656,11 @@ export class ImageCompositor {
   }
 
   /**
-   * Composites a rectangular region and reads back exact straight-alpha RGBA8 bytes.
-   * Enforces max 4096×64 sub-strip ceiling & 256 B row alignment, and uses GPU bilinear
-   * resampling via resample.wgsl when scaling to a different output resolution.
+   * Composites a rectangular band and reads back exact straight-alpha RGBA8 bytes.
+   * - Strip-scoped tile loading & pinning: only tiles intersecting each sub-strip
+   *   are pinned into the GPU pool, then unpinned immediately after readback so
+   *   large images exceeding the 192 MiB Low-tier pool export cleanly without holes.
+   * - strictTiles=true: any missing/evicted tile throws immediately and aborts export.
    */
   async readbackCompositedBand(
     scene: CompositorScene,
@@ -1704,9 +2671,8 @@ export class ImageCompositor {
   ): Promise<Uint8Array> {
     const device = this.gpu.device
     if (!device) throw new Error('WebGPU 设备未就绪')
-    await this.ensureTilesResident(scene)
 
-    const maxStripW = 4096
+    const maxStripW = this.gpu.effectiveBudget?.tier === 'low' ? 2048 : 4096
     const isOneToOne = outWidth === scene.canvasWidth && outHeight === scene.canvasHeight
     const scaleX = scene.canvasWidth / outWidth
     const scaleY = scene.canvasHeight / outHeight
@@ -1714,109 +2680,185 @@ export class ImageCompositor {
 
     for (let x = 0; x < outWidth; x += maxStripW) {
       const subW = Math.min(maxStripW, outWidth - x)
-      const encoder = device.createCommandEncoder({ label: `export-strip-${x}-${docY}` })
-      let readTex: GPUTexture
+      const srcDocRect: IntRect = isOneToOne || !this.resamplePipeline
+        ? { x, y: docY, width: subW, height: bandHeight }
+        : (() => {
+            const srcX0 = Math.max(0, Math.floor(x * scaleX) - 1)
+            const srcY0 = Math.max(0, Math.floor(docY * scaleY) - 1)
+            const srcX1 = Math.min(scene.canvasWidth, Math.ceil((x + subW) * scaleX) + 1)
+            const srcY1 = Math.min(scene.canvasHeight, Math.ceil((docY + bandHeight) * scaleY) + 1)
+            return {
+              x: srcX0,
+              y: srcY0,
+              width: Math.max(1, srcX1 - srcX0),
+              height: Math.max(1, srcY1 - srcY0),
+            }
+          })()
 
-      if (isOneToOne || !this.resamplePipeline) {
-        const docRect: IntRect = {
-          x,
-          y: docY,
-          width: subW,
-          height: bandHeight,
+      const stripTileIDs = this.collectTileIDsInRect(scene, srcDocRect)
+      const pinnedKeys = await this.ensureTilesResidentPinned(stripTileIDs, true)
+      let readbackKey: string | null = null
+      let readbackBuf: GPUBuffer | null = null
+
+      try {
+        const encoder = device.createCommandEncoder({ label: `export-strip-${x}-${docY}` })
+        const rowBytes = align256(subW * 4)
+        this.inCommandEncoding = true
+        try {
+          let readTex: TrackedScratchTexture
+          if (isOneToOne || !this.resamplePipeline) {
+            readTex = this.compositeRectToTexture(
+              device,
+              encoder,
+              scene,
+              srcDocRect,
+              subW,
+              bandHeight,
+              1,
+              true,
+            )
+            this.pendingDestroyTrackedKeys.push(readTex.key)
+          } else {
+            const pow2 = Math.max(1, 1 << Math.min(3, Math.floor(Math.log2(Math.max(1, Math.min(scaleX, scaleY))))))
+            const compW = Math.min(4096, Math.max(1, Math.ceil(srcDocRect.width / pow2)))
+            const compH = Math.min(4096, Math.max(1, Math.ceil(srcDocRect.height / pow2)))
+            const compTex = this.compositeRectToTexture(
+              device,
+              encoder,
+              scene,
+              srcDocRect,
+              compW,
+              compH,
+              pow2,
+              true,
+            )
+            this.pendingDestroyTrackedKeys.push(compTex.key)
+
+            const outTex = this.allocateTrackedScratchTexture(device, 'export-resample-out', subW, bandHeight, true)
+            this.pendingDestroyTrackedKeys.push(outTex.key)
+
+            const uniformData = new ArrayBuffer(80)
+            const i32 = new Int32Array(uniformData)
+            const f32 = new Float32Array(uniformData)
+            i32[0] = x
+            i32[1] = docY
+            i32[2] = 0
+            i32[3] = 0
+            i32[4] = compW
+            i32[5] = compH
+            i32[6] = 0
+            i32[7] = 0
+            i32[8] = compW
+            i32[9] = compH
+            const effScaleX = (scaleX * compW) / srcDocRect.width
+            const effScaleY = (scaleY * compH) / srcDocRect.height
+            f32[12] = effScaleX
+            f32[13] = 0
+            f32[14] = (-srcDocRect.x * compW) / srcDocRect.width
+            f32[15] = 0
+            f32[16] = effScaleY
+            f32[17] = (-srcDocRect.y * compH) / srcDocRect.height
+
+            const uBuf = this.allocateTrackedBuffer(
+              device,
+              'export-resample-uniform',
+              80,
+              GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+              true,
+            )
+            this.pendingDestroyTrackedKeys.push(uBuf.key)
+            device.queue.writeBuffer(uBuf.buffer, 0, uniformData)
+            const bg = device.createBindGroup({
+              layout: this.resamplePipeline.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: compTex.texture.createView() },
+                { binding: 1, resource: outTex.texture.createView() },
+                { binding: 2, resource: { buffer: uBuf.buffer } },
+              ],
+            })
+            const pass = encoder.beginComputePass()
+            pass.setPipeline(this.resamplePipeline)
+            pass.setBindGroup(0, bg)
+            pass.dispatchWorkgroups(Math.ceil(subW / 8), Math.ceil(bandHeight / 8))
+            pass.end()
+            readTex = outTex
+          }
+
+          const rb = this.allocateTrackedBuffer(
+            device,
+            `export-readback-${x}-${docY}`,
+            rowBytes * bandHeight,
+            GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+            true,
+          )
+          readbackKey = rb.key
+          readbackBuf = rb.buffer
+          encoder.copyTextureToBuffer(
+            { texture: readTex.texture },
+            { buffer: rb.buffer, bytesPerRow: rowBytes },
+            [subW, bandHeight],
+          )
+          device.queue.submit([encoder.finish()])
+        } finally {
+          this.inCommandEncoding = false
+          this.flushPendingDestroy()
         }
-        readTex = this.compositeRectToTexture(device, encoder, scene, docRect, subW, bandHeight, 1)
-      } else {
-        const srcX0 = Math.max(0, Math.floor(x * scaleX) - 1)
-        const srcY0 = Math.max(0, Math.floor(docY * scaleY) - 1)
-        const srcX1 = Math.min(scene.canvasWidth, Math.ceil((x + subW) * scaleX) + 1)
-        const srcY1 = Math.min(scene.canvasHeight, Math.ceil((docY + bandHeight) * scaleY) + 1)
-        const srcW = Math.max(1, srcX1 - srcX0)
-        const srcH = Math.max(1, srcY1 - srcY0)
-        const pow2 = Math.max(1, 1 << Math.min(3, Math.floor(Math.log2(Math.max(1, Math.min(scaleX, scaleY))))))
-        const compW = Math.min(4096, Math.max(1, Math.ceil(srcW / pow2)))
-        const compH = Math.min(4096, Math.max(1, Math.ceil(srcH / pow2)))
-        const compTex = this.compositeRectToTexture(
-          device,
-          encoder,
-          scene,
-          { x: srcX0, y: srcY0, width: srcW, height: srcH },
-          compW,
-          compH,
-          pow2,
-        )
-        if (compTex !== this.transparent1x1) this.pendingDestroyAfterSubmit.push(compTex)
 
-        const outTex = device.createTexture({
-          size: [subW, bandHeight],
-          format: 'rgba8unorm',
-          usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
-        })
-        const uniformData = new ArrayBuffer(80)
-        const i32 = new Int32Array(uniformData)
-        const f32 = new Float32Array(uniformData)
-        i32[0] = x
-        i32[1] = docY
-        i32[2] = 0
-        i32[3] = 0
-        i32[4] = compW
-        i32[5] = compH
-        i32[6] = 0
-        i32[7] = 0
-        i32[8] = compW
-        i32[9] = compH
-        // Map destination pixel center (dx + 0.5, dy + 0.5) -> compTex local coords
-        const effScaleX = (scaleX * compW) / srcW
-        const effScaleY = (scaleY * compH) / srcH
-        f32[12] = effScaleX
-        f32[13] = 0
-        f32[14] = (-srcX0 * compW) / srcW
-        f32[15] = 0
-        f32[16] = effScaleY
-        f32[17] = (-srcY0 * compH) / srcH
-        const uBuf = device.createBuffer({
-          size: 80,
-          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        })
-        device.queue.writeBuffer(uBuf, 0, uniformData)
-        const bg = device.createBindGroup({
-          layout: this.resamplePipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: compTex.createView() },
-            { binding: 1, resource: outTex.createView() },
-            { binding: 2, resource: { buffer: uBuf } },
-          ],
-        })
-        const pass = encoder.beginComputePass()
-        pass.setPipeline(this.resamplePipeline)
-        pass.setBindGroup(0, bg)
-        pass.dispatchWorkgroups(Math.ceil(subW / 8), Math.ceil(bandHeight / 8))
-        pass.end()
-        readTex = outTex
+        await readbackBuf!.mapAsync(GPUMapMode.READ)
+        const mapped = new Uint8Array(readbackBuf!.getMappedRange())
+        for (let row = 0; row < bandHeight; row++) {
+          const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + subW * 4)
+          band.set(srcRow, (row * outWidth + x) * 4)
+        }
+        readbackBuf!.unmap()
+      } finally {
+        if (readbackKey) this.tracker.release(readbackKey)
+        this.unpinTiles(pinnedKeys)
       }
-
-      const rowBytes = align256(subW * 4)
-      const readback = device.createBuffer({
-        size: rowBytes * bandHeight,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      })
-      encoder.copyTextureToBuffer(
-        { texture: readTex },
-        { buffer: readback, bytesPerRow: rowBytes },
-        [subW, bandHeight],
-      )
-      device.queue.submit([encoder.finish()])
-      await readback.mapAsync(GPUMapMode.READ)
-      const mapped = new Uint8Array(readback.getMappedRange())
-      for (let row = 0; row < bandHeight; row++) {
-        const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + subW * 4)
-        band.set(srcRow, (row * outWidth + x) * 4)
-      }
-      readback.unmap()
-      readback.destroy()
-      if (readTex !== this.transparent1x1) readTex.destroy()
-      this.flushPendingDestroy()
     }
     return band
+  }
+
+  /**
+   * Reads back the currently resident viewport composite pyramid texture (for
+   * verifying viewport output === export output === CPU reference with maxAbsDiff === 0).
+   */
+  async readbackViewportPyramidRgba(mip?: number): Promise<{
+    width: number
+    height: number
+    region: IntRect
+    rgba: Uint8Array
+  } | null> {
+    const device = this.gpu.device
+    if (!device) return null
+    const maxMip = this.gpu.effectiveBudget?.maxPyramidMip ?? 3
+    const targetMip = mip ?? selectMipLevel(this.camera.zoom, maxMip)
+    const entry = this.viewportPyramid.get(targetMip)
+    if (!entry) return null
+    const { texture, width, height, region } = entry
+    const rowBytes = align256(width * 4)
+    const rb = this.allocateTrackedBuffer(
+      device,
+      'vp-readback',
+      rowBytes * height,
+      GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      true,
+    )
+    try {
+      const encoder = device.createCommandEncoder({ label: 'vp-readback' })
+      encoder.copyTextureToBuffer({ texture }, { buffer: rb.buffer, bytesPerRow: rowBytes }, [width, height])
+      device.queue.submit([encoder.finish()])
+      await rb.buffer.mapAsync(GPUMapMode.READ)
+      const mapped = new Uint8Array(rb.buffer.getMappedRange())
+      const rgba = new Uint8Array(width * height * 4)
+      for (let row = 0; row < height; row++) {
+        rgba.set(mapped.subarray(row * rowBytes, row * rowBytes + width * 4), row * width * 4)
+      }
+      rb.buffer.unmap()
+      return { width, height, region, rgba }
+    } finally {
+      this.tracker.release(rb.key)
+    }
   }
 
   /** Renders a scaled preview RGBA8 image (max 1600px edge) via the same WGSL compositor. */
@@ -1838,21 +2880,32 @@ export class ImageCompositor {
 
   resetFrameStats(): void {
     this.frameSamples.length = 0
+    this.hdConvergenceSamples.length = 0
+    this.hdConvergenceMs = null
   }
 
-  getTelemetry(): CompositorTelemetry {
+  getTelemetry(explicitActiveMip?: number): CompositorTelemetry {
     const maxMip = this.gpu.effectiveBudget?.maxPyramidMip ?? 3
     return {
       previewMode: this.previewMode,
-      activeMip: selectMipLevel(this.camera.zoom, maxMip),
+      activeMip: explicitActiveMip ?? selectMipLevel(this.camera.zoom, maxMip),
       lastFrameMs: this.lastFrameMs,
       p95FrameMs: computeP95(this.frameSamples),
       coldFirstVisibleMs: this.coldFirstVisibleMs,
       hdConvergenceMs: this.hdConvergenceMs,
+      hdConvergenceP95Ms: computeP95(this.hdConvergenceSamples),
+      hdConvergenceSamples: [...this.hdConvergenceSamples],
       poolBytes: this.tracker.totalBytes,
+      peakPoolBytes: this.tracker.peakBytes,
       poolLimitBytes: this.tracker.limitBytes,
+      poolBreakdown: this.tracker.breakdown(),
       residentTiles: this.tileTextures.size,
+      tilesUploadedCount: this.tilesUploadedCount,
       inFlightTiles: this.inFlightTiles.size,
+      inFlightVisibleTiles: this.inFlightVisibleTiles.size,
+      belowCacheHits: this.belowCacheHits,
+      belowCacheMisses: this.belowCacheMisses,
+      partialScissorUpdates: this.partialScissorUpdates,
       deviceEpoch: this.gpu.deviceEpoch,
       revisionEpoch: this.scene?.revisionEpoch ?? 0,
       tier: this.gpu.effectiveBudget?.tier ?? 'standard',
@@ -1864,7 +2917,10 @@ export class ImageCompositor {
     return fnv1aHex(
       layersBelow
         .filter((l) => l.visible)
-        .map((l) => `${l.id}:${l.blend_mode}:${l.opacity}:${l.fill_opacity}:${l.offset_x},${l.offset_y}:${l.manifest_root_id ?? ''}`)
+        .map(
+          (l) =>
+            `${l.id}:${l.kind}:${l.blend_mode}:${l.opacity}:${l.fill_opacity}:${l.offset_x},${l.offset_y}:${l.pixel_bounds.x},${l.pixel_bounds.y},${l.pixel_bounds.width},${l.pixel_bounds.height}:${l.manifest_root_id ?? ''}:${l.mask?.enabled ? `${l.mask.manifest_root_id ?? ''}:${l.mask.density}:${l.mask.default_fill}` : ''}`,
+        )
         .join('|'),
     )
   }
@@ -1875,6 +2931,10 @@ export class ImageCompositor {
     if (this.rafID !== null) {
       cancelAnimationFrame(this.rafID)
       this.rafID = null
+    }
+    if (this.settleTimer !== null) {
+      clearTimeout(this.settleTimer)
+      this.settleTimer = null
     }
     this.unsubDevice?.()
     this.unsubDevice = null

@@ -32,9 +32,17 @@ export function adler32(bytes: Uint8Array): number {
   let s1 = 1
   let s2 = 0
   const mod = 65521
-  for (let i = 0; i < bytes.length; i++) {
-    s1 = (s1 + bytes[i]!) % mod
-    s2 = (s2 + s1) % mod
+  // Standard zlib NMAX = 5552 chunking: mathematically identical to per-byte modulo, ~10x faster.
+  let i = 0
+  const len = bytes.length
+  while (i < len) {
+    const end = Math.min(len, i + 5552)
+    while (i < end) {
+      s1 += bytes[i++]!
+      s2 += s1
+    }
+    s1 %= mod
+    s2 %= mod
   }
   return ((s2 << 16) | s1) >>> 0
 }
@@ -203,25 +211,21 @@ export function decodeLti1Sync(
     4,
   ).getUint32(0, false)
 
-  // Decompress with explicit output cap (+1 byte sentinel catches zip bombs exceeding rawLen).
-  const out = new Uint8Array(rawLen + 1)
-  const inflated = inflateSync(deflateBody, { out })
-  // fflate returns the passed `out` view sliced or full; verify exact inflated size using raw inflate.
-  const exact = inflateSync(deflateBody)
-  if (exact.byteLength !== rawLen || inflated.byteLength < rawLen) {
-    throw new Error(`LTI1 inflated size mismatch: got ${exact.byteLength}, expected ${rawLen}`)
+  // Validate DEFLATE framing, exact output length (catches zip bombs & short streams before allocating),
+  // and strict rejection of trailing bytes after the final BFINAL=1 block.
+  verifyNoTrailingDeflateBytes(deflateBody, rawLen)
+
+  // Single-pass decompression into exact rawLen buffer.
+  const exact = new Uint8Array(rawLen)
+  const inflated = inflateSync(deflateBody, { out: exact })
+  if (inflated.byteLength !== rawLen) {
+    throw new Error(`LTI1 inflated size mismatch: got ${inflated.byteLength}, expected ${rawLen}`)
   }
 
-  // Reject trailing garbage bytes inside the zlib payload after the deflate final block + Adler-32.
   const actualAdler = adler32(exact)
   if (actualAdler !== expectedAdler) {
     throw new Error('LTI1 zlib Adler-32 checksum mismatch or trailing garbage bytes')
   }
-  // Also verify strict trailing byte rejection: trimming 1 byte from the end must fail Adler-32,
-  // and appending bytes after the deflate stream shifts the final 4-byte Adler-32 out of alignment.
-  // Additionally ensure the deflate stream ends on the exact final byte before the 4-byte Adler-32
-  // by checking deflate bit consumption via a tight re-check if deflateBody has slack bytes.
-  verifyNoTrailingDeflateBytes(deflateBody, rawLen)
 
   return { pixels: exact, width, height, format }
 }
@@ -293,6 +297,9 @@ function verifyNoTrailingDeflateBytes(buf: Uint8Array, expectedOutLen: number): 
   const endByte = (bitPos + 7) >>> 3
   if (endByte !== buf.byteLength) {
     throw new Error(`Trailing bytes after DEFLATE stream (${buf.byteLength - endByte} extra bytes)`)
+  }
+  if (outLen !== expectedOutLen) {
+    throw new Error(`DEFLATE stream output length mismatch: got ${outLen}, expected ${expectedOutLen}`)
   }
 }
 

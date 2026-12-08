@@ -14,7 +14,9 @@ import {
   type ImageSessionTransport,
   type SessionClock,
 } from './state/session.ts'
-import type { TileWorkerPool } from './workers/pool.ts'
+import { TileWorkerPool } from './workers/pool.ts'
+
+const activePools = new Map<string, TileWorkerPool>()
 
 const browserClock: SessionClock = {
   now: () => Date.now(),
@@ -39,31 +41,49 @@ function browserTransport(account: string): ImageSessionTransport {
   }
 }
 
+/**
+ * Returns the cached ImageSession AND its paired TileWorkerPool so that React
+ * StrictMode unmount+remount shares the live pool during detach grace & OPFS flush,
+ * and disposes the pool strictly when the session itself disposes.
+ */
 export function openImageDocument(
   documentID: string,
-  pool?: TileWorkerPool,
-): ImageSession {
+  initialWorkers = 4,
+): { session: ImageSession; pool: TileWorkerPool } {
   const account = currentAccount() ?? ''
-  return sessionForImage(documentID, () => {
-    const session = new ImageSession({
+  let pool = activePools.get(documentID)
+  const session = sessionForImage(documentID, () => {
+    const ownedPool = new TileWorkerPool(initialWorkers)
+    activePools.set(documentID, ownedPool)
+    pool = ownedPool
+    const created = new ImageSession({
       documentID,
       accountID: account,
       transport: browserTransport(account),
       clock: browserClock,
-      opfs: pool
-        ? {
-            putDirty: (key, wire) => pool.putOpfsDirty(key, wire),
-            deleteOperation: (acc, doc, tab, op) => pool.deleteOpfsOperation(acc, doc, tab, op),
-            listDirty: (acc, doc, tab) => pool.listOpfsDirty(acc, doc, tab),
-          }
-        : undefined,
+      opfs: {
+        putDirty: (key, wire) => ownedPool.putOpfsDirty(key, wire),
+        putOpMeta: (acc, doc, tab, op, meta) => ownedPool.putOpfsOpMeta(acc, doc, tab, op, meta),
+        deleteOperation: (acc, doc, tab, op) => ownedPool.deleteOpfsOperation(acc, doc, tab, op),
+        listDirty: (acc, doc, tab) => ownedPool.listOpfsDirty(acc, doc, tab),
+      },
     })
-    session.onDispose.push(
+    created.onDispose.push(
       onCanvasInvalidate(() => {
-        session.invalidate()
+        created.invalidate()
       }),
+      () => {
+        if (activePools.get(documentID) === ownedPool) {
+          activePools.delete(documentID)
+        }
+        ownedPool.dispose()
+      },
     )
-    void session.start()
-    return session
+    void created.start()
+    return created
   })
+  if (!pool) {
+    pool = activePools.get(documentID)!
+  }
+  return { session, pool }
 }

@@ -213,8 +213,9 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
   let blended = blendRgb(b.rgb, s.rgb, p.mode, fillFactor);
   let outAlpha = a + b.a * (1.0 - a);
   if (outAlpha <= 0.000001) {
-    // Preserve bottom straight RGB when both source and bottom are transparent.
-    textureStore(outTex, xy, vec4f(b.rgb, 0.0));
+    // Preserve bottom straight RGB when bottom carries hidden RGB, else preserve source straight RGB.
+    let keepRgb = select(s.rgb, b.rgb, any(b.rgb > vec3f(0.0)));
+    textureStore(outTex, xy, vec4f(keepRgb, 0.0));
     return;
   }
   let rgb = (a * (1.0 - b.a) * s.rgb + a * b.a * blended + (1.0 - a) * b.a * b.rgb) / outAlpha;

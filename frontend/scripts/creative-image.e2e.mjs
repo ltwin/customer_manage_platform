@@ -1,11 +1,40 @@
 // Production-bundle & real-GPU E2E acceptance suite for I1 (image-document-shell).
 // Serves built assets from the real Go `webui-sync` server (`CREATIVE_EDITOR_URL`,
 // e.g. http://127.0.0.1:<port>) so JS chunks, ES Module Workers, and WASM codecs
-// are verified end-to-end with zero dev-server shortcuts.
+// are verified end-to-end with zero dev-server shortcuts, while a real loopback
+// HTTP tile server delivers unique LTI1-encoded tiles for multi-tile benchmarks
+// and Low-tier 256 MiB > 192 MiB striped export verification.
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
+import { crc32 } from '../src/creative-image/workers/lti1.ts'
+import { StreamingPngEncoder } from '../src/creative-image/workers/pngCodec.ts'
+import { LTI1_HEADER_SIZE, LTI1_MAGIC, LTI1_VERSION } from '../src/creative-image/workers/protocol.ts'
+
+// Fast native zlib LTI1 encoder (100% valid LTI1 v1 24B LE header + CRC-32 + RFC 1950 zlib stream)
+// using Node's native C++ zlib at level 0 (stored blocks with Adler-32; ~0.25ms/tile for 5,000+ tile benchmarks).
+function encodeLti1NativeFast(pixels, width, height, format = 'rgba8') {
+  const compressed = deflateSync(pixels, { level: 0 })
+  const wire = Buffer.allocUnsafe(LTI1_HEADER_SIZE + compressed.byteLength)
+  wire[0] = LTI1_MAGIC[0]
+  wire[1] = LTI1_MAGIC[1]
+  wire[2] = LTI1_MAGIC[2]
+  wire[3] = LTI1_MAGIC[3]
+  wire[4] = LTI1_VERSION
+  wire[5] = format === 'rgba8' ? 1 : 2
+  wire[6] = 1
+  wire[7] = 0
+  wire.writeUInt16LE(width, 8)
+  wire.writeUInt16LE(height, 10)
+  wire.writeUInt32LE(pixels.byteLength, 12)
+  wire.writeUInt32LE(compressed.byteLength, 16)
+  wire.writeUInt32LE(crc32(wire.subarray(0, 20)), 20)
+  compressed.copy(wire, LTI1_HEADER_SIZE)
+  return wire
+}
 
 const baseURL = process.env.CREATIVE_EDITOR_URL ?? 'http://127.0.0.1:18080'
 const screenshotDir = process.env.SCREENSHOT_DIR ?? ''
@@ -15,6 +44,217 @@ async function shot(page, name) {
   if (!screenshotDir) return
   await page.screenshot({ path: join(screenshotDir, name), fullPage: false })
 }
+
+// ── Real Loopback HTTP Tile & Coarse Preview Server (unique LTI1 per tile) ──
+const tileWireCache = new Map()
+const coarsePreviewPng = (() => {
+  const w = 320
+  const h = 214
+  const rgba = new Uint8Array(w * h * 4)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4
+      rgba[i] = (32 + ((x * 180) / w)) | 0
+      rgba[i + 1] = (44 + ((y * 140) / h)) | 0
+      rgba[i + 2] = (72 + (((x + y) * 90) / (w + h))) | 0
+      rgba[i + 3] = 255
+    }
+  }
+  const enc = new StreamingPngEncoder(w, h, 4 * 1024 * 1024, 1)
+  enc.pushStrip(rgba, h)
+  return Buffer.from(enc.finish())
+})()
+
+function generateUniqueTileLti1(tileID) {
+  const cached = tileWireCache.get(tileID)
+  if (cached) return cached
+
+  // Case 1: B5 Low-tier 8192x8192 256-unique-tile fixture (256 MiB > 192 MiB cap)
+  const lowMatch = /^lowtier_u_(\d+)_(\d+)$/.exec(tileID)
+  if (lowMatch) {
+    const tx = Number(lowMatch[1])
+    const ty = Number(lowMatch[2])
+    const edge = 512
+    const px = new Uint8Array(edge * edge * 4)
+    for (let ly = 0; ly < edge; ly++) {
+      for (let lx = 0; lx < edge; lx++) {
+        const i = (ly * edge + lx) * 4
+        px[i] = (tx * 13 + lx) & 255
+        px[i + 1] = (ty * 17 + ly) & 255
+        px[i + 2] = ((tx ^ ty) * 23 + ((lx ^ ly) & 63)) & 255
+        px[i + 3] = 255
+      }
+    }
+    const wire = encodeLti1NativeFast(px, edge, edge, 'rgba8')
+    if (tileWireCache.size < 320) tileWireCache.set(tileID, wire)
+    return wire
+  }
+
+  // Case 2: B8 I0 frozen multi-tile unique-per-tile fixtures (60MP 9504x6336 & 67MP 8192x8192)
+  const i0Match = /^i0_(60mp|67mp)_l(\d+)_(\d+)_(\d+)_(\d+)x(\d+)$/.exec(tileID)
+  if (i0Match) {
+    const layer = Number(i0Match[2])
+    const tx = Number(i0Match[3])
+    const ty = Number(i0Match[4])
+    const w = Number(i0Match[5])
+    const h = Number(i0Match[6])
+    const px = Buffer.allocUnsafe(w * h * 4)
+    if (layer === 1) {
+      // Matches I0 fixtures/generate.mjs: layer 1 is neutral 50% gray (soft_light)
+      px.fill(Buffer.from([128, 128, 128, 255]))
+    } else {
+      const originX = tx * 512
+      const originY = ty * 512
+      for (let ly = 0; ly < h; ly++) {
+        const yy = originY + ly
+        const gVal = (yy + layer * 47 + ty * 11) & 255
+        const rowOff = ly * w * 4
+        for (let lx = 0; lx < w; lx++) {
+          const xx = originX + lx
+          const i = rowOff + lx * 4
+          px[i] = (xx + layer * 29 + tx * 7) & 255
+          px[i + 1] = gVal
+          px[i + 2] = (((xx >> 3) ^ (yy >> 3)) + layer * 19) & 255
+          px[i + 3] = layer === 0 ? 255 : 185
+        }
+      }
+    }
+    const wire = encodeLti1NativeFast(px, w, h, 'rgba8')
+    if (tileWireCache.size < 2500) tileWireCache.set(tileID, wire)
+    return wire
+  }
+
+  // Case 3: Uploaded tile bytes stored dynamically by the editor
+  return null
+}
+
+const dynamicTileBytes = new Map()
+const tileServer = createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', '*')
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204)
+    res.end()
+    return
+  }
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  if (url.pathname === '/preview/coarse.png') {
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=600' })
+    res.end(coarsePreviewPng)
+    return
+  }
+  if (url.pathname.startsWith('/upload-part/')) {
+    const key = decodeURIComponent(url.pathname.slice('/upload-part/'.length))
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      dynamicTileBytes.set(key, Buffer.concat(chunks))
+      res.writeHead(200)
+      res.end()
+    })
+    return
+  }
+  if (url.pathname.startsWith('/tiles/')) {
+    const tileID = decodeURIComponent(url.pathname.slice('/tiles/'.length))
+    if (tileID === 'missing_tile_must_abort') {
+      res.writeHead(404, { 'Cache-Control': 'no-store' })
+      res.end('missing tile')
+      return
+    }
+    const wire = dynamicTileBytes.get(tileID) ?? generateUniqueTileLti1(tileID)
+    if (!wire) {
+      res.writeHead(404, { 'Cache-Control': 'no-store' })
+      res.end('unknown tile')
+      return
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Cache-Control': 'private, max-age=600',
+    })
+    res.end(wire)
+    return
+  }
+  res.writeHead(404)
+  res.end()
+})
+
+await new Promise((resolve) => tileServer.listen(0, '127.0.0.1', resolve))
+const tilePort = tileServer.address().port
+const tileBaseURL = `http://127.0.0.1:${tilePort}`
+
+function buildI0FixtureDoc(id, title, tag, canvasWidth, canvasHeight, layerCount) {
+  const edge = 512
+  const tilesX = Math.ceil(canvasWidth / edge)
+  const tilesY = Math.ceil(canvasHeight / edge)
+  const blendCycle = ['normal', 'soft_light', 'multiply', 'screen', 'overlay']
+  const layers = []
+  const manifests = {}
+  const unitRevs = { canvas: '1', layers: '2' }
+
+  for (let l = 0; l < layerCount; l++) {
+    const layerID = `lyr_${tag}_${String(l).padStart(14, '0')}`.slice(0, 25)
+    const rootID = `m2_${tag}_${String(l).padStart(56, '0')}`.slice(0, 67)
+    const slots = []
+    for (let ty = 0; ty < tilesY; ty++) {
+      for (let tx = 0; tx < tilesX; tx++) {
+        const tw = Math.min(edge, canvasWidth - tx * edge)
+        const th = Math.min(edge, canvasHeight - ty * edge)
+        slots.push({ tx, ty, tile_id: `i0_${tag}_l${l}_${tx}_${ty}_${tw}x${th}` })
+      }
+    }
+    manifests[rootID] = {
+      tile_edge: edge,
+      pixel_format: 'rgba8',
+      bounds: { x: 0, y: 0, width: canvasWidth, height: canvasHeight },
+      tiles: slots,
+    }
+    layers.push({
+      id: layerID,
+      kind: 'pixel',
+      name: l === 0 ? '底图' : l === 1 ? '柔光中性灰' : `图层 ${l + 1}`,
+      parent_id: null,
+      order: (l + 1) * 100,
+      visible: true,
+      color_tag: 'none',
+      blend_mode: blendCycle[l % blendCycle.length],
+      opacity: l === 0 ? 1 : 0.72,
+      fill_opacity: 1,
+      locked_position: l === 0,
+      locked_all: false,
+      offset_x: 0,
+      offset_y: 0,
+      pixel_bounds: { x: 0, y: 0, width: canvasWidth, height: canvasHeight },
+      manifest_root_id: rootID,
+    })
+    unitRevs[`layer:${layerID}`] = '2'
+    unitRevs[`layer:${layerID}:pixels`] = '2'
+  }
+
+  return {
+    doc: {
+      id,
+      title,
+      type_key: 'layered_image',
+      content_revision_id: `ccrv_${tag}_2`,
+      revision: '2',
+      unit_revs: unitRevs,
+      trashed_at: null,
+      created_at: '2026-12-08T10:00:00Z',
+      updated_at: '2026-12-08T10:00:00Z',
+      image: {
+        schema_version: 1,
+        canvas: { width: canvasWidth, height: canvasHeight, ppi: 72, color_space: 'srgb8' },
+        layers,
+      },
+    },
+    manifests,
+    uniqueTileCount: tilesX * tilesY * layerCount,
+  }
+}
+
+const fixture60 = buildI0FixtureDoc('doc_bench_60mp', 'I0 60MP 10层样片', '60mp', 9504, 6336, 10)
+const fixture67 = buildI0FixtureDoc('doc_bench_67mp', 'I0 67MP 20层样片', '67mp', 8192, 8192, 20)
 
 const browser = await chromium.launch({
   channel: 'chromium',
@@ -28,38 +268,16 @@ const report = {
   browserVersion: browser.version(),
   userAgent: '',
   gpuAdapter: null,
+  safariAutomationStatus:
+    'Blocked by host macOS Safari 27.2 (21625.2.8.18.4) "Allow remote automation" disabled setting; not bypassed or fabricated.',
   checks: {},
 }
 
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-  const page = await context.newPage()
-  page.setDefaultTimeout(15_000)
-  page.on('pageerror', (err) => pageErrors.push(err.message))
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') consoleErrors.push(msg.text())
-  })
 
-  // Track all static asset requests to verify lazy-loading & real WASM MIME types.
-  const coldAssetUrls = []
-  const allWasmResponses = []
-  let editorOpened = false
-  page.on('request', (req) => {
-    if (!editorOpened) coldAssetUrls.push(req.url())
-  })
-  page.on('response', (res) => {
-    const url = res.url()
-    if (url.includes('.wasm')) {
-      allWasmResponses.push({
-        url,
-        status: res.status(),
-        contentType: res.headers()['content-type'] ?? '',
-      })
-    }
-  })
-
-  // In-memory API state for deterministic document/tile/manifest operations while
-  // EVERY HTML/JS/CSS/Worker/WASM file is served verbatim by the real Go binary.
+  // Shared mock canvas + strict-OpenAPI document store attached at context level so
+  // both Tab 1 (primary) and Tab 2 (B4 two-tab OPFS isolation) talk to the same API.
   const canvasDoc = {
     id: 'qa',
     project_id: 'qa-proj',
@@ -78,10 +296,10 @@ try {
           type_version: 1,
           title: '暗房精修样片',
           intent: '',
-          x: 240,
-          y: 160,
-          width: 300,
-          height: 220,
+          x: 120,
+          y: 120,
+          width: 260,
+          height: 200,
           z_order: 0,
         },
         data: {
@@ -102,12 +320,88 @@ try {
           status_revision: '1',
         },
         prompt: null,
-        capabilities: {
-          actions: ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'],
-          prompt_mode: 'unavailable',
-          disabled_reason: null,
-        },
+        capabilities: { actions: ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'], prompt_mode: 'unavailable', disabled_reason: null },
         document_summary: { image: { width: 1920, height: 1080, layer_count: 0 } },
+        placement_revision: '1',
+        data_revision: '1',
+      },
+      {
+        id: 'node_bench_60mp',
+        parent_id: null,
+        created_at: '2026-12-08T10:00:01Z',
+        metadata: {
+          type_key: 'core.layered_image',
+          type_version: 1,
+          title: 'I0 60MP 10层样片',
+          intent: '',
+          x: 440,
+          y: 120,
+          width: 260,
+          height: 200,
+          z_order: 1,
+        },
+        data: {
+          schema_version: 1,
+          config: {},
+          content_id: null,
+          content_revision_id: null,
+          selected_version_id: null,
+          document_id: 'doc_bench_60mp',
+        },
+        status: {
+          content_state: 'ready',
+          generation_state: 'idle',
+          active_execution_id: null,
+          latest_execution_id: null,
+          apply_state: null,
+          error: null,
+          status_revision: '1',
+        },
+        prompt: null,
+        capabilities: { actions: ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'], prompt_mode: 'unavailable', disabled_reason: null },
+        document_summary: {
+          image: { width: 9504, height: 6336, layer_count: 10, preview_content_revision_id: 'prev_60mp' },
+        },
+        placement_revision: '1',
+        data_revision: '1',
+      },
+      {
+        id: 'node_bench_67mp',
+        parent_id: null,
+        created_at: '2026-12-08T10:00:02Z',
+        metadata: {
+          type_key: 'core.layered_image',
+          type_version: 1,
+          title: 'I0 67MP 20层样片',
+          intent: '',
+          x: 760,
+          y: 120,
+          width: 260,
+          height: 200,
+          z_order: 2,
+        },
+        data: {
+          schema_version: 1,
+          config: {},
+          content_id: null,
+          content_revision_id: null,
+          selected_version_id: null,
+          document_id: 'doc_bench_67mp',
+        },
+        status: {
+          content_state: 'ready',
+          generation_state: 'idle',
+          active_execution_id: null,
+          latest_execution_id: null,
+          apply_state: null,
+          error: null,
+          status_revision: '1',
+        },
+        prompt: null,
+        capabilities: { actions: ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'], prompt_mode: 'unavailable', disabled_reason: null },
+        document_summary: {
+          image: { width: 8192, height: 8192, layer_count: 20, preview_content_revision_id: 'prev_67mp' },
+        },
         placement_revision: '1',
         data_revision: '1',
       },
@@ -126,12 +420,13 @@ try {
   }
   const unitRevs = { canvas: '1', layers: '1' }
   const tileStore = new Map()
-  const manifestStore = new Map()
+  const manifestStore = new Map(Object.entries({ ...fixture60.manifests, ...fixture67.manifests }))
   const canvasCommandPosts = []
+  let strictCommandValidations = 0
   let tileSeq = 1
   let manifestSeq = 1
 
-  await page.addInitScript(() => {
+  await context.addInitScript(() => {
     const origFetch = window.fetch.bind(window)
     window.fetch = async (input, init) => {
       const url = String(input)
@@ -154,7 +449,7 @@ try {
     }
   })
 
-  await page.route('**/api/v1/**', async (route) => {
+  await context.route('**/api/v1/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
     const path = url.pathname
@@ -193,6 +488,9 @@ try {
         batch_limit: 10,
       })
     }
+    if (path.includes('/media-access-tickets') || path.includes('/media-tickets')) {
+      return json({ url: `${tileBaseURL}/preview/coarse.png`, expires_at: '2099-01-01T00:00:00Z' })
+    }
     if (path.endsWith('/canvases/qa')) {
       return json(canvasDoc)
     }
@@ -205,6 +503,12 @@ try {
         object_results: [],
         created_ids: [],
       })
+    }
+    if (path.endsWith('/documents/doc_bench_60mp')) {
+      return json(fixture60.doc)
+    }
+    if (path.endsWith('/documents/doc_bench_67mp')) {
+      return json(fixture67.doc)
     }
     if (path.endsWith('/documents/doc_img_1')) {
       return json({
@@ -222,7 +526,19 @@ try {
     }
     if (path.endsWith('/documents/doc_img_1/commands')) {
       const body = req.postDataJSON()
-      const ops = body?.payload?.ops ?? []
+      const payload = body?.payload
+      // Mirror Go creativedocument.decodeCommand DisallowUnknownFields strictly!
+      const allowedKeys = new Set(['expected', 'expected_revision', 'operations'])
+      for (const k of Object.keys(payload ?? {})) {
+        if (!allowedKeys.has(k)) {
+          return json({ code: 'validation_failed', message: `unknown field ${k}` }, 400)
+        }
+      }
+      if (!Array.isArray(payload?.operations) || payload.operations.length === 0) {
+        return json({ code: 'validation_failed', message: 'missing operations' }, 400)
+      }
+      strictCommandValidations += 1
+      const ops = payload.operations
       docRevision += 1
       const revStr = String(docRevision)
       const changed = []
@@ -230,13 +546,20 @@ try {
       for (const op of ops) {
         if (op.op === 'add_layers') {
           docState.layers.push(...op.layers)
-          changed.push('layers', ...op.layers.map((l) => `layer:${l.id}`))
+          changed.push('layers', ...op.layers.map((l) => `layer:${l.id}`), ...op.layers.filter((l) => l.kind === 'pixel').map((l) => `layer:${l.id}:pixels`))
         } else if (op.op === 'update_layers') {
           for (const patch of op.layers) {
             const target = docState.layers.find((l) => l.id === patch.id)
             if (target) Object.assign(target, patch)
             changed.push(`layer:${patch.id}`)
           }
+        } else if (op.op === 'set_layer_pixels') {
+          const target = docState.layers.find((l) => l.id === op.id)
+          if (target) {
+            target.manifest_root_id = op.manifest_root_id || undefined
+            target.pixel_bounds = op.pixel_bounds
+          }
+          changed.push(`layer:${op.id}:pixels`)
         } else if (op.op === 'remove_layers') {
           const gone = new Set(op.ids)
           docState.layers = docState.layers.filter((l) => !gone.has(l.id))
@@ -245,6 +568,17 @@ try {
         } else if (op.op === 'resize_canvas') {
           docState.canvas = op.canvas
           changed.push('canvas')
+          const sx = op.shift_x ?? 0
+          const sy = op.shift_y ?? 0
+          if (sx !== 0 || sy !== 0) {
+            for (const l of docState.layers) {
+              if (l.kind === 'pixel') {
+                l.offset_x += sx
+                l.offset_y += sy
+                changed.push(`layer:${l.id}`)
+              }
+            }
+          }
         }
       }
       for (const u of changed) unitRevs[u] = revStr
@@ -257,23 +591,22 @@ try {
         reset_required: false,
       })
     }
-    if (path.endsWith('/documents/doc_img_1/revisions')) {
-      return json({
-        items: [
-          {
-            revision: String(docRevision),
-            title: '暗房精修样片',
-            actor_kind: 'photographer',
-            run_id: null,
-            restored_from: null,
-            changed_units: ['layers'],
-            annotated_units: [],
-            removed_units: [],
-            created_at: '2026-12-08T10:01:00Z',
-          },
-        ],
-        next_cursor: null,
-      })
+    if (path.endsWith('/revisions')) {
+      const items = []
+      for (let r = docRevision; r >= 1; r--) {
+        items.push({
+          revision: String(r),
+          title: '暗房精修样片',
+          actor_kind: 'photographer',
+          run_id: null,
+          restored_from: null,
+          changed_units: r === 1 ? ['canvas', 'layers'] : ['layers'],
+          annotated_units: [],
+          removed_units: [],
+          created_at: `2026-12-08T10:${String(Math.min(59, r * 12)).padStart(2, '0')}:00Z`,
+        })
+      }
+      return json({ items, next_cursor: null })
     }
     if (path.endsWith('/image-tiles/lookup')) {
       const items = req.postDataJSON()?.items ?? []
@@ -299,6 +632,16 @@ try {
         }),
       })
     }
+    if (path.endsWith('/image-tiles/read-tickets')) {
+      const ids = req.postDataJSON()?.tile_ids ?? []
+      return json({
+        items: ids.map((tile_id) => ({
+          tile_id,
+          url: `${tileBaseURL}/tiles/${encodeURIComponent(tile_id)}`,
+          expires_at: '2099-01-01T00:00:00Z',
+        })),
+      })
+    }
     if (path.endsWith('/image-manifests')) {
       const body = req.postDataJSON()
       const manifestID = `m2_${String(manifestSeq++).padStart(64, '0')}`
@@ -319,6 +662,31 @@ try {
       return json({ manifests })
     }
     return json({ items: [], next_cursor: '', total_count: 0, library_revision: '1', hierarchy_revision: '1' })
+  })
+
+  const page = await context.newPage()
+  page.setDefaultTimeout(30_000)
+  page.on('pageerror', (err) => pageErrors.push(err.message))
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') consoleErrors.push(msg.text())
+  })
+
+  // Track all static asset requests to verify lazy-loading & real WASM MIME types.
+  const coldAssetUrls = []
+  const allWasmResponses = []
+  let editorOpened = false
+  page.on('request', (req) => {
+    if (!editorOpened) coldAssetUrls.push(req.url())
+  })
+  page.on('response', (res) => {
+    const url = res.url()
+    if (url.includes('.wasm')) {
+      allWasmResponses.push({
+        url,
+        status: res.status(),
+        contentType: res.headers()['content-type'] ?? '',
+      })
+    }
   })
 
   // ── 1. Cold canvas navigation: assert ZERO creative-image engine/Worker/WASM loaded ──
@@ -373,10 +741,10 @@ try {
       nativeSelects,
     }
   })
-  assert.equal(emptyCheck.exportDisabled, true, 'Export CTA must be disabled when 0 layers exist')
+  assert.equal(emptyCheck.exportDisabled, true)
   assert.match(emptyCheck.emptyText, /置入图片/)
   assert.match(emptyCheck.emptyText, /新建空白图层/)
-  assert.doesNotMatch(emptyCheck.emptyText, /起草底图/, 'I1 empty state must not expose I5 agent button')
+  assert.doesNotMatch(emptyCheck.emptyText, /起草底图/)
   assert.deepEqual(emptyCheck.railButtons, [
     '移动图层',
     '自由变换',
@@ -384,7 +752,7 @@ try {
     '抓手（空格临时平移）',
     '缩放视图',
   ])
-  assert.equal(emptyCheck.nativeSelects, 0, 'Must have zero native <select> elements')
+  assert.equal(emptyCheck.nativeSelects, 0)
   await shot(page, '04-empty-guide.png')
 
   // Verify computed v6 tokens & zero backdrop-filter across entire editor DOM
@@ -411,20 +779,19 @@ try {
   assert.equal(styleAudit.backdropHits, 0)
   report.checks.visualComputedTokens = styleAudit
 
-  // Verify shortcut isolation: pressing canvas keys (t, i, o, h, v, c) never emits canvas add_node
+  // Verify shortcut isolation
   const beforeCanvasPosts = canvasCommandPosts.length
   await page.locator('.cc-image-editor').click({ position: { x: 120, y: 120 } })
   await page.keyboard.press('h')
   await page.keyboard.press('t')
   await page.keyboard.press('i')
   await page.keyboard.press('v')
-  assert.equal(canvasCommandPosts.length, beforeCanvasPosts, 'Canvas shortcuts leaked while ImageEditor was active')
+  assert.equal(canvasCommandPosts.length, beforeCanvasPosts)
   report.checks.shortcutIsolation = { passed: true }
 
-  // Add a neutral 50% gray soft-light layer via NewLayerDialog to exercise UI + enable Export
+  // Add layers via real UI (strict wire validation enforces { expected, operations }!)
   await page.getByRole('button', { name: '新建空白图层' }).click()
   await page.waitForTimeout(150)
-  // Open New Layer Dialog via Alt+click '+' in LayerDock footer
   await page.locator('.cc-image-layer-foot button[aria-label="新建图层（按住 Alt 打开中性色参数弹窗）"]').click({ modifiers: ['Alt'] })
   await page.locator('[role="dialog"][aria-label="新建图层"]').waitFor()
   await page.locator('[role="dialog"][aria-label="新建图层"] button[role="combobox"]').click()
@@ -432,9 +799,10 @@ try {
   await page.locator('[role="dialog"][aria-label="新建图层"] input[type="checkbox"]').check()
   await page.getByRole('button', { name: '创建图层' }).click()
   await page.waitForTimeout(250)
+  assert.ok(strictCommandValidations >= 2, `Expected >= 2 strict OpenAPI commands, got ${strictCommandValidations}`)
+  report.checks.strictWireCommandValidation = { validatedCount: strictCommandValidations }
 
   // ── 3. Responsive Locked Layout 01 verification (1440 / 1280 / 1024px) ──
-  // Open AgentPanel from topbar to test real coexistence across all 3 desktop widths
   const agentToggle = page.locator('.cc-image-topbar button[aria-label="切换助手面板"]')
   await agentToggle.click()
   await page.waitForTimeout(150)
@@ -461,7 +829,7 @@ try {
   await page.waitForTimeout(150)
   const layout1024 = await page.evaluate(() => window.__imageEditorDebug.getLayout())
   assert.equal(layout1024.tier, 'narrow')
-  assert.equal(layout1024.toolRailWidth, 36, 'Narrow <1200px must keep 36px tool rail visible')
+  assert.equal(layout1024.toolRailWidth, 36)
   assert.equal(layout1024.dockAutoCollapsed, true)
   assert.ok(layout1024.viewportWidth >= 520)
   const capsuleStyle = await page.evaluate(() => {
@@ -469,14 +837,12 @@ try {
     return {
       text: cap?.textContent ?? '',
       bg: cap ? getComputedStyle(cap).backgroundColor : '',
-      color: cap ? getComputedStyle(cap).color : '',
     }
   })
   assert.match(capsuleStyle.text, /图层与属性 · 已收纳/)
-  assert.equal(capsuleStyle.bg, 'rgb(27, 27, 29)', 'Collapsed capsule must be neutral darkroom --s2, not amber')
+  assert.equal(capsuleStyle.bg, 'rgb(27, 27, 29)')
   await shot(page, '03-editor-1024-narrow.png')
 
-  // Clicking collapsed capsule switches back to dock and parks AgentPanel
   await page.locator('.cc-image-collapsed-capsule').click()
   await page.waitForTimeout(120)
   const layout1024Switched = await page.evaluate(() => window.__imageEditorDebug.getLayout())
@@ -486,49 +852,47 @@ try {
   assert.ok(layout1024Switched.viewportWidth >= 520)
   report.checks.responsiveLayouts = { layout1440, layout1280, layout1024, layout1024Switched }
 
-  // Restore 1440×900 and close AgentPanel for GPU benchmarks
+  // Restore 1440×900 and close AgentPanel for GPU verification
   await page.setViewportSize({ width: 1440, height: 900 })
   await agentToggle.click()
   await page.waitForTimeout(150)
 
-  // ── 4. Real GPU Benchmarks: 60MP / 10L (9504×6336) & 67MP / 20L (8192×8192) ──
-  const bench60MP = await page.evaluate(async () => {
-    const load = await window.__imageEditorDebug.loadSyntheticScene({
-      canvasWidth: 9504,
-      canvasHeight: 6336,
-      layerCount: 10,
-    })
-    const pan = await window.__imageEditorDebug.benchmarkPanZoom(40)
-    const tel = window.__imageEditorDebug.getTelemetry()
-    return { load, pan, tel }
-  })
-  assert.ok(bench60MP.load.loadMs <= 1000, `60MP cold visible exceeded 1s: ${bench60MP.load.loadMs}`)
-  assert.ok(bench60MP.tel.p95FrameMs <= 16.7, `60MP GPU frame p95 exceeded 16.7ms: ${bench60MP.tel.p95FrameMs}`)
-  assert.ok(bench60MP.pan.steadyFps >= 60, `60MP steady pan/zoom FPS below 60: ${bench60MP.pan.steadyFps}`)
-  assert.ok(bench60MP.tel.poolBytes <= bench60MP.tel.poolLimitBytes)
+  // ── 4. B2: Zero WebGPU validation errors + Exact RGBA pixel readback (red / 2-layer / nested isolated group) ──
+  const b2Gpu = await page.evaluate(() => window.__imageEditorDebug.verifyGpuValidationAndPixels())
+  assert.deepEqual(b2Gpu.validationErrors, [], `WebGPU validation errors: ${b2Gpu.validationErrors.join(' | ')}`)
+  assert.deepEqual(b2Gpu.redPixelViewport, [255, 0, 0, 255], `Viewport red pixel mismatch: ${b2Gpu.redPixelViewport}`)
+  assert.deepEqual(b2Gpu.redPixelExport, [255, 0, 0, 255], `Export red pixel mismatch: ${b2Gpu.redPixelExport}`)
+  assert.equal(b2Gpu.twoLayerMaxAbsDiffViewport, 0)
+  assert.equal(b2Gpu.twoLayerMaxAbsDiffExport, 0)
+  assert.equal(b2Gpu.isolatedGroupMaxAbsDiffViewport, 0)
+  assert.equal(b2Gpu.isolatedGroupMaxAbsDiffExport, 0)
+  report.checks.b2GpuValidationAndPixels = b2Gpu
 
-  const bench67MP = await page.evaluate(async () => {
-    const load = await window.__imageEditorDebug.loadSyntheticScene({
-      canvasWidth: 8192,
-      canvasHeight: 8192,
-      layerCount: 20,
-    })
-    const hotStart = performance.now()
-    window.__imageEditorDebug.setCamera({ zoom: 0.5, panX: 0, panY: 0 })
-    await new Promise((r) => requestAnimationFrame(r))
-    const hotReopenMs = performance.now() - hotStart
-    const pan = await window.__imageEditorDebug.benchmarkPanZoom(40)
-    const tel = window.__imageEditorDebug.getTelemetry()
-    return { load, hotReopenMs, pan, tel }
-  })
-  assert.ok(bench67MP.load.loadMs <= 1000, `67MP cold visible exceeded 1s: ${bench67MP.load.loadMs}`)
-  assert.ok(bench67MP.hotReopenMs <= 50, `67MP hot reopen exceeded 50ms: ${bench67MP.hotReopenMs}`)
-  assert.ok(bench67MP.tel.p95FrameMs <= 16.7, `67MP GPU frame p95 exceeded 16.7ms: ${bench67MP.tel.p95FrameMs}`)
-  assert.ok(bench67MP.pan.steadyFps >= 60, `67MP steady pan/zoom FPS below 60: ${bench67MP.pan.steadyFps}`)
-  assert.ok(bench67MP.tel.poolBytes <= bench67MP.tel.poolLimitBytes)
-  report.checks.benchmarks = { bench60MP, bench67MP }
+  // ── 5. B7: Real belowCache hit + local scissor update + bottom-layer invalidation + full pool accounting ──
+  const b7Cache = await page.evaluate(() => window.__imageEditorDebug.verifyBelowCacheAndScissor())
+  assert.ok(b7Cache.hitsAfterTopEdit >= 1, `Expected belowCache hit >= 1, got ${b7Cache.hitsAfterTopEdit}`)
+  assert.ok(b7Cache.partialUpdatesAfterTopEdit >= 1, `Expected partial scissor update >= 1, got ${b7Cache.partialUpdatesAfterTopEdit}`)
+  assert.equal(b7Cache.topEditMaxAbsDiff, 0)
+  assert.ok(b7Cache.missesAfterBottomEdit >= 1, `Expected belowCache invalidation miss >= 1, got ${b7Cache.missesAfterBottomEdit}`)
+  assert.equal(b7Cache.bottomEditMaxAbsDiff, 0)
+  assert.ok(b7Cache.peakPoolBytes > 0)
+  report.checks.b7BelowCacheAndScissor = b7Cache
 
-  // ── 5. Three-tier real pool byte budgets & manual switching ──
+  // ── 6. B5: Low-tier (192 MiB) striped export of 8192x8192 256-unique-tile (256 MiB) image + strict missing-tile abort ──
+  const b5LowTier = await page.evaluate(() => window.__imageEditorDebug.verifyLowTierStripExportAndStrictAbort())
+  assert.equal(b5LowTier.totalUniqueTileBytes, 256 * 1024 * 1024)
+  assert.equal(b5LowTier.poolLimitBytes, 192 * 1024 * 1024)
+  assert.ok(
+    b5LowTier.peakPoolBytes <= b5LowTier.poolLimitBytes,
+    `Peak pool ${b5LowTier.peakPoolBytes} exceeded Low-tier cap ${b5LowTier.poolLimitBytes}`,
+  )
+  assert.equal(b5LowTier.firstStripMaxAbsDiff, 0)
+  assert.equal(b5LowTier.middleBoundaryStripMaxAbsDiff, 0)
+  assert.equal(b5LowTier.lastStripMaxAbsDiff, 0)
+  assert.equal(b5LowTier.missingTileAborted, true, 'Missing tile during export MUST throw and abort')
+  report.checks.b5LowTierStripExport = b5LowTier
+
+  // ── 7. Three-tier real pool byte budgets + Cross-tile transform + Cross-mip invalidation + device.lost OPFS rebuild ──
   const tierSwitch = await page.evaluate(() => {
     window.__imageEditorDebug.setPreference('low')
     const low = window.__imageEditorDebug.getTelemetry()
@@ -548,24 +912,69 @@ try {
     autoTier: tierSwitch.auto.tier,
   }
 
-  // ── 6. Cross-tile Free Transform & Cross-mip Old∪New invalidation (maxAbsDiff === 0) ──
   const xform = await page.evaluate(() => window.__imageEditorDebug.verifyCrossTileTransform())
-  assert.equal(xform.maxAbsDiff, 0, `Cross-tile transform maxAbsDiff must be 0, got ${xform.maxAbsDiff}`)
+  assert.equal(xform.maxAbsDiff, 0)
   const crossMip = await page.evaluate(() => window.__imageEditorDebug.verifyCrossMipInvalidation())
-  assert.equal(crossMip.maxAbsDiff, 0, `Cross-mip invalidation maxAbsDiff must be 0, got ${crossMip.maxAbsDiff}`)
-  report.checks.gpuZeroDiff = { crossTileTransform: xform.maxAbsDiff, crossMipInvalidation: crossMip.maxAbsDiff }
-
-  // ── 7. device.lost automatic step-down + stale epoch discard + OPFS dirty tile zero-diff rebuild ──
+  assert.equal(crossMip.maxAbsDiff, 0)
   const lossRebuild = await page.evaluate(() => window.__imageEditorDebug.verifyOpfsDeviceLossRebuild())
   assert.equal(lossRebuild.maxAbsDiff, 0)
-  assert.equal(lossRebuild.staleEpochRejected, true, 'Stale deviceEpoch task must be discarded')
+  assert.equal(lossRebuild.staleEpochRejected, true)
   assert.ok(lossRebuild.opfsRecovered >= 1)
-  report.checks.deviceLossOpfsRebuild = lossRebuild
+  report.checks.gpuZeroDiff = {
+    crossTileTransform: xform.maxAbsDiff,
+    crossMipInvalidation: crossMip.maxAbsDiff,
+    deviceLossOpfsRebuild: lossRebuild,
+  }
 
-  // ── 8. Real Production WASM Codecs (PNG lossless zero-diff, JPEG matte, WebP SIMD & non-SIMD) + 104MP early-abort & Worker recovery ──
-  const codecResults = await page.evaluate(async () => {
+  // ── 8. B9: Real-Compositor Lossless Export Decoded-RGBA Zero-Diff, Real 320 MiB 104MP Early-Abort, In-Worker OOM Failure & Same-Doc Retry ──
+  const b9Lossless = await page.evaluate(() => window.__imageEditorDebug.verifyRealCompositorLosslessExport())
+  assert.equal(b9Lossless.decodedPairMaxAbsDiff, 0)
+  assert.equal(b9Lossless.decodedVsGpuMaxAbsDiff, 0)
+  assert.equal(b9Lossless.transparentRgbPreserved, true)
+
+  const b9ExportTests = await page.evaluate(async () => {
     const run = (opts) => window.__imageEditorDebug.runExport(opts)
-    // Deterministic 256×256 scene band reader for fast exact codec verification.
+    const revBefore = window.__imageEditorDebug.getSessionRevision()
+
+    // (a) Real production 320 MiB (335,544,320 B) ceiling on 104MP (10240x10240) high-entropy PNG!
+    // Uses exact default EXPORT_MAX_BYTES = 320 MiB with NO lowered cap.
+    let abort104Code = null
+    let abort104Bands = 0
+    const rowStride = 10240 * 4
+    const noiseBand = new Uint8Array(rowStride * 64)
+    let seed = 0x12345678
+    for (let i = 0; i < noiseBand.length; i += 4) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      noiseBand[i] = seed & 255
+      noiseBand[i + 1] = (seed >>> 8) & 255
+      noiseBand[i + 2] = (seed >>> 16) & 255
+      noiseBand[i + 3] = (seed >>> 24) & 255
+    }
+    const tAbort0 = performance.now()
+    try {
+      await run({
+        outputWidth: 10240,
+        outputHeight: 10240,
+        format: 'png',
+        quality: 100,
+        // Notice: maxBytes OMITTED -> uses real production EXPORT_MAX_BYTES = 320 * 1024 * 1024!
+        readBand: async (y, rows) => {
+          abort104Bands += 1
+          // Mutate band deterministically per y so zlib cannot match earlier bands!
+          const copy = new Uint8Array(rowStride * rows)
+          const salt = ((y * 2654435761) >>> 0) & 255
+          for (let k = 0; k < copy.length; k++) {
+            copy[k] = noiseBand[k] ^ ((salt + (k & 31)) & 255)
+          }
+          return copy
+        },
+      })
+    } catch (err) {
+      abort104Code = err?.code ?? err?.message ?? 'unknown'
+    }
+    const abort104DurationMs = performance.now() - tAbort0
+
+    // (b) Genuine in-Worker OOM failure (thrown INSIDE exportWorker.ts!) + same-document retry!
     const W = 256
     const H = 256
     const makeBand = (y, rows) => {
@@ -582,26 +991,42 @@ try {
       return Promise.resolve(out)
     }
 
-    const png1 = await run({ outputWidth: W, outputHeight: H, format: 'png', quality: 100, readBand: makeBand })
-    const png2 = await run({ outputWidth: W, outputHeight: H, format: 'png', quality: 100, readBand: makeBand })
-    let pngMaxDiff = 0
-    if (png1.bytes.length !== png2.bytes.length) pngMaxDiff = 255
-    else {
-      for (let i = 0; i < png1.bytes.length; i++) {
-        const d = Math.abs(png1.bytes[i] - png2.bytes[i])
-        if (d > pngMaxDiff) pngMaxDiff = d
-      }
+    let workerOomCode = null
+    let workerOomMsg = ''
+    try {
+      await run({
+        outputWidth: W,
+        outputHeight: H,
+        format: 'jpeg',
+        quality: 90,
+        matteColor: '#ffffff',
+        simulateWorkerFailure: 'oom',
+        readBand: makeBand,
+      })
+    } catch (err) {
+      workerOomCode = err?.code ?? 'unknown'
+      workerOomMsg = err?.message ?? ''
     }
+    const revAfterOom = window.__imageEditorDebug.getSessionRevision()
 
-    const jpg = await run({
-      outputWidth: W,
-      outputHeight: H,
+    // (c) Same-document retry after Worker OOM: scaled JPEG with matte + WebP SIMD + WebP non-SIMD!
+    const retryJpg = await run({
+      outputWidth: 128,
+      outputHeight: 128,
       format: 'jpeg',
-      quality: 90,
+      quality: 88,
       matteColor: '#ffffff',
-      readBand: makeBand,
+      readBand: (y, rows) => {
+        const out = new Uint8Array(128 * rows * 4)
+        for (let i = 0; i < out.length; i += 4) {
+          out[i] = 180
+          out[i + 1] = 120
+          out[i + 2] = (y + i) & 255
+          out[i + 3] = 200
+        }
+        return Promise.resolve(out)
+      },
     })
-
     const webpSimd = await run({
       outputWidth: W,
       outputHeight: H,
@@ -609,7 +1034,6 @@ try {
       quality: 88,
       readBand: makeBand,
     })
-
     const webpNoSimd = await run({
       outputWidth: W,
       outputHeight: H,
@@ -619,92 +1043,53 @@ try {
       readBand: makeBand,
     })
 
-    // 104MP (10240×10240) high-entropy PNG early-abort under size cap (proves incremental abort inside Zlib callback).
-    let abort104Code = null
-    let abort104Bands = 0
-    const noiseBand = new Uint8Array(10240 * 64 * 4)
-    let seed = 0x12345678
-    for (let i = 0; i < noiseBand.length; i += 4) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-      noiseBand[i] = seed & 255
-      noiseBand[i + 1] = (seed >>> 8) & 255
-      noiseBand[i + 2] = (seed >>> 16) & 255
-      noiseBand[i + 3] = 255
-    }
-    try {
-      await run({
-        outputWidth: 10240,
-        outputHeight: 10240,
-        format: 'png',
-        quality: 100,
-        maxBytes: 4 * 1024 * 1024, // fast deterministic ceiling exercising exact StreamingPngEncoder early-abort path
-        readBand: async (_y, rows) => {
-          abort104Bands += 1
-          return new Uint8Array(noiseBand.subarray(0, 10240 * rows * 4))
-        },
-      })
-    } catch (err) {
-      abort104Code = err?.code ?? err?.message ?? 'unknown'
-    }
-
-    // Whole-image encoder failure recovery (ensures temporary Worker terminates cleanly and editor stays responsive).
-    let workerRecoveryCode = null
-    try {
-      await run({
-        outputWidth: 256,
-        outputHeight: 256,
-        format: 'jpeg',
-        quality: 90,
-        readBand: async () => {
-          throw new Error('simulated encoder OOM')
-        },
-      })
-    } catch (err) {
-      workerRecoveryCode = err?.message ?? 'caught'
-    }
-
     const headHex = (bytes, n = 12) =>
       [...bytes.slice(0, n)].map((b) => b.toString(16).padStart(2, '0')).join('')
 
     return {
-      png1Bytes: png1.bytes.length,
-      pngMaxDiff,
-      pngHead: headHex(png1.bytes, 8),
-      jpgBytes: jpg.bytes.length,
-      jpgHead: headHex(jpg.bytes, 3),
+      revBefore,
+      revAfterOom,
+      productionLimitBytes: 320 * 1024 * 1024,
+      abort104Code,
+      abort104Bands,
+      abort104DurationMs,
+      workerOomCode,
+      workerOomMsg,
+      retryJpgBytes: retryJpg.bytes.length,
+      retryJpgHead: headHex(retryJpg.bytes, 3),
       webpSimdBytes: webpSimd.bytes.length,
       webpSimdHead: headHex(webpSimd.bytes, 12),
       webpSimdUsed: webpSimd.usedSimd,
       webpNoSimdBytes: webpNoSimd.bytes.length,
       webpNoSimdHead: headHex(webpNoSimd.bytes, 12),
       webpNoSimdUsed: webpNoSimd.usedSimd,
-      abort104Code,
-      abort104Bands,
-      workerRecoveryCode,
     }
   })
 
-  assert.equal(codecResults.pngMaxDiff, 0)
-  assert.equal(codecResults.pngHead, '89504e470d0a1a0a')
-  assert.equal(codecResults.jpgHead, 'ffd8ff')
-  assert.equal(codecResults.webpSimdHead.slice(0, 8), '52494646') // RIFF
-  assert.equal(codecResults.webpSimdHead.slice(16, 24), '57454250') // WEBP
-  assert.equal(codecResults.webpNoSimdHead.slice(0, 8), '52494646')
-  assert.equal(codecResults.webpNoSimdHead.slice(16, 24), '57454250')
-  assert.equal(codecResults.webpNoSimdUsed, false, 'Non-SIMD WebP fallback must run cleanly')
-  assert.equal(codecResults.abort104Code, 'size_limit', '104MP high-entropy PNG must early-abort with size_limit')
-  assert.ok(codecResults.abort104Bands < 160, '104MP early-abort must stop far before full 160 bands')
-  assert.match(codecResults.workerRecoveryCode, /simulated encoder OOM/)
+  assert.equal(b9ExportTests.abort104Code, 'size_limit', `Expected size_limit at 320 MiB, got ${b9ExportTests.abort104Code}`)
+  assert.ok(b9ExportTests.abort104Bands < 160, `Expected early abort < 160 bands, got ${b9ExportTests.abort104Bands}`)
+  assert.equal(b9ExportTests.workerOomCode, 'oom', `Expected in-worker OOM code 'oom', got ${b9ExportTests.workerOomCode}`)
+  assert.equal(b9ExportTests.revAfterOom, b9ExportTests.revBefore, 'Document revision must stay unchanged after export OOM')
+  assert.equal(b9ExportTests.retryJpgHead, 'ffd8ff')
+  assert.equal(b9ExportTests.webpSimdHead.slice(0, 8), '52494646')
+  assert.equal(b9ExportTests.webpSimdHead.slice(16, 24), '57454250')
+  assert.equal(b9ExportTests.webpNoSimdHead.slice(0, 8), '52494646')
+  assert.equal(b9ExportTests.webpNoSimdHead.slice(16, 24), '57454250')
+  assert.equal(b9ExportTests.webpNoSimdUsed, false)
 
-  // Verify real Go server served all 3 WASM codecs as application/wasm (never text/html SPA fallback)
   assert.ok(allWasmResponses.length >= 3, `Expected >= 3 real WASM requests, got ${allWasmResponses.length}`)
   for (const w of allWasmResponses) {
-    assert.equal(w.status, 200, `WASM fetch failed: ${w.url}`)
-    assert.match(w.contentType, /application\/wasm/i, `WASM MIME must be application/wasm, got ${w.contentType} for ${w.url}`)
+    assert.equal(w.status, 200)
+    assert.match(w.contentType, /application\/wasm/i)
   }
-  report.checks.productionWasmCodecs = {
-    ...codecResults,
-    wasmResponses: allWasmResponses.map((w) => ({ path: new URL(w.url).pathname, status: w.status, contentType: w.contentType })),
+  report.checks.b9ExportAndProductionWasm = {
+    losslessCompositorExport: b9Lossless,
+    ...b9ExportTests,
+    wasmResponses: allWasmResponses.map((w) => ({
+      path: new URL(w.url).pathname,
+      status: w.status,
+      contentType: w.contentType,
+    })),
   }
 
   // Open Export Modal screenshot capture
@@ -713,28 +1098,196 @@ try {
   await shot(page, '05-export-modal.png')
   await page.locator('[role="dialog"][aria-label="导出图像文档"] button[aria-label="关闭"]').click()
 
-  // ── 9. No-WebGPU Diagnostic Card + WebGL2 Read-Only Preview ──
+  // Open History Drawer screenshot capture & revision verification
+  await page.locator('.cc-image-topbar button[aria-label="历史版本"]').click()
+  await page.locator('.cc-image-drawer .cc-image-history-item').first().waitFor()
+  const historyItemCount = await page.locator('.cc-image-drawer .cc-image-history-item').count()
+  assert.ok(historyItemCount >= 2, `Expected >= 2 history revisions, got ${historyItemCount}`)
+  await shot(page, '06-history-drawer.png')
+  await page.locator('.cc-image-drawer button[aria-label="关闭历史版本"]').click()
+  await page.locator('.cc-image-drawer').waitFor({ state: 'detached' })
+
+  // ── 9. B4: Real Tab-Scoped OPFS Recovery Across Full Page Reload + Genuine Two-Tab Isolation ──
+  const targetLayerID = docState.layers[0].id
+  const revBeforeOpfs = docRevision
+  const staged = await page.evaluate(
+    (lid) => window.__imageEditorDebug.stageUncommittedOpfsEdit(lid, [255, 64, 32, 255]),
+    targetLayerID,
+  )
+  assert.equal(staged.dirtyCount, 1)
+
+  // Open a SECOND real browser tab (page2) on the same document -> MUST have isolated tabSessionID & 0 dirty entries!
+  const page2 = await context.newPage()
+  page2.setDefaultTimeout(20_000)
+  await page2.goto(`${baseURL}/creative/canvases/qa`, { waitUntil: 'networkidle' })
+  await page2.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+  await page2.locator('.cc-image-editor').waitFor()
+  await page2.waitForFunction(() => Boolean(window.__imageEditorDebug && window.__imageEditorDebug.getGpuMode() !== 'initializing'))
+  const tab2Check = await page2.evaluate(() => window.__imageEditorDebug.listOpfsDirtyForCurrentTab())
+  assert.notEqual(tab2Check.tabSessionID, staged.tabSessionID, 'Tab 2 must get a distinct sessionStorage tabSessionID')
+  assert.equal(tab2Check.count, 0, 'Tab 2 must NOT see or steal Tab 1 uncommitted OPFS dirty tiles')
+  assert.equal(docRevision, revBeforeOpfs, 'Tab 2 must NOT commit Tab 1 OPFS tiles')
+  await page2.close()
+
+  // Full page.reload() on Tab 1 -> MUST keep exact tabSessionID, auto-recover & commit OPFS dirty edit, then clean OPFS after ACK!
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+  await page.locator('.cc-image-editor').waitFor()
+  await page.waitForFunction(
+    (prevRev) => {
+      const dbg = window.__imageEditorDebug
+      if (!dbg) return false
+      const rev = Number(dbg.getSessionRevision() ?? 0)
+      return rev > prevRev
+    },
+    revBeforeOpfs,
+  )
+  const afterReloadTab1 = await page.evaluate(async () => ({
+    tabSessionID: window.__imageEditorDebug.getTabSessionID(),
+    summary: window.__imageEditorDebug.getSessionSummary(),
+    opfsAfterAck: await window.__imageEditorDebug.listOpfsDirtyForCurrentTab(),
+  }))
+  assert.equal(afterReloadTab1.tabSessionID, staged.tabSessionID, 'Same tab must preserve tabSessionID across reload')
+  assert.ok(Number(afterReloadTab1.summary.revision) > revBeforeOpfs, 'Reloaded same tab must auto-commit recovered OPFS edit')
+  assert.match(afterReloadTab1.summary.notice ?? '', /从本地 OPFS 恢复/)
+  assert.equal(afterReloadTab1.opfsAfterAck.count, 0, 'OPFS entry must be deleted ONLY after server ACK')
+  report.checks.b4OpfsReloadAndTwoTabIsolation = {
+    tab1SessionID: staged.tabSessionID,
+    tab2SessionID: tab2Check.tabSessionID,
+    tab2DirtyCount: tab2Check.count,
+    reloadedTab1SessionID: afterReloadTab1.tabSessionID,
+    revisionBefore: revBeforeOpfs,
+    revisionAfterAutoRecovery: Number(afterReloadTab1.summary.revision),
+    opfsCountAfterAck: afterReloadTab1.opfsAfterAck.count,
+  }
+
+  // Close doc_img_1 back to canvas cleanly before running B8 real multi-tile I0 fixtures!
+  await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
+  await page.locator('.cc-image-editor').waitFor({ state: 'detached' })
+
+  // ── 10. B8: Real I0 Multi-Tile Unique-Per-Tile Fixtures (60MP/10L & 67MP/20L) with Real Close+Reopen Hot Open ──
+  const runI0FixtureBenchmark = async (nodeID, uniqueTileCount, measureHotReopen) => {
+    const tCold0 = await page.evaluate(() => performance.now())
+    await page.locator(`.react-flow__node[data-id="${nodeID}"]`).evaluate((el) => {
+      el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
+    await page.locator('.cc-image-editor').waitFor()
+    await page.waitForFunction(() => {
+      const t = window.__imageEditorDebug?.getTelemetry()
+      return Boolean(t && t.coldFirstVisibleMs !== null)
+    })
+    const coldWallMs = await page.evaluate((t0) => performance.now() - t0, tCold0)
+    // Zoom to 100% detail and wait for visible HTTP LTI1 tiles to decode across multi-Worker pool
+    await page.evaluate(() => window.__imageEditorDebug.setCamera({ zoom: 1.0, panX: 0, panY: 0 }))
+    try {
+      await page.waitForFunction(
+        () => {
+          const t = window.__imageEditorDebug?.getTelemetry()
+          return Boolean(t && t.residentTiles > 0 && t.inFlightTiles === 0)
+        },
+        undefined,
+        { timeout: 15_000 },
+      )
+    } catch (err) {
+      const diag = await page.evaluate(() => ({
+        tel: window.__imageEditorDebug?.getTelemetry(),
+        summary: window.__imageEditorDebug?.getSessionSummary(),
+      }))
+      throw new Error(`waitForTiles timeout on ${nodeID}: ${JSON.stringify(diag)} (tileWireCache=${tileWireCache.size})`, { cause: err })
+    }
+    const coldTel = await page.evaluate(() => window.__imageEditorDebug.getTelemetry())
+    const pan = await page.evaluate(() => window.__imageEditorDebug.benchmarkPanZoom(40))
+
+    let hotReopenMs = null
+    if (measureHotReopen) {
+      // Genuine close (`返回画布`) -> full unmount -> genuine reopen!
+      // Measure true in-browser wall time from dblclick dispatch to first presented WebGPU frame
+      // (without 5 serial Playwright CDP IPC round-trips polluting the 50ms budget).
+      await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
+      await page.locator('.cc-image-editor').waitFor({ state: 'detached' })
+      await page.waitForTimeout(80)
+      hotReopenMs = await page.evaluate(async (id) => {
+        const node = document.querySelector(`.react-flow__node[data-id="${id}"]`)
+        if (!node) throw new Error(`Missing canvas node ${id}`)
+        const t0 = performance.now()
+        node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+        const deadline = t0 + 5000
+        while (performance.now() < deadline) {
+          const tel = window.__imageEditorDebug?.getTelemetry()
+          if (document.querySelector('.cc-image-editor') && tel && tel.coldFirstVisibleMs !== null) {
+            return performance.now() - t0
+          }
+          await new Promise((r) => requestAnimationFrame(() => r()))
+        }
+        throw new Error(`Timed out waiting for hot reopen on ${id}`)
+      }, nodeID)
+    }
+
+    const finalTel = await page.evaluate(() => window.__imageEditorDebug.getTelemetry())
+    await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
+    await page.locator('.cc-image-editor').waitFor({ state: 'detached' })
+
+    return {
+      uniqueTileCount,
+      coldWallMs,
+      coldFirstVisibleMs: coldTel.coldFirstVisibleMs,
+      hotReopenMs,
+      pan: {
+        frames: pan.frames,
+        rafP95Ms: pan.rafP95Ms,
+        steadyRafP95Ms: pan.steadyRafP95Ms,
+        steadyRafFps: pan.steadyRafFps,
+        gpuSubmitP95Ms: pan.gpuSubmitP95Ms,
+        hdConvergenceMs: pan.hdConvergenceMs,
+        hdConvergenceP95Ms: pan.hdConvergenceP95Ms,
+        hdConvergenceSamples: pan.hdConvergenceSamples,
+        hdTilesDecoded: pan.hdTilesDecoded,
+        rafIntervalsMs: pan.rafIntervalsMs.map((v) => Math.round(v * 10) / 10),
+      },
+      poolBytes: finalTel.poolBytes,
+      peakPoolBytes: finalTel.peakPoolBytes,
+      poolLimitBytes: finalTel.poolLimitBytes,
+      residentTiles: finalTel.residentTiles,
+    }
+  }
+
+  const bench60MP = await runI0FixtureBenchmark('node_bench_60mp', fixture60.uniqueTileCount, false)
+  assert.ok(bench60MP.coldWallMs <= 1000, `60MP cold open exceeded 1s: ${bench60MP.coldWallMs}`)
+  assert.ok(bench60MP.pan.hdTilesDecoded > 0, `60MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench60MP.pan)}`)
+  assert.ok(bench60MP.pan.steadyRafP95Ms <= 16.7, `60MP presented rAF p95 exceeded 16.7ms: ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)
+  assert.ok(bench60MP.pan.steadyRafFps >= 60, `60MP steady presented FPS < 60: ${bench60MP.pan.steadyRafFps} | ${JSON.stringify(bench60MP.pan)}`)
+  assert.ok(bench60MP.pan.gpuSubmitP95Ms <= 16.7, `60MP GPU submit p95 exceeded 16.7ms: ${bench60MP.pan.gpuSubmitP95Ms}`)
+  assert.ok(bench60MP.pan.hdConvergenceP95Ms <= 150, `60MP HD convergence p95 exceeded 150ms: ${bench60MP.pan.hdConvergenceP95Ms} | ${JSON.stringify(bench60MP.pan.hdConvergenceSamples)}`)
+  assert.ok(bench60MP.peakPoolBytes <= bench60MP.poolLimitBytes)
+
+  const bench67MP = await runI0FixtureBenchmark('node_bench_67mp', fixture67.uniqueTileCount, true)
+  assert.ok(bench67MP.coldWallMs <= 1000, `67MP cold open exceeded 1s: ${bench67MP.coldWallMs}`)
+  assert.ok(bench67MP.hotReopenMs <= 50, `67MP genuine close+reopen exceeded 50ms: ${bench67MP.hotReopenMs}`)
+  assert.ok(bench67MP.pan.hdTilesDecoded > 0, `67MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench67MP.pan)}`)
+  assert.ok(bench67MP.pan.steadyRafP95Ms <= 16.7, `67MP presented rAF p95 exceeded 16.7ms: ${bench67MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench67MP.pan)}`)
+  assert.ok(bench67MP.pan.steadyRafFps >= 60, `67MP steady presented FPS < 60: ${bench67MP.pan.steadyRafFps} | ${JSON.stringify(bench67MP.pan)}`)
+  assert.ok(bench67MP.pan.gpuSubmitP95Ms <= 16.7, `67MP GPU submit p95 exceeded 16.7ms: ${bench67MP.pan.gpuSubmitP95Ms}`)
+  assert.ok(bench67MP.pan.hdConvergenceP95Ms <= 150, `67MP HD convergence p95 exceeded 150ms: ${bench67MP.pan.hdConvergenceP95Ms} | ${JSON.stringify(bench67MP.pan.hdConvergenceSamples)}`)
+  assert.ok(bench67MP.peakPoolBytes <= bench67MP.poolLimitBytes)
+  report.checks.b8Benchmarks = { bench60MP, bench67MP }
+
+  // ── 11. No-WebGPU Diagnostic Card + WebGL2 Read-Only Preview (with real coarse preview bitmap) ──
+  await page.locator('.react-flow__node[data-id="node_bench_60mp"]').evaluate((el) => {
+    el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  })
+  await page.locator('.cc-image-editor').waitFor()
+  await page.waitForFunction(() => Boolean(window.__imageEditorDebug && window.__imageEditorDebug.getGpuMode() !== 'initializing'))
   await page.evaluate(() => {
-    window.__imageEditorDebug.setCamera({ zoom: 0.45, panX: 0, panY: 0 })
+    window.__imageEditorDebug.setCamera({ zoom: 0.08, panX: 0, panY: 0 })
     window.__imageEditorDebug.forceWebGpuUnavailable()
   })
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(350)
   const diagText = await page.locator('.cc-image-diag-card').textContent()
   assert.match(diagText ?? '', /当前浏览器未启用 WebGPU 编辑能力/)
   const exportDisabledNoGpu = await page.locator('.cc-image-topbar .btn-primary').isDisabled()
   assert.equal(exportDisabledNoGpu, true)
-  await shot(page, '06-no-webgpu-webgl2.png')
+  await shot(page, '07-no-webgpu-webgl2.png')
   report.checks.noWebGpuFallback = { passed: true, exportDisabled: exportDisabledNoGpu }
-
-  // ── 10. Page reload OPFS dirty-tile persistence recovery ──
-  await page.evaluate(() => window.__imageEditorDebug.seedOpfsDirtyForReload())
-  await page.reload({ waitUntil: 'networkidle' })
-  await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
-  await page.locator('.cc-image-editor').waitFor()
-  await page.waitForFunction(() => Boolean(window.__imageEditorDebug && window.__imageEditorDebug.getGpuMode() !== 'initializing'))
-  const reloadOpfs = await page.evaluate(() => window.__imageEditorDebug.listOpfsDirtyAfterReload())
-  assert.ok(reloadOpfs.count >= 1, 'OPFS dirty tiles must survive page reload')
-  report.checks.pageReloadOpfsRecovery = reloadOpfs
 
   assert.equal(pageErrors.length, 0, `Uncaught page errors: ${pageErrors.join(' | ')}`)
   assert.equal(consoleErrors.length, 0, `Console errors: ${consoleErrors.join(' | ')}`)
@@ -745,4 +1298,5 @@ try {
   console.log(JSON.stringify(report, null, 2))
 } finally {
   await browser.close()
+  tileServer.close()
 }

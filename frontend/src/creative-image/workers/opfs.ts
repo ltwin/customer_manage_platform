@@ -1,4 +1,4 @@
-import type { OpfsCleanKey, OpfsDirtyEntry, OpfsDirtyKey } from './protocol.ts'
+import type { OpfsCleanKey, OpfsDirtyEntry, OpfsDirtyKey, OpfsDirtyOpMeta } from './protocol.ts'
 
 // OPFS storage for dirty tiles (isolated per account/document/tabSession/operation/tileKey)
 // and clean tiles (isolated per account/tileID). Every sync access handle is opened and
@@ -19,6 +19,13 @@ type SyncCapableFileHandle = FileSystemFileHandle & {
 
 export type OpfsBackend = {
   putDirty(key: OpfsDirtyKey, wire: Uint8Array): Promise<void>
+  putOpMeta?(
+    accountID: string,
+    documentID: string,
+    tabSessionID: string,
+    operationID: string,
+    meta: OpfsDirtyOpMeta,
+  ): Promise<void>
   getDirty(key: OpfsDirtyKey): Promise<Uint8Array | null>
   deleteOperation(accountID: string, documentID: string, tabSessionID: string, operationID: string): Promise<void>
   listDirty(accountID: string, documentID: string, tabSessionID?: string): Promise<OpfsDirtyEntry[]>
@@ -72,13 +79,13 @@ async function getDir(
   return cur
 }
 
-async function writeFileBytes(handle: SyncCapableFileHandle, data: Uint8Array): Promise<void> {
+async function writeFileBytes(handle: SyncCapableFileHandle, data: Uint8Array, durable = true): Promise<void> {
   if (typeof handle.createSyncAccessHandle === 'function') {
     const sync = await handle.createSyncAccessHandle()
     try {
       sync.truncate(0)
       sync.write(data, { at: 0 })
-      sync.flush()
+      if (durable) sync.flush()
     } finally {
       sync.close()
     }
@@ -95,17 +102,8 @@ async function writeFileBytes(handle: SyncCapableFileHandle, data: Uint8Array): 
 }
 
 async function readFileBytes(handle: SyncCapableFileHandle): Promise<Uint8Array> {
-  if (typeof handle.createSyncAccessHandle === 'function') {
-    const sync = await handle.createSyncAccessHandle()
-    try {
-      const size = sync.getSize()
-      const out = new Uint8Array(size)
-      if (size > 0) sync.read(out, { at: 0 })
-      return out
-    } finally {
-      sync.close()
-    }
-  }
+  // Always read via getFile() (shared read handle) instead of createSyncAccessHandle()
+  // so multiple TileWorkerPool workers never contend on exclusive OPFS file locks.
   const file = await handle.getFile()
   return new Uint8Array(await file.arrayBuffer())
 }
@@ -128,11 +126,27 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
   const storage = (globalThis as { navigator?: { storage?: StorageManager } }).navigator?.storage
   if (!storage || typeof storage.getDirectory !== 'function') return null
 
-  const rootPromise = () => storage.getDirectory()
+  const rootPromise = storage.getDirectory()
+  const cleanDirCache = new Map<string, Promise<FileSystemDirectoryHandle | null>>()
+
+  const getCleanDir = (accountID: string, create: boolean): Promise<FileSystemDirectoryHandle | null> => {
+    const safeAcc = sanitizeSegment(accountID)
+    const cacheKey = `${safeAcc}:${create ? 1 : 0}`
+    const cached = cleanDirCache.get(cacheKey)
+    if (cached) return cached
+    const p = rootPromise
+      .then((root) => getDir(root, ['creative-image', 'clean', safeAcc], create))
+      .then((dir) => {
+        if (!dir) cleanDirCache.delete(cacheKey)
+        return dir
+      })
+    cleanDirCache.set(cacheKey, p)
+    return p
+  }
 
   return {
     async putDirty(key, wire) {
-      const root = await rootPromise()
+      const root = await rootPromise
       const path = dirtyOpfsPath(key)
       const dir = await getDir(root, path.slice(0, -1), true)
       if (!dir) return
@@ -140,8 +154,28 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
       await writeFileBytes(file, wire)
     },
 
+    async putOpMeta(accountID, documentID, tabSessionID, operationID, meta) {
+      const root = await rootPromise
+      const dir = await getDir(
+        root,
+        [
+          'creative-image',
+          'dirty',
+          sanitizeSegment(accountID),
+          sanitizeSegment(documentID),
+          sanitizeSegment(tabSessionID),
+          sanitizeSegment(operationID),
+        ],
+        true,
+      )
+      if (!dir) return
+      const file = (await dir.getFileHandle('meta.json', { create: true })) as SyncCapableFileHandle
+      const encoded = new TextEncoder().encode(JSON.stringify(meta))
+      await writeFileBytes(file, encoded)
+    },
+
     async getDirty(key) {
-      const root = await rootPromise()
+      const root = await rootPromise
       const path = dirtyOpfsPath(key)
       const dir = await getDir(root, path.slice(0, -1), false)
       if (!dir) return null
@@ -154,7 +188,7 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
     },
 
     async deleteOperation(accountID, documentID, tabSessionID, operationID) {
-      const root = await rootPromise()
+      const root = await rootPromise
       const tabDir = await getDir(
         root,
         ['creative-image', 'dirty', sanitizeSegment(accountID), sanitizeSegment(documentID), sanitizeSegment(tabSessionID)],
@@ -169,7 +203,7 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
     },
 
     async listDirty(accountID, documentID, tabSessionID) {
-      const root = await rootPromise()
+      const root = await rootPromise
       const docDir = await getDir(
         root,
         ['creative-image', 'dirty', sanitizeSegment(accountID), sanitizeSegment(documentID)],
@@ -192,7 +226,16 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
         if (!tabDir) continue
         for (const [opName, opHandle] of await iterDirEntries(tabDir)) {
           if (opHandle.kind !== 'directory') continue
-          for (const [fileName, fileHandle] of await iterDirEntries(opHandle as FileSystemDirectoryHandle)) {
+          const opDir = opHandle as FileSystemDirectoryHandle
+          let opMeta: OpfsDirtyOpMeta | undefined
+          try {
+            const metaHandle = (await opDir.getFileHandle('meta.json')) as SyncCapableFileHandle
+            const rawMeta = await readFileBytes(metaHandle)
+            opMeta = JSON.parse(new TextDecoder().decode(rawMeta)) as OpfsDirtyOpMeta
+          } catch {
+            // Optional metadata file may not exist for raw tile-only writes.
+          }
+          for (const [fileName, fileHandle] of await iterDirEntries(opDir)) {
             if (fileHandle.kind !== 'file' || !fileName.endsWith('.lti1')) continue
             try {
               const wire = await readFileBytes(fileHandle as SyncCapableFileHandle)
@@ -201,6 +244,7 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
                 operationID: opName,
                 tileKey: fileName.slice(0, -5),
                 wire,
+                meta: opMeta,
               })
             } catch {
               // Skip unreadable/concurrently deleted tile.
@@ -212,21 +256,18 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
     },
 
     async putClean(key, wire) {
-      const root = await rootPromise()
-      const path = cleanOpfsPath(key)
-      const dir = await getDir(root, path.slice(0, -1), true)
+      const dir = await getCleanDir(key.accountID, true)
       if (!dir) return
-      const file = (await dir.getFileHandle(path.at(-1)!, { create: true })) as SyncCapableFileHandle
-      await writeFileBytes(file, wire)
+      const file = (await dir.getFileHandle(`${sanitizeSegment(key.tileID)}.lti1`, { create: true })) as SyncCapableFileHandle
+      // Clean read-through cache does not require per-tile F_FULLFSYNC durability.
+      await writeFileBytes(file, wire, false)
     },
 
     async getClean(key) {
-      const root = await rootPromise()
-      const path = cleanOpfsPath(key)
-      const dir = await getDir(root, path.slice(0, -1), false)
+      const dir = await getCleanDir(key.accountID, false)
       if (!dir) return null
       try {
-        const file = (await dir.getFileHandle(path.at(-1)!)) as SyncCapableFileHandle
+        const file = (await dir.getFileHandle(`${sanitizeSegment(key.tileID)}.lti1`)) as SyncCapableFileHandle
         return await readFileBytes(file)
       } catch {
         return null
@@ -234,7 +275,10 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
     },
 
     async clearAccountClean(accountID) {
-      const root = await rootPromise()
+      const safeAcc = sanitizeSegment(accountID)
+      cleanDirCache.delete(`${safeAcc}:0`)
+      cleanDirCache.delete(`${safeAcc}:1`)
+      const root = await rootPromise
       const cleanDir = await getDir(root, ['creative-image', 'clean'], false)
       if (!cleanDir) return
       try {
@@ -249,27 +293,35 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
 /** Deterministic in-memory OPFS backend for Node unit tests and environments without OPFS. */
 export function createMemoryOpfsBackend(): OpfsBackend {
   const dirty = new Map<string, Uint8Array>()
+  const opMetas = new Map<string, OpfsDirtyOpMeta>()
   const clean = new Map<string, Uint8Array>()
 
   const dirtyKeyStr = (k: OpfsDirtyKey) => dirtyOpfsPath(k).join('/')
+  const opMetaKeyStr = (accountID: string, documentID: string, tabSessionID: string, operationID: string) =>
+    [
+      'creative-image',
+      'dirty',
+      sanitizeSegment(accountID),
+      sanitizeSegment(documentID),
+      sanitizeSegment(tabSessionID),
+      sanitizeSegment(operationID),
+    ].join('/')
   const cleanKeyStr = (k: OpfsCleanKey) => cleanOpfsPath(k).join('/')
 
   return {
     async putDirty(key, wire) {
       dirty.set(dirtyKeyStr(key), wire.slice())
     },
+    async putOpMeta(accountID, documentID, tabSessionID, operationID, meta) {
+      opMetas.set(opMetaKeyStr(accountID, documentID, tabSessionID, operationID), { ...meta, bounds: { ...meta.bounds } })
+    },
     async getDirty(key) {
       return dirty.get(dirtyKeyStr(key))?.slice() ?? null
     },
     async deleteOperation(accountID, documentID, tabSessionID, operationID) {
-      const prefix = [
-        'creative-image',
-        'dirty',
-        sanitizeSegment(accountID),
-        sanitizeSegment(documentID),
-        sanitizeSegment(tabSessionID),
-        sanitizeSegment(operationID),
-      ].join('/') + '/'
+      const opKey = opMetaKeyStr(accountID, documentID, tabSessionID, operationID)
+      opMetas.delete(opKey)
+      const prefix = `${opKey}/`
       for (const k of dirty.keys()) {
         if (k.startsWith(prefix)) dirty.delete(k)
       }
@@ -296,11 +348,13 @@ export function createMemoryOpfsBackend(): OpfsBackend {
         const tab = parts[4]!
         const op = parts[5]!
         const file = parts[6]!
+        const meta = opMetas.get(parts.slice(0, 6).join('/'))
         entries.push({
           tabSessionID: tab,
           operationID: op,
           tileKey: file.endsWith('.lti1') ? file.slice(0, -5) : file,
           wire: wire.slice(),
+          meta: meta ? { ...meta, bounds: { ...meta.bounds } } : undefined,
         })
       }
       return entries

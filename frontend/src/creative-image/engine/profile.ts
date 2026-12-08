@@ -100,7 +100,7 @@ export function budgetForTier(tier: PerformanceTier, probe: HardwareProbe): Tier
     tier: 'high',
     label: `高性能（${targetBytes >= 1024 * MiB ? `${(targetBytes / (1024 * MiB)).toFixed(1)} GiB` : `${Math.round(targetBytes / MiB)} MiB`}）`,
     maxPoolBytes: targetBytes,
-    workerCount: clamp(hw >= 10 ? 6 : Math.min(8, Math.max(4, Math.floor(hw * 0.75))), 4, 8),
+    workerCount: clamp(hw >= 10 ? 8 : Math.min(8, Math.max(4, Math.floor(hw * 0.75))), 4, 8),
     prefetchRings: 2,
     maxPyramidMip: 3,
   }
@@ -201,6 +201,7 @@ export class GpuPoolTracker {
     buffers: 0,
   }
   private total = 0
+  private peak = 0
   private clock = 0
 
   constructor(maxBytes: number) {
@@ -213,6 +214,14 @@ export class GpuPoolTracker {
 
   get totalBytes(): number {
     return this.total
+  }
+
+  get peakBytes(): number {
+    return this.peak
+  }
+
+  resetPeak(): void {
+    this.peak = this.total
   }
 
   get entryCount(): number {
@@ -254,7 +263,49 @@ export class GpuPoolTracker {
     this.entries.set(entry.key, full)
     this.byCategory[entry.category] += entry.bytes
     this.total += entry.bytes
+    if (this.total > this.peak) this.peak = this.total
     return true
+  }
+
+  /**
+   * Transfers an already-allocated GPU resource from one pool key/category to
+   * another without destroying it (e.g. promoting scratch -> mips/belowCache).
+   */
+  reclassify(
+    fromKey: string,
+    toKey: string,
+    toCategory: GpuPoolCategory,
+    pinned: boolean,
+    dispose: () => void,
+  ): boolean {
+    const existing = this.entries.get(fromKey)
+    if (!existing) return false
+    if (toKey !== fromKey && this.entries.has(toKey)) {
+      this.release(toKey)
+    }
+    this.entries.delete(fromKey)
+    this.byCategory[existing.category] -= existing.bytes
+    const next: PoolEntry = {
+      key: toKey,
+      category: toCategory,
+      bytes: existing.bytes,
+      pinned,
+      lastTouch: ++this.clock,
+      dispose,
+    }
+    this.entries.set(toKey, next)
+    this.byCategory[toCategory] += next.bytes
+    return true
+  }
+
+  /** Detaches an entry from tracking without calling dispose() (caller takes ownership). */
+  detach(key: string): PoolEntry | null {
+    const e = this.entries.get(key)
+    if (!e) return null
+    this.entries.delete(key)
+    this.byCategory[e.category] -= e.bytes
+    this.total -= e.bytes
+    return e
   }
 
   release(key: string): boolean {

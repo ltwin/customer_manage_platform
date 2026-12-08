@@ -136,6 +136,10 @@ export class ImageGpuDevice {
     probe: HardwareProbe
   }> {
     this.preference = preference
+    if (this.gpuDevice && this.probe && !this.disposed) {
+      const budget = this.effectiveBudget!
+      return { device: this.gpuDevice, budget, epoch: this.epoch, probe: this.probe }
+    }
     const nav = (globalThis as { navigator?: Navigator }).navigator
     if (!nav?.gpu) {
       throw new Error('当前浏览器不支持 WebGPU')
@@ -201,5 +205,44 @@ export class ImageGpuDevice {
     this.gpuDevice?.destroy()
     this.gpuDevice = null
     this.listeners.clear()
+  }
+}
+
+let sharedGpuDevice: ImageGpuDevice | null = null
+let sharedGpuRefs = 0
+let sharedGpuIdleTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Shares a warm WebGPU device across close/reopen within a workspace session so
+ * hot-reopening an 8K document avoids redundant adapter/device creation while
+ * staying 100% lazy on idle canvases and auto-disposing after idle grace.
+ */
+export function acquireSharedImageGpuDevice(): ImageGpuDevice {
+  if (sharedGpuIdleTimer !== null) {
+    clearTimeout(sharedGpuIdleTimer)
+    sharedGpuIdleTimer = null
+  }
+  if (!sharedGpuDevice) {
+    sharedGpuDevice = new ImageGpuDevice()
+  }
+  sharedGpuRefs += 1
+  return sharedGpuDevice
+}
+
+export function releaseSharedImageGpuDevice(gpu: ImageGpuDevice): void {
+  if (gpu !== sharedGpuDevice) {
+    gpu.dispose()
+    return
+  }
+  sharedGpuRefs = Math.max(0, sharedGpuRefs - 1)
+  if (sharedGpuRefs === 0) {
+    if (sharedGpuIdleTimer !== null) clearTimeout(sharedGpuIdleTimer)
+    sharedGpuIdleTimer = setTimeout(() => {
+      sharedGpuIdleTimer = null
+      if (sharedGpuRefs === 0 && sharedGpuDevice === gpu) {
+        sharedGpuDevice = null
+        gpu.dispose()
+      }
+    }, 30_000)
   }
 }

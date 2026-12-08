@@ -41,7 +41,7 @@ export type ImageOperation =
   | { op: 'merge_layers'; ids: string[]; layer: ImageLayer }
   | { op: 'set_layer_pixels'; id: string; manifest_root_id: string; pixel_bounds: ImageBounds }
   | { op: 'set_layer_mask'; id: string; mask: ImageMask | null }
-  | { op: 'resize_canvas'; canvas: ImageCanvas }
+  | { op: 'resize_canvas'; canvas: ImageCanvas; shift_x?: number; shift_y?: number }
 
 function cloneLayer(l: ImageLayer): ImageLayer {
   return {
@@ -140,9 +140,21 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
       return next
     }
 
-    case 'resize_canvas':
+    case 'resize_canvas': {
       next.canvas = { ...op.canvas }
+      const shiftX = op.shift_x ?? 0
+      const shiftY = op.shift_y ?? 0
+      if (shiftX !== 0 || shiftY !== 0) {
+        // Matches backend ops.go: a translated canvas origin shifts every pixel layer, including locked ones.
+        for (const l of next.layers) {
+          if (l.kind === 'pixel') {
+            l.offset_x += shiftX
+            l.offset_y += shiftY
+          }
+        }
+      }
       return next
+    }
   }
 }
 
@@ -206,9 +218,19 @@ export function touchedUnitsForOps(
         addIfExisting(`layer:${op.id}`)
         addIfExisting(`layer:${op.id}:mask`)
         break
-      case 'resize_canvas':
+      case 'resize_canvas': {
         addIfExisting('canvas')
+        const shiftX = op.shift_x ?? 0
+        const shiftY = op.shift_y ?? 0
+        if (shiftX !== 0 || shiftY !== 0) {
+          for (const l of state.layers) {
+            if (l.kind === 'pixel') {
+              addIfExisting(`layer:${l.id}`)
+            }
+          }
+        }
         break
+      }
     }
   }
   return [...touched].sort()

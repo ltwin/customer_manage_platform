@@ -16,6 +16,7 @@ export type ExportPipelineOptions = {
   matteColor?: string
   maxBytes?: number
   forceNoSimd?: boolean
+  simulateWorkerFailure?: 'oom' | 'encode_failed'
   signal?: AbortSignal
   onProgress?: (fraction: number, stage: 'render' | 'encode') => void
   /** Optional custom band reader (defaults to compositor.readbackCompositedBand). */
@@ -62,6 +63,7 @@ export async function runStripedExport(
     matteColor,
     maxBytes = EXPORT_MAX_BYTES,
     forceNoSimd,
+    simulateWorkerFailure,
     signal,
     onProgress,
     workerFactory = defaultExportWorkerFactory,
@@ -124,6 +126,7 @@ export async function runStripedExport(
       matteColor,
       maxBytes,
       forceNoSimd,
+      simulateWorkerFailure,
     })
     if ('error' in startRes) {
       throw new ImageExportError(startRes.code, startRes.error)

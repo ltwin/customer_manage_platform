@@ -51,6 +51,7 @@ type ActiveExport = {
   matteColor?: string
   maxBytes: number
   forceNoSimd?: boolean
+  simulateWorkerFailure?: 'oom' | 'encode_failed'
   png?: StreamingPngEncoder
   rgba?: Uint8Array
 }
@@ -144,6 +145,7 @@ self.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
         matteColor: req.matteColor,
         maxBytes: req.maxBytes,
         forceNoSimd: req.forceNoSimd,
+        simulateWorkerFailure: req.simulateWorkerFailure,
       }
       if (req.format === 'png') {
         state.png = new StreamingPngEncoder(req.width, req.height, req.maxBytes, 1)
@@ -177,6 +179,12 @@ self.onmessage = async (event: MessageEvent<ExportWorkerRequest>) => {
     if (req.command === 'finish') {
       const state = active
       active = null
+      if (state.simulateWorkerFailure === 'oom') {
+        throw new RangeError('Array buffer allocation failed inside export worker (simulated WASM OOM)')
+      }
+      if (state.simulateWorkerFailure === 'encode_failed') {
+        throw new Error('Export worker encoder failure (simulated)')
+      }
       let bytes: Uint8Array
       let usedSimd: boolean | undefined
       if (state.format === 'png') {

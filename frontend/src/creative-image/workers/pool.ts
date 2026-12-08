@@ -2,6 +2,7 @@ import type {
   OpfsCleanKey,
   OpfsDirtyEntry,
   OpfsDirtyKey,
+  OpfsDirtyOpMeta,
   PixelFormat,
   TileWorkerRequest,
   TileWorkerResponse,
@@ -22,7 +23,10 @@ type WorkerRequestBody = TileWorkerRequest extends infer R
   : never
 
 type DecodeTileSuccess = Extract<TileWorkerResponse, { ok: true; op: 'decodeTile' | 'fetchAndDecodeTile' }>
-type VoidOpSuccess = Extract<TileWorkerResponse, { ok: true; op: 'putOpfsDirty' | 'deleteOpfsOperation' | 'clearAccountCleanCache' }>
+type VoidOpSuccess = Extract<
+  TileWorkerResponse,
+  { ok: true; op: 'putOpfsDirty' | 'putOpfsOpMeta' | 'deleteOpfsOperation' | 'clearAccountCleanCache' }
+>
 
 type PendingTask = {
   id: number
@@ -305,6 +309,7 @@ export class TileWorkerPool {
       expectedHeight?: number
       expectedFormat?: PixelFormat
       cleanCache?: OpfsCleanKey
+      downsampleMip?: number
       priority?: TaskPriority
       distanceSq?: number
       epoch?: TaskEpoch
@@ -318,6 +323,7 @@ export class TileWorkerPool {
         expectedHeight: options.expectedHeight,
         expectedFormat: options.expectedFormat,
         cleanCache: options.cleanCache,
+        downsampleMip: options.downsampleMip,
       },
       {
         priority: options.priority ?? 0,
@@ -339,6 +345,19 @@ export class TileWorkerPool {
     return this.enqueue<VoidOpSuccess>(
       { op: 'putOpfsDirty', key, wire: copy },
       { priority: 2, transfer: [copy.buffer] },
+    ).then(() => undefined)
+  }
+
+  putOpfsOpMeta(
+    accountID: string,
+    documentID: string,
+    tabSessionID: string,
+    operationID: string,
+    meta: OpfsDirtyOpMeta,
+  ): Promise<void> {
+    return this.enqueue<VoidOpSuccess>(
+      { op: 'putOpfsOpMeta', accountID, documentID, tabSessionID, operationID, meta },
+      { priority: 2 },
     ).then(() => undefined)
   }
 

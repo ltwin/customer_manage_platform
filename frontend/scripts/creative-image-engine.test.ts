@@ -197,7 +197,8 @@ test('Hardware tier classification, adaptive limits, 3-tier pool byte hard cap, 
   assert.equal(highReq.maxTextureDimension2D, 16384)
   assert.equal(highReq.maxSampledTexturesPerShaderStage, 48)
 
-  // GpuPoolTracker enforces hard byte budget via LRU eviction across categories.
+  // GpuPoolTracker enforces hard byte budget via LRU eviction across categories,
+  // tracks peakBytes across scratch/buffers, and supports zero-destroy reclassify().
   const disposed: string[] = []
   const tracker = new GpuPoolTracker(20 * 1024 * 1024)
   for (let i = 0; i < 4; i++) {
@@ -213,7 +214,28 @@ test('Hardware tier classification, adaptive limits, 3-tier pool byte hard cap, 
     )
   }
   assert.ok(tracker.totalBytes <= tracker.limitBytes)
+  assert.equal(tracker.peakBytes, 18 * 1024 * 1024)
   assert.deepEqual(disposed, ['t0'])
+
+  // Pinned scratch & buffers cannot be evicted by incoming unpinned tiles, and reclassify moves category without destroy.
+  assert.equal(
+    tracker.allocate({
+      key: 'scratch:1',
+      category: 'scratch',
+      bytes: 2 * 1024 * 1024,
+      pinned: true,
+      dispose: () => disposed.push('scratch:1'),
+    }),
+    true,
+  )
+  assert.equal(tracker.peakBytes, 20 * 1024 * 1024)
+  assert.equal(
+    tracker.reclassify('scratch:1', 'below:0', 'belowCache', false, () => disposed.push('below:0')),
+    true,
+  )
+  assert.equal(disposed.includes('scratch:1'), false)
+  assert.equal(tracker.breakdown().scratch, 0)
+  assert.equal(tracker.breakdown().belowCache, 14 * 1024 * 1024)
 
   // Local performance preference persistence
   const store = new Map<string, string>()

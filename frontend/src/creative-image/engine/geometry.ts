@@ -237,7 +237,7 @@ export function tileCoordsInRect(
 
 export function selectMipLevel(zoom: number, maxMip: number): number {
   if (zoom >= 0.85) return 0
-  const level = Math.floor(Math.log2(1 / Math.max(zoom, 0.05)))
+  const level = Math.round(Math.log2(1 / Math.max(zoom, 0.05)))
   return Math.max(0, Math.min(maxMip, level))
 }
 

@@ -22,6 +22,18 @@ export type OpfsCleanKey = {
   tileID: string
 }
 
+export type OpfsDirtyOpMeta = {
+  layerID: string
+  layerName: string
+  label: string
+  bounds: { x: number; y: number; width: number; height: number }
+  offsetX: number
+  offsetY: number
+  format: PixelFormat
+  tileEdge: number
+  manifestRootID?: string
+}
+
 export type TileWorkerRequest =
   | {
       id: number
@@ -49,12 +61,22 @@ export type TileWorkerRequest =
       expectedHeight?: number
       expectedFormat?: PixelFormat
       cleanCache?: OpfsCleanKey
+      downsampleMip?: number
     }
   | {
       id: number
       op: 'putOpfsDirty'
       key: OpfsDirtyKey
       wire: Uint8Array
+    }
+  | {
+      id: number
+      op: 'putOpfsOpMeta'
+      accountID: string
+      documentID: string
+      tabSessionID: string
+      operationID: string
+      meta: OpfsDirtyOpMeta
     }
   | {
       id: number
@@ -87,6 +109,7 @@ export type OpfsDirtyEntry = {
   operationID: string
   tileKey: string
   wire: Uint8Array
+  meta?: OpfsDirtyOpMeta
 }
 
 export type TileWorkerResponse =
@@ -112,7 +135,7 @@ export type TileWorkerResponse =
   | {
       id: number
       ok: true
-      op: 'putOpfsDirty' | 'deleteOpfsOperation' | 'clearAccountCleanCache'
+      op: 'putOpfsDirty' | 'putOpfsOpMeta' | 'deleteOpfsOperation' | 'clearAccountCleanCache'
     }
   | {
       id: number
@@ -143,6 +166,7 @@ export type ExportWorkerRequest =
       matteColor?: string
       maxBytes: number
       forceNoSimd?: boolean
+      simulateWorkerFailure?: 'oom' | 'encode_failed'
     }
   | {
       command: 'strip'
