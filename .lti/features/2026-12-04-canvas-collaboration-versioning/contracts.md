@@ -106,8 +106,7 @@ data: {"scope":"full","canvas_revision":"43"}
 | `meta_revision` | `BIGINT` | 是 | 默认 `0`；存活节点回填等于 `creative_nodes.meta_revision`，墓碑节点回填等于 `data_revision` | 供对象身份表验证 `meta` 域期望修订，软删后保留历史最大修订 |
 | `prompt_revision` | `BIGINT` | 是 | 默认 `0`；存在现存草稿的节点回填等于 `creative_node_prompt_drafts.revision`，无草稿回填 `0` | 节点提示词跨创建/更新/C5 删后重建的**单调递增代次**（`CHECK (prompt_revision >= 0)`），既支撑删除时 `prompt_revision: null` 断言无草稿，又消除草稿删后重建撞 revision 1 漏洞 |
 | `non_auto_fit_placement_revision` | `BIGINT` | 是 | 默认 `0`；迁移回填等于当前 `placement_revision` | 最近一次非系统纯高度 `auto_fit_size` 造成的 `placement_revision` 水位；纯位移合并仅在 `expected_placement_revision >= non_auto_fit_placement_revision` 时生效（O(1) 判定，自然排除手动仅改高度 `resize`、超长图缩宽、`reparent` 与历史缺口） |
-| `meta_updated_canvas_rev` | `BIGINT` | 是 | 默认 `0`（迁移回填 `0`） | 最近一次推进该节点 `meta` 域时的画布 `result_revision` |
-| `data_updated_canvas_rev` | `BIGINT` | 是 | 默认 `0`（迁移回填 `0`） | 最近一次推进该节点 `data` 域时的画布 `result_revision`；旧客户端省略 `meta_revision` 改名仅当 `meta_updated_canvas_rev <= data_updated_canvas_rev` 时放行 |
+| `meta_updated_canvas_rev` | `BIGINT` | 是 | 默认 `0`（迁移回填 `0`） | 最近一次推进该节点 `meta` 域时的画布 `result_revision`；旧客户端省略 `meta_revision` 改名仅当 `meta_updated_canvas_rev == 0 && read_set.data_revision == node.data_revision` 时放行（后续任何内容写绝不重开回落） |
 | `last_change_ids` | `JSONB` | 是 | 默认 `'{}'`；`CHECK (jsonb_typeof(last_change_ids) = 'object')` | 按并发域键（`existence`、`placement`、`meta`、`data`、`relations`）存最近推进该域的 `creative_changes.id` 指针；409 归因按主键 O(1) 查询 `creative_changes`（超期清理时返回 `actor_kind: "unknown"`） |
 
 4. **`creative_changes` 新增列与索引（单一归属权威源）**：
@@ -160,7 +159,7 @@ data: {"scope":"full","canvas_revision":"43"}
 
 ### 生命周期与演进
 - **保留与清理**：沿用 `creative_changes` 30 天与 `creative_operation_receipts` 90 天保留期；历史变更超期清理后 409 归因返回 `actor_kind = "unknown"`，清单标 `blocked.reason = "expired"`。
-- **滚动发布顺序**：先部署同时兼容读写 `schema_version = 1` 且可读 `schema_version = 2`（覆盖 `graph_model.go` 与 `undo.go`）的服务端 → 执行前向 SQL 迁移回填 → 确认全部进程就绪后再切换新写入为 `schema_version = 2` 并强制非空作者校验。出现 v2 或非 `photographer` 记录后采用前向修复，不做有损降级。
+- **滚动发布顺序**：`0090_` 迁移为纯增量 DDL 与标量列回填，不批量改写存量未触碰节点的 `effect_heads` JSONB；服务端在读时按需对缺少 `meta` 键的 v1 `effect_heads` 做内存归一化（保留原 `state_token`），同时兼容双读 `schema_version = 1 & 2` 历史变更，仅对实际写入对象落盘 v2 五键头与 `schema_version = 2` 日志；出现 v2 或非 `photographer` 记录后 `down` 迁移显式拒绝回滚，采用前向修复。
 
 ### 表达与样例自查
 ```json
@@ -206,7 +205,7 @@ data: {"scope":"full","canvas_revision":"43"}
 | 字段路径 | 位置 | 类型/格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
 |---|---|---|---|---|---|---|
 | `payload.expected_topology_revision`（`add_node`、`batch`、`save_prompt`、`reuse_version_prompt`） | body | `CreativeRevision` | 条件（旧客户端破坏性命令缺 `expected_member_ids` 时必传） | 否 | 非破坏性命令或已带 `expected_member_ids` 时可省略；**破坏性命令同时缺少 `expected_member_ids` 与本字段时必拒绝** | 兼容保留字段：旧客户端破坏性命令继续校验拓扑且须满足子树元数据/草稿新鲜度，不放行静默误删 |
-| `payload.read_set[].meta_revision` | body | `CreativeRevision` | 否（新客户端 `update_metadata` 与破坏性删除必传） | 否 | 省略时对 `update_metadata` **仅当 `read_set.data_revision == node.data_revision && meta_updated_canvas_rev <= data_updated_canvas_rev` 才允许安全回落**，否则报 409 | 节点期望的元数据域修订号（`kind = "node"` 有效） |
+| `payload.read_set[].meta_revision` | body | `CreativeRevision` | 否（新客户端 `update_metadata` 与破坏性删除必传） | 否 | 省略时对 `update_metadata` **仅当 `read_set.data_revision == node.data_revision && meta_updated_canvas_rev == 0` 才允许安全回落**（自创建/迁移以来未发生独立 `meta` 写入，后续内容写绝不重开回落），否则报 409 | 节点期望的元数据域修订号（`kind = "node"` 有效） |
 | `payload.read_set[].prompt_revision` | body | `CreativeRevision` | 否（新客户端删除节点时必传） | **是（三态语义）** | **省略**=旧客户端未声明；**`null`**=明确断言该节点当前无提示词草稿；**`"N"`**=明确断言该节点单调提示词修订为 `"N"` | 防止删除刚被他方首次创建无引用草稿或刚修改提示词的节点 |
 | `payload.actions[].expected_member_ids`（`remove_nodes`、`ungroup_nodes`、`duplicate_selection`） | body | string[] | 条件（新客户端必传；与 `expected_topology_revision` 不得同时缺失） | 否 | 省略且提供了 `expected_topology_revision` 时走旧客户端保守保护 | 创作者确认操作时看见的完整预期受影响后代节点 ID 集合（含所有嵌套子组后代），服务端行锁内校验与实际闭包完全一致 |
 | `payload.actions[].intent`（`update_metadata`） | body | string | 否 | 否 | **省略时保留节点原有 `intent`，显式传 `""` 才清空**（三态语义保持至 Go 解码层） | 修复省略即清空漂移 |
@@ -218,19 +217,20 @@ data: {"scope":"full","canvas_revision":"43"}
 |---|---|---|---|---|
 | `nodes[].meta_revision` | `CreativeRevision` | 是 | 否 | 节点当前元数据域修订号 |
 | `object_states[].meta_revision` | `CreativeRevision` | `kind = "node"` 时返回 | 否 | 节点身份表元数据域修订号 |
-| `object_states[].prompt_revision` | `CreativeRevision` | `kind = "node"` 时返回 | 否 | 节点跨删建单调提示词代次（无草稿且未建过时为 `"0"`） |
+| `object_states[].prompt_revision` | `CreativeNonNegativeRevision`（非负十进制字符串 `^(0\|[1-9][0-9]*)$`） | `kind = "node"` 时返回 | 否 | 节点跨删建单调提示词代次（无草稿且未建过时为 `"0"`） |
 | `changes[].actor_kind` | string：`photographer` \| `agent` \| `external_agent` \| `system` | 是 | 否 | 该变更的实际执行者 |
 | `changes[].source_run_id` | string | 是 | 是 | 来源内置助手运行 ID |
 | `changes[].source_external_connection_id` | string | 是 | 是 | 来源外部助手连接 ID |
 | `changes[].actor_display_name` | string | 存在外部连接归属时必返 | 否 | 外部助手宿主展示名（断开后保留） |
 
-2. **`POST /api/v1/creative/canvases/{id}/commands`（200 OK）有界回执扩展（严守 32 KiB 数据库硬约束）**：
-   - **三种消费形态**：① 小型自包含回执（`projection_mode: "in_place"`，总序列化字节 ≤ 24 KiB，客户端可原位推进 `base`）；② 需权威刷新回执（`projection_mode: "snapshot_required"`，超 24 KiB 预算或含派生/结构/逆操作副作用）；③ 升级前旧幂等回执重放（原 JSON 无 `operation_id`/`projection_mode`，客户端结算原操作并按 `snapshot_required` 补读）。
+2. **`POST /api/v1/creative/canvases/{id}/commands`（200 OK）有界回执扩展（严守 32 KiB 数据库 `jsonb::text` 硬约束）**：
+   - **三种消费形态**：① 小型自包含回执（`projection_mode: "in_place"`，按 PG `jsonb::text` 上界 ≤ 24 KiB，客户端可原位推进 `base`）；② 需权威刷新回执（`projection_mode: "snapshot_required"`，超 24 KiB 软预算或含派生/结构/逆操作副作用；超预算时依次省略 `change_member`/`references`、截断 `omitted_reference_ids` 并以 `omitted_reference_count` 保留准确总数、必要时清空 `object_results`/`id_mapping` 以严守 32 KiB 硬上限）；③ 升级前旧幂等回执重放（按库中旧 JSON 形状重放、不补新字段，客户端结算原操作并按 `snapshot_required` 补读）。
    - **`CreativeChangeResult`（`batch` / `undo` / `redo` / `save_prompt.change`）补充**：
      - `operation_id`（string，新回执必返，旧重放可缺失）：提交的幂等操作 ID；
      - `projection_mode`（string：`in_place` \| `snapshot_required`，新回执必返，旧重放可缺失）：仅服务端背书无派生副作用且未超预算的 4 类纯操作返回 `in_place`；
      - `object_results[].meta_revision`（`CreativeRevision`，`kind = "node"` 时返回）；
-     - `change_member`（object，可选，仅 `projection_mode == "in_place"` 且可逆时返回：`{id, result_revision, inverse_of, change_group_id, actor_kind, touched_objects: [{kind, id}]}`，不含大体积 `read_set`，由前端撤销时结合实时 `objectStatesById` 动态冻结）。
+     - `omitted_reference_count`（integer，可选，当 `omitted_reference_ids` 因预算截断时必返准确总数；未截断时可省略或等于 `omitted_reference_ids.length`，前端按 `omitted_reference_count ?? omitted_reference_ids.length` 展示遗漏条数）；
+     - `change_member`（object，可选，仅 `projection_mode == "in_place"` 且可逆时返回：`{id, result_revision, inverse_of, change_group_id, actor_kind, touched_objects: [{kind, id}]}`，其中 `touched_objects` 仅取自真实变更字段不含未动目标，不含大体积 `read_set`，由前端撤销时结合实时 `objectStatesById` 动态冻结）。
    - **`CreativeNodeCommandResult`（单节点命令）补充**：`operation_id`、`projection_mode`（默认 `snapshot_required`）、`meta_revision`。
    - **`CreativePromptResult`（`save_prompt` / `reuse_version_prompt`）补充（绝不回显 32,000 字 `text` 或 8 KiB `parameters`）**：
      - `operation_id`（string，新回执必返，旧重放可缺失）；
@@ -374,7 +374,7 @@ Content-Type: application/json
 ```
 
 ### 兼容与变更
-- **安全兼容扩展**：新客户端携带 `meta_revision`、三态 `prompt_revision` 与 `expected_member_ids`；旧客户端改名仅在 `meta_updated_canvas_rev <= data_updated_canvas_rev` 时回落，双重缺参破坏性命令必拒；升级前旧幂等回执原样重放；同步更新 `api/openapi.yaml` 并提交 Go/TS 生成物。
+- **安全兼容扩展**：新客户端携带 `meta_revision`、三态 `prompt_revision` 与 `expected_member_ids`；旧客户端改名仅在 `meta_updated_canvas_rev == 0 && read_set.data_revision == node.data_revision` 时回落，双重缺参破坏性命令必拒；升级前旧幂等回执按库中旧 JSON 形状重放不补新字段；同步更新 `api/openapi.yaml` 并提交 Go/TS 生成物。
 
 ---
 
@@ -383,7 +383,7 @@ Content-Type: application/json
 > 交付批次：C2（严格仅记录 C2 已验收落地的服务端规则）。
 
 - **约定**：
-  1. **对象五域 CAS 与破坏性子树/三态草稿保护**：2D 画布不得因全局 `topology_revision` 拒绝无交集非破坏性操作；结构安全由 `lockProject` → `lockCanvas` 锁序、对象五域 CAS、编解组/重挂祖先坐标系校验、最终图 DFS 无环检查（含边与提示词引用），以及破坏性子树命令校验预期完整后代闭包与受保护域（含三态 `prompt_revision` 与单调 `creative_graph_identities.prompt_revision`）共同保证；双重缺参破坏性命令必拒；旧客户端省略 `meta_revision` 改名仅当 `meta_updated_canvas_rev <= data_updated_canvas_rev` 允许回落。
+  1. **对象五域 CAS 与破坏性子树/三态草稿保护**：2D 画布不得因全局 `topology_revision` 拒绝无交集非破坏性操作；结构安全由 `lockProject` → `lockCanvas` 锁序、对象五域 CAS、编解组/重挂祖先坐标系校验、最终图 DFS 无环检查（含边与提示词引用），以及破坏性子树命令校验预期完整后代闭包与受保护域（含三态 `prompt_revision` 与单调 `creative_graph_identities.prompt_revision`）共同保证；双重缺参破坏性命令必拒；旧客户端省略 `meta_revision` 改名仅当 `meta_updated_canvas_rev == 0 && read_set.data_revision == node.data_revision` 允许回落（后续内容写绝不重开回落）。
   2. **三路径 `save_prompt` 必保当前授权**：空引用→空引用走 O(1)，非空等价引用走 O(k≤50) 跳过全图加载/DFS 但必验源节点存活与 `RequireUsable` 当前授权，引用变化走全图无环校验；三条路径均维护 `prompt_changes[]`（0..N）、直接引用 30 天持有与项目 `edited_at`。
   3. **O(1) 系统高度合并与派生布局不扩散**：系统纯高度 `auto_fit_size` 不推进 `non_auto_fit_placement_revision`，其余一切非纯高度或手动几何变更均推进；纯位移仅凭 `expected_placement_revision >= non_auto_fit_placement_revision` 合并；`expandGroups` 零位移不加兄弟读集，`publish`/`image_edit` 在 `fitMediaSize` 后补齐 `expandGroups`。
   4. **32 KiB 有界回执与服务端背书 `projection_mode`**：所有写回执受 24 KiB 软预算约束（严守 `creative_operation_receipts.response <= 32768` 硬上限），绝不回显 32,000 字正文；仅服务端证明无派生副作用的 4 类纯操作返回 `projection_mode = "in_place"`，其余一律 `"snapshot_required"`；旧幂等回执原样重放。

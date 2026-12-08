@@ -29,7 +29,7 @@
 | `existence` | 节点/边/输入/版本存活状态 | `creative_graph_identities.is_live` + `effect_heads["existence"]` | `add_node`、`remove_nodes`、`connect_reference`、`disconnect_reference`、`delete_version` | 仅当操作显式依赖同一对象存在或不存在时互斥；区分同一幂等重放、目标已删与旧引用失效 |
 | `placement` | `parent_id`、`x`、`y`、`width`、`height`、`z_order` | `creative_nodes.placement_revision` + `creative_graph_identities.non_auto_fit_placement_revision` + `effect_heads["placement"]` | `move_node`、`move_nodes`、`resize_node`、`group_nodes`、`ungroup_nodes`、`reparent_nodes`、`fitMediaSize` | 同节点几何/父子变更互斥；编解组/重挂保留祖先坐标系校验；**纯位移遇 `placement_revision` 落后时，O(1) 核对 `expected_placement_revision >= non_auto_fit_placement_revision`**（即落后区间内全部为系统纯高度 `auto_fit_size`，自然排除手动仅改高度 `resize`、超长图缩宽、`reparent` 与历史缺口）才保留最新高度合并；`expandGroups` 零位移不再对兄弟施加读集要求 |
 | `meta`（新增） | `title`、`intent` | `creative_nodes.meta_revision` + `creative_graph_identities.{meta_revision, meta_updated_canvas_rev}` + `effect_heads["meta"]` | `update_metadata`（省略 `intent` 保留原值，传 `""` 清空，直至 Go 解码三态保持） | 与 `data`（内容/版本）及生成发布完全解耦；生图期间改名不阻断发布，也不触发执行守卫拒收 |
-| `data` | `type_key`、`type_version`、`config`、`content_id`、`content_revision_id`、`selected_version_id`、`document_id`、`reference_state` | `creative_nodes.data_revision` + `creative_graph_identities.data_updated_canvas_rev` + `effect_heads["data"]` | `replace_content`、`clear_content`、`fill_from_*`、`select_version`、`update_character`、`publish`、`image_edit` | 保护真实内容替换与生成结果应用；素材填充顺带命名时同时触及 `meta` 与 `data` 两域 |
+| `data` | `type_key`、`type_version`、`config`、`content_id`、`content_revision_id`、`selected_version_id`、`document_id`、`reference_state` | `creative_nodes.data_revision` + `effect_heads["data"]` | `replace_content`、`clear_content`、`fill_from_*`、`select_version`、`update_character`、`publish`、`image_edit` | 保护真实内容替换与生成结果应用；素材填充顺带命名时同时触及 `meta` 与 `data` 两域 |
 | `relations` | 节点直接子成员、出入边、输入槽与版本集合摘要；破坏性子树操作额外保护完整后代闭包 | `effect_heads["relations"]` + 破坏性命令显式成员闭包声明 | `add_node(parent_id)`、`remove_nodes`、`ungroup_nodes`、`duplicate_selection`、`connect_reference`、`disconnect_reference`、`reparent_nodes` | 非破坏性增边/加节点不锁整张画布；**破坏性子树操作在线协议显式携带创作者见过的预期完整后代成员与保护域版本（含三态 `prompt_revision`）**，防止嵌套子组新增节点或待删节点刚被改内容/新建草稿时误删 |
 | `prompt` | 节点提示词草稿（`action_key`、`text`、`model_key`、`parameters`）及其 `creative_node_prompt_refs` | `creative_node_prompt_drafts.revision` + `creative_graph_identities.prompt_revision`（跨删建单调递增）+ `creative_changes.before_after.prompt_changes[]` | `save_prompt`、`reuse_version_prompt`、`set_node_prompt` | 独立于节点位置/标题和无关画布结构变化；三路径分流（空引用 O(1) / 非空等价引用 O(k) 必查授权与存活 / 引用变更全图无环校验）；单调 `prompt_revision` 消除草稿删后重建撞 revision 1 的漏洞 |
 
@@ -51,7 +51,7 @@
 - **I1（三层分离、清晰手势所有权与零阻塞输入）**：前端严格分离 `CanvasStore`（已提交 + 待提交几何/状态，按节点/字段细粒度订阅）、`CanvasSession`（统一调度/确认/依赖链/恢复）与 `CanvasWAL`（纯恢复存储）。React Flow `CanvasView` 独占活跃指针拖拽、缩放预览、选区与测量，手势开始冻结坐标系与基线、结束单次提交；后台落盘与保存永不翻转 `PromptEditor` `contentEditable`。
 - **I2（编辑时基线冻结 + `{after: intentID}` 前序依赖链 + 零幽灵写入）**：未发生显式编辑意图时（浏览、切选、渲染期清理失效 `@` 引用、15 秒 SSE 心跳、卸载）绝不发起写命令；产生编辑或撤销意图瞬间冻结目标、期望域版本（连贯续写本机前序操作则记 `{after: intentID}` 并在收到前序回执后解析）、破坏性子树预期闭包与撤销目标 `change_id`，SSE 刷新绝不篡改已入队基线。
 - **I3（受 32 KiB 约束的有界回执 + 服务端背书原位合入 + 生产端完备的 2-bit SSE）**：幂等回执必须严守 `creative_operation_receipts.response <= 32 KiB` 数据库硬约束（软预算 24 KiB，绝不把 32,000 字长提示词塞进 90 天回执表）；仅服务端显式背书 `projection_mode == "in_place"` 且 `result_revision == base.revision + 1` 时才原位推进规范化 `base`（确保结果与同水位 `GET` 完全等价），其余一律走单飞权威刷新；SSE 生产端先补齐角色资产触发器与后台清空 `last_operation_id`，每订阅在 `realtimeHub.mu` 内独立维护 2-bit 掩码，客户端仅在 `scope == "canvas"` 且 `canvas_revision <= base.revision`（或在途单步 `base + 1` 暂缓待确认）时免 `GET`，`scope == "full"`（含同修订）必触发晚于该帧的新鲜读并广播 `notifyCanvasInvalidate()`。
-- **I4（三路径 `save_prompt`、严格旧客户端兼容与 O(1) 系统高度合并）**：空引用与非空等价引用 `save_prompt` 不扫描整图，但非空等价引用仍按 `k ≤ 50` 必验源节点存活与 `RequireUsable` 授权；旧客户端缺 `meta_revision` 改名仅在 `meta_updated_canvas_rev <= data_updated_canvas_rev` 时放行（彻底消除 `meta == data` 三步静默覆盖反例）；破坏性命令同时缺 `expected_member_ids` 与 `expected_topology_revision` 必拒；系统高度自适应合并通过 `non_auto_fit_placement_revision` O(1) 判定，不扫描 30 天日志。
+- **I4（三路径 `save_prompt`、严格旧客户端兼容与 O(1) 系统高度合并）**：空引用与非空等价引用 `save_prompt` 不扫描整图，但非空等价引用仍按 `k ≤ 50` 必验源节点存活与 `RequireUsable` 授权；旧客户端缺 `meta_revision` 改名仅在 `meta_updated_canvas_rev == 0 && read_set.data_revision == node.data_revision`（即自创建/迁移以来从未发生独立 `meta` 写入，后续内容写绝不重开回落）时放行，彻底消除 `meta == data` 三步反例与 `move_node` 回执泄漏 `data_revision` 反例；破坏性命令同时缺 `expected_member_ids` 与 `expected_topology_revision` 必拒；系统高度自适应合并通过按节点追踪的 `non_auto_fit_placement_revision` O(1) 判定，不扫描 30 天日志。
 - **I5（非阻塞 `unknown`、传递依赖局部隔离与全发包预写 WAL）**：全部即将发送的 mutation（含相对位移）在 POST 前先向 `CanvasWAL` 持久化冻结信封（`operation_id`、`client_created_at`、`payload`、依赖闭包）；仅未发包的编辑输入走 trailing 合并；请求超时/503 进入 `unknown` 或 409 命中真实语义冲突时，将该操作及其传递依赖闭包局部暂存并**释放发送槽**，无关节点继续正常保存；`GET /operations/{id}` 单次 404 不视为未提交，保持原信封重查或重发。
 - **I6（创作者优先逐目标礼让与并行安全）**：助手改 A 拿到的新全局 `revision` 仅推进 A 已写域的观察基线，不覆盖此前读到但未写的 B；分页 `read_canvas` 每页自带各自观察修订；幂等重放先于基线检查；并行同域写受 CAS 保护；冲突摘要严格复用 `access.readable` 与外发同意权限。
 - **I7（个人撤销独立窗口与运行恢复双层连续性保护）**：`Cmd+Z` 个人历史先按 `actor_kind = 'photographer'` 过滤再 `LIMIT 100`，服务端对单条 `change_id` 及 `change_group_id` 组内逐条校验归属；2D 运行改动清单与恢复除检验相邻 `Before/After` 哈希连续外，额外核对 `(first_run_rev, current_rev]` 区间无非本轮同域写入（防「他方改完再撤销」逃逸），结合单调 `prompt_revision`、直接提示词引用 30 天持有与恢复时 `RequireUsable` 授权检查，以及单事务 100 对象护栏。
@@ -71,7 +71,7 @@
 - **`backend/internal/platform/creativegraph`（C2）**：
   - 扩展 `NodeFields` 拆分 `meta`（`title`、`intent`）与 `data`，支持 `schema_version = 1`（历史读与保守整域撤销）与 `schema_version = 2`（五域写入）双格式。
 - **`backend/internal/creativecanvas`（C2 / C4 / C5）**：
-  - C2：五域并发、破坏性子树预期成员闭包与三态 `prompt_revision` 校验、`meta_updated_canvas_rev <= data_updated_canvas_rev` 安全旧客户端回落、O(1) `non_auto_fit_placement_revision` 系统高度合并、`update_metadata` Go 三态解码保留 `intent`、`expandGroups` 零位移裁剪与 `publish.go`/`image_edit.go` 补齐；三路径 `save_prompt`（空引用 O(1) / 非空等价引用 O(k) 必查授权与存活 / 引用变更全图校验，引用行回执取持久化真实 ID 与 `ident.D`）；受 32 KiB 预算约束的有界回执与显式 `projection_mode`；同步命令写 `creative_canvases.last_operation_id`，后台 `publish`/`execution`/`generation` 显式置 `NULL`；`creative_node_executions` 持久化来源运行/连接；`creative_changes.before_after.prompt_changes[]`（0..N）与直接引用 30 天持有；结构化 409（含 `truncated`、整批 `auto_rebase_safe`、超期日志 `actor_kind: "unknown"`）；`reuse_version_prompt` 改为按目标版本单条读取并保持 `snapshot_required`。
+  - C2：五域并发、破坏性子树预期成员闭包与三态 `prompt_revision` 校验、`meta_updated_canvas_rev == 0` 严格旧客户端回落、按节点追踪的 O(1) `non_auto_fit_placement_revision` 系统高度合并、`update_metadata` Go 三态解码与对称编码保留 `intent`、`expandGroups` 零位移裁剪与 `publish.go`/`image_edit.go`/`media_ports.go` 补齐；三路径 `save_prompt`（空引用 O(1) / 非空等价引用 O(k) 必查授权与存活 / 引用变更全图校验，路径 2 回执与路径 3 持久化均取真实 `ident.D`）；受 32 KiB PG `jsonb::text` 硬上限与 24 KiB 软预算约束的有界回执（含超限 `omitted_reference_count` 与 `snapshot_required` 精简降级）与显式 `projection_mode`；同步命令写 `creative_canvases.last_operation_id`，后台 `publish`/`execution`/`generation`/`checkpoint`/`worker` 显式置 `NULL`；`creative_node_executions` 持久化来源运行/连接；`creative_changes.before_after.prompt_changes[]`（0..N）与直接引用 30 天持有；结构化 409（含 `truncated`、整批 `auto_rebase_safe`、墓碑 `existence` 冲突、超期日志 `actor_kind: "unknown"`）；`reuse_version_prompt` 改为按目标版本单条读取并保持 `snapshot_required`。
   - C4：提供 `ChangesSinceInTx` 与逐目标 `CheckBaselineInTx`。
   - C5：个人历史先按 `actor_kind = 'photographer'` 过滤再 `LIMIT 100`，`reverse()` 对单条与组内逐条校验归属；`ReadRunChangesInTx` 与 `RestoreRunChanges` 复用逐域链连续性校验 + 区间无非本轮同域写入检验 + 单调 `prompt_revision` + 直接提示词引用 `RequireUsable` 复核 + 单事务 100 对象护栏。
   - 依赖方向：`creativecanvas` 仍不导入 `creativescene`、`creativemedia`、`creativeagent`、`platform/oauth` 或 `gin`。
@@ -150,7 +150,7 @@ flowchart LR
 | 写后视图收敛与幂等回执边界 | **服务端背书的有界回执（`projection_mode: "in_place" \| "snapshot_required"`，软预算 ≤ 24 KiB，严守 DB 32 KiB 上限）+ 每订阅 2-bit 回声感知 SSE；其余走权威 `GET` + Store 结构共享** | A. 回执无条件附完整 32,000 字 `prompt`（直接触发 32 KiB CHECK 回滚）；B. 另建 `GET /delta` 复制 `fillNodeViews` 8 表拼装；C. 客户端猜 `object_results` 数量（move 含未变目标且无法证明派生字段） | 逐类经「应用回执后规范化 `base` == 同水位 `GET`」自动化测试证明后才开放 `in_place`；旧回执原样重放安全回落 `snapshot_required` |
 | `save_prompt` 性能优化 | **三路径分流：空引用 O(1)、非空等价引用 O(k≤50) 跳过全图加载/DFS 但必验授权与存活、引用变更走标准全图无环校验** | A. 维持每存必 `loadGraph`+`cloneGraph`+全图 DFS；B. 非空等价引用跳过授权校验（会导致已撤权内容保存通过） | 与画布节点总数完全解耦；明确记录跳过无关对象完整性审计的行为边界 |
 | 系统高度自适应合并 | **`creative_graph_identities.non_auto_fit_placement_revision` O(1) 比对** | 每次拖动扫描 30 天 `creative_changes` JSON 猜测来源（慢、遇 30 天清理有缺口、且分不清手动仅改高度 `resize` 与 `auto_fit_size`） | 仅系统纯高度 `auto_fit_size` 不推进该水位；手动 `resize`/`reparent`/缩宽均推进，历史缺口一律保守报 409 |
-| 旧客户端改名兼容 | **`creative_graph_identities.{meta_updated_canvas_rev, data_updated_canvas_rev}` 水位比对**（仅 `meta_updated_canvas_rev <= data_updated_canvas_rev` 允许省略 `meta_revision` 回落） | `meta_revision == data_revision` 启发式（存在三步 200 静默覆盖反例） | 零额外扫描、数学证明无静默覆盖反例 |
+| 旧客户端改名兼容 | **`creative_graph_identities.meta_updated_canvas_rev == 0` 严格单向关闭回落**（自创建/迁移以来从未发生独立 `meta` 写入且 `data_revision` 匹配才允许省略 `meta_revision`） | A. `meta_revision == data_revision` 启发式（三步反例）；B. `meta_updated_canvas_rev <= data_updated_canvas_rev`（旧 `outbox` 从 `move_node` 回执拿到新 `data_revision` 却未读新标题时仍会静默覆盖） | 零额外扫描、减少冗余列，后续内容写永不重开回落，数学证明零静默覆盖反例 |
 | SSE 作用域掩码 | **在现有 `realtimeHub.mu` 内维护每订阅 `pendingScope uint8`**（不叠加独立原子状态机） | 全局/topic 级共享掩码（同画布双浏览器会互相偷清 `full`） | 并发事件单调 OR 升格为 `full`，老客户端忽略 `data` 100% 兼容 |
 
 ---
@@ -166,7 +166,7 @@ flowchart LR
 1. **五域并发、破坏性子树与严格旧客户端兼容**：
    - 新增类（`add_node`/`connect_reference`）去全局 `topology_revision` 强锁，行锁内校验存活、上限、唯一边与最终图 DFS 无环（含边 + 提示词引用）；
    - 破坏性/子树类（`remove_nodes`/`ungroup_nodes`/`duplicate_selection`）：服务端计算完整受影响后代闭包与受保护域，要求新客户端在协议中携带 `expected_member_ids` 及待删节点 `meta`/`data`/三态 `prompt_revision`（`null` 断言无草稿，`"N"` 断言单调草稿版本）；**同时省略 `expected_member_ids` 与 `expected_topology_revision` 时必拒绝**；仅带 `expected_topology_revision` 的旧客户端删除请求若无法证明待删子树内节点元数据或草稿新鲜（如存在独立改名或草稿变更）亦返回可解释 409；
-   - `update_metadata`：Go 解码严格区分省略 `intent`（保留原值）与显式 `""`（清空）；仅校验/推进 `meta_revision` 并记录 `meta_updated_canvas_rev = result_revision`；旧客户端省略 `meta_revision` 仅在 `read_set.data_revision == node.data_revision && meta_updated_canvas_rev <= data_updated_canvas_rev` 时放行；
+   - `update_metadata`：Go 编解码严格对称区分省略 `intent`（保留原值）与显式 `""`（清空）；仅校验/推进 `meta_revision` 并记录 `meta_updated_canvas_rev = result_revision`；旧客户端省略 `meta_revision` 仅在 `read_set.data_revision == node.data_revision && meta_updated_canvas_rev == 0` 时放行（后续内容写绝不重开回落）；
    - 纯位移合并：仅当 `expected_placement_revision >= non_auto_fit_placement_revision`（且节点仍存在、同父组）时，保留最新 `height` 应用新位置；修复 `expandGroups()` 零位移不加兄弟读集并在 `publish.go`/`image_edit.go` 补齐 `expandGroups()`；
    - `creative_changes` 写入 `actor_kind`、互斥来源与 `prompt_changes[]`（0..N），`creative_node_executions` 受理即持久来源运行/连接，结构化 409 支持 `truncated`、整批 `auto_rebase_safe` 与日志超期 `actor_kind: "unknown"`。
 2. **三路径 `save_prompt` 与 30 天内容持有**：
@@ -176,7 +176,7 @@ flowchart LR
    - 所有含直接 `content_revision_id` 的 `before_draft`/`after_draft` 同事务写入 30 天 `creative_change_content_refs` 持有根。
    - `reuse_version_prompt` 按目标版本单条读取复用查询，完成后返回 `projection_mode = "snapshot_required"`。
 3. **有界回执与每订阅 2-bit 回声感知 SSE**：
-   - 序列化回执前按 24 KiB 软预算（远低于 DB 32 KiB 硬上限）自检：超预算或非白名单命令直接省略可选成员摘要并置 `projection_mode = "snapshot_required"`；`save_prompt` 绝不回显 32,000 字正文。
+   - 对最终落库完整响应按 PG `jsonb::text` 上界执行 24 KiB 软预算自检（严守 DB 32 KiB 硬上限）：超预算自动置 `projection_mode = "snapshot_required"` 并依次移除 `change_member`/`references`、截断 `omitted_reference_ids`（并写入准确总数 `omitted_reference_count`）、必要时清空 `object_results`/`id_mapping`；`save_prompt` 绝不回显 32,000 字正文。
    - 仅以下 4 类经服务端证明无派生副作用且未超预算的命令可返回 `projection_mode = "in_place"`：① 路径 1/2 的 `save_prompt`；② 纯 `update_metadata`；③ 未触发 `expandGroups` 改动他节点且未发生高度合并的纯顶层 `move_node`/`move_nodes`；④ 无内容、无分组副作用的空节点 `resize_node`。其余一律 `"snapshot_required"`。
    - `realtimeHub` 在 `h.mu` 内按订阅维护 `pendingScope`；`EventSource.ReadAfter` 复用 `CheckReadAccess` 读 `(revision, last_operation_id)` 发 `{"scope":"canvas"|"full","canvas_revision","operation_id?"}`；`publish.go`/`execution.go`/`generation.go` 置 `last_operation_id = NULL`；补齐 `creative_assets` 角色资产窄条件 `full` 触发器。
 
@@ -265,7 +265,7 @@ stateDiagram-v2
 - **核心表扩展**：
   - `creative_canvases`：`last_operation_id TEXT NULL`（同步命令写入，后台执行/发布显式置 `NULL`）；
   - `creative_nodes`：`meta_revision BIGINT NOT NULL DEFAULT 1 CHECK (meta_revision > 0)`（存量回填等于 `data_revision`）；
-  - `creative_graph_identities`：`meta_revision BIGINT NOT NULL DEFAULT 0`、`prompt_revision BIGINT NOT NULL DEFAULT 0`（跨删建单调递增）、`non_auto_fit_placement_revision BIGINT NOT NULL DEFAULT 0`（O(1) 系统高度合并水位）、`meta_updated_canvas_rev BIGINT NOT NULL DEFAULT 0`、`data_updated_canvas_rev BIGINT NOT NULL DEFAULT 0`、`last_change_ids JSONB NOT NULL DEFAULT '{}'`；
+  - `creative_graph_identities`：`meta_revision BIGINT NOT NULL DEFAULT 0`、`prompt_revision BIGINT NOT NULL DEFAULT 0`（跨删建单调递增，对外用非负十进制字符串 `CreativeNonNegativeRevision`）、`non_auto_fit_placement_revision BIGINT NOT NULL DEFAULT 0`（按节点 O(1) 系统高度合并水位）、`meta_updated_canvas_rev BIGINT NOT NULL DEFAULT 0`（非 0 即永久关闭该节点旧客户端无 `meta_revision` 改名回落）、`last_change_ids JSONB NOT NULL DEFAULT '{}'`；迁移不批量改写存量 `effect_heads` JSONB，由服务端在读时按需对缺 `meta` 键的 v1 头做内存归一化，仅对实际写入对象落盘 v2 五键头；
   - `creative_changes`：`actor_kind`、`source_run_id`、`source_external_connection_id`（互斥）、`change_reason`、两张查询索引，以及 `before_after.prompt_changes[]`（0..N 数组）；
   - `creative_node_prompt_drafts`：`last_change_id TEXT NULL`；
   - `creative_node_executions`：`source_run_id TEXT NULL`、`source_external_connection_id TEXT NULL`（互斥 CHECK，确保后台发布跨进程重启不丢来源）；
@@ -278,9 +278,9 @@ stateDiagram-v2
 1. **分批验证矩阵（以可测预算替代口号，以真实反例作为门禁）**：
    - **C1（已交付 + `839cfe86`）**：已完成前后端单测与 3 套 Chromium 浏览器 E2E 全绿。
    - **C2**：容器集成测试（复用 `storetest.NewURL(t)`）覆盖：
-     - **有界回执**：32,000 个多字节汉字 + 8 KiB 参数 + 50 引用保存、100 对象批次保存（严守 32 KiB 硬上限不回滚）、旧回执原样重放；
+     - **有界回执**：32,000 个多字节汉字 + 8 KiB 参数 + 50 引用保存、100 对象批次保存、402 节点/800 外部入边 `duplicate_selection`（验证 `omitted_reference_count` 与 PG `octet_length(response::text) <= 32768` 不回滚）、旧回执按库中旧 JSON 形状重放不补新字段；
      - **三路径 `save_prompt`**：50 vs 500 节点画布下对比空引用与非空等价引用的 SQL 扫描行数与锁持有时间（与节点总数无关），验证非空等价引用在内容撤权/源节点失效时必被拒绝，验证多草稿 `prompt_changes[]` 与 30 天内容持有；
-     - **并发与兼容反例**：`meta=1,data=1 → data=2 → meta=2,data=2` 旧客户端改名必 409；破坏性命令双重缺参必拒；删除遇首次无引用草稿创建必凭 `prompt_revision: null` 拦截；`non_auto_fit_placement_revision` 放行系统纯高度自适应但拒绝手动仅改高度 `resize` / 超长图缩宽 / `reparent`；409 `truncated` 与日志超期 `unknown` 作者；`creative_node_executions` 跨重启保来源；v1/v2 双读撤销与滚动切换；
+     - **并发与兼容反例**：`meta=1,data=1 → data=2 → meta=2,data=2` 与「他方改名(10)→改内容(11)→旧窗口仅 `move_node` 拿到 `data_revision` 无 GET→改名」两类旧客户端反例必 409；破坏性命令双重缺参必拒；删除遇首次无引用草稿创建必凭 `prompt_revision: null` 拦截；`non_auto_fit_placement_revision` 放行系统纯高度自适应但拒绝手动仅改高度 `resize` / 超长图缩宽 / `reparent` / 父组派生扩容；409 `truncated`、墓碑 `existence` 冲突与日志超期 `unknown` 作者；`creative_node_executions` 跨重启保来源；v1/v2 双读与组撤销；
      - **SSE 通知矩阵**：双订阅并发、两实例、同事务双 scope 最终送达 `full`、角色资产移入回收站送达 `full`、后台执行/发布清空 `last_operation_id`、监听重连与旧载荷兼容；`make generate-check` 零漂移。
    - **C3**：纯 TS 单测 + **强制真 Chromium 浏览器 E2E**：
      - 逐类验证「应用 `in_place` 回执后的规范化 `base` == 同水位 `GET`」（覆盖撤销读集动态解析、100 条边界、版本归属、派生布局、连带草稿与迟到回执）；
