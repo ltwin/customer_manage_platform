@@ -1,6 +1,6 @@
 {
   "uid": "674e3b65-af34-487e-b65f-a89687411542",
-  "revision": 2,
+  "revision": 3,
   "id": "image-document-shell",
   "kind": "feature",
   "assurance": "governed",
@@ -37,10 +37,29 @@
       "data:导出图来源"
     ]
   },
-  "state": "draft",
+  "state": "approved",
   "createdAt": "2026-12-08T09:42:11.513Z",
-  "updatedAt": "2026-12-08T09:42:15.635Z",
-  "approvals": {},
+  "updatedAt": "2026-12-08T10:59:47.480Z",
+  "risk": {
+    "factors": [
+      "data-migration",
+      "concurrency",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-08T10:59:47.100Z",
+      "contentHash": "3f322cbdf157b026"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-08T10:59:47.100Z",
+      "contentHash": "1996dbb43a6d6ef5"
+    }
+  },
   "approvalHistory": [],
   "revisions": [],
   "verify": [],
