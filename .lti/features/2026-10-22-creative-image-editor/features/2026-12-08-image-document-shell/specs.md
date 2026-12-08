@@ -80,12 +80,12 @@
 
 ## creative/image: ADD 预览图、`320 MiB` 作用域导出、连续写回与过时检测
 
-编辑器经同一合成管线按最大 `4096×64` 条带单条 ACK 背压回读并经生产包 Worker 编码 PNG / JPEG / WebP，支持落新画布节点或连续写回来源图片节点并写入 `based_on` 过时指纹；严格隔离五类暂存作用域，并在 `104MP` 超限或编码器 OOM 时安全恢复。
+编辑器经同一合成管线按最大 `4096×64` 条带单条 ACK 背压回读并经生产包 Worker 编码 PNG / JPEG / WebP，支持落新画布节点或连续写回来源图片节点并写入 `based_on` 过时指纹；按 4 类真实暂存形态 × 5 个消费入口矩阵严格隔离作用域（保留旧场景无作用域向后兼容），并在 `104MP` 超限或编码器 OOM 时安全恢复。
 
-### Scenario: 五类作用域隔离、导出落新节点、过时检测与单调预览防覆盖
-- GIVEN 图像文档至少含 1 个图层，且库中同时存在普通暂存、旧无作用域场景、具名场景、图像导出与图像预览五类暂存候选
-- WHEN 交叉尝试跨作用域采用；导出 PNG（无质量滑块）/ 显式铺底 JPEG / 魔数核验 WebP 为画布新节点并随后修改再恢复同指纹；以及并发乱序提交预览与导出
-- THEN 任何跨作用域消费均被拒绝且原候选保持 `pending`；同一快照与参数两次无损导出解码 RGBA 逐像素零差；新节点写入冻结输出宽高/参数及已采用图片修订 ID 的 `based_on`（`source_type = "layered_image"`），按多类型 `ExportFreshness` 准确切换 `current`/`stale`/`unavailable`（换出节点内容同时省略 `based_on_state` 与 `based_on_source_type` 且 `SceneExportOf` 不误判）；落后 `rendered_revision` 的预览与旧导出无法覆盖或冒充新版
+### Scenario: 四类暂存形态 × 五个入口作用域隔离、导出落新节点、过时检测与单调预览防覆盖
+- GIVEN 图像文档至少含 1 个图层，且库中同时存在无作用域通用暂存（`{"kind":"staged"}`，普通画布上传与旧场景共用兼容池）、具名 `scene_export`、具名 `image_export` 与具名 `image_preview` 四类真实暂存形态的候选
+- WHEN 将四类候选分别喂给 `Lock` / `LockSceneExport` / `LockImageExport` / `LockImagePreview` / `AdoptCandidate` 验证消费边界；导出 PNG（无质量滑块）/ 显式铺底 JPEG / 魔数核验 WebP 为画布新节点并随后修改再恢复同指纹；以及并发乱序提交预览与导出
+- THEN 无作用域通用暂存仅允许 `Lock` 与 `LockSceneExport` 消费（兼容 `.lti/contracts/api.md:1130`）且被 `LockImageExport`/`LockImagePreview` 拒绝并保持 `pending`（`AdoptCandidate` 维持既有规则），具名 `scene_export`、`image_export`、`image_preview` 三类严格互斥、任何跨类或参数不匹配消费均被拒绝且原候选保持 `pending`；同一快照与参数两次无损导出解码 RGBA 逐像素零差；新节点写入冻结输出宽高/参数及已采用图片修订 ID 的 `based_on`（`source_type = "layered_image"`），按多类型 `ExportFreshness` 准确切换 `current`/`stale`/`unavailable`（换出节点内容同时省略 `based_on_state` 与 `based_on_source_type` 且 `SceneExportOf` 不误判）；落后 `rendered_revision` 的预览与旧导出无法覆盖或冒充新版
 
 ### Scenario: 连续写回来源图片节点与冲突改存新节点
 - GIVEN 文档从已有 `core.image` 节点打开
