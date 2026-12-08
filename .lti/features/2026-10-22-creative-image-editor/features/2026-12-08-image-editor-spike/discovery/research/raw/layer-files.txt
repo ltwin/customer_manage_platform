@@ -1,0 +1,6 @@
+layers-9504-0.png 138439398 825e010db972b17f48809fab58a80f51aa8b5b809ed96b22142bf3f1e64cd0ae
+layers-9504-1.png 138439398 825e010db972b17f48809fab58a80f51aa8b5b809ed96b22142bf3f1e64cd0ae
+9504 6336 decoded pixels 60217344 maxAbsDiff=0 hidden (21, 2, 8, 0) blend (7, 128, 133, 255) rejected broken PNG file (bad header checksum in b'IDAT')
+layers-10240-0.png 234148872 31f6ec00b767bce24974192c5ad1be26eaebb4d7556efe9d73c984cd06f7339e
+layers-10240-1.png 234148872 31f6ec00b767bce24974192c5ad1be26eaebb4d7556efe9d73c984cd06f7339e
+10240 10240 decoded pixels 104857600 maxAbsDiff=0 hidden (21, 2, 8, 0) blend (7, 128, 133, 255) rejected broken PNG file (bad header checksum in b'IDAT')
