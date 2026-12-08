@@ -1,6 +1,6 @@
 {
   "uid": "5bb555d6-4c99-4557-a813-a4a007660c70",
-  "revision": 1,
+  "revision": 2,
   "id": "image-editor-spike",
   "kind": "feature",
   "assurance": "governed",
@@ -21,10 +21,24 @@
     ],
     "delivers": []
   },
-  "state": "draft",
+  "state": "approved",
   "createdAt": "2026-12-07T17:56:35.975Z",
-  "updatedAt": "2026-12-07T17:56:36.368Z",
-  "approvals": {},
+  "updatedAt": "2026-12-08T02:28:30.221Z",
+  "risk": {
+    "factors": []
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-08T02:28:29.816Z",
+      "contentHash": "49b2e74251419be9"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-08T02:28:29.816Z",
+      "contentHash": "543738e819bdceec"
+    }
+  },
   "approvalHistory": [],
   "revisions": [],
   "verify": [],
