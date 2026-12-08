@@ -1,10 +1,10 @@
 {
   "uid": "ecd775a0-4409-41a0-b1ac-5b558a54c3bc",
-  "revision": 4,
+  "revision": 6,
   "id": "creative-image-editor",
   "title": "创意空间轻量级分层图像编辑器（8K 级高分辨率 + 仿 PS 核心工具 + AI Native 助手接入；Phase 1 修订规划）",
   "createdAt": "2026-10-22T11:29:51.363Z",
-  "updatedAt": "2026-12-08T09:37:13.318Z",
+  "updatedAt": "2026-12-08T09:42:17.005Z",
   "state": "active",
   "designBaselines": [
     {
@@ -242,6 +242,13 @@
       "uid": "5bb555d6-4c99-4557-a813-a4a007660c70",
       "changeId": "image-editor-spike",
       "dependsOnUids": []
+    },
+    {
+      "uid": "674e3b65-af34-487e-b65f-a89687411542",
+      "changeId": "image-document-shell",
+      "dependsOnUids": [
+        "5bb555d6-4c99-4557-a813-a4a007660c70"
+      ]
     }
   ],
   "policy": "serial",
