@@ -1,17 +1,22 @@
 {
   "uid": "055d539a-2da6-45f0-8de6-3cff2b65334f",
-  "revision": 1,
+  "revision": 2,
   "id": "scene-probe-mirror-grazing-dots",
   "kind": "issue",
   "assurance": "governed",
-  "state": "draft",
+  "state": "abandoned",
   "createdAt": "2026-10-26T14:16:30.377Z",
-  "updatedAt": "2026-10-26T14:16:30.423Z",
+  "updatedAt": "2026-12-08T07:36:34.514Z",
   "approvals": {},
   "approvalHistory": [],
   "revisions": [],
   "verify": [],
   "checkRuns": [],
+  "abandoned": {
+    "by": "samson",
+    "at": "2026-12-08T07:36:34.216Z",
+    "reason": "Resolved and verified by integrated Q2 scene-probe-leak-hardening (13c53380): hit.ts reflection-normal bug & explicit-LOD DFG LUT fixed; grazing blue dots eliminated (maxBlueShift=0, 11 wall pairs mean |Δluma|=2.8/255, see Q2 q2-experiments.md §7.3)."
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

@@ -1,17 +1,22 @@
 {
   "uid": "8182a3b4-263c-4c08-bcdf-b00f9683e4f8",
-  "revision": 1,
+  "revision": 2,
   "id": "scene-probe-thin-wall-bias",
   "kind": "issue",
   "assurance": "governed",
-  "state": "draft",
+  "state": "abandoned",
   "createdAt": "2026-10-26T14:16:35.827Z",
-  "updatedAt": "2026-10-26T14:16:35.871Z",
+  "updatedAt": "2026-12-08T07:36:33.260Z",
   "approvals": {},
   "approvalHistory": [],
   "revisions": [],
   "verify": [],
   "checkRuns": [],
+  "abandoned": {
+    "by": "samson",
+    "at": "2026-12-08T07:36:32.974Z",
+    "reason": "Superseded by integrated Q2 scene-probe-leak-hardening (13c53380): dark-room -17.7%, 2cm wall 8000x side isolation, obstacle relocation & DoubleSide fixed; remaining ~0.075 seam is 25cm probe grid lower bound handed to Q5 Final Gather (see Q2 q2-experiments.md §7.3)."
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

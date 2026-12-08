@@ -1,17 +1,22 @@
 {
   "uid": "f7e57edd-936d-4206-bd91-2a9278bad56b",
-  "revision": 1,
+  "revision": 2,
   "id": "scene-gi-box-room-mirror",
   "kind": "issue",
   "assurance": "governed",
-  "state": "draft",
+  "state": "abandoned",
   "createdAt": "2026-10-24T09:10:28.127Z",
-  "updatedAt": "2026-10-24T09:10:28.164Z",
+  "updatedAt": "2026-12-08T07:36:35.738Z",
   "approvals": {},
   "approvalHistory": [],
   "revisions": [],
   "verify": [],
   "checkRuns": [],
+  "abandoned": {
+    "by": "samson",
+    "at": "2026-12-08T07:36:35.451Z",
+    "reason": "Resolved and verified by integrated Q2 scene-probe-leak-hardening (13c53380): closed dark box room mirror mean=39.2 (B-R=-8.8) matches wall mean=43.7 (B-R=-9.2) with zero fake blue sky tint (see Q2 q2-experiments.md §7.3)."
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }
