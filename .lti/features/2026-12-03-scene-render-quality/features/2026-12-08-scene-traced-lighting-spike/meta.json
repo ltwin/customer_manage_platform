@@ -1,0 +1,47 @@
+{
+  "uid": "c8e8cb91-1cc5-4390-b0f3-36daf96dcdff",
+  "revision": 3,
+  "id": "scene-traced-lighting-spike",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-render-quality",
+  "designBinding": {
+    "version": 1,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:验证与交付",
+      "design:未决事项"
+    ],
+    "delivers": []
+  },
+  "state": "approved",
+  "createdAt": "2026-12-08T09:02:28.003Z",
+  "updatedAt": "2026-12-08T09:24:27.626Z",
+  "risk": {
+    "factors": [
+      "perf-sensitive"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-08T09:24:27.027Z",
+      "contentHash": "a666fb0a6b9e9cfc"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-08T09:24:27.027Z",
+      "contentHash": "9ec0618b852fd2bb"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
