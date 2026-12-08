@@ -244,8 +244,9 @@ export class TraceBase {
     this.tables.maps = this.maps
     this.unsubscribe = [
       // The layer's buffers are named for the device's messages (layer.ts, tables.ts: trace_<…>).
+      // Isolate traced_shadow_mask single-pass failures so they never tear down shared probes/reflections (Q4 J6).
       gpu.onError((message) => {
-        if (/\btrace_/.test(message)) this.fail()
+        if (/\btrace_/.test(message) && !/traced_shadow_mask/.test(message)) this.fail()
       }),
     ]
     // The e2e's pressed budget holds each buffer too: a scene goes to tier 2, then too large.
@@ -506,13 +507,13 @@ export class TraceBase {
       const first = row
       for (const s of t.slots) {
         const was = this.rows[row]
-        const same = was && was.material === s.material && was.doubleSided === s.doubleSided
+        const same = was && was.material === s.material && was.doubleSided === s.doubleSided && was.castShadow === s.castShadow
         const maps = !same || mapsChanged ? rowMaps(s.material, layerOf, aspectOf) : null
         const json = maps && JSON.stringify(maps)
         if (!same || (json !== null && json !== this.rowMaps[row])) {
           this.rows[row] = s
           this.rowMaps[row] = json!
-          this.tables.setMaterial(row, s.material, s.doubleSided, maps!)
+          this.tables.setMaterial(row, s.material, s.doubleSided, maps!, s.castShadow)
           written = true
         }
         row++

@@ -1,8 +1,10 @@
-import { Color, type Camera, type Fog, type Scene } from 'three'
-import { context, diffuseColor, float, Fn, luminance, metalness, mix, normalView, positionViewDirection, property, roughness, select, sheen, sheenRoughness, specularColor, specularF90, uniform, vec3, vec4 } from 'three/tsl'
-import { PassNode, PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
+import { Color, DataTexture, NearestFilter, NoColorSpace, RGBAFormat, UnsignedByteType, Vector3, type Camera, type DirectionalLight, type Fog, type Light, type Object3D, type Scene, type Texture } from 'three'
+import { clamp, context, diffuseColor, float, floor, Fn, ivec2, length, luminance, max, metalness, mix, normalView, positionViewDirection, positionWorld, property, renderGroup, roughness, screenCoordinate, select, sheen, sheenRoughness, specularColor, specularF90, texture, uniform, vec3, vec4 } from 'three/tsl'
+import { PassNode, PhysicalLightingModel, type NodeBuilder, type TextureNode } from 'three/webgpu'
 import type { TSLNode } from '../materials/patterns.ts'
 import { transparentContext, type PassContext } from './passContext.ts'
+import { shadowSlotIndex, type ShadowMaskNode } from './traced/shadowMask.ts'
+import { towardSun, volumesCast, volumeShadow } from './volumes/shadow.ts'
 
 // The real-time GI's lighting pass takes the materials' indirect light apart
 // (R2 design「合成」): the AO is to shade only the indirect light, and the
@@ -119,6 +121,207 @@ export class GILightingPass extends PassNode {
       renderer.contextNode = base
       scene.fog = fog
     }
+  }
+}
+
+/** Shared 1×1 white pixel bytes (linear RGBA8Unorm = 1.0 visibility). */
+const WHITE_MASK_PIXEL = new Uint8Array([255, 255, 255, 255])
+
+function createWhiteMaskPlaceholder(name: string): DataTexture {
+  const tex = new DataTexture(WHITE_MASK_PIXEL, 1, 1, RGBAFormat, UnsignedByteType)
+  tex.name = name
+  tex.colorSpace = NoColorSpace
+  tex.minFilter = NearestFilter
+  tex.magFilter = NearestFilter
+  tex.generateMipmaps = false
+  tex.needsUpdate = true
+  return tex
+}
+
+/**
+ * Renderer-scoped stable texture-node binding for traced shadow masks (Q4 design §4.1):
+ * holds TWO distinct-UUID 1×1 white placeholder DataTextures so Three r186
+ * `TextureNode.getUniformHash()` (which hashes `this.value.uuid`) never aliases
+ * `mask0` and `mask1` into one uniform slot when compiling 5+ light materials.
+ */
+export type TracedShadowBinding = {
+  readonly placeholder0: DataTexture
+  readonly placeholder1: DataTexture
+  readonly mask0: TextureNode
+  readonly mask1: TextureNode
+  /** Points mask0/mask1 at the active frame's mask textures (or back to placeholders if null). */
+  bind(textures: readonly Texture[] | null): void
+  /** Resets mask0/mask1 back to their independent placeholders (prevents dangling RT refs). */
+  reset(): void
+  /** Disposes both placeholders and detaches from the renderer cache. */
+  dispose(): void
+}
+
+const tracedShadowBindings = new WeakMap<object, TracedShadowBinding>()
+
+/** Returns the stable per-renderer traced shadow mask binding (creating it once per renderer). */
+export function tracedShadowBindingFor(renderer: object): TracedShadowBinding {
+  let binding = tracedShadowBindings.get(renderer)
+  if (!binding) {
+    const placeholder0 = createWhiteMaskPlaceholder('tracedShadowPlaceholder0')
+    const placeholder1 = createWhiteMaskPlaceholder('tracedShadowPlaceholder1')
+    const mask0 = texture(placeholder0) as unknown as TextureNode
+    const mask1 = texture(placeholder1) as unknown as TextureNode
+    const reset = () => {
+      mask0.value = placeholder0
+      mask1.value = placeholder1
+    }
+    binding = {
+      placeholder0,
+      placeholder1,
+      mask0,
+      mask1,
+      bind(textures) {
+        mask0.value = textures?.[0] ?? placeholder0
+        mask1.value = textures?.[1] ?? placeholder1
+      },
+      reset,
+      dispose() {
+        reset()
+        placeholder0.dispose()
+        placeholder1.dispose()
+        tracedShadowBindings.delete(renderer)
+      },
+    }
+    tracedShadowBindings.set(renderer, binding)
+  }
+  return binding
+}
+
+type AnalyticLightNodeLike = {
+  light: Light
+  baseColorNode: TSLNode
+  shadowColorNode: TSLNode
+}
+
+/** Multiplies scalar traced visibility by W5 RGB volume transmittance along the light ray (0 extra textures). */
+function applyVolumeTransmittance(vis: TSLNode, light: Light): TSLNode {
+  if ((light as DirectionalLight).isDirectionalLight) {
+    const dirLight = light as DirectionalLight
+    const toward = new Vector3(0, 1, 0)
+    const tmp = new Vector3()
+    const towardUniform = (uniform(toward).setGroup(renderGroup) as unknown as TSLNode & { onRenderUpdate(fn: () => void): TSLNode }).onRenderUpdate(() => {
+      dirLight.getWorldPosition(toward)
+      dirLight.target.getWorldPosition(tmp)
+      toward.sub(tmp)
+      if (toward.lengthSq() > 1e-12) toward.normalize()
+      else toward.set(0, 1, 0)
+    })
+    return towardSun(vis, towardUniform)
+  }
+  const at = new Vector3()
+  const posUniform = (uniform(at).setGroup(renderGroup) as unknown as TSLNode & { onRenderUpdate(fn: () => void): TSLNode }).onRenderUpdate(() => {
+    light.getWorldPosition(at)
+  })
+  const p = positionWorld as unknown as TSLNode
+  const to = posUniform.sub(p)
+  const dist = length(to)
+  return (vec3(vis) as unknown as TSLNode).mul(volumeShadow(p, to.div(max(dist, float(1e-6)) as unknown as TSLNode), dist as unknown as TSLNode))
+}
+
+const tracedShadowContexts = new WeakMap<TracedShadowBinding, WeakMap<PassContext, { version: number; context: PassContext }>>()
+
+/**
+ * Derives and caches the traced-shadow `PassContext` per `(binding, base)` so repeated
+ * multi-shot exports reuse the exact same context identity (zero extra material recompiles
+ * and zero RenderObject leaks).
+ */
+export function tracedShadowContext(base: PassContext, binding: TracedShadowBinding): PassContext {
+  let byBase = tracedShadowContexts.get(binding)
+  if (!byBase) {
+    byBase = new WeakMap()
+    tracedShadowContexts.set(binding, byBase)
+  }
+  let made = byBase.get(base)
+  if (!made || made.version !== base.version) {
+    const getShadow = (lightNode: AnalyticLightNodeLike, builder: NodeBuilder): TSLNode => {
+      const mat = (builder as unknown as { material?: { transparent?: boolean; transmission?: number } }).material
+      if (mat?.transparent || (mat?.transmission ?? 0) > 0) return lightNode.shadowColorNode
+      const lights = (builder as unknown as { lightsNode?: { getLights(): Object3D[] } | null }).lightsNode?.getLights() ?? []
+      const slot = shadowSlotIndex(lights, lightNode.light)
+      if (slot < 0) return lightNode.shadowColorNode
+      // Three r186 AnalyticLightNode.setupShadow eagerly wraps `colorNode.mul(shadowNode)` into a
+      // VarIntent pushed onto `builder.stack.nodes` before invoking `context.getShadow`. Remove that
+      // unused entry so LightsNode.analyze does not register redundant ShadowNode updateBefore passes
+      // on opaque materials (glass and 9th+ lights still return `lightNode.shadowColorNode` above).
+      const stackNodes = (builder as unknown as { stack?: { nodes?: unknown[] } | null }).stack?.nodes
+      if (stackNodes) {
+        const unusedIdx = stackNodes.lastIndexOf(lightNode.shadowColorNode)
+        if (unusedIdx >= 0) stackNodes.splice(unusedIdx, 1)
+      }
+      // Lazy-bind only the mask carrying this slot so 1..4 light scenes never bind mask1.
+      const clampOp = clamp as unknown as (...args: TSLNode[]) => TSLNode
+      const ivec2Op = ivec2 as unknown as (...args: TSLNode[]) => TSLNode
+      const floorOp = floor as unknown as (...args: TSLNode[]) => TSLNode
+      const texNode = (slot < 4 ? binding.mask0 : binding.mask1) as unknown as TSLNode
+      const sizeI = ivec2Op(texNode.size()).toConst()
+      const zero2 = ivec2Op(0 as unknown as TSLNode)
+      const one2 = ivec2Op(1 as unknown as TSLNode)
+      const maxC = sizeI.sub(one2).max(zero2).toConst()
+      const coord = clampOp(ivec2Op(floorOp((screenCoordinate as unknown as TSLNode).xy)), zero2, maxC).toConst()
+      const maskVec = texNode.load(coord)
+      const ch = slot % 4
+      const vis: TSLNode = ch === 0 ? maskVec.r : ch === 1 ? maskVec.g : ch === 2 ? maskVec.b : maskVec.a
+      const factor: TSLNode = volumesCast(builder) ? applyVolumeTransmittance(vis, lightNode.light) : vis
+      return lightNode.baseColorNode.mul(factor)
+    }
+    made = {
+      version: base.version,
+      context: context({ ...base.getFlowContextData(), tracedShadowMask: true, getShadow }) as PassContext,
+    }
+    byBase.set(base, made)
+  }
+  return made.context
+}
+
+/**
+ * Real-time GI lighting pass backed by per-pixel ray-traced shadow masks (Q4 design §4.1–4.2):
+ * inherits GILightingPass (preserving giSplit, fog removal, transparentBackground, and asItsPass),
+ * registers `shadowMask` before `super.setup` for strict `prepass -> shadowMask -> lit` order,
+ * and swaps renderer-scoped `binding.mask0/mask1` before rendering without recompiling materials.
+ */
+export class TracedShadowLightingPass extends GILightingPass {
+  private readonly shadowMask: ShadowMaskNode
+  private readonly binding: TracedShadowBinding
+
+  constructor(
+    scope: ConstructorParameters<typeof PassNode>[0],
+    scene: Scene,
+    camera: Camera,
+    options: ConstructorParameters<typeof PassNode>[3],
+    transparentBackground: boolean,
+    shadowMask: ShadowMaskNode,
+    binding: TracedShadowBinding,
+  ) {
+    super(scope, scene, camera, options, transparentBackground)
+    this.shadowMask = shadowMask
+    this.binding = binding
+  }
+
+  override contextFor(base: PassContext): PassContext {
+    return tracedShadowContext(super.contextFor(base), this.binding)
+  }
+
+  override setup(builder: NodeBuilder) {
+    // Build shadowMask (and its prepass dependencies) before lit so RenderPipeline
+    // executes prepass -> shadowMask -> lit in exact order.
+    this.shadowMask.build(builder)
+    return super.setup(builder)
+  }
+
+  override updateBefore(frame: Parameters<PassNode['updateBefore']>[0]) {
+    this.binding.bind(this.shadowMask.hasDrawn ? this.shadowMask.textures : null)
+    return super.updateBefore(frame)
+  }
+
+  override dispose() {
+    this.binding.reset()
+    super.dispose()
   }
 }
 

@@ -233,6 +233,16 @@ export type SceneGPU = {
    * material (S2 design「能力与显存」: the layer then fails for good).
    */
   computeFailed(): boolean
+  /**
+   * Whether an uncaptured GPU error attributable to `traced_shadow_mask` occurred on this device
+   * (Q4 J6 single-pass failure isolation: never trips TraceBase.fail()).
+   */
+  shadowMaskFailed(): boolean
+  /**
+   * Waits for all pending validation scopes queued after `watchPipeline === true` pipeline builds
+   * so `pipelineFailed()` is deterministic before accepting an export frame (WebGL2 resolves immediately).
+   */
+  waitWatchedPipelines(): Promise<void>
   /** Called with each uncaptured device error's message; returns the unsubscribe. */
   onError(listener: (message: string) => void): () => void
   dispose(): void
@@ -426,6 +436,12 @@ export const gpuTestHooks = {
   exportReflectMode: null as ExportReflectMode | null,
   /** Q1-U2 comparison: optional export SafeSharpenNode sharpness stops (e.g. 2.2); null disables export RCAS. */
   exportSharpen: null as number | null,
+  /** Q4 e2e only: disables traced shadow mask when true (A/B comparison against Q1 PCSS baseline). */
+  tracedShadowsOff: false,
+  /** Q4 e2e only: injects a real WebGPU validation failure on `traced_shadow_mask` pipeline creation. */
+  breakShadowMaskPipeline: false,
+  /** Q4 e2e only: records the exact pass execution sequence per frame (e.g. ['prepass','shadowMask','lit']). */
+  passOrderLog: null as string[] | null,
 }
 
 let pendingPoseSkinMs = 0
@@ -589,14 +605,72 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
 
   // The pipeline last built for each watched material, to tell whether it failed (pipelineFailed).
   const watched = new WeakMap<object, object>()
+  // Pending validation fences queued after watchPipeline === true builds (waitWatchedPipelines).
+  const pendingValidations = new Set<Promise<unknown>>()
+  // Device-scoped latch for uncaptured errors belonging to traced_shadow_mask (Q4 J6 isolation).
+  let shadowMaskError = false
   // The probes' compute pipelines, by kernel name: the last built of each.
   const computes = new Map<string, object>()
   const pipelines = renderer.backend as unknown as PipelineBackend
   if (backend === 'webgpu') {
+    const webgpuDevice = backendInfo.device as
+      | {
+          pushErrorScope?(filter: string): void
+          popErrorScope?(): Promise<unknown>
+        }
+      | undefined
+    const trackFence = (p: Promise<unknown>) => {
+      const safe = p.then(
+        () => undefined,
+        () => undefined,
+      )
+      pendingValidations.add(safe)
+      void safe.finally(() => pendingValidations.delete(safe))
+    }
+    const createProgram = (renderer.backend as unknown as { createProgram?(p: { stage?: string; name?: string; code?: string }): void }).createProgram
+    if (typeof createProgram === 'function') {
+      const origCreateProgram = createProgram.bind(renderer.backend)
+      ;(renderer.backend as unknown as { createProgram(p: { stage?: string; name?: string; code?: string }): void }).createProgram = (program) => {
+        // Q4 e2e hook: inject a real WebGPU WGSL/pipeline validation failure on traced_shadow_mask without touching TraceBase.
+        if (gpuTestHooks.breakShadowMaskPipeline && program.stage === 'fragment' && program.name === 'traced_shadow_mask' && typeof program.code === 'string') {
+          program.code = program.code.replace('@fragment', '@fragment /* broken_q4_test */ INVALID_WGSL_TOKEN')
+        }
+        return origCreateProgram(program)
+      }
+    }
     const create = pipelines.createRenderPipeline.bind(pipelines)
     pipelines.createRenderPipeline = (renderObject, promises) => {
+      const prevLen = Array.isArray(promises) ? promises.length : -1
       create(renderObject, promises)
-      if (renderObject.material.userData.watchPipeline === true) watched.set(renderObject.material, renderObject.pipeline)
+      if (renderObject.material.userData.watchPipeline === true) {
+        watched.set(renderObject.material, renderObject.pipeline)
+        if (Array.isArray(promises) && promises.length > prevLen) {
+          // Async pipeline path: Three's pushed promise resolves strictly after its await popErrorScope() sets pipelineData.error.
+          for (let i = prevLen; i < promises.length; i++) trackFence(promises[i] as Promise<unknown>)
+        } else if (webgpuDevice?.pushErrorScope && webgpuDevice?.popErrorScope) {
+          // Sync pipeline path: Three already called popErrorScope().then(...); queue an empty FIFO validation fence behind it.
+          webgpuDevice.pushErrorScope('validation')
+          trackFence(webgpuDevice.popErrorScope())
+        }
+      }
+    }
+    // Also watch renderer._pipelines.getForRender cache hits so subsequent shots reusing a failed cached pipeline detect it (Q4 design §5.1).
+    const renderPipelines = (
+      renderer as unknown as {
+        _pipelines?: {
+          getForRender?(renderObject: { material?: { userData?: Record<string, unknown> } }, promises?: unknown): object
+        }
+      }
+    )._pipelines
+    if (renderPipelines && typeof renderPipelines.getForRender === 'function') {
+      const getForRender = renderPipelines.getForRender.bind(renderPipelines)
+      renderPipelines.getForRender = (renderObject, promises) => {
+        const pipeline = getForRender(renderObject, promises)
+        if (renderObject?.material?.userData?.watchPipeline === true && pipeline) {
+          watched.set(renderObject.material, pipeline)
+        }
+        return pipeline
+      }
     }
     const createCompute = pipelines.createComputePipeline.bind(pipelines)
     pipelines.createComputePipeline = (pipeline, bindings, promises) => {
@@ -618,8 +692,10 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
   const errorListeners = new Set<(message: string) => void>()
   const onError = internals.onError.bind(renderer)
   internals.onError = (info) => {
+    const msg = info.message ?? ''
+    if (/traced_shadow_mask/.test(msg)) shadowMaskError = true
     onError(info)
-    for (const l of errorListeners) l(info.message ?? '')
+    for (const l of errorListeners) l(msg)
   }
 
   const compatibility = backendInfo.compatibilityMode === true || gpuTestHooks.forceCompatibility
@@ -700,6 +776,18 @@ async function make({ canvas, alpha = false, output, role }: GPUOptions): Promis
     computeFailed() {
       for (const p of computes.values()) if (pipelines.get(p).error === true) return true
       return false
+    },
+    shadowMaskFailed() {
+      return shadowMaskError
+    },
+    async waitWatchedPipelines() {
+      if (lifetime.closed || device.isLost() || device.disposed) return
+      while (pendingValidations.size > 0 && !lifetime.closed && !device.isLost() && !device.disposed) {
+        const batch = [...pendingValidations]
+        await Promise.all(batch)
+      }
+      // Yield one microtask so Three's own popErrorScope().then() callback has latched pipelineData.error.
+      await Promise.resolve()
     },
     onError(listener) {
       errorListeners.add(listener)
