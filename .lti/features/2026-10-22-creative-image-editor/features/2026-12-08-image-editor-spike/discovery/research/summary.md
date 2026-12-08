@@ -16,6 +16,12 @@
 
 **交接材料。** `storage-gc.md`、`webgpu-compositor.md`、`perf-export.md`、`photocraft-wasm.md`、`ps-baseline.md` 与 `shortcuts.md` 对应六组实验。`raw/` 保存测量输出，`fixtures/` 保存来源和可重算哈希，`ps-reference-kit/` 保存参照套件。`prototype/README.md` 为重放入口。`epic-revise-draft/` 中的 design/contracts 保留冻结 v1 作为合并基线，另附 proposal/roadmap 增量。结案并选型后由 Architect 按最新主干逐项合入，办理 epic revise。
 
+## 冻结基线与门禁
+
+在干净的实施提交 `1776101ecb4e609308409434eaf5f2b8a5d20044` 上，backend-check、frontend-check、frontend-test、generate-check 全部退出 0；Go lint 和复杂度均为 0 issues，前端测试 1493/1493 通过。运行前后 `git status --porcelain` 为空。相对批准 SHA 的 backend、frontend、api 和父 Epic 五个根文件均为空差异。父子登记、子设计绑定 v1、in-progress 与首次 apply 的 snapshotRef 均已核验。
+
+**零告警出列条件仍未满足。** 前端 lint 输出 26 条 warning。将冻结批准提交的 frontend 解包到隔离目录，用相同 lockfile 工具链重跑，26 条诊断的路径、行号、规则与正文逐条一致。两次 frontend 树 OID 均为 `937ba259f8531f5a4b443304a3bc9459b86b9245`。本子项要求生产树对冻结基线零差异；需由门禁负责人明确既有告警的验收口径，或由独立修复与重新冻结基线处理。
+
 ## 归档重放和对象清单
 
 原始照片与六档目标 RGBA 哈希重算一致；三种程序夹具各重跑两次一致。Go 容量矩阵与归档逐字节相同，独立库再次通过历史/GC 测试。Metal 重放 32 项矩阵、两档接缝与八项双管线对照均通过，OPFS 恢复前后输出一致。
