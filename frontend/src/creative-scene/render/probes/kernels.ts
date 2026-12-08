@@ -3,7 +3,8 @@ import type { StorageTexture } from 'three/webgpu'
 import type { TSLNode } from '../../materials/patterns.ts'
 import '../trace/computePatches.ts'
 import { pcg, type HitShading } from '../trace/hit.ts'
-import { DEPTH_TEXELS, IRRADIANCE_TEXELS, PROBES, RAYS, RELOCATION_UPDATES } from './cascade.ts'
+import { DEPTH_TEXELS, IRRADIANCE_TEXELS, PROBE_MAX_DISTANCE_FACTOR, PROBES, RAYS, RELOCATION_UPDATES } from './cascade.ts'
+import { encodeIrradianceTSL, PROBE_ENCODING, PROBE_GAMMA } from './encoding.ts'
 import { cellNode, DEPTH_TILE, IRRADIANCE_TILE, ofLevel, probeIrradiance, spacingNode, stateTexel, tileCorner, type ProbeNodes } from './lookup.ts'
 import { octDecode } from './octahedral.ts'
 
@@ -23,7 +24,7 @@ import { octDecode } from './octahedral.ts'
 
 type Op = (...args: TSLNode[]) => TSLNode
 const T = tsl as unknown as Record<string, Op>
-const { Fn, If, Loop, clamp, cos, dot, float, fract, int, ivec2, max, min, mix, normalize, pow, select, sin, sqrt, storageTexture, textureLoad, textureStore, uint, uvec2, vec2, vec3, vec4, workgroupArray, workgroupBarrier } = T
+const { Fn, If, Loop, abs, clamp, cos, dot, float, fract, int, ivec2, length, max, min, mix, normalize, pow, select, sin, sqrt, storageTexture, textureLoad, textureStore, uint, uvec2, vec2, vec3, vec4, workgroupArray, workgroupBarrier } = T
 const { instanceIndex } = tsl as unknown as Record<string, TSLNode>
 
 /** The GPU data of a volume the kernels read and write (volume.ts). */
@@ -108,8 +109,8 @@ export function rayKernel(d: ProbeData, shading: HitShading, count: number) {
     const dir = rayDir(d, p.lane).toVar()
     // P3: the frame, the probe and the ray, so a probe's 64 rays draw their lights apart.
     const seed = pcg(d.u.frame.mul(uint(0x9e3779b1)).bitXor(pcg(p.g.mul(uint(RAYS)).add(p.lane))))
-    const indirect = (P: TSLNode, n: TSLNode) => {
-      const { pre, coverage } = probeIrradiance(d.nodes, P, n, dir.negate())
+    const indirect = (P: TSLNode, nGeom: TSLNode, n: TSLNode) => {
+      const { pre, coverage } = probeIrradiance(d.nodes, P, nGeom, n, dir.negate())
       return pre.add(shading.environmentIrradiance(n).mul(float(1).sub(coverage)))
     }
     const L = shading.radiance(origin, dir, seed, indirect, d.u.fill).toVar()
@@ -126,20 +127,23 @@ export function rayKernel(d: ProbeData, shading: HitShading, count: number) {
  */
 function storeTile(atlas: TSLNode, slot: TSLNode, level: TSLNode, tile: number, n: number, i: TSLNode, j: TSLNode, value: TSLNode) {
   const corner = tileCorner(slot, level, tile).add(1).toVar()
+  const ii = i.toVar()
+  const jj = j.toVar()
+  const val = value.toVar()
   // A statement, returning nothing: a TSL If whose callback returns a node builds it as the branch's value.
   const put = (x: TSLNode, y: TSLNode) => {
-    textureStore(atlas, uvec2(corner.add(vec2(x, y))), value)
+    textureStore(atlas, uvec2(corner.add(vec2(x, y))), val)
   }
   const last = n - 1
-  put(i, j)
-  If(j.equal(0), () => put(float(last).sub(i), float(-1)))
-  If(j.equal(last), () => put(float(last).sub(i), float(n)))
-  If(i.equal(0), () => put(float(-1), float(last).sub(j)))
-  If(i.equal(last), () => put(float(n), float(last).sub(j)))
-  If(i.equal(last).and(j.equal(last)), () => put(float(-1), float(-1)))
-  If(i.equal(0).and(j.equal(last)), () => put(float(n), float(-1)))
-  If(i.equal(last).and(j.equal(0)), () => put(float(-1), float(n)))
-  If(i.equal(0).and(j.equal(0)), () => put(float(n), float(n)))
+  put(ii, jj)
+  If(jj.equal(0), () => put(float(last).sub(ii), float(-1)))
+  If(jj.equal(last), () => put(float(last).sub(ii), float(n)))
+  If(ii.equal(0), () => put(float(-1), float(last).sub(jj)))
+  If(ii.equal(last), () => put(float(n), float(last).sub(jj)))
+  If(ii.equal(last).and(jj.equal(last)), () => put(float(-1), float(-1)))
+  If(ii.equal(0).and(jj.equal(last)), () => put(float(n), float(-1)))
+  If(ii.equal(last).and(jj.equal(0)), () => put(float(-1), float(n)))
+  If(ii.equal(0).and(jj.equal(0)), () => put(float(n), float(n)))
 }
 
 /** The direction texel (i, j) of an n-texel tile stands for. */
@@ -162,6 +166,7 @@ export function updateKernel(d: ProbeData, count: number) {
     const p = probeOf(d)
     const radiance = workgroupArray('vec4', RAYS)
     const directions = workgroupArray('vec4', RAYS)
+    const isEnclosedBuf = workgroupArray('float', 1)
     radiance.element(p.lane).assign(d.rays.element(p.g.mul(uint(RAYS)).add(p.lane)))
     directions.element(p.lane).assign(vec4(rayDir(d, p.lane), 0))
     const was = d.cells.element(p.g).toVar()
@@ -178,52 +183,16 @@ export function updateKernel(d: ProbeData, count: number) {
     const depthAlpha = alphaAt(geometryAge).toVar()
     workgroupBarrier()
 
-    // The irradiance texel of this lane: the cosine-weighted mean radiance, × π (S0「辐照度的归一化」).
-    const ti = float(p.lane.mod(uint(IRRADIANCE_TEXELS)))
-    const tj = float(p.lane.div(uint(IRRADIANCE_TEXELS)))
-    const towards = texelDir(ti, tj, IRRADIANCE_TEXELS).toVar()
-    const sum = vec3(0).toVar()
-    const weight = float(0).toVar()
-    Loop(RAYS, ({ i: k }: { i: TSLNode }) => {
-      const c = max(dot(towards, directions.element(k).xyz), 0)
-      sum.addAssign(radiance.element(k).xyz.mul(c))
-      weight.addAssign(c)
-    })
-    const index = p.g.mul(uint(RAYS)).add(p.lane)
-    const E = mix(sum.div(max(weight, 1e-4)).mul(Math.PI), d.irradiance.element(index).xyz, alpha).toVar()
-    d.irradiance.element(index).assign(vec4(E, 1))
-    storeTile(irradianceAtlas, p.slot, p.level, IRRADIANCE_TILE, IRRADIANCE_TEXELS, ti, tj, vec4(E, 1))
-
-    // Four depth-moment texels: the mean distance and its square, weighted cos⁵⁰; a back face's distance a fifth
-    // of it (DDGI: the probe reads as inside); as far as 1.5 cell diagonals at most (DDGI).
-    const farthest = p.s.mul(1.5 * Math.sqrt(3)).toVar()
-    for (let m = 0; m < (DEPTH_TEXELS * DEPTH_TEXELS) / RAYS; m++) {
-      const t = p.lane.add(uint(m * RAYS))
-      const di = float(t.mod(uint(DEPTH_TEXELS)))
-      const dj = float(t.div(uint(DEPTH_TEXELS)))
-      const along = texelDir(di, dj, DEPTH_TEXELS).toVar()
-      const moments = vec2(0).toVar()
-      const w = float(0).toVar()
-      Loop(RAYS, ({ i: k }: { i: TSLNode }) => {
-        const r = radiance.element(k).w
-        const dist = min(select(r.lessThan(0), r.negate().mul(0.2), r), farthest)
-        const c = pow(max(dot(along, directions.element(k).xyz), 0), 50)
-        moments.addAssign(vec2(dist, dist.mul(dist)).mul(c))
-        w.addAssign(c)
-      })
-      const at = p.g.mul(uint(DEPTH_TEXELS * DEPTH_TEXELS)).add(t)
-      const blended = mix(moments.div(max(w, 1e-4)), d.depth.element(at), depthAlpha).toVar()
-      d.depth.element(at).assign(blended)
-      storeTile(depthAtlas, p.slot, p.level, DEPTH_TILE, DEPTH_TEXELS, di, dj, vec4(blended, 0, 1))
-    }
-
-    // The state, thread 0 alone (RTXGI's relocation; S0's switching off).
+    // Thread 0 precomputes geometric enclosure before depth moments so non-enclosed DoubleSide thin sheets
+    // keep their true distance abs(r) instead of being compressed 0.2x.
+    const backs = float(0).toVar()
+    const front = float(1e30).toVar()
+    const frontDir = vec3(0).toVar()
+    const back = float(1e30).toVar()
+    const backDir = vec3(0).toVar()
+    const enclosed = float(0).toVar()
+    const singleSidedBack = float(0).toVar()
     If(p.lane.equal(0), () => {
-      const backs = float(0).toVar()
-      const front = float(1e30).toVar()
-      const frontDir = vec3(0).toVar()
-      const back = float(1e30).toVar()
-      const backDir = vec3(0).toVar()
       Loop(RAYS, ({ i: k }: { i: TSLNode }) => {
         const r = radiance.element(k).w.toVar()
         If(r.lessThan(0), () => {
@@ -239,6 +208,75 @@ export function updateKernel(d: ProbeData, count: number) {
           })
         })
       })
+      const oppTotal = float(0).toVar()
+      const oppBacks = float(0).toVar()
+      const oppDir = backDir.negate().toVar()
+      Loop(RAYS, ({ i: k }: { i: TSLNode }) => {
+        const r = radiance.element(k).w.toVar()
+        If(dot(directions.element(k).xyz, oppDir).greaterThan(0.3), () => {
+          oppTotal.addAssign(1)
+          If(r.lessThan(0), () => {
+            oppBacks.addAssign(1)
+          })
+        })
+      })
+      const manyBacks = backs.greaterThan(RAYS * 0.25).toVar()
+      const mostlyBacks = backs.greaterThan(RAYS * 0.6)
+      const oppBackHeavy = oppTotal.greaterThan(0).and(oppBacks.div(max(oppTotal, 1)).greaterThan(0.25))
+      const isEnc = manyBacks.and(mostlyBacks.or(oppBackHeavy)).toVar()
+      enclosed.assign(select(isEnc, float(1), float(0)))
+      singleSidedBack.assign(select(manyBacks.and(isEnc.not()), float(1), float(0)))
+      isEnclosedBuf.element(uint(0)).assign(enclosed)
+    })
+    workgroupBarrier()
+    const isEnclosed = isEnclosedBuf.element(uint(0)).greaterThan(0.5).toVar()
+
+    // The irradiance texel of this lane: the cosine-weighted mean radiance, × π (S0「辐照度的归一化」).
+    // FP32 history d.irradiance stays strictly linear; RGBA16F atlas (interior + 1px border) uses encodeIrradianceTSL.
+    const ti = float(p.lane.mod(uint(IRRADIANCE_TEXELS))).toVar()
+    const tj = float(p.lane.div(uint(IRRADIANCE_TEXELS))).toVar()
+    const towards = texelDir(ti, tj, IRRADIANCE_TEXELS).toVar()
+    const sum = vec3(0).toVar()
+    const weight = float(0).toVar()
+    Loop(RAYS, ({ i: k }: { i: TSLNode }) => {
+      const c = max(dot(towards, directions.element(k).xyz), 0)
+      sum.addAssign(radiance.element(k).xyz.mul(c))
+      weight.addAssign(c)
+    })
+    const index = p.g.mul(uint(RAYS)).add(p.lane)
+    const E = mix(sum.div(max(weight, 1e-4)).mul(Math.PI), d.irradiance.element(index).xyz, alpha).toVar()
+    d.irradiance.element(index).assign(vec4(E, 1))
+    const encodedE = encodeIrradianceTSL(E, PROBE_ENCODING, PROBE_GAMMA).toVar()
+    storeTile(irradianceAtlas, p.slot, p.level, IRRADIANCE_TILE, IRRADIANCE_TEXELS, ti, tj, vec4(encodedE, 1))
+
+    // Four depth-moment texels: mean distance and square, weighted cos⁵⁰; normalized into [0, 1] before squaring.
+    // Only enclosed probes compress negative distance by 0.2x; non-enclosed backfaces keep true abs(r).
+    const farthest = p.s.mul(PROBE_MAX_DISTANCE_FACTOR).toVar()
+    for (let m = 0; m < (DEPTH_TEXELS * DEPTH_TEXELS) / RAYS; m++) {
+      const t = p.lane.add(uint(m * RAYS))
+      const di = float(t.mod(uint(DEPTH_TEXELS))).toVar()
+      const dj = float(t.div(uint(DEPTH_TEXELS))).toVar()
+      const along = texelDir(di, dj, DEPTH_TEXELS).toVar()
+      const moments = vec2(0).toVar()
+      const w = float(0).toVar()
+      Loop(RAYS, ({ i: k }: { i: TSLNode }) => {
+        const r = radiance.element(k).w.toVar()
+        const rawDist = select(r.lessThan(0), select(isEnclosed, r.negate().mul(0.2), r.negate()), r).toVar()
+        const dist = min(rawDist, farthest).toVar()
+        const u = dist.div(farthest).toVar()
+        const c = pow(max(dot(along, directions.element(k).xyz), 0), 50)
+        moments.addAssign(vec2(u, u.mul(u)).mul(c))
+        w.addAssign(c)
+      })
+      const at = p.g.mul(uint(DEPTH_TEXELS * DEPTH_TEXELS)).add(t)
+      const blended = mix(moments.div(max(w, 1e-4)), d.depth.element(at), depthAlpha).toVar()
+      d.depth.element(at).assign(blended)
+      storeTile(depthAtlas, p.slot, p.level, DEPTH_TILE, DEPTH_TEXELS, di, dj, vec4(blended, 0, 1))
+    }
+
+    // The state, thread 0 alone: obstacle-aware relocation, uniform scaling into [-0.45s, 0.45s],
+    // history age reset on move, and post-sample off decision at relocationAge === RELOCATION_UPDATES.
+    If(p.lane.equal(0), () => {
       const kept = d.offsets.element(p.g).toVar()
       const offset = select(reset, vec3(0), kept.xyz).toVar()
       const on = select(reset, float(1), kept.w).toVar()
@@ -247,27 +285,75 @@ export function updateKernel(d: ProbeData, count: number) {
       const near = at.greaterThanEqual(d.u.editedMin.sub(p.s)).all().and(at.lessThanEqual(d.u.editedMax.add(p.s)).all())
       const reopened = ages.w.notEqual(float(d.u.relocationCount)).and(near)
       const relocationAge = select(reset.or(reopened), float(0), ages.z).toVar()
-      // Stored before the If: read again past it (patterns: 场景着色写法, 分叉之前先存成变量).
-      const inside = backs.greaterThan(RAYS / 4).toVar()
-      If(relocationAge.lessThan(RELOCATION_UPDATES), () => {
-        // Inside something: out through its nearest back face; else away from a face nearer than a fifth of a cell.
-        If(inside, () => {
-          offset.addAssign(backDir.mul(back.add(p.s.mul(0.1))))
-        }).ElseIf(front.lessThan(p.s.mul(0.2)), () => {
-          offset.subAssign(frontDir.mul(p.s.mul(0.2).sub(front)))
+      const moved = float(0).toVar()
+
+      const clearanceAlong = (moveDirIn: TSLNode) => {
+        const moveDir = moveDirIn.toVar()
+        const clear = float(1e30).toVar()
+        Loop(RAYS, ({ i: k }: { i: TSLNode }) => {
+          const proj = dot(directions.element(k).xyz, moveDir).toVar()
+          If(proj.greaterThan(0.5), () => {
+            clear.assign(min(clear, abs(radiance.element(k).w).mul(proj)))
+          })
         })
-        offset.assign(clamp(offset, p.s.mul(-0.45), p.s.mul(0.45)))
+        return clear
+      }
+      const isEnc = enclosed.greaterThan(0.5).toVar()
+      const isSingleBack = singleSidedBack.greaterThan(0.5).toVar()
+      const delta = vec3(0).toVar()
+      If(relocationAge.lessThan(RELOCATION_UPDATES), () => {
+        const targetDist = p.s.mul(0.2).toVar()
+        If(isEnc, () => {
+          delta.assign(backDir.mul(back.add(p.s.mul(0.1))))
+        }).ElseIf(isSingleBack.and(back.lessThan(targetDist)), () => {
+          const away = backDir.negate().toVar()
+          const clear = clearanceAlong(away).toVar()
+          const step = max(float(0), min(targetDist.sub(back), clear.sub(back).mul(0.5)))
+          delta.assign(away.mul(step))
+        }).ElseIf(isSingleBack.not().and(front.lessThan(targetDist)), () => {
+          const away = frontDir.negate().toVar()
+          const clear = clearanceAlong(away).toVar()
+          const step = max(float(0), min(targetDist.sub(front), clear.sub(front).mul(0.5)))
+          delta.assign(away.mul(step))
+        })
+        // Uniform scaling into [-0.45s, 0.45s]³ so clamping never bends the escape direction.
+        const lim = p.s.mul(0.45).toVar()
+        const axisScale = (o: TSLNode, dv: TSLNode) => {
+          const pos = dv.greaterThan(1e-6).toVar()
+          const neg = dv.lessThan(-1e-6).toVar()
+          const tPos = lim.sub(o).div(max(dv, 1e-6))
+          const tNeg = lim.negate().sub(o).div(min(dv, -1e-6))
+          return clamp(select(pos, tPos, select(neg, tNeg, float(1))), 0, 1)
+        }
+        const ox = offset.x.toVar()
+        const oy = offset.y.toVar()
+        const oz = offset.z.toVar()
+        const dx = delta.x.toVar()
+        const dy = delta.y.toVar()
+        const dz = delta.z.toVar()
+        const tScale = min(axisScale(ox, dx), min(axisScale(oy, dy), axisScale(oz, dz))).toVar()
+        const applied = delta.mul(tScale).toVar()
+        If(length(applied).greaterThan(1e-4), () => {
+          offset.assign(clamp(offset.add(applied), lim.negate(), lim))
+          moved.assign(1)
+        })
       })
-      const relocated = relocationAge.add(1)
-      // As the window closes, a probe still inside switches off; reset, it is on again.
-      on.assign(select(relocated.equal(RELOCATION_UPDATES), select(inside, float(0), float(1)), on))
-      const updates = dataAge.add(1)
+      // Decide on = 0 ONLY at relocationAge === RELOCATION_UPDATES (frame 8, AFTER tracing at final offset!).
+      If(relocationAge.equal(RELOCATION_UPDATES), () => {
+        on.assign(select(isEnc, float(0), float(1)))
+      })
+
+      const didMove = moved.greaterThan(0.5).toVar()
+      const nextDataAge = select(didMove, float(0), min(dataAge.add(1), 1e6)).toVar()
+      const nextEditAge = select(didMove, float(0), min(editAge.add(1), 1e6)).toVar()
+      const nextGeomAge = select(didMove, float(0), min(geometryAge.add(1), 1e6)).toVar()
+      const relocated = min(relocationAge.add(1), 1e6)
       d.offsets.element(p.g).assign(vec4(offset, on))
       d.cells.element(p.g).assign(vec4(p.cell, float(d.u.editCount)))
-      d.ages.element(p.g).assign(vec4(min(updates, 1e6), min(editAge.add(1), 1e6), min(relocated, 1e6), float(d.u.relocationCount)))
-      d.geometry.element(p.g).assign(vec2(float(d.u.geometryCount), min(geometryAge.add(1), 1e6)))
+      d.ages.element(p.g).assign(vec4(nextDataAge, nextEditAge, relocated, float(d.u.relocationCount)))
+      d.geometry.element(p.g).assign(vec2(float(d.u.geometryCount), nextGeomAge))
       const texel = stateTexel(p.slot, p.level)
-      textureStore(stateAtlas, uvec2(texel), vec4(offset, select(on.greaterThan(0.5), updates, float(-1))))
+      textureStore(stateAtlas, uvec2(texel), vec4(offset, select(on.greaterThan(0.5), nextDataAge, float(-1))))
       textureStore(stateAtlas, uvec2(texel.add(ivec2(1, 0))), vec4(p.cell, 0))
     })
   })()
@@ -289,7 +375,8 @@ export function rescaleKernel(d: ProbeData, count: number) {
     const slot = g.mod(uint(PROBES))
     const E = d.irradiance.element(instanceIndex).xyz.mul(d.u.rescale).toVar()
     d.irradiance.element(instanceIndex).assign(vec4(E, 1))
-    storeTile(irradianceAtlas, slot, level, IRRADIANCE_TILE, IRRADIANCE_TEXELS, float(lane.mod(uint(IRRADIANCE_TEXELS))), float(lane.div(uint(IRRADIANCE_TEXELS))), vec4(E, 1))
+    const encoded = encodeIrradianceTSL(E, PROBE_ENCODING, PROBE_GAMMA).toVar()
+    storeTile(irradianceAtlas, slot, level, IRRADIANCE_TILE, IRRADIANCE_TEXELS, float(lane.mod(uint(IRRADIANCE_TEXELS))), float(lane.div(uint(IRRADIANCE_TEXELS))), vec4(encoded, 1))
   })()
     .compute(count, [RAYS])
     .setName('probe_rescale')

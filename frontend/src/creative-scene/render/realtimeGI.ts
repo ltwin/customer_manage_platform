@@ -1,12 +1,12 @@
 import { DirectionalLight as RayLight, HalfFloatType, Matrix4, SRGBColorSpace, UnsignedByteType, Vector2, Vector3, type Camera, type Color, type DataTexture, type DirectionalLight, type Layers, type PerspectiveCamera, type Scene, type SpotLight } from 'three'
-import { abs, clamp, convertToTexture, Fn, float, floor, getViewPosition, ivec2, max, mix, mrt, normalize, normalView, output as outputNode, packNormalToRGB, pass, roughness, sample, screenUV, select, smoothstep, texture, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity } from 'three/tsl'
+import { abs, clamp, convertToTexture, DFGLUT, dot, Fn, float, floor, getViewPosition, If, ivec2, length, max, mix, mrt, negateOnBackSide, normalView, normalViewGeometry, output as outputNode, packNormalToRGB, pass, positionView, pow, reflect, roughness, sample, select, smoothstep, step, texture, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity } from 'three/tsl'
 import { NodeMaterial, PassNode, QuadMesh, RenderTarget, RendererUtils, TextureNode, type Node, type NodeFrame, type UniformNode } from 'three/webgpu'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
 import { sss } from 'three/addons/tsl/display/SSSNode.js'
 import { DEFAULT_EXPORT_REFLECT_MODE, GI_INTENSITY, ssgiQuality, type ExportReflectMode, type Quality } from './engines.ts'
 import { isNearerOrEqual, isSurfaceDepth, rawDepthToViewZ } from './depth.ts'
-import { MAX_OUTPUT } from './gpu.ts'
+import { gpuTestHooks, MAX_OUTPUT } from './gpu.ts'
 import { sizeOf } from './lightModel/lights.ts'
 import { giAmbient, giBase, giEnvSpec, GILightingPass, installGISplit } from './giSplit.ts'
 import { recurrentDenoise } from './nodes/RecurrentDenoiseNode.js'
@@ -282,45 +282,171 @@ export function upsampleLowResBilateral(lowTex: N, depth: N): N {
   })()
 }
 
+export type MergeGlossyOptions = {
+  probes: ProbeNodes
+  probeLight: N
+  aoBaked: N
+  aoOn: N
+  depth: N
+  normalPacked: N
+  geomNormalPacked: N
+  base: N
+  camera: Camera
+  minRoughness: number
+}
+
 /**
- * Merges `envSpec * ao` into raw SSR miss pixels (`r.a >= MISSED`) at 1x CSS before
- * `TemporalReprojectNode` + `RecurrentDenoiseNode` so rough-surface sky/environment
- * reflections are denoised alongside geometric hits instead of bypassing through raw
- * 1-SPP binary `cover` (eliminating 2x-upsampled RNoise lattice artifacts on shadowed
- * rough surfaces while leaving `SSRTraceNode` untouched at 16/16 Metal textures).
+ * Merges `envSpec * ao` — and when `glossy` probes are active (Q2 design §4), a
+ * physically conserved rough glossy probe fallback — into raw SSR miss pixels
+ * (`r.a >= MISSED`) at 1x CSS before `TemporalReprojectNode` + `RecurrentDenoiseNode`.
  *
- * Reads `reflectTex` with discrete `textureLoad` (`ivec2`-cast sizes for GLSL ES 3.00)
- * so odd-dimension rounding (`RTTNode` floor vs `SSRTraceNode` round) never linearly
- * blends valid ray lengths with the `1e4` miss sentinel, and maps `envSpec` to the
- * center-aligned native-DPR texel matching `TemporalReprojectNode.texelFromResolve`.
- * Preserves `r.a` verbatim for downstream `envProbability` / `hasEnvRay` logic.
+ * - Without `glossy` (`world === null`, WebGL2, or `probeDisableRoughFallback`):
+ *   preserves the Q1 3-texture path.
+ * - With `glossy` (`<= 12/16` textures, zero changes to `SSRTraceNode.js`):
+ *   every texture is loaded with discrete `textureLoad` using its own
+ *   `ivec2(tex.size()).toConst()` mapped from shared `centerUV` (WebGL2 GLSL ES 3.00
+ *   and fractional DPR safe); `DFGLUT` is unconditionally evaluated and `.toConst()`-hoisted
+ *   BEFORE `If(needGlossy)` so no implicit-derivative texture sample ever executes inside
+ *   a divergent pixel branch. Preserves `r.a` verbatim for downstream denoisers.
  */
-export function mergeReflectWithEnv(reflectTex: N, envSpec: N, ao: N): N {
+export function mergeReflectWithEnv(reflectTex: N, envSpec: N, ao: N, glossy?: MergeGlossyOptions | null): N {
+  if (!glossy) {
+    return Fn(() => {
+      const uvNode: N = uv()
+      const clampNode: N = clamp
+      const ivec2Node: N = ivec2
+      // Cast TextureSizeNode (uvec2 in TSL) to ivec2 before .toConst() for WebGL2 GLSL ES 3.00 safety.
+      const ssrSizeI: N = ivec2Node(reflectTex.size()).toConst()
+      const ssrSizeF: N = vec2(ssrSizeI).toConst()
+      const maxSsr: N = ssrSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+      const ssrCoord: N = clampNode(ivec2Node(floor(uvNode.mul(ssrSizeF))), ivec2Node(0), maxSsr).toConst()
+      const r: N = reflectTex.load(ssrCoord).toConst()
+
+      const envSizeI: N = ivec2Node(envSpec.size()).toConst()
+      const envSizeF: N = vec2(envSizeI).toConst()
+      const maxEnv: N = envSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+      const centerUV: N = vec2(ssrCoord).add(0.5).div(ssrSizeF)
+      const envCoord: N = clampNode(ivec2Node(floor(centerUV.mul(envSizeF))), ivec2Node(0), maxEnv).toConst()
+      const env: N = envSpec.load(envCoord).rgb.mul(ao).toConst()
+
+      const hit: N = r.a.lessThan(MISSED)
+      return vec4(hit.select(r.rgb, env), r.a)
+    })()
+  }
+
+  const projectionInverse = uniform(new Matrix4()).onRenderUpdate(() => glossy.camera.projectionMatrixInverse)
+  const cameraWorld = uniform(new Matrix4()).onRenderUpdate(() => glossy.camera.matrixWorld)
+  const eyePos = new Vector3()
+  const eye = uniform(new Vector3()).onRenderUpdate(() => eyePos.setFromMatrixPosition(glossy.camera.matrixWorld))
+
   return Fn(() => {
     const uvNode: N = uv()
     const clampNode: N = clamp
     const ivec2Node: N = ivec2
-    // Cast TextureSizeNode (uvec2 in TSL) to ivec2 before .toConst() for WebGL2 GLSL ES 3.00 safety.
+    const loadAt = (tex: N, u: N): N => {
+      // Cast TextureSizeNode (uvec2 in TSL) to ivec2 before .toConst() for WebGL2 GLSL ES 3.00 safety.
+      const sizeI: N = ivec2Node(tex.size()).toConst()
+      const maxC: N = sizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+      const coord: N = clampNode(ivec2Node(floor(u.mul(vec2(sizeI)))), ivec2Node(0), maxC).toConst()
+      return tex.load(coord).toConst()
+    }
+
     const ssrSizeI: N = ivec2Node(reflectTex.size()).toConst()
-    const ssrSizeF: N = vec2(ssrSizeI).toConst()
+    const ssrSizeF: N = vec2(ssrSizeI).max(vec2(1)).toConst()
     const maxSsr: N = ssrSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
     const ssrCoord: N = clampNode(ivec2Node(floor(uvNode.mul(ssrSizeF))), ivec2Node(0), maxSsr).toConst()
     const r: N = reflectTex.load(ssrCoord).toConst()
+    const centerUV: N = vec2(ssrCoord).add(0.5).div(ssrSizeF).toConst()
 
-    const envSizeI: N = ivec2Node(envSpec.size()).toConst()
-    const envSizeF: N = vec2(envSizeI).toConst()
-    const maxEnv: N = envSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
-    const centerUV: N = vec2(ssrCoord).add(0.5).div(ssrSizeF)
-    const envCoord: N = clampNode(ivec2Node(floor(centerUV.mul(envSizeF))), ivec2Node(0), maxEnv).toConst()
-    const env: N = envSpec.load(envCoord).rgb.mul(ao).toConst()
+    // Unconditional discrete loads before any branch (zero divergent sampling).
+    const envSample: N = loadAt(envSpec, centerUV)
+    const envSpecRgb: N = envSample.rgb.toConst()
+    const specScale: N = envSample.a.toConst()
+    const screenAO: N = mix(float(1), loadAt(glossy.aoBaked, centerUV).r, glossy.aoOn).toConst()
 
-    const hit: N = r.a.lessThan(MISSED)
-    return vec4(hit.select(r.rgb, env), r.a)
+    const depthSizeI: N = ivec2Node(glossy.depth.size()).toConst()
+    const depthSizeF: N = vec2(depthSizeI).max(vec2(1)).toConst()
+    const maxDepth: N = depthSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+    const depthCoord: N = clampNode(ivec2Node(floor(centerUV.mul(depthSizeF))), ivec2Node(0), maxDepth).toConst()
+    const d: N = glossy.depth.load(depthCoord).r.toConst()
+    const depthUV: N = vec2(depthCoord).add(0.5).div(depthSizeF).toConst()
+
+    const normalSample: N = loadAt(glossy.normalPacked, centerUV)
+    const baseSample: N = loadAt(glossy.base, centerUV)
+    const probeDiffSample: N = loadAt(glossy.probeLight, centerUV)
+
+    const P: N = cameraWorld.mul(vec4(getViewPosition(depthUV, d, projectionInverse), 1)).xyz.toVar()
+    const toEye: N = (eye as N).sub(P).toVar()
+    const toEyeLen: N = length(toEye).toVar()
+    const V: N = mix(vec3(0, 1, 0), toEye.div(max(toEyeLen, float(1e-6))), step(float(1e-6), toEyeLen)).toVar()
+
+    const nView: N = unpackRGBToNormal(normalSample.rgb).toVar()
+    const nWorldRaw: N = cameraWorld.mul(vec4(nView, 0)).xyz.toVar()
+    const nWorldLen: N = length(nWorldRaw).toVar()
+    const n: N = mix(vec3(0, 1, 0), nWorldRaw.div(max(nWorldLen, float(1e-6))), step(float(1e-6), nWorldLen)).toVar()
+
+    const gView: N = unpackRGBToNormal(loadAt(glossy.geomNormalPacked, centerUV).rgb).toVar()
+    const gWorldRaw: N = cameraWorld.mul(vec4(gView, 0)).xyz.toVar()
+    const gWorldLen: N = length(gWorldRaw).toVar()
+    const gValid: N = step(float(0.05), length(gView)).mul(step(float(1e-6), gWorldLen))
+    const nGeom: N = mix(n, gWorldRaw.div(max(gWorldLen, float(1e-6))), gValid).toVar()
+
+    const rawRough: N = normalSample.a.toConst()
+    const rough: N = clampNode(rawRough, float(0.0525), float(1)).toConst()
+    const dotNV: N = clampNode(dot(n, V), float(0), float(1)).toConst()
+
+    const rRaw: N = mix(reflect(V.negate(), n), n, pow(rough, float(4))).toVar()
+    const rLen: N = length(rRaw).toVar()
+    const rDir: N = mix(n, rRaw.div(max(rLen, float(1e-6))), step(float(1e-6), rLen)).toVar()
+
+    // Hoist DFGLUT unconditionally BEFORE If(needGlossy): DFG_LUT uses implicit-derivative textureSample.
+    const dfg: N = (DFGLUT({ roughness: rough, dotNV } as never) as N).toConst()
+
+    const albedo: N = baseSample.rgb.toConst()
+    const metal: N = baseSample.a.toConst()
+    const probeDiffE: N = probeDiffSample.rgb.toConst()
+
+    const hit: N = r.a.lessThan(MISSED).toConst()
+    const envFallback: N = envSpecRgb.mul(screenAO).toConst()
+    const outRgb: N = select(hit, r.rgb, envFallback).toVar()
+
+    const needGlossy: N = hit
+      .not()
+      .and(isSurfaceDepth(d))
+      .and(specScale.greaterThan(0))
+      .and(rawRough.greaterThanEqual(float(glossy.minRoughness)))
+      .toConst()
+
+    If(needGlossy, () => {
+      // Compute dielectric (f0 = 0.04) and metallic (f0 = albedo) multiscattering separately
+      // and mix by metalness (matching PhysicalLightingModel.js:832-837 & giSplit.ts for exact
+      // per-channel RGB conservation on partial metals).
+      const Ess: N = dfg.x.add(dfg.y).toConst()
+      const Ems: N = float(1).sub(Ess).toConst()
+      const multiscatter = (f0: N): [N, N] => {
+        const s: N = f0.mul(dfg.x).add(dfg.y).toConst()
+        const Favg: N = f0.add(float(1).sub(f0).mul(0.047619)).toConst()
+        const m: N = s.mul(Favg).div(max(float(1).sub(Ems.mul(Favg)), vec3(1e-6))).mul(Ems).toConst()
+        return [s, m]
+      }
+      const [singleD, multiD] = multiscatter(vec3(0.04))
+      const [singleM, multiM] = multiscatter(albedo)
+      const single: N = mix(singleD, singleM, metal).toConst()
+      const multi: N = mix(multiD, multiM, metal).toConst()
+
+      const { pre, coverage: covSpec } = probeIrradiance(glossy.probes, P, nGeom, rDir, V)
+      const radSpec: N = pre.div(max(covSpec, float(1e-6))).div(Math.PI)
+      const radDiff: N = probeDiffE.div(Math.PI)
+      const probeSpec: N = radSpec.mul(single).add(radDiff.mul(multi)).mul(specScale).mul(screenAO)
+      outRgb.assign(mix(envFallback, probeSpec, covSpec))
+    })
+
+    return vec4(outRgb, r.a)
   })()
 }
 
-/** The roughness below which the reflections retrace what the screen missed (S1 design「反射补追」, Epic U3): all of it in a picture to keep. */
-export const retraceBelow: Record<Quality, number> = { interactive: 0.5, final: 1 }
+/** The roughness below which the reflections retrace what the screen missed (S1 design「反射补追」, Epic U3): 1.01 in a picture to keep so roughness === 1.0 passes SSRTraceNode's strict `< rMax`. */
+export const retraceBelow: Record<Quality, number> = { interactive: 0.5, final: 1.01 }
 
 // The velocity's projection, one matrix for every pipeline (gi-jitter diagnosis, 2026-11-09). VelocityNode.setup
 // binds the matrix it is given then as a uniform, and the shader is kept by a cache key that does not see it: each
@@ -357,11 +483,39 @@ velocity.update = (frame) => {
   return result
 }
 
-// The passes' outputs, one node each for every pipeline: three keys a pass's
-// render state by its MRT node, and the scene's materials outlive a
-// pipeline built per picture; a new MRT per picture would leave a set of
-// render objects behind for every export.
-const prepassOutputs = mrt({ output: vec4(packNormalToRGB(normalView), roughness), velocity })
+// Viewer-oriented geometric face normal in view space (Q2 design §3): matches BVH
+// triangle face normal across smooth bevels, curved surfaces, skinning, and negative scales,
+// using a scale-invariant relative derivative degeneracy threshold and strictly finite fallbacks
+// (never aliasing `normalFlat` under `flatShading`, and guarding zero-length view/smooth normals).
+const geomNormalView: N = (Fn as N)((builder: { isFlatShading(): boolean }) => {
+  const dPdx: N = positionView.dFdx().toVar()
+  const dPdy: N = positionView.dFdy().toVar()
+  const rawFlat: N = dPdx.cross(dPdy).toVar()
+  const rawLen: N = length(rawFlat).toVar()
+  const degThresh: N = max(length(dPdx).mul(length(dPdy)).mul(1e-4), float(1e-12)).toVar()
+  const viewDirRaw: N = positionView.negate().toVar()
+  const viewLen: N = length(viewDirRaw).toVar()
+  const safeViewDir: N = mix(vec3(0, 0, 1), viewDirRaw.div(max(viewLen, float(1e-6))), step(float(1e-6), viewLen)).toVar()
+  const flatOriented: N = select(dot(rawFlat, safeViewDir).lessThan(0), rawFlat.negate(), rawFlat)
+  let fallbackGeom: N = safeViewDir
+  if (!builder.isFlatShading()) {
+    const smoothRaw: N = negateOnBackSide(normalViewGeometry).toVar()
+    const smoothLen: N = length(smoothRaw).toVar()
+    fallbackGeom = mix(safeViewDir, smoothRaw.div(max(smoothLen, float(1e-6))), step(float(1e-6), smoothLen)).toVar()
+  }
+  return select(rawLen.greaterThan(degThresh), flatOriented.div(max(rawLen, float(1e-12))), fallbackGeom)
+})()
+
+// The passes' outputs, static module-level MRTs shared across every pipeline: three keys
+// a pass's render state by its MRT node, and the scene's materials outlive a pipeline
+// built per picture; a new MRT per picture would leave render objects behind per export.
+// Dual prepass MRTs keep `world === null` / WebGL2 at 2 attachments (0 extra bandwidth).
+const prepassOutputsBase = mrt({ output: vec4(packNormalToRGB(normalView), roughness), velocity })
+const prepassOutputsWithGeom = mrt({
+  output: vec4(packNormalToRGB(normalView), roughness),
+  velocity,
+  geomNormal: vec4(packNormalToRGB(geomNormalView), 1),
+})
 const lightingOutputs = mrt({ output: outputNode, base: giBase, ambient: giAmbient, envSpec: giEnvSpec })
 // Blended as the picture is: glass writes alpha 0 there, which keeps what is behind it.
 for (const name of ['base', 'ambient', 'envSpec']) lightingOutputs.setBlendMode(name, lightingOutputs.getBlendMode('output'))
@@ -397,7 +551,7 @@ export const textureOf = (n: N, options?: { type?: typeof HalfFloatType; resolut
  * (e.g. `837x387 @ 1.5x -> 1255` physical -> `floor = 836` vs `round = 837`).
  * Preserves `HalfFloatType`, `setupOnce`, `setResolutionScale`, and `dispose()`.
  */
-export function createRoundedSpecInput(node: N, initialScale: number): N {
+export function createRoundedRTT(node: N, initialScale: number): N {
   // Explicit 1x1 dimensions set `autoResize === false` on RTTNode so its base `updateBefore`
   // skips its own `Math.floor` resize while our wrapper sizes the HalfFloat RT via `Math.round`.
   const rttNode: N = convertToTexture(node, 1, 1, { type: HalfFloatType })
@@ -430,6 +584,10 @@ export function createRoundedSpecInput(node: N, initialScale: number): N {
   }
   wrapped.setResolutionScale(initialScale)
   return wrapped
+}
+
+export function createRoundedSpecInput(node: N, initialScale: number): N {
+  return createRoundedRTT(node, initialScale)
 }
 
 export type RealtimeGIOptions = {
@@ -541,26 +699,71 @@ export function composite(i: { output: N; base: N; ambient: N; envSpec: N; gi: N
 }
 
 /**
- * The probes' light on screen (S2 design「屏幕采样 pass」): a pass of its own,
- * each pixel's point and normal from the prepass, its irradiance from the
- * probes, exposed, and their coverage: vec4(E, coverage). Its own texture: the
- * composite's pass is near WebGPU's 16 textures a stage, and it can be drawn
- * at half the resolution if the budget asks for it. The camera's matrices are
- * uniforms of its own: the pass draws a quad with a camera of its own.
+ * Builds the `probeLight` fragment node (`<= 6/16` textures): loads same-pixel discrete
+ * depth, shading normal, and viewer-oriented geometric face normal (`geomNormal`)
+ * from the prepass, reconstructs world-space `(P, n, nGeom, V)`, and evaluates
+ * `probeIrradiance(probes, P, nGeom, n, V)`.
  */
-function probeLight(world: NonNullable<RealtimeGIOptions['world']>, depth: N, normal: N, camera: Camera, own: <T extends { dispose(): void }>(n: T) => T) {
+export function probeLightFragment(probes: ProbeNodes, depth: N, normalPacked: N, geomNormalPacked: N, camera: Camera): N {
   const projectionInverse = uniform(new Matrix4()).onRenderUpdate(() => camera.projectionMatrixInverse)
   const cameraWorld = uniform(new Matrix4()).onRenderUpdate(() => camera.matrixWorld)
   const at = new Vector3()
   const eye = uniform(new Vector3()).onRenderUpdate(() => at.setFromMatrixPosition(camera.matrixWorld))
-  const light = Fn(() => {
-    const d = depth.r.toVar()
-    const P = cameraWorld.mul(vec4(getViewPosition(screenUV, d, projectionInverse), 1)).xyz.toVar()
-    const n = normalize(cameraWorld.mul(vec4(normal.sample(screenUV).xyz, 0)).xyz).toVar()
-    const { pre, coverage } = probeIrradiance(world.probes, P, n, normalize((eye as N).sub(P)))
+  return Fn(() => {
+    const uvNode: N = uv()
+    const clampNode: N = clamp
+    const ivec2Node: N = ivec2
+    // Cast TextureSizeNode (uvec2 in TSL) to ivec2 before .toConst() for WebGL2 GLSL ES 3.00 safety.
+    const depthSizeI: N = ivec2Node(depth.size()).toConst()
+    const depthSizeF: N = vec2(depthSizeI).max(vec2(1)).toConst()
+    const maxDepth: N = depthSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+    const depthCoord: N = clampNode(ivec2Node(floor(uvNode.mul(depthSizeF))), ivec2Node(0), maxDepth).toConst()
+    const d: N = depth.load(depthCoord).r.toConst()
+    const depthUV: N = vec2(depthCoord).add(0.5).div(depthSizeF).toConst()
+
+    const P: N = cameraWorld.mul(vec4(getViewPosition(depthUV, d, projectionInverse), 1)).xyz.toVar()
+    const nSizeI: N = ivec2Node(normalPacked.size()).toConst()
+    const maxN: N = nSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+    const nCoord: N = clampNode(ivec2Node(floor(depthUV.mul(vec2(nSizeI)))), ivec2Node(0), maxN).toConst()
+    const nView: N = unpackRGBToNormal(normalPacked.load(nCoord).rgb).toVar()
+    const nWorldRaw: N = cameraWorld.mul(vec4(nView, 0)).xyz.toVar()
+    const nWorldLen: N = length(nWorldRaw).toVar()
+    const n: N = mix(vec3(0, 1, 0), nWorldRaw.div(max(nWorldLen, float(1e-6))), step(float(1e-6), nWorldLen)).toVar()
+
+    const gSizeI: N = ivec2Node(geomNormalPacked.size()).toConst()
+    const maxG: N = gSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
+    const gCoord: N = clampNode(ivec2Node(floor(depthUV.mul(vec2(gSizeI)))), ivec2Node(0), maxG).toConst()
+    const gView: N = unpackRGBToNormal(geomNormalPacked.load(gCoord).rgb).toVar()
+    const gWorldRaw: N = cameraWorld.mul(vec4(gView, 0)).xyz.toVar()
+    const gWorldLen: N = length(gWorldRaw).toVar()
+    const gValid: N = step(float(0.05), length(gView)).mul(step(float(1e-6), gWorldLen))
+    const nGeom: N = mix(n, gWorldRaw.div(max(gWorldLen, float(1e-6))), gValid).toVar()
+
+    const toEye: N = (eye as N).sub(P).toVar()
+    const toEyeLen: N = length(toEye).toVar()
+    const V: N = mix(n, toEye.div(max(toEyeLen, float(1e-6))), step(float(1e-6), toEyeLen)).toVar()
+    const { pre, coverage } = probeIrradiance(probes, P, nGeom, n, V)
     return select(isSurfaceDepth(d), vec4(pre.div(max(coverage, 1e-6)), coverage), vec4(0))
   })()
-  const probe: N = own(textureOf(light))
+}
+
+/**
+ * The probes' light on screen (S2 design「屏幕采样 pass」 + Q2 design §3): a pass of its own,
+ * sized with `createRoundedRTT` (`Math.round`) to align 1:1 with `specInput` and SSR under
+ * fractional DPR (`1.25x`/`1.5x`). Each pixel's point, shading normal, and geometric face
+ * normal come from the prepass, producing `vec4(E, coverage)`.
+ */
+function probeLight(
+  world: NonNullable<RealtimeGIOptions['world']>,
+  depth: N,
+  normalPacked: N,
+  geomNormalPacked: N,
+  camera: Camera,
+  initialScale: number,
+  own: <T extends { dispose(): void }>(n: T) => T,
+) {
+  const light = probeLightFragment(world.probes, depth, normalPacked, geomNormalPacked, camera)
+  const probe: N = own(createRoundedRTT(light, initialScale))
   const ambient = new Vector3()
   const ambientLight = uniform(new Vector3()).onRenderUpdate(() => ambient.set(world.ambient.r, world.ambient.g, world.ambient.b))
   return { probe, ambientLight, fill: uniform(world.fill) }
@@ -575,13 +778,15 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const prepass = own(pass(scene, camera, { samples: 0 }))
   prepass.transparent = false
   prepass.setLayers(options.layers)
-  prepass.setMRT(prepassOutputs)
+  prepass.setMRT(options.world ? prepassOutputsWithGeom : prepassOutputsBase)
   // Its output stays three's: PassNode.setup sets it to the renderer's output buffer type (half float) each time it
   // is set up, and an 8-bit output asked for here held for the first draw alone, the materials built for it twice.
   prepass.getTexture('velocity').type = HalfFloatType
+  if (options.world) prepass.getTexture('geomNormal').type = UnsignedByteType
   const normalPacked: N = prepass.getTextureNode()
   const depth = prepass.getTextureNode('depth')
   const vel: N = prepass.getTextureNode('velocity')
+  const geomNormalPacked: N = options.world ? prepass.getTextureNode('geomNormal') : null
   // SSGI, SSR and DenoiseNode normalize what they sample; the temporal nodes unpack it themselves.
   const normal: N = sample((uv: N) => unpackRGBToNormal(normalPacked.sample(uv).rgb))
 
@@ -699,8 +904,7 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   // Where the prepass saw a surface (not the background), and the lighting pass took a material apart there
   // (its c, above 0: giSplit.ts diffuseShare).
   const opaque = isSurfaceDepth(depth.r).select(1, 0)
-  const probes = world ? { ...probeLight(world, depth, normal, camera, own), probeAO: world.ao ? ao : undefined } : undefined
-  if (probes?.probe?.isRTTNode) probes.probe.setResolutionScale(initialScale)
+  const probes = world ? { ...probeLight(world, depth, normalPacked, geomNormalPacked, camera, initialScale, own), probeAO: world.ao ? ao : undefined } : undefined
   const split = ambient.a.greaterThan(0).select(opaque, 0)
   // What a ray the screen-space march ends on shows, with the layer: the picture as the composite lights it, less
   // the reflections and the environment's specular (S2 tasks 5.2b). The lighting pass's own output has the
@@ -772,11 +976,27 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     }
     cover = reflect.a.lessThan(MISSED).select(1, 0)
   } else {
-    // Merge envSpec * ao into SSR miss pixels at 1x CSS BEFORE TemporalReprojectNode + RecurrentDenoiseNode
-    // (HalfFloatType preserves r.a = 1e4 miss sentinel; Math.round sizing matches SSR & both denoisers
-    // under odd/fractional DPR; SSRTraceNode stays untouched at 16/16 textures).
+    // Merge envSpec * ao (and rough glossy probe fallback when probes are active) into SSR miss pixels
+    // at 1x CSS BEFORE TemporalReprojectNode + RecurrentDenoiseNode (HalfFloatType preserves r.a = 1e4
+    // miss sentinel; Math.round sizing matches SSR & both denoisers under odd/fractional DPR;
+    // SSRTraceNode stays untouched at 16/16 textures).
     const reflectTex: N = reflect.getTextureNode()
-    specInput = own(createRoundedSpecInput(mergeReflectWithEnv(reflectTex, envSpec, ao), initialScale))
+    const glossy: MergeGlossyOptions | null =
+      world && probes && !(gpuTestHooks as { probeDisableRoughFallback?: boolean }).probeDisableRoughFallback
+        ? {
+            probes: world.probes,
+            probeLight: probes.probe,
+            aoBaked,
+            aoOn,
+            depth,
+            normalPacked,
+            geomNormalPacked,
+            base,
+            camera,
+            minRoughness: retraceMaxDefault,
+          }
+        : null
+    specInput = own(createRoundedSpecInput(mergeReflectWithEnv(reflectTex, envSpec, ao, glossy), initialScale))
 
     const specReprojected: N = own(temporalReproject(specInput, depth, normalPacked, vel, camera, { mode: 'specular', accumulate: false }))
     const specDenoised: N = own(

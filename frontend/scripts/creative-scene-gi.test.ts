@@ -2164,7 +2164,7 @@ test('Q1 B3_unified_env: mergeReflectWithEnv (WGSL+GLSL), HalfFloatType specInpu
 
   // 4. Structural invariants: specInput lives only in viewport else-branch, default lumaPhi untouched, SSRTraceNode untouched.
   const giSrc = read('../src/creative-scene/render/realtimeGI.ts')
-  assert.match(giSrc, /specInput = own\(createRoundedSpecInput\(mergeReflectWithEnv\(reflectTex, envSpec, ao\), initialScale\)\)/)
+  assert.match(giSrc, /specInput = own\(createRoundedSpecInput\(mergeReflectWithEnv\(reflectTex, envSpec, ao, glossy\), initialScale\)\)/)
   assert.match(giSrc, /temporalReproject\(specInput, depth, normalPacked, vel, camera/)
   assert.match(giSrc, /raw: specInput/)
   assert.match(giSrc, /if \(specInput\?\.isRTTNode\) specInput\.setResolutionScale\(clamped\)/)
@@ -2528,5 +2528,717 @@ test('Q1 Codex high-review fixes: SafeSharpen dispose clears _quadMesh, rounded 
     depthTex.dispose()
     normRt.dispose()
     velRt.dispose()
+  }
+})
+
+// --- Q2 scene-probe-leak-hardening (Tasks 2.1, 2.2, 2.3) -------------------------
+
+test('Q2 2.1: giSplit writes material specResponseScale to giEnvSpec.a (0 new MRTs, PhysicalLightingModel parity, glass/zero-specular excluded)', async () => {
+  const { DataTexture, RGBAFormat } = await import('three')
+
+  // 1. Upstream Three 0.186.1 PhysicalLightingModel indirectSpecular + ambientOcclusion structure guard.
+  const model = read('../node_modules/three/src/nodes/functions/PhysicalLightingModel.js')
+  assert.match(
+    model,
+    /this\.computeMultiscattering\( singleScatteringDielectric, multiScatteringDielectric, specularF90, specularColor, this\.iridescenceF0Dielectric \);\n\t\tthis\.computeMultiscattering\( singleScatteringMetallic, multiScatteringMetallic, specularF90, diffuseColor\.rgb, this\.iridescenceF0Metallic \);/,
+  )
+  assert.match(
+    model,
+    /const aoNV = dotNV\.add\( ambientOcclusion \);\n\t\tconst aoExp = roughness\.mul\( - 16\.0 \)\.oneMinus\(\)\.negate\(\)\.exp2\(\);\n\n\t\tconst aoNode = ambientOcclusion\.sub\( aoNV\.pow\( aoExp \)\.oneMinus\(\) \)\.clamp\(\);[^]*?reflectedLight\.indirectSpecular\.mulAssign\( aoNode \);/,
+  )
+
+  installGISplit()
+
+  // 2. Compiled WGSL shader checks across material variants (non-split unchanged; split writes dynamic specResponseScale).
+  const aoTex = new DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, RGBAFormat)
+  aoTex.needsUpdate = true
+  try {
+    const stdMat = new MeshStandardNodeMaterial({ color: 0xc08040, roughness: 0.6, metalness: 0 })
+    const zeroSpecMat = new MeshPhysicalNodeMaterial({ color: 0xc08040, roughness: 0.7, metalness: 0, specularIntensity: 0 })
+    const iorMat = new MeshPhysicalNodeMaterial({ color: 0xc08040, roughness: 0.7, metalness: 0, ior: 2.2 })
+    const metalMat = new MeshStandardNodeMaterial({ color: 0xffc864, roughness: 0.6, metalness: 1 })
+    const sheenMat = new MeshPhysicalNodeMaterial({ color: 0x808080, roughness: 0.7, sheen: 1, sheenRoughness: 0.5 })
+    const ormAoMat = new MeshStandardNodeMaterial({ color: 0x909090, roughness: 0.7, aoMap: aoTex })
+    const glassMat = new MeshPhysicalNodeMaterial({ color: 0xffffff, transmission: 1, roughness: 0 })
+    const transpMat = new MeshStandardNodeMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 })
+
+    // Split opaque materials must NOT hardcode GIEnvSpec.a = 1.0 anymore and must include safe 1e-6 division guard + exp2 matSpecAO.
+    for (const [label, mat] of [
+      ['default dielectric', stdMat],
+      ['specularIntensity=0', zeroSpecMat],
+      ['custom ior=2.2', iorMat],
+      ['metal=1', metalMat],
+      ['sheen=1', sheenMat],
+      ['ORM aoMap', ormAoMat],
+    ] as const) {
+      const wgsl = inLightingPass(() => fragment(mat))
+      assert.equal(wgsl.match(/\bGIEnvSpec = /g)?.length, 1, `${label}: GIEnvSpec assigned once`)
+      assert.doesNotMatch(wgsl, /vec4<f32>\(\s*indirectSpecular,\s*1\.0\s*\)/, `${label}: GIEnvSpec.a is no longer hardcoded 1.0`)
+      assert.match(wgsl, /0\.000001|1e-6/, `${label}: safe denominator guard against division by zero`)
+      assert.match(wgsl, /\bexp2\(/, `${label}: Lagarde matSpecAO included in specResponseScale`)
+      assert.match(wgsl, /output\.m\d = GIEnvSpec;/, `${label}: GIEnvSpec written to existing MRT`)
+    }
+
+    // Physical specularIntensity / ior materials reference specular uniforms in the split shader; sheen references 1.9362.
+    const stdWgsl = inLightingPass(() => fragment(stdMat))
+    const zeroWgsl = inLightingPass(() => fragment(zeroSpecMat))
+    const iorWgsl = inLightingPass(() => fragment(iorMat))
+    const sheenWgsl = inLightingPass(() => fragment(sheenMat))
+    const ormWgsl = inLightingPass(() => fragment(ormAoMat))
+    assert.notEqual(zeroWgsl, stdWgsl, 'specularIntensity=0 compiles physical specular path')
+    assert.notEqual(iorWgsl, stdWgsl, 'custom ior compiles physical specular path')
+    assert.ok(sheenWgsl.includes('1.9362') && !stdWgsl.includes('1.9362'), 'sheenEnergyComp included only for sheen materials')
+    assert.ok(ormWgsl.includes('aoMap') || ormWgsl.includes('textureSample'), 'ORM aoMap feeds matSpecAO')
+
+    // Transparent and transmissive (glass) materials remain unsplit: GIEnvSpec = vec4(0, 0, 0, 0) (alpha 0).
+    for (const mat of [glassMat, transpMat]) {
+      const wgsl = inLightingPass(() => fragment(mat))
+      assert.match(wgsl, /\bGIEnvSpec = vec4<f32>\( 0\.0, 0\.0, 0\.0, 0\.0 \)/, 'glass/transparent leaves GIEnvSpec.a = 0')
+    }
+  } finally {
+    aoTex.dispose()
+  }
+
+  // 3. Exact physical ratio & uniform-white environment conservation verification (mirroring PhysicalLightingModel.js + giSplit.ts + mergeReflectWithEnv).
+  type RGB = [number, number, number]
+  const luma = (c: RGB) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722
+  const add3 = (a: RGB, b: RGB): RGB => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+  const mul3s = (a: RGB, s: number): RGB => [a[0] * s, a[1] * s, a[2] * s]
+  const mix3 = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+  const clamp01 = (x: number) => Math.max(0, Math.min(1, x))
+  const computeMS = (fab: [number, number], f0: RGB, f90: number): { single: RGB; multi: RGB } => {
+    const Ess = fab[0] + fab[1]
+    const Ems = 1 - Ess
+    const single: RGB = [f0[0] * fab[0] + f90 * fab[1], f0[1] * fab[0] + f90 * fab[1], f0[2] * fab[0] + f90 * fab[1]]
+    const Favg: RGB = [f0[0] + (1 - f0[0]) * 0.047619, f0[1] + (1 - f0[1]) * 0.047619, f0[2] + (1 - f0[2]) * 0.047619]
+    const multi: RGB = [
+      ((single[0] * Favg[0]) / Math.max(1 - Ems * Favg[0], 1e-6)) * Ems,
+      ((single[1] * Favg[1]) / Math.max(1 - Ems * Favg[1], 1e-6)) * Ems,
+      ((single[2] * Favg[2]) / Math.max(1 - Ems * Favg[2], 1e-6)) * Ems,
+    ]
+    return { single, multi }
+  }
+  const lagardeSpecAO = (dotNV: number, matAO: number, rough: number) => {
+    const aoNV = Math.max(dotNV + matAO, 1e-6)
+    const aoExp = Math.pow(2, -(1 - -16 * rough))
+    return clamp01(matAO - (1 - Math.pow(aoNV, aoExp)))
+  }
+  const sheenComp = (sheenRGB: RGB, sheenR: number, dotNV: number) => {
+    const r2 = sheenR * sheenR
+    const rInv = 1 / (sheenR + 0.1)
+    const a = -1.9362 + sheenR * 1.0678 + r2 * 0.4573 - rInv * 0.8469
+    const b = -0.6014 + sheenR * 0.5538 - r2 * 0.467 - rInv * 0.1255
+    const alb = clamp01(Math.exp(a * dotNV + b))
+    return 1 - Math.max(...sheenRGB) * alb
+  }
+  const evalCase = (p: {
+    albedo: RGB
+    metalness: number
+    roughness: number
+    dotNV: number
+    fab: [number, number]
+    ior?: number
+    specIntensity?: number
+    sheen?: RGB
+    sheenRoughness?: number
+    matAO?: number
+    screenAO?: number
+  }) => {
+    const ior = p.ior ?? 1.5
+    const si = p.specIntensity ?? 1
+    const matAO = p.matAO ?? 1
+    const screenAO = p.screenAO ?? 1
+    const f0Scalar = Math.min(Math.pow((ior - 1) / (ior + 1), 2), 1) * si
+    const specColor: RGB = [f0Scalar, f0Scalar, f0Scalar]
+    const specF90 = si + (1 - si) * p.metalness
+    const dMS = computeMS(p.fab, specColor, specF90)
+    const mMS = computeMS(p.fab, p.albedo, specF90)
+    const realSingle = mix3(dMS.single, mMS.single, p.metalness)
+    const realMulti = mix3(dMS.multi, mMS.multi, p.metalness)
+    const sh = p.sheen ? sheenComp(p.sheen, p.sheenRoughness ?? 0.5, p.dotNV) : 1
+    const matSpecAO = lagardeSpecAO(p.dotNV, matAO, p.roughness)
+    // Under uniform white environment (radiance = 1, iblIrradiance / pi = 1):
+    const rasterEnvSpec = mul3s(add3(realSingle, realMulti), sh * matSpecAO)
+    const rasterWithScreenAO = mul3s(rasterEnvSpec, screenAO)
+
+    const refD = computeMS(p.fab, [0.04, 0.04, 0.04], 1)
+    const refM = computeMS(p.fab, p.albedo, 1)
+    const refSingle = mix3(refD.single, refM.single, p.metalness)
+    const refMulti = mix3(refD.multi, refM.multi, p.metalness)
+    const refTotal = add3(refSingle, refMulti)
+    const refLuma = luma(refTotal)
+    const specScale = refLuma > 1e-6 ? Math.max(luma(rasterEnvSpec), 0) / Math.max(refLuma, 1e-6) : 0
+    const probeSpec = mul3s(refTotal, specScale * screenAO)
+    return { specScale, matSpecAO, sh, rasterWithScreenAO, probeSpec }
+  }
+
+  const fabMid: [number, number] = [0.62, 0.14]
+  // Default dielectric without ORM AO -> specScale === 1.0 and exact RGB match.
+  const defD = evalCase({ albedo: [0.8, 0.4, 0.2], metalness: 0, roughness: 0.7, dotNV: 0.5, fab: fabMid, screenAO: 0.75 })
+  assert.ok(Math.abs(defD.specScale - 1) < 1e-12, `default dielectric specScale=${defD.specScale}`)
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(defD.probeSpec[i] - defD.rasterWithScreenAO[i]) < 1e-12)
+
+  // specular_intensity = 0 dielectric -> specScale === 0.0 exact!
+  const zeroS = evalCase({ albedo: [0.8, 0.4, 0.2], metalness: 0, roughness: 0.7, dotNV: 0.5, fab: fabMid, specIntensity: 0, screenAO: 0.75 })
+  assert.equal(zeroS.specScale, 0, 'specularIntensity=0 gives exact 0')
+  assert.deepEqual(zeroS.probeSpec, [0, 0, 0])
+
+  // Custom IOR (2.0 > 1.5 and 1.2 < 1.5) -> exact physical ratio & uniform-white conservation.
+  const hiIor = evalCase({ albedo: [0.5, 0.5, 0.5], metalness: 0, roughness: 0.7, dotNV: 0.5, fab: fabMid, ior: 2.0, screenAO: 0.8 })
+  const loIor = evalCase({ albedo: [0.5, 0.5, 0.5], metalness: 0, roughness: 0.7, dotNV: 0.5, fab: fabMid, ior: 1.2, screenAO: 0.8 })
+  assert.ok(hiIor.specScale > 1.2, `ior=2.0 scales up (${hiIor.specScale})`)
+  assert.ok(loIor.specScale > 0 && loIor.specScale < 0.95, `ior=1.2 scales down (${loIor.specScale})`)
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(hiIor.probeSpec[i] - hiIor.rasterWithScreenAO[i]) < 1e-12)
+    assert.ok(Math.abs(loIor.probeSpec[i] - loIor.rasterWithScreenAO[i]) < 1e-12)
+  }
+
+  // Colored metal (gold) -> specScale === 1.0, exact RGB tint preserved; pure black metal at fab=(1,0) -> safe 0 without NaN.
+  const gold = evalCase({ albedo: [1.0, 0.76, 0.33], metalness: 1, roughness: 0.65, dotNV: 0.6, fab: fabMid, screenAO: 0.9 })
+  assert.ok(Math.abs(gold.specScale - 1) < 1e-12, `pure metal specScale=${gold.specScale}`)
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(gold.probeSpec[i] - gold.rasterWithScreenAO[i]) < 1e-12)
+  const blackDegenerate = evalCase({ albedo: [0, 0, 0], metalness: 1, roughness: 0, dotNV: 1, fab: [1, 0] })
+  assert.equal(Number.isFinite(blackDegenerate.specScale), true)
+  assert.equal(blackDegenerate.specScale, 0)
+
+  // Partial metal (P1-1): metalness = 0.5, roughness = 1.0, N·V = 1.0, saturated linear albedo (1, 0.1, 0.04) ->
+  // specScale === 1.0 and EXACT per-channel RGB parity with PhysicalLightingModel.js (zero nonlinear blended-f0 hue shift).
+  const fabRough1NV1: [number, number] = [0.3452, 0.01805]
+  const semiMetal = evalCase({ albedo: [1.0, 0.1, 0.04], metalness: 0.5, roughness: 1.0, dotNV: 1.0, fab: fabRough1NV1, screenAO: 0.7 })
+  assert.ok(Math.abs(semiMetal.specScale - 1) < 1e-12, `partial metal specScale === 1.0 (got ${semiMetal.specScale})`)
+  for (let i = 0; i < 3; i++) {
+    assert.ok(
+      Math.abs(semiMetal.probeSpec[i] - semiMetal.rasterWithScreenAO[i]) < 1e-12,
+      `partial metal channel ${i}: probeSpec=${semiMetal.probeSpec[i]} !== raster=${semiMetal.rasterWithScreenAO[i]}`,
+    )
+  }
+
+  // Sheen + independent ORM material AO + screen AO -> exact product matSpecAO * sheenEnergyComp * screenAO (zero double AO).
+  const sheenAo = evalCase({
+    albedo: [0.6, 0.6, 0.6],
+    metalness: 0,
+    roughness: 0.75,
+    dotNV: 0.5,
+    fab: fabMid,
+    sheen: [0.8, 0.8, 0.8],
+    sheenRoughness: 0.5,
+    matAO: 0.45,
+    screenAO: 0.6,
+  })
+  assert.ok(Math.abs(sheenAo.specScale - sheenAo.matSpecAO * sheenAo.sh) < 1e-12)
+  for (let i = 0; i < 3; i++) assert.ok(Math.abs(sheenAo.probeSpec[i] - sheenAo.rasterWithScreenAO[i]) < 1e-12)
+})
+
+test('Q2 2.2/2.3: dual static prepass MRT, retraceBelow.final = 1.01, and fractional DPR (1.25x / 1.5x) probeLight & specInput Math.round alignment', async () => {
+  const { Color, DataTexture, DoubleSide, FloatType, HalfFloatType, Layers, LinearFilter, NearestFilter, UnsignedByteType, Vector2, Vector3, Vector4 } = await import('three')
+  const { convertToTexture, texture: texNode, uniform, vec4 } = await import('three/tsl')
+  const { StorageTexture } = await import('three/webgpu')
+  const { LEVELS_MAX } = await import('../src/creative-scene/render/probes/cascade.ts')
+  const { realtimeGI, retraceBelow } = await import('../src/creative-scene/render/realtimeGI.ts')
+
+  // 1. Export roughness 1.0 fix (SSRTraceNode.js:1082 uses strict `<`).
+  assert.equal(retraceBelow.interactive, 0.5)
+  assert.equal(retraceBelow.final, 1.01)
+  assert.ok(1.0 < retraceBelow.final, 'roughness === 1.0 passes SSRTraceNode strict < rMax')
+
+  const makeProbeNodes = () => {
+    const irrTex = new StorageTexture(64, 64)
+    irrTex.type = HalfFloatType
+    irrTex.minFilter = irrTex.magFilter = LinearFilter
+    const depthTex = new StorageTexture(64, 64)
+    depthTex.type = HalfFloatType
+    depthTex.minFilter = depthTex.magFilter = LinearFilter
+    const stateTex = new StorageTexture(128, 64)
+    stateTex.type = FloatType
+    stateTex.minFilter = stateTex.magFilter = NearestFilter
+    return {
+      nodes: {
+        allocated: 3,
+        rows: uniform(3),
+        irradiance: texNode(irrTex),
+        depth: texNode(depthTex),
+        state: texNode(stateTex),
+        origins: Array.from({ length: LEVELS_MAX }, () => uniform(new Vector4())),
+        levels: uniform(3, 'uint'),
+        fadeLo: uniform(new Vector3(1, 1, 1)),
+        fadeHi: uniform(new Vector3(1, 1, 1)),
+        fadeIn: uniform(12),
+        toExposed: uniform(1),
+      },
+      dispose() {
+        irrTex.dispose()
+        depthTex.dispose()
+        stateTex.dispose()
+      },
+    }
+  }
+
+  const noise = () => new DataTexture(new Uint8Array(16), 2, 2)
+  const layer0 = new Layers()
+  const p = makeProbeNodes()
+
+  // 2. Dual module-level static prepass MRTs:
+  //    - world === null -> 2 attachments (output, velocity), NO geomNormal, shared singleton MRT across pipelines.
+  //    - world !== null -> 3 attachments (output, velocity, geomNormal with UnsignedByteType), shared singleton MRT across pipelines.
+  const optsBase = {
+    quality: 'interactive' as const,
+    accumulate: false,
+    effectScale: 1 / 1.5,
+    layers: layer0,
+    pictureLayers: layer0,
+    aside: null,
+    noise,
+    mainLight: () => null,
+    redraw: null,
+    trace: null,
+    transparent: false,
+  }
+  const gNoWorld1 = realtimeGI(scene, camera, { ...optsBase, world: null })
+  const gNoWorld2 = realtimeGI(scene, camera, { ...optsBase, world: null })
+  const mrtBase1 = gNoWorld1.prepass.getMRT() as unknown as { id: number; outputNodes: Record<string, unknown> }
+  const mrtBase2 = gNoWorld2.prepass.getMRT() as unknown as { id: number; outputNodes: Record<string, unknown> }
+  assert.equal(mrtBase1, mrtBase2, 'world === null shares one module-level static prepass MRT')
+  assert.deepEqual(Object.keys(mrtBase1.outputNodes).sort(), ['output', 'velocity'], 'world === null has 2 MRT outputs and no geomNormal')
+  assert.equal(gNoWorld1.prepass.renderTarget.textures.length, 2, 'world === null allocates only 2 prepass color attachments')
+  gNoWorld1.dispose()
+  gNoWorld2.dispose()
+
+  const worldArg = { probes: p.nodes, ambient: new Color(0), fill: 1 }
+  const gWorld1 = realtimeGI(scene, camera, { ...optsBase, world: worldArg })
+  const gWorld2 = realtimeGI(scene, camera, { ...optsBase, world: worldArg })
+  const mrtGeom1 = gWorld1.prepass.getMRT() as unknown as { id: number; outputNodes: Record<string, unknown> }
+  const mrtGeom2 = gWorld2.prepass.getMRT() as unknown as { id: number; outputNodes: Record<string, unknown> }
+  assert.equal(mrtGeom1, mrtGeom2, 'world !== null shares one module-level static prepass MRT')
+  assert.notEqual(mrtGeom1, mrtBase1, 'world === null and world !== null use distinct static MRT singletons')
+  assert.deepEqual(Object.keys(mrtGeom1.outputNodes).sort(), ['geomNormal', 'output', 'velocity'], 'world !== null includes geomNormal MRT output')
+  assert.equal(gWorld1.prepass.renderTarget.textures.length, 3, 'world !== null allocates 3 prepass color attachments')
+  assert.equal(gWorld1.prepass.getTexture('geomNormal').type, UnsignedByteType, 'geomNormal attachment uses 4 B/px UnsignedByteType')
+
+  // Compile real smooth, flatShading, and DoubleSide materials against prepassOutputsWithGeom to verify geomNormalView WGSL.
+  {
+    const target = new RenderTarget(4, 4, { count: 3 })
+    target.textures[0].name = 'output'
+    target.textures[1].name = 'velocity'
+    target.textures[2].name = 'geomNormal'
+    const r = renderer as unknown as { getRenderTarget(): unknown; getMRT(): unknown }
+    const { getRenderTarget, getMRT } = r
+    r.getRenderTarget = () => target
+    r.getMRT = () => mrtGeom1
+    try {
+      for (const [label, mat] of [
+        ['smooth', new MeshStandardNodeMaterial({ color: 0x808080, roughness: 0.6 })],
+        ['flat', new MeshStandardNodeMaterial({ color: 0x808080, roughness: 0.6, flatShading: true })],
+        ['doubleSide', new MeshStandardNodeMaterial({ color: 0x808080, roughness: 0.6, side: DoubleSide })],
+      ] as const) {
+        const wgsl = fragment(mat)
+        assert.match(wgsl, /\bdpdx\(/, `${label}: geomNormalView computes dFdx(positionView)`)
+        assert.match(wgsl, /\bdpdy\(/, `${label}: geomNormalView computes dFdy(positionView)`)
+        assert.match(wgsl, /\bcross\(/, `${label}: geomNormalView computes cross product`)
+        assert.match(wgsl, /0\.0001/, `${label}: geomNormalView uses scale-invariant relative derivative threshold 1e-4`)
+        assert.match(wgsl, /1e-12|0\.000000000001/, `${label}: geomNormalView floors relative threshold & safe denominator at 1e-12`)
+        assert.match(wgsl, /vec3<f32>\(\s*0\.0,\s*0\.0,\s*1\.0\s*\)/, `${label}: geomNormalView guards safeViewDir with finite +Z fallback`)
+        assert.match(wgsl, /output\.m2\s*=/, `${label}: writes geomNormal to 3rd MRT attachment`)
+        if (label === 'flat') {
+          // Flat shading fallback MUST NOT depend on normalFlat (`normalize(cross(dpdx, dpdy))`); output.m2 uses safeViewDir fallback directly.
+          assert.doesNotMatch(wgsl, /\bnormalViewGeometry\b[^;]*output\.m2/, 'flatShading geomNormal fallback never aliases degenerate normalFlat')
+        }
+      }
+    } finally {
+      r.getRenderTarget = getRenderTarget
+      r.getMRT = getMRT
+      target.dispose()
+    }
+  }
+  gWorld1.dispose()
+  gWorld2.dispose()
+
+  // 3. Fractional DPR (1.25x, 1.5x) & odd 2x alignment: BOTH probeLight AND specInput RTTs match Math.round identically (0px mismatch).
+  {
+    const sampleRtt = convertToTexture(vec4(0)) as unknown as {
+      constructor: { prototype: { dispose(): void } }
+      dispose(): void
+    }
+    const rttProto = sampleRtt.constructor.prototype
+    sampleRtt.dispose()
+
+    type RoundedRtt = {
+      renderTarget: RenderTarget
+      autoResize: boolean
+      getResolutionScale(): number
+      updateBefore(frame: NodeFrame): void
+      dispose(): void
+    }
+    const createdRounded: RoundedRtt[] = []
+    const origDispose = rttProto.dispose
+    rttProto.dispose = function (this: RoundedRtt) {
+      if (this.autoResize === false) createdRounded.push(this)
+      return origDispose.call(this)
+    }
+
+    try {
+      const liveGraph = realtimeGI(scene, camera, { ...optsBase, effectScale: 1 / 1.5, world: worldArg })
+      liveGraph.setEffectScale(1 / 1.25)
+      liveGraph.dispose()
+      assert.equal(createdRounded.length, 2, 'interactive realtimeGI with world owns 2 rounded RTTs (probeLight + specInput)')
+      for (const rtt of createdRounded) {
+        assert.equal(rtt.renderTarget.texture.type, HalfFloatType)
+        assert.equal(rtt.getResolutionScale(), 1 / 1.25, 'setEffectScale updates BOTH probeLight and specInput identically')
+      }
+
+      // Verify Math.round sizing on BOTH captured rounded RTTs (probeLight + specInput) across 1.5x, 1.25x, and odd 2x!
+      let bufW = 1255
+      let bufH = 581
+      const mockRenderer = new WebGPURenderer({ canvas: { style: {} } as never })
+      Object.assign(mockRenderer, {
+        getDrawingBufferSize: (t: InstanceType<typeof Vector2>) => t.set(bufW, bufH),
+        setRenderTarget: () => {},
+        render: () => {},
+      })
+      const frame = { renderer: mockRenderer } as unknown as NodeFrame
+
+      const cases = [
+        { label: '1.5x DPR (837x387 CSS -> 1255x581 phys)', scale: 1 / 1.5, w: 1255, h: 581, expW: 837, expH: 387 },
+        { label: '1.25x DPR (837x387 CSS -> 1046x484 phys)', scale: 1 / 1.25, w: 1046, h: 484, expW: 837, expH: 387 },
+        { label: 'odd 2x DPR (1675x775 phys)', scale: 0.5, w: 1675, h: 775, expW: 838, expH: 388 },
+      ]
+      for (const c of cases) {
+        bufW = c.w
+        bufH = c.h
+        for (const rtt of createdRounded) {
+          ;(rtt as unknown as { setResolutionScale(s: number): void }).setResolutionScale(c.scale)
+          rtt.updateBefore(frame)
+          assert.equal(rtt.renderTarget.width, c.expW, `${c.label}: width matches Math.round`)
+          assert.equal(rtt.renderTarget.height, c.expH, `${c.label}: height matches Math.round`)
+        }
+        assert.equal(createdRounded[0].renderTarget.width, createdRounded[1].renderTarget.width, `${c.label}: 0px width mismatch between probeLight and specInput`)
+        assert.equal(createdRounded[0].renderTarget.height, createdRounded[1].renderTarget.height, `${c.label}: 0px height mismatch between probeLight and specInput`)
+      }
+    } finally {
+      rttProto.dispose = origDispose
+      p.dispose()
+    }
+  }
+})
+
+test('Q2 2.2/2.3: mergeReflectWithEnv WGSL+GLSL (hoisted DFGLUT outside If, ivec2 sizes, probeDisableRoughFallback) and compiled texture caps (SSRTraceNode <= 16, probeLight <= 6, mergeReflectWithEnv <= 12)', async () => {
+  const { Color, CubeUVReflectionMapping, DataTexture, DepthTexture, FloatType, HalfFloatType, Layers, LinearFilter, NearestFilter, RGBAFormat, UnsignedByteType, Vector3, Vector4 } = await import('three')
+  const { float, mix, sample, texture: texNode, uniform, unpackRGBToNormal } = await import('three/tsl')
+  const { StorageTexture } = await import('three/webgpu')
+  const { gpuTestHooks } = await import('../src/creative-scene/render/gpu.ts')
+  const { ssrTrace } = await import('../src/creative-scene/render/nodes/SSRTraceNode.js')
+  const { LEVELS_MAX } = await import('../src/creative-scene/render/probes/cascade.ts')
+  const { mergeReflectWithEnv, probeLightFragment, realtimeGI } = await import('../src/creative-scene/render/realtimeGI.ts')
+  const { hitShading } = await import('../src/creative-scene/render/trace/hit.ts')
+  const { TraceLayer } = await import('../src/creative-scene/render/trace/layer.ts')
+  const { TraceMaps } = await import('../src/creative-scene/render/trace/maps.ts')
+  const { TraceTables } = await import('../src/creative-scene/render/trace/tables.ts')
+
+  const makeProbeNodes = () => {
+    const irrTex = new StorageTexture(64, 64)
+    irrTex.type = HalfFloatType
+    irrTex.minFilter = irrTex.magFilter = LinearFilter
+    const depthTex = new StorageTexture(64, 64)
+    depthTex.type = HalfFloatType
+    depthTex.minFilter = depthTex.magFilter = LinearFilter
+    const stateTex = new StorageTexture(128, 64)
+    stateTex.type = FloatType
+    stateTex.minFilter = stateTex.magFilter = NearestFilter
+    return {
+      nodes: {
+        allocated: 3,
+        rows: uniform(3),
+        irradiance: texNode(irrTex),
+        depth: texNode(depthTex),
+        state: texNode(stateTex),
+        origins: Array.from({ length: LEVELS_MAX }, () => uniform(new Vector4())),
+        levels: uniform(3, 'uint'),
+        fadeLo: uniform(new Vector3(1, 1, 1)),
+        fadeHi: uniform(new Vector3(1, 1, 1)),
+        fadeIn: uniform(12),
+        toExposed: uniform(1),
+      },
+      dispose() {
+        irrTex.dispose()
+        depthTex.dispose()
+        stateTex.dispose()
+      },
+    }
+  }
+
+  const compileFragment = (forceWebGL: boolean, mat: NodeMaterial) => {
+    const r = new WebGPURenderer({ forceWebGL, canvas: { style: {} } as never })
+    Object.assign(r, { hasFeature: () => false })
+    ;(r.backend as unknown as { renderer: unknown; parameters?: { maxSamples: number } }).renderer = r
+    if (forceWebGL) (r.backend as unknown as { parameters: { maxSamples: number } }).parameters = { maxSamples: 0 }
+    const builder = (r.backend as unknown as {
+      createNodeBuilder(o: Mesh, renderer: WebGPURenderer): {
+        scene: Scene
+        camera: PerspectiveCamera
+        material: NodeMaterial
+        lightsNode: unknown
+        build(): void
+        fragmentShader: string
+      }
+    }).createNodeBuilder(new Mesh(new BoxGeometry()), r)
+    builder.scene = scene
+    builder.camera = camera
+    builder.material = mat
+    builder.lightsNode = r.lighting.getNode(scene)
+    builder.build()
+    return builder.fragmentShader
+  }
+
+  const countWgslTextures = (wgsl: string) => [...wgsl.matchAll(/var\s+\w+\s*:\s*texture_/g)].length
+
+  // 1. probeLightFragment: WGSL === 6/16 textures (locked unconditional nGeom) + GLSL ES 3.00 clean ivec2 casts + zero dead probeExperiment branches.
+  const giSrc = read('../src/creative-scene/render/realtimeGI.ts')
+  assert.doesNotMatch(giSrc, /\bcurrentProbeExperiment\b|\bprobeExperiment\b|\buseGeomNormal\b/, 'realtimeGI.ts has zero dead probeExperiment / useGeomNormal branches')
+  {
+    const p = makeProbeNodes()
+    const depthTex = new DepthTexture(16, 16)
+    const normRt = new RenderTarget(16, 16, { type: HalfFloatType })
+    const geomRt = new RenderTarget(16, 16, { type: UnsignedByteType })
+    try {
+      for (const forceWebGL of [false, true]) {
+        const mat = new NodeMaterial()
+        mat.fog = false
+        mat.fragmentNode = probeLightFragment(p.nodes, texNode(depthTex), texNode(normRt.texture), texNode(geomRt.texture), camera)
+        const shader = compileFragment(forceWebGL, mat)
+        assert.ok(shader.length > 200, `forceWebGL=${forceWebGL}: probeLight compiled`)
+        if (!forceWebGL) {
+          const texCount = countWgslTextures(shader)
+          assert.equal(texCount, 6, `probeLight WGSL binds exact locked 6/16 textures incl. geomNormal (got ${texCount})`)
+        } else {
+          assert.doesNotMatch(
+            shader,
+            /\buvec2\b[^;\n]*textureSize|\buvec2\s+\w+\s*;[^}]*=\s*textureSize\(/,
+            'GLSL probeLight: no invalid uvec2=textureSize',
+          )
+        }
+        mat.dispose()
+      }
+    } finally {
+      p.dispose()
+      depthTex.dispose()
+      normRt.dispose()
+      geomRt.dispose()
+    }
+  }
+
+  // 2. mergeReflectWithEnv (glossy path): WGSL <= 12/16 textures, GLSL ES 3.00 clean ivec2 casts,
+  //    AND DFGLUT implicit-derivative sample strictly OUTSIDE any `if` block!
+  {
+    const p = makeProbeNodes()
+    const ssrRt = new RenderTarget(8, 8, { type: HalfFloatType })
+    const envRt = new RenderTarget(16, 16, { type: HalfFloatType })
+    const aoRt = new RenderTarget(8, 8, { type: HalfFloatType })
+    const depthTex = new DepthTexture(16, 16)
+    const normRt = new RenderTarget(16, 16, { type: HalfFloatType })
+    const geomRt = new RenderTarget(16, 16, { type: UnsignedByteType })
+    const baseRt = new RenderTarget(16, 16, { type: UnsignedByteType })
+    const probeRt = new RenderTarget(8, 8, { type: HalfFloatType })
+    const aoOn = uniform(1)
+    try {
+      for (const forceWebGL of [false, true]) {
+        const mat = new NodeMaterial()
+        mat.fog = false
+        mat.fragmentNode = mergeReflectWithEnv(texNode(ssrRt.texture), texNode(envRt.texture), mix(float(1), texNode(aoRt.texture).r, aoOn), {
+          probes: p.nodes,
+          probeLight: texNode(probeRt.texture),
+          aoBaked: texNode(aoRt.texture),
+          aoOn,
+          depth: texNode(depthTex),
+          normalPacked: texNode(normRt.texture),
+          geomNormalPacked: texNode(geomRt.texture),
+          base: texNode(baseRt.texture),
+          camera,
+          minRoughness: 0.5,
+        })
+        const shader = compileFragment(forceWebGL, mat)
+        assert.ok(shader.length > 300, `forceWebGL=${forceWebGL}: mergeReflectWithEnv (glossy) compiled`)
+        const braceDepthAt = (src: string, idx: number) => {
+          let depth = 0
+          for (let i = 0; i < idx; i++) {
+            if (src[i] === '{') depth++
+            else if (src[i] === '}') depth--
+          }
+          return depth
+        }
+        if (!forceWebGL) {
+          const texCount = countWgslTextures(shader)
+          assert.ok(texCount <= 12, `mergeReflectWithEnv (glossy) WGSL textures <= 12/16 (got ${texCount})`)
+          const mainIdx = shader.indexOf('fn main(')
+          assert.ok(mainIdx >= 0, 'WGSL has fn main')
+          const mainBody = shader.slice(mainIdx)
+          const firstIf = mainBody.search(/\bif\s*\(/)
+          assert.ok(firstIf > 0, 'WGSL main has If(needGlossy) branch')
+          // Every implicit-derivative textureSample( call in main() (i.e. DFGLUT) MUST be at top-level depth 1 and precede first `if (`!
+          const implicitSamples = [...mainBody.matchAll(/\btextureSample\s*\(/g)]
+          assert.ok(implicitSamples.length >= 1, 'WGSL main samples DFG_LUT via DFGLUT')
+          for (const m of implicitSamples) {
+            const pos = m.index ?? Infinity
+            assert.equal(braceDepthAt(mainBody, pos), 1, `WGSL: textureSample at ${pos} must be outside all if/loop blocks`)
+            assert.ok(pos < firstIf, `WGSL: implicit-derivative textureSample at offset ${pos} must precede first if at ${firstIf}`)
+          }
+          // Probe lookup runs inside the gated branch (brace depth >= 2, after first `if (`), with separate dielectric + metallic multiscattering (P1-1).
+          const probeCallIdx = mainBody.indexOf('probeIrradiance(')
+          assert.ok(probeCallIdx > firstIf, 'WGSL: probeIrradiance runs inside If(needGlossy)')
+          assert.ok(braceDepthAt(mainBody, probeCallIdx) >= 2, 'WGSL: probeIrradiance is enclosed inside If(needGlossy)')
+          const favgMatches = [...mainBody.slice(firstIf).matchAll(/0\.047619/g)]
+          assert.equal(favgMatches.length, 2, `WGSL: separate dielectric + metallic multiscattering inside If(needGlossy) (got ${favgMatches.length})`)
+        } else {
+          assert.doesNotMatch(
+            shader,
+            /\buvec2\b[^;\n]*textureSize|\buvec2\s+\w+\s*;[^}]*=\s*textureSize\(/,
+            'GLSL mergeReflectWithEnv (glossy): no invalid uvec2=textureSize',
+          )
+          const mainIdx = shader.indexOf('void main(')
+          assert.ok(mainIdx >= 0, 'GLSL has void main')
+          const mainBody = shader.slice(mainIdx)
+          const probeCallIdx = mainBody.indexOf('probeIrradiance(')
+          assert.ok(probeCallIdx > 0, 'GLSL main calls probeIrradiance')
+          assert.ok(braceDepthAt(mainBody, probeCallIdx) >= 2, 'GLSL: probeIrradiance is enclosed inside If(needGlossy)')
+          // Every implicit-derivative `texture(` call (DFGLUT) MUST be at top-level depth 1 (outside all if/loop blocks) and precede probeIrradiance!
+          const implicitSamples = [...mainBody.matchAll(/\btexture\s*\(/g)]
+          assert.ok(implicitSamples.length >= 1, 'GLSL main samples DFG_LUT via DFGLUT')
+          for (const m of implicitSamples) {
+            const pos = m.index ?? Infinity
+            assert.equal(braceDepthAt(mainBody, pos), 1, `GLSL: implicit-derivative texture() at ${pos} must be outside all if/loop blocks`)
+            assert.ok(pos < probeCallIdx, `GLSL: DFGLUT texture() at ${pos} must precede probeIrradiance at ${probeCallIdx}`)
+          }
+        }
+        mat.dispose()
+      }
+
+      // probeDisableRoughFallback = true bypasses glossy fallback cleanly in realtimeGI (3-texture Q1 path).
+      const { convertToTexture, vec4 } = await import('three/tsl')
+      const sampleRtt = convertToTexture(vec4(0)) as unknown as { constructor: { prototype: { dispose(): void } }; dispose(): void }
+      const rttProto = sampleRtt.constructor.prototype
+      sampleRtt.dispose()
+      const prevDisable = (gpuTestHooks as { probeDisableRoughFallback?: boolean }).probeDisableRoughFallback
+      const origDispose = rttProto.dispose
+      const captured: Array<{ autoResize: boolean; node: unknown }> = []
+      rttProto.dispose = function (this: { autoResize: boolean; node: unknown }) {
+        if (this.autoResize === false) captured.push(this)
+        return origDispose.call(this)
+      }
+      ;(gpuTestHooks as { probeDisableRoughFallback?: boolean }).probeDisableRoughFallback = true
+      try {
+        const gDisabled = realtimeGI(scene, camera, {
+          quality: 'interactive',
+          accumulate: false,
+          effectScale: 0.5,
+          layers: new Layers(),
+          pictureLayers: new Layers(),
+          aside: null,
+          noise: () => new DataTexture(new Uint8Array(16), 2, 2),
+          mainLight: () => null,
+          redraw: null,
+          trace: null,
+          world: { probes: p.nodes, ambient: new Color(0), fill: 1 },
+          transparent: false,
+        })
+        gDisabled.dispose()
+        assert.equal(captured.length, 2, 'probeLight + specInput rounded RTTs captured')
+        const specMat = new NodeMaterial()
+        specMat.fog = false
+        specMat.fragmentNode = captured[1].node as never
+        const disabledWgsl = compileFragment(false, specMat)
+        assert.ok(countWgslTextures(disabledWgsl) <= 3, `probeDisableRoughFallback=true reverts specInput to Q1 <= 3 textures (got ${countWgslTextures(disabledWgsl)})`)
+        specMat.dispose()
+      } finally {
+        rttProto.dispose = origDispose
+        ;(gpuTestHooks as { probeDisableRoughFallback?: boolean }).probeDisableRoughFallback = prevDisable
+      }
+    } finally {
+      p.dispose()
+      ssrRt.dispose()
+      envRt.dispose()
+      aoRt.dispose()
+      depthTex.dispose()
+      normRt.dispose()
+      geomRt.dispose()
+      baseRt.dispose()
+      probeRt.dispose()
+    }
+  }
+
+  // 3. Full SSRTraceNode with updated hit.ts (worst-case production config: scene.environment PMREM + TraceMaps +
+  //    world.probes + multi-bounce history + velocity) MUST stay strictly <= 16/16 WebGPU textures!
+  {
+    const p = makeProbeNodes()
+    const r = new WebGPURenderer({ forceWebGL: false, canvas: { style: {} } as never })
+    Object.assign(r, { hasFeature: () => false })
+    ;(r.backend as unknown as { renderer: unknown }).renderer = r
+
+    const envScene = new Scene()
+    const envTex = new DataTexture(new Uint8Array(16 * 16 * 4), 16, 16, RGBAFormat)
+    envTex.mapping = CubeUVReflectionMapping
+    envTex.needsUpdate = true
+    envScene.environment = envTex
+
+    const layer = new TraceLayer(1 << 24, 'test_ssr_cap')
+    const tables = new TraceTables()
+    const maps = new TraceMaps(() => r, 8, 4)
+    tables.maps = maps
+
+    const seenRt = new RenderTarget(16, 16, { type: HalfFloatType })
+    const depthTex = new DepthTexture(16, 16)
+    const normRt = new RenderTarget(16, 16, { type: HalfFloatType })
+    const baseRt = new RenderTarget(16, 16, { type: UnsignedByteType })
+    const histRt = new RenderTarget(8, 8, { type: HalfFloatType })
+    const velRt = new RenderTarget(16, 16, { type: HalfFloatType })
+
+    const normalPacked = texNode(normRt.texture)
+    const baseNode = texNode(baseRt.texture)
+    const normalSample = sample((u: unknown) => unpackRGBToNormal(normalPacked.sample(u as never).rgb))
+
+    const trace = hitShading(layer, tables, envScene, { probes: p.nodes, fill: 1 })
+    const ssrNode = ssrTrace(texNode(seenRt.texture), texNode(depthTex), normalSample, {
+      stochastic: true,
+      diffuseNode: baseNode,
+      metalnessNode: baseNode.a,
+      roughnessNode: normalPacked.a,
+      camera,
+      trace,
+      rMax: 0.5,
+    })
+    ssrNode.setHistory(texNode(histRt.texture), texNode(velRt.texture))
+
+    const hostMat = new NodeMaterial()
+    hostMat.fog = false
+    hostMat.fragmentNode = ssrNode
+    try {
+      compileFragment(false, hostMat)
+      const ssrMat = (ssrNode as unknown as { _ssrMaterial: NodeMaterial })._ssrMaterial
+      assert.ok(ssrMat, 'SSRTraceNode created _ssrMaterial')
+      const ssrWgsl = compileFragment(false, ssrMat)
+      const texCount = countWgslTextures(ssrWgsl)
+      assert.ok(texCount >= 14, `sanity: full SSRTraceNode binds all production textures (got ${texCount})`)
+      assert.ok(texCount <= 16, `full SSRTraceNode with updated hit.ts MUST stay <= 16/16 Metal/WebGPU textures (got ${texCount})`)
+      // P0-2 companion guard: the BVH retrace block (inside `if (ssrRetraceRay.w > 0.0)`) and all WGSL helper functions
+      // invoked by `hit.ts` / `probeIrradiance` MUST contain ZERO implicit-derivative `textureSample(` calls!
+      const mainStart = ssrWgsl.indexOf('fn main(')
+      assert.ok(mainStart > 0, 'SSRTraceNode WGSL has fn main')
+      const helpersSrc = ssrWgsl.slice(0, mainStart)
+      assert.doesNotMatch(helpersSrc, /\btextureSample\s*\(/, 'SSRTraceNode WGSL helper functions have zero implicit textureSample()')
+      const ssrMain = ssrWgsl.slice(mainStart)
+      const retraceIdx = ssrMain.search(/if\s*\(\s*\(?\s*ssrRetraceRay\.w\s*>\s*0\.0\s*\)?\s*\)/)
+      assert.ok(retraceIdx > 0, 'SSRTraceNode WGSL main contains BVH retrace branch (ssrRetraceRay.w > 0.0)')
+      const retraceSrc = ssrMain.slice(retraceIdx)
+      assert.doesNotMatch(retraceSrc, /\btextureSample\s*\(/, 'SSRTraceNode BVH retrace / hit.ts branch has ZERO implicit textureSample() calls (DFG LUT must use textureSampleLevel)')
+    } finally {
+      hostMat.dispose()
+      ssrNode.dispose()
+      maps.dispose()
+      p.dispose()
+      envTex.dispose()
+      seenRt.dispose()
+      depthTex.dispose()
+      normRt.dispose()
+      baseRt.dispose()
+      histRt.dispose()
+      velRt.dispose()
+    }
   }
 })
