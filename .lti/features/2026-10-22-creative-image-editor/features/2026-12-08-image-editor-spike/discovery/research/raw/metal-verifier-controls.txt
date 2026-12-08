@@ -1,0 +1,10 @@
+archived 0 PASS: Metal, 32+32 modes, two seams, eight TSL cases, OPFS/device recovery
+missing recovery 1 FAIL: 'opfsRecovery'
+missing TSL 1 FAIL: 'tsl'
+empty seams 1 FAIL: seam coverage
+gpu error 1 FAIL: reported GPU/TSL error
+bad pixel 1 FAIL: TSL pixel mismatch
+blank hashes 1 FAIL: recovery beforeGPU
+duplicate mode 1 FAIL: first mode coverage
+missing validation 1 FAIL: 'validation'
+tsl error 1 FAIL: reported GPU/TSL error

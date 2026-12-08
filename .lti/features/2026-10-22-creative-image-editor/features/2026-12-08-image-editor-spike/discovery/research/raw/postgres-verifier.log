@@ -1,0 +1,34 @@
+=== RUN   TestGCReleasesAPurgedAssetsSpaceExactlyOnce
+--- PASS: TestGCReleasesAPurgedAssetsSpaceExactlyOnce (0.42s)
+=== RUN   TestGCDeletionFailureRetainsQuotaUntilConfirmedRetry
+=== RUN   TestGCDeletionFailureRetainsQuotaUntilConfirmedRetry/false
+=== RUN   TestGCDeletionFailureRetainsQuotaUntilConfirmedRetry/true
+--- PASS: TestGCDeletionFailureRetainsQuotaUntilConfirmedRetry (1.17s)
+=== RUN   TestGCSerializesWithANewReference
+--- PASS: TestGCSerializesWithANewReference (0.73s)
+PASS
+ok  	github.com/samson/customer-manage-platform/backend/internal/creativemedia	7.861s
+=== RUN   TestRestoreReferences
+--- PASS: TestRestoreReferences (0.29s)
+=== RUN   TestRestoreUnitsUpToCapacity
+--- PASS: TestRestoreUnitsUpToCapacity (0.30s)
+=== RUN   TestTrashAndPurge
+--- PASS: TestTrashAndPurge (0.16s)
+PASS
+ok  	github.com/samson/customer-manage-platform/backend/internal/creativedocument	4.002s
+=== RUN   TestI0ManifestHistory
+    i0_manifest_test.go:136: restored rev=1→3 mask+pixels; shared=442 booked=1326 final=0
+--- PASS: TestI0ManifestHistory (1.04s)
+PASS
+ok  	github.com/samson/customer-manage-platform/backend/internal/creativemedia	4.804s
+=== RUN   TestI0VerifierBoundaries
+    i0_export_test.go:59: display=1600x1600 image/jpeg bytes=406776
+    i0_export_test.go:70: input=52428800 limit=52428800 rejected=false elapsed=1.08735575s tempFiles=0
+    i0_export_test.go:59: display=1600x1600 image/jpeg bytes=406776
+    i0_export_test.go:70: input=335544320 limit=335544320 rejected=false elapsed=1.796248083s tempFiles=0
+    i0_export_test.go:70: input=335544321 limit=335544320 rejected=true elapsed=763.34525ms tempFiles=0
+    i0_export_test.go:59: display=1600x1600 image/jpeg bytes=406776
+    i0_export_test.go:70: input=13471324 limit=52428800 rejected=false elapsed=1.024523125s tempFiles=0
+--- PASS: TestI0VerifierBoundaries (4.67s)
+PASS
+ok  	github.com/samson/customer-manage-platform/backend/internal/creativemedia	8.379s

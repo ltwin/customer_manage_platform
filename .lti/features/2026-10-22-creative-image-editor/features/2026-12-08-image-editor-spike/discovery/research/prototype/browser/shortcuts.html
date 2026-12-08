@@ -1,0 +1,65 @@
+<!doctype html><meta charset="utf-8"><title>I0 快捷键实测</title>
+<h1>I0 快捷键实测</h1><p id="instructions"></p>
+<main></main><pre id="result"></pre>
+<script>
+const tools={V:'移动',M:'选框',L:'套索',C:'裁切',I:'吸管',B:'画笔',E:'橡皮擦',G:'渐变/油漆桶',O:'加深/减淡',H:'抓手',Z:'缩放',D:'重置颜色',X:'交换前背景色'};
+const cases={...tools,Space:'临时抓手',BracketLeft:'缩小画笔',BracketRight:'放大画笔',
+ 'Cmd+Z':'撤销','Cmd+Shift+Z':'重做','Cmd+S':'保存','Cmd+A':'全选','Cmd+D':'取消选择',
+ 'Cmd+T':'自由变换','Cmd+W':'关闭文档','Cmd+N':'新建文档','Cmd+Shift+N':'新建图层',
+ 'Shift+T':'自由变换替代','Shift+W':'关闭文档替代','Shift+N':'新建文档替代','Alt+Click':'新建图层对话框'};
+const host=document.querySelector('main'), out=document.querySelector('#result');
+function add(label,callback) {
+ const b=document.createElement('button');b.textContent=label;b.onclick=callback;host.append(b);return b;
+}
+const uri=new URL(location.href), test=uri.searchParams.get('key');
+const prefix='i0-keyboard-v1:';
+function report(fields) {
+ const record={key:test,action:cases[test],time:new Date().toISOString(),browser:navigator.userAgent,fullscreen:Boolean(document.fullscreenElement),...fields};
+ localStorage.setItem(prefix+crypto.randomUUID(),JSON.stringify(record));
+ out.textContent=JSON.stringify(record,null,2);
+}
+if(Object.hasOwn(cases,test)) {
+ document.querySelector('#instructions').textContent='一次性标签页。用物理键盘执行 '+test+'（'+cases[test]+'），然后回记录页填写浏览器实际动作。';
+ const state={documentOpen:true,layerCount:1,tool:'移动',selection:false,scale:1,brushSize:32,revision:1};
+ const display=document.createElement('p');host.append(display);
+ function execute(action){
+  if(action==='新建图层'||action==='新建图层对话框'){
+   const dialog=document.createElement('dialog'),ok=document.createElement('button');ok.textContent='新建图层';
+   ok.onclick=()=>{state.layerCount++;state.documentOpen=true;state.dialog=false;dialog.close();dialog.remove();display.textContent=JSON.stringify(state);};
+   dialog.append(ok);document.body.append(dialog);dialog.showModal();state.dialog=true;
+  }
+  else if(action.startsWith('新建文档')){state.documentOpen=true;state.layerCount=1;state.revision=1;}
+  else if(action.startsWith('关闭文档')){state.documentOpen=false;}
+  else if(action==='撤销'){state.revision=Math.max(0,state.revision-1);}
+  else if(action==='重做'||action==='保存'){state.revision++;}
+  else if(action==='缩小画笔'||action==='放大画笔'){state.brushSize+=action==='放大画笔'?4:-4;}
+  else if(action==='全选'||action==='取消选择'){state.selection=action==='全选';}
+  else state.tool=action;
+  display.textContent=JSON.stringify(state);
+ }
+ add('进入全屏并测试 Keyboard Lock',async()=>{
+  try {
+   await document.documentElement.requestFullscreen();
+   if (!navigator.keyboard?.lock) return report({keyboardLock:'unsupported'});
+   await navigator.keyboard.lock(); report({keyboardLock:'fulfilled'});
+  }catch(e){report({keyboardLock:e.name});}
+ });
+ add(cases[test],e=>{if(test==='Alt+Click'&&e.altKey){execute(cases[test]);report({actionExecuted:true,state,source:'alt-click'});}});
+ window.addEventListener('keydown',e=>{
+  let key=e.code.startsWith('Key')?e.code.slice(3):e.code;
+  if(e.shiftKey)key='Shift+'+key;
+  if(e.metaKey||e.ctrlKey)key='Cmd+'+key;
+  if(e.altKey||test!==key)return;
+  e.preventDefault();execute(cases[test]);report({actionExecuted:true,state,defaultPrevented:e.defaultPrevented,trusted:e.isTrusted});
+ });
+} else {
+ document.querySelector('#instructions').textContent='保留本记录页。每个键位各开一次性标签页，分别测普通和全屏。返回后记录页外可见结果，包括窗口关闭或新开。';
+ const select=document.createElement('select');
+ for(const key of Object.keys(cases)){const option=new Option(key+' '+cases[key],key);select.add(option);}
+ host.append(select);
+ add('打开一次性标签页',()=>{const url=new URL(location.href);url.searchParams.set('key',select.value);window.open(url,'_blank','noopener');});
+ const observation=document.createElement('input');observation.placeholder='普通/全屏、浏览器实际动作';host.append(observation);
+ add('记录观察',()=>{if(observation.value.trim())localStorage.setItem(prefix+crypto.randomUUID(),JSON.stringify({browser:navigator.userAgent,key:select.value,observer:observation.value.trim(),time:new Date().toISOString()}));observation.value='';});
+ add('显示本次记录',()=>{out.textContent=JSON.stringify(Object.keys(localStorage).filter(k=>k.startsWith(prefix)).map(k=>JSON.parse(localStorage[k])).sort((a,b)=>a.time.localeCompare(b.time)),null,2);});
+}
+</script>

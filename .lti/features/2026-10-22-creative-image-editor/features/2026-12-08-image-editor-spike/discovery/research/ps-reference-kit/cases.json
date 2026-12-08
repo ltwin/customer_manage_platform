@@ -1,0 +1,961 @@
+[
+  {
+    "id": "NORMAL-50",
+    "type": "blend",
+    "mode": "NORMAL",
+    "opacity": 50
+  },
+  {
+    "id": "NORMAL-100",
+    "type": "blend",
+    "mode": "NORMAL",
+    "opacity": 100
+  },
+  {
+    "id": "DISSOLVE-50",
+    "type": "blend",
+    "mode": "DISSOLVE",
+    "opacity": 50
+  },
+  {
+    "id": "DISSOLVE-100",
+    "type": "blend",
+    "mode": "DISSOLVE",
+    "opacity": 100
+  },
+  {
+    "id": "DARKEN-50",
+    "type": "blend",
+    "mode": "DARKEN",
+    "opacity": 50
+  },
+  {
+    "id": "DARKEN-100",
+    "type": "blend",
+    "mode": "DARKEN",
+    "opacity": 100
+  },
+  {
+    "id": "MULTIPLY-50",
+    "type": "blend",
+    "mode": "MULTIPLY",
+    "opacity": 50
+  },
+  {
+    "id": "MULTIPLY-100",
+    "type": "blend",
+    "mode": "MULTIPLY",
+    "opacity": 100
+  },
+  {
+    "id": "COLORBURN-50",
+    "type": "blend",
+    "mode": "COLORBURN",
+    "opacity": 50
+  },
+  {
+    "id": "COLORBURN-100",
+    "type": "blend",
+    "mode": "COLORBURN",
+    "opacity": 100
+  },
+  {
+    "id": "LINEARBURN-50",
+    "type": "blend",
+    "mode": "LINEARBURN",
+    "opacity": 50
+  },
+  {
+    "id": "LINEARBURN-100",
+    "type": "blend",
+    "mode": "LINEARBURN",
+    "opacity": 100
+  },
+  {
+    "id": "DARKERCOLOR-50",
+    "type": "blend",
+    "mode": "DARKERCOLOR",
+    "opacity": 50
+  },
+  {
+    "id": "DARKERCOLOR-100",
+    "type": "blend",
+    "mode": "DARKERCOLOR",
+    "opacity": 100
+  },
+  {
+    "id": "LIGHTEN-50",
+    "type": "blend",
+    "mode": "LIGHTEN",
+    "opacity": 50
+  },
+  {
+    "id": "LIGHTEN-100",
+    "type": "blend",
+    "mode": "LIGHTEN",
+    "opacity": 100
+  },
+  {
+    "id": "SCREEN-50",
+    "type": "blend",
+    "mode": "SCREEN",
+    "opacity": 50
+  },
+  {
+    "id": "SCREEN-100",
+    "type": "blend",
+    "mode": "SCREEN",
+    "opacity": 100
+  },
+  {
+    "id": "COLORDODGE-50",
+    "type": "blend",
+    "mode": "COLORDODGE",
+    "opacity": 50
+  },
+  {
+    "id": "COLORDODGE-100",
+    "type": "blend",
+    "mode": "COLORDODGE",
+    "opacity": 100
+  },
+  {
+    "id": "LINEARDODGE-50",
+    "type": "blend",
+    "mode": "LINEARDODGE",
+    "opacity": 50
+  },
+  {
+    "id": "LINEARDODGE-100",
+    "type": "blend",
+    "mode": "LINEARDODGE",
+    "opacity": 100
+  },
+  {
+    "id": "LIGHTERCOLOR-50",
+    "type": "blend",
+    "mode": "LIGHTERCOLOR",
+    "opacity": 50
+  },
+  {
+    "id": "LIGHTERCOLOR-100",
+    "type": "blend",
+    "mode": "LIGHTERCOLOR",
+    "opacity": 100
+  },
+  {
+    "id": "OVERLAY-50",
+    "type": "blend",
+    "mode": "OVERLAY",
+    "opacity": 50
+  },
+  {
+    "id": "OVERLAY-100",
+    "type": "blend",
+    "mode": "OVERLAY",
+    "opacity": 100
+  },
+  {
+    "id": "SOFTLIGHT-50",
+    "type": "blend",
+    "mode": "SOFTLIGHT",
+    "opacity": 50
+  },
+  {
+    "id": "SOFTLIGHT-100",
+    "type": "blend",
+    "mode": "SOFTLIGHT",
+    "opacity": 100
+  },
+  {
+    "id": "HARDLIGHT-50",
+    "type": "blend",
+    "mode": "HARDLIGHT",
+    "opacity": 50
+  },
+  {
+    "id": "HARDLIGHT-100",
+    "type": "blend",
+    "mode": "HARDLIGHT",
+    "opacity": 100
+  },
+  {
+    "id": "VIVIDLIGHT-50",
+    "type": "blend",
+    "mode": "VIVIDLIGHT",
+    "opacity": 50
+  },
+  {
+    "id": "VIVIDLIGHT-100",
+    "type": "blend",
+    "mode": "VIVIDLIGHT",
+    "opacity": 100
+  },
+  {
+    "id": "LINEARLIGHT-50",
+    "type": "blend",
+    "mode": "LINEARLIGHT",
+    "opacity": 50
+  },
+  {
+    "id": "LINEARLIGHT-100",
+    "type": "blend",
+    "mode": "LINEARLIGHT",
+    "opacity": 100
+  },
+  {
+    "id": "PINLIGHT-50",
+    "type": "blend",
+    "mode": "PINLIGHT",
+    "opacity": 50
+  },
+  {
+    "id": "PINLIGHT-100",
+    "type": "blend",
+    "mode": "PINLIGHT",
+    "opacity": 100
+  },
+  {
+    "id": "HARDMIX-50",
+    "type": "blend",
+    "mode": "HARDMIX",
+    "opacity": 50
+  },
+  {
+    "id": "HARDMIX-100",
+    "type": "blend",
+    "mode": "HARDMIX",
+    "opacity": 100
+  },
+  {
+    "id": "DIFFERENCE-50",
+    "type": "blend",
+    "mode": "DIFFERENCE",
+    "opacity": 50
+  },
+  {
+    "id": "DIFFERENCE-100",
+    "type": "blend",
+    "mode": "DIFFERENCE",
+    "opacity": 100
+  },
+  {
+    "id": "EXCLUSION-50",
+    "type": "blend",
+    "mode": "EXCLUSION",
+    "opacity": 50
+  },
+  {
+    "id": "EXCLUSION-100",
+    "type": "blend",
+    "mode": "EXCLUSION",
+    "opacity": 100
+  },
+  {
+    "id": "SUBTRACT-50",
+    "type": "blend",
+    "mode": "SUBTRACT",
+    "opacity": 50
+  },
+  {
+    "id": "SUBTRACT-100",
+    "type": "blend",
+    "mode": "SUBTRACT",
+    "opacity": 100
+  },
+  {
+    "id": "DIVIDE-50",
+    "type": "blend",
+    "mode": "DIVIDE",
+    "opacity": 50
+  },
+  {
+    "id": "DIVIDE-100",
+    "type": "blend",
+    "mode": "DIVIDE",
+    "opacity": 100
+  },
+  {
+    "id": "HUE-50",
+    "type": "blend",
+    "mode": "HUE",
+    "opacity": 50
+  },
+  {
+    "id": "HUE-100",
+    "type": "blend",
+    "mode": "HUE",
+    "opacity": 100
+  },
+  {
+    "id": "SATURATION-50",
+    "type": "blend",
+    "mode": "SATURATION",
+    "opacity": 50
+  },
+  {
+    "id": "SATURATION-100",
+    "type": "blend",
+    "mode": "SATURATION",
+    "opacity": 100
+  },
+  {
+    "id": "COLOR-50",
+    "type": "blend",
+    "mode": "COLOR",
+    "opacity": 50
+  },
+  {
+    "id": "COLOR-100",
+    "type": "blend",
+    "mode": "COLOR",
+    "opacity": 100
+  },
+  {
+    "id": "LUMINOSITY-50",
+    "type": "blend",
+    "mode": "LUMINOSITY",
+    "opacity": 50
+  },
+  {
+    "id": "LUMINOSITY-100",
+    "type": "blend",
+    "mode": "LUMINOSITY",
+    "opacity": 100
+  },
+  {
+    "id": "group-NORMAL",
+    "type": "group",
+    "mode": "NORMAL",
+    "inside": "Curves: 128→176 over source at 50% opacity",
+    "below": "base"
+  },
+  {
+    "id": "group-PASSTHROUGH",
+    "type": "group",
+    "mode": "PASSTHROUGH",
+    "inside": "Curves: 128→176 over source at 50% opacity",
+    "below": "base"
+  },
+  {
+    "type": "adjustment",
+    "id": "Curves",
+    "settings": {
+      "RGB": [
+        [
+          0,
+          0
+        ],
+        [
+          64,
+          48
+        ],
+        [
+          128,
+          176
+        ],
+        [
+          255,
+          255
+        ]
+      ]
+    }
+  },
+  {
+    "type": "adjustment",
+    "id": "Levels",
+    "settings": {
+      "input": [
+        15,
+        1.2,
+        235
+      ],
+      "output": [
+        0,
+        255
+      ]
+    }
+  },
+  {
+    "type": "adjustment",
+    "id": "HueSaturation",
+    "settings": {
+      "hue": 23,
+      "saturation": 24,
+      "lightness": -5
+    }
+  },
+  {
+    "type": "adjustment",
+    "id": "BrightnessContrast",
+    "settings": {
+      "brightness": 12,
+      "contrast": 21,
+      "legacy": false
+    }
+  },
+  {
+    "type": "adjustment",
+    "id": "ColorBalance",
+    "settings": {
+      "midtones": [
+        15,
+        -10,
+        20
+      ],
+      "preserveLuminosity": true
+    }
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Shadows-15-0",
+    "tool": "Dodge",
+    "range": "Shadows",
+    "exposure": 15,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Shadows-15-1",
+    "tool": "Dodge",
+    "range": "Shadows",
+    "exposure": 15,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Shadows-50-0",
+    "tool": "Dodge",
+    "range": "Shadows",
+    "exposure": 50,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Shadows-50-1",
+    "tool": "Dodge",
+    "range": "Shadows",
+    "exposure": 50,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Midtones-15-0",
+    "tool": "Dodge",
+    "range": "Midtones",
+    "exposure": 15,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Midtones-15-1",
+    "tool": "Dodge",
+    "range": "Midtones",
+    "exposure": 15,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Midtones-50-0",
+    "tool": "Dodge",
+    "range": "Midtones",
+    "exposure": 50,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Midtones-50-1",
+    "tool": "Dodge",
+    "range": "Midtones",
+    "exposure": 50,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Highlights-15-0",
+    "tool": "Dodge",
+    "range": "Highlights",
+    "exposure": 15,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Highlights-15-1",
+    "tool": "Dodge",
+    "range": "Highlights",
+    "exposure": 15,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Highlights-50-0",
+    "tool": "Dodge",
+    "range": "Highlights",
+    "exposure": 50,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Dodge-Highlights-50-1",
+    "tool": "Dodge",
+    "range": "Highlights",
+    "exposure": 50,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Shadows-15-0",
+    "tool": "Burn",
+    "range": "Shadows",
+    "exposure": 15,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Shadows-15-1",
+    "tool": "Burn",
+    "range": "Shadows",
+    "exposure": 15,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Shadows-50-0",
+    "tool": "Burn",
+    "range": "Shadows",
+    "exposure": 50,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Shadows-50-1",
+    "tool": "Burn",
+    "range": "Shadows",
+    "exposure": 50,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Midtones-15-0",
+    "tool": "Burn",
+    "range": "Midtones",
+    "exposure": 15,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Midtones-15-1",
+    "tool": "Burn",
+    "range": "Midtones",
+    "exposure": 15,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Midtones-50-0",
+    "tool": "Burn",
+    "range": "Midtones",
+    "exposure": 50,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Midtones-50-1",
+    "tool": "Burn",
+    "range": "Midtones",
+    "exposure": 50,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Highlights-15-0",
+    "tool": "Burn",
+    "range": "Highlights",
+    "exposure": 15,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Highlights-15-1",
+    "tool": "Burn",
+    "range": "Highlights",
+    "exposure": 15,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Highlights-50-0",
+    "tool": "Burn",
+    "range": "Highlights",
+    "exposure": 50,
+    "protectTones": false,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  },
+  {
+    "type": "stroke",
+    "id": "Burn-Highlights-50-1",
+    "tool": "Burn",
+    "range": "Highlights",
+    "exposure": 50,
+    "protectTones": true,
+    "diameter": 32,
+    "hardness": 100,
+    "spacing": 25,
+    "airbrush": false,
+    "pressure": false,
+    "path": [
+      [
+        32,
+        80
+      ],
+      [
+        224,
+        80
+      ]
+    ]
+  }
+]
