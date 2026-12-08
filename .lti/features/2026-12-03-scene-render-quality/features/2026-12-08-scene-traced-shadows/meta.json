@@ -1,0 +1,48 @@
+{
+  "uid": "6c7e026d-167b-4eda-8ad9-b4c6f55ce158",
+  "revision": 3,
+  "id": "scene-traced-shadows",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-render-quality",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:验证与交付",
+      "design:未决事项"
+    ],
+    "delivers": []
+  },
+  "state": "approved",
+  "createdAt": "2026-12-08T12:14:30.693Z",
+  "updatedAt": "2026-12-08T12:51:30.661Z",
+  "risk": {
+    "factors": [
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-08T12:51:30.230Z",
+      "contentHash": "1a631d0809531d59"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-08T12:51:30.230Z",
+      "contentHash": "3553b877aa4f015e"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

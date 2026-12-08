@@ -1,9 +1,9 @@
 {
   "uid": "218824f6-b7b7-4a77-8eb2-17cb8c874b56",
-  "revision": 6,
+  "revision": 7,
   "id": "scene-render-quality",
   "createdAt": "2026-12-03T03:23:23.024Z",
-  "updatedAt": "2026-12-08T12:04:44.394Z",
+  "updatedAt": "2026-12-08T12:14:31.071Z",
   "state": "active",
   "designBaselines": [
     {
@@ -201,6 +201,11 @@
     {
       "uid": "c8e8cb91-1cc5-4390-b0f3-36daf96dcdff",
       "changeId": "scene-traced-lighting-spike",
+      "dependsOnUids": []
+    },
+    {
+      "uid": "6c7e026d-167b-4eda-8ad9-b4c6f55ce158",
+      "changeId": "scene-traced-shadows",
       "dependsOnUids": []
     }
   ],
