@@ -1,6 +1,6 @@
 {
   "uid": "07a9c070-88bd-4c74-a13b-23a4e9ac27fa",
-  "revision": 3,
+  "revision": 7,
   "id": "scene-probe-leak-hardening",
   "kind": "feature",
   "assurance": "governed",
@@ -17,9 +17,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-04T11:05:11.477Z",
-  "updatedAt": "2026-12-07T03:15:08.091Z",
+  "updatedAt": "2026-12-08T07:19:47.762Z",
   "risk": {
     "factors": [
       "perf-sensitive",
@@ -40,8 +40,166 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
+  "baseline": {
+    "commit": "0804e83345419a6868a4ad0659dc0e33b82ff4f2",
+    "at": "2026-12-07T03:16:49.545Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "947370d3da6d715a0ec4d1761458a13818b7ddc91bde31c251193d5620e4b00e"
+    },
+    "preExisting": [
+      ".lti/snapshots/947370d3da6d715a0ec4d1761458a13818b7ddc91bde31c251193d5620e4b00e.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-07T07:32:19.135Z",
+      "assessment": {
+        "method": "manual",
+        "limitations": "Worktree technical verification (make check-frontend 1502/1502 PASS + serial Metal GPU suites + Codex gpt-6.2-astra high review & 9/9 re-verified); merge gate make check-merge runs in main checkout upon Owner merge approval",
+        "coverage": [
+          {
+            "criterionId": "AC-77adde8f8316",
+            "status": "verified",
+            "evidence": "All three AC-Q2-1 numerical tiers (FP32 algorithm, real WebGPU RGBA16F atlas round-trip incl. production updateKernel & rescaleKernel, and zero-vector coincidence guards) verified PASS by creative-scene-probes.test.ts (23/23 PASS) and real Metal WebGPU q2-convergence probeFP16Check (pass=true)."
+          },
+          {
+            "criterionId": "AC-97bd7833e933",
+            "status": "verified",
+            "evidence": "FP32 tier verified in probes/encoding.ts + creative-scene-probes.test.ts (23/23 PASS): constant irradiance encode/decode relErr < 1e-5, single-distance normalized depth variance === 0, dNorm > u0 => cheb === 0 finite."
+          },
+          {
+            "criterionId": "AC-6d0d2e8296b1",
+            "status": "verified",
+            "evidence": "Real Metal WebGPU RGBA16F probeFP16Check (q2-convergence PASS, 80s, preExposure=3.7, sEnv=1.4): locked cross(gamma=3) constErr=1.16e-3 <= 2.93e-3 across interior + 1px octahedral borders/corners, zeroExact=true, rescale x100/x0.01 FP32 err=6.86e-8 & atlas err=1.16e-3, production updateKernel write-path constErr=1.16e-3 / depthMaxVar=3.32e-4 <= 5e-4 / chebOut=0.0082 < 0.02 / occFinite=true."
+          },
+          {
+            "criterionId": "AC-2b3a7462ceb2",
+            "status": "verified",
+            "evidence": "Zero-vector guards in probes/lookup.ts & probes/encoding.ts verified in creative-scene-probes.test.ts and real WebGPU probeFP16Check: probe==P and probe==biased both zeroVecFinite=true with finite deterministic weights (0 NaN)."
+          },
+          {
+            "criterionId": "AC-672d4dff9ead",
+            "status": "verified",
+            "evidence": "5 frozen energy-conserving coverage boundary cases verified in creative-scene-probes.test.ts (no spatialCoverage); converged 16-bounce terminal='zero' reference (16->20 tail <= 0.90% across cornell/thin-wall/backlit-room/physical-noon) + Steps 0-8 single-variable matrix + unseen heldout-corridor archived in discovery/research/q2-experiments.md & q2-baseline.md; locked cross(gamma=3) + backFloor=0.02 cuts dark-room -17.7% (ceil -26.3%) and heldout-corridor ceiling_seam -10.4pp while preserving cornell red bleed (+11.7%, G/B washout -10.5pp) and color-bleed floor (+1.6% balanced RGB); AC-S2-1 1.001 & AC-S2-3 monotonic stepFrames (cube 0f, spot off 38f/4f-change, sun 2f) all PASS."
+          },
+          {
+            "criterionId": "AC-e094fedf40d9",
+            "status": "verified",
+            "evidence": "q2-reloc Metal WebGPU PASS (6.4s, all 6 geometries, 0 compute failures): 2cm wall 49/49 escape & 49/49 dark-side stay (bright 0.8000 vs dark 0.0001 = 8000x), FrontSide partition 126/126 on & 0 crossed, DoubleSide emissive sheet symmetric front 8.4940 vs back 8.5221, closed FrontSide & DoubleSide boxes f7 0/4 premature off -> f8/f31 4/4 off -> post-move 4/4 old reopened (1.4491) & 8/8 new off, 0.40m narrow corridor 48/48 on & 0 pushed out, P0-1 openNarrowSlit 49/49 on & 0 crossed back/front."
+          },
+          {
+            "criterionId": "AC-6862d7ea9904",
+            "status": "verified",
+            "evidence": "q2-glossy Metal WebGPU PASS (79.7s, exact 3D projected ROIs, maxTex=16/16) & creative-scene-gi.test.ts (37/37 PASS): 6-swatch uniform-white conservation incl. P1-1 partial-metal (m=0.5, linear (1,0.1,0.04)) maxChDiff=0.00 (all 6 <= 0.33/255 < 1.5/255), zero_spec & glass=0 via giEnvSpec.a (0 new MRTs), indoor rough >=0.5 blue cliff eliminated (B-R +5.8/+7.0/+6.5 -> -13.4/-13.4/-12.1) with 0.49->0.50 continuity Δ(B-R)=0.9, window sky mirror preserved (Δ=0.2), playback r=0.25 paused->playing Δ=7.8 & playing on-vs-off Δ=0.2, export retraceBelow.final=1.01."
+          },
+          {
+            "criterionId": "AC-1304fb66c01b",
+            "status": "verified",
+            "evidence": "Step 9 isolated short-radius AO (0.25m, off vs on, default stays off per Owner decision) + 3 legacy draft-issue audits (scene-probe-thin-wall-bias, scene-probe-mirror-grazing-dots 2.8/255 maxBlueShift=0, scene-gi-box-room-mirror wall-matched) archived with 20 curated screenshots in discovery/research/q2-experiments.md, q2-baseline.md, and screenshots/."
+          },
+          {
+            "criterionId": "AC-009d9493097e",
+            "status": "verified",
+            "evidence": "SSRTraceNode.js 0 lines changed; compiled WGSL verified SSRTraceNode <=16/16 (0 implicit textureSample inside branches after P0-2 explicit-LOD DFG LUT in hit.ts), probeLight 6/16, mergeReflectWithEnv 12/16 (hoisted DFGLUT); Metal 2x full-screen rough miss (probeDrawn=true) warm p95 25.3ms off vs 25.2ms on (-0.1ms); forced WebGL2 viewport+export+dispose 0 errors; 1.25x & 1.5x fractional DPR Math.round 0px mismatch; hidden-tab CDP double-export thin-wall & cornell bit-exact maxChDiff=0; worktree make check-frontend 1502/1502 PASS (merge gate make check-merge pending main checkout merge)."
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "All 7 checks (spec, design, tests, contracts, living-specs, performance, blast-radius) verified PASS after Codex high review fixes (2 P0 + 6 P1 + 1 P2): make check-frontend 1502/1502 PASS, SSRTraceNode.js 0 lines changed (<=16/16 tex, 0 branch implicit textureSample), Metal GPU q2-convergence/q2-reloc/q2-glossy/q2-regression/AC-S2-3 all green; awaiting Owner acceptance sign-off.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "eafaa6b9120bd7b8364dbd16f0625c4b80233f7b204186d6f94b361cca252407"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-08T07:19:25.299Z",
+      "assessment": {
+        "method": "manual",
+        "limitations": "Owner accepted verified Q2 worktree build (make check-frontend 1502/1502 PASS, 5 Metal GPU suites + Codex high 9/9 fixes re-verified; Q2-U3 short-AO stays off by default; Q2-U4 3 legacy drafts approved to close); merge gate make check-merge runs in main checkout before final merge commit.",
+        "coverage": [
+          {
+            "criterionId": "AC-77adde8f8316",
+            "status": "verified",
+            "evidence": "All three AC-Q2-1 numerical tiers (FP32 algorithm, real WebGPU RGBA16F atlas round-trip incl. production updateKernel & rescaleKernel, and zero-vector coincidence guards) verified PASS by creative-scene-probes.test.ts (23/23 PASS) and real Metal WebGPU q2-convergence probeFP16Check (pass=true)."
+          },
+          {
+            "criterionId": "AC-97bd7833e933",
+            "status": "verified",
+            "evidence": "FP32 tier verified in probes/encoding.ts + creative-scene-probes.test.ts (23/23 PASS): constant irradiance encode/decode relErr < 1e-5, single-distance normalized depth variance === 0, dNorm > u0 => cheb === 0 finite."
+          },
+          {
+            "criterionId": "AC-6d0d2e8296b1",
+            "status": "verified",
+            "evidence": "Real Metal WebGPU RGBA16F probeFP16Check (q2-convergence PASS, 80s, preExposure=3.7, sEnv=1.4): locked cross(gamma=3) constErr=1.16e-3 <= 2.93e-3 across interior + 1px octahedral borders/corners, zeroExact=true, rescale x100/x0.01 FP32 err=6.86e-8 & atlas err=1.16e-3, production updateKernel write-path constErr=1.16e-3 / depthMaxVar=3.32e-4 <= 5e-4 / chebOut=0.0082 < 0.02 / occFinite=true."
+          },
+          {
+            "criterionId": "AC-2b3a7462ceb2",
+            "status": "verified",
+            "evidence": "Zero-vector guards in probes/lookup.ts & probes/encoding.ts verified in creative-scene-probes.test.ts and real WebGPU probeFP16Check: probe==P and probe==biased both zeroVecFinite=true with finite deterministic weights (0 NaN)."
+          },
+          {
+            "criterionId": "AC-672d4dff9ead",
+            "status": "verified",
+            "evidence": "5 frozen energy-conserving coverage boundary cases verified in creative-scene-probes.test.ts (no spatialCoverage); converged 16-bounce terminal='zero' reference (16->20 tail <= 0.90% across cornell/thin-wall/backlit-room/physical-noon) + Steps 0-8 single-variable matrix + unseen heldout-corridor archived in discovery/research/q2-experiments.md & q2-baseline.md; locked cross(gamma=3) + backFloor=0.02 cuts dark-room -17.7% (ceil -26.3%) and heldout-corridor ceiling_seam -10.4pp while preserving cornell red bleed (+11.7%, G/B washout -10.5pp) and color-bleed floor (+1.6% balanced RGB); AC-S2-1 1.001 & AC-S2-3 monotonic stepFrames (cube 0f, spot off 38f/4f-change, sun 2f) all PASS."
+          },
+          {
+            "criterionId": "AC-e094fedf40d9",
+            "status": "verified",
+            "evidence": "q2-reloc Metal WebGPU PASS (6.4s, all 6 geometries, 0 compute failures): 2cm wall 49/49 escape & 49/49 dark-side stay (bright 0.8000 vs dark 0.0001 = 8000x), FrontSide partition 126/126 on & 0 crossed, DoubleSide emissive sheet symmetric front 8.4940 vs back 8.5221, closed FrontSide & DoubleSide boxes f7 0/4 premature off -> f8/f31 4/4 off -> post-move 4/4 old reopened (1.4491) & 8/8 new off, 0.40m narrow corridor 48/48 on & 0 pushed out, P0-1 openNarrowSlit 49/49 on & 0 crossed back/front."
+          },
+          {
+            "criterionId": "AC-6862d7ea9904",
+            "status": "verified",
+            "evidence": "q2-glossy Metal WebGPU PASS (79.7s, exact 3D projected ROIs, maxTex=16/16) & creative-scene-gi.test.ts (37/37 PASS): 6-swatch uniform-white conservation incl. P1-1 partial-metal (m=0.5, linear (1,0.1,0.04)) maxChDiff=0.00 (all 6 <= 0.33/255 < 1.5/255), zero_spec & glass=0 via giEnvSpec.a (0 new MRTs), indoor rough >=0.5 blue cliff eliminated (B-R +5.8/+7.0/+6.5 -> -13.4/-13.4/-12.1) with 0.49->0.50 continuity Δ(B-R)=0.9, window sky mirror preserved (Δ=0.2), playback r=0.25 paused->playing Δ=7.8 & playing on-vs-off Δ=0.2, export retraceBelow.final=1.01."
+          },
+          {
+            "criterionId": "AC-1304fb66c01b",
+            "status": "verified",
+            "evidence": "Step 9 isolated short-radius AO (0.25m, off vs on, default stays off per Owner decision) + 3 legacy draft-issue audits (scene-probe-thin-wall-bias, scene-probe-mirror-grazing-dots 2.8/255 maxBlueShift=0, scene-gi-box-room-mirror wall-matched) archived with 20 curated screenshots in discovery/research/q2-experiments.md, q2-baseline.md, and screenshots/."
+          },
+          {
+            "criterionId": "AC-009d9493097e",
+            "status": "verified",
+            "evidence": "SSRTraceNode.js 0 lines changed; compiled WGSL verified SSRTraceNode <=16/16 (0 implicit textureSample inside branches after P0-2 explicit-LOD DFG LUT in hit.ts), probeLight 6/16, mergeReflectWithEnv 12/16 (hoisted DFGLUT); Metal 2x full-screen rough miss (probeDrawn=true) warm p95 25.3ms off vs 25.2ms on (-0.1ms); forced WebGL2 viewport+export+dispose 0 errors; 1.25x & 1.5x fractional DPR Math.round 0px mismatch; hidden-tab CDP double-export thin-wall & cornell bit-exact maxChDiff=0; worktree make check-frontend 1502/1502 PASS (merge gate make check-merge pending main checkout merge)."
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests"
+      ],
+      "summary": "Owner samson accepted Q2 scene-probe-leak-hardening: all 7 checks pass, short-AO kept off, legacy S2 age assertions aligned, 3 legacy drafts approved for closure.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "eafaa6b9120bd7b8364dbd16f0625c4b80233f7b204186d6f94b361cca252407"
+      }
+    }
+  ],
   "checkRuns": [],
+  "closed": {
+    "at": "2026-12-08T07:19:47.374Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

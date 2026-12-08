@@ -1,4 +1,4 @@
-import { Color, DoubleSide, FloatType, HalfFloatType, LinearFilter, Vector3, type AmbientLight, type Light, type Material, type Object3D, type PerspectiveCamera, type Scene } from 'three'
+import { Color, DoubleSide, FloatType, HalfFloatType, LinearFilter, Matrix3, NearestFilter, Vector3, Vector4, type AmbientLight, type Light, type Material, type Object3D, type PerspectiveCamera, type Scene } from 'three'
 import * as tsl from 'three/tsl'
 import { MeshBasicNodeMaterial, QuadMesh, RenderTarget, RendererUtils, StorageTexture, type MeshPhysicalNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { materialEntry } from '../../materials/catalog.ts'
@@ -12,8 +12,10 @@ import type { TraceHandle } from './base.ts'
 import { collectLights, collectMeshes, type Slot, type Traced } from './collect.ts'
 import { hitShading, pcg, unit, type ShadeMode } from './hit.ts'
 import type { TraceLayer } from './layer.ts'
-import { AMBIENT_FILL, cellOf, PROBES, slotOf as probeSlot } from '../probes/cascade.ts'
-import { cellNode, probeIrradiance, slotNode } from '../probes/lookup.ts'
+import { AMBIENT_FILL, cellOf, DEPTH_TEXELS, IRRADIANCE_TEXELS, LEVELS_MAX, PROBE_MAX_DISTANCE_FACTOR, PROBES, RAYS, RELOCATION_UPDATES, slotOf as probeSlot, spacingOf } from '../probes/cascade.ts'
+import { chebyshevVisibilityTSL, PROBE_ENCODING, PROBE_GAMMA, type ProbeEncodingMode } from '../probes/encoding.ts'
+import { rescaleKernel, updateKernel, type ProbeData } from '../probes/kernels.ts'
+import { cellNode, DEPTH_TILE, IRRADIANCE_TILE, probeIrradiance, slotNode, stateTexel, TILES, tileCorner, type ProbeNodes } from '../probes/lookup.ts'
 import type { ProbeVolume } from '../probes/volume.ts'
 import { decodeOct, encodeOct, octDecode, octEncode } from '../probes/octahedral.ts'
 import { traceFirst } from './wgsl.ts'
@@ -37,7 +39,7 @@ import { traceFirst } from './wgsl.ts'
 
 type Op = (...args: TSLNode[]) => TSLNode
 const T = tsl as unknown as Record<string, Op>
-const { Fn, If, float, fwidth, getViewPosition, instancedArray, ivec2, length, luminance, max, normalize, select, texture, textureLoad, textureStore, uniform, uvec2, varying, vec2, vec3, vec4 } = T
+const { Fn, If, float, fwidth, getViewPosition, instancedArray, ivec2, length, luminance, max, min, normalize, select, texture, textureLoad, textureStore, uniform, uvec2, varying, vec2, vec3, vec4 } = T
 const { instanceIndex, modelScale, normalLocal, positionLocal, positionView, screenUV } = tsl as unknown as Record<string, TSLNode>
 
 /** A layer no pass of the editor's draws: the traced meshes and the lights alone, for the raster's half. */
@@ -622,6 +624,8 @@ export async function probeGridCheck(renderer: WebGPURenderer): Promise<GridChec
 const PATHS = 8
 const BOUNCES = 3
 
+export type ProbeTerminal = 'probes' | 'zero'
+
 export type ProbeRegion = {
   /** Pixels in the region the layer hits. */
   pixels: number
@@ -636,12 +640,26 @@ export type ProbeRegion = {
   reference: number
   /** drawn over reference, less 1. */
   error: number
+  /** Region mean indirect irradiance RGB from the probes + environment fallback (exposed, linear). */
+  probeRgb: [number, number, number]
+  /** Region mean indirect irradiance RGB from the per-pixel reference (exposed, linear). */
+  refRgb: [number, number, number]
+  /** Absolute luminance of drawn indirect irradiance (= drawn, for dark-room judging). */
+  probeLuma: number
+  /** Absolute luminance of reference indirect irradiance (= reference). */
+  refLuma: number
+  /** Signed absolute luminance difference (probeLuma - refLuma). */
+  deltaLuma: number
+  /** Per-channel relative RGB bias: (probeRgb[c] / refRgb[c]) - 1 (0 when both channels <= 1e-9). */
+  rgbBias: [number, number, number]
 }
 
 export type ProbeCheck = {
   width: number
   height: number
   pathsPerPixel: number
+  bounces: number
+  terminal: ProbeTerminal
   ms: number
   probes: ProbeVolume['stats']
   /** Each level allocated: its box's lowest cell, the probes on, and their mean data age. */
@@ -658,11 +676,12 @@ export type ProbeCheck = {
  * The indirect irradiance at each pixel's surface, from a picture's probes
  * as the composite draws it and from a reference: the pixel's own cosine-
  * weighted paths, BOUNCES hits each shaded as the probes' rays shade theirs,
- * through the layer's original geometry; the last hit alone reads the
- * probes, so their leaks reach the reference only through two albedos (S0
- * probes.md: the first version read them at the first hit and hid half the
- * error). Neither counts the pixel's own ambient lights (A_lt, apart in the
- * composite). Exposed as the picture is: run with its preExposure set.
+ * through the layer's original geometry; when terminal === 'probes' (default)
+ * the last hit alone reads the probes (S2 3-bounce口径), while terminal === 'zero'
+ * zeroes only the final indirect probe lookup while keeping sky misses, direct
+ * lights and emissive for an unbiased fixed-reference convergence check.
+ * Neither counts the pixel's own ambient lights (A_lt, apart in the composite).
+ * Exposed as the picture is: run with its preExposure set.
  * regions are fractions of the picture (x0, y0, x1, y1, from the top left).
  */
 /** The probes' irradiance at each pixel of a small picture, read again each frame (probeView). */
@@ -682,9 +701,10 @@ export function probeView(renderer: WebGPURenderer, scene: Scene, camera: Perspe
   const fill = float(AMBIENT_FILL)
   const pass = rayPass(camera, size, (eye, dir) => {
     const first = shading.bounce(eye, dir, uint(0), () => vec3(0), fill)
+    const toward = dir.negate().toVar()
     const out = vec4(-1, 0, 0, 0).toVar()
     If(first.front.greaterThan(0.5), () => {
-      const { pre, coverage } = probeIrradiance(volume.nodes, first.P, first.n, dir.negate())
+      const { pre, coverage } = probeIrradiance(volume.nodes, first.P, first.nGeom, first.n, toward)
       out.assign(vec4(luminance(pre.add(shading.environmentIrradiance(first.n).mul(float(1).sub(coverage)))), coverage, 0, 0))
     })
     return out
@@ -710,7 +730,14 @@ export function probeView(renderer: WebGPURenderer, scene: Scene, camera: Perspe
   }
 }
 
-export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera, handle: TraceHandle, volume: ProbeVolume, { regions, width = 384, passes = 32, bounces = BOUNCES }: { regions: Record<string, readonly number[]>; width?: number; passes?: number; bounces?: number }): Promise<ProbeCheck> {
+export async function probeCheck(
+  renderer: WebGPURenderer,
+  scene: Scene,
+  camera: PerspectiveCamera,
+  handle: TraceHandle,
+  volume: ProbeVolume,
+  { regions, width = 384, passes = 32, bounces = BOUNCES, terminal = 'probes' }: { regions: Record<string, readonly number[]>; width?: number; passes?: number; bounces?: number; terminal?: ProbeTerminal },
+): Promise<ProbeCheck> {
   const started = performance.now()
   const size = sizeOf(camera, width)
   const { Loop, abs: absN, cos, cross, sin, sqrt, uint, uvec2: uv2 } = tsl as unknown as Record<string, Op>
@@ -719,8 +746,8 @@ export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera:
   const fill = float(AMBIENT_FILL)
   const none = () => vec3(0)
   /** The irradiance at a point from the probes as the composite takes it, toward V: (rgb, coverage). */
-  const fromProbes = (P: TSLNode, n: TSLNode, V: TSLNode) => {
-    const { pre, coverage } = probeIrradiance(volume.nodes, P, n, V)
+  const fromProbes = (P: TSLNode, nGeom: TSLNode, n: TSLNode, V: TSLNode) => {
+    const { pre, coverage } = probeIrradiance(volume.nodes, P, nGeom, n, V)
     return { E: pre.add(shading.environmentIrradiance(n).mul(float(1).sub(coverage))), pre, coverage }
   }
   const pixelKey = () => {
@@ -743,10 +770,22 @@ export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera:
   // (drawn, environment, coverage, the probes' pre-multiplied), the luminances; coverage −1 where nothing is hit.
   const surface = rayPass(camera, size, (eye, dir) => {
     const first = shading.bounce(eye, dir, uint(0), none, fill)
+    const toward = dir.negate().toVar()
     const out = vec4(0, 0, -1, 0).toVar()
     If(first.front.greaterThan(0.5), () => {
-      const p = fromProbes(first.P, first.n, dir.negate())
+      const p = fromProbes(first.P, first.nGeom, first.n, toward)
       out.assign(vec4(lum(p.E), lum(shading.environmentIrradiance(first.n)), p.coverage, lum(p.pre)))
+    })
+    return out
+  })
+  // Drawn indirect irradiance RGB + coverage (same point as surface, for color-bleed RGB channel bias).
+  const surfaceRgb = rayPass(camera, size, (eye, dir) => {
+    const first = shading.bounce(eye, dir, uint(0), none, fill)
+    const toward = dir.negate().toVar()
+    const out = vec4(0, 0, 0, -1).toVar()
+    If(first.front.greaterThan(0.5), () => {
+      const p = fromProbes(first.P, first.nGeom, first.n, toward)
+      out.assign(vec4(p.E, p.coverage))
     })
     return out
   })
@@ -767,11 +806,20 @@ export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera:
           If(alive.greaterThan(0.5), () => {
             const h = pcg(path.add(uint(b).add(1).mul(uint(0xc2b2ae35)))).toVar()
             const last = select(uint(b).equal(uint(bounces - 1)), float(1), float(0)).toVar()
-            const r = shading.bounce(o, d, h, (P, n) => fromProbes(P, n, d.negate()).E.mul(last), fill)
+            const toward = d.negate().toVar()
+            // terminal === 'zero' zeroes ONLY the final indirect probe lookup while keeping sky misses, direct lights and emissive.
+            const r = shading.bounce(
+              o,
+              d,
+              h,
+              terminal === 'zero' ? none : (P, nGeom, n) => fromProbes(P, nGeom, n, toward).E.mul(last),
+              fill,
+            )
             sum.addAssign(through.mul(r.L))
-            // On from a front face that is not the last, toward a new cosine-weighted direction.
+            // On from a shaded face that is not the last, toward a new cosine-weighted direction.
+            // Continuation carries ORM s.ao to match hit.ts:bounce indirect accounting.
             alive.assign(r.front.mul(float(1).sub(last)))
-            through.mulAssign(r.albedo)
+            through.mulAssign(r.albedo.mul(r.ao))
             o.assign(r.lifted)
             d.assign(cosineAbout(r.n, pcg(h)))
           })
@@ -780,25 +828,29 @@ export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera:
     })
     return vec4(sum, select(first.front.greaterThan(0.5), float(PATHS), float(0)))
   })
-  const targets = [floatTarget(size, false), floatTarget(size, false)]
+  const targets = [floatTarget(size, false), floatTarget(size, false), floatTarget(size, false)]
   const state = RendererUtils.resetRendererState(renderer, undefined as never)
   const n = size.width * size.height
   const sums = new Float64Array(n * 4)
   let pixels: Float32Array
+  let pixelsRgb: Float32Array
   try {
     renderer.setRenderTarget(targets[0])
     surface.quad.render(renderer)
     pixels = await readBack(renderer, targets[0], size)
+    renderer.setRenderTarget(targets[1])
+    surfaceRgb.quad.render(renderer)
+    pixelsRgb = await readBack(renderer, targets[1], size)
     for (let k = 0; k < passes; k++) {
       seed.value = k
-      renderer.setRenderTarget(targets[1])
+      renderer.setRenderTarget(targets[2])
       reference.quad.render(renderer)
-      const got = await readBack(renderer, targets[1], size)
+      const got = await readBack(renderer, targets[2], size)
       for (let i = 0; i < n * 4; i++) sums[i] += got[i]
     }
   } finally {
     RendererUtils.restoreRendererState(renderer, state)
-    for (const d of [...targets, surface, reference]) d.dispose()
+    for (const d of [...targets, surface, surfaceRgb, reference]) d.dispose()
   }
   const held = await volume.inspect()
   const levels = Array.from({ length: volume.allocated }, (_, l) => {
@@ -824,7 +876,7 @@ export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera:
   }
   const out: Record<string, ProbeRegion> = {}
   for (const [name, [x0, y0, x1, y1]] of Object.entries(regions)) {
-    const acc = { pixels: 0, drawn: 0, probes: 0, covered: 0, coverage: 0, environment: 0, reference: 0 }
+    const acc = { pixels: 0, drawn: 0, probes: 0, covered: 0, coverage: 0, environment: 0, reference: 0, probeRgb: [0, 0, 0], refRgb: [0, 0, 0] }
     for (let y = Math.floor(y0 * size.height); y < Math.floor(y1 * size.height); y++) {
       for (let x = Math.floor(x0 * size.width); x < Math.floor(x1 * size.width); x++) {
         const i = y * size.width + x
@@ -835,6 +887,10 @@ export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera:
         acc.environment += pixels[4 * i + 1]
         acc.coverage += c
         acc.reference += ref[i]!
+        for (let ch = 0; ch < 3; ch++) {
+          acc.probeRgb[ch] += pixelsRgb[4 * i + ch]
+          acc.refRgb[ch] += (Math.PI * sums[4 * i + ch]) / sums[4 * i + 3]
+        }
         if (c > 0) {
           acc.probes += pixels[4 * i + 3] / c
           acc.covered++
@@ -842,15 +898,614 @@ export async function probeCheck(renderer: WebGPURenderer, scene: Scene, camera:
       }
     }
     const m = Math.max(acc.pixels, 1)
+    const probeRgb: [number, number, number] = [acc.probeRgb[0] / m, acc.probeRgb[1] / m, acc.probeRgb[2] / m]
+    const refRgb: [number, number, number] = [acc.refRgb[0] / m, acc.refRgb[1] / m, acc.refRgb[2] / m]
+    const probeLuma = acc.drawn / m
+    const refLuma = acc.reference / m
+    const deltaLuma = probeLuma - refLuma
+    const rgbBias = [0, 1, 2].map((ch) => (probeRgb[ch] <= 1e-9 && refRgb[ch] <= 1e-9 ? 0 : probeRgb[ch] / Math.max(refRgb[ch], 1e-12) - 1)) as [number, number, number]
     out[name] = {
       pixels: acc.pixels,
-      drawn: acc.drawn / m,
+      drawn: probeLuma,
       probes: acc.probes / Math.max(acc.covered, 1),
       coverage: acc.coverage / m,
       environment: acc.environment / m,
-      reference: acc.reference / m,
+      reference: refLuma,
       error: acc.drawn / Math.max(acc.reference, 1e-12) - 1,
+      probeRgb,
+      refRgb,
+      probeLuma,
+      refLuma,
+      deltaLuma,
+      rgbBias,
     }
   }
-  return { ...size, pathsPerPixel: passes * PATHS, ms: Math.round(performance.now() - started), probes: volume.stats, levels, regions: out, meanDifference: difference / Math.max(total, 1e-12), drawn, reference: ref }
+  return { ...size, pathsPerPixel: passes * PATHS, bounces, terminal, ms: Math.round(performance.now() - started), probes: volume.stats, levels, regions: out, meanDifference: difference / Math.max(total, 1e-12), drawn, reference: ref }
+}
+
+// --- probeFP16Check (AC-Q2-1 real WebGPU RGBA16F atlas verification) ---------------------------------------------
+
+export type ProbeFP16EncodingResult = {
+  encoding: ProbeEncodingMode
+  gamma: number
+  bound: number
+  maxConstRelErr: number
+  maxRescale100RelErr: number
+  maxRescaleRoundTripRelErr: number
+  maxFp32HistoryRelErr: number
+  zeroExact: boolean
+  zeroNonFinite: number
+  zeroVecProbeEqPFinite: boolean
+  zeroVecProbeEqBiasedFinite: boolean
+  zeroVecMaxRelErr: number
+  pass: boolean
+}
+
+export type ProbeFP16DepthResult = {
+  samples: number
+  nonFinite: number
+  minVariance: number
+  maxVariance: number
+  maxOutOfBandCheb: number
+  occludedLookupFinite: boolean
+  occludedLookupCoverage: number
+  pass: boolean
+}
+
+export type ProbeFP16UpdateResult = {
+  maxConstRelErr: number
+  bound: number
+  zeroExact: boolean
+  zeroNonFinite: number
+  depthSamples: number
+  depthNonFinite: number
+  depthMinVariance: number
+  depthMaxVariance: number
+  depthMaxOutOfBandCheb: number
+  occludedLookupFinite: boolean
+  occludedLookupCoverage: number
+  pass: boolean
+}
+
+export type ProbeFP16Check = {
+  preExposure: number
+  sEnv: number
+  encodings: ProbeFP16EncodingResult[]
+  depth: ProbeFP16DepthResult
+  updateKernel: ProbeFP16UpdateResult
+  pass: boolean
+}
+
+/**
+ * AC-Q2-1 real WebGPU RGBA16F verification on the locked production encoding (PROBE_ENCODING, PROBE_GAMMA):
+ *  1. Constant radiance field across interior + 1px octahedral borders & corners via real rescaleKernel + probeIrradiance
+ *     (within binary16 bound <= gamma * 2^-10, exact 0 -> 0 with zero NaN);
+ *  2. Non-unit preExposure (!= 1) rescaleKernel x100 / x0.01 round-trip preserving linear FP32 history and decoded atlas lookup;
+ *  3. Single-distance normalized depth moment quantization band [0, 5e-4] and out-of-band occlusion (dNorm = u0 + 0.2);
+ *  4. Real production updateKernel write path (rays -> FP32 history -> encoded RGBA16F irradiance & normalized depth atlases with 1px octahedral borders & corners);
+ *  5. Zero-vector degeneration (probe == P and probe == biased) finite non-NaN lookup.
+ */
+export async function probeFP16Check(renderer: WebGPURenderer): Promise<ProbeFP16Check> {
+  const { storageTexture, uint } = tsl as unknown as Record<string, Op>
+  const gpu = gpuOf(renderer)
+  const testPreExposure = 3.7
+  const testSEnv = 1.4
+  const toStored = testSEnv / testPreExposure
+  const toExposedBase = testPreExposure / testSEnv
+  const wantExposed: [number, number, number] = [0.45, 1.35, 3.2]
+  const wantStored: [number, number, number] = [wantExposed[0] * toStored, wantExposed[1] * toStored, wantExposed[2] * toStored]
+
+  const makeAtlas = (w: number, h: number, type: typeof HalfFloatType | typeof FloatType, filter: typeof LinearFilter | typeof NearestFilter) => {
+    const t = new StorageTexture(w, h)
+    t.type = type
+    t.minFilter = t.magFilter = filter
+    t.generateMipmaps = false
+    return t
+  }
+  const atlases = {
+    irradiance: makeAtlas(TILES * IRRADIANCE_TILE, TILES * IRRADIANCE_TILE, HalfFloatType, LinearFilter),
+    depth: makeAtlas(TILES * DEPTH_TILE, TILES * DEPTH_TILE, HalfFloatType, LinearFilter),
+    state: makeAtlas(TILES * 2, TILES, FloatType, NearestFilter),
+  }
+  const count = PROBES * RAYS
+  const buffers = [
+    instancedArray(count, 'vec4'), // rays
+    instancedArray(PROBES * IRRADIANCE_TEXELS ** 2, 'vec4'), // irradiance (FP32 linear history)
+    instancedArray(PROBES * DEPTH_TEXELS ** 2, 'vec2'), // depth
+    instancedArray(PROBES, 'vec4'), // offsets
+    instancedArray(PROBES, 'vec4'), // cells
+    instancedArray(PROBES, 'vec4'), // ages
+    instancedArray(PROBES, 'vec2'), // geometry
+  ]
+  const [rays, irradiance, depth, offsets, cells, ages, geometry] = buffers
+  const nodes: ProbeNodes = {
+    allocated: 1,
+    rows: uniform(1),
+    irradiance: texture(atlases.irradiance),
+    depth: texture(atlases.depth),
+    state: texture(atlases.state),
+    origins: Array.from({ length: LEVELS_MAX }, () => uniform(new Vector4(0, 0, 0, 0))),
+    levels: uniform(1, 'uint'),
+    fadeLo: uniform(new Vector3(1, 1, 1)),
+    fadeHi: uniform(new Vector3(1, 1, 1)),
+    fadeIn: uniform(32),
+    toExposed: uniform(toExposedBase),
+  }
+  const data: ProbeData = {
+    nodes,
+    rays,
+    irradiance,
+    depth,
+    offsets,
+    cells,
+    ages,
+    geometry,
+    atlases,
+    u: {
+      due: Array.from({ length: LEVELS_MAX }, () => uniform(0, 'uint')),
+      rotation: uniform(new Matrix3()),
+      frame: uniform(0, 'uint'),
+      A0: uniform(32),
+      alphaMax: uniform(1),
+      geometryCount: uniform(0),
+      follow: uniform(0),
+      editCount: uniform(0),
+      relocationCount: uniform(0),
+      editedMin: uniform(new Vector3(Infinity, Infinity, Infinity)),
+      editedMax: uniform(new Vector3(-Infinity, -Infinity, -Infinity)),
+      toStored: uniform(toStored),
+      rescale: uniform(1),
+      fill: uniform(AMBIENT_FILL),
+    },
+  }
+
+  // Test directions covering interior, octahedral fold edges, and octahedral corners.
+  const rawDirs: [number, number, number][] = [
+    [0, 0, 1],
+    [0, 0, -1],
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0.2, 0.3, 0.93],
+    [-0.4, 0.5, 0.76],
+    [0.707, 0.707, -0.02],
+    [-0.707, 0.707, -0.02],
+    [0.707, -0.707, -0.02],
+    [-0.707, -0.707, -0.02],
+    [0.01, 0.01, -0.9999],
+    [-0.01, 0.01, -0.9999],
+    [0.01, -0.01, -0.9999],
+    [-0.01, -0.01, -0.9999],
+  ]
+  const unitDirs = rawDirs.map((d) => {
+    const l = Math.hypot(d[0], d[1], d[2])
+    return [d[0] / l, d[1] / l, d[2] / l] as [number, number, number]
+  })
+  const dirIn = instancedArray(new Float32Array(unitDirs.flatMap((d) => [...d, 0])), 'vec4')
+
+  const s = spacingOf(0)
+  // Cell (4, 8, 8) sits at [1.125, 2.125, 2.125]; slot < 8 along X holds wantStored, >= 8 holds exact 0.
+  const checkSlot = probeSlot([4, 8, 8])
+  const histOut = instancedArray(RAYS, 'vec4')
+  const initState = Fn(() => {
+    const stateOut = storageTexture(atlases.state).toWriteOnly()
+    const slot = instanceIndex.toVar()
+    const cell = cellNode(slot, vec3(0, 0, 0)).toVar()
+    const texel = stateTexel(slot, uint(0)).toVar()
+    textureStore(stateOut, uvec2(texel), vec4(0, 0, 0, 64))
+    textureStore(stateOut, uvec2(texel.add(ivec2(1, 0))), vec4(cell, 0))
+  })().compute(PROBES)
+
+  const initIrr = Fn(() => {
+    const slot = instanceIndex.div(uint(RAYS)).toVar()
+    const isZeroHalf = slot.mod(uint(16)).greaterThanEqual(uint(8))
+    const val = select(isZeroHalf, vec3(0, 0, 0), vec3(wantStored[0], wantStored[1], wantStored[2]))
+    irradiance.element(instanceIndex).assign(vec4(val, 1))
+  })().compute(count, [RAYS])
+
+  const depthFillU = uniform(0.9)
+  const depthSide = TILES * DEPTH_TILE
+  const initDepthUniform = Fn(() => {
+    const depthOut = storageTexture(atlases.depth).toWriteOnly()
+    const x = instanceIndex.mod(uint(depthSide))
+    const y = instanceIndex.div(uint(depthSide))
+    const u = depthFillU
+    textureStore(depthOut, uvec2(x, y), vec4(u, u.mul(u), 0, 1))
+  })().compute(depthSide * depthSide)
+
+  const readHist = Fn(() => {
+    histOut.element(instanceIndex).assign(irradiance.element(uint(checkSlot * RAYS).add(instanceIndex)))
+  })().compute(RAYS)
+
+  // Depth quantization sub-check: 6 distinct single-distance u0 values written to slots 0..5 (interior + 1px borders).
+  const u0List = [0.1, 0.25, 0.35, 0.5, 0.65, 0.85]
+  const u0Buf = instancedArray(new Float32Array(u0List), 'float')
+  const writeDepthSlots = Fn(() => {
+    const depthOut = storageTexture(atlases.depth).toWriteOnly()
+    const idx = instanceIndex.toVar()
+    const perTile = uint(DEPTH_TILE * DEPTH_TILE)
+    const slot = idx.div(perTile).toVar()
+    const rem = idx.mod(perTile)
+    const lx = rem.mod(uint(DEPTH_TILE))
+    const ly = rem.div(uint(DEPTH_TILE))
+    const baseCorner = tileCorner(slot, uint(0), DEPTH_TILE)
+    const u = u0Buf.element(slot)
+    textureStore(depthOut, uvec2(baseCorner.add(vec2(float(lx), float(ly)))), vec4(u, u.mul(u), 0, 1))
+  })().compute(u0List.length * DEPTH_TILE * DEPTH_TILE)
+
+  const depthSampleCount = u0List.length * unitDirs.length
+  const depthCheckOut = instancedArray(depthSampleCount, 'vec4')
+  const evalDepth = Fn(() => {
+    const slot = instanceIndex.div(uint(unitDirs.length)).toVar()
+    const di = instanceIndex.mod(uint(unitDirs.length)).toVar()
+    const dir = dirIn.element(di).xyz.toVar()
+    const u0 = u0Buf.element(slot).toVar()
+    const e = octEncode(dir).mul(0.5).add(0.5)
+    const uv = tileCorner(slot, uint(0), DEPTH_TILE).add(1).add(e.mul(DEPTH_TEXELS)).div(vec2(depthSide, depthSide))
+    const m = texture(nodes.depth, uv).level(0).toVar()
+    const variance = max(m.y.sub(m.x.mul(m.x)), 0).toVar()
+    const dOut = u0.add(0.2).toVar()
+    const chebOut = chebyshevVisibilityTSL(dOut, m)
+    depthCheckOut.element(instanceIndex).assign(vec4(m.x, m.y, variance, chebOut))
+  })().compute(depthSampleCount)
+
+  const tempBuffers = [dirIn, histOut, u0Buf, depthCheckOut]
+  const encodings: ProbeFP16EncodingResult[] = []
+
+  try {
+    await renderer.computeAsync([initState, initDepthUniform])
+
+    {
+      const bound = PROBE_GAMMA * 2 ** -10
+      const cfgNodes: ProbeNodes = { ...nodes }
+      const rescale = rescaleKernel(data, count)
+      const numDirs = unitDirs.length
+      // Queries: [0..numDirs-1] P_const, [numDirs..2*numDirs-1] P_zero, [2*numDirs] probe==P, [2*numDirs+1] probe==biased.
+      const totalQueries = numDirs * 2 + 2
+      const queryOut = instancedArray(totalQueries, 'vec4')
+      const probeCenter = new Vector3((4 + 0.5) * s, (8 + 0.5) * s, (8 + 0.5) * s)
+      const biasOffset = s * 0.5
+      const evalLookup = Fn(() => {
+        const i = instanceIndex.toVar()
+        const P = vec3(1.0, 2.0, 2.0).toVar()
+        const nGeom = vec3(0, 0, 1).toVar()
+        const qDir = vec3(0, 0, 1).toVar()
+        const V = vec3(0, 0, 1).toVar()
+        If(i.lessThan(uint(numDirs)), () => {
+          qDir.assign(dirIn.element(i).xyz)
+        })
+          .ElseIf(i.lessThan(uint(numDirs * 2)), () => {
+            P.assign(vec3(3.0, 2.0, 2.0))
+            qDir.assign(dirIn.element(i.sub(uint(numDirs))).xyz)
+          })
+          .ElseIf(i.equal(uint(numDirs * 2)), () => {
+            // Zero-vector case 1: probe == P (toProbeLen === 0)
+            P.assign(vec3(probeCenter.x, probeCenter.y, probeCenter.z))
+          })
+          .Else(() => {
+            // Zero-vector case 2: probe == biased (distLen === 0)
+            P.assign(vec3(probeCenter.x, probeCenter.y, probeCenter.z - biasOffset))
+          })
+        const { pre, coverage } = probeIrradiance(cfgNodes, P, nGeom, qDir, V)
+        queryOut.element(i).assign(vec4(pre, coverage))
+      })().compute(totalQueries)
+
+      const measureLookup = async () => {
+        await renderer.computeAsync(evalLookup)
+        return new Float32Array(await renderer.getArrayBufferAsync((queryOut as { value: never }).value))
+      }
+      const relErrOf = (buf: Float32Array, start: number, len: number) => {
+        let worst = 0
+        for (let k = start; k < start + len; k++) {
+          const cov = buf[4 * k + 3]
+          if (!Number.isFinite(cov) || cov < 0.99) return Infinity
+          for (let c = 0; c < 3; c++) {
+            const v = buf[4 * k + c] / cov
+            if (!Number.isFinite(v)) return Infinity
+            worst = Math.max(worst, Math.abs(v - wantExposed[c]) / wantExposed[c])
+          }
+        }
+        return worst
+      }
+
+      try {
+        // 1. Initialize linear FP32 history and populate RGBA16F irradiance atlas via real rescaleKernel(1.0).
+        ;(data.u.rescale as { value: number }).value = 1
+        ;(nodes.toExposed as { value: number }).value = toExposedBase
+        await renderer.computeAsync([initIrr, rescale])
+        const q1 = await measureLookup()
+        const maxConstRelErr = relErrOf(q1, 0, numDirs)
+        let zeroExact = true
+        let zeroNonFinite = 0
+        for (let k = numDirs; k < numDirs * 2; k++) {
+          for (let c = 0; c < 4; c++) {
+            const v = q1[4 * k + c]
+            if (!Number.isFinite(v)) zeroNonFinite++
+            if (c < 3 && v !== 0) zeroExact = false
+          }
+        }
+        const z1Idx = numDirs * 2
+        const z2Idx = numDirs * 2 + 1
+        const zeroVecProbeEqPFinite = [0, 1, 2, 3].every((c) => Number.isFinite(q1[4 * z1Idx + c])) && q1[4 * z1Idx + 3] > 0.99
+        const zeroVecProbeEqBiasedFinite = [0, 1, 2, 3].every((c) => Number.isFinite(q1[4 * z2Idx + c])) && q1[4 * z2Idx + 3] > 0.99
+        const zeroVecMaxRelErr = relErrOf(q1, z1Idx, 2)
+
+        // 2. Non-unit preExposure rescaleKernel x100 step.
+        ;(data.u.rescale as { value: number }).value = 100
+        ;(nodes.toExposed as { value: number }).value = toExposedBase / 100
+        await renderer.computeAsync([rescale, readHist])
+        const h100 = new Float32Array(await renderer.getArrayBufferAsync((histOut as { value: never }).value))
+        let maxFp32HistoryRelErr = 0
+        for (let t = 0; t < RAYS; t++) {
+          for (let c = 0; c < 3; c++) {
+            const want = wantStored[c] * 100
+            maxFp32HistoryRelErr = Math.max(maxFp32HistoryRelErr, Math.abs(h100[4 * t + c] - want) / want)
+          }
+        }
+        const q100 = await measureLookup()
+        const maxRescale100RelErr = relErrOf(q100, 0, numDirs)
+        for (let k = numDirs; k < numDirs * 2; k++) {
+          for (let c = 0; c < 3; c++) {
+            const v = q100[4 * k + c]
+            if (!Number.isFinite(v)) zeroNonFinite++
+            if (v !== 0) zeroExact = false
+          }
+        }
+
+        // 3. rescaleKernel x0.01 round-trip back to original scale.
+        ;(data.u.rescale as { value: number }).value = 0.01
+        ;(nodes.toExposed as { value: number }).value = toExposedBase
+        await renderer.computeAsync([rescale, readHist])
+        const hBack = new Float32Array(await renderer.getArrayBufferAsync((histOut as { value: never }).value))
+        for (let t = 0; t < RAYS; t++) {
+          for (let c = 0; c < 3; c++) {
+            maxFp32HistoryRelErr = Math.max(maxFp32HistoryRelErr, Math.abs(hBack[4 * t + c] - wantStored[c]) / wantStored[c])
+          }
+        }
+        const qBack = await measureLookup()
+        const maxRescaleRoundTripRelErr = relErrOf(qBack, 0, numDirs)
+        for (let k = numDirs; k < numDirs * 2; k++) {
+          for (let c = 0; c < 3; c++) {
+            const v = qBack[4 * k + c]
+            if (!Number.isFinite(v)) zeroNonFinite++
+            if (v !== 0) zeroExact = false
+          }
+        }
+
+        const pass =
+          maxConstRelErr <= bound &&
+          maxRescale100RelErr <= bound &&
+          maxRescaleRoundTripRelErr <= bound &&
+          maxFp32HistoryRelErr < 1e-5 &&
+          zeroExact &&
+          zeroNonFinite === 0 &&
+          zeroVecProbeEqPFinite &&
+          zeroVecProbeEqBiasedFinite &&
+          zeroVecMaxRelErr <= bound
+
+        encodings.push({
+          encoding: PROBE_ENCODING,
+          gamma: PROBE_GAMMA,
+          bound,
+          maxConstRelErr,
+          maxRescale100RelErr,
+          maxRescaleRoundTripRelErr,
+          maxFp32HistoryRelErr,
+          zeroExact,
+          zeroNonFinite,
+          zeroVecProbeEqPFinite,
+          zeroVecProbeEqBiasedFinite,
+          zeroVecMaxRelErr,
+          pass,
+        })
+      } finally {
+        rescale.dispose()
+        evalLookup.dispose()
+        gpu.release((queryOut as { value: object }).value)
+      }
+    }
+
+    // 4. Single-distance depth moment quantization band [0, 5e-4] & out-of-band occlusion (dNorm = u0 + 0.2).
+    await renderer.computeAsync([writeDepthSlots, evalDepth])
+    const dArr = new Float32Array(await renderer.getArrayBufferAsync((depthCheckOut as { value: never }).value))
+    let depthNonFinite = 0
+    let minVariance = Infinity
+    let maxVariance = 0
+    let maxOutOfBandCheb = 0
+    for (let i = 0; i < depthSampleCount; i++) {
+      const mx = dArr[4 * i]
+      const my = dArr[4 * i + 1]
+      const v = dArr[4 * i + 2]
+      const cheb = dArr[4 * i + 3]
+      if (![mx, my, v, cheb].every(Number.isFinite)) {
+        depthNonFinite++
+        continue
+      }
+      minVariance = Math.min(minVariance, v)
+      maxVariance = Math.max(maxVariance, v)
+      maxOutOfBandCheb = Math.max(maxOutOfBandCheb, cheb)
+    }
+
+    // Real probeIrradiance lookup under out-of-band occlusion (u0 = 0.15 < actual dNorm ~ 0.33..0.67).
+    const occludedNodes: ProbeNodes = { ...nodes }
+    ;(depthFillU as { value: number }).value = 0.15
+    const occludedOut = instancedArray(1, 'vec4')
+    const evalOccluded = Fn(() => {
+      // Point halfway between 8 probes in cell (4, 8, 8): distLen = sqrt(3)/2 * s ~ 0.2165 m, farthest = s * PROBE_MAX_DISTANCE_FACTOR => dNorm = 1/3 ~ 0.333 ~ u0 + 0.183.
+      const center = (4.5 + 0.5) * s
+      const pZ = (8.5 + 0.5) * s - s * 0.5
+      const { pre, coverage } = probeIrradiance(occludedNodes, vec3(center, center + 1.0, pZ), vec3(0, 0, 1), vec3(0, 0, 1), vec3(0, 0, 1))
+      occludedOut.element(uint(0)).assign(vec4(pre, coverage))
+    })().compute(1)
+    let occludedLookupFinite = false
+    let occludedLookupCoverage = 0
+    try {
+      await renderer.computeAsync([initDepthUniform, evalOccluded])
+      const occ = new Float32Array(await renderer.getArrayBufferAsync((occludedOut as { value: never }).value))
+      occludedLookupFinite = [0, 1, 2, 3].every((c) => Number.isFinite(occ[c]))
+      occludedLookupCoverage = occ[3]
+    } finally {
+      evalOccluded.dispose()
+      gpu.release((occludedOut as { value: object }).value)
+    }
+
+    // Reference check using PROBE_MAX_DISTANCE_FACTOR sanity (ensures shared factor matches cascade.ts).
+    const factorOk = Math.abs(PROBE_MAX_DISTANCE_FACTOR - 1.5 * Math.sqrt(3)) < 1e-12
+    const depthResult: ProbeFP16DepthResult = {
+      samples: depthSampleCount,
+      nonFinite: depthNonFinite,
+      minVariance,
+      maxVariance,
+      maxOutOfBandCheb,
+      occludedLookupFinite,
+      occludedLookupCoverage,
+      pass: factorOk && depthNonFinite === 0 && minVariance >= 0 && maxVariance <= 5e-4 && maxOutOfBandCheb < 0.02 && occludedLookupFinite,
+    }
+
+    // 5. Real production updateKernel FP16 write-path check (constant radiance + single signed distance -> interior, 1px borders & corners).
+    const updateBound = PROBE_GAMMA * 2 ** -10
+    const updateRayModeU = uniform(0) // 0 = u0List on slots 0..5 & 0.85 elsewhere; 1 = uniform occluded 0.15
+    const farthestMeters = s * PROBE_MAX_DISTANCE_FACTOR
+    const initUpdateProbes = Fn(() => {
+      const slot = instanceIndex.toVar()
+      const cell = cellNode(slot, vec3(0, 0, 0)).toVar()
+      offsets.element(slot).assign(vec4(0, 0, 0, 1))
+      cells.element(slot).assign(vec4(cell, 0))
+      ages.element(slot).assign(vec4(64, 64, RELOCATION_UPDATES + 1, 0))
+      geometry.element(slot).assign(vec2(0, 64))
+    })().compute(PROBES)
+    const initUpdateRays = Fn(() => {
+      const slot = instanceIndex.div(uint(RAYS)).toVar()
+      const lane = instanceIndex.mod(uint(RAYS)).toVar()
+      const isZeroHalf = slot.mod(uint(16)).greaterThanEqual(uint(8))
+      const rad = select(isZeroHalf, vec3(0, 0, 0), vec3(wantStored[0] / Math.PI, wantStored[1] / Math.PI, wantStored[2] / Math.PI))
+      const safeSlot = min(slot, uint(u0List.length - 1))
+      const slotU = select(slot.lessThan(uint(u0List.length)), u0Buf.element(safeSlot), float(0.85))
+      const u = select(updateRayModeU.greaterThan(0.5), float(0.15), slotU).toVar()
+      // Mix 8 negative-signed non-enclosed rays (< 25% threshold) with 56 positive rays so both sign branches execute at exact distance u.
+      const signedDist = select(lane.lessThan(uint(8)), u.mul(farthestMeters).negate(), u.mul(farthestMeters))
+      rays.element(instanceIndex).assign(vec4(rad, signedDist))
+    })().compute(count, [RAYS])
+    const updateK = updateKernel(data, count)
+    const updateNodes: ProbeNodes = { ...nodes }
+    const numDirsUpd = unitDirs.length
+    const updQueryOut = instancedArray(numDirsUpd * 2, 'vec4')
+    const evalUpdateLookup = Fn(() => {
+      const i = instanceIndex.toVar()
+      const P = vec3(1.0, 2.0, 2.0).toVar()
+      const qDir = vec3(0, 0, 1).toVar()
+      If(i.lessThan(uint(numDirsUpd)), () => {
+        qDir.assign(dirIn.element(i).xyz)
+      }).Else(() => {
+        P.assign(vec3(3.0, 2.0, 2.0))
+        qDir.assign(dirIn.element(i.sub(uint(numDirsUpd))).xyz)
+      })
+      const { pre, coverage } = probeIrradiance(updateNodes, P, vec3(0, 0, 1), qDir, vec3(0, 0, 1))
+      updQueryOut.element(i).assign(vec4(pre, coverage))
+    })().compute(numDirsUpd * 2)
+    const updOccNodes: ProbeNodes = { ...nodes }
+    const updOccOut = instancedArray(1, 'vec4')
+    const evalUpdateOccluded = Fn(() => {
+      const center = (4.5 + 0.5) * s
+      const pZ = (8.5 + 0.5) * s - s * 0.5
+      const { pre, coverage } = probeIrradiance(updOccNodes, vec3(center, center + 1.0, pZ), vec3(0, 0, 1), vec3(0, 0, 1), vec3(0, 0, 1))
+      updOccOut.element(uint(0)).assign(vec4(pre, coverage))
+    })().compute(1)
+
+    let updateResult: ProbeFP16UpdateResult
+    try {
+      // Force alpha = 0 & depthAlpha = 0 while keeping dataAge >= fadeIn (64 -> 65) and relocationAge > RELOCATION_UPDATES.
+      ;(data.u.A0 as { value: number }).value = 64
+      ;(data.u.alphaMax as { value: number }).value = 0
+      ;(nodes.toExposed as { value: number }).value = toExposedBase
+      ;(updateRayModeU as { value: number }).value = 0
+      await renderer.computeAsync([initUpdateProbes, initUpdateRays, updateK, evalUpdateLookup, evalDepth])
+      const uq = new Float32Array(await renderer.getArrayBufferAsync((updQueryOut as { value: never }).value))
+      let updMaxConstRelErr = 0
+      for (let k = 0; k < numDirsUpd; k++) {
+        const cov = uq[4 * k + 3]
+        if (!Number.isFinite(cov) || cov < 0.99) {
+          updMaxConstRelErr = Infinity
+          break
+        }
+        for (let c = 0; c < 3; c++) {
+          const v = uq[4 * k + c] / cov
+          updMaxConstRelErr = Number.isFinite(v) ? Math.max(updMaxConstRelErr, Math.abs(v - wantExposed[c]) / wantExposed[c]) : Infinity
+        }
+      }
+      let updZeroExact = true
+      let updZeroNonFinite = 0
+      for (let k = numDirsUpd; k < numDirsUpd * 2; k++) {
+        for (let c = 0; c < 4; c++) {
+          const v = uq[4 * k + c]
+          if (!Number.isFinite(v)) updZeroNonFinite++
+          if (c < 3 && v !== 0) updZeroExact = false
+        }
+      }
+      const udArr = new Float32Array(await renderer.getArrayBufferAsync((depthCheckOut as { value: never }).value))
+      let updDepthNonFinite = 0
+      let updDepthMinVar = Infinity
+      let updDepthMaxVar = 0
+      let updDepthMaxCheb = 0
+      for (let i = 0; i < depthSampleCount; i++) {
+        const mx = udArr[4 * i]
+        const my = udArr[4 * i + 1]
+        const v = udArr[4 * i + 2]
+        const cheb = udArr[4 * i + 3]
+        if (![mx, my, v, cheb].every(Number.isFinite)) {
+          updDepthNonFinite++
+          continue
+        }
+        updDepthMinVar = Math.min(updDepthMinVar, v)
+        updDepthMaxVar = Math.max(updDepthMaxVar, v)
+        updDepthMaxCheb = Math.max(updDepthMaxCheb, cheb)
+      }
+      ;(updateRayModeU as { value: number }).value = 1
+      await renderer.computeAsync([initUpdateProbes, initUpdateRays, updateK, evalUpdateOccluded])
+      const uOcc = new Float32Array(await renderer.getArrayBufferAsync((updOccOut as { value: never }).value))
+      const updOccFinite = [0, 1, 2, 3].every((c) => Number.isFinite(uOcc[c]))
+      const updOccCoverage = uOcc[3]
+
+      updateResult = {
+        maxConstRelErr: updMaxConstRelErr,
+        bound: updateBound,
+        zeroExact: updZeroExact,
+        zeroNonFinite: updZeroNonFinite,
+        depthSamples: depthSampleCount,
+        depthNonFinite: updDepthNonFinite,
+        depthMinVariance: updDepthMinVar,
+        depthMaxVariance: updDepthMaxVar,
+        depthMaxOutOfBandCheb: updDepthMaxCheb,
+        occludedLookupFinite: updOccFinite,
+        occludedLookupCoverage: updOccCoverage,
+        pass:
+          updMaxConstRelErr <= updateBound &&
+          updZeroExact &&
+          updZeroNonFinite === 0 &&
+          updDepthNonFinite === 0 &&
+          updDepthMinVar >= 0 &&
+          updDepthMaxVar <= 5e-4 &&
+          updDepthMaxCheb < 0.02 &&
+          updOccFinite,
+      }
+    } finally {
+      for (const c of [initUpdateProbes, initUpdateRays, updateK, evalUpdateLookup, evalUpdateOccluded]) c.dispose()
+      gpu.release((updQueryOut as { value: object }).value)
+      gpu.release((updOccOut as { value: object }).value)
+    }
+
+    return {
+      preExposure: testPreExposure,
+      sEnv: testSEnv,
+      encodings,
+      depth: depthResult,
+      updateKernel: updateResult,
+      pass: encodings.every((e) => e.pass) && depthResult.pass && updateResult.pass,
+    }
+  } finally {
+    for (const c of [initState, initIrr, initDepthUniform, readHist, writeDepthSlots, evalDepth]) c.dispose()
+    for (const b of [...buffers, ...tempBuffers]) gpu.release((b as { value: object }).value)
+    for (const t of Object.values(atlases)) t.dispose()
+  }
 }

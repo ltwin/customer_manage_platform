@@ -1,5 +1,5 @@
 import { Color, type Camera, type Fog, type Scene } from 'three'
-import { context, diffuseColor, float, Fn, luminance, metalness, normalView, positionViewDirection, property, sheen, sheenRoughness, specularColor, specularF90, uniform, vec3, vec4 } from 'three/tsl'
+import { context, diffuseColor, float, Fn, luminance, metalness, mix, normalView, positionViewDirection, property, roughness, select, sheen, sheenRoughness, specularColor, specularF90, uniform, vec3, vec4 } from 'three/tsl'
 import { PassNode, PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
 import type { TSLNode } from '../materials/patterns.ts'
 import { transparentContext, type PassContext } from './passContext.ts'
@@ -34,7 +34,15 @@ const mark = 'giSplit'
 
 /** The indirect diffuse light; alpha c (diffuseShare), above 0 where a material was taken apart. */
 export const giAmbient = property('vec4', 'GIAmbient', vec4(0))
-/** The indirect specular light (the environment's reflection). */
+/**
+ * The indirect specular light (the environment's reflection). Alpha holds
+ * `specResponseScale`: the ratio of the material's real indirect specular
+ * multiscattering response (including ior, specularIntensity, specularColor,
+ * iridescence, metalness, sheenEnergyComp, and material specular AO) to the
+ * default two-path dielectric (`f0 = 0.04`) + metallic (`f0 = albedo`) mixed by
+ * `metalness` (`f90 = 1`) reference used by realtimeGI.ts rough glossy probe
+ * fallback (0 for unsplit/glass/zero-specular).
+ */
 export const giEnvSpec = property('vec4', 'GIEnvSpec', vec4(0))
 /** The base colour and metalness, for the GI's albedo and the reflections' Fresnel. */
 export const giBase = property('vec4', 'GIBase', vec4(0))
@@ -121,10 +129,11 @@ type Builder = NodeBuilder & {
   material: { transparent: boolean; transmission?: number }
 }
 
-/** The PhysicalLightingModel's members diffuseShare reads, untyped in @types/three. */
+/** The PhysicalLightingModel's members indirectShares reads, untyped in @types/three. */
 type Model = {
-  computeMultiscattering(singleScatter: TSLNode, multiScatter: TSLNode, specularF90: TSLNode, f0: TSLNode, iridescenceF0?: TSLNode): void
-  iridescenceF0Dielectric: TSLNode
+  computeMultiscattering(singleScatter: TSLNode, multiScatter: TSLNode, specularF90: TSLNode, f0: TSLNode, iridescenceF0?: TSLNode | null): void
+  iridescenceF0Dielectric: TSLNode | null
+  iridescenceF0Metallic: TSLNode | null
   sheen: boolean
 }
 
@@ -143,22 +152,54 @@ const sheenAlbedo = Fn(([normal, viewDir, roughness]: TSLNode[]) => {
 })
 
 /**
- * c: what indirectDiffuse multiplies the Lambert term by, as one number. The
- * share the specular lobe leaves the diffuse layer (three's own
- * computeMultiscattering, with indirectDiffuse's arguments), the sheen's
- * energy compensation where the material has sheen, and the material's AO,
- * which ambientOcclusion() multiplies the diffuse light by. specular_color
- * tints the share channel by channel; alpha holds its luminance. Never below
- * 1e-3: a smooth dielectric at grazing angles leaves the diffuse layer about
- * a tenth, and the composite tells a material taken apart by alpha above 0.
+ * Indirect diffuse & specular response factors for split opaque materials
+ * (S2 design「合成」 + Q2 design §4):
+ * - `diffuse` (c in `giAmbient.a`): what indirectDiffuse multiplies the Lambert
+ *   term by — dielectric multiscattering energy left to diffuse, sheen energy
+ *   compensation, and material AO, floored at 1e-3 so the composite identifies
+ *   split pixels by alpha > 0.
+ * - `specular` (`specResponseScale` in `giEnvSpec.a`): ratio of the material's
+ *   actual indirect specular multiscattering total (PhysicalLightingModel.js:832-895,
+ *   including ior, specularIntensity, specularColor, iridescence, metalness,
+ *   sheenEnergyComp, and Lagarde material specular occlusion `matSpecAO`) to the
+ *   default two-path reference (dielectric `f0 = 0.04` and metallic `f0 = diffuseColor.rgb`,
+ *   both `f90 = 1`, mixed by `metalness`) used by `realtimeGI.ts` `mergeReflectWithEnv`
+ *   (0 when `specular_intensity = 0` or unsplit glass/transparent/background).
  */
-function diffuseShare(model: Model, ambientOcclusion: TSLNode): TSLNode {
-  const single = vec3().toVar()
-  const multi = vec3().toVar()
-  model.computeMultiscattering(single, multi, specularF90, specularColor, model.iridescenceF0Dielectric)
-  let share: TSLNode = luminance(single.add(multi).oneMinus())
-  if (model.sheen === true) share = share.mul(sheen.r.max(sheen.g).max(sheen.b).mul(sheenAlbedo(normalView, positionViewDirection, sheenRoughness)).oneMinus())
-  return share.mul(ambientOcclusion).max(1e-3)
+function indirectShares(model: Model, ambientOcclusion: TSLNode): { diffuse: TSLNode; specular: TSLNode } {
+  const singleD = vec3().toVar()
+  const multiD = vec3().toVar()
+  model.computeMultiscattering(singleD, multiD, specularF90, specularColor, model.iridescenceF0Dielectric)
+  const singleM = vec3().toVar()
+  const multiM = vec3().toVar()
+  model.computeMultiscattering(singleM, multiM, specularF90, diffuseColor.rgb, model.iridescenceF0Metallic)
+
+  const sheenEnergyComp =
+    model.sheen === true ? sheen.r.max(sheen.g).max(sheen.b).mul(sheenAlbedo(normalView, positionViewDirection, sheenRoughness)).oneMinus().toVar() : null
+
+  let diffuse: TSLNode = luminance(singleD.add(multiD).oneMinus())
+  if (sheenEnergyComp) diffuse = diffuse.mul(sheenEnergyComp)
+  diffuse = diffuse.mul(ambientOcclusion).max(1e-3)
+
+  let realTotal: TSLNode = mix(singleD, singleM, metalness).add(mix(multiD, multiM, metalness))
+  if (sheenEnergyComp) realTotal = realTotal.mul(sheenEnergyComp)
+  const dotNV = normalView.dot(positionViewDirection).clamp()
+  const aoNV = dotNV.add(ambientOcclusion)
+  const aoExp = roughness.mul(-16.0).oneMinus().negate().exp2()
+  const matSpecAO = ambientOcclusion.sub(aoNV.max(1e-6).pow(aoExp).oneMinus()).clamp()
+  const realLuma = luminance(realTotal.mul(matSpecAO)).max(0).toVar()
+
+  const refSingleD = vec3().toVar()
+  const refMultiD = vec3().toVar()
+  model.computeMultiscattering(refSingleD, refMultiD, float(1), vec3(0.04))
+  const refSingleM = vec3().toVar()
+  const refMultiM = vec3().toVar()
+  model.computeMultiscattering(refSingleM, refMultiM, float(1), diffuseColor.rgb)
+  const refTotal: TSLNode = mix(refSingleD, refSingleM, metalness).add(mix(refMultiD, refMultiM, metalness))
+  const refLuma = luminance(refTotal).toVar()
+  const specular = select(refLuma.greaterThan(1e-6), realLuma.div(refLuma.max(1e-6)), float(0))
+
+  return { diffuse, specular }
 }
 
 /** Wraps PhysicalLightingModel.indirect once; nothing changes until a pass carries the mark. */
@@ -171,8 +212,9 @@ export function installGISplit(model: { prototype: { indirect(builder: NodeBuild
     const { context: ctx, material } = builder as Builder
     if (ctx[mark] !== true || material.transparent || (material.transmission ?? 0) > 0) return
     // What indirect() leaves, AO included: the whole of the material's indirect light.
-    giAmbient.assign(vec4(ctx.reflectedLight.indirectDiffuse, diffuseShare(this, ctx.ambientOcclusion)))
-    giEnvSpec.assign(vec4(ctx.reflectedLight.indirectSpecular, 1))
+    const { diffuse, specular } = indirectShares(this, ctx.ambientOcclusion)
+    giAmbient.assign(vec4(ctx.reflectedLight.indirectDiffuse, diffuse))
+    giEnvSpec.assign(vec4(ctx.reflectedLight.indirectSpecular, specular))
     giBase.assign(vec4(diffuseColor.rgb, metalness))
   }
   proto.giSplit = true

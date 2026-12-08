@@ -1,7 +1,18 @@
 import * as tsl from 'three/tsl'
 import { Node } from 'three/webgpu'
 import type { TSLNode } from '../../materials/patterns.ts'
-import { DEPTH_TEXELS, GRID, IRRADIANCE_TEXELS, LEVELS_MAX, PROBES, spacingOf } from './cascade.ts'
+import { DEPTH_TEXELS, GRID, IRRADIANCE_TEXELS, LEVELS_MAX, PROBE_MAX_DISTANCE_FACTOR, PROBES, spacingOf } from './cascade.ts'
+import {
+  chebyshevVisibilityTSL,
+  decodeLevelIrradianceTSL,
+  decodeSampleIrradianceTSL,
+  PROBE_BACK_FLOOR,
+  PROBE_BIAS_NORMAL_WEIGHT,
+  PROBE_BIAS_SCALE,
+  PROBE_ENCODING,
+  PROBE_GAMMA,
+  PROBE_WEIGHT_FLOOR,
+} from './encoding.ts'
 import { octEncode } from './octahedral.ts'
 
 // The irradiance the probes give a point (S2 design「采样」): in each level
@@ -20,7 +31,7 @@ import { octEncode } from './octahedral.ts'
 
 type Op = (...args: TSLNode[]) => TSLNode
 const T = tsl as unknown as Record<string, Op>
-const { If, Loop, abs, clamp, dot, exp2, float, floor, int, ivec2, length, max, min, mix, normalize, pow, select, texture, textureLoad, uint, uniform, vec2, vec3, vec4 } = T
+const { If, Loop, clamp, dot, exp2, float, floor, int, ivec2, length, max, min, mix, pow, select, texture, textureLoad, uint, uniform, vec2, vec3, vec4 } = T
 const Fn = tsl.Fn as unknown as (fn: (args: TSLNode[]) => TSLNode) => { setLayout(layout: object): Op }
 
 /** Tiles along a side of a level's atlas: 4096 probes, 64 × 64. */
@@ -150,10 +161,11 @@ function atlasUV(n: TSLNode, slot: TSLNode, level: TSLNode, tile: number, interi
  * shader 0.6 MB). The spacing, a power of two times spacingOf(0), is exact
  * as a constant was.
  */
-function levelAt(v: ProbeNodes, k: TSLNode, P: TSLNode, n: TSLNode, V: TSLNode) {
+function levelAt(v: ProbeNodes, k: TSLNode, P: TSLNode, nGeom: TSLNode, queryDir: TSLNode, V: TSLNode) {
   const s = spacingNode(k).toVar()
   const origin = ofLevel(v.origins, k).xyz.toVar()
-  const biased = P.add(n.mul(0.2).add(V.mul(0.8)).mul(s.mul(0.5))).toVar()
+  const nFace = nGeom.toVar()
+  const biased = P.add(nFace.mul(PROBE_BIAS_NORMAL_WEIGHT).add(V.mul(1 - PROBE_BIAS_NORMAL_WEIGHT)).mul(s.mul(PROBE_BIAS_SCALE))).toVar()
   const local = biased.div(s).sub(origin).toVar()
   const g = local.sub(0.5)
   const base = floor(g).toVar()
@@ -161,6 +173,7 @@ function levelAt(v: ProbeNodes, k: TSLNode, P: TSLNode, n: TSLNode, V: TSLNode) 
   const outer = v.levels.equal(k.add(uint(1)))
   const faded = min(clamp(local.sub(0.5).div(select(outer, v.fadeLo, vec3(1))), 0, 1), clamp(vec3(GRID).sub(local).sub(0.5).div(select(outer, v.fadeHi, vec3(1))), 0, 1))
   const fade = min(faded.x, min(faded.y, faded.z))
+  const farthest = s.mul(PROBE_MAX_DISTANCE_FACTOR).toVar()
   const sum = vec3(0).toVar()
   const weights = float(0).toVar()
   const mature = float(0).toVar()
@@ -174,27 +187,38 @@ function levelAt(v: ProbeNodes, k: TSLNode, P: TSLNode, n: TSLNode, V: TSLNode) 
     const texel = stateTexel(slot, k).toVar()
     const a = textureLoad(v.state, texel, int(0)).toVar()
     const b = textureLoad(v.state, texel.add(ivec2(1, 0)), int(0))
-    const valid = inside.and(b.x.equal(cell.x)).and(b.y.equal(cell.y)).and(b.z.equal(cell.z)).and(a.w.greaterThanEqual(0))
-    const probe = cell.add(0.5).mul(s).add(a.xyz)
-    const toProbe = normalize(probe.sub(P))
-    const tri = mix(vec3(1).sub(f), f, off)
-    const side = dot(toProbe, n).add(1).mul(0.5)
+    const valid = inside.and(b.x.equal(cell.x)).and(b.y.equal(cell.y)).and(b.z.equal(cell.z)).and(a.w.greaterThan(0))
+    const probe = cell.add(0.5).mul(s).add(a.xyz).toVar()
+    // Zero-vector guard 1: probe == P falls back to valid unit nFace and side = 1.
+    const toProbeVec = probe.sub(P).toVar()
+    const toProbeLen = length(toProbeVec).toVar()
+    const toProbeValid = toProbeLen.greaterThan(1e-6).toVar()
+    const dirToProbe = select(toProbeValid, toProbeVec.div(max(toProbeLen, 1e-6)), nFace).toVar()
+    const tri = mix(vec3(1).sub(f), f, off).toVar()
+    const side = select(toProbeValid, dot(dirToProbe, nFace).mul(0.5).add(0.5), float(1)).toVar()
+    // Zero-vector guard 2: probe == biased falls back to valid unit nFace (never octEncode(0)).
     const fromProbe = biased.sub(probe).toVar()
-    const d = length(fromProbe)
-    const m = texture(v.depth, atlasUV(normalize(fromProbe), slot, k, DEPTH_TILE, DEPTH_TEXELS, v.rows)).level(0).toVar()
-    const variance = abs(m.x.mul(m.x).sub(m.y))
-    const cheb = select(d.greaterThan(m.x), variance.div(variance.add(d.sub(m.x).mul(d.sub(m.x)))), float(1))
-    const w0 = side.mul(side).add(0.2).mul(max(pow(cheb, 3), 0)).max(1e-6)
+    const distLen = length(fromProbe).toVar()
+    const fromProbeZero = distLen.lessThanEqual(1e-6).toVar()
+    const dirFrom = select(fromProbeZero, nFace, fromProbe.div(max(distLen, 1e-6))).toVar()
+    const m = texture(v.depth, atlasUV(dirFrom, slot, k, DEPTH_TILE, DEPTH_TEXELS, v.rows)).level(0).toVar()
+    const dNorm = distLen.div(farthest).toVar()
+    const cheb = chebyshevVisibilityTSL(dNorm, m, fromProbeZero).toVar()
+    const w0 = max(side.mul(side).add(PROBE_BACK_FLOOR).mul(max(pow(cheb, 3), 0)), PROBE_WEIGHT_FLOOR).toVar()
     // Crush the small weights (DDGI): they otherwise leak through thin walls.
     const w = select(w0.lessThan(0.2), w0.mul(w0).mul(w0).div(0.04), w0).mul(tri.x.mul(tri.y).mul(tri.z)).mul(select(valid, float(1), float(0))).toVar()
-    sum.addAssign(texture(v.irradiance, atlasUV(n, slot, k, IRRADIANCE_TILE, IRRADIANCE_TEXELS, v.rows)).level(0).rgb.mul(w))
+    const irrTex = texture(v.irradiance, atlasUV(queryDir, slot, k, IRRADIANCE_TILE, IRRADIANCE_TEXELS, v.rows)).level(0).rgb
+    sum.addAssign(decodeSampleIrradianceTSL(irrTex, PROBE_ENCODING, PROBE_GAMMA).mul(w))
     weights.addAssign(w)
     mature.addAssign(w.mul(min(a.w.div(v.fadeIn), 1)))
   })
-  const covered = weights.greaterThan(0)
+  const covered = weights.greaterThan(0).toVar()
+  const safeW = max(weights, 1e-30).toVar()
+  const avg = select(covered, sum.div(safeW), vec3(0)).toVar()
+  const decoded = decodeLevelIrradianceTSL(avg, PROBE_ENCODING, PROBE_GAMMA)
   return {
-    stored: select(covered, sum.div(max(weights, 1e-30)), vec3(0)),
-    coverage: select(covered, fade.mul(mature.div(max(weights, 1e-30))), float(0)),
+    stored: select(covered, decoded, vec3(0)),
+    coverage: select(covered, fade.mul(mature.div(safeW)), float(0)),
   }
 }
 
@@ -242,19 +266,19 @@ const lookups = new WeakMap<ProbeNodes, (builder: object) => Op>()
  * A shader function (WGSL), the levels a loop: P, n and V are its
  * parameters, assigned in every level's branch.
  */
-export function probeIrradiance(v: ProbeNodes, at: TSLNode, normal: TSLNode, toward: TSLNode): { pre: TSLNode; coverage: TSLNode } {
+export function probeIrradiance(v: ProbeNodes, at: TSLNode, geomNormal: TSLNode, queryDir: TSLNode, toward: TSLNode): { pre: TSLNode; coverage: TSLNode } {
   let lookupOf = lookups.get(v)
   if (!lookupOf) {
     const made = new WeakMap<object, Op>()
     const make = () =>
-      Fn(([P, n, V]) => {
+      Fn(([P, nGeom, qDir, V]) => {
         const pre = vec3(0).toVar()
         const rest = float(1).toVar()
         Loop({ start: uint(0), end: uint(Math.min(v.allocated, LEVELS_MAX)), type: 'uint', condition: '<', name: 'level' }, ({ level: k }: { level: TSLNode }) => {
           const local = P.div(spacingNode(k)).sub(ofLevel(v.origins, k).xyz)
           const held = local.x.greaterThanEqual(0).and(local.y.greaterThanEqual(0)).and(local.z.greaterThanEqual(0)).and(local.x.lessThan(GRID)).and(local.y.lessThan(GRID)).and(local.z.lessThan(GRID))
           If(v.levels.greaterThan(k).and(held).and(rest.greaterThan(UNCOVERED)), () => {
-            const l = levelAt(v, k, P, n, V)
+            const l = levelAt(v, k, P, nGeom, qDir, V)
             const c = l.coverage.toVar()
             pre.addAssign(l.stored.mul(v.toExposed).mul(c.mul(rest)))
             rest.mulAssign(float(1).sub(c))
@@ -265,9 +289,10 @@ export function probeIrradiance(v: ProbeNodes, at: TSLNode, normal: TSLNode, tow
         name: 'probeIrradiance',
         type: 'vec4',
         inputs: [
-          { name: 'P', type: 'vec3' },
-          { name: 'n', type: 'vec3' },
-          { name: 'V', type: 'vec3' },
+          { name: 'at', type: 'vec3' },
+          { name: 'geomNormal', type: 'vec3' },
+          { name: 'queryDir', type: 'vec3' },
+          { name: 'toward', type: 'vec3' },
         ],
       })
     lookupOf = (builder) => {
@@ -277,6 +302,6 @@ export function probeIrradiance(v: ProbeNodes, at: TSLNode, normal: TSLNode, tow
     }
     lookups.set(v, lookupOf)
   }
-  const r = (tsl.nodeObject(new LookupCall(lookupOf, [at, normal, toward]) as never) as unknown as TSLNode).toVar()
+  const r = (tsl.nodeObject(new LookupCall(lookupOf, [at, geomNormal, queryDir, toward]) as never) as unknown as TSLNode).toVar()
   return { pre: r.xyz, coverage: r.w }
 }

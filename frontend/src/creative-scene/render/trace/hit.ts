@@ -1,4 +1,4 @@
-import type { Scene, Texture } from 'three'
+import { ClampToEdgeWrapping, DataTexture, HalfFloatType, LinearFilter, RGFormat, type Scene, type Texture } from 'three'
 import * as tsl from 'three/tsl'
 import { materialEntry } from '../../materials/catalog.ts'
 import { bendNormal, shaderKit, triplanar, uvMapped, uvNormal, uvSurface, type MapKind, type MappingIn, type Sample } from '../../materials/maps.ts'
@@ -54,8 +54,52 @@ import { clippedFormFactor, ellipseViewFormFactor, ltcEllipse, ltcTables, rectVe
 type Op = (...args: TSLNode[]) => TSLNode
 const T = tsl as unknown as Record<string, Op>
 const { frameId, screenCoordinate } = tsl as unknown as Record<string, TSLNode>
-const { BRDF_GGX, BRDF_Lambert, DFGLUT, F_Schlick, If, LTC_Evaluate, LTC_Uv, Loop, Switch, abs, clamp, cos, cross, dot, float, floor, getDistanceAttenuation, isolate, length, luminance, mat3, mat4, max, min, mix, normalize, pmremTexture, pow, reflect, select, sin, smoothstep, sqrt, sRGBTransferEOTF, texture, uint, vec2, vec3, vec4 } = T
+const { BRDF_GGX, BRDF_Lambert, F_Schlick, If, LTC_Evaluate, LTC_Uv, Loop, Switch, abs, clamp, cos, cross, dot, float, floor, getDistanceAttenuation, isolate, length, luminance, mat3, mat4, max, min, mix, normalize, pmremTexture, pow, reflect, select, sin, smoothstep, sqrt, sRGBTransferEOTF, texture, uint, vec2, vec3, vec4 } = T
 const { Break, bitcast, exp2 } = T
+
+/**
+ * Exact 16×16 RG16F DFG LUT table mirrored from three 0.186.1
+ * `src/nodes/functions/BSDF/DFGLUT.js:15-32` (compare on three upgrades).
+ * Sampled with explicit `.level(0)` in `lightAt` and `bounce` so ray-hit
+ * branches never emit implicit-derivative `textureSample()` inside `if`.
+ */
+export const DFG_LUT_DATA = new Uint16Array([
+  0x30b5, 0x3ad1, 0x314c, 0x3a4d, 0x33d2, 0x391c, 0x35ef, 0x3828, 0x37f3, 0x36a6, 0x38d1, 0x3539, 0x3979, 0x3410, 0x39f8, 0x3252, 0x3a53, 0x30f0, 0x3a94, 0x2fc9, 0x3abf, 0x2e35, 0x3ada, 0x2d05, 0x3ae8, 0x2c1f, 0x3aed, 0x2ae0, 0x3aea, 0x29d1, 0x3ae1, 0x28ff,
+  0x3638, 0x38e4, 0x364a, 0x38ce, 0x3699, 0x385e, 0x374e, 0x372c, 0x3839, 0x35a4, 0x38dc, 0x3462, 0x396e, 0x32c4, 0x39de, 0x3134, 0x3a2b, 0x3003, 0x3a59, 0x2e3a, 0x3a6d, 0x2ce1, 0x3a6e, 0x2bba, 0x3a5f, 0x2a33, 0x3a49, 0x290a, 0x3a2d, 0x2826, 0x3a0a, 0x26e8,
+  0x3894, 0x36d7, 0x3897, 0x36c9, 0x38a3, 0x3675, 0x38bc, 0x35ac, 0x38ee, 0x349c, 0x393e, 0x3332, 0x3997, 0x3186, 0x39e2, 0x3038, 0x3a13, 0x2e75, 0x3a29, 0x2cf5, 0x3a2d, 0x2bac, 0x3a21, 0x29ff, 0x3a04, 0x28bc, 0x39dc, 0x2790, 0x39ad, 0x261a, 0x3978, 0x24fa,
+  0x39ac, 0x34a8, 0x39ac, 0x34a3, 0x39ae, 0x3480, 0x39ae, 0x3423, 0x39b1, 0x330e, 0x39c2, 0x31a9, 0x39e0, 0x3063, 0x39fc, 0x2eb5, 0x3a0c, 0x2d1d, 0x3a14, 0x2bcf, 0x3a07, 0x29ff, 0x39e9, 0x28a3, 0x39be, 0x273c, 0x3989, 0x25b3, 0x394a, 0x2488, 0x3907, 0x2345,
+  0x3a77, 0x3223, 0x3a76, 0x321f, 0x3a73, 0x3204, 0x3a6a, 0x31b3, 0x3a58, 0x3114, 0x3a45, 0x303b, 0x3a34, 0x2eb6, 0x3a26, 0x2d31, 0x3a1e, 0x2bef, 0x3a0b, 0x2a0d, 0x39ec, 0x28a1, 0x39c0, 0x271b, 0x3987, 0x2580, 0x3944, 0x2449, 0x38fa, 0x22bd, 0x38ac, 0x2155,
+  0x3b07, 0x2fca, 0x3b06, 0x2fca, 0x3b00, 0x2fb8, 0x3af4, 0x2f7c, 0x3adb, 0x2eea, 0x3ab4, 0x2e00, 0x3a85, 0x2cec, 0x3a5e, 0x2bc5, 0x3a36, 0x2a00, 0x3a0d, 0x2899, 0x39dc, 0x2707, 0x39a0, 0x2562, 0x395a, 0x2424, 0x390b, 0x2268, 0x38b7, 0x20fd, 0x385f, 0x1fd1,
+  0x3b69, 0x2cb9, 0x3b68, 0x2cbb, 0x3b62, 0x2cbb, 0x3b56, 0x2cae, 0x3b3b, 0x2c78, 0x3b0d, 0x2c0a, 0x3acf, 0x2ae3, 0x3a92, 0x2998, 0x3a54, 0x2867, 0x3a17, 0x26d0, 0x39d3, 0x253c, 0x3989, 0x2402, 0x3935, 0x2226, 0x38dc, 0x20bd, 0x387d, 0x1f54, 0x381d, 0x1db3,
+  0x3ba9, 0x296b, 0x3ba8, 0x296f, 0x3ba3, 0x297b, 0x3b98, 0x2987, 0x3b7f, 0x2976, 0x3b4e, 0x2927, 0x3b0e, 0x2895, 0x3ac2, 0x27b7, 0x3a73, 0x263b, 0x3a23, 0x24e7, 0x39d0, 0x239b, 0x3976, 0x21d9, 0x3917, 0x207e, 0x38b2, 0x1ee7, 0x384b, 0x1d53, 0x37c7, 0x1c1e,
+  0x3bd2, 0x25cb, 0x3bd1, 0x25d3, 0x3bcd, 0x25f0, 0x3bc2, 0x261f, 0x3bad, 0x2645, 0x3b7d, 0x262d, 0x3b3e, 0x25c4, 0x3aec, 0x250f, 0x3a93, 0x243a, 0x3a32, 0x22ce, 0x39d0, 0x215b, 0x3969, 0x202a, 0x38fe, 0x1e6e, 0x388f, 0x1cf1, 0x381f, 0x1b9b, 0x3762, 0x19dd,
+  0x3be9, 0x21ab, 0x3be9, 0x21b7, 0x3be5, 0x21e5, 0x3bdd, 0x2241, 0x3bc9, 0x22a7, 0x3ba0, 0x22ec, 0x3b62, 0x22cd, 0x3b0f, 0x2247, 0x3aae, 0x2175, 0x3a44, 0x2088, 0x39d4, 0x1f49, 0x3960, 0x1dbe, 0x38e9, 0x1c77, 0x3870, 0x1ae8, 0x37f1, 0x1953, 0x3708, 0x181b,
+  0x3bf6, 0x1cea, 0x3bf6, 0x1cfb, 0x3bf3, 0x1d38, 0x3bec, 0x1dbd, 0x3bda, 0x1e7c, 0x3bb7, 0x1f25, 0x3b7d, 0x1f79, 0x3b2c, 0x1f4c, 0x3ac6, 0x1ea6, 0x3a55, 0x1dbb, 0x39da, 0x1cbd, 0x395a, 0x1b9d, 0x38d8, 0x1a00, 0x3855, 0x18ac, 0x37ab, 0x173c, 0x36b7, 0x1598,
+  0x3bfc, 0x1736, 0x3bfc, 0x1759, 0x3bf9, 0x17e7, 0x3bf4, 0x1896, 0x3be4, 0x1997, 0x3bc6, 0x1aa8, 0x3b91, 0x1b84, 0x3b43, 0x1bd2, 0x3ade, 0x1b8a, 0x3a65, 0x1acd, 0x39e2, 0x19d3, 0x3957, 0x18cd, 0x38ca, 0x17b3, 0x383e, 0x1613, 0x376d, 0x14bf, 0x366f, 0x135e,
+  0x3bff, 0x101b, 0x3bff, 0x1039, 0x3bfc, 0x10c8, 0x3bf9, 0x1226, 0x3bea, 0x1428, 0x3bcf, 0x1584, 0x3b9f, 0x16c5, 0x3b54, 0x179a, 0x3af0, 0x17ce, 0x3a76, 0x1771, 0x39ea, 0x16a4, 0x3956, 0x15a7, 0x38bf, 0x14a7, 0x3829, 0x1379, 0x3735, 0x11ea, 0x362d, 0x10a1,
+  0x3c00, 0x061b, 0x3c00, 0x066a, 0x3bfe, 0x081c, 0x3bfa, 0x0a4c, 0x3bed, 0x0d16, 0x3bd5, 0x0fb3, 0x3ba9, 0x114d, 0x3b63, 0x127c, 0x3b01, 0x132f, 0x3a85, 0x1344, 0x39f4, 0x12d2, 0x3957, 0x120d, 0x38b5, 0x1122, 0x3817, 0x103c, 0x3703, 0x0ed3, 0x35f0, 0x0d6d,
+  0x3c00, 0x007a, 0x3c00, 0x0089, 0x3bfe, 0x011d, 0x3bfb, 0x027c, 0x3bf0, 0x04fa, 0x3bda, 0x0881, 0x3bb1, 0x0acd, 0x3b6f, 0x0c97, 0x3b10, 0x0d7b, 0x3a93, 0x0df1, 0x39fe, 0x0def, 0x3959, 0x0d8a, 0x38af, 0x0ce9, 0x3808, 0x0c31, 0x36d5, 0x0af0, 0x35b9, 0x09a3,
+  0x3c00, 0x0000, 0x3c00, 0x0001, 0x3bff, 0x0015, 0x3bfb, 0x0059, 0x3bf2, 0x00fd, 0x3bdd, 0x01df, 0x3bb7, 0x031c, 0x3b79, 0x047c, 0x3b1d, 0x05d4, 0x3aa0, 0x06d5, 0x3a08, 0x075a, 0x395d, 0x075e, 0x38aa, 0x06f7, 0x37f4, 0x0648, 0x36ac, 0x0576, 0x3586, 0x049f,
+])
+
+let dfgLutTex: DataTexture | null = null
+
+function dfgLutTexture(): DataTexture {
+  if (dfgLutTex === null) {
+    dfgLutTex = new DataTexture(DFG_LUT_DATA, 16, 16, RGFormat, HalfFloatType)
+    dfgLutTex.name = 'DFG_LUT'
+    dfgLutTex.minFilter = LinearFilter
+    dfgLutTex.magFilter = LinearFilter
+    dfgLutTex.wrapS = ClampToEdgeWrapping
+    dfgLutTex.wrapT = ClampToEdgeWrapping
+    dfgLutTex.generateMipmaps = false
+    dfgLutTex.needsUpdate = true
+  }
+  return dfgLutTex
+}
+
+/** Explicit-LOD DFG LUT sample safe inside non-uniform fragment/compute hit branches. */
+const dfgLutAt = (roughness: TSLNode, dotNV: TSLNode): TSLNode => texture(dfgLutTexture() as unknown as TSLNode, vec2(roughness, dotNV)).level(0).rg
 
 /** How many more times a ray goes on past clip's cut faces (C5c1 design「透明裁切」). */
 export const CUT_RETRIES = 4
@@ -112,21 +156,23 @@ export type HitShading = {
    * the probes, exposed (the bounces); seed is the ray's own, for which light
    * casts its shadow.
    */
-  radiance(origin: TSLNode, dir: TSLNode, seed: TSLNode, indirect: (P: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): TSLNode
+  radiance(origin: TSLNode, dir: TSLNode, seed: TSLNode, indirect: (P: TSLNode, nGeom: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): TSLNode
   /**
    * radiance's hit and where a path goes on from it (checks.ts's per-pixel
-   * reference): L and t as radiance gives them; on a front face, the point,
-   * the point a ray leaves from (lifted), the normal towards the ray and the
-   * diffuse albedo kd · c (front 1); a miss or a back face, front 0.
+   * reference): L and t as radiance gives them; on a front face (or a
+   * DoubleSide back face shaded along the incoming ray), the point, the point
+   * a ray leaves from (lifted), the geometric face normal (nGeom), the shading
+   * normal (n), the diffuse albedo kd · c, ORM ao, and front 1; a miss or a
+   * FrontSide back face, front 0.
    */
-  bounce(origin: TSLNode, dir: TSLNode, seed: TSLNode, indirect: (P: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): Bounce
+  bounce(origin: TSLNode, dir: TSLNode, seed: TSLNode, indirect: (P: TSLNode, nGeom: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): Bounce
   /** The environment's irradiance at a normal, exposed, turned as the scene's materials turn it: what the probes fall back to. */
   environmentIrradiance(n: TSLNode): TSLNode
   /** Before each frame: the environment as the scene lights with it now (a new sky is a new texture, not a new shader). */
   update(): void
 }
 
-export type Bounce = { L: TSLNode; t: TSLNode; P: TSLNode; lifted: TSLNode; n: TSLNode; albedo: TSLNode; front: TSLNode }
+export type Bounce = { L: TSLNode; t: TSLNode; P: TSLNode; lifted: TSLNode; nGeom: TSLNode; n: TSLNode; albedo: TSLNode; ao: TSLNode; front: TSLNode }
 
 /** What radiance gives as the distance of a ray that hits nothing: past any probe's depth range. */
 export const MISS = 1e4
@@ -502,15 +548,16 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
    * lifted, P off its face; toward a sized light, one a pixel and frame to a
    * random point of it, which the real-time GI's temporal accumulation averages.
    */
-  function lightAt(P: TSLNode, n: TSLNode, v: TSLNode, s: Surface, shadows: boolean, indirect: boolean, lifted: TSLNode): TSLNode {
+  function lightAt(P: TSLNode, n: TSLNode, nGeom: TSLNode, vIn: TSLNode, s: Surface, shadows: boolean, indirect: boolean, lifted: TSLNode): TSLNode {
+    const v = vIn.toVar()
     const specularColor = vec3(0.04)
     const specularF90 = float(1)
     const diffuseContribution = s.albedo.mul(float(1).sub(s.metal)).toVar()
     const specularColorBlended = mix(specularColor, s.albedo, s.metal).toVar()
     // getRoughness without its geometry term (screen derivatives of the normal: none at a hit).
     const roughness = min(max(s.rough, 0.0525), 1).toVar()
-    const dotNV = clamp(dot(n, v), 0, 1)
-    const dfg = DFGLUT({ roughness, dotNV } as never).toVar()
+    const dotNV = clamp(dot(n, v), 0, 1).toVar()
+    const dfg = dfgLutAt(roughness, dotNV).toVar()
     const Ess = dfg.x.add(dfg.y).toVar()
     const msComp = specularColorBlended.mul(Ess.reciprocal().sub(1)).add(1).toVar()
     const multiscatter = (f0: TSLNode) => {
@@ -595,8 +642,8 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
     const irradiance = (environment ? environmentAt(n, float(1)) : vec3(0)).toVar()
     const radiance = (environment ? environmentAt(r, roughness) : vec3(0)).toVar()
     if (world) {
-      const diffuse = probeIrradiance(world.probes, P, n, v)
-      const along = probeIrradiance(world.probes, P, r, v)
+      const diffuse = probeIrradiance(world.probes, P, nGeom, n, v)
+      const along = probeIrradiance(world.probes, P, nGeom, r, v)
       irradiance.assign(irradiance.mul(float(1).sub(diffuse.coverage)).add(diffuse.pre.div(Math.PI)))
       radiance.assign(radiance.mul(float(1).sub(along.coverage)).add(along.pre.div(Math.PI)))
     }
@@ -630,8 +677,10 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
     const n = select(dot(normalWorld, dir).greaterThan(0), normalWorld.negate(), normalWorld).toVar()
     // Off the face itself on the ray's side, not along the smooth normal, by a margin that grows with the float
     // error of P (its coordinates, the distance it was found at): a shadow ray does not find its own face.
+    // Stored as a var before any downstream branches (directAt/lightAt) so TSL never hoists it inside a branch.
     const face = normalize(hit.get('normal')).toVar()
-    const lifted = P.add(select(dot(face, dir).greaterThan(0), face.negate(), face).mul(max(1e-3, t.add(length(P)).mul(1e-5))))
+    const nGeom = select(dot(face, dir).greaterThan(0), face.negate(), face).toVar()
+    const lifted = P.add(nGeom.mul(max(1e-3, t.add(length(P)).mul(1e-5)))).toVar()
     // The columns' lengths (a column read as M[i] loses its swizzle in r186's WGSL: the axes transformed instead).
     const scale = vec3(length(M.mul(vec4(1, 0, 0, 0)).xyz), length(M.mul(vec4(0, 1, 0, 0)).xyz), length(M.mul(vec4(0, 0, 1, 0)).xyz)).toVar()
     const toPattern = (x: TSLNode, w: number) => inv.mul(vec4(x, w)).xyz.mul(scale)
@@ -676,10 +725,12 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
         n.assign(select(dot(normalWorld, dir).greaterThan(0), t.normal.negate(), t.normal))
       })
     }
-    return { P, n, s, lifted, mi }
+    return { P, n, nGeom, s, lifted, mi }
   }
 
-  function shade(origin: TSLNode, dir: TSLNode, coneWidth: TSLNode, coneSpread: TSLNode, mode: ShadeMode = gpuTestHooks.traceShade ?? 'lit', neighbours?: { dx: TSLNode; dy: TSLNode }) {
+  function shade(originIn: TSLNode, dirIn: TSLNode, coneWidth: TSLNode, coneSpread: TSLNode, mode: ShadeMode = gpuTestHooks.traceShade ?? 'lit', neighbours?: { dx: TSLNode; dy: TSLNode }) {
+    const origin = originIn.toVar()
+    const dir = dirIn.toVar()
     const color = vec3(0).toVar()
     const dist = float(-1).toVar()
     const hit = traceFirst(layer, origin, dir).toVar() as Hit
@@ -693,14 +744,14 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
     })
     If(found, () => {
       const t = travelled.add(hit.get('dist')).toVar()
-      const { P, n, s, lifted, mi } = surfaceHit(origin, dir, hit, t, coneWidth, coneSpread, neighbours)
+      const { P, n, nGeom, s, lifted, mi } = surfaceHit(origin, dir, hit, t, coneWidth, coneSpread, neighbours)
       if (mode === 'albedo') color.assign(s.albedo)
       else if (mode === 'outputs') color.assign(vec3(s.rough, s.metal, tsl.luminance(s.emission as never) as TSLNode))
       else if (mode === 'id') color.assign(vec3(float(mi), 0, 0))
       else if (mode === 'object') color.assign(T.fract(T.sin(float(hit.get('objectIndex')).mul(vec3(12.9898, 78.233, 37.719))).mul(43758.5453)))
       else if (mode === 'distance') color.assign(vec3(t.div(30)))
       else if (mode === 'exhausted') color.assign(vec3(exhausted))
-      else color.assign(lightAt(P, n, dir.negate(), s, mode === 'lit' || mode === 'direct', mode === 'lit' || mode === 'unshadowed', lifted))
+      else color.assign(lightAt(P, n, nGeom, dir.negate(), s, mode === 'lit' || mode === 'direct', mode === 'lit' || mode === 'unshadowed', lifted))
       dist.assign(t)
     })
     return { color, dist }
@@ -714,7 +765,9 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
    * Unbiased; one shadow ray a hit however many lights; the probes' 64 rays
    * and their history average the noise (S2 design「探针光线」, D6).
    */
-  function directAt(P: TSLNode, n: TSLNode, lifted: TSLNode, seed: TSLNode): TSLNode {
+  function directAt(P: TSLNode, n: TSLNode, liftedIn: TSLNode, seedIn: TSLNode): TSLNode {
+    const lifted = liftedIn.toVar()
+    const seed = seedIn.toVar()
     const e = vec3(0).toVar()
     const total = float(0).toVar()
     const picked = vec3(0).toVar()
@@ -760,22 +813,37 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
     return e
   }
 
-  function bounce(origin: TSLNode, dir: TSLNode, seed: TSLNode, indirect: (P: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): Bounce {
-    const out = { L: environmentAt(dir, float(0.5)).toVar(), t: float(MISS).toVar(), P: vec3(0).toVar(), lifted: vec3(0).toVar(), n: vec3(0, 1, 0).toVar(), albedo: vec3(0).toVar(), front: float(0).toVar() }
+  function bounce(originIn: TSLNode, dirIn: TSLNode, seedIn: TSLNode, indirect: (P: TSLNode, nGeom: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): Bounce {
+    const origin = originIn.toVar()
+    const dir = dirIn.toVar()
+    const seed = seedIn.toVar()
+    const out = {
+      L: environmentAt(dir, float(0.5)).toVar(),
+      t: float(MISS).toVar(),
+      P: vec3(0).toVar(),
+      lifted: vec3(0).toVar(),
+      nGeom: vec3(0, 1, 0).toVar(),
+      n: vec3(0, 1, 0).toVar(),
+      albedo: vec3(0).toVar(),
+      ao: float(1).toVar(),
+      front: float(0).toVar(),
+    }
     const hit = traceFirst(layer, origin, dir).toVar() as Hit
     const travelled = float(0).toVar()
     pastCuts(hit, travelled, origin, dir, null)
     If(hit.get('didHit'), () => {
       const t = travelled.add(hit.get('dist')).toVar()
-      If(hit.get('side').lessThan(0), () => {
+      const isBack = hit.get('side').lessThan(0).toVar()
+      If(backFace(hit), () => {
         out.L.assign(vec3(0))
         out.t.assign(t.negate())
+        out.front.assign(0)
       }).Else(() => {
         // The cone a probe's ray covers, from a point.
-        const { P, n, s, lifted } = surfaceHit(origin, dir, hit, t, float(0), float(PROBE_SPREAD))
+        const { P, n, nGeom, s, lifted } = surfaceHit(origin, dir, hit, t, float(0), float(PROBE_SPREAD))
         // c as the composite's (giSplit.ts diffuseShare): what the specular lobe leaves the diffuse layer, a hit's
         // dielectric specular as lightAt's.
-        const dfg = DFGLUT({ roughness: min(max(s.rough, 0.0525), 1), dotNV: clamp(dot(n, dir.negate()), 0, 1) } as never).toVar()
+        const dfg = dfgLutAt(min(max(s.rough, 0.0525), 1), clamp(dot(n, dir.negate()), 0, 1)).toVar()
         const Ess = dfg.x.add(dfg.y)
         const FssEss = float(0.04).mul(dfg.x).add(dfg.y)
         const Favg = float(0.04).add(float(0.96).mul(0.047619))
@@ -785,20 +853,23 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
         // probes, and a ball before it, lit by its probes there, black in the mirror where it sees the sky.
         const albedo = kd.mul(c).add(s.albedo.mul(s.metal)).toVar()
         // The ORM's occlusion on the indirect light alone (C5c1).
-        const E = directAt(P, n, lifted, seed).add(indirect(P, n).add(header(1).xyz.mul(fill)).mul(s.ao))
+        const E = directAt(P, n, lifted, seed).add(indirect(P, nGeom, n).add(header(1).xyz.mul(fill)).mul(s.ao))
         out.L.assign(albedo.mul(E).div(Math.PI).add(s.emission))
-        out.t.assign(t)
+        // Preserve geometric winding sign on DoubleSide backfaces so updateKernel detects closed DoubleSide solids.
+        out.t.assign(select(isBack, t.negate(), t))
         out.P.assign(P)
         out.lifted.assign(lifted)
+        out.nGeom.assign(nGeom)
         out.n.assign(n)
         out.albedo.assign(albedo)
+        out.ao.assign(s.ao)
         out.front.assign(1)
       })
     })
     return out
   }
 
-  function radiance(origin: TSLNode, dir: TSLNode, seed: TSLNode, indirect: (P: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): TSLNode {
+  function radiance(origin: TSLNode, dir: TSLNode, seed: TSLNode, indirect: (P: TSLNode, nGeom: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): TSLNode {
     const b = bounce(origin, dir, seed, indirect, fill)
     return vec4(b.L, b.t)
   }
