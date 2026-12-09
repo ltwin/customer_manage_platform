@@ -1,6 +1,6 @@
 {
   "uid": "674e3b65-af34-487e-b65f-a89687411542",
-  "revision": 5,
+  "revision": 7,
   "id": "image-document-shell",
   "kind": "feature",
   "assurance": "governed",
@@ -39,7 +39,7 @@
   },
   "state": "in-progress",
   "createdAt": "2026-12-08T09:42:11.513Z",
-  "updatedAt": "2026-12-08T12:17:53.333Z",
+  "updatedAt": "2026-12-09T17:48:08.035Z",
   "risk": {
     "factors": [
       "data-migration",
@@ -86,8 +86,72 @@
       ".lti/snapshots/d2b29041f5313a67f54c8d5674a9a69eab89725c6d3a55b986056edef0c9cbc5.json"
     ]
   },
-  "verify": [],
-  "checkRuns": [],
+  "verify": [
+    {
+      "by": "lti-architect",
+      "at": "2026-12-09T17:48:07.934Z",
+      "assessment": {
+        "method": "checks"
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "Recorded by lti-architect on clean tree; verified CANDIDATE_SHA=15b5827c559dda86170df5c786197ce89e675b86 (round 4, Owner-approved Option 1; MERGE_DEVELOP_SHA=4bbf3d3b38e2024666e118a72d8ec1f245aac63f); reviewer=4d39869c-afdd-40c3-a016-078068b36803 comment=01a25be7-3236-7140-80ec-9475f92e1f07 lane=combined zero Blocker, 1 Suggestion, latest 4/4 configured checks green (frontend 1536/1536); Safari real-device & PG17 make check-merge deferred to Gate #2 per Owner ruling",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "55fba7cd7fe079260ef54b36e90e23350129e1fba420eda75eb4e5c69929872e"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-09T17:46:15.806Z",
+      "commit": "15b5827c559dda86170df5c786197ce89e675b86",
+      "codeDigest": "bd3821911d26c9b2eceef9730f9b0fdce115499b524c111d176498aa6c765d07",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-09T17:46:32.530Z",
+      "commit": "15b5827c559dda86170df5c786197ce89e675b86",
+      "codeDigest": "bd3821911d26c9b2eceef9730f9b0fdce115499b524c111d176498aa6c765d07",
+      "tail": "…(truncated)\ns): Variable 'title' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:118:7]\n 117 | })\n 118 | const title = (id) => node(id).locator('.cc-node-header h3').textContent()\n     :       ^^|^^\n     :         `-- 'title' is declared here\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:120:7]\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n 120 | const waitNew = async (before, n = 1) => {\n     :       ^^^|^^^\n     :          `-- 'waitNew' is declared here\n 121 |   for (let i = 0; i < 60; i++) {\n     `----\n  help: Consider removing this declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n   ,-[src/creative-scene/components/DarkroomSelect.tsx:2:10]\n 1 | export { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'\n 2 | export { hasOpenDarkroomSelect } from '../../creative-canvas/components/darkroomSelectState.ts'\n   :          ^^^^^^^^^^^^^^^^^^^^^\n   `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14692:7]\n 14691 | const wall = gid('wall')\n 14692 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14693 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 52ms on 816 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-09T17:46:46.678Z",
+      "commit": "15b5827c559dda86170df5c786197ce89e675b86",
+      "codeDigest": "bd3821911d26c9b2eceef9730f9b0fdce115499b524c111d176498aa6c765d07",
+      "tail": "…(truncated)\nays bounded (0.44325ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.374458ms)\n(node:91696) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (12.054041ms)\n✔ reconnects resume from the caller cursor (1047.759833ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2209.145541ms)\n(node:91697) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (13.261583ms)\n✔ working windows count as active; idle hours around them collapse (5.961292ms)\n✔ overnight slots keep their hours active before the working window (5.394417ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.914291ms)\n✔ filtered-out slot types do not count as active (3.59525ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.273292ms)\n✔ idle runs shorter than two hours do not collapse (4.200458ms)\n✔ segments cover the timeline and honour expanded keys (0.213125ms)\n✔ weekCollapseBandKey is stable across weeks (0.071167ms)\n✔ scale maps minutes through collapsed bands (0.262792ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.064291ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.660917ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.799625ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.038375ms)\n✔ cross-month week headings disclose the month of each date (0.049292ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.386125ms)\nℹ tests 1536\nℹ suites 0\nℹ pass 1536\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 13575.893542"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-09T17:46:49.624Z",
+      "commit": "15b5827c559dda86170df5c786197ce89e675b86",
+      "codeDigest": "bd3821911d26c9b2eceef9730f9b0fdce115499b524c111d176498aa6c765d07",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [194.2ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    }
+  ],
   "type": "feature",
-  "stage": "develop"
+  "stage": "verify"
 }
