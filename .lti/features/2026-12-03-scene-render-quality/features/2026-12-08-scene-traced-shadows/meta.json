@@ -1,6 +1,6 @@
 {
   "uid": "6c7e026d-167b-4eda-8ad9-b4c6f55ce158",
-  "revision": 10,
+  "revision": 11,
   "id": "scene-traced-shadows",
   "kind": "feature",
   "assurance": "governed",
@@ -20,7 +20,57 @@
   },
   "state": "closed",
   "createdAt": "2026-12-08T12:14:30.693Z",
-  "updatedAt": "2026-12-09T10:27:26.620Z",
+  "updatedAt": "2026-12-09T10:40:20.747Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-09T10:40:20.624Z",
+    "summary": "Q4 feature/scene-traced-shadows 已按 --no-ff 合入 develop，主检出完整 make check-merge（含全量后端容器测试、1515 前端单测、lint、build、generate-check）全绿，gemini-4-carbon-high 独立审查 PASS 且全部 1 P1 + 2 P2 已修复复验，Living Spec 已更新。",
+    "method": "checks",
+    "sourceCommit": "e18b72c7c266e4d815f22df47499f608e8e5bf57",
+    "targetCommit": "571f53df6c9d94e400589e1742d86754daf270b6",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "a7c823c3169834012bf777f3c95ca74037b6707a2ff880222045160a7b22df46"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-09T10:39:52.458Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-09T10:40:02.716Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "…(truncated)\n118:7]\n 117 | })\n 118 | const title = (id) => node(id).locator('.cc-node-header h3').textContent()\n     :       ^^|^^\n     :         `-- 'title' is declared here\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:120:7]\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n 120 | const waitNew = async (before, n = 1) => {\n     :       ^^^|^^^\n     :          `-- 'waitNew' is declared here\n 121 |   for (let i = 0; i < 60; i++) {\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used.\n   ,-[scripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45]\n 7 | import { chromium } from 'playwright'\n 8 | import { applyOps, applyPatch, contentKeys, contentUnit, placementKeys, sceneUnitChannels, unitChannels } from '../src/creative-scene/state/apply.ts'\n   :                                             ^^^^^|^^^^^\n   :                                                  `-- 'contentUnit' is imported here\n 9 | import { changedUnits } from '../src/creative-scene/state/intents.ts'\n   `----\n  help: Consider removing this import.\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14700:7]\n 14699 | const wall = gid('wall')\n 14700 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14701 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 80ms on 782 files with 103 rules using 12 threads."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-09T10:40:16.092Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "…(truncated)\n stays bounded (0.759125ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.423292ms)\n(node:52466) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (14.937917ms)\n✔ reconnects resume from the caller cursor (1176.388125ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2282.4435ms)\n(node:52467) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (12.738125ms)\n✔ working windows count as active; idle hours around them collapse (6.443416ms)\n✔ overnight slots keep their hours active before the working window (5.481ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.351583ms)\n✔ filtered-out slot types do not count as active (5.367375ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.090334ms)\n✔ idle runs shorter than two hours do not collapse (3.856333ms)\n✔ segments cover the timeline and honour expanded keys (0.160708ms)\n✔ weekCollapseBandKey is stable across weeks (0.066208ms)\n✔ scale maps minutes through collapsed bands (0.178333ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.052166ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.575875ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.717375ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.036458ms)\n✔ cross-month week headings disclose the month of each date (0.045625ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.370833ms)\nℹ tests 1515\nℹ suites 0\nℹ pass 1515\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 12855.020459"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-09T10:40:18.054Z",
+        "commit": "571f53df6c9d94e400589e1742d86754daf270b6",
+        "codeDigest": "c2f527ef73ef94190345d453c39a2e7e458605281f381d3a4bf5f488fec6354b",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [172ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "perf-sensitive",
