@@ -21,10 +21,10 @@ export const hasSkeleton = (o: SceneObject, model: SceneModel | undefined) =>
 /**
  * The modes the active object has, in wheel order (design table): object
  * mode always; edit mode on a primitive or a model without a skeleton;
- * pose mode on a model with one. A locked object has object mode only.
+ * pose mode on a model with one. A locked object (self or ancestor) has object mode only.
  */
-export function modesFor(o: SceneObject | undefined, model: SceneModel | undefined): Mode[] {
-  if (!o || o.locked) return ['object']
+export function modesFor(o: SceneObject | undefined, model: SceneModel | undefined, locked = o?.locked ?? false): Mode[] {
+  if (!o || locked) return ['object']
   if (o.kind === 'primitive') return ['object', 'edit']
   if (o.kind === 'model_instance') return hasSkeleton(o, model) ? ['object', 'pose'] : ['object', 'edit']
   return ['object']

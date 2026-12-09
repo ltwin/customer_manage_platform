@@ -2132,6 +2132,45 @@ func (e CreativeModelImportedGeneratorMount) Valid() bool {
 	}
 }
 
+// Defines values for CreativeModelMergedGeneratorLanguage.
+const (
+	Merged CreativeModelMergedGeneratorLanguage = "merged"
+)
+
+// Valid indicates whether the value is a known member of the CreativeModelMergedGeneratorLanguage enum.
+func (e CreativeModelMergedGeneratorLanguage) Valid() bool {
+	switch e {
+	case Merged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeModelMergedGeneratorMount.
+const (
+	Ceiling CreativeModelMergedGeneratorMount = "ceiling"
+	Floor   CreativeModelMergedGeneratorMount = "floor"
+	Free    CreativeModelMergedGeneratorMount = "free"
+	Wall    CreativeModelMergedGeneratorMount = "wall"
+)
+
+// Valid indicates whether the value is a known member of the CreativeModelMergedGeneratorMount enum.
+func (e CreativeModelMergedGeneratorMount) Valid() bool {
+	switch e {
+	case Ceiling:
+		return true
+	case Floor:
+		return true
+	case Free:
+		return true
+	case Wall:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeModelParamSpecType.
 const (
 	CreativeModelParamSpecTypeBoolean CreativeModelParamSpecType = "boolean"
@@ -7343,7 +7382,7 @@ type CreativeModelFaces struct {
 	Meshes []CreativeModelFaceMesh `json:"meshes"`
 }
 
-// CreativeModelGenerator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。
+// CreativeModelGenerator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）； merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。
 type CreativeModelGenerator struct {
 	union json.RawMessage
 }
@@ -7421,6 +7460,24 @@ type CreativeModelManifest struct {
 	Uv *bool `json:"uv,omitempty"`
 }
 
+// CreativeModelMerge 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+type CreativeModelMerge struct {
+	// SourceCount 本次合并参与的源几何物件数量。
+	SourceCount int `json:"source_count"`
+}
+
+// CreativeModelMergedGenerator 场景内由多物件合烘的静态模型：没有代码和参数，只由 commit_model 写入。
+type CreativeModelMergedGenerator struct {
+	Language CreativeModelMergedGeneratorLanguage `json:"language"`
+	Mount    CreativeModelMergedGeneratorMount    `json:"mount"`
+}
+
+// CreativeModelMergedGeneratorLanguage defines model for CreativeModelMergedGenerator.Language.
+type CreativeModelMergedGeneratorLanguage string
+
+// CreativeModelMergedGeneratorMount defines model for CreativeModelMergedGenerator.Mount.
+type CreativeModelMergedGeneratorMount string
+
 // CreativeModelParamSpec 几何模块的一个参数定义。number / integer 必须有 min 与 max；enum 必须有 options。
 type CreativeModelParamSpec struct {
 	// Default 按 type 的取值
@@ -7437,7 +7494,7 @@ type CreativeModelParamSpec struct {
 // CreativeModelParamSpecType defines model for CreativeModelParamSpec.Type.
 type CreativeModelParamSpecType string
 
-// CreativeModelPayload model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。
+// CreativeModelPayload model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 合并的模型（generator.language = merged）没有代码与参数，可选带 merge 来源件数，只由 commit_model 写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。
 type CreativeModelPayload struct {
 	Model struct {
 		// Faces 面级材质分配（data: 模型内容「面级材质分配」）：把网格的部分三角形分到别的槽位。GLB 不改写，渲染端加载时按身份和拓扑指纹套用； 服务端只校验外形与上限（区间合计 ≤ 8192，序列化后 ≤ 128 KiB，有效槽位合计 ≤ 32）。
@@ -7453,7 +7510,10 @@ type CreativeModelPayload struct {
 
 		// Materials 缺省等同于空对象。
 		Materials *CreativeSceneMaterialSlots `json:"materials,omitempty"`
-		NameHint  *string                     `json:"name_hint,omitempty"`
+
+		// Merge 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+		Merge    *CreativeModelMerge `json:"merge,omitempty"`
+		NameHint *string             `json:"name_hint,omitempty"`
 
 		// Rig 骨骼的标准人形映射与节点约束（data: 模型内容「骨架与人形映射」、patterns: 标准人形骨骼），只在 manifest 有 skeleton 时允许。 humanoid 缺省表示非人形骨架。
 		Rig *CreativeModelRig `json:"rig,omitempty"`
@@ -7478,7 +7538,7 @@ type CreativeModelPreviewPayload struct {
 		Faces  *CreativeModelFaces                    `json:"faces,omitempty"`
 		Format CreativeModelPreviewPayloadModelFormat `json:"format"`
 
-		// Generator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。
+		// Generator 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）； merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。
 		Generator CreativeModelGenerator `json:"generator"`
 
 		// Import 导入的模型的来源与授权说明；服务端不核实，只保存和显示。导入时间取内容修订的 created_at。
@@ -7489,7 +7549,10 @@ type CreativeModelPreviewPayload struct {
 
 		// Materials 缺省等同于空对象。
 		Materials *CreativeSceneMaterialSlots `json:"materials,omitempty"`
-		NameHint  *string                     `json:"name_hint,omitempty"`
+
+		// Merge 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+		Merge    *CreativeModelMerge `json:"merge,omitempty"`
+		NameHint *string             `json:"name_hint,omitempty"`
 
 		// Rig 骨骼的标准人形映射与节点约束（data: 模型内容「骨架与人形映射」、patterns: 标准人形骨骼），只在 manifest 有 skeleton 时允许。 humanoid 缺省表示非人形骨架。
 		Rig *CreativeModelRig `json:"rig,omitempty"`
@@ -8498,7 +8561,10 @@ type CreativeSceneModel struct {
 	// Import 导入的模型的来源与授权说明；代码模型没有这个字段。
 	Import   *CreativeModelImport                     `json:"import,omitempty"`
 	Manifest nullable.Nullable[CreativeModelManifest] `json:"manifest"`
-	NameHint nullable.Nullable[string]                `json:"name_hint"`
+
+	// Merge 合并模型的来源展示信息；仅 language = merged 的模型可选携带。
+	Merge    *CreativeModelMerge       `json:"merge,omitempty"`
+	NameHint nullable.Nullable[string] `json:"name_hint"`
 
 	// Rig 带骨骼的模型的人形映射与节点约束；没有骨架或没有 rig 时省略。
 	Rig *CreativeModelRig `json:"rig,omitempty"`
@@ -8566,7 +8632,7 @@ type CreativeSceneObject struct {
 	// Order 同一父对象下的兄弟顺序，兄弟之间不重复。
 	Order int `json:"order"`
 
-	// ParentId null 为根；父对象必须是 group，不能成环。
+	// ParentId null 为根；可指向同一场景中任意类型的另一对象，不能成环。
 	ParentId nullable.Nullable[string] `json:"parent_id"`
 
 	// Pose 基础姿态（scene-pose-system 子项 4），只在 kind=model_instance 且模型带骨架时允许。键为标准人形骨骼名（模型须有人形映射）或 node:<节点下标>（须是模型骨架摘要里的关节）；值为这根骨骼相对静止姿势的变化。有骨骼通道的骨骼按通道求值，其余取这里的值，所有分镜共用。 存储时四元数归一化、取 w ≥ 0 并保留 6 位小数，位移保留 5 位小数，等于静止姿势的项去掉，空对象去掉。
@@ -13500,6 +13566,32 @@ func (t *CreativeModelGenerator) MergeCreativeModelImportedGenerator(v CreativeM
 	return err
 }
 
+// AsCreativeModelMergedGenerator returns the union data inside the CreativeModelGenerator as a CreativeModelMergedGenerator
+func (t CreativeModelGenerator) AsCreativeModelMergedGenerator() (CreativeModelMergedGenerator, error) {
+	var body CreativeModelMergedGenerator
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeModelMergedGenerator overwrites any union data inside the CreativeModelGenerator as the provided CreativeModelMergedGenerator
+func (t *CreativeModelGenerator) FromCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeModelMergedGenerator performs a merge with any union data inside the CreativeModelGenerator, using the provided CreativeModelMergedGenerator
+func (t *CreativeModelGenerator) MergeCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t CreativeModelGenerator) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -13552,6 +13644,32 @@ func (t *CreativeModelPayload_Model_Generator) FromCreativeModelImportedGenerato
 
 // MergeCreativeModelImportedGenerator performs a merge with any union data inside the CreativeModelPayload_Model_Generator, using the provided CreativeModelImportedGenerator
 func (t *CreativeModelPayload_Model_Generator) MergeCreativeModelImportedGenerator(v CreativeModelImportedGenerator) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeModelMergedGenerator returns the union data inside the CreativeModelPayload_Model_Generator as a CreativeModelMergedGenerator
+func (t CreativeModelPayload_Model_Generator) AsCreativeModelMergedGenerator() (CreativeModelMergedGenerator, error) {
+	var body CreativeModelMergedGenerator
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeModelMergedGenerator overwrites any union data inside the CreativeModelPayload_Model_Generator as the provided CreativeModelMergedGenerator
+func (t *CreativeModelPayload_Model_Generator) FromCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeModelMergedGenerator performs a merge with any union data inside the CreativeModelPayload_Model_Generator, using the provided CreativeModelMergedGenerator
+func (t *CreativeModelPayload_Model_Generator) MergeCreativeModelMergedGenerator(v CreativeModelMergedGenerator) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

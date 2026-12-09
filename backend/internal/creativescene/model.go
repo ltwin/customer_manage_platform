@@ -1476,7 +1476,7 @@ func focusTargets(o *Object) []string {
 	return targets
 }
 
-// validateTree is S2 and S3: parents are groups, no cycles, and siblings
+// validateTree is S2 and S3: parents exist, no cycles, and siblings
 // never share an order.
 func validateTree(objects []Object, byID map[string]*Object) error {
 	type sibling struct {
@@ -1491,9 +1491,6 @@ func validateTree(objects []Object, byID map[string]*Object) error {
 			p, ok := byID[*o.ParentID]
 			if !ok {
 				return invalid("物件 %s 的父物件 %s 不存在", o.ID, *o.ParentID)
-			}
-			if p.Kind != KindGroup {
-				return invalid("物件 %s 的父物件 %s 不是分组", o.ID, p.ID)
 			}
 			parent = p.ID
 		}

@@ -106,13 +106,13 @@ export const isObjectTab = (tab: PropertiesTab): tab is ObjectTab => !isSceneTab
 export type BottomTab = 'timeline' | 'assets' | 'poses'
 export type TabAvailability = Record<ObjectTab, { enabled: boolean; reason?: string }>
 
-export function tabAvailability(active: SceneObject | undefined, model: SceneModel | undefined, faceEdit?: FaceEdit | null): TabAvailability {
+export function tabAvailability(active: SceneObject | undefined, model: SceneModel | undefined, faceEdit?: FaceEdit | null, locked = active?.locked ?? false): TabAvailability {
   const selectionHint = '选中物件后在这里调整'
   const availability = (enabled: boolean, reason: string) => enabled ? { enabled } : { enabled, reason }
   return {
     object: availability(!!active, selectionHint),
     data: availability(!!active && active.kind !== 'group', active ? '空组不包含物件数据' : selectionHint),
-    pose: availability(!!active && modesFor(active, model).includes('pose'), '选中带骨骼的角色可查看或编辑姿态'),
+    pose: availability(!!active && modesFor(active, model, locked).includes('pose'), '选中带骨骼的角色可查看或编辑姿态'),
     material: availability(
       !!faceEdit || (!!active && (active.kind === 'primitive' || active.kind === 'model_instance')),
       active ? '此物件类型不包含材质槽' : selectionHint,
@@ -1098,11 +1098,12 @@ export function tabAfterSelection(
   active?: SceneObject,
   model?: SceneModel,
   faceEdit?: FaceEdit | null,
+  locked = active?.locked ?? false,
 ): PropertiesTab {
   if (!had && has) return 'object'
   if (had && isObjectTab(ui.propertiesTab)) {
     if (!has) return ui.sceneTab
-    if (active && !tabAvailability(active, model, faceEdit)[ui.propertiesTab].enabled) return 'object'
+    if (active && !tabAvailability(active, model, faceEdit, locked)[ui.propertiesTab].enabled) return 'object'
   }
   return ui.propertiesTab
 }

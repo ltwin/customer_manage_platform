@@ -1,6 +1,6 @@
 import type { components } from '../../api/schema'
 import { materialEntry } from '../../creative-scene/materials/catalog.ts'
-import { codeGenerator, importSource, isImported } from '../../creative-scene/models/generator.ts'
+import { codeGenerator, importSource, isImported, isMerged } from '../../creative-scene/models/generator.ts'
 import type { Content } from '../editor/api.ts'
 
 // 模型与材质资产的信息格式化：检查器、查看浮窗共用。不依赖 three（材质目录只是 JSON），资产库页照常不加载 3D 引擎。
@@ -30,6 +30,8 @@ export type ModelInfo = {
   params: { key: string; label: string; value: string }[]
   /** 导入的模型的来源（原文件名、授权说明、来源页面）；代码模型没有。 */
   source?: ReturnType<typeof importSource>
+  /** 合并模型的来源件数；仅 language = merged 有。 */
+  merged?: { sourceCount?: number }
 }
 
 /** 模型的清单（包围盒、槽位），3D 预览按它取景、配材质。 */
@@ -56,7 +58,7 @@ export function modelFaces(content: Content | undefined): Faces | null {
 /** 完整形态的模型才有信息；暂存形态和其他类型返回 null。 */
 export function modelInfo(content: Content | undefined): ModelInfo | null {
   if (content?.kind !== 'model' || !('model' in content.payload)) return null
-  const { manifest, generator, name_hint, import: imported } = content.payload.model
+  const { manifest, generator, name_hint, import: imported, merge } = content.payload.model
   if (!generator) return null
   const materials = modelMaterials(content)
   return {
@@ -76,6 +78,7 @@ export function modelInfo(content: Content | undefined): ModelInfo | null {
       }))
       .sort((a, b) => a.key.localeCompare(b.key)),
     ...(isImported(generator) && imported ? { source: importSource(imported) } : {}),
+    ...(isMerged(generator) ? { merged: merge?.source_count ? { sourceCount: merge.source_count } : {} } : {}),
   }
 }
 
@@ -129,6 +132,9 @@ export function modelRows(info: ModelInfo): [string, string][] {
     rows.push(['原文件', info.source.fileName])
     if (info.source.attribution) rows.push(['授权说明', info.source.attribution])
     if (info.source.sourceURL) rows.push(['来源页面', info.source.sourceURL])
+  }
+  if (info.merged) {
+    rows.push(['来源', info.merged.sourceCount ? `合并的模型（${info.merged.sourceCount} 件）` : '合并的模型'])
   }
   return rows
 }

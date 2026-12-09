@@ -239,7 +239,7 @@ class SceneServer {
     const { code: _code, ...generator } = m.generator
     this.library.push({
       id: `ccas_${this.library.length + 1}`, title, description: '', kind: 'model', revision: '1', content_id, content_revision_id: copy,
-      content: { id: copy, content_id, kind: 'model', sequence: '1', truncated: false, payload: { model: { format: 'glb', manifest: m.manifest, generator, name_hint: m.name_hint, materials, faces: m.faces ?? null, source_revision_id: m.source } },
+      content: { id: copy, content_id, kind: 'model', sequence: '1', truncated: false, payload: { model: { format: 'glb', manifest: m.manifest, generator, name_hint: m.name_hint, materials, faces: m.faces ?? null, source_revision_id: m.source, ...(m.merge ? { merge: m.merge } : {}) } },
         media: [{ role: 'original', blob_id: 'glb', mime: 'model/gltf-binary', byte_size: m.glb.byteLength, width: null, height: null, duration_ms: null }, { role: 'thumbnail', blob_id: 'png', mime: 'image/png', byte_size: 64, width: 256, height: 256, duration_ms: null }] },
       unavailable: false, is_favorite: false, rating: null, palette: [], created_at: '2026-10-20T00:00:00Z', deleted_at: null, purge_after: null, group_ids: [], tag_ids: [],
     })
@@ -369,7 +369,7 @@ class SceneServer {
         continue
       }
       const { code: _code, ...generator } = m.generator
-      out[rev] = { content_id: m.content_id, usable: true, manifest: m.manifest, generator, name_hint: m.name_hint ?? null, faces: m.faces ?? null, ...(m.import ? { import: m.import } : {}), ...(m.rig ? { rig: m.rig } : {}) }
+      out[rev] = { content_id: m.content_id, usable: true, manifest: m.manifest, generator, name_hint: m.name_hint ?? null, faces: m.faces ?? null, ...(m.import ? { import: m.import } : {}), ...(m.merge ? { merge: m.merge } : {}), ...(m.rig ? { rig: m.rig } : {}) }
     }
     return out
   }
@@ -403,7 +403,7 @@ class SceneServer {
       for (const id of [op.glb_upload_id, op.thumbnail_upload_id]) this.uploads.get(id).consumed = true
       const rev = `ccrv_m${++this.modelSeq}`
       const content_id = op.base_content_id && !this.isCopy(op.base_content_id) ? op.base_content_id : `ccnt_m${this.modelSeq}`
-      this.models.set(rev, { content_id, glb: this.uploadBytes.get(op.glb_upload_id), generator: op.generator, manifest: op.manifest, name_hint: op.name_hint, faces: op.faces ?? null })
+      this.models.set(rev, { content_id, glb: this.uploadBytes.get(op.glb_upload_id), generator: op.generator, manifest: op.manifest, name_hint: op.name_hint, faces: op.faces ?? null, ...(op.merge ? { merge: op.merge } : {}) })
       models[op.ref] = { content_id, content_revision_id: rev }
     }
     const real = (m) => {
@@ -415,9 +415,11 @@ class SceneServer {
     const resolved = ops.map((op) =>
       op.op === 'add_objects'
         ? { ...op, objects: op.objects.map((o) => (o.model ? { ...o, model: real(o.model) } : o)) }
-        : op.op === 'set_instance_model'
-          ? { ...op, model: real(op.model) }
-          : op,
+        : op.op === 'replace_objects'
+          ? { ...op, add_objects: op.add_objects.map((o) => (o.model ? { ...o, model: real(o.model) } : o)) }
+          : op.op === 'set_instance_model'
+            ? { ...op, model: real(op.model) }
+            : op,
     )
     return { ops: resolved, models }
   }
@@ -3275,12 +3277,12 @@ function sameWorlds(before, after, ids) {
   }
 }
 const treeOf = (server) => Object.fromEntries(server.scene.objects.map((o) => [o.id, `${o.parent_id ?? '-'}#${o.order}`]))
-/** Parents are groups and siblings never share an order, as the real server checks. */
+/** Every parent exists and siblings never share an order, as the real server checks. */
 function validTree(server) {
   const kinds = new Map(server.scene.objects.map((o) => [o.id, o.kind]))
   const taken = new Set()
   for (const o of server.scene.objects) {
-    if (o.parent_id) assert.equal(kinds.get(o.parent_id), 'group', `${o.name} under a ${kinds.get(o.parent_id)}`)
+    if (o.parent_id) assert.ok(kinds.has(o.parent_id), `${o.name} missing parent ${o.parent_id}`)
     const key = `${o.parent_id}#${o.order}`
     assert.ok(!taken.has(key), `order clash ${key}`)
     taken.add(key)
@@ -3341,13 +3343,13 @@ await check('AC-7: Ctrl+G groups objects of three parents in place, one revision
   await context.close()
 })
 
-await check('AC-7: Ctrl+P onto a primitive says why and changes nothing; dragging into a turned, scaled group keeps the object in place', async () => {
+await check('AC-7: Ctrl+P onto a descendant refuses cycle; dragging into a turned, scaled group keeps the object in place', async () => {
   const server = new SceneServer()
   groupingScene(server)
   const { context, page, errors } = await open(server)
-  await pick(page, ['台', '箱 C'])
+  await pick(page, ['支架', '箱 A'])
   await page.keyboard.press(`${modKey}+KeyP`)
-  await page.locator('.cc-scene-hint').filter({ hasText: '只能挂到分组或空物体下' }).waitFor()
+  await page.locator('.cc-scene-hint').filter({ hasText: '不能挂到自己的子物件下' }).waitFor()
   await sleep(300)
   assert.equal(server.commands.length, 0, 'the scene is unchanged')
 
@@ -21409,6 +21411,181 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
     }
   } finally {
     await gpu.close()
+  }
+})
+
+await check('scene-hierarchy-and-merge (M1): arbitrary parent drag, cascading hide/lock & Shift+H, [ select-parent, merge -> reload -> material -> save to library -> undo/redo', async () => {
+  const server = new SceneServer()
+  const tableID = objectID('m1table')
+  const legID = objectID('m1leg')
+  const cupID = objectID('m1cup')
+  const lampID = objectID('m1lamp')
+  const bgID = objectID('m1bg')
+  seed(server, [
+    { id: tableID, kind: 'primitive', name: '桌面', order: 1, transform: { position: [0, 1, 0], rotation: [0, 0, 0, 1], scale: [2, 0.2, 1] }, primitive: { builtin: 'box@1', params: { width: 1, height: 1, depth: 1 } }, material_slots: { main: { preset: 'wood@1', params: {} } } },
+    { id: legID, kind: 'primitive', name: '桌腿', order: 2, transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [0.2, 1, 0.2] }, primitive: { builtin: 'box@1', params: { width: 1, height: 1, depth: 1 } }, material_slots: { main: { preset: 'metal@1', params: {} } } },
+    { id: cupID, kind: 'primitive', name: '杯子', order: 3, transform: { position: [0.4, 1.2, 0], rotation: [0, 0, 0, 1], scale: [0.2, 0.3, 0.2] }, primitive: { builtin: 'cylinder@1', params: { radius_top: 0.5, radius_bottom: 0.5, height: 1, radial_segments: 16 } } },
+    { id: lampID, kind: 'light', name: '台灯', parent_id: tableID, order: 0, transform: { position: [-0.3, 0.6, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, light: { type: 'point', color: '#ffeedd', intensity: 30, cast_shadow: true, distance: 8, decay: 2, radius_m: 0.1 } },
+    { id: bgID, kind: 'primitive', name: '背景箱', order: 4, transform: { position: [-4, 0, -4], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, primitive: { builtin: 'box@1', params: { width: 1, height: 1, depth: 1 } } },
+  ])
+  const { context, page, errors } = await open(server, { query: '?library=1' })
+  try {
+    const startWorlds = worlds(server)
+    // 1. Outliner drag onto a non-group primitive (杯子 -> 桌面) preserves world position.
+    const cupRow = page.getByRole('treeitem', { name: /杯子/ })
+    const tableRow = page.getByRole('treeitem', { name: /桌面/ })
+    await cupRow.click()
+    const tableBox = await tableRow.boundingBox()
+    await cupRow.dragTo(tableRow, { targetPosition: { x: 60, y: tableBox.height / 2 } })
+    await waitFor(() => server.object(cupID)?.parent_id === tableID, 'cup parented under table')
+    await saved(page)
+    validTree(server)
+    sameWorlds(startWorlds, worlds(server), [cupID])
+
+    // 2. `[` shortcut promotes selection to direct parent (杯子 -> 桌面).
+    await cupRow.click()
+    await focusEditor(page)
+    await page.keyboard.press('BracketLeft')
+    await waitFor(async () => (await tableRow.getAttribute('aria-selected')) === 'true', '[ selects parent 桌面')
+
+    // 3. Cascading hide & Shift+H ancestor protection.
+    const hideTable = tableRow.locator('button[aria-label="隐藏"], button[aria-label="显示"]').first()
+    await hideTable.click()
+    await waitFor(() => server.object(tableID)?.visible === false, 'table hidden')
+    await waitFor(async () => (await cupRow.getAttribute('class') ?? '').includes('is-hidden-inherited'), 'cup shows inherited hidden')
+    // Unhide table, select only cup, press Shift+H -> 背景箱 hidden, ancestor 桌面 stays visible.
+    await hideTable.click()
+    await waitFor(() => server.object(tableID)?.visible === true, 'table shown')
+    await cupRow.click()
+    await focusEditor(page)
+    await page.keyboard.press('Shift+KeyH')
+    await waitFor(() => server.object(bgID)?.visible === false, 'Shift+H hides 背景箱')
+    assert.equal(server.object(tableID)?.visible, true, 'Shift+H protects ancestor 桌面')
+    await page.keyboard.press('Alt+KeyH')
+    await waitFor(() => server.object(bgID)?.visible === true, 'Alt+H reveals all')
+
+    // 4. Cascading lock blocks Shift+D on child and marks inherited locked in Outliner.
+    const lockTable = tableRow.locator('button[aria-label="锁定"], button[aria-label="解锁"]').first()
+    await lockTable.click()
+    await waitFor(() => server.object(tableID)?.locked === true, 'table locked')
+    await waitFor(async () => (await cupRow.getAttribute('class') ?? '').includes('is-locked-inherited'), 'cup shows inherited locked')
+    await cupRow.click()
+    await focusEditor(page)
+    const cmdsBeforeDup = server.commands.length
+    await page.keyboard.press('Shift+KeyD')
+    await page.locator('.cc-scene-hint').filter({ hasText: '锁定的物件不能复制' }).waitFor()
+    await sleep(200)
+    assert.equal(server.commands.length, cmdsBeforeDup, 'locked child duplicate blocked')
+    await lockTable.click()
+    await waitFor(() => server.object(tableID)?.locked === false, 'table unlocked')
+    await saved(page)
+
+    // 5. Multi-model merge (桌面 + 桌腿) via Cmd/Ctrl+J + MergeDialog; surviving children (台灯 & 杯子) reparented.
+    const preMergeWorlds = worlds(server)
+    await pick(page, ['桌面', '桌腿'])
+    await focusEditor(page)
+    await page.keyboard.press(`${modKey}+KeyJ`)
+    const mergeDialog = page.getByRole('dialog', { name: '合并模型' })
+    await mergeDialog.waitFor()
+    await mergeDialog.getByRole('textbox').fill('实木桌')
+    const cmdsBeforeMerge = server.commands.length
+    await mergeDialog.getByRole('button', { name: '合并模型' }).click()
+    await mergeDialog.waitFor({ state: 'detached', timeout: 30_000 })
+    await waitFor(() => server.commands.length === cmdsBeforeMerge + 1, 'merge command landed', 30_000)
+    await saved(page)
+
+    const mergeCmd = server.commands.at(-1).payload.operations
+    assert.deepEqual(mergeCmd.map((op) => op.op), ['commit_model', 'replace_objects'])
+    assert.equal(mergeCmd[0].generator.language, 'merged')
+    assert.deepEqual(mergeCmd[0].merge, { source_count: 2 })
+    assert.equal(server.object(tableID), undefined, 'source 桌面 removed')
+    assert.equal(server.object(legID), undefined, 'source 桌腿 removed')
+    const mergedObj = server.scene.objects.find((o) => o.name === '实木桌')
+    assert.ok(mergedObj && mergedObj.kind === 'model_instance', 'merged model instance created')
+    assert.equal(server.object(lampID)?.parent_id, mergedObj.id, 'surviving light reparented to merged model')
+    assert.equal(server.object(cupID)?.parent_id, mergedObj.id, 'surviving cup reparented to merged model')
+    sameWorlds(preMergeWorlds, worlds(server), [lampID, cupID])
+
+    // 6. Fresh reload tab verifies persisted 「合并的模型（2 件）」, material edit, and save to library!
+    const reload = await open(server, { query: '?library=1' })
+    try {
+      await reload.page.getByRole('treeitem', { name: /实木桌/ }).click()
+      await propTab(reload.page, '物件数据')
+      await reload.page.getByText('合并的模型（2 件）').waitFor()
+      // Change material on first slot of merged model.
+      await propTab(reload.page, '材质面板')
+      const slotKeys = Object.keys(server.object(mergedObj.id).material_slots ?? {})
+      assert.ok(slotKeys.length >= 2, `merged model kept slots: ${slotKeys.join(',')}`)
+      await pickSelect(reload.page.getByLabel(`${slotKeys[0]} 的材质`), 'marble@1')
+      await waitFor(() => server.object(mergedObj.id).material_slots?.[slotKeys[0]]?.preset === 'marble@1', 'merged material updated')
+      await saved(reload.page)
+
+      // Save merged model to asset library and confirm asset metadata displays 「合并的模型（2 件）」.
+      await propTab(reload.page, '物件数据')
+      await reload.page.getByRole('button', { name: '存入资产库…' }).click()
+      const saveDialog = reload.page.getByRole('dialog', { name: '存入个人资产库' })
+      await saveDialog.waitFor()
+      await saveDialog.getByRole('button', { name: '存入', exact: true }).click()
+      await saveDialog.waitFor({ state: 'detached', timeout: 30_000 })
+      await reload.page.locator('#notice').filter({ hasText: '已存入资产库' }).waitFor()
+      const savedAsset = [...server.assets.values()].at(-1)
+      assert.ok(savedAsset, 'merged model saved to library')
+      const savedModel = server.models.get(savedAsset.content_revision_id)
+      assert.equal(savedModel.generator.language, 'merged')
+      assert.deepEqual(savedModel.merge, { source_count: 2 })
+      const rows = await reload.page.evaluate(async (m) => {
+        const { modelInfo, modelRows } = await import('/src/creative-canvas/viewer/modelInfo.ts')
+        return modelRows(modelInfo({ kind: 'model', payload: { model: m } }))
+      }, { generator: savedModel.generator, merge: savedModel.merge, manifest: savedModel.manifest, name_hint: savedModel.name_hint, materials: savedModel.materials })
+      assert.ok(rows.some(([k, v]) => k === '来源' && v === '合并的模型（2 件）'), `asset rows: ${JSON.stringify(rows)}`)
+      assert.deepEqual(reload.errors, [])
+    } finally {
+      await reload.context.close()
+    }
+
+    // 7. Undo the material edit from reload (or revert material back to merge state on server before tabA undoes? No: tabA's undo checks object unit rev!
+    // Wait: reload changed mergedObj:content rev! So let's verify Cmd+Z & Cmd+Shift+Z on a clean merge step right here on page!)
+    // Actually: do Step 7 on a fresh pair (or revert material before reload): let's run undo/redo right after merging cup + bg box on tabA!
+    await page.evaluate(() => window.__invalidate())
+    await waitFor(() => server.object(mergedObj.id).material_slots?.[Object.keys(server.object(mergedObj.id).material_slots)[0]]?.preset === 'marble@1', 'synced')
+    await sleep(300)
+    await pick(page, ['杯子', '背景箱'])
+    await focusEditor(page)
+    await page.keyboard.press(`${modKey}+KeyJ`)
+    await mergeDialog.waitFor()
+    await mergeDialog.getByRole('textbox').fill('杯箱组合')
+    const cmds2 = server.commands.length
+    await mergeDialog.getByRole('button', { name: '合并模型' }).click()
+    await mergeDialog.waitFor({ state: 'detached', timeout: 30_000 })
+    await waitFor(() => server.commands.length === cmds2 + 1, 'second merge landed', 30_000)
+    await saved(page)
+    assert.ok(server.scene.objects.some((o) => o.name === '杯箱组合'))
+    assert.equal(server.object(cupID), undefined)
+    assert.equal(server.object(bgID), undefined)
+
+    // Cmd+Z: 1-step symmetric undo restores 杯子 (under 实木桌) and 背景箱!
+    await focusEditor(page)
+    await page.keyboard.press(`${modKey}+KeyZ`)
+    await waitFor(() => server.commands.length === cmds2 + 2, 'merge undo landed', 15_000)
+    await saved(page)
+    assert.deepEqual(server.commands.at(-1).payload.operations.map((o) => o.op), ['replace_objects'])
+    assert.equal(server.object(cupID)?.parent_id, mergedObj.id, 'undo restored cup under 实木桌')
+    assert.ok(server.object(bgID), 'undo restored 背景箱')
+    assert.equal(server.scene.objects.some((o) => o.name === '杯箱组合'), false)
+
+    // Cmd+Shift+Z: 1-step symmetric redo restores 杯箱组合 WITHOUT commit_model!
+    await focusEditor(page)
+    await page.keyboard.press(`${modKey}+Shift+KeyZ`)
+    await waitFor(() => server.commands.length === cmds2 + 3, 'merge redo landed', 15_000)
+    await saved(page)
+    assert.deepEqual(server.commands.at(-1).payload.operations.map((o) => o.op), ['replace_objects'], 'redo skips commit_model')
+    assert.ok(server.scene.objects.some((o) => o.name === '杯箱组合'), 'redo restored merged model')
+    assert.equal(server.object(cupID), undefined)
+    assert.equal(server.object(bgID), undefined)
+
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
   }
 })
 

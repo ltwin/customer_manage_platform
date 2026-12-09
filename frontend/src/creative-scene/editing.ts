@@ -3,6 +3,7 @@ import type { ObjectUpdate, Scene, SceneObject, SceneTransform } from './api.ts'
 import { builtinSpec, topologyChanged } from './builtins/catalog.ts'
 import { newObjectID } from './ids.ts'
 import { NEW_LIGHT_INTENSITY } from './render/litLook.ts'
+import { lockedIn } from './objects/shadowBudget.ts'
 import { sameValue, subtree, type WireOp } from './state/apply.ts'
 import { PRESETS, type PresetName } from './world/atmosphere/constants.ts'
 import { physicalSkyDefaults } from './world/physicalSky.ts'
@@ -122,15 +123,32 @@ export function duplicate(
   return out
 }
 
-/** H hides the selection, Shift+H everything else, Alt+H shows all. */
+/** H hides the selection, Shift+H everything else (preserving ancestors of selected and locked objects), Alt+H shows all. */
 export function visibilityOp(
   objects: readonly SceneObject[],
   selected: readonly string[],
   mode: 'hide' | 'hide-unselected' | 'reveal',
 ): WireOp | null {
   const chosen = new Set(selected)
+  let protectedIDs = chosen
+  const locked = mode === 'hide-unselected' ? lockedIn(objects) : null
+  if (mode === 'hide-unselected') {
+    const byID = new Map(objects.map((o) => [o.id, o]))
+    protectedIDs = new Set(selected)
+    for (const id of selected) {
+      for (let p = byID.get(id)?.parent_id ?? null, guard = 0; p && guard < objects.length; guard++) {
+        if (protectedIDs.has(p)) break
+        protectedIDs.add(p)
+        p = byID.get(p)?.parent_id ?? null
+      }
+    }
+  }
   const targets = objects.filter((o) =>
-    mode === 'hide' ? chosen.has(o.id) && o.visible : mode === 'hide-unselected' ? !chosen.has(o.id) && o.visible && !o.locked : !o.visible,
+    mode === 'hide'
+      ? chosen.has(o.id) && o.visible
+      : mode === 'hide-unselected'
+        ? !protectedIDs.has(o.id) && o.visible && !locked!(o.id)
+        : !o.visible,
   )
   if (!targets.length) return null
   return { op: 'update_objects', updates: targets.map((o) => ({ object_id: o.id, visible: mode === 'reveal' })) }

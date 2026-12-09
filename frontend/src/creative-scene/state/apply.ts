@@ -404,6 +404,19 @@ export function applyOp(state: SceneState, op: WireOp): SceneState {
         .filter((o) => !gone.has(o.id))
       return { ...state, scene: { ...scene, objects } }
     }
+    case 'replace_objects': {
+      const present = new Set(scene.objects.map((o) => o.id))
+      const added = op.add_objects.filter((o) => !present.has(o.id)).map(completeObject)
+      const moves = new Map((op.moves ?? []).map((m) => [m.object_id, m]))
+      const gone = new Set(op.remove_object_ids)
+      const objects = [...scene.objects, ...added]
+        .map((o) => {
+          const m = moves.get(o.id)
+          return m ? { ...o, parent_id: m.parent_id, order: m.order, ...(m.transform ? { transform: m.transform } : {}) } : o
+        })
+        .filter((o) => !gone.has(o.id))
+      return { ...state, scene: { ...scene, objects } }
+    }
     // A committed or derived model changes no unit until an operation places it.
     case 'commit_model':
     case 'derive_model':
@@ -467,6 +480,8 @@ export function withModelRevisions(ops: readonly WireOp[], revisionOf: (ref: str
   return ops.map((op) => {
     if (op.op === 'add_objects' && op.objects.some((o) => o.model?.ref !== undefined))
       return { ...op, objects: op.objects.map((o) => (o.model?.ref !== undefined ? { ...o, model: resolve(o.model) } : o)) }
+    if (op.op === 'replace_objects' && op.add_objects.some((o) => o.model?.ref !== undefined))
+      return { ...op, add_objects: op.add_objects.map((o) => (o.model?.ref !== undefined ? { ...o, model: resolve(o.model) } : o)) }
     if (op.op === 'set_instance_model' && op.model.ref !== undefined)
       return { ...op, model: resolve(op.model)! }
     return op
@@ -497,13 +512,11 @@ export function applyPatch(state: SceneState, patch: ProjectionPatch): SceneStat
       if (channels?.content) next = withUnitChannels(next, true, channels.content)
       return next
     })
-  // Objects coming back keep their recorded parent when it is still a group;
+  // Objects coming back keep their recorded parent when it still exists;
   // the server settles order clashes.
-  const groups = new Set(
-    [...objects, ...put.values()].filter((o) => o.kind === 'group').map((o) => o.id),
-  )
+  const parents = new Set([...objects, ...put.values()].map((o) => o.id))
   for (const o of put.values())
-    objects.push({ ...o, parent_id: o.parent_id && groups.has(o.parent_id) ? o.parent_id : null })
+    objects.push({ ...o, parent_id: o.parent_id && parents.has(o.parent_id) ? o.parent_id : null })
   let scene: Scene = {
     ...state.scene,
     objects,

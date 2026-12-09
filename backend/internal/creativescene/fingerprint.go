@@ -51,13 +51,27 @@ func Fingerprint(s Scene, cameraID, pass string) (string, bool) {
 	// Under a physical sky a lit image is exposed by its camera: ISO, shutter
 	// and aperture (W2). Anywhere else the camera's exposure draws nothing.
 	physicalLit := pass == PassLit && s.Environment.Sky.Kind == SkyPhysical
+	shown := shownIn(s.Objects)
+	keepFull, keepAncestor := fingerprintScope(s.Objects, cameraID, pass)
 	found := false
 	for _, o := range s.Objects {
-		// Lights and volumes only draw in lit images (W5, data: 体积物件).
-		if o.Kind == KindCamera && o.ID != cameraID || (o.Kind == KindLight || o.Kind == KindVolume) && pass != PassLit {
+		if keepAncestor[o.ID] {
+			p.Objects = append(p.Objects, Object{
+				ID:        o.ID,
+				Kind:      o.Kind,
+				ParentID:  o.ParentID,
+				Transform: o.Transform,
+				Visible:   shown(o.ID),
+			})
+			continue
+		}
+		if !keepFull[o.ID] {
 			continue
 		}
 		o.Name, o.Locked, o.Order = "", false, 0
+		if (o.Kind != KindCamera || o.ID != cameraID) && o.Visible && !shown(o.ID) {
+			o.Visible = false
+		}
 		if pass != PassLit {
 			o.MaterialSlots = nil
 		}
@@ -147,6 +161,34 @@ func Fingerprint(s Scene, cameraID, pass string) (string, bool) {
 	}
 	sum := sha256.Sum256(raw)
 	return fingerprintVersion + ":" + hex.EncodeToString(sum[:]), true
+}
+
+// fingerprintScope splits scene objects into those hashed in full for (cameraID, pass)
+// and non-drawn ancestors (e.g. a non-current camera or non-lit light/volume) whose
+// transform and visibility still move or hide a descendant kept in this pass.
+func fingerprintScope(objects []Object, cameraID, pass string) (keepFull, keepAncestor map[string]bool) {
+	byID := make(map[string]*Object, len(objects))
+	keepFull = make(map[string]bool, len(objects))
+	for i := range objects {
+		o := &objects[i]
+		byID[o.ID] = o
+		// Lights and volumes only draw in lit images (W5, data: 体积物件).
+		if o.Kind == KindCamera && o.ID != cameraID || (o.Kind == KindLight || o.Kind == KindVolume) && pass != PassLit {
+			continue
+		}
+		keepFull[o.ID] = true
+	}
+	keepAncestor = map[string]bool{}
+	for id := range keepFull {
+		for cur, steps := byID[id], 0; cur != nil && cur.ParentID != nil && steps < len(objects); steps++ {
+			pid := *cur.ParentID
+			if !keepFull[pid] {
+				keepAncestor[pid] = true
+			}
+			cur = byID[pid]
+		}
+	}
+	return keepFull, keepAncestor
 }
 
 // fingerprintScene is Scene as hashed: the same JSON for the same fields.

@@ -23,6 +23,8 @@ export type Action =
   | 'ungroup'
   | 'parent'
   | 'clear-parent'
+  | 'merge-models'
+  | 'select-parent'
   | 'select-all'
   | 'deselect-all'
   | 'select-invert'
@@ -117,6 +119,8 @@ export const bindings: readonly Binding[] = [
   { codes: ['KeyG'], mods: { mod: true, alt: true }, contexts: idle, action: 'ungroup', label: '取消编组', group: '编辑' },
   { codes: ['KeyP'], mods: { mod: true }, contexts: idle, action: 'parent', label: '设置父级（挂到活动物件下）', group: '编辑' },
   { codes: ['KeyP'], mods: { alt: true }, contexts: idle, action: 'clear-parent', label: '清除父级', group: '编辑' },
+  { codes: ['KeyJ'], mods: { mod: true }, contexts: idle, action: 'merge-models', label: '合并模型', group: '编辑' },
+  { codes: ['BracketLeft'], contexts: idle, action: 'select-parent', label: '选中父级', group: '选择' },
   { codes: ['KeyA'], contexts: modes, action: 'select-all', label: '全选', group: '选择' },
   { codes: ['KeyA'], mods: { alt: true }, contexts: modes, action: 'deselect-all', label: '取消全选', group: '选择' },
   { codes: ['KeyI'], mods: { mod: true }, contexts: modes, action: 'select-invert', label: '反选', group: '选择' },
@@ -338,6 +342,7 @@ export function escapeTarget(s: { modal: boolean; playing?: boolean; menu: boole
 const keyNames: Record<string, string> = {
   Period: '.',
   NumpadDecimal: '.',
+  BracketLeft: '[',
   Backquote: '`',
   Slash: '/',
   Escape: 'Esc',

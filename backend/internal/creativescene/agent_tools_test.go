@@ -465,9 +465,9 @@ func TestCreateBakeJob(t *testing.T) {
 			b.Add, b.Replace = add.Add, &creativescene.ReplaceTarget{ObjectID: objectID(1)}
 		}},
 		{"replace a group", func(b *creativescene.BakeInput) { b.Replace = &creativescene.ReplaceTarget{ObjectID: objectID(4)} }},
-		{"parent not a group", func(b *creativescene.BakeInput) {
+		{"parent missing", func(b *creativescene.BakeInput) {
 			target := *add.Add
-			target.ParentID = ptr(objectID(1))
+			target.ParentID = ptr(objectID(99))
 			b.Add = &target
 		}},
 		{"bad transform", func(b *creativescene.BakeInput) {

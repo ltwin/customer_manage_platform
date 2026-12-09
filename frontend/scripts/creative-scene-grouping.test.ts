@@ -52,12 +52,12 @@ function sameWorlds(before: SceneObject[], after: SceneObject[]) {
 
 const tree = (objects: SceneObject[]) => Object.fromEntries(objects.map((o) => [o.id, `${o.parent_id ?? '-'}#${o.order}`]))
 
-/** Siblings never share an order and parents are groups, as the server checks. */
+/** Siblings never share an order and every parent exists, as the server checks. */
 function valid(objects: SceneObject[]) {
   const kinds = new Map(objects.map((o) => [o.id, o.kind]))
   const taken = new Set<string>()
   for (const o of objects) {
-    if (o.parent_id) assert.equal(kinds.get(o.parent_id), 'group', `${o.id} under a ${kinds.get(o.parent_id)}`)
+    if (o.parent_id) assert.ok(kinds.has(o.parent_id), `${o.id} missing parent ${o.parent_id}`)
     const key = `${o.parent_id}#${o.order}`
     assert.ok(!taken.has(key), `order clash ${key}`)
     taken.add(key)
@@ -125,15 +125,17 @@ test('ungrouping nested groups removes both; groups without children are just de
   assert.equal(empty && !('error' in empty) && empty.inverse, null, 'undone like any delete')
 })
 
-test('Ctrl+P parents to the active group after its children; not to a primitive, not into a loop', () => {
+test('Ctrl+P parents to any active object (group or primitive) after its children, never into a loop', () => {
   const objects = [group(1, { order: 0, transform: turned }), so(2, { parent_id: sid(1), order: 4 }), so(3, { order: 1, transform: tilted }), group(4, { order: 2 }), so(5, { parent_id: sid(4), order: 0 })]
   const r = edit(parentToActive(objects, sel([3, 4, 1], 1)))
   const after = roundTrip(objects, r)
   assert.equal(tree(after)[sid(3)], `${sid(1)}#5`)
   assert.equal(tree(after)[sid(4)], `${sid(1)}#6`)
   assert.equal(tree(after)[sid(5)], `${sid(4)}#0`)
-  assert.deepEqual(parentToActive(objects, sel([1, 3], 3)), { error: '只能挂到分组或空物体下' })
-  assert.deepEqual(parentToActive(objects, sel([4, 5], 5)), { error: '只能挂到分组或空物体下' })
+  const withUniformPrim = [...objects, so(7, { order: 3, transform: turned })]
+  const underPrim = roundTrip(withUniformPrim, edit(parentToActive(withUniformPrim, sel([1, 7], 7))))
+  assert.equal(tree(underPrim)[sid(1)], `${sid(7)}#0`)
+  assert.deepEqual(parentToActive(objects, sel([4, 5], 5)), { error: '不能挂到自己的子物件下' })
   assert.deepEqual(parentToActive([...objects, group(6, { parent_id: sid(4), order: 1 })], sel([4, 6], 6)), { error: '不能挂到自己的子物件下' })
   assert.equal(parentToActive(objects, sel([2, 1], 1)), null, 'already its child')
 })
@@ -153,7 +155,9 @@ test('dragging rows inserts before, after or inside, never onto themselves', () 
   assert.equal(tree(inside)[sid(5)], `${sid(2)}#1`)
   assert.equal(tree(inside)[sid(1)], `${sid(2)}#2`)
   assert.equal(canDrop(objects, [sid(2)], sid(4), 'before'), false, 'onto its own child')
-  assert.equal(canDrop(objects, [sid(1)], sid(3), 'inside'), false, 'inside a primitive')
+  assert.equal(canDrop(objects, [sid(1)], sid(3), 'inside'), true, 'inside a primitive')
+  const underPrim = roundTrip(objects, edit(dropRows(objects, [sid(1)], sid(3), 'inside')))
+  assert.equal(tree(underPrim)[sid(1)], `${sid(3)}#0`)
   assert.equal(dropRows(objects, [sid(1)], sid(2), 'before'), null, 'where it already is')
   assert.deepEqual(draggedObjects(objects, sel([2, 4, 5]), sid(4)), [sid(2), sid(5)], 'a selected row drags the topmost selection')
   assert.deepEqual(draggedObjects(objects, sel([2]), sid(5)), [sid(5)])

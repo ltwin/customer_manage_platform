@@ -7960,6 +7960,7 @@ components:
       description: >-
         model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。
         导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。
+        合并的模型（generator.language = merged）没有代码与参数，可选带 merge 来源件数，只由 commit_model 写入。
         资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id，
         只由「模型存入资产库」写入。
       required: [model]
@@ -7974,12 +7975,14 @@ components:
               oneOf:
               - $ref: '#/components/schemas/CreativeModelGeneratorInput'
               - $ref: '#/components/schemas/CreativeModelImportedGenerator'
+              - $ref: '#/components/schemas/CreativeModelMergedGenerator'
             manifest: {$ref: '#/components/schemas/CreativeModelManifest'}
             name_hint: {type: string, maxLength: 80}
             faces: {$ref: '#/components/schemas/CreativeModelFaces'}
             materials: {$ref: '#/components/schemas/CreativeSceneMaterialSlots'}
             source_revision_id: {type: string, description: 库副本复制自哪个模型修订；有它就是库副本}
             import: {$ref: '#/components/schemas/CreativeModelImport'}
+            merge: {$ref: '#/components/schemas/CreativeModelMerge'}
             rig: {$ref: '#/components/schemas/CreativeModelRig'}
     CreativeContentRevisionPayload:
       description: 响应里的内容载荷。资产列表与资产读取中的模型不含代码（CreativeModelPreviewPayload）；代码经 GET /creative/content-revisions/{id} 读取。
@@ -8255,6 +8258,7 @@ components:
             materials: {$ref: '#/components/schemas/CreativeSceneMaterialSlots'}
             source_revision_id: {type: string, description: 库副本复制自哪个模型修订；有它就是库副本}
             import: {$ref: '#/components/schemas/CreativeModelImport'}
+            merge: {$ref: '#/components/schemas/CreativeModelMerge'}
             rig: {$ref: '#/components/schemas/CreativeModelRig'}
     CreativeModelFaces:
       type: object
@@ -8416,10 +8420,12 @@ components:
     CreativeModelGenerator:
       description: >-
         模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）；
-        imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。
+        imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）；
+        merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。
       oneOf:
       - $ref: '#/components/schemas/CreativeModelCodeGenerator'
       - $ref: '#/components/schemas/CreativeModelImportedGenerator'
+      - $ref: '#/components/schemas/CreativeModelMergedGenerator'
     CreativeModelImportedGenerator:
       type: object
       additionalProperties: false
@@ -8428,6 +8434,25 @@ components:
       properties:
         language: {type: string, enum: [imported]}
         mount: {type: string, enum: [floor, wall, ceiling, free]}
+    CreativeModelMergedGenerator:
+      type: object
+      additionalProperties: false
+      description: 场景内由多物件合烘的静态模型：没有代码和参数，只由 commit_model 写入。
+      required: [language, mount]
+      properties:
+        language: {type: string, enum: [merged]}
+        mount: {type: string, enum: [floor, wall, ceiling, free]}
+    CreativeModelMerge:
+      type: object
+      additionalProperties: false
+      description: 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。
+      required: [source_count]
+      properties:
+        source_count:
+          type: integer
+          minimum: 2
+          maximum: 2000
+          description: 本次合并参与的源几何物件数量。
     CreativeModelImport:
       type: object
       additionalProperties: false
@@ -16105,6 +16130,10 @@ components:
           description: 导入的模型的来源与授权说明；代码模型没有这个字段。
           allOf:
           - $ref: '#/components/schemas/CreativeModelImport'
+        merge:
+          description: 合并模型的来源展示信息；仅 language = merged 的模型可选携带。
+          allOf:
+          - $ref: '#/components/schemas/CreativeModelMerge'
         content_id:
           type: string
           description: 不可用且无法读取时为空字符串。
@@ -16607,7 +16636,7 @@ components:
         parent_id:
           type: string
           nullable: true
-          description: null 为根；父对象必须是 group，不能成环。
+          description: null 为根；可指向同一场景中任意类型的另一对象，不能成环。
         order:
           type: integer
           minimum: 0
@@ -17104,6 +17133,7 @@ components:
       - $ref: '#/components/schemas/CreativeSceneUpdateObjects'
       - $ref: '#/components/schemas/CreativeSceneRemoveObjects'
       - $ref: '#/components/schemas/CreativeSceneReparentObjects'
+      - $ref: '#/components/schemas/CreativeSceneReplaceObjects'
       - $ref: '#/components/schemas/CreativeSceneSetEnvironment'
       - $ref: '#/components/schemas/CreativeSceneSetRender'
       - $ref: '#/components/schemas/CreativeSceneCommitModel'
@@ -17117,6 +17147,7 @@ components:
           update_objects: '#/components/schemas/CreativeSceneUpdateObjects'
           remove_objects: '#/components/schemas/CreativeSceneRemoveObjects'
           reparent_objects: '#/components/schemas/CreativeSceneReparentObjects'
+          replace_objects: '#/components/schemas/CreativeSceneReplaceObjects'
           set_environment: '#/components/schemas/CreativeSceneSetEnvironment'
           set_render: '#/components/schemas/CreativeSceneSetRender'
           commit_model: '#/components/schemas/CreativeSceneCommitModel'
@@ -17230,7 +17261,7 @@ components:
     CreativeSceneRemoveObjects:
       type: object
       additionalProperties: false
-      description: 分组连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。
+      description: 任意父物件连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。
       required:
       - op
       - object_ids
@@ -17248,7 +17279,7 @@ components:
     CreativeSceneReparentObjects:
       type: object
       additionalProperties: false
-      description: 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。
+      description: 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是场景内任意存量物件或本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。
       required:
       - op
       - moves
@@ -17276,6 +17307,40 @@ components:
           maxItems: 2000
           items:
             type: string
+    CreativeSceneReplaceObjects:
+      type: object
+      additionalProperties: false
+      description: >-
+        单次触达 objects 单元的原子替换操作（用于多模型原地合并与对称撤销重做）。
+        按顺序执行：先新增 add_objects，再执行可选 moves 改挂幸存子物件，最后删除 remove_object_ids 并核验无剩余物件指向被删物件（绝不隐式级联删除）。
+        三组 ID 两两不相交，且 add_objects 中任一 ID 不得与批前任意存量物件重复。不向助手开放。
+      required:
+      - op
+      - add_objects
+      - remove_object_ids
+      properties:
+        op:
+          type: string
+          enum:
+          - replace_objects
+        add_objects:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/CreativeSceneObject'
+        remove_object_ids:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          items:
+            type: string
+        moves:
+          type: array
+          minItems: 0
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/CreativeSceneMove'
     CreativeSceneMove:
       type: object
       additionalProperties: false
@@ -17352,7 +17417,9 @@ components:
         thumbnail_upload_id:
           type: string
         generator:
-          $ref: '#/components/schemas/CreativeModelGeneratorInput'
+          oneOf:
+          - $ref: '#/components/schemas/CreativeModelGeneratorInput'
+          - $ref: '#/components/schemas/CreativeModelMergedGenerator'
         manifest:
           $ref: '#/components/schemas/CreativeModelManifest'
         name_hint:
@@ -17360,9 +17427,13 @@ components:
           maxLength: 80
         base_content_id:
           type: string
-          description: 有则作为该模型内容的新修订，否则新建模型内容（分叉）。
+          description: 有则作为该模型内容的新修订，否则新建模型内容（分叉）。language = merged 时禁止携带。
         faces:
           $ref: '#/components/schemas/CreativeModelFaces'
+        merge:
+          description: 仅 language = merged 允许携带；非 merged 携带返回 400。
+          allOf:
+          - $ref: '#/components/schemas/CreativeModelMerge'
     CreativeSceneDeriveModel:
       type: object
       additionalProperties: false

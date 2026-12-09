@@ -27,9 +27,10 @@ import {
   type MeshBasicMaterial,
 } from 'three'
 import { SelectionBox } from 'three/addons/interactive/SelectionBox.js'
-import type { EvaluatedScene, Scene, SceneObject } from './api.ts'
+import type { EvaluatedScene, Scene } from './api.ts'
 import { axisHeadAt, axisWidget, buttonActions, classifyWheel, orbitAngles, resolveDevice, wheelAction, type WheelSample } from './input/navigation.ts'
-import { pickable, topmost } from './input/selection.ts'
+import { pickableIn, topmost } from './input/selection.ts'
+import { lockedIn, shownIn } from './objects/shadowBudget.ts'
 import { displayOf, modeOf, type CompareViewLock, type DisplayMode, type EditorStore, type MenuKind, type Tool } from './state/sceneStore.ts'
 import { numericKey, numericText } from './transform/numeric.ts'
 import {
@@ -571,8 +572,6 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       toViewer: () => camera.getWorldDirection(new Vector3()).negate(),
     }
     const objectsByID = () => new Map(latest.current.scene.objects.map((o) => [o.id, o]))
-    // Hiding a group does not hide its children, so only the object itself counts.
-    const canPick = (o: SceneObject | undefined) => !!o && pickable(o)
     const objectOf = (hit: Object3D): string | null => {
       for (let n: Object3D | null = hit; n; n = n.parent) {
         const id = n.userData?.objectID as string | undefined
@@ -582,8 +581,8 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
     }
     const objectAt = (x: number, y: number): string | null => {
       aimAt(x, y, false)
-      const byID = objectsByID()
-      return firstPickableObject(raycaster.intersectObjects(scene.children, true), objectOf, (id) => canPick(byID.get(id)))
+      const canPick = pickableIn(latest.current.scene.objects)
+      return firstPickableObject(raycaster.intersectObjects(scene.children, true), objectOf, canPick)
     }
     const node = (id: string) => scene.getObjectByName(id) ?? null
     /** Pose mode's bone under a point, on screen (pose/pick.ts). */
@@ -795,12 +794,12 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       pickObjectForPoseDrop: (x, y) => {
         const r = rect()
         if (x < r.left || x >= r.right || y < r.top || y >= r.bottom) return null
-        const byID = objectsByID()
+        const shown = shownIn(latest.current.scene.objects)
         const nearest = (surfaceOnly: boolean) => {
           aimAt(x, y, surfaceOnly)
           for (const hit of raycaster.intersectObjects(scene.children, true)) {
             const id = objectOf(hit.object)
-            if (id && byID.get(id)?.visible) return { id, distance: hit.distance }
+            if (id && shown(id)) return { id, distance: hit.distance }
           }
           return null
         }
@@ -898,12 +897,13 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         if (at.x < r.left || at.x > r.right || at.y < r.top || at.y > r.bottom) return null
         aimRay(ndc(at.x, at.y, r), r, true)
         const byID = objectsByID()
+        const canPick = pickableIn(latest.current.scene.objects)
         accelerateModels(scene, (id) => byID.get(id)?.kind === 'model_instance')
         for (const hit of raycaster.intersectObjects(scene.children, true)) {
           if (ghostOf(hit.object)) continue
           const id = objectOf(hit.object)
           const o = id ? byID.get(id) : undefined
-          if (!o || !canPick(o) || (o.kind !== 'primitive' && o.kind !== 'model_instance')) continue
+          if (!o || !canPick(o.id) || (o.kind !== 'primitive' && o.kind !== 'model_instance')) continue
           const slot: unknown = hit.object.userData.slot
           return { objectID: o.id, slot: typeof slot === 'string' ? slot : null }
         }
@@ -916,9 +916,10 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         if (at && at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom) {
           aimRay(ndc(at.x, at.y, r), r, true)
           const byID = objectsByID()
+          const shown = shownIn(latest.current.scene.objects)
           const surface = (id: string | null) => {
             const o = id ? byID.get(id) : undefined
-            return !!o && o.visible && (o.kind === 'primitive' || o.kind === 'model_instance')
+            return !!o && shown(o.id) && (o.kind === 'primitive' || o.kind === 'model_instance')
           }
           accelerateModels(scene, (id) => byID.get(id)?.kind === 'model_instance')
           const normal = new Vector3()
@@ -936,11 +937,12 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
       centrePoint: () => {
         aimRay(new Vector2(0, 0), rect(), true)
         const byID = objectsByID()
+        const shown = shownIn(latest.current.scene.objects)
         for (const hit of raycaster.intersectObjects(scene.children, true)) {
           // A volume's bounds are lines in the air: a new object lands on what is behind them.
           const id = objectOf(hit.object)
           const o = id ? byID.get(id) : undefined
-          if (o && o.visible && o.kind !== 'volume') return positionToDoc(hit.point.toArray())
+          if (o && shown(o.id) && o.kind !== 'volume') return positionToDoc(hit.point.toArray())
         }
         const ahead = camera.getWorldPosition(new Vector3()).addScaledVector(camera.getWorldDirection(new Vector3()), 3)
         return positionToDoc(ahead.toArray())
@@ -1101,8 +1103,10 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         down.dragging = true
         if (!state.faceEdit && p.tool === 'tweak' && down.objectID) {
           const sel = state.selection
-          const ids = sel.selected.includes(down.objectID) ? topmost(sel.selected, p.scene.objects) : [down.objectID]
+          const locked = lockedIn(p.scene.objects)
+          const ids = (sel.selected.includes(down.objectID) ? topmost(sel.selected, p.scene.objects) : [down.objectID]).filter((id) => !locked(id))
           if (!sel.selected.includes(down.objectID)) p.onPick(down.objectID, false)
+          if (!ids.length) return
           pointer.current.set(down.x, down.y)
           begin('grab', ids, { dragConfirm: true })
           pointer.current.set(e.clientX, e.clientY)
@@ -1127,11 +1131,11 @@ function Controller(props: ViewportProps & { setBox(b: Rect | null): void; tool:
         return
       }
       const selector = new SelectionBox(camera, scene)
-      const byID = objectsByID()
+      const canPick = pickableIn(p.scene.objects)
       const ids = new Set<string>()
       for (const hit of selector.select(new Vector3(a.x, a.y, 0.5), new Vector3(b.x, b.y, 0.5))) {
         const id = objectOf(hit)
-        if (id && canPick(byID.get(id))) ids.add(id)
+        if (id && canPick(id)) ids.add(id)
       }
       p.onBox([...ids], mode)
       p.ui.setState({ boxing: false })
@@ -1302,7 +1306,8 @@ function Gizmo({
     if (controls instanceof CameraControlsImpl) controls.enabled = !ui.getState().preview?.compare
   }, [endDrag, get, ui])
   const byID = useMemo(() => new Map(scene.objects.map((o) => [o.id, o])), [scene.objects])
-  const movable = ids.filter((id) => byID.get(id) && !byID.get(id)!.locked)
+  const locked = useMemo(() => lockedIn(scene.objects), [scene.objects])
+  const movable = ids.filter((id) => byID.has(id) && !locked(id))
   useEffect(() => {
     const key = (e: KeyboardEvent) => setSnap(mac ? e.metaKey : e.ctrlKey)
     window.addEventListener('keydown', key)

@@ -123,12 +123,13 @@ func receiptModels(t *testing.T, res creativedocument.CommandResult) map[string]
 }
 
 type modelEntry struct {
-	ContentID string                   `json:"content_id"`
-	Usable    bool                     `json:"usable"`
-	Manifest  *creativeglb.Manifest    `json:"manifest"`
-	Generator *creativescene.Generator `json:"generator"`
-	NameHint  *string                  `json:"name_hint"`
-	Faces     *creativescene.Faces     `json:"faces"`
+	ContentID string                    `json:"content_id"`
+	Usable    bool                      `json:"usable"`
+	Manifest  *creativeglb.Manifest     `json:"manifest"`
+	Generator *creativescene.Generator  `json:"generator"`
+	NameHint  *string                   `json:"name_hint"`
+	Faces     *creativescene.Faces      `json:"faces"`
+	Merge     *creativescene.ModelMerge `json:"merge"`
 }
 
 func readModels(t *testing.T, scope store.AccountScope, doc string) (sceneView, map[string]modelEntry) {

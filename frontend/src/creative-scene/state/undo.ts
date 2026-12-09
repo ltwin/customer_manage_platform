@@ -9,7 +9,7 @@ import {
   sceneUnitChannels,
 } from './apply.ts'
 import { applyIntent, changedUnits, removedUnits, type Intent } from './intents.ts'
-import { rebaseReparent, type ReparentOp } from '../grouping.ts'
+import { rebaseReparent, rebaseReplace, type ReparentOp, type ReplaceObjectsOp } from '../grouping.ts'
 import type { SceneSession } from './sync.ts'
 
 // Cmd+Z only reverses this session's own confirmed edits. A step stays valid
@@ -33,10 +33,10 @@ export type Step = {
   undoPatch: ProjectionPatch
   redoPatch: ProjectionPatch
   /**
-   * A grouping step replays reparent_objects both ways: restoring units
-   * cannot restore the hierarchy.
+   * A grouping or merge step replays reparent_objects or replace_objects both
+   * ways: restoring units cannot restore hierarchy or atomic replacements.
    */
-  ops?: { undo: ReparentOp; redo: ReparentOp }
+  ops?: { undo: ReparentOp; redo: ReparentOp } | { undo: ReplaceObjectsOp; redo: ReplaceObjectsOp }
 }
 
 export type UndoResult = 'sent' | 'cancelled' | 'empty' | 'busy'
@@ -268,9 +268,9 @@ export class UndoStack {
         if (r > after && !this.own.has(r)) return false
       const missing = this.gone.get(u)
       if (missing === undefined || missing <= after) return true
-      // Missing after the step is fine only when this session removed it.
+      // Missing after the step is fine when this session removed it in or after the step.
       const removed = this.ownRemoved.get(u)
-      return removed !== undefined && removed > after && removed <= missing
+      return removed !== undefined && removed >= after && removed <= missing
     })
   }
 
@@ -335,8 +335,14 @@ export class UndoStack {
     this.intentOrders.delete(intent.id)
     const evicted = intent.coupledID ? this.evictedCoupled.delete(intent.coupledID) : false
     const units = changedUnits(intent, before).filter((u) => u !== 'objects')
-    const redo = intent.ops.length === 1 && intent.ops[0].op === 'reparent_objects' ? intent.ops[0] : null
-    const ops = redo && intent.inverse ? { undo: intent.inverse, redo } : undefined
+    let ops: Step['ops']
+    if (intent.inverse?.op === 'reparent_objects') {
+      const redo = intent.ops.length === 1 && intent.ops[0].op === 'reparent_objects' ? intent.ops[0] : null
+      if (redo) ops = { undo: intent.inverse, redo }
+    } else if (intent.inverse?.op === 'replace_objects') {
+      const redo = intent.ops.find((op): op is ReplaceObjectsOp => op.op === 'replace_objects') ?? null
+      if (redo) ops = { undo: intent.inverse, redo }
+    }
     // Other hierarchy-only edits cannot be restored per unit; they are not steps.
     if (!units.length && !ops) {
       this.coupled(intent.coupledID, 'forget')
@@ -475,7 +481,8 @@ export class UndoStack {
    */
   private submitOps(step: Step, kind: 'undo' | 'redo'): UndoResult | 'skipped' {
     const view = this.session.state.view
-    const op = view && rebaseReparent(kind === 'undo' ? step.ops!.undo : step.ops!.redo, view.scene.objects)
+    const raw = kind === 'undo' ? step.ops!.undo : step.ops!.redo
+    const op = view && (raw.op === 'replace_objects' ? rebaseReplace(raw, view.scene.objects) : rebaseReparent(raw, view.scene.objects))
     if (!op) return 'skipped'
 
     const intent = this.session.edit([op], `${kind === 'undo' ? '撤销' : '重做'}${step.label}`, { step: { kind, seq: step.seq } })

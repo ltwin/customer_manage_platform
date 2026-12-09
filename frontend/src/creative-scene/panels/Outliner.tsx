@@ -4,19 +4,19 @@ import type { SceneObject } from '../api.ts'
 import { canDrop, draggedObjects, type DropPlace } from '../grouping.ts'
 import type { Selection } from '../input/selection.ts'
 import { filterOutlineRows, outlineRows } from '../outlineRows.ts'
+import { lockedAncestorOf, lockedIn, shownIn } from '../objects/shadowBudget.ts'
 import type { KeyState } from '../timeline/keys.ts'
 
 const icon = { primitive: Box, model_instance: Shapes, light: Lightbulb, camera: Camera, group: Folder, volume: Cloud } as const
 
 /**
  * Where on a row a drop lands: the top and bottom quarter go before and
- * after it, the middle half of a group goes inside; other rows split in two.
+ * after it, and the middle half goes inside (any object may be a parent).
  */
-function placeAt(e: DragEvent<HTMLElement>, group: boolean): DropPlace {
+function placeAt(e: DragEvent<HTMLElement>): DropPlace {
   const r = e.currentTarget.getBoundingClientRect()
   const y = (e.clientY - r.top) / Math.max(r.height, 1)
-  if (group) return y < 0.25 ? 'before' : y > 0.75 ? 'after' : 'inside'
-  return y < 0.5 ? 'before' : 'after'
+  return y < 0.25 ? 'before' : y > 0.75 ? 'after' : 'inside'
 }
 
 export function Outliner({
@@ -51,6 +51,8 @@ export function Outliner({
   onContextMenu?: (id: string, x: number, y: number) => void
 }) {
   const list = useMemo(() => outlineRows(objects), [objects])
+  const shown = useMemo(() => shownIn(objects), [objects])
+  const locked = useMemo(() => lockedIn(objects), [objects])
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
   const [rename, setRename] = useState<{ id: string; value: string } | null>(null)
@@ -122,6 +124,9 @@ export function Outliner({
           const selected = selection.selected.includes(o.id)
           const ks = keyStatus?.get(o.id)
           const keyLabel = ks === 'key' ? '当前帧有关键帧' : ks === 'changed' ? '有未记录改动' : '有动画通道'
+          const inheritedHidden = o.visible && !shown(o.id)
+          const inheritedLocked = !o.locked && locked(o.id)
+          const lockedBy = inheritedLocked ? lockedAncestorOf(objects, o.id) : null
           return (
             <div
               key={o.id}
@@ -131,7 +136,7 @@ export function Outliner({
               data-object-id={o.id}
               data-pose-drop-object-id={o.id}
               data-focus-flash={flash?.objectID === o.id || undefined}
-              className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${o.locked ? 'is-locked' : ''} ${over?.id === o.id ? `is-drop-${over.place}` : ''} ${highlighted.has(o.id) ? 'is-agent-highlighted' : ''} ${baking?.has(o.id) ? 'is-agent-baking' : ''}`}
+              className={`cc-scene-row ${selected ? 'is-selected' : ''} ${selection.active === o.id ? 'is-active' : ''} ${o.visible ? '' : 'is-hidden'} ${inheritedHidden ? 'is-hidden-inherited' : ''} ${o.locked ? 'is-locked' : ''} ${inheritedLocked ? 'is-locked-inherited' : ''} ${over?.id === o.id ? `is-drop-${over.place}` : ''} ${highlighted.has(o.id) ? 'is-agent-highlighted' : ''} ${baking?.has(o.id) ? 'is-agent-baking' : ''}`}
               style={{ paddingLeft: 8 + depth * 14 }}
               onClick={(e) => onSelect(o.id, { mod: e.metaKey || e.ctrlKey, shift: e.shiftKey }, order)}
               onContextMenu={(e) => {
@@ -147,7 +152,7 @@ export function Outliner({
               }}
               onDragOver={(e) => {
                 if (!moving) return
-                const place = placeAt(e, o.kind === 'group')
+                const place = placeAt(e)
                 if (!canDrop(objects, moving, o.id, place)) {
                   if (over?.id === o.id) setOver(null)
                   return
@@ -159,7 +164,7 @@ export function Outliner({
               onDragLeave={() => over?.id === o.id && setOver(null)}
               onDrop={(e) => {
                 e.preventDefault()
-                const place = placeAt(e, o.kind === 'group')
+                const place = placeAt(e)
                 if (moving && canDrop(objects, moving, o.id, place)) onDrop(moving, o.id, place)
                 end()
               }}
@@ -206,7 +211,9 @@ export function Outliner({
                 type="button"
                 className="cc-scene-row-eye"
                 data-off={!o.visible || undefined}
+                data-inherited={inheritedHidden || undefined}
                 aria-label={o.visible ? '隐藏' : '显示'}
+                title={inheritedHidden ? '父级已隐藏' : o.visible ? '隐藏' : '显示'}
                 disabled={readOnly}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -219,14 +226,16 @@ export function Outliner({
                 type="button"
                 className="cc-scene-row-lock"
                 data-locked={o.locked || undefined}
+                data-inherited={inheritedLocked || undefined}
                 aria-label={o.locked ? '解锁' : '锁定'}
+                title={lockedBy ? `父级「${lockedBy.name || '未命名'}」已锁定` : o.locked ? '解锁' : '锁定'}
                 disabled={readOnly}
                 onClick={(e) => {
                   e.stopPropagation()
                   onToggle(o.id, 'locked', !o.locked)
                 }}
               >
-                {o.locked ? <Lock size={13} /> : <LockOpen size={13} />}
+                {o.locked || inheritedLocked ? <Lock size={13} /> : <LockOpen size={13} />}
               </button>
             </div>
           )

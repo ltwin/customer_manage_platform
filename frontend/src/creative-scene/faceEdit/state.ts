@@ -44,11 +44,16 @@ export function faceSource(o: SceneObject, model: SceneModel | undefined): strin
 }
 
 /** Why Tab does not enter face edit on this object, or null when it does. */
-export function faceEditBlock(o: SceneObject | undefined, usable: boolean, model?: SceneModel): string | null {
+export function faceEditBlock(
+  o: SceneObject | undefined,
+  usable: boolean,
+  model?: SceneModel,
+  effective?: { shown?: boolean; locked?: boolean },
+): string | null {
   if (!o) return '先选中一个模型实例或基础体，再从 Tab 模式轮盘进入编辑模式'
   if (o.kind !== 'model_instance' && o.kind !== 'primitive') return '面编辑只用于模型实例和基础体'
-  if (o.locked) return '物件已锁定，解锁后才能面编辑'
-  if (!o.visible) return '物件已隐藏，显示后才能面编辑'
+  if (effective?.locked ?? o.locked) return '物件已锁定，解锁后才能面编辑'
+  if (!(effective?.shown ?? o.visible)) return '物件已隐藏，显示后才能面编辑'
   // 面分配按静态网格拆分，套到蒙皮网格上会失效（design「带骨骼的模型不做面级材质分配」）。
   if (o.kind === 'model_instance' && (o.model?.builtin || model?.manifest?.skeleton)) return '带骨骼的模型和内置模型不能面编辑，材质按槽位整体指定'
   if (!faceSource(o, model) || !usable) return '模型不可用，不能面编辑'
