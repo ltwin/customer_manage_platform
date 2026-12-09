@@ -1,6 +1,6 @@
 {
   "uid": "30c06e71-4261-4fec-b99a-53b435f0c6f2",
-  "revision": 9,
+  "revision": 10,
   "id": "scene-hierarchy-and-merge",
   "kind": "feature",
   "assurance": "governed",
@@ -25,7 +25,57 @@
   },
   "state": "closed",
   "createdAt": "2026-12-09T12:37:29.197Z",
-  "updatedAt": "2026-12-09T17:35:17.556Z",
+  "updatedAt": "2026-12-09T17:56:28.623Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-09T17:56:28.486Z",
+    "summary": "非快进合入 develop（7dc703cd）并在主检出一次通过 make check-merge（6m48s：全仓构建、lint、复杂度、生成物零漂移、1530 条前端单测与全量受影响后端容器测试全绿）。",
+    "method": "checks",
+    "sourceCommit": "53d0abffd2e2045daf11aa87c8f10bffa3ac91d4",
+    "targetCommit": "7dc703cd03fdef8ee246c5d4e1968c5560ff8e0d",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "853e0351dc46dfee740f3538fcff5a95a4819477c4beaa2503fbe3870c26ec53"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-09T17:55:56.816Z",
+        "commit": "7dc703cd03fdef8ee246c5d4e1968c5560ff8e0d",
+        "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-09T17:56:08.078Z",
+        "commit": "7dc703cd03fdef8ee246c5d4e1968c5560ff8e0d",
+        "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+        "tail": "…(truncated)\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:118:7]\n 117 | })\n 118 | const title = (id) => node(id).locator('.cc-node-header h3').textContent()\n     :       ^^|^^\n     :         `-- 'title' is declared here\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n     `----\n  help: Consider removing this declaration.\n\n  ! eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'.\n     ,-[scripts/creative-node-resize.e2e.mjs:120:7]\n 119 | const newIDs = async (before) => (await ids()).filter((id) => !before.includes(id))\n 120 | const waitNew = async (before, n = 1) => {\n     :       ^^^|^^^\n     :          `-- 'waitNew' is declared here\n 121 |   for (let i = 0; i < 60; i++) {\n     `----\n  help: Consider removing this declaration.\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-canvas/editor/EgressNotice.tsx:56:17]\n 55 | // 让调用方把还没落盘的草稿存好。\n 56 | export function useEgressConsent(account: string) {\n    :                 ^^^^^^^^^^^^^^^^\n 57 |   const [ask, setAsk] = useState<Ask | null>(null)\n    `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14702:7]\n 14701 | const wall = gid('wall')\n 14702 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14703 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 92ms on 786 files with 103 rules using 12 threads."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-09T17:56:23.585Z",
+        "commit": "7dc703cd03fdef8ee246c5d4e1968c5560ff8e0d",
+        "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+        "tail": "…(truncated)\nnt stays bounded (0.430708ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.382667ms)\n(node:10533) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (37.549208ms)\n✔ reconnects resume from the caller cursor (1041.271708ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2297.087375ms)\n(node:10534) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (90.591917ms)\n✔ working windows count as active; idle hours around them collapse (7.74975ms)\n✔ overnight slots keep their hours active before the working window (12.614333ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (5.944708ms)\n✔ filtered-out slot types do not count as active (7.458ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.706917ms)\n✔ idle runs shorter than two hours do not collapse (7.115ms)\n✔ segments cover the timeline and honour expanded keys (0.181209ms)\n✔ weekCollapseBandKey is stable across weeks (0.06525ms)\n✔ scale maps minutes through collapsed bands (0.198833ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.058083ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.576625ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (1.285791ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.197375ms)\n✔ cross-month week headings disclose the month of each date (0.140417ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (9.389417ms)\nℹ tests 1530\nℹ suites 0\nℹ pass 1530\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 14920.114917"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-09T17:56:25.767Z",
+        "commit": "7dc703cd03fdef8ee246c5d4e1968c5560ff8e0d",
+        "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [216.3ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "trust-boundary",
