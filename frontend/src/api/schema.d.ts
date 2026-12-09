@@ -3482,12 +3482,12 @@ export interface components {
             caption?: string;
         };
         CreativeContentPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeMaterialPayload"];
-        /** @description model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。 */
+        /** @description model 内容的载荷。暂存形态只有 format 与 manifest；完整形态（场景引用的）还有 generator（代码模型含代码）与 name_hint。 导入的模型（generator.language = imported）另有 import 与 materials，只由「导入模型到资产库」写入。 合并的模型（generator.language = merged）没有代码与参数，可选带 merge 来源件数，只由 commit_model 写入。 资产库的库副本另有 materials（材质分配，只含 manifest 里存在的槽位，放入场景时写进实例的 material_slots）与 source_revision_id， 只由「模型存入资产库」写入。 */
         CreativeModelPayload: {
             model: {
                 /** @enum {string} */
                 format: "glb";
-                generator?: components["schemas"]["CreativeModelGeneratorInput"] | components["schemas"]["CreativeModelImportedGenerator"];
+                generator?: components["schemas"]["CreativeModelGeneratorInput"] | components["schemas"]["CreativeModelImportedGenerator"] | components["schemas"]["CreativeModelMergedGenerator"];
                 manifest: components["schemas"]["CreativeModelManifest"];
                 name_hint?: string;
                 faces?: components["schemas"]["CreativeModelFaces"];
@@ -3495,6 +3495,7 @@ export interface components {
                 /** @description 库副本复制自哪个模型修订；有它就是库副本 */
                 source_revision_id?: string;
                 import?: components["schemas"]["CreativeModelImport"];
+                merge?: components["schemas"]["CreativeModelMerge"];
                 rig?: components["schemas"]["CreativeModelRig"];
             };
         };
@@ -3672,6 +3673,7 @@ export interface components {
                 /** @description 库副本复制自哪个模型修订；有它就是库副本 */
                 source_revision_id?: string;
                 import?: components["schemas"]["CreativeModelImport"];
+                merge?: components["schemas"]["CreativeModelMerge"];
                 rig?: components["schemas"]["CreativeModelRig"];
             };
         };
@@ -3765,14 +3767,26 @@ export interface components {
             options?: string[];
             label?: string;
         };
-        /** @description 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）。 */
-        CreativeModelGenerator: components["schemas"]["CreativeModelCodeGenerator"] | components["schemas"]["CreativeModelImportedGenerator"];
+        /** @description 模型的生成信息，按 language 区分：three-module 是代码模型（读取场景时不含代码，代码经 GET /creative/content-revisions/{id} 读取）； imported 是外部导入的 GLB，没有代码和参数（data: 模型内容「导入的模型」）； merged 是场景内由多物件合烘的静态模型，没有代码和参数（data: 场景任意父子层级与合并模型）。 */
+        CreativeModelGenerator: components["schemas"]["CreativeModelCodeGenerator"] | components["schemas"]["CreativeModelImportedGenerator"] | components["schemas"]["CreativeModelMergedGenerator"];
         /** @description 外部导入的模型：没有代码和参数，只由导入接口写入。 */
         CreativeModelImportedGenerator: {
             /** @enum {string} */
             language: "imported";
             /** @enum {string} */
             mount: "floor" | "wall" | "ceiling" | "free";
+        };
+        /** @description 场景内由多物件合烘的静态模型：没有代码和参数，只由 commit_model 写入。 */
+        CreativeModelMergedGenerator: {
+            /** @enum {string} */
+            language: "merged";
+            /** @enum {string} */
+            mount: "floor" | "wall" | "ceiling" | "free";
+        };
+        /** @description 合并模型的来源展示信息，仅 language = merged 允许携带；不构成外键引用。 */
+        CreativeModelMerge: {
+            /** @description 本次合并参与的源几何物件数量。 */
+            source_count: number;
         };
         /** @description 导入的模型的来源与授权说明；服务端不核实，只保存和显示。导入时间取内容修订的 created_at。 */
         CreativeModelImport: {
@@ -7879,6 +7893,8 @@ export interface components {
         CreativeSceneModel: {
             /** @description 导入的模型的来源与授权说明；代码模型没有这个字段。 */
             import?: components["schemas"]["CreativeModelImport"];
+            /** @description 合并模型的来源展示信息；仅 language = merged 的模型可选携带。 */
+            merge?: components["schemas"]["CreativeModelMerge"];
             /** @description 不可用且无法读取时为空字符串。 */
             content_id: string;
             /** @description false 时 manifest、generator、name_hint 为 null，编辑器显示「模型不可用」占位。 */
@@ -8096,7 +8112,7 @@ export interface components {
             /** @enum {string} */
             kind: "primitive" | "model_instance" | "light" | "camera" | "group" | "volume";
             name: string;
-            /** @description null 为根；父对象必须是 group，不能成环。 */
+            /** @description null 为根；可指向同一场景中任意类型的另一对象，不能成环。 */
             parent_id: string | null;
             /** @description 同一父对象下的兄弟顺序，兄弟之间不重复。 */
             order: number;
@@ -8304,7 +8320,7 @@ export interface components {
             exposure_compensation?: number;
         };
         /** @description 场景类型的操作，放在 CreativeDocumentCommandPayload.operations 里提交；通用的 rename、restore、restore_units 见 CreativeDocumentOperation。批量操作的条目上限与物件上限一致（2000）。 */
-        CreativeSceneOperation: components["schemas"]["CreativeSceneAddObjects"] | components["schemas"]["CreativeSceneUpdateObjects"] | components["schemas"]["CreativeSceneRemoveObjects"] | components["schemas"]["CreativeSceneReparentObjects"] | components["schemas"]["CreativeSceneSetEnvironment"] | components["schemas"]["CreativeSceneSetRender"] | components["schemas"]["CreativeSceneCommitModel"] | components["schemas"]["CreativeSceneDeriveModel"] | components["schemas"]["CreativeSceneSetInstanceModel"] | components["schemas"]["CreativeSceneSetTimeline"];
+        CreativeSceneOperation: components["schemas"]["CreativeSceneAddObjects"] | components["schemas"]["CreativeSceneUpdateObjects"] | components["schemas"]["CreativeSceneRemoveObjects"] | components["schemas"]["CreativeSceneReparentObjects"] | components["schemas"]["CreativeSceneReplaceObjects"] | components["schemas"]["CreativeSceneSetEnvironment"] | components["schemas"]["CreativeSceneSetRender"] | components["schemas"]["CreativeSceneCommitModel"] | components["schemas"]["CreativeSceneDeriveModel"] | components["schemas"]["CreativeSceneSetInstanceModel"] | components["schemas"]["CreativeSceneSetTimeline"];
         /** @description 涉及 timeline，按键合并且至少写一项。提供 markers 时整体替换分镜列表，绑定的摄像机须存在且 kind = camera。 省略 range 时保留已有播放区间，传 null 时清除。已有文档首次写 timeline 时 expected.timeline 为 null。 */
         CreativeSceneSetTimeline: {
             /**
@@ -8355,7 +8371,7 @@ export interface components {
             volume?: components["schemas"]["CreativeSceneVolume"];
             animation?: components["schemas"]["CreativeSceneAnimationPatch"];
         };
-        /** @description 分组连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。 */
+        /** @description 任意父物件连同后代一起删除；涉及 objects 以及每个被删对象的两个单元。 */
         CreativeSceneRemoveObjects: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -8364,7 +8380,7 @@ export interface components {
             op: "remove_objects";
             object_ids: string[];
         };
-        /** @description 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。 */
+        /** @description 按顺序执行：先建 create_groups，再按 moves 改挂（parent_id 可以是场景内任意存量物件或本次新建的分组），最后删除 remove_groups（删除时须没有子物件；同时删除的子分组不算）。同一物件在三处合计只能出现一次。涉及 objects；带 transform 的移动另涉及 object:<id>；删除的分组涉及它的两个单元；新建分组的两个单元出现在 changed_units 中。 */
         CreativeSceneReparentObjects: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -8375,6 +8391,17 @@ export interface components {
             /** @description 新分组，外形同 add_objects 里 kind=group 的对象。 */
             create_groups?: components["schemas"]["CreativeSceneObject"][];
             remove_groups?: string[];
+        };
+        /** @description 单次触达 objects 单元的原子替换操作（用于多模型原地合并与对称撤销重做）。 按顺序执行：先新增 add_objects，再执行可选 moves 改挂幸存子物件，最后删除 remove_object_ids 并核验无剩余物件指向被删物件（绝不隐式级联删除）。 三组 ID 两两不相交，且 add_objects 中任一 ID 不得与批前任意存量物件重复。不向助手开放。 */
+        CreativeSceneReplaceObjects: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "replace_objects";
+            add_objects: components["schemas"]["CreativeSceneObject"][];
+            remove_object_ids: string[];
+            moves?: components["schemas"]["CreativeSceneMove"][];
         };
         CreativeSceneMove: {
             object_id: string;
@@ -8413,12 +8440,14 @@ export interface components {
             ref: string;
             glb_upload_id: string;
             thumbnail_upload_id: string;
-            generator: components["schemas"]["CreativeModelGeneratorInput"];
+            generator: components["schemas"]["CreativeModelGeneratorInput"] | components["schemas"]["CreativeModelMergedGenerator"];
             manifest: components["schemas"]["CreativeModelManifest"];
             name_hint?: string;
-            /** @description 有则作为该模型内容的新修订，否则新建模型内容（分叉）。 */
+            /** @description 有则作为该模型内容的新修订，否则新建模型内容（分叉）。language = merged 时禁止携带。 */
             base_content_id?: string;
             faces?: components["schemas"]["CreativeModelFaces"];
+            /** @description 仅 language = merged 允许携带；非 merged 携带返回 400。 */
+            merge?: components["schemas"]["CreativeModelMerge"];
         };
         /** @description 只改面级材质分配：以 from_revision_id 为来源写一个新的完整形态修订，generator、manifest、name_hint 取自来源， GLB 与缩略图复用来源的 blob，不上传、不编译；库副本的 materials 与 source_revision_id 不带过来。 不改场景单元，本批之后的操作用 ref 引用它（每个 ref 都必须被引用）。 */
         CreativeSceneDeriveModel: {

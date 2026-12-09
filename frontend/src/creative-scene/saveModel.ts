@@ -85,7 +85,7 @@ export function saveTarget(input: SaveInput): SaveTarget | { error: string } {
   if (!o) return { error: '这个物件已不在场景里' }
   if (o.kind === 'model_instance' && o.model?.builtin) return { error: '内置模型不能存入资产库' }
   const revision = o.kind === 'model_instance' ? o.model?.content_revision_id : undefined
-  if (!revision) return { error: '只有代码模型能存入资产库' }
+  if (!revision) return { error: '只有模型能存入资产库' }
   if (parsePlaceholder(revision)) return { error: '模型还在生成' }
   if (input.previews[o.id]) return { error: '参数修改还在生成，稍后再存' }
   const summary = input.models[revision]
@@ -93,7 +93,7 @@ export function saveTarget(input: SaveInput): SaveTarget | { error: string } {
   const unit = contentUnit(o.id)
   const unitRev = input.base?.unit_revs[unit]
   if (!unitRev || input.unsaved.some((i) => unit in i.expected)) return { error: '正在保存，稍后再试' }
-  return { objectID: o.id, contentRevisionID: revision, unitRev, materials: { ...o.material_slots }, name: summary.name_hint || o.name || '代码模型' }
+  return { objectID: o.id, contentRevisionID: revision, unitRev, materials: { ...o.material_slots }, name: summary.name_hint || o.name || '模型' }
 }
 
 /** What a slot can save as a material asset, or the first reason it cannot. */

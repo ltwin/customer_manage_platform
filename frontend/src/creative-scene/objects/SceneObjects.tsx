@@ -29,9 +29,9 @@ import { WireMesh } from './WireMesh.tsx'
 import { pickLinesRaycast } from './pickLines.ts'
 
 // Draws the scene tree. Every object is a group named by its ID (picking and
-// transforms find it by name); hiding an object hides only its own drawing,
-// not its children, as in Blender. In wireframe, meshes show their edges
-// only and stay pickable.
+// transforms find it by name); hiding an object hides its entire subtree
+// uniformly across raster, trace, volume, and shadow passes. In wireframe,
+// meshes show their edges only and stay pickable.
 //
 // Object groups carry view-space transforms (Z up, see space.ts), so moving,
 // rotating and the object's own axes read as in Blender. What an object
@@ -128,9 +128,9 @@ function ObjectNode({ object: o, tree }: { object: SceneObject; tree: Tree }) {
   const edge = helpers ? (o.id === active ? activeEdge : selected.has(o.id) ? selectedEdge :
     baking.has(o.id) ? agentEdge : highlighted.has(o.id) ? recentAgentEdge : null) : null
   return (
-    <group name={o.id} userData={{ objectID: o.id }} position={t.position} quaternion={t.rotation} scale={t.scale}>
+    <group name={o.id} visible={o.visible} userData={{ objectID: o.id }} position={t.position} quaternion={t.rotation} scale={t.scale}>
       {o.kind === 'group' && (helpers && !tree.childrenOf.get(o.id)?.length ? <EmptyMarker edge={edge} /> : edge && <GroupMarker />)}
-      <group visible={o.visible} quaternion={docToView}>
+      <group quaternion={docToView}>
         {o.kind === 'primitive' && o.primitive && (
           <PrimitiveMesh builtin={o.primitive.builtin} params={o.primitive.params} faces={o.primitive.faces ?? null} edge={edge} wire={tree.wire} slots={tree.materials ? (o.material_slots ?? {}) : null} />
         )}

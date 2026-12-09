@@ -61,9 +61,6 @@ func TestValidate(t *testing.T) {
 		"duplicate id": obj(3, func(o *creativescene.Object) { o.ID = objectID(2) }),
 		// S2
 		"parent missing": obj(1, func(o *creativescene.Object) { o.ParentID = ptr(objectID(9)) }),
-		"parent not group": func(s *creativescene.Scene) {
-			s.Objects[2].ParentID = ptr(objectID(2))
-		},
 		"cycle": func(s *creativescene.Scene) {
 			h := objectID(5)
 			s.Objects = append(s.Objects, creativescene.Object{ID: h, Kind: "group", ParentID: ptr(objectID(1)), Order: 1, Transform: validTransform()})

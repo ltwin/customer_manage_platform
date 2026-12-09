@@ -1,4 +1,5 @@
 import type { EvaluatedScene, SceneRender } from '../api.ts'
+import { shownIn } from '../objects/shadowBudget.ts'
 import { lightHasSize } from '../state/apply.ts'
 
 // The renderers' constants and pure functions (R2 design「模块职责与协作」):
@@ -72,9 +73,10 @@ export const WORKBENCH_FRAMES = 16
 export function softShadowsIn(scene: EvaluatedScene): boolean {
   const sky = scene.environment.sky.kind
   if (sky === 'procedural' || sky === 'physical') return true
+  const shown = shownIn(scene.objects)
   return scene.objects.some((o) => {
     const l = o.light
-    return !!l && o.visible && l.cast_shadow && lightHasSize(l)
+    return !!l && shown(o.id) && l.cast_shadow && lightHasSize(l)
   })
 }
 

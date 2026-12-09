@@ -96,6 +96,10 @@ func opImageUses(ops []sceneOp) []imageUse {
 			for j, obj := range o.Objects {
 				out = append(out, slotImages(obj.MaterialSlots, i, fmt.Sprintf("objects[%d].material_slots", j))...)
 			}
+		case *replaceObjectsOp:
+			for j, obj := range o.AddObjects {
+				out = append(out, slotImages(obj.MaterialSlots, i, fmt.Sprintf("add_objects[%d].material_slots", j))...)
+			}
 		case *updateObjectsOp:
 			for j, u := range o.Updates {
 				if u.MaterialSlots != nil {

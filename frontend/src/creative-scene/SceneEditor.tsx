@@ -21,7 +21,7 @@ import { ScreenshotDialog } from './panels/ScreenshotDialog.tsx'
 import type { CaptureViewport } from './screenshot.ts'
 import { escapeTarget, handleKey, isMac, shortcutFor, typing, type Action } from './input/keymap.ts'
 import { readPreference, resolveDevice, viewDirections, writePreference, type DevicePreference } from './input/navigation.ts'
-import { boxSelect, click, emptySelection, invertSelection, listClick, prune, selectAll, topmost } from './input/selection.ts'
+import { boxSelect, click, emptySelection, invertSelection, listClick, prune, selectAll, selectParent, topmost } from './input/selection.ts'
 import { ContextMenu, type MenuItem } from './panels/ContextMenu.tsx'
 import { ConflictPrompt } from './panels/ConflictPrompt.tsx'
 import { FirstRunHint } from './panels/FirstRunHint.tsx'
@@ -42,13 +42,16 @@ import {
   type FaceSelection,
 } from './faceEdit/state.ts'
 import { useFaceMeshes } from './faceEdit/useFaceMeshes.ts'
-import { newIntentID, newMarkerID } from './ids.ts'
+import { newIntentID, newMarkerID, newObjectID } from './ids.ts'
 import { forkPlan, ModelEdits, sharingInstances, withPreviews } from './modelEdits.ts'
 import { modelCache, modelSummaries, type SceneModel } from './models/cache.ts'
 import { builtinModel, builtinModels, builtinSummaries, summaryOf, type BuiltinModel } from './models/catalog.ts'
 import { builtinKey, builtinOf, modelKey } from './models/key.ts'
 import type { SlotCount } from './models/faces.ts'
-import { codeGenerator, isImported } from './models/generator.ts'
+import { codeGenerator, isImported, isMerged, isStaticModel } from './models/generator.ts'
+import { MergeDialog } from './merge/MergeDialog.tsx'
+import { bakeMergeToGLB, renderMergedThumbnail, type SourceModelData } from './merge/bake.ts'
+import { buildMergeReplacement, checkMergeSurvivorShear, collectMergePlan, stillValidForMerge, type MergeOriginMode, type MergePlan } from './merge/plan.ts'
 import { CodePanel } from './panels/CodePanel.tsx'
 import { HistoryPanel } from './panels/HistoryPanel.tsx'
 import { MenuBar } from './panels/MenuBar.tsx'
@@ -106,7 +109,7 @@ import { effectiveEngine, engineOf } from './render/engines.ts'
 import { viewportRenderCapability } from './render/capability.ts'
 import { Viewport, type DragModel, type ViewportHandle } from './Viewport.tsx'
 import type { Placed } from './placement/snap.ts'
-import { selectShadowCasters } from './objects/shadowBudget.ts'
+import { lockedIn, selectShadowCasters, shownIn } from './objects/shadowBudget.ts'
 import { newCameraExposure } from './world/exposure.ts'
 import { evaluateAt, evaluateObject, withUnkeyed, withUnkeyedScene } from './timeline/evaluate.ts'
 import { SCENE_TARGET, baseValue, sceneBaseValue } from './timeline/channels.ts'
@@ -221,7 +224,7 @@ function dragModel(asset: LibraryAsset): DragModel | null {
   return {
     assetID: asset.id,
     revision: asset.content_revision_id,
-    summary: { content_id: asset.content_id, usable: true, manifest: model.manifest, generator: model.generator, name_hint: model.name_hint ?? null, faces: model.faces ?? null, ...(model.import ? { import: model.import } : {}), ...(model.rig ? { rig: model.rig } : {}) },
+    summary: { content_id: asset.content_id, usable: true, manifest: model.manifest, generator: model.generator, name_hint: model.name_hint ?? null, faces: model.faces ?? null, ...(model.import ? { import: model.import } : {}), ...(model.merge ? { merge: model.merge } : {}), ...(model.rig ? { rig: model.rig } : {}) },
     mount: model.generator.mount,
     bounds: model.manifest.bounds,
   }
@@ -591,6 +594,11 @@ export default function SceneEditor({
   const importPlace = useRef(false)
   const [modelImport, setModelImport] = useState<{ file: File; place: boolean } | null>(null)
   const [importTick, setImportTick] = useState(0)
+  // 合并模型（Join）：轻量确认弹框与异步烘焙中止/占位符回收跟踪。
+  const [mergeModal, setMergeModal] = useState<{ plan: MergePlan; busy: boolean; error: string } | null>(null)
+  const mergeAbort = useRef<{ controller: AbortController; cancel: () => void } | null>(null)
+  const pendingMergedPlaceholders = useRef(new Map<string, string>())
+  useEffect(() => () => mergeAbort.current?.cancel(), [])
   // Keep assets mounted once opened so switching tabs preserves the browser state.
   const [assetsSeen, setAssetsSeen] = useState(() => u.bottomOpen && u.bottomTab === 'assets')
   if (!assetsSeen && u.bottomOpen && u.bottomTab === 'assets') setAssetsSeen(true)
@@ -719,6 +727,7 @@ export default function SceneEditor({
       },
       moved: reconcileMoved,
       confirmed: (intent, receipt) => {
+        pendingMergedPlaceholders.current.delete(intent.id)
         cache.confirm(intent.id)
         settle(intent.id, { ok: true })
         const cleared = receipt.poses_cleared ?? []
@@ -730,8 +739,20 @@ export default function SceneEditor({
         const parts = [bones ? `${bones} 根骨骼的姿态` : '', channels ? `${channels} 条骨骼通道` : ''].filter(Boolean).join('和')
         ui.setState((st) => noticePatch(st, `换成${to}后去掉了${parts}，撤销可以找回`, 'warning'))
       },
-      cancelled: (intent) => settle(intent.id, { ok: false, message: '已取消保存，已恢复草稿' }),
+      cancelled: (intent) => {
+        const mergedPlaceholder = pendingMergedPlaceholders.current.get(intent.id)
+        if (mergedPlaceholder) {
+          pendingMergedPlaceholders.current.delete(intent.id)
+          modelCache.unregister(mergedPlaceholder)
+        }
+        settle(intent.id, { ok: false, message: '已取消保存，已恢复草稿' })
+      },
       rejected: (intent) => {
+        const mergedPlaceholder = pendingMergedPlaceholders.current.get(intent.id)
+        if (mergedPlaceholder) {
+          pendingMergedPlaceholders.current.delete(intent.id)
+          modelCache.unregister(mergedPlaceholder)
+        }
         const conflict = session.state.conflicts.find((group) => group.intents.some((item) => item.id === intent.id))
         settle(intent.id, { ok: false, message: conflict?.message ?? '关键帧保存未完成，已恢复草稿' })
       },
@@ -747,6 +768,16 @@ export default function SceneEditor({
           const restored = cache.restore(ui.getState(), scene, new Set(session.state.queue.map((intent) => intent.id)))
           if (Object.keys(restored).length) ui.setState(restored)
         })
+      }
+      if (pendingMergedPlaceholders.current.size) {
+        const conflicted = new Set<string>()
+        for (const group of state.conflicts) for (const item of group.intents) conflicted.add(item.id)
+        for (const [id, placeholder] of pendingMergedPlaceholders.current) {
+          if (state.missing || conflicted.has(id)) {
+            pendingMergedPlaceholders.current.delete(id)
+            modelCache.unregister(placeholder)
+          }
+        }
       }
       if (!pendingCommitsRef.current.size) return
       const conflicts = new Map<string, string>()
@@ -815,11 +846,13 @@ export default function SceneEditor({
   const faceMeshes = useFaceMeshes(u.faceEdit, faceObject, modelOf(faceObject), modelCache)
   /** A model instance whose model can be drawn; anything else has no model to fail. */
   const usableModel = (o: SceneObject | undefined) => modelOf(o)?.usable !== false
+  const shownOf = useMemo(() => shownIn(shownObjects), [shownObjects])
+  const lockedOf = useMemo(() => lockedIn(shownObjects), [shownObjects])
   const shownActive = shownObjects.find((o) => o.id === u.selection.active) ?? null
   const shownModel = modelKey(shownActive?.model)
   const shownBuiltin = shownModel ? builtinModel(builtinOf(shownModel) ?? '') : undefined
   const activeModel = modelOf(active ?? undefined)
-  const tabAvail = tabAvailability(shownActive ?? undefined, modelOf(shownActive ?? undefined), u.faceEdit)
+  const tabAvail = tabAvailability(shownActive ?? undefined, modelOf(shownActive ?? undefined), u.faceEdit, shownActive ? lockedOf(shownActive.id) : false)
   // Selecting shows the object tab; clearing the selection goes back to the scene tab (R2「属性区选项卡」).
   const hasObject = !!shownActive || selected.length > 0
   const previousSelection = useRef<{ hasObject: boolean; activeID?: string }>({ hasObject: false })
@@ -831,9 +864,9 @@ export default function SceneEditor({
     previousSelection.current = { hasObject, activeID }
     const now = ui.getState()
     if (now.poseMode && now.poseMode.objectID === activeID && now.propertiesTab === 'pose') return
-    const tab = tabAfterSelection(now, previous.hasObject, hasObject, active ?? undefined, activeModel, now.faceEdit)
+    const tab = tabAfterSelection(now, previous.hasObject, hasObject, active ?? undefined, activeModel, now.faceEdit, active ? lockedOf(active.id) : false)
     if (tab !== now.propertiesTab) ui.setState({ propertiesTab: tab })
-  }, [hasObject, active, activeModel, u.preview?.compare, ui])
+  }, [hasObject, active, activeModel, lockedOf, u.preview?.compare, ui])
   // Bakes waiting for their uploads show on their instances, in the viewport only.
   const drawn = useMemo(() => (shown && !u.preview ? withPreviews(shown, baking.previews) : shown), [shown, u.preview, baking.previews])
   const activity = Object.values(baking.status).some((x) => x.state === 'baking')
@@ -909,7 +942,7 @@ export default function SceneEditor({
     const fe = u.faceEdit
     if (!fe || u.preview?.compare) return
     const o = byID.get(fe.objectID)
-    const reason = u.preview ? '正在预览历史版本' : s.trashed ? '场景在回收站' : s.missing ? '场景已不存在' : readOnly ? '场景只读' : faceEditBlock(o, usableModel(o), modelOf(o))
+    const reason = u.preview ? '正在预览历史版本' : s.trashed ? '场景在回收站' : s.missing ? '场景已不存在' : readOnly ? '场景只读' : faceEditBlock(o, usableModel(o), modelOf(o), o ? { shown: shownOf(o.id), locked: lockedOf(o.id) } : undefined)
     if (reason !== null || u.selection.active !== fe.objectID || faceMeshes?.state === 'failed') {
       const why = faceMeshes?.state === 'failed' ? faceMeshes.message : reason
       ui.setState((st) => ({ faceEdit: null, ...(why ? noticePatch(st, `已退出面编辑：${why}`, 'warning') : {}) }))
@@ -926,7 +959,8 @@ export default function SceneEditor({
     if (!pm || u.preview?.compare) return
     const o = byID.get(pm.objectID)
     const model = o && modelOf(o)
-    const reason = u.preview ? '正在预览历史版本' : readOnly ? '场景只读' : !o ? '物件已删除' : !modesFor(o, model).includes('pose') ? '模型没有骨架' : u.selection.active !== pm.objectID ? '' : null
+    const oLocked = o ? lockedOf(o.id) : false
+    const reason = u.preview ? '正在预览历史版本' : readOnly ? '场景只读' : !o ? '物件已删除' : oLocked ? '物件或其父级已锁定' : !modesFor(o, model, oLocked).includes('pose') ? '模型没有骨架' : u.selection.active !== pm.objectID ? '' : null
     if (reason !== null) {
       ui.setState((st) => ({ poseMode: null, ...(reason ? noticePatch(st, `已退出姿态模式：${reason}`, 'warning') : {}) }))
       return
@@ -938,7 +972,7 @@ export default function SceneEditor({
   })
 
   /** The modes the active object has; a read-only scene stays in object mode. */
-  const modesHere = (): EditorMode[] => (readOnly || u.preview ? ['object'] : modesFor(active ?? undefined, modelOf(active ?? undefined)))
+  const modesHere = (): EditorMode[] => (readOnly || u.preview ? ['object'] : modesFor(active ?? undefined, modelOf(active ?? undefined), active ? lockedOf(active.id) : false))
 
   const poseEntry = useCallback((object: SceneObject, model: SceneModel | undefined) => ({
     poseMode: {
@@ -959,12 +993,14 @@ export default function SceneEditor({
     if (mode === 'object') return ui.setState({ faceEdit: null, poseMode: null })
     if (readOnly || now.preview) return notify(now.preview ? '正在预览历史版本，不能切换模式' : '场景只读，不能切换模式')
     if (mode === 'edit') {
-      const reason = faceEditBlock(active ?? undefined, usableModel(active ?? undefined), modelOf(active ?? undefined))
+      const reason = faceEditBlock(active ?? undefined, usableModel(active ?? undefined), modelOf(active ?? undefined), active ? { shown: shownOf(active.id), locked: lockedOf(active.id) } : undefined)
       const source = active && faceSource(active, modelOf(active))
       if (reason || !active || !source) return notify(reason ?? '不能面编辑')
       return ui.setState({ faceEdit: { objectID: active.id, source, selected: {}, added: [] }, poseMode: null, popup: null, propertiesTab: 'material' })
     }
-    if (!active || !modesFor(active, modelOf(active)).includes('pose')) return notify('先选中一个带骨骼的角色，再进入姿态模式')
+    if (!active) return notify('先选中一个带骨骼的角色，再进入姿态模式')
+    if (lockedOf(active.id)) return notify('锁定的物件不能进入姿态模式，请先解锁')
+    if (!modesFor(active, modelOf(active), false).includes('pose')) return notify('先选中一个带骨骼的角色，再进入姿态模式')
     ui.setState(poseEntry(active, modelOf(active)))
   }
 
@@ -1011,12 +1047,13 @@ export default function SceneEditor({
     const model = modelOf(object)
     const posable = shownPosableForRevision(id, revision)
     const rig = posable && model?.manifest?.skeleton?.fingerprint === posable.skeleton.fingerprint ? posable : null
-    const evaluatedObject = state.mutedChannels.size
-      ? evaluatePreviewAt(scene, state.frame, state.mutedChannels).objects.find((item) => item.id === id) ?? object
-      : evaluateObject(object, state.frame)
-    const shownObject = withUnkeyed(evaluatedObject, state.unkeyed[id])
+    const evaluatedScene = state.preview && !state.preview.compare
+      ? evaluateAt(scene, state.frame)
+      : evaluatePreviewAt(scene, state.frame, state.mutedChannels)
+    const shownScene = state.preview || state.playing ? evaluatedScene : withUnkeyedScene(evaluatedScene, state.unkeyed)
+    const shownObject = shownScene.objects.find((item) => item.id === id) ?? withUnkeyed(evaluateObject(object, state.frame), state.unkeyed[id])
     return {
-      rig, locked: object.locked, hidden: !shownObject.visible,
+      rig, locked: lockedIn(shownScene.objects)(id), hidden: !shownIn(shownScene.objects)(id),
       loading: !!revision && !rig && model?.usable !== false && modelCache.peek(revision) !== null &&
         (!model?.manifest || !!model.manifest.skeleton?.joints.length),
       pose: shownObject.pose,
@@ -1049,8 +1086,8 @@ export default function SceneEditor({
     const rig = posable && model?.manifest?.skeleton?.fingerprint === posable.skeleton.fingerprint ? posable : null
     const loading = !!revision && !rig && model?.usable !== false && modelCache.peek(revision) !== null &&
       (!model?.manifest || !!model.manifest.skeleton?.joints.length)
-    if (object.locked) return '这个角色已锁定'
-    if (!object.visible) return '这个角色已隐藏'
+    if (lockedOf(object.id)) return '这个角色已锁定'
+    if (!shownOf(object.id)) return '这个角色已隐藏'
     if (loading) return '角色模型正在加载'
     return !hasEditablePoseBones({ rig }) ? '先选中带可编辑骨骼的角色' : undefined
   })()
@@ -1448,10 +1485,13 @@ export default function SceneEditor({
     if (!o || modelKey(o.model) !== context.modelKey) return false
     const model = summaryOf(session.state.base.models ?? {}, o.model) ??
       modelCache.local.getState()[context.modelKey]?.summary ?? summaryOf(modelCache.known.getState(), o.model) ?? modelOf(o)
-    if (!o.visible || !modesFor(o, model).includes('pose') ||
+    const oLocked = lockedIn(sc.objects)(o.id)
+    if (oLocked || !modesFor(o, model, oLocked).includes('pose') ||
         model?.manifest?.skeleton?.fingerprint !== context.fingerprint || !model?.manifest?.skeleton ||
         !prunePoseMode({ objectID: o.id, selected: [context.boneKey] }, context.modelKey, model).selected.length) return false
     const at = context.frame === state.frame ? state : { ...state, ...navigateFrame(state, context.frame, { scene: sc }) }
+    const shownAt = withUnkeyedScene(evaluatePreviewAt(sc, context.frame, at.mutedChannels), at.unkeyed)
+    if (!shownIn(shownAt.objects)(o.id)) return false
     const rotationPath = poseChannel(context.boneKey)
     const positionPath = poseChannel(context.boneKey, true)
     const animation = { ...o.animation }
@@ -1476,8 +1516,8 @@ export default function SceneEditor({
   const select = (ids: string[]) => {
     if (!ui.getState().preview?.compare) ui.setState({ selection: { selected: ids, active: ids.at(-1) ?? null } })
   }
-  /** The selection a transform moves: topmost, unlocked. */
-  const movable = () => topmost(selected, objects).filter((id) => !byID.get(id)?.locked)
+  /** The selection a transform moves: topmost, effectively unlocked. */
+  const movable = () => topmost(selected, shownObjects).filter((id) => !lockedOf(id))
   const label = (verb: string, ids: string[]) => objectsLabel(verb, ids.length, byID.get(ids[0])?.name)
 
   /** Keys stay in the parent's space (Epic「层级与通道」): under another parent a keyed transform shows elsewhere in other shots. */
@@ -1553,8 +1593,9 @@ export default function SceneEditor({
   }
   const duplicateAndMove = () => {
     stopPlayback()
-    const ids = topmost(selected, objects)
+    const ids = topmost(selected, shownObjects)
     if (!ids.length) return notify('先选中物件')
+    if (ids.some((id) => lockedOf(id))) return notify('锁定的物件不能复制，请先解锁')
     const copies = duplicate(objects, ids)
     const copied = new Set(copies.map((c) => c.id))
     const roots = copies.filter((c) => !c.parent_id || !copied.has(c.parent_id)).map((c) => c.id)
@@ -1619,10 +1660,193 @@ export default function SceneEditor({
     if (!target) return notify('场景里没有摄像机，先在「添加」菜单里添加摄像机')
     ui.setState({ cameraView: target.id, lastCamera: target.id })
   }
+  const openMerge = () => {
+    const state = ui.getState()
+    if (readOnly || state.preview) return notify('当前只读或正在预览，不能合并模型')
+    if (state.playing) stopPlayback()
+    if (state.modal || state.faceEdit || state.poseMode) return notify('请先退出当前编辑模式，再合并模型')
+    if (mergeModal?.busy) return
+    const plan = collectMergePlan(objects, state.selection, models, (rev) => modelCache.peek(rev) ?? null)
+    if ('error' in plan) return notify(plan.error)
+    const hiddenAtFrame = plan.included.find((o) => !shownOf(o.id))
+    if (hiddenAtFrame) return notify(`不能合并隐藏物件「${hiddenAtFrame.name || hiddenAtFrame.id}」，请先显示后再合并`)
+    const bottomShearErr = checkMergeSurvivorShear(objects, plan, 'bottom-center')
+    if (bottomShearErr && (!plan.activeSource || checkMergeSurvivorShear(objects, plan, 'active'))) {
+      return notify(bottomShearErr)
+    }
+    setMergeModal({ plan, busy: false, error: '' })
+  }
+
+  const closeMerge = () => {
+    if (mergeModal?.busy) {
+      mergeAbort.current?.cancel()
+      return
+    }
+    setMergeModal(null)
+    root.current?.focus({ preventScroll: true })
+  }
+
+  const confirmMerge = async ({ name, originMode }: { name: string; originMode: MergeOriginMode }) => {
+    if (!mergeModal || mergeModal.busy) return
+    const { plan } = mergeModal
+    const snapshotObjects = session.state.view?.scene.objects
+    if (!snapshotObjects || !stillValidForMerge(snapshotObjects, plan)) {
+      setMergeModal(null)
+      notify('参与合并的物件刚被修改，请重新合并', 'warning')
+      return
+    }
+    const preShearErr = checkMergeSurvivorShear(snapshotObjects, plan, originMode)
+    if (preShearErr) {
+      setMergeModal({ plan, busy: false, error: preShearErr })
+      return
+    }
+    const baseline = session.baseline(plan.frozenUnits, plan.frozenModels)
+    if (!baseline) {
+      setMergeModal({ plan, busy: false, error: '场景当前不可编辑，请重新合并' })
+      return
+    }
+    const controller = new AbortController()
+    let userCancelled = false
+    let finished = false
+    const handle = {
+      controller,
+      cancel: () => {
+        userCancelled = true
+        controller.abort()
+      },
+    }
+    mergeAbort.current = handle
+    setMergeModal({ plan, busy: true, error: '' })
+    const uploaded: Upload[] = []
+    try {
+      const modelData = new Map<string, SourceModelData>()
+      const revisions = [...new Set(plan.sources.map((o) => o.model?.content_revision_id).filter((r): r is string => !!r))]
+      for (const rev of revisions) {
+        const summary = models[rev]
+        if (!summary?.usable) throw new Error('部分源模型不可用，请刷新后再合并')
+        const parts = await modelCache.load(rev, summary.faces)
+        if (controller.signal.aborted) return
+        if (summary.manifest?.skeleton || parts.skeleton) {
+          throw new Error('不能合并带骨骼蒙皮的模型')
+        }
+        modelData.set(rev, { parts, summary })
+      }
+
+      const baked = await bakeMergeToGLB({
+        objects: snapshotObjects,
+        plan,
+        originMode,
+        getModelData: (o) => {
+          const rev = o.model?.content_revision_id
+          const entry = rev ? modelData.get(rev) : undefined
+          if (!entry) throw new Error(`模型「${o.name || o.id}」尚未加载完成`)
+          return entry
+        },
+      })
+      if (controller.signal.aborted) return
+
+      const mergedID = newObjectID()
+      const built = buildMergeReplacement({
+        objects: snapshotObjects,
+        plan,
+        pivotWorld: baked.pivotWorld,
+        mergedID,
+        modelRef: { ref: 'merged' },
+        name,
+        materialSlots: baked.materialSlots,
+      })
+      if ('error' in built) throw new Error(built.error)
+
+      const thumbBlob = await renderMergedThumbnail(baked.glb, baked.manifest, baked.materialSlots)
+      if (controller.signal.aborted) return
+
+      const normalizedName = built.mergedObject.name
+      const safeName = normalizedName.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 40) || 'merged'
+      const stageUpload = (file: File, declared: Parameters<typeof uploadGenerated>[1]) =>
+        uploadGenerated(file, declared, { kind: 'staged' }, controller.signal).then((up) => {
+          if (finished || controller.signal.aborted) {
+            void discardUpload(up)
+            return up
+          }
+          uploaded.push(up)
+          return up
+        })
+      const [glbUpload, thumbUpload] = await Promise.all([
+        stageUpload(new File([baked.glb], `${safeName}.glb`, { type: 'model/gltf-binary' }), { kind: 'model', mime: 'model/gltf-binary' }),
+        stageUpload(new File([thumbBlob], 'thumbnail.png', { type: 'image/png' }), { kind: 'image', mime: 'image/png' }),
+      ])
+      if (controller.signal.aborted) return
+
+      const frozen = session.baselineOf(baseline.id)
+      const liveObjects = session.state.view?.scene.objects ?? []
+      if (!frozen || frozen.broken || !stillValidForMerge(liveObjects, plan)) {
+        throw new Error('参与合并的物件刚被修改，请重新合并')
+      }
+
+      const intentID = newIntentID()
+      const placeholder = localRevision(intentID, 'merged')
+      modelCache.register(placeholder, {
+        glb: baked.glb,
+        summary: {
+          content_id: localContent(intentID, 'merged'),
+          usable: true,
+          manifest: baked.manifest,
+          generator: { language: 'merged', mount: baked.mount },
+          name_hint: normalizedName,
+          faces: null,
+          merge: { source_count: baked.sourceCount },
+        },
+      })
+      const commitOp: WireOp = {
+        op: 'commit_model',
+        ref: 'merged',
+        glb_upload_id: glbUpload.id,
+        thumbnail_upload_id: thumbUpload.id,
+        generator: { language: 'merged', mount: baked.mount },
+        merge: { source_count: baked.sourceCount },
+        manifest: baked.manifest,
+        name_hint: normalizedName,
+      }
+      const queued = session.edit(
+        [commitOp, built.replaceOp],
+        `合并 ${baked.sourceCount} 个物件为「${normalizedName || '合并模型'}」`,
+        { baseline: baseline.id, id: intentID, inverse: built.inverseOp },
+      )
+      if (!queued) {
+        modelCache.unregister(placeholder)
+        throw new Error('场景当前不可编辑，请重新合并')
+      }
+      pendingMergedPlaceholders.current.set(intentID, placeholder)
+      uploaded.length = 0
+      setMergeModal(null)
+      select([mergedID])
+      notify(
+        baked.mixedUV
+          ? `已合并 ${baked.sourceCount} 个物件（部分源物件无 UV，含贴图的材质槽将自动使用三平面映射）`
+          : `已合并 ${baked.sourceCount} 个物件为「${normalizedName || '合并模型'}」`,
+      )
+      root.current?.focus({ preventScroll: true })
+    } catch (e) {
+      if (userCancelled) return
+      controller.abort()
+      const msg = e instanceof Error ? e.message : errorMessage(e)
+      setMergeModal((cur) => (cur ? { ...cur, busy: false, error: msg } : null))
+    } finally {
+      finished = true
+      session.dropBaseline(baseline.id)
+      if (mergeAbort.current === handle) mergeAbort.current = null
+      for (const up of uploaded) void discardUpload(up)
+      if (userCancelled) {
+        setMergeModal(null)
+        root.current?.focus({ preventScroll: true })
+      }
+    }
+  }
+
   /** Ctrl+Alt+0 moves the active camera to where the view looks from. */
   const cameraToView = () => {
     if (active?.kind !== 'camera') return notify('先选中一台摄像机')
-    if (active.locked) return notify('锁定的物件不能变换，先在属性栏解锁')
+    if (lockedOf(active.id)) return notify('锁定的物件不能变换，先在属性栏解锁')
     const pose = handle.current?.viewPose()
     if (!pose) return
     // The parent and the scale as this frame shows them; the routing makes it a key or a base value.
@@ -1705,10 +1929,11 @@ export default function SceneEditor({
     }
     const model = summaryOf(modelSummaries(session.state.base?.models, modelCache.local.getState(), modelCache.known.getState()), object.model)
     const pose = poseEntry(object, model).poseMode
-    const bones = req.bones.length && !session.state.trashed && !session.state.missing && modesFor(object, model).includes('pose')
+    const objLocked = lockedIn(scene.objects)(objectID)
+    const bones = req.bones.length && !session.state.trashed && !session.state.missing && modesFor(object, model, objLocked).includes('pose')
       ? prunePoseMode({ ...pose, selected: [...req.bones] }, pose.model, model) : null
     const poseMode = bones?.selected.length ? bones : null
-    const tabs = tabAvailability(object, model)
+    const tabs = tabAvailability(object, model, null, objLocked)
     const touchesData = req.touchedData || req.paths.some((key) => /^(camera|light|volume)\./.test(key))
     const propertiesTab = poseMode ? 'pose' : req.touchedMaterial && tabs.material.enabled ? 'material' :
       touchesData && tabs.data.enabled ? 'data' : 'object'
@@ -2593,6 +2818,11 @@ export default function SceneEditor({
       case 'parent':
       case 'clear-parent':
         return editing && regroup(action)
+      case 'merge-models':
+        return editing && openMerge()
+      case 'select-parent':
+        if (u.preview?.compare || u.faceEdit || u.poseMode) return
+        return ui.setState({ selection: selectParent(objects, u.selection) })
       case 'rename': {
         if (!editing || !active) return
         const p = handle.current?.pointer() ?? { x: 200, y: 200 }
@@ -2602,7 +2832,7 @@ export default function SceneEditor({
         if (u.preview?.compare) return
         if (u.faceEdit) return selectFaces((_, meshes) => selectAllFaces(meshes))
         if (u.poseMode) return selectBones((sel, drawn) => selectAllBones(sel, drawn))
-        return ui.setState({ selection: selectAll(objects, u.selection) })
+        return ui.setState({ selection: selectAll(shownObjects, u.selection) })
       case 'deselect-all':
         if (u.preview?.compare) return
         if (u.faceEdit) return selectFaces(() => ({}))
@@ -2612,7 +2842,7 @@ export default function SceneEditor({
         if (u.preview?.compare) return
         if (u.faceEdit) return selectFaces(invertFaces)
         if (u.poseMode) return ui.setState({ poseMode: invertBones(u.poseMode, editableBones) })
-        return ui.setState({ selection: invertSelection(objects, u.selection) })
+        return ui.setState({ selection: invertSelection(shownObjects, u.selection) })
       case 'select-linked-pick':
         return pickLinked()
       case 'select-linked':
@@ -2649,7 +2879,7 @@ export default function SceneEditor({
       case 'frame-selected':
         return selected.length && handle.current?.frame(selected)
       case 'frame-all': {
-        const visible = (shown?.objects ?? []).filter((o) => o.visible)
+        const visible = shownObjects.filter((o) => shownOf(o.id))
         const withoutGround = visible.filter((o) => o.primitive?.builtin !== groundBuiltin)
         return handle.current?.frame((withoutGround.length ? withoutGround : visible).map((o) => o.id))
       }
@@ -2724,7 +2954,7 @@ export default function SceneEditor({
           (event.target instanceof Node && root.current?.contains(event.target)) || hasOpenDarkroomSelect()) return
       const state = ui.getState()
       if (!state.preview?.compare || state.modal || state.pickFocus || state.boxing || state.popup || state.sheet ||
-          state.exporting || state.confirmClose || state.wheel.phase !== 'closed' || confirmRestoreRevision || screenshotOpen) return
+          state.exporting || state.confirmClose || state.wheel.phase !== 'closed' || confirmRestoreRevision || screenshotOpen || mergeModal) return
       const layers = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [data-scrubbing="true"]')
       if (Array.from(layers).some((layer) => layer.getClientRects().length > 0)) return
       event.preventDefault()
@@ -2733,10 +2963,10 @@ export default function SceneEditor({
     }
     window.addEventListener('keydown', escapeCompare)
     return () => window.removeEventListener('keydown', escapeCompare)
-  }, [u.preview?.compare, ui, confirmRestoreRevision, screenshotOpen, closePreview])
+  }, [u.preview?.compare, ui, confirmRestoreRevision, screenshotOpen, mergeModal, closePreview])
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (screenshotOpen || poseSaveOpen || (e.target instanceof HTMLElement && e.target.closest('.cc-pose-dialog'))) return
+    if (screenshotOpen || poseSaveOpen || mergeModal || (e.target instanceof HTMLElement && e.target.closest('.cc-pose-dialog'))) return
     if (hasOpenDarkroomSelect()) return
     // Keys never reach the canvas behind the editor, matched or not.
     e.stopPropagation()
@@ -2774,7 +3004,7 @@ export default function SceneEditor({
     } : native, context, mac, run)
   }
   const onKeyUp = (e: ReactKeyboardEvent) => {
-    if (screenshotOpen || poseSaveOpen || (e.target instanceof HTMLElement && e.target.closest('.cc-pose-dialog'))) return
+    if (screenshotOpen || poseSaveOpen || mergeModal || (e.target instanceof HTMLElement && e.target.closest('.cc-pose-dialog'))) return
     e.stopPropagation()
     if (e.nativeEvent.code === 'Tab') stepWheel({ kind: 'tab-up', now: performance.now() })
     if (modifierKeys.has(e.nativeEvent.code)) handle.current?.modifiers(e.nativeEvent)
@@ -2912,8 +3142,10 @@ export default function SceneEditor({
     ]
     if (menu === 'object') {
       const target = (targetID ? byID.get(targetID) : undefined) ?? active
-      const imported = isImported(modelOf(target ?? undefined)?.generator)
-      const targetModes = modesFor(target ?? undefined, modelOf(target ?? undefined))
+      const targetModel = modelOf(target ?? undefined)
+      const staticModel = isStaticModel(targetModel?.generator)
+      const mergedModel = isMerged(targetModel?.generator)
+      const targetModes = modesFor(target ?? undefined, targetModel, target ? lockedOf(target.id) : false)
       const enter = (mode: EditorMode) => {
         if (!target) return
         // The context click has already made its target active.
@@ -2941,12 +3173,14 @@ export default function SceneEditor({
         'separator',
         { label: '编组', shortcut: k('group'), disabled: none, run: () => run('group') },
         { label: '取消编组', shortcut: k('ungroup'), disabled: !selected.some((id) => byID.get(id)?.kind === 'group'), run: () => run('ungroup') },
-        { label: '设置父级', shortcut: k('parent'), disabled: active?.kind !== 'group' || selected.length < 2, run: () => run('parent') },
+        { label: '设置父级', shortcut: k('parent'), disabled: !active || selected.length < 2, run: () => run('parent') },
         { label: '清除父级', shortcut: k('clear-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id), run: () => run('clear-parent') },
+        { label: '选中父级', shortcut: k('select-parent'), disabled: !selected.some((id) => byID.get(id)?.parent_id), run: () => run('select-parent') },
+        { label: '合并模型…', shortcut: k('merge-models'), disabled: readOnly || none, run: () => run('merge-models') },
         'separator',
         insertKeyMenuItem(),
         'separator',
-        { label: '编辑代码', disabled: target?.kind !== 'model_instance' || imported, hint: imported ? '导入的模型没有代码' : undefined, run: () => target && openCode({ kind: 'object', id: target.id }) },
+        { label: '编辑代码', disabled: target?.kind !== 'model_instance' || staticModel, hint: mergedModel ? '合并的模型没有代码' : staticModel ? '导入的模型没有代码' : undefined, run: () => target && openCode({ kind: 'object', id: target.id }) },
         ...(onSaveModel ? [{ label: '存入资产库…', disabled: !!saveBlocked, hint: saveBlocked ?? undefined, run: saveModel }] : []),
       ]
     }
@@ -3308,12 +3542,12 @@ export default function SceneEditor({
                             {shownActive?.kind === 'model_instance' && shownBuiltin && (
                               <BuiltinModelInfo key={shownActive.id} entry={shownBuiltin} readOnly={readOnly} onSwap={(to) => swapBuiltin(shownActive, to)} />
                             )}
-                            {shownActive?.kind === 'model_instance' && modesFor(shownActive, modelOf(shownActive)).includes('pose') && (
+                            {shownActive?.kind === 'model_instance' && modesFor(shownActive, modelOf(shownActive), lockedOf(shownActive.id)).includes('pose') && (
                               <button type="button" className="btn cc-scene-replace-model" disabled={readOnly} title="换成内置素体或资产库里的模型；新模型接不住的姿态会去掉，撤销可以找回" onClick={() => setReplacing(shownActive.id)}>
                                 替换模型…
                               </button>
                             )}
-                            {shownActive?.kind === 'model_instance' && shownModel && builtinOf(shownModel) === null && !isImported(models[shownModel]?.generator) && (
+                            {shownActive?.kind === 'model_instance' && shownModel && builtinOf(shownModel) === null && !isStaticModel(models[shownModel]?.generator) && (
                               <ModelParams
                                 key={shownActive.id}
                                 generator={codeGenerator(models[shownModel]?.generator)}
@@ -3938,6 +4172,15 @@ export default function SceneEditor({
             if (modelImport.place) placeImported(result.asset_id)
           }}
           onClose={() => setModelImport(null)}
+        />
+      )}
+      {mergeModal && (
+        <MergeDialog
+          plan={mergeModal.plan}
+          busy={mergeModal.busy}
+          error={mergeModal.error}
+          onConfirm={(opts) => void confirmMerge(opts)}
+          onClose={closeMerge}
         />
       )}
       {replacing && byID.get(replacing) && (

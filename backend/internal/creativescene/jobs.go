@@ -811,6 +811,9 @@ func CreateBakeJobInTx(ctx context.Context, tx store.TxAccountScope, in BakeInpu
 		if base.Imported() {
 			return Job{}, nil, invalid("模型修订 %s 是导入的模型，没有代码，只能换材质或摆放", in.BaseContentRevisionID)
 		}
+		if base.Merged() {
+			return Job{}, nil, invalid("模型修订 %s 是合并的模型，没有代码，只能换材质、做面分配或重新生成", in.BaseContentRevisionID)
+		}
 		req.Code, req.LibVersion = base.Code, base.LibVersion
 	} else if len(in.Code) > maxCodeBytes || !utf8.ValidString(in.Code) {
 		return Job{}, nil, invalid("代码须为 1 字节到 64 KiB 的 UTF-8 文本")
@@ -854,9 +857,8 @@ func addTarget(scene Scene, idx map[string]int, add AddTarget, nameHint string) 
 		return BakeTarget{}, invalid("transform：%v", err)
 	}
 	if add.ParentID != nil {
-		i, ok := idx[*add.ParentID]
-		if !ok || scene.Objects[i].Kind != KindGroup {
-			return BakeTarget{}, invalid("父物件 %s 须是场景里的编组", *add.ParentID)
+		if _, ok := idx[*add.ParentID]; !ok {
+			return BakeTarget{}, invalid("父物件 %s 不存在", *add.ParentID)
 		}
 	}
 	object, err := json.Marshal(map[string]any{"id": newObjectID(), "name": name, "parent_id": add.ParentID, "transform": add.Transform})
@@ -898,6 +900,9 @@ func replaceTarget(ctx context.Context, tx store.TxAccountScope, scene Scene, id
 	models, err := placedModelsInTx(ctx, tx, []string{o.Model.ContentRevisionID})
 	if err != nil {
 		return BakeTarget{}, nil, err
+	}
+	if m := models[o.Model.ContentRevisionID]; m.usable && m.payload.Generator != nil && m.payload.Generator.Merged() {
+		return BakeTarget{}, nil, invalid("物件 %s 的模型是合并的模型，没有代码，只能换材质、做面分配或重新生成", r.ObjectID)
 	}
 	contentID := models[o.Model.ContentRevisionID].contentID
 	target := BakeTarget{Op: "replace", ObjectID: o.ID, Scope: "this"}

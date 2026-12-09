@@ -51,11 +51,11 @@ export type Intent = {
   /** How prompts name this edit, for example 「移动 3 个物件」. */
   label: string
   /**
-   * A grouping edit's way back, worked out from the snapshot it was made
-   * on: its undo step replays this instead of restoring units, which cannot
-   * restore the hierarchy.
+   * A grouping or merge edit's way back, worked out from the snapshot it was
+   * made on: its undo step replays this instead of restoring units, which
+   * cannot restore the hierarchy or atomic replacement.
    */
-  inverse?: Extract<WireOp, { op: 'reparent_objects' }>
+  inverse?: Extract<WireOp, { op: 'reparent_objects' | 'replace_objects' }>
   /**
    * Confirmed only: what the receipt says the server cleared off the poses
    * (a model change with drop_incompatible_pose), applied after the ops so
@@ -94,6 +94,12 @@ export function touchedUnits(op: WireOp, state: SceneState): string[] {
         ...op.moves.filter((m) => m.transform).map((m) => placementUnit(m.object_id)),
         ...(op.remove_groups ?? []).flatMap((id) => [placementUnit(id), contentUnit(id)]),
       ]
+    case 'replace_objects':
+      return [
+        'objects',
+        ...(op.moves ?? []).filter((m) => m.transform).map((m) => placementUnit(m.object_id)),
+        ...op.remove_object_ids.flatMap((id) => [placementUnit(id), contentUnit(id)]),
+      ]
     case 'update_objects':
       return op.updates.flatMap((u) => {
         const paths = animationPaths(u)
@@ -131,7 +137,14 @@ export function changedUnits(intent: Intent, state: SceneState): string[] {
   const out = new Set<string>()
   for (const op of intent.ops) {
     for (const u of touchedUnits(op, state)) out.add(u)
-    const added = op.op === 'add_objects' ? op.objects : op.op === 'reparent_objects' ? (op.create_groups ?? []) : []
+    const added =
+      op.op === 'add_objects'
+        ? op.objects
+        : op.op === 'reparent_objects'
+          ? (op.create_groups ?? [])
+          : op.op === 'replace_objects'
+            ? op.add_objects
+            : []
     for (const o of added) {
       out.add(placementUnit(o.id))
       out.add(contentUnit(o.id))
@@ -154,6 +167,7 @@ export function removedUnits(intent: Intent, before: SceneState): string[] {
   for (const op of intent.ops)
     if (op.op === 'remove_objects') for (const id of subtree(before.scene.objects, op.object_ids)) ids.add(id)
     else if (op.op === 'reparent_objects') for (const id of op.remove_groups ?? []) ids.add(id)
+    else if (op.op === 'replace_objects') for (const id of op.remove_object_ids) ids.add(id)
   return [...ids].flatMap((id) => [placementUnit(id), contentUnit(id)])
 }
 
@@ -174,6 +188,8 @@ export function mapModelIDs(intent: Intent, f: (id: string) => string): Intent {
     switch (op.op) {
       case 'add_objects':
         return { ...op, objects: op.objects.map(model) }
+      case 'replace_objects':
+        return { ...op, add_objects: op.add_objects.map(model) }
       case 'set_instance_model':
         return model(op)
       case 'commit_model':
@@ -190,7 +206,11 @@ export function mapModelIDs(intent: Intent, f: (id: string) => string): Intent {
     put: p.put.map(model),
     fields: Object.fromEntries(Object.entries(p.fields).map(([id, fields]) => [id, model(fields)])),
   }
-  return { ...intent, ops, ...(projection ? { projection } : {}) }
+  const inverse =
+    intent.inverse?.op === 'replace_objects'
+      ? { ...intent.inverse, add_objects: intent.inverse.add_objects.map(model) }
+      : intent.inverse
+  return { ...intent, ops, ...(projection ? { projection } : {}), ...(inverse ? { inverse } : {}) }
 }
 
 /** Intents whose committed models this intent still names by placeholder. */

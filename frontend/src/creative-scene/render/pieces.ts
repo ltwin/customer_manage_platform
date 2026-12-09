@@ -128,6 +128,7 @@ const box = /*@__PURE__*/ new Box3()
  * the pieces did.
  */
 export function expandByPieces(bounds: Box3, object: Object3D): Box3 {
+  if (!object.visible) return bounds
   object.updateWorldMatrix(false, false)
   const geometry = (object as Mesh).geometry as BufferGeometry | undefined
   // A skinned mesh bounds as its current pose (rig/skin.ts Posed): three's box is the first pose it saw.

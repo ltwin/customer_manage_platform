@@ -913,3 +913,133 @@ func TestTransparentBackgroundFingerprintsAndFreshness(t *testing.T) {
 		t.Fatalf("after scene toggle: %v", statesAfterToggle)
 	}
 }
+
+func TestFingerprintArbitraryParentsAndCascadingVisibility(t *testing.T) {
+	id := func(n int) string { return fmt.Sprintf("sobj_%021d", n) }
+	cam1, cam2, light, prop, grp := id(1), id(2), id(3), id(4), id(5)
+	idPtr := func(s string) *string { return &s }
+	unitT := Transform{Position: []float64{0, 0, 0}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{1, 1, 1}}
+	mkCam := func(cid string, parent *string, order int, focusObj string) Object {
+		f := focusObj
+		dof := focusObj != ""
+		c := Camera{FocusObjectID: &f, DepthOfField: &dof}
+		completeCamera(&c, ExposureAmbient)
+		return Object{ID: cid, Kind: KindCamera, ParentID: parent, Order: order, Transform: unitT, Visible: true, Camera: &c}
+	}
+	mkLight := func(lid string, parent *string, order int, x float64, visible bool) Object {
+		l := Light{Type: "point"}
+		_ = completeLight(&l)
+		tform := Transform{Position: []float64{x, 2, 0}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{1, 1, 1}}
+		return Object{ID: lid, Kind: KindLight, ParentID: parent, Order: order, Transform: tform, Visible: visible, Light: &l}
+	}
+	mkBox := func(bid string, parent *string, order int, visible bool) Object {
+		return Object{ID: bid, Kind: KindPrimitive, ParentID: parent, Order: order, Transform: unitT, Visible: visible,
+			Primitive: &Primitive{Builtin: "box@1", Params: map[string]any{"width": 1.0, "height": 1.0, "depth": 1.0}}}
+	}
+
+	black := "#000000"
+	baseEnv := Environment{Sky: Sky{Kind: "color", Color: &black}, Ambient: Ambient{Color: "#ffffff", Intensity: 0.4}}
+
+	// 1. Standalone non-current camera and non-lit light without descendants still do not affect clay/line.
+	standalone := Scene{
+		Environment: baseEnv,
+		Render:      Render{Mode: "clay", Engine: EngineWorkbench},
+		Objects:     []Object{mkCam(cam1, nil, 0, ""), mkCam(cam2, nil, 1, ""), mkLight(light, nil, 2, 0, true), mkBox(prop, nil, 3, true)},
+	}
+	standaloneMoved := standalone
+	standaloneMoved.Objects = slices.Clone(standalone.Objects)
+	standaloneMoved.Objects[1].Transform = Transform{Position: []float64{5, 0, 0}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{1, 1, 1}}
+	standaloneMoved.Objects[2].Transform = Transform{Position: []float64{9, 2, 0}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{1, 1, 1}}
+	for _, pass := range []string{PassClay, PassLine} {
+		a, okA := Fingerprint(standalone, cam1, pass)
+		b, okB := Fingerprint(standaloneMoved, cam1, pass)
+		if !okA || !okB || a != b {
+			t.Fatalf("standalone non-drawn %s changed: %s vs %s", pass, a, b)
+		}
+	}
+
+	// 2. Prop parented under non-current camera or light: moving or hiding that parent invalidates clay/line/lit.
+	for _, parentKind := range []string{"camera", "light"} {
+		t.Run("prop_under_"+parentKind, func(t *testing.T) {
+			parent := cam2
+			if parentKind == "light" {
+				parent = light
+			}
+			base := Scene{
+				Environment: baseEnv,
+				Render:      Render{Mode: "lit", Engine: EngineWorkbench},
+				Objects:     []Object{mkCam(cam1, nil, 0, ""), mkCam(cam2, nil, 1, ""), mkLight(light, nil, 2, 0, true), mkBox(prop, idPtr(parent), 0, true)},
+			}
+			moved := base
+			moved.Objects = slices.Clone(base.Objects)
+			hidden := base
+			hidden.Objects = slices.Clone(base.Objects)
+			idx := 1
+			if parentKind == "light" {
+				idx = 2
+			}
+			moved.Objects[idx].Transform = Transform{Position: []float64{3, 2, 0}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{1, 1, 1}}
+			hidden.Objects[idx].Visible = false
+			for _, pass := range Passes {
+				fpBase, _ := Fingerprint(base, cam1, pass)
+				fpMoved, _ := Fingerprint(moved, cam1, pass)
+				fpHidden, _ := Fingerprint(hidden, cam1, pass)
+				if fpBase == fpMoved {
+					t.Errorf("%s: moving parent %s did not invalidate fingerprint", pass, parentKind)
+				}
+				if fpBase == fpHidden {
+					t.Errorf("%s: hiding parent %s did not invalidate fingerprint", pass, parentKind)
+				}
+			}
+		})
+	}
+
+	// 3. Empty group focus_object_id parented under light: moving the light invalidates clay & lit DoF.
+	focusBase := Scene{
+		Environment: baseEnv,
+		Render:      Render{Mode: "lit", Engine: EngineWorkbench},
+		Objects: []Object{
+			mkCam(cam1, nil, 0, grp),
+			mkLight(light, nil, 1, 0, true),
+			{ID: grp, Kind: KindGroup, ParentID: idPtr(light), Order: 0, Transform: unitT, Visible: true},
+		},
+	}
+	focusMoved := focusBase
+	focusMoved.Objects = slices.Clone(focusBase.Objects)
+	focusMoved.Objects[1].Transform = Transform{Position: []float64{4, 2, 0}, Rotation: []float64{0, 0, 0, 1}, Scale: []float64{1, 1, 1}}
+	for _, pass := range []string{PassClay, PassLit} {
+		a, _ := Fingerprint(focusBase, cam1, pass)
+		b, _ := Fingerprint(focusMoved, cam1, pass)
+		if a == b {
+			t.Errorf("%s: moving light ancestor of empty focus group did not invalidate DoF fingerprint", pass)
+		}
+	}
+
+	// 4. Camera under a hidden group keeps its own Visible field (does not overwrite to false),
+	// whereas a visible prop under a hidden group hashes identically to an explicitly hidden prop under that group.
+	camUnderHidden := Scene{
+		Environment: baseEnv,
+		Render:      Render{Mode: "clay", Engine: EngineWorkbench},
+		Objects: []Object{
+			{ID: grp, Kind: KindGroup, ParentID: nil, Order: 0, Transform: unitT, Visible: false},
+			mkCam(cam1, idPtr(grp), 0, ""),
+			mkBox(prop, idPtr(grp), 1, true),
+		},
+	}
+	camHiddenItself := camUnderHidden
+	camHiddenItself.Objects = slices.Clone(camUnderHidden.Objects)
+	camHiddenItself.Objects[1].Visible = false
+	propExplicitlyHidden := camUnderHidden
+	propExplicitlyHidden.Objects = slices.Clone(camUnderHidden.Objects)
+	propExplicitlyHidden.Objects[2].Visible = false
+
+	fpCamVis, _ := Fingerprint(camUnderHidden, cam1, PassClay)
+	fpCamHid, _ := Fingerprint(camHiddenItself, cam1, PassClay)
+	fpPropHid, _ := Fingerprint(propExplicitlyHidden, cam1, PassClay)
+	if fpCamVis == fpCamHid {
+		t.Fatal("cameraID under hidden group must not have its own Visible overwritten to false")
+	}
+	if fpCamVis != fpPropHid {
+		t.Fatal("visible prop under hidden group must hash identically to explicitly hidden prop under that group")
+	}
+}

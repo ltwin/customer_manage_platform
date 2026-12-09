@@ -183,9 +183,9 @@ func restoreChannels(o *Object, src Object, content bool) {
 // resolveTree builds the final object set F (cur minus deleted, plus added
 // taken from old) and gives each object its parent and order:
 //   - parent: walk the ancestors in the object's source snapshot (old for
-//     added objects, cur for kept ones) and take the first one that is a
-//     group in F; otherwise the root. Added objects whose parent is added too
-//     keep their hierarchy; children of a deleted group move up.
+//     added objects, cur for kept ones) and take the first one that exists in
+//     F; otherwise the root. Added objects whose parent is added too keep
+//     their hierarchy; children of a deleted parent move up.
 //   - order: kept objects under an unchanged parent keep theirs. The rest are
 //     placed by (source depth, source parent, source order, id), keeping
 //     their source order when it is free under the new parent and going last
@@ -216,7 +216,7 @@ func resolveTree(old, cur Scene, added, deleted map[string]bool) []Object {
 	newParent := func(id string) *string {
 		s, idx := source(id)
 		for p := s.Objects[idx[id]].ParentID; p != nil; {
-			if i, ok := inF[*p]; ok && final[i].Kind == KindGroup {
+			if _, ok := inF[*p]; ok {
 				return p
 			}
 			pi, ok := idx[*p]

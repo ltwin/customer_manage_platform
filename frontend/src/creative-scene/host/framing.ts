@@ -6,6 +6,7 @@ import { cameraDefaults } from '../state/apply.ts'
 import { modelCache, type SceneModel } from '../models/cache.ts'
 import { summaryOf } from '../models/catalog.ts'
 import { modelKey } from '../models/key.ts'
+import { shownIn } from '../objects/shadowBudget.ts'
 import { ev100, type ViewerExposure } from '../world/exposure.ts'
 import { poseOf, posableOf, posedGeometries, posingFor, skeletonBounds } from '../rig/pose.ts'
 import { docToView, positionToView, type Quat, type Vec3 } from '../space.ts'
@@ -194,9 +195,10 @@ function posedBounds(o: SceneObject, models: Readonly<Record<string, SceneModel>
 /** World bounds of what the scene draws, in view space; the ground, groups, lights and cameras do not count. */
 export function sceneBounds(scene: EvaluatedScene, models: Readonly<Record<string, SceneModel>>): Box3 {
   const objects = new Map(scene.objects.map((o) => [o.id, o]))
+  const shown = shownIn(scene.objects)
   const bounds = new Box3()
   for (const o of scene.objects) {
-    if (!o.visible) continue
+    if (!shown(o.id)) continue
     let local: Box3 | null = null
     if (o.kind === 'model_instance' && modelKey(o.model)) {
       const b = summaryOf(models, o.model)?.manifest?.bounds ?? modelFallback

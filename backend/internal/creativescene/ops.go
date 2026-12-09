@@ -214,6 +214,17 @@ type reparentObjectsOp struct {
 	RemoveGroups []string `json:"remove_groups,omitempty"`
 }
 
+// replaceObjectsOp atomically adds replacement objects, optionally moves
+// surviving children, and removes replaced objects in one objects-unit touch.
+// Unlike remove_objects, it never implicitly cascades deletion to unlisted
+// descendants.
+type replaceObjectsOp struct {
+	Op              string   `json:"op"`
+	AddObjects      []Object `json:"add_objects"`
+	RemoveObjectIDs []string `json:"remove_object_ids"`
+	Moves           []move   `json:"moves,omitempty"`
+}
+
 // move with a transform also replaces the local transform; the caller works
 // it out to keep the world position.
 type move struct {
@@ -267,21 +278,8 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 		if err := decodeInput(raw, &op); err != nil {
 			return nil, err
 		}
-		for j := range op.Objects {
-			if err := writeSlots(op.Objects[j].MaterialSlots, fmt.Sprintf("objects[%d].material_slots", j)); err != nil {
-				return nil, err
-			}
-			if o := op.Objects[j]; o.Pose != nil && o.Kind != KindModelInstance {
-				return nil, invalidAt(fmt.Sprintf("objects[%d].pose", j), "只有模型实例能有姿态")
-			}
-			if err := validatePose(op.Objects[j].Pose, fmt.Sprintf("objects[%d].pose", j)); err != nil {
-				return nil, err
-			}
-			for path := range op.Objects[j].Animation {
-				if lookupChannel(path) == nil {
-					return nil, invalidAt(fmt.Sprintf("objects[%d].animation", j), "%s 不能打关键帧", path)
-				}
-			}
+		if err := validateDecodedObjects(op.Objects, "objects"); err != nil {
+			return nil, err
 		}
 		return &op, count(len(op.Objects), "objects ")
 	case "update_objects":
@@ -332,6 +330,8 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 			}
 		}
 		return &op, nil
+	case "replace_objects":
+		return decodeReplaceObjects(raw)
 	case "set_environment":
 		var op setEnvironmentOp
 		if err := decodeInput(raw, &op); err != nil {
@@ -369,8 +369,7 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 		}
 		return &op, nil
 	case "commit_model":
-		var op commitModelOp
-		return &op, decodeInput(raw, &op)
+		return decodeCommitModel(raw)
 	case "derive_model":
 		var op deriveModelOp
 		return &op, decodeInput(raw, &op)
@@ -387,6 +386,99 @@ func decodeOp(raw json.RawMessage) (sceneOp, error) {
 		return &op, op.checkScope()
 	}
 	return nil, invalid("场景不支持操作 %q", head.Op)
+}
+
+func validateDecodedObjects(objects []Object, field string) error {
+	for j := range objects {
+		if err := writeSlots(objects[j].MaterialSlots, fmt.Sprintf("%s[%d].material_slots", field, j)); err != nil {
+			return err
+		}
+		if o := objects[j]; o.Pose != nil && o.Kind != KindModelInstance {
+			return invalidAt(fmt.Sprintf("%s[%d].pose", field, j), "只有模型实例能有姿态")
+		}
+		if err := validatePose(objects[j].Pose, fmt.Sprintf("%s[%d].pose", field, j)); err != nil {
+			return err
+		}
+		for path := range objects[j].Animation {
+			if lookupChannel(path) == nil {
+				return invalidAt(fmt.Sprintf("%s[%d].animation", field, j), "%s 不能打关键帧", path)
+			}
+		}
+	}
+	return nil
+}
+
+func decodeReplaceObjects(raw json.RawMessage) (*replaceObjectsOp, error) {
+	var op replaceObjectsOp
+	if err := decodeInput(raw, &op); err != nil {
+		return nil, err
+	}
+	if len(op.AddObjects) == 0 || len(op.AddObjects) > maxBatchItems {
+		return nil, invalid("add_objects 须为 1 到 %d 项", maxBatchItems)
+	}
+	if len(op.RemoveObjectIDs) == 0 || len(op.RemoveObjectIDs) > maxBatchItems {
+		return nil, invalid("remove_object_ids 须为 1 到 %d 项", maxBatchItems)
+	}
+	if len(op.Moves) > maxBatchItems {
+		return nil, invalid("moves 须为 0 到 %d 项", maxBatchItems)
+	}
+	if err := validateDecodedObjects(op.AddObjects, "add_objects"); err != nil {
+		return nil, err
+	}
+	return &op, nil
+}
+
+func decodeCommitModel(raw json.RawMessage) (*commitModelOp, error) {
+	var op commitModelOp
+	if err := decodeInput(raw, &op); err != nil {
+		return nil, err
+	}
+	g, err := decodeCommitModelGenerator(op.RawGenerator)
+	if err != nil {
+		return nil, err
+	}
+	op.Generator = g
+	return &op, nil
+}
+
+func decodeCommitModelGenerator(raw json.RawMessage) (Generator, error) {
+	var head struct {
+		Language string `json:"language"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return Generator{}, invalidAt("generator", "字段 generator 的类型不对")
+	}
+	switch head.Language {
+	case "three-module":
+		var g Generator
+		if err := decodeInput(raw, &g); err != nil {
+			return Generator{}, prefixFieldError(err, "generator")
+		}
+		return g, nil
+	case languageMerged:
+		var merged struct {
+			Language string `json:"language"`
+			Mount    string `json:"mount"`
+		}
+		if err := decodeInput(raw, &merged); err != nil {
+			return Generator{}, prefixFieldError(err, "generator")
+		}
+		return Generator{Language: merged.Language, Mount: merged.Mount}, nil
+	default:
+		return Generator{}, invalidAt("generator.language", "generator.language 须为 three-module 或 merged")
+	}
+}
+
+func prefixFieldError(err error, prefix string) error {
+	var field *creativeops.FieldError
+	if errors.As(err, &field) {
+		if field.Path == "" {
+			field.Path = prefix
+		} else {
+			field.Path = prefix + "." + field.Path
+		}
+	}
+	return err
 }
 
 func decodeOps(raws []json.RawMessage) ([]sceneOp, error) {
@@ -477,48 +569,55 @@ func (op *addObjectsOp) touched(Scene, map[string]int) ([]string, error) {
 
 func (op *addObjectsOp) apply(env *opEnv, s *Scene, c *changeSet) error {
 	for _, o := range op.Objects {
-		if o.Kind == KindModelInstance && o.Model != nil {
-			if err := env.resolve(o.Model); err != nil {
-				return err
-			}
+		if err := addOneObject(env, s, c, o); err != nil {
+			return err
 		}
-		if o.Primitive != nil {
-			b, err := lookupBuiltin(o.Primitive.Builtin)
-			if err != nil {
-				return invalid("物件 %s：%v", o.ID, err)
-			}
-			params, err := b.mergeParams(b.defaults(), o.Primitive.Params)
-			if err != nil {
-				return invalid("物件 %s：%v", o.ID, err)
-			}
-			if err := checkFaces(o.Primitive.Faces, builtinSlots, true); err != nil {
-				return invalid("物件 %s：%v", o.ID, err)
-			}
-			o.Primitive = &Primitive{Builtin: b.Builtin, Params: params, Faces: o.Primitive.Faces}
-		}
-		if o.Light != nil {
-			if err := completeLight(o.Light); err != nil {
-				return invalid("物件 %s：%v", o.ID, err)
-			}
-		}
-		if o.Camera != nil {
-			if o.Camera.FocusObjectID != nil {
-				c.focus[o.ID] = true
-			}
-			completeCamera(o.Camera, ExposureAmbient)
-		}
-		if o.Volume != nil {
-			completeVolume(o.Volume)
-		}
-		if o.Pose != nil {
-			o.Pose = normalizePose(o.Pose)
-		}
-		canonicalNumbers(&o)
-		completeAnimation(&o)
-		c.recordAnimatedFocus(o.ID, slices.Collect(maps.Keys(o.Animation)))
-		s.Objects = append(s.Objects, o)
-		c.change(unitObjects, placementUnit(o.ID), contentUnit(o.ID))
 	}
+	return nil
+}
+
+func addOneObject(env *opEnv, s *Scene, c *changeSet, o Object) error {
+	if o.Kind == KindModelInstance && o.Model != nil {
+		if err := env.resolve(o.Model); err != nil {
+			return err
+		}
+	}
+	if o.Primitive != nil {
+		b, err := lookupBuiltin(o.Primitive.Builtin)
+		if err != nil {
+			return invalid("物件 %s：%v", o.ID, err)
+		}
+		params, err := b.mergeParams(b.defaults(), o.Primitive.Params)
+		if err != nil {
+			return invalid("物件 %s：%v", o.ID, err)
+		}
+		if err := checkFaces(o.Primitive.Faces, builtinSlots, true); err != nil {
+			return invalid("物件 %s：%v", o.ID, err)
+		}
+		o.Primitive = &Primitive{Builtin: b.Builtin, Params: params, Faces: o.Primitive.Faces}
+	}
+	if o.Light != nil {
+		if err := completeLight(o.Light); err != nil {
+			return invalid("物件 %s：%v", o.ID, err)
+		}
+	}
+	if o.Camera != nil {
+		if o.Camera.FocusObjectID != nil {
+			c.focus[o.ID] = true
+		}
+		completeCamera(o.Camera, ExposureAmbient)
+	}
+	if o.Volume != nil {
+		completeVolume(o.Volume)
+	}
+	if o.Pose != nil {
+		o.Pose = normalizePose(o.Pose)
+	}
+	canonicalNumbers(&o)
+	completeAnimation(&o)
+	c.recordAnimatedFocus(o.ID, slices.Collect(maps.Keys(o.Animation)))
+	s.Objects = append(s.Objects, o)
+	c.change(unitObjects, placementUnit(o.ID), contentUnit(o.ID))
 	return nil
 }
 
@@ -818,8 +917,8 @@ func (op *reparentObjectsOp) touched(s Scene, byID map[string]int) ([]string, er
 	return out, nil
 }
 
-// apply creates, moves, then removes; Validate then rejects a non-group
-// parent, a cycle or a clashing order.
+// apply creates, moves, then removes; Validate then rejects a missing parent,
+// a cycle or a clashing order.
 func (op *reparentObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 	for _, g := range op.CreateGroups {
 		canonicalNumbers(&g)
@@ -858,6 +957,104 @@ func (op *reparentObjectsOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 		}
 		s.Objects = kept
 	}
+	c.change(unitObjects)
+	return nil
+}
+
+func (op *replaceObjectsOp) validateIDs(byID map[string]int) error {
+	seen := make(map[string]bool, len(op.AddObjects)+len(op.RemoveObjectIDs)+len(op.Moves))
+	once := func(id string) error {
+		if seen[id] {
+			return invalid("物件 %s 在 replace_objects 中出现了两次", id)
+		}
+		seen[id] = true
+		return nil
+	}
+	added := make(map[string]bool, len(op.AddObjects))
+	for _, o := range op.AddObjects {
+		if _, exists := byID[o.ID]; exists {
+			return invalid("物件 %s 已存在，replace_objects 不能复用批前存量 ID", o.ID)
+		}
+		if err := once(o.ID); err != nil {
+			return err
+		}
+		added[o.ID] = true
+	}
+	for _, m := range op.Moves {
+		if _, ok := byID[m.ObjectID]; !ok {
+			return invalid("物件 %s 不存在", m.ObjectID)
+		}
+		if m.ParentID != nil && !added[*m.ParentID] {
+			if _, ok := byID[*m.ParentID]; !ok {
+				return invalid("父物件 %s 不存在", *m.ParentID)
+			}
+		}
+		if err := once(m.ObjectID); err != nil {
+			return err
+		}
+	}
+	for _, id := range op.RemoveObjectIDs {
+		if _, ok := byID[id]; !ok {
+			return invalid("物件 %s 不存在", id)
+		}
+		if err := once(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (op *replaceObjectsOp) touched(_ Scene, byID map[string]int) ([]string, error) {
+	if err := op.validateIDs(byID); err != nil {
+		return nil, err
+	}
+	out := []string{unitObjects}
+	for _, m := range op.Moves {
+		if m.Transform != nil {
+			out = append(out, placementUnit(m.ObjectID))
+		}
+	}
+	for _, id := range op.RemoveObjectIDs {
+		out = append(out, placementUnit(id), contentUnit(id))
+	}
+	return out, nil
+}
+
+func (op *replaceObjectsOp) apply(env *opEnv, s *Scene, c *changeSet) error {
+	if err := op.validateIDs(indexObjects(s.Objects)); err != nil {
+		return err
+	}
+	for _, o := range op.AddObjects {
+		if err := addOneObject(env, s, c, o); err != nil {
+			return err
+		}
+	}
+	byID := indexObjects(s.Objects)
+	for _, m := range op.Moves {
+		o := &s.Objects[byID[m.ObjectID]]
+		o.ParentID, o.Order = m.ParentID, m.Order
+		if m.Transform != nil {
+			o.Transform = *m.Transform
+			canonicalNumbers(o)
+			c.change(placementUnit(o.ID))
+		}
+	}
+	gone := make(map[string]bool, len(op.RemoveObjectIDs))
+	for _, id := range op.RemoveObjectIDs {
+		gone[id] = true
+	}
+	kept := s.Objects[:0:0]
+	for _, o := range s.Objects {
+		if o.ParentID != nil && gone[*o.ParentID] && !gone[o.ID] {
+			return invalidAt("remove_object_ids", "物件 %s 的父物件 %s 将被移除，须在 moves 中改挂", o.ID, *o.ParentID)
+		}
+		if gone[o.ID] {
+			c.remove(placementUnit(o.ID), contentUnit(o.ID))
+			continue
+		}
+		kept = append(kept, o)
+	}
+	s.Objects = kept
 	c.change(unitObjects)
 	return nil
 }
