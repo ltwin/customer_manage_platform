@@ -397,6 +397,9 @@ export type RecoveredOpfsOperation = {
 export function isCompleteOpfsOperation(op: Pick<RecoveredOpfsOperation, 'meta' | 'tiles'>): boolean {
   const meta = op.meta
   if (!meta || meta.complete !== true) return false
+  if (typeof meta.clientCreatedAt !== 'string' || meta.clientCreatedAt.trim().length === 0) {
+    return false
+  }
   if (!meta.expected || typeof meta.expected !== 'object' || Object.keys(meta.expected).length === 0) {
     return false
   }
@@ -434,6 +437,7 @@ export function buildRecoveredOpfsCommitArgs(
   label: string
   ops: ImageOperation[]
   operationID: string
+  clientCreatedAt: string
   opfsOperationID: string
   explicitExpected: Record<string, string>
   pixelFallback: NonNullable<PendingImageCommand['pixelFallback']>
@@ -453,6 +457,7 @@ export function buildRecoveredOpfsCommitArgs(
       },
     ],
     operationID: meta.commandID || rec.operationID,
+    clientCreatedAt: meta.clientCreatedAt!,
     opfsOperationID: rec.operationID,
     explicitExpected: { ...meta.expected! },
     pixelFallback: {
@@ -578,13 +583,24 @@ const ACTOR_LABELS: Record<string, string> = {
   system: '系统',
 }
 
-function isConflictError(err: unknown): boolean {
+const DOCUMENT_VERSION_CONFLICT_CODES = new Set([
+  'creative_document_conflict',
+  'creative_revision_conflict',
+  'version_conflict',
+])
+
+/**
+ * Matches ONLY genuine document/revision version conflicts (HTTP 409 with a version-conflict code).
+ * Explicitly excludes `idempotency_conflict` and `creative_operation_expired` so idempotency errors
+ * never trigger fallback "未合并的改动" layer creation or silent replay.
+ */
+function isDocumentVersionConflictError(err: unknown): boolean {
   if (err instanceof ApiError) {
-    return err.status === 409 || err.code === 'creative_document_conflict' || err.code === 'version_conflict'
+    return DOCUMENT_VERSION_CONFLICT_CODES.has(err.code)
   }
   if (err && typeof err === 'object') {
-    const e = err as { status?: number; code?: string }
-    return e.status === 409 || e.code === 'creative_document_conflict' || e.code === 'version_conflict'
+    const e = err as { code?: string }
+    return typeof e.code === 'string' && DOCUMENT_VERSION_CONFLICT_CODES.has(e.code)
   }
   return false
 }
@@ -998,6 +1014,7 @@ export class ImageSession {
         const committedMeta: OpfsDirtyOpMeta = {
           ...meta,
           commandID: meta.commandID || operationID,
+          clientCreatedAt: meta.clientCreatedAt || new Date(this.clock.now()).toISOString(),
           expected: frozenExpected,
           expectedTileKeys,
           complete: meta.complete ?? true,
@@ -1037,6 +1054,7 @@ export class ImageSession {
     label: string
     ops: ImageOperation[]
     operationID?: string
+    clientCreatedAt?: string
     opfsOperationID?: string
     pixelFallback?: PendingImageCommand['pixelFallback']
     recordUndo?: boolean
@@ -1058,7 +1076,7 @@ export class ImageSession {
     const operationID = args.operationID ?? crypto.randomUUID()
     const cmd: PendingImageCommand = {
       operationID,
-      createdAt: new Date(this.clock.now()).toISOString(),
+      createdAt: args.clientCreatedAt ?? new Date(this.clock.now()).toISOString(),
       label: args.label,
       ops: args.ops,
       expected,
@@ -1205,7 +1223,7 @@ export class ImageSession {
         return () => resolver?.reject(err)
       }
 
-      if (isConflictError(err)) {
+      if (isDocumentVersionConflictError(err)) {
         const prevRev = this.base?.revision
         // Refresh authoritative document first.
         const fresh = await this.transport.readDocument(this.documentID)

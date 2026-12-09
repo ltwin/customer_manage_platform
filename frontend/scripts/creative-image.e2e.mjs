@@ -251,6 +251,22 @@ function generateUniqueTileLti1(tileID) {
     return wire
   }
 
+  // Case 1b-wide: R2-4 Low-tier 20000x5000 single layer with 400 unique-content 512-edge tiles (>192 MiB!)
+  const r24WideMatch = /^r24_wide_(\d+)_(\d+)_(\d+)x(\d+)$/.exec(tileID)
+  if (r24WideMatch) {
+    const tx = Number(r24WideMatch[1])
+    const ty = Number(r24WideMatch[2])
+    const w = Number(r24WideMatch[3])
+    const h = Number(r24WideMatch[4])
+    const px = Buffer.allocUnsafe(w * h * 4)
+    // Distinct content per (tx, ty) tile while keeping R=48, G=160, A=255 invariant for exact verification!
+    px.fill(Buffer.from([48, 160, 180 + ((tx * 7 + ty * 13) % 60), 255]))
+    px[2] = (tx + ty * 40) & 255
+    const wire = encodeLti1NativeFast(px, w, h, 'rgba8', 1)
+    if (tileWireCache.size < 320) tileWireCache.set(tileID, wire)
+    return wire
+  }
+
   // Case 1c: R2-5 delayed 50ms tile fixture for parallel failure unpin test
   if (tileID === 'r25_delayed_50ms_tile') {
     const px = Buffer.allocUnsafe(64 * 64 * 4)
@@ -1136,6 +1152,12 @@ try {
   assert.equal(r24LowMulti.previewWidth, 1600)
   assert.equal(r24LowMulti.previewHeight, 1600)
   assert.ok(r24LowMulti.previewNonTransparentPixels > 0)
+  assert.equal(r24LowMulti.wide32x8Width, 32)
+  assert.equal(r24LowMulti.wide32x8Height, 8)
+  assert.equal(r24LowMulti.wide32x8NonTransparentPixels, 32 * 8)
+  assert.equal(r24LowMulti.wide32x8MaxAbsDiff, 0, `R2-4 20000x5000->32x8 diff: ${r24LowMulti.wide32x8MaxAbsDiff}`)
+  assert.equal(r24LowMulti.wide2x1NonTransparentPixels, 2)
+  assert.equal(r24LowMulti.wide2x1MaxAbsDiff, 0, `R2-4 20000x5000->2x1 intra-layer chunking diff: ${r24LowMulti.wide2x1MaxAbsDiff}`)
   report.checks.r24LowTierMultiLayerScaledPreview = r24LowMulti
 
   const r25FailLeak = await page.evaluate(() => window.__imageEditorDebug.verifyR25FailureRecoveryZeroLeak())
@@ -1560,16 +1582,17 @@ try {
   }
 
   const roundUs = (ms) => Math.round(ms * 1000) / 1000
-  const roundFps = (fps) => Math.round(fps * 10) / 10
   const maxSteadyInterval = (pan) => Math.max(...pan.rafIntervalsMs.slice(3))
-  // Chrome Headless 60Hz synthetic VSync ticks at 16.667ms with 0.1ms Spectre timestamp quantization
-  // (producing 16.6 / 16.7 / occasional 16.8+16.6 pairs with 0 dropped frames; any dropped frame is ~33.3ms).
+  // Per Owner written ruling (EURI-7 comment 01a25bcf-7ac8-7d40-b690-b74dc93f6857):
+  // - Headless Chrome 60Hz VSync + 0.1ms Spectre timing quantization tolerance: steadyRafP95Ms <= 16.8ms
+  // - Zero dropped frames: maxSteadyInterval < 20ms and gpuSubmitP95Ms <= 16.7ms
+  // - Raw unrounded steadyRafFps >= 59.95 (no 1-decimal rounding; exact value reported verbatim)
   const bench60MP = await runI0FixtureBenchmark('node_bench_60mp', fixture60.uniqueTileCount, false)
   assert.ok(bench60MP.coldWallMs <= 1000, `60MP cold open exceeded 1s: ${bench60MP.coldWallMs}`)
   assert.ok(bench60MP.pan.hdTilesDecoded > 0, `60MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench60MP.pan)}`)
-  assert.ok(roundUs(bench60MP.pan.steadyRafP95Ms) <= 16.8, `60MP presented rAF p95 exceeded 60Hz budget: ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)
+  assert.ok(roundUs(bench60MP.pan.steadyRafP95Ms) <= 16.8, `60MP presented rAF p95 exceeded Owner-approved 60Hz 0.1ms quantization cap (16.8ms): ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)
   assert.ok(maxSteadyInterval(bench60MP.pan) < 20, `60MP dropped a frame during steady pan/zoom: max=${maxSteadyInterval(bench60MP.pan)}ms`)
-  assert.ok(roundFps(bench60MP.pan.steadyRafFps) >= 60, `60MP steady presented FPS < 60: ${bench60MP.pan.steadyRafFps} | ${JSON.stringify(bench60MP.pan)}`)
+  assert.ok(bench60MP.pan.steadyRafFps >= 59.95, `60MP unrounded steady presented FPS < 59.95: ${bench60MP.pan.steadyRafFps} | ${JSON.stringify(bench60MP.pan)}`)
   assert.ok(bench60MP.pan.gpuSubmitP95Ms <= 16.7, `60MP GPU submit p95 exceeded 16.7ms: ${bench60MP.pan.gpuSubmitP95Ms}`)
   assert.ok(bench60MP.pan.hdConvergenceP95Ms <= 150, `60MP HD convergence p95 exceeded 150ms: ${bench60MP.pan.hdConvergenceP95Ms} | ${JSON.stringify(bench60MP.pan.hdConvergenceSamples)}`)
   assert.ok(bench60MP.peakPoolBytes <= bench60MP.poolLimitBytes)
@@ -1578,9 +1601,9 @@ try {
   assert.ok(bench67MP.coldWallMs <= 1000, `67MP cold open exceeded 1s: ${bench67MP.coldWallMs}`)
   assert.ok(bench67MP.hotReopenMs <= 50, `67MP genuine close+reopen exceeded 50ms: ${bench67MP.hotReopenMs}`)
   assert.ok(bench67MP.pan.hdTilesDecoded > 0, `67MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench67MP.pan)}`)
-  assert.ok(roundUs(bench67MP.pan.steadyRafP95Ms) <= 16.8, `67MP presented rAF p95 exceeded 60Hz budget: ${bench67MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench67MP.pan)}`)
+  assert.ok(roundUs(bench67MP.pan.steadyRafP95Ms) <= 16.8, `67MP presented rAF p95 exceeded Owner-approved 60Hz 0.1ms quantization cap (16.8ms): ${bench67MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench67MP.pan)}`)
   assert.ok(maxSteadyInterval(bench67MP.pan) < 20, `67MP dropped a frame during steady pan/zoom: max=${maxSteadyInterval(bench67MP.pan)}ms`)
-  assert.ok(roundFps(bench67MP.pan.steadyRafFps) >= 60, `67MP steady presented FPS < 60: ${bench67MP.pan.steadyRafFps} | ${JSON.stringify(bench67MP.pan)}`)
+  assert.ok(bench67MP.pan.steadyRafFps >= 59.95, `67MP unrounded steady presented FPS < 59.95: ${bench67MP.pan.steadyRafFps} | ${JSON.stringify(bench67MP.pan)}`)
   assert.ok(bench67MP.pan.gpuSubmitP95Ms <= 16.7, `67MP GPU submit p95 exceeded 16.7ms: ${bench67MP.pan.gpuSubmitP95Ms}`)
   assert.ok(bench67MP.pan.hdConvergenceP95Ms <= 150, `67MP HD convergence p95 exceeded 150ms: ${bench67MP.pan.hdConvergenceP95Ms} | ${JSON.stringify(bench67MP.pan.hdConvergenceSamples)}`)
   assert.ok(bench67MP.peakPoolBytes <= bench67MP.poolLimitBytes)

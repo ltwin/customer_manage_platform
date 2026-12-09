@@ -34,6 +34,8 @@ export type OpfsDirtyOpMeta = {
   manifestRootID?: string
   /** Frozen command idempotency key shared across original submit and interrupted recovery replay. */
   commandID?: string
+  /** Frozen RFC3339 client_created_at shared across original submit and recovery replay (included in Go creativeops request hash). */
+  clientCreatedAt?: string
   /** Frozen expected unit revisions captured when the pixel edit began (never recomputed on reload). */
   expected?: Record<string, string>
   /** Exact list of expected tile keys that must all exist in OPFS for recovery to be eligible. */

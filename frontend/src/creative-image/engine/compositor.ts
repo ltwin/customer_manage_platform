@@ -2897,10 +2897,130 @@ export class ImageCompositor {
   }
 
   /**
+   * Assembles a single manifest (pixel layer or mask) across `docRect` into one
+   * scratch texture in pool-budgeted tile chunks. Because tiles within one manifest
+   * are disjoint in document space, each chunk is pinned -> stamped into the shared
+   * `patch` texture -> submitted -> unpinned before loading the next chunk, allowing
+   * even an extreme 20000x5000 single layer (400+ unique 1 MiB tiles) to composite
+   * accurately inside Low tier's 192 MiB VRAM cap with zero scratch leak on failure.
+   */
+  private async assembleManifestPatchBudgeted(
+    device: GPUDevice,
+    manifest: CompositorManifest | undefined,
+    offsetX: number,
+    offsetY: number,
+    docRect: IntRect,
+    outW: number,
+    outH: number,
+    mipScale: number,
+    strictTiles: boolean,
+    computeChunkMaxTiles: () => number,
+  ): Promise<TrackedScratchTexture | null> {
+    if (!manifest || manifest.tiles.length === 0) return null
+    const coords = tileCoordsInRect(docRect, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
+    if (coords.length === 0) return null
+
+    const slotMap = getManifestSlotMap(manifest)
+    const slotted: { coord: (typeof coords)[number]; tileID: string }[] = []
+    for (const coord of coords) {
+      const tileID = slotMap.get(`${coord.tx},${coord.ty}`)
+      if (tileID) slotted.push({ coord, tileID })
+    }
+    if (slotted.length === 0) return null
+
+    const patch = this.allocateTrackedScratchTexture(device, 'layer-patch-chunked', outW, outH, strictTiles)
+    const mipLevel = mipScale > 1 ? Math.round(Math.log2(mipScale)) : 0
+    try {
+      let idx = 0
+      while (idx < slotted.length) {
+        const chunkCap = Math.max(1, computeChunkMaxTiles())
+        const chunk: typeof slotted = []
+        const chunkTileIDs = new Set<string>()
+        while (idx < slotted.length) {
+          const item = slotted[idx]!
+          if (chunk.length > 0 && !chunkTileIDs.has(item.tileID) && chunkTileIDs.size >= chunkCap) {
+            break
+          }
+          chunk.push(item)
+          chunkTileIDs.add(item.tileID)
+          idx += 1
+        }
+        const pinned = await this.ensureTilesResidentPinned([...chunkTileIDs], strictTiles)
+        try {
+          const encoder = device.createCommandEncoder({ label: `manifest-chunk-${chunk.length}` })
+          this.inCommandEncoding = true
+          try {
+            if (mipScale === 1) {
+              for (const { coord: c, tileID } of chunk) {
+                const rec = this.tileTextures.get(`${tileID}:m0`)
+                if (!rec) {
+                  if (strictTiles) {
+                    throw new Error(`导出/重采样分块缺失：${tileID}`)
+                  }
+                  continue
+                }
+                this.tracker.touch(`${tileID}:m0`)
+                const clip = intersectRect(docRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight })
+                if (!clip) continue
+                const srcX = clip.x - c.docX
+                const srcY = clip.y - c.docY
+                const dstX = clip.x - docRect.x
+                const dstY = clip.y - docRect.y
+                const copyW = Math.min(clip.width, outW - dstX, rec.width - srcX)
+                const copyH = Math.min(clip.height, outH - dstY, rec.height - srcY)
+                if (copyW <= 0 || copyH <= 0) continue
+                encoder.copyTextureToTexture(
+                  { texture: rec.texture, origin: [srcX, srcY, 0] },
+                  { texture: patch.texture, origin: [dstX, dstY, 0] },
+                  [copyW, copyH],
+                )
+              }
+            } else {
+              for (const { coord: c, tileID } of chunk) {
+                const mipRec = this.ensureTileMip(device, encoder, tileID, mipLevel, strictTiles)
+                if (!mipRec) {
+                  if (strictTiles) {
+                    throw new Error(`导出/重采样分块 mip 缺失：${tileID}:m${mipLevel}`)
+                  }
+                  continue
+                }
+                const clip = intersectRect(docRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight })
+                if (!clip) continue
+                const srcX = Math.floor((clip.x - c.docX) / mipScale)
+                const srcY = Math.floor((clip.y - c.docY) / mipScale)
+                const dstX = Math.floor((clip.x - docRect.x) / mipScale)
+                const dstY = Math.floor((clip.y - docRect.y) / mipScale)
+                const copyW = Math.min(Math.ceil(clip.width / mipScale), outW - dstX, mipRec.width - srcX)
+                const copyH = Math.min(Math.ceil(clip.height / mipScale), outH - dstY, mipRec.height - srcY)
+                if (copyW <= 0 || copyH <= 0) continue
+                encoder.copyTextureToTexture(
+                  { texture: mipRec.texture, origin: [srcX, srcY, 0] },
+                  { texture: patch.texture, origin: [dstX, dstY, 0] },
+                  [copyW, copyH],
+                )
+              }
+            }
+            device.queue.submit([encoder.finish()])
+          } finally {
+            this.inCommandEncoding = false
+            this.flushPendingDestroy()
+          }
+        } finally {
+          this.unpinTiles(pinned)
+        }
+      }
+      return patch
+    } catch (err) {
+      this.tracker.release(patch.key)
+      throw err
+    }
+  }
+
+  /**
    * Budgeted async layer-tree compositor for offscreen export & scaled preview.
-   * Streams consecutive pixel layers in pool-budgeted batches (down to 1 layer at a time)
-   * and unpins each batch immediately after GPU submission so even 8192² × 20+ unique layers
-   * scaled to 1600² composite cleanly within Low tier's 192 MiB VRAM cap with zero pixel drift.
+   * Streams consecutive pixel layers in pool-budgeted batches, AND splits any single
+   * oversized layer or mask (e.g. valid 20000×5000 single layer downscaled under Low tier)
+   * into intra-layer tile chunks assembled into a shared scratch texture before one blend pass.
    */
   private async compositeNodeListBudgeted(
     device: GPUDevice,
@@ -3019,6 +3139,98 @@ export class ImageCompositor {
         }
       }
 
+      const flushSingleLayerBudgeted = async (l: CompositorLayer) => {
+        if (!l.manifest_root_id) return
+        const layerManifest = scene.manifests.get(l.manifest_root_id)
+        if (!layerManifest) {
+          if (strictTiles) {
+            throw new Error(`图层 ${l.id} 缺少分块清单：${l.manifest_root_id}`)
+          }
+          return
+        }
+        const singleOwned = new Set<string>()
+        try {
+          const layerPatch = await this.assembleManifestPatchBudgeted(
+            device,
+            layerManifest,
+            l.offset_x,
+            l.offset_y,
+            docRect,
+            outW,
+            outH,
+            mipScale,
+            strictTiles,
+            computeBatchMaxTiles,
+          )
+          if (!layerPatch) return
+          singleOwned.add(layerPatch.key)
+
+          let maskPatch: TrackedScratchTexture | null = null
+          if (l.mask?.enabled && l.mask.manifest_root_id) {
+            const maskManifest = scene.manifests.get(l.mask.manifest_root_id)
+            if (!maskManifest && strictTiles) {
+              throw new Error(`缺少分块清单：${l.mask.manifest_root_id}`)
+            }
+            maskPatch = await this.assembleManifestPatchBudgeted(
+              device,
+              maskManifest,
+              l.offset_x,
+              l.offset_y,
+              docRect,
+              outW,
+              outH,
+              mipScale,
+              strictTiles,
+              computeBatchMaxTiles,
+            )
+            if (maskPatch) singleOwned.add(maskPatch.key)
+          }
+
+          const encoder = device.createCommandEncoder({ label: `export-single-chunked-${l.id}` })
+          this.inCommandEncoding = true
+          try {
+            const dst = cur === ping ? pong : ping
+            this.dispatchCompositePass(device, encoder, {
+              bottom: cur.texture,
+              top: layerPatch.texture,
+              mask: maskPatch?.texture ?? this.white1x1!,
+              output: dst.texture,
+              mode: blendModeCode(l.blend_mode),
+              docOriginX: docRect.x,
+              docOriginY: docRect.y,
+              seed: dissolveSeedForLayer(l.id),
+              opacity: l.opacity,
+              fillOpacity: l.fill_opacity,
+              hasMask: Boolean(maskPatch),
+              maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
+              maskDensity: l.mask?.density ?? 1,
+              mipScale,
+            })
+            cur = dst
+            for (const k of singleOwned) {
+              this.pendingDestroyTrackedKeys.push(k)
+            }
+            singleOwned.clear()
+            device.queue.submit([encoder.finish()])
+          } catch (err) {
+            for (const k of singleOwned) {
+              this.pendingDestroyTrackedKeys.push(k)
+            }
+            singleOwned.clear()
+            throw err
+          } finally {
+            this.inCommandEncoding = false
+            this.flushPendingDestroy()
+          }
+        } catch (err) {
+          for (const k of singleOwned) {
+            this.tracker.release(k)
+          }
+          singleOwned.clear()
+          throw err
+        }
+      }
+
       let pendingBatch: CompositorLayer[] = []
       let pendingTiles = new Set<string>()
       let batchMaxTiles = computeBatchMaxTiles()
@@ -3049,14 +3261,34 @@ export class ImageCompositor {
           if (l.mask?.enabled) {
             this.collectManifestTileIDsInRect(scene, l.mask.manifest_root_id, l.offset_x, l.offset_y, docRect, maskIDs)
           }
-          const pinnedMask = maskIDs.size > 0 ? await this.ensureTilesResidentPinned([...maskIDs], strictTiles) : []
-          const isoBatchOwned = new Set<string>()
+          const isoMaskOwned = new Set<string>()
+          let groupMask: TrackedScratchTexture | null = null
+          let pinnedMask: string[] = []
           try {
+            if (l.mask?.enabled && l.mask.manifest_root_id) {
+              const maskManifest = scene.manifests.get(l.mask.manifest_root_id)
+              if (maskIDs.size > computeBatchMaxTiles()) {
+                groupMask = await this.assembleManifestPatchBudgeted(
+                  device,
+                  maskManifest,
+                  l.offset_x,
+                  l.offset_y,
+                  docRect,
+                  outW,
+                  outH,
+                  mipScale,
+                  strictTiles,
+                  computeBatchMaxTiles,
+                )
+                if (groupMask) isoMaskOwned.add(groupMask.key)
+              } else if (maskIDs.size > 0) {
+                pinnedMask = await this.ensureTilesResidentPinned([...maskIDs], strictTiles)
+              }
+            }
             const encoder = device.createCommandEncoder({ label: `export-iso-group-${l.id}` })
             this.inCommandEncoding = true
             try {
-              let groupMask: TrackedScratchTexture | null = null
-              if (l.mask?.enabled && l.mask.manifest_root_id) {
+              if (!groupMask && l.mask?.enabled && l.mask.manifest_root_id) {
                 groupMask = this.assembleManifestPatch(
                   device,
                   encoder,
@@ -3069,7 +3301,7 @@ export class ImageCompositor {
                   mipScale,
                   strictTiles,
                 )
-                if (groupMask) isoBatchOwned.add(groupMask.key)
+                if (groupMask) isoMaskOwned.add(groupMask.key)
               }
               const dst = cur === ping ? pong : ping
               this.dispatchCompositePass(device, encoder, {
@@ -3091,17 +3323,21 @@ export class ImageCompositor {
               cur = dst
               owned.delete(iso.key)
               this.pendingDestroyTrackedKeys.push(iso.key)
-              for (const k of isoBatchOwned) this.pendingDestroyTrackedKeys.push(k)
-              isoBatchOwned.clear()
+              for (const k of isoMaskOwned) this.pendingDestroyTrackedKeys.push(k)
+              isoMaskOwned.clear()
               device.queue.submit([encoder.finish()])
             } catch (err) {
-              for (const k of isoBatchOwned) this.pendingDestroyTrackedKeys.push(k)
-              isoBatchOwned.clear()
+              for (const k of isoMaskOwned) this.pendingDestroyTrackedKeys.push(k)
+              isoMaskOwned.clear()
               throw err
             } finally {
               this.inCommandEncoding = false
               this.flushPendingDestroy()
             }
+          } catch (err) {
+            for (const k of isoMaskOwned) this.tracker.release(k)
+            isoMaskOwned.clear()
+            throw err
           } finally {
             this.unpinTiles(pinnedMask)
           }
@@ -3111,6 +3347,22 @@ export class ImageCompositor {
 
         const layerTiles = this.collectLayerTileIDsInRect(scene, l, docRect)
         if (layerTiles.length === 0) continue
+
+        // If this single layer alone exceeds available pool headroom, flush preceding layers
+        // and assemble this layer (plus optional mask) in intra-layer tile chunks!
+        if (layerTiles.length > batchMaxTiles) {
+          if (pendingBatch.length > 0) {
+            await flushPixelBatch(pendingBatch, [...pendingTiles])
+            pendingBatch = []
+            pendingTiles = new Set<string>()
+            batchMaxTiles = computeBatchMaxTiles()
+          }
+          if (layerTiles.length > batchMaxTiles) {
+            await flushSingleLayerBudgeted(l)
+            batchMaxTiles = computeBatchMaxTiles()
+            continue
+          }
+        }
 
         // Count unique tiles if we add this layer to the current batch.
         let additional = 0
@@ -3172,9 +3424,12 @@ export class ImageCompositor {
 
     const isConstrainedPool = this.tracker.limitBytes <= 256 * 1024 * 1024
     const maxSrcDocSpan = isConstrainedPool ? 2048 : 4096
+    // Allow sub-strip width down to 1px on extreme downscales (e.g. 20000x5000 -> 32x8) so
+    // srcDocRect does not inflate across full canvas width; intra-layer chunking in
+    // compositeNodeListBudgeted also bounds even single-pixel regions covering >192 MiB of tiles.
     const maxStripWBySrc = isOneToOne
       ? maxSrcDocSpan
-      : Math.max(64, Math.floor(maxSrcDocSpan / Math.max(1, scaleX)))
+      : Math.max(1, Math.floor(maxSrcDocSpan / Math.max(1, scaleX)))
     const maxStripW = Math.min(
       this.gpu.effectiveBudget?.tier === 'low' ? 2048 : 4096,
       maxStripWBySrc,

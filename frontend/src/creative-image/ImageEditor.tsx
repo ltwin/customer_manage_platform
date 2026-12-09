@@ -382,6 +382,7 @@ async function encodeAndUploadTiles(args: {
           ...opfsMeta,
           tileEdge: resolvedTileEdge,
           commandID: opfsMeta.commandID ?? opfsOperationID,
+          clientCreatedAt: opfsMeta.clientCreatedAt ?? new Date().toISOString(),
           expectedTileKeys:
             opfsMeta.expectedTileKeys && opfsMeta.expectedTileKeys.length > 0
               ? opfsMeta.expectedTileKeys
@@ -466,6 +467,12 @@ export type ImageEditorDebugHandle = {
     previewWidth: number
     previewHeight: number
     previewNonTransparentPixels: number
+    wide32x8Width: number
+    wide32x8Height: number
+    wide32x8NonTransparentPixels: number
+    wide32x8MaxAbsDiff: number
+    wide2x1NonTransparentPixels: number
+    wide2x1MaxAbsDiff: number
   }>
   verifyR25FailureRecoveryZeroLeak(): Promise<{
     parallelFailureRejected: boolean
@@ -1728,14 +1735,17 @@ export default function ImageEditor({
 
     setBusyAction('正在按文档绝对像素中心重采样自由变换…')
     try {
-      // Freeze original command idempotency key and expected pixel unit revision BEFORE async GPU/OPFS work.
+      // Freeze original command idempotency key, client_created_at, and expected pixel unit revision BEFORE async GPU/OPFS work.
       const commandID = crypto.randomUUID()
+      const clientCreatedAt = new Date().toISOString()
       const baseAtStart = session.snapshot().base
       const pixelUnitKey = `layer:${activeLayer.id}:pixels`
       const frozenExpected: Record<string, string> =
         baseAtStart?.unit_revs[pixelUnitKey] !== undefined
           ? { [pixelUnitKey]: baseAtStart.unit_revs[pixelUnitKey]! }
-          : {}
+          : baseAtStart
+            ? { [pixelUnitKey]: baseAtStart.revision }
+            : {}
       const compLayer: CompositorLayer = {
         id: activeLayer.id,
         kind: activeLayer.kind,
@@ -1772,6 +1782,7 @@ export default function ImageEditor({
           format: 'rgba8',
           tileEdge: res.tileEdge,
           commandID,
+          clientCreatedAt,
           expected: frozenExpected,
           expectedTileKeys: res.tiles.map((t) => `${t.tx},${t.ty}`),
           complete: true,
@@ -1791,6 +1802,7 @@ export default function ImageEditor({
           },
         ],
         operationID: commandID,
+        clientCreatedAt,
         opfsOperationID: up.opfsOperationID,
         explicitExpected: Object.keys(frozenExpected).length > 0 ? frozenExpected : undefined,
         pixelFallback: {
@@ -2644,6 +2656,84 @@ export default function ImageEditor({
           for (let i = 3; i < preview.rgba.length; i += 64) {
             if (preview.rgba[i]! > 0) previewNonTransparentPixels += 1
           }
+
+          // 3) Extreme-wide valid 20000x5000 single layer (40x10 = 400 unique 512px tiles = 400 MiB > 192 MiB Low cap)
+          //    scaled proportionally to 32x8 AND extreme 2x1 (single output pixel spans 200 unique tiles -> exercises intra-layer chunking!).
+          const wideW = 20000
+          const wideH = 5000
+          const wideTilesX = Math.ceil(wideW / edge) // 40
+          const wideTilesY = Math.ceil(wideH / edge) // 10
+          const wideSlots: { tx: number; ty: number; tile_id: string }[] = []
+          for (let ty = 0; ty < wideTilesY; ty++) {
+            for (let tx = 0; tx < wideTilesX; tx++) {
+              const tw = Math.min(edge, wideW - tx * edge)
+              const th = Math.min(edge, wideH - ty * edge)
+              wideSlots.push({ tx, ty, tile_id: `r24_wide_${tx}_${ty}_${tw}x${th}` })
+            }
+          }
+          const wideScene: CompositorScene = {
+            revisionEpoch: 7025,
+            canvasWidth: wideW,
+            canvasHeight: wideH,
+            layers: [
+              {
+                id: 'lyr_r24_wide_00000000000',
+                kind: 'pixel',
+                parent_id: null,
+                order: 100,
+                visible: true,
+                blend_mode: 'normal',
+                opacity: 1,
+                fill_opacity: 1,
+                offset_x: 0,
+                offset_y: 0,
+                pixel_bounds: { x: 0, y: 0, width: wideW, height: wideH },
+                manifest_root_id: 'm2_r24_wide',
+              },
+            ],
+            manifests: new Map([
+              [
+                'm2_r24_wide',
+                {
+                  tile_edge: edge,
+                  pixel_format: 'rgba8',
+                  bounds: { x: 0, y: 0, width: wideW, height: wideH },
+                  tiles: wideSlots,
+                },
+              ],
+            ]),
+          }
+          const wide32x8 = await compositor.readbackCompositedBand(wideScene, 0, 8, 32, 8)
+          let wide32x8NonTransparentPixels = 0
+          let wide32x8MaxAbsDiff = 0
+          for (let y = 0; y < 8; y++) {
+            for (let x = 0; x < 32; x++) {
+              const off = (y * 32 + x) * 4
+              if (wide32x8[off + 3]! > 0) wide32x8NonTransparentPixels += 1
+              // Each tile uses constant [48, 160, 210, 255] with subtle unique LSB tag per (tx,ty) in B (+0..3)
+              wide32x8MaxAbsDiff = Math.max(
+                wide32x8MaxAbsDiff,
+                Math.abs(wide32x8[off]! - 48),
+                Math.abs(wide32x8[off + 1]! - 160),
+                Math.abs(wide32x8[off + 3]! - 255),
+              )
+            }
+          }
+          // Extreme 2x1: each 1x1 strip covers 10008x5000 = 200 unique tiles (>192 MiB!) in one compositeNodeListBudgeted call!
+          const wide2x1 = await compositor.readbackCompositedBand(wideScene, 0, 1, 2, 1)
+          let wide2x1NonTransparentPixels = 0
+          let wide2x1MaxAbsDiff = 0
+          for (let x = 0; x < 2; x++) {
+            const off = x * 4
+            if (wide2x1[off + 3]! > 0) wide2x1NonTransparentPixels += 1
+            wide2x1MaxAbsDiff = Math.max(
+              wide2x1MaxAbsDiff,
+              Math.abs(wide2x1[off]! - 48),
+              Math.abs(wide2x1[off + 1]! - 160),
+              Math.abs(wide2x1[off + 3]! - 255),
+            )
+          }
+
           const tel = compositor.getTelemetry()
           return {
             poolLimitBytes: tel.poolLimitBytes,
@@ -2652,10 +2742,17 @@ export default function ImageEditor({
             previewWidth: preview.width,
             previewHeight: preview.height,
             previewNonTransparentPixels,
+            wide32x8Width: 32,
+            wide32x8Height: 8,
+            wide32x8NonTransparentPixels,
+            wide32x8MaxAbsDiff,
+            wide2x1NonTransparentPixels,
+            wide2x1MaxAbsDiff,
           }
         } finally {
           gpu.setPreference(prevPref)
           compositor.invalidateAll()
+          await poolRef.current?.clearAccountCleanCache(account).catch(() => {})
         }
       },
       verifyR25FailureRecoveryZeroLeak: async () => {
@@ -2801,6 +2898,7 @@ export default function ImageEditor({
         } finally {
           gpu.setPreference(prevPref)
           compositor.invalidateAll()
+          await poolRef.current?.clearAccountCleanCache(account).catch(() => {})
         }
       },
       verifyR26TileEdge256Transform: async () => {
@@ -3752,6 +3850,7 @@ export default function ImageEditor({
             format: 'rgba8',
             tileEdge: 512,
             commandID: opID,
+            clientCreatedAt: new Date().toISOString(),
             expected: frozenExpected,
             expectedTileKeys: ['0,0'],
             complete: true,

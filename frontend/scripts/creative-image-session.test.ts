@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { ApiError } from '../src/api/transport.ts'
 import type {
@@ -898,6 +899,7 @@ test('R2-1: OPFS writes tiles strictly before metadata, rejects half-written ops
   await session1.start()
 
   const frozenCmdID = 'cmd_r21_frozen_uuid'
+  const frozenCreatedAt = '2026-12-09T04:00:00.123Z'
   await session1.writeOpfsDirtyTiles(
     frozenCmdID,
     [
@@ -914,6 +916,7 @@ test('R2-1: OPFS writes tiles strictly before metadata, rejects half-written ops
       format: 'rgba8',
       tileEdge: 512,
       commandID: frozenCmdID,
+      clientCreatedAt: frozenCreatedAt,
       expected: { [`layer:${idA}:pixels`]: '1' },
       expectedTileKeys: ['0,0', '1,0'],
       complete: true,
@@ -937,6 +940,7 @@ test('R2-1: OPFS writes tiles strictly before metadata, rejects half-written ops
     format: 'rgba8',
     tileEdge: 512,
     commandID: 'op_partial',
+    clientCreatedAt: frozenCreatedAt,
     expected: { [`layer:${idA}:pixels`]: '1' },
     expectedTileKeys: ['0,0', '1,0'],
     complete: true,
@@ -995,6 +999,223 @@ test('R2-1: OPFS writes tiles strictly before metadata, rejects half-written ops
     0,
     'OPFS entry must be deleted once fallback commit ACKs',
   )
+  session2.dispose()
+})
+
+test('R2-1 (lost ACK & Go executor hash): freezes client_created_at for idempotent replay (v2, 1 layer) and never turns idempotency_conflict into conflict layer', async () => {
+  // Mirrors Go backend/internal/platform/creativeops/executor.go:215-234 normalizeCommand exactly:
+  // canonical JSON (sorted map keys) of { type, client_created_at (UTC RFC3339Nano), payload } -> SHA-256 hex.
+  const canonicalizeGoValue = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(canonicalizeGoValue)
+    if (v && typeof v === 'object') {
+      const sorted: Record<string, unknown> = {}
+      for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+        const val = (v as Record<string, unknown>)[k]
+        if (val !== undefined) sorted[k] = canonicalizeGoValue(val)
+      }
+      return sorted
+    }
+    return v
+  }
+  const formatRfc3339NanoUtc = (iso: string): string => {
+    const d = new Date(iso)
+    assert.ok(Number.isFinite(d.getTime()), `invalid client_created_at: ${iso}`)
+    return d.toISOString().replace(/\.000Z$/, 'Z').replace(/(\.\d*?[1-9])0+Z$/, '$1Z')
+  }
+  const goCreativeOpsHash = (typeKey: string, createdAt: string, payload: Record<string, unknown>): string => {
+    const normalized = JSON.stringify({
+      type: typeKey,
+      client_created_at: formatRfc3339NanoUtc(createdAt),
+      payload: canonicalizeGoValue(payload),
+    })
+    return createHash('sha256').update(normalized).digest('hex')
+  }
+
+  const idA = generateLayerID()
+  const rootV1 = `m2_${'a'.repeat(64)}`
+  const rootEdited = `m2_${'b'.repeat(64)}`
+  let serverDoc = makeDoc('1', [makeLayer(idA, 0, { name: '人像层', manifest_root_id: rootV1 })])
+  const receiptsByOpID = new Map<string, { requestHash: string; receipt: CommandReceipt }>()
+  let dropNextAckAfterCommit = true
+  let addLayersCalls = 0
+  const seenCreatedAt: string[] = []
+
+  const transport: ImageSessionTransport = {
+    async readDocument() {
+      return serverDoc
+    },
+    async readRevisions(): Promise<RevisionPage> {
+      return { items: [], next_cursor: null }
+    },
+    async readRevision(): Promise<RevisionView> {
+      throw new Error('unused')
+    },
+    async batchGetManifests(ids) {
+      return Object.fromEntries(ids.map((id) => [id, sampleManifest(id)]))
+    },
+    async command(docID, opID, createdAt, payload): Promise<CommandReceipt> {
+      seenCreatedAt.push(createdAt)
+      // Go creative_documents.go:48 puts document_id into payload before creativeops hashing.
+      const wirePayload = { ...payload, document_id: docID } as unknown as Record<string, unknown>
+      const reqHash = goCreativeOpsHash('creative_document_command', createdAt, wirePayload)
+      const existing = receiptsByOpID.get(opID)
+      if (existing) {
+        if (existing.requestHash !== reqHash) {
+          throw new ApiError(409, 'idempotency_conflict', '操作标识已用于另一请求')
+        }
+        return existing.receipt
+      }
+      const firstOp = (payload.operations as ImageOperation[])[0]!
+      if (firstOp.op === 'add_layers') {
+        addLayersCalls += 1
+        throw new Error('add_layers must NEVER be invoked on lost-ACK idempotent replay or idempotency_conflict')
+      }
+      if (firstOp.op === 'set_layer_pixels') {
+        const key = `layer:${firstOp.id}:pixels`
+        if (payload.expected?.[key] !== serverDoc.unit_revs[key]) {
+          throw new ApiError(409, 'creative_document_conflict', 'pixel conflict')
+        }
+        const nextRev = String(Number(serverDoc.revision) + 1)
+        serverDoc = makeDoc(
+          nextRev,
+          serverDoc.image.layers.map((l) =>
+            l.id === firstOp.id
+              ? { ...l, manifest_root_id: firstOp.manifest_root_id, pixel_bounds: { ...firstOp.pixel_bounds } }
+              : l,
+          ),
+          { ...serverDoc.unit_revs, [key]: nextRev },
+        )
+        const receipt: CommandReceipt = {
+          revision: nextRev,
+          changed_units: [key],
+          annotated_units: [],
+          removed_units: [],
+          reset_required: false,
+        }
+        receiptsByOpID.set(opID, { requestHash: reqHash, receipt })
+        if (dropNextAckAfterCommit) {
+          dropNextAckAfterCommit = false
+          throw new TypeError('Failed to fetch (ACK dropped after server commit)')
+        }
+        return receipt
+      }
+      throw new Error(`unexpected op: ${firstOp.op}`)
+    },
+  }
+
+  const opfs = createMemoryOpfsBackend()
+  let fakeNowMs = Date.parse('2026-12-09T04:00:00.120Z')
+  const clock: SessionClock = {
+    now: () => fakeNowMs,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    online: () => true,
+  }
+  const session1 = new ImageSession({
+    documentID: serverDoc.id,
+    accountID: 'acc_1',
+    tabSessionID: 'tab_lost_ack',
+    transport,
+    clock,
+    opfs,
+  })
+  await session1.start()
+
+  const frozenCmdID = 'cmd_lost_ack_001'
+  const frozenCreatedAt = new Date(clock.now()).toISOString()
+  const frozenExpected = { [`layer:${idA}:pixels`]: '1' }
+  await session1.writeOpfsDirtyTiles(
+    frozenCmdID,
+    [{ tileKey: '0,0', wire: new Uint8Array([7, 8, 9]) }],
+    {
+      layerID: idA,
+      layerName: '人像层',
+      label: '自由变换',
+      bounds: { x: 0, y: 0, width: 512, height: 512 },
+      offsetX: 0,
+      offsetY: 0,
+      format: 'rgba8',
+      tileEdge: 512,
+      commandID: frozenCmdID,
+      clientCreatedAt: frozenCreatedAt,
+      expected: frozenExpected,
+      expectedTileKeys: ['0,0'],
+      complete: true,
+    },
+  )
+
+  // First submit succeeds on server (v1 -> v2) and stores receipt, but ACK drops in transit!
+  await assert.rejects(
+    session1.commitOps({
+      label: '自由变换',
+      ops: [{ op: 'set_layer_pixels', id: idA, manifest_root_id: rootEdited, pixel_bounds: { x: 0, y: 0, width: 512, height: 512 } }],
+      operationID: frozenCmdID,
+      clientCreatedAt: frozenCreatedAt,
+      opfsOperationID: frozenCmdID,
+      explicitExpected: frozenExpected,
+      pixelFallback: {
+        sourceLayerName: '人像层',
+        manifestRootID: rootEdited,
+        bounds: { x: 0, y: 0, width: 512, height: 512 },
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }),
+    /ACK dropped/,
+  )
+  assert.equal(serverDoc.revision, '2', 'Server committed v2 before ACK dropped')
+  assert.equal((await opfs.listDirty('acc_1', serverDoc.id, 'tab_lost_ack')).length, 1, 'OPFS remains intact when ACK dropped')
+  session1.dispose()
+
+  // Advance clock by 60 seconds and reload the tab!
+  fakeNowMs += 60_000
+  const session2 = new ImageSession({
+    documentID: serverDoc.id,
+    accountID: 'acc_1',
+    tabSessionID: 'tab_lost_ack',
+    transport,
+    clock,
+    opfs,
+  })
+  await session2.start()
+  const recovered = session2.snapshot().recoveredOpfsOps
+  assert.equal(recovered.length, 1)
+  assert.equal(recovered[0]!.meta?.clientCreatedAt, frozenCreatedAt)
+
+  // Replay using buildRecoveredOpfsCommitArgs -> MUST send exact frozen client_created_at -> exact Go hash match -> returns original v2 receipt!
+  const replayReceipt = await session2.commitOps(buildRecoveredOpfsCommitArgs(recovered[0]!, rootEdited))
+  assert.equal(replayReceipt?.revision, '2', 'Lost-ACK replay must retrieve original v2 receipt')
+  assert.equal(seenCreatedAt[0], frozenCreatedAt)
+  assert.equal(seenCreatedAt[1], frozenCreatedAt, 'Recovery replay must reuse exact frozen client_created_at')
+  assert.equal(serverDoc.revision, '2', 'Server revision must stay at v2 (NOT advance to v3)')
+  assert.equal(session2.snapshot().base?.revision, '2')
+  assert.equal(session2.snapshot().base?.image.layers.length, 1, 'Must remain 1 layer (NO extra "未合并的改动" layer)')
+  assert.equal(session2.snapshot().base?.image.layers[0]?.manifest_root_id, rootEdited)
+  assert.equal(session2.snapshot().conflictNotice, null)
+  assert.equal(addLayersCalls, 0)
+  assert.equal((await opfs.listDirty('acc_1', serverDoc.id, 'tab_lost_ack')).length, 0, 'OPFS cleaned after idempotent ACK')
+
+  // Defensive check: an explicit HTTP 409 idempotency_conflict or creative_operation_expired MUST NOT trigger fallback layer creation!
+  await assert.rejects(
+    session2.commitOps({
+      label: '错误复用ID',
+      ops: [{ op: 'set_layer_pixels', id: idA, manifest_root_id: rootEdited, pixel_bounds: { x: 0, y: 0, width: 512, height: 512 } }],
+      operationID: frozenCmdID,
+      clientCreatedAt: '2026-12-09T05:00:00.999Z', // Deliberately mismatched timestamp -> Go hash mismatch -> HTTP 409 idempotency_conflict!
+      explicitExpected: frozenExpected,
+      pixelFallback: {
+        sourceLayerName: '人像层',
+        manifestRootID: rootEdited,
+        bounds: { x: 0, y: 0, width: 512, height: 512 },
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }),
+    (err: unknown) => err instanceof ApiError && err.status === 409 && err.code === 'idempotency_conflict',
+  )
+  assert.equal(addLayersCalls, 0, 'idempotency_conflict must NEVER trigger fallback add_layers')
+  assert.equal(session2.snapshot().base?.image.layers.length, 1)
+  assert.equal(session2.snapshot().conflictNotice, null)
   session2.dispose()
 })
 
