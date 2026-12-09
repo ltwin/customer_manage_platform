@@ -21,10 +21,14 @@ import {
 import { groupImageRevisions } from '../src/creative-image/state/history.ts'
 import { resolveImageShortcut } from '../src/creative-image/state/keymap.ts'
 import {
+  buildRecoveredOpfsCommitArgs,
   ImageSession,
+  isCompleteOpfsOperation,
   resolveTabSessionID,
   type ImageSessionTransport,
   type SessionClock,
+  type TabLockManagerLike,
+  type TabWindowScope,
 } from '../src/creative-image/state/session.ts'
 import { buildInverseOps } from '../src/creative-image/state/undo.ts'
 import { createMemoryOpfsBackend } from '../src/creative-image/workers/opfs.ts'
@@ -802,4 +806,474 @@ test('B6: atomic resize_canvas(shift_x, shift_y) shifts locked_position & locked
   assert.equal(reverted.layers[0]?.offset_y, 20)
   assert.equal(reverted.layers[1]?.offset_x, 50)
   assert.equal(reverted.layers[1]?.offset_y, 60)
+})
+
+test('R2-1: OPFS writes tiles strictly before metadata, rejects half-written ops, freezes expected+commandID, and creates conflict layer on pixel 409', async () => {
+  const idA = generateLayerID()
+  const rootV1 = `m2_${'1'.repeat(64)}`
+  const rootOtherV2 = `m2_${'2'.repeat(64)}`
+  const rootLocal = `m2_${'3'.repeat(64)}`
+  const docV1 = makeDoc('1', [makeLayer(idA, 0, { name: '人像层', manifest_root_id: rootV1 })])
+  const docV2 = makeDoc('2', [makeLayer(idA, 0, { name: '人像层', manifest_root_id: rootOtherV2 })])
+
+  // 1) Verify writeOpfsDirtyTiles flushes ALL tiles strictly BEFORE calling putOpMeta.
+  const baseOpfs = createMemoryOpfsBackend()
+  const writeOrder: string[] = []
+  const orderedOpfs = {
+    async putDirty(key: Parameters<typeof baseOpfs.putDirty>[0], wire: Uint8Array) {
+      await new Promise((r) => setTimeout(r, key.tileKey === '0,0' ? 15 : 5))
+      writeOrder.push(`tile:${key.tileKey}`)
+      await baseOpfs.putDirty(key, wire)
+    },
+    async putOpMeta(
+      acc: string,
+      doc: string,
+      tab: string,
+      op: string,
+      meta: Parameters<NonNullable<typeof baseOpfs.putOpMeta>>[4],
+    ) {
+      writeOrder.push('meta')
+      await baseOpfs.putOpMeta!(acc, doc, tab, op, meta)
+    },
+    deleteOperation: baseOpfs.deleteOperation.bind(baseOpfs),
+    listDirty: baseOpfs.listDirty.bind(baseOpfs),
+  }
+
+  let serverDoc = docV1
+  const seenCommands: { opID: string; expected: Record<string, string> | undefined; ops: ImageOperation[] }[] = []
+  let failAddLayers = false
+
+  const transport: ImageSessionTransport = {
+    async readDocument() {
+      return serverDoc
+    },
+    async readRevisions(): Promise<RevisionPage> {
+      return { items: [], next_cursor: null }
+    },
+    async readRevision(): Promise<RevisionView> {
+      throw new Error('unused')
+    },
+    async batchGetManifests(ids) {
+      return Object.fromEntries(ids.map((id) => [id, sampleManifest(id)]))
+    },
+    async command(_id, opID, _createdAt, payload): Promise<CommandReceipt> {
+      seenCommands.push({ opID, expected: payload.expected, ops: payload.operations as ImageOperation[] })
+      const firstOp = (payload.operations as ImageOperation[])[0]!
+      if (firstOp.op === 'set_layer_pixels') {
+        const key = `layer:${firstOp.id}:pixels`
+        if (payload.expected?.[key] !== serverDoc.unit_revs[key]) {
+          throw new ApiError(409, 'creative_document_conflict', 'pixel conflict')
+        }
+      }
+      if (firstOp.op === 'add_layers') {
+        if (failAddLayers) throw new ApiError(503, 'network_down', '临时离线')
+        const nextRev = String(Number(serverDoc.revision) + 1)
+        const added = firstOp.layers[0]!
+        serverDoc = makeDoc(
+          nextRev,
+          [...serverDoc.image.layers, added],
+          { ...serverDoc.unit_revs, layers: nextRev, [`layer:${added.id}`]: nextRev, [`layer:${added.id}:pixels`]: nextRev },
+        )
+        return {
+          revision: nextRev,
+          changed_units: ['layers', `layer:${added.id}`, `layer:${added.id}:pixels`],
+          annotated_units: [],
+          removed_units: [],
+          reset_required: false,
+        }
+      }
+      throw new Error('unexpected op')
+    },
+  }
+
+  const { clock } = makeClock()
+  const session1 = new ImageSession({
+    documentID: docV1.id,
+    accountID: 'acc_1',
+    tabSessionID: 'tab_r21',
+    transport,
+    clock,
+    opfs: orderedOpfs,
+  })
+  await session1.start()
+
+  const frozenCmdID = 'cmd_r21_frozen_uuid'
+  await session1.writeOpfsDirtyTiles(
+    frozenCmdID,
+    [
+      { tileKey: '0,0', wire: new Uint8Array([1, 2, 3]) },
+      { tileKey: '1,0', wire: new Uint8Array([4, 5, 6]) },
+    ],
+    {
+      layerID: idA,
+      layerName: '人像层',
+      label: '自由变换',
+      bounds: { x: 0, y: 0, width: 1024, height: 512 },
+      offsetX: 0,
+      offsetY: 0,
+      format: 'rgba8',
+      tileEdge: 512,
+      commandID: frozenCmdID,
+      expected: { [`layer:${idA}:pixels`]: '1' },
+      expectedTileKeys: ['0,0', '1,0'],
+      complete: true,
+    },
+  )
+  assert.equal(writeOrder.at(-1), 'meta', 'meta.json MUST be written strictly AFTER all dirty tiles finish flushing')
+  assert.equal(writeOrder.length, 3)
+
+  // 2) Inject an interrupted partial op (2 expected tiles, only 1 tile written + meta) into OPFS.
+  await baseOpfs.putDirty(
+    { accountID: 'acc_1', documentID: docV1.id, tabSessionID: 'tab_r21', operationID: 'op_partial', tileKey: '0,0' },
+    new Uint8Array([9, 9]),
+  )
+  await baseOpfs.putOpMeta!('acc_1', docV1.id, 'tab_r21', 'op_partial', {
+    layerID: idA,
+    layerName: '人像层',
+    label: '半份中断操作',
+    bounds: { x: 0, y: 0, width: 1024, height: 512 },
+    offsetX: 0,
+    offsetY: 0,
+    format: 'rgba8',
+    tileEdge: 512,
+    commandID: 'op_partial',
+    expected: { [`layer:${idA}:pixels`]: '1' },
+    expectedTileKeys: ['0,0', '1,0'],
+    complete: true,
+  })
+  session1.dispose()
+
+  // 3) Another tab has already advanced layer pixels to v2 (rootOtherV2)!
+  serverDoc = docV2
+  const session2 = new ImageSession({
+    documentID: docV1.id,
+    accountID: 'acc_1',
+    tabSessionID: 'tab_r21',
+    transport,
+    clock,
+    opfs: baseOpfs,
+  })
+  await session2.start()
+
+  // Partial op MUST be filtered out; ONLY the complete frozenCmdID is eligible!
+  const recovered = session2.snapshot().recoveredOpfsOps
+  assert.equal(recovered.length, 1)
+  assert.equal(recovered[0]!.operationID, frozenCmdID)
+  assert.equal(isCompleteOpfsOperation(recovered[0]!), true)
+
+  // 4) If conflict-layer fallback fails transiently, OPFS MUST NOT be deleted!
+  failAddLayers = true
+  await assert.rejects(
+    session2.commitOps(buildRecoveredOpfsCommitArgs(recovered[0]!, rootLocal)),
+    /临时离线/,
+  )
+  assert.equal(
+    (await baseOpfs.listDirty('acc_1', docV1.id, 'tab_r21')).filter((e) => e.operationID === frozenCmdID).length,
+    2,
+    'OPFS dirty tiles must stay intact until server confirms fallback commit',
+  )
+
+  // 5) Retry recovery: sends frozen commandID & frozen expected rev "1" -> 409 -> preserves original layer (rootOtherV2)
+  // and lands recovered local pixels as a 2nd layer "未合并的改动" (rootLocal), then deletes OPFS entry on ACK!
+  failAddLayers = false
+  seenCommands.length = 0
+  const receipt = await session2.commitOps(buildRecoveredOpfsCommitArgs(recovered[0]!, rootLocal))
+  assert.equal(receipt?.revision, '3')
+  assert.equal(seenCommands[0]!.opID, frozenCmdID, 'Recovery must reuse frozen commandID')
+  assert.deepEqual(
+    seenCommands[0]!.expected,
+    { [`layer:${idA}:pixels`]: '1' },
+    'Recovery must preserve original frozen expected revision (never latest v2)',
+  )
+  const finalLayers = session2.snapshot().base!.image.layers
+  assert.equal(finalLayers.length, 2, 'Original layer + conflict layer must both exist')
+  assert.equal(finalLayers[0]!.manifest_root_id, rootOtherV2, 'Other tab pixels on original layer MUST NOT be overwritten')
+  assert.equal(finalLayers[1]!.name, '未合并的改动')
+  assert.equal(finalLayers[1]!.manifest_root_id, rootLocal)
+  assert.equal(
+    (await baseOpfs.listDirty('acc_1', docV1.id, 'tab_r21')).filter((e) => e.operationID === frozenCmdID).length,
+    0,
+    'OPFS entry must be deleted once fallback commit ACKs',
+  )
+  session2.dispose()
+})
+
+test('R2-2: same-origin opener window and Duplicate Tab Web Locks isolate OPFS tabSessionID while preserving same-tab reload recovery', async () => {
+  const makeStorage = (initial?: Map<string, string>) => {
+    const map = new Map<string, string>(initial)
+    return {
+      map,
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        map.set(k, v)
+      },
+    }
+  }
+
+  // 1) Synchronous window.open with opener: child inherits cloned sessionStorage, MUST derive a new tabSessionID!
+  const win1: TabWindowScope = {}
+  const storage1 = makeStorage()
+  const tab1ID = resolveTabSessionID(storage1, win1)
+  assert.equal(resolveTabSessionID(storage1, win1), tab1ID, 'Same window realm reuses its own tabSessionID')
+
+  const win2: TabWindowScope = { opener: win1 }
+  const storage2 = makeStorage(storage1.map) // Chrome clones opener sessionStorage!
+  const tab2ID = resolveTabSessionID(storage2, win2)
+  assert.notEqual(tab2ID, tab1ID, 'Same-origin window.open child MUST NOT reuse opener tabSessionID')
+  assert.equal(storage2.getItem('creative-image-tab-session-id:v1'), tab2ID)
+
+  // Reloading child window keeps tab2ID (opener has tab1ID !== tab2ID).
+  const win2Reloaded: TabWindowScope = { opener: win1 }
+  assert.equal(resolveTabSessionID(storage2, win2Reloaded), tab2ID)
+
+  // 2) Duplicate Tab (NO opener, cloned sessionStorage) backed by exclusive Web Locks lease!
+  const heldLocks = new Set<string>()
+  const sharedLocks: TabLockManagerLike = {
+    async request(name, options, callback) {
+      if (options.ifAvailable && heldLocks.has(name)) {
+        return callback(null)
+      }
+      heldLocks.add(name)
+      try {
+        return await callback({ name })
+      } finally {
+        heldLocks.delete(name)
+      }
+    },
+  }
+
+  const idA = generateLayerID()
+  const doc = makeDoc('1', [makeLayer(idA, 0)])
+  const opfs = createMemoryOpfsBackend()
+  const transport: ImageSessionTransport = {
+    async readDocument() {
+      return doc
+    },
+    async readRevisions(): Promise<RevisionPage> {
+      return { items: [], next_cursor: null }
+    },
+    async readRevision(): Promise<RevisionView> {
+      throw new Error('unused')
+    },
+    async batchGetManifests(ids) {
+      return Object.fromEntries(ids.map((id) => [id, sampleManifest(id)]))
+    },
+    async command(): Promise<CommandReceipt> {
+      throw new Error('unused')
+    },
+  }
+
+  const { clock } = makeClock()
+  const dupStorageA = makeStorage()
+  const sessA = new ImageSession({
+    documentID: doc.id,
+    accountID: 'acc_1',
+    tabStorage: dupStorageA,
+    tabLocks: sharedLocks,
+    transport,
+    clock,
+    opfs,
+  })
+  await sessA.start()
+  const tabA = sessA.tabSessionID
+  await sessA.writeOpfsDirtyTiles(
+    'op_live_a',
+    [{ tileKey: '0,0', wire: new Uint8Array([7, 7]) }],
+    {
+      layerID: idA,
+      layerName: '图层 1',
+      label: '自由变换',
+      bounds: { x: 0, y: 0, width: 64, height: 64 },
+      offsetX: 0,
+      offsetY: 0,
+      format: 'rgba8',
+      tileEdge: 512,
+      commandID: 'op_live_a',
+      expected: { [`layer:${idA}:pixels`]: '1' },
+      expectedTileKeys: ['0,0'],
+      complete: true,
+    },
+  )
+
+  // Duplicate tab opens with cloned sessionStorage (no opener!) while sessA is STILL alive!
+  const dupStorageB = makeStorage(dupStorageA.map)
+  const sessB = new ImageSession({
+    documentID: doc.id,
+    accountID: 'acc_1',
+    tabStorage: dupStorageB,
+    tabLocks: sharedLocks,
+    transport,
+    clock,
+    opfs,
+  })
+  try {
+    await sessB.start()
+    assert.notEqual(sessB.tabSessionID, tabA, 'Duplicate tab MUST rotate away from live tab Web Lock')
+    assert.equal(sessB.snapshot().recoveredOpfsOps.length, 0, 'Duplicate tab MUST NOT claim Tab A OPFS dirty ops')
+  } finally {
+    sessB.dispose()
+  }
+
+  // Tab A unloads (releases its lock) and reloads with dupStorageA -> recovers its exact tabSessionID & OPFS op!
+  sessA.dispose()
+  await Promise.resolve() // allow async lock release microtask to settle (simulating page unload before reload)
+  const sessAReloaded = new ImageSession({
+    documentID: doc.id,
+    accountID: 'acc_1',
+    tabStorage: dupStorageA,
+    tabLocks: sharedLocks,
+    transport,
+    clock,
+    opfs,
+  })
+  try {
+    await sessAReloaded.start()
+    assert.equal(sessAReloaded.tabSessionID, tabA, 'Reloaded same tab MUST keep its tabSessionID')
+    assert.equal(sessAReloaded.snapshot().recoveredOpfsOps.length, 1, 'Reloaded same tab MUST recover its OPFS op')
+  } finally {
+    sessAReloaded.dispose()
+  }
+})
+
+test('R2-3: skipped-revision ACK pulls intermediate revisions before advancing cursor, and reset_required triggers authoritative re-read', async () => {
+  const idA = generateLayerID()
+  const rootV1 = `m2_${'a'.repeat(64)}`
+  const rootV2 = `m2_${'b'.repeat(64)}`
+  const docV1 = makeDoc('1', [makeLayer(idA, 0, { name: '人像', manifest_root_id: rootV1 })])
+  const docV3 = makeDoc(
+    '3',
+    [makeLayer(idA, 0, { name: '精修人像', manifest_root_id: rootV2 })],
+    { [`layer:${idA}:pixels`]: '2', [`layer:${idA}`]: '3', layers: '1' },
+  )
+
+  const revisions: RevisionItem[] = [
+    {
+      revision: '2',
+      title: docV1.title,
+      actor_kind: 'photographer',
+      run_id: null,
+      restored_from: null,
+      changed_units: [`layer:${idA}:pixels`],
+      annotated_units: [],
+      removed_units: [],
+      created_at: '2026-12-08T10:01:00Z',
+    },
+    {
+      revision: '3',
+      title: docV1.title,
+      actor_kind: 'photographer',
+      run_id: null,
+      restored_from: null,
+      changed_units: [`layer:${idA}`],
+      annotated_units: [],
+      removed_units: [],
+      created_at: '2026-12-08T10:02:00Z',
+    },
+  ]
+
+  let fullReads = 0
+  let revisionReads = 0
+  let currentServerDoc = docV1
+  let nextReceiptReset = false
+
+  const transport: ImageSessionTransport = {
+    async readDocument() {
+      fullReads += 1
+      return currentServerDoc
+    },
+    async readRevisions(_id, _cursor, _sig, filter): Promise<RevisionPage> {
+      const since = Number(filter?.since ?? '0')
+      return {
+        items: revisions.filter((r) => Number(r.revision) > since),
+        next_cursor: null,
+      }
+    },
+    async readRevision(_id, rev, units): Promise<RevisionView> {
+      revisionReads += 1
+      const image_units: Record<string, unknown> = {}
+      for (const u of units) {
+        if (u === `layer:${idA}:pixels`) {
+          image_units[u] = {
+            manifest_root_id: rootV2,
+            pixel_bounds: { x: 0, y: 0, width: 512, height: 512 },
+          }
+        } else if (u === `layer:${idA}`) {
+          image_units[u] = { name: '精修人像' }
+        }
+      }
+      return {
+        revision: rev,
+        title: docV3.title,
+        unit_revs: docV3.unit_revs,
+        view: { image_units },
+      }
+    },
+    async batchGetManifests(ids) {
+      return Object.fromEntries(ids.map((id) => [id, sampleManifest(id)]))
+    },
+    async command(): Promise<CommandReceipt> {
+      if (nextReceiptReset) {
+        const docV4 = makeDoc(
+          '4',
+          [makeLayer(idA, 0, { name: '最终人像', manifest_root_id: rootV2 })],
+          { [`layer:${idA}:pixels`]: '2', [`layer:${idA}`]: '4', layers: '1' },
+        )
+        currentServerDoc = docV4
+        return {
+          revision: '4',
+          changed_units: [`layer:${idA}`],
+          annotated_units: [],
+          removed_units: [],
+          reset_required: true,
+        }
+      }
+      // Another tab already committed v2 (pixels); our disjoint rename gets v3!
+      currentServerDoc = docV3
+      return {
+        revision: '3',
+        changed_units: [`layer:${idA}`],
+        annotated_units: [],
+        removed_units: [],
+        reset_required: false,
+      }
+    },
+  }
+
+  const { clock } = makeClock()
+  const session = new ImageSession({
+    documentID: docV1.id,
+    accountID: 'acc_1',
+    transport,
+    clock,
+  })
+  await session.start()
+  assert.equal(session.snapshot().base!.image.layers[0]!.manifest_root_id, rootV1)
+
+  // Local rename at v1 receives skipped ACK v3 -> MUST converge v2's new pixels BEFORE settling at v3!
+  await session.commitOps({
+    label: '重命名',
+    ops: [{ op: 'update_layers', layers: [{ id: idA, name: '精修人像' }] }],
+  })
+  assert.equal(session.snapshot().base!.revision, '3')
+  assert.equal(session.snapshot().base!.image.layers[0]!.name, '精修人像')
+  assert.equal(
+    session.snapshot().base!.image.layers[0]!.manifest_root_id,
+    rootV2,
+    'Skipped ACK v3 MUST pull intermediate v2 pixel root instead of keeping stale v1 pixels',
+  )
+  assert.equal(session.snapshot().manifests.has(rootV2), true, 'New v2 manifest must be fetched')
+  assert.equal(revisionReads, 1)
+  assert.equal(await session.syncFromServer(), 'unchanged')
+
+  // Command ACK with reset_required=true MUST trigger authoritative full readDocument!
+  nextReceiptReset = true
+  const fullReadsBefore = fullReads
+  await session.commitOps({
+    label: '大回执重命名',
+    ops: [{ op: 'update_layers', layers: [{ id: idA, name: '最终人像' }] }],
+  })
+  assert.equal(fullReads, fullReadsBefore + 1, 'reset_required ACK must trigger authoritative readDocument')
+  assert.equal(session.snapshot().base!.revision, '4')
+  assert.equal(session.snapshot().base!.image.layers[0]!.name, '最终人像')
+  session.dispose()
 })

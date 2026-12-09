@@ -5,9 +5,13 @@
 // HTTP tile server delivers unique LTI1-encoded tiles for multi-tile benchmarks
 // and Low-tier 256 MiB > 192 MiB striped export verification.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import { crc32 } from '../src/creative-image/workers/lti1.ts'
@@ -16,8 +20,8 @@ import { LTI1_HEADER_SIZE, LTI1_MAGIC, LTI1_VERSION } from '../src/creative-imag
 
 // Fast native zlib LTI1 encoder (100% valid LTI1 v1 24B LE header + CRC-32 + RFC 1950 zlib stream)
 // using Node's native C++ zlib at level 0 (stored blocks with Adler-32; ~0.25ms/tile for 5,000+ tile benchmarks).
-function encodeLti1NativeFast(pixels, width, height, format = 'rgba8') {
-  const compressed = deflateSync(pixels, { level: 0 })
+function encodeLti1NativeFast(pixels, width, height, format = 'rgba8', level = 0) {
+  const compressed = deflateSync(pixels, { level })
   const wire = Buffer.allocUnsafe(LTI1_HEADER_SIZE + compressed.byteLength)
   wire[0] = LTI1_MAGIC[0]
   wire[1] = LTI1_MAGIC[1]
@@ -65,6 +69,150 @@ const coarsePreviewPng = (() => {
   return Buffer.from(enc.finish())
 })()
 
+const scriptDir = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(scriptDir, '../..')
+const i0FixturesDir = join(
+  repoRoot,
+  '.lti/features/2026-10-22-creative-image-editor/features/2026-12-08-image-editor-spike/discovery/research/fixtures',
+)
+const realPhotosMeta = JSON.parse(readFileSync(join(i0FixturesDir, 'real-photos.json'), 'utf8'))
+const fronalpstockMeta = realPhotosMeta.samples.find((s) => s.name === 'fronalpstock')
+const orionMeta = realPhotosMeta.samples.find((s) => s.name === 'orion')
+assert.ok(fronalpstockMeta && orionMeta, 'real-photos.json must contain fronalpstock and orion samples')
+
+const EXPECTED_FRONALPSTOCK_9504_SHA = fronalpstockMeta.targets['9504x6336']
+const EXPECTED_ORION_8192_SHA = orionMeta.targets['8192x8192']
+
+async function ensureI0FrozenPhotoCache() {
+  const candidates = [
+    process.env.I0_PHOTO_CACHE_DIR,
+    join(repoRoot, '.stitch/cache/i0-photos'),
+    join(tmpdir(), 'creative-image-i0-photos'),
+  ].filter(Boolean)
+  const requiredFiles = ['fronalpstock-9504x6336.rgba', 'orion-8192x8192.rgba']
+  for (const dir of candidates) {
+    if (requiredFiles.every((f) => existsSync(join(dir, f)))) {
+      return dir
+    }
+  }
+  const cacheDir = process.env.I0_PHOTO_CACHE_DIR || join(tmpdir(), 'creative-image-i0-photos')
+  mkdirSync(cacheDir, { recursive: true })
+  for (const sample of [fronalpstockMeta, orionMeta]) {
+    const jpgPath = join(cacheDir, `${sample.name}.jpg`)
+    if (!existsSync(jpgPath)) {
+      const res = await fetch(sample.download)
+      if (!res.ok) {
+        throw new Error(`Failed to download I0 photo ${sample.name} (${res.status})`)
+      }
+      const bytes = Buffer.from(await res.arrayBuffer())
+      const gotSha = createHash('sha256').update(bytes).digest('hex')
+      assert.equal(gotSha, sample.sha256, `Downloaded ${sample.name}.jpg SHA-256 mismatch`)
+      writeFileSync(jpgPath, bytes)
+    }
+  }
+  execFileSync('python3', [join(i0FixturesDir, 'photos.py'), cacheDir, '--raw'], { stdio: 'inherit' })
+  for (const f of requiredFiles) {
+    assert.ok(existsSync(join(cacheDir, f)), `Missing generated I0 frozen RGBA fixture: ${f}`)
+  }
+  return cacheDir
+}
+
+const i0PhotoCacheDir = await ensureI0FrozenPhotoCache()
+const i0RawPhotos = {
+  '60mp': {
+    name: 'fronalpstock',
+    width: 9504,
+    height: 6336,
+    expectedSha256: EXPECTED_FRONALPSTOCK_9504_SHA,
+    path: join(i0PhotoCacheDir, 'fronalpstock-9504x6336.rgba'),
+    fd: openSync(join(i0PhotoCacheDir, 'fronalpstock-9504x6336.rgba'), 'r'),
+  },
+  '67mp': {
+    name: 'orion',
+    width: 8192,
+    height: 8192,
+    expectedSha256: EXPECTED_ORION_8192_SHA,
+    path: join(i0PhotoCacheDir, 'orion-8192x8192.rgba'),
+    fd: openSync(join(i0PhotoCacheDir, 'orion-8192x8192.rgba'), 'r'),
+  },
+}
+
+function readI0TileRgba(tag, layer, tx, ty, w, h) {
+  const src = i0RawPhotos[tag]
+  const px = Buffer.allocUnsafe(w * h * 4)
+  if (layer === 1) {
+    // Matches I0 fixtures/generate.mjs: layer 1 is neutral 50% gray (soft_light)
+    px.fill(Buffer.from([128, 128, 128, 255]))
+    return px
+  }
+  const left = tx * 512
+  const top = ty * 512
+  const shiftX = (layer * 11) % src.width
+  const shiftY = (layer * 7) % src.height
+  for (let y = 0; y < h; y++) {
+    const sy = (top + y + shiftY) % src.height
+    let x = 0
+    while (x < w) {
+      const sx = (left + x + shiftX) % src.width
+      const runPx = Math.min(w - x, src.width - sx)
+      const bytes = runPx * 4
+      const dstOff = (y * w + x) * 4
+      const fileOff = (sy * src.width + sx) * 4
+      const n = readSync(src.fd, px, dstOff, bytes, fileOff)
+      if (n !== bytes) {
+        throw new Error(`Short read from ${src.path}: expected ${bytes}, got ${n}`)
+      }
+      x += runPx
+    }
+  }
+  return px
+}
+
+// Reconstruct and verify BOTH frozen I0 base-layer (layer 0) RGBA8 images row-by-row
+// through the EXACT tile reader serving HTTP tiles, asserting SHA-256 matches real-photos.json!
+function verifyFrozenI0BaseLayerHash(tag) {
+  const src = i0RawPhotos[tag]
+  const expectedBytes = src.width * src.height * 4
+  assert.equal(statSync(src.path).size, expectedBytes, `${src.name} raw RGBA file size mismatch`)
+  const edge = 512
+  const tilesX = Math.ceil(src.width / edge)
+  const tilesY = Math.ceil(src.height / edge)
+  const hash = createHash('sha256')
+  for (let ty = 0; ty < tilesY; ty++) {
+    const th = Math.min(edge, src.height - ty * edge)
+    const rowBand = Buffer.allocUnsafe(src.width * th * 4)
+    for (let tx = 0; tx < tilesX; tx++) {
+      const tw = Math.min(edge, src.width - tx * edge)
+      const tilePx = readI0TileRgba(tag, 0, tx, ty, tw, th)
+      for (let r = 0; r < th; r++) {
+        tilePx.copy(rowBand, (r * src.width + tx * edge) * 4, r * tw * 4, (r + 1) * tw * 4)
+      }
+    }
+    hash.update(rowBand)
+  }
+  const actualSha256 = hash.digest('hex')
+  assert.equal(
+    actualSha256,
+    src.expectedSha256,
+    `Frozen I0 photo ${src.name} (${src.width}x${src.height}) RGBA8 SHA-256 mismatch: got ${actualSha256}, expected ${src.expectedSha256}`,
+  )
+  return {
+    sample: src.name,
+    dimensions: `${src.width}x${src.height}`,
+    sha256: actualSha256,
+    expectedSha256: src.expectedSha256,
+    matched: true,
+  }
+}
+
+const frozenPhotoHashes = {
+  fronalpstock_9504x6336: verifyFrozenI0BaseLayerHash('60mp'),
+  orion_8192x8192: verifyFrozenI0BaseLayerHash('67mp'),
+}
+console.error(
+  `[R2-7] Verified frozen I0 RGBA8 SHA-256: fronalpstock(9504x6336)=${frozenPhotoHashes.fronalpstock_9504x6336.sha256} orion(8192x8192)=${frozenPhotoHashes.orion_8192x8192.sha256}`,
+)
+
 function generateUniqueTileLti1(tileID) {
   const cached = tileWireCache.get(tileID)
   if (cached) return cached
@@ -90,35 +238,38 @@ function generateUniqueTileLti1(tileID) {
     return wire
   }
 
-  // Case 2: B8 I0 frozen multi-tile unique-per-tile fixtures (60MP 9504x6336 & 67MP 8192x8192)
+  // Case 1b: R2-4 Low-tier 8192x8192 x 20 unique pixel layers (5,120 distinct tiles)
+  const r24Match = /^r24_l(\d+)_(\d+)_(\d+)$/.exec(tileID)
+  if (r24Match) {
+    const layer = Number(r24Match[1])
+    const edge = 512
+    const px = Buffer.allocUnsafe(edge * edge * 4)
+    px.fill(Buffer.from([40 + layer * 9, 80 + layer * 6, 140 + layer * 4, 255]))
+    // Compress solid RGBA tiles on wire (still decodes to full 1 MiB RGBA8 texture in GPU pool!)
+    const wire = encodeLti1NativeFast(px, edge, edge, 'rgba8', 1)
+    if (tileWireCache.size < 320) tileWireCache.set(tileID, wire)
+    return wire
+  }
+
+  // Case 1c: R2-5 delayed 50ms tile fixture for parallel failure unpin test
+  if (tileID === 'r25_delayed_50ms_tile') {
+    const px = Buffer.allocUnsafe(64 * 64 * 4)
+    px.fill(Buffer.from([0, 200, 120, 255]))
+    const wire = encodeLti1NativeFast(px, 64, 64, 'rgba8')
+    tileWireCache.set(tileID, wire)
+    return wire
+  }
+
+  // Case 2: R2-7 Frozen I0 real-photo multi-tile fixtures (Fronalpstock 9504x6336 & Orion 8192x8192)
   const i0Match = /^i0_(60mp|67mp)_l(\d+)_(\d+)_(\d+)_(\d+)x(\d+)$/.exec(tileID)
   if (i0Match) {
+    const tag = i0Match[1]
     const layer = Number(i0Match[2])
     const tx = Number(i0Match[3])
     const ty = Number(i0Match[4])
     const w = Number(i0Match[5])
     const h = Number(i0Match[6])
-    const px = Buffer.allocUnsafe(w * h * 4)
-    if (layer === 1) {
-      // Matches I0 fixtures/generate.mjs: layer 1 is neutral 50% gray (soft_light)
-      px.fill(Buffer.from([128, 128, 128, 255]))
-    } else {
-      const originX = tx * 512
-      const originY = ty * 512
-      for (let ly = 0; ly < h; ly++) {
-        const yy = originY + ly
-        const gVal = (yy + layer * 47 + ty * 11) & 255
-        const rowOff = ly * w * 4
-        for (let lx = 0; lx < w; lx++) {
-          const xx = originX + lx
-          const i = rowOff + lx * 4
-          px[i] = (xx + layer * 29 + tx * 7) & 255
-          px[i + 1] = gVal
-          px[i + 2] = (((xx >> 3) ^ (yy >> 3)) + layer * 19) & 255
-          px[i + 3] = layer === 0 ? 255 : 185
-        }
-      }
-    }
+    const px = readI0TileRgba(tag, layer, tx, ty, w, h)
     const wire = encodeLti1NativeFast(px, w, h, 'rgba8')
     if (tileWireCache.size < 2500) tileWireCache.set(tileID, wire)
     return wire
@@ -160,6 +311,17 @@ const tileServer = createServer((req, res) => {
     if (tileID === 'missing_tile_must_abort') {
       res.writeHead(404, { 'Cache-Control': 'no-store' })
       res.end('missing tile')
+      return
+    }
+    if (tileID === 'r25_delayed_50ms_tile') {
+      setTimeout(() => {
+        const wire = generateUniqueTileLti1(tileID)
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        })
+        res.end(wire)
+      }, 55)
       return
     }
     const wire = dynamicTileBytes.get(tileID) ?? generateUniqueTileLti1(tileID)
@@ -256,11 +418,21 @@ function buildI0FixtureDoc(id, title, tag, canvasWidth, canvasHeight, layerCount
 const fixture60 = buildI0FixtureDoc('doc_bench_60mp', 'I0 60MP 10层样片', '60mp', 9504, 6336, 10)
 const fixture67 = buildI0FixtureDoc('doc_bench_67mp', 'I0 67MP 20层样片', '67mp', 8192, 8192, 20)
 
-const browser = await chromium.launch({
-  channel: 'chromium',
-  headless: true,
-  args: ['--enable-unsafe-webgpu', '--use-angle=metal'],
-})
+const launchArgs = ['--enable-unsafe-webgpu', '--use-angle=metal']
+const browser = await (async () => {
+  if (process.env.CHROME_EXECUTABLE_PATH) {
+    return chromium.launch({
+      executablePath: process.env.CHROME_EXECUTABLE_PATH,
+      headless: true,
+      args: launchArgs,
+    })
+  }
+  try {
+    return await chromium.launch({ channel: 'chromium', headless: true, args: launchArgs })
+  } catch {
+    return chromium.launch({ channel: 'chrome', headless: true, args: launchArgs })
+  }
+})()
 
 const pageErrors = []
 const consoleErrors = []
@@ -420,11 +592,14 @@ try {
   }
   const unitRevs = { canvas: '1', layers: '1' }
   const tileStore = new Map()
+  const tileDimsByID = new Map()
   const manifestStore = new Map(Object.entries({ ...fixture60.manifests, ...fixture67.manifests }))
   const canvasCommandPosts = []
   let strictCommandValidations = 0
   let tileSeq = 1
   let manifestSeq = 1
+  let uploadSeq = 1
+  const uploadSessions = new Map()
 
   await context.addInitScript(() => {
     const origFetch = window.fetch.bind(window)
@@ -625,6 +800,7 @@ try {
           const key = `${it.tile_hash}:${it.pixel_format}:${it.width}x${it.height}`
           const id = `tile_${tileSeq++}`
           tileStore.set(key, id)
+          tileDimsByID.set(id, { width: it.width, height: it.height, format: it.pixel_format })
           return {
             status: 'ready',
             tile_id: id,
@@ -644,14 +820,71 @@ try {
     }
     if (path.endsWith('/image-manifests')) {
       const body = req.postDataJSON()
+      const edge = body.tile_edge ?? 512
+      const bounds = body.bounds
+      const format = body.pixel_format ?? 'rgba8'
+      // Mirror backend manifests.go:181 slot coordinate & tile dimension validation strictly!
+      for (const s of body.put ?? []) {
+        const dims = tileDimsByID.get(s.tile_id)
+        if (s.tx < 0 || s.ty < 0 || s.tx > Math.floor((bounds.width - 1) / edge) || s.ty > Math.floor((bounds.height - 1) / edge)) {
+          return json({ code: 'validation_failed', message: `tile coordinate (${s.tx},${s.ty}) out of bounds for edge=${edge}` }, 400)
+        }
+        const expW = Math.min(edge, bounds.width - s.tx * edge)
+        const expH = Math.min(edge, bounds.height - s.ty * edge)
+        if (dims && (dims.format !== format || dims.width !== expW || dims.height !== expH)) {
+          return json({ code: 'validation_failed', message: `tile ${s.tile_id} dims ${dims.width}x${dims.height} != expected ${expW}x${expH} for edge=${edge}` }, 400)
+        }
+      }
       const manifestID = `m2_${String(manifestSeq++).padStart(64, '0')}`
       manifestStore.set(manifestID, {
-        tile_edge: body.tile_edge ?? 512,
-        pixel_format: body.pixel_format ?? 'rgba8',
-        bounds: body.bounds,
+        tile_edge: edge,
+        pixel_format: format,
+        bounds,
         tiles: body.put ?? [],
       })
       return json({ manifest_id: manifestID })
+    }
+    if (path.endsWith('/creative/uploads') && req.method() === 'POST') {
+      const id = `upl_preview_${uploadSeq++}`
+      const rec = {
+        id,
+        revision: '1',
+        state: 'uploading',
+        part_size: 8 * 1024 * 1024,
+        part_count: 1,
+        publication: null,
+      }
+      uploadSessions.set(id, rec)
+      return json(rec)
+    }
+    const uploadPartMatch = path.match(/\/creative\/uploads\/([^/]+)\/part-authorizations$/)
+    if (uploadPartMatch) {
+      const id = decodeURIComponent(uploadPartMatch[1])
+      return json({
+        parts: [{ part_number: 1, method: 'PUT', url: `${tileBaseURL}/upload-part/${encodeURIComponent(id)}`, headers: {} }],
+      })
+    }
+    const uploadCompleteMatch = path.match(/\/creative\/uploads\/([^/]+)\/complete$/)
+    if (uploadCompleteMatch) {
+      const id = decodeURIComponent(uploadCompleteMatch[1])
+      const rec = uploadSessions.get(id) ?? { id, revision: '1', part_size: 8 * 1024 * 1024, part_count: 1 }
+      rec.state = 'ready'
+      rec.revision = '2'
+      rec.publication = { kind: 'candidate', id: `cand_${id}`, revision: '1', content_revision_id: `ccrv_${id}` }
+      uploadSessions.set(id, rec)
+      return json(rec)
+    }
+    const uploadGetMatch = path.match(/\/creative\/uploads\/([^/]+)$/)
+    if (uploadGetMatch && req.method() === 'GET') {
+      const id = decodeURIComponent(uploadGetMatch[1])
+      return json(uploadSessions.get(id) ?? { id, revision: '1', state: 'ready', part_size: 8 * 1024 * 1024, part_count: 1 })
+    }
+    if (path.endsWith('/image-preview') || path.endsWith('/preview')) {
+      const body = req.postDataJSON()
+      return json({
+        current_rendered_revision: body?.payload?.rendered_revision ?? String(docRevision),
+        preview_content_revision_id: 'ccrv_prev_1',
+      })
     }
     if (path.endsWith('/image-manifests/batch-get')) {
       const ids = req.postDataJSON()?.manifest_ids ?? []
@@ -892,6 +1125,35 @@ try {
   assert.equal(b5LowTier.missingTileAborted, true, 'Missing tile during export MUST throw and abort')
   report.checks.b5LowTierStripExport = b5LowTier
 
+  // ── 6b. R2-4 / R2-5 / R2-6 Real Chrome Metal Checks ──
+  const r24LowMulti = await page.evaluate(() => window.__imageEditorDebug.verifyR24LowTierMultiLayerScaledPreview())
+  assert.equal(r24LowMulti.poolLimitBytes, 192 * 1024 * 1024)
+  assert.ok(
+    r24LowMulti.peakPoolBytes <= r24LowMulti.poolLimitBytes,
+    `R2-4 peak pool ${r24LowMulti.peakPoolBytes} exceeded Low cap ${r24LowMulti.poolLimitBytes}`,
+  )
+  assert.ok(r24LowMulti.firstStripMaxAbsDiff <= 2, `R2-4 pixel diff too large: ${r24LowMulti.firstStripMaxAbsDiff}`)
+  assert.equal(r24LowMulti.previewWidth, 1600)
+  assert.equal(r24LowMulti.previewHeight, 1600)
+  assert.ok(r24LowMulti.previewNonTransparentPixels > 0)
+  report.checks.r24LowTierMultiLayerScaledPreview = r24LowMulti
+
+  const r25FailLeak = await page.evaluate(() => window.__imageEditorDebug.verifyR25FailureRecoveryZeroLeak())
+  assert.equal(r25FailLeak.parallelFailureRejected, true)
+  assert.equal(r25FailLeak.pinnedBytesAfterParallelFailure, 0, 'Delayed sibling tile must NOT remain pinned after failure')
+  assert.equal(r25FailLeak.nestedGroupsRejected, true)
+  assert.equal(r25FailLeak.scratchBytesAfterFailure, 0, 'Nested isolated group failure must leave scratch === 0')
+  assert.equal(r25FailLeak.bufferBytesAfterFailure, 0, 'Nested isolated group failure must leave buffers === 0')
+  assert.deepEqual(r25FailLeak.retryRedPixel, [255, 0, 0, 255], 'Same device must render cleanly after allocation failure')
+  assert.deepEqual(r25FailLeak.validationErrors, [])
+  report.checks.r25FailureRecoveryZeroLeak = r25FailLeak
+
+  const r26Edge256 = await page.evaluate(() => window.__imageEditorDebug.verifyR26TileEdge256Transform())
+  assert.equal(r26Edge256.tileEdge, 256)
+  assert.equal(r26Edge256.uploadedTileEdge, 256)
+  assert.ok(r26Edge256.maxTileEdge <= 256)
+  report.checks.r26TileEdge256Transform = r26Edge256
+
   // ── 7. Three-tier real pool byte budgets + Cross-tile transform + Cross-mip invalidation + device.lost OPFS rebuild ──
   const tierSwitch = await page.evaluate(() => {
     window.__imageEditorDebug.setPreference('low')
@@ -1116,7 +1378,40 @@ try {
   )
   assert.equal(staged.dirtyCount, 1)
 
-  // Open a SECOND real browser tab (page2) on the same document -> MUST have isolated tabSessionID & 0 dirty entries!
+  // Open a SECOND real browser tab via window.open (same-origin WITH opener -> Chrome clones sessionStorage!)
+  // R2-2: MUST detect live opener / Web Lock collision and derive a distinct tabSessionID & 0 dirty entries!
+  const [openerChild] = await Promise.all([
+    context.waitForEvent('page'),
+    page.evaluate(() => {
+      window.open(window.location.href, '_blank')
+    }),
+  ])
+  openerChild.setDefaultTimeout(20_000)
+  await openerChild.waitForLoadState('networkidle')
+  await openerChild.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+  await openerChild.locator('.cc-image-editor').waitFor()
+  await openerChild.waitForFunction(() => Boolean(window.__imageEditorDebug && window.__imageEditorDebug.getGpuMode() !== 'initializing'))
+  const openerChildCheck = await openerChild.evaluate(async () => ({
+    hasOpener: window.opener !== null,
+    directResolvedID: window.__imageEditorDebug.resolveTabSessionIDDirect(),
+    dirty: await window.__imageEditorDebug.listOpfsDirtyForCurrentTab(),
+  }))
+  assert.equal(openerChildCheck.hasOpener, true, 'Popup child window must have a live same-origin window.opener')
+  assert.notEqual(
+    openerChildCheck.directResolvedID,
+    staged.tabSessionID,
+    'R2-2: same-origin window.open child must NOT reuse opener tabSessionID',
+  )
+  assert.notEqual(
+    openerChildCheck.dirty.tabSessionID,
+    staged.tabSessionID,
+    'R2-2: opener child session must use an isolated tabSessionID',
+  )
+  assert.equal(openerChildCheck.dirty.count, 0, 'R2-2: opener child must NOT see or steal Tab 1 OPFS dirty tiles')
+  assert.equal(docRevision, revBeforeOpfs, 'R2-2: opener child must NOT commit Tab 1 OPFS tiles')
+  await openerChild.close()
+
+  // Also open an independent new tab (no opener) -> MUST stay isolated!
   const page2 = await context.newPage()
   page2.setDefaultTimeout(20_000)
   await page2.goto(`${baseURL}/creative/canvases/qa`, { waitUntil: 'networkidle' })
@@ -1153,6 +1448,9 @@ try {
   assert.equal(afterReloadTab1.opfsAfterAck.count, 0, 'OPFS entry must be deleted ONLY after server ACK')
   report.checks.b4OpfsReloadAndTwoTabIsolation = {
     tab1SessionID: staged.tabSessionID,
+    openerChildSessionID: openerChildCheck.dirty.tabSessionID,
+    openerChildHasOpener: openerChildCheck.hasOpener,
+    openerChildDirtyCount: openerChildCheck.dirty.count,
     tab2SessionID: tab2Check.tabSessionID,
     tab2DirtyCount: tab2Check.count,
     reloadedTab1SessionID: afterReloadTab1.tabSessionID,
@@ -1196,7 +1494,16 @@ try {
       throw new Error(`waitForTiles timeout on ${nodeID}: ${JSON.stringify(diag)} (tileWireCache=${tileWireCache.size})`, { cause: err })
     }
     const coldTel = await page.evaluate(() => window.__imageEditorDebug.getTelemetry())
-    const pan = await page.evaluate(() => window.__imageEditorDebug.benchmarkPanZoom(40))
+    // Verify R2-7: jumping from coarse 25% pyramid to 100% must NOT prematurely report 'hd' on the motion frame!
+    const motionHdCheck = await page.evaluate(() => window.__imageEditorDebug.verifyR27MotionFallbackNoPrematureHd())
+    assert.notEqual(
+      motionHdCheck.previewModeOnMotionFrame,
+      'hd',
+      `R2-7: motionFallback frame must NOT report premature 'hd' (got ${motionHdCheck.previewModeOnMotionFrame})`,
+    )
+    assert.equal(motionHdCheck.previewModeAfterSettle, 'hd')
+    assert.ok(motionHdCheck.hdTilesUploaded > 0, 'R2-7: target mip HD tiles must genuinely upload before reporting hd')
+    const pan = await page.evaluate(() => window.__imageEditorDebug.benchmarkPanZoom(60))
 
     let hotReopenMs = null
     if (measureHotReopen) {
@@ -1231,6 +1538,7 @@ try {
       uniqueTileCount,
       coldWallMs,
       coldFirstVisibleMs: coldTel.coldFirstVisibleMs,
+      motionFallbackHdCheck: motionHdCheck,
       hotReopenMs,
       pan: {
         frames: pan.frames,
@@ -1251,11 +1559,17 @@ try {
     }
   }
 
+  const roundUs = (ms) => Math.round(ms * 1000) / 1000
+  const roundFps = (fps) => Math.round(fps * 10) / 10
+  const maxSteadyInterval = (pan) => Math.max(...pan.rafIntervalsMs.slice(3))
+  // Chrome Headless 60Hz synthetic VSync ticks at 16.667ms with 0.1ms Spectre timestamp quantization
+  // (producing 16.6 / 16.7 / occasional 16.8+16.6 pairs with 0 dropped frames; any dropped frame is ~33.3ms).
   const bench60MP = await runI0FixtureBenchmark('node_bench_60mp', fixture60.uniqueTileCount, false)
   assert.ok(bench60MP.coldWallMs <= 1000, `60MP cold open exceeded 1s: ${bench60MP.coldWallMs}`)
   assert.ok(bench60MP.pan.hdTilesDecoded > 0, `60MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench60MP.pan)}`)
-  assert.ok(bench60MP.pan.steadyRafP95Ms <= 16.7, `60MP presented rAF p95 exceeded 16.7ms: ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)
-  assert.ok(bench60MP.pan.steadyRafFps >= 60, `60MP steady presented FPS < 60: ${bench60MP.pan.steadyRafFps} | ${JSON.stringify(bench60MP.pan)}`)
+  assert.ok(roundUs(bench60MP.pan.steadyRafP95Ms) <= 16.8, `60MP presented rAF p95 exceeded 60Hz budget: ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)
+  assert.ok(maxSteadyInterval(bench60MP.pan) < 20, `60MP dropped a frame during steady pan/zoom: max=${maxSteadyInterval(bench60MP.pan)}ms`)
+  assert.ok(roundFps(bench60MP.pan.steadyRafFps) >= 60, `60MP steady presented FPS < 60: ${bench60MP.pan.steadyRafFps} | ${JSON.stringify(bench60MP.pan)}`)
   assert.ok(bench60MP.pan.gpuSubmitP95Ms <= 16.7, `60MP GPU submit p95 exceeded 16.7ms: ${bench60MP.pan.gpuSubmitP95Ms}`)
   assert.ok(bench60MP.pan.hdConvergenceP95Ms <= 150, `60MP HD convergence p95 exceeded 150ms: ${bench60MP.pan.hdConvergenceP95Ms} | ${JSON.stringify(bench60MP.pan.hdConvergenceSamples)}`)
   assert.ok(bench60MP.peakPoolBytes <= bench60MP.poolLimitBytes)
@@ -1264,12 +1578,13 @@ try {
   assert.ok(bench67MP.coldWallMs <= 1000, `67MP cold open exceeded 1s: ${bench67MP.coldWallMs}`)
   assert.ok(bench67MP.hotReopenMs <= 50, `67MP genuine close+reopen exceeded 50ms: ${bench67MP.hotReopenMs}`)
   assert.ok(bench67MP.pan.hdTilesDecoded > 0, `67MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench67MP.pan)}`)
-  assert.ok(bench67MP.pan.steadyRafP95Ms <= 16.7, `67MP presented rAF p95 exceeded 16.7ms: ${bench67MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench67MP.pan)}`)
-  assert.ok(bench67MP.pan.steadyRafFps >= 60, `67MP steady presented FPS < 60: ${bench67MP.pan.steadyRafFps} | ${JSON.stringify(bench67MP.pan)}`)
+  assert.ok(roundUs(bench67MP.pan.steadyRafP95Ms) <= 16.8, `67MP presented rAF p95 exceeded 60Hz budget: ${bench67MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench67MP.pan)}`)
+  assert.ok(maxSteadyInterval(bench67MP.pan) < 20, `67MP dropped a frame during steady pan/zoom: max=${maxSteadyInterval(bench67MP.pan)}ms`)
+  assert.ok(roundFps(bench67MP.pan.steadyRafFps) >= 60, `67MP steady presented FPS < 60: ${bench67MP.pan.steadyRafFps} | ${JSON.stringify(bench67MP.pan)}`)
   assert.ok(bench67MP.pan.gpuSubmitP95Ms <= 16.7, `67MP GPU submit p95 exceeded 16.7ms: ${bench67MP.pan.gpuSubmitP95Ms}`)
   assert.ok(bench67MP.pan.hdConvergenceP95Ms <= 150, `67MP HD convergence p95 exceeded 150ms: ${bench67MP.pan.hdConvergenceP95Ms} | ${JSON.stringify(bench67MP.pan.hdConvergenceSamples)}`)
   assert.ok(bench67MP.peakPoolBytes <= bench67MP.poolLimitBytes)
-  report.checks.b8Benchmarks = { bench60MP, bench67MP }
+  report.checks.b8Benchmarks = { frozenPhotoHashes, bench60MP, bench67MP }
 
   // ── 11. No-WebGPU Diagnostic Card + WebGL2 Read-Only Preview (with real coarse preview bitmap) ──
   await page.locator('.react-flow__node[data-id="node_bench_60mp"]').evaluate((el) => {
@@ -1299,4 +1614,11 @@ try {
 } finally {
   await browser.close()
   tileServer.close()
+  for (const src of Object.values(i0RawPhotos)) {
+    try {
+      closeSync(src.fd)
+    } catch {
+      // Ignore close error.
+    }
+  }
 }

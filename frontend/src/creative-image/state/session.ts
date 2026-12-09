@@ -25,18 +25,231 @@ import {
   type ImageOperation,
 } from './apply.ts'
 import { buildInverseOps, OwnUndoStack } from './undo.ts'
+import { sanitizeSegment } from '../workers/opfs.ts'
 import type { OpfsDirtyEntry, OpfsDirtyKey, OpfsDirtyOpMeta } from '../workers/protocol.ts'
 
 export const TAB_SESSION_STORAGE_KEY = 'creative-image-tab-session-id:v1'
+const TAB_SESSION_WINDOW_KEY = '__creativeImageActiveTabSessionID'
+const TAB_SESSION_LOCK_PREFIX = 'creative-image:tab-session:'
+const TAB_SESSION_BC_NAME = 'creative-image:tab-session-probe:v1'
 
 export type TabSessionStorage = Pick<Storage, 'getItem' | 'setItem'>
 
+export type TabLockManagerLike = {
+  request(
+    name: string,
+    options: { mode?: 'exclusive' | 'shared'; ifAvailable?: boolean },
+    callback: (lock: unknown | null) => Promise<unknown> | unknown,
+  ): Promise<unknown>
+}
+
+export type TabWindowScope = {
+  [TAB_SESSION_WINDOW_KEY]?: string
+  closed?: boolean
+  opener?: TabWindowScope | null
+}
+
+type ActiveLeaseState = {
+  id: string
+  pending: Promise<boolean>
+  acquired: boolean
+  releaseLock: (() => void) | null
+  channel: BroadcastChannel | null
+}
+
+const defaultWindowLeases = new Map<string, ActiveLeaseState>()
+let pagehideHookInstalled = false
+
+function installPagehideCleanup(): void {
+  if (pagehideHookInstalled) return
+  if (typeof globalThis.addEventListener !== 'function') return
+  pagehideHookInstalled = true
+  globalThis.addEventListener('pagehide', () => {
+    for (const lease of defaultWindowLeases.values()) {
+      try {
+        lease.releaseLock?.()
+      } catch {
+        // Ignore cleanup errors during unload.
+      }
+      try {
+        lease.channel?.close()
+      } catch {
+        // Ignore cleanup errors during unload.
+      }
+    }
+    defaultWindowLeases.clear()
+  })
+}
+
+function getDefaultWindowScope(): TabWindowScope | null {
+  return typeof globalThis.window !== 'undefined'
+    ? (globalThis.window as unknown as TabWindowScope)
+    : null
+}
+
+function getDefaultLockManager(): TabLockManagerLike | null {
+  try {
+    const locks = (globalThis as { navigator?: { locks?: TabLockManagerLike } }).navigator?.locks
+    return locks && typeof locks.request === 'function' ? locks : null
+  } catch {
+    return null
+  }
+}
+
+function collectLiveOpenerSessionIDs(startOpener: TabWindowScope | null | undefined): Set<string> {
+  const ids = new Set<string>()
+  let cur: TabWindowScope | null | undefined = startOpener
+  let hops = 0
+  while (cur && hops < 8) {
+    hops += 1
+    try {
+      if (cur.closed) break
+      const activeID = cur[TAB_SESSION_WINDOW_KEY]
+      if (typeof activeID === 'string' && activeID.length > 0) {
+        ids.add(activeID)
+      }
+      const next = cur.opener
+      if (!next || next === cur) break
+      cur = next
+    } catch {
+      // Cross-origin opener cannot be inspected; Web Locks will handle same-origin duplicates.
+      break
+    }
+  }
+  return ids
+}
+
+function attachBroadcastResponder(id: string): BroadcastChannel | null {
+  try {
+    if (typeof BroadcastChannel !== 'function') return null
+    const ch = new BroadcastChannel(TAB_SESSION_BC_NAME)
+    ;(ch as BroadcastChannel & { unref?: () => void }).unref?.()
+    ch.onmessage = (ev: MessageEvent<{ type?: string; id?: string }>) => {
+      if (ev.data?.type === 'probe' && ev.data.id === id) {
+        ch.postMessage({ type: 'alive', id })
+      }
+    }
+    return ch
+  } catch {
+    return null
+  }
+}
+
+async function probeBroadcastConflict(id: string, timeoutMs = 45): Promise<boolean> {
+  try {
+    if (typeof BroadcastChannel !== 'function') return false
+    const ch = new BroadcastChannel(TAB_SESSION_BC_NAME)
+    return await new Promise<boolean>((resolve) => {
+      let settled = false
+      const done = (conflict: boolean) => {
+        if (settled) return
+        settled = true
+        try {
+          ch.close()
+        } catch {
+          // Ignore.
+        }
+        resolve(conflict)
+      }
+      const timer = setTimeout(() => done(false), timeoutMs)
+      ch.onmessage = (ev: MessageEvent<{ type?: string; id?: string }>) => {
+        if (ev.data?.type === 'alive' && ev.data.id === id) {
+          clearTimeout(timer)
+          done(true)
+        }
+      }
+      ch.postMessage({ type: 'probe', id })
+    })
+  } catch {
+    return false
+  }
+}
+
+async function acquireExclusiveTabLock(
+  lockManager: TabLockManagerLike,
+  id: string,
+): Promise<{ acquired: boolean; release: (() => void) | null }> {
+  return await new Promise<{ acquired: boolean; release: (() => void) | null }>((resolve) => {
+    let resolved = false
+    const finish = (value: { acquired: boolean; release: (() => void) | null }) => {
+      if (!resolved) {
+        resolved = true
+        resolve(value)
+      }
+    }
+    void lockManager
+      .request(`${TAB_SESSION_LOCK_PREFIX}${id}`, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+        if (!lock) {
+          finish({ acquired: false, release: null })
+          return
+        }
+        return new Promise<void>((releaseLock) => {
+          finish({ acquired: true, release: releaseLock })
+        })
+      })
+      .catch(() => {
+        finish({ acquired: true, release: null })
+      })
+  })
+}
+
+function startBackgroundDefaultLease(id: string): ActiveLeaseState {
+  const existing = defaultWindowLeases.get(id)
+  if (existing) return existing
+  installPagehideCleanup()
+  const locks = getDefaultLockManager()
+  const channel = attachBroadcastResponder(id)
+  let resolvePending!: (ok: boolean) => void
+  const pending = new Promise<boolean>((r) => {
+    resolvePending = r
+  })
+  const state: ActiveLeaseState = {
+    id,
+    pending,
+    acquired: false,
+    releaseLock: null,
+    channel,
+  }
+  defaultWindowLeases.set(id, state)
+  if (!locks) {
+    state.acquired = true
+    resolvePending(true)
+    return state
+  }
+  void acquireExclusiveTabLock(locks, id).then(({ acquired, release }) => {
+    state.acquired = acquired
+    if (acquired) {
+      state.releaseLock = release
+      resolvePending(true)
+    } else {
+      // Another live tab already holds the exclusive lock (e.g. browser Duplicate Tab).
+      // Remove tentative lease so claimTabSessionLease() rotates to a fresh ID before touching OPFS.
+      if (defaultWindowLeases.get(id) === state) {
+        defaultWindowLeases.delete(id)
+      }
+      try {
+        channel?.close()
+      } catch {
+        // Ignore.
+      }
+      resolvePending(false)
+    }
+  })
+  return state
+}
+
 /**
- * Returns a stable per-tab session ID persisted in sessionStorage so that
- * page reloads and React StrictMode remounts recover the same tab's OPFS
- * dirty tiles while two distinct browser tabs remain strictly isolated.
+ * Returns a per-tab session ID persisted in sessionStorage for same-tab reload recovery,
+ * while strictly isolating live same-origin tabs opened with an opener (cloned sessionStorage)
+ * by checking live opener claims synchronously and backing claims with Web Locks.
  */
-export function resolveTabSessionID(storage?: TabSessionStorage | null): string {
+export function resolveTabSessionID(
+  storage?: TabSessionStorage | null,
+  windowScope?: TabWindowScope | null,
+): string {
+  const isDefaultBrowserCall =
+    storage === undefined && windowScope === undefined && getDefaultWindowScope() !== null
+  const scope = windowScope !== undefined ? windowScope : isDefaultBrowserCall ? getDefaultWindowScope() : null
   const target =
     storage !== undefined
       ? storage
@@ -48,16 +261,125 @@ export function resolveTabSessionID(storage?: TabSessionStorage | null): string 
           }
         })()
   try {
+    // Same live browser tab (e.g. StrictMode remount or opening another doc in same tab):
+    // reuse the ID already claimed by this window realm.
+    const alreadyClaimed = scope?.[TAB_SESSION_WINDOW_KEY]
+    if (typeof alreadyClaimed === 'string' && /^[A-Za-z0-9._-]+$/.test(alreadyClaimed)) {
+      if (isDefaultBrowserCall) startBackgroundDefaultLease(alreadyClaimed)
+      return alreadyClaimed
+    }
+
+    const openerIDs = collectLiveOpenerSessionIDs(scope?.opener)
     const existing = target?.getItem(TAB_SESSION_STORAGE_KEY)
-    if (existing && /^[A-Za-z0-9._-]+$/.test(existing)) {
+    if (existing && /^[A-Za-z0-9._-]+$/.test(existing) && !openerIDs.has(existing)) {
+      if (scope) scope[TAB_SESSION_WINDOW_KEY] = existing
+      if (isDefaultBrowserCall) startBackgroundDefaultLease(existing)
       return existing
     }
     const created = crypto.randomUUID()
     target?.setItem(TAB_SESSION_STORAGE_KEY, created)
+    if (scope) scope[TAB_SESSION_WINDOW_KEY] = created
+    if (isDefaultBrowserCall) startBackgroundDefaultLease(created)
     return created
   } catch {
     return crypto.randomUUID()
   }
+}
+
+/**
+ * Acquires an exclusive live-tab lease (Web Locks API, with BroadcastChannel fallback)
+ * for `candidateID` BEFORE reading/writing OPFS. If another live tab already holds
+ * `candidateID` (e.g. Chrome window.open or Duplicate Tab with cloned sessionStorage),
+ * immediately rotates to a fresh UUID, updates sessionStorage, and claims the new lock.
+ */
+export async function claimTabSessionLease(args: {
+  candidateID: string
+  storage?: TabSessionStorage | null
+  windowScope?: TabWindowScope | null
+  locks?: TabLockManagerLike | null
+  useDefaultBrowserLeases?: boolean
+}): Promise<{ tabSessionID: string; release: (() => void) | null; rotated: boolean }> {
+  const { candidateID, storage, windowScope, locks, useDefaultBrowserLeases = false } = args
+  const scope = windowScope !== undefined ? windowScope : useDefaultBrowserLeases ? getDefaultWindowScope() : null
+  const target =
+    storage !== undefined
+      ? storage
+      : (() => {
+          try {
+            return typeof globalThis.sessionStorage !== 'undefined' ? globalThis.sessionStorage : null
+          } catch {
+            return null
+          }
+        })()
+
+  const persist = (nextID: string) => {
+    try {
+      target?.setItem(TAB_SESSION_STORAGE_KEY, nextID)
+    } catch {
+      // Ignore storage errors.
+    }
+    if (scope) scope[TAB_SESSION_WINDOW_KEY] = nextID
+  }
+
+  // If this browser window already started or acquired a lock for candidateID, await that single attempt
+  // (prevents two concurrent lock requests for the same ID inside the same window from colliding with each other).
+  if (useDefaultBrowserLeases) {
+    const existingLease = defaultWindowLeases.get(candidateID)
+    if (existingLease) {
+      const ok = await existingLease.pending
+      if (ok) {
+        return { tabSessionID: candidateID, release: null, rotated: false }
+      }
+    }
+  }
+
+  const openerIDs = collectLiveOpenerSessionIDs(scope?.opener)
+  let currentID = candidateID
+  let rotated = false
+  if (openerIDs.has(currentID)) {
+    currentID = crypto.randomUUID()
+    persist(currentID)
+    rotated = true
+  }
+
+  const lockManager = locks !== undefined ? locks : useDefaultBrowserLeases ? getDefaultLockManager() : null
+  if (lockManager) {
+    if (useDefaultBrowserLeases) {
+      const lease = startBackgroundDefaultLease(currentID)
+      const ok = await lease.pending
+      if (ok) {
+        return { tabSessionID: currentID, release: null, rotated }
+      }
+      // Exclusive lock is currently held by another live tab -> rotate immediately!
+      const fresh = crypto.randomUUID()
+      persist(fresh)
+      const freshLease = startBackgroundDefaultLease(fresh)
+      await freshLease.pending
+      return { tabSessionID: fresh, release: null, rotated: true }
+    }
+
+    const attempt = await acquireExclusiveTabLock(lockManager, currentID)
+    if (attempt.acquired) {
+      return { tabSessionID: currentID, release: attempt.release, rotated }
+    }
+    const fresh = crypto.randomUUID()
+    persist(fresh)
+    const freshLock = await acquireExclusiveTabLock(lockManager, fresh)
+    return { tabSessionID: fresh, release: freshLock.release, rotated: true }
+  }
+
+  // Fallback when Web Locks API is absent: probe live peers via BroadcastChannel.
+  if (useDefaultBrowserLeases) {
+    const conflict = await probeBroadcastConflict(currentID)
+    if (conflict) {
+      const fresh = crypto.randomUUID()
+      persist(fresh)
+      startBackgroundDefaultLease(fresh)
+      return { tabSessionID: fresh, release: null, rotated: true }
+    }
+    startBackgroundDefaultLease(currentID)
+  }
+  return { tabSessionID: currentID, release: null, rotated }
 }
 
 export type RecoveredOpfsOperation = {
@@ -65,6 +387,82 @@ export type RecoveredOpfsOperation = {
   tabSessionID: string
   meta?: OpfsDirtyOpMeta
   tiles: { tileKey: string; wire: Uint8Array }[]
+}
+
+/**
+ * Verifies an OPFS dirty operation is 100% complete before allowing crash recovery:
+ * metadata must carry explicit `complete: true`, non-empty frozen `expected` revisions,
+ * non-empty `expectedTileKeys`, and EVERY expected tile must exist on disk.
+ */
+export function isCompleteOpfsOperation(op: Pick<RecoveredOpfsOperation, 'meta' | 'tiles'>): boolean {
+  const meta = op.meta
+  if (!meta || meta.complete !== true) return false
+  if (!meta.expected || typeof meta.expected !== 'object' || Object.keys(meta.expected).length === 0) {
+    return false
+  }
+  if (!Array.isArray(meta.expectedTileKeys) || meta.expectedTileKeys.length === 0) {
+    return false
+  }
+  const present = new Set<string>()
+  for (const tile of op.tiles) {
+    try {
+      present.add(sanitizeSegment(tile.tileKey))
+    } catch {
+      // Ignore malformed keys.
+    }
+  }
+  for (const expectedKey of meta.expectedTileKeys) {
+    try {
+      if (!present.has(sanitizeSegment(expectedKey))) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * Builds the exact commitOps arguments for an interrupted OPFS pixel edit recovery,
+ * preserving the original frozen idempotency key (`commandID`) and frozen `expected`
+ * unit revisions so lost ACKs replay idempotently while concurrent writes trigger HTTP 409
+ * and safely land local pixels as a new "未合并的改动" layer.
+ */
+export function buildRecoveredOpfsCommitArgs(
+  rec: RecoveredOpfsOperation,
+  manifestID: string,
+): {
+  label: string
+  ops: ImageOperation[]
+  operationID: string
+  opfsOperationID: string
+  explicitExpected: Record<string, string>
+  pixelFallback: NonNullable<PendingImageCommand['pixelFallback']>
+} {
+  if (!isCompleteOpfsOperation(rec) || !rec.meta) {
+    throw new Error('OPFS 待恢复条目不完整，已拒绝重放')
+  }
+  const meta = rec.meta
+  return {
+    label: `恢复：${meta.label}`,
+    ops: [
+      {
+        op: 'set_layer_pixels',
+        id: meta.layerID,
+        manifest_root_id: manifestID,
+        pixel_bounds: { ...meta.bounds },
+      },
+    ],
+    operationID: meta.commandID || rec.operationID,
+    opfsOperationID: rec.operationID,
+    explicitExpected: { ...meta.expected! },
+    pixelFallback: {
+      sourceLayerName: meta.layerName,
+      manifestRootID: manifestID,
+      bounds: { ...meta.bounds },
+      offsetX: meta.offsetX,
+      offsetY: meta.offsetY,
+    },
+  }
 }
 
 export type ImageSaveStatus =
@@ -222,8 +620,17 @@ function applyReceiptUnitRevs(
 export class ImageSession {
   readonly documentID: string
   readonly accountID: string
-  readonly tabSessionID: string
   readonly onDispose: (() => void)[] = []
+
+  private _tabSessionID: string
+  private readonly tabStorage?: TabSessionStorage | null
+  private readonly tabWindowScope?: TabWindowScope | null
+  private readonly tabLocks?: TabLockManagerLike | null
+  private readonly useDefaultBrowserLeases: boolean
+  private readonly explicitTabSessionID: boolean
+  private tabLeaseClaimed = false
+  private tabLeasePromise: Promise<string> | null = null
+  private releaseInjectedTabLock: (() => void) | null = null
 
   private readonly transport: ImageSessionTransport
   private readonly clock: SessionClock
@@ -251,6 +658,7 @@ export class ImageSession {
   private invalidateTimer: unknown = null
   private inFlightOpfsCount = 0
   private syncing = false
+  private syncPromise: Promise<'unchanged' | 'incremental' | 'full'> | null = null
   private pendingSync = false
   private pumping = false
   private disposed = false
@@ -261,16 +669,57 @@ export class ImageSession {
     accountID: string
     tabSessionID?: string
     tabStorage?: TabSessionStorage | null
+    tabWindowScope?: TabWindowScope | null
+    tabLocks?: TabLockManagerLike | null
     transport: ImageSessionTransport
     clock: SessionClock
     opfs?: OpfsDirtyStore
   }) {
     this.documentID = options.documentID
     this.accountID = options.accountID
-    this.tabSessionID = options.tabSessionID ?? resolveTabSessionID(options.tabStorage)
+    this.tabStorage = options.tabStorage
+    this.tabWindowScope = options.tabWindowScope
+    this.tabLocks = options.tabLocks
+    this.explicitTabSessionID = options.tabSessionID !== undefined
+    this.useDefaultBrowserLeases =
+      options.tabSessionID === undefined &&
+      options.tabStorage === undefined &&
+      options.tabWindowScope === undefined &&
+      options.tabLocks === undefined &&
+      getDefaultWindowScope() !== null
+    this._tabSessionID =
+      options.tabSessionID ?? resolveTabSessionID(options.tabStorage, options.tabWindowScope)
     this.transport = options.transport
     this.clock = options.clock
     this.opfs = options.opfs
+  }
+
+  get tabSessionID(): string {
+    return this._tabSessionID
+  }
+
+  private async ensureTabSessionClaimed(): Promise<string> {
+    if (this.explicitTabSessionID || this.tabLeaseClaimed) {
+      return this._tabSessionID
+    }
+    if (!this.tabLeasePromise) {
+      this.tabLeasePromise = claimTabSessionLease({
+        candidateID: this._tabSessionID,
+        storage: this.tabStorage,
+        windowScope: this.tabWindowScope,
+        locks: this.tabLocks,
+        useDefaultBrowserLeases: this.useDefaultBrowserLeases,
+      }).then((res) => {
+        this.tabLeaseClaimed = true
+        this.releaseInjectedTabLock = res.release
+        if (res.tabSessionID !== this._tabSessionID) {
+          this._tabSessionID = res.tabSessionID
+          this.snapshotCache = null
+        }
+        return this._tabSessionID
+      })
+    }
+    return this.tabLeasePromise
   }
 
   get isDisposed(): boolean {
@@ -414,6 +863,14 @@ export class ImageSession {
       this.clock.clearTimeout(this.invalidateTimer)
       this.invalidateTimer = null
     }
+    if (this.releaseInjectedTabLock) {
+      try {
+        this.releaseInjectedTabLock()
+      } catch {
+        // Ignore lock release errors.
+      }
+      this.releaseInjectedTabLock = null
+    }
     for (const fn of this.onDispose.splice(0)) {
       try {
         fn()
@@ -428,6 +885,10 @@ export class ImageSession {
   async start(): Promise<ImageDocument> {
     this.status = { kind: 'loading' }
     this.emit()
+    await this.ensureTabSessionClaimed()
+    if (this.disposed) {
+      return this.base ?? (await this.transport.readDocument(this.documentID))
+    }
     const doc = await this.transport.readDocument(this.documentID)
     if (this.disposed) return doc
     await this.syncMissingManifests(doc.image)
@@ -443,7 +904,9 @@ export class ImageSession {
   async refreshRecoveredOpfsOps(): Promise<readonly RecoveredOpfsOperation[]> {
     if (!this.opfs || this.disposed) return []
     try {
-      const entries = await this.opfs.listDirty(this.accountID, this.documentID, this.tabSessionID)
+      const tabID = await this.ensureTabSessionClaimed()
+      if (this.disposed) return []
+      const entries = await this.opfs.listDirty(this.accountID, this.documentID, tabID)
       const grouped = new Map<string, RecoveredOpfsOperation>()
       for (const entry of entries) {
         let bucket = grouped.get(entry.operationID)
@@ -460,7 +923,9 @@ export class ImageSession {
         }
         bucket.tiles.push({ tileKey: entry.tileKey, wire: entry.wire })
       }
-      this.recoveredOpfsOps = [...grouped.values()]
+      // Strictly filter out incomplete/partial OPFS entries (missing tiles, missing complete flag,
+      // or missing frozen expected revisions) so half-written edits NEVER enter recovery!
+      this.recoveredOpfsOps = [...grouped.values()].filter((op) => isCompleteOpfsOperation(op))
       return this.recoveredOpfsOps
     } catch {
       return this.recoveredOpfsOps
@@ -488,9 +953,10 @@ export class ImageSession {
   }
 
   /**
-   * Persists dirty tiles (and optional replay metadata) into tab-and-operation-isolated OPFS
-   * before enqueuing a pixel command. Tracks in-flight OPFS count so StrictMode detach()
-   * never disposes mid-flush.
+   * Persists dirty tiles into tab-and-operation-isolated OPFS BEFORE publishing the
+   * commit-complete metadata record. Tiles are flushed completely first; metadata with
+   * `complete: true`, `expectedTileKeys`, frozen `expected`, and frozen `commandID` is
+   * written strictly last so an interrupted write can never masquerade as complete.
    */
   async writeOpfsDirtyTiles(
     operationID: string,
@@ -500,24 +966,50 @@ export class ImageSession {
     if (!this.opfs || tiles.length === 0) return
     this.inFlightOpfsCount += 1
     try {
-      const writes: Promise<void>[] = tiles.map((t) =>
-        this.opfs!.putDirty(
-          {
-            accountID: this.accountID,
-            documentID: this.documentID,
-            tabSessionID: this.tabSessionID,
-            operationID,
-            tileKey: t.tileKey,
-          },
-          t.wire,
+      const tabID = await this.ensureTabSessionClaimed()
+      // Step 1: Flush ALL dirty tile files first (strict sequential barrier before meta.json).
+      await Promise.all(
+        tiles.map((t) =>
+          this.opfs!.putDirty(
+            {
+              accountID: this.accountID,
+              documentID: this.documentID,
+              tabSessionID: tabID,
+              operationID,
+              tileKey: t.tileKey,
+            },
+            t.wire,
+          ),
         ),
       )
+      // Step 2: Only after all tiles have durably flushed, publish the complete metadata commit record.
       if (meta && this.opfs.putOpMeta) {
-        writes.push(
-          this.opfs.putOpMeta(this.accountID, this.documentID, this.tabSessionID, operationID, meta),
+        const pixelUnitKey = `layer:${meta.layerID}:pixels`
+        const frozenExpected =
+          meta.expected && Object.keys(meta.expected).length > 0
+            ? { ...meta.expected }
+            : this.base?.unit_revs[pixelUnitKey] !== undefined
+              ? { [pixelUnitKey]: this.base.unit_revs[pixelUnitKey]! }
+              : undefined
+        const expectedTileKeys =
+          meta.expectedTileKeys && meta.expectedTileKeys.length > 0
+            ? [...new Set(meta.expectedTileKeys)]
+            : [...new Set(tiles.map((t) => t.tileKey))]
+        const committedMeta: OpfsDirtyOpMeta = {
+          ...meta,
+          commandID: meta.commandID || operationID,
+          expected: frozenExpected,
+          expectedTileKeys,
+          complete: meta.complete ?? true,
+        }
+        await this.opfs.putOpMeta(
+          this.accountID,
+          this.documentID,
+          tabID,
+          operationID,
+          committedMeta,
         )
       }
-      await Promise.all(writes)
     } finally {
       this.inFlightOpfsCount = Math.max(0, this.inFlightOpfsCount - 1)
       this.maybeDispose()
@@ -526,7 +1018,8 @@ export class ImageSession {
 
   async recoverOpfsDirtyTiles(): Promise<OpfsDirtyEntry[]> {
     if (!this.opfs) return []
-    return this.opfs.listDirty(this.accountID, this.documentID, this.tabSessionID)
+    const tabID = await this.ensureTabSessionClaimed()
+    return this.opfs.listDirty(this.accountID, this.documentID, tabID)
   }
 
   /** Sets first-import progress state when importing frozen source_origin.initial_content_revision_id. */
@@ -645,16 +1138,11 @@ export class ImageSession {
       const confirmedRev = Number(receipt.revision)
       this.undoStack.recordOwnRevision(confirmedRev)
 
-      // Apply confirmed ops onto base and update revision / unit_revs cleanly.
+      // Converge base cleanly: if ACK skipped intermediate revisions (e.g. another tab saved v2
+      // while our disjoint edit received v3) or flagged reset_required / "*", pull missing
+      // revisions or authoritative document BEFORE advancing the sync cursor!
       if (this.base) {
-        const nextUnitRevs = applyReceiptUnitRevs(this.base.unit_revs, receipt)
-        const nextImage = applyImageOps(this.base.image, next.ops)
-        this.base = {
-          ...this.base,
-          revision: receipt.revision,
-          unit_revs: nextUnitRevs,
-          image: nextImage,
-        }
+        await this.applyCommandReceipt(this.base, next.ops, receipt)
       }
 
       const resolver = this.pendingResolvers.get(next.operationID)
@@ -789,14 +1277,7 @@ export class ImageSession {
           )
           const revNum = Number(retryReceipt.revision)
           this.undoStack.recordOwnRevision(revNum)
-          const nextUnitRevs = applyReceiptUnitRevs(fresh.unit_revs, retryReceipt)
-          const nextImage = applyImageOps(fresh.image, cmd.ops)
-          this.base = {
-            ...fresh,
-            revision: retryReceipt.revision,
-            unit_revs: nextUnitRevs,
-            image: nextImage,
-          }
+          await this.applyCommandReceipt(fresh, cmd.ops, retryReceipt)
           const resolver = this.pendingResolvers.get(cmd.operationID)
           this.pendingResolvers.delete(cmd.operationID)
           if (resolver?.recordUndo) {
@@ -870,13 +1351,7 @@ export class ImageSession {
             )
           }
           this.undoStack.recordOwnRevision(Number(addReceipt.revision))
-          const nextUnitRevs = applyReceiptUnitRevs(fresh.unit_revs, addReceipt)
-          this.base = {
-            ...fresh,
-            revision: addReceipt.revision,
-            unit_revs: nextUnitRevs,
-            image: applyImageOps(fresh.image, addOps),
-          }
+          await this.applyCommandReceipt(fresh, addOps, addReceipt)
           this.conflictNotice = `图层「${fb.sourceLayerName}」已被其他写入更新；本机像素改动已另存为新图层「未合并的改动」`
           this.queue = this.queue.filter((c) => c.operationID !== cmd.operationID)
           this.recomputeProjected()
@@ -1014,6 +1489,69 @@ export class ImageSession {
     }, INVALIDATE_THROTTLE_MS)
   }
 
+  private async applyCommandReceipt(
+    baseBefore: ImageDocument,
+    ops: readonly ImageOperation[],
+    receipt: CommandReceipt,
+  ): Promise<void> {
+    const prevRev = Number(baseBefore.revision)
+    const ackRev = Number(receipt.revision)
+    const receiptRequiresReset =
+      Boolean((receipt as CommandReceipt & { reset_required?: boolean }).reset_required) ||
+      (receipt.changed_units ?? []).includes('*')
+    const hasSkippedRevisions =
+      Number.isFinite(prevRev) && Number.isFinite(ackRev) && ackRev > prevRev + 1
+
+    if (!receiptRequiresReset && !hasSkippedRevisions) {
+      if (Number.isFinite(prevRev) && Number.isFinite(ackRev) && ackRev <= prevRev) {
+        // Idempotent replay of an earlier command after newer revisions were already synced:
+        // never regress local revision backwards; refresh authoritative state if needed.
+        try {
+          await this.convergeAuthoritative(prevRev, true)
+        } catch {
+          this.pendingSync = true
+          this.invalidate()
+        }
+        return
+      }
+      const nextUnitRevs = applyReceiptUnitRevs(baseBefore.unit_revs, receipt)
+      const nextImage = applyImageOps(baseBefore.image, ops)
+      this.base = {
+        ...baseBefore,
+        revision: receipt.revision,
+        unit_revs: nextUnitRevs,
+        image: nextImage,
+      }
+      return
+    }
+
+    // Skipped intermediate revisions (ackRev > prevRev + 1) or reset_required / "*":
+    // Keep base.revision at prevRev until authoritative intermediate changes are merged!
+    this.base = baseBefore
+    try {
+      await this.convergeAuthoritative(ackRev, receiptRequiresReset)
+    } catch {
+      // Transient fetch failure: leave base.revision at prevRev (NEVER jump cursor to ackRev)
+      // and schedule a follow-up sync so the next heartbeat fetches missing revisions.
+      this.pendingSync = true
+      this.invalidate()
+    }
+  }
+
+  private async convergeAuthoritative(minRevision: number, forceFull: boolean): Promise<void> {
+    while (this.syncPromise && !this.disposed) {
+      await this.syncPromise.catch(() => {})
+    }
+    if (this.disposed || !this.base) return
+    if (!forceFull && Number(this.base.revision) >= minRevision) {
+      return
+    }
+    await this.syncFromServerInternal({ forceFull, minRevision })
+    if (!this.disposed && this.base && Number(this.base.revision) < minRevision) {
+      await this.syncFromServerInternal({ forceFull: true, minRevision })
+    }
+  }
+
   /** Exposed directly for deterministic unit tests and immediate sync. */
   async syncFromServer(): Promise<'unchanged' | 'incremental' | 'full'> {
     if (this.disposed || !this.base) return 'unchanged'
@@ -1021,146 +1559,202 @@ export class ImageSession {
       this.pendingSync = true
       return 'unchanged'
     }
-    this.syncing = true
-    try {
-      const startBase = this.base
-      const localRevNum = Number(startBase.revision)
+    return this.syncFromServerInternal({ forceFull: false })
+  }
 
-      // Paginate GET /revisions?since_revision=<local_rev> until next_cursor is null.
-      const collected: RevisionItem[] = []
-      let cursor: string | null = null
-      let resetRequired = false
-      do {
-        const page = await this.transport.readRevisions(this.documentID, cursor, undefined, {
-          since: startBase.revision,
-          limit: 100,
-        })
-        if ((page as RevisionPage & { reset_required?: boolean }).reset_required) {
-          resetRequired = true
-          break
+  private async syncFromServerInternal(options: {
+    forceFull: boolean
+    minRevision?: number
+  }): Promise<'unchanged' | 'incremental' | 'full'> {
+    if (this.disposed || !this.base) return 'unchanged'
+    const run = (async (): Promise<'unchanged' | 'incremental' | 'full'> => {
+      this.syncing = true
+      try {
+        if (options.forceFull) {
+          const fullDoc = await this.transport.readDocument(this.documentID)
+          if (this.disposed) return 'unchanged'
+          if (this.base && Number(fullDoc.revision) < Number(this.base.revision)) {
+            return 'unchanged'
+          }
+          await this.syncMissingManifests(fullDoc.image)
+          this.base = fullDoc
+          this.revisionEpoch += 1
+          this.recomputeProjected()
+          this.updateStatus()
+          this.emit()
+          return 'full'
         }
-        collected.push(...page.items)
-        cursor = page.next_cursor
-      } while (cursor && !this.disposed)
 
-      if (this.disposed) return 'unchanged'
+        const startBase = this.base!
+        const localRevNum = Number(startBase.revision)
 
-      // Filter strictly newer than current base (in case own commit already advanced local base).
-      const currentRevNum = Number(this.base?.revision ?? localRevNum)
-      const newer = collected
-        .filter((item) => Number(item.revision) > currentRevNum)
-        .sort((a, b) => Number(a.revision) - Number(b.revision))
+        // Paginate GET /revisions?since_revision=<local_rev> until next_cursor is null.
+        const collected: RevisionItem[] = []
+        let cursor: string | null = null
+        let resetRequired = false
+        do {
+          const page = await this.transport.readRevisions(this.documentID, cursor, undefined, {
+            since: startBase.revision,
+            limit: 100,
+          })
+          if ((page as RevisionPage & { reset_required?: boolean }).reset_required) {
+            resetRequired = true
+            break
+          }
+          collected.push(...page.items)
+          cursor = page.next_cursor
+        } while (cursor && !this.disposed)
 
-      // Idle heartbeat: zero newer revisions -> preserve exact `base` object identity & skip emit!
-      if (!resetRequired && newer.length === 0) {
-        return 'unchanged'
-      }
-
-      // Check for whole restore "*", reset_required, or > 200 deduplicated units.
-      let needFull = resetRequired
-      const toFetch = new Set<string>()
-      const netRemoved = new Set<string>()
-      let targetRev = startBase.revision
-
-      for (const item of newer) {
-        targetRev = item.revision
-        const actorLabel = ACTOR_LABELS[item.actor_kind] ?? item.actor_kind
-        const changed = item.changed_units ?? []
-        const annotated = item.annotated_units ?? []
-        const removed = item.removed_units ?? []
-
-        if (changed.includes('*') || item.restored_from !== null) {
-          needFull = true
-          break
-        }
-        for (const u of removed) {
-          netRemoved.add(u)
-          toFetch.delete(u)
-          this.unitLastActor.set(u, actorLabel)
-        }
-        for (const u of [...changed, ...annotated]) {
-          netRemoved.delete(u)
-          toFetch.add(u)
-          this.unitLastActor.set(u, actorLabel)
-        }
-      }
-
-      if (toFetch.size > UNIT_BATCH_LIMIT) {
-        needFull = true
-      }
-
-      if (needFull) {
-        const fullDoc = await this.transport.readDocument(this.documentID)
         if (this.disposed) return 'unchanged'
-        // Discard stale response older than current base.
-        if (this.base && Number(fullDoc.revision) < Number(this.base.revision)) {
+
+        // Filter strictly newer than current base (in case own commit already advanced local base).
+        const currentRevNum = Number(this.base?.revision ?? localRevNum)
+        const newer = collected
+          .filter((item) => Number(item.revision) > currentRevNum)
+          .sort((a, b) => Number(a.revision) - Number(b.revision))
+
+        // Idle heartbeat: zero newer revisions -> preserve exact `base` object identity & skip emit!
+        if (!resetRequired && newer.length === 0) {
+          if (options.minRevision !== undefined && options.minRevision > currentRevNum) {
+            // Catch-up expected at least minRevision but revisions list was empty/incomplete -> full read!
+            const fullDoc = await this.transport.readDocument(this.documentID)
+            if (this.disposed) return 'unchanged'
+            if (this.base && Number(fullDoc.revision) < Number(this.base.revision)) {
+              return 'unchanged'
+            }
+            await this.syncMissingManifests(fullDoc.image)
+            this.base = fullDoc
+            this.revisionEpoch += 1
+            this.recomputeProjected()
+            this.updateStatus()
+            this.emit()
+            return 'full'
+          }
           return 'unchanged'
         }
-        await this.syncMissingManifests(fullDoc.image)
-        this.base = fullDoc
+
+        // Check for whole restore "*", reset_required, revision gaps, or > 200 deduplicated units.
+        let needFull = resetRequired
+        const toFetch = new Set<string>()
+        const netRemoved = new Set<string>()
+        let targetRev = startBase.revision
+        let expectedNextRev = currentRevNum + 1
+
+        for (const item of newer) {
+          const itemRevNum = Number(item.revision)
+          if (Number.isFinite(itemRevNum) && itemRevNum > expectedNextRev) {
+            // Gap in revision history -> fall back to authoritative full document read.
+            needFull = true
+            break
+          }
+          if (Number.isFinite(itemRevNum)) {
+            expectedNextRev = itemRevNum + 1
+          }
+          targetRev = item.revision
+          const actorLabel = ACTOR_LABELS[item.actor_kind] ?? item.actor_kind
+          const changed = item.changed_units ?? []
+          const annotated = item.annotated_units ?? []
+          const removed = item.removed_units ?? []
+
+          if (changed.includes('*') || item.restored_from !== null) {
+            needFull = true
+            break
+          }
+          for (const u of removed) {
+            netRemoved.add(u)
+            toFetch.delete(u)
+            this.unitLastActor.set(u, actorLabel)
+          }
+          for (const u of [...changed, ...annotated]) {
+            netRemoved.delete(u)
+            toFetch.add(u)
+            this.unitLastActor.set(u, actorLabel)
+          }
+        }
+
+        if (toFetch.size > UNIT_BATCH_LIMIT) {
+          needFull = true
+        }
+        if (options.minRevision !== undefined && Number(targetRev) < options.minRevision) {
+          needFull = true
+        }
+
+        if (needFull) {
+          const fullDoc = await this.transport.readDocument(this.documentID)
+          if (this.disposed) return 'unchanged'
+          // Discard stale response older than current base.
+          if (this.base && Number(fullDoc.revision) < Number(this.base.revision)) {
+            return 'unchanged'
+          }
+          await this.syncMissingManifests(fullDoc.image)
+          this.base = fullDoc
+          this.revisionEpoch += 1
+          this.recomputeProjected()
+          this.updateStatus()
+          this.emit()
+          return 'full'
+        }
+
+        // Incremental convergence: fetch units in chunks of <= 200 and root-hash diff manifests.
+        const unitList = [...toFetch]
+        const mergedUnits: Record<string, unknown> = {}
+        let latestUnitRevs: Record<string, string> = { ...(this.base?.unit_revs ?? {}) }
+        let latestTitle = this.base?.title ?? ''
+
+        if (unitList.length > 0) {
+          for (let i = 0; i < unitList.length; i += UNIT_BATCH_LIMIT) {
+            const chunk = unitList.slice(i, i + UNIT_BATCH_LIMIT)
+            const revView = await this.transport.readRevision(this.documentID, targetRev, chunk)
+            if (this.disposed) return 'unchanged'
+            if (this.base && Number(revView.revision) < Number(this.base.revision)) {
+              return 'unchanged'
+            }
+            latestUnitRevs = { ...revView.unit_revs }
+            latestTitle = revView.title
+            const viewUnits = (revView.view as { image_units?: Record<string, unknown> }).image_units
+            if (viewUnits) {
+              Object.assign(mergedUnits, viewUnits)
+            }
+          }
+        } else {
+          // Pure removal revision (e.g., remove_layers) still needs authoritative unit_revs.
+          const revView = await this.transport.readRevision(this.documentID, targetRev, ['layers'])
+          if (this.disposed) return 'unchanged'
+          latestUnitRevs = { ...revView.unit_revs }
+          latestTitle = revView.title
+          const viewUnits = (revView.view as { image_units?: Record<string, unknown> }).image_units
+          if (viewUnits) Object.assign(mergedUnits, viewUnits)
+        }
+
+        if (!this.base || Number(targetRev) <= Number(this.base.revision)) {
+          return 'unchanged'
+        }
+
+        const patchedImage = applyUnitViewPatch(this.base.image, [...netRemoved], mergedUnits)
+        await this.syncMissingManifests(patchedImage)
+        this.base = {
+          ...this.base,
+          title: latestTitle,
+          revision: targetRev,
+          unit_revs: latestUnitRevs,
+          image: patchedImage,
+        }
         this.revisionEpoch += 1
         this.recomputeProjected()
         this.updateStatus()
         this.emit()
-        return 'full'
-      }
-
-      // Incremental convergence: fetch units in chunks of <= 200 and root-hash diff manifests.
-      const unitList = [...toFetch]
-      const mergedUnits: Record<string, unknown> = {}
-      let latestUnitRevs: Record<string, string> = { ...(this.base?.unit_revs ?? {}) }
-      let latestTitle = this.base?.title ?? ''
-
-      if (unitList.length > 0) {
-        for (let i = 0; i < unitList.length; i += UNIT_BATCH_LIMIT) {
-          const chunk = unitList.slice(i, i + UNIT_BATCH_LIMIT)
-          const revView = await this.transport.readRevision(this.documentID, targetRev, chunk)
-          if (this.disposed) return 'unchanged'
-          if (this.base && Number(revView.revision) < Number(this.base.revision)) {
-            return 'unchanged'
-          }
-          latestUnitRevs = { ...revView.unit_revs }
-          latestTitle = revView.title
-          const viewUnits = (revView.view as { image_units?: Record<string, unknown> }).image_units
-          if (viewUnits) {
-            Object.assign(mergedUnits, viewUnits)
-          }
+        return 'incremental'
+      } finally {
+        this.syncing = false
+        this.syncPromise = null
+        if (this.pendingSync && !this.disposed) {
+          this.pendingSync = false
+          void this.syncFromServer()
         }
-      } else {
-        // Pure removal revision (e.g., remove_layers) still needs authoritative unit_revs.
-        const revView = await this.transport.readRevision(this.documentID, targetRev, ['layers'])
-        if (this.disposed) return 'unchanged'
-        latestUnitRevs = { ...revView.unit_revs }
-        latestTitle = revView.title
-        const viewUnits = (revView.view as { image_units?: Record<string, unknown> }).image_units
-        if (viewUnits) Object.assign(mergedUnits, viewUnits)
       }
-
-      if (!this.base || Number(targetRev) <= Number(this.base.revision)) {
-        return 'unchanged'
-      }
-
-      const patchedImage = applyUnitViewPatch(this.base.image, [...netRemoved], mergedUnits)
-      await this.syncMissingManifests(patchedImage)
-      this.base = {
-        ...this.base,
-        title: latestTitle,
-        revision: targetRev,
-        unit_revs: latestUnitRevs,
-        image: patchedImage,
-      }
-      this.revisionEpoch += 1
-      this.recomputeProjected()
-      this.updateStatus()
-      this.emit()
-      return 'incremental'
-    } finally {
-      this.syncing = false
-      if (this.pendingSync && !this.disposed) {
-        this.pendingSync = false
-        void this.syncFromServer()
-      }
-    }
+    })()
+    this.syncPromise = run
+    return run
   }
 
   /** Publishes an idle monotonic preview for the current settled revision. */

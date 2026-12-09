@@ -144,34 +144,65 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
     return p
   }
 
+  const clearAccountClean = async (accountID: string): Promise<void> => {
+    const safeAcc = sanitizeSegment(accountID)
+    cleanDirCache.delete(`${safeAcc}:0`)
+    cleanDirCache.delete(`${safeAcc}:1`)
+    const root = await rootPromise
+    const cleanDir = await getDir(root, ['creative-image', 'clean'], false)
+    if (!cleanDir) return
+    try {
+      await cleanDir.removeEntry(safeAcc, { recursive: true })
+    } catch {
+      // Nothing to clear.
+    }
+  }
+
   return {
     async putDirty(key, wire) {
-      const root = await rootPromise
-      const path = dirtyOpfsPath(key)
-      const dir = await getDir(root, path.slice(0, -1), true)
-      if (!dir) return
-      const file = (await dir.getFileHandle(path.at(-1)!, { create: true })) as SyncCapableFileHandle
-      await writeFileBytes(file, wire)
+      const writeOnce = async () => {
+        const root = await rootPromise
+        const path = dirtyOpfsPath(key)
+        const dir = await getDir(root, path.slice(0, -1), true)
+        if (!dir) return
+        const file = (await dir.getFileHandle(path.at(-1)!, { create: true })) as SyncCapableFileHandle
+        await writeFileBytes(file, wire)
+      }
+      try {
+        await writeOnce()
+      } catch {
+        // Evict rebuildable clean tile cache so critical dirty tiles survive OPFS quota pressure.
+        await clearAccountClean(key.accountID).catch(() => {})
+        await writeOnce()
+      }
     },
 
     async putOpMeta(accountID, documentID, tabSessionID, operationID, meta) {
-      const root = await rootPromise
-      const dir = await getDir(
-        root,
-        [
-          'creative-image',
-          'dirty',
-          sanitizeSegment(accountID),
-          sanitizeSegment(documentID),
-          sanitizeSegment(tabSessionID),
-          sanitizeSegment(operationID),
-        ],
-        true,
-      )
-      if (!dir) return
-      const file = (await dir.getFileHandle('meta.json', { create: true })) as SyncCapableFileHandle
-      const encoded = new TextEncoder().encode(JSON.stringify(meta))
-      await writeFileBytes(file, encoded)
+      const writeOnce = async () => {
+        const root = await rootPromise
+        const dir = await getDir(
+          root,
+          [
+            'creative-image',
+            'dirty',
+            sanitizeSegment(accountID),
+            sanitizeSegment(documentID),
+            sanitizeSegment(tabSessionID),
+            sanitizeSegment(operationID),
+          ],
+          true,
+        )
+        if (!dir) return
+        const file = (await dir.getFileHandle('meta.json', { create: true })) as SyncCapableFileHandle
+        const encoded = new TextEncoder().encode(JSON.stringify(meta))
+        await writeFileBytes(file, encoded)
+      }
+      try {
+        await writeOnce()
+      } catch {
+        await clearAccountClean(accountID).catch(() => {})
+        await writeOnce()
+      }
     },
 
     async getDirty(key) {
@@ -274,19 +305,7 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
       }
     },
 
-    async clearAccountClean(accountID) {
-      const safeAcc = sanitizeSegment(accountID)
-      cleanDirCache.delete(`${safeAcc}:0`)
-      cleanDirCache.delete(`${safeAcc}:1`)
-      const root = await rootPromise
-      const cleanDir = await getDir(root, ['creative-image', 'clean'], false)
-      if (!cleanDir) return
-      try {
-        await cleanDir.removeEntry(sanitizeSegment(accountID), { recursive: true })
-      } catch {
-        // Nothing to clear.
-      }
-    },
+    clearAccountClean,
   }
 }
 
@@ -308,12 +327,19 @@ export function createMemoryOpfsBackend(): OpfsBackend {
     ].join('/')
   const cleanKeyStr = (k: OpfsCleanKey) => cleanOpfsPath(k).join('/')
 
+  const cloneOpMeta = (meta: OpfsDirtyOpMeta): OpfsDirtyOpMeta => ({
+    ...meta,
+    bounds: { ...meta.bounds },
+    expected: meta.expected ? { ...meta.expected } : undefined,
+    expectedTileKeys: meta.expectedTileKeys ? [...meta.expectedTileKeys] : undefined,
+  })
+
   return {
     async putDirty(key, wire) {
       dirty.set(dirtyKeyStr(key), wire.slice())
     },
     async putOpMeta(accountID, documentID, tabSessionID, operationID, meta) {
-      opMetas.set(opMetaKeyStr(accountID, documentID, tabSessionID, operationID), { ...meta, bounds: { ...meta.bounds } })
+      opMetas.set(opMetaKeyStr(accountID, documentID, tabSessionID, operationID), cloneOpMeta(meta))
     },
     async getDirty(key) {
       return dirty.get(dirtyKeyStr(key))?.slice() ?? null
@@ -354,7 +380,7 @@ export function createMemoryOpfsBackend(): OpfsBackend {
           operationID: op,
           tileKey: file.endsWith('.lti1') ? file.slice(0, -5) : file,
           wire: wire.slice(),
-          meta: meta ? { ...meta, bounds: { ...meta.bounds } } : undefined,
+          meta: meta ? cloneOpMeta(meta) : undefined,
         })
       }
       return entries

@@ -105,7 +105,13 @@ import {
   resolveImageShortcut,
   type ImageToolID,
 } from './state/keymap.ts'
-import type { ImageSession, ImageSessionSnapshot } from './state/session.ts'
+import {
+  buildRecoveredOpfsCommitArgs,
+  isCompleteOpfsOperation,
+  resolveTabSessionID,
+  type ImageSession,
+  type ImageSessionSnapshot,
+} from './state/session.ts'
 import {
   ExportDialog,
   type ExportDialogFailure,
@@ -319,6 +325,8 @@ async function encodeAndUploadTiles(args: {
   compositor: ImageCompositor | null
   session: ImageSession
   bounds: { x: number; y: number; width: number; height: number }
+  tileEdge?: 256 | 512
+  operationID?: string
   tiles: readonly { tx: number; ty: number; width: number; height: number; pixels: Uint8Array }[]
   saveOpfsDirty?: boolean
   opfsMeta?: OpfsDirtyOpMeta
@@ -327,7 +335,21 @@ async function encodeAndUploadTiles(args: {
   manifest: ImageManifest
   opfsOperationID?: string
 }> {
-  const { account, documentID, pool, compositor, session, bounds, tiles, saveOpfsDirty, opfsMeta } = args
+  const {
+    account,
+    documentID,
+    pool,
+    compositor,
+    session,
+    bounds,
+    tileEdge,
+    operationID,
+    tiles,
+    saveOpfsDirty,
+    opfsMeta,
+  } = args
+  const resolvedTileEdge: 256 | 512 =
+    tileEdge === 256 || opfsMeta?.tileEdge === 256 ? 256 : 512
   // Deduplicate encoding by identical buffer reference (massive speedup for solid neutral fill!).
   const encodedByRef = new Map<Uint8Array, { wire: Uint8Array; sha256: string }>()
   const prepared: PreparedUploadTile[] = []
@@ -353,12 +375,21 @@ async function encodeAndUploadTiles(args: {
 
   let opfsOperationID: string | undefined
   if (saveOpfsDirty && prepared.length > 0) {
-    opfsOperationID = crypto.randomUUID()
-    await session.writeOpfsDirtyTiles(
-      opfsOperationID,
-      prepared.map((p) => ({ tileKey: `${p.tx},${p.ty}`, wire: p.wire })),
-      opfsMeta,
-    )
+    opfsOperationID = operationID ?? opfsMeta?.commandID ?? crypto.randomUUID()
+    const tilePayloads = prepared.map((p) => ({ tileKey: `${p.tx},${p.ty}`, wire: p.wire }))
+    const metaWithCompleteness: OpfsDirtyOpMeta | undefined = opfsMeta
+      ? {
+          ...opfsMeta,
+          tileEdge: resolvedTileEdge,
+          commandID: opfsMeta.commandID ?? opfsOperationID,
+          expectedTileKeys:
+            opfsMeta.expectedTileKeys && opfsMeta.expectedTileKeys.length > 0
+              ? opfsMeta.expectedTileKeys
+              : tilePayloads.map((p) => p.tileKey),
+          complete: true,
+        }
+      : undefined
+    await session.writeOpfsDirtyTiles(opfsOperationID, tilePayloads, metaWithCompleteness)
   }
 
   const uploaded = await uploadTilesAndCreateManifest({
@@ -366,6 +397,7 @@ async function encodeAndUploadTiles(args: {
     documentID,
     bounds,
     format: 'rgba8',
+    tileEdge: resolvedTileEdge,
     tiles: prepared,
   })
 
@@ -425,6 +457,36 @@ export type ImageEditorDebugHandle = {
   getDeviceLost(): boolean
   getSessionRevision(): string | null
   getTabSessionID(): string | null
+  resolveTabSessionIDDirect(): string
+  getLastPreviewError(): string | null
+  verifyR24LowTierMultiLayerScaledPreview(): Promise<{
+    poolLimitBytes: number
+    peakPoolBytes: number
+    firstStripMaxAbsDiff: number
+    previewWidth: number
+    previewHeight: number
+    previewNonTransparentPixels: number
+  }>
+  verifyR25FailureRecoveryZeroLeak(): Promise<{
+    parallelFailureRejected: boolean
+    pinnedBytesAfterParallelFailure: number
+    nestedGroupsRejected: boolean
+    scratchBytesAfterFailure: number
+    bufferBytesAfterFailure: number
+    retryRedPixel: number[]
+    validationErrors: string[]
+  }>
+  verifyR26TileEdge256Transform(): Promise<{
+    tileEdge: number
+    tileCount: number
+    maxTileEdge: number
+    uploadedTileEdge: number
+  }>
+  verifyR27MotionFallbackNoPrematureHd(): Promise<{
+    previewModeOnMotionFrame: string
+    previewModeAfterSettle: string
+    hdTilesUploaded: number
+  }>
   getSessionSummary(): {
     revision: string | null
     statusKind: string
@@ -605,6 +667,7 @@ export default function ImageEditor({
   const initialFitDoneRef = useRef(false)
   const firstImportStartedRef = useRef<string | null>(null)
   const lastPreviewRevRef = useRef<string | null>(null)
+  const lastPreviewErrorRef = useRef<string | null>(null)
   const dragRef = useRef<{
     kind: 'pan' | 'move' | 'transform-move' | 'transform-scale' | 'transform-rotate' | 'crop-move' | 'crop-handle'
     startClientX: number
@@ -671,6 +734,8 @@ export default function ImageEditor({
     ppi: 72,
     color_space: 'srgb8',
   }
+  const activeCanvasRef = useRef<ImageCanvas>(activeCanvas)
+  activeCanvasRef.current = activeCanvas
   const activeLayers = useMemo(() => activeState?.layers ?? [], [activeState])
   const isTrashed = Boolean(sessionSnap?.base?.trashed_at)
   const isReadOnly =
@@ -778,6 +843,9 @@ export default function ImageEditor({
             `${init.probe.vendor || 'WebGPU'} · max2D ${init.probe.maxTextureDimension2D}`,
         )
         if (canvasRef.current) {
+          let lastTelemetryPushMs = 0
+          let lastTelemetryMode: CompositorTelemetry['previewMode'] | null = null
+          let lastTelemetryTier: CompositorTelemetry['tier'] | null = null
           const compositor = new ImageCompositor({
             canvas: canvasRef.current,
             gpu,
@@ -785,7 +853,16 @@ export default function ImageEditor({
             accountID: account,
             resolveTickets,
             onTelemetry: (t) => {
-              if (!cancelled) setTelemetry(t)
+              if (cancelled) return
+              const now = performance.now()
+              const stateChanged =
+                t.previewMode !== lastTelemetryMode || t.tier !== lastTelemetryTier
+              if (stateChanged || now - lastTelemetryPushMs >= 150) {
+                lastTelemetryPushMs = now
+                lastTelemetryMode = t.previewMode
+                lastTelemetryTier = t.tier
+                setTelemetry(t)
+              }
             },
           })
           compositorRef.current = compositor
@@ -861,12 +938,13 @@ export default function ImageEditor({
         } else if (webgl2Ref.current) {
           webgl2Ref.current.setImageSource(bmp)
           const cam = cameraRef.current
+          const canvasDims = activeCanvasRef.current
           webgl2Ref.current.render({
             zoom: cam.zoom,
             panX: cam.panX,
             panY: cam.panY,
-            canvasWidth: activeCanvas.width,
-            canvasHeight: activeCanvas.height,
+            canvasWidth: canvasDims.width,
+            canvasHeight: canvasDims.height,
           })
           bmp.close()
         } else {
@@ -893,10 +971,10 @@ export default function ImageEditor({
       return
     }
     for (const rec of pendingOps) {
-      if (!rec.meta) continue
+      if (!isCompleteOpfsOperation(rec) || !rec.meta) continue
       if (replayingOpfsIDsRef.current.has(rec.operationID)) continue
       const targetLayer = base.image.layers.find((l) => l.id === rec.meta!.layerID)
-      if (!targetLayer || targetLayer.kind !== 'pixel' || targetLayer.locked_all) {
+      if (targetLayer && (targetLayer.kind !== 'pixel' || targetLayer.locked_all)) {
         continue
       }
       replayingOpfsIDsRef.current.add(rec.operationID)
@@ -927,7 +1005,7 @@ export default function ImageEditor({
               pixels: dec.pixels,
             })
           }
-          if (decodedTiles.length === 0) return
+          if (decodedTiles.length < (meta.expectedTileKeys?.length ?? 1)) return
           const uploaded = await uploadTilesAndCreateManifest({
             account,
             documentID,
@@ -944,27 +1022,10 @@ export default function ImageEditor({
               if (id) comp.putLocalTilePixels(id, s.pixels, s.width, s.height, meta.format)
             }
           }
-          await session.commitOps({
-            label: `恢复：${meta.label}`,
-            ops: [
-              {
-                op: 'set_layer_pixels',
-                id: meta.layerID,
-                manifest_root_id: uploaded.manifestID,
-                pixel_bounds: meta.bounds,
-              },
-            ],
-            operationID: rec.operationID,
-            opfsOperationID: rec.operationID,
-            pixelFallback: {
-              sourceLayerName: meta.layerName,
-              manifestRootID: uploaded.manifestID,
-              bounds: meta.bounds,
-              offsetX: meta.offsetX,
-              offsetY: meta.offsetY,
-            },
-          })
-          session.setNotice(`已从本地 OPFS 恢复未提交的像素改动（${meta.label}）`)
+          await session.commitOps(buildRecoveredOpfsCommitArgs(rec, uploaded.manifestID))
+          if (!session.snapshot().conflictNotice) {
+            session.setNotice(`已从本地 OPFS 恢复未提交的像素改动（${meta.label}）`)
+          }
         } catch {
           // Keep OPFS entry intact on transient failure so next reload can retry cleanly.
           replayingOpfsIDsRef.current.delete(rec.operationID)
@@ -1179,7 +1240,15 @@ export default function ImageEditor({
     }
     if (lastPreviewRevRef.current === base.revision) return
     const targetRev = base.revision
-    const timer = window.setTimeout(async () => {
+    let cancelled = false
+    let timer = 0
+    const runIdlePreview = async () => {
+      if (cancelled) return
+      // Never stall an active interactive pan/zoom gesture with background 1600px GPU readback + PNG encode.
+      if (compositor.isCameraRecentlyActive(600)) {
+        timer = window.setTimeout(() => void runIdlePreview(), 1000)
+        return
+      }
       try {
         const scene = toCompositorScene(
           base.image,
@@ -1188,9 +1257,11 @@ export default function ImageEditor({
           null,
         )
         const rendered = await compositor.renderPreviewRGBA(scene, 1600)
+        if (cancelled) return
         const enc = new StreamingPngEncoder(rendered.width, rendered.height, 48 * 1024 * 1024, 1)
         enc.pushStrip(rendered.rgba, rendered.height)
         const pngBytes = enc.finish()
+        if (cancelled) return
         const file = new File([pngBytes.buffer as ArrayBuffer], `preview-r${targetRev}.png`, {
           type: 'image/png',
         })
@@ -1205,16 +1276,25 @@ export default function ImageEditor({
             },
           },
         )
+        if (cancelled) return
         const result = await session.publishMonotonicPreview(uploaded.id, targetRev)
         if (result) {
           lastPreviewRevRef.current = result.current_rendered_revision
+          lastPreviewErrorRef.current = null
           onPreviewPublished?.()
         }
-      } catch {
-        // Monotonic preview is best-effort; never interrupt active editing.
+      } catch (err) {
+        if (cancelled) return
+        const msg = err instanceof Error ? err.message : '空闲预览生成或上传失败'
+        lastPreviewErrorRef.current = msg
+        session.setNotice(`预览图更新失败：${msg}`)
       }
-    }, 1800)
-    return () => window.clearTimeout(timer)
+    }
+    timer = window.setTimeout(() => void runIdlePreview(), 1800)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [
     sessionSnap?.base,
     sessionSnap?.status.kind,
@@ -1648,6 +1728,14 @@ export default function ImageEditor({
 
     setBusyAction('正在按文档绝对像素中心重采样自由变换…')
     try {
+      // Freeze original command idempotency key and expected pixel unit revision BEFORE async GPU/OPFS work.
+      const commandID = crypto.randomUUID()
+      const baseAtStart = session.snapshot().base
+      const pixelUnitKey = `layer:${activeLayer.id}:pixels`
+      const frozenExpected: Record<string, string> =
+        baseAtStart?.unit_revs[pixelUnitKey] !== undefined
+          ? { [pixelUnitKey]: baseAtStart.unit_revs[pixelUnitKey]! }
+          : {}
       const compLayer: CompositorLayer = {
         id: activeLayer.id,
         kind: activeLayer.kind,
@@ -1670,6 +1758,8 @@ export default function ImageEditor({
         compositor,
         session,
         bounds: res.bounds,
+        tileEdge: res.tileEdge,
+        operationID: commandID,
         tiles: res.tiles,
         saveOpfsDirty: true,
         opfsMeta: {
@@ -1680,7 +1770,11 @@ export default function ImageEditor({
           offsetX: activeLayer.offset_x,
           offsetY: activeLayer.offset_y,
           format: 'rgba8',
-          tileEdge: manifest.tile_edge || TILE_EDGE_DEFAULT,
+          tileEdge: res.tileEdge,
+          commandID,
+          expected: frozenExpected,
+          expectedTileKeys: res.tiles.map((t) => `${t.tx},${t.ty}`),
+          complete: true,
         },
       })
       compositor.setTransformPreview(null)
@@ -1696,7 +1790,9 @@ export default function ImageEditor({
             pixel_bounds: res.bounds,
           },
         ],
+        operationID: commandID,
         opfsOperationID: up.opfsOperationID,
+        explicitExpected: Object.keys(frozenExpected).length > 0 ? frozenExpected : undefined,
         pixelFallback: {
           sourceLayerName: activeLayer.name,
           manifestRootID: up.manifestID,
@@ -1828,7 +1924,9 @@ export default function ImageEditor({
             )
             rgba.set(band, y * clipped.width * 4)
           }
-          const tiles = sliceRgbaIntoTiles(rgba, clipped.width, clipped.height)
+          const sourceManifest = activeManifests.get(l.manifest_root_id)
+          const layerEdge: 256 | 512 = sourceManifest?.tile_edge === 256 ? 256 : 512
+          const tiles = sliceRgbaIntoTiles(rgba, clipped.width, clipped.height, layerEdge)
           if (tiles.length === 0) {
             ops.push({
               op: 'set_layer_pixels',
@@ -1854,6 +1952,7 @@ export default function ImageEditor({
             compositor,
             session,
             bounds,
+            tileEdge: layerEdge,
             tiles,
           })
           ops.push({
@@ -2453,6 +2552,362 @@ export default function ImageEditor({
       getDeviceLost: () => Boolean(deviceLostInfo),
       getSessionRevision: () => sessionRef.current?.snapshot().base?.revision ?? null,
       getTabSessionID: () => sessionRef.current?.tabSessionID ?? null,
+      resolveTabSessionIDDirect: () => resolveTabSessionID(),
+      getLastPreviewError: () => lastPreviewErrorRef.current,
+      verifyR24LowTierMultiLayerScaledPreview: async () => {
+        const compositor = compositorRef.current
+        const gpu = gpuRef.current
+        if (!compositor || !gpu) throw new Error('Compositor not ready')
+        const prevPref = perfPreference
+        gpu.setPreference('low')
+        compositor.invalidateAll()
+        compositor.resetPeakPoolBytes()
+        try {
+          const W = 8192
+          const H = 8192
+          const edge = 512
+          const tilesX = W / edge
+          const tilesY = H / edge
+          const layers: CompositorLayer[] = []
+          const manifests = new Map<string, CompositorManifest>()
+          for (let l = 0; l < 20; l++) {
+            const rootID = `m2_r24_l${l}`
+            const slots: { tx: number; ty: number; tile_id: string }[] = []
+            for (let ty = 0; ty < tilesY; ty++) {
+              for (let tx = 0; tx < tilesX; tx++) {
+                slots.push({ tx, ty, tile_id: `r24_l${l}_${tx}_${ty}` })
+              }
+            }
+            manifests.set(rootID, {
+              tile_edge: edge,
+              pixel_format: 'rgba8',
+              bounds: { x: 0, y: 0, width: W, height: H },
+              tiles: slots,
+            })
+            layers.push({
+              id: `lyr_r24_${String(l).padStart(16, '0')}`,
+              kind: 'pixel',
+              parent_id: null,
+              order: (l + 1) * 100,
+              visible: true,
+              blend_mode: 'normal',
+              opacity: l === 0 ? 1 : 0.2,
+              fill_opacity: 1,
+              offset_x: 0,
+              offset_y: 0,
+              pixel_bounds: { x: 0, y: 0, width: W, height: H },
+              manifest_root_id: rootID,
+            })
+          }
+          const scene: CompositorScene = {
+            revisionEpoch: 7024,
+            canvasWidth: W,
+            canvasHeight: H,
+            layers,
+            manifests,
+          }
+          // 1) Scaled 1600x1600 first strip (previously required 320 MiB > 192 MiB Low cap!)
+          const firstStrip = await compositor.readbackCompositedBand(scene, 0, 64, 1600, 1600)
+          // Compute exact expected RGBA for constant-per-layer solid colors blended in normal mode:
+          let expR = 0
+          let expG = 0
+          let expB = 0
+          let expA = 0
+          for (let l = 0; l < 20; l++) {
+            const sr = (40 + l * 9) / 255
+            const sg = (80 + l * 6) / 255
+            const sb = (140 + l * 4) / 255
+            const sa = l === 0 ? 1 : 0.2
+            const outA = sa + expA * (1 - sa)
+            expR = (sr * sa + expR * expA * (1 - sa)) / outA
+            expG = (sg * sa + expG * expA * (1 - sa)) / outA
+            expB = (sb * sa + expB * expA * (1 - sa)) / outA
+            expA = outA
+          }
+          const expRGBA = [
+            Math.round(expR * 255),
+            Math.round(expG * 255),
+            Math.round(expB * 255),
+            Math.round(expA * 255),
+          ]
+          let firstStripMaxAbsDiff = 0
+          for (const pxIdx of [0, 399, 400, 799, 800, 1200, 1599]) {
+            const baseOff = (32 * 1600 + pxIdx) * 4
+            for (let c = 0; c < 4; c++) {
+              const d = Math.abs(firstStrip[baseOff + c]! - expRGBA[c]!)
+              if (d > firstStripMaxAbsDiff) firstStripMaxAbsDiff = d
+            }
+          }
+          // 2) Full 1600x1600 idle preview path (`renderPreviewRGBA(scene, 1600)`) under Low tier!
+          const preview = await compositor.renderPreviewRGBA(scene, 1600)
+          let previewNonTransparentPixels = 0
+          for (let i = 3; i < preview.rgba.length; i += 64) {
+            if (preview.rgba[i]! > 0) previewNonTransparentPixels += 1
+          }
+          const tel = compositor.getTelemetry()
+          return {
+            poolLimitBytes: tel.poolLimitBytes,
+            peakPoolBytes: tel.peakPoolBytes,
+            firstStripMaxAbsDiff,
+            previewWidth: preview.width,
+            previewHeight: preview.height,
+            previewNonTransparentPixels,
+          }
+        } finally {
+          gpu.setPreference(prevPref)
+          compositor.invalidateAll()
+        }
+      },
+      verifyR25FailureRecoveryZeroLeak: async () => {
+        const compositor = compositorRef.current
+        const gpu = gpuRef.current
+        const device = compositor?.getGpuDevice()
+        if (!compositor || !gpu || !device) throw new Error('Compositor not ready')
+        const prevPref = perfPreference
+        gpu.setPreference('low')
+        compositor.invalidateAll()
+        const validationErrors: string[] = []
+        device.pushErrorScope('validation')
+        try {
+          // Part A: 1 failing tile + 1 delayed 50ms succeeding tile -> MUST leave 0 pinned tiles!
+          let parallelFailureRejected = false
+          try {
+            await compositor.ensureTilesResidentPinned(['missing_tile_must_abort', 'r25_delayed_50ms_tile'], true)
+          } catch {
+            parallelFailureRejected = true
+          }
+          await new Promise((r) => setTimeout(r, 120))
+          const pinnedBytesAfterParallelFailure = (
+            compositor as unknown as { tracker: { pinnedBytes: number } }
+          ).tracker.pinnedBytes
+
+          // Part B: 2048x2048 with 12 nested isolated groups under Low tier (192 MiB) -> allocation fails cleanly with scratch===0!
+          const redTile = new Uint8Array(64 * 64 * 4)
+          for (let i = 0; i < redTile.length; i += 4) {
+            redTile[i] = 255
+            redTile[i + 1] = 0
+            redTile[i + 2] = 0
+            redTile[i + 3] = 255
+          }
+          compositor.putLocalTilePixels('r25_red_tile', redTile, 64, 64, 'rgba8')
+          const nestedLayers: CompositorLayer[] = []
+          let parentID: string | null = null
+          for (let g = 0; g < 12; g++) {
+            const gid = `lyr_r25_grp_${String(g).padStart(12, '0')}`
+            nestedLayers.push({
+              id: gid,
+              kind: 'group',
+              parent_id: parentID,
+              order: 100,
+              visible: true,
+              blend_mode: 'normal', // isolated group!
+              opacity: 1,
+              fill_opacity: 1,
+              offset_x: 0,
+              offset_y: 0,
+              pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
+            })
+            parentID = gid
+          }
+          nestedLayers.push({
+            id: 'lyr_r25_leaf_00000000000',
+            kind: 'pixel',
+            parent_id: parentID,
+            order: 100,
+            visible: true,
+            blend_mode: 'normal',
+            opacity: 1,
+            fill_opacity: 1,
+            offset_x: 0,
+            offset_y: 0,
+            pixel_bounds: { x: 0, y: 0, width: 64, height: 64 },
+            manifest_root_id: 'm2_r25_red',
+          })
+          const nestedScene: CompositorScene = {
+            revisionEpoch: 7025,
+            canvasWidth: 2048,
+            canvasHeight: 2048,
+            layers: nestedLayers,
+            manifests: new Map([
+              [
+                'm2_r25_red',
+                {
+                  tile_edge: 512,
+                  pixel_format: 'rgba8',
+                  bounds: { x: 0, y: 0, width: 64, height: 64 },
+                  tiles: [{ tx: 0, ty: 0, tile_id: 'r25_red_tile' }],
+                },
+              ],
+            ]),
+          }
+          let nestedGroupsRejected = false
+          const enc = device.createCommandEncoder({ label: 'r25-nested-test' })
+          try {
+            compositor.compositeRectToTexture(
+              device,
+              enc,
+              nestedScene,
+              { x: 0, y: 0, width: 2048, height: 2048 },
+              2048,
+              2048,
+              1,
+              true,
+            )
+          } catch {
+            nestedGroupsRejected = true
+          }
+          compositor.flushPendingDestroy()
+          const telAfterFail = compositor.getTelemetry()
+
+          // Verify same device retries a normal frame cleanly after allocation failure!
+          const normalScene: CompositorScene = {
+            revisionEpoch: 7026,
+            canvasWidth: 64,
+            canvasHeight: 64,
+            layers: [
+              {
+                id: 'lyr_r25_retry_0000000000',
+                kind: 'pixel',
+                parent_id: null,
+                order: 100,
+                visible: true,
+                blend_mode: 'normal',
+                opacity: 1,
+                fill_opacity: 1,
+                offset_x: 0,
+                offset_y: 0,
+                pixel_bounds: { x: 0, y: 0, width: 64, height: 64 },
+                manifest_root_id: 'm2_r25_red',
+              },
+            ],
+            manifests: nestedScene.manifests,
+          }
+          const retryBand = await compositor.readbackCompositedBand(normalScene, 0, 64, 64, 64)
+          const valErr = await device.popErrorScope()
+          if (valErr) validationErrors.push(valErr.message)
+          return {
+            parallelFailureRejected,
+            pinnedBytesAfterParallelFailure,
+            nestedGroupsRejected,
+            scratchBytesAfterFailure: telAfterFail.poolBreakdown.scratch,
+            bufferBytesAfterFailure: telAfterFail.poolBreakdown.buffers,
+            retryRedPixel: [retryBand[0]!, retryBand[1]!, retryBand[2]!, retryBand[3]!],
+            validationErrors,
+          }
+        } catch (err) {
+          const valErr = await device.popErrorScope()
+          if (valErr) validationErrors.push(valErr.message)
+          throw err
+        } finally {
+          gpu.setPreference(prevPref)
+          compositor.invalidateAll()
+        }
+      },
+      verifyR26TileEdge256Transform: async () => {
+        const compositor = compositorRef.current
+        const pool = poolRef.current
+        const session = sessionRef.current
+        if (!compositor || !pool || !session) throw new Error('Editor not ready')
+        const W = 512
+        const H = 512
+        const full = new Uint8Array(W * H * 4)
+        for (let y = 0; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4
+            full[i] = (x * 5) & 255
+            full[i + 1] = (y * 3) & 255
+            full[i + 2] = ((x ^ y) * 7) & 255
+            full[i + 3] = 255
+          }
+        }
+        const srcTiles = sliceRgbaIntoTiles(full, W, H, 256)
+        const slots: { tx: number; ty: number; tile_id: string }[] = []
+        for (const t of srcTiles) {
+          const id = `r26_256_${t.tx}_${t.ty}`
+          compositor.putLocalTilePixels(id, t.pixels, t.width, t.height, 'rgba8')
+          slots.push({ tx: t.tx, ty: t.ty, tile_id: id })
+        }
+        const manifest: CompositorManifest = {
+          tile_edge: 256,
+          pixel_format: 'rgba8',
+          bounds: { x: 0, y: 0, width: W, height: H },
+          tiles: slots,
+        }
+        const layer: CompositorLayer = {
+          id: 'lyr_r26_256_000000000000',
+          kind: 'pixel',
+          parent_id: null,
+          order: 100,
+          visible: true,
+          blend_mode: 'normal',
+          opacity: 1,
+          fill_opacity: 1,
+          offset_x: 0,
+          offset_y: 0,
+          pixel_bounds: { x: 0, y: 0, width: W, height: H },
+          manifest_root_id: 'm2_r26_src',
+        }
+        const res = await compositor.commitFreeTransform(layer, manifest, {
+          tx: 1,
+          ty: 0,
+          scaleX: 1,
+          scaleY: 1,
+          rotationRad: 0,
+          pivotX: 256,
+          pivotY: 256,
+        })
+        const up = await encodeAndUploadTiles({
+          account,
+          documentID,
+          pool,
+          compositor,
+          session,
+          bounds: res.bounds,
+          tileEdge: res.tileEdge,
+          tiles: res.tiles,
+        })
+        const maxTileEdge = res.tiles.reduce((m, t) => Math.max(m, t.width, t.height), 0)
+        return {
+          tileEdge: res.tileEdge,
+          tileCount: res.tiles.length,
+          maxTileEdge,
+          uploadedTileEdge: up.manifest.tile_edge,
+        }
+      },
+      verifyR27MotionFallbackNoPrematureHd: async () => {
+        const compositor = compositorRef.current
+        if (!compositor) throw new Error('Compositor not ready')
+        // 1) Settle zoomed-out 25% view (mip 2 covers entire canvas in viewportPyramid)
+        compositor.evictGpuTiles()
+        compositor.setCamera({ zoom: 0.25, panX: 0, panY: 0 })
+        await new Promise<void>((r) => requestAnimationFrame(() => r()))
+        const warmDeadline = performance.now() + 8000
+        while (
+          (compositor.getTelemetry().inFlightVisibleTiles > 0 || compositor.getTelemetry().previewMode !== 'hd') &&
+          performance.now() < warmDeadline
+        ) {
+          await new Promise<void>((r) => setTimeout(r, 4))
+        }
+        const uploadedBefore = compositor.getTelemetry().tilesUploadedCount
+        // 2) Jump straight to 100% zoom (mip 0 NOT resident yet, while mip 2 covers visRect -> motionFallback!)
+        compositor.setCamera({ zoom: 1.0, panX: 0, panY: 0 })
+        await new Promise<void>((r) => requestAnimationFrame(() => r()))
+        const previewModeOnMotionFrame = compositor.getTelemetry().previewMode
+        // 3) Wait for settle + real mip 0 HD tile decode & composite!
+        const settleDeadline = performance.now() + 8000
+        while (
+          (compositor.getTelemetry().inFlightVisibleTiles > 0 || compositor.getTelemetry().previewMode !== 'hd') &&
+          performance.now() < settleDeadline
+        ) {
+          await new Promise<void>((r) => setTimeout(r, 4))
+        }
+        const telAfter = compositor.getTelemetry()
+        return {
+          previewModeOnMotionFrame,
+          previewModeAfterSettle: telAfter.previewMode,
+          hdTilesUploaded: telAfter.tilesUploadedCount - uploadedBefore,
+        }
+      },
       getSessionSummary: () => {
         const snap = sessionRef.current?.snapshot()
         if (!snap) return null
@@ -3280,6 +3735,10 @@ export default function ImageEditor({
         }
         const enc = await pool.encodeTile(px, w, h, 'rgba8')
         const opID = crypto.randomUUID()
+        const pixelUnitKey = `layer:${layer.id}:pixels`
+        const frozenExpected: Record<string, string> = {
+          [pixelUnitKey]: base.unit_revs[pixelUnitKey] ?? base.revision,
+        }
         await session.writeOpfsDirtyTiles(
           opID,
           [{ tileKey: '0,0', wire: enc.wire }],
@@ -3292,6 +3751,10 @@ export default function ImageEditor({
             offsetY: layer.offset_y,
             format: 'rgba8',
             tileEdge: 512,
+            commandID: opID,
+            expected: frozenExpected,
+            expectedTileKeys: ['0,0'],
+            complete: true,
           },
         )
         const list = await session.recoverOpfsDirtyTiles()
