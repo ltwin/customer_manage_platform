@@ -1,0 +1,54 @@
+{
+  "uid": "30c06e71-4261-4fec-b99a-53b435f0c6f2",
+  "revision": 4,
+  "id": "scene-hierarchy-and-merge",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-assembly-and-grouping",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:验证与交付",
+      "glossary:编组与父子层级",
+      "data:场景任意父子层级与合并模型",
+      "api:场景原子替换与合并模型命令"
+    ],
+    "delivers": [
+      "glossary:编组与父子层级",
+      "data:场景任意父子层级与合并模型",
+      "api:场景原子替换与合并模型命令"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-09T12:37:29.197Z",
+  "updatedAt": "2026-12-09T14:35:30.471Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "concurrency",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-09T14:35:30.051Z",
+      "contentHash": "138056c8da6e2eb1"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-09T14:35:30.051Z",
+      "contentHash": "d09dc10aede01f00"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

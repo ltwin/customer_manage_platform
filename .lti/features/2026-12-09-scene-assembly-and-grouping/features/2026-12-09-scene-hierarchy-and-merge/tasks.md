@@ -1,0 +1,27 @@
+# Tasks
+
+## 1. OpenAPI 契约与类型生成
+
+- [ ] 1.1 更新 `api/openapi.yaml`：保持 `CreativeModelGeneratorInput` 代码模型输入对象不变；新增 `CreativeModelMergedGenerator`（`language: "merged"`, `mount`）接入 `CreativeModelGenerator`、`CreativeModelPayload.generator`、`CreativeSceneCommitModel.generator` 的 `oneOf`；新增 `CreativeModelMerge`（`source_count: 2..2000`）接入 `CreativeModelPayload`、`CreativeModelPreviewPayload`、`CreativeSceneCommitModel`、`CreativeSceneModel`；新增 `CreativeSceneReplaceObjects` 接入 `CreativeSceneOperation`；运行 `make generate` 提交 `backend/internal/platform/httpapi/api.gen.go` 与 `frontend/src/api/schema.d.ts` 并确认 `make generate-check` 与前端 `tsc` 通过
+
+## 2. 后端：任意父子层级、渲染指纹、合并模型形态与原子替换命令
+
+- [ ] 2.1 放开任意 `parent_id` 与修复 `Fingerprint`：修改 `backend/internal/creativescene/model.go:validateTree`、`restore.go:resolveTree`、`jobs.go:addTarget`、`agent_objects.go` 去掉 `KindGroup` 父级限制；增强 `fingerprint.go:Fingerprint` 保留 `p.Objects` 中所有对象（含空对焦目标）的非几何祖先结构字段，并对非当前 `cameraID` 对象写入有效可见性；补齐任意父级、成环拒绝、子树删除、历史恢复与指纹零误报（含隐藏组下摄像机）/精准失效单测
+- [ ] 2.2 落地静态合并模型形态（`merged`）：修改 `creativescene/models.go` 新增 `languageMerged`、`Generator.Merged()`/`Static()`、`ModelMerge`、`ModelPayload.Merge`、`modelView.Merge`/`modelViews()` 与 `MarshalJSON`；在 `ops.go:decodeOp` 按 `language` 严格分派 `commit_model` 解码（`merged` 仅允许 `{"language","mount"}` 两键，拒绝零值代码键）；修改 `ops_model.go` 使 `commitModelOp` 校验 `merged`/`Merge` 并拒 `base_content_id`/骨骼、`deriveModelOp` 复制 `Merge`；修改 `jobs.go`（`811` 区分 `Imported()`/`Merged()` 提示、`replaceTarget` 拒绝替换合并模型）、`agent.go`（`ModelView`/`read_scene` 输出 `merged`/`source_count` 且 `include_code` 用 `!Static()`）、`creativecontent/model_facts.go`（`ModelFacts`/`ModelBrief`/`Brief()` 初始化空参数 map 并输出 `merged`/`source_count`）、`creativeagent/scene_tools.go`（更新 `parent_id` 与 `merged` 说明并保 `asset_lookup_test.go` / `compaction_regression_test.go` 全绿）
+- [ ] 2.3 实现原子命令 `replace_objects`：在 `creativescene/ops.go` 的 `decodeOp` 抽出 `decodeAddedObjects` 供 `add_objects` 与 `replace_objects.AddObjects` 共用（覆盖 `validateObject`/`writeSlots`/pose/`lookupChannel`），实现 `replaceObjectsOp`（单批仅触达 `objects` 一次、`AddObjects`/`RemoveObjectIDs`/`Moves` 两两及与批前 `byID` 合规不相交、`moves` 允许 0 项、删旧核验无孤儿）；在 `ops_model.go:verifyExisting`、`images.go:opImageUses`、`pose.go:conflictField`、`agent.go:opsNotForTheAssistant` 完成全链路接入；补齐后端单测与容器集成测试（ID 重名 400 非 500、0 `moves`、幸存子物件缺 `moves` 报 400、撤销带贴图物件走 `writeSlots`、贴图权检与 64 图上限、助手拒绝、合并且存入资产库与刷新读取均保留 `merge`）
+
+## 3. 前端：级联显隐/锁定、大纲任意父级与快捷键
+
+- [ ] 3.1 统一前端 `shownIn` 与对称 `lockedIn`：在 `objects/shadowBudget.ts` 新增导出 `lockedIn`；修改 `objects/SceneObjects.tsx` 将 `visible={o.visible}` 上移至 `ObjectNode` 外层 `<group>`；修改 `render/pieces.ts:expandByPieces` 入口跳过 `!object.visible`；修改 `editing.ts:visibilityOp` 使 `hide-unselected` 排除选中项全部祖先及有效锁定项；更新 `input/selection.ts`、`Viewport.tsx`（含 `pickObjectForPoseDrop` 与 `1104` tweak 拖动）、`host/framing.ts`、`render/engines.ts:softShadowsIn`、`modes/modes.ts`、`faceEdit/state.ts`、`panels/Properties.tsx`（含 `684` `CameraFields` 高度输入与受父级锁定提示）及 `SceneEditor.tsx`（基于求值场景 `shown.objects` 的 `livePoseTarget`/`poseSaveReason`/`isPoseEditCurrent`/`movable`/`cameraToView`/`frame-all`/`selectAll`/`invertSelection`/`duplicateAndMove`）
+- [ ] 3.2 放开任意父级大纲交互与快捷键：修改 `grouping.ts`（`parentToActive`、`canDrop`、`rebaseReparent` 去掉 `group` 限制并补并发成环检测）、`panels/Outliner.tsx`（所有行三段拖放 + 继承隐藏/继承锁定态）、`SceneEditor.tsx:2944`（右键「设置父级」放开非 `group` 活动物件）、`input/selection.ts`（新增 `selectParent` 支持多选提升及允许选隐藏/锁定父级）、`input/keymap.ts`（新增 `[` `select-parent` 与 `⌘J`/`Ctrl+J` `merge-models`）、`state/apply.ts:applyPatch` 与 `state/sync.ts:602 rebaseAdds`；补齐纯函数单测
+
+## 4. 前端：多模型原地合并管线与对称撤销/冲突状态机
+
+- [ ] 4.1 接入 `replace_objects` 状态机与对称撤销重做：修改 `api.ts`（保持 `ModelGenerator` 不变，接入 `WireOp` `replace_objects` 与 `MergedModelGenerator`/`ModelMerge`）、`state/apply.ts`、`state/intents.ts`（含 `mapModelIDs` 同步映射 `intent.inverse` 中 `replace_objects` 占位符）、`state/sync.ts`（`namesUnknownModel`/`namesUnknownImage`/`withUsedRefs`/`keepPresent`，`conflict` 对 `[commit_model, replace_objects]` 与纯 `[replace_objects]` 均支持仅 `objects` 409 自动 `rebaseReplace`、非 `objects` 转 `invalid` 并反注册 placeholder，`reapply` 将含 `replace_objects` 拆为 `invalid` 明确提示绝不静默丢弃）、`state/undo.ts`、`grouping.ts:rebaseReplace`；补齐状态机与撤销重做单测
+- [ ] 4.2 实现 `frontend/src/creative-scene/merge/plan.ts` 与 `merge/bake.ts`：完成选区展开（父子同选保护）、前置拦截（<2 件/骨骼/内置/非几何/隐藏/锁定/动画）、`localUnderNoShear` 真正列向量正交无剪切检查、双原点与共同父级回落计算、基础体拆面 `origin`/`hint` 与模型 `manifestHints` 继承、负行列式 `flipWinding`、顶点属性 `getComponent` 解归一化拷贝（防归一化 `COLOR_0` 过曝）、有/无显式材质分档判等合并与 ≤ 64 字符防撞消歧、仅非空字符串写入 `material.userData.hint`（截断 ≤ 64 rune，绝不写 `null`）与无自发光 `emissiveIntensity = 1`、GLB 导出 + `sandbox/inspect` 预算预检 + `renderMaterialThumbnail` 缩略图渲染；补齐前端纯函数与真实 GLB 导出-`inspect` 往返单测
+- [ ] 4.3 实现 `merge/MergeDialog.tsx` 与编辑器/资产信息展示接线：在 `models/generator.ts` 新增 `isMerged`/`isStaticModel`；更新 `SceneEditor.tsx`（`2915/2949/3316` 切至 `isStaticModel`、右键菜单「选中父级」「合并模型…」、`⌘J` 触发、`session.baseline` 异步冻结 + `stillValid` + 失败/中止 `discardCandidate` 与 `modelCache.unregister` 清理、提交 `commit_model(merged)` + `replace_objects`、合并后选中新模型与混合 UV 提示）、`panels/Properties.tsx`、`saveModel.ts`（泛化「代码模型」文案）与 `creative-canvas/viewer/modelInfo.ts`（驱动 `AssetInfoPanel` 与 `AssetInspector` 显示「合并的模型（N 件）」）
+
+## 5. 验证与收口
+
+- [ ] 5.1 跑通受影响后端全包检查（`make check-go PKG=./internal/creativescene/...`、`./internal/creativecontent/...`、`./internal/creativeagent/...`）、`make generate-check`、前端 `tsc` 与全部受影响前端单测（`frontend/scripts/*.test.ts`）
+- [ ] 5.2 补齐并运行浏览器端场景 e2e 回归（任意父级拖拽/级联显隐锁定/`Shift+H` 保护祖先/`[` 向上选父级/多模型合并 → 刷新场景仍显示合并件数 → 换材质 → 存模型库查看浮窗来源 → `Cmd+Z` 撤回 → `Cmd+Shift+Z` 重做），整理验证证据准备验收
