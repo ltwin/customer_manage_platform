@@ -1,6 +1,6 @@
 {
   "uid": "30c06e71-4261-4fec-b99a-53b435f0c6f2",
-  "revision": 4,
+  "revision": 9,
   "id": "scene-hierarchy-and-merge",
   "kind": "feature",
   "assurance": "governed",
@@ -23,9 +23,9 @@
       "api:场景原子替换与合并模型命令"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-09T12:37:29.197Z",
-  "updatedAt": "2026-12-09T14:35:30.471Z",
+  "updatedAt": "2026-12-09T17:35:17.556Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -47,8 +47,153 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
-  "checkRuns": [],
+  "baseline": {
+    "commit": "d6ba387f85008473e435c21329acde24ebac5c2a",
+    "at": "2026-12-09T14:38:41.427Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "3356ea8ab4dc1aa125ac6ce8570982a45bef6f5a75f78e07bb4701a69b16c8c1"
+    },
+    "preExisting": [
+      ".lti/snapshots/3356ea8ab4dc1aa125ac6ce8570982a45bef6f5a75f78e07bb4701a69b16c8c1.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "antigravity",
+      "at": "2026-12-09T16:50:40.334Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-f36c891f060d",
+            "status": "verified",
+            "evidence": "后端 creativescene/hierarchy_merge_test.go::TestArbitraryParentHierarchySubtreeDeleteAndRestore 与 creativeagent 全包通过（含 scene_tool_schema.go M3 修复）；前端 creative-scene-hierarchy-merge.test.ts 覆盖 shownIn/lockedIn/lockedAncestorOf/pickableIn/expandByPieces/softShadowsIn/sceneBounds/Shift+H 保护祖先/selectParent/rebaseReparent 并发防环；Playwright 浏览器回归 scene-hierarchy-and-merge (M1) 与 5 项 AC-7 场景全部通过。"
+          },
+          {
+            "criterionId": "AC-a7463717cc0b",
+            "status": "verified",
+            "evidence": "后端 creativescene/fingerprint_internal_test.go::TestFingerprintArbitraryParentsAndCascadingVisibility 与全部既有指纹回归测试通过，验证独立非当前相机/非 lit 灯光零变更、隐藏组下当前 cameraID 不被覆写零误报、道具与对焦空组挂在非当前相机或灯光下移动/隐藏时 clay/line/lit 三通道指纹准确失效。"
+          },
+          {
+            "criterionId": "AC-21f986bd4351",
+            "status": "verified",
+            "evidence": "后端 creativescene/hierarchy_merge_test.go::TestCommitModelMergedValidationAndLifecycle、TestReplaceObjectsAtomicSurvivingChildUndoAndGuards 与 creativecontent/model_facts_test.go 通过；前端 creative-scene-hierarchy-merge.test.ts 覆盖真实 GLTFExporter->inspect(glb) 往返（面拆槽/flipWinding/Uint8 COLOR_0 解归一化/双原点/分档槽位合并）、SceneSession+UndoStack 一步对称撤销重做（无 commit_model）与 modelInfo/modelRows；Playwright 浏览器端全流程完成 ⌘J 合并 -> 刷新复现「合并的模型（2 件）」-> 换材质 -> 存入资产库核验来源 -> Cmd+Z 撤销 -> Cmd+Shift+Z 重做。"
+          },
+          {
+            "criterionId": "AC-6f0be8153a03",
+            "status": "verified",
+            "evidence": "后端 creativescene/hierarchy_merge_test.go 验证 replace_objects 遗漏幸存子物件 moves 报 400、复用批前任意存量 ID 报 400（非 500）、跨账号贴图/模型与 64 图上限校验、助手 edit_scene 拒绝 replace_objects、write_model 双入口（base_content_revision_id/target.replace）拒绝合并模型；前端 creative-scene-hierarchy-merge.test.ts 覆盖全部前置拦截、烘焙前 checkMergeSurvivorShear 剪切预检、stillValidForMerge 含未选中祖先漂移与跨父级动画祖先拦截、objects-only 409 自动 rebaseReplace 与源物件 409 / 回收站 reapply 转 invalid 绝不静默丢弃；并已修复 Reviewer B1（异步中止防死锁）与 M1（并发上传单边失败清理）。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "M1（scene-hierarchy-and-merge）11/11 任务与 4 条验收标准均已实现并通过验证：lti verify --run 4 项配置门禁全绿（backend-check/frontend-check/frontend-test 1530条/generate-check），串行容器集成测试 3 个 Go 包全绿（creativecontent/creativescene/creativeagent），Playwright 浏览器回归（5 项 AC-7 与 M1 全流程）全绿；已吸收独立只读 Reviewer 全部 11 项发现（1 Blocker + 4 Major + 6 Minor）并完成重验。等待 Owner 人工验收确认。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d20931c63d63f44b9fc8529cf335444eadac282b3e9a9e6486e69ad71e1fdaf3"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-09T17:35:01.272Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-f36c891f060d",
+            "status": "verified",
+            "evidence": "后端 creativescene/hierarchy_merge_test.go::TestArbitraryParentHierarchySubtreeDeleteAndRestore 与 creativeagent 全包通过（含 scene_tool_schema.go M3 修复）；前端 creative-scene-hierarchy-merge.test.ts 覆盖 shownIn/lockedIn/lockedAncestorOf/pickableIn/expandByPieces/softShadowsIn/sceneBounds/Shift+H 保护祖先/selectParent/rebaseReparent 并发防环；Playwright 浏览器回归 scene-hierarchy-and-merge (M1) 与 5 项 AC-7 场景全部通过。"
+          },
+          {
+            "criterionId": "AC-a7463717cc0b",
+            "status": "verified",
+            "evidence": "后端 creativescene/fingerprint_internal_test.go::TestFingerprintArbitraryParentsAndCascadingVisibility 与全部既有指纹回归测试通过，验证独立非当前相机/非 lit 灯光零变更、隐藏组下当前 cameraID 不被覆写零误报、道具与对焦空组挂在非当前相机或灯光下移动/隐藏时 clay/line/lit 三通道指纹准确失效。"
+          },
+          {
+            "criterionId": "AC-21f986bd4351",
+            "status": "verified",
+            "evidence": "后端 creativescene/hierarchy_merge_test.go::TestCommitModelMergedValidationAndLifecycle、TestReplaceObjectsAtomicSurvivingChildUndoAndGuards 与 creativecontent/model_facts_test.go 通过；前端 creative-scene-hierarchy-merge.test.ts 覆盖真实 GLTFExporter->inspect(glb) 往返（面拆槽/flipWinding/Uint8 COLOR_0 解归一化/双原点/分档槽位合并）、SceneSession+UndoStack 一步对称撤销重做（无 commit_model）与 modelInfo/modelRows；Playwright 浏览器端全流程完成 ⌘J 合并 -> 刷新复现「合并的模型（2 件）」-> 换材质 -> 存入资产库核验来源 -> Cmd+Z 撤销 -> Cmd+Shift+Z 重做。"
+          },
+          {
+            "criterionId": "AC-6f0be8153a03",
+            "status": "verified",
+            "evidence": "后端 creativescene/hierarchy_merge_test.go 验证 replace_objects 遗漏幸存子物件 moves 报 400、复用批前任意存量 ID 报 400（非 500）、跨账号贴图/模型与 64 图上限校验、助手 edit_scene 拒绝 replace_objects、write_model 双入口（base_content_revision_id/target.replace）拒绝合并模型；前端 creative-scene-hierarchy-merge.test.ts 覆盖全部前置拦截、烘焙前 checkMergeSurvivorShear 剪切预检、stillValidForMerge 含未选中祖先漂移与跨父级动画祖先拦截、objects-only 409 自动 rebaseReplace 与源物件 409 / 回收站 reapply 转 invalid 绝不静默丢弃；并已修复 Reviewer B1（异步中止防死锁）与 M1（并发上传单边失败清理）。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "Owner samson 验收通过 M1（scene-hierarchy-and-merge）：任意父子层级、级联显隐/锁定、渲染指纹零误报、多模型原地合并（merged + replace_objects）、一步对称撤回重做与独立 Reviewer 11 项审校修复全部通过配置门禁、三包后端容器测试与 Playwright 浏览器端回归。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "d20931c63d63f44b9fc8529cf335444eadac282b3e9a9e6486e69ad71e1fdaf3"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-09T16:49:16.590Z",
+      "commit": "d6ba387f85008473e435c21329acde24ebac5c2a",
+      "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-09T16:49:27.341Z",
+      "commit": "d6ba387f85008473e435c21329acde24ebac5c2a",
+      "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+      "tail": "…(truncated)\nlness', 'roughness', 'ior', 'opacity'] },\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/MaterialSlots.tsx:48:17]\n 47 | \n 48 | export function isMaterialParamModified(spec: ParamSpec, value: unknown): boolean {\n    :                 ^^^^^^^^^^^^^^^^^^^^^^^\n 49 |   if (spec.type === 'number') return typeof value === 'number' && Math.abs(value - Number(spec.default)) > 1e-6\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-scene/panels/Toolbar.tsx:41:17]\n 40 | \n 41 | export function modeToolItems(props: ToolbarProps): (ToolItem | 'separator')[] {\n    :                 ^^^^^^^^^^^^^\n 42 |   if (props.mode === 'object') return objectTools.map(({ tool, ...item }) => ({\n    `----\n\n  ! react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\n    ,-[src/creative-canvas/editor/EgressNotice.tsx:56:17]\n 55 | // 让调用方把还没落盘的草稿存好。\n 56 | export function useEgressConsent(account: string) {\n    :                 ^^^^^^^^^^^^^^^^\n 57 |   const [ask, setAsk] = useState<Ask | null>(null)\n    `----\n\n  ! eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'.\n       ,-[scripts/creative-scene.e2e.mjs:14702:7]\n 14701 | const wall = gid('wall')\n 14702 | const card = gid('card')\n       :       ^^|^\n       :         `-- 'card' is declared here\n 14703 | const markerOf = (n, frame, camera = camA, name = '') => ({ id: `smk_${String(n).padStart(21, '0')}`, name, frame, camera_object_id: camera })\n       `----\n  help: Consider removing this declaration.\n\nFound 26 warnings and 0 errors.\nFinished in 66ms on 786 files with 103 rules using 12 threads."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-09T16:49:41.655Z",
+      "commit": "d6ba387f85008473e435c21329acde24ebac5c2a",
+      "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+      "tail": "…(truncated)\nontent stays bounded (0.540292ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.42425ms)\n(node:2189) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (19.429708ms)\n✔ reconnects resume from the caller cursor (1197.222ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2183.248166ms)\n(node:2190) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (16.846208ms)\n✔ working windows count as active; idle hours around them collapse (6.783875ms)\n✔ overnight slots keep their hours active before the working window (8.303083ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.542625ms)\n✔ filtered-out slot types do not count as active (3.970625ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.561958ms)\n✔ idle runs shorter than two hours do not collapse (5.627417ms)\n✔ segments cover the timeline and honour expanded keys (0.1965ms)\n✔ weekCollapseBandKey is stable across weeks (0.075625ms)\n✔ scale maps minutes through collapsed bands (0.204958ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.055833ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.616ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.776167ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.043375ms)\n✔ cross-month week headings disclose the month of each date (0.051167ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.371416ms)\nℹ tests 1530\nℹ suites 0\nℹ pass 1530\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 13436.630292"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-09T16:49:43.702Z",
+      "commit": "d6ba387f85008473e435c21329acde24ebac5c2a",
+      "codeDigest": "4bdb95de765681fb14e69bb63ffe3a6032d134e17bd4bff1ff0696ca2f5f9846",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [184.1ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-09T17:35:17.162Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

@@ -174,7 +174,7 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
 | `objects[].id` | string | 是 | 见身份规则 |
 | `objects[].kind` | `"primitive"` \| `"model_instance"` \| `"light"` \| `"camera"` \| `"group"` | 是 | `model_instance` 自 C2 起可写入 |
 | `objects[].name` | string ≤ 80 字符 | 是 | 可为空串 |
-| `objects[].parent_id` | string 或 null | 是 | null 表示根；父对象必须是 `group`；不能成环 |
+| `objects[].parent_id` | string 或 null | 是 | null 表示根；可指向同一快照内任意 `kind` 对象（见 `data: 场景任意父子层级与合并模型`）；不能成环 |
 | `objects[].order` | integer ≥ 0 | 是 | 同一父对象下的兄弟顺序，兄弟之间不重复 |
 | `objects[].transform` | `{position:[3], rotation:[4]（单位四元数 x,y,z,w）, scale:[3]（每项 0.001…1000）}` | 是 | 数值有限；位置每轴 ±100000 m |
 | `objects[].visible` / `locked` | boolean | 是 | `true` / `false` |
@@ -847,7 +847,7 @@ MODIFY 给出完整新章节。REMOVE 使用退役说明：原对象、原因、
   - 读取方：渲染端、物件列表、助手、渲染指纹。
 
 ### 结构与身份
-ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其他对象相同。体积物件的父对象只能是 `group`（现有规则）；它不能做父对象，因为父对象只能是 `group`。
+ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其他对象相同；遵循任意无环父子层级规则（见 `data: 场景任意父子层级与合并模型`）。
 
 | 路径 | 类型 / 约束 | 缺省 | 说明 |
 |---|---|---|---|
@@ -1750,3 +1750,65 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
   "source": {"author": "Platform", "license": "CC0", "note": "基于内置女素体基准制作"}
 }
 ```
+
+## 场景任意父子层级与合并模型
+
+### 用途与存储角色
+- **用途**：在既有 `data: 场景文档` 与 `data: 模型内容` 之上，定义两项兼容扩展：① 场景对象树放开任意对象作为父级，统一级联有效可见性与子树删除语义；② 新增场景内多几何合并产出的静态模型形态 `generator.language = "merged"`。
+- **存储**：PostgreSQL，不新增表、不执行数据库迁移，复用 `creative_documents`（`type_key = 'scene'`）与 `creative_contents`（`kind = 'model'`）既有快照与修订存储。
+- **角色与所有权**：沿用 `data: 场景文档` 与 `data: 模型内容`，仅由 `creativescene` 写入；渲染指纹与阴影状态由 `creativescene` 按快照实时派生。
+
+### 结构与身份
+
+1. **场景对象层级与有效可见性（扩展 `data: 场景文档`）**
+
+| 路径 / 规则 | 类型与表示 | 必须存在 | 缺省 / 约束 |
+|---|---|---|---|
+| `objects[].parent_id` | string（`sobj_…`）\| `null` | 是 | `null` 表示根；非空时可指向同一快照中**任意 `kind`**（`primitive`、`model_instance`、`light`、`camera`、`volume`、`group`）的另一对象；严禁成环 |
+| 有效可见性 `shown(o)` | 派生布尔值 | — | `o.visible && (o.parent_id == null \|\| shown(parent(o)))`。渲染、视口拾取、框选/全选/反选、表面吸附、自动取景、阴影预算、软阴影判定（`softShadowsIn`）、摆姿/面编辑、离屏导出与渲染指纹统一以此为准；通过摄像机视角观看或导出不受摄像机自身或祖先 `visible` 阻断 |
+| 删除传播（`remove_objects`） | 操作语义 | — | 无论被删对象为哪种 `kind`，删除父节点一律连同其全部后代一并删除 |
+| 渲染指纹祖先保留 | 派生规则 | — | 当某非几何对象（如 `camera != cameraID`，或非 `lit` 通道下的 `light`/`volume`）是**当前通道保留在 `p.Objects` 中的任一对象**（`cameraID`、全部 `primitive`/`model_instance`/`group`——含景深对焦引用的空组或隐藏物件，以及 `lit` 下的 `light`/`volume`）的祖先时，须保留其 `{id, kind, parent_id, transform, visible}` 参与哈希，剥离其本通道不绘制的内容字段；无此类后代时照旧跳过。参与哈希的**非当前摄像机**对象（`!(kind == "camera" && id == cameraID)`）若自身 `visible == true` 但 `shown(o) == false`，哈希副本写入 `visible = false` |
+
+2. **合并模型形态（扩展 `data: 模型内容`）**
+
+| 路径 | 类型与表示 | 必须存在 | 缺失 / null / 默认行为 | 约束与含义 |
+|---|---|---|---|---|
+| `model.generator.language` | `"three-module"` \| `"imported"` \| `"merged"` | 是 | 缺失或非枚举报 400 | 新增 `"merged"` 表示场景内由多物件合烘的静态 GLB，仅由 `commit_model` 写入；此时 `generator` 仅含 `language` 与 `mount`，禁止携带 `code`、`code_sha256`、`params_schema`、`params`、`contract_version`、`lib_version` |
+| `model.generator.mount` | `"floor"` \| `"wall"` \| `"ceiling"` \| `"free"` | 是 | 缺失或非枚举报 400 | 合并模型默认 `"floor"`，与导入/代码模型一致 |
+| `model.merge` | `object` | 否（仅 `language = "merged"` 允许） | 省略时不展示合并来源件数；非 `merged` 携带报 400 | 合并来源展示信息，不构成外键引用，不随原物件删除失效 |
+| `model.merge.source_count` | integer `2…2000` | `model.merge` 存在时必填 | 缺失或越界报 400 | 本次合并参与的源几何物件数，仅用于属性栏与助手展示 |
+
+- **合并模型的通用行为**：
+  - 静态无代码、无参数、无骨骼（`commit_model` 拒绝带 `skeleton` 的 GLB）；
+  - 支持材质槽分配、面级材质分配（`derive_model` 照抄 `generator` 与 `merge`，替换 `faces`）以及经既有 `api: 模型存入资产库` 存为普通 `model` 资产（库副本照抄 `generator` 与 `merge`，追加 `materials` 与 `source_revision_id`）；
+  - 助手 `write_model` 以合并模型为基础替换或作为 `base_content_revision_id` 发起烘焙任务时一律拒绝（提示「合并的模型没有代码，只能换材质、做面分配或重新生成」）；`read_scene(include_code)` 不返回代码；`Generator` 序列化与 `ModelFacts` 按 `Static()`（`imported` 或 `merged`）统一省略代码/参数字段，`search_assets` / `read_asset` 对其附 `merged: true`（存在 `merge` 时附 `source_count`）。
+
+### 访问模式与保证
+- **校验分工**：
+  - 数据库保证：`account_id` 账号隔离、文档修订主键与 `creative_contents.kind` 约束不变。
+  - 应用层保证：`validateTree` 保证任意 `parent_id` 存在且整棵对象树无环；`restore_units` 放开任意存活祖先（`added` 与 `kept` 集合不交，保持无环）；前端 `rebaseReparent`/`refitReparent` 补充并发成环校验；`commit_model` 校验 `language = "merged"` 字段互斥与 GLB 静态子集一致。
+- **渲染指纹兼容性**：不含非 `group` 父节点且不含「隐藏父节点下藏可见子物件」的存量场景，指纹输出与变更前字节级一致，零误报过时。
+
+### 生命周期与演进
+- 无数据库迁移；场景 `schema_version` 仍为 1。
+- OpenAPI 更新：保持 `CreativeModelGeneratorInput` 作为代码模型专属输入对象不变；在 `CreativeModelGenerator`、`CreativeModelPayload.generator` 与 `CreativeSceneCommitModel.generator` 的 `oneOf` 新增 `CreativeModelMergedGenerator`（`{language: "merged", mount}`）分支；`CreativeModelPayload`、`CreativeModelPreviewPayload`、`CreativeSceneCommitModel` 与 `CreativeSceneModel` 新增可选 `merge: {source_count}`。前后端同版本上线，已含非 `group` 父级或 `merged` 模型的文档仅适用前向修复。
+
+### 表达与样例自查
+合并模型完整形态载荷样例（`creative_content_revisions.payload.model`）：
+```json
+{
+  "format": "glb",
+  "generator": {"language": "merged", "mount": "floor"},
+  "merge": {"source_count": 4},
+  "name_hint": "木质餐椅",
+  "manifest": {
+    "bounds": {"min": [-0.24, 0, -0.26], "max": [0.24, 0.88, 0.26]},
+    "triangles": 1840,
+    "slots": [{"id": "wood", "hint": "wood"}, {"id": "cushion", "hint": "fabric"}],
+    "parts": [],
+    "anchors": [],
+    "uv": true
+  }
+}
+```
+关键访问语义：场景读取响应与 `GET /creative/assets/{id}` 均原样返回 `generator: {language: "merged", mount}` 与 `merge`；场景内按 `shownIn(objects)` 统一计算有效可见性。

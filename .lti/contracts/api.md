@@ -614,12 +614,12 @@ GET /api/v1/creative/documents/cwdoc_not_mine
 | `rename` | `title`（1–200） | `meta` |
 | `add_objects` | `objects`（1–2000 个完整对象，见数据契约；`kind` 本条目允许 `primitive`/`light`/`camera`/`group`/`volume`；`primitive.params` 缺省的键补成默认值；`light`、`camera`、`volume` 缺省的字段补成数据契约里的默认值） | `objects`（一次；新对象的两个单元以 N+1 出现在 `changed_units` 中） |
 | `update_objects` | `updates`（1–2000 项）；每项 `object_id`，以及 `name`/`transform`/`visible`/`locked`/`primitive.params`/`primitive.faces`/`material_slots`/`light`/`camera`/`volume` 中任选，至少一项（省略即不改；`primitive.params`、`light`、`camera`、`volume` 按键合并，`light.type` 改变时去掉新类型没有的字段、缺少的补默认值；`material_slots` 与 `primitive.faces` 整体替换，`primitive.faces` 写 `null` 清空（修订 v13）；字段必须与对象的 `kind` 相符）；同一物件只能出现一次。改了 `primitive.params` 中属于该基础体 `topology` 的参数（`data: 场景内置基础体`）而本项没有写 `primitive.faces` 时，服务端清空这个物件的面分配（修订 v13）：编辑器按同一份声明判断，改了声明里的参数就随同一项写 `primitive.faces: null` 并提示；助手的 `edit_scene` 在工具结果里说明哪些物件的面分配被清空 | 每项：只改摆放字段时为 `object:<id>`；只改内容字段时为 `object:<id>:content`；两类都改时两个单元都涉及 |
-| `remove_objects` | `object_ids`（1–2000；分组连同后代一起删除） | `objects`，以及每个被删对象的 `object:<id>` 和 `object:<id>:content` |
-| `reparent_objects` | `moves`（1–2000 项 `{object_id, parent_id（null 为根）, order, transform?}`）；可选 `create_groups`（1–2000 个新分组，外形同 `add_objects` 里 `kind=group` 的对象）和 `remove_groups`（1–2000 个分组 ID）。按顺序执行：先建 `create_groups`；再按 `moves` 改挂，`parent_id` 可以是本次新建的分组，带 `transform` 时同时替换该物件的局部变换（调用方据此保持世界位置，服务端照写）；最后删除 `remove_groups`，删除时它们必须没有子物件。同一物件在三处合计只能出现一次（修订 v10） | `objects`（一次）；带 `transform` 的移动另涉及 `object:<id>`；新建的分组的两个单元以 N+1 出现在 `changed_units` 中；删除的分组涉及 `object:<id>` 和 `object:<id>:content` |
+| `remove_objects` | `object_ids`（1–2000；任意父对象连同后代一起删除，见 `api: 场景原子替换与合并模型命令`） | `objects`，以及每个被删对象的 `object:<id>` 和 `object:<id>:content` |
+| `reparent_objects` | `moves`（1–2000 项 `{object_id, parent_id（null 为根）, order, transform?}`）；可选 `create_groups`（1–2000 个新分组，外形同 `add_objects` 里 `kind=group` 的对象）和 `remove_groups`（1–2000 个分组 ID）。按顺序执行：先建 `create_groups`；再按 `moves` 改挂，`parent_id` 可以是场景内任意无环对象（含本次新建的分组）或 `null`（见 `api: 场景原子替换与合并模型命令`），带 `transform` 时同时替换该物件的局部变换（调用方据此保持世界位置，服务端照写）；最后删除 `remove_groups`，删除时它们必须没有子物件。同一物件在三处合计只能出现一次（修订 v10） | `objects`（一次）；带 `transform` 的移动另涉及 `object:<id>`；新建的分组的两个单元以 N+1 出现在 `changed_units` 中；删除的分组涉及 `object:<id>` 和 `object:<id>:content` |
 | `set_environment` | `environment`（整体替换） | `environment` |
 | `set_render` | `render`（按键合并，只改写到的字段；修订 v10） | `render` |
 | `restore` | `revision`（旧修订号）；**必须单独成批**，带 `expected_revision` | 全部单元；按文档修订号检查（底座规则） |
-| `restore_units` | `units`（1–4096 个单元名，随底座放宽；不能含 `objects`）、`from_revision` | 列出的单元；**必须单独成批**，删除大分组后的撤销也是一个请求，整体成功或整体失败。对象两边都存在时只换列出单元的字段，`parent_id`、`order` 保持现状。存在性会变化时，该对象的两个单元都必须列出，并额外涉及 `objects`，当前不存在的单元在 `expected` 中写 null。服务端先算出恢复后的完整对象集合，再统一解析层级：每个对象沿来源快照（加回的取旧修订，保留的取当前）的祖先链，挂到第一个仍在最终集合中且是分组的祖先下，没有就放到根；父对象同在本次加回的集合里时层级保持不变；旧修订中不存在的对象被删除时，它的后代按同一规则上移，不连带删除。顺序：父对象没变的保留原 `order`，其余按来源快照的层级和顺序依次放入，原 `order` 被占用时排到末尾。结果与 `units` 的排列顺序无关 |
+| `restore_units` | `units`（1–4096 个单元名，随底座放宽；不能含 `objects`）、`from_revision` | 列出的单元；**必须单独成批**，删除大分组后的撤销也是一个请求，整体成功或整体失败。对象两边都存在时只换列出单元的字段，`parent_id`、`order` 保持现状。存在性会变化时，该对象的两个单元都必须列出，并额外涉及 `objects`，当前不存在的单元在 `expected` 中写 null。服务端先算出恢复后的完整对象集合，再统一解析层级：每个对象沿来源快照（加回的取旧修订，保留的取当前）的祖先链，挂到第一个仍在最终集合中的存活祖先下（见 `api: 场景原子替换与合并模型命令`），没有就放到根；父对象同在本次加回的集合里时层级保持不变；旧修订中不存在的对象被删除时，它的后代按同一规则上移，不连带删除。顺序：父对象没变的保留原 `order`，其余按来源快照的层级和顺序依次放入，原 `order` 被占用时排到末尾。结果与 `units` 的排列顺序无关 |
 
 ### 成功响应
 200（同一 operation 回放原回执）：
@@ -3677,3 +3677,148 @@ data: {}
 - **零破坏回归契约**：与既有 `api/openapi.yaml` 关于空闲注释心跳的原始定义完全对齐，不改动现有帧格式，旧版与新版客户端均可无缝消费。
 
 ---
+
+## 场景原子替换与合并模型命令
+
+### 用途与调用
+- **用途**：在既有 `api: 提交场景命令` 与 `api: 场景模型命令` 端点之上，① 放开 `reparent_objects` / `add_objects` / `restore_units` 及助手工具的任意 `parent_id`；② 放开 `commit_model` 写入 `merged` 静态合并模型；③ 新增 `replace_objects` 原子操作，解决单批内 `objects` 单元只能触达一次的限制，支持场景内多模型原地合并与 `Cmd+Z` 一步对称撤回。
+- **消费者**：前端场景编辑器（outbox 与撤销栈）；助手 `edit_scene` / `write_model`（仅消费任意 `parent_id` 放开，`replace_objects` 由编辑器合并与撤销调用，不对助手暴露）。
+- **调用**：复用 `POST /api/v1/creative/documents/{id}/commands`，`Idempotency-Key` 必填，外层为公共约定。
+- **权限**：场景属于当前账号且不在回收站。
+
+### 请求
+
+1. **既有操作放宽**
+
+| op | 变更规则 | 涉及单元 |
+|---|---|---|
+| `add_objects` / `reparent_objects` | `objects[].parent_id` 与 `moves[].parent_id` 放开为场景内任意对象 ID（含同批 `create_groups` 或 `add_objects` 新增的对象）或 `null`，无环即可。`create_groups` 与 `remove_groups` 仍限定为 `kind = "group"` | 同 `api: 提交场景命令` |
+| `remove_objects` | 任意 `kind` 的父对象被删时均连同其全部后代一并删除 | `objects`，以及每个被删对象（含后代）的 `object:<id>` 与 `object:<id>:content` |
+| `restore_units` | 祖先解析放开为最终集合中任意存活对象（去掉 `KindGroup` 限制；因 `added` 与 `kept` 集合不交，无环性质天然成立） | 同 `api: 提交场景命令` |
+| `commit_model` | `generator` 新增接受 `{language: "merged", mount}`（此时禁止传 `base_content_id`、禁止传 `code`/`params`/`params_schema`，允许传可选 `merge: {source_count}`，仍拒绝带 `skeleton` 的 GLB） | 无场景单元 |
+
+2. **新增操作：`replace_objects`**
+
+| 字段 | 类型 | 必传 | 缺省 / 约束 |
+|---|---|---|---|
+| `op` | `"replace_objects"` | 是 | — |
+| `add_objects` | `SceneObject[]`（1…2000 项） | 是 | 外形同 `api: 提交场景命令` 与 `api: 场景模型命令` 的 `add_objects`；支持 `model: {ref}` 引用本批前面的 `commit_model` / `derive_model`；`parent_id` 可指向未删除的存量对象或同批新增对象；ID 不能与批前**任意**存量对象（含 `remove_object_ids`）或同批其他新增对象重复 |
+| `remove_object_ids` | `string[]`（1…2000 项，无重复） | 是 | 必须均存在于批前快照；**不隐式级联删除未列出的后代**——执行完 `moves` 后若仍有存活对象的 `parent_id` 指向 `remove_object_ids`，整批返回 400 拒绝，防止静默删掉未参与合并的幸存子物件 |
+| `moves` | `ReparentMove[]`（0…2000 项） | 否 | 缺省 `[]`；外形同 `reparent_objects.moves`（`{object_id, parent_id, order, transform?}`）；用于将挂在被删对象下的幸存子物件改挂至新增对象或祖先并保持世界位置。`object_id` 须为批前存在且不在 `remove_object_ids` 中的对象，且不能重复出现 |
+
+- **执行顺序与安全校验（原子事务内）**：① `add_objects` 复用既有 `add_objects` 的完整字段补全、材质槽/贴图鉴权（`opImageUses`，含 64 图上限）、已有模型排序加锁校验（`verifyExisting`）、姿态与焦点校验并解析 `{ref}` → ② 执行 `moves`（可挂到本批新增对象）→ ③ 删除 `remove_object_ids` 并验证无存活对象指向已删对象、整棵树无环且兄弟 `order` 唯一、总数 ≤ 2000、模型修订 ≤ 300。`replace_objects` 列入 `opsNotForTheAssistant`，助手不可调用。
+- **涉及单元**：`objects`（仅一次）；每个 `remove_object_ids` 的 `object:<id>` 与 `object:<id>:content`；每个 `moves` 带 `transform` 项的 `object:<id>`；每个 `add_objects` 的两个单元以 N+1 出现在 `changed_units` 中。`expected` 须覆盖 `objects` 及全部被删/被改挂对象的对应单元。
+
+### 成功响应
+200（同 `api: 场景模型命令`，含 `revision`、`changed_units`、`annotated_units`、`removed_units`、`reset_required` 及可选 `models`）。
+
+### 失败响应
+在 `api: 提交场景命令` 与 `api: 场景模型命令` 既有错误之上，新增以下触发条件：
+
+| 状态码 | 错误码 | 触发条件 | 调用方处理 |
+|---|---|---|---|
+| 400 | `validation_failed` | `replace_objects` 的 `add_objects` / `remove_object_ids` 为空或超限；`remove_object_ids` 含不存在或重复 ID；执行 `moves` 后仍有存活子物件的 `parent_id` 指向被删对象；`moves` 含被删对象或重复对象；新对象与存活对象 ID 冲突或成环；`commit_model` 为 `merged` 时传了 `base_content_id` 或代码字段，或 `merge.source_count` 越界；`expected` 缺少涉及单元 | 修正请求，不可原样重试 |
+| 409 | `creative_document_conflict` | `objects` 或任一被删/被改挂对象的单元 `rev` 与 `expected` 不符 | 重读快照，冲突提示后由用户确认重做 |
+| 409 | `creative_upload_unavailable` | 同批 `commit_model` 的 GLB 或缩略图暂存上传不可用 | 重新烘焙/上传后重试 |
+| 413 | `creative_size_limit` | 替换后快照 > 512 KiB、对象 > 2000 或去重图片 > 64 | 缩小合并规模 |
+
+### 交互规则
+- **原子性与幂等**：单批内 `commit_model(merged)` 与 `replace_objects` 同事务提交、全成全败，沿用 `creativeops` 幂等回执。
+- **单次触达 `objects`**：同一批中 `replace_objects` 不能与 `add_objects`、`remove_objects` 或 `reparent_objects` 共存（避免重复触达 `objects`）。
+- **对称撤销与重做**：合并批确认后，撤销栈记录对称的 `replace_objects` 作为 `undo`（移除新合并对象、将 `moves` 改挂回原父级与原局部变换、以原对象 ID 加回被合并对象），并提取去掉 `commit_model`、已把 `{ref}` 解析为真实 `content_revision_id` 的单条 `replace_objects` 作为 `redo`（重做无需重新上传暂存文件）；撤销/重做遇到 `objects` 并发修订前移时经 `rebaseReplace` 校核存在性与顺序，不满足则跳过并提示。
+- 不适用：分页、异步。
+
+### 调用示例
+
+正向合并（将桌面基础体与椅腿代码模型原地合成为 1 个 `merged` 模型，同时把挂在桌面下的台灯灯光重挂到合并后的模型下）：
+```json
+{
+  "operation_id": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+  "client_created_at": "2026-12-09T12:00:00Z",
+  "payload": {
+    "expected": {
+      "objects": "10",
+      "object:sobj_PartA0000000000000001": "8",
+      "object:sobj_PartA0000000000000001:content": "8",
+      "object:sobj_PartB0000000000000002": "9",
+      "object:sobj_PartB0000000000000002:content": "9",
+      "object:sobj_LampLight000000000003": "10"
+    },
+    "operations": [
+      {
+        "op": "commit_model",
+        "ref": "merged_desk",
+        "glb_upload_id": "ccup_1111",
+        "thumbnail_upload_id": "ccup_2222",
+        "name_hint": "书桌",
+        "generator": {"language": "merged", "mount": "floor"},
+        "merge": {"source_count": 2},
+        "manifest": {
+          "bounds": {"min": [-0.6, 0, -0.35], "max": [0.6, 0.75, 0.35]},
+          "triangles": 420,
+          "slots": [{"id": "oak", "hint": "wood"}, {"id": "steel", "hint": "metal"}],
+          "parts": [],
+          "anchors": [],
+          "uv": true
+        }
+      },
+      {
+        "op": "replace_objects",
+        "add_objects": [{
+          "id": "sobj_MergedDesk00000000004",
+          "kind": "model_instance",
+          "name": "书桌",
+          "parent_id": null,
+          "order": 1,
+          "transform": {"position": [1.2, 0, -0.8], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+          "visible": true,
+          "locked": false,
+          "model": {"ref": "merged_desk"},
+          "material_slots": {"oak": {"preset": "wood_oak@1", "params": {}}}
+        }],
+        "moves": [{
+          "object_id": "sobj_LampLight000000000003",
+          "parent_id": "sobj_MergedDesk00000000004",
+          "order": 0,
+          "transform": {"position": [0.4, 1.1, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}
+        }],
+        "remove_object_ids": ["sobj_PartA0000000000000001", "sobj_PartB0000000000000002"]
+      }
+    ]
+  }
+}
+```
+200 成功响应：
+```json
+{
+  "revision": "11",
+  "changed_units": [
+    "objects",
+    "object:sobj_MergedDesk00000000004",
+    "object:sobj_MergedDesk00000000004:content",
+    "object:sobj_LampLight000000000003"
+  ],
+  "annotated_units": [],
+  "removed_units": [
+    "object:sobj_PartA0000000000000001",
+    "object:sobj_PartA0000000000000001:content",
+    "object:sobj_PartB0000000000000002",
+    "object:sobj_PartB0000000000000002:content"
+  ],
+  "reset_required": false,
+  "models": {"merged_desk": {"content_id": "ccnt_m1", "content_revision_id": "ccrv_m1"}}
+}
+```
+400 失败响应（存在未通过 `moves` 改挂的幸存子物件）：
+```json
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "物件 sobj_LampLight000000000003 的父物件 sobj_PartA0000000000000001 将被移除，须在 moves 中改挂",
+    "details": {"field": "operations[1].remove_object_ids"}
+  }
+}
+```
+
+### 兼容与变更
+在现有场景命令端点上做兼容扩展：旧客户端不会发出 `replace_objects` 或 `language = "merged"`；助手工具 `edit_scene` 与 `write_model` 的 `parent_id` 校验同步放开为任意场景对象 ID。OpenAPI 同步更新并运行 `make generate`。
