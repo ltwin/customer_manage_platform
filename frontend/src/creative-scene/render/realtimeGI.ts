@@ -8,13 +8,16 @@ import { DEFAULT_EXPORT_REFLECT_MODE, GI_INTENSITY, ssgiQuality, type ExportRefl
 import { isNearerOrEqual, isSurfaceDepth, rawDepthToViewZ } from './depth.ts'
 import { gpuTestHooks, MAX_OUTPUT } from './gpu.ts'
 import { sizeOf } from './lightModel/lights.ts'
-import { giAmbient, giBase, giEnvSpec, GILightingPass, installGISplit } from './giSplit.ts'
+import { giAmbient, giBase, giEnvSpec, GILightingPass, installGISplit, TracedShadowLightingPass, type TracedShadowBinding } from './giSplit.ts'
 import { recurrentDenoise } from './nodes/RecurrentDenoiseNode.js'
 import { ssgi } from './nodes/SSGINode.js'
 import { ssrTrace } from './nodes/SSRTraceNode.js'
 import { sharpTRAA } from './nodes/SharpTRAANode.js'
 import { temporalReproject } from './nodes/TemporalReprojectNode.js'
 import type { HitShading } from './trace/hit.ts'
+import type { TraceLayer } from './trace/layer.ts'
+import type { TraceTables } from './trace/tables.ts'
+import { ShadowMaskNode } from './traced/shadowMask.ts'
 import { probeIrradiance, type ProbeNodes } from './probes/lookup.ts'
 import { aerialBehind } from '../world/atmosphere/aerial.ts'
 import { applyVolumes } from './volumes/composite.ts'
@@ -638,6 +641,17 @@ export type RealtimeGIOptions = {
   exportReflectMode?: ExportReflectMode
   /** Resolution scale (effectPixelRatio / pixelRatio) for heavy 1x CSS effects (SSGI, SSR, probeLight, SSS). */
   effectScale?: number
+  /**
+   * Q4 per-pixel ray-traced shadow mask configuration (realtime_gi final accumulation when trace is ready
+   * and device has not latched shadow-mask failure). Independent of `world` (works with probes off).
+   */
+  tracedShadows?: {
+    layer: TraceLayer
+    tables: TraceTables
+    tier: 'full' | 'proxy'
+    binding: TracedShadowBinding
+    maskCount?: 1 | 2
+  } | null
 }
 
 export type RealtimeGI = {
@@ -651,6 +665,12 @@ export type RealtimeGI = {
   aoOn: UniformNode<'float', number>
   /** The reflections' material when they trace, its pipeline watched (SceneGPU.pipelineFailed); null without the layer. */
   traced: object | null
+  /** The traced shadow mask material when active, watched independently by SceneGPU.pipelineFailed (J6); null when off. */
+  tracedShadow: object | null
+  /** Latches the valid zero-based sample index `max(k, 0)` on the traced shadow mask before rendering; null when off. */
+  setShadowSampleIndex: ((k: number) => void) | null
+  /** The active traced shadow mask node (for diagnostics/e2e); null when off. */
+  shadowMask: ShadowMaskNode | null
   /** The world-space reflection cutoff, set to zero during viewport playback. */
   retraceMax: { value: number } | null
   retraceMaxDefault: number
@@ -775,22 +795,44 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const own = <T extends { dispose(): void }>(n: T) => (disposables.push(n), n)
   const persp = camera as PerspectiveCamera
 
+  const needsGeomNormal = Boolean(options.world || options.tracedShadows)
   const prepass = own(pass(scene, camera, { samples: 0 }))
   prepass.transparent = false
   prepass.setLayers(options.layers)
-  prepass.setMRT(options.world ? prepassOutputsWithGeom : prepassOutputsBase)
+  prepass.setMRT(needsGeomNormal ? prepassOutputsWithGeom : prepassOutputsBase)
   // Its output stays three's: PassNode.setup sets it to the renderer's output buffer type (half float) each time it
   // is set up, and an 8-bit output asked for here held for the first draw alone, the materials built for it twice.
   prepass.getTexture('velocity').type = HalfFloatType
-  if (options.world) prepass.getTexture('geomNormal').type = UnsignedByteType
+  if (needsGeomNormal) prepass.getTexture('geomNormal').type = UnsignedByteType
   const normalPacked: N = prepass.getTextureNode()
   const depth = prepass.getTextureNode('depth')
   const vel: N = prepass.getTextureNode('velocity')
-  const geomNormalPacked: N = options.world ? prepass.getTextureNode('geomNormal') : null
+  const geomNormalPacked: N = needsGeomNormal ? prepass.getTextureNode('geomNormal') : null
   // SSGI, SSR and DenoiseNode normalize what they sample; the temporal nodes unpack it themselves.
   const normal: N = sample((uv: N) => unpackRGBToNormal(normalPacked.sample(uv).rgb))
 
-  const lit = own(new GILightingPass(PassNode.COLOR, scene, camera, { samples: 0 }, options.transparent === true))
+  const shadowMask: ShadowMaskNode | null = options.tracedShadows
+    ? own(
+        new ShadowMaskNode({
+          scene,
+          camera,
+          pictureLayers: options.pictureLayers,
+          layer: options.tracedShadows.layer,
+          tables: options.tracedShadows.tables,
+          tier: options.tracedShadows.tier,
+          depthTex: depth,
+          normalPackedTex: normalPacked,
+          geomNormalPackedTex: geomNormalPacked,
+          maskCount: options.tracedShadows.maskCount,
+        }),
+      )
+    : null
+
+  const lit = own(
+    shadowMask && options.tracedShadows
+      ? new TracedShadowLightingPass(PassNode.COLOR, scene, camera, { samples: 0 }, options.transparent === true, shadowMask, options.tracedShadows.binding)
+      : new GILightingPass(PassNode.COLOR, scene, camera, { samples: 0 }, options.transparent === true),
+  )
   lit.setLayers(options.pictureLayers)
   lit.setMRT(lightingOutputs)
   const output: N = lit.getTextureNode('output')
@@ -878,12 +920,17 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const toLight = uniform(new Vector3())
   const contactOn = uniform(0)
   const shadow: N = own(sss(depth, camera, ray))
+  // When SSSNode is skipped for an entire shot (e.g. mainLight covered by ShadowMaskNode or sized light),
+  // its internal RenderTarget is never initialized on GPU, so RenderTarget.dispose() won't destroy the
+  // 1x1 SSS texture uploaded by composite's updateTexture(). Disposing the texture explicitly is idempotent.
+  own({ dispose: () => (shadow.getTextureNode?.()?.value as { dispose?(): void } | null)?.dispose?.() })
   shadow.resolutionScale = initialScale
   const before = shadow.updateBefore.bind(shadow)
   shadow.updateBefore = (frame: unknown) => {
     // A sized main light's shadow is soft already: the screen's trace would lay a hard dark band on it (U4).
+    // When traced shadows cover mainLight, suppress duplicate screen contact shadows (Epic J5).
     const main = options.mainLight()
-    const traced = main && sizeOf(main) === 0 ? main : null
+    const traced = main && sizeOf(main) === 0 && !shadowMask?.hasLight(main) ? main : null
     contactOn.value = traced ? 1 : 0
     // Nothing traced: the composite weighs the last trace by zero.
     if (!traced) return undefined
@@ -1092,6 +1139,9 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     aoOn,
     // Our fork's own material (nodes/SSRTraceNode.js), not upstream's API.
     traced: options.trace ? (reflect as unknown as { _ssrMaterial: object })._ssrMaterial : null,
+    tracedShadow: shadowMask ? shadowMask.material : null,
+    setShadowSampleIndex: shadowMask ? (k: number) => shadowMask.setSampleIndex(k) : null,
+    shadowMask,
     retraceMax: options.trace ? (reflect as unknown as { rMax: { value: number } }).rMax : null,
     retraceMaxDefault,
     prepass,

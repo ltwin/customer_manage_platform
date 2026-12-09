@@ -26,7 +26,7 @@ import { SceneAreaLight, sizeOf } from '../lightModel/lights.ts'
 //            (maps.ts RowMaps): (the base colour's, normal's and ORM's
 //            layers, −1 for none; the mapping, 0 box projection 1 UV),
 //            (scale along u and w, rotation, normal strength), (the
-//            emission map's layer in the colours, −1 for none; 0, 0, 0).
+//            emission map's layer in the colours, −1 for none; castShadow 1/0, 0, 0).
 //            clip: the cutoff over the opacity the base colour's alpha is
 //            held to, 0 for none (C5c1). vertex colours: the model's own
 //            colours on a slot without a material, or principled's
@@ -121,6 +121,8 @@ export class TraceTables {
   /** setLights' header and light rows unexposed, and the environment's texture: what relit compares with. */
   private lit: number[] = []
   private environment: string | null = null
+  /** Last frame's light object → row index in the light table (ShadowMaskNode dynamic slot lookup). */
+  private readonly lightIndices = new Map<Light, number>()
 
   /** @param release lets a buffer's GPU copy go (SceneGPU.release) */
   constructor(release: (attribute: object) => void = () => {}) {
@@ -165,7 +167,7 @@ export class TraceTables {
   }
 
   /** Material row r: m as a hit shades it, with its textures' layers as the arrays have them. */
-  setMaterial(r: number, slot: SlotMaterial, doubleSided: boolean, maps: RowMaps = NO_MAPS) {
+  setMaterial(r: number, slot: SlotMaterial, doubleSided: boolean, maps: RowMaps = NO_MAPS, castShadow = true) {
     const m = asRow(slot)
     this.reserve(r + 1, this.room.lights)
     const f = this.f32
@@ -173,7 +175,7 @@ export class TraceTables {
     f.fill(0, at, at + MATERIAL_ROW * 4)
     const kind = m.kind === 'unknown' ? UNKNOWN : m.kind === 'principled' ? PRINCIPLED : 2 + presets.indexOf(m.id)
     f.set([kind, doubleSided ? 1 : 0, m.kind === 'principled' && (m.vertexColors || m.params.vertex_color === true) ? 1 : 0, maps.clip], at)
-    f.set([...maps.layers, ...maps.transform, maps.emissive], at + MAPS_AT * 4)
+    f.set([...maps.layers, ...maps.transform, maps.emissive, castShadow ? 1 : 0], at + MAPS_AT * 4)
     const params = m.kind === 'unknown' ? unknownParams : m.params
     rowParams(m).forEach(({ key, color: isColor }, i) => {
       const o = at + (1 + i) * 4
@@ -196,11 +198,20 @@ export class TraceTables {
     const first = HEADER + this.room.materials * MATERIAL_ROW
     const m = environmentLookup(scene)
     f.set([lights.length, first, this.room.materials, 0, ambient.r, ambient.g, ambient.b, 0, scene.environment ? scene.environmentIntensity : 0, 0, 0, 0, m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0], 0)
-    lights.forEach((l, i) => this.writeLight(first + i * LIGHT_ROW, l))
+    this.lightIndices.clear()
+    lights.forEach((l, i) => {
+      this.lightIndices.set(l, i)
+      this.writeLight(first + i * LIGHT_ROW, l)
+    })
     this.dirty(0, HEADER)
     if (lights.length > 0) this.dirty(first, lights.length * LIGHT_ROW)
     this.ambient.copy(ambient)
     return this.relit(scene, first, lights.length)
+  }
+
+  /** Row index of `light` in the last `setLights()` upload, or `-1` when absent (e.g. intensity 0 or hidden). */
+  lightIndexOf(light: Light): number {
+    return this.lightIndices.get(light) ?? -1
   }
 
   /**

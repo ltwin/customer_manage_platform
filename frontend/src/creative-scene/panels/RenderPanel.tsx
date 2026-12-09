@@ -2,13 +2,15 @@ import type { SceneRender } from '../api.ts'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import type { Engine } from '../render/engines.ts'
 import type { TraceStatus } from '../render/trace/base.ts'
-import type { Backend, DisplayMode } from '../state/sceneStore.ts'
+import { SHADOW_FALLBACK_NOTICE, type Backend, type DisplayMode } from '../state/sceneStore.ts'
 import { Slider } from './EnvironmentPanel.tsx'
 import { Keyed, KeysContext, type FieldKeys } from './Properties.tsx'
 
 type RenderPatch = Partial<SceneRender>
 
 const engineNames: Record<Engine, string> = { workbench: '工作台', realtime_gi: '实时 GI' }
+
+export { SHADOW_FALLBACK_NOTICE }
 
 /**
  * The world-space layer's note beside the backend (S1 design「降级与提示」, S2 design「提示文字」): none when it draws
@@ -40,13 +42,15 @@ function traceNote(trace: TraceStatus, warming: boolean): string | null {
  * GI, its world-space layer's state. Each field writes set_render with only
  * itself; the exposure drag folds by its merge key as before.
  */
-export function RenderPanel({ render, backend, trace, warming, readOnly, display, physical, keys, onRender }: {
+export function RenderPanel({ render, backend, trace, warming, shadowFallbackNote = false, readOnly, display, physical, keys, onRender }: {
   render: SceneRender
   backend: Backend | null
   /** The viewport's world-space layer, once known (sceneStore ui.trace). */
   trace: TraceStatus | null
   /** Its probes still warming in the background (sceneStore ui.probesWarming). */
   warming: boolean
+  /** Latest manual export fell back from traced shadows while keeping reflections & probes (Q4 J6). */
+  shadowFallbackNote?: boolean
   readOnly: boolean
   display: DisplayMode
   /** The sky is physical: the lit look is exposed by the default camera's exposure, not compensated. */
@@ -125,6 +129,7 @@ export function RenderPanel({ render, backend, trace, warming, readOnly, display
             <output aria-label="渲染后端">{backend === null ? '—' : backend.kind === 'webgpu' && !backend.compatibility ? 'WebGPU' : '兼容模式'}</output>
           </div>
           {note && <small className="cc-scene-note">{note}</small>}
+          {gi && shadowFallbackNote && <small className="cc-scene-note">{SHADOW_FALLBACK_NOTICE}</small>}
         </fieldset>
       </div>
     </KeysContext.Provider>

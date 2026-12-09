@@ -61,6 +61,25 @@ export const displayModes: readonly { mode: DisplayMode; label: string }[] = [
   { mode: 'rendered', label: '最终渲染' },
 ]
 
+/** Non-technical notice shown in the render tab when an export fell back from traced shadows alone (Q4 J6). */
+export const SHADOW_FALLBACK_NOTICE = '本次出图已改用常规阴影，屏幕外反射与间接光照仍可用'
+
+/**
+ * Transitions the document-scoped `shadowFallbackNote` UI flag after a manual export succeeds:
+ * - sets `true` if any shooter fell back from traced shadows;
+ * - clears back to `false` on a subsequent clean `lit` export;
+ * - preserves `prev` when only `clay`/`line` passes were exported.
+ */
+export function nextShadowFallbackNote(
+  prev: boolean,
+  passes: readonly string[],
+  shooters: readonly { readonly shadowFallback?: boolean }[],
+): boolean {
+  if (shooters.some((s) => s.shadowFallback === true)) return true
+  if (passes.includes('lit')) return false
+  return prev
+}
+
 export type Popup =
   | { kind: 'menu'; menu: MenuKind; x: number; y: number; targetID?: string }
   | { kind: 'face-assign'; slot: string; edit: FaceEdit; source: 'menu' | 'npanel' | 'material'; shared: readonly string[] }
@@ -177,6 +196,8 @@ export type EditorUI = {
   trace: TraceStatus | null
   /** The layer ready, the viewport's probes still warming in the background (S2 design「就绪的那一刻」): the panel says it prepares. */
   probesWarming: boolean
+  /** Latest manual lit export fell back from traced shadows to conventional shadow maps while keeping reflections/probes (Q4 J6). */
+  shadowFallbackNote: boolean
   popup: Popup | null
   sheet: boolean
   history: boolean
@@ -994,6 +1015,7 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     backend: null,
     trace: null,
     probesWarming: false,
+    shadowFallbackNote: false,
     popup: null,
     sheet: false,
     history: saved?.history ?? false,

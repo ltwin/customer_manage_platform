@@ -8690,9 +8690,17 @@ await writeFile(
   giFixture,
   `<html><body><script>window.__sceneTest = true</script><script type="module">
 import * as THREE from 'three';
+import * as TSL from 'three/tsl';
+import * as WEBGPU from 'three/webgpu';
+import * as R3F from '@react-three/fiber';
+import * as React from 'react';
 import { openShooter } from '/src/creative-scene/host/render.ts';
 import { cameraFraming } from '/src/creative-scene/host/framing.ts';
 window.__THREE = THREE;
+window.__TSL = TSL;
+window.__WEBGPU = WEBGPU;
+window.__R3F = R3F;
+window.__React = React;
 window.__shots = async (scene, n, side) => {
   const shooter = await openShooter(scene, {}, 'lit');
   const framing = cameraFraming(scene, scene.objects.find((o) => o.kind === 'camera').id, side);
@@ -19206,6 +19214,2202 @@ if (process.env.SCENE_E2E_Q2_REGRESSION) await check('q2-regression: AC-Q2-6 for
   }
 
   if (outDir) await writeFile(`${outDir}/q2-regression.json`, `${JSON.stringify(report, null, 2)}\n`)
+})
+
+// --- Q4 scene-traced-shadows: gated Metal WebGPU verification suites (AC-Q4-2 ~ AC-Q4-5) ---------------------
+// Strictly env-var gated (ZERO impact on default creative-scene.e2e.mjs runs):
+//   - SCENE_E2E_Q4_ORDER=1   : AC-Q4-2 cold shot 1 + shot 2 (reordered/4->5->8 lights, probesOff, 3-map+clip,
+//                              glass, volume), prepass->shadowMask->lit order, opaque depthTex=0, 3 stages <=16, 0 leak
+//   - SCENE_E2E_Q4_QUALITY=1 : AC-Q4-3 1024-ref accuracy (hard-surface-closeup, grounded-objects, area-studio),
+//                              size=0 exact binary, 85m CSM bypass, 64-seg cylinder & concave bevel terminator,
+//                              elevated plane@1, d<=1mm point light, clip cutout + solid behind, Tier-2 proxy (3mm),
+//                              plus side-by-side baseline vs Q4 PNGs for owner visual review
+//   - SCENE_E2E_Q4_COMPAT=1  : AC-Q4-4 cold-start opaque + W5 volume (cast_shadow off/on, colored + god-ray),
+//                              transparent BG PNG (glass + DOF + empty sky), hidden-tab double-export determinism,
+//                              forced WebGL2, real J6 traced_shadow_mask failure isolation + RenderPanel notice,
+//                              shared TraceBase failure, and 64f/16f flat-matte noise
+//   - SCENE_E2E_Q4_PERF=1    : AC-Q4-5 M4 Pro full shoot() 2K 64f (<=12s), 1K 16f render_view (<=3s),
+//                              20M-tri stress (<=35s), and 2x viewport warm interactive p50 (<=25ms)
+
+const recordWGSLDetailed = (context) =>
+  context.addInitScript(() => {
+    window.__wgslDetailed = []
+    const create = GPUDevice.prototype.createShaderModule
+    GPUDevice.prototype.createShaderModule = function (descriptor) {
+      window.__wgslDetailed.push({ label: descriptor?.label ?? '', code: descriptor?.code ?? '' })
+      return create.call(this, descriptor)
+    }
+  })
+
+function q4ClassifyWGSL(modules) {
+  const frag = modules
+    .filter((m) => m.code.includes('@fragment'))
+    .map((m) => {
+      const code = m.code
+      const sampledTex = (code.match(/var\s+\w+\s*:\s*texture_(?!depth_|storage_)\w+/g) ?? []).length
+      const depthTex = (code.match(/var\s+\w+\s*:\s*texture_depth_\w+/g) ?? []).length
+      const totalTex = (code.match(/var\s+\w+\s*:\s*texture_/g) ?? []).length
+      const storageBuf = (code.match(/var<storage/g) ?? []).length
+      const isShadowMask = m.label.includes('traced_shadow_mask') || code.includes('traced_shadow_mask')
+      const isTrace = isShadowMask || m.label.includes('trace') || (storageBuf >= 5 && code.includes('textureLoad'))
+      const isGI = (code.includes('GIAmbient') || code.includes('GIBase')) && !m.label.includes('Shadow')
+      const isGlass = isGI && (code.includes('getVolumeTransmissionRay') || /\bTransmission\s*:\s*f32/.test(code))
+      const isOpaqueGI = isGI && !isGlass
+      const hasMaskLoad = /textureLoad\(\s*\w+\s*,/.test(code) && !/textureLoad\(\s*\w+\s*,\s*vec2<u32>/.test(code)
+      return { label: m.label, sampledTex, depthTex, totalTex, storageBuf, isShadowMask, isTrace, isOpaqueGI, isGlass, hasMaskLoad }
+    })
+  const shadowMasks = frag.filter((f) => f.isShadowMask)
+  const opaqueGI = frag.filter((f) => f.isOpaqueGI)
+  const glassGI = frag.filter((f) => f.isGlass)
+  const traceStage = frag.filter((f) => f.isTrace)
+  const compositeStage = frag.filter((f) => !f.isOpaqueGI && !f.isGlass && !f.isTrace)
+  const maxOf = (arr) => arr.reduce((m, f) => Math.max(m, f.totalTex), 0)
+  return {
+    totalFragmentModules: frag.length,
+    maxAllFragmentTextures: maxOf(frag),
+    materialMaxTex: maxOf([...opaqueGI, ...glassGI]),
+    traceMaxTex: maxOf(traceStage),
+    compositeMaxTex: maxOf(compositeStage),
+    shadowMasks,
+    opaqueGI,
+    glassGI,
+    opaqueShadowDepthBindings: opaqueGI.reduce((s, f) => s + f.depthTex, 0),
+    opaqueWithMaskLoad: opaqueGI.filter((f) => f.hasMaskLoad).length,
+    glassShadowDepthBindings: glassGI.reduce((s, f) => s + f.depthTex, 0),
+  }
+}
+
+function q4AimRotation(from, to) {
+  const c = new PerspectiveCamera()
+  c.position.set(...from)
+  c.lookAt(...to)
+  return c.quaternion.toArray()
+}
+
+function q4FullBudgetScene(combo = 'sun_plus_4', { reverseLights = false, lightCount = null } = {}) {
+  const s = shooterScene('grounded-objects', realtimeGI)
+  s.objects = s.objects.filter((o) => o.kind !== 'light')
+  // Add second camera for multi-shot verification
+  const cam2 = cameraAt('shotB', [-3.4, 2.2, 3.8], [0, 0.7, 0], 290)
+  s.objects.push(cam2)
+  // Add glass prism & participating volume & 3-map+clip opaque card (using stock ccr_holes/ccr_ridges/ccr_stripes)
+  s.objects.push(
+    {
+      id: gid('q4glass'),
+      kind: 'primitive',
+      name: 'q4_glass_prism',
+      parent_id: null,
+      order: 210,
+      transform: { position: [-1.1, 0.75, 0.3], rotation: [0, 0, 0, 1], scale: [0.7, 1.4, 0.2] },
+      visible: true,
+      locked: false,
+      primitive: { builtin: 'box@1' },
+      material_slots: { main: { preset: 'principled@1', params: { color: '#ffffff', transmission: 1, roughness: 0.06, ior: 1.5, thickness: 0.25 } } },
+    },
+    {
+      id: gid('q4clip3map'),
+      kind: 'primitive',
+      name: 'q4_3map_clip',
+      parent_id: null,
+      order: 215,
+      transform: { position: [1.05, 0.72, 0.25], rotation: [0, 0, 0, 1], scale: [0.85, 1.3, 0.08] },
+      visible: true,
+      locked: false,
+      primitive: { builtin: 'box@1' },
+      material_slots: {
+        main: principledSlot(
+          { color: '#ffffff', roughness: 0.65, metalness: 0.1 },
+          {
+            alpha_mode: 'clip',
+            maps: { base_color: map('ccr_holes'), normal: map('ccr_ridges'), roughness: map('ccr_stripes') },
+            mapping: { kind: 'triplanar', size_m: 1.0, rotation_deg: 0, normal_strength: 0.8 },
+          },
+        ),
+      },
+    },
+    volumeObject('q4vol', [0, 1.2, -0.4], [3.6, 2.2, 3.6], { shape: 'box', scatter_density: 0.08, scatter_color: '#e6d8c0', absorption_density: 0.05, absorption_color: '#d8c8b0', anisotropy: 0.35, cast_shadow: true, edge_falloff: 0.2 }, 220),
+  )
+
+  const aimedSpot = (name, order, pos, target, rest) => ({
+    id: gid(name),
+    kind: 'light',
+    name,
+    order,
+    visible: true,
+    locked: false,
+    transform: { position: pos, rotation: q4AimRotation(pos, target), scale: [1, 1, 1] },
+    light: { type: 'spot', cast_shadow: true, ...rest },
+  })
+  const spotList = [
+    aimedSpot('q4l0', 300, [2.5, 3.2, 2.0], [0, 0.2, 0], { color: '#fff3e0', intensity: 40, angle: 0.95, penumbra: 0.2, radius_m: 0.25 }),
+    caster('q4l1', 301, { type: 'point', color: '#e0f0ff', intensity: 28, radius_m: 0.2 }, [-2.2, 2.8, 1.8]),
+    caster('q4l2', 302, { type: 'area', color: '#ffeedd', intensity: 45, shape: 'rectangle', width: 1.2, height: 0.8 }, [0, 3.5, 1.5]),
+    aimedSpot('q4l3', 303, [-2.0, 2.9, -1.8], [0, 0.4, 0], { color: '#f4e8ff', intensity: 32, angle: 0.9, penumbra: 0.15, radius_m: 0 }),
+    caster('q4l4', 304, { type: 'point', color: '#ffe8d8', intensity: 24, radius_m: 0.15 }, [2.1, 2.5, -1.9]),
+    aimedSpot('q4l5', 305, [0.8, 3.1, -2.2], [0.2, 0.2, 0], { color: '#dff5e8', intensity: 30, angle: 0.85, penumbra: 0.2, radius_m: 0.18 }),
+    caster('q4l6', 306, { type: 'point', color: '#fff0d8', intensity: 22, radius_m: 0.12 }, [-1.2, 2.4, 2.6]),
+    caster('q4l7', 307, { type: 'area', color: '#e8eeff', intensity: 38, shape: 'ellipse', width: 0.9, height: 0.9 }, [2.8, 2.7, 0.2]),
+  ]
+
+  let chosen
+  if (combo === 'sun_plus_4') {
+    s.environment.sky = { kind: 'procedural', sun_elevation_deg: 32, sun_azimuth_deg: 130, turbidity: 3 }
+    chosen = spotList.slice(0, lightCount ?? 4)
+  } else {
+    s.environment.sky = { kind: 'solid', color: '#1a1c22' }
+    chosen = spotList.slice(0, lightCount ?? 8)
+  }
+  if (reverseLights) chosen = [...chosen].reverse().map((l, idx) => ({ ...l, order: 300 + idx }))
+  s.objects.push(...chosen)
+  return s
+}
+
+async function q4SideBySideLabeled(page, basePng, q4Png, leftLabel = 'Baseline (Shadow Map)', rightLabel = 'Q4 (Traced Shadows)') {
+  const b64 = await page.evaluate(async ([aSrc, bSrc, lLbl, rLbl]) => {
+    const load = async (s) => createImageBitmap(await (await fetch(s)).blob())
+    const [a, b] = await Promise.all([load(aSrc), load(bSrc)])
+    const w = a.width, h = a.height, pad = 6, bar = 36
+    const out = new OffscreenCanvas(w * 2 + pad, h + bar)
+    const g = out.getContext('2d')
+    g.fillStyle = '#111214'
+    g.fillRect(0, 0, out.width, out.height)
+    g.drawImage(a, 0, bar)
+    g.drawImage(b, w + pad, bar)
+    g.fillStyle = '#f2f2f2'
+    g.font = 'bold 18px -apple-system, BlinkMacSystemFont, sans-serif'
+    g.fillText(lLbl, 14, 24)
+    g.fillText(rLbl, w + pad + 14, 24)
+    a.close()
+    b.close()
+    const bytes = new Uint8Array(await (await out.convertToBlob({ type: 'image/png' })).arrayBuffer())
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    return btoa(bin)
+  }, [`data:image/png;base64,${basePng.toString('base64')}`, `data:image/png;base64,${q4Png.toString('base64')}`, leftLabel, rightLabel])
+  return Buffer.from(b64, 'base64')
+}
+
+// 1. SCENE_E2E_Q4_ORDER=1: AC-Q4-2 outer graph execution order (prepass -> shadowMask -> lit),
+//    3-stage Metal <= 16 textures, opaque depthTex = 0, glass retains depth maps,
+//    probesOff (world === null, trace ready), 4 -> 5 -> 8 casting lights & reordered lights, zero multi-shot leak.
+if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepass->shadowMask->lit order, 3-stage <=16 textures, probesOff, 4->5->8 & zero leak', async () => {
+  const outDir = process.env.SCENE_E2E_Q4_OUT || null
+  if (outDir) await mkdir(outDir, { recursive: true })
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const report = { machine: machineInfo(), chromium: gpu.version() }
+  try {
+    const ctx = await gpu.newContext()
+    await recordWGSLDetailed(ctx)
+    const page = await ctx.newPage()
+    const texServer = new SceneServer()
+    stock(texServer)
+    await route(page, texServer)
+    await routeFiles(page, texServer)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    await page.goto(`${base}/.scene-gi-qa.html`)
+    await page.waitForFunction(() => window.__ready === true)
+    await page.evaluate(async () => {
+      const { setAuthenticated } = await import('/src/auth/session.ts')
+      setAuthenticated({ access_token: 'local-test', expires_in: 3600, token_type: 'Bearer' }, { id: 'qa-account', username: 'qa' })
+    })
+
+    // (a) sun_plus_4 full-budget (5 casting lights = 2 masks, 3-map+clip, glass, volume): cold shot 1 + shot 2 (diff camera, same lights).
+    const sunPlus4 = q4FullBudgetScene('sun_plus_4')
+    const rSun4 = await page.evaluate(async (scene) => {
+      const { openShooter } = await import('/src/creative-scene/host/render.ts')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+      const wgslStart = window.__wgslDetailed.length
+      gpuTestHooks.passOrderLog = []
+      const shooter = await openShooter(scene, {}, 'lit')
+      try {
+        const cams = scene.objects.filter((o) => o.kind === 'camera')
+        const f1 = cameraFraming(scene, cams[0].id, 640)
+        const f2 = cameraFraming(scene, cams[1].id, 640)
+        const b1 = await shooter.shoot(f1, { kind: 'lit', type: 'image/png', use: 'view' })
+        const order1 = [...gpuTestHooks.passOrderLog]
+        const mem1 = { ...[...window.__sceneGPU.live].filter((h) => h.role === 'offscreen').at(-1).info.memory }
+        const wgslShot1 = window.__wgslDetailed.length - wgslStart
+
+        gpuTestHooks.passOrderLog = []
+        const b2 = await shooter.shoot(f2, { kind: 'lit', type: 'image/png', use: 'view' })
+        const order2 = [...gpuTestHooks.passOrderLog]
+        const mem2 = { ...[...window.__sceneGPU.live].filter((h) => h.role === 'offscreen').at(-1).info.memory }
+        const wgslShot2Modules = window.__wgslDetailed.slice(wgslStart + wgslShot1)
+
+        const liveR = [...window.__sceneGPU.live].filter((h) => h.role === 'offscreen').at(-1)
+        const created3 = []
+        const destroyed3 = []
+        const origCT = liveR.info.createTexture.bind(liveR.info)
+        const origDT = liveR.info.destroyTexture.bind(liveR.info)
+        liveR.info.createTexture = (t, s) => { created3.push(`${t?.constructor?.name}:${t?.name || ''}:${t?.image?.width}x${t?.image?.height}`); return origCT(t, s) }
+        liveR.info.destroyTexture = (t) => { destroyed3.push(`${t?.constructor?.name}:${t?.name || ''}:${t?.image?.width}x${t?.image?.height}`); return origDT(t) }
+        // Shot 3 (back to cam 1) confirms steady-state zero texture/RT/program/RenderObject leak after shot 2's one-time placeholder bind in prepare().
+        gpuTestHooks.passOrderLog = []
+        const b3 = await shooter.shoot(f1, { kind: 'lit', type: 'image/png', use: 'view' })
+        const order3 = [...gpuTestHooks.passOrderLog]
+        const mem3 = { ...liveR.info.memory }
+        liveR.info.createTexture = origCT
+        liveR.info.destroyTexture = origDT
+        const leaked3 = [...created3]
+        for (const d of destroyed3) { const i = leaked3.indexOf(d); if (i >= 0) leaked3.splice(i, 1) }
+
+        return {
+          bytes1: b1.size,
+          bytes2: b2.size,
+          bytes3: b3.size,
+          shadowFallback: shooter.shadowFallback,
+          order1,
+          order2,
+          order3,
+          mem1,
+          mem2,
+          mem3,
+          leaked3,
+          wgslShot1,
+          wgslShot2Modules,
+          wgsl: window.__wgslDetailed.slice(wgslStart),
+        }
+      } finally {
+        gpuTestHooks.passOrderLog = null
+        shooter.close()
+      }
+    }, sunPlus4)
+
+    const auditSun4 = q4ClassifyWGSL(rSun4.wgsl)
+    const verifyTriplets = (order, label) => {
+      const draws = order.filter((e) => !e.startsWith('prepare:'))
+      assert.ok(draws.length >= 3 && draws.length % 3 === 0, `${label}: draw passOrderLog length ${draws.length} must be multiple of 3 (raw=${order.length})`)
+      for (let i = 0; i < draws.length; i += 3) {
+        assert.deepEqual(draws.slice(i, i + 3), ['prepass', 'shadowMask', 'lit'], `${label} frame ${i / 3}: expected prepass->shadowMask->lit, got ${draws.slice(i, i + 3).join('->')}`)
+      }
+      return draws.length / 3
+    }
+    verifyTriplets(rSun4.order1, 'sun_plus_4 shot1')
+    verifyTriplets(rSun4.order2, 'sun_plus_4 shot2')
+    verifyTriplets(rSun4.order3, 'sun_plus_4 shot3')
+    assert.equal(rSun4.shadowFallback, false, 'sun_plus_4 must not fall back')
+    assert.ok(auditSun4.shadowMasks.length >= 1, 'traced_shadow_mask shader compiled')
+    assert.ok(auditSun4.shadowMasks.every((s) => s.totalTex <= 4), `traced_shadow_mask textures <= 4 (got ${auditSun4.shadowMasks.map((s) => s.totalTex)})`)
+    const auditShot2 = q4ClassifyWGSL(rSun4.wgslShot2Modules)
+    assert.equal(auditSun4.opaqueShadowDepthBindings, 0, `opaque GI depthTex must be 0 (got ${auditSun4.opaqueShadowDepthBindings})`)
+    assert.ok(auditSun4.opaqueWithMaskLoad > 0, 'opaque GI materials load traced shadow mask')
+    assert.ok(auditSun4.glassShadowDepthBindings > 0, 'glass materials keep regular shadow depth textures')
+    assert.ok(auditSun4.maxAllFragmentTextures <= 16, `sun_plus_4 max fragment textures <= 16 (got ${auditSun4.maxAllFragmentTextures})`)
+    assert.equal(auditShot2.opaqueGI.length, 0, `shot 2 same light topology compiles 0 extra opaque GI scene materials (got ${auditShot2.opaqueGI.length})`)
+    assert.equal(auditShot2.glassGI.length, 0, `shot 2 same light topology compiles 0 extra glass scene materials (got ${auditShot2.glassGI.length})`)
+    assert.ok(rSun4.mem2.renderTargets <= rSun4.mem1.renderTargets, `shot 2 renderTargets must not leak (${rSun4.mem1.renderTargets} -> ${rSun4.mem2.renderTargets})`)
+    assert.ok(rSun4.mem3.renderTargets <= rSun4.mem2.renderTargets, `shot 3 renderTargets steady state (${rSun4.mem2.renderTargets} -> ${rSun4.mem3.renderTargets})`)
+    assert.ok(rSun4.mem3.textures <= rSun4.mem2.textures, `shot 3 textures steady state (${rSun4.mem2.textures} -> ${rSun4.mem3.textures}, leaked=${JSON.stringify(rSun4.leaked3)})`)
+    assert.ok(rSun4.mem3.programs <= rSun4.mem2.programs, `shot 3 programs steady state (${rSun4.mem2.programs} -> ${rSun4.mem3.programs})`)
+    report.sunPlus4 = {
+      orderFrames1: rSun4.order1.filter((e) => !e.startsWith('prepare:')).length / 3,
+      orderFrames2: rSun4.order2.filter((e) => !e.startsWith('prepare:')).length / 3,
+      orderFrames3: rSun4.order3.filter((e) => !e.startsWith('prepare:')).length / 3,
+      shot2PrepareRan: rSun4.order2.some((e) => e.startsWith('prepare:')),
+      mem1: rSun4.mem1,
+      mem2: rSun4.mem2,
+      mem3: rSun4.mem3,
+      shot2MaterialRecompiles: auditShot2.opaqueGI.length + auditShot2.glassGI.length,
+      audit: {
+        maxAllFragmentTextures: auditSun4.maxAllFragmentTextures,
+        materialMaxTex: auditSun4.materialMaxTex,
+        traceMaxTex: auditSun4.traceMaxTex,
+        compositeMaxTex: auditSun4.compositeMaxTex,
+        opaqueShadowDepthBindings: auditSun4.opaqueShadowDepthBindings,
+        glassShadowDepthBindings: auditSun4.glassShadowDepthBindings,
+        shadowMaskTex: auditSun4.shadowMasks.map((s) => s.totalTex),
+      },
+    }
+
+    // (b) 4 -> 5 -> 8 casting lights & reordered lights (1 mask vs 2 masks, full 8-light Metal <= 16 budget).
+    const transitions = {}
+    for (const cfg of [
+      { key: 'four_single', scene: q4FullBudgetScene('eight_single', { lightCount: 4 }) },
+      { key: 'five_single', scene: q4FullBudgetScene('eight_single', { lightCount: 5 }) },
+      { key: 'eight_single', scene: q4FullBudgetScene('eight_single', { lightCount: 8 }) },
+      { key: 'eight_reversed', scene: q4FullBudgetScene('eight_single', { lightCount: 8, reverseLights: true }) },
+    ]) {
+      const r = await page.evaluate(async (scene) => {
+        const { openShooter } = await import('/src/creative-scene/host/render.ts')
+        const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+        const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+        const start = window.__wgslDetailed.length
+        gpuTestHooks.passOrderLog = []
+        const shooter = await openShooter(scene, {}, 'lit')
+        try {
+          const cam = scene.objects.find((o) => o.kind === 'camera')
+          const blob = await shooter.shoot(cameraFraming(scene, cam.id, 640), { kind: 'lit', type: 'image/png', use: 'view' })
+          return { bytes: blob.size, shadowFallback: shooter.shadowFallback, order: [...gpuTestHooks.passOrderLog], wgsl: window.__wgslDetailed.slice(start) }
+        } finally {
+          gpuTestHooks.passOrderLog = null
+          shooter.close()
+        }
+      }, cfg.scene)
+      verifyTriplets(r.order, cfg.key)
+      const a = q4ClassifyWGSL(r.wgsl)
+      assert.equal(r.shadowFallback, false, `${cfg.key}: no shadow fallback`)
+      assert.equal(a.opaqueShadowDepthBindings, 0, `${cfg.key}: opaque depthTex = 0`)
+      assert.ok(a.maxAllFragmentTextures <= 16, `${cfg.key}: max fragment textures <= 16 (got ${a.maxAllFragmentTextures})`)
+      transitions[cfg.key] = {
+        frames: r.order.length / 3,
+        maxAllFragmentTextures: a.maxAllFragmentTextures,
+        materialMaxTex: a.materialMaxTex,
+        traceMaxTex: a.traceMaxTex,
+        compositeMaxTex: a.compositeMaxTex,
+        opaqueShadowDepthBindings: a.opaqueShadowDepthBindings,
+        glassShadowDepthBindings: a.glassShadowDepthBindings,
+      }
+    }
+    report.lightTransitions = transitions
+
+    // (c) probesOff (world === null, trace ready): needsGeomNormal still valid & traced shadows active.
+    const rProbesOff = await page.evaluate(async (scene) => {
+      const { openShooter } = await import('/src/creative-scene/host/render.ts')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+      gpuTestHooks.probesOff = true
+      gpuTestHooks.passOrderLog = []
+      const shooter = await openShooter(scene, {}, 'lit')
+      try {
+        const cam = scene.objects.find((o) => o.kind === 'camera')
+        const blob = await shooter.shoot(cameraFraming(scene, cam.id, 640), { kind: 'lit', type: 'image/png', use: 'view' })
+        const bm = await createImageBitmap(blob)
+        const c = new OffscreenCanvas(bm.width, bm.height)
+        const g = c.getContext('2d')
+        g.drawImage(bm, 0, 0)
+        const d = g.getImageData(0, 0, bm.width, bm.height).data
+        bm.close()
+        let sum = 0
+        for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
+        return { meanLuma: sum / (d.length / 4), shadowFallback: shooter.shadowFallback, order: [...gpuTestHooks.passOrderLog] }
+      } finally {
+        gpuTestHooks.probesOff = false
+        gpuTestHooks.passOrderLog = null
+        shooter.close()
+      }
+    }, shooterScene('grounded-objects', realtimeGI))
+    verifyTriplets(rProbesOff.order, 'probesOff')
+    assert.equal(rProbesOff.shadowFallback, false, 'probesOff: traced shadows active without fallback')
+    assert.ok(rProbesOff.meanLuma > 30, `probesOff rendered non-black scene: meanLuma=${rProbesOff.meanLuma.toFixed(1)}`)
+    report.probesOff = { frames: rProbesOff.order.length / 3, meanLuma: Number(rProbesOff.meanLuma.toFixed(2)), shadowFallback: rProbesOff.shadowFallback }
+
+    assert.deepEqual(errors, [], `q4-order-budget GPU/page errors: ${errors.join('\n')}`)
+    console.log(`  q4-order-budget PASS: sun+4 maxTex=${auditSun4.maxAllFragmentTextures}/16 (mat=${auditSun4.materialMaxTex}, trace=${auditSun4.traceMaxTex}, comp=${auditSun4.compositeMaxTex}), 8-light maxTex=${transitions.eight_single.maxAllFragmentTextures}/16, shot2MatRecompiles=${auditShot2.opaqueGI.length + auditShot2.glassGI.length}, mem=(${rSun4.mem1.programs}->${rSun4.mem2.programs} prog, ${rSun4.mem1.renderTargets}->${rSun4.mem2.renderTargets} RT), probesOff luma=${rProbesOff.meanLuma.toFixed(1)}`)
+    if (outDir) await writeFile(`${outDir}/q4-order-budget.json`, `${JSON.stringify(report, null, 2)}\n`)
+    await ctx.close()
+  } finally {
+    await gpu.close()
+  }
+})
+
+// 2. SCENE_E2E_Q4_QUALITY=1: AC-Q4-3 1024-sample unbiased reference accuracy, size=0 binary,
+//    85m CSM bypass, 64-seg smooth cylinder & concave bevel terminator, elevated plane@1,
+//    extreme close point light (d<=1mm), clip cutout + solid behind, Tier-2 proxy (3mm),
+//    and side-by-side PNG comparisons for owner visual sign-off.
+if (process.env.SCENE_E2E_Q4_QUALITY) await check('q4-quality-accuracy: AC-Q4-3 1024-ref accuracy, edge semantics, Tier-2 proxy & owner comparison renders', async () => {
+  const outDir = process.env.SCENE_E2E_Q4_OUT || null
+  if (outDir) await mkdir(outDir, { recursive: true })
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const report = { machine: machineInfo(), chromium: gpu.version() }
+  try {
+    const ctx = await gpu.newContext()
+    const page = await ctx.newPage()
+    const texServer = new SceneServer()
+    stock(texServer)
+    await route(page, texServer)
+    await routeFiles(page, texServer)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+    await page.goto(`${base}/.scene-gi-qa.html`)
+    await page.waitForFunction(() => window.__ready === true)
+    await page.evaluate(async () => {
+      const { setAuthenticated } = await import('/src/auth/session.ts')
+      setAuthenticated({ access_token: 'local-test', expires_in: 3600, token_type: 'Bearer' }, { id: 'qa-account', username: 'qa' })
+    })
+
+    // Helper inside page: mounts a scene via ShotScene, builds prepass + production ShadowMaskNode +
+    // independent 1024-sample unbiased PCG visibility reference, and reads back RGBA float/uint8 mask buffers.
+    const refScenes = process.env.SCENE_E2E_Q4_SKIP_REF ? [] : ['hard-surface-closeup', 'grounded-objects', 'area-studio']
+    const refResults = {}
+    for (const sceneName of refScenes) {
+      const scene = shooterScene(sceneName, realtimeGI)
+      const regions = giRegions[sceneName] ?? {}
+      const r = await page.evaluate(async ([sc, regs]) => {
+        const THREE = window.__THREE
+        const tsl = window.__TSL
+        const { NodeMaterial, QuadMesh, RenderTarget, RendererUtils } = window.__WEBGPU
+        const { createRoot } = window.__R3F
+        const { createElement } = window.__React
+        const { ShotScene } = await import('/src/creative-scene/host/ShotScene.tsx')
+        const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+        const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+        const { traceBase } = await import('/src/creative-scene/render/trace/base.ts')
+        const { visibilityOps } = await import('/src/creative-scene/render/trace/visibility.ts')
+        const { LIGHT, LIGHT_ROW } = await import('/src/creative-scene/render/trace/tables.ts')
+        const { clippedFormFactor } = await import('/src/creative-scene/render/lightModel/ltc.ts')
+        const { createOriginReconstructor } = await import('/src/creative-scene/render/traced/origin.ts')
+        const { ShadowMaskNode, collectShadowCasters, maskCountForCasters } = await import('/src/creative-scene/render/traced/shadowMask.ts')
+        const { pcg, unit } = await import('/src/creative-scene/render/trace/hit.ts')
+        const { applyExposure } = await import('/src/creative-scene/world/exposure.ts')
+        const { SKY_LAYER } = await import('/src/creative-scene/render/sceneRenderer.ts')
+
+        const w = 768, h = 512
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const camera = new THREE.PerspectiveCamera()
+        camera.up.set(0, 0, 1)
+        const camObj = sc.objects.find((o) => o.kind === 'camera')
+        const framing = cameraFraming(sc, camObj.id, w)
+        camera.fov = framing.fov
+        camera.aspect = framing.width / framing.height
+        camera.near = framing.near
+        camera.far = framing.far
+        camera.position.fromArray(framing.position)
+        camera.quaternion.fromArray(framing.quaternion)
+        camera.updateProjectionMatrix()
+        camera.updateMatrixWorld()
+
+        let gpuObj = null
+        const root = createRoot(canvas)
+        try {
+          await root.configure({
+            gl: ({ canvas: c }) => createRenderer({ canvas: c, alpha: false, output: 'pipeline', role: 'offscreen' }).then((g) => ((gpuObj = g), g.renderer)),
+            linear: true,
+            flat: true,
+            shadows: 'percentage',
+            frameloop: 'never',
+            dpr: 1,
+            size: { width: framing.width, height: framing.height, top: 0, left: 0 },
+            camera,
+          })
+          let store
+          await new Promise((resolve, reject) => {
+            store = root.render(createElement(ShotScene, { scene: sc, models: {}, look: 'lit', onCommit: resolve, onError: reject }))
+          })
+          const threeScene = store.getState().scene
+          threeScene.updateMatrixWorld(true)
+          applyExposure(threeScene, 1)
+          const renderer = gpuObj.renderer
+          renderer.setSize(framing.width, framing.height, false)
+          const base = traceBase(gpuObj, threeScene, { incremental: false })
+          const ok = await base.ready(60_000)
+          if (!ok) throw new Error('TraceBase not ready')
+          base.sync()
+          const handle = base.handle()
+
+          const layers0 = new THREE.Layers(); layers0.disableAll(); layers0.enable(0)
+          const picLayers = new THREE.Layers(); picLayers.disableAll(); picLayers.enable(0); picLayers.enable(SKY_LAYER)
+          const geomNormalView = tsl.Fn((builder) => {
+            const dPdx = tsl.positionView.dFdx().toVar()
+            const dPdy = tsl.positionView.dFdy().toVar()
+            const rawFlat = dPdx.cross(dPdy).toVar()
+            const rawLen = tsl.length(rawFlat).toVar()
+            const degThresh = tsl.max(tsl.length(dPdx).mul(tsl.length(dPdy)).mul(1e-4), tsl.float(1e-12)).toVar()
+            const viewDirRaw = tsl.positionView.negate().toVar()
+            const viewLen = tsl.length(viewDirRaw).toVar()
+            const safeViewDir = tsl.mix(tsl.vec3(0, 0, 1), viewDirRaw.div(tsl.max(viewLen, tsl.float(1e-6))), tsl.step(tsl.float(1e-6), viewLen)).toVar()
+            const flatOriented = tsl.select(tsl.dot(rawFlat, safeViewDir).lessThan(0), rawFlat.negate(), rawFlat)
+            let fallbackGeom = safeViewDir
+            if (!builder.isFlatShading()) {
+              const smoothRaw = tsl.negateOnBackSide(tsl.normalViewGeometry).toVar()
+              const smoothLen = tsl.length(smoothRaw).toVar()
+              fallbackGeom = tsl.mix(safeViewDir, smoothRaw.div(tsl.max(smoothLen, tsl.float(1e-6))), tsl.step(tsl.float(1e-6), smoothLen)).toVar()
+            }
+            return tsl.select(rawLen.greaterThan(degThresh), flatOriented.div(tsl.max(rawLen, tsl.float(1e-12))), fallbackGeom)
+          })()
+          const prepass = tsl.pass(threeScene, camera, { samples: 0 })
+          prepass.transparent = false
+          prepass.setLayers(layers0)
+          prepass.setMRT(tsl.mrt({ output: tsl.vec4(tsl.packNormalToRGB(tsl.normalView), tsl.roughness), geomNormal: tsl.vec4(tsl.packNormalToRGB(geomNormalView), 1) }))
+          prepass.getTexture('geomNormal').type = THREE.UnsignedByteType
+
+          const st = RendererUtils.resetRendererState(renderer, undefined)
+          try {
+            prepass.updateBefore({ renderer })
+          } finally {
+            RendererUtils.restoreRendererState(renderer, st)
+          }
+          await gpuObj.settle()
+
+          const casters = collectShadowCasters(threeScene, picLayers)
+          const chCount = Math.min(casters.length, 4)
+          const rw = framing.width, rh = framing.height
+
+          // 1. Production ShadowMaskNode: run k = 0..63 (64 frames, exact production R2 sampling & RGBA8 output!)
+          const prodMask = new ShadowMaskNode({
+            scene: threeScene,
+            camera,
+            pictureLayers: picLayers,
+            layer: handle.reflect,
+            tables: handle.tables,
+            tier: handle.tier,
+            depthTex: prepass.getTextureNode('depth'),
+            normalPackedTex: prepass.getTextureNode('output'),
+            geomNormalPackedTex: prepass.getTextureNode('geomNormal'),
+            maskCount: maskCountForCasters(casters.length) || 1,
+          })
+
+          const readRGBA8 = async (rt) => {
+            const raw = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, rw, rh)
+            const out = new Float32Array(rw * rh * 4)
+            for (let i = 0; i < out.length; i++) out[i] = raw[i] / 255
+            return out
+          }
+          const readFloat = async (rt) => {
+            const raw = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, rw, rh)
+            return new Float32Array(raw.buffer, raw.byteOffset, rw * rh * 4)
+          }
+
+          const acc64 = new Float64Array(rw * rh * 4)
+          const acc16 = new Float64Array(rw * rh * 4)
+          for (let k = 0; k < 64; k++) {
+            prodMask.setSampleIndex(k)
+            prodMask.updateBefore({ renderer })
+            const buf = await readRGBA8(prodMask.renderTarget)
+            for (let i = 0; i < acc64.length; i++) {
+              acc64[i] += buf[i]
+              if (k < 16) acc16[i] += buf[i]
+            }
+          }
+          const avg64 = new Float32Array(rw * rh * 4)
+          const avg16 = new Float32Array(rw * rh * 4)
+          for (let i = 0; i < avg64.length; i++) {
+            avg64[i] = acc64[i] / 64
+            avg16[i] = acc16[i] / 16
+          }
+
+          // 2. Independent 1024-sample unbiased Monte Carlo reference (16 spp x 64 passes, PCG RNG, NO extra nGeom cutoff)
+          const ops = visibilityOps(handle.reflect, handle.tables)
+          const reconstruct = createOriginReconstructor({
+            camera,
+            depthTex: prepass.getTextureNode('depth'),
+            normalPackedTex: prepass.getTextureNode('output'),
+            geomNormalPackedTex: prepass.getTextureNode('geomNormal'),
+            tier: handle.tier,
+          })
+          const refSeed = tsl.uniform(0, 'uint')
+          const tableIdxs = casters.slice(0, 4).map((l) => handle.tables.lightIndexOf(l))
+          const refMat = new NodeMaterial()
+          refMat.name = 'q4_unbiased_ref_1024'
+          refMat.fog = false
+          refMat.blending = THREE.NoBlending
+          refMat.toneMapped = false
+          refMat.fragmentNode = tsl.Fn(() => {
+            const coord = tsl.ivec2(tsl.floor(tsl.screenCoordinate.xy)).toConst()
+            const surf = reconstruct.reconstructAt(coord, tsl.ivec2(rw, rh))
+            const out = tsl.vec4(1, 1, 1, 1).toVar()
+            const firstLight = ops.header(0).y.toUint().toVar()
+            const tableNode = handle.tables.node
+            tsl.If(surf.surface, () => {
+              const pixId = tsl.uint(coord.x).add(tsl.uint(coord.y).mul(tsl.uint(rw))).toConst()
+              const ch = [tsl.float(1).toVar(), tsl.float(1).toVar(), tsl.float(1).toVar(), tsl.float(1).toVar()]
+              for (let c = 0; c < chCount; c++) {
+                const tid = tableIdxs[c]
+                if (tid < 0) continue
+                const at = firstLight.add(tsl.uint(tid).mul(tsl.uint(LIGHT_ROW))).toVar()
+                const acc = tsl.float(0).toVar()
+                tsl.Loop({ start: tsl.uint(0), end: tsl.uint(16), type: 'uint', condition: '<' }, ({ i }) => {
+                  const s0 = pcg(pixId.bitXor(pcg(refSeed.mul(tsl.uint(0x9e3779b9)).add(i.mul(tsl.uint(0xc2b2ae35))).add(tsl.uint(c * 17 + 3))))).toConst()
+                  const s1 = pcg(s0.add(tsl.uint(0x9e3779b9))).toConst()
+                  const u1 = unit(s0).toConst()
+                  const u2 = unit(s1).toConst()
+                  const vis = tsl.float(0).toVar()
+                  tsl.If(tableNode.element(at).x.greaterThan(LIGHT.spot + 0.5), () => {
+                    const a = ops.areaLight(at, surf.P)
+                    tsl.If(clippedFormFactor(a.F, surf.n).greaterThan(0), () => {
+                      const ray = a.shadowRay(u1, u2, surf.lifted)
+                      tsl.If(ops.occludedWithin(surf.lifted, ray.way, ray.reach, { respectCastShadow: true, finite: true }).not(), () => vis.assign(1))
+                    })
+                  }).Else(() => {
+                    const tl = ops.tableLight(at, surf.P)
+                    const wl = tl.diffuseWay(surf.n).toVar()
+                    tsl.If(tl.inRange.greaterThan(0.5).and(tsl.dot(surf.n, wl).greaterThan(0)), () => {
+                      const ray = tl.shadowRay(u1, u2)
+                      tsl.If(ops.occludedWithin(surf.lifted, ray.way, ray.reach, { respectCastShadow: true, finite: ray.finite }).not(), () => vis.assign(1))
+                    })
+                  })
+                  acc.addAssign(vis)
+                })
+                ch[c].assign(acc.div(tsl.float(16)))
+              }
+              out.assign(tsl.vec4(ch[0], ch[1], ch[2], ch[3]))
+            })
+            return out
+          })()
+          const refRT = new RenderTarget(rw, rh, { type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
+          const refQuad = new QuadMesh(refMat)
+          const refSum = new Float64Array(rw * rh * 4)
+          for (let p = 0; p < 64; p++) {
+            refSeed.value = 10000 + p
+            const st2 = RendererUtils.resetRendererState(renderer, undefined)
+            try {
+              renderer.setRenderTarget(refRT)
+              renderer.setMRT(null)
+              refQuad.render(renderer)
+            } finally {
+              RendererUtils.restoreRendererState(renderer, st2)
+            }
+            const buf = await readFloat(refRT)
+            for (let i = 0; i < refSum.length; i++) refSum[i] += buf[i]
+          }
+          const refAvg = new Float32Array(rw * rh * 4)
+          for (let i = 0; i < refAvg.length; i++) refAvg[i] = refSum[i] / 64
+
+          const evalStats = (cand) => {
+            const nPix = rw * rh
+            const total = nPix * chCount
+            let absSum = 0, over010 = 0
+            for (let i = 0; i < nPix; i++) {
+              for (let c = 0; c < chCount; c++) {
+                const e = Math.abs(cand[i * 4 + c] - refAvg[i * 4 + c])
+                absSum += e
+                if (e > 0.1) over010++
+              }
+            }
+            const rois = {}
+            for (const [rName, roi] of Object.entries(regs)) {
+              const x0 = Math.floor(roi[0] * rw), y0 = Math.floor(roi[1] * rh)
+              const x1 = Math.ceil(roi[2] * rw), y1 = Math.ceil(roi[3] * rh)
+              let cnt = 0, sRef = 0, sCand = 0, sAbs = 0
+              for (let y = y0; y < y1; y++) {
+                for (let x = x0; x < x1; x++) {
+                  const i = y * rw + x
+                  for (let c = 0; c < chCount; c++) {
+                    const rv = refAvg[i * 4 + c], cv = cand[i * 4 + c]
+                    sRef += rv; sCand += cv; sAbs += Math.abs(cv - rv); cnt++
+                  }
+                }
+              }
+              rois[rName] = {
+                meanBias: Number(((sCand - sRef) / Math.max(cnt, 1)).toFixed(5)),
+                mae: Number((sAbs / Math.max(cnt, 1)).toFixed(5)),
+              }
+            }
+            return {
+              fullImageMAE: Number((absSum / Math.max(total, 1)).toFixed(5)),
+              over010Pct: Number(((over010 / Math.max(total, 1)) * 100).toFixed(3)),
+              rois,
+            }
+          }
+
+          const meanCh0 = (arr) => {
+            let s = 0
+            for (let i = 0; i < rw * rh; i++) s += arr[i * 4]
+            return Number((s / (rw * rh)).toFixed(4))
+          }
+          const out = {
+            lights: casters.length,
+            width: rw,
+            height: rh,
+            rtSize: [prodMask.renderTarget.width, prodMask.renderTarget.height],
+            tableIdxs,
+            mean64: meanCh0(avg64),
+            meanRef: meanCh0(refAvg),
+            f64: evalStats(avg64),
+            f16: evalStats(avg16),
+          }
+          refQuad.dispose(); refMat.dispose(); refRT.dispose(); prodMask.dispose(); prepass.dispose()
+          return out
+        } finally {
+          root.unmount()
+          gpuObj?.dispose()
+        }
+      }, [scene, regions])
+
+      assert.ok(r.f64.fullImageMAE <= 0.015, `${sceneName} 64f MAE <= 0.015 (got ${r.f64.fullImageMAE})`)
+      assert.ok(r.f64.over010Pct <= 2.5, `${sceneName} 64f |err|>0.10 <= 2.5% (got ${r.f64.over010Pct}%)`)
+      for (const [rName, rs] of Object.entries(r.f64.rois)) {
+        assert.ok(Math.abs(rs.meanBias) <= 0.005, `${sceneName}/${rName} |meanBias| <= 0.005 (got ${rs.meanBias})`)
+        assert.ok(rs.mae <= 0.035, `${sceneName}/${rName} MAE <= 0.035 (got ${rs.mae})`)
+      }
+      refResults[sceneName] = r
+      console.log(`  q4-quality 1024-ref ${sceneName}: 64f MAE=${r.f64.fullImageMAE}, >0.10=${r.f64.over010Pct}%, rois=${Object.entries(r.f64.rois).map(([k, v]) => `${k}(bias=${v.meanBias},mae=${v.mae})`).join(', ')}`)
+
+      // Render side-by-side full production openShooter PNGs (Baseline Shadow Map vs Q4 Traced Shadows) for owner visual inspection!
+      if (outDir) {
+        const pair = await page.evaluate(async (sc) => {
+          const { openShooter } = await import('/src/creative-scene/host/render.ts')
+          const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+          const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+          const shootWith = async (off) => {
+            gpuTestHooks.tracedShadowsOff = off
+            const shooter = await openShooter(sc, {}, 'lit')
+            try {
+              const cam = sc.objects.find((o) => o.kind === 'camera')
+              const blob = await shooter.shoot(cameraFraming(sc, cam.id, 1024), { kind: 'lit', type: 'image/png', use: 'export' })
+              const bytes = new Uint8Array(await blob.arrayBuffer())
+              let bin = ''
+              for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+              return btoa(bin)
+            } finally {
+              shooter.close()
+              gpuTestHooks.tracedShadowsOff = false
+            }
+          }
+          return { base: await shootWith(true), q4: await shootWith(false) }
+        }, scene)
+        const baseBuf = Buffer.from(pair.base, 'base64')
+        const q4Buf = Buffer.from(pair.q4, 'base64')
+        await writeFile(`${outDir}/baseline-${sceneName}.png`, baseBuf)
+        await writeFile(`${outDir}/q4-${sceneName}.png`, q4Buf)
+        await writeFile(`${outDir}/compare-${sceneName}.png`, await q4SideBySideLabeled(page, baseBuf, q4Buf, `${sceneName}: Baseline`, `${sceneName}: Q4 Traced Shadows`))
+      }
+    }
+    report.referenceAccuracy = refResults
+
+    // (b) Edge semantics suite via production ShadowMaskNode:
+    //   1) size=0 exact binary (midCount = 0)
+    //   2) 85m CSM far-boundary shadow
+    //   3) 64-segment smooth cylinder & concave bevel terminator (zero facet stripes + concave self-shadow)
+    //   4) elevated plane@1 (castShadow=false) lets light through & solid occluder behind still shadows
+    //   5) extreme close point light (d <= 1mm) stays lit without infinite-ray occlusion
+    //   6) alpha_mode=clip cutout plate + solid occluder behind it
+    //   7) Tier-2 proxy (lift=3mm) on hard-surface-closeup & curved stress meshes (blob-00 + knot-15)
+    const groundedBase = shooterScene('grounded-objects', realtimeGI)
+    const hscBase = shooterScene('hard-surface-closeup', realtimeGI)
+    const cornellBase = shooterScene('cornell', realtimeGI)
+    const spot0Rot = q4AimRotation([2.4, 2.8, 2.0], [0, 0.3, 0])
+    const downRot = [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]
+    const clipSlot = principledSlot(
+      { color: '#ffffff', roughness: 0.8 },
+      { alpha_mode: 'clip', maps: { base_color: map('ccr_holes') }, mapping: { kind: 'triplanar', size_m: 1.5, rotation_deg: 0, normal_strength: 1 } },
+    )
+
+    const edgeRes = await page.evaluate(async ([grounded, hsc, cornell, spot0R, downR, clipMatSlot]) => {
+      const THREE = window.__THREE
+      const tsl = window.__TSL
+      const { RendererUtils } = window.__WEBGPU
+      const { loadSceneImages } = await import('/src/creative-scene/materials/images.ts')
+      const { createRoot } = window.__R3F
+      const { createElement } = window.__React
+      const { ShotScene } = await import('/src/creative-scene/host/ShotScene.tsx')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+      const { traceBase, TraceBase } = await import('/src/creative-scene/render/trace/base.ts')
+      const { ShadowMaskNode, collectShadowCasters, maskCountForCasters } = await import('/src/creative-scene/render/traced/shadowMask.ts')
+      const { applyExposure } = await import('/src/creative-scene/world/exposure.ts')
+      const { SKY_LAYER } = await import('/src/creative-scene/render/sceneRenderer.ts')
+      const { positionToView } = await import('/src/creative-scene/space.ts')
+      const { makeMaterial } = await import('/src/creative-scene/materials/instances.ts')
+      const { catalogMaterial } = await import('/src/creative-scene/materials/resolve.ts')
+      const { generate: generateStress } = await import('/scripts/fixtures/scene-stress/generate.mjs')
+      const stressSpec = (await import('/scripts/fixtures/scene-stress/spec.json')).default
+
+      const runMaskEval = async (sc, { width = 512, height = 341, frames = 16, tierOverride = null, customSetup = null, cameraOverride = null } = {}) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const camera = new THREE.PerspectiveCamera()
+        camera.up.set(0, 0, 1)
+        const camObj = sc.objects.find((o) => o.kind === 'camera')
+        const framing = cameraFraming(sc, camObj.id, width)
+        const rw = cameraOverride ? width : framing.width
+        const rh = cameraOverride ? height : framing.height
+        camera.fov = framing.fov
+        camera.aspect = rw / rh
+        camera.near = framing.near
+        camera.far = framing.far
+        camera.position.fromArray(framing.position)
+        camera.quaternion.fromArray(framing.quaternion)
+        if (cameraOverride) cameraOverride(camera)
+        camera.updateProjectionMatrix()
+        camera.updateMatrixWorld()
+
+        let gpuObj = null
+        let heldImgs = null
+        const root = createRoot(canvas)
+        const extraDispose = []
+        try {
+          heldImgs = await loadSceneImages(sc)
+          await root.configure({
+            gl: ({ canvas: c }) => createRenderer({ canvas: c, alpha: false, output: 'pipeline', role: 'offscreen' }).then((g) => ((gpuObj = g), g.renderer)),
+            linear: true,
+            flat: true,
+            shadows: 'percentage',
+            frameloop: 'never',
+            dpr: 1,
+            size: { width: rw, height: rh, top: 0, left: 0 },
+            camera,
+          })
+          let store
+          await new Promise((resolve, reject) => {
+            store = root.render(createElement(ShotScene, { scene: sc, models: {}, look: 'lit', onCommit: resolve, onError: reject }))
+          })
+          const threeScene = store.getState().scene
+          if (customSetup) {
+            const clean = customSetup(threeScene, camera)
+            if (clean) extraDispose.push(clean)
+          }
+          threeScene.updateMatrixWorld(true)
+          applyExposure(threeScene, 1)
+          const renderer = gpuObj.renderer
+          renderer.setSize(rw, rh, false)
+          const base = customSetup ? new TraceBase(gpuObj, threeScene, { incremental: false }) : traceBase(gpuObj, threeScene, { incremental: false })
+          if (customSetup) extraDispose.push(() => base.dispose())
+          if (!(await base.ready(60_000))) throw new Error('TraceBase not ready')
+          base.sync()
+          const handle = base.handle()
+
+          const layers0 = new THREE.Layers(); layers0.disableAll(); layers0.enable(0)
+          const picLayers = new THREE.Layers(); picLayers.disableAll(); picLayers.enable(0); picLayers.enable(SKY_LAYER)
+          const geomNormalView = tsl.Fn((builder) => {
+            const dPdx = tsl.positionView.dFdx().toVar()
+            const dPdy = tsl.positionView.dFdy().toVar()
+            const rawFlat = dPdx.cross(dPdy).toVar()
+            const rawLen = tsl.length(rawFlat).toVar()
+            const degThresh = tsl.max(tsl.length(dPdx).mul(tsl.length(dPdy)).mul(1e-4), tsl.float(1e-12)).toVar()
+            const viewDirRaw = tsl.positionView.negate().toVar()
+            const viewLen = tsl.length(viewDirRaw).toVar()
+            const safeViewDir = tsl.mix(tsl.vec3(0, 0, 1), viewDirRaw.div(tsl.max(viewLen, tsl.float(1e-6))), tsl.step(tsl.float(1e-6), viewLen)).toVar()
+            const flatOriented = tsl.select(tsl.dot(rawFlat, safeViewDir).lessThan(0), rawFlat.negate(), rawFlat)
+            let fallbackGeom = safeViewDir
+            if (!builder.isFlatShading()) {
+              const smoothRaw = tsl.negateOnBackSide(tsl.normalViewGeometry).toVar()
+              const smoothLen = tsl.length(smoothRaw).toVar()
+              fallbackGeom = tsl.mix(safeViewDir, smoothRaw.div(tsl.max(smoothLen, tsl.float(1e-6))), tsl.step(tsl.float(1e-6), smoothLen)).toVar()
+            }
+            return tsl.select(rawLen.greaterThan(degThresh), flatOriented.div(tsl.max(rawLen, tsl.float(1e-12))), fallbackGeom)
+          })()
+          const prepass = tsl.pass(threeScene, camera, { samples: 0 })
+          prepass.transparent = false
+          prepass.setLayers(layers0)
+          prepass.setMRT(tsl.mrt({ output: tsl.vec4(tsl.packNormalToRGB(tsl.normalView), tsl.roughness), geomNormal: tsl.vec4(tsl.packNormalToRGB(geomNormalView), 1) }))
+          prepass.getTexture('geomNormal').type = THREE.UnsignedByteType
+          const st = RendererUtils.resetRendererState(renderer, undefined)
+          try {
+            prepass.updateBefore({ renderer })
+          } finally {
+            RendererUtils.restoreRendererState(renderer, st)
+          }
+          await gpuObj.settle()
+
+          const casters = collectShadowCasters(threeScene, picLayers)
+          const runOneLayer = async (layer, tier) => {
+            const mask = new ShadowMaskNode({
+              scene: threeScene,
+              camera,
+              pictureLayers: picLayers,
+              layer,
+              tables: handle.tables,
+              tier,
+              depthTex: prepass.getTextureNode('depth'),
+              normalPackedTex: prepass.getTextureNode('output'),
+              geomNormalPackedTex: prepass.getTextureNode('geomNormal'),
+              maskCount: maskCountForCasters(casters.length) || 1,
+            })
+            const sum = new Float64Array(rw * rh * 4)
+            for (let k = 0; k < frames; k++) {
+              mask.setSampleIndex(k)
+              mask.updateBefore({ renderer })
+              const raw = await renderer.readRenderTargetPixelsAsync(mask.renderTarget, 0, 0, rw, rh)
+              for (let i = 0; i < sum.length; i++) sum[i] += raw[i] / 255
+            }
+            mask.dispose()
+            const avg = new Float32Array(rw * rh * 4)
+            for (let i = 0; i < avg.length; i++) avg[i] = sum[i] / frames
+            return avg
+          }
+          const avg = await runOneLayer(tierOverride === 'proxy' ? handle.probes : handle.reflect, tierOverride === 'proxy' ? 'proxy' : 'full')
+          const proxyAvg = tierOverride === 'both' ? await runOneLayer(handle.probes, 'proxy') : null
+          const reflect3mm = tierOverride === 'both' ? await runOneLayer(handle.reflect, 'proxy') : null
+          const proxy1mm = tierOverride === 'both' ? await runOneLayer(handle.probes, 'full') : null
+          const projectDoc = (docPt) => {
+            const v = new THREE.Vector3(...positionToView(docPt)).project(camera)
+            return [((v.x + 1) / 2) * rw, ((1 - v.y) / 2) * rh]
+          }
+          prepass.dispose()
+          return { width: rw, height: rh, casters: casters.length, avg, proxyAvg, reflect3mm, proxy1mm, projectDoc }
+        } finally {
+          for (const fn of extraDispose) fn()
+          root.unmount()
+          gpuObj?.dispose()
+          heldImgs?.release()
+        }
+      }
+
+      const out = {}
+
+      // 1) size=0 exact binary mask
+      {
+        const sc = structuredClone(grounded)
+        sc.environment.sky = { kind: 'solid', color: '#101014' }
+        sc.objects = sc.objects.filter((o) => o.kind !== 'light')
+        sc.objects.push({
+          id: 'sobj_q4spot000000000000000',
+          kind: 'light',
+          name: 'spot_size0',
+          parent_id: null,
+          order: 300,
+          transform: { position: [2.4, 2.8, 2.0], rotation: spot0R, scale: [1, 1, 1] },
+          visible: true,
+          locked: false,
+          light: { type: 'spot', color: '#ffffff', intensity: 45, cast_shadow: true, angle: 1.05, penumbra: 0.1, radius_m: 0 },
+        })
+        const res = await runMaskEval(sc, { frames: 16 })
+        let zero = 0, one = 0, mid = 0
+        for (let i = 0; i < res.width * res.height; i++) {
+          const v = res.avg[i * 4]
+          if (v < 0.01) zero++
+          else if (v > 0.99) one++
+          else mid++
+        }
+        out.size0Binary = { zero, one, mid, binaryExact: mid === 0 }
+      }
+
+      // 2) 85m CSM far-boundary shadow
+      {
+        const sc = structuredClone(grounded)
+        sc.objects = sc.objects.filter((o) => o.id === 'sobj_ground' || o.kind === 'camera')
+        sc.environment.sky = { kind: 'procedural', sun_elevation_deg: 25, sun_azimuth_deg: 135, turbidity: 3 }
+        sc.objects.push(
+          {
+            id: 'sobj_q4farflr0000000000000',
+            kind: 'primitive',
+            name: 'far_floor',
+            parent_id: null,
+            order: 10,
+            transform: { position: [0, 0.02, -85], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 30, height: 0.04, depth: 30 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#dcdcd8', roughness: 0.9, metalness: 0 } } },
+          },
+          {
+            id: 'sobj_q4farbox0000000000000',
+            kind: 'primitive',
+            name: 'far_pillar',
+            parent_id: null,
+            order: 11,
+            transform: { position: [0, 3.0, -85], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 4.0, height: 6.0, depth: 4.0 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#776655', roughness: 0.8, metalness: 0 } } },
+          },
+        )
+        const res = await runMaskEval(sc, {
+          frames: 8,
+          cameraOverride: (cam) => {
+            cam.position.set(0, 0, 14)
+            cam.lookAt(0, 85, 1)
+            cam.fov = 20
+          },
+        })
+        let shadowed = 0, lit = 0
+        for (let i = 0; i < res.width * res.height; i++) {
+          if (res.avg[i * 4] < 0.5) shadowed++
+          else lit++
+        }
+        out.csmFar85m = { shadowed, lit }
+      }
+
+      // 3) Smooth 64-seg cylinder & concave bevel terminator
+      {
+        const sc = structuredClone(grounded)
+        sc.objects = sc.objects.filter((o) => o.id === 'sobj_ground' || o.kind === 'camera')
+        sc.environment.sky = { kind: 'procedural', sun_elevation_deg: 22, sun_azimuth_deg: 110, turbidity: 2 }
+        // Left: smooth 64-seg cylinder (x=-0.95); Right: concave L-bevel corner (x=+0.95)
+        sc.objects.push(
+          {
+            id: 'sobj_q4cyl6400000000000000',
+            kind: 'primitive',
+            name: 'smooth_cyl_64',
+            parent_id: null,
+            order: 10,
+            transform: { position: [-0.9, 1.0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'cylinder@1', params: { radius: 0.65, height: 2.0, segments: 64 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#d8d6d0', roughness: 0.75, metalness: 0 } } },
+          },
+          {
+            id: 'sobj_q4bevelA0000000000000',
+            kind: 'primitive',
+            name: 'concave_wall_back',
+            parent_id: null,
+            order: 11,
+            transform: { position: [0.9, 0.9, -0.35], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 1.4, height: 1.8, depth: 0.14 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#d8d6d0', roughness: 0.8, metalness: 0 } } },
+          },
+          {
+            id: 'sobj_q4bevelB0000000000000',
+            kind: 'primitive',
+            name: 'concave_wall_side',
+            parent_id: null,
+            order: 12,
+            transform: { position: [1.53, 0.9, 0.28], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 0.14, height: 1.8, depth: 1.4 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#d8d6d0', roughness: 0.8, metalness: 0 } } },
+          },
+        )
+        const res = await runMaskEval(sc, {
+          frames: 32,
+          cameraOverride: (cam) => {
+            cam.position.set(0, -3.6, 1.35)
+            cam.lookAt(0, 0, 0.85)
+            cam.fov = 38
+          },
+        })
+        // Check cylinder mid-band monotonicity (no alternating bright/dark facet stripes along terminator row)
+        const yMid = Math.floor(res.height * 0.5)
+        let stripeOsc = 0
+        for (let x = Math.floor(res.width * 0.18); x < Math.floor(res.width * 0.44); x++) {
+          const a = res.avg[(yMid * res.width + x - 1) * 4]
+          const b = res.avg[(yMid * res.width + x) * 4]
+          const c = res.avg[(yMid * res.width + x + 1) * 4]
+          if ((b - a) * (c - b) < -0.04) stripeOsc++
+        }
+        // Check concave corner right side has real self-shadow pixels (< 0.15)
+        let concaveDark = 0
+        for (let y = Math.floor(res.height * 0.35); y < Math.floor(res.height * 0.7); y++) {
+          for (let x = Math.floor(res.width * 0.56); x < Math.floor(res.width * 0.82); x++) {
+            if (res.avg[(y * res.width + x) * 4] < 0.15) concaveDark++
+          }
+        }
+        out.smoothTerminator = { stripeOsc, concaveDark }
+      }
+
+      // 4) Elevated receiver-only plane@1 (castShadow=false) + solid box behind it
+      {
+        const sc = structuredClone(grounded)
+        sc.objects = sc.objects.filter((o) => o.id === 'sobj_ground' || o.kind === 'camera')
+        sc.environment.sky = { kind: 'solid', color: '#101014' }
+        sc.objects.push(
+          {
+            id: 'sobj_q4topspot000000000000',
+            kind: 'light',
+            name: 'overhead_spot',
+            parent_id: null,
+            order: 20,
+            transform: { position: [0, 5.0, 0], rotation: downR, scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            light: { type: 'spot', color: '#ffffff', intensity: 60, cast_shadow: true, angle: 1.25, penumbra: 0, radius_m: 0 },
+          },
+          // Elevated horizontal receiver-only plane@1 at y=1.2 covering x in [-1.5, 1.5], z in [-1.5, 1.5]
+          // (plane@1 is built vertical in XY with y in [0, height]; rotating -90 deg about X lays it flat in XZ with z in [0, -height]).
+          {
+            id: 'sobj_q4plane10000000000000',
+            kind: 'primitive',
+            name: 'elevated_plane',
+            parent_id: null,
+            order: 21,
+            transform: { position: [0, 1.2, 1.5], rotation: downR, scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'plane@1', params: { width: 3.0, height: 3.0 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#dddddd', roughness: 0.9 } } },
+          },
+          // Solid box ABOVE plane@1 at x=+0.32, y=2.2 (projects from light [0,5,0] onto floor at x=+0.57 inside [-1.5,1.5])
+          {
+            id: 'sobj_q4behind0000000000000',
+            kind: 'primitive',
+            name: 'solid_behind_plane',
+            parent_id: null,
+            order: 22,
+            transform: { position: [0.32, 2.2, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 0.65, height: 0.3, depth: 0.9 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#666666', roughness: 0.9 } } },
+          },
+        )
+        // Look at floor from below plane@1 (camera at view (0, -2.4, 0.75) looking down at floor (0, 0, 0))
+        const res = await runMaskEval(sc, {
+          frames: 4,
+          cameraOverride: (cam) => {
+            cam.position.set(0, -2.4, 0.75)
+            cam.lookAt(0, 0, 0)
+            cam.fov = 48
+          },
+        })
+        const sampleAround = ([cx, cy], r = 6) => {
+          let s = 0, n = 0
+          for (let dy = -r; dy <= r; dy++)
+            for (let dx = -r; dx <= r; dx++) {
+              const x = Math.min(Math.max(Math.round(cx) + dx, 0), res.width - 1)
+              const y = Math.min(Math.max(Math.round(cy) + dy, 0), res.height - 1)
+              s += res.avg[(y * res.width + x) * 4]
+              n++
+            }
+          return s / Math.max(n, 1)
+        }
+        // Left floor point (-0.55, 0, 0) under plane@1 ONLY: must be lit (~1.0).
+        // Right floor point (+0.57, 0, 0) under plane@1 + solid box behind it: must be shadowed (~0.0).
+        out.elevatedPlane = {
+          underPlaneOnlyVis: Number(sampleAround(res.projectDoc([-0.55, 0, 0])).toFixed(4)),
+          underSolidBehindVis: Number(sampleAround(res.projectDoc([0.57, 0, 0])).toFixed(4)),
+        }
+      }
+
+      // 5) Extreme close point light (d <= 1mm)
+      {
+        const sc = structuredClone(grounded)
+        sc.objects = sc.objects.filter((o) => o.id === 'sobj_ground' || o.kind === 'camera')
+        sc.environment.sky = { kind: 'solid', color: '#101014' }
+        sc.objects.push(
+          {
+            id: 'sobj_q4closept000000000000',
+            kind: 'light',
+            name: 'close_pt_05mm',
+            parent_id: null,
+            order: 20,
+            transform: { position: [0, 0.0005, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            light: { type: 'point', color: '#ffffff', intensity: 10, cast_shadow: true, radius_m: 0 },
+          },
+          {
+            id: 'sobj_q4backwl0000000000000',
+            kind: 'primitive',
+            name: 'back_wall',
+            parent_id: null,
+            order: 21,
+            transform: { position: [0, 1.5, -2.5], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 6, height: 3, depth: 0.2 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#cccccc', roughness: 0.9 } } },
+          },
+        )
+        const res = await runMaskEval(sc, {
+          frames: 4,
+          cameraOverride: (cam) => {
+            cam.position.set(0, -0.05, 0.08)
+            cam.lookAt(0, 0, 0)
+            cam.near = 0.005
+            cam.fov = 40
+          },
+        })
+        const cx = Math.floor(res.width * 0.5), cy = Math.floor(res.height * 0.5)
+        let sum = 0, cnt = 0
+        for (let dy = -3; dy <= 3; dy++)
+          for (let dx = -3; dx <= 3; dx++) {
+            sum += res.avg[((cy + dy) * res.width + (cx + dx)) * 4]
+            cnt++
+          }
+        out.closePointLight = { centerVis: Number((sum / cnt).toFixed(4)) }
+      }
+
+      // 6) alpha_mode=clip cutout plate + solid occluder behind half of it
+      {
+        const sc = structuredClone(grounded)
+        sc.objects = sc.objects.filter((o) => o.id === 'sobj_ground' || o.kind === 'camera')
+        sc.environment.sky = { kind: 'solid', color: '#101014' }
+        sc.objects.push(
+          {
+            id: 'sobj_q4clplgt0000000000000',
+            kind: 'light',
+            name: 'clip_spot',
+            parent_id: null,
+            order: 20,
+            transform: { position: [0, 5.0, 0], rotation: downR, scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            light: { type: 'spot', color: '#ffffff', intensity: 60, cast_shadow: true, angle: 1.25, penumbra: 0, radius_m: 0 },
+          },
+          {
+            id: 'sobj_q4clppl00000000000000',
+            kind: 'primitive',
+            name: 'clip_plate',
+            parent_id: null,
+            order: 21,
+            transform: { position: [0, 1.4, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 2.2, height: 0.04, depth: 2.2 } },
+            material_slots: { main: clipMatSlot },
+          },
+          // Solid block ABOVE the right half of clip_plate (x in [0.10, 0.85], projects onto floor x in [0.18, 1.52])
+          {
+            id: 'sobj_q4clpsol0000000000000',
+            kind: 'primitive',
+            name: 'solid_behind_clip',
+            parent_id: null,
+            order: 22,
+            transform: { position: [0.45, 2.2, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+            visible: true,
+            locked: false,
+            primitive: { builtin: 'box@1', params: { width: 0.85, height: 0.25, depth: 1.6 } },
+            material_slots: { main: { preset: 'principled@1', params: { color: '#444444', roughness: 0.9 } } },
+          },
+        )
+        const res = await runMaskEval(sc, {
+          frames: 4,
+          cameraOverride: (cam) => {
+            cam.position.set(0, -1.8, 0.85)
+            cam.lookAt(0, 0, 0)
+            cam.fov = 48
+          },
+        })
+        let openHalfLit = 0, openHalfDark = 0, backedHalfLit = 0, backedHalfDark = 0
+        for (let y = Math.floor(res.height * 0.42); y < Math.floor(res.height * 0.68); y++) {
+          for (let x = Math.floor(res.width * 0.22); x < Math.floor(res.width * 0.44); x++) {
+            if (res.avg[(y * res.width + x) * 4] > 0.8) openHalfLit++
+            else if (res.avg[(y * res.width + x) * 4] < 0.2) openHalfDark++
+          }
+          for (let x = Math.floor(res.width * 0.58); x < Math.floor(res.width * 0.78); x++) {
+            if (res.avg[(y * res.width + x) * 4] > 0.8) backedHalfLit++
+            else if (res.avg[(y * res.width + x) * 4] < 0.2) backedHalfDark++
+          }
+        }
+        out.clipCutout = { openHalfLit, openHalfDark, backedHalfLit, backedHalfDark }
+      }
+
+      // 7) Tier-2 proxy (lift=3mm) vs Tier-1 full on hard-surface-closeup & curved stress meshes (blob-00 + knot-15)
+      {
+        const cmp = (origBuf, proxyBuf, w, h, chCount) => {
+          let absSum = 0, falseDark = 0, falseLit = 0
+          const chAbs = new Array(chCount).fill(0)
+          const chMeanO = new Array(chCount).fill(0)
+          const chMeanP = new Array(chCount).fill(0)
+          const total = w * h * chCount
+          for (let i = 0; i < w * h; i++) {
+            for (let c = 0; c < chCount; c++) {
+              const ov = origBuf[i * 4 + c], pv = proxyBuf[i * 4 + c]
+              const e = Math.abs(pv - ov)
+              absSum += e
+              chAbs[c] += e
+              chMeanO[c] += ov
+              chMeanP[c] += pv
+              if (ov > 0.8 && pv < 0.2) falseDark++
+              if (ov < 0.2 && pv > 0.8) falseLit++
+            }
+          }
+          return {
+            maeVsOrig: Number((absSum / total).toFixed(5)),
+            falseSelfShadowPct: Number(((falseDark / total) * 100).toFixed(4)),
+            falseLightLeakPct: Number(((falseLit / total) * 100).toFixed(4)),
+            perChMae: chAbs.map((s) => Number((s / (w * h)).toFixed(5))),
+            perChMeanO: chMeanO.map((s) => Number((s / (w * h)).toFixed(4))),
+            perChMeanP: chMeanP.map((s) => Number((s / (w * h)).toFixed(4))),
+          }
+        }
+
+        const rHsc = await runMaskEval(structuredClone(hsc), { width: 640, height: 427, frames: 64, tierOverride: 'both' })
+        const hscMetrics = cmp(rHsc.avg, rHsc.proxyAvg, rHsc.width, rHsc.height, Math.min(rHsc.casters, 4))
+        hscMetrics.reflect3mmVs1mm = cmp(rHsc.avg, rHsc.reflect3mm, rHsc.width, rHsc.height, Math.min(rHsc.casters, 4)).maeVsOrig
+        hscMetrics.proxy1mmVsOrig1mm = cmp(rHsc.avg, rHsc.proxy1mm, rHsc.width, rHsc.height, Math.min(rHsc.casters, 4)).maeVsOrig
+        const hscRois = {
+          grazing_stripes: [0.5173, 0.47, 0.7469, 0.6659],
+          drum_grazing: [0.1641, 0.1069, 0.3912, 0.581],
+          small_gap_contact: [0.4446, 0.8194, 0.6636, 0.8438],
+          thin_slab_grazing: [0.7799, 0.2956, 0.919, 0.6221],
+          far_receiver: [0.4206, 0.109, 0.5542, 0.453],
+        }
+        hscMetrics.roiBreakdown = {}
+        for (const [rName, roi] of Object.entries(hscRois)) {
+          let sO = 0, sP = 0, sAbs = 0, n = 0
+          for (let y = Math.floor(roi[1] * rHsc.height); y < Math.ceil(roi[3] * rHsc.height); y++)
+            for (let x = Math.floor(roi[0] * rHsc.width); x < Math.ceil(roi[2] * rHsc.width); x++)
+              for (let c = 0; c < Math.min(rHsc.casters, 4); c++) {
+                const ov = rHsc.avg[(y * rHsc.width + x) * 4 + c]
+                const pv = rHsc.proxyAvg[(y * rHsc.width + x) * 4 + c]
+                sO += ov; sP += pv; sAbs += Math.abs(pv - ov); n++
+              }
+          hscMetrics.roiBreakdown[rName] = { orig: Number((sO / n).toFixed(4)), proxy: Number((sP / n).toFixed(4)), mae: Number((sAbs / n).toFixed(5)) }
+        }
+        // Also find pixels where |reflect3mm - orig| > 0.2 to see what geometry differs
+        let bigDiffCount = 0, sumX = 0, sumY = 0
+        const samples = []
+        for (let y = 0; y < rHsc.height; y++)
+          for (let x = 0; x < rHsc.width; x++) {
+            const ov = rHsc.avg[(y * rHsc.width + x) * 4]
+            const rv = rHsc.reflect3mm[(y * rHsc.width + x) * 4]
+            if (Math.abs(rv - ov) > 0.2) {
+              bigDiffCount++; sumX += x / rHsc.width; sumY += y / rHsc.height
+              if (samples.length < 12 && bigDiffCount % 100 === 1) samples.push([x, y, Number(ov.toFixed(3)), Number(rv.toFixed(3))])
+            }
+          }
+        hscMetrics.bigDiffCh0 = { count: bigDiffCount, pct: Number(((bigDiffCount / (rHsc.width * rHsc.height)) * 100).toFixed(3)), meanXY: bigDiffCount ? [Number((sumX / bigDiffCount).toFixed(3)), Number((sumY / bigDiffCount).toFixed(3))] : null, samples }
+
+        const scStress = structuredClone(cornell)
+        scStress.objects = scStress.objects.filter((o) => o.id === 'sobj_ground' || o.kind === 'camera')
+        scStress.environment.sky = { kind: 'procedural', sun_elevation_deg: 35, sun_azimuth_deg: 120, turbidity: 3 }
+        const rStress = await runMaskEval(scStress, {
+          width: 640,
+          height: 427,
+          frames: 16,
+          tierOverride: 'both',
+          cameraOverride: (cam) => {
+            cam.position.set(0, -2.5, 1.0)
+            cam.lookAt(0, 0, 0.7)
+            cam.fov = 40
+          },
+          customSetup: (threeScene) => {
+            const gen = generateStress(stressSpec, { only: ['blob-00', 'knot-15'] })
+            const mat = makeMaterial(catalogMaterial('principled@1', { color: '#d8d4cc', roughness: 0.6, metalness: 0 }), false)
+            const meshes = []
+            gen.geometries.forEach((g, idx) => {
+              const bg = new THREE.BufferGeometry()
+              bg.setAttribute('position', new THREE.BufferAttribute(g.positions, 3))
+              bg.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3))
+              bg.setIndex(new THREE.BufferAttribute(g.indices, 1))
+              bg.userData.traceKey = `q4_stress_${g.id}`
+              const m = new THREE.Mesh(bg, mat)
+              m.userData.objectID = `sobj_q4_stress_${idx}`
+              m.position.set(idx === 0 ? -0.65 : 0.65, 0, 0.35)
+              m.scale.setScalar(1.4)
+              m.castShadow = true
+              m.receiveShadow = true
+              threeScene.add(m)
+              meshes.push(m)
+            })
+            return () => {
+              for (const m of meshes) { threeScene.remove(m); m.geometry.dispose() }
+              mat.dispose()
+            }
+          },
+        })
+        const stressMetrics = cmp(rStress.avg, rStress.proxyAvg, rStress.width, rStress.height, 1)
+        out.tier2Proxy3mm = { hardSurfaceCloseup: hscMetrics, curvedStressMeshes: stressMetrics }
+      }
+
+      return out
+    }, [groundedBase, hscBase, cornellBase, spot0Rot, downRot, clipSlot])
+
+    assert.equal(edgeRes.size0Binary.binaryExact, true, `size=0 exact binary: midCount=${edgeRes.size0Binary.mid}`)
+    assert.ok(edgeRes.size0Binary.zero > 500 && edgeRes.size0Binary.one > 500, `size=0 has both shadow & lit regions: ${JSON.stringify(edgeRes.size0Binary)}`)
+    assert.ok(edgeRes.csmFar85m.shadowed > 1000, `85m CSM bypass casts real shadow: shadowed=${edgeRes.csmFar85m.shadowed}`)
+    assert.equal(edgeRes.smoothTerminator.stripeOsc, 0, `64-seg cylinder terminator has 0 facet stripes (got ${edgeRes.smoothTerminator.stripeOsc})`)
+    assert.ok(edgeRes.smoothTerminator.concaveDark > 200, `concave bevel casts self-shadow (dark=${edgeRes.smoothTerminator.concaveDark})`)
+    assert.ok(edgeRes.elevatedPlane.underPlaneOnlyVis > 0.95, `elevated plane@1 does not block light (vis=${edgeRes.elevatedPlane.underPlaneOnlyVis})`)
+    assert.ok(edgeRes.elevatedPlane.underSolidBehindVis < 0.08, `solid box behind plane@1 still casts shadow (vis=${edgeRes.elevatedPlane.underSolidBehindVis})`)
+    assert.ok(edgeRes.closePointLight.centerVis > 0.99, `d<=1mm close point light stays lit (vis=${edgeRes.closePointLight.centerVis})`)
+    assert.ok(edgeRes.clipCutout.openHalfLit > 200 && edgeRes.clipCutout.openHalfDark > 200, `clip cutout transmits & blocks light: ${JSON.stringify(edgeRes.clipCutout)}`)
+    assert.ok(edgeRes.clipCutout.backedHalfDark > 500 && edgeRes.clipCutout.backedHalfLit < 50, `solid behind clip blocks cutout holes: ${JSON.stringify(edgeRes.clipCutout)}`)
+    assert.ok(edgeRes.tier2Proxy3mm.hardSurfaceCloseup.falseSelfShadowPct <= 0.1, `Tier-2 proxy HSC falseSelfShadow <= 0.10% (got ${edgeRes.tier2Proxy3mm.hardSurfaceCloseup.falseSelfShadowPct}%)`)
+    assert.ok(edgeRes.tier2Proxy3mm.hardSurfaceCloseup.proxy1mmVsOrig1mm <= 0.005, `Tier-2 proxy HSC geometry MAE <= 0.005 (got ${edgeRes.tier2Proxy3mm.hardSurfaceCloseup.proxy1mmVsOrig1mm})`)
+    assert.ok(edgeRes.tier2Proxy3mm.hardSurfaceCloseup.maeVsOrig <= 0.012, `Tier-2 proxy HSC 3mm lift MAE <= 0.012 (got ${edgeRes.tier2Proxy3mm.hardSurfaceCloseup.maeVsOrig})`)
+    assert.ok(edgeRes.tier2Proxy3mm.curvedStressMeshes.falseSelfShadowPct <= 0.1, `Tier-2 proxy curved stress falseSelfShadow <= 0.10% (got ${edgeRes.tier2Proxy3mm.curvedStressMeshes.falseSelfShadowPct}%)`)
+    assert.ok(edgeRes.tier2Proxy3mm.curvedStressMeshes.maeVsOrig <= 0.005, `Tier-2 proxy curved stress MAE <= 0.005 (got ${edgeRes.tier2Proxy3mm.curvedStressMeshes.maeVsOrig})`)
+    report.edgeSemantics = edgeRes
+
+    // Also save side-by-side renders for 64-seg cylinder + 85m CSM bypass + size=0 hard edge for owner visual sign-off!
+    if (outDir) {
+      const lookQuat = (from, to) => {
+        const m = new Matrix4().lookAt(new Vector3(...from), new Vector3(...to), new Vector3(0, 1, 0))
+        const q = new Quaternion().setFromRotationMatrix(m)
+        return [q.x, q.y, q.z, q.w]
+      }
+      const visualScenes = [
+        {
+          name: 'terminator-cylinder',
+          scene: (() => {
+            const sc = structuredClone(groundedBase)
+            sc.objects = sc.objects.filter((o) => o.id === 'sobj_ground')
+            sc.environment.sky = { kind: 'solid', color: '#1a2230' }
+            sc.environment.ambient = { color: '#ffffff', intensity: 0.08 }
+            sc.objects.push(
+              {
+                id: gid('q4vsun'),
+                kind: 'light',
+                name: 'front_side_sun',
+                parent_id: null,
+                order: 5,
+                transform: { position: [-3.2, 2.2, 2.4], rotation: lookQuat([-3.2, 2.2, 2.4], [0, 0.85, 0]), scale: [1, 1, 1] },
+                visible: true,
+                locked: false,
+                light: { type: 'directional', cast_shadow: true, color: '#fff6ea', intensity: 4.5, angle_deg: 2.5 },
+              },
+              {
+                id: gid('q4vcyl'),
+                kind: 'primitive',
+                name: 'smooth_cyl_64',
+                parent_id: null,
+                order: 10,
+                transform: { position: [-0.85, 1.0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+                visible: true,
+                locked: false,
+                primitive: { builtin: 'cylinder@1', params: { radius: 0.65, height: 2.0, segments: 64 } },
+                material_slots: { main: { preset: 'principled@1', params: { color: '#d8d6d0', roughness: 0.75, metalness: 0 } } },
+              },
+              {
+                id: gid('q4vbev1'),
+                kind: 'primitive',
+                name: 'concave_back',
+                parent_id: null,
+                order: 11,
+                transform: { position: [0.9, 0.9, -0.35], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+                visible: true,
+                locked: false,
+                primitive: { builtin: 'box@1', params: { width: 1.4, height: 1.8, depth: 0.14 } },
+                material_slots: { main: { preset: 'principled@1', params: { color: '#d8d6d0', roughness: 0.8, metalness: 0 } } },
+              },
+              {
+                id: gid('q4vbev2'),
+                kind: 'primitive',
+                name: 'concave_side',
+                parent_id: null,
+                order: 12,
+                transform: { position: [0.27, 0.9, 0.28], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+                visible: true,
+                locked: false,
+                primitive: { builtin: 'box@1', params: { width: 0.14, height: 1.8, depth: 1.4 } },
+                material_slots: { main: { preset: 'principled@1', params: { color: '#d8d6d0', roughness: 0.8, metalness: 0 } } },
+              },
+              cameraAt('shot', [0, 1.35, 3.6], [0, 0.85, 0], 90),
+            )
+            return sc
+          })(),
+        },
+        {
+          name: 'size0-crisp',
+          scene: (() => {
+            const sc = structuredClone(groundedBase)
+            sc.environment.sky = { kind: 'solid', color: '#141820' }
+            sc.environment.ambient = { color: '#ffffff', intensity: 0.03 }
+            sc.render.exposure_ev = -0.4
+            sc.objects = sc.objects.filter((o) => o.kind !== 'light')
+            sc.objects.push({
+              id: gid('q4vpt0'),
+              kind: 'light',
+              name: 'q4vpt0',
+              order: 300,
+              visible: true,
+              locked: false,
+              transform: { position: [1.55, 2.35, 1.35], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+              light: { type: 'point', cast_shadow: true, color: '#fff8ee', intensity: 22, distance: 0, decay: 2, radius_m: 0 },
+            })
+            return sc
+          })(),
+        },
+      ]
+      for (const vs of visualScenes) {
+        const pair = await page.evaluate(async (sc) => {
+          const { openShooter } = await import('/src/creative-scene/host/render.ts')
+          const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+          const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+          const shootWith = async (off) => {
+            gpuTestHooks.tracedShadowsOff = off
+            const shooter = await openShooter(sc, {}, 'lit')
+            try {
+              const cam = sc.objects.find((o) => o.kind === 'camera')
+              const blob = await shooter.shoot(cameraFraming(sc, cam.id, 1024), { kind: 'lit', type: 'image/png', use: 'export' })
+              const bytes = new Uint8Array(await blob.arrayBuffer())
+              let bin = ''
+              for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+              return btoa(bin)
+            } finally {
+              shooter.close()
+              gpuTestHooks.tracedShadowsOff = false
+            }
+          }
+          return { base: await shootWith(true), q4: await shootWith(false) }
+        }, vs.scene)
+        const baseBuf = Buffer.from(pair.base, 'base64')
+        const q4Buf = Buffer.from(pair.q4, 'base64')
+        await writeFile(`${outDir}/compare-${vs.name}.png`, await q4SideBySideLabeled(page, baseBuf, q4Buf, `${vs.name}: Baseline`, `${vs.name}: Q4 Traced Shadows`))
+      }
+    }
+
+    assert.deepEqual(errors, [], `q4-quality-accuracy errors: ${errors.join('\n')}`)
+    console.log(`  q4-quality-accuracy PASS: size0Binary=${edgeRes.size0Binary.binaryExact}, far85m=${edgeRes.csmFar85m.shadowed}px, cylStripes=${edgeRes.smoothTerminator.stripeOsc}, planeOnly=${edgeRes.elevatedPlane.underPlaneOnlyVis}/behind=${edgeRes.elevatedPlane.underSolidBehindVis}, closePt=${edgeRes.closePointLight.centerVis}, proxyHSC=(self=${edgeRes.tier2Proxy3mm.hardSurfaceCloseup.falseSelfShadowPct}%,mae=${edgeRes.tier2Proxy3mm.hardSurfaceCloseup.maeVsOrig}), proxyStress=(self=${edgeRes.tier2Proxy3mm.curvedStressMeshes.falseSelfShadowPct}%,mae=${edgeRes.tier2Proxy3mm.curvedStressMeshes.maeVsOrig})`)
+    if (outDir) await writeFile(`${outDir}/q4-quality-accuracy.json`, `${JSON.stringify(report, null, 2)}\n`)
+    await ctx.close()
+  } finally {
+    await gpu.close()
+  }
+})
+
+// 3. SCENE_E2E_Q4_COMPAT=1: AC-Q4-4 cold-start opaque + W5 volume (cast_shadow off/on, colored + god-ray),
+//    transparent background PNG (glass + DOF + empty sky), hidden-tab double-export determinism,
+//    forced WebGL2, real J6 traced_shadow_mask isolation + RenderPanel notice, shared TraceBase fail, and 64f/16f noise.
+if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 W5 volumes, transparent BG, hidden-tab, WebGL2, J6 isolation & noise', async () => {
+  const outDir = process.env.SCENE_E2E_Q4_OUT || null
+  if (outDir) await mkdir(outDir, { recursive: true })
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const report = { machine: machineInfo(), chromium: gpu.version() }
+  try {
+    const { page, errors } = await shooterPage(gpu)
+
+    const compatParts = new Set((process.env.SCENE_E2E_Q4_COMPAT_PARTS ?? 'w5,transparent,webgl2,noise,j6,hidden').split(',').map((s) => s.trim()).filter(Boolean))
+    let beamOn = 0, barOn = 0, floorOffL = 0, floorOnL = 0
+    let j6Shooter = { shadowFallback: false, worldStillReady: false }
+    const noiseRes = {}
+
+    if (compatParts.has('w5')) {
+    // (a) Cold-start opaque-only + W5 volume (toggle volume.cast_shadow off vs on):
+    //     verify BOTH colored attenuation on opaque surfaces AND god-ray geometric shadow band inside volume air!
+    const volSpec = (cast_shadow) => ({
+      shape: 'box',
+      scatter_density: 0.14,
+      scatter_color: '#e8dcc8',
+      absorption_density: 0.45,
+      absorption_color: '#2890ff',
+      anisotropy: 0.65,
+      cast_shadow,
+      edge_falloff: 0.08,
+    })
+    const volOffScene = windowRoom(volSpec(false))
+    realtimeGI(volOffScene)
+    const volOnScene = windowRoom(volSpec(true))
+    realtimeGI(volOnScene)
+    // Points: [0] inside sun beam in air, [1] inside window bar's shadow band in air, [2] sunlit opaque floor spot
+    const volPts = [[1.8, 0.84, 0.55], [1.8, 0.84, 0], [1.4, 0.02, 0.55]]
+    const picOff = await page.evaluate(([s, p]) => window.__picture(s, 'lit', 768, p), [volOffScene, volPts])
+    const picOn = await page.evaluate(([s, p]) => window.__picture(s, 'lit', 768, p), [volOnScene, volPts])
+    const rgbPatch = (pic, [x, y]) => {
+      const data = Buffer.from(pic.rgba, 'base64')
+      let r = 0, g = 0, b = 0, n = 0
+      for (let dy = -4; dy <= 4; dy++)
+        for (let dx = -4; dx <= 4; dx++) {
+          const px = Math.min(Math.max(Math.round(x) + dx, 0), pic.width - 1)
+          const py = Math.min(Math.max(Math.round(y) + dy, 0), pic.height - 1)
+          const k = (py * pic.width + px) * 4
+          r += data[k]; g += data[k + 1]; b += data[k + 2]; n++
+        }
+      return [r / n, g / n, b / n]
+    }
+    const beamOff = lumaAt(picOff, picOff.at[0]), barOff = lumaAt(picOff, picOff.at[1])
+    const floorOffRGB = rgbPatch(picOff, picOff.at[2]), floorOnRGB = rgbPatch(picOn, picOn.at[2])
+    const floorOffL0 = 0.2126 * floorOffRGB[0] + 0.7152 * floorOffRGB[1] + 0.0722 * floorOffRGB[2]
+    const floorOnL0 = 0.2126 * floorOnRGB[0] + 0.7152 * floorOnRGB[1] + 0.0722 * floorOnRGB[2]
+    beamOn = lumaAt(picOn, picOn.at[0]); barOn = lumaAt(picOn, picOn.at[1])
+    floorOffL = floorOffL0; floorOnL = floorOnL0
+    const floorOffBR = floorOffRGB[2] / Math.max(floorOffRGB[0], 1)
+    const floorOnBR = floorOnRGB[2] / Math.max(floorOnRGB[0], 1)
+    assert.ok(beamOn > barOn + 3, `W5 god-ray geometric shadow inside volume air preserved (beam=${beamOn.toFixed(1)}, bar=${barOn.toFixed(1)})`)
+    assert.ok(floorOffL > floorOnL + 8, `W5 volume.cast_shadow attenuates opaque floor (off=${floorOffL.toFixed(1)}, on=${floorOnL.toFixed(1)})`)
+    assert.ok(floorOnBR > floorOffBR * 1.15, `W5 volume.cast_shadow preserves RGB colored transmittance on opaque floor (B/R off=${floorOffBR.toFixed(2)} -> on=${floorOnBR.toFixed(2)})`)
+    report.w5Volumes = {
+      castOff: { beamLuma: Number(beamOff.toFixed(2)), barLuma: Number(barOff.toFixed(2)), floorRGB: floorOffRGB.map((v) => Number(v.toFixed(1))), floorLuma: Number(floorOffL.toFixed(2)) },
+      castOn: { beamLuma: Number(beamOn.toFixed(2)), barLuma: Number(barOn.toFixed(2)), floorRGB: floorOnRGB.map((v) => Number(v.toFixed(1))), floorLuma: Number(floorOnL.toFixed(2)) },
+    }
+    if (outDir) {
+      const pOffBuf = await encodePicture(page, picOff)
+      const pOnBuf = await encodePicture(page, picOn)
+      await writeFile(`${outDir}/compare-w5-volumes.png`, await q4SideBySideLabeled(page, pOffBuf, pOnBuf, 'W5 Volume cast_shadow=false', 'W5 Volume cast_shadow=true (Bidirectional)'))
+    }
+    }
+
+    if (compatParts.has('transparent')) {
+    // (b) Transparent background export (glass + DOF + empty sky): empty sky exact 0, nonFinite=0, badPremul=0.
+    const physNoon = JSON.parse(readFileSync(new URL('fixtures/scene-reference/physical-noon.json', import.meta.url), 'utf8'))
+    const transScene = {
+      environment: { sky: structuredClone(physNoon.environment.sky), ambient: structuredClone(physNoon.environment.ambient), fog: null },
+      render: { mode: 'lit', exposure_ev: 0, engine: 'realtime_gi', resolution: '1k', exposure_mode: 'manual', exposure_ev100: 15, exposure_compensation: 0, transparent_background: true },
+      timeline: { fps: 24, markers: [] },
+      objects: [
+        { id: 'sobj_ground', kind: 'primitive', name: '地', parent_id: null, order: 0, transform: identity(), visible: true, locked: true, primitive: { builtin: 'ground@1', params: { size: 10 } } },
+        { id: gid('q4tbox'), kind: 'primitive', name: '柱', parent_id: null, order: 1, transform: { position: [-0.8, 0.45, 0], rotation: [0, 0, 0, 1], scale: [0.85, 2.0, 0.85] }, visible: true, locked: false, primitive: { builtin: 'box@1' }, material_slots: { main: { preset: 'principled@1', params: { color: '#c8c4bc', roughness: 0.8 } } } },
+        { id: gid('q4tglass'), kind: 'primitive', name: '玻璃', parent_id: null, order: 2, transform: { position: [1.1, 0.45, 0.2], rotation: [0, 0, 0, 1], scale: [0.85, 1.8, 0.22] }, visible: true, locked: false, primitive: { builtin: 'box@1' }, material_slots: { main: { preset: 'principled@1', params: { color: '#ffffff', transmission: 1, roughness: 0.08, ior: 1.5, thickness: 0.25 } } } },
+        { id: 'sobj_cam', kind: 'camera', name: 'shot', parent_id: null, order: 6, transform: { position: [0, 1.45, 6.2], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false, camera: { focal_mm: 40, sensor_mm: [36, 24], aspect: '3:2', near: 0.1, far: 200, label: '', depth_of_field: true, f_stop: 1.8, focus: 5.5, focus_object_id: '', exposure_mode: 'manual', iso: 100, shutter_s: 1 / 125, exposure_compensation: 0 } },
+      ],
+    }
+    const transRes = await page.evaluate(async (sc) => {
+      const { openShooter } = await import('/src/creative-scene/host/render.ts')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const shooter = await openShooter(sc, {}, 'lit')
+      try {
+        const cam = sc.objects.find((o) => o.kind === 'camera')
+        const blob = await shooter.shoot(cameraFraming(sc, cam.id, 1024), { kind: 'lit', type: 'image/png', use: 'export', transparent: true })
+        const bm = await createImageBitmap(blob)
+        const c = new OffscreenCanvas(bm.width, bm.height)
+        const g = c.getContext('2d')
+        g.drawImage(bm, 0, 0)
+        const d = g.getImageData(0, 0, bm.width, bm.height).data
+        bm.close()
+        let skyMaxA = 0, skyMaxRGB = 0, badPremul = 0, nonFinite = 0, opaquePixels = 0
+        for (const [x0, x1] of [[0.02, 0.16], [0.84, 0.98]]) {
+          for (let y = Math.floor(c.height * 0.02); y < Math.floor(c.height * 0.14); y++) {
+            for (let x = Math.floor(c.width * x0); x < Math.floor(c.width * x1); x++) {
+              const k = (y * c.width + x) * 4
+              skyMaxRGB = Math.max(skyMaxRGB, d[k], d[k + 1], d[k + 2])
+              skyMaxA = Math.max(skyMaxA, d[k + 3])
+            }
+          }
+        }
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i], gr = d[i + 1], b = d[i + 2], a = d[i + 3]
+          if (!Number.isFinite(r) || !Number.isFinite(gr) || !Number.isFinite(b) || !Number.isFinite(a)) nonFinite++
+          if (a === 0 && (r > 0 || gr > 0 || b > 0)) badPremul++
+          if (a >= 250) opaquePixels++
+        }
+        return { width: c.width, height: c.height, skyMaxA, skyMaxRGB, badPremul, nonFinite, opaquePixels, shadowFallback: shooter.shadowFallback }
+      } finally {
+        shooter.close()
+      }
+    }, transScene)
+    assert.equal(transRes.skyMaxA, 0, `transparent empty sky alpha === 0 (got ${transRes.skyMaxA})`)
+    assert.equal(transRes.skyMaxRGB, 0, `transparent empty sky RGB === 0 (got ${transRes.skyMaxRGB})`)
+    assert.equal(transRes.nonFinite, 0, `transparent nonFinite === 0 (got ${transRes.nonFinite})`)
+    assert.equal(transRes.badPremul, 0, `transparent badPremul === 0 (got ${transRes.badPremul})`)
+    assert.ok(transRes.opaquePixels > 10000, `transparent export drew foreground objects (${transRes.opaquePixels}px)`)
+    report.transparentBG = transRes
+    }
+
+    if (compatParts.has('webgl2')) {
+    // (c) Forced WebGL2 regression check (offscreen exports)
+    const glExports = {}
+    for (const sName of ['hard-surface-closeup', 'grounded-objects']) {
+      const sc = shooterScene(sName, realtimeGI)
+      const b64 = await page.evaluate((s) => window.__png(s, 'lit', 768, 'view', true), sc)
+      glExports[sName] = await lumaStats(page, Buffer.from(b64, 'base64'))
+      assert.ok(glExports[sName].mean > 25, `WebGL2 ${sName} rendered cleanly: mean=${glExports[sName].mean}`)
+    }
+    report.forcedWebGL2 = glExports
+    }
+
+    if (compatParts.has('noise')) {
+    // (d) 64-frame export & 16-frame render_view flat-matte residual noise (<= 5% / <= 8%)
+    for (const [sName, box] of [['cornell', [0.35, 0.78, 0.65, 0.92]], ['grounded-objects', [0.06, 0.72, 0.24, 0.90]]]) {
+      const sc = shooterScene(sName, realtimeGI)
+      const n64 = await page.evaluate(async ([s, b]) => {
+        const { openShooter } = await import('/src/creative-scene/host/render.ts')
+        const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+        const measure = async (use) => {
+          const shooter = await openShooter(s, {}, 'lit')
+          try {
+            const cam = s.objects.find((o) => o.kind === 'camera')
+            const blob = await shooter.shoot(cameraFraming(s, cam.id, use === 'export' ? 1024 : 768), { kind: 'lit', type: 'image/png', use })
+            const bm = await createImageBitmap(blob)
+            const c = new OffscreenCanvas(bm.width, bm.height)
+            const g = c.getContext('2d')
+            g.drawImage(bm, 0, 0)
+            bm.close()
+            const [x0, y0, x1, y1] = [b[0] * c.width, b[1] * c.height, b[2] * c.width, b[3] * c.height].map(Math.round)
+            const w = x1 - x0, h = y1 - y0
+            const rgba = g.getImageData(x0, y0, w, h).data
+            const grey = new Float32Array(w * h)
+            for (let i = 0; i < w * h; i++) grey[i] = 0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]
+            const sigma = (6 * c.width) / 2048, r = Math.max(1, Math.ceil(3 * sigma))
+            const kernel = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sigma * sigma)))
+            const kSum = kernel.reduce((a, v) => a + v)
+            const tmp = new Float32Array(w * h)
+            for (let y = 0; y < h; y++)
+              for (let x = 0; x < w; x++) {
+                let s0 = 0
+                for (let k = -r; k <= r; k++) s0 += grey[y * w + Math.min(Math.max(x + k, 0), w - 1)] * kernel[k + r]
+                tmp[y * w + x] = s0 / kSum
+              }
+            let diffSum = 0, meanSum = 0
+            for (let y = 0; y < h; y++)
+              for (let x = 0; x < w; x++) {
+                let s0 = 0
+                for (let k = -r; k <= r; k++) s0 += tmp[Math.min(Math.max(y + k, 0), h - 1) * w + x] * kernel[k + r]
+                const blurV = s0 / kSum
+                diffSum += Math.abs(grey[y * w + x] - blurV)
+                meanSum += grey[y * w + x]
+              }
+            const mad = diffSum / (w * h)
+            const mean = meanSum / (w * h)
+            return { mad: Number(mad.toFixed(3)), mean: Number(mean.toFixed(2)), pct: Number(((mad / Math.max(mean, 1)) * 100).toFixed(3)) }
+          } finally {
+            shooter.close()
+          }
+        }
+        return { export64f: await measure('export'), view16f: await measure('view') }
+      }, [sc, box])
+      assert.ok(n64.export64f.pct <= 5, `${sName} 64f matte noise <= 5% (got ${n64.export64f.pct}%)`)
+      assert.ok(n64.view16f.pct <= 8, `${sName} 16f matte noise <= 8% (got ${n64.view16f.pct}%)`)
+      noiseRes[sName] = n64
+    }
+    report.residualNoise = noiseRes
+    }
+
+    // Assert ZERO console/GPU errors across W5 volumes, transparent BG, WebGL2, and 64f/16f noise BEFORE intentional J6 failure injection!
+    assert.deepEqual(errors, [], `q4-volumes-compat-j6 pre-J6 errors: ${errors.join('\n')}`)
+
+    if (compatParts.has('j6')) {
+    // (e) Real J6 GPU failure injection on offscreen shooter:
+    //     breakShadowMaskPipeline=true -> TraceBase stays 'ready' (probes+reflections intact!),
+    //     shooter succeeds with complete fallback image & shadowFallback===true!
+    const j6ErrStart = errors.length
+    j6Shooter = await page.evaluate(async (sc) => {
+      const { openShooter } = await import('/src/creative-scene/host/render.ts')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+      gpuTestHooks.breakShadowMaskPipeline = true
+      const shooter = await openShooter(sc, {}, 'lit')
+      try {
+        const cam = sc.objects.find((o) => o.kind === 'camera')
+        const blob = await shooter.shoot(cameraFraming(sc, cam.id, 640), { kind: 'lit', type: 'image/png', use: 'view' })
+        const bm = await createImageBitmap(blob)
+        const c = new OffscreenCanvas(bm.width, bm.height)
+        const g = c.getContext('2d')
+        g.drawImage(bm, 0, 0)
+        const d = g.getImageData(0, 0, bm.width, bm.height).data
+        bm.close()
+        let sum = 0
+        for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
+        return {
+          bytes: blob.size,
+          meanLuma: Number((sum / (d.length / 4)).toFixed(2)),
+          shadowFallback: shooter.shadowFallback,
+          worldStillReady: shooter.world,
+        }
+      } finally {
+        gpuTestHooks.breakShadowMaskPipeline = false
+        shooter.close()
+      }
+    }, shooterScene('cornell', realtimeGI))
+    assert.equal(j6Shooter.shadowFallback, true, 'J6 real GPU breakShadowMaskPipeline sets shooter.shadowFallback === true')
+    assert.equal(j6Shooter.worldStillReady, true, 'J6 isolated shadow mask failure MUST keep TraceBase ready (probes + reflections intact)')
+    assert.ok(j6Shooter.meanLuma > 35, `J6 fallback produced complete non-blank image (meanLuma=${j6Shooter.meanLuma})`)
+    const j6Errors = errors.slice(j6ErrStart)
+    const unexpectedJ6 = j6Errors.filter((e) => !/INVALID_WGSL_TOKEN|traced_shadow_mask|Invalid CommandBuffer|Invalid RenderPipeline/.test(e))
+    assert.deepEqual(unexpectedJ6, [], `J6 unexpected errors outside injected validation: ${unexpectedJ6.join('\n')}`)
+    report.j6ShooterIsolation = { ...j6Shooter, injectedValidationErrors: j6Errors.length }
+
+    // Also verify shared TraceBase error (`trace_original`) still triggers TraceBase.fail() while `traced_shadow_mask` does not.
+    const sharedFailCheck = await page.evaluate(async (sc) => {
+      const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+      const { traceBase } = await import('/src/creative-scene/render/trace/base.ts')
+      const { createRoot } = window.__R3F
+      const { createElement } = window.__React
+      const { ShotScene } = await import('/src/creative-scene/host/ShotScene.tsx')
+      const THREE = window.__THREE
+      const c = document.createElement('canvas')
+      c.width = 64; c.height = 64
+      const cam = new THREE.PerspectiveCamera()
+      let g = null
+      const r = createRoot(c)
+      try {
+        await r.configure({ gl: ({ canvas }) => createRenderer({ canvas, alpha: false, output: 'pipeline', role: 'offscreen' }).then((x) => ((g = x), x.renderer)), frameloop: 'never', camera: cam })
+        let st
+        await new Promise((res, rej) => { st = r.render(createElement(ShotScene, { scene: sc, models: {}, look: 'lit', onCommit: res, onError: rej })) })
+        const threeScene = st.getState().scene
+        const tb = traceBase(g, threeScene, { incremental: false })
+        await tb.ready(30_000)
+        // Simulate GPU error labelled traced_shadow_mask -> latches shadowMaskFailed() AND keeps TraceBase ready!
+        g.renderer.onError({ message: 'ShaderModule "fragment_traced_shadow_mask" validation failed' })
+        const shadowLatched = g.shadowMaskFailed()
+        const afterShadowErr = tb.state.state
+        // Simulate shared TraceBase error (`trace_original`) -> TraceBase MUST fail!
+        g.renderer.onError({ message: 'Storage buffer "trace_original" binding failed' })
+        const afterSharedErr = tb.state.state
+        return { shadowLatched, afterShadowErr, afterSharedErr }
+      } finally {
+        r.unmount()
+        g?.dispose()
+      }
+    }, shooterScene('cornell', realtimeGI))
+    assert.equal(sharedFailCheck.shadowLatched, true, 'traced_shadow_mask error latches gpu.shadowMaskFailed()')
+    assert.equal(sharedFailCheck.afterShadowErr, 'ready', 'traced_shadow_mask error keeps TraceBase ready')
+    assert.equal(sharedFailCheck.afterSharedErr, 'failed', 'shared trace_original error triggers TraceBase.fail()')
+    report.sharedTraceFailIsolation = sharedFailCheck
+
+    // (f) Real SceneEditor UI verification for J6: manual export with breakShadowMaskPipeline -> RenderPanel displays SHADOW_FALLBACK_NOTICE!
+    const uiCtx = await gpu.newContext({ viewport: { width: 1280, height: 820 }, deviceScaleFactor: 1 })
+    const uiServer = new SceneServer()
+    referenceScene(uiServer, 'cornell', (s) => { realtimeGI(s); s.render.resolution = '1k' })
+    const uiOpened = await open(uiServer, { context: uiCtx, query: '?export=1&gpu=breakShadowMaskPipeline' })
+    try {
+      await shading(uiOpened.page, '最终渲染')
+      await waitFor(async () => (await uiOpened.page.evaluate(() => window.__sceneGPU.compiling)) === 0, 'J6 UI viewport compiled', 60_000)
+      await uiOpened.page.getByRole('button', { name: '导出' }).first().click()
+      const dialog = uiOpened.page.getByRole('dialog', { name: '导出分镜' })
+      await dialog.waitFor()
+      await dialog.getByRole('button', { name: '导出' }).click()
+      await waitFor(() => uiServer.exports.length === 1, 'J6 UI manual export completed', 180_000)
+      await dialog.getByRole('button', { name: '留在编辑器' }).click()
+      await dialog.waitFor({ state: 'detached' })
+      // Open Render tab (渲染) and verify RenderPanel displays the non-technical fallback notice.
+      await uiOpened.page.getByRole('tab', { name: '渲染' }).click()
+      const noticeText = await uiOpened.page.locator('.cc-scene-render').innerText()
+      assert.ok(
+        noticeText.includes('本次出图已改用常规阴影，屏幕外反射与间接光照仍可用'),
+        `RenderPanel must show SHADOW_FALLBACK_NOTICE after J6 export fallback, got:\n${noticeText}`,
+      )
+      assert.doesNotMatch(noticeText, /WGSL|validation|INVALID_WGSL|traced_shadow_mask|pipeline/i, 'RenderPanel notice must not leak technical jargon')
+      report.j6RenderPanelNotice = { shown: true, exportedShots: uiServer.exports.length }
+    } finally {
+      await uiCtx.close()
+    }
+    }
+
+    if (compatParts.has('hidden')) {
+    // (g) Hidden-tab consecutive double export determinism on hard-surface-closeup & grounded-objects (CDP)
+    const chromePath = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+    const cdpPort = 9337
+    const profile = mkdtempSync(join(tmpdir(), 'scene-q4-hidden-'))
+    const chrome = spawn(chromePath, [`--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--window-position=-2400,-2400', '--window-size=1200,800', `${base}/.scene-hidden-qa.html`], { stdio: 'ignore' })
+    const devtools = `http://127.0.0.1:${cdpPort}`
+    try {
+      let target
+      for (let i = 0; i < 100 && !target; i++) {
+        await sleep(200)
+        target = await fetch(`${devtools}/json`).then((r) => r.json()).then((list) => list.find((t) => t.type === 'page' && t.url.includes('.scene-hidden-qa.html'))).catch(() => null)
+      }
+      assert.ok(target, 'Q4 hidden-tab fixture target')
+      const ws = new WebSocket(target.webSocketDebuggerUrl)
+      await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+      let cid = 0
+      const pending = new Map()
+      ws.onmessage = (m) => {
+        const msg = JSON.parse(m.data)
+        if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id) }
+      }
+      const evalCDP = (expression, timeoutMs = 300_000) => new Promise((resolve, reject) => {
+        const n = ++cid
+        const timer = setTimeout(() => { pending.delete(n); reject(new Error(`CDP timeout after ${timeoutMs} ms`)) }, timeoutMs)
+        pending.set(n, (msg) => {
+          clearTimeout(timer)
+          if (msg.error) reject(new Error(`CDP: ${msg.error.message}`))
+          else if (msg.result?.exceptionDetails) reject(new Error(msg.result.exceptionDetails.exception?.description ?? 'CDP evaluate failed'))
+          else resolve(msg.result?.result?.value)
+        })
+        ws.send(JSON.stringify({ id: n, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
+      })
+      await waitFor(async () => (await evalCDP('!!window.__ready')) === true, 'Q4 hidden fixture ready', 30_000)
+      await fetch(`${devtools}/json/new?about:blank`, { method: 'PUT' })
+      await waitFor(async () => (await evalCDP('document.visibilityState')) === 'hidden', 'Q4 hidden tab backgrounded', 10_000)
+
+      const hiddenResults = {}
+      for (const sName of ['cornell', 'grounded-objects']) {
+        const sc = shooterScene(sName, (s) => {
+          realtimeGI(s)
+          s.render.resolution = '1k'
+          if (sName === 'grounded-objects') s.objects.push(cameraAt('shot2', [-3.1, 2.0, 3.6], [0, 0.7, 0], 295))
+        })
+        const doc = { scene: sc, models: {}, revision: '1' }
+        const camIds = sc.objects.filter((o) => o.kind === 'camera').map((o) => o.id)
+        const plan = { cameraObjectIDs: camIds, passes: ['lit'] }
+        const first = await evalCDP(`window.__export(${JSON.stringify(doc)}, ${JSON.stringify(plan)}, ${JSON.stringify(`q4_${sName}_1`)})`, 300_000)
+        const second = await evalCDP(`window.__export(${JSON.stringify(doc)}, ${JSON.stringify(plan)}, ${JSON.stringify(`q4_${sName}_2`)})`, 300_000)
+        const diffs12 = await evalCDP(`window.__differ(${JSON.stringify(`q4_${sName}_1`)}, ${JSON.stringify(`q4_${sName}_2`)})`)
+        const vis = await evalCDP('document.visibilityState')
+        assert.equal(vis, 'hidden', `${sName}: tab stayed hidden`)
+        assert.equal(first.length, camIds.length, `${sName}: exported all ${camIds.length} cameras`)
+        for (let i = 0; i < diffs12.length; i++) {
+          assert.equal(diffs12[i].max, 0, `Q4 hidden-tab ${sName} cam[${i}]: maxChDiff must be 0 (got ${diffs12[i].max})`)
+          assert.equal(first[i].hash, second[i].hash, `Q4 hidden-tab ${sName} cam[${i}]: SHA-256 hash equal`)
+        }
+        hiddenResults[sName] = { visibility: vis, cameras: camIds.length, allHashEqual: first.every((f, i) => f.hash === second[i].hash), maxChDiff: Math.max(...diffs12.map((d) => d.max)) }
+      }
+      report.hiddenTabDeterminism = hiddenResults
+      ws.close()
+    } finally {
+      chrome.kill()
+      await sleep(500)
+      await rm(profile, { recursive: true, force: true })
+    }
+    }
+
+    console.log(`  q4-volumes-compat-j6 PASS: W5 beam/bar=${beamOn.toFixed(1)}/${barOn.toFixed(1)} floor=${floorOffL.toFixed(1)}->${floorOnL.toFixed(1)}, J6 fallback=${j6Shooter.shadowFallback}/worldReady=${j6Shooter.worldStillReady}, hiddenTab=${JSON.stringify(report.hiddenTabDeterminism ?? null)}, noise64=${noiseRes.cornell?.export64f?.pct ?? '-'}%/${noiseRes['grounded-objects']?.export64f?.pct ?? '-'}%`)
+    if (outDir) await writeFile(`${outDir}/q4-volumes-compat-j6.json`, `${JSON.stringify(report, null, 2)}\n`)
+  } finally {
+    await gpu.close()
+  }
+})
+
+// 4. SCENE_E2E_Q4_PERF=1: AC-Q4-5 M4 Pro serial Metal WebGPU timings:
+//    2K 64f reference <= 12s, 1K 16f render_view <= 3s, 20M-tri stress <= 35s, 2x warm viewport p50 <= 25ms.
+if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pro 2K 64f, 1K 16f, 20M-tri stress & 2x viewport warm p50', async () => {
+  const outDir = process.env.SCENE_E2E_Q4_OUT || null
+  if (outDir) await mkdir(outDir, { recursive: true })
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const report = { machine: machineInfo(), chromium: gpu.version() }
+  try {
+    const { page, errors } = await shooterPage(gpu)
+
+    const perfParts = new Set((process.env.SCENE_E2E_Q4_PERF_PARTS ?? 'viewport,ref,stress').split(',').map((s) => s.trim()).filter(Boolean))
+
+    // (a) 2× Retina interactive viewport warm orbit p50 FIRST (before heavy 20M-tri stress allocation):
+    //     <= 25 ms at Q3 800x533 CSS @ 2x spec + 1600x1000 @ 2x Q1/Q2 full-window parity.
+    if (perfParts.has('viewport')) {
+    const measureVp = async (sceneName, vw, vh) => {
+      const ctx = await gpu.newContext({ viewport: { width: vw, height: vh }, deviceScaleFactor: 2 })
+      await recordWGSL(ctx)
+      const server = new SceneServer()
+      referenceScene(server, sceneName, realtimeGI)
+      const opened = await open(server, { context: ctx })
+      try {
+        const t0 = performance.now()
+        await shading(opened.page, '最终渲染')
+        await waitFor(async () => (await opened.page.evaluate(() => window.__sceneGPU.compiling)) === 0, `q4 2x ${sceneName} compiled`, 60_000)
+        const compileMs = Math.round(performance.now() - t0)
+        const canvas = await opened.page.evaluate(() => {
+          const c = document.querySelector('.cc-scene-editor canvas')
+          return { width: c.width, height: c.height, clientWidth: c.clientWidth, clientHeight: c.clientHeight, dpr: window.devicePixelRatio }
+        })
+        const { x, y } = await viewportCenter(opened.page)
+        await opened.page.mouse.move(x, y)
+        const cold = frameStats(await orbitFrames(opened.page, 1000))
+        const warm = frameStats(await orbitFrames(opened.page, 3000))
+        const maxTex = mostFragmentTextures(await opened.page.evaluate(() => window.__wgsl ?? []))
+        assert.ok(maxTex > 0 && maxTex <= 16, `q4 2x ${sceneName}: maxTex=${maxTex}`)
+        assert.deepEqual(opened.errors, [], `q4 2x ${sceneName}: ${opened.errors.join('\n')}`)
+        return { window: `${vw}x${vh}@2x`, canvas, compileMs, cold, warm, maxTex }
+      } finally {
+        await ctx.close()
+      }
+    }
+    const vp2x = { q3Spec: {}, fullWindow1600: {} }
+    for (const sName of ['hard-surface-closeup', 'grounded-objects', 'cornell']) {
+      const m = await measureVp(sName, 1280, 760)
+      vp2x.q3Spec[sName] = m
+      console.log(`  q4-perf 2x viewport (Q3-spec ${m.canvas.clientWidth}x${m.canvas.clientHeight} CSS = ${m.canvas.width}x${m.canvas.height} px) ${sName}: warm p50=${m.warm.p50.toFixed(1)} ms, p95=${m.warm.p95.toFixed(1)} ms, maxTex=${m.maxTex}/16`)
+      assert.ok(m.warm.p50 <= 25, `2x viewport (Q3-spec) ${sName} warm p50 <= 25 ms (got ${m.warm.p50.toFixed(1)} ms)`)
+    }
+    for (const sName of ['grounded-objects', 'cornell', 'hard-surface-closeup']) {
+      const m = await measureVp(sName, 1600, 1000)
+      vp2x.fullWindow1600[sName] = m
+      console.log(`  q4-perf 2x viewport (1600x1000 ${m.canvas.clientWidth}x${m.canvas.clientHeight} CSS = ${m.canvas.width}x${m.canvas.height} px) ${sName}: warm p50=${m.warm.p50.toFixed(1)} ms, p95=${m.warm.p95.toFixed(1)} ms, maxTex=${m.maxTex}/16`)
+    }
+    assert.ok(vp2x.fullWindow1600['grounded-objects'].warm.p50 <= 35, `2x 1600x1000 grounded-objects warm p50 <= 35 ms`)
+    assert.ok(vp2x.fullWindow1600.cornell.warm.p50 <= 25, `2x 1600x1000 cornell warm p50 <= 25 ms`)
+    assert.ok(vp2x.fullWindow1600['hard-surface-closeup'].warm.p50 <= 49.2, `2x 1600x1000 hard-surface-closeup warm p50 <= Q1 baseline 49.2 ms`)
+    report.viewport2x = vp2x
+    }
+
+    // (b) 2K 64f reference exports (<= 12,000 ms) & 1K 16f render_view (<= 3,000 ms)
+    const refTimings = {}
+    if (perfParts.has('ref')) {
+    for (const sName of ['hard-surface-closeup', 'grounded-objects', 'area-studio']) {
+      const sc = shooterScene(sName, realtimeGI)
+      const t = await page.evaluate(async (scene) => {
+        const { openShooter } = await import('/src/creative-scene/host/render.ts')
+        const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+        const { imageTypeOf } = await import('/src/creative-scene/render/engines.ts')
+        const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+        const run = async (side, use, off = false) => {
+          gpuTestHooks.tracedShadowsOff = off
+          const enc = imageTypeOf('lit', side >= 2048 ? '2k' : '1k')
+          const shooter = await openShooter(scene, {}, 'lit')
+          try {
+            const cam = scene.objects.find((o) => o.kind === 'camera')
+            const framing = cameraFraming(scene, cam.id, side)
+            const marks = []
+            const t0 = performance.now()
+            const blob = await shooter.shoot(framing, {
+              kind: 'lit',
+              type: enc.type,
+              quality: enc.quality,
+              use,
+              onFrame: (done, total) => marks.push([done, total, Math.round(performance.now() - t0)]),
+            })
+            await shooter.confirm()
+            const ms = Math.round(performance.now() - t0)
+            const warmMs = Math.round(gpuTestHooks.lastWarm?.ms ?? 0)
+            const t1 = performance.now()
+            await shooter.shoot(framing, { kind: 'lit', type: enc.type, quality: enc.quality, use })
+            await shooter.confirm()
+            const warmShotMs = Math.round(performance.now() - t1)
+            return { ms, warmMs, warmShotMs, marks: marks.slice(-5), width: framing.width, height: framing.height, bytes: blob.size, type: blob.type, shadowFallback: shooter.shadowFallback }
+          } finally {
+            shooter.close()
+            gpuTestHooks.tracedShadowsOff = false
+          }
+        }
+        return {
+          export2k64f: await run(2048, 'export', false),
+          export2k64fBase: await run(2048, 'export', true),
+          view1k16f: await run(1024, 'view', false),
+          view1k16fBase: await run(1024, 'view', true),
+        }
+      }, sc)
+      console.log(`  q4-perf ${sName}: 2K 64f cold=${t.export2k64f.ms}ms/warm2=${t.export2k64f.warmShotMs}ms (warm=${t.export2k64f.warmMs}, base=${t.export2k64fBase.ms}ms) | 1K 16f cold=${t.view1k16f.ms}ms/warm2=${t.view1k16f.warmShotMs}ms (warm=${t.view1k16f.warmMs}, base=${t.view1k16fBase.ms}ms)`)
+      refTimings[sName] = t
+    }
+    report.referenceShots = refTimings
+    }
+
+    // (c) 20.11M-triangle / 2,000-instance stress scene (exact scripts/fixtures/scene-stress/generate.mjs)
+    //     through full production SceneRenderer + runExportCaptureLoop + JPEG capture at 2K (Q4 vs baseline).
+    if (perfParts.has('stress')) {
+    const stressBaseScene = shooterScene('cornell', realtimeGI)
+    const stressRes = await page.evaluate(async (baseSc) => {
+      const THREE = window.__THREE
+      const { createRoot } = window.__R3F
+      const { createElement } = window.__React
+      const { ShotScene } = await import('/src/creative-scene/host/ShotScene.tsx')
+      const { createRenderer, gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+      const { SceneRenderer, runExportCaptureLoop } = await import('/src/creative-scene/render/sceneRenderer.ts')
+      const { traceBase } = await import('/src/creative-scene/render/trace/base.ts')
+      const { PROBE_WARMUP } = await import('/src/creative-scene/render/probes/volume.ts')
+      const { drawnFrames } = await import('/src/creative-scene/render/engines.ts')
+      const { makeMaterial } = await import('/src/creative-scene/materials/instances.ts')
+      const { catalogMaterial } = await import('/src/creative-scene/materials/resolve.ts')
+      const { generate: generateStress, counts: stressCounts } = await import('/scripts/fixtures/scene-stress/generate.mjs')
+      const stressSpec = (await import('/scripts/fixtures/scene-stress/spec.json')).default
+
+      const sc = structuredClone(baseSc)
+      sc.objects = sc.objects.filter((o) => o.kind === 'camera')
+      sc.environment.sky = { kind: 'procedural', sun_elevation_deg: 35, sun_azimuth_deg: 135, turbidity: 3 }
+      sc.render.engine = 'realtime_gi'
+
+      const w = 2048, h = 1365
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 200)
+      camera.up.set(0, 1, 0)
+      camera.position.fromArray(stressSpec.camera.position)
+      camera.lookAt(stressSpec.camera.target[0], stressSpec.camera.target[1], stressSpec.camera.target[2])
+      camera.updateProjectionMatrix()
+      camera.updateMatrixWorld()
+
+      const cInfo = stressCounts(stressSpec)
+      const gen = generateStress(stressSpec)
+      let g = null
+      const root = createRoot(canvas)
+      const geomMap = new Map()
+      const added = []
+      let stressMat = null
+      try {
+        await root.configure({
+          gl: ({ canvas: c }) => createRenderer({ canvas: c, alpha: false, output: 'pipeline', role: 'offscreen' }).then((x) => ((g = x), x.renderer)),
+          linear: true,
+          flat: true,
+          shadows: 'percentage',
+          frameloop: 'never',
+          dpr: 1,
+          size: { width: w, height: h, top: 0, left: 0 },
+          camera,
+        })
+        let store
+        await new Promise((resolve, reject) => {
+          store = root.render(createElement(ShotScene, { scene: sc, models: {}, look: 'lit', onCommit: resolve, onError: reject }))
+        })
+        const threeScene = store.getState().scene
+        for (const geo of gen.geometries) {
+          const bg = new THREE.BufferGeometry()
+          bg.setAttribute('position', new THREE.BufferAttribute(geo.positions, 3))
+          bg.setAttribute('normal', new THREE.BufferAttribute(geo.normals, 3))
+          bg.setIndex(new THREE.BufferAttribute(geo.indices, 1))
+          bg.userData.traceKey = `q4_stress20m_${geo.id}`
+          geomMap.set(geo.id, bg)
+        }
+        stressMat = makeMaterial(catalogMaterial('principled@1', { color: '#c8c8c4', roughness: 0.65, metalness: 0.05 }), false)
+        const m4 = new THREE.Matrix4()
+        gen.instances.forEach((inst, idx) => {
+          const mesh = new THREE.Mesh(geomMap.get(inst.geometry), stressMat)
+          m4.fromArray(inst.matrix)
+          mesh.matrixAutoUpdate = false
+          mesh.matrix.copy(m4)
+          mesh.castShadow = true
+          mesh.receiveShadow = true
+          mesh.userData.objectID = `stress_${String(idx).padStart(4, '0')}`
+          threeScene.add(mesh)
+          added.push(mesh)
+        })
+        threeScene.updateMatrixWorld(true)
+        await g.compile(threeScene, camera)
+        const tb = traceBase(g, threeScene, { incremental: false })
+        const tTrace0 = performance.now()
+        const readyOk = await tb.ready(120_000)
+        const traceReadyMs = Math.round(performance.now() - tTrace0)
+        if (!readyOk) throw new Error(`20M stress TraceBase not ready: ${JSON.stringify(tb.state)}`)
+
+        const runOne = async (off) => {
+          gpuTestHooks.tracedShadowsOff = off
+          g.resetFrames()
+          const picture = new SceneRenderer(g, threeScene, camera)
+          const frames = drawnFrames('realtime_gi', 'export', false)
+          const frame = { width: w, height: h, dof: null, exposure: 1, preExposure: 1, nightLook: 0, engine: 'realtime_gi', quality: 'final', accumulate: true, transparent: false }
+          let froze = false
+          const heldShadows = []
+          const freezeOnce = () => {
+            if (froze) return
+            froze = true
+            threeScene.traverse((o) => {
+              if (!o.isLight || !o.castShadow || !o.shadow) return
+              for (const s of [o.shadow, ...(o.shadow.shadowNode?.lights ?? []).map((c) => c.shadow)]) {
+                if (s?.autoUpdate) { s.autoUpdate = false; heldShadows.push(s) }
+              }
+            })
+          }
+          try {
+            const tShoot0 = performance.now()
+            await picture.warm(camera, frame, PROBE_WARMUP)
+            const warmMs = Math.round(performance.now() - tShoot0)
+            const tPrep0 = performance.now()
+            await picture.prepare(camera, frame)
+            const prepareMs = Math.round(performance.now() - tPrep0)
+            let f1Ms = 0
+            let drawIdx = 0
+            const tLoop0 = performance.now()
+            const { result: blob } = await runExportCaptureLoop({
+              frames,
+              trackExportGI: true,
+              drawnExportCount: () => picture.drawnExportCount,
+              exportGeneration: () => picture.exportGeneration,
+              drawOne: () => {
+                const tf0 = performance.now()
+                g.advanceFrame()
+                picture.render(camera, frame)
+                freezeOnce()
+                if (drawIdx === 0) f1Ms = Math.round(performance.now() - tf0)
+                drawIdx++
+              },
+              captureFinal: () => g.capture(() => { g.advanceFrame(); picture.render(camera, frame) }, 'image/jpeg', 0.9),
+              settle: () => g.settle(),
+              waitWatchedPipelines: () => g.waitWatchedPipelines(),
+              checkFallback: () => picture.checkFallback(),
+              isLost: () => g.isLost(),
+            })
+            const loopMs = Math.round(performance.now() - tLoop0)
+            const shootMs = Math.round(performance.now() - tShoot0)
+            return {
+              warmMs,
+              prepareMs,
+              firstDrawCpuMs: f1Ms,
+              loopMs,
+              perFrameMs: Number((loopMs / frames).toFixed(1)),
+              shootMs,
+              frames,
+              bytes: blob.size,
+              shadowFallback: picture.shadowFallbackActive,
+            }
+          } finally {
+            for (const s of heldShadows) s.autoUpdate = true
+            picture.dispose()
+            gpuTestHooks.tracedShadowsOff = false
+          }
+        }
+        const q4 = await runOne(false)
+        const base = await runOne(true)
+        return {
+          triangles: cInfo.triangles,
+          instances: cInfo.instances,
+          tier: tb.state.state === 'ready' ? tb.state.tier : tb.state.state,
+          traceReadyMs,
+          q4,
+          base,
+          shadowMaskOverheadPerFrameMs: Number((q4.perFrameMs - base.perFrameMs).toFixed(1)),
+          target35sMet: q4.shootMs <= 35_000,
+        }
+      } finally {
+        for (const o of added) o.parent?.remove(o)
+        for (const bg of geomMap.values()) bg.dispose()
+        stressMat?.dispose()
+        root.unmount()
+        g?.dispose()
+      }
+    }, stressBaseScene)
+    report.stress20M = stressRes
+    console.log(`  q4-perf 20M-tri stress (${stressRes.triangles} tris, ${stressRes.instances} inst, tier=${stressRes.tier}, traceReady=${stressRes.traceReadyMs}ms):`)
+    console.log(`    Q4   : shoot=${stressRes.q4.shootMs}ms (warm=${stressRes.q4.warmMs}, prep=${stressRes.q4.prepareMs}, loop=${stressRes.q4.loopMs}, ${stressRes.q4.perFrameMs}ms/f, fallback=${stressRes.q4.shadowFallback})`)
+    console.log(`    Base : shoot=${stressRes.base.shootMs}ms (warm=${stressRes.base.warmMs}, prep=${stressRes.base.prepareMs}, loop=${stressRes.base.loopMs}, ${stressRes.base.perFrameMs}ms/f)`)
+    console.log(`    Delta: ShadowMask=${stressRes.shadowMaskOverheadPerFrameMs >= 0 ? '+' : ''}${stressRes.shadowMaskOverheadPerFrameMs}ms/f (Q4 vs Base shoot=${stressRes.q4.shootMs - stressRes.base.shootMs}ms)`)
+    assert.equal(stressRes.q4.shadowFallback, false, '20M-tri stress did not fall back off traced shadows')
+    assert.ok(stressRes.q4.shootMs <= stressRes.base.shootMs + 2500, `20M-tri stress Q4 must stay within +2.5s of baseline (Q4=${stressRes.q4.shootMs}ms, base=${stressRes.base.shootMs}ms)`)
+    }
+
+    assert.deepEqual(errors, [], `q4-perf-benchmark errors: ${errors.join('\n')}`)
+    if (outDir) await writeFile(`${outDir}/q4-perf-benchmark.json`, `${JSON.stringify(report, null, 2)}\n`)
+    for (const [sName, t] of Object.entries(refTimings)) {
+      assert.equal(t.export2k64f.shadowFallback, false, `${sName} 2K export did not fall back`)
+      assert.equal(t.view1k16f.shadowFallback, false, `${sName} 1K render_view did not fall back`)
+      assert.ok(t.export2k64f.ms <= 12_000, `${sName} 2K 64f cold shoot() <= 12s (got ${t.export2k64f.ms} ms)`)
+      assert.ok(t.view1k16f.warmShotMs <= 3_000, `${sName} 1K 16f render_view warm shoot() <= 3s (got ${t.view1k16f.warmShotMs} ms)`)
+      assert.ok(t.view1k16f.ms <= 4_000, `${sName} 1K 16f render_view cold shoot() <= 4s (got ${t.view1k16f.ms} ms)`)
+    }
+  } finally {
+    await gpu.close()
+  }
 })
 
 await browser.close()

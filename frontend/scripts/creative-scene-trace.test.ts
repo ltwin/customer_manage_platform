@@ -656,9 +656,11 @@ test('one table: a header, a material row a traced mesh, a light row a light (de
   assert.deepEqual(row(4, 0), [PRINCIPLED, 0, 0, 0.625])
   assert.deepEqual(row(4, MAPS_AT), [3, -1, 7, 1])
   near(row(4, MAPS_AT + 1), [2, 3, 0.5, 0.8], 'scale, rotation, strength')
-  assert.deepEqual(row(4, MAPS_AT + 2), [5, 0, 0, 0], 'the emission map’s layer in the 11th')
+  assert.deepEqual(row(4, MAPS_AT + 2), [5, 1, 0, 0], 'the emission map’s layer and castShadow=1 in the 11th')
   assert.deepEqual(row(0, MAPS_AT), [-1, -1, -1, 0], 'none without textures')
-  assert.deepEqual(row(0, MAPS_AT + 2), [-1, 0, 0, 0])
+  assert.deepEqual(row(0, MAPS_AT + 2), [-1, 1, 0, 0])
+  tables.setMaterial(6, { kind: 'unknown' }, false, undefined, false)
+  assert.deepEqual(row(6, MAPS_AT + 2), [-1, 0, 0, 0], 'castShadow=false writes 0 into row(MAPS_AT+2).y with zero extra vec4s')
   // principled's vertex_color sets the vertex colours as a model's own colours do (scene-glb-import).
   tables.setMaterial(5, { kind: 'principled', params: { color: '#ffffff', roughness: 1, metalness: 0, emissive: '#000000', emissive_intensity: 0, vertex_color: true } }, false)
   assert.deepEqual(row(5, 0), [PRINCIPLED, 0, 1, 0])
@@ -706,6 +708,14 @@ test('one table: a header, a material row a traced mesh, a light row a light (de
   near(vec4(r + 2), [0, 100, 0, 0], 'colour × luminance')
   near(vec4(r + 3), [0.5, 0, 0, 0], 'half its width, scaled')
   near(vec4(r + 4), [0, 0.125, 0, 0], 'half its height')
+  assert.equal(tables.lightIndexOf(sun), 0)
+  assert.equal(tables.lightIndexOf(point), 1)
+  assert.equal(tables.lightIndexOf(spot), 2)
+  assert.equal(tables.lightIndexOf(area), 3)
+  assert.equal(tables.lightIndexOf(new PointLight()), -1, 'absent light returns -1')
+  tables.setLights({ lights: [area], ambient: new Color(0, 0, 0) }, scene)
+  assert.equal(tables.lightIndexOf(sun), -1, 'cleared when light turns off (intensity 0)')
+  assert.equal(tables.lightIndexOf(area), 0, 'dynamic index updated when light list shrinks')
 })
 
 import { TraceBase, type TraceStatus } from '../src/creative-scene/render/trace/base.ts'
@@ -848,6 +858,9 @@ test('a geometry whose build fails is left out and the rest traced; the layer fa
     fails.delete('lost')
     remove(again)
     await until(base, ready('full'), 'retried again')
+    // Q4 J6: traced_shadow_mask single-pass errors (even mentioning trace_ buffers) must NOT fail TraceBase.
+    error('[RenderPipeline "traced_shadow_mask"] fragment_traced_shadow_mask binding trace_original_nodes invalid')
+    assert.equal(base.state.state, 'ready', 'traced_shadow_mask error isolated from TraceBase')
     // The device refusing the layer's buffers (they are named for it).
     error('[Buffer "trace_original_nodes"] Out of memory while creating buffer')
     assert.equal(base.state.state, 'failed')
@@ -984,6 +997,17 @@ test('the probes are told what changed: geometry by geometryVersion and where (t
     const recoloured = sync()
     assert.equal(recoloured.lighting, lit.lighting + 3)
     assert.equal(recoloured.geometry, lit.geometry, 'a material is no geometry change')
+    // Toggling mesh.castShadow updates TraceTables row(MAPS_AT+2).y and bumps lightingVersion.
+    const castWord = (HEADER + MAPS_AT + 2) * 4 + 1
+    assert.equal(base.tables.data[castWord], 0, 'Three Mesh defaults castShadow=false')
+    a.castShadow = true
+    const casting = sync()
+    assert.equal(casting.lighting, lit.lighting + 4, 'castShadow=true rewrites material row')
+    assert.equal(casting.geometry, lit.geometry)
+    assert.equal(base.tables.data[castWord], 1)
+    a.castShadow = false
+    assert.equal(sync().lighting, lit.lighting + 5, 'castShadow=false rewrites material row')
+    assert.equal(base.tables.data[castWord], 0)
   } finally {
     preExposure.value = 1
   }

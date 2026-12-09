@@ -15,7 +15,7 @@ import { clearingFaces, clearOp, duplicate, groundBuiltin, lightLabels, localPos
 import { runManualExport, type ExportPlan, type Progress } from './host/exportShots.ts'
 import { cameraFraming } from './host/framing.ts'
 import { loadModels } from './host/loadModels.ts'
-import { openShooter } from './host/render.ts'
+import { openShooter, type Shooter } from './host/render.ts'
 import { ExportDialog, type ExportCompleted, type UnkeyedChoice } from './panels/ExportDialog.tsx'
 import { ScreenshotDialog } from './panels/ScreenshotDialog.tsx'
 import type { CaptureViewport } from './screenshot.ts'
@@ -92,7 +92,7 @@ import { openScene } from './session.ts'
 import { applyOps, cameraDefaults, localContent, localRevision, sameValue, subtree, withoutNoops, worldAreaScale, type WireOp } from './state/apply.ts'
 import {
   activeBucketKey, applyDraftDeltas, changedDraftBaselines, collectPendingDrafts, diffDraftDeltas, draftsAfterFrameEdit, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, displayModes, displayOf, emptyDraftHistory, formatPendingDraftLines,
-  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, noticeDurationMs, noticePatch, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, evictedCoupledIDs, reconcileDrafts, removeDraftPaths, resolveActiveMarkerID, restoreDraftEntries, pendingPosePaths, settleCoupledDraft,
+  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, nextShadowFallbackNote, noticeDurationMs, noticePatch, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, evictedCoupledIDs, reconcileDrafts, removeDraftPaths, resolveActiveMarkerID, restoreDraftEntries, pendingPosePaths, settleCoupledDraft,
   stampActiveDraftMeta, startPlaybackState, stopPlaybackState, tabAfterSelection, tabAvailability, toggleWireframe, writeAutoKey,
   type BottomTab, type DraftBoneCheck, type DraftHistory, type DraftState, type EditorUI, type MenuKind, type NoticeLevel, type PendingDraftEntry, type PendingDraftGroup, type Popup, type PropertiesTab,
 } from './state/sceneStore.ts'
@@ -2159,11 +2159,16 @@ export default function SceneEditor({
       return
     }
     const account = currentAccount() ?? ''
+    const shooters: Shooter[] = []
     const out = await runManualExport(
       {
         read: (id) => readScene(id),
         loadModels: (doc) => loadModels(doc.scene, doc.models),
-        open: (doc, look) => openShooter(doc.scene, doc.models, look),
+        open: async (doc, look) => {
+          const shooter = await openShooter(doc.scene, doc.models, look)
+          shooters.push(shooter)
+          return shooter
+        },
         upload: (file, declared, signal, onProgress) =>
           uploadGenerated(file, declared, { kind: 'staged', scene_export: { canvas_id: canvasID, scene_node_id: sceneNodeID } }, signal, undefined, onProgress),
         discard: discardUpload,
@@ -2176,6 +2181,7 @@ export default function SceneEditor({
     )
     if (exportAbort.current === controller) exportAbort.current = null
     if (out.ok) {
+      ui.setState((prev) => ({ shadowFallbackNote: nextShadowFallbackNote(prev.shadowFallbackNote, plan.passes, shooters) }))
       const nodeIDs = out.result.nodes.map((n) => n.node_id)
       const exportedIDs = plan.markerIDs?.length ? plan.markerIDs : plan.cameraObjectIDs
       setExportRun({
@@ -3217,6 +3223,7 @@ export default function SceneEditor({
                         backend={u.backend}
                         trace={u.trace}
                         warming={u.probesWarming}
+                        shadowFallbackNote={u.shadowFallbackNote}
                         readOnly={readOnly}
                         display={display}
                         physical={shown.environment.sky.kind === 'physical'}

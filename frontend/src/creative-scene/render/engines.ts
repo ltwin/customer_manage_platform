@@ -128,10 +128,10 @@ const frameNs: Record<Engine, number> = { workbench: 15, realtime_gi: 30 }
 const encodeNs: Record<ImageType, number> = { 'image/png': 40, 'image/jpeg': 15 }
 
 /**
- * What the world-space layer adds a pixel and frame when a picture draws it (S1 tasks 6.2): 3.4–4.7 ns in the
- * reference scenes' 2K lit exports on the reference device, about doubled.
+ * What the world-space layer adds a pixel and frame when a picture draws it:
+ * S1 base (~3.4–4.7 ns, doubled to 10) + Q4 per-pixel traced shadow mask (~3.9 ns/px in 2K, Q3 thresholds.md §2) = 14 ns/px.
  */
-const worldNs = 10
+const worldNs = 14
 
 /** The frames a picture warms its probes for before it draws (S2 design「导出预热与时限」). */
 export const PROBE_WARMUP = 64
