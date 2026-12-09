@@ -11,10 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
@@ -519,31 +517,18 @@ func (p *pipeline) output(bin string, args ...string) (string, error) {
 	}
 	cmd := exec.CommandContext(p.ctx, name, args...)
 	cmd.Dir = p.dir
-	cmd.Env = []string{"TMPDIR=" + p.dir, "HOME=" + p.dir}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	configureSubprocess(cmd, p.dir)
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
-	if cmd.ProcessState != nil {
-		if usage, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok {
-			p.peakRSS = max(p.peakRSS, maxRSSBytes(usage))
-		}
+	if rss := processPeakRSSBytes(cmd.ProcessState); rss > 0 {
+		p.peakRSS = max(p.peakRSS, rss)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s %s: %w: %s", filepath.Base(bin), firstArg(args, bin), err, lastLine(stderr.String()))
 	}
 	return stdout.String(), nil
-}
-
-// maxRSSBytes normalises ru_maxrss, which Linux reports in KiB and Darwin
-// in bytes.
-func maxRSSBytes(u *syscall.Rusage) int64 {
-	if runtime.GOOS == "darwin" {
-		return u.Maxrss
-	}
-	return u.Maxrss * 1024
 }
 
 func firstArg(args []string, bin string) string {
