@@ -15,12 +15,14 @@ import {
   Scene,
   SpotLight,
   UnsignedByteType,
+  Vector2,
   type Light,
 } from 'three'
 import { mrt, output, texture } from 'three/tsl'
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, NodeMaterial, PassNode, WebGPURenderer } from 'three/webgpu'
 import type { TSLNode } from '../src/creative-scene/materials/patterns.ts'
-import { giAmbient, giBase, giEnvSpec, GILightingPass, installGISplit, splitContext, tracedShadowBindingFor, tracedShadowContext, TracedShadowLightingPass } from '../src/creative-scene/render/giSplit.ts'
+import { giAmbient, giBase, giEnvSpec, GILightingPass, installGISplit, splitContext, tracedShadowBindingFor, tracedShadowContext, TracedShadowLightingPass, volumeLightUniformFor } from '../src/creative-scene/render/giSplit.ts'
+import { cascadeSunShadow } from '../src/creative-scene/render/sunShadow.ts'
 import type { PassContext } from '../src/creative-scene/render/passContext.ts'
 import { realtimeGI } from '../src/creative-scene/render/realtimeGI.ts'
 import { SceneAreaLight, SceneSphereLight, SceneSunLight } from '../src/creative-scene/render/lightModel/lights.ts'
@@ -38,7 +40,7 @@ import {
   shadowSlotIndex,
   TRACED_SHADOW_MASK_MATERIAL_NAME,
 } from '../src/creative-scene/render/traced/shadowMask.ts'
-import { SHADOW_FALLBACK_NOTICE } from '../src/creative-scene/state/sceneStore.ts'
+import { nextShadowFallbackNote, SHADOW_FALLBACK_NOTICE } from '../src/creative-scene/state/sceneStore.ts'
 
 // Q4 scene-traced-shadows (AC-Q4-1): unit & WGSL codegen verification for
 // visibility ops, origin lift, deterministic R2 sampling, traversal-order slot mapping,
@@ -466,4 +468,86 @@ test('realtimeGI builds prepass -> shadowMask -> lit sequential order, enables g
   // RenderPanel fallback notice is plain non-technical Chinese.
   assert.equal(SHADOW_FALLBACK_NOTICE, '本次出图已改用常规阴影，屏幕外反射与间接光照仍可用')
   assert.doesNotMatch(SHADOW_FALLBACK_NOTICE, /WGSL|WebGPU|pipeline|shader|error|exception/i)
+})
+
+test('Q4 review fixes: SunCascades honors frozen cascade shadows, volume transmittance shares renderGroup uniforms, and shadowFallbackNote transitions cleanly', () => {
+  // 1. P1: SunCascades.updateBefore skips fitCascades when all cascade shadows are frozen
+  //    (autoUpdate=false && needsUpdate=false), keeping camera/capTexel aligned with frozen shadow matrices.
+  const scene = new Scene()
+  const box = new Mesh(new BoxGeometry(2, 2, 2))
+  box.castShadow = true
+  scene.add(box)
+  const sun = new DirectionalLight(0xffffff, 3)
+  sun.position.set(6, 10, 4)
+  sun.castShadow = true
+  scene.add(sun)
+  scene.add(sun.target)
+  scene.updateMatrixWorld(true)
+
+  const undo = cascadeSunShadow(sun)
+  try {
+    const csm = (sun.shadow as unknown as { shadowNode: { lights: DirectionalLight[]; _cascades: { x: number; y: number }[]; updateBefore(f: { camera: PerspectiveCamera }): void } }).shadowNode
+    const cam = new PerspectiveCamera(45, 1.5, 0.1, 100)
+    cam.position.set(0, 2, 8)
+    cam.lookAt(0, 0, 0)
+    cam.updateProjectionMatrix()
+    cam.updateMatrixWorld(true)
+
+    // Populate cascades (3-tier init as CSMShadowNode.setup does) and run unjittered frame 1.
+    for (let i = 0; i < 4; i++) {
+      const cl = new DirectionalLight()
+      cl.shadow.autoUpdate = true
+      cl.shadow.needsUpdate = false
+      csm.lights.push(cl)
+      csm._cascades.push(new Vector2(0, 1))
+    }
+    csm.updateBefore({ camera: cam })
+    const snap = csm.lights.map((l) => ({
+      left: l.shadow.camera.left,
+      right: l.shadow.camera.right,
+      far: l.shadow.camera.far,
+      pos: l.position.toArray(),
+    }))
+
+    // Freeze all cascades (mirroring host/render.ts freezeShadows) and move/jitter camera dramatically.
+    for (const l of csm.lights) {
+      l.shadow.autoUpdate = false
+      l.shadow.needsUpdate = false
+    }
+    cam.position.set(18, 12, 25)
+    cam.setViewOffset(2048, 1365, 0.4, -0.3, 2048, 1365)
+    cam.updateMatrixWorld(true)
+    csm.updateBefore({ camera: cam })
+    const frozenSnap = csm.lights.map((l) => ({
+      left: l.shadow.camera.left,
+      right: l.shadow.camera.right,
+      far: l.shadow.camera.far,
+      pos: l.position.toArray(),
+    }))
+    assert.deepEqual(frozenSnap, snap, 'frozen cascades must not mutate shadow cameras or positions under jittered frames')
+
+    // Explicitly marking needsUpdate=true or thawing autoUpdate=true resumes cascade updates.
+    csm.lights[0].shadow.needsUpdate = true
+    csm.updateBefore({ camera: cam })
+    const thawedPos = csm.lights[0].position.toArray()
+    assert.notDeepEqual(thawedPos, snap[0].pos, 'thawing needsUpdate=true resumes SunCascades placement')
+  } finally {
+    undo()
+  }
+
+  // 2. P2: volumeLightUniformFor caches one renderGroup UniformNode per Light so opaque materials share a BindGroup.
+  const pt = new PointLight(0xffffff, 10)
+  const uSunA = volumeLightUniformFor(sun)
+  const uSunB = volumeLightUniformFor(sun)
+  const uPtA = volumeLightUniformFor(pt)
+  const uPtB = volumeLightUniformFor(pt)
+  assert.equal(uSunA, uSunB, 'directional light reuses identical renderGroup UniformNode across materials')
+  assert.equal(uPtA, uPtB, 'point light reuses identical renderGroup UniformNode across materials')
+  assert.notEqual(uSunA, uPtA, 'distinct lights receive distinct UniformNodes')
+
+  // 3. P2: shadowFallbackNote state transitions (false->true on fallback, true->false on clean lit, preserved on clay/line).
+  assert.equal(nextShadowFallbackNote(false, ['lit'], [{ shadowFallback: true }]), true, 'fallback sets notice')
+  assert.equal(nextShadowFallbackNote(true, ['lit'], [{ shadowFallback: false }]), false, 'subsequent clean lit clears notice')
+  assert.equal(nextShadowFallbackNote(true, ['clay', 'line'], [{ shadowFallback: false }]), true, 'non-lit export preserves existing fallback notice')
+  assert.equal(nextShadowFallbackNote(false, ['clay'], [{ shadowFallback: false }]), false, 'clean non-lit stays false')
 })

@@ -199,25 +199,39 @@ type AnalyticLightNodeLike = {
   shadowColorNode: TSLNode
 }
 
-/** Multiplies scalar traced visibility by W5 RGB volume transmittance along the light ray (0 extra textures). */
-function applyVolumeTransmittance(vis: TSLNode, light: Light): TSLNode {
+const volumeLightUniforms = new WeakMap<Light, TSLNode>()
+
+/** Shared per-light renderGroup direction/position uniform so opaque materials share one BindGroup (W5). */
+export function volumeLightUniformFor(light: Light): TSLNode {
+  let node = volumeLightUniforms.get(light)
+  if (node) return node
   if ((light as DirectionalLight).isDirectionalLight) {
     const dirLight = light as DirectionalLight
     const toward = new Vector3(0, 1, 0)
     const tmp = new Vector3()
-    const towardUniform = (uniform(toward).setGroup(renderGroup) as unknown as TSLNode & { onRenderUpdate(fn: () => void): TSLNode }).onRenderUpdate(() => {
+    node = (uniform(toward).setGroup(renderGroup) as unknown as TSLNode & { onRenderUpdate(fn: () => void): TSLNode }).onRenderUpdate(() => {
       dirLight.getWorldPosition(toward)
       dirLight.target.getWorldPosition(tmp)
       toward.sub(tmp)
       if (toward.lengthSq() > 1e-12) toward.normalize()
       else toward.set(0, 1, 0)
     })
-    return towardSun(vis, towardUniform)
+  } else {
+    const at = new Vector3()
+    node = (uniform(at).setGroup(renderGroup) as unknown as TSLNode & { onRenderUpdate(fn: () => void): TSLNode }).onRenderUpdate(() => {
+      light.getWorldPosition(at)
+    })
   }
-  const at = new Vector3()
-  const posUniform = (uniform(at).setGroup(renderGroup) as unknown as TSLNode & { onRenderUpdate(fn: () => void): TSLNode }).onRenderUpdate(() => {
-    light.getWorldPosition(at)
-  })
+  volumeLightUniforms.set(light, node)
+  return node
+}
+
+/** Multiplies scalar traced visibility by W5 RGB volume transmittance along the light ray (0 extra textures). */
+function applyVolumeTransmittance(vis: TSLNode, light: Light): TSLNode {
+  if ((light as DirectionalLight).isDirectionalLight) {
+    return towardSun(vis, volumeLightUniformFor(light))
+  }
+  const posUniform = volumeLightUniformFor(light)
   const p = positionWorld as unknown as TSLNode
   const to = posUniform.sub(p)
   const dist = length(to)

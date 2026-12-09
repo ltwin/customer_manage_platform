@@ -92,7 +92,7 @@ import { openScene } from './session.ts'
 import { applyOps, cameraDefaults, localContent, localRevision, sameValue, subtree, withoutNoops, worldAreaScale, type WireOp } from './state/apply.ts'
 import {
   activeBucketKey, applyDraftDeltas, changedDraftBaselines, collectPendingDrafts, diffDraftDeltas, draftsAfterFrameEdit, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, displayModes, displayOf, emptyDraftHistory, formatPendingDraftLines,
-  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, noticeDurationMs, noticePatch, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, evictedCoupledIDs, reconcileDrafts, removeDraftPaths, resolveActiveMarkerID, restoreDraftEntries, pendingPosePaths, settleCoupledDraft,
+  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, nextShadowFallbackNote, noticeDurationMs, noticePatch, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, evictedCoupledIDs, reconcileDrafts, removeDraftPaths, resolveActiveMarkerID, restoreDraftEntries, pendingPosePaths, settleCoupledDraft,
   stampActiveDraftMeta, startPlaybackState, stopPlaybackState, tabAfterSelection, tabAvailability, toggleWireframe, writeAutoKey,
   type BottomTab, type DraftBoneCheck, type DraftHistory, type DraftState, type EditorUI, type MenuKind, type NoticeLevel, type PendingDraftEntry, type PendingDraftGroup, type Popup, type PropertiesTab,
 } from './state/sceneStore.ts'
@@ -2181,11 +2181,7 @@ export default function SceneEditor({
     )
     if (exportAbort.current === controller) exportAbort.current = null
     if (out.ok) {
-      if (shooters.some((s) => s.shadowFallback === true)) {
-        ui.setState({ shadowFallbackNote: true })
-      } else if (plan.passes.includes('lit')) {
-        ui.setState({ shadowFallbackNote: false })
-      }
+      ui.setState((prev) => ({ shadowFallbackNote: nextShadowFallbackNote(prev.shadowFallbackNote, plan.passes, shooters) }))
       const nodeIDs = out.result.nodes.map((n) => n.node_id)
       const exportedIDs = plan.markerIDs?.length ? plan.markerIDs : plan.cameraObjectIDs
       setExportRun({

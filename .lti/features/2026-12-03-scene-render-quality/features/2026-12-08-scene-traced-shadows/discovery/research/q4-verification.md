@@ -143,3 +143,15 @@
 
 1. **U8 低性能参考设备补测**：当前无配套低性能 WebGPU 核显真机，遵循 owner 2026-12-08 决定不伪造数据；`engines.ts` 保守维持 `worldNs = 14`、`slack = 8`、`PICTURE_AFTER_WARMUP = 'update'`，坚持 J6 绝不降低 64f/16f 采样数；后续获得低端设备后按 Q3 `thresholds.md` §3 清单独立校准 `slack`。
 2. **U9 正向深度保持**：Q4 不启用 WebGPU `reversedDepthBuffer`，沿用 `render/depth.ts` 正向深度（`≤ 80 m` 误差 `≤ 1.05 mm`），零模式回归。
+
+---
+
+## 7. 独立代码审查记录（`gemini-4-carbon-high`，`lti verify --review`）
+
+- **契约审查结论**：**PASS**（`architecture.md`、`patterns.md`、`glossary.md` **0 违反项**；**0 P0**）。
+- **已核实并全部修复的 1 P1 + 2 P2**：
+  1. **P1（`sunShadow.ts` `SunCascades.updateBefore`）**：静态多帧 `realtime_gi` 导出经 `freezeShadows` 冻结级联后，补齐 `!autoUpdate && !needsUpdate` 短路守卫，防止抖动相机在后续 65 帧继续改写实时 `shadow.camera`/`capTexel` 导致玻璃/WebGL2/J6 降级 PCSS 失步并消除 65 趟冗余全场景包围盒遍历。
+  2. **P2（`giSplit.ts` `volumeLightUniformFor`）**：将 W5 体积透射率的 `renderGroup` 灯光方向/位置 `UniformNode` 改为按 `Light` `WeakMap` 共享，避免多不透明材质在体积场景下重复分配 `renderGroup` `BindGroup`/UBO。
+  3. **P2（单测与 E2E 清理）**：抽出 `nextShadowFallbackNote`（`sceneStore.ts`）补齐 `false→true`、`true→false`（干净 `lit` 复位）及 `true→true`（纯 `clay`/`line` 保留）三态单测，并移除 `creative-scene.e2e.mjs` 中多余的无参 `clearTracedShadowsDisabled()` 调用。
+- **修复后复验**：`make test-frontend` **`1,515/1,515 PASS`**（含新增 P1/P2 单测），本机 Metal WebGPU 复跑 `q4-order-budget`（`sun+4` + 玻璃 + W5 + 跨图 0 字节泄漏）与 `q4-volumes-compat-j6`（`w5,j6`）全绿，`lti verify --run` 全部 4 项仓库配置门禁刷新至最新提交。
+

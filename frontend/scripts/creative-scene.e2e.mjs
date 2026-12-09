@@ -20930,7 +20930,6 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
       const { openShooter } = await import('/src/creative-scene/host/render.ts')
       const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
       const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
-      const { clearTracedShadowsDisabled } = await import('/src/creative-scene/render/sceneRenderer.ts')
       gpuTestHooks.breakShadowMaskPipeline = true
       const shooter = await openShooter(sc, {}, 'lit')
       try {
@@ -20952,7 +20951,6 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
         }
       } finally {
         gpuTestHooks.breakShadowMaskPipeline = false
-        clearTracedShadowsDisabled()
         shooter.close()
       }
     }, shooterScene('cornell', realtimeGI))
