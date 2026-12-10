@@ -21,6 +21,7 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	}}
 
 	r.POST("/creative/image-tiles/lookup", w.LookupCreativeImageTiles)
+	r.POST("/creative/documents/:id/image-import", w.ImportCreativeImageSource)
 	r.POST("/creative/image-tiles/read-tickets", w.IssueCreativeImageTileTickets)
 	r.POST("/creative/image-tiles/uploads", w.CreateCreativeImageTileUploads)
 	r.POST("/creative/image-tiles/uploads/complete", w.CompleteCreativeImageTileUploads)

@@ -1,12 +1,12 @@
 {
   "uid": "674e3b65-af34-487e-b65f-a89687411542",
-  "revision": 7,
+  "revision": 9,
   "id": "image-document-shell",
   "kind": "feature",
   "assurance": "governed",
   "epic": "creative-image-editor",
   "designBinding": {
-    "version": 2,
+    "version": 3,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -39,7 +39,7 @@
   },
   "state": "in-progress",
   "createdAt": "2026-12-08T09:42:11.513Z",
-  "updatedAt": "2026-12-09T17:48:08.035Z",
+  "updatedAt": "2026-12-10T10:07:41.462Z",
   "risk": {
     "factors": [
       "data-migration",
@@ -51,13 +51,13 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-12-08T12:13:10.306Z",
-      "contentHash": "d0c63045a49fe1f3"
+      "at": "2026-12-10T10:07:41.054Z",
+      "contentHash": "3d338267081366ed"
     },
     "design": {
       "by": "samson",
-      "at": "2026-12-08T12:13:10.306Z",
-      "contentHash": "22f30b4fe6dc152f"
+      "at": "2026-12-10T10:07:41.054Z",
+      "contentHash": "04403e6dc3022e4e"
     }
   },
   "approvalHistory": [
@@ -71,6 +71,18 @@
       "by": "samson",
       "at": "2026-12-08T10:59:47.100Z",
       "contentHash": "1996dbb43a6d6ef5",
+      "role": "design"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-08T12:13:10.306Z",
+      "contentHash": "d0c63045a49fe1f3",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-08T12:13:10.306Z",
+      "contentHash": "22f30b4fe6dc152f",
       "role": "design"
     }
   ],

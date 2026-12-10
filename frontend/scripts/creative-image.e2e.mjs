@@ -496,6 +496,14 @@ async function runSuite() {
 
   // Shared mock canvas + strict-OpenAPI document store attached at context level so
   // both Tab 1 (primary) and Tab 2 (B4 two-tab OPFS isolation) talk to the same API.
+  // Optional loopback Go fixture keeps the full image path real while the
+  // parent workspace continues to use the deterministic canvas fixture.
+  const api = process.env.I1_SOURCE_API
+  const fixtureDoc = process.env.I1_SOURCE_DOC
+  if (api) assert.match(api, /^http:\/\/127\.0\.0\.1:\d+$/)
+  const sourcePosts = []
+  const sourceMode = process.env.I1_SOURCE_MODE ?? 'original'
+  let tileBytes = 0, tileUploads = 0
   const canvasDoc = {
     id: 'qa',
     project_id: 'qa-proj',
@@ -526,7 +534,7 @@ async function runSuite() {
           content_id: null,
           content_revision_id: null,
           selected_version_id: null,
-          document_id: 'doc_img_1',
+          document_id: fixtureDoc ?? 'doc_img_1',
         },
         status: {
           content_state: 'ready',
@@ -682,6 +690,33 @@ async function runSuite() {
     const url = new URL(req.url())
     const path = url.pathname
     const json = (value, status = 200) => route.fulfill({ status, json: value })
+
+    if (api && (path.endsWith('/media-parts') || path.includes('/image-tiles/') || path.includes('/image-manifests') ||
+        (path.includes('/documents/' + fixtureDoc) && !path.endsWith('/image-preview')))) {
+      const source = path.endsWith('/image-import')
+      if (path.endsWith('/media-parts')) {
+        tileBytes += req.postDataBuffer().length
+        tileUploads++
+      }
+      if (source && sourceMode === 'mismatch') url.searchParams.set('pixel_digest', '0'.repeat(64))
+      const start = performance.now()
+      const res = await route.fetch({
+        url: api + path + url.search, maxRedirects: 0,
+        headers: { ...req.headers(), authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
+      })
+      if (!res.ok()) console.log('Image API error', path, res.status(), await res.text())
+      if (source) {
+        const result = await res.json()
+        sourcePosts.push({ status: result.status, digest: url.searchParams.get('pixel_digest'),
+          ms: Math.round(performance.now() - start), bytes: req.postDataBuffer()?.length ?? 0 })
+        console.log('Source response', sourcePosts.at(-1))
+      }
+      if (path.endsWith('/image-tiles/lookup')) {
+        lookupSizes.push(req.postDataJSON().items.length)
+        if (sourceMode === 'tiles') return json({ items: (await res.json()).items })
+      }
+      return route.fulfill({ response: res })
+    }
 
     if (path.endsWith('/auth/refresh')) {
       return json({ access_token: 'qa-e2e', token_type: 'Bearer', expires_in: 600 })
@@ -1058,6 +1093,7 @@ async function runSuite() {
   assert.equal(envInfo.gpuMode, 'webgpu', 'Expected real WebGPU adapter on macOS Chrome Metal')
 
   // Verify State A: 0-layer empty guide + disabled primary export button + no I5 agent button
+  await page.locator('.cc-image-empty-card').waitFor()
   const emptyCheck = await page.evaluate(() => {
     const exportBtn = document.querySelector('.cc-image-topbar .btn-primary')
     const emptyCard = document.querySelector('.cc-image-empty-card')
@@ -1290,6 +1326,42 @@ async function runSuite() {
         document.querySelector('.cc-image-layer-row') && !document.querySelector('.cc-image-placement') &&
         !document.querySelector('.cc-image-optionsbar[inert]') && !document.querySelector('.cc-image-layers[inert]'))
       const editableMs = Math.round(performance.now() - start)
+      if (api) {
+        await saved(2)
+        const savedMs = Math.round(performance.now() - start)
+        const hd = async () => {
+          await page.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
+          await page.mouse.move(5, 5)
+          return createHash('sha256').update(await viewport.locator('canvas').first().screenshot()).digest('hex')
+        }
+        const before = await hd()
+        const originals = sourceMode === 'tiles' ? 0 : 1
+        assert.equal(sourcePosts.length, originals)
+        if (originals) {
+          assert.equal(sourcePosts[0].status, sourceMode === 'mismatch' ? 'fallback' : 'ready')
+          assert.equal(sourcePosts[0].bytes, statSync(process.env.I1_IMPORT_PHOTO).size)
+        }
+        assert.equal(tileUploads === 0, sourceMode === 'original')
+        const coldUploads = tileUploads
+        await shot(page, 'source-photo.png')
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await saved(2)
+        assert.equal(await hd(), before, 'reopened server tiles must render identically')
+        await page.locator('.cc-image-optionsbar').getByText('置入图片').click()
+        await page.locator('.cc-image-dropzone input').setInputFiles(process.env.I1_IMPORT_PHOTO)
+        await box.waitFor()
+        const warm = performance.now()
+        await page.keyboard.press('Enter')
+        await saved(3)
+        assert.equal(sourcePosts.length, originals, 'repeat import sent the original twice')
+        assert.equal(tileUploads, coldUploads)
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS source import', { visibleMs, editableMs, savedMs, lookupSizes, before,
+          warmMs: Math.round(performance.now() - warm), sourceMode, tileUploads, tileBytes })
+        return
+      }
       if (measureCache) {
         const durable = () => editor.getByText('已存本机 · 同步中', { exact: true }).waitFor()
         const usage = () => page.evaluate(() => window.__imageEditorDebug.getSessionSummary().pixelUsage)

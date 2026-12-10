@@ -5,6 +5,7 @@ import {
   commandImageDocument,
   createImageManifest,
   lookupImageTiles,
+  importImageSource,
   uploadMissingImageTiles,
   publishImagePreview,
   readImageDocument,
@@ -18,7 +19,7 @@ import {
   type SessionClock,
 } from './state/session.ts'
 import { resolveImportTiles } from './state/importTiles.ts'
-import { rasterBatches, type LocalPublisher } from './state/localPixels.ts'
+import type { LocalPublisher } from './state/localPixels.ts'
 import { pixelDraftStore } from './state/pixelDraft.ts'
 import { TileWorkerPool } from './workers/pool.ts'
 
@@ -37,8 +38,12 @@ function rasterPublisher(account: string, documentID: string, pool: TileWorkerPo
       signal.throwIfAborted()
       if (currentAccount() !== account) throw new Error('账号已变化，请切回原账号同步')
     }
-    const { slots } = await resolveImportTiles(rasterBatches(raster), {
-      pool, status, keepPixels: false,
+    const slots = await resolveImportTiles(raster, {
+      pool, status, check,
+      importSource: (source, digest) => {
+        check()
+        return importImageSource(documentID, digest, source, signal)
+      },
       lookup: (items) => {
         check()
         return lookupImageTiles(documentID, items, signal)

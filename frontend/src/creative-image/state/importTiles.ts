@@ -2,94 +2,146 @@ import type { ImageSlot, ImageTileDescriptor, ImageTileResult, PreparedUploadTil
 import { sha256Hex } from '../workers/lti1.ts'
 import type { TileWorkerPool } from '../workers/pool.ts'
 import { runTileTasks } from '../workers/tileTasks.ts'
-import type { DecodedTileBatch, DecodedTileSlice } from './imageDecode.ts'
+import { rasterBatches, type ImportSource, type LocalRaster, type LocalTile } from './localPixels.ts'
 
-type Entry = DecodedTileSlice & { sha256: string; id?: string }
+type Lookup = { items: ImageTileResult[]; source_formats?: string[] }
 type ImportIO = {
-  keepPixels?: boolean
   pool: Pick<TileWorkerPool, 'workerCount' | 'compressTile'>
-  lookup: (items: ImageTileDescriptor[]) => Promise<ImageTileResult[]>
+  lookup: (items: ImageTileDescriptor[]) => Promise<Lookup>
+  importSource: (source: ImportSource, digest: string) => Promise<boolean>
   upload: (tiles: PreparedUploadTile[], progress: (sent: number) => void) => Promise<string[]>
   status: (message: string) => void
+  check: () => void
 }
 
-// Only two batches can own compressed bytes: one being sent and one being
-// prepared. Keep one raw pixel buffer per unique tile for the compositor.
-// A duplicate in the next batch may refer to an upload still in progress.
-export async function resolveImportTiles(batches: AsyncIterable<DecodedTileBatch>, io: ImportIO) {
-  const unique = new Map<string, Entry>()
-  const positions: { tx: number; ty: number; entry: Entry }[] = []
+const key = (t: LocalTile) => `${t.block.hash}:${t.width}x${t.height}`
+
+// Includes repeated slots, omits fully transparent slots, preserves hidden RGB
+// in partially transparent tiles. Identical canonicalization in source_decode.go.
+export function pixelDigest({ manifest, tiles }: LocalRaster) {
+  const { width, height } = manifest.bounds
+  const text = `${width}x${height}\n` + tiles.map((t) => `${t.tx},${t.ty}:${t.block.hash}\n`).join('')
+  return sha256Hex(new TextEncoder().encode(text))
+}
+
+// Skip JPEGs known to need a browser-side orientation or CMYK conversion.
+// Read only the header, never an embedded thumbnail. This is a bandwidth
+// hint; the server must still compare the full pixel digest independently.
+function rotatedExif(segment: DataView) {
+  if (segment.byteLength < 14 || segment.getUint32(0) !== 0x45786966 || segment.getUint16(4) !== 0) return false
+  const le = segment.getUint16(6) === 0x4949
+  if (segment.getUint16(8, le) !== 42) return false
+  const directory = 6 + segment.getUint32(10, le)
+  if (directory + 2 > segment.byteLength) return true
+  const count = segment.getUint16(directory, le)
+  for (let i = 0; i < count; i++) {
+    const offset = directory + 2 + i * 12
+    if (offset + 12 > segment.byteLength) return true
+    if (segment.getUint16(offset, le) === 0x0112) return segment.getUint16(offset + 8, le) !== 1
+  }
+  return false
+}
+
+export async function jpegNeedsConversion(blob: Blob) {
+  const view = new DataView(await blob.slice(0, 256 * 1024).arrayBuffer())
+  if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return true
+  for (let offset = 2; offset + 4 <= view.byteLength;) {
+    const marker = view.getUint16(offset)
+    if (marker === 0xffda) return false
+    const len = view.getUint16(offset + 2)
+    if (len < 2 || offset + 2 + len > view.byteLength) return true
+    if (marker === 0xffe1 && rotatedExif(new DataView(view.buffer, offset + 4, len - 2))) return true
+    if ([0xffc0, 0xffc1, 0xffc2].includes(marker) && len >= 8 && view.getUint8(offset + 9) === 4) return true
+    offset += 2 + len
+  }
+  return true
+}
+
+async function canUseSource(raster: LocalRaster, source: ImportSource, formats: string[], missing: LocalTile[]) {
+  const { width, height } = raster.manifest.bounds
+  const { blob } = source
+  if (raster.manifest.tile_edge !== 512 || !formats.includes(blob.type) ||
+      !blob.size || blob.size > 50 * 1024 * 1024 || !missing.length) return false
+  if (blob.type !== 'image/jpeg' && width * height > 16 * 1024 * 1024) return false
+  // A revision reference costs no upload. For local files, prefer individual
+  // tiles for small or mostly cached photos, and for large encoded sources.
+  const raw = missing.reduce((n, t) => n + t.width * t.height * 4, 0)
+  if (!source.revision && (raw < 4 * 1024 * 1024 || blob.size * 3 >= raw)) return false
+  return blob.type !== 'image/jpeg' || !await jpegNeedsConversion(blob).catch(() => true)
+}
+
+// Check hashes before touching any evicted pixels. After a server import only
+// the original client descriptors can select IDs for the new manifest.
+export async function resolveImportTiles(raster: LocalRaster, io: ImportIO): Promise<ImageSlot[]> {
+  const ids = new Map<string, string>()
+  const unique = new Map<string, LocalTile>()
+  for (const tile of raster.tiles) if (!unique.has(key(tile))) unique.set(key(tile), tile)
+  let missing = [...unique.values()]
+  const lookup = async () => {
+    io.check()
+    const result = await io.lookup(missing.map(({ block, width, height }) =>
+      ({ tile_hash: block.hash, pixel_format: 'rgba8', width, height })))
+    if (result.items.length !== missing.length) throw new Error('分块查重响应不完整')
+    missing = missing.filter((tile, i) => {
+      const item = result.items[i]!
+      if (item.status !== 'ready' || !item.tile_id) return true
+      ids.set(key(tile), item.tile_id)
+      return false
+    })
+    return result.source_formats ?? []
+  }
+
+  const formats = missing.length ? await lookup() : []
+  const source = raster.source
+  // Never resend a whole original after a lost response. Retrying the queue
+  // rechecks the remote cache and only needs the durable local pixel blocks.
+  delete raster.source
+  if (source && await canUseSource(raster, source, formats, missing)) {
+    io.status(source.revision ? '正在复用来源图片…' : '正在上传并校验原图…')
+    const digest = await pixelDigest(raster)
+    io.check()
+    if (await io.importSource(source, digest)) await lookup()
+  }
+  if (missing.length) await uploadMissing({ manifest: raster.manifest, tiles: missing }, io, ids)
+  io.check()
+  return raster.tiles.map((tile) => {
+    const tile_id = ids.get(key(tile))
+    if (!tile_id) throw new Error(`缺少分块 ID：${tile.tx},${tile.ty}`)
+    return { tx: tile.tx, ty: tile.ty, tile_id }
+  })
+}
+
+// At most one bounded batch being prepared while another uploads. Observe a
+// failure immediately, stop dispatching new work, then drain in-flight work.
+async function uploadMissing(raster: LocalRaster, io: ImportIO, ids: Map<string, string>) {
   let pending: Promise<void> = Promise.resolve()
   let failed: { error: unknown } | undefined
-  const check = () => { if (failed) throw failed.error }
-  let settled = 0
+  const check = () => {
+    if (failed) throw failed.error
+    io.check()
+  }
   try {
-    for await (const { tiles, scanned, total } of batches) {
+    for await (const { tiles, scanned, total } of rasterBatches(raster)) {
       check()
-      const hashes = new Array<string>(tiles.length)
-      await runTileTasks(tiles, io.pool.workerCount, async (tile, i) => {
+      const prepared = new Array<PreparedUploadTile>(tiles.length)
+      await runTileTasks(tiles, io.pool.workerCount, async ({ tx, ty, width, height, pixels, sha256 }, i) => {
         check()
-        hashes[i] = tile.sha256 ?? await sha256Hex(tile.pixels)
-      })
-      const fresh: Entry[] = []
-      tiles.forEach((tile, i) => {
-        const sha256 = hashes[i]!
-        const key = `${sha256}:${tile.width}x${tile.height}`
-        let entry = unique.get(key)
-        if (!entry) {
-          entry = { ...tile, sha256 }
-          unique.set(key, entry)
-          fresh.push(entry)
-        }
-        positions.push({ tx: tile.tx, ty: tile.ty, entry })
-      })
-      check()
-      const results = fresh.length ? await io.lookup(fresh.map((t) => ({
-        tile_hash: t.sha256, pixel_format: 'rgba8', width: t.width, height: t.height,
-      }))) : []
-      if (results.length !== fresh.length) throw new Error('分块查重响应不完整')
-      const missing = fresh.filter((entry, i) => {
-        const result = results[i]!
-        if (result.status !== 'ready' || !result.tile_id) return true
-        entry.id = result.tile_id
-        return false
-      })
-      const prepared = new Array<PreparedUploadTile>(missing.length)
-      await runTileTasks(missing, io.pool.workerCount, async (entry, i) => {
-        check()
-        const { tx, ty, width, height, pixels, sha256 } = entry
         const wire = await io.pool.compressTile(pixels, width, height)
         prepared[i] = { tx, ty, width, height, sha256, format: 'rgba8', wire }
       })
-
-      // The browser session already owns the originals. Keep only the hash
-      // and the future ID for deduplication across batches.
-      if (io.keepPixels === false) for (const entry of fresh) entry.pixels = new Uint8Array(0)
       await pending
       check()
-      const send = async () => {
-        if (prepared.length) {
-          const ids = await io.upload(prepared, (sent) => {
-            io.status(`正在保存图片 · ${settled + sent} / ${total}`)
-          })
-          if (ids.length !== missing.length || ids.some((id) => !id)) throw new Error('分块保存响应不完整')
-          missing.forEach((entry, i) => { entry.id = ids[i] })
-        }
-        settled = scanned
-        io.status(scanned === total ? '正在校验并保存图片…' : `正在保存图片 · ${settled} / ${total}`)
-      }
-      // Observe failures immediately, even while the next GPU map is pending.
-      pending = send().catch((error: unknown) => { failed = { error } })
+      const start = scanned - prepared.length
+      pending = io.upload(prepared, (sent) => {
+        io.status(`正在保存图片 · ${start + sent} / ${total}`)
+      }).then((result) => {
+        if (result.length !== prepared.length || result.some((id) => !id)) throw new Error('分块保存响应不完整')
+        result.forEach((id, i) => ids.set(key(raster.tiles[start + i]!), id))
+      }).catch((error: unknown) => { failed = { error } })
     }
   } finally {
     await pending
   }
   check()
-  const pixels = new Map<string, DecodedTileSlice>()
-  const slots: ImageSlot[] = positions.map(({ tx, ty, entry }) => {
-    if (!entry.id) throw new Error(`缺少分块 ID：${tx},${ty}`)
-    if (io.keepPixels !== false) pixels.set(entry.id, entry)
-    return { tx, ty, tile_id: entry.id }
-  })
-  return { slots, pixels }
+  io.status('正在校验并保存图片…')
 }

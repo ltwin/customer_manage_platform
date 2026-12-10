@@ -1,6 +1,6 @@
 import type { components } from '../api/schema'
 import { request } from '../api/transport.ts'
-import { getAuthSnapshot } from '../auth/session.ts'
+import { authorizedFetch, getAuthSnapshot } from '../auth/session.ts'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
 import { invalidateReads } from '../creative-canvas/editor/readCache.ts'
 import { runTileTasks } from './workers/tileTasks.ts'
@@ -120,8 +120,9 @@ export async function lookupImageTiles(
   documentID: string,
   items: readonly ImageTileDescriptor[],
   signal?: AbortSignal,
-): Promise<ImageTileResult[]> {
+): Promise<components['schemas']['CreativeImageTileResults']> {
   const out: ImageTileResult[] = []
+  let formats: string[] | undefined
   for (let i = 0; i < items.length; i += 256) {
     const batch = items.slice(i, i + 256)
     const res = await request<components['schemas']['CreativeImageTileResults']>(
@@ -132,9 +133,30 @@ export async function lookupImageTiles(
         body: JSON.stringify({ document_id: documentID, items: batch }),
       },
     )
+    if (res.items.length !== batch.length) throw new Error('分块查重响应不完整')
+    formats = i === 0 ? res.source_formats : formats?.filter((type) => res.source_formats?.includes(type))
     out.push(...res.items)
   }
-  return out
+  return { items: out, source_formats: formats }
+}
+
+export async function importImageSource(documentID: string, digest: string,
+  source: { blob: Blob; revision?: string }, signal: AbortSignal) {
+  const query = new URLSearchParams({ pixel_digest: digest })
+  if (source.revision) query.set('revision_id', source.revision)
+  const response = await authorizedFetch(`/api/v1/creative${documentPath(documentID)}/image-import?${query}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+    body: source.revision ? undefined : source.blob, signal,
+  })
+  // Older instances in a rolling deploy and upstream body limits can
+  // decline this optimization. Authorization and quota failures are final.
+  if ([404, 405, 413, 415, 501].includes(response.status)) return false
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(body?.error?.message ?? `原图保存失败（${response.status}）`)
+  }
+  const result: components['schemas']['CreativeImageImportResult'] = await response.json()
+  return result.status === 'ready'
 }
 
 export function createImageTileUploads(
@@ -433,7 +455,7 @@ export async function uploadTilesAndCreateManifest(args: {
   const resolvedTileID = new Map<string, string>()
 
   if (uniqueList.length > 0) {
-    const lookupRes = await lookupImageTiles(
+    const { items: lookupRes } = await lookupImageTiles(
       documentID,
       uniqueList.map((t) => ({
         tile_hash: t.sha256,

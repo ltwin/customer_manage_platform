@@ -5,8 +5,9 @@ import { applyImageOps, isPixelOperation, touchedUnitsForOps } from '../src/crea
 import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps, placementRect, placementTransform,
 } from '../src/creative-image/state/placement.ts'
-import { imageTileGroups, type DecodedTileBatch } from '../src/creative-image/state/imageDecode.ts'
-import { resolveImportTiles } from '../src/creative-image/state/importTiles.ts'
+import { imageTileGroups } from '../src/creative-image/state/imageDecode.ts'
+import { localRaster, type LocalRaster } from '../src/creative-image/state/localPixels.ts'
+import { resolveImportTiles, pixelDigest, jpegNeedsConversion } from '../src/creative-image/state/importTiles.ts'
 import { sha256Hex } from '../src/creative-image/workers/lti1.ts'
 import { buildInverseOps } from '../src/creative-image/state/undo.ts'
 import { prepareUploadTiles, runTileTasks } from '../src/creative-image/workers/tileTasks.ts'
@@ -122,114 +123,181 @@ test('import groups cover every pixel in row order and bound raw bytes and autho
   }
 })
 
-async function* sampleBatches(groups: number[][]): AsyncGenerator<DecodedTileBatch> {
-  const total = groups.flat().length
-  let scanned = 0
-  for (const group of groups) {
-    const tiles = group.map((v) => ({
-      tx: scanned++, ty: 0, width: 1, height: 1, pixels: new Uint8Array([v, 0, 0, 255]),
-    }))
-    yield { tiles, scanned, total }
-  }
+async function sampleRaster(values: number[], width = 1): Promise<LocalRaster> {
+  return localRaster({ x: 0, y: 0, width: width * values.length, height: 1 }, values.map((v, tx) => {
+    const pixels = new Uint8Array(width * 4)
+    pixels.set([v, 0, 0, 255])
+    return { tx, ty: 0, width, height: 1, pixels }
+  }), 512, [])
 }
 
-test('import looks up raw hashes first, skips cache hits and deduplicates across an active upload', async () => {
-  const hit = await sha256Hex(Uint8Array.of(99, 2, 0, 0, 255, 99).subarray(1, 5))
-  const events: string[] = []
-  const release = Promise.withResolvers<void>()
-  const result = await resolveImportTiles(sampleBatches([[1, 2, 1], [1, 3], [4]]), {
-    pool: {
-      workerCount: 2,
-      compressTile: async (pixels) => {
-        events.push('compress' + pixels[0])
-        if (pixels[0] === 3) release.resolve()
-        return pixels
-      },
-    },
-    lookup: async (items) => {
-      events.push('lookup' + items.length)
-      return items.map((t) => t.tile_hash === hit ? { status: 'ready', tile_id: 'cached' } : { status: 'missing' })
-    },
-    upload: async (tiles) => {
-      const value = tiles[0]!.wire[0]
-      events.push('start' + value)
-      if (value === 1) await release.promise
-      events.push('finish' + value)
-      return tiles.map((t) => String(t.wire[0]))
-    },
-    status: () => {},
-  })
-  assert.deepEqual(events, [
-    'lookup2', 'compress1', 'start1', 'lookup1', 'compress3', 'finish1', 'start3', 'finish3',
-    'lookup1', 'compress4', 'start4', 'finish4',
-  ])
-  assert.deepEqual(result.slots.map((s) => s.tile_id), ['1', 'cached', '1', '1', '3', '4'])
-  assert.equal([...result.pixels].length, 4)
-})
+type ImportIO = Parameters<typeof resolveImportTiles>[1]
+const io: ImportIO = {
+  pool: { workerCount: 2, compressTile: async (pixels) => pixels },
+  status: () => {},
+  check: () => {},
+  lookup: async (items) => ({ items: items.map(() => ({ status: 'missing' })) }),
+  upload: async (tiles) => tiles.map((t) => String(t.wire[0])),
+  importSource: async () => assert.fail('unexpected source import'),
+}
 
-test('a failed upload blocks the next authorization and closes the source even with work in flight', async () => {
-  const ready = Promise.withResolvers<void>()
-  let uploads = 0, closed = false, compressed = 0
-  async function* source() {
-    try { yield* sampleBatches([[1], [2], [3]]) } finally { closed = true }
-  }
-  await assert.rejects(resolveImportTiles(source(), {
-    pool: { workerCount: 1, compressTile: async (pixels) => {
-      if (++compressed === 2) ready.resolve()
+test('lookup precedes cold reads, skips hits and preserves repeated positions', async () => {
+  const raster = await sampleRaster([1, 2, 1, 1, 3, 4])
+  raster.tiles[1]!.block.pixels = undefined // No backing file: reading this hit would throw.
+  const events: string[] = []
+  const slots = await resolveImportTiles(raster, {
+    ...io,
+    pool: { workerCount: 2, compressTile: async (pixels) => {
+      events.push('compress' + pixels[0])
       return pixels
     } },
-    lookup: async () => [{ status: 'missing' }],
+    lookup: async (items) => {
+      events.push('lookup' + items.length)
+      return { items: items.map((_, i) => i === 1 ? { status: 'ready', tile_id: 'cached' } : { status: 'missing' }) }
+    },
+  })
+  assert.deepEqual(events, ['lookup4', 'compress1', 'compress3', 'compress4'])
+  assert.deepEqual(slots.map((s) => s.tile_id), ['1', 'cached', '1', '1', '3', '4'])
+})
+
+test('an upload failure prevents the next authorization, preparation errors drain pending uploads', async () => {
+  const raster = await sampleRaster(Array.from({ length: 129 }, (_, i) => i))
+  const ready = Promise.withResolvers<void>()
+  let uploads = 0, compressed = 0
+  await assert.rejects(resolveImportTiles(raster, {
+    ...io,
+    pool: { workerCount: 1, compressTile: async (pixels) => {
+      if (++compressed === 65) ready.resolve()
+      return pixels
+    } },
     upload: async () => {
       uploads++
       await ready.promise
       throw new Error('PUT failed')
     },
-    status: () => {},
   }), /PUT failed/)
   assert.equal(uploads, 1)
-  assert.equal(compressed, 2)
-  assert.equal(closed, true)
-})
-
-test('fully transparent and already saved images require no compression or upload', async () => {
-  const { slots } = await resolveImportTiles(sampleBatches([[], [1, 1]]), {
-    pool: { workerCount: 1, compressTile: async () => assert.fail('cache hit compressed') },
-    lookup: async (items) => {
-      assert.equal(items.length, 1)
-      return [{ status: 'ready', tile_id: 'cached' }]
-    },
-    upload: async () => assert.fail('cache hit sent'),
-    status: () => {},
-  })
-  assert.deepEqual(slots.map((t) => t.tile_id), ['cached', 'cached'])
-})
-
-test('preparation failure drains an active upload and incomplete service results cannot produce a manifest', async () => {
-  let finished = false
-  const io = {
-    pool: { workerCount: 1, compressTile: async (pixels: Uint8Array) => pixels },
-    status: () => {},
-    lookup: async () => [{ status: 'missing' as const }],
-    upload: async () => [] as string[],
-  }
-  await assert.rejects(resolveImportTiles(sampleBatches([[1]]), io), /保存响应不完整/)
-  await assert.rejects(resolveImportTiles(sampleBatches([[1]]), { ...io, lookup: async () => [] }), /查重响应不完整/)
   const release = Promise.withResolvers<void>()
-  await assert.rejects(resolveImportTiles(sampleBatches([[1], [2]]), {
+  let finished = false
+  await assert.rejects(resolveImportTiles(raster, {
     ...io,
     pool: { workerCount: 1, compressTile: async (pixels) => {
-      if (pixels[0] === 2) {
+      if (pixels[0] === 64) {
         release.resolve()
         throw new Error('compression failed')
       }
       return pixels
     } },
-    upload: async () => {
+    upload: async (tiles) => {
       await release.promise
       await new Promise<void>((resolve) => setImmediate(resolve))
       finished = true
-      return ['one']
+      return tiles.map(() => 'ok')
     },
   }), /compression failed/)
   assert.ok(finished)
+})
+
+test('empty or fully cached images do not upload, incomplete responses cannot produce a manifest', async () => {
+  const raster = await sampleRaster([1, 1])
+  const noUpload: ImportIO = {
+    ...io,
+    pool: { workerCount: 1, compressTile: async () => assert.fail('cache hit compressed') },
+    lookup: async (items) => {
+      assert.equal(items.length, 1)
+      return { items: [{ status: 'ready', tile_id: 'cached' }] }
+    },
+    upload: async () => assert.fail('cache hit sent'),
+  }
+  assert.deepEqual(await resolveImportTiles(await sampleRaster([]), noUpload), [])
+  assert.deepEqual((await resolveImportTiles(raster, noUpload)).map((t) => t.tile_id), ['cached', 'cached'])
+  await assert.rejects(resolveImportTiles(raster, { ...io, upload: async () => [] }), /保存响应不完整/)
+  await assert.rejects(resolveImportTiles(raster, { ...io, lookup: async () => ({ items: [] }) }), /查重响应不完整/)
+})
+
+const jpeg = new Blob([Uint8Array.of(255, 216, 255, 218, 0, 2)], { type: 'image/jpeg' })
+
+test('JPEG header preflight avoids sending rotated originals, CMYK and incomplete metadata', async () => {
+  const exif = (le: boolean, orientation: number) => {
+    const bytes = new Uint8Array(32)
+    bytes.set([69, 120, 105, 102, 0, 0, le ? 73 : 77, le ? 73 : 77])
+    const v = new DataView(bytes.buffer)
+    v.setUint16(8, 42, le)
+    v.setUint32(10, 8, le)
+    v.setUint16(14, 1, le)
+    v.setUint16(16, 0x0112, le)
+    v.setUint16(24, orientation, le)
+    return new Blob([Uint8Array.of(255, 216, 255, 225, 0, 34), bytes, Uint8Array.of(255, 218, 0, 2)])
+  }
+  for (const le of [true, false]) {
+    assert.equal(await jpegNeedsConversion(exif(le, 1)), false)
+    for (const orientation of [2, 3, 4, 5, 6, 7, 8]) assert.equal(await jpegNeedsConversion(exif(le, orientation)), true)
+  }
+  assert.equal(await jpegNeedsConversion(new Blob([Uint8Array.of(255, 216, 255, 225, 255, 255)])), true)
+  assert.equal(await jpegNeedsConversion(new Blob([Uint8Array.of(255, 216, 255, 192, 0, 8, 8, 0, 1, 0, 1, 4, 255, 218, 0, 2)])), true)
+})
+const cold: ImportIO['lookup'] = async (items) => ({
+  source_formats: ['image/jpeg'], items: items.map(() => ({ status: 'missing' })),
+})
+
+test('frozen revision is optional, re-checks the original hashes and only reads remaining misses', async () => {
+  const raster = await sampleRaster([1, 2, 1], 512)
+  raster.source = { blob: jpeg, revision: 'frozen' }
+  const a = raster.tiles[0]!.block.hash, b = raster.tiles[1]!.block.hash
+  const digest = await sha256Hex(new TextEncoder().encode(`1536x1\n0,0:${a}\n1,0:${b}\n2,0:${a}\n`))
+  raster.tiles[0]!.block.pixels = undefined
+  let imported = false
+  const slots = await resolveImportTiles(raster, {
+    ...io,
+    lookup: async (items) => {
+      assert.deepEqual(items.map((i) => i.tile_hash), [a, b])
+      return imported ? { items: [{ status: 'ready', tile_id: 'A' }, { status: 'missing' }] } : cold(items)
+    },
+    importSource: async (source, actual) => {
+      assert.equal(source.revision, 'frozen')
+      assert.equal(actual, digest)
+      imported = true
+      return true
+    },
+    upload: async (tiles) => {
+      assert.deepEqual(tiles.map((t) => t.sha256), [b])
+      return ['B']
+    },
+  })
+  assert.deepEqual(slots.map((s) => s.tile_id), ['A', 'B', 'A'])
+})
+
+test('one original upload on cold misses, fallback and lost responses never submit the file twice', async () => {
+  const tiles = Array.from({ length: 4 }, (_, tx) => ({
+    tx, ty: 0, width: 512, height: 512, pixels: new Uint8Array(512 * 512 * 4).fill(tx + 1),
+  }))
+  const raster = await localRaster({ x: 0, y: 0, width: 2048, height: 512 }, tiles, 512, [])
+  const digest = await pixelDigest(raster)
+  for (const mode of ['ready', 'fallback', 'lost', 'legacy', 'cached', 'large', 'small-delta']) {
+    raster.source = { blob: mode === 'large' ? new Blob([new Uint8Array(2 << 20)], { type: jpeg.type }) : jpeg }
+    let calls = 0
+    const options: ImportIO = {
+      ...io,
+      lookup: async (items) => {
+        if (mode === 'legacy') return io.lookup(items)
+        if (mode === 'cached' || mode === 'small-delta' || (calls && mode === 'ready')) {
+          return { source_formats: [jpeg.type], items: items.map((_, i) =>
+            i === 0 && mode === 'small-delta' ? { status: 'missing' } : { status: 'ready', tile_id: 'hit' }) }
+        }
+        return cold(items)
+      },
+      importSource: async (source, hash) => {
+        calls++
+        assert.equal(hash, digest)
+        assert.equal(source.blob, jpeg)
+        if (mode === 'lost') throw new Error('lost')
+        return mode === 'ready'
+      },
+    }
+    if (mode === 'lost') await assert.rejects(resolveImportTiles(raster, options), /lost/)
+    const slots = await resolveImportTiles(raster, options)
+    assert.equal(calls, ['ready', 'fallback', 'lost'].includes(mode) ? 1 : 0, mode)
+    assert.equal(slots[0]!.tile_id, ['ready', 'cached'].includes(mode) ? 'hit' : '1', mode)
+    assert.equal(raster.source, undefined)
+  }
 })

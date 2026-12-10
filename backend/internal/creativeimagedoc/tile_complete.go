@@ -29,21 +29,25 @@ func (s TileUploads) claim(ctx context.Context, scope store.AccountScope, id str
 		if (u.State != "uploading" && u.State != "verifying") || !time.Now().Before(u.Expires) || u.Session == nil {
 			return creativemedia.ErrState
 		}
-		if u.Blob == nil {
-			blob := "ccbl_" + uuid.NewString()
-			u.Blob = &blob
-			a := s.Media.TileStorage()
-			// The compressed-byte digest is finalized after verification; the
-			// verifying blob is never served.
-			if err := tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height"}, blob, a.Driver(), a.Bucket(), blobKey(tx.AccountID(), blob), "sha256-"+u.Hash, u.Size, "application/octet-stream", u.Width, u.Height); err != nil {
-				return err
-			}
-		}
-		u.Epoch++
-		_, err := tx.Update(ctx, "creative_image_tile_uploads", "state='verifying',execution_epoch=$3,blob_id=$4", "id=$2", id, u.Epoch, *u.Blob)
-		return err
+		return s.beginVerification(ctx, tx, &u)
 	})
 	return u, err
+}
+
+func (s TileUploads) beginVerification(ctx context.Context, tx store.TxAccountScope, u *tileSession) error {
+	if u.Blob == nil {
+		blob := "ccbl_" + uuid.NewString()
+		u.Blob = &blob
+		a := s.Media.TileStorage()
+		// The compressed-byte digest is finalized after verification; the
+		// verifying blob is never served.
+		if err := tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height"}, blob, a.Driver(), a.Bucket(), blobKey(tx.AccountID(), blob), "sha256-"+u.Hash, u.Size, "application/octet-stream", u.Width, u.Height); err != nil {
+			return err
+		}
+	}
+	u.Epoch++
+	_, err := tx.Update(ctx, "creative_image_tile_uploads", "state='verifying',execution_epoch=$3,blob_id=$4", "id=$2", u.ID, u.Epoch, *u.Blob)
+	return err
 }
 func (s TileUploads) recoverStaging(ctx context.Context, u tileSession) (string, error) {
 	if u.Version != nil {
@@ -93,12 +97,16 @@ func (s TileUploads) readWire(ctx context.Context, u tileSession, version string
 func (s TileUploads) publish(ctx context.Context, account string, u tileSession, wire []byte) (string, error) {
 	a := s.Media.TileStorage()
 	key := blobKey(account, *u.Blob)
-	stat, err := a.StatCurrent(ctx, key)
-	if err == nil && stat.Size == int64(u.Size) {
-		return stat.Version, nil
-	}
-	if err != nil && !errors.Is(err, versionedfs.ErrNotFound) {
-		return "", err
+	// A multipart completion may be replaying a published version. Direct
+	// imports always own a fresh UUID, so skip a remote HEAD on every tile.
+	if u.Session != nil {
+		stat, err := a.StatCurrent(ctx, key)
+		if err == nil && stat.Size == int64(u.Size) {
+			return stat.Version, nil
+		}
+		if err != nil && !errors.Is(err, versionedfs.ErrNotFound) {
+			return "", err
+		}
 	}
 	version, err := a.PublishVerified(ctx, key, bytes.NewReader(wire), int64(u.Size), "application/octet-stream")
 	if err != nil {
@@ -142,14 +150,21 @@ func (s TileUploads) completeOne(ctx context.Context, scope store.AccountScope, 
 	if err != nil {
 		return TileResult{}, err
 	}
-	object, err := s.publish(ctx, scope.AccountID(), u, wire)
+	err = s.publishTile(ctx, scope, &u, wire)
 	if err != nil {
 		return TileResult{}, err
 	}
+	return s.cleanupCompleted(ctx, u)
+}
+func (s TileUploads) publishTile(ctx context.Context, scope store.AccountScope, u *tileSession, wire []byte) error {
+	object, err := s.publish(ctx, scope.AccountID(), *u, wire)
+	if err != nil {
+		return err
+	}
 	digest := fmt.Sprintf("sha256-%x", sha256.Sum256(wire))
-	err = withUpload(ctx, scope, id, func(tx store.TxAccountScope, current tileSession) error {
+	return withUpload(ctx, scope, u.ID, func(tx store.TxAccountScope, current tileSession) error {
 		if current.Winner != nil {
-			u = current
+			*u = current
 			return nil
 		}
 		if current.Epoch != u.Epoch || current.State != "verifying" || !time.Now().Before(current.Expires) {
@@ -159,11 +174,8 @@ func (s TileUploads) completeOne(ctx context.Context, scope store.AccountScope, 
 		u.Winner = &winner
 		return err
 	})
-	if err != nil {
-		return TileResult{}, err
-	}
-	return s.cleanupCompleted(ctx, u)
 }
+
 func (s TileUploads) cleanupCompleted(ctx context.Context, u tileSession) (TileResult, error) {
 	if u.Version != nil {
 		if err := s.Media.TileStorage().DeleteExact(ctx, u.Key, *u.Version); err != nil {
@@ -173,15 +185,7 @@ func (s TileUploads) cleanupCompleted(ctx context.Context, u tileSession) (TileR
 	return TileResult{Status: "ready", UploadID: u.ID, TileID: *u.Winner}, nil
 }
 func (s TileUploads) reject(ctx context.Context, scope store.AccountScope, u tileSession) error {
-	err := withUpload(ctx, scope, u.ID, func(tx store.TxAccountScope, current tileSession) error {
-		if current.Epoch != u.Epoch || current.State != "verifying" {
-			return creativemedia.ErrState
-		}
-		if _, err := tx.Update(ctx, "creative_blobs", "state='deleting',delete_after=clock_timestamp()+interval '20 minutes'", "id=$2 AND quota_booked_at IS NULL", *u.Blob); err != nil {
-			return err
-		}
-		return releaseUpload(ctx, tx, current, "failed")
-	})
+	err := failVerification(ctx, scope, u)
 	if err != nil {
 		return err
 	}
@@ -232,4 +236,16 @@ func settleTile(ctx context.Context, tx store.TxAccountScope, u tileSession, obj
 	}
 	_, err = tx.Update(ctx, "creative_image_tile_uploads", "state='completed',reserved_bytes=0,tile_id=$3", "id=$2", u.ID, winner)
 	return winner, err
+}
+
+func failVerification(ctx context.Context, scope store.AccountScope, u tileSession) error {
+	return withUpload(ctx, scope, u.ID, func(tx store.TxAccountScope, current tileSession) error {
+		if current.Epoch != u.Epoch || current.State != "verifying" {
+			return creativemedia.ErrState
+		}
+		if _, err := tx.Update(ctx, "creative_blobs", "state='deleting',delete_after=clock_timestamp()+interval '20 minutes'", "id=$2 AND quota_booked_at IS NULL", *u.Blob); err != nil {
+			return err
+		}
+		return releaseUpload(ctx, tx, current, "failed")
+	})
 }

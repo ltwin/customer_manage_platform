@@ -614,6 +614,51 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-import:
+    post:
+      tags:
+      - creative-foundation
+      operationId: importCreativeImageSource
+      summary: 校验原图像素并暂存可复用的独立分块，不创建文档修订
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: pixel_digest
+        required: true
+        description: 512 网格，宽x高换行，逐行追加非全透明块的 tx,ty:RGBA8小写SHA256 和换行，再对 UTF-8 全文做 SHA-256
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      - in: query
+        name: revision_id
+        description: 同账号已授权的原图内容修订，指定时不带文件
+        schema:
+          type: string
+          minLength: 1
+      requestBody:
+        description: 未指定 revision_id 时必传，最大 50 MiB
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: ready 后按原哈希重新查缺，fallback 时使用客户端像素补传
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageImportResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /creative/image-tiles/uploads:
     post:
       tags:
@@ -16586,12 +16631,24 @@ components:
           type: string
         part:
           $ref: '#/components/schemas/CreativeUploadPartAuthorization'
+    CreativeImageImportResult:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready, fallback]
     CreativeImageTileResults:
       type: object
       additionalProperties: false
       required:
       - items
       properties:
+        source_formats:
+          description: 仅查缺响应可选，省略时不启用原图导入
+          type: array
+          items:
+            type: string
         items:
           type: array
           items:

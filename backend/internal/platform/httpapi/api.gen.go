@@ -1769,6 +1769,24 @@ func (e CreativeImageExportTargetExpectedMime) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImageImportResultStatus.
+const (
+	CreativeImageImportResultStatusFallback CreativeImageImportResultStatus = "fallback"
+	CreativeImageImportResultStatusReady    CreativeImageImportResultStatus = "ready"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageImportResultStatus enum.
+func (e CreativeImageImportResultStatus) Valid() bool {
+	switch e {
+	case CreativeImageImportResultStatusFallback:
+		return true
+	case CreativeImageImportResultStatusReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageLayerColorTag.
 const (
 	CreativeImageLayerColorTagBlue   CreativeImageLayerColorTag = "blue"
@@ -3268,34 +3286,34 @@ func (e CreativeSceneRenderCapabilityBackend) Valid() bool {
 
 // Defines values for CreativeSceneRenderCapabilityWorldTraceState.
 const (
-	CreativeSceneRenderCapabilityWorldTraceStateFailed           CreativeSceneRenderCapabilityWorldTraceState = "failed"
-	CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility CreativeSceneRenderCapabilityWorldTraceState = "off_compatibility"
-	CreativeSceneRenderCapabilityWorldTraceStateOffDevice        CreativeSceneRenderCapabilityWorldTraceState = "off_device"
-	CreativeSceneRenderCapabilityWorldTraceStateOffDisabled      CreativeSceneRenderCapabilityWorldTraceState = "off_disabled"
-	CreativeSceneRenderCapabilityWorldTraceStatePreparing        CreativeSceneRenderCapabilityWorldTraceState = "preparing"
-	CreativeSceneRenderCapabilityWorldTraceStateReadyFull        CreativeSceneRenderCapabilityWorldTraceState = "ready_full"
-	CreativeSceneRenderCapabilityWorldTraceStateReadyProxy       CreativeSceneRenderCapabilityWorldTraceState = "ready_proxy"
-	CreativeSceneRenderCapabilityWorldTraceStateTooLarge         CreativeSceneRenderCapabilityWorldTraceState = "too_large"
+	Failed           CreativeSceneRenderCapabilityWorldTraceState = "failed"
+	OffCompatibility CreativeSceneRenderCapabilityWorldTraceState = "off_compatibility"
+	OffDevice        CreativeSceneRenderCapabilityWorldTraceState = "off_device"
+	OffDisabled      CreativeSceneRenderCapabilityWorldTraceState = "off_disabled"
+	Preparing        CreativeSceneRenderCapabilityWorldTraceState = "preparing"
+	ReadyFull        CreativeSceneRenderCapabilityWorldTraceState = "ready_full"
+	ReadyProxy       CreativeSceneRenderCapabilityWorldTraceState = "ready_proxy"
+	TooLarge         CreativeSceneRenderCapabilityWorldTraceState = "too_large"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneRenderCapabilityWorldTraceState enum.
 func (e CreativeSceneRenderCapabilityWorldTraceState) Valid() bool {
 	switch e {
-	case CreativeSceneRenderCapabilityWorldTraceStateFailed:
+	case Failed:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility:
+	case OffCompatibility:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateOffDevice:
+	case OffDevice:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateOffDisabled:
+	case OffDisabled:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStatePreparing:
+	case Preparing:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateReadyFull:
+	case ReadyFull:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateReadyProxy:
+	case ReadyProxy:
 		return true
-	case CreativeSceneRenderCapabilityWorldTraceStateTooLarge:
+	case TooLarge:
 		return true
 	default:
 		return false
@@ -7465,6 +7483,14 @@ type CreativeImageExportTarget struct {
 // CreativeImageExportTargetExpectedMime defines model for CreativeImageExportTarget.ExpectedMime.
 type CreativeImageExportTargetExpectedMime string
 
+// CreativeImageImportResult defines model for CreativeImageImportResult.
+type CreativeImageImportResult struct {
+	Status CreativeImageImportResultStatus `json:"status"`
+}
+
+// CreativeImageImportResultStatus defines model for CreativeImageImportResult.Status.
+type CreativeImageImportResultStatus string
+
 // CreativeImageLayer defines model for CreativeImageLayer.
 type CreativeImageLayer struct {
 	BlendMode      string                     `json:"blend_mode"`
@@ -7653,6 +7679,9 @@ type CreativeImageTileResultStatus string
 // CreativeImageTileResults defines model for CreativeImageTileResults.
 type CreativeImageTileResults struct {
 	Items []CreativeImageTileResult `json:"items"`
+
+	// SourceFormats 仅查缺响应可选，省略时不启用原图导入
+	SourceFormats *[]string `json:"source_formats,omitempty"`
 }
 
 // CreativeImageTileUploadItem defines model for CreativeImageTileUploadItem.
@@ -11673,6 +11702,15 @@ type ExportCreativeImageDocumentParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
 }
 
+// ImportCreativeImageSourceParams defines parameters for ImportCreativeImageSource.
+type ImportCreativeImageSourceParams struct {
+	// PixelDigest 512 网格，宽x高换行，逐行追加非全透明块的 tx,ty:RGBA8小写SHA256 和换行，再对 UTF-8 全文做 SHA-256
+	PixelDigest string `form:"pixel_digest" json:"pixel_digest"`
+
+	// RevisionId 同账号已授权的原图内容修订，指定时不带文件
+	RevisionId *string `form:"revision_id,omitempty" json:"revision_id,omitempty"`
+}
+
 // SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
 type SetCreativeImagePreviewParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
@@ -15350,6 +15388,9 @@ type ServerInterface interface {
 	// 落位或写回导出图
 	// (POST /creative/documents/{id}/image-exports)
 	ExportCreativeImageDocument(c *gin.Context, id string, params ExportCreativeImageDocumentParams)
+	// 校验原图像素并暂存可复用的独立分块，不创建文档修订
+	// (POST /creative/documents/{id}/image-import)
+	ImportCreativeImageSource(c *gin.Context, id string, params ImportCreativeImageSourceParams)
 	// 发布单调递增的预览
 	// (POST /creative/documents/{id}/image-preview)
 	SetCreativeImagePreview(c *gin.Context, id string, params SetCreativeImagePreviewParams)
@@ -19128,6 +19169,52 @@ func (siw *ServerInterfaceWrapper) ExportCreativeImageDocument(c *gin.Context) {
 	}
 
 	siw.Handler.ExportCreativeImageDocument(c, id, params)
+}
+
+// ImportCreativeImageSource operation middleware
+func (siw *ServerInterfaceWrapper) ImportCreativeImageSource(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ImportCreativeImageSourceParams
+
+	// ------------- Required query parameter "pixel_digest" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "pixel_digest", c.Request.URL.Query(), &params.PixelDigest, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter pixel_digest: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "revision_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "revision_id", c.Request.URL.Query(), &params.RevisionId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter revision_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ImportCreativeImageSource(c, id, params)
 }
 
 // SetCreativeImagePreview operation middleware
@@ -23205,6 +23292,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/creative/documents/:id/commands", wrapper.CommandCreativeDocument)
 	router.GET(options.BaseURL+"/creative/documents/:id/conversation", wrapper.GetCreativeDocumentConversation)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-exports", wrapper.ExportCreativeImageDocument)
+	router.POST(options.BaseURL+"/creative/documents/:id/image-import", wrapper.ImportCreativeImageSource)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-preview", wrapper.SetCreativeImagePreview)
 	router.POST(options.BaseURL+"/creative/documents/:id/purge", wrapper.PurgeCreativeDocument)
 	router.GET(options.BaseURL+"/creative/documents/:id/revisions", wrapper.ListCreativeDocumentRevisions)

@@ -8,6 +8,7 @@ export type Placement = Size & {
   id: string
   title: string
   blob: Blob
+  revision?: string
   url: string
   first: boolean
   canvas: Size

@@ -199,6 +199,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/documents/{id}/image-import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 校验原图像素并暂存可复用的独立分块，不创建文档修订 */
+        post: operations["importCreativeImageSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/image-tiles/uploads": {
         parameters: {
             query?: never;
@@ -8087,7 +8104,13 @@ export interface components {
             upload_id?: string;
             part?: components["schemas"]["CreativeUploadPartAuthorization"];
         };
+        CreativeImageImportResult: {
+            /** @enum {string} */
+            status: "ready" | "fallback";
+        };
         CreativeImageTileResults: {
+            /** @description 仅查缺响应可选，省略时不启用原图导入 */
+            source_formats?: string[];
             items: components["schemas"]["CreativeImageTileResult"][];
         };
         CreativeImageUploadPayload: {
@@ -10189,6 +10212,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreativeImageTileResults"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    importCreativeImageSource: {
+        parameters: {
+            query: {
+                /** @description 512 网格，宽x高换行，逐行追加非全透明块的 tx,ty:RGBA8小写SHA256 和换行，再对 UTF-8 全文做 SHA-256 */
+                pixel_digest: string;
+                /** @description 同账号已授权的原图内容修订，指定时不带文件 */
+                revision_id?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description 未指定 revision_id 时必传，最大 50 MiB */
+        requestBody?: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description ready 后按原哈希重新查缺，fallback 时使用客户端像素补传 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageImportResult"];
                 };
             };
             /** @description 请求失败 */

@@ -16,7 +16,7 @@ export function PlaceImageDialog({
 }: {
   canvasNodes: readonly CanvasNode[]
   busy: boolean
-  onPlaceBlob: (blob: Blob, title: string) => Promise<void>
+  onPlaceBlob: (blob: Blob, title: string, revision?: string) => Promise<void>
   onClose: () => void
 }) {
   const [tab, setTab] = useState<PlaceTab>('local')
@@ -67,7 +67,7 @@ export function PlaceImageDialog({
     try {
       const ticket = await mediaTicket(contentRevisionID, 'original', 'display')
       const blob = await readMediaImage(ticket.url, controller.signal)
-      await onPlaceBlob(blob, title)
+      await onPlaceBlob(blob, title, contentRevisionID)
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : '置入图片失败')

@@ -1,7 +1,7 @@
 import { sha256Hex } from '../workers/lti1.ts'
 import { runTileTasks } from '../workers/tileTasks.ts'
 import type { ImageBounds, ImageManifest } from '../api.ts'
-import type { DecodedTileBatch, DecodedTileSlice } from './imageDecode.ts'
+import type { DecodedTileSlice } from './imageDecode.ts'
 import type { ImageOperation } from './apply.ts'
 import type { PendingImageCommand } from './session.ts'
 
@@ -9,7 +9,10 @@ import type { PendingImageCommand } from './session.ts'
 // belong to the content, shared even when a tile moves across layers or roots.
 export type PixelBlock = { hash: string; pixels?: Uint8Array; file?: FileSystemFileHandle }
 export type LocalTile = Omit<DecodedTileSlice, 'pixels'> & { block: PixelBlock }
-export type LocalRaster = { manifest: ImageManifest; tiles: LocalTile[] }
+// A transient optimization only. The journal and undo history never depend
+// on access to the original file or a still-readable media revision.
+export type ImportSource = { blob: Blob; revision?: string }
+export type LocalRaster = { manifest: ImageManifest; tiles: LocalTile[]; source?: ImportSource }
 export type PublishedRaster = { id: string; manifest: ImageManifest }
 export type LocalPublisher = (raster: LocalRaster, signal: AbortSignal,
   progress: (message: string) => void) => Promise<PublishedRaster>
@@ -71,7 +74,9 @@ export function trimPixelCache(rasters: Iterable<LocalRaster>, limit: number) {
   return { logical, unique, resident, limit }
 }
 
-export async function* rasterBatches(raster: LocalRaster): AsyncGenerator<DecodedTileBatch> {
+type HashedSlice = DecodedTileSlice & { sha256: string }
+
+export async function* rasterBatches(raster: LocalRaster) {
   const total = raster.tiles.length
   let start = 0
   while (start < total) {
@@ -84,7 +89,7 @@ export async function* rasterBatches(raster: LocalRaster): AsyncGenerator<Decode
       bytes += len
       end++
     }
-    const tiles = new Array<DecodedTileSlice>(end - start)
+    const tiles = new Array<HashedSlice>(end - start)
     await runTileTasks(raster.tiles.slice(start, end), 4, async ({ block, ...rect }, i) => {
       tiles[i] = { ...rect, pixels: await readBlock(block), sha256: block.hash }
     })

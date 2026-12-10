@@ -32,7 +32,7 @@ func (h *handlers) LookupCreativeImageTiles(c *gin.Context) {
 		creativeError(c, err)
 		return
 	}
-	c.JSON(200, gin.H{"items": items})
+	c.JSON(200, gin.H{"items": items, "source_formats": creativeimagedoc.SourceFormats()})
 }
 func (h *handlers) CreateCreativeImageTileUploads(c *gin.Context, _ CreateCreativeImageTileUploadsParams) {
 	svc, ok := h.mediaService(c)

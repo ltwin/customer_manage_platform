@@ -1,6 +1,6 @@
 import {
   TAB_SESSION_LOCK_PREFIX, localRaster, localRoots, mapPixelRoots, trimPixelCache,
-  type DraftCandidate, type LocalPublisher, type LocalRaster, type LocalTile, type PixelDraft, type PixelDraftStore,
+  type DraftCandidate, type ImportSource, type LocalPublisher, type LocalRaster, type LocalTile, type PixelDraft, type PixelDraftStore,
 } from './localPixels.ts'
 import type { DecodedTileSlice } from './imageDecode.ts'
 import { ApiError } from '../../api/transport.ts'
@@ -1155,11 +1155,12 @@ export class ImageSession {
     this.emit()
   }
 
-  async stagePixels(bounds: ImageBounds, tiles: readonly DecodedTileSlice[], edge: 256 | 512 = 512): Promise<string> {
+  async stagePixels(bounds: ImageBounds, tiles: readonly DecodedTileSlice[], edge: 256 | 512 = 512, source?: ImportSource): Promise<string> {
     if (!this.publishRaster || this.disposed) throw new Error('本地图像会话不可用')
     const root = 'local-' + crypto.randomUUID()
     const raster = await localRaster(bounds, tiles, edge, this.rasters.values())
     if (this.disposed) throw new Error('本地图像会话已关闭')
+    if (source) raster.source = source
     this.rasters.set(root, raster)
     this.manifests = new Map(this.manifests).set(root, raster.manifest)
     return root

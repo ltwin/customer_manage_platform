@@ -3,8 +3,10 @@ package creativemedia_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
+	"github.com/samson/customer-manage-platform/backend/internal/creativelibrary"
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
 	"github.com/samson/customer-manage-platform/backend/internal/creativestaging"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
@@ -306,5 +309,47 @@ func checkReservedExportOverflow(t *testing.T, f *fixture, target creativemedia.
 	}
 	if state != "failed" || code != "size_limit" || reserved != 0 || accountReserved != 0 {
 		t.Fatalf("worker overflow: %s/%s, reserved %d/%d", state, code, reserved, accountReserved)
+	}
+}
+
+func TestImportFrozenImageRevision(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	img.Pix[0], img.Pix[3] = 127, 255
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	asset := f.uploadFile(t, f.a, "source.png", "image/png", "image", buf.Bytes(), creativemedia.Target{Kind: "asset", Asset: &creativemedia.AssetTarget{Title: "source"}})
+	if asset.Publication == nil {
+		t.Fatal("missing source", asset.State)
+	}
+	published, err := creativelibrary.GetAsset(ctx, f.a, asset.Publication.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := published.ContentRevisionID
+	if _, err := f.svc.OpenImageOriginal(ctx, f.b, rev); err == nil {
+		t.Fatal("cross account source opened")
+	}
+	typ, _ := creativedocument.Lookup(creativeimagedoc.TypeKey)
+	var doc creativedocument.Document
+	if err := f.a.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		var err error
+		doc, err = creativedocument.CreateInTx(ctx, tx, typ, "image", nil, creativedocument.Photographer)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text := fmt.Sprintf("64x64\n0,0:%x\n", sha256.Sum256(img.Pix))
+	input := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+	svc := creativeimagedoc.TileUploads{Media: f.svc}
+	if ok, err := svc.ImportSource(ctx, f.a, doc.ID, input, rev, bytes.NewReader(nil)); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	var count int
+	if err := f.db.QueryRow("SELECT count(*) FROM creative_image_tiles WHERE account_id='media-a' AND state='ready' AND tile_hash=$1", fmt.Sprintf("%x", sha256.Sum256(img.Pix))).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
 	}
 }

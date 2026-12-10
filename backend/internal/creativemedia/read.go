@@ -116,13 +116,8 @@ func (s *Service) IssueTicket(ctx context.Context, scope store.AccountScope, in 
 		if err != nil {
 			return err
 		}
-		for _, m := range r.Media {
-			if m.Role == in.Role {
-				media = m
-				return nil
-			}
-		}
-		return creativecontent.ErrNotFound
+		media, err = mediaForRole(r.Media, in.Role)
+		return err
 	})
 	if errors.Is(err, creativecontent.ErrMissingRoot) {
 		err = creativecontent.ErrNotFound
@@ -133,6 +128,15 @@ func (s *Service) IssueTicket(ctx context.Context, scope store.AccountScope, in 
 	expires := ticketExpiry(time.Now(), s.cfg.TicketTTL)
 	token := s.tickets.sign(ticketClaims{Account: scope.AccountID(), Revision: in.ContentRevisionID, Role: in.Role, Purpose: in.Purpose, FileName: in.FileName, ExpiresAt: expires.Unix()})
 	return Ticket{URL: s.tickets.base + "/" + url.PathEscape(in.ContentRevisionID) + "/" + in.Role + "?ticket=" + url.QueryEscape(token), ExpiresAt: expires, Mime: media.Mime, ByteSize: media.ByteSize}, nil
+}
+
+func mediaForRole(objects []creativecontent.MediaObject, role string) (creativecontent.MediaObject, error) {
+	for _, m := range objects {
+		if m.Role == role {
+			return m, nil
+		}
+	}
+	return creativecontent.MediaObject{}, creativecontent.ErrNotFound
 }
 
 // ticketExpiry rounds the expiry up to a boundary of half the TTL, so a ticket
@@ -214,12 +218,22 @@ func (s *Service) Open(ctx context.Context, scopeFor func(account string) store.
 	if err != nil || c.Account == "part" || c.Revision != revisionID || c.Role != role {
 		return nil, ErrTicket
 	}
-	scope := scopeFor(c.Account)
+	return s.openAuthorized(ctx, scopeFor(c.Account), c, chooseRange)
+}
+
+// OpenImageOriginal uses the authenticated account and the same live usage
+// check, read pin and immutable object version as a browser display ticket.
+func (s *Service) OpenImageOriginal(ctx context.Context, scope store.AccountScope, revision string) (*Stream, error) {
+	return s.openAuthorized(ctx, scope, ticketClaims{Revision: revision, Role: "original", Purpose: "display"}, nil)
+}
+
+func (s *Service) openAuthorized(ctx context.Context, scope store.AccountScope, c ticketClaims, chooseRange func(int64) (*versionedfs.ByteRange, error)) (*Stream, error) {
+	revisionID, role := c.Revision, c.Role
 	var media creativecontent.MediaObject
 	var key, version string
 	var cacheable bool
 	pin := "ccpn_" + uuid.NewString()
-	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+	err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		if err := tx.RequireCreativeMediaRead(ctx); err != nil {
 			return err
 		}
@@ -227,14 +241,9 @@ func (s *Service) Open(ctx context.Context, scopeFor func(account string) store.
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, m := range r.Media {
-			if m.Role == role {
-				media, found = m, true
-			}
-		}
-		if !found {
-			return creativecontent.ErrNotFound
+		media, err = mediaForRole(r.Media, role)
+		if err != nil {
+			return err
 		}
 		cacheable = browserCacheable(c.Purpose, media, r.Media)
 		var state string

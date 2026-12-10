@@ -1175,7 +1175,9 @@ export default function ImageEditor({
       const { decoded, tiles } = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
         async (size, batches) => ({ decoded: size, tiles: await collectLocalTiles(batches) }))
       if (sessionRef.current !== session || currentAccount() !== account) return
-      const manifestID = await session.stagePixels({ x: 0, y: 0, ...decoded }, tiles)
+      const manifestID = await session.stagePixels({ x: 0, y: 0, ...decoded }, tiles, 512, {
+        blob, revision: origin.initial_content_revision_id,
+      })
       const ops: ImageOperation[] = []
       if (
         decoded.width !== base.image.canvas.width ||
@@ -1509,7 +1511,8 @@ export default function ImageEditor({
           currentState()
           const tiles = await collectLocalTiles(batches)
           currentState()
-          if (!transform.rotationRad) return session.stagePixels({ x: 0, y: 0, ...size }, tiles)
+          if (!transform.rotationRad) return session.stagePixels({ x: 0, y: 0, ...size }, tiles, 512,
+            resize ? undefined : { blob: draft.blob, revision: draft.revision })
           const rotated = await compositor.rotatePlacement(rect, tiles, transform.rotationRad)
           rect = { ...rotated.bounds, x: rect.x + rotated.bounds.x, y: rect.y + rotated.bounds.y }
           currentState()
@@ -1534,7 +1537,7 @@ export default function ImageEditor({
   }, [account])
 
   const handlePlaceBlob = useCallback(
-    async (blob: Blob, title: string) => {
+    async (blob: Blob, title: string, revision?: string) => {
       const session = sessionRef.current
       const base = session?.snapshot().base
       if (!session || !base || !activeState || isReadOnly || placingRef.current || placement ||
@@ -1555,7 +1558,7 @@ export default function ImageEditor({
         const height = preview.naturalHeight
         checkImageSize({ width, height })
         draft = {
-          id: generateLayerID(), title, blob, url, width, height, first: awaitingImage,
+          id: generateLayerID(), title, blob, revision, url, width, height, first: awaitingImage,
           canvas: awaitingImage ? { width, height } : activeState.canvas,
           layersRev: base.unit_revs.layers!, canvasRev: base.unit_revs.canvas!,
         }

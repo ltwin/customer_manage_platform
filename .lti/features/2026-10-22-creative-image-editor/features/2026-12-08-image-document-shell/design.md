@@ -2,7 +2,7 @@
 
 ## 继承的设计
 
-本设计承接已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v2`** `0d574208ed66c2173fe9c6ab7437ab99258734f5`，`policy: serial`），前置串行子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已闭环合入 `origin/develop`。
+本设计承接已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v3`**（增加可选原图导入），`policy: serial`），前置串行子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已闭环合入 `origin/develop`。
 
 - **继承的父 Epic 文档**：`proposal.md`、`roadmap.md`、`design.md`、`contracts.md`（全部 8 项 `I1` 共享契约已通过 `lti epic bind --deliver` 绑定，不在此复制正文）；
 - **继承的探索、原型与红队证据**：
@@ -276,6 +276,8 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 
 ## 局部设计与偏差
 
+第 5 批使用本地像素摘要预查，命中的冷块不再从 OPFS 读取。原尺寸未旋转的置入可以附加本机压缩源或冻结修订提示，草稿仅依赖 RGBA8。后端在请求中异步于编辑操作执行，解码、暂存与并发受限。JPEG 通过 libjpeg-turbo 的 djpeg 子进程按条读取，避免 Go JPEG 色度采样差异。保留客户端通路处理不一致的 EXIF、ICC 或透明语义。服务端先验全图，再按内容发布，锁外写入、锁内结算。失败和取消退预留，崩溃由既有 GC 清扫。没有后台作业表、持久化原件或文档格式迁移。
+
 1. **`creativedocument.PersistHook` 轻量端口扩展**：确保新建、普通命令、纯 `rename`、仅 `meta` 单元恢复与整份 `restore` 均在 `creative_document_revisions` 落库后写入完整每版持有边；既有文档类型零改动。
 2. **与 `canvas-collaboration-versioning` C2 的当前对齐**：实查 `origin/develop @ 0d574208` 确认 C2 尚未合入，`I1` 写回基于现行 `creativecanvas` 并在 `planChanges` 前补齐 `expandGroups`；`STAGE1_SHA` 与 Gate #2 前复核迁移号与签名。
 3. **左侧工具轨边界与 4 采样纹理基线（采纳 N2）**：`I1` 左侧工具轨仅呈现已实装 5 项入口（移动 `V`、自由变换、裁切 `C`、抓手 `H`、缩放 `Z`）；合成器沿用 4 采样纹理 Compute 管线并按需申请高 `requiredLimits`，不为 `I1` 额外编写 44/48 纹理特化路径。
@@ -286,9 +288,10 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 
 ## 接口与数据契约
 
-- **契约状态**：扩展交付父 Epic v2 全部 8 项已批准契约（无破坏性变更），归档时合入 `.lti/contracts/`：`architecture: 图像文档模块`、`data: 图像文档`、`data: 像素分块`、`api: 图像文档命令`、`api: 上传像素分块`、`api: 导出图像文档`、`patterns: 图像编辑器分块着色`、`data: 导出图来源`。
+- **契约状态**：扩展交付父 Epic v3 全部 8 项已批准契约（无破坏性变更），归档时合入 `.lti/contracts/`：`architecture: 图像文档模块`、`data: 图像文档`、`data: 像素分块`、`api: 图像文档命令`、`api: 上传像素分块`、`api: 导出图像文档`、`patterns: 图像编辑器分块着色`、`data: 导出图来源`。
 - **OpenAPI 新增端点清单**（`api/openapi.yaml`，tag `creative-foundation`，`make generate` 更新 `api.gen.go` / `tool_schemas.gen.go` / `schema.d.ts`，`httpapi` 手写注册）：
   - `POST /creative/image-tiles/lookup`
+  - `POST /creative/documents/{id}/image-import`（可选，依赖查缺能力声明，继承 v3 上传像素分块契约）
   - `POST /creative/image-tiles/uploads`（`Idempotency-Key`）
   - `POST /creative/image-tiles/uploads/complete`（`Idempotency-Key`）
   - `POST /creative/image-tiles/read-tickets`
@@ -305,6 +308,10 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 
 | 位置 | 动作 | 说明 |
 |---|---|---|
+| `Dockerfile` | 修改 | API 镜像提供可选 JPEG 解码器 |
+| `backend/internal/creativeimagedoc/{source_decode,tile_import,tile_import_test,tile_complete}.go` | 增改 | 原图验证、既有配额和单块结算 |
+| `backend/internal/creativemedia/read.go` | 修改 | 按同账号冻结修订读取原图 |
+| `backend/internal/platform/httpapi/creative_image_import.go` | 新增 | 可选二进制导入入口 |
 | `backend/internal/platform/store/migrations/0090_creative_image_document.up.sql` | 新增 | 扩展 `creative_contents_kind_check`；建 A2 6 张表（含 `execution_epoch`/`staging_version`、部分唯一索引与级联外键） |
 | `backend/internal/platform/store/migrations/0090_creative_image_document.down.sql` | 新增 | 含内容/分块/未完成上传非空防破坏性回滚守卫、逆序删表与恢复 `0087` 约束 |
 | `backend/internal/platform/store/creative_image_document_migration_test.go` | 新增 | 验证 `0090` 升级、约束、非空（含仅存未完成上传）拒绝回滚与空库干净回滚重升 |

@@ -2,14 +2,18 @@ package httpapi_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
@@ -25,7 +29,8 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/versionedfs"
 )
 
-func TestImageDocumentHTTP(t *testing.T) {
+func newImageHTTP(t *testing.T) (http.Handler, creativedocument.Document, string) {
+	t.Helper()
 	cfg := creativemedia.DefaultConfig()
 	key := bytes.Repeat([]byte{3}, 32)
 	signer, err := creativemedia.NewPartSigner(key, "/api/v1/creative/media-parts")
@@ -62,7 +67,11 @@ func TestImageDocumentHTTP(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	token := issueToken(t, tokens, testAcctID)
+	return router, doc, issueToken(t, tokens, testAcctID)
+}
+
+func TestImageDocumentHTTP(t *testing.T) {
+	router, doc, token := newImageHTTP(t)
 	type dict = map[string]any
 	post := func(path string, body dict, envelope bool, want int) dict {
 		t.Helper()
@@ -202,4 +211,56 @@ func testImageCropCommands(t *testing.T, root string, command func(map[string]st
 	canvas.Height = 1080
 	command(map[string]string{"canvas": "5"}, dict{"op": "resize_canvas", "canvas": canvas})
 	check()
+}
+
+func TestImageSourceHTTP(t *testing.T) {
+	router, doc, token := newImageHTTP(t)
+	img := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	img.Pix[3] = 255
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("1x1\n0,0:%x\n", sha256.Sum256(img.Pix)))))
+	post := func(query string, size int64, status int, want string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/creative/documents/"+doc.ID+"/image-import?pixel_digest="+query, bytes.NewReader(buf.Bytes()))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.ContentLength = size
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != status || !strings.Contains(res.Body.String(), want) {
+			t.Fatalf("import %d %s", res.Code, res.Body)
+		}
+	}
+	n := int64(buf.Len())
+	post("broken", n, 400, "validation_failed")
+	post(digest+"&revision_id=another", n, 400, "validation_failed")
+	post(digest, creativeimagedoc.MaxSourceBytes+1, 413, "creative_size_limit")
+	post(strings.Repeat("a", 64), n, 200, "fallback")
+	post(digest, n, 200, "ready")
+}
+
+// Opt-in production browser run. The canvas shell uses the existing fixture,
+// while the image document, original, tiles, commands and revisions use PG and
+// versioned local storage through the real HTTP handlers.
+func TestImageSourceBrowser(t *testing.T) {
+	if os.Getenv("I1_SOURCE_E2E") != "1" {
+		t.Skip("requires browser, preview server and a large JPEG")
+	}
+	if os.Getenv("I1_IMPORT_PHOTO") == "" || os.Getenv("CREATIVE_EDITOR_URL") == "" {
+		t.Fatal("missing photo or preview URL")
+	}
+	router, doc, token := newImageHTTP(t)
+	server := httptest.NewServer(router)
+	defer server.Close()
+	cmd := exec.CommandContext(t.Context(), "node", "--experimental-transform-types", "scripts/creative-image.e2e.mjs")
+	cmd.Dir = "../../../../frontend"
+	cmd.Env = append(os.Environ(), "I1_IMPORT_ONLY=1", "I1_SOURCE_API="+server.URL, "I1_SOURCE_DOC="+doc.ID, "I1_SOURCE_TEST_TOKEN="+token)
+	output, err := cmd.CombinedOutput()
+	t.Log(string(output))
+	if err != nil {
+		t.Fatal(err)
+	}
 }
