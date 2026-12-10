@@ -1,6 +1,6 @@
 # Tasks
 
-<!-- 共 16 项编号任务，按 mode:relay-fullstack 拆为两轨接力（已全量吸收 EURI-8 异构红队评审 B1–B6、R1–R12、N1–N2）：
+<!-- 原计划 16 项编号任务，复测追加 3 项见第 10 节。原计划按 mode:relay-fullstack 拆为两轨接力（已全量吸收 EURI-8 异构红队评审 B1–B6、R1–R12、N1–N2）：
 - Stage 1（[track: backend]，组 1–5，任务 1.1–5.2，共 9 项）：完成迁移、底座、A2 崩溃可恢复分块/清单/GC、四类暂存形态 × 五个入口作用域隔离与 320 MiB 导出/写回/过时、OpenAPI/make generate 与 PG17 集成回放，推送 STAGE1_SHA；
 - Stage 2（[track: frontend]，组 6–9，任务 6.1–9.2，共 7 项）：基于 STAGE1_SHA（含最新 schema.d.ts）完成依赖与 Vite 8 生产包配置、2D 静态守卫、共享暗房控件、原生 WGSL 非阻塞内核与真实池字节动态预算器、OPFS 多标签隔离/整份恢复差集同步/本人撤销、暗房布局 01 工作台与画布集成、真实 Go 生产包 WASM 与双浏览器 60 FPS / 104MP 恢复验收，推送 CANDIDATE_SHA。 -->
 
@@ -46,3 +46,9 @@
 
 - [x] 9.1 全屏暗房工作台（锁定布局 `01`）与画布集成：实现 `frontend/src/creative-image/{ImageEditor.tsx,image.css}` 及 `ui/`（40px 顶栏含性能档位设置/历史抽屉/0 图层禁用 `--primary` 导出按钮、36px 动态工具选项栏、左侧工具轨仅含 `I1` 真实工具且 `< 1200px` 保留 `36px` 与右侧坞/`AgentPanel` 互斥收纳稳守 `viewportWidth ≥ 520px`、右侧属性与图层坞含 27 模式 `DarkroomSelect` / `opacity` & `fill_opacity` / 7 档颜色标记 / 位置与全部锁定 / 新建图层含中性色对话框 / 置入图片本机·资产库·画布复制语义 / 移动·自由变换·裁切双路径交互、空文档引导态、骨架态、WebGPU 诊断页与 `device.lost` 恢复横幅、导出弹窗含 PNG/显式铺底 JPEG/魔数核验 WebP/可信基线写回态与降分辨率·JPEG·WebP `104MP` 恢复操作）；接入 `WorkspacePage.tsx`（`React.lazy`、`editingImage` 快捷键隔离、`AgentPanel` 停靠让位）、`CanvasView.tsx`（创建菜单、「在编辑器中精修」入口、卡片预览图、`based_on_state` + `based_on_source_type` 差异文案）、`outbox.ts`、`KindIcon.tsx`、`NodeOutline.tsx`、`outline.ts`、`nodeKind.ts`。完成判据：`make test-frontend`（含 1440/1280/1024 布局、拖手、快捷键隔离单测）全绿。
 - [x] 9.2 生产包 WASM 实测、真实 GPU 性能（拆分版 `AC-7`）、`104MP` 恢复、视觉计算值与全仓只读门禁总验（推送 `CANDIDATE_SHA`）：编写并运行 `frontend/scripts/creative-image.e2e.mjs`（Node `v24.12.0`，在 `make webui-sync` 后的真实 Go 服务二进制上分别记录 Chrome Metal 与真实 Safari 独立版本）：① 冷导航画布记录网络请求确认 0 字节引擎/Worker/WASM 加载，打开编辑器实测生产包 Worker 的 JPEG 与 WebP（含非 SIMD 回退）真实编解码；② `I0` 冻结 `60MP / 10 层` 与 `67MP / 20 层` 夹具下分别记录预览首帧、冷开 `≤ 1 s`、热重开 `≤ 50 ms`、25%–200% 平移缩放稳态 `≥ 60 FPS (p95 ≤ 16.7 ms)`、多 Worker 后台高清收敛 `p95 ≤ 150 ms`；③ 验证三档真实池字节预算与手动切换、`device.lost` 自动降档与 OPFS 脏砖重建零差、无 WebGPU 诊断页 + `webgl2Preview.ts`、跨块变换与旧新并集跨 mip 失效零差；④ 验证两次无损导出解码 RGBA 零差、JPEG 显式铺底、WebP 魔数/MIME/扩展名核验、**`104MP` 高熵 PNG 早停 + 整图编码器 Worker 抛错恢复 + 导出期页面重启恢复**；⑤ `getComputedStyle` 校验 v6 token、零 `backdrop-filter`、零原生 `<select>` 与 `1440/1280/1024px` 净宽 `≥ 520px`；⑥ 在干净工作树跑绿 `.lti/config.yaml` 全部四项只读检查（`backend-check`、`frontend-check`、`frontend-test`、`generate-check`）且零新增 lint 告警。完成判据：全部实测数据与浏览器版本记录完整、四项只读门禁全绿、工作树干净，推送 `CANDIDATE_SHA` 交付 `4. 审查`。
+
+## 10. 2026-12-10 导入体验复测改造
+
+- [x] 10.1 首张图片确定画幅、桌面拖放、后续图片本地自由变换与原子置入、适应视口及失败重试。
+- [x] 10.2 限流并行编码、上传持续补位、服务端批内四路授权与结算、进度反馈和并发回归。
+- [x] 10.3 补充真实 HTTP 分块 PUT 的浏览器场景与大图样本复测，记录实测限制。后续批次见[改进清单](discovery/import-improvements.md)。

@@ -3,6 +3,7 @@ import { request } from '../api/transport.ts'
 import { getAuthSnapshot } from '../auth/session.ts'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
 import { invalidateReads } from '../creative-canvas/editor/readCache.ts'
+import { runTileTasks } from './workers/tileTasks.ts'
 import { TILE_EDGE_DEFAULT, type PixelFormat } from './workers/protocol.ts'
 
 export type ImageDocument = components['schemas']['CreativeImageDocument']
@@ -346,6 +347,7 @@ export async function uploadTilesAndCreateManifest(args: {
   format: PixelFormat
   tileEdge?: 256 | 512
   tiles: readonly PreparedUploadTile[]
+  onProgress?: (done: number, total: number) => void
   baseManifestID?: string
   remove?: readonly ImageCoordinate[]
   signal?: AbortSignal
@@ -386,6 +388,8 @@ export async function uploadTilesAndCreateManifest(args: {
       }
     }
 
+    let sent = 0
+    args.onProgress?.(sent, missing.length)
     for (let i = 0; i < missing.length; i += 64) {
       const batch = missing.slice(i, i + 64)
       const created = await createImageTileUploads(
@@ -409,6 +413,7 @@ export async function uploadTilesAndCreateManifest(args: {
         const item = created[j]!
         if (item.status === 'ready' && item.tile_id) {
           resolvedTileID.set(keyOf(tile), item.tile_id)
+          args.onProgress?.(++sent, missing.length)
         } else if (item.upload_id && item.part) {
           toUpload.push({ tile, uploadID: item.upload_id, part: item.part })
         } else {
@@ -417,11 +422,10 @@ export async function uploadTilesAndCreateManifest(args: {
       }
 
       if (toUpload.length > 0) {
-        // Upload up to 6 tiles concurrently.
-        for (let u = 0; u < toUpload.length; u += 6) {
-          const chunk = toUpload.slice(u, u + 6)
-          await Promise.all(chunk.map((item) => uploadTilePart(item.part, item.tile.wire, signal)))
-        }
+        await runTileTasks(toUpload, 6, async (item) => {
+          await uploadTilePart(item.part, item.tile.wire, signal)
+          args.onProgress?.(++sent, missing.length)
+        })
         const completed = await completeImageTileUploads(
           account,
           crypto.randomUUID(),

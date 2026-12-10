@@ -899,7 +899,7 @@ export class ImageCompositor {
   private visibleDocRect(viewWidth: number, viewHeight: number): IntRect {
     const scene = this.scene
     if (!scene) return { x: 0, y: 0, width: 1, height: 1 }
-    const zoom = Math.max(0.05, this.camera.zoom)
+    const zoom = Math.max(Number.EPSILON, this.camera.zoom)
     const halfW = viewWidth / (2 * zoom)
     const halfH = viewHeight / (2 * zoom)
     const cx = scene.canvasWidth / 2 - this.camera.panX / zoom
@@ -2723,12 +2723,37 @@ export class ImageCompositor {
     }
   }
 
+  // Rotation uses the same cross-tile sampler as a regular transform. Input
+  // tiles exist only for this operation and never acquire tickets or server IDs.
+  async rotatePlacement(
+    rect: IntRect,
+    tiles: readonly { tx: number; ty: number; pixels: Uint8Array; width: number; height: number }[],
+    rotationRad: number,
+  ) {
+    const prefix = `placement-${crypto.randomUUID()}-`
+    const slots = tiles.map(({ tx, ty }, i) => ({ tx, ty, tile_id: prefix + i }))
+    const bounds = { x: 0, y: 0, width: rect.width, height: rect.height }
+    const manifest: CompositorManifest = { tile_edge: TILE_EDGE_DEFAULT, bounds, tiles: slots, pixel_format: 'rgba8' }
+    try {
+      tiles.forEach((tile, i) => this.localTilePixels.set(slots[i]!.tile_id, { ...tile, format: 'rgba8' }))
+      return await this.commitFreeTransform({ offset_x: rect.x, offset_y: rect.y }, manifest, {
+        pivotX: rect.x + rect.width / 2, pivotY: rect.y + rect.height / 2,
+        scaleX: 1, scaleY: 1, rotationRad, tx: 0, ty: 0,
+      })
+    } finally {
+      for (const slot of slots) {
+        this.localTilePixels.delete(slot.tile_id)
+        this.tracker.release(`${slot.tile_id}:m0`)
+      }
+    }
+  }
+
   /**
    * Commits a free transform on GPU across 512px tile boundaries using resample.wgsl,
    * loading & pinning ONLY the source tiles intersecting each output tile's support rect.
    */
   async commitFreeTransform(
-    layer: CompositorLayer,
+    layer: Pick<CompositorLayer, 'offset_x' | 'offset_y'>,
     manifest: CompositorManifest,
     transform: AffineTransform,
   ): Promise<{

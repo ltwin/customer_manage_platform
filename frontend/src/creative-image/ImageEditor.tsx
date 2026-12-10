@@ -99,6 +99,10 @@ import {
   type ImageOperation,
   type LayerPatch,
 } from './state/apply.ts'
+import {
+  awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps,
+  placementRect, placementTransform, type Placement,
+} from './state/placement.ts'
 import { decodeBlobToTiles } from './state/imageDecode.ts'
 import {
   isEditableEventTarget,
@@ -131,6 +135,7 @@ import {
 import { NewLayerDialog, type NewLayerSubmit } from './ui/NewLayerDialog.tsx'
 import { PerformanceSettingsDialog } from './ui/PerformanceSettingsDialog.tsx'
 import { PlaceImageDialog } from './ui/PlaceImageDialog.tsx'
+import { prepareUploadTiles } from './workers/tileTasks.ts'
 import type { TileWorkerPool } from './workers/pool.ts'
 import { decodeAndVerifyPng, StreamingPngEncoder } from './workers/pngCodec.ts'
 import { EXPORT_MAX_BYTES, TILE_EDGE_DEFAULT, type OpfsDirtyOpMeta } from './workers/protocol.ts'
@@ -180,7 +185,7 @@ const ZOOM_PRESET_OPTIONS: readonly SelectOption<string>[] = [
   { value: '4', label: '400%' },
 ]
 
-const clampZoom = (z: number) => Math.max(0.05, Math.min(16, z))
+const clampZoom = (z: number) => Math.max(0.001, Math.min(16, z))
 const EMPTY_MANIFESTS: ReadonlyMap<string, ImageManifest> = new Map()
 
 function defaultTransformForLayer(layer: ImageLayer): AffineTransform {
@@ -328,6 +333,7 @@ async function encodeAndUploadTiles(args: {
   tileEdge?: 256 | 512
   operationID?: string
   tiles: readonly { tx: number; ty: number; width: number; height: number; pixels: Uint8Array }[]
+  onStatus?: (message: string) => void
   saveOpfsDirty?: boolean
   opfsMeta?: OpfsDirtyOpMeta
 }): Promise<{
@@ -350,28 +356,9 @@ async function encodeAndUploadTiles(args: {
   } = args
   const resolvedTileEdge: 256 | 512 =
     tileEdge === 256 || opfsMeta?.tileEdge === 256 ? 256 : 512
-  // Deduplicate encoding by identical buffer reference (massive speedup for solid neutral fill!).
-  const encodedByRef = new Map<Uint8Array, { wire: Uint8Array; sha256: string }>()
-  const prepared: PreparedUploadTile[] = []
-
-  for (const t of tiles) {
-    let enc = encodedByRef.get(t.pixels)
-    if (!enc) {
-      const copy = new Uint8Array(t.pixels.byteLength)
-      copy.set(t.pixels)
-      enc = await pool.encodeTile(copy, t.width, t.height, 'rgba8')
-      encodedByRef.set(t.pixels, enc)
-    }
-    prepared.push({
-      tx: t.tx,
-      ty: t.ty,
-      width: t.width,
-      height: t.height,
-      format: 'rgba8',
-      sha256: enc.sha256,
-      wire: enc.wire,
-    })
-  }
+  const prepared = await prepareUploadTiles(pool, tiles, (done, total) => {
+    args.onStatus?.(done === total ? '正在检查已有分块…' : `正在编码图片 · ${done} / ${total}`)
+  })
 
   let opfsOperationID: string | undefined
   if (saveOpfsDirty && prepared.length > 0) {
@@ -400,6 +387,9 @@ async function encodeAndUploadTiles(args: {
     format: 'rgba8',
     tileEdge: resolvedTileEdge,
     tiles: prepared,
+    onProgress: (done, total) => {
+      args.onStatus?.(done === total ? '正在校验并保存图片…' : `正在上传图片 · ${done} / ${total}`)
+    },
   })
 
   session.registerManifest(uploaded.manifestID, uploaded.manifest)
@@ -627,7 +617,7 @@ export default function ImageEditor({
   const [spacePressed, setSpacePressed] = useState(false)
   const [selectedID, setSelectedID] = useState<string | null>(null)
   const [selectedIDs, setSelectedIDs] = useState<string[]>([])
-  const [camera, setCamera] = useState<ViewportCamera>({ zoom: 0.5, panX: 0, panY: 0 })
+  const [manualCamera, setCamera] = useState<ViewportCamera | null>(null)
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 })
   const [pointerDoc, setPointerDoc] = useState<{ x: number; y: number } | null>(null)
 
@@ -637,6 +627,10 @@ export default function ImageEditor({
   const [deleteCroppedPixels, setDeleteCroppedPixels] = useState(false)
 
   const [newLayerOpen, setNewLayerOpen] = useState(false)
+  const [sourcePreview, setSourcePreview] = useState<string | null>(null)
+  const [placement, setPlacement] = useState<Placement | null>(null)
+  const placingRef = useRef(false)
+  const [draggingFile, setDraggingFile] = useState(false)
   const [placeOpen, setPlaceOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -665,13 +659,8 @@ export default function ImageEditor({
   const poolRef = useRef<TileWorkerPool | null>(null)
   const compositorRef = useRef<ImageCompositor | null>(null)
   const webgl2Ref = useRef<WebGL2ReadOnlyPreview | null>(null)
-  const cameraRef = useRef<ViewportCamera>(camera)
-  useEffect(() => {
-    cameraRef.current = camera
-  }, [camera])
   const sessionRef = useRef<ImageSession | null>(null)
   const replayingOpfsIDsRef = useRef<Set<string>>(new Set())
-  const initialFitDoneRef = useRef(false)
   const firstImportStartedRef = useRef<string | null>(null)
   const lastPreviewRevRef = useRef<string | null>(null)
   const lastPreviewErrorRef = useRef<string | null>(null)
@@ -735,12 +724,21 @@ export default function ImageEditor({
   // Active document state (either live projected or read-only history preview).
   const activeState = previewState ?? sessionSnap?.projected ?? null
   const activeManifests = previewManifests ?? sessionSnap?.manifests ?? EMPTY_MANIFESTS
-  const activeCanvas: ImageCanvas = activeState?.canvas ?? {
-    width: 1920,
-    height: 1080,
-    ppi: 72,
-    color_space: 'srgb8',
-  }
+  const awaitingImage = awaitingFirstImage(sessionSnap?.base ?? null, activeState)
+  const importingSource = Boolean(activeState?.source_origin && sessionSnap?.base?.revision === '1' &&
+    !activeState.layers.length)
+  const interactionLocked = Boolean(placement || busyAction || importingSource)
+  const pendingSize = !activeState || (awaitingImage && !placement)
+  const activeCanvas: ImageCanvas = placement?.first && activeState
+    ? { ...activeState.canvas, width: placement.width, height: placement.height }
+    : activeState?.canvas ?? { width: 1, height: 1, ppi: 72, color_space: 'srgb8' }
+  const camera = useMemo<ViewportCamera>(() => manualCamera ?? {
+    zoom: fitZoom({ width: activeCanvas.width, height: activeCanvas.height }, viewportSize),
+    panX: 0,
+    panY: 0,
+  }, [manualCamera, activeCanvas.width, activeCanvas.height, viewportSize])
+  const cameraRef = useRef<ViewportCamera>(camera)
+  cameraRef.current = camera
   const activeCanvasRef = useRef<ImageCanvas>(activeCanvas)
   activeCanvasRef.current = activeCanvas
   const activeLayers = useMemo(() => activeState?.layers ?? [], [activeState])
@@ -771,23 +769,19 @@ export default function ImageEditor({
     }
   }, [activeLayers, selectedID])
 
-  const fitViewport = useCallback(
-    (w = activeCanvas.width, h = activeCanvas.height) => {
-      const pad = 48
-      const availW = Math.max(64, viewportSize.width - pad * 2)
-      const availH = Math.max(64, viewportSize.height - pad * 2)
-      const z = clampZoom(Math.min(availW / Math.max(1, w), availH / Math.max(1, h), 1))
-      setCamera({ zoom: z, panX: 0, panY: 0 })
-    },
-    [activeCanvas.width, activeCanvas.height, viewportSize.width, viewportSize.height],
-  )
-
+  const fitViewport = useCallback(() => setCamera(null), [])
   useEffect(() => {
-    if (activeState && !initialFitDoneRef.current && viewportSize.width > 100) {
-      initialFitDoneRef.current = true
-      fitViewport(activeState.canvas.width, activeState.canvas.height)
+    if (!placement) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
     }
-  }, [activeState, viewportSize.width, fitViewport])
+    window.addEventListener('beforeunload', warn)
+    return () => {
+      window.removeEventListener('beforeunload', warn)
+      URL.revokeObjectURL(placement.url)
+    }
+  }, [placement])
 
   // Initialize GPU device, shared Session-owned Worker pool, Compositor (or WebGL2 preview), and Document session.
   useEffect(() => {
@@ -904,6 +898,7 @@ export default function ImageEditor({
       unsubGpu()
       // Pool lifetime is owned by session.onDispose so StrictMode unmount+remount
       // never terminates workers while OPFS flushes or commands are still in flight.
+      sessionRef.current = null
       session.detach()
       compositorRef.current?.dispose()
       compositorRef.current = null
@@ -1045,33 +1040,17 @@ export default function ImageEditor({
   useEffect(() => {
     const compositor = compositorRef.current
     if (compositor && activeState) {
-      let effectiveCamera = camera
-      if (!initialFitDoneRef.current && viewportSize.width > 100) {
-        initialFitDoneRef.current = true
-        const pad = 48
-        const availW = Math.max(64, viewportSize.width - pad * 2)
-        const availH = Math.max(64, viewportSize.height - pad * 2)
-        const z = clampZoom(
-          Math.min(
-            availW / Math.max(1, activeState.canvas.width),
-            availH / Math.max(1, activeState.canvas.height),
-            1,
-          ),
-        )
-        effectiveCamera = { zoom: z, panX: 0, panY: 0 }
-        setCamera(effectiveCamera)
-      }
       const scene = toCompositorScene(
         activeState,
         activeManifests,
         sessionSnap?.revisionEpoch ?? 1,
         movePreview,
       )
-      compositor.setCamera(effectiveCamera)
+      compositor.setCamera(camera)
       compositor.setScene(scene)
       compositor.setActiveLayer(selectedID)
       compositor.setTransformPreview(
-        tool === 'transform' && selectedID && transformDraft
+        !placement && tool === 'transform' && selectedID && transformDraft
           ? { layerID: selectedID, transform: transformDraft }
           : null,
       )
@@ -1091,6 +1070,7 @@ export default function ImageEditor({
     sessionSnap?.revisionEpoch,
     movePreview,
     selectedID,
+    placement,
     camera,
     viewportSize,
     tool,
@@ -1154,9 +1134,13 @@ export default function ImageEditor({
     }
     session.setFirstImportState('importing')
     const controller = new AbortController()
+    let previewUrl: string | undefined
     try {
       const ticket = await mediaTicket(origin.initial_content_revision_id, 'original', 'display')
       const blob = await readMediaImage(ticket.url, controller.signal)
+      if (sessionRef.current !== session) return
+      previewUrl = URL.createObjectURL(blob)
+      setSourcePreview(previewUrl)
       const decoded = await decodeBlobToTiles(blob, gpuRef.current?.device ?? null)
       const { manifestID } = await encodeAndUploadTiles({
         account,
@@ -1166,6 +1150,7 @@ export default function ImageEditor({
         session,
         bounds: { x: 0, y: 0, width: decoded.width, height: decoded.height },
         tiles: decoded.tiles,
+        onStatus: setBusyAction,
       })
       const ops: ImageOperation[] = []
       if (
@@ -1201,12 +1186,19 @@ export default function ImageEditor({
         ops,
         recordUndo: false,
       })
+      setCamera(null)
       session.setFirstImportState('idle')
     } catch (err) {
       session.setFirstImportState(
         'error',
         err instanceof Error ? err.message : '首次导入底图失败，请点击重试',
       )
+    } finally {
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
+      if (sessionRef.current === session) {
+        setSourcePreview(null)
+        setBusyAction(null)
+      }
     }
   }, [account, documentID])
 
@@ -1468,59 +1460,128 @@ export default function ImageEditor({
       .catch((err: unknown) => setActionError(err instanceof Error ? err.message : '新建图层组失败'))
   }, [activeState, isReadOnly])
 
+  const savePlacement = useCallback(async (draft: Placement, transform: AffineTransform) => {
+    const session = sessionRef.current
+    const pool = poolRef.current
+    const compositor = compositorRef.current
+    if (!session || !pool || !compositor || placingRef.current) return
+    const currentState = () => {
+      const { base, projected } = session.snapshot()
+      if (sessionRef.current !== session || !base || !projected || base.trashed_at ||
+          base.unit_revs.canvas !== draft.canvasRev || base.unit_revs.layers !== draft.layersRev) {
+        throw new Error('画布或图层已变化，请取消后重新置入图片')
+      }
+      return projected
+    }
+    placingRef.current = true
+    setActionError(null)
+    setBusyAction('正在处理图片…')
+    try {
+      currentState()
+      let rect = placementRect(draft, transform)
+      checkImageSize(rect)
+      const rotate = { ...transform, pivotX: rect.x + rect.width / 2, pivotY: rect.y + rect.height / 2,
+        tx: 0, ty: 0, scaleX: 1, scaleY: 1 }
+      if (transform.rotationRad) checkImageSize(transformedBoundingRect(rect, rotate))
+      const resize = rect.width !== draft.width || rect.height !== draft.height
+      const decoded = await decodeBlobToTiles(draft.blob, gpuRef.current?.device ?? null,
+        TILE_EDGE_DEFAULT, resize ? rect : undefined)
+      if (decoded.width !== rect.width || decoded.height !== rect.height) {
+        throw new Error('图片解码尺寸与预览不一致，请重新置入')
+      }
+      let tiles = decoded.tiles
+      if (transform.rotationRad) {
+        const rotated = await compositor.rotatePlacement(rect, tiles, transform.rotationRad)
+        tiles = rotated.tiles
+        rect = { ...rotated.bounds, x: rect.x + rotated.bounds.x, y: rect.y + rotated.bounds.y }
+      }
+      currentState()
+      setBusyAction('正在编码并保存图片…')
+      const uploaded = await encodeAndUploadTiles({
+        account, documentID, pool, compositor, session, tiles, onStatus: setBusyAction,
+        bounds: { x: 0, y: 0, width: rect.width, height: rect.height },
+      })
+      const ops = placementOps(currentState(), draft, rect, uploaded.manifestID)
+      await session.commitOps({ label: `置入图片（${draft.title}）`, ops })
+      if (sessionRef.current !== session) return
+      setPlacement(null)
+      setTransformDraft(null)
+      setSelectedID(draft.id)
+      setSelectedIDs([draft.id])
+      setTool('move')
+    } catch (err) {
+      if (sessionRef.current === session) {
+        setActionError(err instanceof Error ? err.message : '置入失败，请重试')
+      }
+    } finally {
+      placingRef.current = false
+      if (sessionRef.current === session) setBusyAction(null)
+    }
+  }, [account, documentID])
+
   const handlePlaceBlob = useCallback(
     async (blob: Blob, title: string) => {
       const session = sessionRef.current
-      const pool = poolRef.current
-      if (!session || !pool || !activeState || isReadOnly) {
-        throw new Error('文档当前不可编辑')
+      const base = session?.snapshot().base
+      if (!session || !base || !activeState || isReadOnly || placingRef.current || placement ||
+          busyAction || cropDraft || transformDraft || importingSource) {
+        throw new Error('请先完成当前操作再置入图片')
       }
-      setBusyAction('正在解码并切块置入图片…')
+      placingRef.current = true
+      setBusyAction('正在读取图片…')
+      setActionError(null)
+      const url = URL.createObjectURL(blob)
+      let draft: Placement
       try {
-        const decoded = await decodeBlobToTiles(blob, gpuRef.current?.device ?? null)
-        const bounds = { x: 0, y: 0, width: decoded.width, height: decoded.height }
-        const uploaded = await encodeAndUploadTiles({
-          account,
-          documentID,
-          pool,
-          compositor: compositorRef.current,
-          session,
-          bounds,
-          tiles: decoded.tiles,
-        })
-        const id = generateLayerID()
-        const offsetX = Math.round((activeState.canvas.width - decoded.width) / 2)
-        const offsetY = Math.round((activeState.canvas.height - decoded.height) / 2)
-        const layer: ImageLayer = {
-          id,
-          kind: 'pixel',
-          name: title.slice(0, 200) || '置入图片',
-          parent_id: null,
-          order: nextOrderInParent(activeState.layers, null),
-          visible: true,
-          blend_mode: 'normal',
-          opacity: 1,
-          fill_opacity: 1,
-          color_tag: 'none',
-          locked_position: false,
-          locked_all: false,
-          offset_x: offsetX,
-          offset_y: offsetY,
-          pixel_bounds: bounds,
-          manifest_root_id: uploaded.manifestID,
+        const preview = new Image()
+        preview.src = url
+        await preview.decode()
+        if (sessionRef.current !== session) throw new Error('文档已关闭')
+        const width = preview.naturalWidth
+        const height = preview.naturalHeight
+        checkImageSize({ width, height })
+        draft = {
+          id: generateLayerID(), title, blob, url, width, height, first: awaitingImage,
+          canvas: awaitingImage ? { width, height } : activeState.canvas,
+          layersRev: base.unit_revs.layers!, canvasRev: base.unit_revs.canvas!,
         }
-        setSelectedID(id)
-        setSelectedIDs([id])
-        await session.commitOps({
-          label: `置入图片（${layer.name}）`,
-          ops: [{ op: 'add_layers', layers: [layer] }],
-        })
+      } catch (err) {
+        URL.revokeObjectURL(url)
+        throw err instanceof DOMException ? new Error('无法读取图片，请检查文件是否完好') : err
       } finally {
-        setBusyAction(null)
+        placingRef.current = false
+        if (sessionRef.current === session) setBusyAction(null)
+      }
+      setPlaceOpen(false)
+      setDrawerKind(null)
+      setPlacement(draft)
+      const initial = placementTransform(draft, draft.canvas)
+      if (draft.first) {
+        setTool('move')
+        fitViewport()
+        await savePlacement(draft, initial)
+      } else {
+        setTool('transform')
+        setTransformDraft(initial)
       }
     },
-    [account, documentID, activeState, isReadOnly],
+    [activeState, isReadOnly, placement, busyAction, cropDraft, transformDraft, importingSource,
+      awaitingImage, fitViewport, savePlacement],
   )
+
+  const canDrop = Boolean(activeState && !isReadOnly && !interactionLocked &&
+    !cropDraft && !transformDraft && !newLayerOpen && !exportOpen && !settingsOpen && !placeOpen)
+
+  const dropFile = (files: FileList) => {
+    try {
+      const file = droppedImage(files)
+      void handlePlaceBlob(file, file.name.replace(/\.[^.]+$/, '')).catch((err: unknown) => {
+        setActionError(err instanceof Error ? err.message : '无法置入图片')
+      })
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '无法置入图片')
+    }
+  }
 
   const handleDuplicateLayer = useCallback(
     (sourceID: string) => {
@@ -1724,6 +1785,10 @@ export default function ImageEditor({
     const session = sessionRef.current
     const compositor = compositorRef.current
     const pool = poolRef.current
+    if (placement && transformDraft && !isReadOnly) {
+      await savePlacement(placement, transformDraft)
+      return
+    }
     if (!session || !compositor || !pool || !activeLayer || !transformDraft || isReadOnly) return
     if (!activeLayer.manifest_root_id) {
       setTransformDraft(null)
@@ -1818,9 +1883,13 @@ export default function ImageEditor({
     } finally {
       setBusyAction(null)
     }
-  }, [account, documentID, activeLayer, activeManifests, transformDraft, isReadOnly])
+  }, [account, documentID, activeLayer, activeManifests, transformDraft, isReadOnly, placement, savePlacement])
 
   const cancelTransform = useCallback(() => {
+    if (placingRef.current) return
+    setPlacement(null)
+    setActionError(null)
+    dragRef.current = null
     compositorRef.current?.setTransformPreview(null)
     setTransformDraft(null)
     setTool('move')
@@ -1828,12 +1897,12 @@ export default function ImageEditor({
 
   // Enter / commit / cancel Crop / Canvas Resize.
   const enterCrop = useCallback(() => {
-    if (isReadOnly || !activeState) return
+    if (isReadOnly || !activeState || pendingSize) return
     compositorRef.current?.setTransformPreview(null)
     setTransformDraft(null)
     setTool('crop')
     setCropDraft({ x: 0, y: 0, width: activeState.canvas.width, height: activeState.canvas.height })
-  }, [isReadOnly, activeState])
+  }, [isReadOnly, activeState, pendingSize])
 
   const commitCrop = useCallback(async () => {
     const session = sessionRef.current
@@ -2273,17 +2342,24 @@ export default function ImageEditor({
         exportOpen ||
         settingsOpen ||
         editingTitle ||
-        isEditableEventTarget(e.target)
+        (isEditableEventTarget(e.target) && !(placement && e.target instanceof HTMLInputElement &&
+          e.target.type === 'number' && (e.key === 'Enter' || e.key === 'Escape')))
       ) {
         return
       }
       const action = resolveImageShortcut(e, {
-        hasActiveModalMode: Boolean(transformDraft || cropDraft),
+        hasActiveModalMode: Boolean(placement || transformDraft || cropDraft),
       })
       if (!action) return
       e.preventDefault()
       e.stopPropagation()
 
+      if (placement?.first && !busyAction && action === 'mode:cancel') {
+        cancelTransform()
+        return
+      }
+      if (interactionLocked && !action.startsWith('view:') &&
+          !(placement && !busyAction && action.startsWith('mode:'))) return
       switch (action) {
         case 'tool:move':
           selectTool('move')
@@ -2313,13 +2389,13 @@ export default function ImageEditor({
           fitViewport()
           break
         case 'view:actual':
-          setCamera((c) => ({ ...c, zoom: 1 }))
+          setCamera({ ...cameraRef.current, zoom: 1 })
           break
         case 'view:zoom-in':
-          setCamera((c) => ({ ...c, zoom: clampZoom(c.zoom * 1.25) }))
+          setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom * 1.25) })
           break
         case 'view:zoom-out':
-          setCamera((c) => ({ ...c, zoom: clampZoom(c.zoom / 1.25) }))
+          setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom / 1.25) })
           break
         case 'doc:close':
           onClose()
@@ -2347,6 +2423,9 @@ export default function ImageEditor({
       window.removeEventListener('blur', onBlur)
     }
   }, [
+    interactionLocked,
+    placement,
+    busyAction,
     newLayerOpen,
     placeOpen,
     exportOpen,
@@ -2400,6 +2479,7 @@ export default function ImageEditor({
       return
     }
 
+    if (busyAction || importingSource || pendingSize) return
     if (tool === 'zoom') {
       const factor = e.altKey ? 0.8 : 1.25
       const docPt = screenToDoc(localX, localY)
@@ -2465,12 +2545,19 @@ export default function ImageEditor({
         ty: drag.startTransform.ty + dyDoc,
       })
     } else if (drag.kind === 'transform-scale' && drag.startTransform) {
-      const delta = (dxDoc + dyDoc) / 400
-      const nextScale = Math.max(0.05, Math.min(20, drag.startTransform.scaleX + delta))
+      const start = drag.startTransform
+      const signX = drag.handle?.includes('w') ? -1 : 1
+      const signY = drag.handle?.includes('n') ? -1 : 1
+      const delta = placement
+        ? 2 * ((dxDoc * Math.cos(start.rotationRad) + dyDoc * Math.sin(start.rotationRad)) * placement.width * signX +
+          (dyDoc * Math.cos(start.rotationRad) - dxDoc * Math.sin(start.rotationRad)) * placement.height * signY) /
+          (placement.width ** 2 + placement.height ** 2)
+        : (dxDoc + dyDoc) / 400
+      const nextScale = Math.max(placement ? 0.0001 : 0.05, Math.min(20, start.scaleX + delta))
       setTransformDraft({
         ...drag.startTransform,
-        scaleX: Number(nextScale.toFixed(3)),
-        scaleY: Number(nextScale.toFixed(3)),
+        scaleX: nextScale,
+        scaleY: nextScale,
       })
     } else if (drag.kind === 'transform-rotate' && drag.startTransform) {
       setTransformDraft({
@@ -2532,7 +2619,8 @@ export default function ImageEditor({
         const rect = el.getBoundingClientRect()
         const localX = e.clientX - rect.left
         const localY = e.clientY - rect.top
-        setCamera((prev) => {
+        setCamera((manual) => {
+          const prev = manual ?? cameraRef.current
           const factor = Math.exp(-e.deltaY * 0.004)
           const nextZoom = clampZoom(prev.zoom * factor)
           const docX = (localX - el.clientWidth / 2 - prev.panX) / prev.zoom + activeCanvas.width / 2
@@ -2544,11 +2632,10 @@ export default function ImageEditor({
           }
         })
       } else {
-        setCamera((prev) => ({
-          ...prev,
-          panX: prev.panX - e.deltaX,
-          panY: prev.panY - e.deltaY,
-        }))
+        setCamera((manual) => {
+          const prev = manual ?? cameraRef.current
+          return { ...prev, panX: prev.panX - e.deltaX, panY: prev.panY - e.deltaY }
+        })
       }
     }
     el.addEventListener('wheel', onWheel, { passive: false })
@@ -4128,7 +4215,13 @@ export default function ImageEditor({
   const canvasScreenH = activeCanvas.height * camera.zoom
 
   const transformBox = useMemo(() => {
-    if (tool !== 'transform' || !transformDraft || !activeLayer) return null
+    if (tool !== 'transform' || !transformDraft) return null
+    if (placement) {
+      const rect = placementRect(placement, transformDraft)
+      const tl = docToScreen(rect.x, rect.y)
+      return { left: tl.x, top: tl.y, width: rect.width * camera.zoom, height: rect.height * camera.zoom }
+    }
+    if (!activeLayer) return null
     const srcWorld: IntRect = {
       x: activeLayer.offset_x + activeLayer.pixel_bounds.x,
       y: activeLayer.offset_y + activeLayer.pixel_bounds.y,
@@ -4143,7 +4236,7 @@ export default function ImageEditor({
       width: r.width * camera.zoom,
       height: r.height * camera.zoom,
     }
-  }, [tool, transformDraft, activeLayer, docToScreen, camera.zoom])
+  }, [tool, transformDraft, placement, activeLayer, docToScreen, camera.zoom])
 
   const cropBox = useMemo(() => {
     if (tool !== 'crop' || !cropDraft) return null
@@ -4158,7 +4251,13 @@ export default function ImageEditor({
 
   const saveStatus = sessionSnap?.status ?? { kind: 'loading' as const }
   const docTitle = documentNode?.metadata.title || sessionSnap?.base?.title || '未命名图像文档'
+  const placementStatus = placement || importingSource
+    ? busyAction || sessionSnap?.firstImportState === 'importing'
+      ? '正在置入…'
+      : placement?.first || importingSource ? '尚未置入' : '等待确认置入'
+    : null
   const exportDisabled =
+    interactionLocked ||
     activeLayers.length === 0 ||
     isTrashed ||
     saveStatus.kind === 'loading' ||
@@ -4166,7 +4265,8 @@ export default function ImageEditor({
     Boolean(deviceLostInfo) ||
     previewRevision !== null
 
-  const zoomPercent = Math.round(camera.zoom * 100)
+  const placedRect = placement && placementRect(placement, transformDraft ?? placementTransform(placement, placement.canvas))
+  const zoomPercent = Number((camera.zoom * 100).toFixed(camera.zoom < 0.05 ? 1 : 0))
   const cursorKind =
     dragRef.current?.kind === 'pan'
       ? 'grabbing'
@@ -4186,6 +4286,25 @@ export default function ImageEditor({
       className="cc-image-editor"
       aria-label="分层图像编辑器"
       tabIndex={-1}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none'
+        setDraggingFile(canDrop)
+      }}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+          setDraggingFile(false)
+        }
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.stopPropagation()
+        setDraggingFile(false)
+        if (canDrop) dropFile(event.dataTransfer.files)
+      }}
       data-tier={layout.tier}
       data-gpu-mode={gpuMode}
       style={{ '--image-agent-width': `${layout.agentWidth}px` } as CSSProperties}
@@ -4197,6 +4316,7 @@ export default function ImageEditor({
             type="button"
             className="btn is-ghost"
             title="返回画布（Shift+W）"
+            disabled={Boolean(placement || busyAction)}
             onClick={onClose}
           >
             <ArrowLeft size={14} />
@@ -4246,7 +4366,7 @@ export default function ImageEditor({
 
           <span
             className={`cc-image-save-pill ${
-              saveStatus.kind === 'saving'
+              placement || importingSource || saveStatus.kind === 'saving'
                 ? 'is-saving'
                 : saveStatus.kind === 'error'
                   ? 'is-error'
@@ -4256,7 +4376,7 @@ export default function ImageEditor({
             }`}
             role="status"
           >
-            {saveStatus.kind === 'loading'
+            {placementStatus ?? (saveStatus.kind === 'loading'
               ? '加载中…'
               : saveStatus.kind === 'saving'
                 ? `保存中（${saveStatus.pending}）`
@@ -4264,7 +4384,7 @@ export default function ImageEditor({
                   ? '同步异常'
                   : saveStatus.kind === 'trashed'
                     ? '回收站只读'
-                    : `已保存 · v${saveStatus.revision}`}
+                    : `已保存 · v${saveStatus.revision}`)}
           </span>
 
           <span className="cc-image-sep" aria-hidden="true" />
@@ -4273,7 +4393,7 @@ export default function ImageEditor({
             className="btn is-icon"
             aria-label="撤销本人操作"
             title="撤销本人操作（⌘Z）"
-            disabled={!sessionSnap?.canUndo || isReadOnly}
+            disabled={!sessionSnap?.canUndo || isReadOnly || interactionLocked}
             onClick={() => void sessionRef.current?.undo()}
           >
             <Undo2 size={14} />
@@ -4283,7 +4403,7 @@ export default function ImageEditor({
             className="btn is-icon"
             aria-label="重做"
             title="重做（⇧⌘Z）"
-            disabled={!sessionSnap?.canRedo || isReadOnly}
+            disabled={!sessionSnap?.canRedo || isReadOnly || interactionLocked}
             onClick={() => void sessionRef.current?.redo()}
           >
             <Redo2 size={14} />
@@ -4298,7 +4418,7 @@ export default function ImageEditor({
               title="点击适应视口（⌘0 / Shift+1）"
               onClick={() => fitViewport()}
             >
-              {activeCanvas.width} × {activeCanvas.height} · {zoomPercent}%
+              {pendingSize ? '等待首张图片' : `${activeCanvas.width} × ${activeCanvas.height} · ${zoomPercent}%`}
             </button>
           </div>
         )}
@@ -4333,6 +4453,7 @@ export default function ImageEditor({
           <button
             type="button"
             className={`btn is-ghost ${drawerKind === 'history' && layout.drawerWidth > 0 ? 'is-active' : ''}`}
+            disabled={interactionLocked}
             aria-label="历史版本"
             title="历史版本"
             onClick={() => {
@@ -4391,7 +4512,7 @@ export default function ImageEditor({
       </header>
 
       {/* ── 36px 动态工具选项栏 ─────────────────────────────────────────── */}
-      <div className="cc-image-optionsbar" role="toolbar" aria-label="工具选项栏">
+      <div className="cc-image-optionsbar" inert={Boolean(busyAction || importingSource)} role="toolbar" aria-label="工具选项栏">
         <span className="cc-image-tool-chip">
           {I1_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
         </span>
@@ -4450,11 +4571,12 @@ export default function ImageEditor({
                 type="number"
                 className="cc-image-input is-num"
                 aria-label="缩放百分比"
-                min={5}
+                min={placement ? 0.01 : 5}
+                step="any"
                 max={2000}
-                value={Math.round(transformDraft.scaleX * 100)}
+                value={Number((transformDraft.scaleX * 100).toFixed(2))}
                 onChange={(e) => {
-                  const s = Math.max(0.05, Math.min(20, (Number(e.target.value) || 100) / 100))
+                  const s = Math.max(placement ? 0.0001 : 0.05, Math.min(20, (Number(e.target.value) || 100) / 100))
                   setTransformDraft({ ...transformDraft, scaleX: s, scaleY: s })
                 }}
               />
@@ -4474,6 +4596,12 @@ export default function ImageEditor({
                 }
               />
             </span>
+            {placement && (
+              <button type="button" className="btn is-compact"
+                onClick={() => setTransformDraft(placementTransform(placement, activeCanvas))}>
+                适应画布
+              </button>
+            )}
             <span className="cc-image-opt-grow" />
             <button type="button" className="btn is-compact" onClick={cancelTransform}>
               <X size={13} /> 取消 (Esc)
@@ -4540,21 +4668,21 @@ export default function ImageEditor({
             <button
               type="button"
               className="btn is-compact"
-              onClick={() => setCamera((c) => ({ ...c, zoom: 1 }))}
+              onClick={() => setCamera({ ...cameraRef.current, zoom: 1 })}
             >
               100% (⌘1)
             </button>
             <button
               type="button"
               className="btn is-compact"
-              onClick={() => setCamera((c) => ({ ...c, zoom: clampZoom(c.zoom * 1.25) }))}
+              onClick={() => setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom * 1.25) })}
             >
               放大 (+)
             </button>
             <button
               type="button"
               className="btn is-compact"
-              onClick={() => setCamera((c) => ({ ...c, zoom: clampZoom(c.zoom / 1.25) }))}
+              onClick={() => setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom / 1.25) })}
             >
               缩小 (-)
             </button>
@@ -4582,6 +4710,7 @@ export default function ImageEditor({
                   className={`cc-image-tool-btn ${active ? 'is-active' : ''}`}
                   aria-label={t.label}
                   aria-pressed={active}
+                  disabled={interactionLocked || (pendingSize && t.id === 'crop')}
                   title={`${t.label}（${t.shortcut}）`}
                   onClick={() => selectTool(t.id)}
                 >
@@ -4644,7 +4773,7 @@ export default function ImageEditor({
             </div>
           )}
 
-          {sessionSnap?.firstImportState === 'importing' && (
+          {sessionSnap?.firstImportState === 'importing' && !busyAction && (
             <div className="cc-image-banner" role="status">
               <span>正在从来源图片切块导入底图（8 位 sRGB · 512 网格无损分块）…</span>
             </div>
@@ -4663,7 +4792,18 @@ export default function ImageEditor({
             </div>
           )}
 
-          {(actionError || sessionSnap?.notice) && (
+          {placement?.first && !busyAction && (
+            <div className="cc-image-banner is-danger" role="alert">
+              <span>{actionError ?? '图片尚未保存'}</span>
+              <button type="button" className="btn is-compact" onClick={cancelTransform}>取消置入</button>
+              <button type="button" className="btn btn-primary is-compact" disabled={isReadOnly}
+                onClick={() => void savePlacement(placement, placementTransform(placement, placement.canvas))}>
+                重试保存
+              </button>
+            </div>
+          )}
+
+          {!placement?.first && (actionError || sessionSnap?.notice) && (
             <div className="cc-image-banner" role="status">
               <span>{actionError ?? sessionSnap?.notice}</span>
               <button
@@ -4699,11 +4839,27 @@ export default function ImageEditor({
               key={gpuMode === 'unavailable' ? 'webgl2' : 'webgpu'}
               ref={canvasRef}
               className="cc-image-canvas"
+              style={{ visibility: pendingSize || (placement?.first && !activeLayers.length) ? 'hidden' : undefined }}
             />
 
             {/* 画布外框与变换/裁切交互蒙层 */}
-            {activeState && saveStatus.kind !== 'loading' && (
+            {activeState && !pendingSize && saveStatus.kind !== 'loading' && (
               <div className="cc-image-overlay-layer">
+                {sourcePreview && !activeLayers.length && (
+                  <img className="cc-image-source-preview" src={sourcePreview} alt="" draggable={false}
+                    style={{ left: canvasTopLeft.x, top: canvasTopLeft.y, width: canvasScreenW, height: canvasScreenH }} />
+                )}
+                {placement && placedRect && !activeLayers.some((layer) => layer.id === placement.id) && (
+                  <div className="cc-image-placement" style={{
+                    left: canvasTopLeft.x, top: canvasTopLeft.y, width: canvasScreenW, height: canvasScreenH,
+                  }}>
+                    <img src={placement.url} alt="" draggable={false} style={{
+                      left: placedRect.x * camera.zoom, top: placedRect.y * camera.zoom,
+                      width: placedRect.width * camera.zoom, height: placedRect.height * camera.zoom,
+                      transform: `rotate(${transformDraft?.rotationRad ?? 0}rad)`,
+                    }} />
+                  </div>
+                )}
                 <div
                   className="cc-image-canvas-frame"
                   style={{
@@ -4713,33 +4869,41 @@ export default function ImageEditor({
                     height: canvasScreenH,
                   }}
                 />
-                {transformBox && transformDraft && (
+                {transformBox && transformDraft && !busyAction && (
                   <div
                     className="cc-image-transform-box"
                     style={{
+                      transform: placement ? `rotate(${transformDraft.rotationRad}rad)` : undefined,
                       left: transformBox.left,
                       top: transformBox.top,
                       width: transformBox.width,
                       height: transformBox.height,
                     }}
                   >
-                    <button
-                      type="button"
-                      className="cc-image-handle"
-                      aria-label="缩放控制点"
-                      style={{ left: '100%', top: '100%' }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation()
-                        viewportRef.current?.setPointerCapture(e.pointerId)
-                        dragRef.current = {
-                          kind: 'transform-scale',
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
-                          startCamera: { ...camera },
-                          startTransform: { ...transformDraft },
-                        }
-                      }}
-                    />
+                    {(placement ? ['nw', 'ne', 'sw', 'se'] : ['se']).map((corner) => (
+                      <button
+                        type="button"
+                        className="cc-image-handle"
+                        key={corner}
+                        aria-label={corner === 'se' ? '缩放控制点' : `缩放控制点 ${corner}`}
+                        style={{
+                          left: corner.includes('w') ? 0 : '100%', top: corner.includes('n') ? 0 : '100%',
+                          cursor: corner === 'sw' || corner === 'ne' ? 'nesw-resize' : 'nwse-resize',
+                        }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation()
+                          viewportRef.current?.setPointerCapture(e.pointerId)
+                          dragRef.current = {
+                            kind: 'transform-scale',
+                            handle: corner,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            startCamera: { ...camera },
+                            startTransform: { ...transformDraft },
+                          }
+                        }}
+                      />
+                    ))}
                     <button
                       type="button"
                       className="cc-image-handle is-rotate"
@@ -4832,17 +4996,24 @@ export default function ImageEditor({
               </div>
             )}
 
+            {draggingFile && canDrop && (
+              <div className="cc-image-file-hover" role="status">
+                <span><ImagePlus size={18} />{awaitingImage ? '松开以原图尺寸创建画布' : '松开以置入并自由变换'}</span>
+              </div>
+            )}
+
             {/* State A：空文档 0 图层引导态（仅含 I1 真实入口：置入图片 + 新建空白图层） */}
             {saveStatus.kind !== 'loading' &&
               gpuMode === 'webgpu' &&
               activeLayers.length === 0 &&
-              sessionSnap?.firstImportState !== 'importing' && (
+              !placement && !importingSource && (
                 <div className="cc-image-center-card">
                   <div className="cc-image-empty-card" role="region" aria-label="空白图像文档引导">
                     <h3>空白图像文档</h3>
                     <p>
-                      当前画布为 {activeCanvas.width} × {activeCanvas.height} px（8 位 sRGB），尚无图层。
-                      置入图片或新建空白图层后即可开始分层合成与导出。
+                      {pendingSize
+                        ? '拖入图片，或点击「置入图片」。画布将采用首张图片的原始尺寸。'
+                        : `将图片拖入 ${activeCanvas.width} × ${activeCanvas.height} 的画布后，可调整大小和位置。`}
                     </p>
                     <div className="cc-image-empty-actions">
                       <button
@@ -4889,25 +5060,27 @@ export default function ImageEditor({
           {/* 28px 视口底部状态条 */}
           <footer className="cc-image-vp-bar">
             <div className="cc-image-vp-bar-group">
-              <DarkroomSelect
-                ariaLabel="视图缩放比例"
-                size="sm"
-                className="cc-image-zoom-select"
-                value={ZOOM_PRESET_OPTIONS.some((o) => o.value === String(camera.zoom)) ? String(camera.zoom) : 'custom'}
-                placeholder={`${zoomPercent}%`}
-                options={ZOOM_PRESET_OPTIONS}
-                onChange={(val) => {
-                  if (val === 'fit') fitViewport()
-                  else setCamera((c) => ({ ...c, zoom: clampZoom(Number(val) || 1) }))
-                }}
-              />
+              {!pendingSize && (
+                <DarkroomSelect
+                  ariaLabel="视图缩放比例"
+                  size="sm"
+                  className="cc-image-zoom-select"
+                  value={ZOOM_PRESET_OPTIONS.some((o) => o.value === String(camera.zoom)) ? String(camera.zoom) : 'custom'}
+                  placeholder={`${zoomPercent}%`}
+                  options={ZOOM_PRESET_OPTIONS}
+                  onChange={(val) => {
+                    if (val === 'fit') fitViewport()
+                    else setCamera({ ...camera, zoom: clampZoom(Number(val) || 1) })
+                  }}
+                />
+              )}
               <span>
-                {pointerDoc ? `X ${pointerDoc.x}  Y ${pointerDoc.y}` : 'X —  Y —'}
+                {!pendingSize && pointerDoc ? `X ${pointerDoc.x}  Y ${pointerDoc.y}` : 'X —  Y —'}
               </span>
             </div>
             <div className="cc-image-vp-bar-group">
               <span>
-                {activeCanvas.width} × {activeCanvas.height} · 8 位 sRGB
+                {pendingSize ? '画布尺寸待定' : `${activeCanvas.width} × ${activeCanvas.height}`} · 8 位 sRGB
               </span>
               {telemetry && gpuMode === 'webgpu' && (
                 <span>
@@ -4943,6 +5116,9 @@ export default function ImageEditor({
             width={layout.dockWidth}
             propsRatio={propsRatio}
             canvas={activeCanvas}
+            pendingSize={pendingSize}
+            placing={Boolean(placement)}
+            busy={Boolean(busyAction || importingSource)}
             layers={activeLayers}
             selectedID={selectedID}
             selectedIDs={selectedIDs}
@@ -4976,7 +5152,10 @@ export default function ImageEditor({
             onQuickAddLayer={handleQuickAddLayer}
             onOpenNewLayerDialog={() => setNewLayerOpen(true)}
             onAddGroup={handleAddGroup}
-            onOpenPlaceImage={() => setPlaceOpen(true)}
+            onOpenPlaceImage={() => {
+              if (transformDraft || cropDraft) setActionError('请先确认或取消当前操作')
+              else setPlaceOpen(true)
+            }}
             onDuplicateLayer={handleDuplicateLayer}
             onMergeSelected={() => void handleMergeSelected()}
             onRemoveLayer={handleRemoveLayer}

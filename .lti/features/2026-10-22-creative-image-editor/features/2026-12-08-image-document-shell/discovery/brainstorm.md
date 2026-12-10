@@ -33,3 +33,7 @@
 - **背景**：Stage 1 后端 Builder 在 PG17 验证 `creativestaging` 过滤谓词时发现，现行 `.lti/contracts/api.md:1130` 要求兼容旧页面通用暂存项落位分镜，且 `WorkspacePage.tsx:1374` 普通画布上传发送完全相同的 `{"kind":"staged"}`（三键全缺），库内无字段可区分二者，导致原 `specs.md`「五类候选一律拒绝交叉消费」与 `design.md:221` 兼容谓词自相矛盾。
 - **Owner 裁决（tao li，2026-12-08）**：**采用方案 A**，将暂存隔离明确收束为「4 类真实数据库形态 × 5 个消费入口」精确矩阵（无作用域通用暂存为普通画布上传与旧场景导出共用兼容池，严禁 `LockImageExport`/`LockImagePreview` 消费；具名 `scene_export`/`image_export`/`image_preview` 三类严格互斥）。
 - **后续优化债务登记**：Owner 明确指示**记一笔、后续择机优化**——待合适窗口为普通画布上传新增显式持久化用途标记，并规划历史无标记旧场景兼容路径的下线方案，使普通上传与旧场景彻底解耦（已同步记入 `design.md` 未决事项 `#3`，不阻塞 `I1`–`I5`）。
+
+## 2026-12-10 导入体验复测
+
+[实拍大图基线、首图定尺寸、拖放与分批改造清单](import-improvements.md)

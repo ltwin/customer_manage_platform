@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -158,6 +159,49 @@ func prepareCommand[T any](ctx context.Context, scope store.AccountScope, c crea
 		return run(tx, in)
 	}}, c)
 }
+
+// Keep object-storage round trips outside the account write barrier. Every
+// job takes its own short transactions. On failure, drain in-flight jobs
+// before the caller compensates reservations or retries the ordered batch.
+const tileBatchConcurrency = 4
+
+func runTileBatch(ctx context.Context, count int, run func(int) error) error {
+	if count == 1 {
+		return run(0)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	next := 0
+	for range min(count, tileBatchConcurrency) {
+		wg.Go(func() {
+			for {
+				mu.Lock()
+				if firstErr != nil || next == count || ctx.Err() != nil {
+					mu.Unlock()
+					return
+				}
+				i := next
+				next++
+				mu.Unlock()
+				if err := run(i); err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return ctx.Err()
+}
+
 func (s TileUploads) Create(ctx context.Context, scope store.AccountScope, c creativeops.Command) (creativeops.Receipt, error) {
 	receipt, err := prepareCommand(ctx, scope, c, "image_tiles.create", "media_write", func(tx store.TxAccountScope, in uploadRequest) (creativeops.Outcome, error) {
 		head, err := creativedocument.ReadHeadInTx(ctx, tx, in.DocumentID, TypeKey)
@@ -183,20 +227,24 @@ func (s TileUploads) Create(ctx context.Context, scope store.AccountScope, c cre
 	if err = json.Unmarshal(receipt.Outcome.Response, &result); err != nil {
 		return receipt, err
 	}
-	for i, item := range result.Items {
-		if item.UploadID == "" {
-			continue
+	err = runTileBatch(ctx, len(result.Items), func(i int) error {
+		id := result.Items[i].UploadID
+		if id == "" {
+			return nil
 		}
-		res, err := s.authorize(ctx, scope, item.UploadID)
-		if err != nil {
-			for _, pending := range result.Items {
-				if pending.UploadID != "" {
-					err = errors.Join(err, s.cancelInit(ctx, scope, pending.UploadID))
-				}
+		res, e := s.authorize(ctx, scope, id)
+		if e == nil {
+			result.Items[i] = res
+		}
+		return e
+	})
+	if err != nil {
+		for _, pending := range result.Items {
+			if pending.UploadID != "" {
+				err = errors.Join(err, s.cancelInit(ctx, scope, pending.UploadID))
 			}
-			return receipt, err
 		}
-		result.Items[i] = res
+		return receipt, err
 	}
 	receipt.Outcome.Response, err = json.Marshal(result)
 	return receipt, err
@@ -343,13 +391,14 @@ func (s TileUploads) Complete(ctx context.Context, scope store.AccountScope, c c
 	if err := json.Unmarshal(receipt.Outcome.Response, &ids); err != nil {
 		return receipt, err
 	}
-	res := tileBatch{}
-	for _, id := range ids.IDs {
-		v, err := s.completeOne(ctx, scope, id)
-		if err != nil {
-			return receipt, err
-		}
-		res.Items = append(res.Items, v)
+	res := tileBatch{Items: make([]TileResult, len(ids.IDs))}
+	err = runTileBatch(ctx, len(ids.IDs), func(i int) error {
+		v, e := s.completeOne(ctx, scope, ids.IDs[i])
+		res.Items[i] = v
+		return e
+	})
+	if err != nil {
+		return receipt, err
 	}
 	receipt.Outcome.Response, err = json.Marshal(res)
 	return receipt, err

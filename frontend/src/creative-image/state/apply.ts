@@ -249,7 +249,10 @@ export function expectedMapForUnits(
 }
 
 export function isPixelOperation(ops: readonly ImageOperation[]): boolean {
-  return ops.some((o) => o.op === 'set_layer_pixels' || o.op === 'set_layer_mask')
+  // An imported layer carries a real pixel root. Replaying it as a simple
+  // attribute change after a 409 could resize a canvas another tab just filled.
+  return ops.some((o) => o.op === 'set_layer_pixels' || o.op === 'set_layer_mask' ||
+    (o.op === 'add_layers' && o.layers.some((layer) => Boolean(layer.manifest_root_id))))
 }
 
 export function collectManifestRootIDs(state: ImageState): Set<string> {

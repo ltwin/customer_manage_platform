@@ -1,3 +1,4 @@
+import { checkImageSize, type Size } from './placement.ts'
 import { align256 } from '../engine/geometry.ts'
 import { TILE_EDGE_DEFAULT } from '../workers/protocol.ts'
 
@@ -25,18 +26,16 @@ export async function decodeBlobToTiles(
   blob: Blob,
   device: GPUDevice | null,
   tileEdge = TILE_EDGE_DEFAULT,
+  resize?: Size,
 ): Promise<DecodedImageTiles> {
   const bitmap = await createImageBitmap(blob, {
     imageOrientation: 'from-image',
+    ...(resize && { resizeWidth: resize.width, resizeHeight: resize.height, resizeQuality: 'high' }),
     premultiplyAlpha: 'none',
     colorSpaceConversion: 'default',
   })
   try {
-    const width = bitmap.width
-    const height = bitmap.height
-    if (width < 1 || height < 1 || width > 20000 || height > 20000 || width * height > 10240 * 10240) {
-      throw new Error(`图片尺寸超出平台上限（${width}×${height}）`)
-    }
+    checkImageSize(bitmap)
     if (device) {
       return await sliceBitmapWithWebGpu(bitmap, device, tileEdge)
     }

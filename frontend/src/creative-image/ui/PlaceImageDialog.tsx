@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { FolderOpen, Image as ImageIcon, Layers, Upload, X } from 'lucide-react'
 import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
 import * as api from '../../creative-canvas/editor/api.ts'
+import { droppedImage } from '../state/placement.ts'
 import { MediaFigure } from '../../creative-canvas/editor/MediaView.tsx'
 import { mediaTicket, readMediaImage } from '../../creative-canvas/editor/media.ts'
 
@@ -76,6 +77,17 @@ export function PlaceImageDialog({
   }
 
   const disabled = busy || fetching
+  const placeFiles = async (files: FileList) => {
+    if (disabled) return
+    setError(null)
+    try {
+      const file = droppedImage(files)
+      await onPlaceBlob(file, file.name.replace(/\.[^.]+$/, '') || '置入图片')
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '置入图片失败')
+    }
+  }
 
   return (
     <div
@@ -140,7 +152,7 @@ export function PlaceImageDialog({
           </div>
 
           <p className="cc-image-hint">
-            置入采用复制语义：图片经方向校正并转 8 位 sRGB 后按 512 网格切块入库，后续删除原资产或原画布节点不影响本文档。
+            图片将成为独立图层。删除原资产或画布节点不会影响本文档。
           </p>
 
           {error && (
@@ -150,24 +162,28 @@ export function PlaceImageDialog({
           )}
 
           {tab === 'local' && (
-            <label className="cc-image-dropzone">
+            <label className="cc-image-dropzone"
+              onDragOver={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                event.dataTransfer.dropEffect = disabled ? 'none' : 'copy'
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                void placeFiles(event.dataTransfer.files)
+              }}
+            >
               <ImageIcon size={24} />
-              <strong>{disabled ? '正在切块并上传分块…' : '选择本机 PNG / JPEG / WebP 图片'}</strong>
-              <span className="cc-image-hint">支持 8K 高分辨率原片，直通无损分块存储</span>
+              <strong>{disabled ? '正在读取图片…' : '拖入图片或点击选择文件'}</strong>
+              <span className="cc-image-hint">支持 PNG、JPEG 和 WebP</span>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 disabled={disabled}
-                onChange={async (e) => {
-                  const file = e.target.files?.[0]
-                  if (!file) return
-                  setError(null)
-                  try {
-                    await onPlaceBlob(file, file.name.replace(/\.[^.]+$/, '') || '置入图片')
-                    onClose()
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : '置入图片失败')
-                  }
+                onChange={(e) => {
+                  if (e.currentTarget.files?.length) void placeFiles(e.currentTarget.files)
+                  e.currentTarget.value = ''
                 }}
               />
             </label>

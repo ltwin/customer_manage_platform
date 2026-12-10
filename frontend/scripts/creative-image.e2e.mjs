@@ -117,8 +117,10 @@ async function ensureI0FrozenPhotoCache() {
   return cacheDir
 }
 
-const i0PhotoCacheDir = await ensureI0FrozenPhotoCache()
-const i0RawPhotos = {
+// I1_IMPORT_ONLY=1 runs the small synthetic drag/drop suite without downloading I0 originals.
+const importOnly = process.env.I1_IMPORT_ONLY === '1'
+const i0PhotoCacheDir = importOnly ? '' : await ensureI0FrozenPhotoCache()
+const i0RawPhotos = importOnly ? {} : {
   '60mp': {
     name: 'fronalpstock',
     width: 9504,
@@ -205,11 +207,11 @@ function verifyFrozenI0BaseLayerHash(tag) {
   }
 }
 
-const frozenPhotoHashes = {
+const frozenPhotoHashes = importOnly ? {} : {
   fronalpstock_9504x6336: verifyFrozenI0BaseLayerHash('60mp'),
   orion_8192x8192: verifyFrozenI0BaseLayerHash('67mp'),
 }
-console.error(
+if (!importOnly) console.error(
   `[R2-7] Verified frozen I0 RGBA8 SHA-256: fronalpstock(9504x6336)=${frozenPhotoHashes.fronalpstock_9504x6336.sha256} orion(8192x8192)=${frozenPhotoHashes.orion_8192x8192.sha256}`,
 )
 
@@ -461,7 +463,7 @@ const report = {
   checks: {},
 }
 
-try {
+async function runSuite() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 
   // Shared mock canvas + strict-OpenAPI document store attached at context level so
@@ -600,6 +602,8 @@ try {
     object_states: [],
   }
 
+  let failNextCompletion = false
+  let firstLookupAt
   let docRevision = 1
   const docState = {
     schema_version: 1,
@@ -800,6 +804,7 @@ try {
       return json({ items, next_cursor: null })
     }
     if (path.endsWith('/image-tiles/lookup')) {
+      firstLookupAt ??= performance.now()
       const items = req.postDataJSON()?.items ?? []
       return json({
         items: items.map((it) => {
@@ -809,6 +814,16 @@ try {
         }),
       })
     }
+    if (importOnly && path.endsWith('/image-tiles/uploads/complete')) {
+      if (failNextCompletion) {
+        failNextCompletion = false
+        tileStore.clear()
+        return json({ items: [] })
+      }
+      const ids = req.postDataJSON().payload.upload_ids
+      if (ids.some((id) => !dynamicTileBytes.has(id))) return json({ message: 'missing PUT' }, 400)
+      return json({ items: ids.map((id) => ({ status: 'ready', tile_id: id })) })
+    }
     if (path.endsWith('/image-tiles/uploads')) {
       const items = req.postDataJSON()?.payload?.items ?? []
       return json({
@@ -817,6 +832,10 @@ try {
           const id = `tile_${tileSeq++}`
           tileStore.set(key, id)
           tileDimsByID.set(id, { width: it.width, height: it.height, format: it.pixel_format })
+          if (importOnly) return {
+            status: 'uploading', upload_id: id,
+            part: { url: `${tileBaseURL}/upload-part/${id}`, method: 'PUT', headers: {} },
+          }
           return {
             status: 'ready',
             tile_id: id,
@@ -1003,6 +1022,142 @@ try {
   ])
   assert.equal(emptyCheck.nativeSelects, 0)
   await shot(page, '04-empty-guide.png')
+
+  if (importOnly) {
+    const editor = page.locator('.cc-image-editor')
+    const viewport = page.locator('.cc-image-viewport')
+    const box = page.locator('.cc-image-transform-box')
+    const saved = async (revision) => {
+      await page.waitForFunction((r) => window.__imageEditorDebug?.getSessionRevision() === String(r), revision)
+      await page.locator('.cc-image-placement').waitFor({ state: 'detached' })
+    }
+    const drop = async (w, h, target = viewport) => {
+      const result = await target.evaluate(async (element, [width, height]) => {
+        const transfer = new DataTransfer()
+        if (width) {
+          const canvas = new OffscreenCanvas(width, height)
+          const ctx = canvas.getContext('2d')
+          const gradient = ctx.createLinearGradient(0, 0, width, height)
+          gradient.addColorStop(0, '#046674')
+          gradient.addColorStop(1, '#d9a658')
+          ctx.fillStyle = gradient
+          ctx.fillRect(0, 0, width, height)
+          const blob = await canvas.convertToBlob()
+          transfer.items.add(new File([blob], '山色.png', { type: blob.type }))
+        } else {
+          transfer.items.add(new File(['no'], 'notes.txt', { type: 'text/plain' }))
+        }
+        return ['dragover', 'drop'].map((type) => !element.dispatchEvent(
+          new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }),
+        ))
+      }, [w, h])
+      assert.deepEqual(result, [true, true], 'Both dragover and drop must suppress browser navigation')
+    }
+    assert.doesNotMatch(await editor.innerText(), /1920 × 1080/)
+    await drop(0, 0)
+    await page.getByText('请使用 PNG、JPEG 或 WebP 图片').waitFor()
+    assert.equal(docRevision, 1)
+    if (process.env.I1_IMPORT_PHOTO) {
+      await page.locator('.cc-image-empty-card .btn-primary').click()
+      const start = performance.now()
+      await page.locator('.cc-image-dropzone input').setInputFiles(process.env.I1_IMPORT_PHOTO)
+      await page.locator('.cc-image-placement img').waitFor()
+      await page.locator('.cc-image-placement img').evaluate(async (img) => {
+        await img.decode()
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      })
+      const visibleMs = Math.round(performance.now() - start)
+      await saved(2)
+      const savedMs = Math.round(performance.now() - start)
+      assert.equal(docState.layers.length, 1)
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      console.log('Photo import', { visibleMs, beforeLookupMs: Math.round(firstLookupAt - start), savedMs,
+        canvas: docState.canvas, tiles: tileSeq - 1,
+        bytes: [...dynamicTileBytes].filter(([key]) => key.startsWith('tile_')).reduce((n, [, bytes]) => n + bytes.length, 0) })
+      await shot(page, 'import-photo.png')
+      return
+    }
+    failNextCompletion = true
+    await drop(1600, 1200)
+    await editor.getByRole('button', { name: '重试保存' }).waitFor()
+    assert.equal(docRevision, 1, 'failed completion must not commit the provisional canvas')
+    await editor.getByRole('button', { name: '重试保存' }).click()
+    await saved(2)
+    assert.deepEqual([docState.canvas.width, docState.canvas.height], [1600, 1200])
+    assert.equal(docState.layers.length, 1)
+    assert.equal(docState.layers[0].offset_x, 0)
+    assert.equal(docState.layers[0].offset_y, 0)
+    assert.equal(strictCommandValidations, 1)
+    assert.ok(dynamicTileBytes.size > 0)
+    const sent = tileSeq
+    const frame = await page.locator('.cc-image-canvas-frame').boundingBox()
+    const vp = await viewport.boundingBox()
+    assert.ok(frame.width <= vp.width && frame.height <= vp.height)
+    await shot(page, 'import-first.png')
+    await page.setViewportSize({ width: 1024, height: 650 })
+    await page.waitForFunction(() => {
+      const frame = document.querySelector('.cc-image-canvas-frame').getBoundingClientRect()
+      const vp = document.querySelector('.cc-image-viewport').getBoundingClientRect()
+      return frame.width <= vp.width && frame.height <= vp.height && frame.height < 500
+    })
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.waitForFunction((height) =>
+      Math.abs(document.querySelector('.cc-image-canvas-frame').getBoundingClientRect().height - height) < 1, frame.height)
+    await drop(3200, 1600)
+    await box.waitFor()
+    const overlay = await box.boundingBox()
+    assert.ok(Math.abs(overlay.width - frame.width) < 2)
+    assert.ok(Math.abs(overlay.height - frame.width / 2) < 2)
+    assert.ok(Math.abs(overlay.y + overlay.height / 2 - frame.y - frame.height / 2) < 2)
+    await shot(page, 'import-transform.png')
+    const cx = overlay.x + overlay.width / 2
+    const cy = overlay.y + overlay.height / 2
+    await page.mouse.move(cx, cy)
+    await page.mouse.down()
+    await page.mouse.move(cx + 30, cy + 18)
+    await page.mouse.up()
+    const moved = await box.boundingBox()
+    assert.ok(Math.abs(moved.x - overlay.x - 30) < 2 && Math.abs(moved.y - overlay.y - 18) < 2)
+    const handle = await editor.getByRole('button', { name: '缩放控制点', exact: true }).boundingBox()
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(handle.x - 50, handle.y - 25)
+    await page.mouse.up()
+    assert.ok((await box.boundingBox()).width < overlay.width - 40)
+    await editor.getByRole('button', { name: '适应画布', exact: true }).click()
+    assert.ok(Math.abs((await box.boundingBox()).width - overlay.width) < 2)
+    await page.keyboard.press('Escape')
+    await box.waitFor({ state: 'detached' })
+    assert.equal(docRevision, 2)
+    assert.equal(tileSeq, sent, 'cancelled placement must not start an upload')
+    await page.locator('.cc-image-optionsbar').getByText('置入图片').click()
+    await drop(3200, 1600, page.locator('.cc-image-dropzone'))
+    await box.waitFor()
+    await page.keyboard.press('Enter')
+    await saved(3)
+    assert.equal(docState.layers.length, 2)
+    assert.deepEqual(docState.layers[1].pixel_bounds, { x: 0, y: 0, width: 1600, height: 800 })
+    assert.equal(docState.layers[1].offset_y, 200)
+    await page.getByRole('button', { name: '撤销本人操作' }).click()
+    await saved(4)
+    assert.equal(docState.layers.length, 1)
+    await editor.getByRole('button', { name: '重做', exact: true }).click()
+    await saved(5)
+    assert.equal(docState.layers.length, 2)
+    await drop(180, 240)
+    await box.waitFor()
+    await page.getByLabel('旋转角度', { exact: true }).first().fill('30')
+    await page.locator('.cc-image-optionsbar').getByText('确认变换').click()
+    await saved(6)
+    assert.equal(docState.layers.length, 3)
+    assert.ok(docState.layers[2].pixel_bounds.width > 180)
+    assert.deepEqual([docState.canvas.width, docState.canvas.height], [1600, 1200])
+    assert.deepEqual(pageErrors, [])
+    assert.deepEqual(consoleErrors, [])
+    console.log('PASS import: first canvas, fit, external drop, cancel, dialog, confirm, undo/redo, rotation', { docRevision, tileSeq })
+    return
+  }
 
   // Verify computed v6 tokens & zero backdrop-filter across entire editor DOM
   const styleAudit = await page.evaluate(() => {
@@ -1634,6 +1789,10 @@ try {
     writeFileSync(join(screenshotDir, 'e2e-report.json'), JSON.stringify(report, null, 2))
   }
   console.log(JSON.stringify(report, null, 2))
+}
+
+try {
+  await runSuite()
 } finally {
   await browser.close()
   tileServer.close()

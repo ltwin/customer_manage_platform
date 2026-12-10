@@ -87,6 +87,9 @@ export function LayerDock({
   width,
   propsRatio,
   canvas,
+  pendingSize,
+  placing,
+  busy,
   layers,
   selectedID,
   selectedIDs,
@@ -120,6 +123,9 @@ export function LayerDock({
   width: number
   propsRatio: number
   canvas: ImageCanvas
+  pendingSize: boolean
+  placing: boolean
+  busy: boolean
   layers: readonly ImageLayer[]
   selectedID: string | null
   selectedIDs: readonly string[]
@@ -195,6 +201,7 @@ export function LayerDock({
 
       <section
         className="cc-image-props"
+        inert={busy}
         style={{ flexBasis: `${Math.round(propsRatio * 100)}%` }}
         aria-label="属性"
       >
@@ -207,7 +214,7 @@ export function LayerDock({
                 : '属性'}
           </h3>
           <span className="cc-image-hint">
-            {canvas.width} × {canvas.height}
+            {pendingSize ? '尺寸待定' : `${canvas.width} × ${canvas.height}`}
           </span>
         </header>
 
@@ -308,13 +315,14 @@ export function LayerDock({
                   <input
                     type="number"
                     className="cc-image-input is-num"
-                    min={5}
-                    max={1000}
-                    value={Math.round(transformDraft.scaleX * 100)}
+                    min={placing ? 0.01 : 5}
+                    step="any"
+                    max={2000}
+                    value={Number((transformDraft.scaleX * 100).toFixed(2))}
                     onChange={(e) =>
                       onChangeTransform({
                         ...transformDraft,
-                        scaleX: Math.max(0.05, Math.min(10, (Number(e.target.value) || 100) / 100)),
+                        scaleX: Math.max(placing ? 0.0001 : 0.05, Math.min(20, (Number(e.target.value) || 100) / 100)),
                       })
                     }
                   />
@@ -324,13 +332,14 @@ export function LayerDock({
                   <input
                     type="number"
                     className="cc-image-input is-num"
-                    min={5}
-                    max={1000}
-                    value={Math.round(transformDraft.scaleY * 100)}
+                    min={placing ? 0.01 : 5}
+                    step="any"
+                    max={2000}
+                    value={Number((transformDraft.scaleY * 100).toFixed(2))}
                     onChange={(e) =>
                       onChangeTransform({
                         ...transformDraft,
-                        scaleY: Math.max(0.05, Math.min(10, (Number(e.target.value) || 100) / 100)),
+                        scaleY: Math.max(placing ? 0.0001 : 0.05, Math.min(20, (Number(e.target.value) || 100) / 100)),
                       })
                     }
                   />
@@ -430,7 +439,7 @@ export function LayerDock({
         onCommit={(v) => onCommitPropsRatio(v / 100)}
       />
 
-      <section className="cc-image-layers" aria-label="图层">
+      <section inert={placing || busy} className="cc-image-layers" aria-label="图层">
         <header className="cc-image-section-head">
           <h3>图层</h3>
           <span className="cc-image-hint">{layers.length} 个图层</span>

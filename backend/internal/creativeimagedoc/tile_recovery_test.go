@@ -1,10 +1,13 @@
 package creativeimagedoc
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,15 +21,14 @@ import (
 
 type storageFault struct {
 	versionedfs.Adapter
-	creates                            int
+	creates                            atomic.Int32
 	failSecond, failExact, failCurrent bool
 }
 
 var errInterrupted = errors.New("storage interrupted")
 
 func (f *storageFault) InitMultipart(ctx context.Context, k, m string) (string, error) {
-	f.creates++
-	if f.failSecond && f.creates == 2 {
+	if n := f.creates.Add(1); f.failSecond && n == 2 {
 		return "", errInterrupted
 	}
 	return f.Adapter.InitMultipart(ctx, k, m)
@@ -226,5 +228,90 @@ func TestHeldAndExpiredManifestOperations(t *testing.T) {
 	err = r.command(t, doc, map[string]string{"layer:" + layer.ID + ":pixels": "2"}, "", map[string]any{"op": "set_layer_pixels", "id": layer.ID, "pixel_bounds": orphanIn.Bounds, "manifest_root_id": orphanRoot})
 	if !errors.Is(err, creativedocument.ErrNotFound) {
 		t.Fatal("expired orphan was accepted", err)
+	}
+}
+
+// Invert completion order and repeat a hash within one request. Each returned
+// id must still match its input slot, including after idempotent replay.
+func TestBatchedTileSettlementKeepsOrderAndQuota(t *testing.T) {
+	r := setupReplay(t)
+	ctx := t.Context()
+	doc := r.doc(t)
+	firstInput, firstWire := tileWire(t, "rgba8", 16, 53)
+	secondInput, secondWire := tileWire(t, "rgba8", 16, 97)
+	v, err := r.service.Create(ctx, r.scope, makeCommand(t, uploadRequest{
+		doc, []TileUploadInput{firstInput, secondInput, firstInput},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batch tileBatch
+	if err := json.Unmarshal(v.Outcome.Response, &batch); err != nil || len(batch.Items) != 3 {
+		t.Fatalf("create: %s: %v", v.Outcome.Response, err)
+	}
+	var ids []string
+	for i, wire := range [][]byte{firstWire, secondWire, firstWire} {
+		id := batch.Items[i].UploadID
+		var key, session string
+		if err := r.db.QueryRow("SELECT staging_key,multipart_id FROM creative_image_tile_uploads WHERE id=$1", id).Scan(&key, &session); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.mem.WritePart(ctx, key, session, 1, bytes.NewReader(wire), maxTileBytes); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	order := []string{ids[1], ids[2], ids[0]}
+	cmd := makeCommand(t, CompleteRequest{order})
+	var previous []byte
+	for range 2 {
+		v, err := r.service.Complete(ctx, r.scope, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result tileBatch
+		if err := json.Unmarshal(v.Outcome.Response, &result); err != nil || len(result.Items) != len(order) {
+			t.Fatalf("complete: %s: %v", v.Outcome.Response, err)
+		}
+		for i, item := range result.Items {
+			if item.UploadID != order[i] || item.TileID == "" {
+				t.Fatalf("slot %d: %+v", i, item)
+			}
+		}
+		if result.Items[0].TileID == result.Items[1].TileID || result.Items[1].TileID != result.Items[2].TileID {
+			t.Fatal("incorrect duplicate settlement", result.Items)
+		}
+		if previous != nil && !bytes.Equal(previous, v.Outcome.Response) {
+			t.Fatal("replayed batch differs")
+		}
+		previous = v.Outcome.Response
+		if held, stored := r.balance(t); held != 0 || stored != int64(len(firstWire)+len(secondWire)) {
+			t.Fatal("batch quota", held, stored)
+		}
+	}
+}
+
+func TestTileBatchOverlapsWorkAndDrainsOnError(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var started, finished atomic.Int32
+	ready := make(chan struct{})
+	err := runTileBatch(ctx, tileBatchConcurrency, func(i int) error {
+		defer finished.Add(1)
+		if started.Add(1) == tileBatchConcurrency {
+			close(ready)
+		}
+		select {
+		case <-ready:
+			if i == 0 {
+				return errInterrupted
+			}
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	if !errors.Is(err, errInterrupted) || finished.Load() != tileBatchConcurrency {
+		t.Fatalf("finished %d, error %v", finished.Load(), err)
 	}
 }
