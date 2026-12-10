@@ -298,6 +298,10 @@ function generateUniqueTileLti1(tileID) {
 }
 
 const dynamicTileBytes = new Map()
+const localEditing = importOnly && process.env.I1_LOCAL_EDIT === '1'
+const hold = Promise.withResolvers()
+const received = Promise.withResolvers()
+let paused = localEditing
 const importStress = importOnly && process.env.I1_IMPORT_STRESS === '1'
 const putAttempts = new Map()
 let failPutID
@@ -339,7 +343,10 @@ const tileServer = createServer((req, res) => {
         res.writeHead(200)
         res.end()
       }
-      if (tile && importStress) setTimeout(finish, key === 'tile_1' ? 200 : 15)
+      if (tile && paused) {
+        received.resolve()
+        void hold.promise.then(finish)
+      } else if (tile && importStress) setTimeout(finish, key === 'tile_1' ? 200 : 15)
       else finish()
     })
     return
@@ -757,6 +764,12 @@ async function runSuite() {
       if (!Array.isArray(payload?.operations) || payload.operations.length === 0) {
         return json({ code: 'validation_failed', message: 'missing operations' }, 400)
       }
+      if (localEditing) {
+        assert.ok(!JSON.stringify(payload.operations).includes('local-'), 'local root sent to server')
+        for (const [unit, expected] of Object.entries(payload.expected)) {
+          assert.equal(unitRevs[unit], expected, 'stale expected revision for ' + unit)
+        }
+      }
       strictCommandValidations += 1
       const ops = payload.operations
       docRevision += 1
@@ -780,6 +793,12 @@ async function runSuite() {
             target.pixel_bounds = op.pixel_bounds
           }
           changed.push(`layer:${op.id}:pixels`)
+        } else if (op.op === 'merge_layers') {
+          const gone = new Set(op.ids)
+          docState.layers = docState.layers.filter((l) => !gone.has(l.id))
+          docState.layers.push(op.layer)
+          changed.push('layers', `layer:${op.layer.id}`, `layer:${op.layer.id}:pixels`)
+          for (const id of op.ids) removed.push(`layer:${id}`, `layer:${id}:pixels`)
         } else if (op.op === 'remove_layers') {
           const gone = new Set(op.ids)
           docState.layers = docState.layers.filter((l) => !gone.has(l.id))
@@ -1100,6 +1119,105 @@ async function runSuite() {
     await drop(0, 0)
     await page.getByText('请使用 PNG、JPEG 或 WebP 图片').waitFor()
     assert.equal(docRevision, 1)
+    if (localEditing) {
+      const buttons = (name) => editor.getByRole('button', { name, exact: true })
+      const bar = editor.locator('.cc-image-optionsbar')
+      const rows = editor.locator('.cc-image-layer-row')
+      const waitLayers = (n) => page.waitForFunction((count) =>
+        document.querySelectorAll('.cc-image-layer-row').length === count &&
+        !document.querySelector('.cc-image-optionsbar[inert]'), n)
+      const checkpoint = () => editor.getByText('已存本机 · 同步中', { exact: true }).waitFor()
+      let renderSeq = 0
+      const render = async () => {
+        await page.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
+        await page.mouse.move(5, 5)
+        await shot(page, 'edit-' + (++renderSeq) + '.png')
+        const image = await viewport.locator('canvas').first().screenshot()
+        return createHash('sha256').update(image).digest('hex')
+      }
+      const reopen = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+      }
+      await drop(768, 576)
+      await waitLayers(1)
+      await Promise.race([received.promise, new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('first tile PUT never started')), 15000)
+        timer.unref()
+      })])
+      const pausedAt = performance.now()
+      await checkpoint()
+      console.log('PUT paused, first layer editable')
+      await bar.getByLabel('偏移 X').fill('8')
+      await buttons('自由变换').click()
+      await bar.getByLabel('缩放百分比').fill('90')
+      await bar.getByLabel('旋转角度').fill('15')
+      await bar.getByText('确认变换').click()
+      await bar.getByLabel('偏移 X').waitFor()
+      await drop(260, 150)
+      await box.waitFor()
+      await page.keyboard.press('Enter')
+      await waitLayers(2)
+      await buttons('裁切 / 画布尺寸').click()
+      await bar.getByLabel('裁切宽度').fill('640')
+      await bar.getByLabel('裁切高度').fill('480')
+      await bar.getByLabel('删除裁剪的像素').check()
+      await bar.getByText('应用裁切').click()
+      await bar.getByLabel('偏移 X').waitFor()
+      await buttons('裁切 / 画布尺寸').click()
+      await bar.getByLabel('裁切宽度').fill('600')
+      await bar.getByLabel('删除裁剪的像素').uncheck()
+      await bar.getByText('应用裁切').click()
+      await bar.getByLabel('偏移 X').waitFor()
+      await buttons('撤销本人操作').click()
+      await rows.first().click()
+      await rows.last().click({ modifiers: ['Shift'] })
+      await buttons('合并选中图层').click()
+      await waitLayers(1)
+      await buttons('撤销本人操作').click()
+      await waitLayers(2)
+      await buttons('重做').click()
+      await waitLayers(1)
+      await buttons('中性灰').click()
+      const dialog = page.getByRole('dialog', { name: '新建图层' })
+      await dialog.getByLabel('混合模式').click()
+      await page.getByRole('option', { name: '叠加', exact: true }).click()
+      await dialog.getByRole('checkbox').check()
+      await dialog.getByRole('button', { name: '创建图层' }).click()
+      await waitLayers(2)
+      await checkpoint()
+      assert.equal(docRevision, 1, 'commands cannot overtake the blocked upload')
+      assert.ok(await editor.locator('.cc-image-topbar .btn-primary').isDisabled())
+      await shot(page, 'local-edit-before-sync.png')
+      const before = await render()
+      console.log('Transform, second placement, crop, merge, undo, redo and neutral fill completed locally')
+      await reopen()
+      await waitLayers(2)
+      await checkpoint()
+      await buttons('关闭提示').click()
+      assert.equal(await render(), before, 'reloaded OPFS draft must render identically')
+      assert.equal(docRevision, 1)
+      const remaining = Number(process.env.I1_HOLD_MS ?? 0) - (performance.now() - pausedAt)
+      if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
+      assert.equal(docRevision, 1)
+      console.log('PUT held for', Math.round(performance.now() - pausedAt), 'ms')
+      paused = false
+      hold.resolve()
+      await editor.locator('.cc-image-save-pill').filter({ hasText: '已保存' }).waitFor()
+      assert.equal(docState.layers.length, 2)
+      assert.equal(docState.layers[1].blend_mode, 'overlay')
+      assert.deepEqual([docState.canvas.width, docState.canvas.height], [640, 480])
+      assert.ok(docState.layers.every((l) => manifestStore.has(l.manifest_root_id)))
+      assert.equal(await render(), before, 'late receipts must not change the visible pixels')
+      await reopen()
+      await waitLayers(2)
+      assert.equal(await render(), before, 'confirmed document must reopen identically')
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      console.log('PASS local editing and recovery', { docRevision, before })
+      return
+    }
     if (process.env.I1_IMPORT_PHOTO) {
       await page.locator('.cc-image-empty-card .btn-primary').click()
       const start = performance.now()
@@ -1110,6 +1228,10 @@ async function runSuite() {
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       })
       const visibleMs = Math.round(performance.now() - start)
+      await page.waitForFunction(() =>
+        document.querySelector('.cc-image-layer-row') && !document.querySelector('.cc-image-placement') &&
+        !document.querySelector('.cc-image-optionsbar[inert]') && !document.querySelector('.cc-image-layers[inert]'))
+      const editableMs = Math.round(performance.now() - start)
       await saved(2)
       const savedMs = Math.round(performance.now() - start)
       assert.equal(docState.layers.length, 1)
@@ -1122,7 +1244,7 @@ async function runSuite() {
         fingerprint.update(`${tx},${ty}:`).update(dynamicTileBytes.get(tile_id))
       }
       await page.waitForFunction(() => window.__imageEditorDebug.getTelemetry()?.previewMode === 'hd')
-      console.log('Photo import', { visibleMs, beforeLookupMs: elapsed(firstLookupAt),
+      console.log('Photo import', { visibleMs, editableMs, beforeLookupMs: elapsed(firstLookupAt),
         firstAuthorizeMs: elapsed(firstAuthorizeAt), firstPutMs: elapsed(firstPutAt), lastPutMs: elapsed(lastPutAt),
         lastCompleteMs: elapsed(lastCompleteAt), savedMs, lookupSizes, authorizationSizes,
         canvas: docState.canvas, tiles: tileSeq - 1, fingerprint: fingerprint.digest('hex'),
@@ -1903,6 +2025,7 @@ async function runSuite() {
 try {
   await runSuite()
 } finally {
+  hold.resolve()
   await browser.close()
   tileServer.close()
   for (const src of Object.values(i0RawPhotos)) {

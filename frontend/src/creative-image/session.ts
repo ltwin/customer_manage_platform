@@ -3,6 +3,9 @@ import { onCanvasInvalidate } from '../creative-canvas/editor/canvasEvents.ts'
 import {
   batchGetImageManifests,
   commandImageDocument,
+  createImageManifest,
+  lookupImageTiles,
+  uploadMissingImageTiles,
   publishImagePreview,
   readImageDocument,
   readImageRevision,
@@ -14,6 +17,9 @@ import {
   type ImageSessionTransport,
   type SessionClock,
 } from './state/session.ts'
+import { resolveImportTiles } from './state/importTiles.ts'
+import { rasterBatches, type LocalPublisher } from './state/localPixels.ts'
+import { pixelDraftStore } from './state/pixelDraft.ts'
 import { TileWorkerPool } from './workers/pool.ts'
 
 const activePools = new Map<string, TileWorkerPool>()
@@ -23,6 +29,32 @@ const browserClock: SessionClock = {
   setTimeout: (fn, ms) => window.setTimeout(fn, ms),
   clearTimeout: (handle) => window.clearTimeout(handle as number),
   online: () => navigator.onLine,
+}
+
+function rasterPublisher(account: string, documentID: string, pool: TileWorkerPool): LocalPublisher {
+  return async (raster, signal, status) => {
+    const check = () => {
+      signal.throwIfAborted()
+      if (currentAccount() !== account) throw new Error('账号已变化，请切回原账号同步')
+    }
+    const { slots } = await resolveImportTiles(rasterBatches(raster), {
+      pool, status,
+      lookup: (items) => {
+        check()
+        return lookupImageTiles(documentID, items, signal)
+      },
+      upload: (tiles, progress) => {
+        check()
+        return uploadMissingImageTiles(account, documentID, tiles, progress, signal)
+      },
+    })
+    check()
+    const { bounds, tile_edge, pixel_format } = raster.manifest
+    const id = await createImageManifest({
+      document_id: documentID, bounds, tile_edge, pixel_format, put: slots,
+    }, signal)
+    return { id, manifest: { bounds, tile_edge, pixel_format, tiles: slots } }
+  }
 }
 
 function browserTransport(account: string): ImageSessionTransport {
@@ -51,16 +83,19 @@ export function openImageDocument(
   initialWorkers = 4,
 ): { session: ImageSession; pool: TileWorkerPool } {
   const account = currentAccount() ?? ''
-  let pool = activePools.get(documentID)
-  const session = sessionForImage(documentID, () => {
+  const key = JSON.stringify([account, documentID])
+  let pool = activePools.get(key)
+  const session = sessionForImage(key, () => {
     const ownedPool = new TileWorkerPool(initialWorkers)
-    activePools.set(documentID, ownedPool)
+    activePools.set(key, ownedPool)
     pool = ownedPool
     const created = new ImageSession({
       documentID,
       accountID: account,
       transport: browserTransport(account),
       clock: browserClock,
+      publishRaster: rasterPublisher(account, documentID, ownedPool),
+      draftStore: pixelDraftStore(account, documentID),
       opfs: {
         putDirty: (key, wire) => ownedPool.putOpfsDirty(key, wire),
         putOpMeta: (acc, doc, tab, op, meta) => ownedPool.putOpfsOpMeta(acc, doc, tab, op, meta),
@@ -68,13 +103,18 @@ export function openImageDocument(
         listDirty: (acc, doc, tab) => ownedPool.listOpfsDirty(acc, doc, tab),
       },
     })
+    const onOnline = () => {
+      if (account === currentAccount()) created.retryLocal()
+    }
+    window.addEventListener('online', onOnline)
     created.onDispose.push(
+      () => window.removeEventListener('online', onOnline),
       onCanvasInvalidate(() => {
         created.invalidate()
       }),
       () => {
-        if (activePools.get(documentID) === ownedPool) {
-          activePools.delete(documentID)
+        if (activePools.get(key) === ownedPool) {
+          activePools.delete(key)
         }
         ownedPool.dispose()
       },
@@ -83,7 +123,7 @@ export function openImageDocument(
     return created
   })
   if (!pool) {
-    pool = activePools.get(documentID)!
+    pool = activePools.get(key)!
   }
   return { session, pool }
 }

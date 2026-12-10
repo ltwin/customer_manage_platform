@@ -1,3 +1,5 @@
+import { localRaster, localRoots, mapPixelRoots, type LocalPublisher, type LocalRaster, type PixelDraftStore } from './localPixels.ts'
+import type { DecodedTileSlice } from './imageDecode.ts'
 import { ApiError } from '../../api/transport.ts'
 import type {
   CommandReceipt,
@@ -484,6 +486,11 @@ export type PendingImageCommand = {
   ops: ImageOperation[]
   expected: Record<string, string>
   state: 'pending' | 'sent'
+  local?: boolean
+  recordUndo?: boolean
+  // Once sent, retries must keep the exact wire ops and idempotency key.
+  wireOps?: ImageOperation[]
+  publishedRoots?: Record<string, { id: string; manifest: ImageManifest }>
   beforeState: ImageState
   isPixel: boolean
   /** Marks own-undo / redo batches so HTTP 409 skips instead of replaying over newer writes. */
@@ -565,6 +572,7 @@ export type ImageSessionSnapshot = {
   canUndo: boolean
   canRedo: boolean
   pendingCount: number
+  localSave?: { offline: boolean; durable: boolean; error: string | null; progress: string; diskFailed: boolean }
   firstImportState: 'idle' | 'importing' | 'error'
   firstImportError: string | null
   lastPreviewRevision: string | null
@@ -677,6 +685,20 @@ export class ImageSession {
   private syncPromise: Promise<'unchanged' | 'incremental' | 'full'> | null = null
   private pendingSync = false
   private pumping = false
+  private readonly publishRaster?: LocalPublisher
+  private readonly draftStore?: PixelDraftStore
+  private readonly rasters = new Map<string, LocalRaster>()
+  private readonly published = new Map<string, string>()
+  private localRedo: PendingImageCommand[] = []
+  private localError: string | null = null
+  private localProgress = ''
+  private uploading: AbortController | null = null
+  private writing = Promise.resolve()
+  private diskFailed = false
+  private draftVersion = 0
+  private savedVersion = -1
+  private draftReadFailed = false
+  private replayBase: ImageState | null = null
   private disposed = false
   private snapshotCache: ImageSessionSnapshot | null = null
 
@@ -690,6 +712,8 @@ export class ImageSession {
     transport: ImageSessionTransport
     clock: SessionClock
     opfs?: OpfsDirtyStore
+    publishRaster?: LocalPublisher
+    draftStore?: PixelDraftStore
   }) {
     this.documentID = options.documentID
     this.accountID = options.accountID
@@ -708,6 +732,8 @@ export class ImageSession {
     this.transport = options.transport
     this.clock = options.clock
     this.opfs = options.opfs
+    this.publishRaster = options.publishRaster
+    this.draftStore = options.draftStore
   }
 
   get tabSessionID(): string {
@@ -763,8 +789,12 @@ export class ImageSession {
         status: this.status,
         notice: this.notice,
         conflictNotice: this.conflictNotice,
-        canUndo: this.undoStack.canUndo,
-        canRedo: this.undoStack.canRedo,
+        canUndo: this.queue.length ? this.canUndoLocal() : this.undoStack.canUndo,
+        canRedo: this.localRedo.length > 0 || (!this.queue.length && this.undoStack.canRedo),
+        localSave: this.queue.some((c) => c.local) ? {
+          offline: !this.clock.online(), durable: this.savedVersion === this.draftVersion,
+          error: this.localError, progress: this.localProgress, diskFailed: this.diskFailed,
+        } : undefined,
         pendingCount: this.queue.length,
         firstImportState: this.firstImportState,
         firstImportError: this.firstImportError,
@@ -797,7 +827,9 @@ export class ImageSession {
       this.projected = this.base.image
       return
     }
-    let state = this.base.image
+    // A lost response can leave the server one revision ahead. Until the
+    // frozen request is reconciled, show its original local projection once.
+    let state = this.replayBase ?? this.base.image
     for (const cmd of this.queue) {
       state = applyImageOps(state, cmd.ops)
     }
@@ -871,6 +903,7 @@ export class ImageSession {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.uploading?.abort()
     if (this.detachTimer !== null) {
       this.clock.clearTimeout(this.detachTimer)
       this.detachTimer = null
@@ -909,11 +942,37 @@ export class ImageSession {
     if (this.disposed) return doc
     await this.syncMissingManifests(doc.image)
     this.base = doc
+    if (!doc.trashed_at && this.draftStore) {
+      try {
+        const saved = await this.draftStore.read(this.tabSessionID)
+        if (saved?.commands.length && !this.disposed) {
+          for (const [root, raster] of saved.rasters) {
+            this.rasters.set(root, raster)
+            this.manifests.set(root, raster.manifest)
+          }
+          const first = saved.commands[0]!
+          if (first.wireOps) {
+            this.replayBase = first.beforeState
+            for (const [root, published] of Object.entries(first.publishedRoots ?? {})) {
+              this.published.set(root, published.id)
+              this.manifests.set(published.id, published.manifest)
+            }
+          }
+          this.queue = saved.commands.map((cmd) => ({ ...cmd, state: 'pending' }))
+          this.savedVersion = this.draftVersion
+          this.notice = '已恢复本机未同步的编辑'
+        }
+      } catch {
+        this.draftReadFailed = true
+        this.notice = '无法读取本机草稿，已保留原文件。本次编辑请等待同步完成再离开'
+      }
+    }
     this.revisionEpoch += 1
     this.recomputeProjected()
     this.updateStatus()
     await this.refreshRecoveredOpfsOps()
     this.emit()
+    if (this.queue.length) void this.pump()
     return doc
   }
 
@@ -1046,6 +1105,187 @@ export class ImageSession {
     this.emit()
   }
 
+  stagePixels(bounds: ImageBounds, tiles: readonly DecodedTileSlice[], edge: 256 | 512 = 512): string {
+    if (!this.publishRaster || this.disposed) throw new Error('本地图像会话不可用')
+    const root = 'local-' + crypto.randomUUID()
+    const raster = localRaster(root, bounds, tiles, edge)
+    this.rasters.set(root, raster)
+    this.manifests = new Map(this.manifests).set(root, raster.manifest)
+    return root
+  }
+
+  // Seed both names while transferring ownership. A remounted compositor can
+  // reconstruct the complete working set without requesting a local ID over HTTP.
+  seedLocalPixels(adopt: (tileID: string, tile: DecodedTileSlice) => void): void {
+    for (const [root, raster] of this.rasters) {
+      const remote = this.manifests.get(this.published.get(root) ?? '')
+      raster.tiles.forEach((tile, i) => {
+        adopt(raster.manifest.tiles[i]!.tile_id, tile)
+        if (remote?.tiles[i]) adopt(remote.tiles[i]!.tile_id, tile)
+      })
+    }
+  }
+
+  private checkpoint(): Promise<void> {
+    const version = ++this.draftVersion
+    const store = this.draftStore
+    if (!store || this.draftReadFailed) {
+      this.diskFailed = true
+      return Promise.resolve()
+    }
+    // Snapshot only command metadata. Pixel arrays are immutable and are
+    // written once per root. Never publish two index replacements concurrently.
+    const commands = structuredClone(this.queue.filter((cmd) => cmd.local))
+    const rasters = new Map<string, LocalRaster>()
+    for (const cmd of commands) {
+      for (const root of localRoots(cmd.ops)) {
+        const raster = this.rasters.get(root)
+        if (raster) rasters.set(root, raster)
+      }
+    }
+    this.inFlightOpfsCount++
+    this.writing = this.writing.then(async () => {
+      try {
+        await store.write(this.tabSessionID, { commands, rasters })
+        this.savedVersion = version
+        this.diskFailed = false
+      } catch {
+        this.diskFailed = true
+      } finally {
+        this.inFlightOpfsCount--
+        this.emit()
+        this.maybeDispose()
+      }
+    })
+    return this.writing
+  }
+
+  retryLocal(): void {
+    this.localError = null
+    this.localProgress = ''
+    this.updateStatus()
+    this.emit()
+    void this.pump()
+  }
+
+  private async prepareLocal(cmd: PendingImageCommand): Promise<void> {
+    if (cmd.wireOps) {
+      if (localRoots(cmd.wireOps).size) throw new Error('本地草稿的清单未准备好')
+      return
+    }
+    const controller = new AbortController()
+    this.uploading = controller
+    for (const root of localRoots(cmd.ops)) {
+      if (this.published.has(root)) continue
+      const raster = this.rasters.get(root)
+      if (!raster || !this.publishRaster) throw new Error('本地像素缺失，无法同步')
+      const result = await this.publishRaster(raster, controller.signal, (message) => {
+        if (controller.signal.aborted) return
+        this.localProgress = message
+        this.emit()
+      })
+      controller.signal.throwIfAborted()
+      this.published.set(root, result.id)
+      this.manifests = new Map(this.manifests).set(result.id, result.manifest)
+    }
+    controller.signal.throwIfAborted()
+    cmd.publishedRoots = {}
+    for (const root of localRoots(cmd.ops)) {
+      const id = this.published.get(root)!
+      cmd.publishedRoots[root] = { id, manifest: this.manifests.get(id)! }
+    }
+    cmd.wireOps = mapPixelRoots(cmd.ops, (id) => this.published.get(id) ?? id)
+    if (localRoots(cmd.wireOps).size) throw new Error('分块尚未完成同步')
+    // The recovery journal must identify exactly the request that could have
+    // reached the server, including when its response is lost.
+    await this.checkpoint()
+  }
+
+  // A lone transformed layer can be saved as a separate copy on a genuine
+  // version conflict. Never redirect a dependent crop/merge chain to another
+  // layer or replay a first placement's resize over another editor's canvas.
+  private async splitConflictingPixels(cmd: PendingImageCommand): Promise<boolean> {
+    const op = cmd.ops[0]
+    if (cmd.undoOrRedo || cmd.ops.length !== 1 || op?.op !== 'set_layer_pixels' ||
+        !op.manifest_root_id || !cmd.wireOps || this.queue.length !== 1) return false
+    const original = cmd.beforeState.layers.find((layer) => layer.id === op.id)
+    if (!original) return false
+    const fresh = await this.transport.readDocument(this.documentID)
+    if (fresh.trashed_at) return false
+    await this.syncMissingManifests(fresh.image)
+    if (this.disposed || this.queue.length !== 1 || this.queue[0] !== cmd) return false
+    const layer: ImageLayer = {
+      id: generateLayerID(), name: '未合并的改动', kind: 'pixel', visible: true, parent_id: null,
+      order: nextOrderInParent(fresh.image.layers, null), color_tag: 'orange',
+      blend_mode: 'normal', opacity: 1, fill_opacity: 1, locked_all: false, locked_position: false,
+      offset_x: original.offset_x, offset_y: original.offset_y, pixel_bounds: { ...op.pixel_bounds },
+      manifest_root_id: op.manifest_root_id,
+    }
+    this.base = fresh
+    this.replayBase = null
+    this.queue = [{
+      label: '另存冲突图层', operationID: crypto.randomUUID(), createdAt: new Date(this.clock.now()).toISOString(),
+      ops: [{ op: 'add_layers', layers: [layer] }], state: 'pending', isPixel: true, local: true,
+      expected: expectedMapForUnits(fresh.unit_revs, ['layers']), beforeState: cloneImageState(fresh.image),
+      recordUndo: true,
+    }]
+    this.revisionEpoch++
+    this.notice = '原图层已在其他位置修改，本机像素将单独保存为「未合并的改动」'
+    this.recomputeProjected()
+    void this.checkpoint()
+    this.updateStatus()
+    this.emit()
+    return true
+  }
+
+  private advanceDependents(cmd: PendingImageCommand, receipt: CommandReceipt): void {
+    const revisions = applyReceiptUnitRevs({}, receipt)
+    for (const dependent of this.queue) {
+      if (!dependent.local || dependent === cmd || dependent.wireOps) continue
+      for (const unit of touchedUnitsForOps(dependent.beforeState, dependent.ops)) {
+        // Only this queue's receipts advance expectations. Never substitute
+        // another tab's current revision after an invalidation.
+        if (revisions[unit]) dependent.expected[unit] = revisions[unit]!
+      }
+      for (const layer of dependent.beforeState.layers) {
+        const root = layer.manifest_root_id
+        if (root && this.published.has(root)) layer.manifest_root_id = this.published.get(root)!
+      }
+    }
+  }
+
+  private canUndoLocal(): boolean {
+    const last = this.queue.at(-1)
+    return Boolean(last?.local && last.recordUndo)
+  }
+
+  private async undoLocal(): Promise<{ applied: boolean }> {
+    const last = this.queue.at(-1)!
+    const inverse = buildInverseOps(last.beforeState, last.ops)
+    if (!inverse) return { applied: false }
+    this.localRedo.push(last)
+    if (last.wireOps) {
+      // The command might already be committed. Queue its inverse instead
+      // of assuming a canceled HTTP request could undo a server write.
+      last.recordUndo = false
+      await this.commitOps({ label: '撤销：' + last.label, ops: inverse.inverseOps,
+        recordUndo: false, undoOrRedo: 'undo', localEdit: true })
+    } else {
+      if (this.queue[0] === last) {
+        this.uploading?.abort()
+        this.localProgress = ''
+        this.localError = null
+      }
+      this.queue.pop()
+      this.revisionEpoch++
+      this.recomputeProjected()
+      void this.checkpoint()
+      this.updateStatus()
+      this.emit()
+    }
+    return { applied: true }
+  }
+
   /**
    * Enqueues one logical edit command into the single-in-flight outbox.
    * Optimistically projects onto `projected` for immediate UI & GPU feedback.
@@ -1060,6 +1300,7 @@ export class ImageSession {
     recordUndo?: boolean
     undoOrRedo?: 'undo' | 'redo'
     explicitExpected?: Record<string, string>
+    localEdit?: boolean
   }): Promise<CommandReceipt | null> {
     if (this.disposed) {
       return Promise.reject(new Error('会话已关闭'))
@@ -1074,7 +1315,17 @@ export class ImageSession {
     const touched = touchedUnitsForOps(beforeState, args.ops)
     const expected = args.explicitExpected ?? expectedMapForUnits(this.base.unit_revs, touched)
     const operationID = args.operationID ?? crypto.randomUUID()
+    const local = args.localEdit || this.queue.some((c) => c.local) || localRoots(args.ops).size > 0
+    if (!args.undoOrRedo) {
+      for (const stale of this.localRedo) {
+        for (const root of localRoots(stale.ops)) {
+          if (!this.published.has(root) && !this.queue.includes(stale)) this.rasters.delete(root)
+        }
+      }
+      this.localRedo = []
+    }
     const cmd: PendingImageCommand = {
+      local, recordUndo: args.recordUndo !== false,
       operationID,
       createdAt: args.clientCreatedAt ?? new Date(this.clock.now()).toISOString(),
       label: args.label,
@@ -1088,7 +1339,7 @@ export class ImageSession {
       opfsOperationID: args.opfsOperationID,
     }
 
-    const promise = new Promise<CommandReceipt | null>((resolve, reject) => {
+    const promise = local ? Promise.resolve(null) : new Promise<CommandReceipt | null>((resolve, reject) => {
       this.pendingResolvers.set(operationID, {
         resolve,
         reject,
@@ -1097,6 +1348,7 @@ export class ImageSession {
     })
 
     this.queue = [...this.queue, cmd]
+    if (local) void this.checkpoint()
     this.revisionEpoch += 1
     this.recomputeProjected()
     this.updateStatus()
@@ -1115,13 +1367,19 @@ export class ImageSession {
   >()
 
   private async pump(): Promise<void> {
-    if (this.pumping || this.disposed) return
+    if (this.pumping || this.disposed || this.localError) return
     const next = this.queue.find((c) => c.state === 'pending')
     if (!next) {
       this.maybeDispose()
       return
     }
-    if (!this.clock.online()) return
+    if (!this.clock.online()) {
+      if (next.local) {
+        this.localProgress = '网络已断开，联网后继续同步'
+        this.emit()
+      }
+      return
+    }
 
     this.pumping = true
     next.state = 'sent'
@@ -1130,9 +1388,12 @@ export class ImageSession {
 
     let settle: (() => void) | null = null
     try {
+      if (next.local) await this.prepareLocal(next)
+      if (this.disposed || !this.queue.includes(next)) return
+      const wireOps = next.wireOps ?? next.ops
       const payload: DocumentCommandPayload = {
         expected: next.expected,
-        operations: next.ops,
+        operations: wireOps,
       }
 
       const receipt = await this.transport.command(
@@ -1160,14 +1421,16 @@ export class ImageSession {
       // while our disjoint edit received v3) or flagged reset_required / "*", pull missing
       // revisions or authoritative document BEFORE advancing the sync cursor!
       if (this.base) {
-        await this.applyCommandReceipt(this.base, next.ops, receipt)
+        await this.applyCommandReceipt(this.base, wireOps, receipt)
       }
 
       const resolver = this.pendingResolvers.get(next.operationID)
       this.pendingResolvers.delete(next.operationID)
 
-      if (resolver?.recordUndo && this.base) {
-        const inv = buildInverseOps(next.beforeState, next.ops)
+      this.replayBase = null
+      this.advanceDependents(next, receipt)
+      if ((next.local ? next.recordUndo : resolver?.recordUndo) && this.base) {
+        const inv = buildInverseOps(next.beforeState, wireOps)
         if (inv) {
           const unitRevsAfter: Record<string, string> = {}
           const changed = [...(receipt.changed_units ?? []), ...(receipt.removed_units ?? [])]
@@ -1183,7 +1446,7 @@ export class ImageSession {
               confirmedRevision: confirmedRev,
               unitRevsAfter,
               inverseOps: inv.inverseOps,
-              forwardOps: next.ops,
+              forwardOps: wireOps,
               isPixelUndo: inv.isPixelUndo,
             })
           }
@@ -1191,18 +1454,46 @@ export class ImageSession {
       }
 
       this.queue = this.queue.filter((c) => c.operationID !== next.operationID)
+      if (next.local || this.queue.some((c) => c.local)) {
+        // Limit the session's strong references to pending and live rasters.
+        // Undo of confirmed history uses the server's immutable manifest.
+        if (this.base) {
+          const active = collectManifestRootIDs(this.base.image)
+          const queued = new Set(this.queue.flatMap((c) => [...localRoots(c.ops)]))
+          for (const [root, id] of this.published) {
+            if (!active.has(id) && !queued.has(root)) this.rasters.delete(root)
+          }
+        }
+        this.localProgress = ''
+        void this.checkpoint()
+      }
       this.recomputeProjected()
       this.updateStatus()
       this.emit()
       settle = () => resolver?.resolve(receipt)
     } catch (err) {
-      settle = await this.handleCommandFailure(next, err)
+      if (next.local) {
+        if (isDocumentVersionConflictError(err) && await this.splitConflictingPixels(next).catch(() => false)) return
+        if (this.queue.includes(next)) {
+          next.state = 'pending'
+          this.localError = isDocumentVersionConflictError(err)
+            ? '文档已在其他位置修改，本机编辑已保留，未覆盖其他版本' : errorText(err)
+          this.emit()
+        }
+      } else {
+        settle = await this.handleCommandFailure(next, err)
+      }
     } finally {
+      this.uploading = null
       this.pumping = false
-      if (!this.disposed && this.queue.some((c) => c.state === 'pending')) {
+      if (!this.disposed && !this.localError && this.queue.some((c) => c.state === 'pending')) {
         void this.pump()
       } else {
         this.maybeDispose()
+      }
+      if (this.pendingSync && !this.queue.length) {
+        this.pendingSync = false
+        this.invalidate()
       }
       settle?.()
     }
@@ -1411,6 +1702,7 @@ export class ImageSession {
 
   /** Own-only Cmd+Z undo (skips externally advanced units; pixel undo swaps root with zero reupload). */
   async undo(): Promise<{ applied: boolean; skipped?: boolean; notice?: string }> {
+    if (this.canUndoLocal()) return this.undoLocal()
     if (!this.base || this.queue.length > 0) return { applied: false }
     const decision = this.undoStack.popUndoable(
       this.base.unit_revs,
@@ -1444,6 +1736,12 @@ export class ImageSession {
   }
 
   async redo(): Promise<{ applied: boolean; skipped?: boolean; notice?: string }> {
+    const local = this.localRedo.pop()
+    if (local) {
+      const ops = mapPixelRoots(local.ops, (id) => this.published.get(id) ?? id)
+      await this.commitOps({ label: local.label, ops, undoOrRedo: 'redo', localEdit: true })
+      return { applied: true }
+    }
     if (!this.base || this.queue.length > 0) return { applied: false }
     const decision = this.undoStack.popRedoable(this.base.unit_revs)
     if (decision.kind !== 'apply') {
@@ -1573,6 +1871,10 @@ export class ImageSession {
   /** Exposed directly for deterministic unit tests and immediate sync. */
   async syncFromServer(): Promise<'unchanged' | 'incremental' | 'full'> {
     if (this.disposed || !this.base) return 'unchanged'
+    if (this.queue.some((cmd) => cmd.local)) {
+      this.pendingSync = true
+      return 'unchanged'
+    }
     if (this.syncing) {
       this.pendingSync = true
       return 'unchanged'

@@ -43,13 +43,10 @@ import {
 } from '../creative-canvas/editor/media.ts'
 import {
   batchGetImageManifests,
-  createImageManifest,
   exportImageDocument,
   generateLayerID,
   issueImageTileTickets,
-  lookupImageTiles,
   readImageRevision,
-  uploadMissingImageTiles,
   uploadTilesAndCreateManifest,
   type ImageCanvas,
   type ImageLayer,
@@ -107,7 +104,6 @@ import {
   placementRect, placementTransform, type Placement,
 } from './state/placement.ts'
 import { withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
-import { resolveImportTiles } from './state/importTiles.ts'
 import {
   isEditableEventTarget,
   resolveImageShortcut,
@@ -327,43 +323,10 @@ function solidFillTiles(
   return out
 }
 
-async function saveImportedImage(args: {
-  account: string
-  documentID: string
-  pool: TileWorkerPool
-  compositor: ImageCompositor | null
-  session: ImageSession
-  size: { width: number; height: number }
-  batches: AsyncIterable<DecodedTileBatch>
-  status: (message: string) => void
-  checkCurrent: () => void
-}): Promise<string> {
-  const { account, documentID, pool, compositor, session, size, batches, status, checkCurrent } = args
-  const { slots, pixels } = await resolveImportTiles(batches, {
-    pool, status,
-    lookup: (items) => {
-      checkCurrent()
-      return lookupImageTiles(documentID, items)
-    },
-    upload: (tiles, progress) => {
-      checkCurrent()
-      return uploadMissingImageTiles(account, documentID, tiles, progress)
-    },
-  })
-  checkCurrent()
-  const manifest: ImageManifest = {
-    tile_edge: TILE_EDGE_DEFAULT, pixel_format: 'rgba8', bounds: { x: 0, y: 0, ...size }, tiles: slots,
-  }
-  const manifestID = await createImageManifest({
-    document_id: documentID, bounds: manifest.bounds, pixel_format: manifest.pixel_format,
-    tile_edge: manifest.tile_edge, put: slots,
-  })
-  checkCurrent()
-  session.registerManifest(manifestID, manifest)
-  if (compositor) {
-    for (const [id, tile] of pixels) compositor.adoptImportedTile(id, tile.pixels, tile.width, tile.height)
-  }
-  return manifestID
+async function collectLocalTiles(batches: AsyncIterable<DecodedTileBatch>): Promise<DecodedTileSlice[]> {
+  const tiles: DecodedTileSlice[] = []
+  for await (const batch of batches) tiles.push(...batch.tiles)
+  return tiles
 }
 
 async function encodeAndUploadTiles(args: {
@@ -771,6 +734,9 @@ export default function ImageEditor({
   const importingSource = Boolean(activeState?.source_origin && sessionSnap?.base?.revision === '1' &&
     !activeState.layers.length)
   const interactionLocked = Boolean(placement || busyAction || importingSource)
+  const localSave = sessionSnap?.localSave
+  const pendingSave = Boolean(sessionSnap?.pendingCount)
+  const unsafeToLeave = Boolean(localSave && !localSave.durable)
   const pendingSize = !activeState || (awaitingImage && !placement)
   const activeCanvas: ImageCanvas = placement?.first && activeState
     ? { ...activeState.canvas, width: placement.width, height: placement.height }
@@ -814,7 +780,7 @@ export default function ImageEditor({
 
   const fitViewport = useCallback(() => setCamera(null), [])
   useEffect(() => {
-    if (!placement) return
+    if (!placement && !unsafeToLeave) return
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault()
       event.returnValue = true
@@ -822,8 +788,10 @@ export default function ImageEditor({
     window.addEventListener('beforeunload', warn)
     return () => {
       window.removeEventListener('beforeunload', warn)
-      URL.revokeObjectURL(placement.url)
     }
+  }, [placement, unsafeToLeave])
+  useEffect(() => {
+    if (placement) return () => URL.revokeObjectURL(placement.url)
   }, [placement])
 
   // Initialize GPU device, shared Session-owned Worker pool, Compositor (or WebGL2 preview), and Document session.
@@ -1079,6 +1047,18 @@ export default function ImageEditor({
     }
   }, [account, documentID, sessionSnap?.base, sessionSnap?.recoveredOpfsOps, gpuMode])
 
+  // Rebind only on a change of pixels, never on every pan or pointer movement.
+  useEffect(() => {
+    const compositor = compositorRef.current
+    if (!compositor) return
+    const live = new Set<string>()
+    sessionRef.current?.seedLocalPixels((id, tile) => {
+      live.add(id)
+      compositor.adoptImportedTile(id, tile.pixels, tile.width, tile.height)
+    })
+    compositor.releaseInactiveImports(live)
+  }, [activeState, activeManifests, gpuMode])
+
   // Sync scene & camera to WebGPU compositor (or WebGL2 read-only preview).
   useEffect(() => {
     const compositor = compositorRef.current
@@ -1110,6 +1090,7 @@ export default function ImageEditor({
   }, [
     activeState,
     activeManifests,
+    gpuMode,
     sessionSnap?.revisionEpoch,
     movePreview,
     selectedID,
@@ -1184,17 +1165,10 @@ export default function ImageEditor({
       if (sessionRef.current !== session) return
       previewUrl = URL.createObjectURL(blob)
       setSourcePreview(previewUrl)
-      const { decoded, manifestID } = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
-        async (size, batches) => ({
-          decoded: size,
-          manifestID: await saveImportedImage({
-            account, documentID, pool, compositor: compositorRef.current, session, size, batches,
-            status: setBusyAction,
-            checkCurrent: () => {
-              if (sessionRef.current !== session || currentAccount() !== account) throw new Error('文档已关闭')
-            },
-          }),
-        }))
+      const { decoded, tiles } = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
+        async (size, batches) => ({ decoded: size, tiles: await collectLocalTiles(batches) }))
+      if (sessionRef.current !== session || currentAccount() !== account) return
+      const manifestID = session.stagePixels({ x: 0, y: 0, ...decoded }, tiles)
       const ops: ImageOperation[] = []
       if (
         decoded.width !== base.image.canvas.width ||
@@ -1243,7 +1217,7 @@ export default function ImageEditor({
         setBusyAction(null)
       }
     }
-  }, [account, documentID])
+  }, [account])
 
   useEffect(() => {
     const base = sessionSnap?.base
@@ -1252,6 +1226,7 @@ export default function ImageEditor({
       base.trashed_at ||
       base.revision !== '1' ||
       base.image.layers.length > 0 ||
+      sessionSnap?.projected?.layers.length ||
       !base.image.source_origin ||
       gpuMode === 'initializing'
     ) {
@@ -1260,7 +1235,7 @@ export default function ImageEditor({
     if (firstImportStartedRef.current === documentID) return
     firstImportStartedRef.current = documentID
     void runFirstImport()
-  }, [sessionSnap?.base, documentID, gpuMode, runFirstImport])
+  }, [sessionSnap?.base, sessionSnap?.projected, documentID, gpuMode, runFirstImport])
 
   // Idle monotonic preview upload (debounced after settled non-empty edits).
   useEffect(() => {
@@ -1418,7 +1393,7 @@ export default function ImageEditor({
         if (values.fillNeutral) {
           const neutral = neutralFillForBlendMode(values.blendMode)
           if (neutral) {
-            setBusyAction(`正在填充${neutral.label}并上传去重分块…`)
+            setBusyAction(`正在填充${neutral.label}…`)
             const tiles = solidFillTiles(
               activeState.canvas.width,
               activeState.canvas.height,
@@ -1430,16 +1405,7 @@ export default function ImageEditor({
               width: activeState.canvas.width,
               height: activeState.canvas.height,
             }
-            const up = await encodeAndUploadTiles({
-              account,
-              documentID,
-              pool,
-              compositor: compositorRef.current,
-              session,
-              bounds,
-              tiles,
-            })
-            manifestID = up.manifestID
+            manifestID = session.stagePixels(bounds, tiles)
           }
         }
         const layer: ImageLayer = {
@@ -1472,7 +1438,7 @@ export default function ImageEditor({
         setBusyAction(null)
       }
     },
-    [account, documentID, activeState, isReadOnly],
+    [activeState, isReadOnly],
   )
 
   const handleAddGroup = useCallback(() => {
@@ -1511,7 +1477,8 @@ export default function ImageEditor({
     const currentState = () => {
       const { base, projected } = session.snapshot()
       if (sessionRef.current !== session || currentAccount() !== account || !base || !projected || base.trashed_at ||
-          base.unit_revs.canvas !== draft.canvasRev || base.unit_revs.layers !== draft.layersRev) {
+          (base.unit_revs.canvas !== draft.canvasRev && !session.ownRevisions.has(Number(base.unit_revs.canvas))) ||
+          (base.unit_revs.layers !== draft.layersRev && !session.ownRevisions.has(Number(base.unit_revs.layers)))) {
         throw new Error('画布或图层已变化，请取消后重新置入图片')
       }
       return projected
@@ -1533,24 +1500,13 @@ export default function ImageEditor({
             throw new Error('图片解码尺寸与预览不一致，请重新置入')
           }
           currentState()
-          setBusyAction('正在检查并保存图片…')
-          if (!transform.rotationRad) {
-            return saveImportedImage({
-              account, documentID, pool, compositor, session, size, batches, status: setBusyAction,
-              checkCurrent: currentState,
-            })
-          }
-          // Rotating a tile may sample neighbors anywhere in the source.
-          const tiles: DecodedTileSlice[] = []
-          for await (const batch of batches) tiles.push(...batch.tiles)
+          const tiles = await collectLocalTiles(batches)
+          currentState()
+          if (!transform.rotationRad) return session.stagePixels({ x: 0, y: 0, ...size }, tiles)
           const rotated = await compositor.rotatePlacement(rect, tiles, transform.rotationRad)
           rect = { ...rotated.bounds, x: rect.x + rotated.bounds.x, y: rect.y + rotated.bounds.y }
           currentState()
-          const uploaded = await encodeAndUploadTiles({
-            account, documentID, pool, compositor, session, tiles: rotated.tiles, onStatus: setBusyAction,
-            bounds: { x: 0, y: 0, width: rect.width, height: rect.height },
-          })
-          return uploaded.manifestID
+          return session.stagePixels({ x: 0, y: 0, width: rect.width, height: rect.height }, rotated.tiles)
         })
       const ops = placementOps(currentState(), draft, rect, manifestID)
       await session.commitOps({ label: `置入图片（${draft.title}）`, ops })
@@ -1568,7 +1524,7 @@ export default function ImageEditor({
       placingRef.current = false
       if (sessionRef.current === session) setBusyAction(null)
     }
-  }, [account, documentID])
+  }, [account])
 
   const handlePlaceBlob = useCallback(
     async (blob: Blob, title: string) => {
@@ -1777,16 +1733,7 @@ export default function ImageEditor({
         const tiles = sliceRgbaIntoTiles(rgba, mergedRect.width, mergedRect.height)
         if (tiles.length > 0) {
           bounds = { x: 0, y: 0, width: mergedRect.width, height: mergedRect.height }
-          const up = await encodeAndUploadTiles({
-            account,
-            documentID,
-            pool,
-            compositor,
-            session,
-            bounds,
-            tiles,
-          })
-          manifestID = up.manifestID
+          manifestID = session.stagePixels(bounds, tiles)
           offsetX = mergedRect.x
           offsetY = mergedRect.y
         }
@@ -1820,7 +1767,7 @@ export default function ImageEditor({
     } finally {
       setBusyAction(null)
     }
-  }, [account, documentID, activeState, activeManifests, isReadOnly, selectedIDs])
+  }, [activeState, activeManifests, isReadOnly, selectedIDs])
 
   // Enter / commit / cancel Free Transform.
   const enterTransform = useCallback(() => {
@@ -1856,12 +1803,7 @@ export default function ImageEditor({
       const clientCreatedAt = new Date().toISOString()
       const baseAtStart = session.snapshot().base
       const pixelUnitKey = `layer:${activeLayer.id}:pixels`
-      const frozenExpected: Record<string, string> =
-        baseAtStart?.unit_revs[pixelUnitKey] !== undefined
-          ? { [pixelUnitKey]: baseAtStart.unit_revs[pixelUnitKey]! }
-          : baseAtStart
-            ? { [pixelUnitKey]: baseAtStart.revision }
-            : {}
+      const frozenRevision = baseAtStart?.unit_revs[pixelUnitKey]
       const compLayer: CompositorLayer = {
         id: activeLayer.id,
         kind: activeLayer.kind,
@@ -1877,64 +1819,25 @@ export default function ImageEditor({
         manifest_root_id: activeLayer.manifest_root_id,
       }
       const res = await compositor.commitFreeTransform(compLayer, manifest, transformDraft)
-      const up = await encodeAndUploadTiles({
-        account,
-        documentID,
-        pool,
-        compositor,
-        session,
-        bounds: res.bounds,
-        tileEdge: res.tileEdge,
-        operationID: commandID,
-        tiles: res.tiles,
-        saveOpfsDirty: true,
-        opfsMeta: {
-          layerID: activeLayer.id,
-          layerName: activeLayer.name,
-          label: '自由变换',
-          bounds: res.bounds,
-          offsetX: activeLayer.offset_x,
-          offsetY: activeLayer.offset_y,
-          format: 'rgba8',
-          tileEdge: res.tileEdge,
-          commandID,
-          clientCreatedAt,
-          expected: frozenExpected,
-          expectedTileKeys: res.tiles.map((t) => `${t.tx},${t.ty}`),
-          complete: true,
-        },
-      })
+      const root = session.stagePixels(res.bounds, res.tiles, res.tileEdge)
       compositor.setTransformPreview(null)
       setTransformDraft(null)
       setTool('move')
       await session.commitOps({
         label: '自由变换',
-        ops: [
-          {
-            op: 'set_layer_pixels',
-            id: activeLayer.id,
-            manifest_root_id: up.manifestID,
-            pixel_bounds: res.bounds,
-          },
-        ],
-        operationID: commandID,
-        clientCreatedAt,
-        opfsOperationID: up.opfsOperationID,
-        explicitExpected: Object.keys(frozenExpected).length > 0 ? frozenExpected : undefined,
-        pixelFallback: {
-          sourceLayerName: activeLayer.name,
-          manifestRootID: up.manifestID,
-          bounds: res.bounds,
-          offsetX: activeLayer.offset_x,
-          offsetY: activeLayer.offset_y,
-        },
+        ops: [{ op: 'set_layer_pixels', id: activeLayer.id, manifest_root_id: root, pixel_bounds: res.bounds }],
+        operationID: commandID, clientCreatedAt,
+        // An earlier edit can finish while the GPU is resampling. Only
+        // advance past our own receipt, never a concurrent tab's pixels.
+        explicitExpected: frozenRevision && !session.ownRevisions.has(Number(session.snapshot().base?.unit_revs[pixelUnitKey]))
+          ? { [pixelUnitKey]: frozenRevision } : undefined,
       })
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '自由变换提交失败')
     } finally {
       setBusyAction(null)
     }
-  }, [account, documentID, activeLayer, activeManifests, transformDraft, isReadOnly, placement, savePlacement])
+  }, [activeLayer, activeManifests, transformDraft, isReadOnly, placement, savePlacement])
 
   const cancelTransform = useCallback(() => {
     if (placingRef.current) return
@@ -2077,20 +1980,11 @@ export default function ImageEditor({
             width: clipped.width,
             height: clipped.height,
           }
-          const up = await encodeAndUploadTiles({
-            account,
-            documentID,
-            pool,
-            compositor,
-            session,
-            bounds,
-            tileEdge: layerEdge,
-            tiles,
-          })
+          const root = session.stagePixels(bounds, tiles, layerEdge)
           ops.push({
             op: 'set_layer_pixels',
             id: l.id,
-            manifest_root_id: up.manifestID,
+            manifest_root_id: root,
             pixel_bounds: bounds,
           })
         }
@@ -2108,7 +2002,7 @@ export default function ImageEditor({
     } finally {
       setBusyAction(null)
     }
-  }, [account, documentID, activeState, activeManifests, cropDraft, deleteCroppedPixels, isReadOnly])
+  }, [activeState, activeManifests, cropDraft, deleteCroppedPixels, isReadOnly])
 
   const cancelCrop = useCallback(() => {
     setCropDraft(null)
@@ -2178,7 +2072,7 @@ export default function ImageEditor({
       const session = sessionRef.current
       const compositor = compositorRef.current
       const base = session?.snapshot().base
-      if (!session || !compositor || !base || base.image.layers.length === 0) return
+      if (!session || !compositor || !base || session.snapshot().pendingCount || base.image.layers.length === 0) return
 
       setExportBusy(true)
       setExportFailure(null)
@@ -4302,13 +4196,18 @@ export default function ImageEditor({
 
   const saveStatus = sessionSnap?.status ?? { kind: 'loading' as const }
   const docTitle = documentNode?.metadata.title || sessionSnap?.base?.title || '未命名图像文档'
+  const localStatus = localSave
+    ? localSave.error ? '同步失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
+      : !localSave.durable ? '正在写入本机…'
+        : localSave.offline ? '已存本机 · 等待联网' : '已存本机 · 同步中'
+    : null
   const placementStatus = placement || importingSource
     ? busyAction || sessionSnap?.firstImportState === 'importing'
       ? '正在置入…'
       : placement?.first || importingSource ? '尚未置入' : '等待确认置入'
     : null
   const exportDisabled =
-    interactionLocked ||
+    interactionLocked || pendingSave ||
     activeLayers.length === 0 ||
     isTrashed ||
     saveStatus.kind === 'loading' ||
@@ -4417,7 +4316,7 @@ export default function ImageEditor({
 
           <span
             className={`cc-image-save-pill ${
-              placement || importingSource || saveStatus.kind === 'saving'
+              localSave?.error ? 'is-error' : placement || importingSource || saveStatus.kind === 'saving'
                 ? 'is-saving'
                 : saveStatus.kind === 'error'
                   ? 'is-error'
@@ -4426,8 +4325,9 @@ export default function ImageEditor({
                     : ''
             }`}
             role="status"
+            title={localSave?.progress}
           >
-            {placementStatus ?? (saveStatus.kind === 'loading'
+            {placementStatus ?? localStatus ?? (saveStatus.kind === 'loading'
               ? '加载中…'
               : saveStatus.kind === 'saving'
                 ? `保存中（${saveStatus.pending}）`
@@ -4504,7 +4404,7 @@ export default function ImageEditor({
           <button
             type="button"
             className={`btn is-ghost ${drawerKind === 'history' && layout.drawerWidth > 0 ? 'is-active' : ''}`}
-            disabled={interactionLocked}
+            disabled={interactionLocked || pendingSave}
             aria-label="历史版本"
             title="历史版本"
             onClick={() => {
@@ -4815,7 +4715,7 @@ export default function ImageEditor({
                 <button
                   type="button"
                   className="btn btn-primary is-compact"
-                  disabled={restoring || isTrashed}
+                  disabled={restoring || isTrashed || pendingSave}
                   onClick={() => void handleRestoreRevision(previewRevision)}
                 >
                   恢复到此版本
@@ -4840,6 +4740,15 @@ export default function ImageEditor({
               >
                 重试导入底图
               </button>
+            </div>
+          )}
+
+          {localSave && (localSave.error || localSave.diskFailed) && (
+            <div className="cc-image-banner is-danger" role="alert">
+              <span>{localSave.error ?? '无法写入本机，请等待同步完成再关闭页面'}
+                {localSave.error && !localSave.durable ? ' · 尚未存到本机，请勿关闭页面' : ''}</span>
+              {localSave.error && <button type="button" className="btn is-compact"
+                onClick={() => sessionRef.current?.retryLocal()}>重试保存</button>}
             </div>
           )}
 

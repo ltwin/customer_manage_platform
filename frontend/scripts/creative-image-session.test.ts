@@ -1498,3 +1498,202 @@ test('R2-3: skipped-revision ACK pulls intermediate revisions before advancing c
   assert.equal(session.snapshot().base!.image.layers[0]!.name, '最终人像')
   session.dispose()
 })
+
+function localTransport(doc: ImageDocument, command: ImageSessionTransport['command']): ImageSessionTransport {
+  return {
+    readDocument: async () => doc,
+    readRevisions: async () => ({ items: [], next_cursor: null }),
+    readRevision: async () => assert.fail('unexpected revision fetch'),
+    batchGetManifests: async (ids) => Object.fromEntries(ids.map((id) => [id, sampleManifest(id)])),
+    command,
+  }
+}
+
+async function untilSession(session: ImageSession, done: () => boolean) {
+  if (done()) return
+  await new Promise<void>((resolve) => {
+    const unsubscribe = session.subscribe(() => {
+      if (done()) {
+        unsubscribe()
+        resolve()
+      }
+    })
+  })
+}
+
+function addLocalLayer(session: ImageSession, id: string) {
+  const layer = makeLayer(id, 1)
+  layer.manifest_root_id = session.stagePixels(layer.pixel_bounds, [
+    { tx: 0, ty: 0, width: 512, height: 512, pixels: new Uint8Array(512 * 512 * 4) },
+  ])
+  return session.commitOps({ label: '置入', ops: [{ op: 'add_layers', layers: [layer] }] })
+}
+
+test('undo while PUT is blocked aborts the local upload, ignores late results and permits redo', async () => {
+  const doc = makeDoc('1', [])
+  const gate = Promise.withResolvers<void>()
+  let uploads = 0, sends = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    publishRaster: async (_, signal) => {
+      if (++uploads === 1) {
+        await gate.promise
+        assert.equal(signal.aborted, true)
+      }
+      return { id: 'ready', manifest: sampleManifest('ready') }
+    },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      sends++
+      assert.doesNotMatch(JSON.stringify(body), /local-/)
+      return { revision: '2', changed_units: ['layers'], removed_units: [], annotated_units: [] }
+    }),
+  })
+  await session.start()
+  await addLocalLayer(session, 'photo')
+  assert.equal(session.snapshot().projected!.layers.length, 1)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers.length, 0)
+  assert.ok((await session.redo()).applied)
+  gate.resolve()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(uploads, 2)
+  assert.equal(sends, 1)
+  assert.equal(session.snapshot().base!.image.layers[0]!.manifest_root_id, 'ready')
+  session.dispose()
+})
+
+test('a lost command receipt reloads once and retries the frozen request without republishing pixels', async () => {
+  const initial = makeDoc('1', [])
+  const layer = makeLayer('photo', 1, { manifest_root_id: 'ready' })
+  const confirmed = makeDoc('2', [layer])
+  const commands: unknown[] = []
+  let draft: import('../src/creative-image/state/localPixels.ts').PixelDraft | null = null
+  const store = {
+    async read() { return structuredClone(draft) },
+    async write(tab: string, value: import('../src/creative-image/state/localPixels.ts').PixelDraft) {
+      assert.equal(tab, 'tab')
+      draft = structuredClone(value)
+    },
+  }
+  const options = { documentID: initial.id, accountID: 'a', tabSessionID: 'tab', clock: makeClock().clock, draftStore: store }
+  const first = new ImageSession({
+    ...options,
+    publishRaster: async () => ({ id: 'ready', manifest: sampleManifest('ready') }),
+    transport: localTransport(initial, async (...args) => {
+      commands.push(args.slice(0, 4))
+      throw new Error('lost response')
+    }),
+  })
+  await first.start()
+  await addLocalLayer(first, 'photo')
+  await untilSession(first, () => !!first.snapshot().localSave?.error)
+  assert.ok(first.snapshot().localSave?.durable)
+  first.dispose()
+  const gate = Promise.withResolvers<void>()
+  const second = new ImageSession({
+    ...options,
+    publishRaster: async () => assert.fail('frozen command should reuse manifest'),
+    transport: localTransport(confirmed, async (...args) => {
+      commands.push(args.slice(0, 4))
+      await gate.promise
+      return { revision: '2', changed_units: ['layers'], removed_units: [], annotated_units: [] }
+    }),
+  })
+  await second.start()
+  assert.equal(second.snapshot().projected!.layers.length, 1)
+  gate.resolve()
+  await untilSession(second, () => !second.snapshot().pendingCount)
+  assert.deepEqual(commands[0], commands[1])
+  assert.equal(second.snapshot().base!.image.layers.length, 1)
+  assert.ok(second.snapshot().manifests.has('ready'))
+  second.dispose()
+})
+
+test('undo after sending preserves the inverse projection until compensation is acknowledged', async () => {
+  const doc = makeDoc('1', [])
+  const sent = Promise.withResolvers<void>(), ack = Promise.withResolvers<void>()
+  let count = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    publishRaster: async () => ({ id: 'ready', manifest: sampleManifest('ready') }),
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      if (++count === 1) {
+        sent.resolve()
+        await ack.promise
+      } else {
+        assert.deepEqual(body.operations, [{ op: 'remove_layers', ids: ['photo'] }])
+        assert.equal(body.expected?.layers, '2')
+      }
+      return { revision: String(count + 1), changed_units: ['layers'], removed_units: [], annotated_units: [] }
+    }),
+  })
+  await session.start()
+  await addLocalLayer(session, 'photo')
+  await sent.promise
+  await session.undo()
+  const counts: number[] = []
+  session.subscribe((s) => counts.push(s.projected!.layers.length))
+  ack.resolve()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(count, 2)
+  assert.ok(counts.length && counts.every((n) => n === 0))
+  assert.equal(session.snapshot().canUndo, false)
+  session.dispose()
+})
+
+test('quota errors do not report durable storage, conflict retains dependent edits without blind replay', async () => {
+  const doc = makeDoc('1', [])
+  let sends = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: { read: async () => null, write: async () => { throw new Error('quota') } },
+    publishRaster: async () => ({ id: 'ready', manifest: sampleManifest('ready') }),
+    transport: localTransport(doc, async () => {
+      sends++
+      throw { code: 'creative_document_conflict' }
+    }),
+  })
+  await session.start()
+  await addLocalLayer(session, 'photo')
+  await session.commitOps({ label: '移动', ops: [{ op: 'update_layers', layers: [{ id: 'photo', offset_x: 93 }] }] })
+  await untilSession(session, () => !!session.snapshot().localSave?.error)
+  assert.equal(sends, 1)
+  assert.equal(session.snapshot().localSave?.durable, false)
+  assert.equal(session.snapshot().localSave?.diskFailed, true)
+  assert.equal(session.snapshot().projected!.layers[0]?.offset_x, 93)
+  assert.equal(session.snapshot().pendingCount, 2)
+  session.dispose()
+})
+
+test('a lone local transform conflicting with another tab is published separately, never over the remote pixels', async () => {
+  const original = makeLayer('photo', 1)
+  const initial = makeDoc('1', [original])
+  const other = makeDoc('2', [{ ...original, manifest_root_id: 'remote' }])
+  let reads = 0, sends = 0, publishes = 0
+  const session = new ImageSession({
+    documentID: initial.id, accountID: 'a', clock: makeClock().clock,
+    publishRaster: async () => {
+      publishes++
+      return { id: 'ours', manifest: sampleManifest('ours') }
+    },
+    transport: {
+      ...localTransport(initial, async (_, __, ___, payload) => {
+        if (++sends === 1) throw { code: 'creative_document_conflict' }
+        assert.equal(payload.expected?.layers, '2')
+        assert.equal(payload.operations[0]?.op, 'add_layers')
+        return { revision: '3', changed_units: ['layers'], removed_units: [], annotated_units: [] }
+      }),
+      readDocument: async () => ++reads === 1 ? initial : other,
+    },
+  })
+  await session.start()
+  const root = session.stagePixels(original.pixel_bounds, [])
+  await session.commitOps({ label: '变换', ops: [
+    { op: 'set_layer_pixels', id: 'photo', manifest_root_id: root, pixel_bounds: original.pixel_bounds },
+  ] })
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(publishes, 1)
+  assert.deepEqual(session.snapshot().base!.image.layers.map((l) => l.manifest_root_id), ['remote', 'ours'])
+  assert.equal(session.snapshot().base!.image.layers[1]?.name, '未合并的改动')
+  session.dispose()
+})

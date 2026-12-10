@@ -679,10 +679,22 @@ export class ImageCompositor {
     this.scheduleRender()
   }
 
+  private readonly importedIDs = new Set<string>()
+
+  releaseInactiveImports(live: ReadonlySet<string>): void {
+    for (const id of this.importedIDs) {
+      if (live.has(id)) continue
+      this.localTilePixels.delete(id)
+      this.importedIDs.delete(id)
+    }
+  }
+
   // Import hands off immutable, independently allocated pixels. The next scene
   // update requests only the visible mip, without first uploading every mip 0.
   adoptImportedTile(tileID: string, pixels: Uint8Array, width: number, height: number): void {
-    if (!this.disposed) this.localTilePixels.set(tileID, { pixels, width, height, format: 'rgba8' })
+    if (this.disposed) return
+    this.importedIDs.add(tileID)
+    this.localTilePixels.set(tileID, { pixels, width, height, format: 'rgba8' })
   }
 
   /** Seeds a tile's straight-alpha pixels directly (used for newly created/placed/transformed/OPFS-recovered tiles). */
