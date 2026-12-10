@@ -301,7 +301,8 @@ const dynamicTileBytes = new Map()
 const localEditing = importOnly && process.env.I1_LOCAL_EDIT === '1'
 const hold = Promise.withResolvers()
 const received = Promise.withResolvers()
-let paused = localEditing
+const measureCache = importOnly && process.env.I1_PIXEL_CACHE === '1'
+let paused = localEditing || measureCache
 const importStress = importOnly && process.env.I1_IMPORT_STRESS === '1'
 const putAttempts = new Map()
 let failPutID
@@ -1149,6 +1150,10 @@ async function runSuite() {
       const pausedAt = performance.now()
       await checkpoint()
       console.log('PUT paused, first layer editable')
+      await buttons('性能与快捷键设置').click()
+      await buttons('释放可重新读取的像素缓存').click()
+      assert.ok(await buttons('释放可重新读取的像素缓存').isDisabled())
+      await buttons('完成').click()
       await bar.getByLabel('偏移 X').fill('8')
       await buttons('自由变换').click()
       await bar.getByLabel('缩放百分比').fill('90')
@@ -1198,6 +1203,59 @@ async function runSuite() {
       await buttons('关闭提示').click()
       assert.equal(await render(), before, 'reloaded OPFS draft must render identically')
       assert.equal(docRevision, 1)
+      if (process.env.I1_RECOVER_TABS === '1') {
+        const open = async () => {
+          const tab = await context.newPage()
+          tab.on('pageerror', (error) => pageErrors.push(error.message))
+          await tab.goto(`${baseURL}/creative/canvases/qa`, { waitUntil: 'domcontentloaded' })
+          await tab.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await tab.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu' &&
+            !document.querySelector('.cc-image-save-pill')?.textContent?.includes('加载中'))
+          return tab
+        }
+        const dialogFor = (tab) => tab.getByRole('dialog', { name: '恢复本机草稿' })
+        const active = await open()
+        assert.equal(await dialogFor(active).count(), 0, 'a live original must not offer a draft')
+        await active.close()
+        await page.close()
+        const keeper = await open()
+        await dialogFor(keeper).getByText('放弃草稿').click()
+        await dialogFor(keeper).getByText('取消').click()
+        await dialogFor(keeper).getByText('保留本机副本', { exact: true }).click()
+        await keeper.close()
+        const a = await open(), b = await open()
+        await dialogFor(a).waitFor()
+        await dialogFor(b).waitFor()
+        assert.equal(await dialogFor(a).locator('img').evaluate((img) => img.naturalWidth > 0), true)
+        await shot(a, 'recover-tab.png')
+        await Promise.all([a, b].map((tab) => dialogFor(tab).getByText('恢复草稿', { exact: true }).click()))
+        await Promise.race([a, b].map((tab) => tab.getByText('已存本机 · 同步中', { exact: true }).waitFor()))
+        const winner = await dialogFor(a).count() ? b : a
+        const loser = winner === a ? b : a
+        await dialogFor(loser).getByText('草稿已由其他标签页接管').waitFor()
+        await loser.close()
+        await winner.getByRole('button', { name: '关闭提示' }).click()
+        const check = async () => {
+          await winner.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
+          await winner.mouse.move(5, 5)
+          const pixels = await winner.locator('.cc-image-viewport canvas').first().screenshot()
+          assert.equal(createHash('sha256').update(pixels).digest('hex'), before)
+        }
+        await check()
+        assert.equal(docRevision, 1)
+        paused = false
+        hold.resolve()
+        await winner.locator('.cc-image-save-pill').filter({ hasText: '已保存' }).waitFor()
+        assert.equal(docRevision, 8)
+        await check()
+        await winner.close()
+        const clean = await open()
+        assert.equal(await dialogFor(clean).count(), 0)
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS closed-tab recovery, keep, race, cleanup and canvas parity', { docRevision, before })
+        return
+      }
       const remaining = Number(process.env.I1_HOLD_MS ?? 0) - (performance.now() - pausedAt)
       if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining))
       assert.equal(docRevision, 1)
@@ -1232,6 +1290,58 @@ async function runSuite() {
         document.querySelector('.cc-image-layer-row') && !document.querySelector('.cc-image-placement') &&
         !document.querySelector('.cc-image-optionsbar[inert]') && !document.querySelector('.cc-image-layers[inert]'))
       const editableMs = Math.round(performance.now() - start)
+      if (measureCache) {
+        const durable = () => editor.getByText('已存本机 · 同步中', { exact: true }).waitFor()
+        const usage = () => page.evaluate(() => window.__imageEditorDebug.getSessionSummary().pixelUsage)
+        await durable()
+        const first = await usage()
+        await page.locator('.cc-image-optionsbar').getByText('置入图片').click()
+        await page.locator('.cc-image-dropzone input').setInputFiles(process.env.I1_IMPORT_PHOTO)
+        await box.waitFor()
+        await page.keyboard.press('Enter')
+        await page.waitForFunction(() => document.querySelectorAll('.cc-image-layer-row').length === 2)
+        await durable()
+        const twice = await usage()
+        assert.equal(twice.logical, first.logical * 2)
+        assert.equal(twice.unique, first.unique)
+        assert.equal(twice.bytes, first.bytes)
+        assert.equal(twice.resident, first.resident)
+        const files = () => page.evaluate(async () => {
+          let blocks = 0, bytes = 0
+          const walk = async (dir) => {
+            for await (const [name, entry] of dir.entries()) {
+              if (entry.kind === 'directory') await walk(entry)
+              else if (name.startsWith('block-')) {
+                blocks++
+                bytes += (await entry.getFile()).size
+              }
+            }
+          }
+          const root = await navigator.storage.getDirectory()
+          await walk(await (await root.getDirectoryHandle('creative-image')).getDirectoryHandle('draft-v1'))
+          return { blocks, bytes }
+        })
+        const disk = await files()
+        assert.equal(disk.bytes, first.unique)
+        await editor.getByRole('button', { name: '性能与快捷键设置' }).click()
+        await shot(page, 'photo-cache.png')
+        await editor.getByText('释放可重新读取的像素缓存').click()
+        const after = await usage()
+        assert.equal(after.resident, 0)
+        await editor.getByRole('button', { name: '完成', exact: true }).click()
+        paused = false
+        hold.resolve()
+        await saved(3)
+        await page.waitForFunction(() => window.__imageEditorDebug.getSessionSummary().pixelUsage.bytes === 0)
+        assert.deepEqual(await files(), { blocks: 0, bytes: 0 })
+        assert.equal(docState.layers.length, 2)
+        assert.deepEqual(manifestStore.get(docState.layers[0].manifest_root_id).tiles,
+          manifestStore.get(docState.layers[1].manifest_root_id).tiles)
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS shared photo and cold cache', { first, twice, disk, after })
+        return
+      }
       await saved(2)
       const savedMs = Math.round(performance.now() - start)
       assert.equal(docState.layers.length, 1)

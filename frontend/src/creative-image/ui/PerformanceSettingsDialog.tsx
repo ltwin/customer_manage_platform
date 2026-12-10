@@ -1,3 +1,4 @@
+import type { ImageSessionSnapshot } from '../state/session.ts'
 import { X } from 'lucide-react'
 import { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'
 import type { CompositorTelemetry } from '../engine/compositor.ts'
@@ -15,13 +16,15 @@ function formatMiB(bytes: number): string {
 }
 
 export function PerformanceSettingsDialog({
-  preference,
+  preference, usage, onRelease,
   budget,
   telemetry,
   adapterSummary,
   onChangePreference,
   onClose,
 }: {
+  usage?: ImageSessionSnapshot['pixelUsage']
+  onRelease: () => void
   preference: PerformanceModePreference
   budget: TierBudget | null
   telemetry: CompositorTelemetry | null
@@ -90,7 +93,16 @@ export function PerformanceSettingsDialog({
                   {telemetry ? `${telemetry.p95FrameMs.toFixed(1)} ms · mip ${telemetry.activeMip}` : '—'}
                 </strong>
               </div>
+              {usage && <>
+                <div><span className="cc-image-hint">本地像素缓存 / 预算</span>
+                  <strong>{formatMiB(usage.resident)} / {formatMiB(usage.limit)}</strong></div>
+                <div><span className="cc-image-hint">草稿像素占用 / 共享节省</span>
+                  <strong>{formatMiB(usage.bytes)} / {formatMiB(usage.logical - usage.unique)}</strong></div>
+              </>}
             </div>
+            <button className="btn is-compact" type="button" disabled={!usage?.resident} onClick={onRelease}>
+              释放可重新读取的像素缓存
+            </button>
           </div>
 
           <div className="cc-image-form-stack">

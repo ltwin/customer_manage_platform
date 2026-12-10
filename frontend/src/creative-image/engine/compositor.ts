@@ -1,3 +1,4 @@
+import { readBlock, type LocalTile } from '../state/localPixels.ts'
 import compositeWgsl from './shaders/composite.wgsl?raw'
 import downsampleWgsl from './shaders/downsample.wgsl?raw'
 import presentWgsl from './shaders/present.wgsl?raw'
@@ -679,22 +680,15 @@ export class ImageCompositor {
     this.scheduleRender()
   }
 
-  private readonly importedIDs = new Set<string>()
+  private readonly imported = new Map<string, LocalTile>()
 
   releaseInactiveImports(live: ReadonlySet<string>): void {
-    for (const id of this.importedIDs) {
-      if (live.has(id)) continue
-      this.localTilePixels.delete(id)
-      this.importedIDs.delete(id)
-    }
+    for (const id of this.imported.keys()) if (!live.has(id)) this.imported.delete(id)
   }
 
-  // Import hands off immutable, independently allocated pixels. The next scene
-  // update requests only the visible mip, without first uploading every mip 0.
-  adoptImportedTile(tileID: string, pixels: Uint8Array, width: number, height: number): void {
-    if (this.disposed) return
-    this.importedIDs.add(tileID)
-    this.localTilePixels.set(tileID, { pixels, width, height, format: 'rgba8' })
+  // Keep the block, never a second strong reference to its evictable bytes.
+  adoptImportedTile(tileID: string, tile: LocalTile): void {
+    if (!this.disposed) this.imported.set(tileID, tile)
   }
 
   /** Seeds a tile's straight-alpha pixels directly (used for newly created/placed/transformed/OPFS-recovered tiles). */
@@ -1223,6 +1217,11 @@ export class ImageCompositor {
           }
           continue
         }
+        const imported = this.imported.get(tileID)
+        if (imported?.block.pixels) {
+          this.uploadTileTexture(tileID, imported.block.pixels, imported.width, imported.height, 'rgba8', false, uploadMip)
+          continue
+        }
         const local = this.localTilePixels.get(tileID)
         if (local) {
           this.uploadTileTexture(tileID, local.pixels, local.width, local.height, local.format, false, uploadMip)
@@ -1274,14 +1273,18 @@ export class ImageCompositor {
     const maxInFlight = Math.max(128, workerCount * 16)
     const availableSlots = Math.max(0, maxInFlight - this.inFlightTiles.size)
     if (availableSlots === 0) return totalVisibleMissing
-    const toDispatch = eligible.slice(0, availableSlots)
+    // Cold OPFS reads produce full-resolution RGBA. Limit outstanding reads
+    // independently from the remote worker window, especially at low zoom.
+    const toDispatch = eligible.slice(0, eligible.some((item) => this.imported.has(item.tileID))
+      ? Math.min(availableSlots, Math.max(0, workerCount - this.inFlightTiles.size)) : availableSlots)
+    if (!toDispatch.length) return totalVisibleMissing
 
     if (visibleNeededCount > 0 && this.hdRequestStartMs === null) {
       this.hdRequestStartMs = performance.now()
     }
 
     // Batch-resolve tickets asynchronously without blocking this frame.
-    const uncached = toDispatch.map((n) => n.tileID).filter((id) => !this.tileTicketCache.has(id))
+    const uncached = toDispatch.map((n) => n.tileID).filter((id) => !this.tileTicketCache.has(id) && !id.startsWith('local-') && !this.imported.has(id))
     for (const item of toDispatch) {
       const fk = `${item.tileID}:m${item.uploadMip}`
       this.inFlightTiles.add(fk)
@@ -1309,14 +1312,17 @@ export class ImageCompositor {
             continue
           }
           const url = this.tileTicketCache.get(item.tileID)
-          if (!url) {
+          const imported = this.imported.get(item.tileID)
+          if (!url && !imported) {
             this.inFlightTiles.delete(fk)
             this.inFlightVisibleTiles.delete(fk)
             continue
           }
           const cleanCache: OpfsCleanKey = { accountID: this.accountID, tileID: item.tileID }
-          void this.pool
-            .fetchAndDecodeTile(url, {
+          const loaded = imported
+            ? readBlock(imported.block).then((pixels) => ({ pixels, width: imported.width,
+              height: imported.height, format: 'rgba8' as const }))
+            : this.pool.fetchAndDecodeTile(url!, {
               expectedWidth: item.width,
               expectedHeight: item.height,
               expectedFormat: item.format,
@@ -1330,7 +1336,7 @@ export class ImageCompositor {
                 manifestRootID: item.manifestRootID,
               },
             })
-            .then((decoded) => {
+          void loaded.then((decoded) => {
               this.inFlightTiles.delete(fk)
               const wasVisible = this.inFlightVisibleTiles.delete(fk)
               if (
@@ -1348,7 +1354,7 @@ export class ImageCompositor {
                 decoded.format,
                 false,
                 item.uploadMip,
-                item.uploadMip > 0 && decoded.format === 'rgba8',
+                !imported && item.uploadMip > 0 && decoded.format === 'rgba8',
               )
               const curMip = selectMipLevel(this.camera.zoom, this.gpu.effectiveBudget?.maxPyramidMip ?? 3)
               let touchedCurrent = false
@@ -2642,7 +2648,9 @@ export class ImageCompositor {
 
       const remoteMissing: string[] = []
       for (const tileID of toLoad) {
-        const local = this.localTilePixels.get(tileID)
+        const imported = this.imported.get(tileID)
+        const local = imported ? { pixels: await readBlock(imported.block), width: imported.width,
+          height: imported.height, format: 'rgba8' as const } : this.localTilePixels.get(tileID)
         if (local) {
           const ok = this.uploadTileTexture(tileID, local.pixels, local.width, local.height, local.format, true)
           if (!ok) {
@@ -2651,6 +2659,7 @@ export class ImageCompositor {
             pinnedKeys.push(`${tileID}:m0`)
           }
         } else {
+          if (tileID.startsWith('local-')) throw new Error('本地像素暂不可用')
           remoteMissing.push(tileID)
         }
       }
@@ -3748,5 +3757,6 @@ export class ImageCompositor {
     this.unsubDevice = null
     this.releaseGpuObjects()
     this.localTilePixels.clear()
+    this.imported.clear()
   }
 }

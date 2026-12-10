@@ -1683,3 +1683,20 @@
   position: absolute;
   object-fit: contain;
 }
+
+.cc-image-draft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.cc-image-draft img {
+  width: 72px;
+  height: 56px;
+  object-fit: contain;
+  background: var(--s0);
+  border-radius: var(--r);
+}

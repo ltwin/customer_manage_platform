@@ -1521,9 +1521,9 @@ async function untilSession(session: ImageSession, done: () => boolean) {
   })
 }
 
-function addLocalLayer(session: ImageSession, id: string) {
+async function addLocalLayer(session: ImageSession, id: string) {
   const layer = makeLayer(id, 1)
-  layer.manifest_root_id = session.stagePixels(layer.pixel_bounds, [
+  layer.manifest_root_id = await session.stagePixels(layer.pixel_bounds, [
     { tx: 0, ty: 0, width: 512, height: 512, pixels: new Uint8Array(512 * 512 * 4) },
   ])
   return session.commitOps({ label: '置入', ops: [{ op: 'add_layers', layers: [layer] }] })
@@ -1687,7 +1687,7 @@ test('a lone local transform conflicting with another tab is published separatel
     },
   })
   await session.start()
-  const root = session.stagePixels(original.pixel_bounds, [])
+  const root = await session.stagePixels(original.pixel_bounds, [])
   await session.commitOps({ label: '变换', ops: [
     { op: 'set_layer_pixels', id: 'photo', manifest_root_id: root, pixel_bounds: original.pixel_bounds },
   ] })

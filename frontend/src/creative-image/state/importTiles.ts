@@ -6,6 +6,7 @@ import type { DecodedTileBatch, DecodedTileSlice } from './imageDecode.ts'
 
 type Entry = DecodedTileSlice & { sha256: string; id?: string }
 type ImportIO = {
+  keepPixels?: boolean
   pool: Pick<TileWorkerPool, 'workerCount' | 'compressTile'>
   lookup: (items: ImageTileDescriptor[]) => Promise<ImageTileResult[]>
   upload: (tiles: PreparedUploadTile[], progress: (sent: number) => void) => Promise<string[]>
@@ -28,7 +29,7 @@ export async function resolveImportTiles(batches: AsyncIterable<DecodedTileBatch
       const hashes = new Array<string>(tiles.length)
       await runTileTasks(tiles, io.pool.workerCount, async (tile, i) => {
         check()
-        hashes[i] = await sha256Hex(tile.pixels)
+        hashes[i] = tile.sha256 ?? await sha256Hex(tile.pixels)
       })
       const fresh: Entry[] = []
       tiles.forEach((tile, i) => {
@@ -61,6 +62,9 @@ export async function resolveImportTiles(batches: AsyncIterable<DecodedTileBatch
         prepared[i] = { tx, ty, width, height, sha256, format: 'rgba8', wire }
       })
 
+      // The browser session already owns the originals. Keep only the hash
+      // and the future ID for deduplication across batches.
+      if (io.keepPixels === false) for (const entry of fresh) entry.pixels = new Uint8Array(0)
       await pending
       check()
       const send = async () => {
@@ -84,7 +88,7 @@ export async function resolveImportTiles(batches: AsyncIterable<DecodedTileBatch
   const pixels = new Map<string, DecodedTileSlice>()
   const slots: ImageSlot[] = positions.map(({ tx, ty, entry }) => {
     if (!entry.id) throw new Error(`缺少分块 ID：${tx},${ty}`)
-    pixels.set(entry.id, entry)
+    if (io.keepPixels !== false) pixels.set(entry.id, entry)
     return { tx, ty, tile_id: entry.id }
   })
   return { slots, pixels }

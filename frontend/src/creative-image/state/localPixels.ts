@@ -1,26 +1,76 @@
+import { sha256Hex } from '../workers/lti1.ts'
+import { runTileTasks } from '../workers/tileTasks.ts'
 import type { ImageBounds, ImageManifest } from '../api.ts'
 import type { DecodedTileBatch, DecodedTileSlice } from './imageDecode.ts'
 import type { ImageOperation } from './apply.ts'
 import type { PendingImageCommand } from './session.ts'
 
-export type LocalRaster = { manifest: ImageManifest; tiles: readonly DecodedTileSlice[] }
+// Coordinates belong to a version. The immutable bytes and their backing file
+// belong to the content, shared even when a tile moves across layers or roots.
+export type PixelBlock = { hash: string; pixels?: Uint8Array; file?: FileSystemFileHandle }
+export type LocalTile = Omit<DecodedTileSlice, 'pixels'> & { block: PixelBlock }
+export type LocalRaster = { manifest: ImageManifest; tiles: LocalTile[] }
 export type PublishedRaster = { id: string; manifest: ImageManifest }
 export type LocalPublisher = (raster: LocalRaster, signal: AbortSignal,
   progress: (message: string) => void) => Promise<PublishedRaster>
 
-export function localRaster(root: string, bounds: ImageBounds, tiles: readonly DecodedTileSlice[],
-  tileEdge: 256 | 512 = 512): LocalRaster {
+export async function readBlock(block: PixelBlock): Promise<Uint8Array> {
+  if (block.pixels) return block.pixels
+  if (!block.file) throw new Error('缺少本地像素文件')
+  const pixels = new Uint8Array(await (await block.file.getFile()).arrayBuffer())
+  if (await sha256Hex(pixels) !== block.hash) throw new Error('本地像素校验失败')
+  return pixels
+}
+
+export async function localRaster(bounds: ImageBounds, slices: readonly DecodedTileSlice[],
+  tileEdge: 256 | 512, existing: Iterable<LocalRaster>): Promise<LocalRaster> {
+  const blocks = new Map<string, PixelBlock>()
+  for (const raster of existing) for (const { block } of raster.tiles) blocks.set(block.hash, block)
+  const hashes = new WeakMap<Uint8Array, Promise<string>>()
+  const tiles = new Array<LocalTile>(slices.length)
+  await runTileTasks(slices, 4, async ({ pixels, tx, ty, width, height }, i) => {
+    if (pixels.length !== width * height * 4) throw new Error('本地像素长度不匹配')
+    const pending = hashes.get(pixels) ?? sha256Hex(pixels)
+    hashes.set(pixels, pending)
+    const hash = await pending
+    const block = blocks.get(hash) ?? { hash }
+    block.pixels ??= pixels
+    blocks.set(hash, block)
+    tiles[i] = { tx, ty, width, height, block }
+  })
   return {
     tiles,
     manifest: {
       bounds, tile_edge: tileEdge, pixel_format: 'rgba8',
-      tiles: tiles.map(({ tx, ty }, i) => ({ tx, ty, tile_id: root + '/' + i })),
+      tiles: tiles.map(({ tx, ty, width, height, block }) =>
+        ({ tx, ty, tile_id: 'local-' + block.hash + '/' + width + 'x' + height })),
     },
   }
 }
 
-// The decoder can finish and release its bitmap without ever waiting on PUT.
-// Publishing only borrows references to immutable, editor-owned pixels.
+// Newly staged and failed writes stay pinned. This budget covers retained
+// pixels, excluding the temporary batches owned by decode, upload and readback.
+export function trimPixelCache(rasters: Iterable<LocalRaster>, limit: number) {
+  const blocks = new Set<PixelBlock>()
+  let logical = 0, resident = 0, unique = 0
+  for (const { tiles } of rasters) for (const { block, width, height } of tiles) {
+    const bytes = width * height * 4
+    logical += bytes
+    if (blocks.has(block)) continue
+    blocks.add(block)
+    unique += bytes
+    resident += block.pixels?.byteLength ?? 0
+  }
+  for (const block of blocks) {
+    if (resident <= limit) break
+    if (block.file && block.pixels) {
+      resident -= block.pixels.byteLength
+      block.pixels = undefined
+    }
+  }
+  return { logical, unique, resident, limit }
+}
+
 export async function* rasterBatches(raster: LocalRaster): AsyncGenerator<DecodedTileBatch> {
   const total = raster.tiles.length
   let start = 0
@@ -28,12 +78,17 @@ export async function* rasterBatches(raster: LocalRaster): AsyncGenerator<Decode
     let bytes = 0
     let end = start
     while (end < total && end - start < 64) {
-      const len = raster.tiles[end]!.pixels.byteLength
+      const tile = raster.tiles[end]!
+      const len = tile.width * tile.height * 4
       if (end > start && bytes + len > 32 * 1024 * 1024) break
       bytes += len
       end++
     }
-    yield { tiles: raster.tiles.slice(start, end), scanned: end, total }
+    const tiles = new Array<DecodedTileSlice>(end - start)
+    await runTileTasks(raster.tiles.slice(start, end), 4, async ({ block, ...rect }, i) => {
+      tiles[i] = { ...rect, pixels: await readBlock(block), sha256: block.hash }
+    })
+    yield { tiles, scanned: end, total }
     start = end
   }
 }
@@ -64,8 +119,14 @@ export function localRoots(ops: readonly ImageOperation[]): Set<string> {
   return roots
 }
 
-export type PixelDraft = { commands: PendingImageCommand[]; rasters: Map<string, LocalRaster> }
+export type PixelDraft = { commands: PendingImageCommand[]; rasters: Map<string, LocalRaster>; retained?: LocalRaster[] }
+export type DraftCandidate = { tab: string; updated: number; bytes: number; count: number; label: string; token: string; preview?: string }
 export interface PixelDraftStore {
+  candidates?(tab: string): Promise<DraftCandidate[]>
+  claim?(candidate: DraftCandidate, discard: boolean): Promise<PixelDraft | null>
+  release?(): void
+  usage?(): { bytes: number; lowSpace: boolean }
   read(tab: string): Promise<PixelDraft | null>
   write(tab: string, draft: PixelDraft): Promise<void>
 }
+export const TAB_SESSION_LOCK_PREFIX = 'creative-image:tab-session:'

@@ -108,7 +108,7 @@ async function readFileBytes(handle: SyncCapableFileHandle): Promise<Uint8Array>
   return new Uint8Array(await file.arrayBuffer())
 }
 
-async function iterDirEntries(
+export async function iterDirEntries(
   dir: FileSystemDirectoryHandle,
 ): Promise<[string, FileSystemHandle][]> {
   const entries: [string, FileSystemHandle][] = []

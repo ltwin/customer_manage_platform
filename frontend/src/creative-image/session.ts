@@ -38,7 +38,7 @@ function rasterPublisher(account: string, documentID: string, pool: TileWorkerPo
       if (currentAccount() !== account) throw new Error('账号已变化，请切回原账号同步')
     }
     const { slots } = await resolveImportTiles(rasterBatches(raster), {
-      pool, status,
+      pool, status, keepPixels: false,
       lookup: (items) => {
         check()
         return lookupImageTiles(documentID, items, signal)

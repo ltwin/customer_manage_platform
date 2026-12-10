@@ -2,7 +2,7 @@ import { checkImageSize, type Size } from './placement.ts'
 import { align256 } from '../engine/geometry.ts'
 import { TILE_EDGE_DEFAULT } from '../workers/protocol.ts'
 
-export type DecodedTileSlice = Size & { tx: number; ty: number; pixels: Uint8Array }
+export type DecodedTileSlice = Size & { tx: number; ty: number; pixels: Uint8Array; sha256?: string }
 export type DecodedTileBatch = { tiles: DecodedTileSlice[]; scanned: number; total: number }
 
 const BATCH_BYTES = 32 * 1024 * 1024

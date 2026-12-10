@@ -1,4 +1,7 @@
-import { localRaster, localRoots, mapPixelRoots, type LocalPublisher, type LocalRaster, type PixelDraftStore } from './localPixels.ts'
+import {
+  TAB_SESSION_LOCK_PREFIX, localRaster, localRoots, mapPixelRoots, trimPixelCache,
+  type DraftCandidate, type LocalPublisher, type LocalRaster, type LocalTile, type PixelDraft, type PixelDraftStore,
+} from './localPixels.ts'
 import type { DecodedTileSlice } from './imageDecode.ts'
 import { ApiError } from '../../api/transport.ts'
 import type {
@@ -32,7 +35,6 @@ import type { OpfsDirtyEntry, OpfsDirtyKey, OpfsDirtyOpMeta } from '../workers/p
 
 export const TAB_SESSION_STORAGE_KEY = 'creative-image-tab-session-id:v1'
 const TAB_SESSION_WINDOW_KEY = '__creativeImageActiveTabSessionID'
-const TAB_SESSION_LOCK_PREFIX = 'creative-image:tab-session:'
 const TAB_SESSION_BC_NAME = 'creative-image:tab-session-probe:v1'
 
 export type TabSessionStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -572,6 +574,8 @@ export type ImageSessionSnapshot = {
   canUndo: boolean
   canRedo: boolean
   pendingCount: number
+  draftCandidates: readonly DraftCandidate[]
+  pixelUsage: ReturnType<typeof trimPixelCache> & { bytes: number; lowSpace: boolean }
   localSave?: { offline: boolean; durable: boolean; error: string | null; progress: string; diskFailed: boolean }
   firstImportState: 'idle' | 'importing' | 'error'
   firstImportError: string | null
@@ -698,6 +702,10 @@ export class ImageSession {
   private draftVersion = 0
   private savedVersion = -1
   private draftReadFailed = false
+  private draftCandidates: DraftCandidate[] = []
+  private decidingDraft = false
+  private cacheLimit = 256 * 1024 ** 2
+  private pixelUsage = trimPixelCache([], this.cacheLimit)
   private replayBase: ImageState | null = null
   private disposed = false
   private snapshotCache: ImageSessionSnapshot | null = null
@@ -791,6 +799,8 @@ export class ImageSession {
         conflictNotice: this.conflictNotice,
         canUndo: this.queue.length ? this.canUndoLocal() : this.undoStack.canUndo,
         canRedo: this.localRedo.length > 0 || (!this.queue.length && this.undoStack.canRedo),
+        draftCandidates: this.draftCandidates,
+        pixelUsage: { ...this.pixelUsage, bytes: 0, lowSpace: false, ...this.draftStore?.usage?.() },
         localSave: this.queue.some((c) => c.local) ? {
           offline: !this.clock.online(), durable: this.savedVersion === this.draftVersion,
           error: this.localError, progress: this.localProgress, diskFailed: this.diskFailed,
@@ -904,6 +914,8 @@ export class ImageSession {
     if (this.disposed) return
     this.disposed = true
     this.uploading?.abort()
+    void this.writing.then(() => this.draftStore?.release?.())
+    this.rasters.clear()
     if (this.detachTimer !== null) {
       this.clock.clearTimeout(this.detachTimer)
       this.detachTimer = null
@@ -930,6 +942,56 @@ export class ImageSession {
     this.listeners.clear()
   }
 
+  private restoreDraft(saved: PixelDraft): void {
+    for (const [root, raster] of saved.rasters) {
+      this.rasters.set(root, raster)
+      this.manifests.set(root, raster.manifest)
+    }
+    const first = saved.commands[0]!
+    if (first.wireOps) {
+      this.replayBase = first.beforeState
+      for (const [root, published] of Object.entries(first.publishedRoots ?? {})) {
+        this.published.set(root, published.id)
+        this.manifests.set(published.id, published.manifest)
+      }
+    }
+    this.queue = saved.commands.map((cmd) => ({ ...cmd, state: 'pending' }))
+    this.savedVersion = this.draftVersion
+    this.notice = '已恢复本机未同步的编辑'
+    this.trimPixels()
+  }
+
+  async decideDraft(action: 'restore' | 'keep' | 'discard', candidate?: DraftCandidate): Promise<void> {
+    if (this.decidingDraft || this.disposed || !this.draftCandidates.length) return
+    if (action === 'keep') {
+      this.draftCandidates = []
+      this.emit()
+      return
+    }
+    if (!candidate || !this.draftCandidates.includes(candidate) || !this.draftStore?.claim || this.queue.length) return
+    this.decidingDraft = true
+    try {
+      const saved = await this.draftStore.claim(candidate, action === 'discard')
+      if (this.disposed) {
+        this.draftStore.release?.()
+        return
+      }
+      if (saved) {
+        this.restoreDraft(saved)
+        this.draftCandidates = []
+        this.revisionEpoch++
+        this.recomputeProjected()
+        this.updateStatus()
+        void this.pump()
+      } else {
+        this.draftCandidates = this.draftCandidates.filter((item) => item !== candidate)
+      }
+    } finally {
+      this.decidingDraft = false
+      this.emit()
+    }
+  }
+
   /** Initial load of full document + missing manifest roots + tab-scoped OPFS dirty recovery. */
   async start(): Promise<ImageDocument> {
     this.status = { kind: 'loading' }
@@ -946,21 +1008,9 @@ export class ImageSession {
       try {
         const saved = await this.draftStore.read(this.tabSessionID)
         if (saved?.commands.length && !this.disposed) {
-          for (const [root, raster] of saved.rasters) {
-            this.rasters.set(root, raster)
-            this.manifests.set(root, raster.manifest)
-          }
-          const first = saved.commands[0]!
-          if (first.wireOps) {
-            this.replayBase = first.beforeState
-            for (const [root, published] of Object.entries(first.publishedRoots ?? {})) {
-              this.published.set(root, published.id)
-              this.manifests.set(published.id, published.manifest)
-            }
-          }
-          this.queue = saved.commands.map((cmd) => ({ ...cmd, state: 'pending' }))
-          this.savedVersion = this.draftVersion
-          this.notice = '已恢复本机未同步的编辑'
+          this.restoreDraft(saved)
+        } else if (!this.disposed) {
+          this.draftCandidates = await this.draftStore.candidates?.(this.tabSessionID).catch(() => []) ?? []
         }
       } catch {
         this.draftReadFailed = true
@@ -1105,21 +1155,67 @@ export class ImageSession {
     this.emit()
   }
 
-  stagePixels(bounds: ImageBounds, tiles: readonly DecodedTileSlice[], edge: 256 | 512 = 512): string {
+  async stagePixels(bounds: ImageBounds, tiles: readonly DecodedTileSlice[], edge: 256 | 512 = 512): Promise<string> {
     if (!this.publishRaster || this.disposed) throw new Error('本地图像会话不可用')
     const root = 'local-' + crypto.randomUUID()
-    const raster = localRaster(root, bounds, tiles, edge)
+    const raster = await localRaster(bounds, tiles, edge, this.rasters.values())
+    if (this.disposed) throw new Error('本地图像会话已关闭')
     this.rasters.set(root, raster)
     this.manifests = new Map(this.manifests).set(root, raster.manifest)
     return root
   }
 
+  setPixelBudget(limit: number): void {
+    this.cacheLimit = limit
+    this.trimPixels()
+    this.emit()
+  }
+
+  releasePixelCache(): void {
+    this.trimPixels(0)
+    this.emit()
+  }
+
+  discardStaged(ops: ImageOperation[]): void {
+    for (const root of localRoots(ops)) {
+      if (this.queue.some((cmd) => localRoots(cmd.ops).has(root)) || this.published.has(root)) continue
+      this.rasters.delete(root)
+      this.manifests.delete(root)
+    }
+    this.trimPixels()
+  }
+
+  private trimPixels(limit = this.cacheLimit): void {
+    const pending = new Set([...this.queue, ...this.localRedo].flatMap((cmd) => [...localRoots(cmd.ops)]))
+    const live = this.base && collectManifestRootIDs(this.base.image)
+    // Confirmed roots have a remote fallback. Never rely on deleted journal
+    // files for them. Prefer the current local image over old upload versions.
+    const remote = []
+    for (const [root, raster] of this.rasters) {
+      const id = this.published.get(root)
+      if (!id || pending.has(root)) continue
+      if (!live?.has(id) || raster.tiles.some((t) => !t.block.pixels)) this.rasters.delete(root)
+      else remote.push(root)
+    }
+    let usage = trimPixelCache(this.rasters.values(), Infinity)
+    for (const root of remote) {
+      if (usage.resident <= limit) break
+      this.rasters.delete(root)
+      usage = trimPixelCache(this.rasters.values(), Infinity)
+    }
+    this.pixelUsage = { ...trimPixelCache(this.rasters.values(), limit), limit: this.cacheLimit }
+  }
+
   // Seed both names while transferring ownership. A remounted compositor can
   // reconstruct the complete working set without requesting a local ID over HTTP.
-  seedLocalPixels(adopt: (tileID: string, tile: DecodedTileSlice) => void): void {
+  seedLocalPixels(adopt: (tileID: string, tile: LocalTile) => void): void {
+    const visible = this.projected && collectManifestRootIDs(this.projected)
     for (const [root, raster] of this.rasters) {
-      const remote = this.manifests.get(this.published.get(root) ?? '')
+      const id = this.published.get(root)
+      const remote = id && visible?.has(id) ? this.manifests.get(id) : undefined
+      if (!visible?.has(root) && !remote) continue
       raster.tiles.forEach((tile, i) => {
+        // A frozen transform may still be reading the local name during ACK.
         adopt(raster.manifest.tiles[i]!.tile_id, tile)
         if (remote?.tiles[i]) adopt(remote.tiles[i]!.tile_id, tile)
       })
@@ -1134,7 +1230,7 @@ export class ImageSession {
       return Promise.resolve()
     }
     // Snapshot only command metadata. Pixel arrays are immutable and are
-    // written once per root. Never publish two index replacements concurrently.
+    // written once per content hash. Never publish two index replacements concurrently.
     const commands = structuredClone(this.queue.filter((cmd) => cmd.local))
     const rasters = new Map<string, LocalRaster>()
     for (const cmd of commands) {
@@ -1143,16 +1239,19 @@ export class ImageSession {
         if (raster) rasters.set(root, raster)
       }
     }
+    const retained = [...new Set(this.localRedo.flatMap((cmd) => [...localRoots(cmd.ops)]))]
+      .flatMap((root) => this.rasters.get(root) ?? [])
     this.inFlightOpfsCount++
     this.writing = this.writing.then(async () => {
       try {
-        await store.write(this.tabSessionID, { commands, rasters })
+        await store.write(this.tabSessionID, { commands, rasters, retained })
         this.savedVersion = version
         this.diskFailed = false
       } catch {
         this.diskFailed = true
       } finally {
         this.inFlightOpfsCount--
+        this.trimPixels()
         this.emit()
         this.maybeDispose()
       }
@@ -1163,6 +1262,7 @@ export class ImageSession {
   retryLocal(): void {
     this.localError = null
     this.localProgress = ''
+    if (this.diskFailed && this.queue.some((cmd) => cmd.local)) void this.checkpoint()
     this.updateStatus()
     this.emit()
     void this.pump()
@@ -1305,6 +1405,7 @@ export class ImageSession {
     if (this.disposed) {
       return Promise.reject(new Error('会话已关闭'))
     }
+    if (this.draftCandidates.length) return Promise.reject(new Error('请先选择如何处理本机草稿'))
     if (!this.base || !this.projected) {
       return Promise.reject(new Error('文档尚未加载完成'))
     }
@@ -1316,7 +1417,8 @@ export class ImageSession {
     const expected = args.explicitExpected ?? expectedMapForUnits(this.base.unit_revs, touched)
     const operationID = args.operationID ?? crypto.randomUUID()
     const local = args.localEdit || this.queue.some((c) => c.local) || localRoots(args.ops).size > 0
-    if (!args.undoOrRedo) {
+    const droppedRedo = !args.undoOrRedo && this.localRedo.length > 0
+    if (droppedRedo) {
       for (const stale of this.localRedo) {
         for (const root of localRoots(stale.ops)) {
           if (!this.published.has(root) && !this.queue.includes(stale)) this.rasters.delete(root)
@@ -1348,7 +1450,7 @@ export class ImageSession {
     })
 
     this.queue = [...this.queue, cmd]
-    if (local) void this.checkpoint()
+    if (local || droppedRedo) void this.checkpoint()
     this.revisionEpoch += 1
     this.recomputeProjected()
     this.updateStatus()
@@ -1454,16 +1556,8 @@ export class ImageSession {
       }
 
       this.queue = this.queue.filter((c) => c.operationID !== next.operationID)
+      if (this.rasters.size) this.trimPixels()
       if (next.local || this.queue.some((c) => c.local)) {
-        // Limit the session's strong references to pending and live rasters.
-        // Undo of confirmed history uses the server's immutable manifest.
-        if (this.base) {
-          const active = collectManifestRootIDs(this.base.image)
-          const queued = new Set(this.queue.flatMap((c) => [...localRoots(c.ops)]))
-          for (const [root, id] of this.published) {
-            if (!active.has(id) && !queued.has(root)) this.rasters.delete(root)
-          }
-        }
         this.localProgress = ''
         void this.checkpoint()
       }
@@ -1781,9 +1875,11 @@ export class ImageSession {
     )
     this.undoStack.recordOwnRevision(Number(receipt.revision))
     this.undoStack.clear()
+    this.localRedo = []
     const fresh = await this.transport.readDocument(this.documentID)
     await this.syncMissingManifests(fresh.image)
     this.base = fresh
+    this.trimPixels()
     this.revisionEpoch += 1
     this.recomputeProjected()
     this.updateStatus()

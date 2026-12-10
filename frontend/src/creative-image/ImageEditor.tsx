@@ -133,6 +133,7 @@ import {
   type ImageLayout,
 } from './ui/layout.ts'
 import { NewLayerDialog, type NewLayerSubmit } from './ui/NewLayerDialog.tsx'
+import type { DraftCandidate } from './state/localPixels.ts'
 import { PerformanceSettingsDialog } from './ui/PerformanceSettingsDialog.tsx'
 import { PlaceImageDialog } from './ui/PlaceImageDialog.tsx'
 import { prepareUploadTiles } from './workers/tileTasks.ts'
@@ -496,6 +497,7 @@ export type ImageEditorDebugHandle = {
     notice: string | null
     conflictNotice: string | null
     recoveredOpfsCount: number
+    pixelUsage: ImageSessionSnapshot['pixelUsage']
     layerCount: number
     canvasWidth: number
     canvasHeight: number
@@ -733,7 +735,8 @@ export default function ImageEditor({
   const awaitingImage = awaitingFirstImage(sessionSnap?.base ?? null, activeState)
   const importingSource = Boolean(activeState?.source_origin && sessionSnap?.base?.revision === '1' &&
     !activeState.layers.length)
-  const interactionLocked = Boolean(placement || busyAction || importingSource)
+  const pendingDraft = Boolean(sessionSnap?.draftCandidates.length)
+  const interactionLocked = Boolean(placement || busyAction || importingSource || pendingDraft)
   const localSave = sessionSnap?.localSave
   const pendingSave = Boolean(sessionSnap?.pendingCount)
   const unsafeToLeave = Boolean(localSave && !localSave.durable)
@@ -753,7 +756,7 @@ export default function ImageEditor({
   const activeLayers = useMemo(() => activeState?.layers ?? [], [activeState])
   const isTrashed = Boolean(sessionSnap?.base?.trashed_at)
   const isReadOnly =
-    isTrashed ||
+    pendingDraft || isTrashed ||
     previewRevision !== null ||
     gpuMode !== 'webgpu' ||
     Boolean(deviceLostInfo) ||
@@ -1047,6 +1050,10 @@ export default function ImageEditor({
     }
   }, [account, documentID, sessionSnap?.base, sessionSnap?.recoveredOpfsOps, gpuMode])
 
+  useEffect(() => {
+    if (budget) sessionRef.current?.setPixelBudget(budget.maxPoolBytes)
+  }, [budget, documentID, account])
+
   // Rebind only on a change of pixels, never on every pan or pointer movement.
   useEffect(() => {
     const compositor = compositorRef.current
@@ -1054,10 +1061,10 @@ export default function ImageEditor({
     const live = new Set<string>()
     sessionRef.current?.seedLocalPixels((id, tile) => {
       live.add(id)
-      compositor.adoptImportedTile(id, tile.pixels, tile.width, tile.height)
+      compositor.adoptImportedTile(id, tile)
     })
     compositor.releaseInactiveImports(live)
-  }, [activeState, activeManifests, gpuMode])
+  }, [activeState, activeManifests, gpuMode, sessionSnap?.pixelUsage.resident])
 
   // Sync scene & camera to WebGPU compositor (or WebGL2 read-only preview).
   useEffect(() => {
@@ -1168,7 +1175,7 @@ export default function ImageEditor({
       const { decoded, tiles } = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
         async (size, batches) => ({ decoded: size, tiles: await collectLocalTiles(batches) }))
       if (sessionRef.current !== session || currentAccount() !== account) return
-      const manifestID = session.stagePixels({ x: 0, y: 0, ...decoded }, tiles)
+      const manifestID = await session.stagePixels({ x: 0, y: 0, ...decoded }, tiles)
       const ops: ImageOperation[] = []
       if (
         decoded.width !== base.image.canvas.width ||
@@ -1227,7 +1234,7 @@ export default function ImageEditor({
       base.revision !== '1' ||
       base.image.layers.length > 0 ||
       sessionSnap?.projected?.layers.length ||
-      !base.image.source_origin ||
+      pendingDraft || sessionSnap?.status.kind === 'loading' || !base.image.source_origin ||
       gpuMode === 'initializing'
     ) {
       return
@@ -1235,7 +1242,7 @@ export default function ImageEditor({
     if (firstImportStartedRef.current === documentID) return
     firstImportStartedRef.current = documentID
     void runFirstImport()
-  }, [sessionSnap?.base, sessionSnap?.projected, documentID, gpuMode, runFirstImport])
+  }, [sessionSnap?.base, sessionSnap?.projected, documentID, gpuMode, runFirstImport, pendingDraft, sessionSnap?.status.kind])
 
   // Idle monotonic preview upload (debounced after settled non-empty edits).
   useEffect(() => {
@@ -1405,7 +1412,7 @@ export default function ImageEditor({
               width: activeState.canvas.width,
               height: activeState.canvas.height,
             }
-            manifestID = session.stagePixels(bounds, tiles)
+            manifestID = await session.stagePixels(bounds, tiles)
           }
         }
         const layer: ImageLayer = {
@@ -1733,7 +1740,7 @@ export default function ImageEditor({
         const tiles = sliceRgbaIntoTiles(rgba, mergedRect.width, mergedRect.height)
         if (tiles.length > 0) {
           bounds = { x: 0, y: 0, width: mergedRect.width, height: mergedRect.height }
-          manifestID = session.stagePixels(bounds, tiles)
+          manifestID = await session.stagePixels(bounds, tiles)
           offsetX = mergedRect.x
           offsetY = mergedRect.y
         }
@@ -1819,7 +1826,7 @@ export default function ImageEditor({
         manifest_root_id: activeLayer.manifest_root_id,
       }
       const res = await compositor.commitFreeTransform(compLayer, manifest, transformDraft)
-      const root = session.stagePixels(res.bounds, res.tiles, res.tileEdge)
+      const root = await session.stagePixels(res.bounds, res.tiles, res.tileEdge)
       compositor.setTransformPreview(null)
       setTransformDraft(null)
       setTool('move')
@@ -1980,7 +1987,7 @@ export default function ImageEditor({
             width: clipped.width,
             height: clipped.height,
           }
-          const root = session.stagePixels(bounds, tiles, layerEdge)
+          const root = await session.stagePixels(bounds, tiles, layerEdge)
           ops.push({
             op: 'set_layer_pixels',
             id: l.id,
@@ -1998,6 +2005,7 @@ export default function ImageEditor({
         ops,
       })
     } catch (err) {
+      session.discardStaged(ops)
       setActionError(err instanceof Error ? err.message : '裁切提交失败')
     } finally {
       setBusyAction(null)
@@ -2274,6 +2282,7 @@ export default function ImageEditor({
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (pendingDraft) return
       if (e.code === 'Space' && !isEditableEventTarget(e.target) && !hasOpenDarkroomSelect()) {
         e.preventDefault()
         e.stopPropagation()
@@ -2368,6 +2377,7 @@ export default function ImageEditor({
       window.removeEventListener('blur', onBlur)
     }
   }, [
+    pendingDraft,
     interactionLocked,
     placement,
     busyAction,
@@ -3047,6 +3057,7 @@ export default function ImageEditor({
           notice: snap.notice,
           conflictNotice: snap.conflictNotice,
           recoveredOpfsCount: snap.recoveredOpfsOps.length,
+          pixelUsage: snap.pixelUsage,
           layerCount: snap.projected?.layers.length ?? 0,
           canvasWidth: snap.projected?.canvas.width ?? 0,
           canvasHeight: snap.projected?.canvas.height ?? 0,
@@ -4743,12 +4754,16 @@ export default function ImageEditor({
             </div>
           )}
 
+          {localSave && sessionSnap?.pixelUsage.lowSpace && !localSave.diskFailed && (
+            <div className="cc-image-banner" role="status">本机可用空间不足，请释放空间或等待同步完成后再关闭页面</div>
+          )}
+
           {localSave && (localSave.error || localSave.diskFailed) && (
             <div className="cc-image-banner is-danger" role="alert">
               <span>{localSave.error ?? '无法写入本机，请等待同步完成再关闭页面'}
                 {localSave.error && !localSave.durable ? ' · 尚未存到本机，请勿关闭页面' : ''}</span>
-              {localSave.error && <button type="button" className="btn is-compact"
-                onClick={() => sessionRef.current?.retryLocal()}>重试保存</button>}
+              <button type="button" className="btn is-compact"
+                onClick={() => sessionRef.current?.retryLocal()}>重试保存</button>
             </div>
           )}
 
@@ -5165,10 +5180,17 @@ export default function ImageEditor({
         />
       )}
 
+      {pendingDraft && sessionSnap && (
+        <DraftRecovery key={documentID} drafts={sessionSnap.draftCandidates}
+          decide={(action, candidate) => sessionRef.current!.decideDraft(action, candidate)} />
+      )}
+
       {settingsOpen && (
         <PerformanceSettingsDialog
           preference={perfPreference}
           budget={budget}
+          usage={sessionSnap?.pixelUsage}
+          onRelease={() => sessionRef.current?.releasePixelCache()}
           telemetry={telemetry}
           adapterSummary={adapterSummary}
           onChangePreference={(next) => {
@@ -5180,5 +5202,61 @@ export default function ImageEditor({
         />
       )}
     </section>
+  )
+}
+
+
+function DraftRecovery({ drafts, decide }: {
+  drafts: readonly DraftCandidate[]
+  decide: (action: 'restore' | 'discard' | 'keep', draft?: DraftCandidate) => Promise<void>
+}) {
+  const [selected, select] = useState(drafts[0]!)
+  const draft = drafts.includes(selected) ? selected : drafts[0]!
+  const [discarding, setDiscarding] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const run = async (action: 'restore' | 'discard' | 'keep') => {
+    setBusy(true)
+    setError('')
+    try {
+      await decide(action, draft)
+      setDiscarding(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '无法读取草稿，已保留原文件')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="cc-image-modal-backdrop">
+      <div className="cc-image-modal" role="dialog" aria-modal="true" aria-label="恢复本机草稿">
+        <header className="cc-image-modal-head"><h3>{discarding ? '永久删除这份本机草稿？' : '发现尚未同步的编辑'}</h3></header>
+        <div className="cc-image-modal-body">
+          {drafts.map((item) => (
+            <label className="cc-image-draft" key={item.tab}>
+              {drafts.length > 1 && <input type="radio" disabled={busy || discarding} checked={item === draft}
+                onChange={() => select(item)} name="draft" />}
+              {item.preview?.startsWith('data:image/png;base64,') && <img src={item.preview} alt="草稿图层缩略图" />}
+              <span>{new Date(item.updated).toLocaleString()} · {item.count} 项编辑
+                <br />{item.label} · {(item.bytes / 1024 ** 2).toFixed(1)} MiB</span>
+            </label>
+          ))}
+          <span className="cc-image-hint">{discarding ? '删除后无法找回未同步的编辑。云端文档不受影响。'
+            : '恢复后将继续同步。保留本机副本可先打开云端版本，下次打开时再处理草稿。'}</span>
+          {error && <span role="alert">{error}</span>}
+        </div>
+        <footer className="cc-image-modal-foot">
+          {discarding ? <>
+            <button className="btn" disabled={busy} onClick={() => setDiscarding(false)}>取消</button>
+            <button className="btn" disabled={busy} onClick={() => void run('discard')}>确认删除</button>
+          </> : <>
+            <button className="btn" disabled={busy} onClick={() => setDiscarding(true)}>放弃草稿</button>
+            <button className="btn" disabled={busy} onClick={() => void run('keep')}>保留本机副本</button>
+            <button className="btn btn-primary" autoFocus disabled={busy} onClick={() => void run('restore')}>
+              {busy ? '正在处理…' : '恢复草稿'}</button>
+          </>}
+        </footer>
+      </div>
+    </div>
   )
 }
