@@ -1,0 +1,61 @@
+{
+  "uid": "803466cd-cd94-41b9-98e9-5892373e291a",
+  "revision": 3,
+  "id": "scene-assembly-library",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-assembly-and-grouping",
+  "designBinding": {
+    "version": 2,
+    "uses": [
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "glossary:组合资产",
+      "architecture:组合资产与多引用持有",
+      "data:组合资产",
+      "api:组合存入资产库",
+      "api:助手组合资产读取与放置"
+    ],
+    "delivers": [
+      "glossary:组合资产",
+      "architecture:组合资产与多引用持有",
+      "data:组合资产",
+      "api:组合存入资产库",
+      "api:助手组合资产读取与放置"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-09T18:33:37.574Z",
+  "updatedAt": "2026-12-10T03:13:08.154Z",
+  "risk": {
+    "factors": [
+      "data-migration",
+      "trust-boundary",
+      "concurrency",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-10T03:13:07.700Z",
+      "contentHash": "e608486a5b06dc8c"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-10T03:13:07.700Z",
+      "contentHash": "8594cc8f74b0cee9"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

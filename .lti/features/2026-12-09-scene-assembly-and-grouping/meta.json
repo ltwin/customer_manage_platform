@@ -1,10 +1,10 @@
 {
   "uid": "1860f61f-cee3-4c96-90bc-8fbf17122718",
-  "revision": 4,
+  "revision": 5,
   "id": "scene-assembly-and-grouping",
   "title": "对齐主流 DCC：模型合并、组合资产收藏，以及编组与父子关联关系",
   "createdAt": "2026-12-09T11:10:37.436Z",
-  "updatedAt": "2026-12-09T14:35:26.720Z",
+  "updatedAt": "2026-12-09T18:33:37.976Z",
   "state": "active",
   "designBaselines": [
     {
@@ -332,6 +332,11 @@
     {
       "uid": "30c06e71-4261-4fec-b99a-53b435f0c6f2",
       "changeId": "scene-hierarchy-and-merge",
+      "dependsOnUids": []
+    },
+    {
+      "uid": "803466cd-cd94-41b9-98e9-5892373e291a",
+      "changeId": "scene-assembly-library",
       "dependsOnUids": []
     }
   ],
