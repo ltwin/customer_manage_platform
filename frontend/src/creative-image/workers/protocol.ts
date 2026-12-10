@@ -45,6 +45,7 @@ export type OpfsDirtyOpMeta = {
 }
 
 export type TileWorkerRequest =
+  | { id: number; op: 'compressTile'; pixels: Uint8Array; width: number; height: number }
   | {
       id: number
       op: 'encodeTile'
@@ -123,6 +124,7 @@ export type OpfsDirtyEntry = {
 }
 
 export type TileWorkerResponse =
+  | { id: number; ok: true; op: 'compressTile'; wire: Uint8Array }
   | {
       id: number
       ok: true

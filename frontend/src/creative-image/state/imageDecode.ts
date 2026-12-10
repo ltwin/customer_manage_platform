@@ -2,32 +2,20 @@ import { checkImageSize, type Size } from './placement.ts'
 import { align256 } from '../engine/geometry.ts'
 import { TILE_EDGE_DEFAULT } from '../workers/protocol.ts'
 
-export type DecodedTileSlice = {
-  tx: number
-  ty: number
-  width: number
-  height: number
-  pixels: Uint8Array
-}
+export type DecodedTileSlice = Size & { tx: number; ty: number; pixels: Uint8Array }
+export type DecodedTileBatch = { tiles: DecodedTileSlice[]; scanned: number; total: number }
 
-export type DecodedImageTiles = {
-  width: number
-  height: number
-  tiles: DecodedTileSlice[]
-}
+const BATCH_BYTES = 32 * 1024 * 1024
+const READBACK_GROUP = 4
 
-/**
- * Decodes an image Blob (PNG/JPEG/WebP) with EXIF orientation correction and
- * straight-alpha 8-bit sRGB conversion into exact 512px (edge-cropped) RGBA8 tiles.
- * Uses WebGPU copyExternalImageToTexture when available (zero Canvas2D premultiplication!),
- * falling back to OffscreenCanvas/canvas only when no GPUDevice is active.
- */
-export async function decodeBlobToTiles(
+// Keep the bitmap alive only while the consumer is pulling batches, including
+// early returns, device loss and failed requests.
+export async function withImageTiles<T>(
   blob: Blob,
   device: GPUDevice | null,
-  tileEdge = TILE_EDGE_DEFAULT,
-  resize?: Size,
-): Promise<DecodedImageTiles> {
+  resize: Size | undefined,
+  consume: (size: Size, batches: AsyncIterable<DecodedTileBatch>) => Promise<T>,
+): Promise<T> {
   const bitmap = await createImageBitmap(blob, {
     imageOrientation: 'from-image',
     ...(resize && { resizeWidth: resize.width, resizeHeight: resize.height, resizeQuality: 'high' }),
@@ -36,111 +24,124 @@ export async function decodeBlobToTiles(
   })
   try {
     checkImageSize(bitmap)
-    if (device) {
-      return await sliceBitmapWithWebGpu(bitmap, device, tileEdge)
-    }
-    return sliceBitmapFallback(bitmap, tileEdge)
+    return await consume({ width: bitmap.width, height: bitmap.height }, sliceBitmap(bitmap, device))
   } finally {
-    bitmap.close()
+    if (bitmap.width) bitmap.close()
   }
 }
 
-async function sliceBitmapWithWebGpu(
-  bitmap: ImageBitmap,
-  device: GPUDevice,
-  tileEdge: number,
-): Promise<DecodedImageTiles> {
-  const width = bitmap.width
-  const height = bitmap.height
-  const tilesX = Math.ceil(width / tileEdge)
-  const tilesY = Math.ceil(height / tileEdge)
-  const tiles: DecodedTileSlice[] = []
+type TileRect = Omit<DecodedTileSlice, 'pixels'>
 
-  // Process one tile at a time using at most a single 512x512 GPU texture (1 MiB) —
-  // never allocates an oversized single 8K/10K texture on baseline 8192 devices!
-  for (let ty = 0; ty < tilesY; ty++) {
-    for (let tx = 0; tx < tilesX; tx++) {
-      const w = Math.min(tileEdge, width - tx * tileEdge)
-      const h = Math.min(tileEdge, height - ty * tileEdge)
-      const tex = device.createTexture({
-        size: [w, h],
-        format: 'rgba8unorm',
+// Bound the amount read ahead even when most of the source is transparent.
+// 64 is the upload authorization limit. Count bytes before allocating pixels.
+export function* imageTileGroups(size: Size): Generator<TileRect[]> {
+  const edge = TILE_EDGE_DEFAULT
+  let group: TileRect[] = []
+  let bytes = 0
+  for (let ty = 0; ty * edge < size.height; ty++) {
+    for (let tx = 0; tx * edge < size.width; tx++) {
+      const width = Math.min(edge, size.width - tx * edge)
+      const height = Math.min(edge, size.height - ty * edge)
+      const length = width * height * 4
+      if (bytes + length > BATCH_BYTES || group.length === 64) {
+        yield group
+        group = []
+        bytes = 0
+      }
+      group.push({ tx, ty, width, height })
+      bytes += length
+    }
+  }
+  if (group.length) yield group
+}
+
+async function* sliceBitmap(bitmap: ImageBitmap, device: GPUDevice | null): AsyncGenerator<DecodedTileBatch> {
+  const total = Math.ceil(bitmap.width / TILE_EDGE_DEFAULT) * Math.ceil(bitmap.height / TILE_EDGE_DEFAULT)
+  const fallback = device ? null : canvasReader(bitmap)
+  let scanned = 0
+  for (const group of imageTileGroups(bitmap)) {
+    const tiles: DecodedTileSlice[] = []
+    if (device) {
+      for (let i = 0; i < group.length; i += READBACK_GROUP) {
+        tiles.push(...await readGpuTiles(bitmap, device, group.slice(i, i + READBACK_GROUP)))
+      }
+    } else {
+      for (const rect of group) {
+        const pixels = fallback!(rect)
+        if (hasVisiblePixels(pixels)) tiles.push({ ...rect, pixels })
+      }
+    }
+    scanned += group.length
+    // Do not hold the decoder's full raster through the final upload or transform.
+    if (scanned === total) bitmap.close()
+    yield { tiles, scanned, total }
+  }
+}
+
+function hasVisiblePixels(pixels: Uint8Array): boolean {
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 0) return true
+  return false
+}
+
+// Copy up to four independent 512px textures into one aligned staging buffer.
+// A single submission/map fences the group, never a full 8K+ texture.
+async function readGpuTiles(bitmap: ImageBitmap, device: GPUDevice, rects: TileRect[]) {
+  let size = 0
+  const copies = rects.map((rect) => {
+    const offset = size
+    const bytesPerRow = align256(rect.width * 4)
+    size += bytesPerRow * rect.height
+    return { rect, offset, bytesPerRow }
+  })
+  const textures: GPUTexture[] = []
+  const buffer = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+  try {
+    const encoder = device.createCommandEncoder({ label: 'import-tiles' })
+    for (const { rect: { tx, ty, width, height }, offset, bytesPerRow } of copies) {
+      const texture = device.createTexture({
+        size: [width, height], format: 'rgba8unorm',
         usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT,
       })
+      textures.push(texture)
       device.queue.copyExternalImageToTexture(
-        { source: bitmap, origin: [tx * tileEdge, ty * tileEdge] },
-        { texture: tex, premultipliedAlpha: false, colorSpace: 'srgb' },
-        [w, h],
+        { source: bitmap, origin: [tx * TILE_EDGE_DEFAULT, ty * TILE_EDGE_DEFAULT] },
+        { texture, premultipliedAlpha: false, colorSpace: 'srgb' }, [width, height],
       )
-      const rowBytes = align256(w * 4)
-      const readback = device.createBuffer({
-        size: rowBytes * h,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      })
-      const encoder = device.createCommandEncoder({ label: `import-tile-${tx}-${ty}` })
-      encoder.copyTextureToBuffer(
-        { texture: tex },
-        { buffer: readback, bytesPerRow: rowBytes },
-        [w, h],
-      )
-      device.queue.submit([encoder.finish()])
-      await readback.mapAsync(GPUMapMode.READ)
-      const mapped = new Uint8Array(readback.getMappedRange())
-      const pixels = new Uint8Array(w * h * 4)
-      let nonEmpty = false
-      for (let row = 0; row < h; row++) {
-        const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + w * 4)
-        pixels.set(srcRow, row * w * 4)
-        if (!nonEmpty) {
-          for (let i = 3; i < srcRow.length; i += 4) {
-            if (srcRow[i]! !== 0) {
-              nonEmpty = true
-              break
-            }
-          }
+      encoder.copyTextureToBuffer({ texture }, { buffer, offset, bytesPerRow }, [width, height])
+    }
+    device.queue.submit([encoder.finish()])
+    await buffer.mapAsync(GPUMapMode.READ)
+    const mapped = new Uint8Array(buffer.getMappedRange())
+    const tiles: DecodedTileSlice[] = []
+    for (const { rect, offset, bytesPerRow } of copies) {
+      const stride = rect.width * 4
+      const pixels = new Uint8Array(stride * rect.height)
+      if (stride === bytesPerRow) {
+        pixels.set(mapped.subarray(offset, offset + pixels.length))
+      } else {
+        for (let row = 0; row < rect.height; row++) {
+          const start = offset + row * bytesPerRow
+          pixels.set(mapped.subarray(start, start + stride), row * stride)
         }
       }
-      readback.unmap()
-      readback.destroy()
-      tex.destroy()
-      if (nonEmpty) {
-        tiles.push({ tx, ty, width: w, height: h, pixels })
-      }
+      if (hasVisiblePixels(pixels)) tiles.push({ ...rect, pixels })
     }
+    return tiles
+  } finally {
+    if (buffer.mapState === 'mapped') buffer.unmap()
+    buffer.destroy()
+    for (const texture of textures) texture.destroy()
   }
-  return { width, height, tiles }
 }
 
-function sliceBitmapFallback(bitmap: ImageBitmap, tileEdge: number): DecodedImageTiles {
-  const width = bitmap.width
-  const height = bitmap.height
-  const tilesX = Math.ceil(width / tileEdge)
-  const tilesY = Math.ceil(height / tileEdge)
+function canvasReader(bitmap: ImageBitmap) {
   const canvas = document.createElement('canvas')
-  canvas.width = tileEdge
-  canvas.height = tileEdge
+  canvas.width = canvas.height = TILE_EDGE_DEFAULT
   const ctx = canvas.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' })
   if (!ctx) throw new Error('无法解码图片像素')
-  const tiles: DecodedTileSlice[] = []
-  for (let ty = 0; ty < tilesY; ty++) {
-    for (let tx = 0; tx < tilesX; tx++) {
-      const w = Math.min(tileEdge, width - tx * tileEdge)
-      const h = Math.min(tileEdge, height - ty * tileEdge)
-      ctx.clearRect(0, 0, w, h)
-      ctx.drawImage(bitmap, tx * tileEdge, ty * tileEdge, w, h, 0, 0, w, h)
-      const imgData = ctx.getImageData(0, 0, w, h)
-      const pixels = new Uint8Array(imgData.data.buffer.slice(0))
-      let nonEmpty = false
-      for (let i = 3; i < pixels.length; i += 4) {
-        if (pixels[i]! !== 0) {
-          nonEmpty = true
-          break
-        }
-      }
-      if (nonEmpty) {
-        tiles.push({ tx, ty, width: w, height: h, pixels })
-      }
-    }
+  return ({ tx, ty, width, height }: TileRect) => {
+    ctx.clearRect(0, 0, width, height)
+    ctx.drawImage(bitmap, tx * TILE_EDGE_DEFAULT, ty * TILE_EDGE_DEFAULT, width, height, 0, 0, width, height)
+    return new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer)
   }
-  return { width, height, tiles }
 }

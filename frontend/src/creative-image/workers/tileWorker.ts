@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { decodeLti1, decodeLti1Sync, encodeLti1, type DecodedLti1Tile } from './lti1.ts'
+import { decodeLti1, decodeLti1Sync, encodeLti1, encodeLti1Sync, type DecodedLti1Tile } from './lti1.ts'
 import { createMemoryOpfsBackend, createNativeOpfsBackend, type OpfsBackend } from './opfs.ts'
 import { LTI1_HEADER_SIZE, type TileWorkerRequest, type TileWorkerResponse } from './protocol.ts'
 
@@ -50,6 +50,12 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
   const req = event.data
   try {
     switch (req.op) {
+      case 'compressTile': {
+        const wire = encodeLti1Sync(req.pixels, req.width, req.height, 'rgba8')
+        respond({ id: req.id, ok: true, op: 'compressTile', wire }, [wire.buffer])
+        return
+      }
+
       case 'encodeTile': {
         const encoded = await encodeLti1(req.pixels, req.width, req.height, req.format)
         if (req.opfs) {

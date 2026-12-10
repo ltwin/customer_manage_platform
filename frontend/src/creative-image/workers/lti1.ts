@@ -52,9 +52,11 @@ export function channelsForFormat(format: PixelFormat): number {
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength)
-  copy.set(bytes)
-  const digest = await crypto.subtle.digest('SHA-256', copy.buffer)
+  // WebCrypto snapshots the input. Only shared buffers need an explicit copy.
+  const input = bytes.buffer instanceof ArrayBuffer
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : new Uint8Array(bytes)
+  const digest = await crypto.subtle.digest('SHA-256', input)
   const out = new Uint8Array(digest)
   let hex = ''
   for (let i = 0; i < out.length; i++) {

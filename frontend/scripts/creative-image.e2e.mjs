@@ -12,7 +12,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { deflateSync } from 'node:zlib'
+import { deflateSync, inflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import { crc32 } from '../src/creative-image/workers/lti1.ts'
 import { StreamingPngEncoder } from '../src/creative-image/workers/pngCodec.ts'
@@ -298,6 +298,11 @@ function generateUniqueTileLti1(tileID) {
 }
 
 const dynamicTileBytes = new Map()
+const importStress = importOnly && process.env.I1_IMPORT_STRESS === '1'
+const putAttempts = new Map()
+let failPutID
+let firstPutAt
+let lastPutAt
 const tileServer = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, OPTIONS')
@@ -318,9 +323,24 @@ const tileServer = createServer((req, res) => {
     const chunks = []
     req.on('data', (c) => chunks.push(c))
     req.on('end', () => {
-      dynamicTileBytes.set(key, Buffer.concat(chunks))
-      res.writeHead(200)
-      res.end()
+      const tile = importOnly && key.startsWith('tile_')
+      if (tile) {
+        firstPutAt ??= performance.now()
+        putAttempts.set(key, (putAttempts.get(key) ?? 0) + 1)
+        if (key === failPutID) {
+          res.writeHead(503)
+          res.end()
+          return
+        }
+      }
+      const finish = () => {
+        if (tile) lastPutAt = performance.now()
+        dynamicTileBytes.set(key, Buffer.concat(chunks))
+        res.writeHead(200)
+        res.end()
+      }
+      if (tile && importStress) setTimeout(finish, key === 'tile_1' ? 200 : 15)
+      else finish()
     })
     return
   }
@@ -604,6 +624,11 @@ async function runSuite() {
 
   let failNextCompletion = false
   let firstLookupAt
+  let firstAuthorizeAt
+  let lastCompleteAt
+  const lookupSizes = []
+  const authorizationSizes = []
+  const pendingKeys = new Map()
   let docRevision = 1
   const docState = {
     schema_version: 1,
@@ -806,6 +831,7 @@ async function runSuite() {
     if (path.endsWith('/image-tiles/lookup')) {
       firstLookupAt ??= performance.now()
       const items = req.postDataJSON()?.items ?? []
+      lookupSizes.push(items.length)
       return json({
         items: items.map((it) => {
           const key = `${it.tile_hash}:${it.pixel_format}:${it.width}x${it.height}`
@@ -817,20 +843,36 @@ async function runSuite() {
     if (importOnly && path.endsWith('/image-tiles/uploads/complete')) {
       if (failNextCompletion) {
         failNextCompletion = false
-        tileStore.clear()
+        pendingKeys.clear()
         return json({ items: [] })
       }
       const ids = req.postDataJSON().payload.upload_ids
       if (ids.some((id) => !dynamicTileBytes.has(id))) return json({ message: 'missing PUT' }, 400)
+      for (const id of ids) {
+        const key = pendingKeys.get(id)
+        if (!key) return json({ message: 'missing authorization' }, 400)
+        if (importStress) {
+          const bytes = dynamicTileBytes.get(id)
+          const raw = inflateSync(bytes.subarray(LTI1_HEADER_SIZE))
+          assert.equal(createHash('sha256').update(raw).digest('hex'), key.split(':')[0])
+        }
+        tileStore.set(key, id)
+        pendingKeys.delete(id)
+      }
+      lastCompleteAt = performance.now()
       return json({ items: ids.map((id) => ({ status: 'ready', tile_id: id })) })
     }
     if (path.endsWith('/image-tiles/uploads')) {
       const items = req.postDataJSON()?.payload?.items ?? []
+      firstAuthorizeAt ??= performance.now()
+      authorizationSizes.push(items.length)
+      if (importStress && authorizationSizes.length === 2) failPutID = `tile_${tileSeq + 1}`
       return json({
         items: items.map((it) => {
           const key = `${it.tile_hash}:${it.pixel_format}:${it.width}x${it.height}`
           const id = `tile_${tileSeq++}`
-          tileStore.set(key, id)
+          if (importOnly) pendingKeys.set(id, key)
+          else tileStore.set(key, id)
           tileDimsByID.set(id, { width: it.width, height: it.height, format: it.pixel_format })
           if (importOnly) return {
             status: 'uploading', upload_id: id,
@@ -936,6 +978,7 @@ async function runSuite() {
   page.setDefaultTimeout(30_000)
   page.on('pageerror', (err) => pageErrors.push(err.message))
   page.on('console', (msg) => {
+    if (importStress && msg.location().url === `${tileBaseURL}/upload-part/${failPutID}` && msg.text().includes('503')) return
     if (msg.type() === 'error') consoleErrors.push(msg.text())
   })
 
@@ -1072,10 +1115,76 @@ async function runSuite() {
       assert.equal(docState.layers.length, 1)
       assert.deepEqual(pageErrors, [])
       assert.deepEqual(consoleErrors, [])
-      console.log('Photo import', { visibleMs, beforeLookupMs: Math.round(firstLookupAt - start), savedMs,
-        canvas: docState.canvas, tiles: tileSeq - 1,
+      const elapsed = (t) => Math.round(t - start)
+      const slots = manifestStore.get(docState.layers[0].manifest_root_id).tiles
+      const fingerprint = createHash('sha256')
+      for (const { tx, ty, tile_id } of slots) {
+        fingerprint.update(`${tx},${ty}:`).update(dynamicTileBytes.get(tile_id))
+      }
+      await page.waitForFunction(() => window.__imageEditorDebug.getTelemetry()?.previewMode === 'hd')
+      console.log('Photo import', { visibleMs, beforeLookupMs: elapsed(firstLookupAt),
+        firstAuthorizeMs: elapsed(firstAuthorizeAt), firstPutMs: elapsed(firstPutAt), lastPutMs: elapsed(lastPutAt),
+        lastCompleteMs: elapsed(lastCompleteAt), savedMs, lookupSizes, authorizationSizes,
+        canvas: docState.canvas, tiles: tileSeq - 1, fingerprint: fingerprint.digest('hex'),
         bytes: [...dynamicTileBytes].filter(([key]) => key.startsWith('tile_')).reduce((n, [, bytes]) => n + bytes.length, 0) })
       await shot(page, 'import-photo.png')
+      const coldSeq = tileSeq
+      await page.locator('.cc-image-optionsbar').getByText('置入图片').click()
+      await page.locator('.cc-image-dropzone input').setInputFiles(process.env.I1_IMPORT_PHOTO)
+      await box.waitFor()
+      const warm = performance.now()
+      await page.keyboard.press('Enter')
+      await saved(3)
+      assert.equal(tileSeq, coldSeq, 'warm photo must not request another upload')
+      assert.deepEqual(manifestStore.get(docState.layers[1].manifest_root_id).tiles, slots)
+      console.log('Warm photo from confirm', { savedMs: Math.round(performance.now() - warm) })
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      return
+    }
+    if (importStress) {
+      const placeGrid = async (variant) => viewport.evaluate(async (element, changed) => {
+        const canvas = new OffscreenCanvas(4096, 4608)
+        const ctx = canvas.getContext('2d')
+        for (let i = 0; i < 72; i++) {
+          ctx.fillStyle = `rgb(${i * 3}, ${changed && i % 8 === 0 ? 170 : 80}, 195)`
+          ctx.fillRect((i % 8) * 512, Math.floor(i / 8) * 512, 512, 512)
+        }
+        const transfer = new DataTransfer()
+        transfer.items.add(new File([await canvas.convertToBlob()], 'grid.png', { type: 'image/png' }))
+        element.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }))
+      }, variant)
+      await placeGrid(false)
+      await editor.getByRole('button', { name: '重试保存' }).waitFor()
+      assert.equal(putAttempts.get(failPutID), 3, 'one failed PUT exhausts its two retries')
+      assert.equal(docRevision, 1)
+      assert.equal(manifestSeq, 1, 'an incomplete import must not create a manifest')
+      assert.equal(authorizationSizes.length, 2, 'never authorize a prefetched batch after failure')
+      const settled = tileStore.size
+      assert.ok(settled > 0 && settled < 72)
+      const beforeRetry = tileSeq
+      await editor.getByRole('button', { name: '重试保存' }).click()
+      await saved(2)
+      assert.equal(tileSeq - beforeRetry, 72 - settled, 'retry must reuse settled tiles')
+      assert.equal(putAttempts.get('tile_1'), 1, 'the initial slow PUT must not be repeated')
+      const first = manifestStore.get(docState.layers[0].manifest_root_id).tiles
+      assert.equal(first.length, 72)
+      assert.equal(new Set(first.map((s) => s.tile_id)).size, 72)
+      const beforeMixed = tileSeq
+      await placeGrid(true)
+      await box.waitFor()
+      await page.keyboard.press('Enter')
+      await saved(3)
+      assert.equal(tileSeq - beforeMixed, 9, 'only changed tiles should be uploaded')
+      const second = manifestStore.get(docState.layers[1].manifest_root_id).tiles
+      assert.equal(second.length, 72)
+      second.forEach(({ tx, ty, tile_id }, i) => {
+        assert.equal(ty * 8 + tx, i)
+        assert.equal(tile_id === first[i].tile_id, i % 8 !== 0)
+      })
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      console.log('PASS import: slow PUT, failed batch, retry, mixed cache hits', { settled, lookupSizes, authorizationSizes })
       return
     }
     failNextCompletion = true

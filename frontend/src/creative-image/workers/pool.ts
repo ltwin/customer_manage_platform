@@ -249,6 +249,15 @@ export class TileWorkerPool {
     })
   }
 
+  /** Compress a cache miss whose raw pixels were already hashed before lookup. */
+  compressTile(pixels: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+    const copy = pixels.slice()
+    return this.enqueue<Extract<TileWorkerResponse, { ok: true; op: 'compressTile' }>>(
+      { op: 'compressTile', pixels: copy, width, height },
+      { priority: 2, transfer: [copy.buffer] },
+    ).then((r) => r.wire)
+  }
+
   encodeTile(
     pixels: Uint8Array,
     width: number,

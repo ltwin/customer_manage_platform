@@ -5,6 +5,9 @@ import { applyImageOps, isPixelOperation, touchedUnitsForOps } from '../src/crea
 import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps, placementRect, placementTransform,
 } from '../src/creative-image/state/placement.ts'
+import { imageTileGroups, type DecodedTileBatch } from '../src/creative-image/state/imageDecode.ts'
+import { resolveImportTiles } from '../src/creative-image/state/importTiles.ts'
+import { sha256Hex } from '../src/creative-image/workers/lti1.ts'
 import { buildInverseOps } from '../src/creative-image/state/undo.ts'
 import { prepareUploadTiles, runTileTasks } from '../src/creative-image/workers/tileTasks.ts'
 
@@ -101,4 +104,132 @@ test('a free slot starts the next upload while a slow one runs, failure drains s
     events.push(id)
   }), /stopped/)
   assert.deepEqual(events, [1])
+})
+
+test('import groups cover every pixel in row order and bound raw bytes and authorization count', () => {
+  for (const [width, height] of [[10109, 4542], [10240, 10240], [513, 511], [1, 20000], [20000, 1]]) {
+    const groups = [...imageTileGroups({ width, height })]
+    let n = 0, bytes = 0
+    for (const group of groups) {
+      assert.ok(group.length > 0 && group.length <= 64)
+      const size = group.reduce((sum, t) => sum + t.width * t.height * 4, 0)
+      assert.ok(size <= 32 * 1024 * 1024)
+      bytes += size
+      for (const r of group) assert.equal(r.ty * Math.ceil(width / 512) + r.tx, n++)
+    }
+    assert.equal(n, Math.ceil(width / 512) * Math.ceil(height / 512))
+    assert.equal(bytes, width * height * 4)
+  }
+})
+
+async function* sampleBatches(groups: number[][]): AsyncGenerator<DecodedTileBatch> {
+  const total = groups.flat().length
+  let scanned = 0
+  for (const group of groups) {
+    const tiles = group.map((v) => ({
+      tx: scanned++, ty: 0, width: 1, height: 1, pixels: new Uint8Array([v, 0, 0, 255]),
+    }))
+    yield { tiles, scanned, total }
+  }
+}
+
+test('import looks up raw hashes first, skips cache hits and deduplicates across an active upload', async () => {
+  const hit = await sha256Hex(Uint8Array.of(99, 2, 0, 0, 255, 99).subarray(1, 5))
+  const events: string[] = []
+  const release = Promise.withResolvers<void>()
+  const result = await resolveImportTiles(sampleBatches([[1, 2, 1], [1, 3], [4]]), {
+    pool: {
+      workerCount: 2,
+      compressTile: async (pixels) => {
+        events.push('compress' + pixels[0])
+        if (pixels[0] === 3) release.resolve()
+        return pixels
+      },
+    },
+    lookup: async (items) => {
+      events.push('lookup' + items.length)
+      return items.map((t) => t.tile_hash === hit ? { status: 'ready', tile_id: 'cached' } : { status: 'missing' })
+    },
+    upload: async (tiles) => {
+      const value = tiles[0]!.wire[0]
+      events.push('start' + value)
+      if (value === 1) await release.promise
+      events.push('finish' + value)
+      return tiles.map((t) => String(t.wire[0]))
+    },
+    status: () => {},
+  })
+  assert.deepEqual(events, [
+    'lookup2', 'compress1', 'start1', 'lookup1', 'compress3', 'finish1', 'start3', 'finish3',
+    'lookup1', 'compress4', 'start4', 'finish4',
+  ])
+  assert.deepEqual(result.slots.map((s) => s.tile_id), ['1', 'cached', '1', '1', '3', '4'])
+  assert.equal([...result.pixels].length, 4)
+})
+
+test('a failed upload blocks the next authorization and closes the source even with work in flight', async () => {
+  const ready = Promise.withResolvers<void>()
+  let uploads = 0, closed = false, compressed = 0
+  async function* source() {
+    try { yield* sampleBatches([[1], [2], [3]]) } finally { closed = true }
+  }
+  await assert.rejects(resolveImportTiles(source(), {
+    pool: { workerCount: 1, compressTile: async (pixels) => {
+      if (++compressed === 2) ready.resolve()
+      return pixels
+    } },
+    lookup: async () => [{ status: 'missing' }],
+    upload: async () => {
+      uploads++
+      await ready.promise
+      throw new Error('PUT failed')
+    },
+    status: () => {},
+  }), /PUT failed/)
+  assert.equal(uploads, 1)
+  assert.equal(compressed, 2)
+  assert.equal(closed, true)
+})
+
+test('fully transparent and already saved images require no compression or upload', async () => {
+  const { slots } = await resolveImportTiles(sampleBatches([[], [1, 1]]), {
+    pool: { workerCount: 1, compressTile: async () => assert.fail('cache hit compressed') },
+    lookup: async (items) => {
+      assert.equal(items.length, 1)
+      return [{ status: 'ready', tile_id: 'cached' }]
+    },
+    upload: async () => assert.fail('cache hit sent'),
+    status: () => {},
+  })
+  assert.deepEqual(slots.map((t) => t.tile_id), ['cached', 'cached'])
+})
+
+test('preparation failure drains an active upload and incomplete service results cannot produce a manifest', async () => {
+  let finished = false
+  const io = {
+    pool: { workerCount: 1, compressTile: async (pixels: Uint8Array) => pixels },
+    status: () => {},
+    lookup: async () => [{ status: 'missing' as const }],
+    upload: async () => [] as string[],
+  }
+  await assert.rejects(resolveImportTiles(sampleBatches([[1]]), io), /保存响应不完整/)
+  await assert.rejects(resolveImportTiles(sampleBatches([[1]]), { ...io, lookup: async () => [] }), /查重响应不完整/)
+  const release = Promise.withResolvers<void>()
+  await assert.rejects(resolveImportTiles(sampleBatches([[1], [2]]), {
+    ...io,
+    pool: { workerCount: 1, compressTile: async (pixels) => {
+      if (pixels[0] === 2) {
+        release.resolve()
+        throw new Error('compression failed')
+      }
+      return pixels
+    } },
+    upload: async () => {
+      await release.promise
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      finished = true
+      return ['one']
+    },
+  }), /compression failed/)
+  assert.ok(finished)
 })

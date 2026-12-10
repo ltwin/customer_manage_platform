@@ -43,10 +43,13 @@ import {
 } from '../creative-canvas/editor/media.ts'
 import {
   batchGetImageManifests,
+  createImageManifest,
   exportImageDocument,
   generateLayerID,
   issueImageTileTickets,
+  lookupImageTiles,
   readImageRevision,
+  uploadMissingImageTiles,
   uploadTilesAndCreateManifest,
   type ImageCanvas,
   type ImageLayer,
@@ -103,7 +106,8 @@ import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps,
   placementRect, placementTransform, type Placement,
 } from './state/placement.ts'
-import { decodeBlobToTiles } from './state/imageDecode.ts'
+import { withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
+import { resolveImportTiles } from './state/importTiles.ts'
 import {
   isEditableEventTarget,
   resolveImageShortcut,
@@ -321,6 +325,45 @@ function solidFillTiles(
     }
   }
   return out
+}
+
+async function saveImportedImage(args: {
+  account: string
+  documentID: string
+  pool: TileWorkerPool
+  compositor: ImageCompositor | null
+  session: ImageSession
+  size: { width: number; height: number }
+  batches: AsyncIterable<DecodedTileBatch>
+  status: (message: string) => void
+  checkCurrent: () => void
+}): Promise<string> {
+  const { account, documentID, pool, compositor, session, size, batches, status, checkCurrent } = args
+  const { slots, pixels } = await resolveImportTiles(batches, {
+    pool, status,
+    lookup: (items) => {
+      checkCurrent()
+      return lookupImageTiles(documentID, items)
+    },
+    upload: (tiles, progress) => {
+      checkCurrent()
+      return uploadMissingImageTiles(account, documentID, tiles, progress)
+    },
+  })
+  checkCurrent()
+  const manifest: ImageManifest = {
+    tile_edge: TILE_EDGE_DEFAULT, pixel_format: 'rgba8', bounds: { x: 0, y: 0, ...size }, tiles: slots,
+  }
+  const manifestID = await createImageManifest({
+    document_id: documentID, bounds: manifest.bounds, pixel_format: manifest.pixel_format,
+    tile_edge: manifest.tile_edge, put: slots,
+  })
+  checkCurrent()
+  session.registerManifest(manifestID, manifest)
+  if (compositor) {
+    for (const [id, tile] of pixels) compositor.adoptImportedTile(id, tile.pixels, tile.width, tile.height)
+  }
+  return manifestID
 }
 
 async function encodeAndUploadTiles(args: {
@@ -1141,17 +1184,17 @@ export default function ImageEditor({
       if (sessionRef.current !== session) return
       previewUrl = URL.createObjectURL(blob)
       setSourcePreview(previewUrl)
-      const decoded = await decodeBlobToTiles(blob, gpuRef.current?.device ?? null)
-      const { manifestID } = await encodeAndUploadTiles({
-        account,
-        documentID,
-        pool,
-        compositor: compositorRef.current,
-        session,
-        bounds: { x: 0, y: 0, width: decoded.width, height: decoded.height },
-        tiles: decoded.tiles,
-        onStatus: setBusyAction,
-      })
+      const { decoded, manifestID } = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
+        async (size, batches) => ({
+          decoded: size,
+          manifestID: await saveImportedImage({
+            account, documentID, pool, compositor: compositorRef.current, session, size, batches,
+            status: setBusyAction,
+            checkCurrent: () => {
+              if (sessionRef.current !== session || currentAccount() !== account) throw new Error('文档已关闭')
+            },
+          }),
+        }))
       const ops: ImageOperation[] = []
       if (
         decoded.width !== base.image.canvas.width ||
@@ -1467,7 +1510,7 @@ export default function ImageEditor({
     if (!session || !pool || !compositor || placingRef.current) return
     const currentState = () => {
       const { base, projected } = session.snapshot()
-      if (sessionRef.current !== session || !base || !projected || base.trashed_at ||
+      if (sessionRef.current !== session || currentAccount() !== account || !base || !projected || base.trashed_at ||
           base.unit_revs.canvas !== draft.canvasRev || base.unit_revs.layers !== draft.layersRev) {
         throw new Error('画布或图层已变化，请取消后重新置入图片')
       }
@@ -1484,24 +1527,32 @@ export default function ImageEditor({
         tx: 0, ty: 0, scaleX: 1, scaleY: 1 }
       if (transform.rotationRad) checkImageSize(transformedBoundingRect(rect, rotate))
       const resize = rect.width !== draft.width || rect.height !== draft.height
-      const decoded = await decodeBlobToTiles(draft.blob, gpuRef.current?.device ?? null,
-        TILE_EDGE_DEFAULT, resize ? rect : undefined)
-      if (decoded.width !== rect.width || decoded.height !== rect.height) {
-        throw new Error('图片解码尺寸与预览不一致，请重新置入')
-      }
-      let tiles = decoded.tiles
-      if (transform.rotationRad) {
-        const rotated = await compositor.rotatePlacement(rect, tiles, transform.rotationRad)
-        tiles = rotated.tiles
-        rect = { ...rotated.bounds, x: rect.x + rotated.bounds.x, y: rect.y + rotated.bounds.y }
-      }
-      currentState()
-      setBusyAction('正在编码并保存图片…')
-      const uploaded = await encodeAndUploadTiles({
-        account, documentID, pool, compositor, session, tiles, onStatus: setBusyAction,
-        bounds: { x: 0, y: 0, width: rect.width, height: rect.height },
-      })
-      const ops = placementOps(currentState(), draft, rect, uploaded.manifestID)
+      const manifestID = await withImageTiles(draft.blob, gpuRef.current?.device ?? null,
+        resize ? rect : undefined, async (size, batches) => {
+          if (size.width !== rect.width || size.height !== rect.height) {
+            throw new Error('图片解码尺寸与预览不一致，请重新置入')
+          }
+          currentState()
+          setBusyAction('正在检查并保存图片…')
+          if (!transform.rotationRad) {
+            return saveImportedImage({
+              account, documentID, pool, compositor, session, size, batches, status: setBusyAction,
+              checkCurrent: currentState,
+            })
+          }
+          // Rotating a tile may sample neighbors anywhere in the source.
+          const tiles: DecodedTileSlice[] = []
+          for await (const batch of batches) tiles.push(...batch.tiles)
+          const rotated = await compositor.rotatePlacement(rect, tiles, transform.rotationRad)
+          rect = { ...rotated.bounds, x: rect.x + rotated.bounds.x, y: rect.y + rotated.bounds.y }
+          currentState()
+          const uploaded = await encodeAndUploadTiles({
+            account, documentID, pool, compositor, session, tiles: rotated.tiles, onStatus: setBusyAction,
+            bounds: { x: 0, y: 0, width: rect.width, height: rect.height },
+          })
+          return uploaded.manifestID
+        })
+      const ops = placementOps(currentState(), draft, rect, manifestID)
       await session.commitOps({ label: `置入图片（${draft.title}）`, ops })
       if (sessionRef.current !== session) return
       setPlacement(null)

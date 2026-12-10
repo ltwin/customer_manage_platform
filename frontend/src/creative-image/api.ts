@@ -303,8 +303,9 @@ export async function uploadTilePart(
   wire: Uint8Array,
   signal?: AbortSignal,
 ): Promise<void> {
-  const body = new Uint8Array(wire.byteLength)
-  body.set(wire)
+  const body = wire.buffer instanceof ArrayBuffer
+    ? new Uint8Array(wire.buffer, wire.byteOffset, wire.byteLength)
+    : new Uint8Array(wire)
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await fetch(part.url, {
@@ -333,6 +334,72 @@ export type PreparedUploadTile = {
   format: PixelFormat
   sha256: string
   wire: Uint8Array
+}
+
+/** Upload pre-checked misses. Preserve input order even if authorization races a cache hit. */
+export async function uploadMissingImageTiles(
+  account: string,
+  documentID: string,
+  missing: readonly PreparedUploadTile[],
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const ids = new Array<string>(missing.length)
+  let sent = 0
+  onProgress?.(sent, missing.length)
+  for (let i = 0; i < missing.length; i += 64) {
+    const batch = missing.slice(i, i + 64)
+    const created = await createImageTileUploads(
+      account,
+      documentID,
+      crypto.randomUUID(),
+      new Date().toISOString(),
+      batch.map((t) => ({
+        tile_hash: t.sha256,
+        pixel_format: t.format,
+        width: t.width,
+        height: t.height,
+        declared_size: t.wire.byteLength,
+      })),
+      signal,
+    )
+
+    const toUpload: { index: number; tile: PreparedUploadTile; uploadID: string; part: PartAuthorization }[] = []
+    for (let j = 0; j < batch.length; j++) {
+      const tile = batch[j]!
+      const item = created[j]
+      if (item?.status === 'ready' && item.tile_id) {
+        ids[i + j] = item.tile_id
+        onProgress?.(++sent, missing.length)
+      } else if (item?.upload_id && item.part) {
+        toUpload.push({ index: i + j, tile, uploadID: item.upload_id, part: item.part })
+      } else {
+        throw new Error('分块上传授权响应缺少上传会话')
+      }
+    }
+
+    if (toUpload.length > 0) {
+      await runTileTasks(toUpload, 6, async (item) => {
+        await uploadTilePart(item.part, item.tile.wire, signal)
+        onProgress?.(++sent, missing.length)
+      })
+      const completed = await completeImageTileUploads(
+        account,
+        crypto.randomUUID(),
+        new Date().toISOString(),
+        toUpload.map((u) => u.uploadID),
+        signal,
+      )
+      for (let j = 0; j < toUpload.length; j++) {
+        const res = completed[j]
+        if (!res?.tile_id) {
+          throw new Error('分块完成结算未返回有效 tile_id')
+        }
+        ids[toUpload[j]!.index] = res.tile_id
+      }
+    }
+  }
+  return ids
 }
 
 /**
@@ -388,60 +455,8 @@ export async function uploadTilesAndCreateManifest(args: {
       }
     }
 
-    let sent = 0
-    args.onProgress?.(sent, missing.length)
-    for (let i = 0; i < missing.length; i += 64) {
-      const batch = missing.slice(i, i + 64)
-      const created = await createImageTileUploads(
-        account,
-        documentID,
-        crypto.randomUUID(),
-        new Date().toISOString(),
-        batch.map((t) => ({
-          tile_hash: t.sha256,
-          pixel_format: t.format,
-          width: t.width,
-          height: t.height,
-          declared_size: t.wire.byteLength,
-        })),
-        signal,
-      )
-
-      const toUpload: { tile: PreparedUploadTile; uploadID: string; part: PartAuthorization }[] = []
-      for (let j = 0; j < batch.length; j++) {
-        const tile = batch[j]!
-        const item = created[j]!
-        if (item.status === 'ready' && item.tile_id) {
-          resolvedTileID.set(keyOf(tile), item.tile_id)
-          args.onProgress?.(++sent, missing.length)
-        } else if (item.upload_id && item.part) {
-          toUpload.push({ tile, uploadID: item.upload_id, part: item.part })
-        } else {
-          throw new Error('分块上传授权响应缺少上传会话')
-        }
-      }
-
-      if (toUpload.length > 0) {
-        await runTileTasks(toUpload, 6, async (item) => {
-          await uploadTilePart(item.part, item.tile.wire, signal)
-          args.onProgress?.(++sent, missing.length)
-        })
-        const completed = await completeImageTileUploads(
-          account,
-          crypto.randomUUID(),
-          new Date().toISOString(),
-          toUpload.map((u) => u.uploadID),
-          signal,
-        )
-        for (let j = 0; j < toUpload.length; j++) {
-          const res = completed[j]
-          if (!res?.tile_id) {
-            throw new Error('分块完成结算未返回有效 tile_id')
-          }
-          resolvedTileID.set(keyOf(toUpload[j]!.tile), res.tile_id)
-        }
-      }
-    }
+    const ids = await uploadMissingImageTiles(account, documentID, missing, args.onProgress, signal)
+    missing.forEach((t, i) => resolvedTileID.set(keyOf(t), ids[i]!))
   }
 
   const putSlots: ImageSlot[] = tiles.map((t) => {
