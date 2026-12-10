@@ -1730,12 +1730,24 @@ test('branching from an unacknowledged transform retains the shared original and
   await apply(0.25)
   gate.resolve()
   await untilSession(session, () => !session.snapshot().pendingCount || !!session.snapshot().localSave?.error)
-  assert.equal(sent.length, 3)
-  assert.equal(publishes, 3)
+  assert.equal(sent.length, 2)
+  assert.equal(publishes, 2)
   assert.doesNotMatch(JSON.stringify(sent), /local-/)
   assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.manifest_root_id, 'remote-1')
-  await session.undo()
+  assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.scale_x, 0.25)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.transform_source?.scale_x, 0.5)
+  await untilSession(session, () => !session.snapshot().pendingCount)
   assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.scale_x, 0.5)
+  assert.equal(publishes, 3, 'publish the skipped result only when it becomes current')
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.manifest_root_id, 'remote-1')
+  for (const scale of [0.5, 0.25]) {
+    assert.ok((await session.redo()).applied)
+    await untilSession(session, () => !session.snapshot().pendingCount)
+    assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.scale_x, scale)
+  }
+  assert.equal(publishes, 3, 'redo must reuse every confirmed manifest')
   assert.doesNotMatch(JSON.stringify(sent), /local-/)
   session.dispose()
 })
@@ -2379,5 +2391,209 @@ test('redo follows gesture order when one undo precedes synchronization and anot
     await untilSession(session, () => !session.snapshot().pendingCount)
     assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, expected)
   }
+  session.dispose()
+})
+
+async function replacePixels(session: ImageSession, value: number, id = 'photo', expected?: string) {
+  const bounds = { x: 0, y: 0, width: 1, height: 1 }
+  const root = await session.stagePixels(bounds, [
+    { tx: 0, ty: 0, width: 1, height: 1, pixels: Uint8Array.of(value, 0, 0, 255) },
+  ])
+  await session.commitOps({
+    label: '变换', localEdit: true, operationID: crypto.randomUUID(),
+    explicitExpected: expected ? { ['layer:' + id + ':pixels']: expected } : undefined,
+    ops: [{ op: 'set_layer_pixels', id, manifest_root_id: root, pixel_bounds: bounds }],
+  })
+  return root
+}
+
+test('replacing the current upload aborts stale transfers, including an undo before publication', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const starts: number[] = [], aborted: number[] = [], writes: string[] = []
+  const second = Promise.withResolvers<void>()
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    publishRaster: async (raster, signal) => {
+      const value = raster.tiles[0]!.block.pixels![0]!
+      starts.push(value)
+      if (starts.length <= 2) {
+        if (starts.length === 2) second.resolve()
+        await new Promise<void>((_, reject) => signal.addEventListener('abort', () => {
+          aborted.push(value)
+          reject(signal.reason)
+        }))
+      }
+      return { id: 'ready-' + value, manifest: sampleManifest('ready') }
+    },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      writes.push(JSON.stringify(body.operations))
+      return ack(writes.length + 1, 'layer:photo:pixels')
+    }),
+  })
+  await session.start()
+  await replacePixels(session, 10)
+  await replacePixels(session, 20)
+  await second.promise
+  assert.ok((await session.undo()).applied)
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.deepEqual(aborted, [10, 20])
+  assert.deepEqual(starts, [10, 20, 10])
+  assert.equal(writes.length, 1)
+  assert.match(writes[0]!, /ready-10/)
+  assert.ok((await session.redo()).applied)
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.match(writes[1]!, /ready-20/)
+  session.dispose()
+})
+
+test('reopen retains only the final pixels, preserving layer, structure and explicit expectation boundaries', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1), makeLayer('other', 2)])
+  let online = false
+  const clock = makeClock().clock
+  clock.online = () => online
+  let draft: import('../src/creative-image/state/localPixels.ts').PixelDraft | null = null
+  const publishes: number[] = []
+  let revision = 1
+  const open = () => new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => structuredClone(draft), write: async (_, data) => {
+      draft = structuredClone({ ...data, retained: undefined })
+    } },
+    publishRaster: async (raster) => {
+      const n = raster.tiles[0]!.block.pixels![0]!
+      publishes.push(n)
+      return { id: 'ready-' + n, manifest: sampleManifest('ready') }
+    },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      const op = body.operations[0] as ImageOperation
+      if (op.op === 'set_layer_pixels') return ack(++revision, 'layer:' + op.id + ':pixels')
+      return ack(++revision, 'canvas')
+    }),
+  })
+  const first = open()
+  await first.start()
+  const skipped = await replacePixels(first, 1)
+  await replacePixels(first, 2)
+  await replacePixels(first, 3, 'other')
+  await replacePixels(first, 4, 'other', '1')
+  await first.commitOps({ label: '裁切', ops: [{ op: 'resize_canvas', canvas: { ...doc.image.canvas, width: 512 } }] })
+  await replacePixels(first, 5)
+  await untilSession(first, () => !!first.snapshot().localSave?.durable)
+  assert.equal(first.snapshot().pendingCount, 5)
+  assert.doesNotMatch(JSON.stringify(draft), new RegExp(skipped))
+  first.dispose()
+  const next = open()
+  await next.start()
+  assert.equal(next.snapshot().canUndo, false)
+  assert.equal(next.snapshot().pixelUsage.unique, 16)
+  online = true
+  next.networkChanged()
+  await untilSession(next, () => !next.snapshot().pendingCount)
+  assert.deepEqual(publishes, [2, 3, 4, 5])
+  assert.equal(next.snapshot().base!.image.layers[0]!.manifest_root_id, 'ready-5')
+  assert.equal(next.snapshot().canUndo, false)
+  next.dispose()
+})
+
+test('pixel coalescing never rewrites a frozen command after a lost receipt', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, flushTimers } = makeClock()
+  const requests: string[] = []
+  const uploads: number[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    publishRaster: async (raster) => {
+      const n = raster.tiles[0]!.block.pixels![0]!
+      uploads.push(n)
+      return { id: 'ready-' + n, manifest: sampleManifest('ready') }
+    },
+    transport: localTransport(doc, async (...args) => {
+      requests.push(JSON.stringify(args.slice(0, 4)))
+      if (requests.length === 1) throw new TypeError('Failed to fetch')
+      return ack(requests.length, 'layer:photo:pixels')
+    }),
+  })
+  await session.start()
+  await replacePixels(session, 10)
+  await untilSession(session, () => !!session.snapshot().localSave?.retryIn)
+  await replacePixels(session, 20)
+  await replacePixels(session, 30)
+  flushTimers()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.deepEqual(uploads, [10, 30])
+  assert.equal(requests[0], requests[1])
+  assert.equal(requests.length, 3)
+  assert.doesNotMatch(requests.join(''), /local-/)
+  assert.match(requests[2]!, /ready-30/)
+  session.dispose()
+})
+
+test('a deduplicated return to the initial pixels skips a zero-diff command, retaining the middle step', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1, { manifest_root_id: 'ready-1',
+    pixel_bounds: { x: 0, y: 0, width: 1, height: 1 } })])
+  const clock = makeClock().clock
+  let online = false, sends = 0
+  clock.online = () => online
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    publishRaster: async (raster) => ({
+      id: 'ready-' + raster.tiles[0]!.block.pixels![0], manifest: sampleManifest('ready'),
+    }),
+    transport: localTransport(doc, async () => ack(++sends + 1, 'layer:photo:pixels')),
+  })
+  await session.start()
+  await replacePixels(session, 2)
+  await replacePixels(session, 1)
+  online = true
+  session.networkChanged()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(sends, 0)
+  assert.equal(session.snapshot().projected!.layers[0]!.manifest_root_id, 'ready-1')
+  assert.ok((await session.undo()).applied)
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(session.snapshot().base!.image.layers[0]!.manifest_root_id, 'ready-2')
+  assert.equal(sends, 1)
+  session.dispose()
+})
+
+test('the original of a later transform remains a required upload even if its standalone save is folded', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const clock = makeClock().clock
+  let online = false
+  clock.online = () => online
+  const uploads: number[] = [], sent: ImageOperation[][] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    publishRaster: async (raster) => {
+      const n = raster.tiles[0]!.block.pixels![0]!
+      uploads.push(n)
+      return { id: 'ready-' + n, manifest: sampleManifest('ready') }
+    },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      sent.push(body.operations as ImageOperation[])
+      return ack(sent.length + 1, 'layer:photo:pixels')
+    }),
+  })
+  await session.start()
+  const source = await replacePixels(session, 2)
+  const bounds = { x: 0, y: 0, width: 1, height: 1 }
+  const root = await session.stagePixels(bounds, [
+    { tx: 0, ty: 0, width: 1, height: 1, pixels: Uint8Array.of(3, 0, 0, 255) },
+  ])
+  await session.commitOps({ label: '变换', ops: [{ op: 'set_layer_pixels', id: 'photo', manifest_root_id: root,
+    pixel_bounds: bounds, transform_source: { manifest_root_id: source, pixel_bounds: bounds,
+      scale_x: 0.6, scale_y: 0.6, rotation_rad: 0 } }] })
+  online = true
+  session.networkChanged()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(sent.length, 1)
+  assert.deepEqual(uploads, [2, 3])
+  assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.manifest_root_id, 'ready-2')
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.manifest_root_id, 'ready-2')
+  assert.equal(uploads.length, 2)
+  assert.doesNotMatch(JSON.stringify(sent), /local-/)
   session.dispose()
 })

@@ -1359,6 +1359,61 @@ async function runSuite() {
       const pausedAt = performance.now()
       await checkpoint()
       console.log('PUT paused, first layer editable')
+      if (process.env.I1_COMPACT_PIXELS === '1') {
+        const images = new Map()
+        for (const [scale, angle] of [[75, 12], [50, -9], [25, 18]]) {
+          await buttons('自由变换').click()
+          await bar.getByLabel('缩放百分比').fill(String(scale))
+          await bar.getByLabel('旋转角度').fill(String(angle))
+          await bar.getByText('确认变换').click()
+          await bar.getByLabel('偏移 X').waitFor()
+          await checkpoint()
+          images.set(scale, await render())
+        }
+        assert.equal(new Set(images.values()).size, 3)
+        assert.equal(strictCommandValidations, 0)
+        await buttons('性能与快捷键设置').click()
+        await buttons('释放可重新读取的像素缓存').click()
+        await buttons('完成').click()
+        const usage = () => page.evaluate(() => window.__imageEditorDebug.getSessionSummary().pixelUsage)
+        assert.equal((await usage()).resident, 0)
+        paused = false
+        hold.resolve()
+        await saved(3)
+        assert.equal(strictCommandValidations, 2)
+        assert.equal(manifestSeq - 1, 2, 'upload only original and final transform')
+        const initialTiles = tileSeq - 1
+        const source = docState.layers[0].transform_source.manifest_root_id
+        const check = async (scale) => {
+          const layer = docState.layers[0]
+          assert.equal(layer.transform_source.scale_x, scale / 100)
+          assert.equal(layer.transform_source.manifest_root_id, source)
+          assert.equal(await render(), images.get(scale), 'pixel parity at ' + scale + '%')
+        }
+        await check(25)
+        for (const [rev, scale] of [[4, 50], [5, 75]]) {
+          await buttons('撤销本人操作').click()
+          await saved(rev)
+          await check(scale)
+        }
+        assert.equal(manifestSeq - 1, 4)
+        const afterUndo = tileSeq - 1
+        for (const [rev, scale] of [[6, 50], [7, 25]]) {
+          await buttons('重做').click()
+          await saved(rev)
+          await check(scale)
+        }
+        assert.equal(manifestSeq - 1, 4)
+        assert.equal(tileSeq - 1, afterUndo)
+        await reopen()
+        await saved(7)
+        await check(25)
+        assert.ok(await buttons('撤销本人操作').isDisabled())
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS compact pixels, cold undo, redo, reopen', { initialTiles, afterUndo, images })
+        return
+      }
       if (process.env.I1_COMPACT_MOVES === '1') {
         const offset = bar.getByLabel('偏移 X')
         for (let i = 1; i <= 100; i++) await offset.fill(String(i))
@@ -1534,6 +1589,54 @@ async function runSuite() {
         document.querySelector('.cc-image-layer-row') && !document.querySelector('.cc-image-placement') &&
         !document.querySelector('.cc-image-optionsbar[inert]') && !document.querySelector('.cc-image-layers[inert]'))
       const editableMs = Math.round(performance.now() - start)
+      if (reliability && process.env.I1_COMPACT_PIXELS === '1') {
+        const bar = editor.locator('.cc-image-optionsbar')
+        const buttons = (name) => editor.getByRole('button', { name, exact: true })
+        const current = async () => {
+          const result = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
+            headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
+          })
+          assert.equal(result.status(), 200)
+          return (await result.json()).image.layers[0]
+        }
+        for (const [scale, angle] of [[13, -12], [8, 23], [4, 17]]) {
+          await buttons('自由变换').click()
+          await bar.getByLabel('缩放百分比').fill(String(scale))
+          await bar.getByLabel('旋转角度').fill(String(angle))
+          await bar.getByText('确认变换').click()
+          await bar.getByLabel('偏移 X').waitFor()
+        }
+        assert.equal(commandBodies.length, 0, 'all transforms must precede the original ACK')
+        await saved(3)
+        assert.equal(commandBodies.length, 3)
+        assert.equal(commandBodies[0], commandBodies[1])
+        const final = await current()
+        assert.equal(final.transform_source.scale_x, 0.04)
+        assert.equal(tileUploads, 1, 'only the 4% display tile must be published')
+        const first = { tileUploads, tileBytes }
+        const roots = new Map([[0.04, final.manifest_root_id]])
+        for (const [rev, scale] of [[4, 0.08], [5, 0.13]]) {
+          await buttons('撤销本人操作').click()
+          await saved(rev)
+          const layer = await current()
+          assert.equal(layer.transform_source.scale_x, scale)
+          assert.equal(layer.transform_source.manifest_root_id, final.transform_source.manifest_root_id)
+          roots.set(scale, layer.manifest_root_id)
+        }
+        const uploads = tileUploads
+        for (const [rev, scale] of [[6, 0.08], [7, 0.04]]) {
+          await buttons('重做').click()
+          await saved(rev)
+          assert.equal((await current()).manifest_root_id, roots.get(scale))
+        }
+        assert.equal(tileUploads, uploads)
+        assert.equal(sourcePosts.length, 1)
+        assert.deepEqual(await current(), final)
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS real compact pixels, lost ACK, undo and redo', { first, tileUploads, tileBytes, sourcePosts })
+        return
+      }
       if (reliability && process.env.I1_COMPACT_MOVES === '1') {
         const x = editor.locator('.cc-image-optionsbar').getByLabel('偏移 X')
         for (let i = 1; i <= 100; i++) await x.fill(String(i))

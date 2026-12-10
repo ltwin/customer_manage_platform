@@ -49,6 +49,18 @@ export class OwnUndoStack {
     return this.redoStack.length > 0
   }
 
+  // A skipped pixel result may still be the target of undo or redo. This
+  // iterator is for cache retention only, never for draft serialization.
+  *pixelHistory(): IterableIterator<ImageOperation[]> {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const entry of stack) {
+        if (!entry.isPixelUndo) continue
+        yield entry.inverseOps
+        yield entry.forwardOps
+      }
+    }
+  }
+
   get ownRevisionSet(): ReadonlySet<number> {
     return this.ownRevisions
   }

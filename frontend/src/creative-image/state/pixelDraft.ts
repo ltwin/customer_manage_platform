@@ -247,17 +247,29 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
       const estimate = await navigator.storage.estimate?.().catch(() => undefined)
       const required = fresh.reduce((n, t) => n + t.width * t.height * 4, 0)
       lowSpace = !!estimate?.quota && estimate.quota - (estimate.usage ?? 0) < required + 64 * 1024 ** 2
-      await runTileTasks(fresh, 4, async ({ block }) => {
+      const writeBlock = async ({ block }: LocalTile) => {
         const name = blockName(block.hash)
         garbage!.add(name)
         const file = await replace(dir, name, await readBlock(block))
         known.set(block.hash, file)
-      })
+      }
+      await runTileTasks(fresh, 4, writeBlock)
       const index: Index = { version: 2, token: crypto.randomUUID(), commands, assets, bytes: size, preview }
       await replace(dir, indexName, JSON.stringify(index))
       bytes = size
-      // Only durable bytes become evictable. Redo-only blocks remain available
-      // for the live session but never replay on reopening the document.
+      // A rapid edit can supersede a raster before the next snapshot. Cache
+      // its blocks only after the recoverable state is committed. No history
+      // references go into the index, and a cache miss leaves its RAM pinned.
+      if (retained?.length && !lowSpace) {
+        const extra = new Map<string, LocalTile>()
+        for (const raster of retained) for (const tile of raster.tiles) {
+          if (!known.has(tile.block.hash)) extra.set(tile.block.hash, tile)
+        }
+        const need = [...extra.values()].reduce((n, t) => n + t.width * t.height * 4, 0)
+        if (!estimate?.quota || estimate.quota - (estimate.usage ?? 0) >= required + need + 64 * 1024 ** 2) {
+          await runTileTasks([...extra.values()], 4, writeBlock).catch(() => { lowSpace = true })
+        } else lowSpace = true
+      }
       const keep = new Set<string>()
       for (const { tiles } of [...rasters.values(), ...(retained ?? [])]) for (const { block } of tiles) {
         block.file = known.get(block.hash)
