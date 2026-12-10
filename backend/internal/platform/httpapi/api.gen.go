@@ -7493,23 +7493,24 @@ type CreativeImageImportResultStatus string
 
 // CreativeImageLayer defines model for CreativeImageLayer.
 type CreativeImageLayer struct {
-	BlendMode      string                     `json:"blend_mode"`
-	ColorTag       CreativeImageLayerColorTag `json:"color_tag"`
-	FillOpacity    float32                    `json:"fill_opacity"`
-	Id             string                     `json:"id"`
-	Kind           CreativeImageLayerKind     `json:"kind"`
-	LockedAll      bool                       `json:"locked_all"`
-	LockedPosition bool                       `json:"locked_position"`
-	ManifestRootId *string                    `json:"manifest_root_id,omitempty"`
-	Mask           *CreativeImageMask         `json:"mask,omitempty"`
-	Name           string                     `json:"name"`
-	OffsetX        int                        `json:"offset_x"`
-	OffsetY        int                        `json:"offset_y"`
-	Opacity        float32                    `json:"opacity"`
-	Order          int                        `json:"order"`
-	ParentId       nullable.Nullable[string]  `json:"parent_id"`
-	PixelBounds    CreativeImageBounds        `json:"pixel_bounds"`
-	Visible        bool                       `json:"visible"`
+	BlendMode       string                        `json:"blend_mode"`
+	ColorTag        CreativeImageLayerColorTag    `json:"color_tag"`
+	FillOpacity     float32                       `json:"fill_opacity"`
+	Id              string                        `json:"id"`
+	Kind            CreativeImageLayerKind        `json:"kind"`
+	LockedAll       bool                          `json:"locked_all"`
+	LockedPosition  bool                          `json:"locked_position"`
+	ManifestRootId  *string                       `json:"manifest_root_id,omitempty"`
+	Mask            *CreativeImageMask            `json:"mask,omitempty"`
+	Name            string                        `json:"name"`
+	OffsetX         int                           `json:"offset_x"`
+	OffsetY         int                           `json:"offset_y"`
+	Opacity         float32                       `json:"opacity"`
+	Order           int                           `json:"order"`
+	ParentId        nullable.Nullable[string]     `json:"parent_id"`
+	PixelBounds     CreativeImageBounds           `json:"pixel_bounds"`
+	TransformSource *CreativeImageTransformSource `json:"transform_source,omitempty"`
+	Visible         bool                          `json:"visible"`
 }
 
 // CreativeImageLayerColorTag defines model for CreativeImageLayer.ColorTag.
@@ -7695,6 +7696,15 @@ type CreativeImageTileUploadItem struct {
 
 // CreativeImageTileUploadItemPixelFormat defines model for CreativeImageTileUploadItem.PixelFormat.
 type CreativeImageTileUploadItemPixelFormat string
+
+// CreativeImageTransformSource defines model for CreativeImageTransformSource.
+type CreativeImageTransformSource struct {
+	ManifestRootId string              `json:"manifest_root_id"`
+	PixelBounds    CreativeImageBounds `json:"pixel_bounds"`
+	RotationRad    float64             `json:"rotation_rad"`
+	ScaleX         float64             `json:"scale_x"`
+	ScaleY         float64             `json:"scale_y"`
+}
 
 // CreativeImageUploadPayload defines model for CreativeImageUploadPayload.
 type CreativeImageUploadPayload struct {

@@ -16,11 +16,13 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
   let c01 = textureLoad(srcTex, clamp(base + vec2i(0, 1), vec2i(0), srcDims - vec2i(1)), 0);
   let c11 = textureLoad(srcTex, clamp(base + vec2i(1, 1), vec2i(0), srcDims - vec2i(1)), 0);
 
-  let sumA = c00.a + c10.a + c01.a + c11.a;
-  if (sumA <= 0.000001) {
-    textureStore(outTex, vec2i(pos.xy), vec4f(0.0));
-    return;
-  }
-  let sumRgb = c00.rgb * c00.a + c10.rgb * c10.a + c01.rgb * c01.a + c11.rgb * c11.a;
-  textureStore(outTex, vec2i(pos.xy), vec4f(clamp(sumRgb / sumA, vec3f(0.0), vec3f(1.0)), clamp(sumA * 0.25, 0.0, 1.0)));
+  // Match the worker and local preview byte for byte, including half ties.
+  let a = vec4u(round(c00 * 255.0));
+  let b = vec4u(round(c10 * 255.0));
+  let c = vec4u(round(c01 * 255.0));
+  let d = vec4u(round(c11 * 255.0));
+  let sum = a.a + b.a + c.a + d.a;
+  let weighted = a.rgb * a.a + b.rgb * b.a + c.rgb * c.a + d.rgb * d.a;
+  let rgb = (weighted + vec3u(sum / 2u)) / max(sum, 1u);
+  textureStore(outTex, vec2i(pos.xy), vec4f(vec4u(rgb, (sum + 2u) / 4u)) / 255.0);
 }

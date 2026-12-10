@@ -1178,7 +1178,11 @@ export class ImageSession {
   }
 
   discardStaged(ops: ImageOperation[]): void {
-    for (const root of localRoots(ops)) {
+    this.discardStagedRoots(localRoots(ops))
+  }
+
+  discardStagedRoots(roots: Iterable<string>): void {
+    for (const root of roots) {
       if (this.queue.some((cmd) => localRoots(cmd.ops).has(root)) || this.published.has(root)) continue
       this.rasters.delete(root)
       this.manifests.delete(root)
@@ -1321,6 +1325,7 @@ export class ImageSession {
       blend_mode: 'normal', opacity: 1, fill_opacity: 1, locked_all: false, locked_position: false,
       offset_x: original.offset_x, offset_y: original.offset_y, pixel_bounds: { ...op.pixel_bounds },
       manifest_root_id: op.manifest_root_id,
+      transform_source: op.transform_source,
     }
     this.base = fresh
     this.replayBase = null
@@ -1348,7 +1353,12 @@ export class ImageSession {
         // another tab's current revision after an invalidation.
         if (revisions[unit]) dependent.expected[unit] = revisions[unit]!
       }
+      // A completed parent root may be shared by many transforms. Retire
+      // the temporary ID from both the journal and the undo snapshot.
+      dependent.ops = mapPixelRoots(dependent.ops, (id) => this.published.get(id) ?? id)
       for (const layer of dependent.beforeState.layers) {
+        const source = layer.transform_source
+        if (source) source.manifest_root_id = this.published.get(source.manifest_root_id) ?? source.manifest_root_id
         const root = layer.manifest_root_id
         if (root && this.published.has(root)) layer.manifest_root_id = this.published.get(root)!
       }
@@ -1413,6 +1423,14 @@ export class ImageSession {
     if (this.base.trashed_at) {
       return Promise.reject(new Error('文档已在回收站，无法修改'))
     }
+    // An earlier command may have finished while this edit was rendering.
+    if (this.published.size && isPixelOperation(args.ops)) {
+      const live = collectManifestRootIDs(this.base.image)
+      args = { ...args, ops: mapPixelRoots(args.ops, (id) => {
+        const published = this.published.get(id)
+        return published && live.has(published) ? published : id
+      }) }
+    }
     const beforeState = cloneImageState(this.projected)
     const touched = touchedUnitsForOps(beforeState, args.ops)
     const expected = args.explicitExpected ?? expectedMapForUnits(this.base.unit_revs, touched)
@@ -1420,9 +1438,10 @@ export class ImageSession {
     const local = args.localEdit || this.queue.some((c) => c.local) || localRoots(args.ops).size > 0
     const droppedRedo = !args.undoOrRedo && this.localRedo.length > 0
     if (droppedRedo) {
+      const needed = new Set([...this.queue.flatMap((cmd) => [...localRoots(cmd.ops)]), ...localRoots(args.ops)])
       for (const stale of this.localRedo) {
         for (const root of localRoots(stale.ops)) {
-          if (!this.published.has(root) && !this.queue.includes(stale)) this.rasters.delete(root)
+          if (!this.published.has(root) && !needed.has(root)) this.rasters.delete(root)
         }
       }
       this.localRedo = []

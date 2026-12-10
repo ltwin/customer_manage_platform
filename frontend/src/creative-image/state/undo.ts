@@ -239,6 +239,7 @@ export function buildInverseOps(
           op: 'set_layer_pixels',
           id: old.id,
           manifest_root_id: old.manifest_root_id ?? '',
+          ...(old.transform_source && { transform_source: structuredClone(old.transform_source) }),
           pixel_bounds: { ...old.pixel_bounds },
         })
         break

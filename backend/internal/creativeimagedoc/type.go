@@ -100,6 +100,11 @@ func (imageType) AfterPersist(ctx context.Context, tx store.TxAccountScope, id s
 		if err := hold("layer:"+l.ID+":pixels", l.Root, "rgba8", &l.Bounds); err != nil {
 			return err
 		}
+		if s := l.Source; s != nil {
+			if err := hold("layer:"+l.ID+":source", s.Root, "rgba8", &s.Bounds); err != nil {
+				return err
+			}
+		}
 		if l.Mask != nil {
 			if err := hold("layer:"+l.ID+":mask", l.Mask.Root, "r8", nil); err != nil {
 				return err
@@ -160,7 +165,11 @@ func (imageType) View(_ context.Context, _ store.ReadTxAccountScope, cur creativ
 			case len(parts) == 2:
 				result[u] = propertyView(l)
 			case parts[2] == "pixels":
-				result[u] = map[string]any{"pixel_bounds": l.Bounds, "manifest_root_id": l.Root}
+				px := map[string]any{"pixel_bounds": l.Bounds, "manifest_root_id": l.Root}
+				if l.Source != nil {
+					px["transform_source"] = l.Source
+				}
+				result[u] = px
 			case parts[2] == "mask" && l.Mask != nil:
 				result[u] = map[string]any{"manifest_root_id": l.Mask.Root}
 			}

@@ -164,6 +164,7 @@ func fingerprint(d DocumentState, p creativecanvas.ImageExportParams) string {
 		if !show {
 			continue
 		}
+		l.Source = nil // Only the materialized pixels affect this export.
 		l.Name = ""
 		l.Color = ""
 		l.Locked = false

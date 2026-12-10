@@ -1,5 +1,5 @@
 import type { ImageDocument, ImageLayer, ImageState } from '../api.ts'
-import type { AffineTransform, IntRect } from '../engine/geometry.ts'
+import { transformedBoundingRect, type AffineTransform, type IntRect } from '../engine/geometry.ts'
 import { nextOrderInParent, type ImageOperation } from './apply.ts'
 
 export type Size = Pick<IntRect, 'width' | 'height'>
@@ -53,10 +53,47 @@ export function placementRect(image: Size, transform: AffineTransform): IntRect 
   const width = Math.max(1, Math.round(image.width * transform.scaleX))
   const height = Math.max(1, Math.round(image.height * transform.scaleY))
   return {
-    x: Math.round(transform.pivotX + transform.tx - width / 2),
-    y: Math.round(transform.pivotY + transform.ty - height / 2),
+    // Preserve the centre pixel across alternating odd and even sizes.
+    x: Math.floor(transform.pivotX) + Math.round(transform.tx) - Math.floor(width / 2),
+    y: Math.floor(transform.pivotY) + Math.round(transform.ty) - Math.floor(height / 2),
     width, height,
   }
+}
+
+export type TransformSource = NonNullable<ImageLayer['transform_source']>
+
+export function layerTransform(layer: ImageLayer): AffineTransform {
+  const { pixel_bounds: b, transform_source: source } = layer
+  return {
+    pivotX: layer.offset_x + b.x + b.width / 2, pivotY: layer.offset_y + b.y + b.height / 2,
+    tx: 0, ty: 0, scaleX: source?.scale_x ?? 1, scaleY: source?.scale_y ?? 1,
+    rotationRad: source?.rotation_rad ?? 0,
+  }
+}
+
+export function originalSize(t: AffineTransform): AffineTransform {
+  return { ...t, scaleX: 1, scaleY: 1, rotationRad: 0 }
+}
+
+// Draft coordinates describe the displayed centre. Always sample the original
+// grid. Round the requested size once so odd edges fit without a transparent rim.
+export function planTransform(src: IntRect, draft: AffineTransform) {
+  const rect = placementRect(src, draft)
+  const rotationRad = draft.rotationRad % (2 * Math.PI)
+  const pivotX = src.x + src.width / 2
+  const pivotY = src.y + src.height / 2
+  const transform = {
+    pivotX, pivotY, tx: rect.x + rect.width / 2 - pivotX, ty: rect.y + rect.height / 2 - pivotY,
+    scaleX: rect.width / src.width, scaleY: rect.height / src.height, rotationRad,
+  }
+  const output = rotationRad ? transformedBoundingRect(src, transform) : rect
+  const identity = rect.width === src.width && rect.height === src.height && !rotationRad
+  return { transform, output, identity }
+}
+
+export function transformSource(root: string, bounds: IntRect, draft: AffineTransform): TransformSource {
+  return { manifest_root_id: root, pixel_bounds: { ...bounds }, scale_x: draft.scaleX,
+    scale_y: draft.scaleY, rotation_rad: draft.rotationRad % (2 * Math.PI) }
 }
 
 export function fitZoom(canvas: Size, viewport: Size): number {
@@ -65,7 +102,7 @@ export function fitZoom(canvas: Size, viewport: Size): number {
 }
 
 export function placementOps(
-  state: ImageState, draft: Pick<Placement, 'id' | 'first' | 'title'>, rect: IntRect, root: string,
+  state: ImageState, draft: Pick<Placement, 'id' | 'first' | 'title'>, rect: IntRect, root: string, source?: TransformSource,
 ): ImageOperation[] {
   const { width, height } = rect
   const layer: ImageLayer = {
@@ -74,6 +111,7 @@ export function placementOps(
     blend_mode: 'normal', opacity: 1, fill_opacity: 1, color_tag: 'none',
     locked_position: false, locked_all: false, offset_x: rect.x, offset_y: rect.y,
     pixel_bounds: { x: 0, y: 0, width, height }, manifest_root_id: root,
+    ...(source && { transform_source: source }),
   }
   const ops: ImageOperation[] = []
   if (draft.first && (state.canvas.width !== width || state.canvas.height !== height)) {

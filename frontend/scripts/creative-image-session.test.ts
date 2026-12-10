@@ -1697,3 +1697,45 @@ test('a lone local transform conflicting with another tab is published separatel
   assert.equal(session.snapshot().base!.image.layers[1]?.name, '未合并的改动')
   session.dispose()
 })
+
+test('branching from an unacknowledged transform retains the shared original and rewrites both roots', async () => {
+  const doc = makeDoc('1', [])
+  const gate = Promise.withResolvers<void>()
+  let publishes = 0
+  const sent: ImageOperation[][] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    publishRaster: async () => {
+      const id = 'remote-' + ++publishes
+      await gate.promise
+      return { id, manifest: sampleManifest(id) }
+    },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      sent.push(body.operations as ImageOperation[])
+      return { revision: String(sent.length + 1), changed_units: ['layer:photo:pixels'], removed_units: [], annotated_units: [] }
+    }),
+  })
+  await session.start()
+  await addLocalLayer(session, 'photo')
+  const original = session.snapshot().projected!.layers[0]!
+  const apply = async (scale: number) => {
+    const root = await session.stagePixels(original.pixel_bounds, [])
+    await session.commitOps({ label: '变换', ops: [{ op: 'set_layer_pixels', id: 'photo', manifest_root_id: root,
+      pixel_bounds: original.pixel_bounds, transform_source: { manifest_root_id: original.manifest_root_id!,
+        pixel_bounds: original.pixel_bounds, scale_x: scale, scale_y: scale, rotation_rad: 0 } }] })
+  }
+  await apply(0.75)
+  await session.undo()
+  await apply(0.5)
+  await apply(0.25)
+  gate.resolve()
+  await untilSession(session, () => !session.snapshot().pendingCount || !!session.snapshot().localSave?.error)
+  assert.equal(sent.length, 3)
+  assert.equal(publishes, 3)
+  assert.doesNotMatch(JSON.stringify(sent), /local-/)
+  assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.manifest_root_id, 'remote-1')
+  await session.undo()
+  assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.scale_x, 0.5)
+  assert.doesNotMatch(JSON.stringify(sent), /local-/)
+  session.dispose()
+})

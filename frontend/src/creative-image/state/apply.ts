@@ -39,14 +39,19 @@ export type ImageOperation =
   | { op: 'duplicate_layers'; layers: LayerDuplicateSpec[] }
   | { op: 'remove_layers'; ids: string[] }
   | { op: 'merge_layers'; ids: string[]; layer: ImageLayer }
-  | { op: 'set_layer_pixels'; id: string; manifest_root_id: string; pixel_bounds: ImageBounds }
+  | { op: 'set_layer_pixels'; id: string; manifest_root_id: string; pixel_bounds: ImageBounds; transform_source?: ImageLayer['transform_source'] }
   | { op: 'set_layer_mask'; id: string; mask: ImageMask | null }
   | { op: 'resize_canvas'; canvas: ImageCanvas; shift_x?: number; shift_y?: number }
+
+function cloneSource(source: ImageLayer['transform_source']) {
+  return source && { ...source, pixel_bounds: { ...source.pixel_bounds } }
+}
 
 function cloneLayer(l: ImageLayer): ImageLayer {
   return {
     ...l,
     pixel_bounds: { ...l.pixel_bounds },
+    ...(l.transform_source && { transform_source: cloneSource(l.transform_source) }),
     mask: l.mask ? { ...l.mask } : undefined,
   }
 }
@@ -128,6 +133,8 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
       if (target && target.kind === 'pixel' && !target.locked_all) {
         target.manifest_root_id = op.manifest_root_id || undefined
         target.pixel_bounds = { ...op.pixel_bounds }
+        if (op.transform_source) target.transform_source = cloneSource(op.transform_source)
+        else delete target.transform_source
       }
       return next
     }
@@ -259,6 +266,7 @@ export function collectManifestRootIDs(state: ImageState): Set<string> {
   const ids = new Set<string>()
   for (const l of state.layers) {
     if (l.manifest_root_id) ids.add(l.manifest_root_id)
+    if (l.transform_source) ids.add(l.transform_source.manifest_root_id)
     if (l.mask?.manifest_root_id) ids.add(l.mask.manifest_root_id)
   }
   return ids
@@ -290,6 +298,7 @@ export function applyUnitViewPatch(
       const target = byID.get(id)
       if (target) {
         target.manifest_root_id = undefined
+        delete target.transform_source
         target.pixel_bounds = { x: 0, y: 0, width: 0, height: 0 }
       }
     }
@@ -370,9 +379,11 @@ export function applyUnitViewPatch(
         }
       }
     } else if (parts[2] === 'pixels') {
-      const px = raw as { pixel_bounds?: ImageBounds; manifest_root_id?: string }
+      const px = raw as Pick<ImageLayer, 'pixel_bounds' | 'manifest_root_id' | 'transform_source'>
       if (px.pixel_bounds) target.pixel_bounds = { ...px.pixel_bounds }
       target.manifest_root_id = px.manifest_root_id || undefined
+      if (px.transform_source) target.transform_source = cloneSource(px.transform_source)
+      else delete target.transform_source
     } else if (parts[2] === 'mask') {
       const mk = raw as { manifest_root_id?: string }
       if (target.mask) {

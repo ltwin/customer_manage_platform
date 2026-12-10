@@ -1,46 +1,10 @@
 /// <reference lib="webworker" />
+import { downsampleRgbaToMip } from './mip.ts'
 import { decodeLti1, decodeLti1Sync, encodeLti1, encodeLti1Sync, type DecodedLti1Tile } from './lti1.ts'
 import { createMemoryOpfsBackend, createNativeOpfsBackend, type OpfsBackend } from './opfs.ts'
 import { LTI1_HEADER_SIZE, type TileWorkerRequest, type TileWorkerResponse } from './protocol.ts'
 
 const opfs: OpfsBackend = createNativeOpfsBackend() ?? createMemoryOpfsBackend()
-
-function downsampleRgbaInWorker(
-  rgba: Uint8Array,
-  width: number,
-  height: number,
-  mipLevel: number,
-): { pixels: Uint8Array; width: number; height: number } {
-  let cur = rgba
-  let w = width
-  let h = height
-  for (let m = 0; m < mipLevel; m++) {
-    const nw = Math.max(1, Math.ceil(w / 2))
-    const nh = Math.max(1, Math.ceil(h / 2))
-    const next = new Uint8Array(nw * nh * 4)
-    for (let y = 0; y < nh; y++) {
-      const sy0 = y * 2
-      const sy1 = Math.min(h - 1, sy0 + 1)
-      for (let x = 0; x < nw; x++) {
-        const sx0 = x * 2
-        const sx1 = Math.min(w - 1, sx0 + 1)
-        const i00 = (sy0 * w + sx0) * 4
-        const i10 = (sy0 * w + sx1) * 4
-        const i01 = (sy1 * w + sx0) * 4
-        const i11 = (sy1 * w + sx1) * 4
-        const o = (y * nw + x) * 4
-        next[o] = (cur[i00]! + cur[i10]! + cur[i01]! + cur[i11]! + 2) >> 2
-        next[o + 1] = (cur[i00 + 1]! + cur[i10 + 1]! + cur[i01 + 1]! + cur[i11 + 1]! + 2) >> 2
-        next[o + 2] = (cur[i00 + 2]! + cur[i10 + 2]! + cur[i01 + 2]! + cur[i11 + 2]! + 2) >> 2
-        next[o + 3] = (cur[i00 + 3]! + cur[i10 + 3]! + cur[i01 + 3]! + cur[i11 + 3]! + 2) >> 2
-      }
-    }
-    cur = next
-    w = nw
-    h = nh
-  }
-  return { pixels: cur, width: w, height: h }
-}
 
 function respond(msg: TileWorkerResponse, transfer: Transferable[] = []): void {
   self.postMessage(msg, transfer)
@@ -137,7 +101,7 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         let outWidth = decoded.width
         let outHeight = decoded.height
         if (req.downsampleMip && req.downsampleMip > 0 && decoded.format === 'rgba8') {
-          const ds = downsampleRgbaInWorker(outPixels, outWidth, outHeight, req.downsampleMip)
+          const ds = downsampleRgbaToMip(outPixels, outWidth, outHeight, req.downsampleMip)
           outPixels = ds.pixels
           outWidth = ds.width
           outHeight = ds.height

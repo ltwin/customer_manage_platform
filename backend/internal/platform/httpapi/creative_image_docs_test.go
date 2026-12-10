@@ -168,6 +168,27 @@ func TestImageDocumentHTTP(t *testing.T) {
 		return view.Image
 	}
 	testImageCropCommands(t, root, command, read)
+	testTransformSourceHTTP(t, doc.ID, root, post, read)
+}
+
+func testTransformSourceHTTP(t *testing.T, docID, root string, post func(string, map[string]any, bool, int) map[string]any, read func() creativeimagedoc.DocumentState) {
+	t.Helper()
+	type dict = map[string]any
+	id := read().Layers[0].ID
+	bounds := creativeimagedoc.Bounds{Width: 2, Height: 1}
+	src := creativeimagedoc.TransformSource{Root: root, Bounds: creativeimagedoc.Bounds{Width: 4, Height: 2}, ScaleX: .5, ScaleY: .5}
+	op := dict{"op": "set_layer_pixels", "id": id, "manifest_root_id": root, "pixel_bounds": bounds, "transform_source": &src}
+	body := dict{"expected": dict{"layer:" + id + ":pixels": "4"}, "operations": []dict{op}}
+	// A real account-owned manifest with mismatched source bounds must roll back the entire command.
+	post("documents/"+docID+"/commands", body, true, http.StatusBadRequest)
+	if read().Layers[0].Root != "" {
+		t.Fatal("invalid source persisted display pixels")
+	}
+	src.Bounds, src.ScaleX, src.ScaleY, src.Rotation = bounds, 1, 1, 3.141592653589793
+	post("documents/"+docID+"/commands", body, true, http.StatusOK)
+	if got := read().Layers[0].Source; got == nil || *got != src {
+		t.Fatal("source not persisted", got)
+	}
 }
 
 func testImageCropCommands(t *testing.T, root string, command func(map[string]string, ...map[string]any), read func() creativeimagedoc.DocumentState) {

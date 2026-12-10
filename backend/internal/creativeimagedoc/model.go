@@ -34,24 +34,41 @@ type LayerMask struct {
 	Feather float64 `json:"feather"`
 	Default string  `json:"default_fill"`
 }
+
+// TransformSource is the immutable input for subsequent transforms. The
+// layer's primary root remains the exact raster used by display and export.
+type TransformSource struct {
+	Root     string  `json:"manifest_root_id"`
+	Bounds   Bounds  `json:"pixel_bounds"`
+	ScaleX   float64 `json:"scale_x"`
+	ScaleY   float64 `json:"scale_y"`
+	Rotation float64 `json:"rotation_rad"`
+}
+
+func (s *TransformSource) valid() bool {
+	return rootID.MatchString(s.Root) && validateBounds(s.Bounds) &&
+		between(s.ScaleX, 1.0/20000, 20) && between(s.ScaleY, 1.0/20000, 20) && between(s.Rotation, -2*math.Pi, 2*math.Pi)
+}
+
 type Layer struct {
-	ID             string     `json:"id"`
-	Kind           string     `json:"kind"`
-	Name           string     `json:"name"`
-	Parent         *string    `json:"parent_id"`
-	Order          int        `json:"order"`
-	Visible        bool       `json:"visible"`
-	Color          string     `json:"color_tag"`
-	Blend          string     `json:"blend_mode"`
-	Opacity        float64    `json:"opacity"`
-	Fill           float64    `json:"fill_opacity"`
-	PositionLocked bool       `json:"locked_position"`
-	Locked         bool       `json:"locked_all"`
-	X              int        `json:"offset_x"`
-	Y              int        `json:"offset_y"`
-	Bounds         Bounds     `json:"pixel_bounds"`
-	Root           string     `json:"manifest_root_id,omitempty"`
-	Mask           *LayerMask `json:"mask,omitempty"`
+	ID             string           `json:"id"`
+	Kind           string           `json:"kind"`
+	Name           string           `json:"name"`
+	Parent         *string          `json:"parent_id"`
+	Order          int              `json:"order"`
+	Visible        bool             `json:"visible"`
+	Color          string           `json:"color_tag"`
+	Blend          string           `json:"blend_mode"`
+	Opacity        float64          `json:"opacity"`
+	Fill           float64          `json:"fill_opacity"`
+	PositionLocked bool             `json:"locked_position"`
+	Locked         bool             `json:"locked_all"`
+	X              int              `json:"offset_x"`
+	Y              int              `json:"offset_y"`
+	Bounds         Bounds           `json:"pixel_bounds"`
+	Root           string           `json:"manifest_root_id,omitempty"`
+	Source         *TransformSource `json:"transform_source,omitempty"`
+	Mask           *LayerMask       `json:"mask,omitempty"`
 }
 type DocumentState struct {
 	Version int           `json:"schema_version"`
@@ -81,6 +98,9 @@ func (l Layer) valid() bool {
 		return false
 	}
 	if l.Root != "" && (l.Kind != "pixel" || !rootID.MatchString(l.Root) || !validateBounds(l.Bounds)) {
+		return false
+	}
+	if l.Source != nil && (l.Root == "" || !l.Source.valid()) {
 		return false
 	}
 	m := l.Mask

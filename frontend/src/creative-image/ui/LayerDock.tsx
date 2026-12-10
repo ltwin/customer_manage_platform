@@ -315,14 +315,14 @@ export function LayerDock({
                   <input
                     type="number"
                     className="cc-image-input is-num"
-                    min={placing ? 0.01 : 5}
+                    min={0.005}
                     step="any"
                     max={2000}
-                    value={Number((transformDraft.scaleX * 100).toFixed(2))}
+                    value={Number((transformDraft.scaleX * 100).toFixed(3))}
                     onChange={(e) =>
                       onChangeTransform({
                         ...transformDraft,
-                        scaleX: Math.max(placing ? 0.0001 : 0.05, Math.min(20, (Number(e.target.value) || 100) / 100)),
+                        scaleX: Math.max(0.00005, Math.min(20, (Number(e.target.value) || 100) / 100)),
                       })
                     }
                   />
@@ -332,14 +332,14 @@ export function LayerDock({
                   <input
                     type="number"
                     className="cc-image-input is-num"
-                    min={placing ? 0.01 : 5}
+                    min={0.005}
                     step="any"
                     max={2000}
-                    value={Number((transformDraft.scaleY * 100).toFixed(2))}
+                    value={Number((transformDraft.scaleY * 100).toFixed(3))}
                     onChange={(e) =>
                       onChangeTransform({
                         ...transformDraft,
-                        scaleY: Math.max(placing ? 0.0001 : 0.05, Math.min(20, (Number(e.target.value) || 100) / 100)),
+                        scaleY: Math.max(0.00005, Math.min(20, (Number(e.target.value) || 100) / 100)),
                       })
                     }
                   />
@@ -640,6 +640,11 @@ export function LayerDock({
                     )}
                     <span className="cc-image-hint">
                       {blendModeLabel(layer.blend_mode)} · {Math.round(layer.opacity * 100)}%
+                      {layer.transform_source && (
+                        <span title="在自由变换中选择「原始大小」可恢复原始像素">
+                          {' · 原图 '}{layer.transform_source.pixel_bounds.width} × {layer.transform_source.pixel_bounds.height}
+                        </span>
+                      )}
                     </span>
                   </div>
 

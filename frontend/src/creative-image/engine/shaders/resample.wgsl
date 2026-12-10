@@ -11,10 +11,10 @@ struct ResampleParams {
   srcHeight: i32,
   layerMinX: i32,
   layerMinY: i32,
-  layerMaxX: i32,
-  layerMaxY: i32,
   pad0: i32,
   pad1: i32,
+  srcStep: i32,
+  destStep: i32,
   // Inverse affine: srcDoc = mat2(inv00, inv01, inv10, inv11) * dstDoc + vec2(inv02, inv12)
   inv00: f32,
   inv01: f32,
@@ -30,14 +30,8 @@ struct ResampleParams {
 @group(0) @binding(1) var outTex: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(2) var<uniform> r: ResampleParams;
 
-fn sampleSrc(docCoord: vec2i) -> vec4f {
-  if (
-    docCoord.x < r.layerMinX || docCoord.x >= r.layerMaxX ||
-    docCoord.y < r.layerMinY || docCoord.y >= r.layerMaxY
-  ) {
-    return vec4f(0.0);
-  }
-  let local = docCoord - vec2i(r.srcOriginX, r.srcOriginY);
+fn sampleSrc(grid: vec2i) -> vec4f {
+  let local = grid - vec2i(r.srcOriginX, r.srcOriginY);
   if (local.x < 0 || local.y < 0 || local.x >= r.srcWidth || local.y >= r.srcHeight) {
     return vec4f(0.0);
   }
@@ -50,13 +44,15 @@ fn main(@builtin(global_invocation_id) g: vec3u) {
   if (g.x >= dims.x || g.y >= dims.y) {
     return;
   }
-  let dstCenter = vec2f(f32(r.destOriginX + i32(g.x)) + 0.5, f32(r.destOriginY + i32(g.y)) + 0.5);
+  let dstCenter = vec2f(vec2i(r.destOriginX, r.destOriginY)) + (vec2f(g.xy) + 0.5) * f32(r.destStep);
   let srcCenter = vec2f(
     r.inv00 * dstCenter.x + r.inv01 * dstCenter.y + r.inv02,
     r.inv10 * dstCenter.x + r.inv11 * dstCenter.y + r.inv12
   );
-  // Shift by -0.5 to convert from pixel center coordinates to texel index space.
-  let pt = srcCenter - vec2f(0.5);
+  // Compute weights in the same grid for every patch. Subtract the
+  // patch origin only after flooring, in integer space.
+  let origin = vec2f(vec2i(r.layerMinX, r.layerMinY));
+  let pt = (srcCenter - origin) / f32(r.srcStep) - vec2f(0.5);
   let q = vec2i(floor(pt));
   let w = fract(pt);
 

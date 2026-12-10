@@ -16370,6 +16370,30 @@ components:
           enum:
           - white
           - black
+    CreativeImageTransformSource:
+      type: object
+      additionalProperties: false
+      required: [manifest_root_id, pixel_bounds, scale_x, scale_y, rotation_rad]
+      properties:
+        manifest_root_id:
+          type: string
+        pixel_bounds:
+          $ref: '#/components/schemas/CreativeImageBounds'
+        scale_x:
+          type: number
+          format: double
+          minimum: 0.00005
+          maximum: 20
+        scale_y:
+          type: number
+          format: double
+          minimum: 0.00005
+          maximum: 20
+        rotation_rad:
+          type: number
+          format: double
+          minimum: -6.283185307179586
+          maximum: 6.283185307179586
     CreativeImageLayer:
       type: object
       additionalProperties: false
@@ -16434,6 +16458,8 @@ components:
           $ref: '#/components/schemas/CreativeImageBounds'
         manifest_root_id:
           type: string
+        transform_source:
+          $ref: '#/components/schemas/CreativeImageTransformSource'
         mask:
           $ref: '#/components/schemas/CreativeImageMask'
     CreativeImageState:

@@ -81,7 +81,6 @@ import {
 } from './engine/export.ts'
 import {
   intersectRect,
-  transformedBoundingRect,
   unionRect,
   type AffineTransform,
   type IntRect,
@@ -101,7 +100,7 @@ import {
 } from './state/apply.ts'
 import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps,
-  placementRect, placementTransform, type Placement,
+  layerTransform, originalSize, placementRect, placementTransform, planTransform, transformSource, type Placement,
 } from './state/placement.ts'
 import { withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
 import {
@@ -189,18 +188,9 @@ const ZOOM_PRESET_OPTIONS: readonly SelectOption<string>[] = [
 const clampZoom = (z: number) => Math.max(0.001, Math.min(16, z))
 const EMPTY_MANIFESTS: ReadonlyMap<string, ImageManifest> = new Map()
 
-function defaultTransformForLayer(layer: ImageLayer): AffineTransform {
-  const cx = layer.offset_x + layer.pixel_bounds.x + layer.pixel_bounds.width / 2
-  const cy = layer.offset_y + layer.pixel_bounds.y + layer.pixel_bounds.height / 2
-  return {
-    tx: 0,
-    ty: 0,
-    scaleX: 1,
-    scaleY: 1,
-    rotationRad: 0,
-    pivotX: cx,
-    pivotY: cy,
-  }
+function transformWorld(layer: ImageLayer): IntRect {
+  const b = layer.transform_source?.pixel_bounds ?? layer.pixel_bounds
+  return { ...b, x: layer.offset_x + b.x, y: layer.offset_y + b.y }
 }
 
 function toCompositorScene(
@@ -1076,14 +1066,26 @@ export default function ImageEditor({
         sessionSnap?.revisionEpoch ?? 1,
         movePreview,
       )
+      const selected = activeState.layers.find((l) => l.id === selectedID)
+      let preview = null
+      if (!placement && tool === 'transform' && selected?.manifest_root_id && transformDraft) {
+        const start = layerTransform(selected)
+        if (transformDraft.tx || transformDraft.ty || transformDraft.pivotX !== start.pivotX ||
+            transformDraft.pivotY !== start.pivotY || transformDraft.scaleX !== start.scaleX ||
+            transformDraft.scaleY !== start.scaleY || transformDraft.rotationRad !== start.rotationRad) {
+          const layer = scene.layers.find((l) => l.id === selected.id)!
+          const source = selected.transform_source
+          if (source) {
+            layer.manifest_root_id = source.manifest_root_id
+            layer.pixel_bounds = source.pixel_bounds
+          }
+          preview = { layerID: selected.id, transform: planTransform(transformWorld(selected), transformDraft).transform }
+        }
+      }
       compositor.setCamera(camera)
       compositor.setScene(scene)
       compositor.setActiveLayer(selectedID)
-      compositor.setTransformPreview(
-        !placement && tool === 'transform' && selectedID && transformDraft
-          ? { layerID: selectedID, transform: transformDraft }
-          : null,
-      )
+      compositor.setTransformPreview(preview)
       compositor.scheduleRender()
     } else if (webgl2Ref.current) {
       webgl2Ref.current.render({
@@ -1337,6 +1339,8 @@ export default function ImageEditor({
     [activeLayers, selectedID],
   )
 
+  const transformSize = placement ?? activeLayer?.transform_source?.pixel_bounds ?? activeLayer?.pixel_bounds
+
   const handleUpdateLayer = useCallback(
     (id: string, patch: Partial<ImageLayer>) => {
       const session = sessionRef.current
@@ -1495,30 +1499,31 @@ export default function ImageEditor({
     placingRef.current = true
     setActionError(null)
     setBusyAction('正在处理图片…')
+    const staged: string[] = []
     try {
       currentState()
-      let rect = placementRect(draft, transform)
-      checkImageSize(rect)
-      const rotate = { ...transform, pivotX: rect.x + rect.width / 2, pivotY: rect.y + rect.height / 2,
-        tx: 0, ty: 0, scaleX: 1, scaleY: 1 }
-      if (transform.rotationRad) checkImageSize(transformedBoundingRect(rect, rotate))
-      const resize = rect.width !== draft.width || rect.height !== draft.height
-      const manifestID = await withImageTiles(draft.blob, gpuRef.current?.device ?? null,
-        resize ? rect : undefined, async (size, batches) => {
-          if (size.width !== rect.width || size.height !== rect.height) {
+      const bounds = { x: 0, y: 0, width: draft.width, height: draft.height }
+      const plan = planTransform(bounds, transform)
+      checkImageSize(plan.output)
+      const tiles = await withImageTiles(draft.blob, gpuRef.current?.device ?? null, undefined,
+        async (size, batches) => {
+          if (size.width !== draft.width || size.height !== draft.height) {
             throw new Error('图片解码尺寸与预览不一致，请重新置入')
           }
-          currentState()
-          const tiles = await collectLocalTiles(batches)
-          currentState()
-          if (!transform.rotationRad) return session.stagePixels({ x: 0, y: 0, ...size }, tiles, 512,
-            resize ? undefined : { blob: draft.blob, revision: draft.revision })
-          const rotated = await compositor.rotatePlacement(rect, tiles, transform.rotationRad)
-          rect = { ...rotated.bounds, x: rect.x + rotated.bounds.x, y: rect.y + rotated.bounds.y }
-          currentState()
-          return session.stagePixels({ x: 0, y: 0, width: rect.width, height: rect.height }, rotated.tiles)
+          return collectLocalTiles(batches)
         })
-      const ops = placementOps(currentState(), draft, rect, manifestID)
+      currentState()
+      const original = await session.stagePixels(bounds, tiles, 512, { blob: draft.blob, revision: draft.revision })
+      staged.push(original)
+      let root = original
+      if (!plan.identity) {
+        const result = await compositor.transformPlacement(bounds, tiles, plan.transform, plan.output)
+        currentState()
+        root = await session.stagePixels({ ...result.bounds, x: 0, y: 0 }, result.tiles, result.tileEdge)
+        staged.push(root)
+      }
+      const ops = placementOps(currentState(), draft, plan.output, root,
+        plan.identity ? undefined : transformSource(original, bounds, transform))
       await session.commitOps({ label: `置入图片（${draft.title}）`, ops })
       if (sessionRef.current !== session) return
       setPlacement(null)
@@ -1527,6 +1532,7 @@ export default function ImageEditor({
       setSelectedIDs([draft.id])
       setTool('move')
     } catch (err) {
+      session.discardStagedRoots(staged)
       if (sessionRef.current === session) {
         setActionError(err instanceof Error ? err.message : '置入失败，请重试')
       }
@@ -1786,7 +1792,7 @@ export default function ImageEditor({
     }
     setCropDraft(null)
     setTool('transform')
-    setTransformDraft(defaultTransformForLayer(activeLayer))
+    setTransformDraft(layerTransform(activeLayer))
   }, [isReadOnly, activeLayer])
 
   const commitTransform = useCallback(async () => {
@@ -1803,46 +1809,67 @@ export default function ImageEditor({
       setTool('move')
       return
     }
-    const manifest = activeManifests.get(activeLayer.manifest_root_id)
-    if (!manifest) return
+    const source = activeLayer.transform_source
+    const original = source?.manifest_root_id ?? activeLayer.manifest_root_id
+    const manifest = activeManifests.get(original)
+    if (!manifest) {
+      setActionError('原始像素清单未就绪，请重新打开文档')
+      return
+    }
 
-    setBusyAction('正在按文档绝对像素中心重采样自由变换…')
+    const staged: string[] = []
+    setBusyAction('正在从原始像素生成变换结果…')
     try {
-      // Freeze original command idempotency key, client_created_at, and expected pixel unit revision BEFORE async GPU/OPFS work.
+      const id = activeLayer.id
       const commandID = crypto.randomUUID()
       const clientCreatedAt = new Date().toISOString()
       const baseAtStart = session.snapshot().base
-      const pixelUnitKey = `layer:${activeLayer.id}:pixels`
+      const pixelUnitKey = `layer:${id}:pixels`
       const frozenRevision = baseAtStart?.unit_revs[pixelUnitKey]
-      const compLayer: CompositorLayer = {
-        id: activeLayer.id,
-        kind: activeLayer.kind,
-        parent_id: activeLayer.parent_id,
-        order: activeLayer.order,
-        visible: activeLayer.visible,
-        blend_mode: activeLayer.blend_mode,
-        opacity: activeLayer.opacity,
-        fill_opacity: activeLayer.fill_opacity,
-        offset_x: activeLayer.offset_x,
-        offset_y: activeLayer.offset_y,
-        pixel_bounds: activeLayer.pixel_bounds,
-        manifest_root_id: activeLayer.manifest_root_id,
+      const plan = planTransform(transformWorld(activeLayer), transformDraft)
+      checkImageSize(plan.output)
+      const ops: ImageOperation[] = []
+      const start = layerTransform(activeLayer)
+      const sameShape = start.scaleX === transformDraft.scaleX && start.scaleY === transformDraft.scaleY &&
+        start.rotationRad === plan.transform.rotationRad
+      if (sameShape || plan.identity) {
+        // Original size and pure translations need no rendering or upload.
+        const bounds = sameShape ? activeLayer.pixel_bounds : manifest.bounds
+        const offset_x = sameShape
+          ? activeLayer.offset_x + Math.floor(transformDraft.pivotX) - Math.floor(start.pivotX) + Math.round(transformDraft.tx)
+          : plan.output.x - bounds.x
+        const offset_y = sameShape
+          ? activeLayer.offset_y + Math.floor(transformDraft.pivotY) - Math.floor(start.pivotY) + Math.round(transformDraft.ty)
+          : plan.output.y - bounds.y
+        if (activeLayer.offset_x !== offset_x || activeLayer.offset_y !== offset_y) {
+          ops.push({ op: 'update_layers', layers: [{ id, offset_x, offset_y }] })
+        }
+        if (!sameShape && source) {
+          ops.push({ op: 'set_layer_pixels', id, manifest_root_id: original, pixel_bounds: bounds })
+        }
+      } else {
+        const result = await compositor.commitFreeTransform(activeLayer, manifest, plan.transform, plan.output)
+        if (sessionRef.current !== session) return
+        const root = await session.stagePixels(result.bounds, result.tiles, result.tileEdge)
+        staged.push(root)
+        ops.push({ op: 'set_layer_pixels', id, manifest_root_id: root, pixel_bounds: result.bounds,
+          transform_source: transformSource(original, manifest.bounds, transformDraft) })
       }
-      const res = await compositor.commitFreeTransform(compLayer, manifest, transformDraft)
-      const root = await session.stagePixels(res.bounds, res.tiles, res.tileEdge)
+      if (ops.length) {
+        const current = session.snapshot().base
+        const needsFrozen = frozenRevision && current?.unit_revs[pixelUnitKey] !== frozenRevision &&
+          !session.ownRevisions.has(Number(current?.unit_revs[pixelUnitKey]))
+        if (needsFrozen && (ops.length !== 1 || ops[0]?.op !== 'set_layer_pixels')) throw new Error('图层已变化，请取消后重新变换')
+        await session.commitOps({
+          label: '自由变换', ops, operationID: commandID, clientCreatedAt, localEdit: true,
+          explicitExpected: needsFrozen ? { [pixelUnitKey]: frozenRevision } : undefined,
+        })
+      }
       compositor.setTransformPreview(null)
       setTransformDraft(null)
       setTool('move')
-      await session.commitOps({
-        label: '自由变换',
-        ops: [{ op: 'set_layer_pixels', id: activeLayer.id, manifest_root_id: root, pixel_bounds: res.bounds }],
-        operationID: commandID, clientCreatedAt,
-        // An earlier edit can finish while the GPU is resampling. Only
-        // advance past our own receipt, never a concurrent tab's pixels.
-        explicitExpected: frozenRevision && !session.ownRevisions.has(Number(session.snapshot().base?.unit_revs[pixelUnitKey]))
-          ? { [pixelUnitKey]: frozenRevision } : undefined,
-      })
     } catch (err) {
+      session.discardStagedRoots(staged)
       setActionError(err instanceof Error ? err.message : '自由变换提交失败')
     } finally {
       setBusyAction(null)
@@ -2506,17 +2533,14 @@ export default function ImageEditor({
       const start = drag.startTransform
       const signX = drag.handle?.includes('w') ? -1 : 1
       const signY = drag.handle?.includes('n') ? -1 : 1
-      const delta = placement
-        ? 2 * ((dxDoc * Math.cos(start.rotationRad) + dyDoc * Math.sin(start.rotationRad)) * placement.width * signX +
-          (dyDoc * Math.cos(start.rotationRad) - dxDoc * Math.sin(start.rotationRad)) * placement.height * signY) /
-          (placement.width ** 2 + placement.height ** 2)
-        : (dxDoc + dyDoc) / 400
-      const nextScale = Math.max(placement ? 0.0001 : 0.05, Math.min(20, start.scaleX + delta))
-      setTransformDraft({
-        ...drag.startTransform,
-        scaleX: nextScale,
-        scaleY: nextScale,
-      })
+      if (!transformSize?.width || !transformSize.height) return
+      const w = transformSize.width * start.scaleX
+      const h = transformSize.height * start.scaleY
+      const delta = 2 * ((dxDoc * Math.cos(start.rotationRad) + dyDoc * Math.sin(start.rotationRad)) * w * signX +
+        (dyDoc * Math.cos(start.rotationRad) - dxDoc * Math.sin(start.rotationRad)) * h * signY) / (w * w + h * h)
+      const factor = Math.max(0.00005 / Math.min(start.scaleX, start.scaleY),
+        Math.min(20 / Math.max(start.scaleX, start.scaleY), 1 + delta))
+      setTransformDraft({ ...start, scaleX: start.scaleX * factor, scaleY: start.scaleY * factor })
     } else if (drag.kind === 'transform-rotate' && drag.startTransform) {
       setTransformDraft({
         ...drag.startTransform,
@@ -4174,28 +4198,11 @@ export default function ImageEditor({
   const canvasScreenH = activeCanvas.height * camera.zoom
 
   const transformBox = useMemo(() => {
-    if (tool !== 'transform' || !transformDraft) return null
-    if (placement) {
-      const rect = placementRect(placement, transformDraft)
-      const tl = docToScreen(rect.x, rect.y)
-      return { left: tl.x, top: tl.y, width: rect.width * camera.zoom, height: rect.height * camera.zoom }
-    }
-    if (!activeLayer) return null
-    const srcWorld: IntRect = {
-      x: activeLayer.offset_x + activeLayer.pixel_bounds.x,
-      y: activeLayer.offset_y + activeLayer.pixel_bounds.y,
-      width: Math.max(1, activeLayer.pixel_bounds.width),
-      height: Math.max(1, activeLayer.pixel_bounds.height),
-    }
-    const r = transformedBoundingRect(srcWorld, transformDraft)
-    const tl = docToScreen(r.x, r.y)
-    return {
-      left: tl.x,
-      top: tl.y,
-      width: r.width * camera.zoom,
-      height: r.height * camera.zoom,
-    }
-  }, [tool, transformDraft, placement, activeLayer, docToScreen, camera.zoom])
+    if (tool !== 'transform' || !transformDraft || !transformSize) return null
+    const rect = placementRect(transformSize, transformDraft)
+    const tl = docToScreen(rect.x, rect.y)
+    return { left: tl.x, top: tl.y, width: rect.width * camera.zoom, height: rect.height * camera.zoom }
+  }, [tool, transformDraft, transformSize, docToScreen, camera.zoom])
 
   const cropBox = useMemo(() => {
     if (tool !== 'crop' || !cropDraft) return null
@@ -4536,12 +4543,12 @@ export default function ImageEditor({
                 type="number"
                 className="cc-image-input is-num"
                 aria-label="缩放百分比"
-                min={placement ? 0.01 : 5}
+                min={0.005}
                 step="any"
                 max={2000}
-                value={Number((transformDraft.scaleX * 100).toFixed(2))}
+                value={Number((transformDraft.scaleX * 100).toFixed(3))}
                 onChange={(e) => {
-                  const s = Math.max(placement ? 0.0001 : 0.05, Math.min(20, (Number(e.target.value) || 100) / 100))
+                  const s = Math.max(0.00005, Math.min(20, (Number(e.target.value) || 100) / 100))
                   setTransformDraft({ ...transformDraft, scaleX: s, scaleY: s })
                 }}
               />
@@ -4561,11 +4568,17 @@ export default function ImageEditor({
                 }
               />
             </span>
-            {placement && (
-              <button type="button" className="btn is-compact"
-                onClick={() => setTransformDraft(placementTransform(placement, activeCanvas))}>
-                适应画布
-              </button>
+            {transformSize && transformSize.width > 0 && (
+              <>
+                <button type="button" className="btn is-compact"
+                  onClick={() => setTransformDraft(placementTransform(transformSize, activeCanvas))}>
+                  适应画布
+                </button>
+                <button type="button" className="btn is-compact"
+                  onClick={() => setTransformDraft(originalSize(transformDraft))}>
+                  原始大小
+                </button>
+              </>
             )}
             <span className="cc-image-opt-grow" />
             <button type="button" className="btn is-compact" onClick={cancelTransform}>
@@ -4851,7 +4864,7 @@ export default function ImageEditor({
                   <div
                     className="cc-image-transform-box"
                     style={{
-                      transform: placement ? `rotate(${transformDraft.rotationRad}rad)` : undefined,
+                      transform: `rotate(${transformDraft.rotationRad}rad)`,
                       left: transformBox.left,
                       top: transformBox.top,
                       width: transformBox.width,
@@ -5116,6 +5129,7 @@ export default function ImageEditor({
               writeImageLayout(window.localStorage, { dockWidth: dockWidthWant, propsRatio: r })
             }}
             onSelectLayer={(id, multi) => {
+              if (transformDraft) return
               setSelectedID(id)
               setSelectedIDs((prev) => {
                 if (!multi) return [id]

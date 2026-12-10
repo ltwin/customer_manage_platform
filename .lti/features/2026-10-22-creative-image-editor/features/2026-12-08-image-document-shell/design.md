@@ -2,7 +2,7 @@
 
 ## 继承的设计
 
-本设计承接已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v3`**（增加可选原图导入），`policy: serial`），前置串行子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已闭环合入 `origin/develop`。
+本设计承接已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v5`**（增加可逆图层变换），`policy: serial`），前置串行子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已闭环合入 `origin/develop`。
 
 - **继承的父 Epic 文档**：`proposal.md`、`roadmap.md`、`design.md`、`contracts.md`（全部 8 项 `I1` 共享契约已通过 `lti epic bind --deliver` 绑定，不在此复制正文）；
 - **继承的探索、原型与红队证据**：
@@ -95,7 +95,7 @@
 | `canvas` | `canvas.{width,height,ppi,color_space}` | 画布尺寸与裁切独立并发 |
 | `layers` | 集合单元：图层存在性、`parent_id`、`order` | 新增/删除/重排/分组按集合单元串行保护 |
 | `layer:<id>` | 图层属性（`name`、`visible`、`color_tag`、`blend_mode`、`opacity`、`fill_opacity`、`locked_*`、`offset_x`、`offset_y`、蒙版元数据） | 移动偏移与混合模式改动轻量提交，不与像素面互撞 |
-| `layer:<id>:pixels` | `pixel_bounds` + `manifest_root_id`（仅 `kind="pixel"`） | 像素编辑/自由变换/破坏性裁切单独锁定，撤销仅切换不可变根 |
+| `layer:<id>:pixels` | `pixel_bounds` + `manifest_root_id` + 可选 `transform_source`（仅 `kind="pixel"`） | 像素编辑/自由变换/破坏性裁切单独锁定，撤销仅切换不可变根 |
 | `layer:<id>:mask` | `mask.manifest_root_id`（仅 `mask != nil`） | 蒙版像素面独立于图层像素面，支持 40,960 槽位级并发与恢复 |
 
 ---
@@ -288,7 +288,7 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 
 ## 接口与数据契约
 
-- **契约状态**：扩展交付父 Epic v3 全部 8 项已批准契约（无破坏性变更），归档时合入 `.lti/contracts/`：`architecture: 图像文档模块`、`data: 图像文档`、`data: 像素分块`、`api: 图像文档命令`、`api: 上传像素分块`、`api: 导出图像文档`、`patterns: 图像编辑器分块着色`、`data: 导出图来源`。
+- **契约状态**：扩展交付父 Epic v5 全部 8 项已批准契约（无破坏性变更），归档时合入 `.lti/contracts/`：`architecture: 图像文档模块`、`data: 图像文档`、`data: 像素分块`、`api: 图像文档命令`、`api: 上传像素分块`、`api: 导出图像文档`、`patterns: 图像编辑器分块着色`、`data: 导出图来源`。
 - **OpenAPI 新增端点清单**（`api/openapi.yaml`，tag `creative-foundation`，`make generate` 更新 `api.gen.go` / `tool_schemas.gen.go` / `schema.d.ts`，`httpapi` 手写注册）：
   - `POST /creative/image-tiles/lookup`
   - `POST /creative/documents/{id}/image-import`（可选，依赖查缺能力声明，继承 v3 上传像素分块契约）
@@ -409,3 +409,9 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 | 1 | Photoshop 2026 27 种混合模式最终逐像素误差容限（父 Epic 未决 `#4` 残余项） | `I1` 混合模式渲染与 PS 2026 参考图集误差判定 | `I1` 先按 `I0` 已归档 W3C / clean-room 公式与 27 模式矩阵自校并保证视口与导出逐像素零差；待 Owner 回传 PS 2026 哨兵出图后锁定精确容限并回归 | `I1` 终验或 `I3` 渲染验收前（不阻塞 `I1` 开工） |
 | 2 | 活跃 Epic `canvas-collaboration-versioning` C2 若在 `I1` 实施期间合入 `develop` | 迁移号顺延、`WritebackImageExportInTx` / `PlaceImageExportInTx` 写入者署名参数 | `STAGE1_SHA` 与 Gate #2 合入前复核 `origin/develop` 最新迁移号及 `creativecanvas` 签名，按需顺延或传递署名 | `I1` Gate #2 合并前 |
 | 3 | **【后续优化债务 · Owner 2026-12-08 拍板登记】** 普通画布上传与旧页面场景导出在库中共用三键全缺的 `{"kind":"staged"}` 无作用域记录 | 暂存候选的普通上传 vs 旧场景来源可区分度（不削弱具名场景/图像导出/图像预览的严格隔离） | 本次 `I1` 按方案 A 保留 `.lti/contracts/api.md:1130` 向后兼容；后续择机立项为普通画布上传补显式持久化用途标记，并规划历史无标记旧场景兼容路径的下线窗口 | 后续独立优化专项（不阻塞 `I1`–`I5`） |
+
+## 第 6 批 · 可逆位图变换
+
+- 在 `api/openapi.yaml`、两端生成物与 `backend/internal/creativeimagedoc/{model,ops,type,exports}.go` 落实 v5 可选来源，同账号检查清单与范围，属性恢复保持像素关联。使用现有 A2 持有表。显示根、原始根均纳入校验，失败整修订回滚。
+- 编辑器 `frontend/src/creative-image/ImageEditor.tsx`、`engine/compositor.ts`、`engine/geometry.ts`、`engine/shaders/resample.wgsl` 、`ui/LayerDock.tsx` 和 `state/{placement,apply,session,localPixels,undo}.ts` 负责绝对变换、限制采样区域、置入与编辑共用源图、两根草稿解析、撤销及冲突保留。旧像素层以首次变换前的像素为原始大小。原始大小清除旋转并保持中心，适应画布清除旋转后居中且小图不放大。确认前只预览，取消无写入。
+- 用 `backend/internal/creativeimagedoc/model_test.go`、`backend/internal/platform/httpapi/creative_image_docs_test.go`、`frontend/scripts/creative-image-placement.test.ts`、`frontend/scripts/creative-image-session.test.ts` 和 `frontend/scripts/creative-image.e2e.mjs` 检查新旧文档、根校验、跨修订恢复、源像素复用、上传中连续编辑与真实浏览器重开。

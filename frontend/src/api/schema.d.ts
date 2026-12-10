@@ -8017,6 +8017,16 @@ export interface components {
             /** @enum {string} */
             default_fill: "white" | "black";
         };
+        CreativeImageTransformSource: {
+            manifest_root_id: string;
+            pixel_bounds: components["schemas"]["CreativeImageBounds"];
+            /** Format: double */
+            scale_x: number;
+            /** Format: double */
+            scale_y: number;
+            /** Format: double */
+            rotation_rad: number;
+        };
         CreativeImageLayer: {
             id: string;
             /** @enum {string} */
@@ -8036,6 +8046,7 @@ export interface components {
             offset_y: number;
             pixel_bounds: components["schemas"]["CreativeImageBounds"];
             manifest_root_id?: string;
+            transform_source?: components["schemas"]["CreativeImageTransformSource"];
             mask?: components["schemas"]["CreativeImageMask"];
         };
         CreativeImageState: {

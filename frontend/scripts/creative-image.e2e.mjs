@@ -827,6 +827,7 @@ async function runSuite() {
           if (target) {
             target.manifest_root_id = op.manifest_root_id || undefined
             target.pixel_bounds = op.pixel_bounds
+            target.transform_source = op.transform_source
           }
           changed.push(`layer:${op.id}:pixels`)
         } else if (op.op === 'merge_layers') {
@@ -1348,6 +1349,81 @@ async function runSuite() {
         await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
         await saved(2)
         assert.equal(await hd(), before, 'reopened server tiles must render identically')
+        if (process.env.I1_TRANSFORM_SOURCE === '1') {
+          const readLayer = async () => {
+            const res = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
+              headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
+            })
+            assert.equal(res.status(), 200)
+            return (await res.json()).image.layers[0]
+          }
+          const bar = editor.locator('.cc-image-optionsbar')
+          const enter = async () => {
+            await editor.getByRole('button', { name: '自由变换', exact: true }).click()
+            await box.waitFor()
+          }
+          const confirm = async (rev) => {
+            await bar.getByText('确认变换').click()
+            await saved(rev)
+            await box.waitFor({ state: 'detached' })
+          }
+          const reopen = async (rev) => {
+            await page.reload({ waitUntil: 'domcontentloaded' })
+            await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+            await saved(rev)
+          }
+          const initial = await readLayer()
+          await enter()
+          await bar.getByLabel('缩放百分比').fill('4')
+          await bar.getByLabel('旋转角度').fill('17')
+          await confirm(3)
+          const small = await readLayer()
+          assert.equal(small.transform_source.manifest_root_id, initial.manifest_root_id)
+          assert.equal(small.transform_source.scale_x, 0.04)
+          assert.notEqual(small.manifest_root_id, initial.manifest_root_id)
+          assert.ok(small.pixel_bounds.width < 512)
+          const shrunk = await hd()
+          assert.notEqual(shrunk, before)
+          await reopen(3)
+          assert.equal(await hd(), shrunk)
+          await enter()
+          assert.equal(await bar.getByLabel('缩放百分比').inputValue(), '4')
+          assert.equal(await bar.getByLabel('旋转角度').inputValue(), '17')
+          await bar.getByLabel('缩放百分比').fill('13')
+          await bar.getByLabel('旋转角度').fill('-12')
+          await confirm(4)
+          assert.equal((await readLayer()).transform_source.manifest_root_id, initial.manifest_root_id)
+          await enter()
+          await bar.getByLabel('缩放百分比').fill('4')
+          await bar.getByLabel('旋转角度').fill('17')
+          await confirm(5)
+          const repeated = await readLayer()
+          assert.deepEqual(repeated.pixel_bounds, small.pixel_bounds)
+          assert.equal(repeated.manifest_root_id, small.manifest_root_id, 'same transform must reproduce the same pixels')
+          const uploads = tileUploads
+          await enter()
+          await bar.getByText('原始大小').click()
+          await shot(page, 'transform-original.png')
+          await confirm(6)
+          const restored = await readLayer()
+          assert.deepEqual(restored, initial)
+          await shot(page, 'transform-restored.png')
+          assert.equal(restored.transform_source, undefined)
+          assert.equal(await hd(), before)
+          await editor.getByRole('button', { name: '撤销本人操作' }).click()
+          await saved(7)
+          assert.deepEqual((await readLayer()).transform_source, small.transform_source)
+          await editor.getByRole('button', { name: '重做', exact: true }).click()
+          await saved(8)
+          await reopen(8)
+          assert.equal(await hd(), before)
+          assert.equal(tileUploads, uploads)
+          assert.equal(sourcePosts.length, originals)
+          assert.deepEqual(pageErrors, [])
+          assert.deepEqual(consoleErrors, [])
+          console.log('PASS reversible source', { before, shrunk, small: small.pixel_bounds, tileUploads, tileBytes })
+          return
+        }
         await page.locator('.cc-image-optionsbar').getByText('置入图片').click()
         await page.locator('.cc-image-dropzone input').setInputFiles(process.env.I1_IMPORT_PHOTO)
         await box.waitFor()
@@ -1552,12 +1628,17 @@ async function runSuite() {
     assert.equal(docState.layers.length, 2)
     assert.deepEqual(docState.layers[1].pixel_bounds, { x: 0, y: 0, width: 1600, height: 800 })
     assert.equal(docState.layers[1].offset_y, 200)
+    const source = docState.layers[1].transform_source
+    assert.equal(source.scale_x, 0.5)
+    assert.equal(source.scale_y, 0.5)
+    assert.deepEqual(manifestStore.get(source.manifest_root_id).bounds, { x: 0, y: 0, width: 3200, height: 1600 })
     await page.getByRole('button', { name: '撤销本人操作' }).click()
     await saved(4)
     assert.equal(docState.layers.length, 1)
     await editor.getByRole('button', { name: '重做', exact: true }).click()
     await saved(5)
     assert.equal(docState.layers.length, 2)
+    assert.deepEqual(docState.layers[1].transform_source, source)
     await drop(180, 240)
     await box.waitFor()
     await page.getByLabel('旋转角度', { exact: true }).first().fill('30')
@@ -1565,10 +1646,40 @@ async function runSuite() {
     await saved(6)
     assert.equal(docState.layers.length, 3)
     assert.ok(docState.layers[2].pixel_bounds.width > 180)
+    const prior = tileSeq
+    await editor.getByRole('button', { name: '自由变换', exact: true }).click()
+    await editor.getByRole('button', { name: '原始大小' }).click()
+    await page.locator('.cc-image-optionsbar').getByText('确认变换').click()
+    await saved(7)
+    assert.equal(tileSeq, prior)
+    assert.equal(docState.layers[2].transform_source, undefined)
+    assert.equal(docState.layers[2].pixel_bounds.width, 180)
+    assert.equal(docState.layers[2].pixel_bounds.height, 240)
+    // The old 4096px source clamp lost the right half of a reduction.
+    await drop(8192, 320)
+    await box.waitFor()
+    await page.locator('.cc-image-optionsbar').getByLabel('缩放百分比').fill('5')
+    await page.keyboard.press('Enter')
+    await saved(8)
+    const narrow = docState.layers[3]
+    assert.equal(narrow.transform_source.pixel_bounds.width, 8192)
+    assert.deepEqual(narrow.pixel_bounds, { x: 0, y: 0, width: 410, height: 16 })
+    const reduced = manifestStore.get(narrow.manifest_root_id)
+    assert.equal(reduced.tiles.length, 1)
+    const rgba = inflateSync(dynamicTileBytes.get(reduced.tiles[0].tile_id).subarray(LTI1_HEADER_SIZE))
+    assert.equal(rgba.length, 410 * 16 * 4)
+    for (let i = 3; i < rgba.length; i += 4) assert.equal(rgba[i], 255, 'missing output pixel at ' + (i >> 2))
+    assert.ok(rgba.at(-4) > 200, 'expected the warm right edge of the gradient')
+    const cross = await page.evaluate(() => window.__imageEditorDebug.verifyCrossTileTransform())
+    assert.equal(cross.maxAbsDiff, 0)
+    const edge256 = await page.evaluate(() => window.__imageEditorDebug.verifyR26TileEdge256Transform())
+    assert.equal(edge256.tileEdge, 256)
+    assert.equal(edge256.uploadedTileEdge, 256)
+    assert.ok(edge256.maxTileEdge <= 256)
     assert.deepEqual([docState.canvas.width, docState.canvas.height], [1600, 1200])
     assert.deepEqual(pageErrors, [])
     assert.deepEqual(consoleErrors, [])
-    console.log('PASS import: first canvas, fit, external drop, cancel, dialog, confirm, undo/redo, rotation', { docRevision, tileSeq })
+    console.log('PASS import: first canvas, fit, external drop, cancel, dialog, confirm, undo/redo, rotation, source restore, wide reduction', { docRevision, tileSeq, cross, edge256 })
     return
   }
 

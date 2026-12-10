@@ -16,9 +16,9 @@ decisionsPending: false
 
 ## Why
 
-本 Change 是已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v3`**（增加可选原图导入），`policy: serial`，`state: active`）的 **Stage 2 串行子项（`I1`）**，前置 Stage 1 技术穿刺子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已终验结案并合入 `origin/develop`。
+本 Change 是已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v5`**（增加可逆图层变换），`policy: serial`，`state: active`）的 **Stage 2 串行子项（`I1`）**，前置 Stage 1 技术穿刺子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已终验结案并合入 `origin/develop`。
 
-按照父 Epic v3 `roadmap.md` 与 `design.md`，`I1` 负责落地整个分层图像编辑器的**最小完整垂直闭环与桌面级非阻塞渲染底座**，把 `I0` 已实测定案的核心架构转为可投入日常后期与后续 `I2`–`I5` 平滑叠加的生产代码：
+按照父 Epic v5 `roadmap.md` 与 `design.md`，`I1` 负责落地整个分层图像编辑器的**最小完整垂直闭环与桌面级非阻塞渲染底座**，把 `I0` 已实测定案的核心架构转为可投入日常后期与后续 `I2`–`I5` 平滑叠加的生产代码：
 
 1. **8K 级持久化与 GC 安全闭环**：落地 A2 专用不可变分块清单表（默认 `512` 边长并协议支持 `256` 边长、直通 `deflate`、账号内去重）与每版持有边，守住 `creativedocument` 的 `512 KiB` 快照与 `4096` 单元上限；先经 PG17 集成回放验证带蒙版 40,960 槽位级恢复与两份共享分块文档逐一 `purge` 单次释放额度，再放行物理对象删除。
 2. **桌面级非阻塞原生 WebGPU 合成内核与动态硬件预算**：根治 `I0` 穿刺中同步 `await fetch` / 每帧 `onSubmittedWorkDone` 与写死 `192 MiB` 导致的平移掉帧，以常驻视口合成金字塔 + 粗级 mip 零阻塞首绘 + `belowCache` + 跨 mip 精准失效 + 多 Worker 池（`1–8`）后台贴换 + 三档硬件自适应显存/并发预算及手动性能档位，兑现 60MP/67MP 平移缩放稳态 `≥ 60 FPS (p95 ≤ 16.7 ms)`。
@@ -28,7 +28,9 @@ decisionsPending: false
 
 第 5 批在原有分块协议上增补可选的原图传输。首图本地编辑不等待上传，云端复用同账号可读的冻结修订。仅当服务端切块与浏览器像素完全一致才采用。未命中时自动补传，原有命令、历史和计费单位不变。
 
-### 交付的父 Epic v3 目标契约（通过 `lti epic bind --deliver` 绑定，正文见父 Epic `contracts.md`，不在此复制）
+第 6 批为缩放与旋转保留可恢复的原始像素。置入、重新变换均可选适应画布与原始大小。增加源图持有和传输开销，验证跨修订、离线草稿和破坏性编辑边界。
+
+### 交付的父 Epic v5 目标契约（通过 `lti epic bind --deliver` 绑定，正文见父 Epic `contracts.md`，不在此复制）
 
 - `architecture: 图像文档模块`
 - `data: 图像文档`
@@ -115,7 +117,7 @@ decisionsPending: false
   - 数据库迁移与测试：`backend/internal/platform/store/migrations/0090_creative_image_document.{up,down}.sql` 及回滚链测试更新。
 - **契约与生成物**：
   - `api/openapi.yaml` 及 `make generate` 生成物（`backend/internal/platform/httpapi/api.gen.go`、`backend/internal/creativecanvas/tool_schemas.gen.go`、`frontend/src/api/schema.d.ts`）；
-  - 交付父 Epic v3 全部 8 项共享契约（归档时由 `lti close` 自动合入 `.lti/contracts/`）；
+  - 交付父 Epic v5 全部 8 项共享契约（归档时由 `lti close` 自动合入 `.lti/contracts/`）；
   - 新增 Living Spec 能力 `creative/image`。
 - **前端代码与测试**：
   - 新建目录：`frontend/src/creative-image/`（`engine/` 含独立 `webgl2Preview.ts`、`workers/`、`state/`、`ui/`、`api.ts`、`ImageEditor.tsx`）；

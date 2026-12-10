@@ -112,7 +112,7 @@ export function forwardAffineMatrix(t: AffineTransform): Matrix2x3 {
 export function inverseAffineMatrix(t: AffineTransform): Matrix2x3 {
   const m = forwardAffineMatrix(t)
   const det = m.a * m.d - m.b * m.c
-  if (Math.abs(det) < 1e-8) {
+  if (Math.abs(det) < 1e-10) {
     throw new Error('Degenerate transform matrix (zero scale)')
   }
   const invDet = 1 / det
@@ -148,13 +148,14 @@ export function transformedBoundingRect(srcRect: IntRect, t: AffineTransform): I
     if (dx > maxX) maxX = dx
     if (dy > maxY) maxY = dy
   }
-  const x = Math.floor(minX)
-  const y = Math.floor(minY)
+  // Exact quarter turns can land a few ulps either side of an integer.
+  const x = Math.floor(minX + 1e-9)
+  const y = Math.floor(minY + 1e-9)
   return {
     x,
     y,
-    width: Math.max(1, Math.ceil(maxX) - x),
-    height: Math.max(1, Math.ceil(maxY) - y),
+    width: Math.max(1, Math.ceil(maxX - 1e-9) - x),
+    height: Math.max(1, Math.ceil(maxY - 1e-9) - y),
   }
 }
 
@@ -192,6 +193,29 @@ export function sourceSupportRectForDestTile(
     height: Math.ceil(maxY + 0.5) - Math.floor(minY - 0.5) + 1,
   }
   return intersectRect(support, layerBounds)
+}
+
+// Keep each pinned source window bounded even when fitting a very large
+// original into a thumbnail. Split the destination, never crop the support.
+export function* transformPatches(dest: IntRect, inv: Matrix2x3, src: IntRect):
+  Generator<{ patch: IntRect; support: IntRect }> {
+  const support = sourceSupportRectForDestTile(dest, inv, src)
+  if (!support) return
+  if (Math.max(support.width, support.height) <= 2048) {
+    yield { patch: dest, support }
+    return
+  }
+  const splitX = dest.width > 1 && (dest.height === 1 ||
+    dest.width * Math.hypot(inv.a, inv.c) >= dest.height * Math.hypot(inv.b, inv.d))
+  if (splitX) {
+    const width = Math.floor(dest.width / 2)
+    yield* transformPatches({ ...dest, width }, inv, src)
+    yield* transformPatches({ ...dest, x: dest.x + width, width: dest.width - width }, inv, src)
+  } else {
+    const height = Math.floor(dest.height / 2)
+    yield* transformPatches({ ...dest, height }, inv, src)
+    yield* transformPatches({ ...dest, y: dest.y + height, height: dest.height - height }, inv, src)
+  }
 }
 
 export function tileCoordsInRect(

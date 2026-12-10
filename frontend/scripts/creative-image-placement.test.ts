@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ImageDocument, ImageState } from '../src/creative-image/api.ts'
-import { applyImageOps, isPixelOperation, touchedUnitsForOps } from '../src/creative-image/state/apply.ts'
+import { applyImageOps, applyUnitViewPatch, collectManifestRootIDs, isPixelOperation, touchedUnitsForOps } from '../src/creative-image/state/apply.ts'
 import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps, placementRect, placementTransform,
+  layerTransform, originalSize, planTransform, transformSource,
 } from '../src/creative-image/state/placement.ts'
+import { inverseAffineMatrix, transformPatches } from '../src/creative-image/engine/geometry.ts'
 import { imageTileGroups } from '../src/creative-image/state/imageDecode.ts'
 import { localRaster, type LocalRaster } from '../src/creative-image/state/localPixels.ts'
 import { resolveImportTiles, pixelDigest, jpegNeedsConversion } from '../src/creative-image/state/importTiles.ts'
 import { sha256Hex } from '../src/creative-image/workers/lti1.ts'
 import { buildInverseOps } from '../src/creative-image/state/undo.ts'
+import { downsampleRgbaToMip } from '../src/creative-image/workers/mip.ts'
 import { prepareUploadTiles, runTileTasks } from '../src/creative-image/workers/tileTasks.ts'
 
 const state: ImageState = {
@@ -300,4 +303,55 @@ test('one original upload on cold misses, fallback and lost responses never subm
     assert.equal(slots[0]!.tile_id, ['ready', 'cached'].includes(mode) ? 'hit' : '1', mode)
     assert.equal(raster.source, undefined)
   }
+})
+
+test('repeated transforms use absolute source dimensions without odd/even drift or accumulating rotation', () => {
+  const layer = applyImageOps(state, placementOps(state, draft, full, 'original')).layers[0]!
+  const initial = layerTransform(layer)
+  const resize = (scale: number, degrees: number) => {
+    const t = { ...layerTransform(layer), scaleX: scale, scaleY: scale, rotationRad: degrees * Math.PI / 180 }
+    const plan = planTransform(full, t)
+    layer.pixel_bounds = plan.output
+    layer.transform_source = transformSource('original', full, t)
+    return plan
+  }
+  const small = resize(0.04, 17)
+  resize(0.13, -12)
+  assert.deepEqual(resize(0.04, 17), small)
+  assert.deepEqual(planTransform(full, originalSize(layerTransform(layer))).output, full)
+  const quarter = planTransform({ x: 0, y: 0, width: 512, height: 256 },
+    { ...initial, pivotX: 256, pivotY: 128, rotationRad: Math.PI / 2 })
+  assert.deepEqual(quarter.output, { x: 128, y: -128, width: 256, height: 512 })
+  // Rotated bounds also contain transparent corners with no source support.
+  const tiny = resize(0.04, 0)
+  const patches = [...transformPatches(tiny.output, inverseAffineMatrix(tiny.transform), full)]
+  assert.ok(patches.length > 1)
+  assert.ok(patches.every(({ support }) => support.width <= 2048 && support.height <= 2048))
+  assert.equal(patches.reduce((x, { patch }) => x + patch.width * patch.height, 0),
+    tiny.output.width * tiny.output.height)
+  assert.ok(patches.some(({ support }) => support.x + support.width > full.width - 20))
+})
+
+test('pixel replacement clears both source axes, undo and remote pixel patches restore the complete source', () => {
+  const source = transformSource('original', full, { ...placementTransform(full, state.canvas), scaleY: 0.4 })
+  const placed = applyImageOps(state, placementOps(state, draft, placementRect(full, placementTransform(full, state.canvas)), 'display', source))
+  assert.deepEqual([...collectManifestRootIDs(placed)], ['display', 'original'])
+  assert.equal(layerTransform(placed.layers[0]!).scaleY, 0.4)
+  const op = { op: 'set_layer_pixels' as const, id: draft.id, manifest_root_id: 'cropped', pixel_bounds: full }
+  const cropped = applyImageOps(placed, [op])
+  assert.equal(cropped.layers[0]!.transform_source, undefined)
+  assert.deepEqual(applyImageOps(cropped, buildInverseOps(placed, [op])!.inverseOps), placed)
+  const key = 'layer:photo:pixels'
+  const synced = applyUnitViewPatch(cropped, [], { [key]: placed.layers[0] })
+  assert.deepEqual(synced.layers[0]!.transform_source, source)
+  assert.equal(applyUnitViewPatch(synced, [], { [key]: op }).layers[0]!.transform_source, undefined)
+})
+
+test('local and worker mip levels ignore hidden RGB, round halves up and repeat odd edges', () => {
+  const row = new Uint8Array([255, 0, 0, 0, 1, 30, 101, 255, 7, 12, 9, 255])
+  const first = downsampleRgbaToMip(row, 3, 1, 1)
+  assert.deepEqual([...first.pixels], [1, 30, 101, 128, 7, 12, 9, 255])
+  assert.deepEqual([...downsampleRgbaToMip(row, 3, 1, 2).pixels], [5, 18, 40, 192])
+  assert.deepEqual([...downsampleRgbaToMip(new Uint8Array([1, 0, 0, 255, 2, 0, 0, 255]), 2, 1, 1).pixels],
+    [2, 0, 0, 255])
 })

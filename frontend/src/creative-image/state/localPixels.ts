@@ -102,12 +102,16 @@ export async function* rasterBatches(raster: LocalRaster) {
 export function mapPixelRoots(ops: readonly ImageOperation[], resolve: (id: string) => string): ImageOperation[] {
   const result = structuredClone(ops)
   for (const op of result) {
-    if (op.op === 'set_layer_pixels') op.manifest_root_id = resolve(op.manifest_root_id)
+    if (op.op === 'set_layer_pixels') {
+      if (op.transform_source) op.transform_source.manifest_root_id = resolve(op.transform_source.manifest_root_id)
+      op.manifest_root_id = resolve(op.manifest_root_id)
+    }
     if (op.op === 'set_layer_mask' && op.mask?.manifest_root_id) {
       op.mask.manifest_root_id = resolve(op.mask.manifest_root_id)
     }
     const layers = op.op === 'add_layers' ? op.layers : op.op === 'merge_layers' ? [op.layer] : []
     for (const layer of layers) {
+      if (layer.transform_source) layer.transform_source.manifest_root_id = resolve(layer.transform_source.manifest_root_id)
       if (layer.manifest_root_id) layer.manifest_root_id = resolve(layer.manifest_root_id)
       if (layer.mask?.manifest_root_id) layer.mask.manifest_root_id = resolve(layer.mask.manifest_root_id)
     }

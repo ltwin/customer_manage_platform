@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 )
@@ -132,5 +133,51 @@ func TestResizeCanvasShiftsPixelUnitsOnly(t *testing.T) {
 	}
 	if !errors.Is(d.validate(), creativeops.ErrValidation) {
 		t.Fatal("out-of-bounds layer offset accepted")
+	}
+}
+
+func TestTransformSourceIsPartOfPixelUnit(t *testing.T) {
+	d := testState()
+	l := &d.Layers[0]
+	l.Root, l.Bounds = "m2_"+strings.Repeat("1", 64), Bounds{Width: 128, Height: 64}
+	source := TransformSource{Root: "m2_" + strings.Repeat("2", 64), Bounds: Bounds{X: -2, Width: 512, Height: 256}, ScaleX: .25, ScaleY: .25}
+	before := d.units()
+	p := creativecanvas.ImageExportParams{Width: 128, Height: 64}
+	rendered := fingerprint(d, p)
+	raw, err := json.Marshal(map[string]any{"op": "set_layer_pixels", "id": l.ID, "manifest_root_id": l.Root, "pixel_bounds": l.Bounds, "transform_source": source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.setLayerPixels(raw); err != nil {
+		t.Fatal(err)
+	}
+	if d.validate() != nil || l.Source == nil || *l.Source != source || rendered != fingerprint(d, p) {
+		t.Fatal("source lost or changed rendered output")
+	}
+	unit := "layer:" + l.ID
+	if got, _ := unitDiff(before, d.units()); !slices.Equal(got, []string{unit + ":pixels"}) {
+		t.Fatal(got)
+	}
+	saved := d
+	saved.Layers = slices.Clone(d.Layers)
+	if err := d.setLayerPixels(json.RawMessage(fmt.Sprintf(`{"op":"set_layer_pixels","id":%q,"pixel_bounds":{}}`, l.ID))); err != nil || l.Source != nil {
+		t.Fatal("destructive edit kept stale source", err)
+	}
+	if err := restoreOne(saved, &d, unit); err != nil || l.Source != nil {
+		t.Fatal("attribute restore changed pixels", err)
+	}
+	if err := restoreOne(saved, &d, unit+":pixels"); err != nil || l.Source == nil || *l.Source != source || l.Root != saved.Layers[0].Root {
+		t.Fatal("pixel restore lost source", err)
+	}
+	for _, bad := range []TransformSource{
+		{Root: "local-x", Bounds: source.Bounds, ScaleX: 1, ScaleY: 1},
+		{Root: source.Root, ScaleX: 1, ScaleY: 1},
+		{Root: source.Root, Bounds: source.Bounds},
+		{Root: source.Root, Bounds: source.Bounds, ScaleX: 1, ScaleY: 1, Rotation: 7},
+	} {
+		l.Source = &bad
+		if d.validate() == nil {
+			t.Fatalf("accepted malformed source %+v", bad)
+		}
 	}
 }

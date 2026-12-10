@@ -64,9 +64,10 @@ type copyLayer struct {
 	placement
 }
 type pixels struct {
-	ID     string `json:"id"`
-	Root   string `json:"manifest_root_id"`
-	Bounds Bounds `json:"pixel_bounds"`
+	Source *TransformSource `json:"transform_source,omitempty"`
+	ID     string           `json:"id"`
+	Root   string           `json:"manifest_root_id"`
+	Bounds Bounds           `json:"pixel_bounds"`
 }
 
 func (d *DocumentState) find(id string) (*Layer, error) {
@@ -230,7 +231,7 @@ func (d *DocumentState) setLayerPixels(raw json.RawMessage) error {
 	if err != nil || l.Kind != "pixel" || l.Locked {
 		return creativeops.ErrValidation
 	}
-	l.Root, l.Bounds = v.Root, v.Bounds
+	l.Root, l.Bounds, l.Source = v.Root, v.Bounds, v.Source
 	return nil
 }
 
@@ -277,6 +278,7 @@ func layerAttributes(l Layer) Layer {
 	l.Parent = nil
 	l.Order = 0
 	l.Root = ""
+	l.Source = nil
 	l.Bounds = Bounds{}
 	if l.Mask != nil {
 		m := *l.Mask
@@ -296,7 +298,7 @@ func (d *DocumentState) units() unitMap {
 		k := "layer:" + l.ID
 		values[k] = layerAttributes(l)
 		if l.Kind == "pixel" {
-			values[k+":pixels"] = pixels{l.ID, l.Root, l.Bounds}
+			values[k+":pixels"] = pixels{ID: l.ID, Root: l.Root, Bounds: l.Bounds, Source: l.Source}
 		}
 		if l.Mask != nil {
 			values[k+":mask"] = l.Mask.Root
@@ -409,6 +411,7 @@ func restoreOne(old DocumentState, cur *DocumentState, u string) error {
 	switch {
 	case len(parts) == 2:
 		l := *from
+		l.Source = dest.Source
 		l.Parent, l.Order, l.Root, l.Bounds = dest.Parent, dest.Order, dest.Root, dest.Bounds
 		if l.Mask != nil && dest.Mask != nil {
 			m := *l.Mask
@@ -417,7 +420,7 @@ func restoreOne(old DocumentState, cur *DocumentState, u string) error {
 		}
 		*dest = l
 	case len(parts) == 3 && parts[2] == "pixels" && dest.Kind == "pixel" && from.Kind == "pixel":
-		dest.Root, dest.Bounds = from.Root, from.Bounds
+		dest.Root, dest.Bounds, dest.Source = from.Root, from.Bounds, from.Source
 	case len(parts) == 3 && parts[2] == "mask" && dest.Mask != nil && from.Mask != nil:
 		m := *dest.Mask
 		m.Root = from.Mask.Root

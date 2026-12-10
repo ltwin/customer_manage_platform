@@ -1,3 +1,4 @@
+import { downsampleRgbaToMip } from '../workers/mip.ts'
 import { readBlock, type LocalTile } from '../state/localPixels.ts'
 import compositeWgsl from './shaders/composite.wgsl?raw'
 import downsampleWgsl from './shaders/downsample.wgsl?raw'
@@ -16,6 +17,7 @@ import {
   sourceSupportRectForDestTile,
   tileCoordsInRect,
   transformedBoundingRect,
+  transformPatches,
   unionRect,
   type AffineTransform,
   type IntRect,
@@ -302,43 +304,6 @@ function computeP95(samples: readonly number[]): number {
   const sorted = [...samples].sort((a, b) => a - b)
   const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))
   return sorted[idx]!
-}
-
-function downsampleRgbaToMip(
-  rgba: Uint8Array,
-  width: number,
-  height: number,
-  mipLevel: number,
-): { rgba: Uint8Array; width: number; height: number } {
-  let cur = rgba
-  let w = width
-  let h = height
-  for (let m = 0; m < mipLevel; m++) {
-    const nw = Math.max(1, Math.ceil(w / 2))
-    const nh = Math.max(1, Math.ceil(h / 2))
-    const next = new Uint8Array(nw * nh * 4)
-    for (let y = 0; y < nh; y++) {
-      const sy0 = y * 2
-      const sy1 = Math.min(h - 1, sy0 + 1)
-      for (let x = 0; x < nw; x++) {
-        const sx0 = x * 2
-        const sx1 = Math.min(w - 1, sx0 + 1)
-        const i00 = (sy0 * w + sx0) * 4
-        const i10 = (sy0 * w + sx1) * 4
-        const i01 = (sy1 * w + sx0) * 4
-        const i11 = (sy1 * w + sx1) * 4
-        const o = (y * nw + x) * 4
-        next[o] = (cur[i00]! + cur[i10]! + cur[i01]! + cur[i11]! + 2) >> 2
-        next[o + 1] = (cur[i00 + 1]! + cur[i10 + 1]! + cur[i01 + 1]! + cur[i11 + 1]! + 2) >> 2
-        next[o + 2] = (cur[i00 + 2]! + cur[i10 + 2]! + cur[i01 + 2]! + cur[i11 + 2]! + 2) >> 2
-        next[o + 3] = (cur[i00 + 3]! + cur[i10 + 3]! + cur[i01 + 3]! + cur[i11 + 3]! + 2) >> 2
-      }
-    }
-    cur = next
-    w = nw
-    h = nh
-  }
-  return { rgba: cur, width: w, height: h }
 }
 
 /**
@@ -1150,6 +1115,23 @@ export class ImageCompositor {
     this.onTelemetry(this.getTelemetry(activeMip))
   }
 
+  // The preview reads a source-space window. Its mip can differ from
+  // the viewport mip when the layer itself has been scaled.
+  private previewWindow(layer: CompositorLayer, manifest: CompositorManifest, rect: IntRect) {
+    const t = this.transformPreview?.layerID === layer.id ? this.transformPreview.transform : null
+    if (!t) return null
+    const b = manifest.bounds
+    return {
+      rect: sourceSupportRectForDestTile(rect, inverseAffineMatrix(t),
+        { ...b, x: b.x + layer.offset_x, y: b.y + layer.offset_y }),
+      mip: this.previewMip(t),
+    }
+  }
+
+  private previewMip(t: AffineTransform) {
+    return selectMipLevel(this.camera.zoom * Math.min(t.scaleX, t.scaleY), 3)
+  }
+
   private enqueueMissingVisibleTiles(
     scene: CompositorScene,
     visRect: IntRect,
@@ -1187,28 +1169,31 @@ export class ImageCompositor {
       manifestRootID: string | undefined,
       offsetX: number,
       offsetY: number,
+      layer?: CompositorLayer,
     ) => {
       if (!manifestRootID) return
       const manifest = scene.manifests.get(manifestRootID)
       if (!manifest) return
       const slotMap = getManifestSlotMap(manifest)
-      const coords = tileCoordsInRect(expanded, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
+      const preview = layer && this.previewWindow(layer, manifest, expanded)
+      if (preview && !preview.rect) return
+      const uploadMip = preview?.mip ?? targetMip
+      const coords = tileCoordsInRect(preview?.rect ?? expanded, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
       for (const c of coords) {
         const tileID = slotMap.get(`${c.tx},${c.ty}`)
-        if (!tileID || seen.has(tileID)) continue
-        seen.add(tileID)
+        if (!tileID || seen.has(tileID + ':' + uploadMip)) continue
+        seen.add(tileID + ':' + uploadMip)
         const m0Key = `${tileID}:m0`
-        const mipKey = `${tileID}:m${targetMip}`
+        const mipKey = `${tileID}:m${uploadMip}`
         if (this.tileTextures.has(m0Key)) {
           this.tracker.touch(m0Key)
           continue
         }
-        if (targetMip > 0 && this.tileTextures.has(mipKey)) {
+        if (uploadMip > 0 && this.tileTextures.has(mipKey)) {
           this.tracker.touch(mipKey)
           continue
         }
-        const inView = intersectRect(visRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight }) !== null
-        const uploadMip = targetMip >= 1 ? targetMip : 0
+        const inView = Boolean(preview) || intersectRect(visRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight }) !== null
         const flightKey = `${tileID}:m${uploadMip}`
         if (this.inFlightTiles.has(flightKey)) {
           if (inView) {
@@ -1240,14 +1225,14 @@ export class ImageCompositor {
           // At mip >= 2 (<= 42% zoom), upload downsampled mip tiles directly (16x-64x smaller VRAM!)
           // so 20-layer 67MP documents never thrash the GPU pool when zoomed out.
           uploadMip,
-          docRect: { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight },
+          docRect: preview ? visRect : { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight },
         })
       }
     }
 
     const visibleLayers = collectVisibleLayersFromNodes(buildLayerTree(scene.layers))
     for (const l of visibleLayers) {
-      if (l.kind === 'pixel') inspectManifest(l.manifest_root_id, l.offset_x, l.offset_y)
+      if (l.kind === 'pixel') inspectManifest(l.manifest_root_id, l.offset_x, l.offset_y, l)
       if (l.mask?.enabled && l.mask.manifest_root_id) {
         inspectManifest(l.mask.manifest_root_id, l.offset_x, l.offset_y)
       }
@@ -1435,7 +1420,7 @@ export class ImageCompositor {
     let upH = height
     if (targetMip > 0 && !alreadyDownsampled) {
       const ds = downsampleRgbaToMip(rgba, width, height, targetMip)
-      rgba = ds.rgba
+      rgba = ds.pixels
       upW = ds.width
       upH = ds.height
     }
@@ -1529,18 +1514,20 @@ export class ImageCompositor {
     docRect: IntRect,
     mipLevel = 0,
   ): boolean {
-    const hasTile = (tileID: string): boolean =>
-      this.tileTextures.has(`${tileID}:m0`) || (mipLevel > 0 && this.tileTextures.has(`${tileID}:m${mipLevel}`))
+    const hasTile = (tileID: string, mip = mipLevel): boolean =>
+      this.tileTextures.has(`${tileID}:m0`) || (mip > 0 && this.tileTextures.has(`${tileID}:m${mip}`))
     const layers = collectVisibleLayersFromNodes(nodes)
     for (const l of layers) {
       if (l.kind === 'pixel' && l.manifest_root_id) {
         const m = scene.manifests.get(l.manifest_root_id)
         if (!m) return false
         const slotMap = getManifestSlotMap(m)
-        const coords = tileCoordsInRect(docRect, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
+        const preview = this.previewWindow(l, m, docRect)
+        if (preview && !preview.rect) continue
+        const coords = tileCoordsInRect(preview?.rect ?? docRect, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
         for (const c of coords) {
           const tileID = slotMap.get(`${c.tx},${c.ty}`)
-          if (tileID && !hasTile(tileID)) return false
+          if (tileID && !hasTile(tileID, preview?.mip)) return false
         }
       }
       if (l.mask?.enabled && l.mask.manifest_root_id) {
@@ -1570,8 +1557,8 @@ export class ImageCompositor {
     docRect: IntRect,
     mipLevel = 0,
   ): boolean {
-    const hasTile = (tileID: string): boolean =>
-      this.tileTextures.has(`${tileID}:m0`) || (mipLevel > 0 && this.tileTextures.has(`${tileID}:m${mipLevel}`))
+    const hasTile = (tileID: string, mip = mipLevel): boolean =>
+      this.tileTextures.has(`${tileID}:m0`) || (mip > 0 && this.tileTextures.has(`${tileID}:m${mip}`))
     const layers = collectVisibleLayersFromNodes(buildLayerTree(scene.layers))
     let anySlotted = false
     for (const l of layers) {
@@ -1579,12 +1566,14 @@ export class ImageCompositor {
         const m = scene.manifests.get(l.manifest_root_id)
         if (!m) continue
         const slotMap = getManifestSlotMap(m)
-        const coords = tileCoordsInRect(docRect, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
+        const preview = this.previewWindow(l, m, docRect)
+        if (preview && !preview.rect) continue
+        const coords = tileCoordsInRect(preview?.rect ?? docRect, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
         for (const c of coords) {
           const tileID = slotMap.get(`${c.tx},${c.ty}`)
           if (!tileID) continue
           anySlotted = true
-          if (hasTile(tileID)) return true
+          if (hasTile(tileID, preview?.mip)) return true
         }
       }
     }
@@ -2168,6 +2157,7 @@ export class ImageCompositor {
         outW,
         outH,
         strictTiles,
+        mipScale,
       )
     }
 
@@ -2364,6 +2354,7 @@ export class ImageCompositor {
     outW: number,
     outH: number,
     strictTiles = false,
+    destStep = 1,
   ): TrackedScratchTexture | null {
     if (!this.resamplePipeline) return null
     const inv = inverseAffineMatrix(transform)
@@ -2373,22 +2364,22 @@ export class ImageCompositor {
       width: manifest.bounds.width,
       height: manifest.bounds.height,
     }
-    const support = sourceSupportRectForDestTile(destRect, inv, layerWorld)
-    if (!support) return null
-    // Clamp support texture size to 4096 safely.
-    const supW = Math.min(4096, support.width)
-    const supH = Math.min(4096, support.height)
+    const footprint = sourceSupportRectForDestTile(destRect, inv, layerWorld)
+    if (!footprint) return null
+    // At minification, prefilter the original tiles before the final bilinear
+    // sample. Align the window to the layer grid so neighbouring patches agree.
+    const mip = strictTiles
+      ? Math.min(3, Math.max(0, Math.floor(-Math.log2(Math.max(transform.scaleX, transform.scaleY)))))
+      : this.previewMip(transform)
+    const step = 1 << mip
+    const region = step === 1 ? footprint : intersectRect(expandRect(footprint, step), layerWorld)!
+    const x = layerWorld.x + Math.floor((region.x - layerWorld.x) / step) * step
+    const y = layerWorld.y + Math.floor((region.y - layerWorld.y) / step) * step
+    const support = { x, y, width: region.x + region.width - x, height: region.y + region.height - y }
+    const supW = Math.ceil(support.width / step)
+    const supH = Math.ceil(support.height / step)
     const srcPatch = this.assembleManifestPatch(
-      device,
-      encoder,
-      manifest,
-      offsetX,
-      offsetY,
-      { x: support.x, y: support.y, width: supW, height: supH },
-      supW,
-      supH,
-      1,
-      strictTiles,
+      device, encoder, manifest, offsetX, offsetY, support, supW, supH, step, strictTiles,
     )
     if (!srcPatch) return null
     this.pendingDestroyTrackedKeys.push(srcPatch.key)
@@ -2400,16 +2391,14 @@ export class ImageCompositor {
       const f32 = new Float32Array(uniformData)
       i32[0] = destRect.x
       i32[1] = destRect.y
-      i32[2] = support.x
-      i32[3] = support.y
+      i32[2] = (x - layerWorld.x) / step
+      i32[3] = (y - layerWorld.y) / step
       i32[4] = supW
       i32[5] = supH
       i32[6] = layerWorld.x
       i32[7] = layerWorld.y
-      i32[8] = layerWorld.x + layerWorld.width
-      i32[9] = layerWorld.y + layerWorld.height
-      i32[10] = 0
-      i32[11] = 0
+      i32[10] = step
+      i32[11] = destStep
       f32[12] = inv.a
       f32[13] = inv.b
       f32[14] = inv.tx
@@ -2750,12 +2739,13 @@ export class ImageCompositor {
     }
   }
 
-  // Rotation uses the same cross-tile sampler as a regular transform. Input
+  // Placement uses the same cross-tile sampler as a regular transform. Input
   // tiles exist only for this operation and never acquire tickets or server IDs.
-  async rotatePlacement(
+  async transformPlacement(
     rect: IntRect,
     tiles: readonly { tx: number; ty: number; pixels: Uint8Array; width: number; height: number }[],
-    rotationRad: number,
+    transform: AffineTransform,
+    output: IntRect,
   ) {
     const prefix = `placement-${crypto.randomUUID()}-`
     const slots = tiles.map(({ tx, ty }, i) => ({ tx, ty, tile_id: prefix + i }))
@@ -2763,14 +2753,11 @@ export class ImageCompositor {
     const manifest: CompositorManifest = { tile_edge: TILE_EDGE_DEFAULT, bounds, tiles: slots, pixel_format: 'rgba8' }
     try {
       tiles.forEach((tile, i) => this.localTilePixels.set(slots[i]!.tile_id, { ...tile, format: 'rgba8' }))
-      return await this.commitFreeTransform({ offset_x: rect.x, offset_y: rect.y }, manifest, {
-        pivotX: rect.x + rect.width / 2, pivotY: rect.y + rect.height / 2,
-        scaleX: 1, scaleY: 1, rotationRad, tx: 0, ty: 0,
-      })
+      return await this.commitFreeTransform({ offset_x: rect.x, offset_y: rect.y }, manifest, transform, output)
     } finally {
       for (const slot of slots) {
         this.localTilePixels.delete(slot.tile_id)
-        this.tracker.release(`${slot.tile_id}:m0`)
+        for (let mip = 0; mip <= 3; mip++) this.tracker.release(`${slot.tile_id}:m${mip}`)
       }
     }
   }
@@ -2783,6 +2770,7 @@ export class ImageCompositor {
     layer: Pick<CompositorLayer, 'offset_x' | 'offset_y'>,
     manifest: CompositorManifest,
     transform: AffineTransform,
+    output?: IntRect,
   ): Promise<{
     bounds: IntRect
     tileEdge: 256 | 512
@@ -2798,7 +2786,7 @@ export class ImageCompositor {
       height: manifest.bounds.height,
     }
     const inv = inverseAffineMatrix(transform)
-    const dstWorld = transformedBoundingRect(srcWorld, transform)
+    const dstWorld = output ?? transformedBoundingRect(srcWorld, transform)
     const edge = manifest.tile_edge || TILE_EDGE_DEFAULT
     const tilesX = Math.ceil(dstWorld.width / edge)
     const tilesY = Math.ceil(dstWorld.height / edge)
@@ -2816,87 +2804,86 @@ export class ImageCompositor {
           width: w,
           height: h,
         }
-        const support = sourceSupportRectForDestTile(destTile, inv, srcWorld)
-        if (!support) continue
-        const coords = tileCoordsInRect(support, layer.offset_x, layer.offset_y, manifest.bounds, manifest.tile_edge)
-        const neededTileIDs = coords
-          .map((c) => slotMap.get(`${c.tx},${c.ty}`))
-          .filter((id): id is string => Boolean(id))
-        if (neededTileIDs.length === 0) continue
+        const pixels = new Uint8Array(w * h * 4)
+        let nonEmpty = false
+        for (const { patch, support } of transformPatches(destTile, inv, srcWorld)) {
+          const { width: w, height: h } = patch
+          // Keep the mip filter neighbourhood resident too.
+          const coords = tileCoordsInRect(expandRect(support, 8), layer.offset_x, layer.offset_y, manifest.bounds, manifest.tile_edge)
+          const neededTileIDs = coords
+            .map((c) => slotMap.get(`${c.tx},${c.ty}`))
+            .filter((id): id is string => Boolean(id))
+          if (neededTileIDs.length === 0) continue
 
-        const pinnedKeys = await this.ensureTilesResidentPinned(
-          neededTileIDs,
-          true,
-        )
-        let readbackKey: string | null = null
-        let readbackBuf: GPUBuffer | null = null
-        try {
-          const encoder = device.createCommandEncoder({ label: `transform-tile-${tx}-${ty}` })
-          let tex: TrackedScratchTexture | null = null
-          this.inCommandEncoding = true
+          const pinnedKeys = await this.ensureTilesResidentPinned(
+            neededTileIDs,
+            true,
+          )
+          let readbackKey: string | null = null
+          let readbackBuf: GPUBuffer | null = null
           try {
-            tex = this.renderTransformedPatch(
-              device,
-              encoder,
-              manifest,
-              layer.offset_x,
-              layer.offset_y,
-              transform,
-              destTile,
-              w,
-              h,
-              true,
-            )
-            if (!tex) continue
-            this.pendingDestroyTrackedKeys.push(tex.key)
-            const rowBytes = align256(w * 4)
-            const rb = this.allocateTrackedBuffer(
-              device,
-              `transform-readback-${tx}-${ty}`,
-              rowBytes * h,
-              GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-              true,
-            )
-            readbackKey = rb.key
-            readbackBuf = rb.buffer
-            encoder.copyTextureToBuffer(
-              { texture: tex.texture },
-              { buffer: rb.buffer, bytesPerRow: rowBytes },
-              [w, h],
-            )
-            device.queue.submit([encoder.finish()])
-          } finally {
-            this.inCommandEncoding = false
-            this.flushPendingDestroy()
-          }
+            const encoder = device.createCommandEncoder({ label: `transform-tile-${tx}-${ty}` })
+            let tex: TrackedScratchTexture | null = null
+            this.inCommandEncoding = true
+            try {
+              tex = this.renderTransformedPatch(
+                device,
+                encoder,
+                manifest,
+                layer.offset_x,
+                layer.offset_y,
+                transform,
+                patch,
+                w,
+                h,
+                true,
+              )
+              if (!tex) continue
+              this.pendingDestroyTrackedKeys.push(tex.key)
+              const rowBytes = align256(w * 4)
+              const rb = this.allocateTrackedBuffer(
+                device,
+                `transform-readback-${tx}-${ty}`,
+                rowBytes * h,
+                GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+                true,
+              )
+              readbackKey = rb.key
+              readbackBuf = rb.buffer
+              encoder.copyTextureToBuffer(
+                { texture: tex.texture },
+                { buffer: rb.buffer, bytesPerRow: rowBytes },
+                [w, h],
+              )
+              device.queue.submit([encoder.finish()])
+            } finally {
+              this.inCommandEncoding = false
+              this.flushPendingDestroy()
+            }
 
-          if (!readbackBuf) continue
-          const rowBytes = align256(w * 4)
-          await readbackBuf.mapAsync(GPUMapMode.READ)
-          const mapped = new Uint8Array(readbackBuf.getMappedRange())
-          const pixels = new Uint8Array(w * h * 4)
-          let nonEmpty = false
-          for (let row = 0; row < h; row++) {
-            const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + w * 4)
-            pixels.set(srcRow, row * w * 4)
-            if (!nonEmpty) {
-              for (let i = 3; i < srcRow.length; i += 4) {
-                if (srcRow[i]! !== 0) {
-                  nonEmpty = true
-                  break
+            if (!readbackBuf) continue
+            const rowBytes = align256(w * 4)
+            await readbackBuf.mapAsync(GPUMapMode.READ)
+            const mapped = new Uint8Array(readbackBuf.getMappedRange())
+            for (let row = 0; row < h; row++) {
+              const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + w * 4)
+              pixels.set(srcRow, ((patch.y - destTile.y + row) * destTile.width + patch.x - destTile.x) * 4)
+              if (!nonEmpty) {
+                for (let i = 3; i < srcRow.length; i += 4) {
+                  if (srcRow[i]! !== 0) {
+                    nonEmpty = true
+                    break
+                  }
                 }
               }
             }
+            readbackBuf.unmap()
+          } finally {
+            if (readbackKey) this.tracker.release(readbackKey)
+            this.unpinTiles(pinnedKeys)
           }
-          readbackBuf.unmap()
-
-          if (nonEmpty) {
-            outTiles.push({ tx, ty, width: w, height: h, pixels })
-          }
-        } finally {
-          if (readbackKey) this.tracker.release(readbackKey)
-          this.unpinTiles(pinnedKeys)
         }
+        if (nonEmpty) outTiles.push({ tx, ty, width: w, height: h, pixels })
       }
     }
 
