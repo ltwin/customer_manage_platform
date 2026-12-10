@@ -199,15 +199,8 @@ function toCompositorScene(
   revisionEpoch: number,
   movePreview: { layerID: string; dx: number; dy: number } | null,
 ): CompositorScene {
-  const compManifests = new Map<string, CompositorManifest>()
-  for (const [id, m] of manifests.entries()) {
-    compManifests.set(id, {
-      tile_edge: m.tile_edge,
-      pixel_format: m.pixel_format,
-      bounds: m.bounds,
-      tiles: m.tiles,
-    })
-  }
+  // Snapshot the directory, preserving immutable manifest identities so the
+  // compositor can reuse each tile-coordinate index throughout a gesture.
   const layers: CompositorLayer[] = state.layers.map((l) => {
     const dx = movePreview && movePreview.layerID === l.id ? movePreview.dx : 0
     const dy = movePreview && movePreview.layerID === l.id ? movePreview.dy : 0
@@ -240,7 +233,7 @@ function toCompositorScene(
     canvasWidth: state.canvas.width,
     canvasHeight: state.canvas.height,
     layers,
-    manifests: compManifests,
+    manifests: new Map(manifests),
   }
 }
 
@@ -552,7 +545,7 @@ export type ImageEditorDebugHandle = {
   }>
   listOpfsDirtyForCurrentTab(): Promise<{ tabSessionID: string; count: number; operationIDs: string[] }>
   verifyCrossTileTransform(): Promise<{ maxAbsDiff: number }>
-  verifyCrossMipInvalidation(): Promise<{ maxAbsDiff: number }>
+  verifyCrossMipInvalidation(): Promise<{ maxAbsDiff: number; scaledBoundary: number[] }>
   verifyOpfsDeviceLossRebuild(): Promise<{ maxAbsDiff: number; opfsRecovered: number; staleEpochRejected: boolean }>
   forceWebGpuUnavailable(reason?: string): void
 }
@@ -632,6 +625,7 @@ export default function ImageEditor({
   const [placeOpen, setPlaceOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [conflictOpen, setConflictOpen] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -726,7 +720,7 @@ export default function ImageEditor({
   const importingSource = Boolean(activeState?.source_origin && sessionSnap?.base?.revision === '1' &&
     !activeState.layers.length)
   const pendingDraft = Boolean(sessionSnap?.draftCandidates.length)
-  const interactionLocked = Boolean(placement || busyAction || importingSource || pendingDraft)
+  const interactionLocked = Boolean(placement || busyAction || importingSource || pendingDraft || conflictOpen)
   const localSave = sessionSnap?.localSave
   const pendingSave = Boolean(sessionSnap?.pendingCount)
   const unsafeToLeave = Boolean(localSave && !localSave.durable)
@@ -746,11 +740,11 @@ export default function ImageEditor({
   const activeLayers = useMemo(() => activeState?.layers ?? [], [activeState])
   const isTrashed = Boolean(sessionSnap?.base?.trashed_at)
   const isReadOnly =
-    pendingDraft || isTrashed ||
+    pendingDraft || conflictOpen || isTrashed ||
     previewRevision !== null ||
     gpuMode !== 'webgpu' ||
     Boolean(deviceLostInfo) ||
-    sessionSnap?.status.kind === 'loading'
+    sessionSnap?.status.kind === 'loading' || sessionSnap?.status.kind === 'unavailable'
 
   // Keep selected layer valid as layers change.
   useEffect(() => {
@@ -1056,7 +1050,7 @@ export default function ImageEditor({
     compositor.releaseInactiveImports(live)
   }, [activeState, activeManifests, gpuMode, sessionSnap?.pixelUsage.resident])
 
-  // Sync scene & camera to WebGPU compositor (or WebGL2 read-only preview).
+  // A camera gesture must not rebuild the scene or invalidate the composite pyramid.
   useEffect(() => {
     const compositor = compositorRef.current
     if (compositor && activeState) {
@@ -1082,10 +1076,19 @@ export default function ImageEditor({
           preview = { layerID: selected.id, transform: planTransform(transformWorld(selected), transformDraft).transform }
         }
       }
-      compositor.setCamera(camera)
       compositor.setScene(scene)
       compositor.setActiveLayer(selectedID)
       compositor.setTransformPreview(preview)
+      compositor.scheduleRender()
+    }
+  }, [activeState, activeManifests, gpuMode, sessionSnap?.revisionEpoch, movePreview,
+    selectedID, placement, tool, transformDraft])
+
+  useEffect(() => {
+    const compositor = compositorRef.current
+    if (compositor) {
+      compositor.setCamera(camera)
+      // Resizing the viewport can leave a manually set camera unchanged.
       compositor.scheduleRender()
     } else if (webgl2Ref.current) {
       webgl2Ref.current.render({
@@ -1096,21 +1099,7 @@ export default function ImageEditor({
         canvasHeight: activeCanvas.height,
       })
     }
-  }, [
-    activeState,
-    activeManifests,
-    gpuMode,
-    sessionSnap?.revisionEpoch,
-    movePreview,
-    selectedID,
-    placement,
-    camera,
-    viewportSize,
-    tool,
-    transformDraft,
-    activeCanvas.width,
-    activeCanvas.height,
-  ])
+  }, [camera, viewportSize, gpuMode, activeCanvas.width, activeCanvas.height])
 
   // Mount a fresh WebGL2ReadOnlyPreview whenever gpuMode enters 'unavailable' (fresh <canvas> key).
   useEffect(() => {
@@ -1261,6 +1250,7 @@ export default function ImageEditor({
       base.trashed_at ||
       base.image.layers.length === 0 ||
       previewRevision !== null ||
+      transformDraft !== null || movePreview !== null ||
       gpuMode !== 'webgpu' ||
       deviceLostInfo
     ) {
@@ -1327,6 +1317,8 @@ export default function ImageEditor({
     sessionSnap?.base,
     sessionSnap?.status.kind,
     previewRevision,
+    transformDraft,
+    movePreview,
     gpuMode,
     deviceLostInfo,
     documentID,
@@ -2312,7 +2304,7 @@ export default function ImageEditor({
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (pendingDraft) return
+      if (pendingDraft || conflictOpen) return
       if (e.code === 'Space' && !isEditableEventTarget(e.target) && !hasOpenDarkroomSelect()) {
         e.preventDefault()
         e.stopPropagation()
@@ -2408,6 +2400,7 @@ export default function ImageEditor({
     }
   }, [
     pendingDraft,
+    conflictOpen,
     interactionLocked,
     placement,
     busyAction,
@@ -4095,7 +4088,10 @@ export default function ImageEditor({
           const d = Math.abs(actual[i]! - fresh[i]!)
           if (d > maxAbsDiff) maxAbsDiff = d
         }
-        return { maxAbsDiff }
+        // A broken resampler could produce two identical transparent images.
+        // At half size the 64px offset puts the first opaque pixel at x=32.
+        const band = await compositor.readbackCompositedBand(s2, 37, 2, 256, 256)
+        return { maxAbsDiff, scaledBoundary: Array.from(band.subarray(31 * 4, 33 * 4)) }
       },
       verifyOpfsDeviceLossRebuild: async () => {
         const compositor = compositorRef.current
@@ -4218,9 +4214,10 @@ export default function ImageEditor({
   const saveStatus = sessionSnap?.status ?? { kind: 'loading' as const }
   const docTitle = documentNode?.metadata.title || sessionSnap?.base?.title || '未命名图像文档'
   const localStatus = localSave
-    ? localSave.error ? '同步失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
+    ? localSave.conflict ? '版本冲突' : localSave.error ? '同步失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
       : !localSave.durable ? '正在写入本机…'
-        : localSave.offline ? '已存本机 · 等待联网' : '已存本机 · 同步中'
+        : localSave.offline ? '已存本机 · 等待联网'
+          : localSave.retryIn ? '已存本机 · 等待重试' : '已存本机 · 同步中'
     : null
   const placementStatus = placement || importingSource
     ? busyAction || sessionSnap?.firstImportState === 'importing'
@@ -4350,13 +4347,14 @@ export default function ImageEditor({
           >
             {placementStatus ?? localStatus ?? (saveStatus.kind === 'loading'
               ? '加载中…'
+              : saveStatus.kind === 'unavailable' ? '未能打开'
               : saveStatus.kind === 'saving'
                 ? `保存中（${saveStatus.pending}）`
                 : saveStatus.kind === 'error'
                   ? '同步异常'
                   : saveStatus.kind === 'trashed'
                     ? '回收站只读'
-                    : `已保存 · v${saveStatus.revision}`)}
+                    : '已保存')}
           </span>
 
           <span className="cc-image-sep" aria-hidden="true" />
@@ -4774,7 +4772,28 @@ export default function ImageEditor({
             <div className="cc-image-banner" role="status">本机可用空间不足，请释放空间或等待同步完成后再关闭页面</div>
           )}
 
-          {localSave && (localSave.error || localSave.diskFailed) && (
+          {localSave && localSave.retryIn > 0 && !localSave.diskFailed && (
+            <div className="cc-image-banner" role="status">
+              <span>同步中断，{localSave.retryIn} 秒后自动重试。可以继续编辑。</span>
+              <button type="button" className="btn is-compact"
+                onClick={() => sessionRef.current?.retryLocal()}>立即重试</button>
+            </div>
+          )}
+
+          {localSave?.conflict && (
+            <div className="cc-image-banner is-danger" role="alert">
+              <span>{localSave.error}。{localSave.durable ? '已存本机。' : '尚未存到本机，请勿关闭页面。'}</span>
+              <div className="cc-image-banner-actions">
+                {localSave.diskFailed && <button className="btn is-compact" type="button"
+                  onClick={() => sessionRef.current?.retryLocal()}>重试写入本机</button>}
+                <button className="btn btn-primary is-compact" type="button"
+                  disabled={interactionLocked || !!transformDraft || !!cropDraft || !!previewRevision}
+                  onClick={() => setConflictOpen(true)}>处理冲突</button>
+              </div>
+            </div>
+          )}
+
+          {localSave && !localSave.conflict && (localSave.error || localSave.diskFailed) && (
             <div className="cc-image-banner is-danger" role="alert">
               <span>{localSave.error ?? '无法写入本机，请等待同步完成再关闭页面'}
                 {localSave.error && !localSave.durable ? ' · 尚未存到本机，请勿关闭页面' : ''}</span>
@@ -4994,7 +5013,17 @@ export default function ImageEditor({
             )}
 
             {/* State A：空文档 0 图层引导态（仅含 I1 真实入口：置入图片 + 新建空白图层） */}
-            {saveStatus.kind !== 'loading' &&
+            {saveStatus.kind === 'unavailable' && (
+              <div className="cc-image-center-card">
+                <div className="cc-image-empty-card" role="alert">
+                  <h3>暂时无法打开图像文档</h3>
+                  <p>{saveStatus.message}</p>
+                  <button type="button" className="btn btn-primary" onClick={() => sessionRef.current?.open()}>
+                    重新加载</button>
+                </div>
+              </div>
+            )}
+            {saveStatus.kind !== 'loading' && saveStatus.kind !== 'unavailable' &&
               gpuMode === 'webgpu' &&
               activeLayers.length === 0 &&
               !placement && !importingSource && (
@@ -5197,6 +5226,12 @@ export default function ImageEditor({
         />
       )}
 
+      {conflictOpen && localSave?.conflict && (
+        <ConflictDialog count={sessionSnap?.pendingCount ?? 0} layers={activeLayers.length}
+          close={() => setConflictOpen(false)}
+          resolve={(action) => sessionRef.current!.resolveLocalConflict(action)} />
+      )}
+
       {pendingDraft && sessionSnap && (
         <DraftRecovery key={documentID} drafts={sessionSnap.draftCandidates}
           decide={(action, candidate) => sessionRef.current!.decideDraft(action, candidate)} />
@@ -5222,6 +5257,61 @@ export default function ImageEditor({
   )
 }
 
+
+function ConflictDialog({ count, layers, close, resolve }: {
+  count: number
+  layers: number
+  close: () => void
+  resolve: (action: 'copy' | 'discard') => Promise<void>
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [discarding, setDiscarding] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  const run = async (action: 'copy' | 'discard') => {
+    setBusy(true)
+    setError('')
+    try {
+      await resolve(action)
+      close()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '处理失败，本机编辑仍保留')
+      setBusy(false)
+    }
+  }
+  return (
+    <dialog className="cc-image-modal cc-image-conflict" ref={dialog} aria-labelledby="image-conflict-title"
+      onCancel={(event) => { event.preventDefault(); if (!busy) close() }}>
+      <header className="cc-image-modal-head">
+        <h3 id="image-conflict-title">{discarding ? '放弃本机未同步的编辑？' : '处理版本冲突'}</h3>
+      </header>
+      <div className="cc-image-modal-body">
+        {discarding ? <span>将删除本机待同步的 {count} 项编辑并载入云端版本。此操作无法撤销。</span> : <>
+          <span>另一处已保存了新版本。本机还有 {count} 项编辑未同步。</span>
+          {layers ? <span>另存会沿用云端画幅和图层，将本机当前的全部 {layers} 个图层和组放入隐藏的「未合并的改动」组。可在图层面板中打开比较，超出画幅的部分仍会保留。</span>
+            : <span>本机没有可另存的图层。可以返回编辑，或放弃本机改动。</span>}
+        </>}
+        {error && <span role="alert">{error}</span>}
+      </div>
+      <footer className="cc-image-modal-foot">
+        {discarding ? <>
+          <button className="btn" disabled={busy} onClick={() => setDiscarding(false)}>取消</button>
+          <button className="btn" disabled={busy} onClick={() => void run('discard')}>确认放弃</button>
+        </> : <>
+          <button className="btn" disabled={busy} onClick={close}>返回编辑</button>
+          <button className="btn" disabled={busy} onClick={() => setDiscarding(true)}>放弃本机改动</button>
+          <button className="btn btn-primary" disabled={busy || !layers}
+            onClick={() => void run('copy')}>另存为图层组</button>
+        </>}
+      </footer>
+    </dialog>
+  )
+}
 
 function DraftRecovery({ drafts, decide }: {
   drafts: readonly DraftCandidate[]

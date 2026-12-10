@@ -21,6 +21,7 @@ import {
   unionRect,
   type AffineTransform,
   type IntRect,
+  type Matrix2x3,
 } from './geometry.ts'
 import {
   FrameDropGovernor,
@@ -253,6 +254,8 @@ function getOrCreatePipelines(
 }
 
 const COMP_TILE_SIZE = 512
+const PAN_MARGIN = 256
+const TRANSFORM_HALO = 2
 
 const manifestSlotMapCache = new WeakMap<CompositorManifest, Map<string, string>>()
 
@@ -360,6 +363,7 @@ export class ImageCompositor {
       height: number
       region: IntRect
       completeDocRect: IntRect | null
+      uploadsAtComposite: number
       hasResidentPixels: boolean
     }
   >()
@@ -698,7 +702,15 @@ export class ImageCompositor {
     ) {
       return
     }
+    // The source mip of a transformed layer can switch even if the viewport
+    // stays at the same mip (e.g. a small placed image viewed at 200–400%).
+    const transform = this.transformPreview?.transform
+    const oldSourceMip = transform && this.previewMip(transform)
     this.camera = { ...camera }
+    if (transform && oldSourceMip !== this.previewMip(transform)) {
+      this.fullRecompositeRequired = true
+      this.needsRecomposite = true
+    }
     this.lastCameraMoveMs = performance.now()
     this.cameraMovedSinceLastFrame = true
     this.scheduleRender()
@@ -709,6 +721,7 @@ export class ImageCompositor {
   }
 
   setTransformPreview(preview: TransformPreviewState | null): void {
+    if (!preview && !this.transformPreview) return
     this.transformPreview = preview
     // Active layer transform preview keeps belowCache intact and recomposites active+above only.
     this.fullRecompositeRequired = true
@@ -765,6 +778,8 @@ export class ImageCompositor {
           old.order !== l.order ||
           old.parent_id !== l.parent_id ||
           old.manifest_root_id !== l.manifest_root_id ||
+          (l.manifest_root_id && prev.manifests.get(l.manifest_root_id) !== next.manifests.get(l.manifest_root_id)) ||
+          (l.mask?.manifest_root_id && prev.manifests.get(l.mask.manifest_root_id) !== next.manifests.get(l.mask.manifest_root_id)) ||
           old.pixel_bounds.x !== l.pixel_bounds.x ||
           old.pixel_bounds.y !== l.pixel_bounds.y ||
           old.pixel_bounds.width !== l.pixel_bounds.width ||
@@ -934,15 +949,18 @@ export class ImageCompositor {
         this.needsRecomposite = true
       }
       const residentBeforeEnqueue = this.areVisibleTilesResidentInRect(scene, visRect, mip)
-      const cachedCompleteForVis =
-        cached !== undefined &&
-        cached.completeDocRect !== null &&
-        rectContains(cached.completeDocRect, visRect)
+      // The padded region may only be partly loaded. A pan into the portion
+      // backed by the same resident tiles is still exact. New arrivals must
+      // first be composited, even when they are already resident on the GPU.
+      const cachedCompleteForVis = cached !== undefined && (
+        (cached.completeDocRect !== null && rectContains(cached.completeDocRect, visRect)) ||
+        (residentBeforeEnqueue && cached.uploadsAtComposite === this.tilesUploadedCount)
+      )
       const coversVis =
         !this.needsRecomposite &&
         cached !== undefined &&
         rectCovers(cached.region) &&
-        (cachedCompleteForVis || !residentBeforeEnqueue || (cameraMoving && cached.hasResidentPixels))
+        (cachedCompleteForVis || !residentBeforeEnqueue)
       // During continuous pan/zoom, if the exact mip pyramid misses visRect but a covering
       // sibling mip is already resident, present it without stalling the interactive frame
       // and schedule a crisp settle pass once camera motion pauses.
@@ -965,7 +983,8 @@ export class ImageCompositor {
           motionFallback = { mip: candidates[0]![0], entry: candidates[0]![1] }
         }
       }
-      const fastPyramidHit = (coversVis && cached !== undefined) || motionFallback !== null
+      // An incomplete padded edge must keep streaming, even during a long drag.
+      const fastPyramidHit = (coversVis && cachedCompleteForVis) || motionFallback !== null
       // Skip streaming transient intermediate-zoom tiles while actively dragging/zooming with a
       // resident pyramid covering the viewport; the settle timer triggers HD streaming on pause.
       const deferredMotionStream = cameraMoving && fastPyramidHit
@@ -977,7 +996,10 @@ export class ImageCompositor {
         this.tracker.touch(`vppyr:${mip}`)
         this.activePresentTexture = cached.texture
         this.viewportTargetRegion = cached.region
-        const allVisResident = this.areVisibleTilesResidentInRect(scene, visRect, mip)
+        // No texture can change between these tests on a deferred motion frame.
+        const allVisResident = deferredMotionStream
+          ? residentBeforeEnqueue
+          : this.areVisibleTilesResidentInRect(scene, visRect, mip)
         presentedExactMipHD =
           cachedCompleteForVis &&
           allVisResident &&
@@ -1028,6 +1050,7 @@ export class ImageCompositor {
         const allVisResident = this.areVisibleTilesResidentInRect(scene, visRect, mip)
         const updatedEntry = this.viewportPyramid.get(mip)
         if (updated && updatedEntry) {
+          updatedEntry.uploadsAtComposite = -1 // A scissor pass only refreshed its own sub-rectangle.
           updatedEntry.completeDocRect = this.areVisibleTilesResidentInRect(scene, updatedEntry.region, mip)
             ? updatedEntry.region
             : allVisResident
@@ -1121,11 +1144,10 @@ export class ImageCompositor {
     const t = this.transformPreview?.layerID === layer.id ? this.transformPreview.transform : null
     if (!t) return null
     const b = manifest.bounds
-    return {
-      rect: sourceSupportRectForDestTile(rect, inverseAffineMatrix(t),
-        { ...b, x: b.x + layer.offset_x, y: b.y + layer.offset_y }),
-      mip: this.previewMip(t),
-    }
+    const world = { ...b, x: b.x + layer.offset_x, y: b.y + layer.offset_y }
+    const mip = this.previewMip(t)
+    const src = sourceSupportRectForDestTile(rect, inverseAffineMatrix(t), world)
+    return { rect: src && mip > 0 ? intersectRect(expandRect(src, 1 << mip), world) : src, mip }
   }
 
   private previewMip(t: AffineTransform) {
@@ -1141,14 +1163,15 @@ export class ImageCompositor {
     const targetMip = selectMipLevel(this.camera.zoom, maxMip)
     const centerX = visRect.x + visRect.width / 2
     const centerY = visRect.y + visRect.height / 2
-    // Avoid massive offscreen prefetch rings at coarse mip levels where visRect already spans thousands of px.
-    const effPrefetch = targetMip >= 2 ? 0 : prefetchRings
-    const expanded = {
-      x: Math.max(0, visRect.x - effPrefetch * TILE_EDGE_DEFAULT),
-      y: Math.max(0, visRect.y - effPrefetch * TILE_EDGE_DEFAULT),
-      width: Math.min(scene.canvasWidth, visRect.width + effPrefetch * TILE_EDGE_DEFAULT * 2),
-      height: Math.min(scene.canvasHeight, visRect.height + effPrefetch * TILE_EDGE_DEFAULT * 2),
-    }
+    // Don't fetch tiles beyond the region the viewport texture can display.
+    // Inverse-mapping a full prefetch ring into a reduced layer can otherwise
+    // mark the entire original as visible.
+    const pad = this.transformPreview
+      ? TRANSFORM_HALO << targetMip
+      : targetMip >= 2 ? 0 : Math.min(PAN_MARGIN << targetMip, prefetchRings * TILE_EDGE_DEFAULT)
+    const expanded = intersectRect(expandRect(visRect, pad), {
+      x: 0, y: 0, width: scene.canvasWidth, height: scene.canvasHeight,
+    }) ?? visRect
 
     type TileNeed = {
       tileID: string
@@ -1193,7 +1216,8 @@ export class ImageCompositor {
           this.tracker.touch(mipKey)
           continue
         }
-        const inView = Boolean(preview) || intersectRect(visRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight }) !== null
+        const inView = this.transformPreview !== null ||
+          intersectRect(visRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight }) !== null
         const flightKey = `${tileID}:m${uploadMip}`
         if (this.inFlightTiles.has(flightKey)) {
           if (inView) {
@@ -1722,7 +1746,9 @@ export class ImageCompositor {
     mip: number,
   ): void {
     const scale = 1 << mip
-    const padDoc = 256 * scale
+    // A live transform invalidates its output every frame. Keep only the
+    // sampling halo, not the speculative pan margin, for this short-lived target.
+    const padDoc = (this.transformPreview ? TRANSFORM_HALO : PAN_MARGIN) * scale
     const maxEdge = 2560
     const maxSpanDoc = maxEdge * scale
     let paddedX0 = Math.max(0, visRect.x - padDoc)
@@ -1876,6 +1902,7 @@ export class ImageCompositor {
           height: outH,
           region,
           completeDocRect,
+          uploadsAtComposite: this.tilesUploadedCount,
           hasResidentPixels,
         })
         device.queue.submit([encoder.finish()])
@@ -1946,19 +1973,28 @@ export class ImageCompositor {
     try {
       const ping = this.allocateTrackedScratchTexture(device, 'comp-ping', outW, outH, strictTiles)
       localOwned.add(ping.key)
-      const pong = this.allocateTrackedScratchTexture(device, 'comp-pong', outW, outH, strictTiles)
-      localOwned.add(pong.key)
-
-      if (initialBottom) {
+      // A cached bottom starting at (0,0) can be sampled directly. Never write
+      // into it or return it as our output. One top layer then needs only ping.
+      const direct = initialBottom?.srcOriginX === 0 && initialBottom.srcOriginY === 0
+      const copyBottom = () => {
+        if (!initialBottom) return
         encoder.copyTextureToTexture(
           { texture: initialBottom.texture, origin: [initialBottom.srcOriginX, initialBottom.srcOriginY, 0] },
-          { texture: ping.texture, origin: [0, 0, 0] },
+          { texture: ping.texture },
           [outW, outH],
         )
       }
-      // Freshly allocated WebGPU GPUTextures are guaranteed zero-initialized per W3C WebGPU spec §12.1.
-
-      let cur = ping
+      if (!direct) copyBottom()
+      let cur: TrackedScratchTexture | null = direct ? null : ping
+      let pong: TrackedScratchTexture | undefined
+      const nextTarget = () => {
+        if (cur !== ping) return ping
+        if (!pong) {
+          pong = this.allocateTrackedScratchTexture(device, 'comp-pong', outW, outH, strictTiles)
+          localOwned.add(pong.key)
+        }
+        return pong
+      }
       // Reuse a single GPU-cleared layer scratch & mask scratch across all sibling layers in this
       // encoder pass (cuts 20-layer peak scratch VRAM by 20x from ~168 MiB down to ~8 MiB).
       const scratch: { layer: TrackedScratchTexture | null; mask: TrackedScratchTexture | null } = {
@@ -2008,9 +2044,9 @@ export class ImageCompositor {
                 }
               }
 
-              const dst = cur === ping ? pong : ping
+              const dst = nextTarget()
               this.dispatchCompositePass(device, encoder, {
-                bottom: cur.texture,
+                bottom: cur?.texture ?? initialBottom!.texture,
                 top: iso.texture,
                 mask: groupMask?.texture ?? this.white1x1!,
                 output: dst.texture,
@@ -2073,9 +2109,9 @@ export class ImageCompositor {
             }
           }
 
-          const dst = cur === ping ? pong : ping
+          const dst = nextTarget()
           this.dispatchCompositePass(device, encoder, {
-            bottom: cur.texture,
+            bottom: cur?.texture ?? initialBottom!.texture,
             top: layerPatch.texture,
             mask: maskPatch?.texture ?? this.white1x1!,
             output: dst.texture,
@@ -2095,6 +2131,11 @@ export class ImageCompositor {
       }
 
       walkNodes(nodes)
+      // No drawable upper layer (hidden, outside the view, or still loading).
+      if (!cur) {
+        copyBottom()
+        cur = ping
+      }
       for (const k of localOwned) {
         if (k !== cur.key) {
           this.pendingDestroyTrackedKeys.push(k)
@@ -2386,51 +2427,11 @@ export class ImageCompositor {
 
     const outTex = this.allocateTrackedScratchTexture(device, 'resample-out', outW, outH, strictTiles)
     try {
-      const uniformData = new ArrayBuffer(80)
-      const i32 = new Int32Array(uniformData)
-      const f32 = new Float32Array(uniformData)
-      i32[0] = destRect.x
-      i32[1] = destRect.y
-      i32[2] = (x - layerWorld.x) / step
-      i32[3] = (y - layerWorld.y) / step
-      i32[4] = supW
-      i32[5] = supH
-      i32[6] = layerWorld.x
-      i32[7] = layerWorld.y
-      i32[10] = step
-      i32[11] = destStep
-      f32[12] = inv.a
-      f32[13] = inv.b
-      f32[14] = inv.tx
-      f32[15] = inv.c
-      f32[16] = inv.d
-      f32[17] = inv.ty
-      f32[18] = 0
-      f32[19] = 0
-
-      const uBuf = this.allocateTrackedBuffer(
-        device,
-        'resample-uniform',
-        80,
-        GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        true,
-      )
-      this.pendingDestroyTrackedKeys.push(uBuf.key)
-      device.queue.writeBuffer(uBuf.buffer, 0, uniformData)
-
-      const bg = device.createBindGroup({
-        layout: this.resamplePipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: srcPatch.texture.createView() },
-          { binding: 1, resource: outTex.texture.createView() },
-          { binding: 2, resource: { buffer: uBuf.buffer } },
-        ],
+      this.dispatchResample(device, encoder, srcPatch.texture, outTex.texture, {
+        destX: destRect.x, destY: destRect.y, destStep,
+        srcX: (x - layerWorld.x) / step, srcY: (y - layerWorld.y) / step, srcStep: step,
+        layerX: layerWorld.x, layerY: layerWorld.y, inv,
       })
-      const pass = encoder.beginComputePass()
-      pass.setPipeline(this.resamplePipeline)
-      pass.setBindGroup(0, bg)
-      pass.dispatchWorkgroups(Math.ceil(outW / 8), Math.ceil(outH / 8))
-      pass.end()
       return outTex
     } catch (err) {
       this.pendingDestroyTrackedKeys.push(outTex.key)
@@ -2439,6 +2440,46 @@ export class ImageCompositor {
       }
       throw err
     }
+  }
+
+  // One layout for resample.wgsl across live transforms, commits and exports.
+  // Source origins are in mip texels. Layer origins and steps are in document pixels.
+  private dispatchResample(
+    device: GPUDevice,
+    encoder: GPUCommandEncoder,
+    source: GPUTexture,
+    output: GPUTexture,
+    params: {
+      destX: number; destY: number; destStep: number
+      srcX: number; srcY: number; srcStep: number
+      layerX: number; layerY: number; inv: Matrix2x3
+    },
+  ): void {
+    const { destX, destY, destStep, srcX, srcY, srcStep, layerX, layerY, inv } = params
+    const data = new ArrayBuffer(80)
+    new Int32Array(data).set([
+      destX, destY, srcX, srcY, source.width, source.height, layerX, layerY, 0, 0, srcStep, destStep,
+    ])
+    new Float32Array(data).set([inv.a, inv.b, inv.tx, inv.c, inv.d, inv.ty], 12)
+    const uniform = this.allocateTrackedBuffer(
+      device, 'resample-uniform', data.byteLength, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, true,
+    )
+    this.pendingDestroyTrackedKeys.push(uniform.key)
+    device.queue.writeBuffer(uniform.buffer, 0, data)
+    const pipeline = this.resamplePipeline!
+    const bg = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: source.createView() },
+        { binding: 1, resource: output.createView() },
+        { binding: 2, resource: { buffer: uniform.buffer } },
+      ],
+    })
+    const pass = encoder.beginComputePass()
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, bg)
+    pass.dispatchWorkgroups(Math.ceil(output.width / 8), Math.ceil(output.height / 8))
+    pass.end()
   }
 
   private dispatchCompositePass(
@@ -3466,16 +3507,17 @@ export class ImageCompositor {
     // Allow sub-strip width down to 1px on extreme downscales (e.g. 20000x5000 -> 32x8) so
     // srcDocRect does not inflate across full canvas width; intra-layer chunking in
     // compositeNodeListBudgeted also bounds even single-pixel regions covering >192 MiB of tiles.
+    // Reserve the bilinear halo on both edges before applying the texture cap.
     const maxStripWBySrc = isOneToOne
       ? maxSrcDocSpan
-      : Math.max(1, Math.floor(maxSrcDocSpan / Math.max(1, scaleX)))
+      : Math.max(1, Math.floor((maxSrcDocSpan - 2 * pow2) / Math.max(1, scaleX)))
     const maxStripW = Math.min(
       this.gpu.effectiveBudget?.tier === 'low' ? 2048 : 4096,
       maxStripWBySrc,
     )
     const maxSubBandH = isOneToOne
       ? bandHeight
-      : Math.max(1, Math.min(bandHeight, Math.floor(maxSrcDocSpan / Math.max(1, scaleY))))
+      : Math.max(1, Math.min(bandHeight, Math.floor((maxSrcDocSpan - 2 * pow2) / Math.max(1, scaleY))))
 
     const tree = buildLayerTree(scene.layers)
     const band = new Uint8Array(outWidth * bandHeight * 4)
@@ -3542,48 +3584,12 @@ export class ImageCompositor {
               const outTex = this.allocateTrackedScratchTexture(device, 'export-resample-out', subW, subH, true)
               this.pendingDestroyTrackedKeys.push(outTex.key)
 
-              const uniformData = new ArrayBuffer(80)
-              const i32 = new Int32Array(uniformData)
-              const f32 = new Float32Array(uniformData)
-              i32[0] = x
-              i32[1] = curOutY
-              i32[2] = 0
-              i32[3] = 0
-              i32[4] = compW
-              i32[5] = compH
-              i32[6] = 0
-              i32[7] = 0
-              i32[8] = compW
-              i32[9] = compH
-              f32[12] = scaleX / pow2
-              f32[13] = 0
-              f32[14] = -srcDocRect.x / pow2
-              f32[15] = 0
-              f32[16] = scaleY / pow2
-              f32[17] = -srcDocRect.y / pow2
-
-              const uBuf = this.allocateTrackedBuffer(
-                device,
-                'export-resample-uniform',
-                80,
-                GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-                true,
-              )
-              this.pendingDestroyTrackedKeys.push(uBuf.key)
-              device.queue.writeBuffer(uBuf.buffer, 0, uniformData)
-              const bg = device.createBindGroup({
-                layout: this.resamplePipeline.getBindGroupLayout(0),
-                entries: [
-                  { binding: 0, resource: compTex.texture.createView() },
-                  { binding: 1, resource: outTex.texture.createView() },
-                  { binding: 2, resource: { buffer: uBuf.buffer } },
-                ],
+              this.dispatchResample(device, encoder, compTex.texture, outTex.texture, {
+                destX: x, destY: curOutY, destStep: 1,
+                srcX: srcDocRect.x / pow2, srcY: srcDocRect.y / pow2, srcStep: pow2,
+                layerX: 0, layerY: 0,
+                inv: { a: scaleX, b: 0, tx: 0, c: 0, d: scaleY, ty: 0 },
               })
-              const pass = encoder.beginComputePass()
-              pass.setPipeline(this.resamplePipeline)
-              pass.setBindGroup(0, bg)
-              pass.dispatchWorkgroups(Math.ceil(subW / 8), Math.ceil(subH / 8))
-              pass.end()
               readTex = outTex
             }
 

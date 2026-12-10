@@ -1,5 +1,5 @@
 import type { components } from '../api/schema'
-import { request } from '../api/transport.ts'
+import { ApiError, request } from '../api/transport.ts'
 import { authorizedFetch, getAuthSnapshot } from '../auth/session.ts'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
 import { invalidateReads } from '../creative-canvas/editor/readCache.ts'
@@ -153,7 +153,7 @@ export async function importImageSource(documentID: string, digest: string,
   if ([404, 405, 413, 415, 501].includes(response.status)) return false
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(body?.error?.message ?? `原图保存失败（${response.status}）`)
+    throw new ApiError(response.status, body?.error?.code ?? 'image_import', body?.error?.message ?? `原图保存失败（${response.status}）`)
   }
   const result: components['schemas']['CreativeImageImportResult'] = await response.json()
   return result.status === 'ready'
@@ -319,6 +319,14 @@ export function exportImageDocument(
   })
 }
 
+// Network failures reject fetch with TypeError. Keep permission, quota,
+// invalid input and version conflicts out of both retry loops.
+export function isTransientImageError(error: unknown): boolean {
+  if (error instanceof ApiError) return [408, 429, 500, 502, 503, 504].includes(error.status)
+  return (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) ||
+    (error instanceof DOMException && (error.name === 'NetworkError' || error.name === 'TimeoutError'))
+}
+
 /** Direct PUT to presigned part URL without depending on response body or ETag. */
 export async function uploadTilePart(
   part: PartAuthorization,
@@ -338,11 +346,11 @@ export async function uploadTilePart(
         credentials: 'omit',
       })
       if (!res.ok) {
-        throw new Error(`分块直传失败（${res.status}）`)
+        throw new ApiError(res.status, 'tile_put', `分块直传失败（${res.status}）`)
       }
       return
     } catch (err) {
-      if (attempt >= 2 || signal?.aborted) throw err
+      if (attempt >= 2 || signal?.aborted || !isTransientImageError(err)) throw err
       await new Promise((r) => setTimeout(r, 300 * (attempt + 1)))
     }
   }

@@ -491,6 +491,141 @@ const report = {
   checks: {},
 }
 
+// Exercise the React wheel/input handlers too. The direct compositor benchmark
+// bypasses scene synchronization, so it cannot detect per-event invalidation.
+async function measureEditorInteraction(page, tag) {
+  await page.locator(`.react-flow__node[data-id="node_bench_${tag}"]`).evaluate((el) => {
+    el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  })
+  await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+  const center = async () => {
+    await page.evaluate(() => window.__imageEditorDebug.setCamera({ zoom: 2, panX: 0, panY: 0 }))
+    await settle()
+  }
+  const settle = async () => {
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await page.waitForFunction(() => {
+      const t = window.__imageEditorDebug.getTelemetry()
+      return t.previewMode === 'hd' && t.inFlightTiles === 0 && t.activeMip === 0
+    })
+  }
+  const canvas = page.locator('.cc-image-viewport canvas').first()
+  const hash = async () => createHash('sha256').update(await canvas.screenshot()).digest('hex')
+  const sweep = async (kind) => {
+    const stats = await page.evaluate(async (mode) => {
+      const viewport = document.querySelector('.cc-image-viewport')
+      const rect = viewport.getBoundingClientRect()
+      const input = document.querySelector('input[aria-label="旋转角度"]')
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      const counters = { presents: 0, full: 0, partial: 0, textures: 0 }
+      const proto = GPUDevice.prototype
+      const encode = proto.createCommandEncoder
+      const texture = proto.createTexture
+      proto.createCommandEncoder = function (desc) {
+        if (desc?.label === 'viewport-present') counters.presents++
+        if (desc?.label?.startsWith('viewport-recomposite-')) counters.full++
+        if (desc?.label?.startsWith('viewport-dirty-')) counters.partial++
+        return encode.call(this, desc)
+      }
+      proto.createTexture = function (desc) {
+        counters.textures++
+        return texture.call(this, desc)
+      }
+      const frame = () => new Promise((r) => requestAnimationFrame(r))
+      const telemetry = () => window.__imageEditorDebug.getTelemetry()
+      const before = telemetry()
+      const times = []
+      const costs = []
+      try {
+        let prev = await frame()
+        for (let i = 1; i <= 60; i++) {
+          if (mode === 'rotate') {
+            setValue.call(input, String(i))
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          } else {
+            viewport.dispatchEvent(new WheelEvent('wheel', {
+              bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2,
+              clientY: rect.top + rect.height / 2, ctrlKey: mode === 'zoom',
+              deltaX: mode === 'pan' ? 3 : 0, deltaY: mode === 'pan' ? 2 : -3,
+            }))
+          }
+          const now = await frame()
+          times.push(now - prev)
+          costs.push(telemetry().lastFrameMs)
+          prev = now
+        }
+        await frame()
+        await frame()
+      } finally {
+        proto.createCommandEncoder = encode
+        proto.createTexture = texture
+      }
+      const t = telemetry()
+      const p95 = (a) => a.sort((x, y) => x - y)[Math.ceil(a.length * 0.95) - 1]
+      return { ...counters, fps: 60000 / times.reduce((a, b) => a + b), rafP95: p95(times),
+        submitP95: p95(costs), peakBytes: t.peakPoolBytes, limitBytes: t.poolLimitBytes,
+        belowHits: t.belowCacheHits - before.belowCacheHits, uploads: t.tilesUploadedCount - before.tilesUploadedCount }
+    }, kind)
+    console.log(tag, kind, JSON.stringify(stats))
+    assert.ok(stats.presents >= 54, 'less than 90% of the gesture produced a presentation')
+    assert.ok(stats.peakBytes <= stats.limitBytes)
+    await settle()
+    return stats
+  }
+  await center()
+  const original = await hash()
+  const pan = await sweep('pan')
+  const panned = await hash()
+  assert.notEqual(panned, original)
+  await center()
+  const zoom = await sweep('zoom')
+  const zoomed = await hash()
+  assert.notEqual(zoomed, original)
+  await center()
+  await page.getByRole('button', { name: '自由变换', exact: true }).click()
+  await page.getByLabel('旋转角度', { exact: true }).first().waitFor()
+  const rotate = await sweep('rotate')
+  const rotated = await hash()
+  assert.notEqual(rotated, original)
+  console.log(tag, 'screens', { panned, zoomed, rotated })
+  // At 20% layer scale the viewport stays at mip 0, but zooming from
+  // 200% to 400% must switch the transformed source from mip 1 to mip 0.
+  await page.getByLabel('缩放百分比', { exact: true }).first().fill('20')
+  await settle()
+  await page.evaluate(() => window.__imageEditorDebug.setCamera({ zoom: 4, panX: 0, panY: 0 }))
+  await settle()
+  const scaled = await hash()
+  await page.evaluate(() => window.__imageEditorDebug.setPreference('auto'))
+  await settle()
+  assert.equal(await hash(), scaled, 'zoomed transform differs from a fresh composite')
+  await center()
+  await page.locator('.cc-image-editor').getByRole('button', { name: '取消 (Esc)', exact: true }).click()
+  await page.locator('.cc-image-transform-box').waitFor({ state: 'detached' })
+  await settle()
+  console.log(tag, 'restored', original)
+  assert.equal(await hash(), original)
+  assert.ok(pan.full <= 2 && zoom.full <= 2, 'warm camera events invalidated the viewport')
+  assert.ok(rotate.belowHits > rotate.presents / 2, 'rotation recomposited the lower stack')
+  // Force a cold pan outside the cached region, then compare the result
+  // against a fresh composite with the low-memory budget and no prefetch.
+  await page.evaluate(() => window.__imageEditorDebug.setCamera({ zoom: 2, panX: 2500, panY: -1400 }))
+  await settle()
+  const far = await hash()
+  assert.notEqual(far, original)
+  await page.evaluate(() => window.__imageEditorDebug.setPreference('low'))
+  await settle()
+  assert.equal(await hash(), far)
+  await center()
+  assert.equal(await hash(), original)
+  const low = await page.evaluate(() => window.__imageEditorDebug.getTelemetry())
+  assert.equal(low.tier, 'low')
+  assert.ok(low.poolBytes <= low.poolLimitBytes)
+  console.log(tag, 'low tier return', low.poolBytes)
+  await page.evaluate(() => window.__imageEditorDebug.setPreference('auto'))
+  await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
+  await page.locator('.cc-image-editor').waitFor({ state: 'detached' })
+}
+
 async function runSuite() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 
@@ -501,6 +636,8 @@ async function runSuite() {
   const api = process.env.I1_SOURCE_API
   const fixtureDoc = process.env.I1_SOURCE_DOC
   if (api) assert.match(api, /^http:\/\/127\.0\.0\.1:\d+$/)
+  const reliability = api && process.env.I1_RELIABILITY === '1'
+  const commandBodies = []
   const sourcePosts = []
   const sourceMode = process.env.I1_SOURCE_MODE ?? 'original'
   let tileBytes = 0, tileUploads = 0
@@ -700,10 +837,37 @@ async function runSuite() {
       }
       if (source && sourceMode === 'mismatch') url.searchParams.set('pixel_digest', '0'.repeat(64))
       const start = performance.now()
+      // Stream the original to the real loopback HTTP handler at 20 Mbit/s.
+      // Playwright route.fetch itself bypasses browser network emulation.
+      if (source && reliability) {
+        const bytes = req.postDataBuffer()
+        async function* throttled() {
+          const chunk = 125000
+          for (let i = 0; i < bytes.length; i += chunk) {
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            yield bytes.subarray(i, i + chunk)
+          }
+        }
+        const res = await fetch(api + path + url.search, {
+          redirect: 'error', method: 'POST', body: throttled(), duplex: 'half',
+          headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN,
+            'Content-Type': 'application/octet-stream', 'Content-Length': String(bytes.length) },
+        })
+        const result = await res.json()
+        sourcePosts.push({ status: result.status, bytes: bytes.length, ms: Math.round(performance.now() - start) })
+        return json(result, res.status)
+      }
       const res = await route.fetch({
         url: api + path + url.search, maxRedirects: 0,
         headers: { ...req.headers(), authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
       })
+      if (reliability && path.endsWith('/commands')) {
+        commandBodies.push(req.postData())
+        if (commandBodies.length === 1) {
+          assert.ok(res.ok(), 'drop only an already committed receipt')
+          return route.abort('connectionreset')
+        }
+      }
       if (!res.ok()) console.log('Image API error', path, res.status(), await res.text())
       if (source) {
         const result = await res.json()
@@ -1034,6 +1198,7 @@ async function runSuite() {
   page.setDefaultTimeout(30_000)
   page.on('pageerror', (err) => pageErrors.push(err.message))
   page.on('console', (msg) => {
+    if (reliability && msg.location().url.endsWith('/commands') && /409|ERR_CONNECTION_RESET/.test(msg.text())) return
     if (importStress && msg.location().url === `${tileBaseURL}/upload-part/${failPutID}` && msg.text().includes('503')) return
     if (msg.type() === 'error') consoleErrors.push(msg.text())
   })
@@ -1069,6 +1234,13 @@ async function runSuite() {
 
   // ── 2. Open Layered Image Editor lazily ──
   editorOpened = true
+  if (process.env.I1_BENCH_ONLY === '1') return runViewportBenchmarks(page)
+  if (process.env.I1_INTERACTION === '1') {
+    for (const tag of ['60mp', '67mp']) await measureEditorInteraction(page, tag)
+    assert.deepEqual(pageErrors, [])
+    assert.deepEqual(consoleErrors, [])
+    return
+  }
   await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
   await page.locator('.cc-image-editor').waitFor()
   await page.waitForFunction(() => Boolean(window.__imageEditorDebug && window.__imageEditorDebug.getGpuMode() !== 'initializing'))
@@ -1187,6 +1359,38 @@ async function runSuite() {
       const pausedAt = performance.now()
       await checkpoint()
       console.log('PUT paused, first layer editable')
+      if (process.env.I1_COMPACT_MOVES === '1') {
+        const offset = bar.getByLabel('偏移 X')
+        for (let i = 1; i <= 100; i++) await offset.fill(String(i))
+        await checkpoint()
+        assert.equal(strictCommandValidations, 0)
+        await buttons('撤销本人操作').click()
+        assert.equal(await offset.inputValue(), '99')
+        await buttons('重做').click()
+        assert.equal(await offset.inputValue(), '100')
+        await checkpoint()
+        paused = false
+        hold.resolve()
+        await saved(3)
+        assert.equal((await editor.locator('.cc-image-save-pill').innerText()).trim(), '已保存')
+        assert.equal(strictCommandValidations, 2)
+        assert.equal(docState.layers[0].offset_x, 100)
+        for (const rev of [4, 5]) {
+          await buttons('撤销本人操作').click()
+          await saved(rev)
+          assert.equal(docState.layers[0].offset_x, 103 - rev)
+        }
+        await reopen()
+        await saved(5)
+        await waitLayers(1)
+        assert.equal(await offset.inputValue(), '98')
+        assert.ok(await buttons('撤销本人操作').isDisabled())
+        assert.ok(await buttons('重做').isDisabled())
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS 100 moves, 2 writes, undo twice, reopen at X=98 with empty history')
+        return
+      }
       await buttons('性能与快捷键设置').click()
       await buttons('释放可重新读取的像素缓存').click()
       assert.ok(await buttons('释放可重新读取的像素缓存').isDisabled())
@@ -1238,6 +1442,8 @@ async function runSuite() {
       await waitLayers(2)
       await checkpoint()
       await buttons('关闭提示').click()
+      assert.ok(await buttons('撤销本人操作').isDisabled())
+      assert.ok(await buttons('重做').isDisabled())
       assert.equal(await render(), before, 'reloaded OPFS draft must render identically')
       assert.equal(docRevision, 1)
       if (process.env.I1_RECOVER_TABS === '1') {
@@ -1304,6 +1510,7 @@ async function runSuite() {
       assert.equal(docState.layers[1].blend_mode, 'overlay')
       assert.deepEqual([docState.canvas.width, docState.canvas.height], [640, 480])
       assert.ok(docState.layers.every((l) => manifestStore.has(l.manifest_root_id)))
+      assert.ok(await buttons('撤销本人操作').isDisabled(), 'recovered ACKs must not recreate history')
       assert.equal(await render(), before, 'late receipts must not change the visible pixels')
       await reopen()
       await waitLayers(2)
@@ -1327,6 +1534,34 @@ async function runSuite() {
         document.querySelector('.cc-image-layer-row') && !document.querySelector('.cc-image-placement') &&
         !document.querySelector('.cc-image-optionsbar[inert]') && !document.querySelector('.cc-image-layers[inert]'))
       const editableMs = Math.round(performance.now() - start)
+      if (reliability && process.env.I1_COMPACT_MOVES === '1') {
+        const x = editor.locator('.cc-image-optionsbar').getByLabel('偏移 X')
+        for (let i = 1; i <= 100; i++) await x.fill(String(i))
+        assert.equal(commandBodies.length, 0, 'moves must precede the throttled upload ACK')
+        await saved(3)
+        assert.equal(commandBodies.length, 3)
+        assert.equal(commandBodies[0], commandBodies[1], 'lost receipt must replay exactly')
+        const ops = JSON.parse(commandBodies[2]).payload.operations
+        assert.equal(ops.length, 1)
+        assert.equal(ops[0].op, 'update_layers')
+        assert.equal(ops[0].layers[0].offset_x, 100)
+        for (const rev of [4, 5]) {
+          await editor.getByRole('button', { name: '撤销本人操作' }).click()
+          await saved(rev)
+          assert.equal(await x.inputValue(), String(103 - rev))
+        }
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await saved(5)
+        assert.equal(await x.inputValue(), '98')
+        assert.ok(await editor.getByRole('button', { name: '撤销本人操作' }).isDisabled())
+        assert.ok(await editor.getByRole('button', { name: '重做', exact: true }).isDisabled())
+        assert.equal(sourcePosts.length, 1)
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS real import, dropped ACK, one patch for 100 moves, undo twice, reopen', { sourcePosts })
+        return
+      }
       if (api) {
         await saved(2)
         const savedMs = Math.round(performance.now() - start)
@@ -1349,6 +1584,104 @@ async function runSuite() {
         await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
         await saved(2)
         assert.equal(await hd(), before, 'reopened server tiles must render identically')
+        if (reliability) {
+          assert.equal(commandBodies.length, 2)
+          assert.equal(commandBodies[0], commandBodies[1], 'same key, timestamp, expected versions and pixels')
+          assert.ok(sourcePosts[0].ms >= 5800)
+          console.log('Limited import and lost ACK', { visibleMs, editableMs, savedMs, sourcePosts })
+          const other = await context.newPage()
+          other.on('pageerror', (e) => pageErrors.push(e.message))
+          await other.goto(`${baseURL}/creative/canvases/qa`, { waitUntil: 'domcontentloaded' })
+          await other.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await other.waitForFunction(() => window.__imageEditorDebug?.getSessionRevision() === '2')
+          const x = (tab) => tab.locator('.cc-image-optionsbar').getByLabel('偏移 X')
+          const cdp = await context.newCDPSession(page)
+          await cdp.send('Network.enable')
+          const network = async (offline) => {
+            await cdp.send('Network.emulateNetworkConditions', {
+              offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+            })
+            await page.waitForFunction((expected) => navigator.onLine === expected, !offline)
+          }
+          await page.bringToFront()
+          await network(true)
+          await x(page).fill('17')
+          await editor.getByText('已存本机 · 等待联网', { exact: true }).waitFor()
+          await drop(260, 150)
+          await box.waitFor()
+          await page.keyboard.press('Enter')
+          await page.waitForFunction(() => document.querySelectorAll('.cc-image-layer-row').length === 2)
+          await editor.getByText('已存本机 · 等待联网', { exact: true }).waitFor()
+          assert.equal(commandBodies.length, 2)
+          await other.bringToFront()
+          await x(other).fill('41')
+          await other.waitForFunction(() => window.__imageEditorDebug?.getSessionRevision() === '3')
+          await other.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
+          await other.mouse.move(5, 5)
+          const otherCanvas = other.locator('.cc-image-viewport canvas').first()
+          const remoteHash = createHash('sha256').update(await otherCanvas.screenshot()).digest('hex')
+          await page.bringToFront()
+          await network(false)
+          const handle = editor.getByRole('button', { name: '处理冲突' })
+          await handle.click()
+          const dialog = page.getByRole('dialog', { name: '处理版本冲突' })
+          await dialog.getByText('放弃本机改动').click()
+          await page.getByRole('dialog', { name: '放弃本机未同步的编辑？' }).getByText('取消').click()
+          await shot(page, 'conflict.png')
+          await dialog.getByText('返回编辑').click()
+          const sent = commandBodies.length
+          await page.reload({ waitUntil: 'domcontentloaded' })
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await handle.click()
+          assert.equal(commandBodies.length, sent, 'a known conflict must not replay on reload')
+          await dialog.getByText('另存为图层组').click()
+          await saved(4)
+          const read = async () => {
+            const res = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
+              headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
+            })
+            assert.equal(res.status(), 200)
+            return (await res.json()).image
+          }
+          const image = await read()
+          const [remote, group, local, added] = image.layers
+          assert.equal(image.layers.length, 4)
+          assert.equal(remote.offset_x, 41)
+          assert.equal(group.kind, 'group')
+          assert.equal(group.visible, false)
+          assert.equal(group.name, '未合并的改动')
+          assert.equal(local.offset_x, 17)
+          assert.equal(local.manifest_root_id, remote.manifest_root_id)
+          assert.equal(local.parent_id, group.id)
+          assert.equal(added.parent_id, group.id)
+          assert.ok(added.manifest_root_id)
+          assert.equal(commandBodies.length, 5)
+          assert.equal(sourcePosts.length, 1)
+          await other.close()
+          // The confirmation banner consumes viewport height. Compare the
+          // same camera and surface before copying, after, and after reload.
+          const viewportHeight = () => viewport.evaluate((el) => el.clientHeight)
+          const withNotice = await viewportHeight()
+          await editor.getByRole('button', { name: '关闭提示' }).click()
+          await shot(page, 'conflict-saved.png')
+          const afterNotice = await viewportHeight()
+          assert.ok(afterNotice > withNotice)
+          const cloud = await hd()
+          console.log('Cloud comparison', { withNotice, afterNotice, remoteHash, cloud })
+          await page.reload({ waitUntil: 'domcontentloaded' })
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await saved(4)
+          assert.equal(await viewportHeight(), afterNotice)
+          assert.equal(await hd(), cloud)
+          await shot(page, 'conflict-reopened.png')
+          assert.equal(cloud, remoteHash, 'hidden group must preserve the other tab’s image')
+          assert.deepEqual(await read(), image)
+          assert.deepEqual(pageErrors, [])
+          assert.deepEqual(consoleErrors, [])
+          console.log('PASS offline edits, real two-tab 409, conflict recovery, copy and reopen',
+            { cloud, tileUploads, tileBytes, browser: browser.version() })
+          return
+        }
         if (process.env.I1_TRANSFORM_SOURCE === '1') {
           const readLayer = async () => {
             const res = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
@@ -1535,7 +1868,7 @@ async function runSuite() {
         element.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }))
       }, variant)
       await placeGrid(false)
-      await editor.getByRole('button', { name: '重试保存' }).waitFor()
+      await editor.getByRole('button', { name: '立即重试' }).waitFor()
       assert.equal(putAttempts.get(failPutID), 3, 'one failed PUT exhausts its two retries')
       assert.equal(docRevision, 1)
       assert.equal(manifestSeq, 1, 'an incomplete import must not create a manifest')
@@ -1543,7 +1876,7 @@ async function runSuite() {
       const settled = tileStore.size
       assert.ok(settled > 0 && settled < 72)
       const beforeRetry = tileSeq
-      await editor.getByRole('button', { name: '重试保存' }).click()
+      // Allow the automatic timer to resume without a click.
       await saved(2)
       assert.equal(tileSeq - beforeRetry, 72 - settled, 'retry must reuse settled tiles')
       assert.equal(putAttempts.get('tile_1'), 1, 'the initial slow PUT must not be repeated')
@@ -1822,6 +2155,7 @@ async function runSuite() {
 
   // ── 6b. R2-4 / R2-5 / R2-6 Real Chrome Metal Checks ──
   const r24LowMulti = await page.evaluate(() => window.__imageEditorDebug.verifyR24LowTierMultiLayerScaledPreview())
+  console.log('Scaled preview', r24LowMulti)
   assert.equal(r24LowMulti.poolLimitBytes, 192 * 1024 * 1024)
   assert.ok(
     r24LowMulti.peakPoolBytes <= r24LowMulti.poolLimitBytes,
@@ -1879,6 +2213,7 @@ async function runSuite() {
   assert.equal(xform.maxAbsDiff, 0)
   const crossMip = await page.evaluate(() => window.__imageEditorDebug.verifyCrossMipInvalidation())
   assert.equal(crossMip.maxAbsDiff, 0)
+  assert.deepEqual(crossMip.scaledBoundary, [0, 0, 0, 0, 40, 190, 90, 255])
   const lossRebuild = await page.evaluate(() => window.__imageEditorDebug.verifyOpfsDeviceLossRebuild())
   assert.equal(lossRebuild.maxAbsDiff, 0)
   assert.equal(lossRebuild.staleEpochRejected, true)
@@ -1894,6 +2229,13 @@ async function runSuite() {
   assert.equal(b9Lossless.decodedPairMaxAbsDiff, 0)
   assert.equal(b9Lossless.decodedVsGpuMaxAbsDiff, 0)
   assert.equal(b9Lossless.transparentRgbPreserved, true)
+
+  if (process.env.I1_GPU_ONLY === '1') {
+    assert.deepEqual(pageErrors, [])
+    assert.deepEqual(consoleErrors, [])
+    console.log('PASS GPU', JSON.stringify({ ...report.checks, b9Lossless }))
+    return
+  }
 
   const b9ExportTests = await page.evaluate(async () => {
     const run = (opts) => window.__imageEditorDebug.runExport(opts)
@@ -2164,6 +2506,10 @@ async function runSuite() {
   await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
   await page.locator('.cc-image-editor').waitFor({ state: 'detached' })
 
+  await runViewportBenchmarks(page)
+}
+
+async function runViewportBenchmarks(page) {
   // ── 10. B8: Real I0 Multi-Tile Unique-Per-Tile Fixtures (60MP/10L & 67MP/20L) with Real Close+Reopen Hot Open ──
   const runI0FixtureBenchmark = async (nodeID, uniqueTileCount, measureHotReopen) => {
     const tCold0 = await page.evaluate(() => performance.now())
@@ -2267,6 +2613,7 @@ async function runSuite() {
   // - Zero dropped frames: maxSteadyInterval < 20ms and gpuSubmitP95Ms <= 16.7ms
   // - Raw unrounded steadyRafFps >= 59.95 (no 1-decimal rounding; exact value reported verbatim)
   const bench60MP = await runI0FixtureBenchmark('node_bench_60mp', fixture60.uniqueTileCount, false)
+  console.log('60MP benchmark', JSON.stringify(bench60MP))
   assert.ok(bench60MP.coldWallMs <= 1000, `60MP cold open exceeded 1s: ${bench60MP.coldWallMs}`)
   assert.ok(bench60MP.pan.hdTilesDecoded > 0, `60MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench60MP.pan)}`)
   assert.ok(roundUs(bench60MP.pan.steadyRafP95Ms) <= 16.8, `60MP presented rAF p95 exceeded Owner-approved 60Hz 0.1ms quantization cap (16.8ms): ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)
@@ -2277,6 +2624,7 @@ async function runSuite() {
   assert.ok(bench60MP.peakPoolBytes <= bench60MP.poolLimitBytes)
 
   const bench67MP = await runI0FixtureBenchmark('node_bench_67mp', fixture67.uniqueTileCount, true)
+  console.log('67MP benchmark', JSON.stringify(bench67MP))
   assert.ok(bench67MP.coldWallMs <= 1000, `67MP cold open exceeded 1s: ${bench67MP.coldWallMs}`)
   assert.ok(bench67MP.hotReopenMs <= 50, `67MP genuine close+reopen exceeded 50ms: ${bench67MP.hotReopenMs}`)
   assert.ok(bench67MP.pan.hdTilesDecoded > 0, `67MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench67MP.pan)}`)

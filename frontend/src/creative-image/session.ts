@@ -108,12 +108,14 @@ export function openImageDocument(
         listDirty: (acc, doc, tab) => ownedPool.listOpfsDirty(acc, doc, tab),
       },
     })
-    const onOnline = () => {
-      if (account === currentAccount()) created.retryLocal()
+    const onNetworkChange = () => {
+      if (account === currentAccount()) created.networkChanged()
     }
-    window.addEventListener('online', onOnline)
+    window.addEventListener('online', onNetworkChange)
+    window.addEventListener('offline', onNetworkChange)
     created.onDispose.push(
-      () => window.removeEventListener('online', onOnline),
+      () => window.removeEventListener('online', onNetworkChange),
+      () => window.removeEventListener('offline', onNetworkChange),
       onCanvasInvalidate(() => {
         created.invalidate()
       }),
@@ -124,7 +126,7 @@ export function openImageDocument(
         ownedPool.dispose()
       },
     )
-    void created.start()
+    created.open()
     return created
   })
   if (!pool) {

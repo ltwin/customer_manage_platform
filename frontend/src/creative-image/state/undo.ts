@@ -8,6 +8,10 @@ export type UndoEntry = {
   confirmedRevision: number
   /** Units touched by the original operation and their confirmed revisions right after commit. */
   unitRevsAfter: Record<string, string>
+  // Exact predecessor, including the shared revision of steps in one save.
+  unitRevsBefore: Record<string, string>
+  // A local gesture can cancel another one without writing this unit at all.
+  localOnly?: boolean
   /** Inverse operations to undo (for pixel changes, swaps directly back to previous immutable manifest_root_id with zero reupload!). */
   inverseOps: ImageOperation[]
   /** Forward operations to redo. */
@@ -56,7 +60,7 @@ export class OwnUndoStack {
   }
 
   push(entry: UndoEntry): void {
-    this.ownRevisions.add(entry.confirmedRevision)
+    if (!entry.localOnly) this.recordOwnRevision(entry.confirmedRevision)
     this.undoStack.push(entry)
     if (this.undoStack.length > this.maxDepth) {
       this.undoStack.shift()
@@ -64,9 +68,14 @@ export class OwnUndoStack {
     this.redoStack.length = 0
   }
 
+  clearRedo(): void {
+    this.redoStack.length = 0
+  }
+
   clear(): void {
     this.undoStack.length = 0
     this.redoStack.length = 0
+    this.ownRevisions.clear()
   }
 
   /**
@@ -93,7 +102,7 @@ export class OwnUndoStack {
           break
         }
         const curNum = Number(curRev)
-        if (curRev !== revAfter || !this.ownRevisions.has(curNum)) {
+        if (curRev !== revAfter || (!entry.localOnly && !this.ownRevisions.has(curNum))) {
           const who = actorLabelForUnit ? actorLabelForUnit(unit, curRev) : '其他写入者或另一标签页'
           externalConflict = `已被${who}更新（第 ${curRev} 版）`
           break
@@ -123,19 +132,36 @@ export class OwnUndoStack {
     }
   }
 
-  recordUndone(entry: UndoEntry, undoConfirmedRev: number, nextUnitRevs: Readonly<Record<string, string>>): void {
-    this.ownRevisions.add(undoConfirmedRev)
-    const unitRevsAfterUndo: Record<string, string> = {}
-    for (const u of Object.keys(entry.unitRevsAfter)) {
-      if (nextUnitRevs[u] !== undefined) {
-        unitRevsAfterUndo[u] = nextUnitRevs[u]!
-      }
+  // Undo/redo itself changes the revision. Relink only the adjacent step on
+  // this unit, and never cross an intervening external edit or skipped step.
+  private relink(stack: UndoEntry[], previous: Record<string, string>, next: Record<string, string>): void {
+    for (const [unit, rev] of Object.entries(next)) {
+      const prior = stack.findLast((step) => step.unitRevsAfter[unit] !== undefined)
+      if (prior && prior.unitRevsAfter[unit] === previous[unit]) prior.unitRevsAfter[unit] = rev
     }
-    this.redoStack.push({
-      ...entry,
-      confirmedRevision: undoConfirmedRev,
-      unitRevsAfter: unitRevsAfterUndo,
+  }
+
+  private reverse(
+    entry: UndoEntry, revision: number, after: Record<string, string>,
+    remaining: UndoEntry[], target: UndoEntry[],
+  ): void {
+    this.recordOwnRevision(revision)
+    // The inverse can remove or recreate units. Only the receipt knows
+    // which units still exist, and a later authoritative read can be newer.
+    if (after['*'] || !Object.keys(after).length) return
+    this.relink(remaining, entry.unitRevsBefore, after)
+    target.push({
+      ...entry, confirmedRevision: revision, localOnly: false,
+      unitRevsBefore: entry.unitRevsAfter, unitRevsAfter: after,
     })
+  }
+
+  recordUndone(entry: UndoEntry, revision: number, after: Record<string, string>): void {
+    this.reverse(entry, revision, after, this.undoStack, this.redoStack)
+  }
+
+  recordCompensation(previous: Record<string, string>, after: Record<string, string>): void {
+    this.relink(this.undoStack, previous, after)
   }
 
   popRedoable(currentUnitRevs: Readonly<Record<string, string>>): UndoDecision {
@@ -162,17 +188,8 @@ export class OwnUndoStack {
     return { kind: 'blocked_all', skipped, reason: '后续改动已被覆盖，无法重做' }
   }
 
-  recordRedone(entry: UndoEntry, redoConfirmedRev: number, nextUnitRevs: Readonly<Record<string, string>>): void {
-    this.ownRevisions.add(redoConfirmedRev)
-    const unitRevsAfter: Record<string, string> = {}
-    for (const u of Object.keys(entry.unitRevsAfter)) {
-      if (nextUnitRevs[u] !== undefined) unitRevsAfter[u] = nextUnitRevs[u]!
-    }
-    this.undoStack.push({
-      ...entry,
-      confirmedRevision: redoConfirmedRev,
-      unitRevsAfter,
-    })
+  recordRedone(entry: UndoEntry, revision: number, after: Record<string, string>): void {
+    this.reverse(entry, revision, after, this.redoStack, this.undoStack)
   }
 }
 

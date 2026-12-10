@@ -1339,6 +1339,17 @@
   overflow: hidden;
 }
 
+.cc-image-conflict {
+  margin: auto;
+  padding: 0;
+  color: var(--fg);
+  line-height: 1.6;
+}
+
+.cc-image-conflict::backdrop {
+  background: rgba(11, 11, 12, 0.78);
+}
+
 .cc-image-modal-wide {
   width: min(620px, 100%);
 }

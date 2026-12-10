@@ -1739,3 +1739,645 @@ test('branching from an unacknowledged transform retains the shared original and
   assert.doesNotMatch(JSON.stringify(sent), /local-/)
   session.dispose()
 })
+
+const ack = (n: number, ...units: string[]): CommandReceipt =>
+  ({ revision: String(n), changed_units: units, removed_units: [], annotated_units: [] })
+
+test('a lost layer ACK is journaled, backoff blocks followers and retries only the exact frozen request', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, flushTimers } = makeClock()
+  const requests: string[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async (...args) => {
+      requests.push(JSON.stringify(args.slice(0, 4)))
+      if (requests.length === 1) throw new TypeError('Failed to fetch')
+      if (requests.length === 2) throw new ApiError(503, 'busy', '稍后再试')
+      if (requests.length === 4) assert.deepEqual(args[3].expected, { 'layer:photo': '2' })
+      return ack(requests.length - 1, 'layer:photo')
+    }),
+  })
+  await session.start()
+  const move = (x: number) => session.commitOps({ label: '移动', ops: [
+    { op: 'update_layers', layers: [{ id: 'photo', offset_x: x }] },
+  ] })
+  await move(20)
+  await move(30)
+  await untilSession(session, () => !!session.snapshot().localSave?.durable)
+  assert.equal(requests.length, 1)
+  assert.equal(session.snapshot().localSave?.retryIn, 1)
+  flushTimers()
+  await untilSession(session, () => session.snapshot().localSave?.retryIn === 3)
+  flushTimers()
+  await untilSession(session, () => session.snapshot().pendingCount === 0)
+  assert.equal(requests.length, 4)
+  assert.equal(requests[0], requests[1])
+  assert.equal(requests[1], requests[2])
+  assert.equal(session.snapshot().base?.image.layers[0]?.offset_x, 30)
+  session.dispose()
+})
+
+test('offline edits persist, reconnect resumes once and never retries a permanent error on network events', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, flushTimers } = makeClock()
+  let online = false, sends = 0
+  clock.online = () => online
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async () => {
+      sends++
+      throw new ApiError(409, 'idempotency_conflict', '幂等冲突')
+    }),
+  })
+  await session.start()
+  await session.commitOps({ label: '移动', ops: [{ op: 'update_layers', layers: [{ id: 'photo', offset_x: 12 }] }] })
+  await untilSession(session, () => !!session.snapshot().localSave?.durable)
+  assert.equal(session.snapshot().localSave?.offline, true)
+  assert.equal(sends, 0)
+  online = true
+  session.networkChanged()
+  await untilSession(session, () => !!session.snapshot().localSave?.error)
+  session.networkChanged()
+  flushTimers()
+  assert.equal(sends, 1)
+  assert.equal(session.snapshot().localSave?.error, '幂等冲突')
+  assert.equal(session.snapshot().pendingCount, 1)
+  session.dispose()
+})
+
+test('transient failures have a finite budget, manual retry starts a new budget and undo cancels it', async () => {
+  const doc = makeDoc('1', [])
+  const { clock, flushTimers } = makeClock()
+  let attempts = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    publishRaster: async () => { attempts++; throw new ApiError(503, 'busy', '繁忙') },
+    transport: localTransport(doc, async () => assert.fail('no command before publication')),
+  })
+  await session.start()
+  await addLocalLayer(session, 'photo')
+  for (const delay of [1, 3, 10]) {
+    await untilSession(session, () => session.snapshot().localSave?.retryIn === delay)
+    flushTimers()
+  }
+  await untilSession(session, () => !!session.snapshot().localSave?.error)
+  flushTimers()
+  assert.equal(attempts, 4)
+  session.retryLocal()
+  await untilSession(session, () => session.snapshot().localSave?.retryIn === 1)
+  assert.ok((await session.undo()).applied)
+  flushTimers()
+  assert.equal(attempts, 5)
+  assert.equal(session.snapshot().pendingCount, 0)
+  session.dispose()
+})
+
+test('reloaded multi-step conflict preserves its original tree and saves only a hidden copy, even across a second 409', async () => {
+  const group = makeLayer('group', 1, { kind: 'group', manifest_root_id: undefined })
+  const photo = makeLayer('photo', 1, { parent_id: 'group' })
+  const initial = makeDoc('1', [photo, group])
+  let server = initial
+  let draft: import('../src/creative-image/state/localPixels.ts').PixelDraft | null = null
+  const clock = makeClock().clock
+  let online = false, sends = 0, publishes = 0
+  clock.online = () => online
+  const open = () => new ImageSession({
+    documentID: initial.id, accountID: 'a', tabSessionID: 'tab', clock,
+    draftStore: {
+      read: async () => structuredClone(draft),
+      write: async (_, data) => { draft = structuredClone(data) },
+    },
+    publishRaster: async () => {
+      publishes++
+      return { id: 'ours', manifest: sampleManifest('ours') }
+    },
+    transport: {
+      ...localTransport(initial, async (_, __, ___, payload) => {
+        sends++
+        if (sends === 1) {
+          assert.deepEqual(payload.expected, { 'layer:photo': '1' })
+          throw new ApiError(409, 'creative_document_conflict', '已修改')
+        }
+        assert.deepEqual(payload.expected, { layers: server.revision })
+        const ops = payload.operations as ImageOperation[]
+        assert.equal(ops.length, 1)
+        const op = ops[0]!
+        if (op.op !== 'add_layers') return assert.fail('must never reapply crop, movement or removal')
+        assert.equal(op.layers.length, 3)
+        const [root, copy, subgroup] = op.layers
+        assert.equal(root!.visible, false)
+        assert.equal(root!.name, '未合并的改动')
+        assert.equal(copy!.parent_id, subgroup!.id)
+        assert.equal(subgroup!.parent_id, root!.id)
+        assert.notEqual(copy!.id, photo.id)
+        assert.equal(copy!.offset_x, 18)
+        assert.equal(copy!.manifest_root_id, 'ours')
+        assert.equal(copy!.transform_source?.manifest_root_id, photo.manifest_root_id)
+        assert.doesNotMatch(JSON.stringify(payload), /local-/)
+        if (sends === 2) {
+          server = makeDoc('3', [...server.image.layers, makeLayer('another', 3)])
+          throw new ApiError(409, 'creative_document_conflict', '又有新图层')
+        }
+        assert.equal(root!.order, 4)
+        return ack(4, 'layers')
+      }),
+      readDocument: async () => server,
+    },
+  })
+  const session = open()
+  await session.start()
+  await session.commitOps({ label: '移动', ops: [{ op: 'update_layers', layers: [{ id: photo.id, offset_x: 18 }] }] })
+  const root = await session.stagePixels(photo.pixel_bounds, [])
+  await session.commitOps({ label: '变换', ops: [{ op: 'set_layer_pixels', id: photo.id, manifest_root_id: root,
+    pixel_bounds: photo.pixel_bounds, transform_source: { manifest_root_id: photo.manifest_root_id!,
+      pixel_bounds: photo.pixel_bounds, scale_x: 1, scale_y: 1, rotation_rad: 1 } }] })
+  await untilSession(session, () => !!session.snapshot().localSave?.durable)
+  session.dispose()
+  server = makeDoc('2', [makeLayer('cloud', 2)])
+  online = true
+  const recovered = open()
+  await recovered.start()
+  const conflict = (s: ImageSession) => !!s.snapshot().localSave?.conflict && !!s.snapshot().localSave?.durable
+  await untilSession(recovered, () => conflict(recovered))
+  assert.equal(recovered.snapshot().projected!.layers[0]?.manifest_root_id, root)
+  recovered.dispose()
+  const again = open()
+  await again.start()
+  assert.ok(conflict(again))
+  assert.equal(sends, 1)
+  await again.resolveLocalConflict('copy')
+  await untilSession(again, () => conflict(again))
+  await again.resolveLocalConflict('copy')
+  await untilSession(again, () => !again.snapshot().pendingCount || !!again.snapshot().localSave?.error)
+  assert.equal(again.snapshot().localSave, undefined)
+  assert.equal(sends, 3)
+  assert.equal(publishes, 1)
+  assert.equal(JSON.stringify(again.snapshot().base?.image.layers.slice(0, 2)), JSON.stringify(server.image.layers))
+  again.dispose()
+})
+
+test('discarding conflicts requires a successful fresh read and clearing the journal before switching to cloud', async () => {
+  const doc = makeDoc('1', [])
+  let failRead = false, failDisk = false, count = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: {
+      read: async () => null,
+      write: async (_, data) => {
+        if (failDisk) throw new Error('disk')
+        count = data.commands.length
+      },
+    },
+    transport: {
+      ...localTransport(doc, async () => { throw new ApiError(409, 'creative_document_conflict', '冲突') }),
+      readDocument: async () => { if (failRead) throw new Error('network'); return doc },
+    },
+  })
+  await session.start()
+  await session.commitOps({ label: '添加', localEdit: true, ops: [{ op: 'add_layers', layers: [makeLayer('new', 1)] }] })
+  await untilSession(session, () => !!session.snapshot().localSave?.conflict && !!session.snapshot().localSave?.durable)
+  failRead = true
+  await assert.rejects(session.resolveLocalConflict('discard'), /network/)
+  failRead = false
+  failDisk = true
+  await assert.rejects(session.resolveLocalConflict('discard'), /disk/)
+  assert.equal(count, 1)
+  assert.equal(session.snapshot().projected?.layers.length, 1)
+  failDisk = false
+  await session.resolveLocalConflict('discard')
+  assert.equal(count, 0)
+  assert.equal(session.snapshot().pendingCount, 0)
+  assert.equal(session.snapshot().projected?.layers.length, 0)
+  session.dispose()
+})
+
+test('failed initial reads surface a retryable state and reconnect reads the head before touching drafts', async () => {
+  const doc = makeDoc('1', [])
+  const { clock } = makeClock()
+  let reads = 0, drafts = 0
+  const session = new ImageSession({
+    documentID: doc.id, tabSessionID: 'tab', accountID: 'a', clock,
+    draftStore: { read: async () => { drafts++; return null }, write: async () => assert.fail() },
+    transport: {
+      ...localTransport(doc, async () => assert.fail()),
+      readDocument: async () => {
+        if (++reads === 1) throw new TypeError('Failed to fetch')
+        return doc
+      },
+    },
+  })
+  session.open()
+  await untilSession(session, () => session.snapshot().status.kind === 'unavailable')
+  assert.equal(drafts, 0)
+  assert.equal(session.snapshot().projected, null)
+  session.networkChanged()
+  session.networkChanged()
+  await untilSession(session, () => session.snapshot().status.kind === 'idle')
+  assert.equal(reads, 2)
+  assert.equal(drafts, 1)
+  session.dispose()
+})
+
+test('a connected tab can replay disjoint fields once but cannot overwrite a remote edit to the same field', async () => {
+  const layer = makeLayer('photo', 1)
+  const doc = makeDoc('1', [layer])
+  for (const offset of [0, 7]) {
+    let sends = 0, reads = 0
+    const session = new ImageSession({
+      documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+      draftStore: { read: async () => null, write: async () => {} },
+      transport: {
+        ...localTransport(doc, async (_, __, ___, body) => {
+          if (++sends === 1) throw new ApiError(409, 'creative_document_conflict', '已更新')
+          assert.deepEqual(body.expected, { 'layer:photo': '2' })
+          return ack(3, 'layer:photo')
+        }),
+        readDocument: async () => ++reads === 1 ? doc : makeDoc('2', [{ ...layer, name: '他方', offset_x: offset }]),
+      },
+    })
+    await session.start()
+    await session.commitOps({ label: '移动', ops: [{ op: 'update_layers', layers: [{ id: 'photo', offset_x: 9 }] }] })
+    await untilSession(session, () => !!session.snapshot().localSave?.error || !session.snapshot().pendingCount)
+    assert.equal(sends, offset ? 1 : 2)
+    if (offset) assert.equal(session.snapshot().localSave?.conflict, true)
+    else assert.equal(session.snapshot().base?.image.layers[0]?.name, '他方')
+    assert.equal(session.snapshot().projected?.layers[0]?.offset_x, 9)
+    session.dispose()
+  }
+})
+
+test('disconnect stops an in-flight transfer, reconnect republishes missing blocks before a single command', async () => {
+  const doc = makeDoc('1', [])
+  const { clock } = makeClock()
+  let online = true, transfers = 0, sends = 0
+  clock.online = () => online
+  const started = Promise.withResolvers<void>()
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    publishRaster: async (_, signal) => {
+      if (++transfers === 1) {
+        started.resolve()
+        await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+      }
+      return { id: 'remote', manifest: sampleManifest('remote') }
+    },
+    transport: localTransport(doc, async () => { sends++; return ack(2, 'layers') }),
+  })
+  await session.start()
+  await addLocalLayer(session, 'photo')
+  await started.promise
+  online = false
+  session.networkChanged()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(session.snapshot().localSave?.error, null)
+  assert.ok(session.snapshot().localSave?.offline)
+  assert.equal(sends, 0)
+  online = true
+  session.networkChanged()
+  await untilSession(session, () => session.snapshot().pendingCount === 0)
+  assert.equal(transfers, 2)
+  assert.equal(sends, 1)
+  session.dispose()
+})
+
+test('a heartbeat already reading a replacement document cannot swap out a new offline draft', async () => {
+  const initial = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock } = makeClock()
+  const reading = Promise.withResolvers<void>()
+  const incoming = Promise.withResolvers<ImageDocument>()
+  let reads = 0
+  const session = new ImageSession({
+    documentID: initial.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: {
+      ...localTransport(initial, async () => assert.fail()),
+      readRevisions: async () => ({ items: [], next_cursor: null, reset_required: true }),
+      readDocument: async () => {
+        if (++reads === 1) return initial
+        reading.resolve()
+        return incoming.promise
+      },
+    },
+  })
+  await session.start()
+  const sync = session.syncFromServer()
+  await reading.promise
+  clock.online = () => false
+  session.networkChanged()
+  await session.commitOps({ label: '移动', ops: [{ op: 'update_layers', layers: [{ id: 'photo', offset_x: 27 }] }] })
+  incoming.resolve(makeDoc('2', []))
+  assert.equal(await sync, 'unchanged')
+  assert.equal(session.snapshot().base?.revision, '1')
+  assert.equal(session.snapshot().projected?.layers[0]?.offset_x, 27)
+  session.dispose()
+})
+
+test('an acknowledged edit with a gap waits for missing revisions without sending the command again', async () => {
+  const initial = makeDoc('1', [])
+  const confirmed = makeDoc('3', [makeLayer('photo', 1, { manifest_root_id: 'ready' })])
+  const { clock, flushTimers } = makeClock()
+  let reads = 0, sends = 0, attempts = 0
+  const session = new ImageSession({
+    documentID: initial.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    publishRaster: async () => ({ id: 'ready', manifest: sampleManifest('ready') }),
+    transport: {
+      ...localTransport(initial, async () => { sends++; return ack(3, 'layers') }),
+      readDocument: async () => ++reads === 1 ? initial : confirmed,
+      readRevisions: async () => {
+        if (++attempts === 1) throw new ApiError(503, 'busy', 'temporarily unavailable')
+        return { items: [], next_cursor: null }
+      },
+    },
+  })
+  await session.start()
+  const counts: number[] = []
+  session.subscribe((snap) => counts.push(snap.projected!.layers.length))
+  await addLocalLayer(session, 'photo')
+  await untilSession(session, () => !!session.snapshot().localSave?.retryIn)
+  assert.equal(session.snapshot().base?.revision, '1')
+  assert.equal(session.snapshot().pendingCount, 1)
+  flushTimers()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(sends, 1)
+  assert.equal(session.snapshot().base?.revision, '3')
+  assert.ok(counts.every((n) => n === 1))
+  session.dispose()
+})
+
+const movePhoto = (session: ImageSession, x: number, id = 'photo') => session.commitOps({
+  label: '移动', ops: [{ op: 'update_layers', layers: [{ id, offset_x: x }] }],
+})
+
+test('100 moves during placement share one attribute request but undo and redo remain per gesture', async () => {
+  const doc = makeDoc('1', [])
+  const gate = Promise.withResolvers<void>()
+  const writes = Promise.withResolvers<void>()
+  let sends = 0, checkpoints = 0, largest = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: { read: async () => null, write: async (_, draft) => {
+      checkpoints++
+      largest = Math.max(largest, draft.commands.length)
+      await writes.promise
+    } },
+    publishRaster: async () => {
+      await gate.promise
+      return { id: 'ready', manifest: sampleManifest('ready') }
+    },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      sends++
+      if (sends === 1) return ack(2, 'layers', 'layer:photo', 'layer:photo:pixels')
+      assert.deepEqual(body.expected, { 'layer:photo': String(sends) })
+      if (sends === 2) assert.deepEqual(body.operations, [{ op: 'update_layers', layers: [{ id: 'photo', offset_x: 100 }] }])
+      return ack(sends + 1, 'layer:photo')
+    }),
+  })
+  await session.start()
+  await addLocalLayer(session, 'photo')
+  for (let x = 1; x <= 100; x++) await movePhoto(session, x)
+  assert.equal(session.snapshot().pendingCount, 2)
+  assert.equal(sends, 0)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 99)
+  assert.ok((await session.redo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 100)
+  writes.resolve()
+  gate.resolve()
+  await untilSession(session, () => !session.snapshot().pendingCount || !!session.snapshot().localSave?.error)
+  assert.equal(session.snapshot().localSave?.error, undefined)
+  assert.equal(sends, 2)
+  assert.equal(largest, 2)
+  assert.ok(checkpoints <= 6)
+  for (let x = 99; x >= 0; x--) {
+    assert.ok((await session.undo()).applied)
+    assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, x)
+  }
+  assert.equal(session.snapshot().canUndo, false)
+  for (let x = 1; x <= 100; x++) {
+    assert.ok((await session.redo()).applied)
+    assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, x)
+  }
+  session.dispose()
+})
+
+test('reopening a compact draft restores the result, never the previous undo or redo stack', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  let draft: import('../src/creative-image/state/localPixels.ts').PixelDraft | null = null
+  let online = false, sends = 0
+  const clock = makeClock().clock
+  clock.online = () => online
+  const open = () => new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => structuredClone(draft), write: async (_, data) => { draft = structuredClone(data) } },
+    transport: localTransport(doc, async () => ack(++sends + 1, 'layer:photo')),
+  })
+  const first = open()
+  await first.start()
+  for (let x = 1; x <= 100; x++) await movePhoto(first, x)
+  await first.undo()
+  await untilSession(first, () => !!first.snapshot().localSave?.durable)
+  assert.equal(first.snapshot().canRedo, true)
+  assert.equal(first.snapshot().pendingCount, 1)
+  assert.doesNotMatch(JSON.stringify(draft), /"offset_x":(53|100)\b/)
+  first.dispose()
+  const second = open()
+  await second.start()
+  assert.equal(second.snapshot().projected!.layers[0]!.offset_x, 99)
+  assert.equal(second.snapshot().canUndo, false)
+  assert.equal(second.snapshot().canRedo, false)
+  online = true
+  second.networkChanged()
+  await untilSession(second, () => !second.snapshot().pendingCount)
+  assert.equal(sends, 1)
+  assert.equal(second.snapshot().canUndo, false)
+  await movePhoto(second, 123)
+  assert.ok((await second.undo()).applied)
+  assert.equal(second.snapshot().base!.image.layers[0]!.offset_x, 99)
+  assert.equal(second.snapshot().canUndo, false)
+  second.dispose()
+})
+
+test('net-zero edits create no revision, while interleaved layers share a save without crossing a lock', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1), makeLayer('other', 2)])
+  const clock = makeClock().clock
+  let online = false
+  clock.online = () => online
+  const writes: ImageOperation[][] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      const ops = body.operations as ImageOperation[]
+      writes.push(ops)
+      const op = ops[0]!
+      if (op.op !== 'update_layers') throw new Error('unexpected op')
+      return ack(writes.length + 1, ...op.layers.map((p) => 'layer:' + p.id))
+    }),
+  })
+  await session.start()
+  await movePhoto(session, 12)
+  await movePhoto(session, 0)
+  online = true
+  session.networkChanged()
+  assert.equal(writes.length, 0)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 12)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 0)
+  online = false
+  await movePhoto(session, 5)
+  await movePhoto(session, 6, 'other')
+  await session.commitOps({ label: '透明度', ops: [{ op: 'update_layers', layers: [{ id: 'photo', opacity: 0.5 }] }] })
+  await movePhoto(session, 0)
+  await session.commitOps({ label: '锁定位置', ops: [{ op: 'update_layers', layers: [{ id: 'photo', locked_position: true }] }] })
+  await movePhoto(session, 9, 'other')
+  assert.equal(session.snapshot().pendingCount, 3)
+  online = true
+  session.networkChanged()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(writes.length, 5)
+  assert.deepEqual(writes[2], [{ op: 'update_layers', layers: [{ id: 'other', offset_x: 6 }, { id: 'photo', opacity: 0.5 }] }])
+  assert.ok((await session.undo()).applied)
+  assert.ok((await session.undo()).applied)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 5)
+  assert.equal(session.snapshot().base!.image.layers[1]!.offset_x, 6)
+  session.dispose()
+})
+
+test('an intervening tab revision breaks the undo chain even after another own edit', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  let rev = 1
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    transport: localTransport(doc, async () => ack(++rev, 'layer:photo')),
+  })
+  await session.start()
+  await movePhoto(session, 10)
+  const base = session.snapshot().base!
+  base.revision = base.unit_revs['layer:photo'] = String(++rev)
+  base.image.layers[0]!.offset_x = 41
+  await movePhoto(session, 50)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 41)
+  assert.ok((await session.undo()).skipped)
+  assert.equal(rev, 5)
+  session.dispose()
+})
+
+test('a frozen batch survives response loss and a later undo compensates just the last gesture', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, flushTimers } = makeClock()
+  let online = false
+  clock.online = () => online
+  const requests: string[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async (...args) => {
+      requests.push(JSON.stringify(args.slice(0, 4)))
+      if (requests.length === 1) throw new TypeError('Failed to fetch')
+      return ack(requests.length, 'layer:photo')
+    }),
+  })
+  await session.start()
+  await movePhoto(session, 10)
+  await movePhoto(session, 20)
+  online = true
+  session.networkChanged()
+  await untilSession(session, () => !!session.snapshot().localSave?.retryIn)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 10)
+  flushTimers()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.equal(requests.length, 3)
+  assert.equal(requests[0], requests[1])
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 10)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 0)
+  session.dispose()
+})
+
+test('the editor grace period preserves StrictMode history but a later reopen drops it while still offline', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, flushTimers } = makeClock()
+  clock.online = () => false
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async () => assert.fail('offline')),
+  })
+  session.attach()
+  await session.start()
+  await movePhoto(session, 10)
+  await movePhoto(session, 20)
+  await session.undo()
+  session.detach()
+  session.attach()
+  flushTimers()
+  assert.ok(session.snapshot().canUndo && session.snapshot().canRedo)
+  session.detach()
+  flushTimers()
+  session.attach()
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 10)
+  assert.equal(session.snapshot().canUndo, false)
+  assert.equal(session.snapshot().canRedo, false)
+  assert.equal(session.snapshot().pendingCount, 1)
+  session.dispose()
+})
+
+test('undoing placement removes its units and redo restores the later move on the recreated layer', async () => {
+  const doc = makeDoc('1', [])
+  const units = ['layers', 'layer:photo', 'layer:photo:pixels']
+  let rev = 1
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      const op = body.operations[0]!.op
+      if (op === 'add_layers') return ack(++rev, ...units)
+      if (op === 'remove_layers') return { ...ack(++rev, 'layers'), removed_units: units.slice(1) }
+      return ack(++rev, 'layer:photo')
+    }),
+  })
+  await session.start()
+  await session.commitOps({ label: '置入', ops: [{ op: 'add_layers', layers: [makeLayer('photo', 1)] }] })
+  await movePhoto(session, 50)
+  assert.ok((await session.undo()).applied)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers.length, 0)
+  assert.ok((await session.redo()).applied)
+  assert.ok((await session.redo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 50)
+  session.dispose()
+})
+
+test('redo follows gesture order when one undo precedes synchronization and another follows it', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const clock = makeClock().clock
+  let online = false, rev = 1
+  clock.online = () => online
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async () => ack(++rev, 'layer:photo')),
+  })
+  await session.start()
+  await movePhoto(session, 10)
+  await movePhoto(session, 20)
+  assert.ok((await session.undo()).applied)
+  online = true
+  session.networkChanged()
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 0)
+  for (const expected of [10, 20]) {
+    assert.ok((await session.redo()).applied)
+    await untilSession(session, () => !session.snapshot().pendingCount)
+    assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, expected)
+  }
+  session.dispose()
+})
