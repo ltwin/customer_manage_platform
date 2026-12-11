@@ -530,3 +530,19 @@ func TestInterruptedCompletionAndExpiredUploads(t *testing.T) {
 		})
 	}
 }
+
+func TestSampledRevisionHoldsOnlyItsImmutableSource(t *testing.T) {
+	r := setupReplay(t)
+	doc := r.doc(t)
+	root := r.root(t, doc, "rgba8", 512, 127)
+	layer := exampleLayer(0)
+	layer.Root, layer.Bounds = root, Bounds{Width: 4096, Height: 4096}
+	layer.Source = &TransformSource{Root: root, Bounds: Bounds{Width: 8192, Height: 8192}, ScaleX: .5, ScaleY: .5, Sampling: &Sampling{Left: 2048, Top: 2048}}
+	r.add(t, doc, []Layer{layer})
+	var n int
+	var face, held string
+	err := r.db.QueryRow("SELECT count(*),min(face),min(manifest_id) FROM creative_image_document_manifests WHERE account_id='tile-a' AND document_id=$1 AND revision=2", doc).Scan(&n, &face, &held)
+	if err != nil || n != 1 || face != "layer:"+layer.ID+":source" || held != root {
+		t.Fatalf("source holds: %d %s %s %v", n, face, held, err)
+	}
+}

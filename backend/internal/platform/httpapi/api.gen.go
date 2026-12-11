@@ -7702,8 +7702,16 @@ type CreativeImageTransformSource struct {
 	ManifestRootId string              `json:"manifest_root_id"`
 	PixelBounds    CreativeImageBounds `json:"pixel_bounds"`
 	RotationRad    float64             `json:"rotation_rad"`
-	ScaleX         float64             `json:"scale_x"`
-	ScaleY         float64             `json:"scale_y"`
+
+	// Sampling 存在时主清单与源清单相同，确认时源图偏移与旋转前目标左上角冻结在整数采样网格中。显示边界和图层偏移决定最终位置。
+	Sampling *struct {
+		Left    int `json:"left"`
+		OriginX int `json:"origin_x"`
+		OriginY int `json:"origin_y"`
+		Top     int `json:"top"`
+	} `json:"sampling,omitempty"`
+	ScaleX float64 `json:"scale_x"`
+	ScaleY float64 `json:"scale_y"`
 }
 
 // CreativeImageUploadPayload defines model for CreativeImageUploadPayload.
@@ -11255,6 +11263,9 @@ type Id = string
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
+// ImageRenderCapability defines model for ImageRenderCapability.
+type ImageRenderCapability = string
+
 // Page defines model for Page.
 type Page = int
 
@@ -11697,9 +11708,17 @@ type ListCreativeDocumentsParams struct {
 	Cursor  *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
+// GetCreativeDocumentParams defines parameters for GetCreativeDocument.
+type GetCreativeDocumentParams struct {
+	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+}
+
 // CommandCreativeDocumentParams defines parameters for CommandCreativeDocument.
 type CommandCreativeDocumentParams struct {
-	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // GetCreativeDocumentConversationParams defines parameters for GetCreativeDocumentConversation.
@@ -11709,7 +11728,9 @@ type GetCreativeDocumentConversationParams struct {
 
 // ExportCreativeImageDocumentParams defines parameters for ExportCreativeImageDocument.
 type ExportCreativeImageDocumentParams struct {
-	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // ImportCreativeImageSourceParams defines parameters for ImportCreativeImageSource.
@@ -11723,7 +11744,9 @@ type ImportCreativeImageSourceParams struct {
 
 // SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
 type SetCreativeImagePreviewParams struct {
-	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
+	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // PurgeCreativeDocumentParams defines parameters for PurgeCreativeDocument.
@@ -11741,7 +11764,9 @@ type ListCreativeDocumentRevisionsParams struct {
 
 // GetCreativeDocumentRevisionParams defines parameters for GetCreativeDocumentRevision.
 type GetCreativeDocumentRevisionParams struct {
-	Units *string `form:"units,omitempty" json:"units,omitempty"`
+	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	Units       *string                `form:"units,omitempty" json:"units,omitempty"`
 }
 
 // GetCreativeSceneRunChangesParams defines parameters for GetCreativeSceneRunChanges.
@@ -15388,7 +15413,7 @@ type ServerInterface interface {
 	ListCreativeDocuments(c *gin.Context, params ListCreativeDocumentsParams)
 
 	// (GET /creative/documents/{id})
-	GetCreativeDocument(c *gin.Context, id string)
+	GetCreativeDocument(c *gin.Context, id string, params GetCreativeDocumentParams)
 
 	// (POST /creative/documents/{id}/commands)
 	CommandCreativeDocument(c *gin.Context, id string, params CommandCreativeDocumentParams)
@@ -19025,6 +19050,17 @@ func (siw *ServerInterfaceWrapper) GetCreativeDocument(c *gin.Context) {
 
 	c.Set(string(BearerAuthScopes), []string{})
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeDocumentParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	for _, middleware := range siw.HandlerMiddlewares {
 		middleware(c)
 		if c.IsAborted() {
@@ -19032,7 +19068,7 @@ func (siw *ServerInterfaceWrapper) GetCreativeDocument(c *gin.Context) {
 		}
 	}
 
-	siw.Handler.GetCreativeDocument(c, id)
+	siw.Handler.GetCreativeDocument(c, id, params)
 }
 
 // CommandCreativeDocument operation middleware
@@ -19054,6 +19090,14 @@ func (siw *ServerInterfaceWrapper) CommandCreativeDocument(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params CommandCreativeDocumentParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	headers := c.Request.Header
 
@@ -19146,6 +19190,14 @@ func (siw *ServerInterfaceWrapper) ExportCreativeImageDocument(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ExportCreativeImageDocumentParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	headers := c.Request.Header
 
@@ -19246,6 +19298,14 @@ func (siw *ServerInterfaceWrapper) SetCreativeImagePreview(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params SetCreativeImagePreviewParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	headers := c.Request.Header
 
@@ -19425,6 +19485,14 @@ func (siw *ServerInterfaceWrapper) GetCreativeDocumentRevision(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params GetCreativeDocumentRevisionParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	// ------------- Optional query parameter "units" -------------
 

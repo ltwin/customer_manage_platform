@@ -33,6 +33,10 @@ export type PartAuthorization = components['schemas']['CreativeUploadPartAuthori
 
 const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
 
+function imageRenderPath(path: string) {
+  return path + (path.includes('?') ? '&' : '?') + 'image_render=affine-v1'
+}
+
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
 /** Generates a layer ID matching backend regex `^lyr_[A-Za-z0-9_-]{21}$`. */
@@ -50,7 +54,7 @@ export async function readImageDocument(
   id: string,
   signal?: AbortSignal,
 ): Promise<ImageDocument> {
-  const doc = await read<components['schemas']['CreativeDocument']>(documentPath(id), signal)
+  const doc = await read<components['schemas']['CreativeDocument']>(imageRenderPath(documentPath(id)), signal)
   if (doc.type_key !== 'layered_image') {
     throw new Error('这不是分层图像文档')
   }
@@ -74,7 +78,7 @@ export function commandImageDocument(
     payload,
   })
   const before = getAuthSnapshot()
-  return request<CommandReceipt>(`/creative${documentPath(id)}/commands`, {
+  return request<CommandReceipt>(imageRenderPath(`/creative${documentPath(id)}/commands`), {
     method: 'POST',
     headers: { 'Idempotency-Key': operationID },
     body,
@@ -111,7 +115,7 @@ export function readImageRevision(
 ): Promise<RevisionView> {
   const suffix = units && units.length > 0 ? `?units=${encodeURIComponent(units.join(','))}` : ''
   return read<RevisionView>(
-    `${documentPath(id)}/revisions/${encodeURIComponent(revision)}${suffix}`,
+    imageRenderPath(`${documentPath(id)}/revisions/${encodeURIComponent(revision)}${suffix}`),
     signal,
   )
 }
@@ -278,7 +282,7 @@ export function publishImagePreview(
   if (currentAccount() !== account) {
     return Promise.reject(new Error('账号已变化，请重新登录原账号'))
   }
-  return request<ImagePreviewResult>(`/creative${documentPath(documentID)}/image-preview`, {
+  return request<ImagePreviewResult>(imageRenderPath(`/creative${documentPath(documentID)}/image-preview`), {
     method: 'POST',
     signal,
     headers: { 'Idempotency-Key': operationID },
@@ -304,7 +308,7 @@ export function exportImageDocument(
   if (currentAccount() !== account) {
     return Promise.reject(new Error('账号已变化，请重新登录原账号'))
   }
-  return request<ImageExportResult>(`/creative${documentPath(documentID)}/image-exports`, {
+  return request<ImageExportResult>(imageRenderPath(`/creative${documentPath(documentID)}/image-exports`), {
     method: 'POST',
     signal,
     headers: { 'Idempotency-Key': operationID },

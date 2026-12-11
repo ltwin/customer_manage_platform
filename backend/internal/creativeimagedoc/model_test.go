@@ -181,3 +181,37 @@ func TestTransformSourceIsPartOfPixelUnit(t *testing.T) {
 		}
 	}
 }
+
+func TestSampledLayerFingerprintAndValidation(t *testing.T) {
+	d := testState()
+	l := &d.Layers[0]
+	root := "m2_" + strings.Repeat("a", 64)
+	src := &TransformSource{Root: root, Bounds: Bounds{Width: 5, Height: 3}, ScaleX: 1, ScaleY: 1, Rotation: 0.4, Sampling: &Sampling{Left: -4, Top: -2}}
+	l.Root, l.Source, l.Bounds = root, src, Bounds{X: -1, Y: -1, Width: 7, Height: 5}
+	if err := d.validate(); err != nil {
+		t.Fatal(err)
+	}
+	params := creativecanvas.ImageExportParams{Width: 32, Height: 32}
+	original := fingerprint(d, params)
+	src.Rotation = -src.Rotation
+	if d.validate() != nil || fingerprint(d, params) == original {
+		t.Fatal("opposite angle with identical bounds must invalidate export")
+	}
+	src.Rotation = -src.Rotation
+	if fingerprint(d, params) != original {
+		t.Fatal("restored transform should restore freshness")
+	}
+	l.Bounds.Width++
+	if d.validate() == nil {
+		t.Fatal("accepted mismatched display dimensions")
+	}
+	l.Bounds.Width--
+	l.Root = "m2_" + strings.Repeat("b", 64)
+	if d.validate() == nil {
+		t.Fatal("accepted unrelated primary root")
+	}
+	var g Sampling
+	if json.Unmarshal([]byte(`{"left":0,"top":0}`), &g) == nil {
+		t.Fatal("accepted incomplete sampling grid")
+	}
+}

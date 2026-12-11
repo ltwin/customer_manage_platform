@@ -86,6 +86,7 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
           }
         }
         if (!decoded) {
+          if (!req.url) throw new Error('部分原图分块尚未缓存，请联网后重试')
           const res = await fetch(req.url, { credentials: 'omit' })
           if (!res.ok) {
             throw new Error(`Tile fetch failed (${res.status})`)

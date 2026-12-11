@@ -129,17 +129,20 @@ export class ImageGpuDevice {
     return budget
   }
 
-  async initialize(preference: PerformanceModePreference = 'auto'): Promise<{
-    device: GPUDevice
-    budget: TierBudget
-    epoch: number
-    probe: HardwareProbe
-  }> {
+  private initializing?: ReturnType<ImageGpuDevice['requestDevice']>
+
+  async initialize(preference: PerformanceModePreference = 'auto') {
     this.preference = preference
     if (this.gpuDevice && this.probe && !this.disposed) {
       const budget = this.effectiveBudget!
       return { device: this.gpuDevice, budget, epoch: this.epoch, probe: this.probe }
     }
+    if (this.initializing) return this.initializing
+    this.initializing = this.requestDevice()
+    try { return await this.initializing } finally { this.initializing = undefined }
+  }
+
+  private async requestDevice() {
     const nav = (globalThis as { navigator?: Navigator }).navigator
     if (!nav?.gpu) {
       throw new Error('当前浏览器不支持 WebGPU')

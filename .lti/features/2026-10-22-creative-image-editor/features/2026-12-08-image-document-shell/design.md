@@ -2,7 +2,7 @@
 
 ## 继承的设计
 
-本设计承接已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v5`**（增加可逆图层变换），`policy: serial`），前置串行子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已闭环合入 `origin/develop`。
+本设计承接已激活父 Epic `creative-image-editor`（UID `ecd775a0-4409-41a0-b1ac-5b558a54c3bc`，**批准基线 `design v6`**（可逆变换按参数保存），`policy: serial`），前置串行子项 `I0 · image-editor-spike`（UID `5bb555d6-4c99-4557-a813-a4a007660c70`）已闭环合入 `origin/develop`。
 
 - **继承的父 Epic 文档**：`proposal.md`、`roadmap.md`、`design.md`、`contracts.md`（全部 8 项 `I1` 共享契约已通过 `lti epic bind --deliver` 绑定，不在此复制正文）；
 - **继承的探索、原型与红队证据**：
@@ -95,7 +95,7 @@
 | `canvas` | `canvas.{width,height,ppi,color_space}` | 画布尺寸与裁切独立并发 |
 | `layers` | 集合单元：图层存在性、`parent_id`、`order` | 新增/删除/重排/分组按集合单元串行保护 |
 | `layer:<id>` | 图层属性（`name`、`visible`、`color_tag`、`blend_mode`、`opacity`、`fill_opacity`、`locked_*`、`offset_x`、`offset_y`、蒙版元数据） | 移动偏移与混合模式改动轻量提交，不与像素面互撞 |
-| `layer:<id>:pixels` | `pixel_bounds` + `manifest_root_id` + 可选 `transform_source`（仅 `kind="pixel"`） | 像素编辑/自由变换/破坏性裁切单独锁定，撤销仅切换不可变根 |
+| `layer:<id>:pixels` | `pixel_bounds` + `manifest_root_id` + 可选 `transform_source`（仅 `kind="pixel"`） | 像素编辑/自由变换/破坏性裁切单独锁定，撤销恢复不可变根和采样参数。新变换通过 transform_source.sampling 保存采样网格，普通保存复用原图，精确合成按输出区域读取 |
 | `layer:<id>:mask` | `mask.manifest_root_id`（仅 `mask != nil`） | 蒙版像素面独立于图层像素面，支持 40,960 槽位级并发与恢复 |
 
 ---
@@ -415,3 +415,11 @@ httpapi (creative_documents.go / creative_image_docs.go / creative_media.go)
 - 在 `api/openapi.yaml`、两端生成物与 `backend/internal/creativeimagedoc/{model,ops,type,exports}.go` 落实 v5 可选来源，同账号检查清单与范围，属性恢复保持像素关联。使用现有 A2 持有表。显示根、原始根均纳入校验，失败整修订回滚。
 - 编辑器 `frontend/src/creative-image/ImageEditor.tsx`、`engine/compositor.ts`、`engine/geometry.ts`、`engine/shaders/resample.wgsl` 、`ui/LayerDock.tsx` 和 `state/{placement,apply,session,localPixels,undo}.ts` 负责绝对变换、限制采样区域、置入与编辑共用源图、两根草稿解析、撤销及冲突保留。旧像素层以首次变换前的像素为原始大小。原始大小清除旋转并保持中心，适应画布清除旋转后居中且小图不放大。确认前只预览，取消无写入。
 - 用 `backend/internal/creativeimagedoc/model_test.go`、`backend/internal/platform/httpapi/creative_image_docs_test.go`、`frontend/scripts/creative-image-placement.test.ts`、`frontend/scripts/creative-image-session.test.ts` 和 `frontend/scripts/creative-image.e2e.mjs` 检查新旧文档、根校验、跨修订恢复、源像素复用、上传中连续编辑与真实浏览器重开。
+
+## 参数化变换与旧修订兼容
+
+新版编辑器在读取文档与修订、提交命令、预览和导出时声明 `image_render=affine-v1`。对含 sampling 的图层，服务端校验原图清单、变换范围和显示尺寸，在事务内只持有一次原图。旧客户端读写这些修订时收到 426。第 6 批的双清单表示继续用于旧修订，已经冻结的旧草稿请求可以原样重试。
+
+视口保留原图和变换参数。导出、预览、裁切和合并沿用同一个精确合成器，按输出区域生成目标分块，使用已有 GPU 显存预算淘汰临时纹理。裁切和合并保存实际像素结果。可见层的采样参数进入导出指纹，恢复相同参数可恢复原指纹。
+
+回归覆盖 `backend/internal/creativeimagedoc/gc_replay_test.go` 中的修订持有、`backend/internal/platform/httpapi/creative_image_docs_test.go` 中的读写兼容，以及 `frontend/scripts/creative-image-draft.test.ts`、`frontend/scripts/creative-image.e2e.mjs` 中的草稿恢复、零结果块上传和 PNG 对照。

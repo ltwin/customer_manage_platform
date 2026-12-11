@@ -218,6 +218,13 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 	if err != nil {
 		return CommandResult{}, err
 	}
+	if guard, ok := t.(interface {
+		CheckReader(context.Context, creativecontent.Payload) error
+	}); ok {
+		if err := guard.CheckReader(ctx, cur.Content.Payload); err != nil {
+			return CommandResult{}, err
+		}
+	}
 	next := head.Revision + 1
 	pre := map[string]bool{}
 	retain := func(r creativecontent.Revision) error {

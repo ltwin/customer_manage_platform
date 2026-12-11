@@ -176,3 +176,36 @@ test('undo-only pixels can be evicted without entering the draft and never block
   await store.write('tab', { commands, rasters })
   assert.equal(fs.files.size, 2, 'session history files are removed on release')
 })
+
+test('deferred transform journal pins its source and restores parameters without writing display blocks', async (t) => {
+  const fs = storageFixture(t)
+  const store = pixelDraftStore('a', 'doc')
+  const source = await localRaster(bounds, [tile(0, 1)], 256, [])
+  const deferred = { sourceRoot: 'local-source', offset_x: 2, offset_y: 3,
+    output: { ...bounds, x: 2, y: 3 }, transform: { tx: 1, ty: 2, pivotX: 0, pivotY: 0,
+      rotationRad: 0.2, scaleX: 0.7, scaleY: 0.4 } }
+  const result = { deferred, manifest: { ...source.manifest, tiles: [] }, tiles: [] }
+  await store.write('tab', { commands, rasters: new Map([['local-source', source], ['local-view', result]]) })
+  assert.equal(fs.writes.filter((name) => name.startsWith('block-')).length, 1)
+  const restored = await pixelDraftStore('a', 'doc').read('tab')
+  assert.deepEqual(restored?.rasters.get('local-view'), result)
+  const path = [...fs.files.keys()].find((name) => name.endsWith('/pending.json'))!
+  const index = JSON.parse(await fs.files.get(path)!.text())
+  assert.equal(index.version, 3)
+  index.assets['local-view'].deferred.sourceRoot = 'local-missing'
+  fs.files.set(path, new File([JSON.stringify(index)], 'pending.json'))
+  await assert.rejects(store.read('tab'), /缺少变换原图/)
+})
+
+test('sampled layer commands use a versioned recoverable journal without display blocks', async (t) => {
+  const fs = storageFixture(t)
+  const store = pixelDraftStore('a', 'doc')
+  const source = { manifest_root_id: 'remote-source', pixel_bounds: bounds, scale_x: 0.5,
+    scale_y: 0.5, rotation_rad: 0, sampling: { origin_x: 0, origin_y: 0, left: 0, top: 0 } }
+  const cmd = { ...commands[0]!, ops: [{ op: 'set_layer_pixels' as const, id: 'photo',
+    manifest_root_id: 'remote-source', pixel_bounds: bounds, transform_source: source }] }
+  await store.write('tab', { commands: [cmd], rasters: new Map() })
+  assert.deepEqual(fs.writes, ['pending.json'])
+  assert.equal(JSON.parse(await [...fs.files.values()][0]!.text()).version, 4)
+  assert.deepEqual((await store.read('tab'))?.commands, [cmd])
+})

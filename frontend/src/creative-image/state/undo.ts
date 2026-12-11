@@ -4,9 +4,9 @@ import type { ImageOperation } from './apply.ts'
 export type UndoEntry = {
   id: string
   label: string
-  /** Revision number confirmed on the server by THIS tab session. */
+  /** Zero while this gesture belongs to an unacknowledged local batch. */
   confirmedRevision: number
-  /** Units touched by the original operation and their confirmed revisions right after commit. */
+  /** Exact per-unit head, either a server revision or a session-private batch marker. */
   unitRevsAfter: Record<string, string>
   // Exact predecessor, including the shared revision of steps in one save.
   unitRevsBefore: Record<string, string>
@@ -54,7 +54,6 @@ export class OwnUndoStack {
   *pixelHistory(): IterableIterator<ImageOperation[]> {
     for (const stack of [this.undoStack, this.redoStack]) {
       for (const entry of stack) {
-        if (!entry.isPixelUndo) continue
         yield entry.inverseOps
         yield entry.forwardOps
       }
@@ -80,8 +79,49 @@ export class OwnUndoStack {
     this.redoStack.length = 0
   }
 
-  clearRedo(): void {
-    this.redoStack.length = 0
+  // Bind only this batch's references, including predecessors on the opposite
+  // stack. A newer gesture or an intervening external revision must survive.
+  settleBatch(marker: string, revisions: Record<string, string>, confirmed?: string): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const entry of stack) {
+        for (const refs of [entry.unitRevsBefore, entry.unitRevsAfter]) {
+          for (const [unit, rev] of Object.entries(refs)) {
+            if (rev !== marker || !revisions[unit]) continue
+            refs[unit] = revisions[unit]!
+            if (refs === entry.unitRevsAfter && confirmed && revisions[unit] === confirmed) {
+              entry.confirmedRevision = Number(confirmed)
+              entry.localOnly = false
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // A disjoint remote patch can be retained when retrying. It still breaks
+  // the chain to older gestures on that unit, even in the same account.
+  rebaseBatch(marker: string, head: Record<string, string>): void {
+    for (const entry of this.undoStack) {
+      for (const [unit, rev] of Object.entries(entry.unitRevsAfter)) {
+        if (rev === marker && entry.unitRevsBefore[unit] !== marker && head[unit]) {
+          entry.unitRevsBefore[unit] = head[unit]!
+        }
+      }
+    }
+  }
+
+  // A definitive refusal invalidates the speculative history on those
+  // units, but unrelated steps still belong to this session.
+  discardBatch(marker: string): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (Object.values(stack[i]!.unitRevsAfter).includes(marker)) stack.splice(i, 1)
+      }
+    }
+  }
+
+  private owns(entry: UndoEntry, revision: string): boolean {
+    return !!entry.localOnly || revision.startsWith('pending:') || this.ownRevisions.has(Number(revision))
   }
 
   clear(): void {
@@ -113,8 +153,7 @@ export class OwnUndoStack {
           externalConflict = '该图层已被外部删除'
           break
         }
-        const curNum = Number(curRev)
-        if (curRev !== revAfter || (!entry.localOnly && !this.ownRevisions.has(curNum))) {
+        if (curRev !== revAfter || !this.owns(entry, curRev)) {
           const who = actorLabelForUnit ? actorLabelForUnit(unit, curRev) : '其他写入者或另一标签页'
           externalConflict = `已被${who}更新（第 ${curRev} 版）`
           break
@@ -158,22 +197,18 @@ export class OwnUndoStack {
     remaining: UndoEntry[], target: UndoEntry[],
   ): void {
     this.recordOwnRevision(revision)
-    // The inverse can remove or recreate units. Only the receipt knows
-    // which units still exist, and a later authoritative read can be newer.
+    // Structural inverses can remove or recreate units. Use the post-edit
+    // units, then bind their temporary markers when the receipt arrives.
     if (after['*'] || !Object.keys(after).length) return
     this.relink(remaining, entry.unitRevsBefore, after)
     target.push({
-      ...entry, confirmedRevision: revision, localOnly: false,
+      ...entry, confirmedRevision: revision, localOnly: revision === 0,
       unitRevsBefore: entry.unitRevsAfter, unitRevsAfter: after,
     })
   }
 
   recordUndone(entry: UndoEntry, revision: number, after: Record<string, string>): void {
     this.reverse(entry, revision, after, this.undoStack, this.redoStack)
-  }
-
-  recordCompensation(previous: Record<string, string>, after: Record<string, string>): void {
-    this.relink(this.undoStack, previous, after)
   }
 
   popRedoable(currentUnitRevs: Readonly<Record<string, string>>): UndoDecision {
@@ -185,7 +220,7 @@ export class OwnUndoStack {
       let valid = true
       for (const [unit, revAfterUndo] of Object.entries(entry.unitRevsAfter)) {
         const curRev = currentUnitRevs[unit]
-        if (!curRev || curRev !== revAfterUndo || !this.ownRevisions.has(Number(curRev))) {
+        if (!curRev || curRev !== revAfterUndo || !this.owns(entry, curRev)) {
           valid = false
           break
         }

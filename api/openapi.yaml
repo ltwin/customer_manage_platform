@@ -837,6 +837,7 @@ paths:
       operationId: setCreativeImagePreview
       summary: 发布单调递增的预览
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -874,6 +875,7 @@ paths:
       operationId: exportCreativeImageDocument
       summary: 落位或写回导出图
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -1110,6 +1112,7 @@ paths:
       - creative-foundation
       operationId: getCreativeDocument
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -1135,6 +1138,7 @@ paths:
       operationId: commandCreativeDocument
       description: 对文档提交一批原子编辑；普通批次按单元乐观并发，整份恢复按文档修订号检查。场景的模型操作另有两个错误码：409 creative_upload_unavailable（暂存上传不存在、已过期或已被消费，重新上传）与 400 creative_model_unavailable（引用的模型修订不可用，重读后重新选择）；它们不用 404 与 creative_state_conflict，后两者表示文档不存在或在回收站。场景的材质贴图：本批新出现的图片不可用时返回 400 creative_image_unavailable，details.field 指出第一个不可用的字段、details.content_revision_id 给出图片；贴图字段违反契约返回 400 validation_failed，details.field 指出字段；引用的不同图片超过 64 张返回 413 creative_size_limit，details.limit 为 64。
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -1327,6 +1331,7 @@ paths:
       operationId: getCreativeDocumentRevision
       description: 读取一个旧修订；units 逗号分隔、最多 200 个，只返回这些单元，由类型裁剪。
       parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
         name: id
         required: true
@@ -7280,6 +7285,12 @@ components:
       bearerFormat: JWT
 
   parameters:
+    ImageRenderCapability:
+      in: query
+      name: image_render
+      description: 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+      schema:
+        type: string
     AvatarIfMatch:
       name: If-Match
       in: header
@@ -16394,6 +16405,28 @@ components:
           format: double
           minimum: -6.283185307179586
           maximum: 6.283185307179586
+        sampling:
+          type: object
+          additionalProperties: false
+          description: 存在时主清单与源清单相同，确认时源图偏移与旋转前目标左上角冻结在整数采样网格中。显示边界和图层偏移决定最终位置。
+          required: [origin_x, origin_y, left, top]
+          properties:
+            origin_x:
+              type: integer
+              minimum: -300000
+              maximum: 300000
+            origin_y:
+              type: integer
+              minimum: -300000
+              maximum: 300000
+            left:
+              type: integer
+              minimum: -300000
+              maximum: 300000
+            top:
+              type: integer
+              minimum: -300000
+              maximum: 300000
     CreativeImageLayer:
       type: object
       additionalProperties: false

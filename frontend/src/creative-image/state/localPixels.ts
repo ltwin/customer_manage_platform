@@ -1,3 +1,4 @@
+import type { AffineTransform } from '../engine/geometry.ts'
 import { sha256Hex } from '../workers/lti1.ts'
 import { runTileTasks } from '../workers/tileTasks.ts'
 import type { ImageBounds, ImageManifest } from '../api.ts'
@@ -12,7 +13,21 @@ export type LocalTile = Omit<DecodedTileSlice, 'pixels'> & { block: PixelBlock }
 // A transient optimization only. The journal and undo history never depend
 // on access to the original file or a still-readable media revision.
 export type ImportSource = { blob: Blob; revision?: string }
-export type LocalRaster = { manifest: ImageManifest; tiles: LocalTile[]; source?: ImportSource }
+export type DeferredTransform = {
+  sourceRoot: string
+  offset_x: number
+  offset_y: number
+  transform: AffineTransform
+  output: ImageBounds
+}
+export type TransformRenderer = (recipe: DeferredTransform, source: ImageManifest, local?: LocalRaster) =>
+  Promise<readonly DecodedTileSlice[]>
+export type LocalRaster = {
+  manifest: ImageManifest
+  tiles: LocalTile[]
+  source?: ImportSource
+  deferred?: DeferredTransform
+}
 export type PublishedRaster = { id: string; manifest: ImageManifest }
 export type LocalPublisher = (raster: LocalRaster, signal: AbortSignal,
   progress: (message: string) => void) => Promise<PublishedRaster>

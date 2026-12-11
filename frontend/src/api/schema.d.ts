@@ -8026,6 +8026,13 @@ export interface components {
             scale_y: number;
             /** Format: double */
             rotation_rad: number;
+            /** @description 存在时主清单与源清单相同，确认时源图偏移与旋转前目标左上角冻结在整数采样网格中。显示边界和图层偏移决定最终位置。 */
+            sampling?: {
+                origin_x: number;
+                origin_y: number;
+                left: number;
+                top: number;
+            };
         };
         CreativeImageLayer: {
             id: string;
@@ -9718,6 +9725,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。 */
+        ImageRenderCapability: string;
         /** @description 当前 avatar_revision 的 quoted token，例如 "ar-3" */
         AvatarIfMatch: string;
         /** @description 当前 AccountProfile.profile_revision 的 quoted token，例如 "pr-3" */
@@ -10481,7 +10490,10 @@ export interface operations {
     };
     setCreativeImagePreview: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
             header: {
                 "Idempotency-Key": string;
             };
@@ -10518,7 +10530,10 @@ export interface operations {
     };
     exportCreativeImageDocument: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
             header: {
                 "Idempotency-Key": string;
             };
@@ -10803,7 +10818,10 @@ export interface operations {
     };
     getCreativeDocument: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
             header?: never;
             path: {
                 id: string;
@@ -10834,7 +10852,10 @@ export interface operations {
     };
     commandCreativeDocument: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
             header: {
                 "Idempotency-Key": string;
             };
@@ -11019,6 +11040,8 @@ export interface operations {
     getCreativeDocumentRevision: {
         parameters: {
             query?: {
+                /** @description 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
                 units?: string;
             };
             header?: never;

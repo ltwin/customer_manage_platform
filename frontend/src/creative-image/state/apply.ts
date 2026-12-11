@@ -44,7 +44,7 @@ export type ImageOperation =
   | { op: 'resize_canvas'; canvas: ImageCanvas; shift_x?: number; shift_y?: number }
 
 function cloneSource(source: ImageLayer['transform_source']) {
-  return source && { ...source, pixel_bounds: { ...source.pixel_bounds } }
+  return source && { ...source, pixel_bounds: { ...source.pixel_bounds }, ...(source.sampling && { sampling: { ...source.sampling } }) }
 }
 
 function cloneLayer(l: ImageLayer): ImageLayer {

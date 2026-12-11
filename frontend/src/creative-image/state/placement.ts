@@ -96,6 +96,26 @@ export function transformSource(root: string, bounds: IntRect, draft: AffineTran
     scale_y: draft.scaleY, rotation_rad: draft.rotationRad % (2 * Math.PI) }
 }
 
+// The sampling grid stays frozen when the layer is moved or the canvas is cropped.
+export function sampledSource(root: string, bounds: IntRect, draft: AffineTransform, originX: number, originY: number): TransformSource {
+  const rect = placementRect(bounds, draft)
+  return { ...transformSource(root, bounds, draft),
+    sampling: { origin_x: originX, origin_y: originY, left: rect.x, top: rect.y } }
+}
+
+export function samplingPlan(source: TransformSource) {
+  const grid = source.sampling!
+  const b = source.pixel_bounds
+  const w = Math.max(1, Math.round(b.width * source.scale_x))
+  const h = Math.max(1, Math.round(b.height * source.scale_y))
+  const plan = planTransform({ ...b, x: grid.origin_x + b.x, y: grid.origin_y + b.y }, {
+    pivotX: grid.left + w / 2, pivotY: grid.top + h / 2, tx: 0, ty: 0,
+    scaleX: source.scale_x, scaleY: source.scale_y, rotationRad: source.rotation_rad,
+  })
+  return { sourceRoot: source.manifest_root_id, offset_x: grid.origin_x, offset_y: grid.origin_y,
+    transform: plan.transform, output: plan.output }
+}
+
 export function fitZoom(canvas: Size, viewport: Size): number {
   return Math.min(1, Math.max(1, viewport.width - 96) / canvas.width,
     Math.max(1, viewport.height - 96) / canvas.height)

@@ -1,6 +1,6 @@
 import {
   TAB_SESSION_LOCK_PREFIX, localRaster, localRoots, mapPixelRoots, trimPixelCache,
-  type DraftCandidate, type ImportSource, type LocalPublisher, type LocalRaster, type LocalTile, type PixelDraft, type PixelDraftStore,
+  type DeferredTransform, type TransformRenderer, type DraftCandidate, type ImportSource, type LocalPublisher, type LocalRaster, type LocalTile, type PixelDraft, type PixelDraftStore,
 } from './localPixels.ts'
 import type { DecodedTileSlice } from './imageDecode.ts'
 import { ApiError } from '../../api/transport.ts'
@@ -675,50 +675,47 @@ function applyReceiptUnitRevs(
 }
 
 const UNDO_DEPTH = 100
-type PatchStep = { id: string; label: string; forward: LayerPatch; inverse: LayerPatch }
+const SAVE_IDLE_MS = 800
+const SAVE_MAX_MS = 10_000
 
-type PixelOp = Extract<ImageOperation, { op: 'set_layer_pixels' }>
-type PixelStep = { id: string; label: string; forward: PixelOp; inverse: PixelOp }
-
-function pixelStep(cmd: PendingImageCommand): PixelStep | null {
-  const op = cmd.ops[0]
-  if (!cmd.local || !cmd.recordUndo || cmd.opfsOperationID || cmd.pixelFallback || cmd.ops.length !== 1 ||
-      op?.op !== 'set_layer_pixels') return null
-  const old = cmd.beforeState.layers.find((layer) => layer.id === op.id)
-  if (!old || old.kind !== 'pixel' || old.locked_all) return null
-  const inverse = buildInverseOps(cmd.beforeState, cmd.ops)?.inverseOps[0]
-  return inverse?.op === 'set_layer_pixels'
-    ? { id: cmd.operationID, label: cmd.label, forward: op, inverse }
-    : null
+// Session-only metadata. Never serialize history markers into a command,
+// expected revisions, or the draft journal.
+type LocalBatch = {
+  marker: string
+  after: Record<string, string>
+  kind: 'patch' | 'pixels' | 'single'
+  gesture: string
+  fields: Map<string, LayerPatch>
 }
 
+type PixelOp = Extract<ImageOperation, { op: 'set_layer_pixels' }>
 function samePixels(a: PixelOp, b: PixelOp): boolean {
   const sameBounds = (l: ImageBounds, r: ImageBounds) =>
     l.x === r.x && l.y === r.y && l.width === r.width && l.height === r.height
   const x = a.transform_source, y = b.transform_source
   return a.manifest_root_id === b.manifest_root_id && sameBounds(a.pixel_bounds, b.pixel_bounds) &&
     (x && y ? x.manifest_root_id === y.manifest_root_id && sameBounds(x.pixel_bounds, y.pixel_bounds) &&
+      x.sampling?.origin_x === y.sampling?.origin_x && x.sampling?.origin_y === y.sampling?.origin_y &&
+      x.sampling?.left === y.sampling?.left && x.sampling?.top === y.sampling?.top &&
       x.rotation_rad === y.rotation_rad && x.scale_x === y.scale_x && x.scale_y === y.scale_y : !x && !y)
 }
 
 // Only explicit absolute attributes commute. Lock changes, structural and
 // pixel operations, recovered commands and frozen retries form boundaries.
-function patchStep(cmd: PendingImageCommand): PatchStep | null {
+function compactPatch(cmd: PendingImageCommand): LayerPatch | null {
   const op = cmd.ops[0]
-  if (!cmd.local || !cmd.recordUndo || cmd.opfsOperationID || cmd.ops.length !== 1 ||
+  if (cmd.opfsOperationID || cmd.ops.length !== 1 ||
       op?.op !== 'update_layers' || op.layers.length !== 1) return null
   const patch = op.layers[0]!
   const old = cmd.beforeState.layers.find((layer) => layer.id === patch.id)
   if (!old || old.locked_all || patch.locked_all !== undefined || patch.locked_position !== undefined ||
       (old.locked_position && (patch.offset_x !== undefined || patch.offset_y !== undefined))) return null
   const forward = { ...patch }
-  const inverse: LayerPatch = { id: old.id }
   for (const key of Object.keys(patch) as (keyof LayerPatch)[]) {
     if (key === 'id') continue
     if (patch[key] === undefined || patch[key] === old[key]) delete forward[key]
-    else Object.assign(inverse, { [key]: old[key] })
   }
-  return { id: cmd.operationID, label: cmd.label, forward, inverse }
+  return forward
 }
 
 // Fold a delta (or its inverse) into the net patch relative to the start of
@@ -756,9 +753,10 @@ export class ImageSession {
   private readonly listeners = new Set<SessionListener>()
   private readonly undoStack = new OwnUndoStack(UNDO_DEPTH)
   // Deliberately outside PendingImageCommand: no gesture log in OPFS or on the wire.
-  private readonly patchSteps = new WeakMap<PendingImageCommand, PatchStep[]>()
-  private readonly pixelSteps = new WeakMap<PendingImageCommand, PixelStep[]>()
-  private readonly historyWrites = new WeakMap<PendingImageCommand, UndoEntry>()
+  private readonly batches = new WeakMap<PendingImageCommand, LocalBatch>()
+  private readonly delayed = new Set<LocalBatch>()
+  private saveTimer: unknown = null
+  private saveDeadline = 0
   private readonly intermediateRoots = new Set<string>()
   private readonly unitLastActor = new Map<string, string>()
 
@@ -785,11 +783,13 @@ export class ImageSession {
   private pendingSync = false
   private opening = false
   private pumping = false
+  private readonly renderTransform?: TransformRenderer
+  private readonly rendering = new Map<string, Promise<LocalRaster>>()
+  private completedTransforms = 0
   private readonly publishRaster?: LocalPublisher
   private readonly draftStore?: PixelDraftStore
   private readonly rasters = new Map<string, LocalRaster>()
   private readonly published = new Map<string, string>()
-  private localRedo: PendingImageCommand[] = []
   private retryTimer: unknown = null
   private retryCount = 0
   private localError: string | null = null
@@ -820,6 +820,7 @@ export class ImageSession {
     transport: ImageSessionTransport
     clock: SessionClock
     opfs?: OpfsDirtyStore
+    renderTransform?: TransformRenderer
     publishRaster?: LocalPublisher
     draftStore?: PixelDraftStore
   }) {
@@ -840,6 +841,7 @@ export class ImageSession {
     this.transport = options.transport
     this.clock = options.clock
     this.opfs = options.opfs
+    this.renderTransform = options.renderTransform
     this.publishRaster = options.publishRaster
     this.draftStore = options.draftStore
   }
@@ -872,6 +874,10 @@ export class ImageSession {
     return this.tabLeasePromise
   }
 
+  get renderedTransformCount(): number {
+    return this.completedTransforms
+  }
+
   get isDisposed(): boolean {
     return this.disposed
   }
@@ -897,8 +903,8 @@ export class ImageSession {
         status: this.status,
         notice: this.notice,
         conflictNotice: this.conflictNotice,
-        canUndo: this.queue.length ? this.canUndoLocal() : this.undoStack.canUndo,
-        canRedo: this.localRedo.length > 0 || (!this.queue.length && this.undoStack.canRedo),
+        canUndo: this.historyAvailable() && this.undoStack.canUndo,
+        canRedo: this.historyAvailable() && this.undoStack.canRedo,
         draftCandidates: this.draftCandidates,
         pixelUsage: { ...this.pixelUsage, bytes: 0, lowSpace: false, ...this.draftStore?.usage?.() },
         localSave: this.queue.some((c) => c.local) ? {
@@ -998,21 +1004,17 @@ export class ImageSession {
     this.attachedCount = Math.max(0, this.attachedCount - 1)
     if (this.attachedCount === 0 && !this.disposed) {
       this.detachRequested = true
+      this.flushPending()
       if (this.detachTimer !== null) this.clock.clearTimeout(this.detachTimer)
       this.detachTimer = this.clock.setTimeout(() => {
         this.detachTimer = null
         // Pending writes can outlive the editor. After the StrictMode grace
         // period a later attach starts a new history, even while offline.
         this.undoStack.clear()
-        if (this.localRedo.length || this.intermediateRoots.size) {
-          this.dropLocalRedo([])
-          void this.checkpoint()
-        }
+        if (this.intermediateRoots.size) void this.checkpoint()
         for (const cmd of this.queue) {
           cmd.recordUndo = false
-          this.patchSteps.delete(cmd)
-          this.pixelSteps.delete(cmd)
-          this.historyWrites.delete(cmd)
+          this.batches.delete(cmd)
           const resolver = this.pendingResolvers.get(cmd.operationID)
           if (resolver) resolver.recordUndo = false
         }
@@ -1033,6 +1035,7 @@ export class ImageSession {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.clearDebounce()
     this.clearRetry()
     this.uploading?.abort()
     void this.writing.then(() => {
@@ -1104,12 +1107,10 @@ export class ImageSession {
       }
       if (saved) {
         this.restoreDraft(saved)
-        await this.syncMissingManifests(saved.commands[0]!.beforeState).catch(() => {
-          this.notice = '部分原图暂时无法读取，本机草稿仍保留'
-        })
         this.draftCandidates = []
         this.revisionEpoch++
         this.recomputeProjected()
+        await this.loadDraftManifests()
         this.updateStatus()
         void this.pump()
       } else {
@@ -1163,9 +1164,7 @@ export class ImageSession {
     }
     this.revisionEpoch += 1
     this.recomputeProjected()
-    if (this.replayBase) await this.syncMissingManifests(this.replayBase).catch(() => {
-      this.notice = '部分原图暂时无法读取，本机草稿仍保留'
-    })
+    if (this.replayBase) await this.loadDraftManifests()
     this.updateStatus()
     await this.refreshRecoveredOpfsOps()
     this.emit()
@@ -1209,6 +1208,15 @@ export class ImageSession {
     if (next.length !== this.recoveredOpfsOps.length) {
       this.recoveredOpfsOps = next
       this.emit()
+    }
+  }
+
+  private async loadDraftManifests(): Promise<void> {
+    try {
+      if (this.replayBase) await this.syncMissingManifests(this.replayBase)
+      if (this.projected) await this.syncMissingManifests(this.projected)
+    } catch {
+      this.notice = '部分原图暂时无法读取，本机草稿仍保留'
     }
   }
 
@@ -1313,6 +1321,68 @@ export class ImageSession {
     return root
   }
 
+  // Only pre-affine OPFS drafts carry deferred local raster roots.
+  deferredTransform(root: string): DeferredTransform | undefined {
+    const recipe = this.rasters.get(root)?.deferred
+    if (!recipe || this.rasters.has(recipe.sourceRoot)) return recipe
+    const remote = this.published.get(recipe.sourceRoot)
+    return remote ? { ...recipe, sourceRoot: remote } : recipe
+  }
+
+  private async materialize(root: string): Promise<LocalRaster> {
+    const raster = this.rasters.get(root)
+    if (!raster) throw new Error('缺少本地像素')
+    const recipe = this.deferredTransform(root)
+    if (!recipe) return raster
+    const existing = this.rendering.get(root)
+    if (existing) return existing
+    const render = this.renderTransform
+    if (!render) throw new Error('无法生成变换像素')
+    const work = (async () => {
+      let source = this.manifests.get(recipe.sourceRoot)
+      if (!source && !recipe.sourceRoot.startsWith('local-')) {
+        const loaded = await this.transport.batchGetManifests([recipe.sourceRoot])
+        source = loaded[recipe.sourceRoot]
+        if (source) this.registerManifest(recipe.sourceRoot, source)
+      }
+      if (!source) throw new Error('缺少变换原图')
+      const local = this.rasters.get(raster.deferred!.sourceRoot) ??
+        [...this.rasters].find(([id]) => this.published.get(id) === recipe.sourceRoot)?.[1]
+      const slices = await render(recipe, source, local)
+      const result = await localRaster(raster.manifest.bounds, slices, source.tile_edge === 256 ? 256 : 512, this.rasters.values())
+      this.completedTransforms++
+      if (!this.disposed && this.rasters.get(root) === raster) {
+        this.rasters.set(root, result)
+        this.manifests = new Map(this.manifests).set(root, result.manifest)
+        this.emit()
+      }
+      return result
+    })()
+    this.rendering.set(root, work)
+    try { return await work } finally { this.rendering.delete(root) }
+  }
+
+  // Strict reads use the exact same pixels as publication, including when both
+  // request a result concurrently. Bind tiles before the first GPU strip read.
+  async pixelsForRead(layers: readonly ImageLayer[], adopt: (id: string, tile: LocalTile) => void) {
+    const manifests = new Map(this.manifests)
+    for (const layer of layers) {
+      const root = layer.manifest_root_id
+      if (!root?.startsWith('local-')) continue
+      if (!this.rasters.has(root)) {
+        const remote = this.published.get(root)
+        const manifest = remote && this.manifests.get(remote)
+        if (!manifest) throw new Error('缺少图层像素')
+        manifests.set(root, manifest)
+        continue
+      }
+      const raster = await this.materialize(root)
+      manifests.set(root, raster.manifest)
+      raster.tiles.forEach((tile, i) => adopt(raster.manifest.tiles[i]!.tile_id, tile))
+    }
+    return manifests
+  }
+
   setPixelBudget(limit: number): void {
     this.cacheLimit = limit
     this.trimPixels()
@@ -1340,7 +1410,7 @@ export class ImageSession {
   // Sweep only superseded roots. A freshly staged raster may still be
   // owned by a rendering task that has not enqueued its command yet.
   private retainedRoots(): Set<string> {
-    const keep = new Set(this.localRedo.flatMap((cmd) => [...localRoots(cmd.ops)]))
+    const keep = new Set<string>()
     if (!this.intermediateRoots.size) return keep
     const retain = (ops: ImageOperation[]) => {
       for (const op of ops) {
@@ -1353,15 +1423,7 @@ export class ImageSession {
       }
     }
     for (const ops of this.undoStack.pixelHistory()) retain(ops)
-    for (const cmd of this.queue) {
-      retain(cmd.ops)
-      const history = this.historyWrites.get(cmd)
-      if (history) {
-        retain(history.inverseOps)
-        retain(history.forwardOps)
-      }
-      for (const step of this.pixelSteps.get(cmd) ?? []) retain([step.forward, step.inverse])
-    }
+    for (const cmd of this.queue) retain(cmd.ops)
     for (const root of this.intermediateRoots) {
       if (!keep.has(root) || this.published.has(root)) {
         this.intermediateRoots.delete(root)
@@ -1376,7 +1438,7 @@ export class ImageSession {
 
   private trimPixels(limit = this.cacheLimit): void {
     if (this.intermediateRoots.size) this.retainedRoots()
-    const pending = new Set([...this.queue, ...this.localRedo].flatMap((cmd) => [...localRoots(cmd.ops)]))
+    const pending = new Set(this.queue.flatMap((cmd) => [...localRoots(cmd.ops)]))
     const live = this.base && collectManifestRootIDs(this.base.image)
     // Confirmed roots have a remote fallback. Never rely on deleted journal
     // files for them. Prefer the current local image over old upload versions.
@@ -1400,6 +1462,14 @@ export class ImageSession {
   // reconstruct the complete working set without requesting a local ID over HTTP.
   seedLocalPixels(adopt: (tileID: string, tile: LocalTile) => void): void {
     const visible = this.projected && collectManifestRootIDs(this.projected)
+    if (visible) {
+      // Source publication can precede the command receipt. The viewport
+      // may already use the remote tile names while the projection uses local IDs.
+      for (const layer of this.projected!.layers) {
+        const recipe = layer.manifest_root_id && this.deferredTransform(layer.manifest_root_id)
+        if (recipe) visible.add(recipe.sourceRoot)
+      }
+    }
     for (const [root, raster] of this.rasters) {
       const id = this.published.get(root)
       const remote = id && visible?.has(id) ? this.manifests.get(id) : undefined
@@ -1450,7 +1520,14 @@ export class ImageSession {
     for (const cmd of commands) {
       for (const root of localRoots(cmd.ops)) {
         const raster = this.rasters.get(root)
-        if (raster) rasters.set(root, raster)
+        if (!raster) continue
+        const recipe = this.deferredTransform(root)
+        rasters.set(root, recipe ? { ...raster, deferred: recipe } : raster)
+        if (recipe?.sourceRoot.startsWith('local-')) {
+          const source = this.rasters.get(recipe.sourceRoot)
+          if (!source) throw new Error('草稿缺少变换原图')
+          rasters.set(recipe.sourceRoot, source)
+        }
       }
     }
     const retained = [...this.retainedRoots()].filter((root) => !rasters.has(root) && !this.published.has(root))
@@ -1467,6 +1544,7 @@ export class ImageSession {
   networkChanged(): void {
     if (this.disposed) return
     this.clearRetry()
+    this.clearDebounce()
     if (!this.clock.online()) {
       // Stop disposable transfers. A command may have already committed,
       // so keep its frozen body and wait for its result.
@@ -1519,7 +1597,9 @@ export class ImageSession {
     this.uploading = controller
     for (const root of localRoots(cmd.ops)) {
       if (this.published.has(root)) continue
-      const raster = this.rasters.get(root)
+      const staged = this.rasters.get(root)
+      const raster = staged?.deferred ? await this.materialize(root) : staged
+      controller.signal.throwIfAborted()
       if (!raster || !this.publishRaster) throw new Error('本地像素缺失，无法同步')
       const result = await this.publishRaster(raster, controller.signal, (message) => {
         if (controller.signal.aborted) return
@@ -1540,7 +1620,7 @@ export class ImageSession {
     // A fresh local ID can resolve to the exact starting manifest. The API
     // rejects a zero-diff write. Drop it before freezing any request body.
     if (resolved.length === 1 && resolved[0]?.op === 'set_layer_pixels' &&
-        !cmd.undoOrRedo && !cmd.opfsOperationID && !cmd.pixelFallback &&
+        !cmd.opfsOperationID && !cmd.pixelFallback &&
         cmd.expected['layer:' + resolved[0].id + ':pixels'] === this.base?.unit_revs['layer:' + resolved[0].id + ':pixels'] &&
         this.unchangedPixels(cmd.beforeState, resolved)) {
       cmd.ops = []
@@ -1561,8 +1641,8 @@ export class ImageSession {
         op?.op !== 'update_layers' || !cmd.wireOps) return false
     const fresh = await this.transport.readDocument(this.documentID)
     if (fresh.trashed_at) return false
-    const steps = this.patchSteps.get(cmd)
-    for (const patch of [...op.layers, ...(steps ?? []).map((step) => step.forward)]) {
+    const batch = this.batches.get(cmd)
+    for (const patch of [...op.layers, ...(batch?.fields.values() ?? [])]) {
       const old = cmd.beforeState.layers.find((l) => l.id === patch.id)
       const current = fresh.image.layers.find((l) => l.id === patch.id)
       if (!old || !current || current.locked_all !== old.locked_all || current.locked_position !== old.locked_position ||
@@ -1577,12 +1657,36 @@ export class ImageSession {
       expected: expectedMapForUnits(fresh.unit_revs, Object.keys(cmd.expected)),
       state: 'pending', beforeState: cloneImageState(fresh.image), rebased: true, wireOps: undefined,
     }]
-    if (steps) this.patchSteps.set(this.queue[0]!, steps)
+    if (batch) {
+      this.undoStack.rebaseBatch(batch.marker, fresh.unit_revs)
+      this.batches.set(this.queue[0]!, batch)
+    }
     this.revisionEpoch++
     this.recomputeProjected()
     this.updateStatus()
     void this.checkpoint()
     this.emit()
+    return true
+  }
+
+  // A rejected history-only request must not overwrite another tab. If the
+  // user has built more edits on it, keep the entire draft for reconciliation.
+  private async skipConflictingHistory(cmd: PendingImageCommand, batch: LocalBatch): Promise<boolean> {
+    if (!cmd.undoOrRedo || this.queue.length !== 1) return false
+    const fresh = await this.transport.readDocument(this.documentID)
+    await this.syncMissingManifests(fresh.image)
+    if (this.disposed || this.queue.length !== 1 || this.queue[0] !== cmd) return false
+    this.undoStack.discardBatch(batch.marker)
+    this.queue.shift()
+    this.base = fresh
+    this.replayBase = null
+    this.localProgress = ''
+    this.clearRetry()
+    this.revisionEpoch++
+    this.recomputeProjected()
+    this.updateStatus()
+    void this.checkpoint()
+    this.setNotice('已跳过「' + cmd.label + '」（其他写入者或另一标签页已更新该图层，避免覆盖新改动）')
     return true
   }
 
@@ -1650,7 +1754,6 @@ export class ImageSession {
         this.base = fresh
         this.releaseConflictRoots([])
         this.queue = []
-        this.localRedo = []
         this.localError = null
         this.localProgress = ''
         this.replayBase = null
@@ -1668,7 +1771,9 @@ export class ImageSession {
 
   private releaseConflictRoots(layers: ImageLayer[]): void {
     const retained = localRoots([{ op: 'add_layers', layers }])
-    for (const cmd of [...this.queue, ...this.localRedo]) {
+    this.clearDebounce()
+    this.undoStack.clear()
+    for (const cmd of this.queue) {
       for (const root of localRoots(cmd.ops)) {
         if (!retained.has(root) && !this.published.has(root)) {
           this.rasters.delete(root)
@@ -1685,7 +1790,6 @@ export class ImageSession {
     this.replayBase = null
     this.localError = null
     this.localProgress = ''
-    this.localRedo = []
     this.queue = [{
       label: '另存冲突图层', operationID: crypto.randomUUID(), createdAt: new Date(this.clock.now()).toISOString(),
       ops: [{ op: 'add_layers', layers }], state: 'pending', isPixel: true, local: true, conflictCopy: true,
@@ -1704,9 +1808,7 @@ export class ImageSession {
     for (const dependent of this.queue) {
       if (!dependent.local || dependent === cmd || dependent.wireOps) continue
       const units = new Set(touchedUnitsForOps(dependent.beforeState, dependent.ops))
-      const pixels = this.pixelSteps.get(dependent)?.[0]
-      if (pixels) units.add('layer:' + pixels.forward.id + ':pixels')
-      for (const step of this.patchSteps.get(dependent) ?? []) units.add('layer:' + step.forward.id)
+      for (const unit of Object.keys(this.batches.get(dependent)?.after ?? {})) units.add(unit)
       for (const unit of units) {
         // Only this queue's receipts advance expectations. Never substitute
         // another tab's current revision after an invalidation.
@@ -1724,76 +1826,6 @@ export class ImageSession {
     }
   }
 
-  private dropLocalRedo(ops: ImageOperation[]): void {
-    const needed = new Set([...this.queue.flatMap((cmd) => [...localRoots(cmd.ops)]), ...localRoots(ops)])
-    for (const stale of this.localRedo) {
-      for (const root of localRoots(stale.ops)) {
-        if (!this.published.has(root) && !needed.has(root) && !this.intermediateRoots.has(root)) {
-          this.rasters.delete(root)
-          this.manifests.delete(root)
-        }
-      }
-    }
-    this.localRedo = []
-  }
-
-  private canUndoLocal(): boolean {
-    const last = this.queue.at(-1)
-    return Boolean(last?.local && last.recordUndo)
-  }
-
-  private async undoLocal(): Promise<{ applied: boolean }> {
-    const last = this.queue.at(-1)!
-    const steps = this.patchSteps.get(last)
-    const step = steps?.pop()
-    const pixels = this.pixelSteps.get(last)
-    const pixel = pixels?.pop()
-    const remaining = !!(steps?.length || pixels?.length)
-    const inverse = pixel ? { inverseOps: this.resolveRoots([pixel.inverse]) }
-      : step ? { inverseOps: [{ op: 'update_layers' as const, layers: [step.inverse] }] }
-      : buildInverseOps(last.beforeState, last.ops)
-    if (!inverse) return { applied: false }
-    this.localRedo.push(pixel ? { ...last, label: pixel.label, ops: [pixel.forward] }
-      : step ? { ...last, label: step.label, ops: [{ op: 'update_layers', layers: [step.forward] }] } : last)
-    if (last.wireOps) {
-      // The command might already be committed. Queue its inverse instead
-      // of assuming a canceled HTTP request could undo a server write.
-      last.recordUndo = remaining
-      await this.commitOps({ label: '撤销：' + last.label, ops: inverse.inverseOps,
-        recordUndo: false, undoOrRedo: 'undo', localEdit: true })
-    } else {
-      if (this.queue[0] === last) {
-        this.uploading?.abort()
-        this.clearRetry()
-        this.localProgress = ''
-        this.localError = null
-      }
-      if (step) foldPatch(last, step.inverse)
-      if (pixel && pixels) {
-        // Replace the command object so a late failure of the aborted upload
-        // cannot pause or remove the newly restored result.
-        const restored: PendingImageCommand = {
-          ...last, ops: inverse.inverseOps, state: 'pending', recordUndo: remaining,
-        }
-        if (this.unchangedPixels(restored.beforeState, restored.ops)) restored.ops = []
-        if (!remaining && !restored.ops.length) this.queue.pop()
-        else {
-          this.pixelSteps.set(restored, pixels)
-          this.queue[this.queue.length - 1] = restored
-        }
-      } else if (!step || (!remaining && !last.ops.length)) this.queue.pop()
-      else last.recordUndo = remaining
-      if (!this.queue.length) this.replayBase = null
-      this.revisionEpoch++
-      this.recomputeProjected()
-      void this.checkpoint()
-      this.updateStatus()
-      this.emit()
-      if (pixel) void this.pump()
-    }
-    return { applied: true }
-  }
-
   private resolveRoots(ops: ImageOperation[]): ImageOperation[] {
     return mapPixelRoots(ops, (id) => this.published.get(id) ?? id)
   }
@@ -1805,30 +1837,115 @@ export class ImageSession {
     return baseline?.op === 'set_layer_pixels' && samePixels(baseline, op)
   }
 
-  // A full replacement carries its complete source and display references.
-  // Never rewrite a request after it has been frozen for transmission.
-  private enqueuePixels(cmd: PendingImageCommand, step: PixelStep, tail?: PendingImageCommand): void {
-    const prior = tail && this.pixelSteps.get(tail)
-    if (!tail || !prior?.length || !tail.recordUndo || tail.wireOps ||
-        prior[0]!.forward.id !== step.forward.id) {
-      this.pixelSteps.set(cmd, [step])
-      this.queue.push(cmd)
-      return
-    }
-    if (tail.state === 'sent') this.uploading?.abort()
+  private historyAvailable(): boolean {
+    return !this.resolvingConflict && !this.queue[0]?.versionConflict &&
+      (!this.queue.length || this.batches.has(this.queue.at(-1)!))
+  }
+
+  private historyHead(): Record<string, string> {
+    const head = { ...this.base!.unit_revs }
+    for (const cmd of this.queue) Object.assign(head, this.batches.get(cmd)?.after)
+    return head
+  }
+
+  private clearDebounce(): void {
+    if (this.saveTimer !== null) this.clock.clearTimeout(this.saveTimer)
+    this.saveTimer = null
+    this.delayed.clear()
+  }
+
+  flushPending(): void {
+    this.clearDebounce()
+    void this.pump()
+  }
+
+  private deferSave(batch: LocalBatch, merged: boolean): void {
+    // Once a batch is due, a slow predecessor must not restart its clock.
+    if (!this.draftStore || !this.clock.online() || this.detachRequested ||
+        (merged && !this.delayed.has(batch))) return
+    const now = this.clock.now()
+    if (this.saveTimer === null) this.saveDeadline = now + SAVE_MAX_MS
+    else this.clock.clearTimeout(this.saveTimer)
+    this.delayed.add(batch)
+    const wait = Math.min(SAVE_IDLE_MS, this.saveDeadline - now)
+    if (wait <= 0) this.clearDebounce()
+    else this.saveTimer = this.clock.setTimeout(() => this.flushPending(), wait)
+  }
+
+  private replaceTail(tail: PendingImageCommand): void {
     if (tail === this.queue[0]) {
+      this.uploading?.abort()
       this.clearRetry()
       this.localProgress = ''
       this.localError = null
     }
-    for (const root of localRoots(tail.ops)) this.intermediateRoots.add(root)
-    cmd.beforeState = tail.beforeState
-    cmd.expected = tail.expected
-    if (this.unchangedPixels(cmd.beforeState, cmd.ops)) cmd.ops = []
-    prior.push(step)
-    if (prior.length > UNDO_DEPTH) prior.shift()
-    this.pixelSteps.set(cmd, prior)
-    this.queue[this.queue.length - 1] = cmd
+    this.queue.pop()
+  }
+
+  // Every gesture moves the cursor now, even if its pixels have never been
+  // published. Only absolute patches or full replacements of the same layer
+  // may share an outgoing command. A frozen request remains immutable.
+  private enqueueLocal(cmd: PendingImageCommand, projected: ImageState, history: UndoEntry | undefined,
+    allowMerge: boolean, patch: LayerPatch | null): void {
+    const inverse = buildInverseOps(cmd.beforeState, cmd.ops)
+    if (!inverse || (!cmd.recordUndo && !history)) {
+      this.clearDebounce()
+      this.queue.push(cmd)
+      return
+    }
+    const op = cmd.ops[0]!
+    const pixels = allowMerge && cmd.ops.length === 1 && op.op === 'set_layer_pixels' &&
+      cmd.beforeState.layers.some((l) => l.id === op.id && l.kind === 'pixel' && !l.locked_all)
+    const kind = patch ? 'patch' : pixels ? 'pixels' : 'single'
+    const head = this.historyHead()
+    const before = expectedMapForUnits(head, touchedUnitsForOps(cmd.beforeState, cmd.ops))
+    const tail = this.queue.at(-1)
+    const prior = tail && !tail.wireOps && !tail.rebased ? this.batches.get(tail) : undefined
+    const lastOp = tail?.ops[0]
+    const cancel = history && prior?.kind === 'single' && prior.gesture === history.id
+    const merge = prior && prior.kind === kind && (kind === 'patch' ||
+      (kind === 'pixels' && lastOp?.op === 'set_layer_pixels' && op.op === 'set_layer_pixels' && lastOp.id === op.id))
+    const batch: LocalBatch = (cancel || merge) ? prior! : {
+      marker: 'pending:' + cmd.operationID, kind, after: {}, gesture: history?.id ?? cmd.operationID, fields: new Map(),
+    }
+    // A removal no longer has layer units. Its inverse tells us exactly
+    // which units exist on this side of the gesture (including insertions).
+    const after: Record<string, string> = {}
+    for (const unit of touchedUnitsForOps(projected, inverse.inverseOps)) after[unit] = batch.marker
+    Object.assign(batch.after, after)
+    if (history) {
+      if (cmd.undoOrRedo === 'undo') this.undoStack.recordUndone(history, 0, after)
+      else this.undoStack.recordRedone(history, 0, after)
+    } else {
+      this.undoStack.push({
+        id: cmd.operationID, label: cmd.label, confirmedRevision: 0, localOnly: true,
+        unitRevsBefore: before, unitRevsAfter: after, inverseOps: inverse.inverseOps,
+        forwardOps: cmd.ops, isPixelUndo: inverse.isPixelUndo || cmd.isPixel,
+      })
+    }
+    for (const root of localRoots(cmd.ops)) this.intermediateRoots.add(root)
+    if (patch) batch.fields.set(patch.id, { ...batch.fields.get(patch.id), ...patch })
+    if (tail && (merge || cancel)) {
+      this.replaceTail(tail)
+      cmd.beforeState = tail.beforeState
+      cmd.expected = { ...cmd.expected, ...tail.expected }
+      // A batch containing a normal edit is still user work on conflict.
+      if (!tail.undoOrRedo) cmd.undoOrRedo = undefined
+      if (patch) {
+        foldPatch(tail, patch)
+        cmd.ops = tail.ops
+      }
+    }
+    if (cancel || !cmd.ops.length || (pixels && this.unchangedPixels(cmd.beforeState, cmd.ops))) {
+      this.undoStack.settleBatch(batch.marker, this.historyHead())
+      if (this.delayed.delete(batch) && !this.delayed.size) this.clearDebounce()
+      if (!this.queue.length) this.replayBase = null
+      return
+    }
+    this.batches.set(cmd, batch)
+    this.queue.push(cmd)
+    if (kind === 'single') this.clearDebounce()
+    else this.deferSave(batch, !!merge && tail?.state !== 'sent')
   }
 
   /**
@@ -1872,7 +1989,7 @@ export class ImageSession {
     const expected = args.explicitExpected ?? expectedMapForUnits(this.base.unit_revs, touched)
     const operationID = args.operationID ?? crypto.randomUUID()
     const local = args.localEdit || this.queue.some((c) => c.local) || localRoots(args.ops).size > 0 ||
-      Boolean(this.draftStore && !this.clock.online() && !args.opfsOperationID && !args.undoOrRedo)
+      Boolean(this.draftStore && !args.opfsOperationID && !args.pixelFallback)
     const cmd: PendingImageCommand = {
       local, recordUndo: args.recordUndo !== false,
       operationID,
@@ -1888,13 +2005,11 @@ export class ImageSession {
       opfsOperationID: args.opfsOperationID,
     }
 
-    if (args.historyEntry) this.historyWrites.set(cmd, args.historyEntry)
-    const pixel = !args.explicitExpected ? pixelStep(cmd) : null
-    const step = !args.explicitExpected && !args.operationID ? patchStep(cmd) : null
-    if (step && Object.keys(step.forward).length === 1) return Promise.resolve(null)
-    if (local && !args.undoOrRedo) this.undoStack.clearRedo()
-    const droppedRedo = !args.undoOrRedo && this.localRedo.length > 0
-    if (droppedRedo) this.dropLocalRedo(args.ops)
+    const allowMerge = !args.explicitExpected && !args.opfsOperationID && !args.pixelFallback &&
+      (!args.operationID || cmd.isPixel)
+    const patch = local && allowMerge ? compactPatch(cmd) : null
+    if (patch && Object.keys(patch).length === 1) return Promise.resolve(null)
+    if (patch) cmd.ops = [{ op: 'update_layers', layers: [patch] }]
     const promise = local ? Promise.resolve(null) : new Promise<CommandReceipt | null>((resolve, reject) => {
       this.pendingResolvers.set(operationID, {
         resolve,
@@ -1903,25 +2018,13 @@ export class ImageSession {
       })
     })
 
-    const tail = this.queue.at(-1)
-    const batch = tail && this.patchSteps.get(tail)
-    if (pixel) {
-      this.enqueuePixels(cmd, pixel, tail)
-    } else if (step && tail && batch && tail.recordUndo && tail.state === 'pending' && !tail.wireOps && !tail.rebased) {
-      foldPatch(tail, step.forward)
-      for (const [unit, rev] of Object.entries(expected)) tail.expected[unit] ??= rev
-      batch.push(step)
-      if (batch.length > UNDO_DEPTH) batch.shift()
-    } else {
-      if (step) {
-        cmd.ops = [{ op: 'update_layers', layers: [step.forward] }]
-        this.patchSteps.set(cmd, [step])
-      }
-      this.queue.push(cmd)
-    }
-    if (local || droppedRedo) void this.checkpoint()
+    const projected = applyImageOps(this.projected, cmd.ops)
+    if (local) {
+      this.enqueueLocal(cmd, projected, args.historyEntry, allowMerge, patch)
+      void this.checkpoint()
+    } else this.queue.push(cmd)
     this.revisionEpoch += 1
-    this.projected = applyImageOps(this.projected, args.ops)
+    this.projected = projected
     this.updateStatus()
     this.emit()
     void this.pump()
@@ -1937,62 +2040,24 @@ export class ImageSession {
     }
   >()
 
-  private confirmPixels(cmd: PendingImageCommand, receipt?: CommandReceipt): void {
-    const steps = this.pixelSteps.get(cmd)!
-    const unit = 'layer:' + steps[0]!.forward.id + ':pixels'
-    let previous = cmd.expected[unit]
-    if (!previous) return
-    const after = receipt?.revision ?? previous
-    for (const step of steps) {
-      const inverseOps = this.resolveRoots([step.inverse])
-      const forwardOps = this.resolveRoots([step.forward])
-      if (inverseOps[0]?.op === 'set_layer_pixels' && forwardOps[0]?.op === 'set_layer_pixels' &&
-          samePixels(inverseOps[0], forwardOps[0])) continue
-      this.undoStack.push({
-        id: step.id, label: step.label, confirmedRevision: Number(after), localOnly: !receipt,
-        unitRevsBefore: { [unit]: previous }, unitRevsAfter: { [unit]: after },
-        inverseOps, forwardOps, isPixelUndo: true,
-      })
-      previous = after
-    }
-  }
-
-  private confirmPatches(cmd: PendingImageCommand, receipt?: CommandReceipt): void {
-    const previous = { ...cmd.expected }
-    const changed = new Set(receipt?.changed_units)
-    for (const step of this.patchSteps.get(cmd) ?? []) {
-      const unit = 'layer:' + step.forward.id
-      const before = previous[unit]
-      const written = changed.has(unit) || changed.has('*')
-      if (!before) continue
-      const after = written ? receipt!.revision : before
-      this.undoStack.push({
-        id: step.id, label: step.label, confirmedRevision: Number(after), localOnly: !written,
-        unitRevsBefore: { [unit]: before }, unitRevsAfter: { [unit]: after },
-        inverseOps: [{ op: 'update_layers', layers: [step.inverse] }],
-        forwardOps: [{ op: 'update_layers', layers: [step.forward] }], isPixelUndo: false,
-      })
-      previous[unit] = after
+  private resumeInvalidation(): void {
+    if (this.pendingSync && !this.queue.length) {
+      this.pendingSync = false
+      this.invalidate()
     }
   }
 
   private async pump(): Promise<void> {
     if (this.pumping || this.disposed || this.localError || this.retryTimer !== null) return
-    // The net change can be empty (hide, then show). Keep the two local
-    // gestures in order without creating a revision or sending an empty op.
-    while (this.clock.online() && this.queue[0]?.ops.length === 0 &&
-        (this.patchSteps.has(this.queue[0]) || this.pixelSteps.has(this.queue[0]))) {
-      const empty = this.queue.shift()!
-      if (empty.recordUndo && this.pixelSteps.has(empty)) this.confirmPixels(empty)
-      else if (empty.recordUndo) this.confirmPatches(empty)
-      this.updateStatus()
-      this.emit()
-    }
     const next = this.queue.find((c) => c.state === 'pending')
     if (!next) {
+      // A net-zero burst drains the outbox without a receipt.
+      this.resumeInvalidation()
       this.maybeDispose()
       return
     }
+    const batch = this.batches.get(next)
+    if (batch && this.delayed.has(batch)) return
     if (!this.clock.online()) {
       if (next.local) {
         this.localProgress = '网络已断开，联网后继续同步'
@@ -2012,7 +2077,7 @@ export class ImageSession {
       if (this.disposed || !this.queue.includes(next)) return
       if (next.local && !next.ops.length && !next.wireOps) {
         this.advanceDependents(next)
-        if (next.recordUndo && this.pixelSteps.has(next)) this.confirmPixels(next)
+        if (batch) this.undoStack.settleBatch(batch.marker, next.expected)
         this.queue.shift()
         this.replayBase = null
         this.localProgress = ''
@@ -2069,18 +2134,8 @@ export class ImageSession {
       this.clearRetry()
       this.replayBase = null
       this.advanceDependents(next, receipt)
-      const history = this.historyWrites.get(next)
-      if (history) {
-        const after = applyReceiptUnitRevs({}, receipt)
-        if (next.undoOrRedo === 'undo') this.undoStack.recordUndone(history, confirmedRev, after)
-        else this.undoStack.recordRedone(history, confirmedRev, after)
-        if (this.queue.length > 1) this.undoStack.clearRedo()
-      } else if (next.recordUndo && this.pixelSteps.has(next)) {
-        this.confirmPixels(next, receipt)
-      } else if (next.local && next.undoOrRedo === 'undo' && !next.recordUndo) {
-        this.undoStack.recordCompensation(next.expected, applyReceiptUnitRevs({}, receipt))
-      } else if (next.recordUndo && this.patchSteps.has(next)) {
-        this.confirmPatches(next, receipt)
+      if (batch) {
+        this.undoStack.settleBatch(batch.marker, applyReceiptUnitRevs(next.expected, receipt), receipt.revision)
       } else if ((next.local ? next.recordUndo : resolver?.recordUndo) && this.base) {
         const inv = buildInverseOps(next.beforeState, wireOps)
         if (inv) {
@@ -2133,6 +2188,7 @@ export class ImageSession {
       if (next.local) {
         const rejected = !next.receipt && !!next.wireOps && isDocumentVersionConflictError(err)
         if (rejected) {
+          if (batch && await this.skipConflictingHistory(next, batch).catch(() => false)) return
           if (await this.splitConflictingPixels(next).catch(() => false)) return
           if (await this.rebaseIndependentPatch(next).catch(() => false)) return
         }
@@ -2159,10 +2215,7 @@ export class ImageSession {
       } else {
         this.maybeDispose()
       }
-      if (this.pendingSync && !this.queue.length) {
-        this.pendingSync = false
-        this.invalidate()
-      }
+      this.resumeInvalidation()
       settle?.()
     }
   }
@@ -2369,82 +2422,46 @@ export class ImageSession {
     }
   }
 
-  /** Own-only Cmd+Z undo (skips externally advanced units; pixel undo swaps root with zero reupload). */
-  async undo(): Promise<{ applied: boolean; skipped?: boolean; notice?: string }> {
-    if (this.resolvingConflict) return { applied: false }
-    if (this.canUndoLocal()) return this.undoLocal()
-    if (!this.base || this.queue.length > 0) return { applied: false }
-    const decision = this.undoStack.popUndoable(
-      this.base.unit_revs,
-      (unit) => this.unitLastActor.get(unit) ?? '其他写入者或另一标签页',
-    )
-    if (decision.kind === 'empty') {
-      return { applied: false }
-    }
+  undo() {
+    return this.moveHistory('undo')
+  }
+
+  redo() {
+    return this.moveHistory('redo')
+  }
+
+  private async moveHistory(direction: 'undo' | 'redo'): Promise<{ applied: boolean; skipped?: boolean; notice?: string }> {
+    if (!this.base || this.disposed || this.base.trashed_at || !this.historyAvailable()) return { applied: false }
+    const head = this.historyHead()
+    const undo = direction === 'undo'
+    const decision = undo
+      ? this.undoStack.popUndoable(head, (unit) => this.unitLastActor.get(unit) ?? '其他写入者或另一标签页')
+      : this.undoStack.popRedoable(head)
+    if (decision.kind === 'empty') return { applied: false }
     if (decision.kind === 'blocked_all') {
-      this.notice = decision.reason
-      this.emit()
+      this.setNotice(decision.reason)
       return { applied: false, skipped: true, notice: decision.reason }
     }
 
-    const ops = this.resolveRoots(decision.entry.inverseOps)
-    const localResult = localRoots(ops).size > 0
+    const { entry, skippedReason } = decision
+    const ops = this.resolveRoots(undo ? entry.inverseOps : entry.forwardOps)
+    // The browser journals edits locally. Receipt-only callers without a
+    // draft store retain their synchronous conflict/receipt contract.
+    const local = !!this.draftStore || !!this.queue.length || localRoots(ops).size > 0
+    if (skippedReason) this.notice = skippedReason
     const receipt = await this.commitOps({
-      label: `撤销：${decision.entry.label}`,
-      ops,
-      historyEntry: localResult ? decision.entry : undefined,
-      explicitExpected: decision.expected,
-      recordUndo: false,
-      undoOrRedo: 'undo',
+      label: (undo ? '撤销：' : '重做：') + entry.label,
+      ops, recordUndo: false, undoOrRedo: direction, localEdit: local,
+      historyEntry: local ? entry : undefined,
+      explicitExpected: local ? undefined : decision.expected,
     })
-    if (localResult) return { applied: true }
-    if (receipt && this.base) {
-      this.undoStack.recordUndone(decision.entry, Number(receipt.revision), applyReceiptUnitRevs({}, receipt))
-      if (decision.skippedReason) {
-        this.notice = decision.skippedReason
-      }
-      this.emit()
-      return { applied: true, notice: decision.skippedReason }
-    }
-    return { applied: false, skipped: true, notice: this.notice ?? undefined }
-  }
-
-  async redo(): Promise<{ applied: boolean; skipped?: boolean; notice?: string }> {
-    if (this.resolvingConflict) return { applied: false }
-    // Undo can straddle an ACK: a confirmed undo happened later than any
-    // gesture left in localRedo, so replay the confirmed step first.
-    const local = !this.queue.length && this.undoStack.canRedo ? undefined : this.localRedo.pop()
-    if (local) {
-      const ops = mapPixelRoots(local.ops, (id) => this.published.get(id) ?? id)
-      await this.commitOps({ label: local.label, ops, undoOrRedo: 'redo', localEdit: true })
-      return { applied: true }
-    }
-    if (!this.base || this.queue.length > 0) return { applied: false }
-    const decision = this.undoStack.popRedoable(this.base.unit_revs)
-    if (decision.kind !== 'apply') {
-      if (decision.kind === 'blocked_all') {
-        this.notice = decision.reason
-        this.emit()
-      }
-      return { applied: false, skipped: decision.kind === 'blocked_all', notice: decision.kind === 'blocked_all' ? decision.reason : undefined }
-    }
-    const ops = this.resolveRoots(decision.entry.forwardOps)
-    const localResult = localRoots(ops).size > 0
-    const receipt = await this.commitOps({
-      label: `重做：${decision.entry.label}`,
-      ops,
-      historyEntry: localResult ? decision.entry : undefined,
-      explicitExpected: decision.expected,
-      recordUndo: false,
-      undoOrRedo: 'redo',
-    })
-    if (localResult) return { applied: true }
-    if (receipt && this.base) {
-      this.undoStack.recordRedone(decision.entry, Number(receipt.revision), applyReceiptUnitRevs({}, receipt))
-      this.emit()
-      return { applied: true }
-    }
-    return { applied: false, skipped: true, notice: this.notice ?? undefined }
+    if (local) return { applied: true, notice: skippedReason }
+    if (!receipt) return { applied: false, skipped: true, notice: this.notice ?? undefined }
+    const after = applyReceiptUnitRevs({}, receipt)
+    if (undo) this.undoStack.recordUndone(entry, Number(receipt.revision), after)
+    else this.undoStack.recordRedone(entry, Number(receipt.revision), after)
+    this.emit()
+    return { applied: true, notice: skippedReason }
   }
 
   /** Whole-document restore to a historical revision (creates a new head revision). */
@@ -2462,7 +2479,6 @@ export class ImageSession {
     )
     this.undoStack.clear()
     this.undoStack.recordOwnRevision(Number(receipt.revision))
-    this.localRedo = []
     if (this.intermediateRoots.size) void this.checkpoint()
     const fresh = await this.transport.readDocument(this.documentID)
     await this.syncMissingManifests(fresh.image)

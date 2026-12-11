@@ -34,6 +34,15 @@ func Preview(ctx context.Context, scope store.AccountScope, c creativeops.Comman
 		if cur.Document.TrashedAt != nil || in.Revision < 1 || int64(in.Revision) > cur.Revision {
 			return creativeops.Outcome{}, creativeops.ErrValidation
 		}
+		if ctx.Value(legacyReaderKey{}) == true {
+			source, err := creativedocument.ReadAtInTx(ctx, tx, in.DocumentID, TypeKey, int64(in.Revision))
+			if err != nil {
+				return creativeops.Outcome{}, err
+			}
+			if err := (imageType{}).CheckReader(ctx, source.Content.Payload); err != nil {
+				return creativeops.Outcome{}, err
+			}
+		}
 		staged, err := creativestaging.LockImagePreview(ctx, tx, in.UploadID, creativestaging.ImagePreviewTarget{DocumentID: in.DocumentID, RenderedRevision: in.Revision})
 		if err != nil {
 			return creativeops.Outcome{}, err
@@ -109,6 +118,9 @@ func exportInTx(ctx context.Context, tx store.TxAccountScope, in ExportInput, op
 	if err != nil || len(d.Layers) == 0 {
 		return creativeops.Outcome{}, creativeops.ErrValidation
 	}
+	if err := d.checkReader(ctx); err != nil {
+		return creativeops.Outcome{}, err
+	}
 	var edit *creativecanvas.ImageEditTarget
 	if in.Mode == "writeback_source" {
 		if d.Origin == nil || in.Source != d.Origin.NodeID || in.CanvasID != d.Origin.CanvasID {
@@ -164,7 +176,9 @@ func fingerprint(d DocumentState, p creativecanvas.ImageExportParams) string {
 		if !show {
 			continue
 		}
-		l.Source = nil // Only the materialized pixels affect this export.
+		if l.Source != nil && l.Source.Sampling == nil {
+			l.Source = nil // v5 renders the persisted display raster.
+		}
 		l.Name = ""
 		l.Color = ""
 		l.Locked = false

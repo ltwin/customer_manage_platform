@@ -7,7 +7,8 @@ import { localRaster, localRoots, readBlock, TAB_SESSION_LOCK_PREFIX, type Draft
 type Rect = Omit<LocalTile, 'block'>
 type Asset<T> = { manifest: LocalRaster['manifest']; tiles: T[] }
 type Legacy = { version: 1; commands: PixelDraft['commands']; assets: Record<string, Asset<Rect>> }
-type Index = { version: 2; commands: PixelDraft['commands']; assets: Record<string, Asset<Rect & { hash: string }>>
+type Index = { version: 2 | 3 | 4; commands: PixelDraft['commands']; assets: Record<string,
+  Asset<Rect & { hash: string }> & { deferred?: LocalRaster['deferred'] }>
   token: string; bytes: number; preview?: string }
 type Dir = FileSystemDirectoryHandle
 const indexName = 'pending.json'
@@ -28,6 +29,17 @@ async function replace(dir: Dir, name: string, data: string | Uint8Array) {
   }
 }
 
+// Mark a journal containing the new rendering semantics before an older tab
+// can claim it and replay a source as if it were a baked display raster.
+function hasSampledLayer(command: PixelDraft['commands'][number]) {
+  if (command.beforeState?.layers.some((layer) => layer.transform_source?.sampling)) return true
+  return command.ops.some((op) => {
+    if (op.op === 'set_layer_pixels') return !!op.transform_source?.sampling
+    if (op.op === 'add_layers') return op.layers.some((layer) => layer.transform_source?.sampling)
+    return op.op === 'merge_layers' && !!op.layer.transform_source?.sampling
+  })
+}
+
 async function indexOf(dir: Dir) {
   let file: File
   try {
@@ -38,8 +50,8 @@ async function indexOf(dir: Dir) {
   }
   if (!file.size) return null
   const index: Legacy | Index = JSON.parse(await file.text())
-  if (index.version !== 1 && index.version !== 2) throw new Error('不支持的本地草稿版本')
-  const token = index.version === 2 ? index.token : file.lastModified + '-' + file.size
+  if (index.version !== 1 && index.version !== 2 && index.version !== 3 && index.version !== 4) throw new Error('不支持的本地草稿版本')
+  const token = index.version !== 1 ? index.token : file.lastModified + '-' + file.size
   return { index, updated: file.lastModified, token }
 }
 
@@ -96,13 +108,34 @@ async function decode(dir: Dir, index: Legacy | Index): Promise<PixelDraft> {
         blocks.set(hash, entry)
         return { ...rect, block: entry.block }
       })
-      rasters.set(root, { manifest: meta.manifest, tiles })
+      const recipe = meta.deferred
+      if (recipe) {
+        const { output, transform, offset_x, offset_y, sourceRoot } = recipe
+        const bounds = meta.manifest.bounds
+        if (index.version < 3 || tiles.length || !sourceRoot || !output || !transform ||
+          ![offset_x, offset_y, output.x, output.y, output.width, output.height].every(Number.isSafeInteger) ||
+          ![transform.tx, transform.ty, transform.pivotX, transform.pivotY, transform.rotationRad,
+            transform.scaleX, transform.scaleY].every(Number.isFinite) ||
+          transform.scaleX <= 0 || transform.scaleY <= 0 || output.width < 1 || output.height < 1 ||
+          output.width > 20000 || output.height > 20000 || output.width * output.height > 10240 ** 2 ||
+          bounds.width !== output.width || bounds.height !== output.height ||
+          bounds.x !== output.x - offset_x || bounds.y !== output.y - offset_y) {
+          throw new Error('草稿变换参数无效')
+        }
+      }
+      rasters.set(root, { manifest: meta.manifest, tiles, deferred: recipe })
     }
     // Validate every block before resuming a command, with bounded scratch space.
     await runTileTasks([...blocks.values()], 4, async ({ block, size }) => {
       block.file = await dir.getFileHandle(blockName(block.hash))
       if ((await readBlock(block)).length !== size) throw new Error('本地像素不完整')
     })
+  }
+  for (const { deferred } of rasters.values()) {
+    if (deferred?.sourceRoot.startsWith('local-')) {
+      const source = rasters.get(deferred.sourceRoot)
+      if (!source || source.deferred) throw new Error('草稿缺少变换原图')
+    }
   }
   for (const cmd of index.commands) {
     for (const root of localRoots(cmd.ops)) {
@@ -140,13 +173,13 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
       }
     }
     bytes = sizeOf(index)
-    preview = index.version === 2 ? index.preview : undefined
+    preview = index.version !== 1 ? index.preview : undefined
     previewRoot = Object.keys(index.assets)[0]
     return draft
   }
 
   function sizeOf(index: Legacy | Index) {
-    return index.version === 2 ? index.bytes : Object.values(index.assets)
+    return index.version !== 1 ? index.bytes : Object.values(index.assets)
       .reduce((sum, asset) => sum + asset.tiles.reduce((n, t) => n + t.width * t.height * 4, 0), 0)
   }
 
@@ -197,7 +230,7 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
         }
         const { index, updated, token } = saved
         result.push({ tab: id, token, updated, count: index.commands.length, bytes: sizeOf(index),
-          label: index.commands.at(-1)!.label, preview: index.version === 2 ? index.preview : undefined })
+          label: index.commands.at(-1)!.label, preview: index.version !== 1 ? index.preview : undefined })
       }
       return result.sort((a, b) => b.updated - a.updated)
     },
@@ -233,11 +266,11 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
       const assets: Index['assets'] = {}
       const blocks = new Map<string, LocalTile>()
       for (const [root, raster] of rasters) {
-        assets[root] = { manifest: raster.manifest, tiles: raster.tiles.map(({ block, ...rect }) =>
+        assets[root] = { manifest: raster.manifest, deferred: raster.deferred, tiles: raster.tiles.map(({ block, ...rect }) =>
           ({ ...rect, hash: block.hash })) }
         for (const tile of raster.tiles) blocks.set(tile.block.hash, tile)
       }
-      const first = rasters.keys().next().value
+      const first = [...rasters].find(([, raster]) => !raster.deferred)?.[0]
       if (first !== previewRoot || !preview) {
         previewRoot = first
         preview = first ? thumbnail(rasters.get(first)!) : undefined
@@ -254,7 +287,8 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
         known.set(block.hash, file)
       }
       await runTileTasks(fresh, 4, writeBlock)
-      const index: Index = { version: 2, token: crypto.randomUUID(), commands, assets, bytes: size, preview }
+      const version = commands.some(hasSampledLayer) ? 4 : Object.values(assets).some((asset) => asset.deferred) ? 3 : 2
+      const index: Index = { version, token: crypto.randomUUID(), commands, assets, bytes: size, preview }
       await replace(dir, indexName, JSON.stringify(index))
       bytes = size
       // A rapid edit can supersede a raster before the next snapshot. Cache

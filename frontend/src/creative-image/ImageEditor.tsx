@@ -92,7 +92,7 @@ import {
   type TierBudget,
 } from './engine/profile.ts'
 import { WebGL2ReadOnlyPreview } from './engine/webgl2Preview.ts'
-import { openImageDocument } from './session.ts'
+import { bindTransformViewport, openImageDocument } from './session.ts'
 import {
   nextOrderInParent,
   type ImageOperation,
@@ -100,7 +100,7 @@ import {
 } from './state/apply.ts'
 import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps,
-  layerTransform, originalSize, placementRect, placementTransform, planTransform, transformSource, type Placement,
+  layerTransform, originalSize, placementRect, placementTransform, planTransform, sampledSource, samplingPlan, type Placement,
 } from './state/placement.ts'
 import { withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
 import {
@@ -204,7 +204,20 @@ function toCompositorScene(
   const layers: CompositorLayer[] = state.layers.map((l) => {
     const dx = movePreview && movePreview.layerID === l.id ? movePreview.dx : 0
     const dy = movePreview && movePreview.layerID === l.id ? movePreview.dy : 0
+    const recipe = l.transform_source?.sampling && samplingPlan(l.transform_source)
+    const ox = l.offset_x + dx, oy = l.offset_y + dy
+    // The source in a viewport scene is positioned at the layer offset.
+    // Shift its pivot and its destination independently for placed or moved layers.
+    const deferred = recipe && {
+      root: JSON.stringify(recipe),
+      transform: { ...recipe.transform,
+        pivotX: recipe.transform.pivotX + ox - recipe.offset_x,
+        pivotY: recipe.transform.pivotY + oy - recipe.offset_y,
+        tx: recipe.transform.tx + l.pixel_bounds.x - recipe.output.x + recipe.offset_x,
+        ty: recipe.transform.ty + l.pixel_bounds.y - recipe.output.y + recipe.offset_y },
+    }
     return {
+      recipe, deferred,
       id: l.id,
       kind: l.kind,
       parent_id: l.parent_id,
@@ -477,6 +490,8 @@ export type ImageEditorDebugHandle = {
   getSessionSummary(): {
     revision: string | null
     statusKind: string
+    renderedTransforms: number
+    draftDurable: boolean
     notice: string | null
     conflictNotice: string | null
     recoveredOpfsCount: number
@@ -487,6 +502,7 @@ export type ImageEditorDebugHandle = {
   } | null
   setCamera(camera: ViewportCamera): void
   setPreference(mode: PerformanceModePreference): void
+  evictGpuTiles(): void
   simulateDeviceLoss(): void
   reconnectGpu(): Promise<void>
   runExport(options: Omit<ExportPipelineOptions, 'scene'>): Promise<ExportPipelineResult>
@@ -784,10 +800,13 @@ export default function ImageEditor({
   // Initialize GPU device, shared Session-owned Worker pool, Compositor (or WebGL2 preview), and Document session.
   useEffect(() => {
     let cancelled = false
+    let unbindViewport: (() => void) | undefined
     const { session, pool } = openImageDocument(documentID)
     poolRef.current = pool
     sessionRef.current = session
     session.attach()
+    const flush = () => session.flushPending()
+    window.addEventListener('pagehide', flush)
     setSessionSnap(session.snapshot())
     const unsubSession = session.subscribe(() => {
       if (!cancelled) setSessionSnap(session.snapshot())
@@ -865,6 +884,7 @@ export default function ImageEditor({
             },
           })
           compositorRef.current = compositor
+          unbindViewport = bindTransformViewport(pool, compositor)
           const existingSnap = session.snapshot()
           if (existingSnap.projected) {
             compositor.setScene(
@@ -892,12 +912,14 @@ export default function ImageEditor({
 
     return () => {
       cancelled = true
+      window.removeEventListener('pagehide', flush)
       unsubSession()
       unsubGpu()
       // Pool lifetime is owned by session.onDispose so StrictMode unmount+remount
       // never terminates workers while OPFS flushes or commands are still in flight.
       sessionRef.current = null
       session.detach()
+      unbindViewport?.()
       compositorRef.current?.dispose()
       compositorRef.current = null
       webgl2Ref.current?.dispose()
@@ -1061,6 +1083,16 @@ export default function ImageEditor({
         movePreview,
       )
       const selected = activeState.layers.find((l) => l.id === selectedID)
+      for (const layer of scene.layers) {
+        const root = layer.manifest_root_id
+        const recipe = root && sessionRef.current?.deferredTransform(root)
+        if (!root || !recipe) continue
+        const { pivotX, pivotY } = recipe.transform
+        layer.manifest_root_id = recipe.sourceRoot
+        layer.deferred = { root, transform: { ...recipe.transform,
+          pivotX: pivotX + layer.offset_x - recipe.offset_x,
+          pivotY: pivotY + layer.offset_y - recipe.offset_y } }
+      }
       let preview = null
       if (!placement && tool === 'transform' && selected?.manifest_root_id && transformDraft) {
         const start = layerTransform(selected)
@@ -1507,15 +1539,8 @@ export default function ImageEditor({
       currentState()
       const original = await session.stagePixels(bounds, tiles, 512, { blob: draft.blob, revision: draft.revision })
       staged.push(original)
-      let root = original
-      if (!plan.identity) {
-        const result = await compositor.transformPlacement(bounds, tiles, plan.transform, plan.output)
-        currentState()
-        root = await session.stagePixels({ ...result.bounds, x: 0, y: 0 }, result.tiles, result.tileEdge)
-        staged.push(root)
-      }
-      const ops = placementOps(currentState(), draft, plan.output, root,
-        plan.identity ? undefined : transformSource(original, bounds, transform))
+      const ops = placementOps(currentState(), draft, plan.output, original,
+        plan.identity ? undefined : sampledSource(original, bounds, transform, 0, 0))
       await session.commitOps({ label: `置入图片（${draft.title}）`, ops })
       if (sessionRef.current !== session) return
       setPlacement(null)
@@ -1710,6 +1735,7 @@ export default function ImageEditor({
       let offsetY = 0
       let bounds = { x: 0, y: 0, width: 0, height: 0 }
       if (mergedRect && mergedRect.width > 0 && mergedRect.height > 0) {
+        const manifests = await session.pixelsForRead(picked, (id, tile) => compositor.adoptImportedTile(id, tile))
         const subScene = toCompositorScene(
           {
             ...activeState,
@@ -1722,7 +1748,7 @@ export default function ImageEditor({
               offset_y: l.offset_y - mergedRect!.y,
             })),
           },
-          activeManifests,
+          manifests,
           session.snapshot().revisionEpoch,
           null,
         )
@@ -1775,7 +1801,7 @@ export default function ImageEditor({
     } finally {
       setBusyAction(null)
     }
-  }, [activeState, activeManifests, isReadOnly, selectedIDs])
+  }, [activeState, isReadOnly, selectedIDs])
 
   // Enter / commit / cancel Free Transform.
   const enterTransform = useCallback(() => {
@@ -1809,15 +1835,8 @@ export default function ImageEditor({
       return
     }
 
-    const staged: string[] = []
-    setBusyAction('正在从原始像素生成变换结果…')
     try {
       const id = activeLayer.id
-      const commandID = crypto.randomUUID()
-      const clientCreatedAt = new Date().toISOString()
-      const baseAtStart = session.snapshot().base
-      const pixelUnitKey = `layer:${id}:pixels`
-      const frozenRevision = baseAtStart?.unit_revs[pixelUnitKey]
       const plan = planTransform(transformWorld(activeLayer), transformDraft)
       checkImageSize(plan.output)
       const ops: ImageOperation[] = []
@@ -1840,31 +1859,19 @@ export default function ImageEditor({
           ops.push({ op: 'set_layer_pixels', id, manifest_root_id: original, pixel_bounds: bounds })
         }
       } else {
-        const result = await compositor.commitFreeTransform(activeLayer, manifest, plan.transform, plan.output)
-        if (sessionRef.current !== session) return
-        const root = await session.stagePixels(result.bounds, result.tiles, result.tileEdge)
-        staged.push(root)
-        ops.push({ op: 'set_layer_pixels', id, manifest_root_id: root, pixel_bounds: result.bounds,
-          transform_source: transformSource(original, manifest.bounds, transformDraft) })
+        const { offset_x, offset_y } = activeLayer
+        const bounds = { ...plan.output, x: plan.output.x - offset_x, y: plan.output.y - offset_y }
+        ops.push({ op: 'set_layer_pixels', id, manifest_root_id: original, pixel_bounds: bounds,
+          transform_source: sampledSource(original, manifest.bounds, transformDraft, offset_x, offset_y) })
       }
       if (ops.length) {
-        const current = session.snapshot().base
-        const needsFrozen = frozenRevision && current?.unit_revs[pixelUnitKey] !== frozenRevision &&
-          !session.ownRevisions.has(Number(current?.unit_revs[pixelUnitKey]))
-        if (needsFrozen && (ops.length !== 1 || ops[0]?.op !== 'set_layer_pixels')) throw new Error('图层已变化，请取消后重新变换')
-        await session.commitOps({
-          label: '自由变换', ops, operationID: commandID, clientCreatedAt, localEdit: true,
-          explicitExpected: needsFrozen ? { [pixelUnitKey]: frozenRevision } : undefined,
-        })
+        await session.commitOps({ label: '自由变换', ops, localEdit: true })
       }
       compositor.setTransformPreview(null)
       setTransformDraft(null)
       setTool('move')
     } catch (err) {
-      session.discardStagedRoots(staged)
       setActionError(err instanceof Error ? err.message : '自由变换提交失败')
-    } finally {
-      setBusyAction(null)
     }
   }, [activeLayer, activeManifests, transformDraft, isReadOnly, placement, savePlacement])
 
@@ -1955,6 +1962,7 @@ export default function ImageEditor({
             clipped.height === worldRect.height
           if (unchangedBounds) continue
 
+          const manifests = await session.pixelsForRead([l], (id, tile) => compositor.adoptImportedTile(id, tile))
           const singleScene = toCompositorScene(
             {
               ...activeState,
@@ -1972,7 +1980,7 @@ export default function ImageEditor({
                 },
               ],
             },
-            activeManifests,
+            manifests,
             session.snapshot().revisionEpoch,
             null,
           )
@@ -1988,7 +1996,7 @@ export default function ImageEditor({
             )
             rgba.set(band, y * clipped.width * 4)
           }
-          const sourceManifest = activeManifests.get(l.manifest_root_id)
+          const sourceManifest = manifests.get(l.manifest_root_id)
           const layerEdge: 256 | 512 = sourceManifest?.tile_edge === 256 ? 256 : 512
           const tiles = sliceRgbaIntoTiles(rgba, clipped.width, clipped.height, layerEdge)
           if (tiles.length === 0) {
@@ -2032,7 +2040,7 @@ export default function ImageEditor({
     } finally {
       setBusyAction(null)
     }
-  }, [activeState, activeManifests, cropDraft, deleteCroppedPixels, isReadOnly])
+  }, [activeState, cropDraft, deleteCroppedPixels, isReadOnly])
 
   const cancelCrop = useCallback(() => {
     setCropDraft(null)
@@ -3072,8 +3080,10 @@ export default function ImageEditor({
         const snap = sessionRef.current?.snapshot()
         if (!snap) return null
         return {
+          renderedTransforms: sessionRef.current!.renderedTransformCount,
           revision: snap.base?.revision ?? null,
           statusKind: snap.status.kind,
+          draftDurable: !!snap.localSave?.durable,
           notice: snap.notice,
           conflictNotice: snap.conflictNotice,
           recoveredOpfsCount: snap.recoveredOpfsOps.length,
@@ -3089,6 +3099,7 @@ export default function ImageEditor({
         writePerformanceMode(window.localStorage, mode)
         gpuRef.current?.setPreference(mode)
       },
+      evictGpuTiles: () => compositorRef.current?.evictGpuTiles(),
       simulateDeviceLoss: () => {
         gpuRef.current?.simulateDeviceLossForTest()
       },
@@ -3104,7 +3115,8 @@ export default function ImageEditor({
         const scene = activeState
           ? toCompositorScene(
               activeState,
-              activeManifests,
+              previewState ? activeManifests : await sessionRef.current!.pixelsForRead(activeState.layers,
+                (id, tile) => compositor.adoptImportedTile(id, tile)),
               sessionRef.current?.snapshot().revisionEpoch ?? 1,
               null,
             )
@@ -4017,6 +4029,38 @@ export default function ImageEditor({
           const d = Math.abs(flatA[i]! - flatB[i]!)
           if (d > maxAbsDiff) maxAbsDiff = d
         }
+        // A sampled layer must enter the existing mask/group/blend pipeline
+        // with the same pixels as a baked layer, at native and reduced sizes.
+        const bakedSlots = res.tiles.map((tile) => {
+          const tile_id = 'xform_baked_' + tile.tx + '_' + tile.ty
+          compositor.putLocalTilePixels(tile_id, tile.pixels, tile.width, tile.height, 'rgba8')
+          return { tx: tile.tx, ty: tile.ty, tile_id }
+        })
+        const mask = new Uint8Array(512 * 512)
+        for (let i = 0; i < mask.length; i++) mask[i] = (i % 512) >> 1
+        compositor.putLocalTilePixels('xform_mask', mask, 512, 512, 'r8')
+        const manifests = new Map<string, CompositorManifest>([
+          ['src', manifest], ['baked', { ...manifest, bounds: res.bounds, tiles: bakedSlots }],
+          ['mask', { ...manifest, pixel_format: 'r8', bounds: { x: 0, y: 0, width: 512, height: 512 },
+            tiles: [{ tx: 0, ty: 0, tile_id: 'xform_mask' }] }],
+        ])
+        const base = { ...layer, id: 'base', order: 0, manifest_root_id: 'src' }
+        const group: CompositorLayer = { ...layer, kind: 'group', id: 'group', opacity: 0.8, manifest_root_id: undefined }
+        const top: CompositorLayer = { ...layer, id: 'top', parent_id: group.id, offset_x: -13, offset_y: 17,
+          pixel_bounds: res.bounds, manifest_root_id: 'baked', opacity: 0.75, blend_mode: 'soft_light',
+          mask: { manifest_root_id: 'mask', default_fill: 'white', enabled: true, feather: 0, density: 0.6 } }
+        const scene: CompositorScene = { revisionEpoch: 1, canvasWidth: W, canvasHeight: H,
+          layers: [base, group, top], manifests }
+        const sampled = { ...scene, layers: [base, group, { ...top, manifest_root_id: 'src',
+          recipe: { sourceRoot: 'src', offset_x: 0, offset_y: 0, output: res.bounds, transform } }] }
+        for (const size of [W, W / 2]) {
+          for (let y = 0; y < size; y += 64) {
+            const rows = Math.min(size - y, 64)
+            const a = await compositor.readbackCompositedBand(scene, y, rows, size, size)
+            const b = await compositor.readbackCompositedBand(sampled, y, rows, size, size)
+            for (let i = 0; i < a.length; i++) maxAbsDiff = Math.max(maxAbsDiff, Math.abs(a[i]! - b[i]!))
+          }
+        }
         return { maxAbsDiff }
       },
       verifyCrossMipInvalidation: async () => {
@@ -4186,7 +4230,7 @@ export default function ImageEditor({
         delete window.__imageEditorDebug
       }
     }
-  }, [account, documentID, layout, gpuMode, deviceLostInfo, perfPreference, activeState, activeManifests, activeCanvas.width, activeCanvas.height])
+  }, [account, documentID, layout, gpuMode, deviceLostInfo, perfPreference, activeState, previewState, activeManifests, activeCanvas.width, activeCanvas.height])
 
   // Overlay geometry for canvas hairline, Free Transform box, and Crop box.
   const canvasTopLeft = docToScreen(0, 0)
@@ -4214,10 +4258,8 @@ export default function ImageEditor({
   const saveStatus = sessionSnap?.status ?? { kind: 'loading' as const }
   const docTitle = documentNode?.metadata.title || sessionSnap?.base?.title || '未命名图像文档'
   const localStatus = localSave
-    ? localSave.conflict ? '版本冲突' : localSave.error ? '同步失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
-      : !localSave.durable ? '正在写入本机…'
-        : localSave.offline ? '已存本机 · 等待联网'
-          : localSave.retryIn ? '已存本机 · 等待重试' : '已存本机 · 同步中'
+    ? localSave.conflict ? '版本冲突' : localSave.error ? '保存失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
+      : localSave.offline ? '离线编辑' : '保存中…'
     : null
   const placementStatus = placement || importingSource
     ? busyAction || sessionSnap?.firstImportState === 'importing'
@@ -4343,15 +4385,15 @@ export default function ImageEditor({
                     : ''
             }`}
             role="status"
-            title={localSave?.progress}
+            title={localSave?.progress || (localSave?.durable ? '已存本机' : undefined)}
           >
             {placementStatus ?? localStatus ?? (saveStatus.kind === 'loading'
               ? '加载中…'
               : saveStatus.kind === 'unavailable' ? '未能打开'
               : saveStatus.kind === 'saving'
-                ? `保存中（${saveStatus.pending}）`
+                ? '保存中…'
                 : saveStatus.kind === 'error'
-                  ? '同步异常'
+                  ? '保存失败'
                   : saveStatus.kind === 'trashed'
                     ? '回收站只读'
                     : '已保存')}

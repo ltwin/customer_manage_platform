@@ -35,19 +35,71 @@ type LayerMask struct {
 	Default string  `json:"default_fill"`
 }
 
-// TransformSource is the immutable input for subsequent transforms. The
-// layer's primary root remains the exact raster used by display and export.
+// Sampling freezes the coordinate system used by the RGBA8 resampler.
+// Moving a committed layer changes its displayed location only.
+type Sampling struct {
+	OriginX int `json:"origin_x"`
+	OriginY int `json:"origin_y"`
+	Left    int `json:"left"`
+	Top     int `json:"top"`
+}
+
+func (g *Sampling) UnmarshalJSON(raw []byte) error {
+	var value struct {
+		OriginX *int `json:"origin_x"`
+		OriginY *int `json:"origin_y"`
+		Left    *int `json:"left"`
+		Top     *int `json:"top"`
+	}
+	if err := creativeops.Decode(raw, &value); err != nil {
+		return err
+	}
+	if value.OriginX == nil || value.OriginY == nil || value.Left == nil || value.Top == nil {
+		return creativeops.ErrValidation
+	}
+	*g = Sampling{*value.OriginX, *value.OriginY, *value.Left, *value.Top}
+	return nil
+}
+
+func (g *Sampling) valid() bool {
+	for _, n := range []int{g.OriginX, g.OriginY, g.Left, g.Top} {
+		if n < -300000 || n > 300000 {
+			return false
+		}
+	}
+	return true
+}
+
+// Older layers reference a baked display raster. With Sampling the source
+// is the only raster and Bounds on the layer describes the displayed result.
 type TransformSource struct {
-	Root     string  `json:"manifest_root_id"`
-	Bounds   Bounds  `json:"pixel_bounds"`
-	ScaleX   float64 `json:"scale_x"`
-	ScaleY   float64 `json:"scale_y"`
-	Rotation float64 `json:"rotation_rad"`
+	Sampling *Sampling `json:"sampling,omitempty"`
+	Root     string    `json:"manifest_root_id"`
+	Bounds   Bounds    `json:"pixel_bounds"`
+	ScaleX   float64   `json:"scale_x"`
+	ScaleY   float64   `json:"scale_y"`
+	Rotation float64   `json:"rotation_rad"`
 }
 
 func (s *TransformSource) valid() bool {
 	return rootID.MatchString(s.Root) && validateBounds(s.Bounds) &&
 		between(s.ScaleX, 1.0/20000, 20) && between(s.ScaleY, 1.0/20000, 20) && between(s.Rotation, -2*math.Pi, 2*math.Pi)
+}
+
+func (s *TransformSource) matchesDisplay(root string, bounds Bounds) bool {
+	if root != s.Root || !s.Sampling.valid() {
+		return false
+	}
+	w := math.Max(1, math.Round(float64(s.Bounds.Width)*s.ScaleX))
+	h := math.Max(1, math.Round(float64(s.Bounds.Height)*s.ScaleY))
+	cx, cy := float64(s.Sampling.Left)+w/2, float64(s.Sampling.Top)+h/2
+	sin, cos := math.Sincos(s.Rotation)
+	dx, dy := (math.Abs(cos)*w+math.Abs(sin)*h)/2, (math.Abs(sin)*w+math.Abs(cos)*h)/2
+	span := func(center, half float64) int { return int(math.Ceil(center+half-1e-9) - math.Floor(center-half+1e-9)) }
+	if bounds.Width != span(cx, dx) || bounds.Height != span(cy, dy) {
+		return false
+	}
+	return true
 }
 
 type Layer struct {
@@ -103,6 +155,10 @@ func (l Layer) valid() bool {
 	if l.Source != nil && (l.Root == "" || !l.Source.valid()) {
 		return false
 	}
+	if s := l.Source; s != nil && s.Sampling != nil && !s.matchesDisplay(l.Root, l.Bounds) {
+		return false
+	}
+
 	m := l.Mask
 	return m == nil || (m.Root == "" || rootID.MatchString(m.Root)) && between(m.Density, 0, 1) && between(m.Feather, 0, 250) && (m.Default == "white" || m.Default == "black")
 }

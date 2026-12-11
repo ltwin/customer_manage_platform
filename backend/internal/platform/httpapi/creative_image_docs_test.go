@@ -169,6 +169,31 @@ func TestImageDocumentHTTP(t *testing.T) {
 	}
 	testImageCropCommands(t, root, command, read)
 	testTransformSourceHTTP(t, doc.ID, root, post, read)
+	testSampledClientHTTP(t, router, doc.ID, root, token, read().Layers[0].ID, post)
+}
+
+func testSampledClientHTTP(t *testing.T, router http.Handler, docID, root, token, sampledID string, post func(string, map[string]any, bool, int) map[string]any) {
+	t.Helper()
+	type dict = map[string]any
+	op := dict{"op": "set_layer_pixels", "id": sampledID, "manifest_root_id": root, "pixel_bounds": dict{"width": 4, "height": 2},
+		"transform_source": dict{"manifest_root_id": root, "pixel_bounds": dict{"width": 2, "height": 1}, "scale_x": 2, "scale_y": 2, "rotation_rad": 0,
+			"sampling": dict{"origin_x": 0, "origin_y": 0, "left": 0, "top": 0}}}
+	docPath := "documents/" + docID
+	head := func(path string, want int) {
+		t.Helper()
+		res := shootPlanningRequest(t, router, "GET", "/api/v1/creative/"+docPath+path, token, "", "")
+		if res.Code != want {
+			t.Fatalf("get %s: %d %s", path, res.Code, res.Body)
+		}
+	}
+	payload := dict{"expected": dict{"layer:" + sampledID + ":pixels": "7"}, "operations": []dict{op}}
+	post(docPath+"/commands", payload, true, 426)
+	post(docPath+"/commands?image_render=affine-v1", payload, true, 200)
+	head("", 426)
+	head("?image_render=affine-v1", 200)
+	head("/revisions/8?units=layer:"+sampledID+":pixels", 426)
+	head("/revisions/7", 200)
+	post(docPath+"/commands", dict{"expected_revision": "8", "operations": []dict{{"op": "restore", "revision": "7"}}}, true, 426)
 }
 
 func testTransformSourceHTTP(t *testing.T, docID, root string, post func(string, map[string]any, bool, int) map[string]any, read func() creativeimagedoc.DocumentState) {

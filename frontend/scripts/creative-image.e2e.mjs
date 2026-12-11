@@ -640,6 +640,7 @@ async function runSuite() {
   const commandBodies = []
   const sourcePosts = []
   const sourceMode = process.env.I1_SOURCE_MODE ?? 'original'
+  const transformPartHashes = []
   let tileBytes = 0, tileUploads = 0
   const canvasDoc = {
     id: 'qa',
@@ -832,7 +833,9 @@ async function runSuite() {
         (path.includes('/documents/' + fixtureDoc) && !path.endsWith('/image-preview')))) {
       const source = path.endsWith('/image-import')
       if (path.endsWith('/media-parts')) {
-        tileBytes += req.postDataBuffer().length
+        const bytes = req.postDataBuffer()
+        tileBytes += bytes.length
+        if (process.env.I1_COMPACT_PIXELS === '1') transformPartHashes.push(createHash('sha256').update(bytes).digest('hex'))
         tileUploads++
       }
       if (source && sourceMode === 'mismatch') url.searchParams.set('pixel_digest', '0'.repeat(64))
@@ -1198,7 +1201,7 @@ async function runSuite() {
   page.setDefaultTimeout(30_000)
   page.on('pageerror', (err) => pageErrors.push(err.message))
   page.on('console', (msg) => {
-    if (reliability && msg.location().url.endsWith('/commands') && /409|ERR_CONNECTION_RESET/.test(msg.text())) return
+    if (reliability && msg.location().url.split('?')[0].endsWith('/commands') && /409|ERR_CONNECTION_RESET/.test(msg.text())) return
     if (importStress && msg.location().url === `${tileBaseURL}/upload-part/${failPutID}` && msg.text().includes('503')) return
     if (msg.type() === 'error') consoleErrors.push(msg.text())
   })
@@ -1336,7 +1339,7 @@ async function runSuite() {
       const waitLayers = (n) => page.waitForFunction((count) =>
         document.querySelectorAll('.cc-image-layer-row').length === count &&
         !document.querySelector('.cc-image-optionsbar[inert]'), n)
-      const checkpoint = () => editor.getByText('已存本机 · 同步中', { exact: true }).waitFor()
+      const checkpoint = () => page.waitForFunction(() => window.__imageEditorDebug?.getSessionSummary()?.draftDurable)
       let renderSeq = 0
       const render = async () => {
         await page.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
@@ -1345,6 +1348,12 @@ async function runSuite() {
         const image = await viewport.locator('canvas').first().screenshot()
         return createHash('sha256').update(image).digest('hex')
       }
+      const exportHash = () => page.evaluate(async () => {
+        const result = await window.__imageEditorDebug.runExport({ format: 'png', quality: 1,
+          outputWidth: 768, outputHeight: 576 })
+        return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', result.bytes)),
+          (n) => n.toString(16).padStart(2, '0')).join('')
+      })
       const reopen = async () => {
         await page.reload({ waitUntil: 'domcontentloaded' })
         await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
@@ -1371,17 +1380,41 @@ async function runSuite() {
           images.set(scale, await render())
         }
         assert.equal(new Set(images.values()).size, 3)
+        assert.equal(await page.evaluate(() => window.__imageEditorDebug.getSessionSummary().renderedTransforms), 0)
         assert.equal(strictCommandValidations, 0)
         await buttons('性能与快捷键设置').click()
         await buttons('释放可重新读取的像素缓存').click()
         await buttons('完成').click()
         const usage = () => page.evaluate(() => window.__imageEditorDebug.getSessionSummary().pixelUsage)
         assert.equal((await usage()).resident, 0)
+        if (process.env.I1_DEFERRED_RESTORE === '1') {
+          await reopen()
+          await waitLayers(1)
+          await checkpoint()
+          await buttons('关闭提示').click()
+          assert.equal(await render(), images.get(25), 'recipe-only journal restores the final viewport')
+          assert.ok(await buttons('撤销本人操作').isDisabled())
+          assert.equal(await page.evaluate(() => window.__imageEditorDebug.getSessionSummary().renderedTransforms), 0)
+          await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
+          await editor.waitFor({ state: 'detached' })
+          paused = false
+          hold.resolve()
+          const deadline = Date.now() + 20000
+          while (docRevision < 3 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25))
+          assert.equal(docRevision, 3, 'detached editor must finish the pending render and save')
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await saved(3)
+          assert.equal(await render(), images.get(25), 'restored recipe publishes identical pixels')
+          assert.deepEqual(pageErrors, [])
+          assert.deepEqual(consoleErrors, [])
+          console.log('PASS reload before first render, exact viewport and detached publication')
+          return
+        }
         paused = false
         hold.resolve()
         await saved(3)
         assert.equal(strictCommandValidations, 2)
-        assert.equal(manifestSeq - 1, 2, 'upload only original and final transform')
+        assert.equal(manifestSeq - 1, 1, 'parameterized layers only store the original raster')
         const initialTiles = tileSeq - 1
         const source = docState.layers[0].transform_source.manifest_root_id
         const check = async (scale) => {
@@ -1391,27 +1424,90 @@ async function runSuite() {
           assert.equal(await render(), images.get(scale), 'pixel parity at ' + scale + '%')
         }
         await check(25)
+        const finalExport = await exportHash()
+        assert.equal(finalExport, '7b3aa6ae1adaa6faba58b1025d1a6e0d314c39d9c3edcef09e9beb46a9041b22',
+          'rotated parameter layer exports exactly the PNG from the baked-render fixture')
+        // All four gestures must be possible before the first debounce fires.
+        for (const action of ['撤销本人操作', '撤销本人操作', '重做', '重做']) {
+          await buttons(action).click()
+        }
+        assert.equal(strictCommandValidations, 2)
+        assert.equal((await editor.locator('.cc-image-save-pill').innerText()).trim(), '已保存')
+        assert.equal(tileSeq - 1, initialTiles)
+        await check(25)
         for (const [rev, scale] of [[4, 50], [5, 75]]) {
           await buttons('撤销本人操作').click()
           await saved(rev)
           await check(scale)
         }
-        assert.equal(manifestSeq - 1, 4)
+        assert.equal(manifestSeq - 1, 1)
         const afterUndo = tileSeq - 1
         for (const [rev, scale] of [[6, 50], [7, 25]]) {
           await buttons('重做').click()
           await saved(rev)
           await check(scale)
         }
-        assert.equal(manifestSeq - 1, 4)
+        assert.equal(manifestSeq - 1, 1)
         assert.equal(tileSeq - 1, afterUndo)
         await reopen()
         await saved(7)
         await check(25)
+        assert.equal(await exportHash(), finalExport, 'PNG export survives reopening')
+        if (process.env.I1_OFFLINE_SOURCE === '1') {
+          // Start with a new editor session, confirmed server IDs, and no GPU
+          // residency. Exercise both a complete and an incomplete offline cache.
+          const names = manifestStore.get(source).tiles.map((tile) => tile.tile_id + '.lti1')
+          await page.waitForFunction(async (names) => {
+            try {
+              const root = await navigator.storage.getDirectory()
+              const clean = await (await root.getDirectoryHandle('creative-image')).getDirectoryHandle('clean')
+              for await (const account of clean.values()) {
+                if (account.kind !== 'directory') continue
+                for (const name of names) if (!(await (await account.getFileHandle(name)).getFile()).size) return false
+                return true
+              }
+            } catch { return false }
+          }, names)
+          let sourceRequests = 0
+          const countRequest = (req) => { if (/image-tiles\/read-tickets|\/tiles\//.test(req.url())) sourceRequests++ }
+          page.on('request', countRequest)
+          await page.evaluate(() => {
+            Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+            window.dispatchEvent(new Event('offline'))
+            window.__imageEditorDebug.evictGpuTiles()
+          })
+          assert.equal(await exportHash(), finalExport, 'offline source renders from cached tiles')
+          await page.evaluate(async (name) => {
+            const root = await navigator.storage.getDirectory()
+            const clean = await (await root.getDirectoryHandle('creative-image')).getDirectoryHandle('clean')
+            for await (const account of clean.values()) if (account.kind === 'directory') await account.removeEntry(name)
+            window.__imageEditorDebug.evictGpuTiles()
+          }, names[0])
+          await assert.rejects(exportHash(), /原图分块尚未缓存/)
+          assert.equal(sourceRequests, 0)
+          page.off('request', countRequest)
+          await page.evaluate(() => { delete navigator.onLine; window.dispatchEvent(new Event('online')) })
+          assert.equal(await exportHash(), finalExport, 'reconnect repairs missing source and retries exact export')
+        }
         assert.ok(await buttons('撤销本人操作').isDisabled())
+        const beforeOnline = strictCommandValidations
+        for (const scale of [70, 65, 60]) {
+          await buttons('自由变换').click()
+          await bar.getByLabel('缩放百分比').fill(String(scale))
+          await bar.getByText('确认变换').click()
+          await bar.getByLabel('偏移 X').waitFor()
+        }
+        assert.equal(strictCommandValidations, beforeOnline)
+        assert.equal(await page.evaluate(() => window.__imageEditorDebug.getSessionSummary().renderedTransforms), 0)
+        await saved(8)
+        assert.equal(strictCommandValidations, beforeOnline + 1)
+        assert.equal(docState.layers[0].transform_source.scale_x, 0.60)
+        assert.equal(tileSeq - 1, initialTiles, 'online transformations must not publish new pixel blocks')
+        assert.equal(manifestSeq - 1, 1)
+        assert.equal(await page.evaluate(() => window.__imageEditorDebug.getSessionSummary().renderedTransforms), 0)
         assert.deepEqual(pageErrors, [])
         assert.deepEqual(consoleErrors, [])
-        console.log('PASS compact pixels, cold undo, redo, reopen', { initialTiles, afterUndo, images })
+        console.log('PASS compact pixels, cold undo, redo, reopen', { initialTiles, afterUndo, images, finalExport })
         return
       }
       if (process.env.I1_COMPACT_MOVES === '1') {
@@ -1430,20 +1526,29 @@ async function runSuite() {
         assert.equal((await editor.locator('.cc-image-save-pill').innerText()).trim(), '已保存')
         assert.equal(strictCommandValidations, 2)
         assert.equal(docState.layers[0].offset_x, 100)
-        for (const rev of [4, 5]) {
+        for (const x of [99, 98]) {
           await buttons('撤销本人操作').click()
-          await saved(rev)
-          assert.equal(docState.layers[0].offset_x, 103 - rev)
+          assert.equal(await offset.inputValue(), String(x))
         }
+        assert.equal(strictCommandValidations, 2)
+        await saved(4)
+        assert.equal(docState.layers[0].offset_x, 98)
+        for (const x of [101, 102, 103, 104]) await offset.fill(String(x))
+        await checkpoint()
+        assert.equal((await editor.locator('.cc-image-save-pill').innerText()).trim(), '保存中…')
+        assert.equal(strictCommandValidations, 3)
+        await saved(5)
+        assert.equal(docState.layers[0].offset_x, 104)
+        assert.equal(strictCommandValidations, 4)
         await reopen()
         await saved(5)
         await waitLayers(1)
-        assert.equal(await offset.inputValue(), '98')
+        assert.equal(await offset.inputValue(), '104')
         assert.ok(await buttons('撤销本人操作').isDisabled())
         assert.ok(await buttons('重做').isDisabled())
         assert.deepEqual(pageErrors, [])
         assert.deepEqual(consoleErrors, [])
-        console.log('PASS 100 moves, 2 writes, undo twice, reopen at X=98 with empty history')
+        console.log('PASS 100 moves, two immediate undos, four online edits, reopen at X=104 with empty history')
         return
       }
       await buttons('性能与快捷键设置').click()
@@ -1527,7 +1632,7 @@ async function runSuite() {
         assert.equal(await dialogFor(a).locator('img').evaluate((img) => img.naturalWidth > 0), true)
         await shot(a, 'recover-tab.png')
         await Promise.all([a, b].map((tab) => dialogFor(tab).getByText('恢复草稿', { exact: true }).click()))
-        await Promise.race([a, b].map((tab) => tab.getByText('已存本机 · 同步中', { exact: true }).waitFor()))
+        await Promise.race([a, b].map((tab) => tab.waitForFunction(() => window.__imageEditorDebug?.getSessionSummary()?.draftDurable)))
         const winner = await dialogFor(a).count() ? b : a
         const loser = winner === a ? b : a
         await dialogFor(loser).getByText('草稿已由其他标签页接管').waitFor()
@@ -1593,27 +1698,55 @@ async function runSuite() {
         const bar = editor.locator('.cc-image-optionsbar')
         const buttons = (name) => editor.getByRole('button', { name, exact: true })
         const current = async () => {
-          const result = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
+          const result = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc + '?image_render=affine-v1', {
             headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
           })
           assert.equal(result.status(), 200)
           return (await result.json()).image.layers[0]
         }
+        const confirmTimes = []
         for (const [scale, angle] of [[13, -12], [8, 23], [4, 17]]) {
           await buttons('自由变换').click()
           await bar.getByLabel('缩放百分比').fill(String(scale))
           await bar.getByLabel('旋转角度').fill(String(angle))
-          await bar.getByText('确认变换').click()
-          await bar.getByLabel('偏移 X').waitFor()
+          const confirmMs = await bar.getByText('确认变换').evaluate((button) => new Promise((resolve, reject) => {
+            const options = button.closest('.cc-image-optionsbar')
+            const started = performance.now()
+            const observer = new MutationObserver(() => {
+              if (!options.querySelector('[aria-label="偏移 X"]')) return
+              observer.disconnect()
+              clearTimeout(timeout)
+              resolve(performance.now() - started)
+            })
+            const timeout = setTimeout(() => {
+              observer.disconnect()
+              reject(new Error('confirmation did not return to move controls'))
+            }, 15000)
+            observer.observe(options, { childList: true, subtree: true })
+            button.click()
+          }))
+          confirmTimes.push(Math.round(confirmMs))
         }
+        console.log('Confirm to move controls (ms)', confirmTimes)
         assert.equal(commandBodies.length, 0, 'all transforms must precede the original ACK')
         await saved(3)
         assert.equal(commandBodies.length, 3)
         assert.equal(commandBodies[0], commandBodies[1])
         const final = await current()
         assert.equal(final.transform_source.scale_x, 0.04)
-        assert.equal(tileUploads, 1, 'only the 4% display tile must be published')
+        assert.equal(tileUploads, 0, 'no display tile should be published')
+        assert.equal(final.manifest_root_id, final.transform_source.manifest_root_id)
+        assert.ok(final.transform_source.sampling)
+        const rendered = () => page.evaluate(() => window.__imageEditorDebug.getSessionSummary().renderedTransforms)
+        assert.equal(await rendered(), 0, 'parameter saves do not render a full pixel result')
         const first = { tileUploads, tileBytes }
+        for (const action of ['撤销本人操作', '撤销本人操作', '重做', '重做']) {
+          await buttons(action).click()
+        }
+        assert.equal((await editor.locator('.cc-image-save-pill').innerText()).trim(), '已保存')
+        assert.equal(commandBodies.length, 3)
+        assert.equal(tileUploads, 0)
+        assert.equal(await rendered(), 0, 'rapid undo and redo back to baseline require no full render')
         const roots = new Map([[0.04, final.manifest_root_id]])
         for (const [rev, scale] of [[4, 0.08], [5, 0.13]]) {
           await buttons('撤销本人操作').click()
@@ -1632,9 +1765,38 @@ async function runSuite() {
         assert.equal(tileUploads, uploads)
         assert.equal(sourcePosts.length, 1)
         assert.deepEqual(await current(), final)
+        const digest = () => page.evaluate(async () => {
+          const result = await window.__imageEditorDebug.runExport({format: 'png', quality: 1, outputWidth: 1920, outputHeight: 863})
+          return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', result.bytes))).join(',')
+        })
+        const exported = await digest()
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await saved(7)
+        assert.equal(await digest(), exported, 'fresh editor reconstructs the same export from cloud parameters')
+        assert.ok(await buttons('撤销本人操作').isDisabled())
+        assert.equal(await rendered(), 0, 'undo and redo only publish parameters')
+        const onlineTimes = []
+        const priorCommands = commandBodies.length
+        for (const [rev, scale, angle] of [[8, 85, 15], [9, 95, -18]]) {
+          await buttons('自由变换').click()
+          await bar.getByLabel('缩放百分比').fill(String(scale))
+          await bar.getByLabel('旋转角度').fill(String(angle))
+          const start = performance.now()
+          await bar.getByText('确认变换').click()
+          await saved(rev)
+          onlineTimes.push(Math.round(performance.now() - start))
+          const savedLayer = await current()
+          assert.equal(savedLayer.manifest_root_id, final.manifest_root_id)
+          assert.equal(savedLayer.transform_source.scale_x, scale / 100)
+        }
+        assert.equal(commandBodies.length, priorCommands + 2)
+        assert.equal(tileUploads, 0)
+        console.log('Online transform confirm to cloud receipt (ms)', onlineTimes)
         assert.deepEqual(pageErrors, [])
         assert.deepEqual(consoleErrors, [])
-        console.log('PASS real compact pixels, lost ACK, undo and redo', { first, tileUploads, tileBytes, sourcePosts })
+        const partsDigest = createHash('sha256').update(transformPartHashes.sort().join('')).digest('hex')
+        console.log('PASS real compact pixels, lost ACK, undo and redo', { first, tileUploads, tileBytes, partsDigest, sourcePosts })
         return
       }
       if (reliability && process.env.I1_COMPACT_MOVES === '1') {
@@ -1648,21 +1810,27 @@ async function runSuite() {
         assert.equal(ops.length, 1)
         assert.equal(ops[0].op, 'update_layers')
         assert.equal(ops[0].layers[0].offset_x, 100)
-        for (const rev of [4, 5]) {
+        for (const value of [99, 98]) {
           await editor.getByRole('button', { name: '撤销本人操作' }).click()
-          await saved(rev)
-          assert.equal(await x.inputValue(), String(103 - rev))
+          assert.equal(await x.inputValue(), String(value))
         }
+        assert.equal(commandBodies.length, 3)
+        await saved(4)
+        for (let value = 97; value >= 88; value--) await x.fill(String(value))
+        assert.equal(commandBodies.length, 4)
+        await saved(5)
+        assert.equal(commandBodies.length, 5)
+        assert.equal(JSON.parse(commandBodies[4]).payload.operations[0].layers[0].offset_x, 88)
         await page.reload({ waitUntil: 'domcontentloaded' })
         await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
         await saved(5)
-        assert.equal(await x.inputValue(), '98')
+        assert.equal(await x.inputValue(), '88')
         assert.ok(await editor.getByRole('button', { name: '撤销本人操作' }).isDisabled())
         assert.ok(await editor.getByRole('button', { name: '重做', exact: true }).isDisabled())
         assert.equal(sourcePosts.length, 1)
         assert.deepEqual(pageErrors, [])
         assert.deepEqual(consoleErrors, [])
-        console.log('PASS real import, dropped ACK, one patch for 100 moves, undo twice, reopen', { sourcePosts })
+        console.log('PASS real import, dropped ACK, one patch for 100 moves, one for two undos, one for 10 online edits, reopen', { sourcePosts })
         return
       }
       if (api) {
@@ -1709,12 +1877,14 @@ async function runSuite() {
           await page.bringToFront()
           await network(true)
           await x(page).fill('17')
-          await editor.getByText('已存本机 · 等待联网', { exact: true }).waitFor()
+          await editor.getByText('离线编辑', { exact: true }).waitFor()
+          await page.waitForFunction(() => window.__imageEditorDebug?.getSessionSummary()?.draftDurable)
           await drop(260, 150)
           await box.waitFor()
           await page.keyboard.press('Enter')
           await page.waitForFunction(() => document.querySelectorAll('.cc-image-layer-row').length === 2)
-          await editor.getByText('已存本机 · 等待联网', { exact: true }).waitFor()
+          await editor.getByText('离线编辑', { exact: true }).waitFor()
+          await page.waitForFunction(() => window.__imageEditorDebug?.getSessionSummary()?.draftDurable)
           assert.equal(commandBodies.length, 2)
           await other.bringToFront()
           await x(other).fill('41')
@@ -1740,7 +1910,7 @@ async function runSuite() {
           await dialog.getByText('另存为图层组').click()
           await saved(4)
           const read = async () => {
-            const res = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
+            const res = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc + '?image_render=affine-v1', {
               headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
             })
             assert.equal(res.status(), 200)
@@ -1787,7 +1957,7 @@ async function runSuite() {
         }
         if (process.env.I1_TRANSFORM_SOURCE === '1') {
           const readLayer = async () => {
-            const res = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
+            const res = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc + '?image_render=affine-v1', {
               headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
             })
             assert.equal(res.status(), 200)
@@ -1816,7 +1986,8 @@ async function runSuite() {
           const small = await readLayer()
           assert.equal(small.transform_source.manifest_root_id, initial.manifest_root_id)
           assert.equal(small.transform_source.scale_x, 0.04)
-          assert.notEqual(small.manifest_root_id, initial.manifest_root_id)
+          assert.equal(small.manifest_root_id, initial.manifest_root_id)
+          assert.ok(small.transform_source.sampling)
           assert.ok(small.pixel_bounds.width < 512)
           const shrunk = await hd()
           assert.notEqual(shrunk, before)
@@ -1875,7 +2046,7 @@ async function runSuite() {
         return
       }
       if (measureCache) {
-        const durable = () => editor.getByText('已存本机 · 同步中', { exact: true }).waitFor()
+        const durable = () => page.waitForFunction(() => window.__imageEditorDebug?.getSessionSummary()?.draftDurable)
         const usage = () => page.evaluate(() => window.__imageEditorDebug.getSessionSummary().pixelUsage)
         await durable()
         const first = await usage()
@@ -2100,12 +2271,18 @@ async function runSuite() {
     const narrow = docState.layers[3]
     assert.equal(narrow.transform_source.pixel_bounds.width, 8192)
     assert.deepEqual(narrow.pixel_bounds, { x: 0, y: 0, width: 410, height: 16 })
-    const reduced = manifestStore.get(narrow.manifest_root_id)
-    assert.equal(reduced.tiles.length, 1)
-    const rgba = inflateSync(dynamicTileBytes.get(reduced.tiles[0].tile_id).subarray(LTI1_HEADER_SIZE))
-    assert.equal(rgba.length, 410 * 16 * 4)
-    for (let i = 3; i < rgba.length; i += 4) assert.equal(rgba[i], 255, 'missing output pixel at ' + (i >> 2))
-    assert.ok(rgba.at(-4) > 200, 'expected the warm right edge of the gradient')
+    assert.equal(narrow.manifest_root_id, narrow.transform_source.manifest_root_id)
+    const band = await page.evaluate(async ([x, y, w, h]) => {
+      const { bytes } = await window.__imageEditorDebug.runExport({ format: 'png', quality: 1, outputWidth: 1600, outputHeight: 1200 })
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+      const canvas = new OffscreenCanvas(w,h)
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image,x,y,w,h,0,0,w,h)
+      image.close()
+      const pixels = ctx.getImageData(0,0,w,h).data
+      return { alpha: pixels.every((v,i) => i%4 !== 3 || v === 255), rightRed: pixels.at(-4) }
+    }, [narrow.offset_x, narrow.offset_y, 410, 16])
+    assert.ok(band.alpha && band.rightRed > 200, 'export samples the entire width of the transformed original')
     const cross = await page.evaluate(() => window.__imageEditorDebug.verifyCrossTileTransform())
     assert.equal(cross.maxAbsDiff, 0)
     const edge256 = await page.evaluate(() => window.__imageEditorDebug.verifyR26TileEdge256Transform())

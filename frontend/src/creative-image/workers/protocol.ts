@@ -67,7 +67,7 @@ export type TileWorkerRequest =
   | {
       id: number
       op: 'fetchAndDecodeTile'
-      url: string
+      url: string | null
       expectedWidth?: number
       expectedHeight?: number
       expectedFormat?: PixelFormat

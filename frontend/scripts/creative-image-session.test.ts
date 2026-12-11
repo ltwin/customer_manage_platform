@@ -34,16 +34,16 @@ import {
 import { buildInverseOps } from '../src/creative-image/state/undo.ts'
 import { createMemoryOpfsBackend } from '../src/creative-image/workers/opfs.ts'
 
-function makeClock(): { clock: SessionClock; flushTimers: () => void } {
+function makeClock(): { clock: SessionClock; advance(ms: number): void; flushTimers(): void } {
   let now = 1_700_000_000_000
   let nextID = 1
-  const timers = new Map<number, () => void>()
+  const timers = new Map<number, { fn: () => void; due: number }>()
   return {
     clock: {
-      now: () => (now += 10),
-      setTimeout: (fn) => {
+      now: () => now,
+      setTimeout: (fn, ms) => {
         const id = nextID++
-        timers.set(id, fn)
+        timers.set(id, { fn, due: now + ms })
         return id
       },
       clearTimeout: (handle) => {
@@ -51,10 +51,20 @@ function makeClock(): { clock: SessionClock; flushTimers: () => void } {
       },
       online: () => true,
     },
+    advance(ms: number) {
+      const end = now + ms
+      for (;;) {
+        const next = [...timers].sort((a, b) => a[1].due - b[1].due)[0]
+        if (!next || next[1].due > end) break
+        timers.delete(next[0])
+        now = next[1].due
+        next[1].fn()
+      }
+      now = end
+    },
     flushTimers: () => {
-      for (const [id, fn] of [...timers.entries()]) {
-        timers.delete(id)
-        fn()
+      for (const [id, { fn }] of [...timers]) {
+        if (timers.delete(id)) fn()
       }
     },
   }
@@ -1521,6 +1531,12 @@ async function untilSession(session: ImageSession, done: () => boolean) {
   })
 }
 
+async function flushSave(session: ImageSession) {
+  session.flushPending()
+  await untilSession(session, () => !session.snapshot().pendingCount || !!session.snapshot().localSave?.error)
+  assert.equal(session.snapshot().pendingCount, 0, session.snapshot().localSave?.error ?? undefined)
+}
+
 async function addLocalLayer(session: ImageSession, id: string) {
   const layer = makeLayer(id, 1)
   layer.manifest_root_id = await session.stagePixels(layer.pixel_bounds, [
@@ -1775,6 +1791,8 @@ test('a lost layer ACK is journaled, backoff blocks followers and retries only t
     { op: 'update_layers', layers: [{ id: 'photo', offset_x: x }] },
   ] })
   await move(20)
+  flushTimers()
+  await untilSession(session, () => session.snapshot().localSave?.retryIn === 1)
   await move(30)
   await untilSession(session, () => !!session.snapshot().localSave?.durable)
   assert.equal(requests.length, 1)
@@ -2011,6 +2029,7 @@ test('a connected tab can replay disjoint fields once but cannot overwrite a rem
     })
     await session.start()
     await session.commitOps({ label: '移动', ops: [{ op: 'update_layers', layers: [{ id: 'photo', offset_x: 9 }] }] })
+    session.flushPending()
     await untilSession(session, () => !!session.snapshot().localSave?.error || !session.snapshot().pendingCount)
     assert.equal(sends, offset ? 1 : 2)
     if (offset) assert.equal(session.snapshot().localSave?.conflict, true)
@@ -2157,6 +2176,7 @@ test('100 moves during placement share one attribute request but undo and redo r
   assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 99)
   assert.ok((await session.redo()).applied)
   assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 100)
+  session.flushPending()
   writes.resolve()
   gate.resolve()
   await untilSession(session, () => !session.snapshot().pendingCount || !!session.snapshot().localSave?.error)
@@ -2166,13 +2186,17 @@ test('100 moves during placement share one attribute request but undo and redo r
   assert.ok(checkpoints <= 6)
   for (let x = 99; x >= 0; x--) {
     assert.ok((await session.undo()).applied)
-    assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, x)
+    assert.equal(session.snapshot().projected!.layers[0]!.offset_x, x)
   }
+  assert.equal(sends, 2)
   assert.equal(session.snapshot().canUndo, false)
   for (let x = 1; x <= 100; x++) {
     assert.ok((await session.redo()).applied)
-    assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, x)
+    assert.equal(session.snapshot().projected!.layers[0]!.offset_x, x)
   }
+  assert.equal(session.snapshot().pendingCount, 0)
+  assert.equal(sends, 2)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 100)
   session.dispose()
 })
 
@@ -2237,8 +2261,10 @@ test('net-zero edits create no revision, while interleaved layers share a save w
   session.networkChanged()
   assert.equal(writes.length, 0)
   assert.ok((await session.undo()).applied)
+  await flushSave(session)
   assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 12)
   assert.ok((await session.undo()).applied)
+  await flushSave(session)
   assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 0)
   online = false
   await movePhoto(session, 5)
@@ -2256,6 +2282,7 @@ test('net-zero edits create no revision, while interleaved layers share a save w
   assert.ok((await session.undo()).applied)
   assert.ok((await session.undo()).applied)
   assert.ok((await session.undo()).applied)
+  await flushSave(session)
   assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 5)
   assert.equal(session.snapshot().base!.image.layers[1]!.offset_x, 6)
   session.dispose()
@@ -2310,6 +2337,7 @@ test('a frozen batch survives response loss and a later undo compensates just th
   assert.equal(requests[0], requests[1])
   assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 10)
   assert.ok((await session.undo()).applied)
+  await flushSave(session)
   assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 0)
   session.dispose()
 })
@@ -2385,10 +2413,11 @@ test('redo follows gesture order when one undo precedes synchronization and anot
   session.networkChanged()
   await untilSession(session, () => !session.snapshot().pendingCount)
   assert.ok((await session.undo()).applied)
+  await flushSave(session)
   assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 0)
   for (const expected of [10, 20]) {
     assert.ok((await session.redo()).applied)
-    await untilSession(session, () => !session.snapshot().pendingCount)
+    await flushSave(session)
     assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, expected)
   }
   session.dispose()
@@ -2551,7 +2580,7 @@ test('a deduplicated return to the initial pixels skips a zero-diff command, ret
   assert.equal(sends, 0)
   assert.equal(session.snapshot().projected!.layers[0]!.manifest_root_id, 'ready-1')
   assert.ok((await session.undo()).applied)
-  await untilSession(session, () => !session.snapshot().pendingCount)
+  await flushSave(session)
   assert.equal(session.snapshot().base!.image.layers[0]!.manifest_root_id, 'ready-2')
   assert.equal(sends, 1)
   session.dispose()
@@ -2592,8 +2621,347 @@ test('the original of a later transform remains a required upload even if its st
   assert.deepEqual(uploads, [2, 3])
   assert.equal(session.snapshot().base!.image.layers[0]!.transform_source?.manifest_root_id, 'ready-2')
   assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.manifest_root_id, 'ready-2')
+  await flushSave(session)
   assert.equal(session.snapshot().base!.image.layers[0]!.manifest_root_id, 'ready-2')
   assert.equal(uploads.length, 2)
   assert.doesNotMatch(JSON.stringify(sent), /local-/)
+  session.dispose()
+})
+
+test('online autosave journals immediately, waits 800ms from the last edit and caps a continuous burst at 10s', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, advance } = makeClock()
+  const writes: number[] = []
+  let journal = ''
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async (_, draft) => { journal = JSON.stringify(draft.commands) } },
+    transport: localTransport(doc, async (_, __, ___, payload) => {
+      assert.deepEqual(payload.expected, { 'layer:photo': String(writes.length + 1) })
+      const op = payload.operations[0] as ImageOperation
+      if (op.op !== 'update_layers') return assert.fail()
+      writes.push(op.layers[0]!.offset_x!)
+      return ack(writes.length + 1, 'layer:photo')
+    }),
+  })
+  await session.start()
+  await movePhoto(session, 10)
+  advance(799)
+  await movePhoto(session, 20)
+  await untilSession(session, () => !!session.snapshot().localSave?.durable)
+  assert.match(journal, /"offset_x":20/)
+  assert.doesNotMatch(journal, /pending:|"offset_x":10/)
+  assert.equal(session.snapshot().status.kind, 'saving')
+  advance(799)
+  assert.deepEqual(writes, [])
+  advance(1)
+  await untilSession(session, () => !session.hasUnsaved)
+  assert.deepEqual(writes, [20])
+  for (let x = 21; x <= 40; x++) {
+    await movePhoto(session, x)
+    advance(x === 40 ? 499 : 500)
+  }
+  assert.deepEqual(writes, [20])
+  advance(1)
+  await untilSession(session, () => !session.hasUnsaved)
+  assert.deepEqual(writes, [20, 40])
+  await movePhoto(session, 50)
+  await movePhoto(session, 40)
+  assert.equal(session.snapshot().status.kind, 'idle')
+  advance(60_000)
+  await untilSession(session, () => !session.hasUnsaved)
+  assert.deepEqual(writes, [20, 40])
+  assert.equal(journal, '[]')
+  session.dispose()
+})
+
+test('delayed edits flush before structural changes and on detach, never overtaking an in-flight save', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, advance } = makeClock()
+  const sent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const ops: string[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async (_, __, ___, body, keepalive) => {
+      ops.push(body.operations[0]!.op)
+      if (ops.length === 1) { sent.resolve(); await release.promise }
+      if (ops.length === 2) return ack(3, 'layers', 'layer:new', 'layer:new:pixels')
+      if (ops.length === 3) assert.equal(keepalive, true)
+      return ack(ops.length + 1, 'layer:photo')
+    }),
+  })
+  session.attach()
+  await session.start()
+  await movePhoto(session, 10)
+  await session.commitOps({ label: '新建', ops: [{ op: 'add_layers', layers: [makeLayer('new', 2)] }] })
+  await sent.promise
+  await movePhoto(session, 20)
+  await movePhoto(session, 30)
+  assert.deepEqual(ops, ['update_layers'])
+  release.resolve()
+  await untilSession(session, () => session.snapshot().base?.revision === '3')
+  assert.equal(session.snapshot().status.kind, 'saving')
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 30)
+  assert.deepEqual(ops, ['update_layers', 'add_layers'])
+  session.detach()
+  await untilSession(session, () => !session.hasUnsaved)
+  advance(60_000)
+  assert.deepEqual(ops, ['update_layers', 'add_layers', 'update_layers'])
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 30)
+  assert.ok(session.isDisposed)
+})
+
+test('cold pixel history can undo and redo through a blocked receipt, then branch without publishing skipped results', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, advance } = makeClock()
+  const sent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const uploads: number[] = [], saved: string[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async (_, draft) => {
+      assert.doesNotMatch(JSON.stringify(draft.commands), /pending:/)
+    } },
+    publishRaster: async (raster) => {
+      const n = raster.tiles[0]!.block.pixels![0]!
+      uploads.push(n)
+      return { id: 'ready-' + n, manifest: sampleManifest('ready-' + n) }
+    },
+    transport: localTransport(doc, async (_, __, ___, body) => {
+      const op = body.operations[0] as ImageOperation
+      if (op.op !== 'set_layer_pixels') return assert.fail()
+      assert.deepEqual(body.expected, { 'layer:photo:pixels': String(saved.length + 1) })
+      saved.push(op.manifest_root_id)
+      if (saved.length === 2) { sent.resolve(); await release.promise }
+      return ack(saved.length + 1, 'layer:photo:pixels')
+    }),
+  })
+  await session.start()
+  const current = () => session.snapshot().projected!.layers[0]!.manifest_root_id
+  const one = await replacePixels(session, 1)
+  const two = await replacePixels(session, 2)
+  const three = await replacePixels(session, 3)
+  await replacePixels(session, 4)
+  assert.deepEqual(uploads, [])
+  advance(800)
+  await untilSession(session, () => !session.hasUnsaved)
+  assert.ok((await session.undo()).applied)
+  assert.equal(current(), three)
+  advance(800)
+  await sent.promise
+  assert.ok((await session.undo()).applied)
+  assert.equal(current(), two)
+  assert.ok((await session.undo()).applied)
+  assert.equal(current(), one)
+  assert.ok((await session.redo()).applied)
+  assert.equal(current(), two)
+  assert.ok((await session.undo()).applied)
+  advance(800)
+  assert.deepEqual(uploads, [4, 3])
+  release.resolve()
+  await untilSession(session, () => !session.hasUnsaved)
+  assert.deepEqual(uploads, [4, 3, 1])
+  assert.deepEqual(saved, ['ready-4', 'ready-3', 'ready-1'])
+  assert.equal(current(), 'ready-1')
+  assert.ok((await session.redo()).applied)
+  assert.equal(current(), two)
+  await replacePixels(session, 5)
+  assert.equal(session.snapshot().canRedo, false)
+  await flushSave(session)
+  assert.deepEqual(uploads, [4, 3, 1, 5])
+  assert.ok((await session.undo()).applied)
+  assert.equal(current(), two)
+  assert.ok((await session.undo()).applied)
+  assert.equal(current(), 'ready-1')
+  await flushSave(session)
+  assert.deepEqual(uploads, [4, 3, 1, 5])
+  session.dispose()
+})
+
+test('a rejected optimistic undo skips the conflicting unit and preserves independent history', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1), makeLayer('other', 2)])
+  let server = doc, sends = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: {
+      ...localTransport(doc, async (_, __, ___, body) => {
+        switch (++sends) {
+          case 1: return ack(2, 'layer:other')
+          case 2: return ack(3, 'layer:photo')
+          case 3:
+            assert.deepEqual(body.expected, { 'layer:photo': '3' })
+            throw new ApiError(409, 'creative_document_conflict', '另一标签页已更新')
+          default:
+            assert.deepEqual(body.expected, { 'layer:other': '2' })
+            return ack(5, 'layer:other')
+        }
+      }),
+      readDocument: async () => server,
+    },
+  })
+  await session.start()
+  await movePhoto(session, 8, 'other')
+  await flushSave(session)
+  await movePhoto(session, 25)
+  await flushSave(session)
+  server = makeDoc('4', [makeLayer('photo', 1, { offset_x: 41 }), makeLayer('other', 2, { offset_x: 8 })],
+    { 'layer:other': '2' })
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 0)
+  await flushSave(session)
+  assert.match(session.snapshot().notice!, /已跳过.*避免覆盖/)
+  assert.equal(session.snapshot().canRedo, false)
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 41)
+  assert.ok((await session.undo()).applied)
+  await flushSave(session)
+  assert.deepEqual(session.snapshot().base!.image.layers.map((l) => l.offset_x), [41, 0])
+  assert.equal(sends, 4)
+  session.dispose()
+})
+
+test('undo through a frozen insertion, then redo the layer and its position without waiting for an ACK', async () => {
+  const doc = makeDoc('1', [])
+  const sent = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const requests: string[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async (_, __, ___, payload) => {
+      requests.push(payload.operations[0]!.op)
+      if (requests.length === 1) {
+        sent.resolve()
+        await release.promise
+        return ack(2, 'layers', 'layer:photo', 'layer:photo:pixels')
+      }
+      assert.deepEqual(payload.expected, { 'layer:photo': '2' })
+      return ack(3, 'layer:photo')
+    }),
+  })
+  await session.start()
+  await session.commitOps({ label: '置入', ops: [{ op: 'add_layers', layers: [makeLayer('photo', 1)] }] })
+  await sent.promise
+  await movePhoto(session, 12)
+  assert.ok((await session.undo()).applied)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers.length, 0)
+  assert.ok((await session.redo()).applied)
+  assert.ok((await session.redo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 12)
+  release.resolve()
+  await flushSave(session)
+  assert.deepEqual(requests, ['add_layers', 'update_layers'])
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 12)
+  session.dispose()
+})
+
+test('a successful disjoint rebase still breaks the undo chain across another tab’s change', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  let server = doc, sends = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: {
+      ...localTransport(doc, async (_, __, ___, payload) => {
+        sends++
+        if (sends === 2) throw new ApiError(409, 'creative_document_conflict', '已更新')
+        assert.deepEqual(payload.expected, { 'layer:photo': String(sends) })
+        return ack(sends + 1, 'layer:photo')
+      }),
+      readDocument: async () => server,
+    },
+  })
+  await session.start()
+  await movePhoto(session, 10)
+  await flushSave(session)
+  server = makeDoc('3', [makeLayer('photo', 1, { offset_x: 41 })])
+  await session.commitOps({ label: '透明度', ops: [{ op: 'update_layers', layers: [{ id: 'photo', opacity: 0.3 }] }] })
+  await flushSave(session)
+  assert.ok((await session.undo()).applied)
+  assert.ok((await session.undo()).skipped)
+  await flushSave(session)
+  assert.equal(sends, 4)
+  assert.equal(session.snapshot().base!.image.layers[0]!.offset_x, 41)
+  assert.equal(session.snapshot().base!.image.layers[0]!.opacity, 1)
+  session.dispose()
+})
+
+test('canceling a debounced change resumes a deferred remote invalidation even without a save receipt', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, advance } = makeClock()
+  let reads = 0
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: {
+      ...localTransport(doc, async () => assert.fail('no write after undo')),
+      readRevisions: async () => { reads++; return { items: [], next_cursor: null } },
+    },
+  })
+  await session.start()
+  await movePhoto(session, 20)
+  await session.syncFromServer()
+  assert.equal(reads, 0)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().pendingCount, 0)
+  advance(800)
+  assert.equal(reads, 1)
+  session.dispose()
+})
+
+test('a recovered v3 draft shares one exact render with a concurrent pixel reader on reconnect', async () => {
+  const photo = makeLayer('photo', 1)
+  const doc = makeDoc('1', [photo])
+  const { clock } = makeClock()
+  let online = false
+  clock.online = () => online
+  const output = { x: 4, y: -3, width: 3, height: 1 }
+  const root = 'local-v3', sourceRoot = photo.manifest_root_id!
+  const scale = 3 / 512
+  const draft: import('../src/creative-image/state/localPixels.ts').PixelDraft = {
+    commands: [{ operationID: crypto.randomUUID(), createdAt: new Date().toISOString(), local: true, label: '变换',
+      ops: [{ op: 'set_layer_pixels', id: photo.id, manifest_root_id: root, pixel_bounds: output, transform_source: {
+        manifest_root_id: sourceRoot, pixel_bounds: photo.pixel_bounds, scale_x: scale, scale_y: scale, rotation_rad: 0 } }],
+      isPixel: true, expected: { 'layer:photo:pixels': '1' }, beforeState: doc.image, state: 'pending' }],
+    rasters: new Map([[root, { tiles: [], manifest: { ...sampleManifest(root), bounds: output, tiles: [] },
+      deferred: { sourceRoot, offset_x: 0, offset_y: 0, output,
+        transform: { tx: 1, ty: 0, pivotX: 0, pivotY: 0, scaleX: scale, scaleY: scale, rotationRad: 0 } } }]]),
+  }
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
+  const reads: number[] = [], published: number[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => draft, write: async () => {} },
+    renderTransform: async (recipe) => {
+      reads.push(recipe.output.width)
+      started.resolve()
+      await finish.promise
+      return [{ tx: 0, ty: 0, ...recipe.output, pixels: new Uint8Array(4 * recipe.output.width) }]
+    },
+    publishRaster: async (raster) => {
+      assert.ok(!raster.deferred)
+      assert.equal(raster.tiles.length, 1)
+      published.push(raster.manifest.bounds.width)
+      return { id: 'remote-result', manifest: raster.manifest }
+    },
+    transport: localTransport(doc, async () => ack(2, 'layer:photo:pixels')),
+  })
+  await session.start()
+  assert.deepEqual(reads, [])
+  const layer = session.snapshot().projected!.layers[0]!
+  const bound: string[] = []
+  const strict = session.pixelsForRead([layer], (id) => bound.push(id))
+  await started.promise
+  online = true
+  session.networkChanged()
+  assert.deepEqual(reads, [3])
+  assert.deepEqual(published, [])
+  finish.resolve()
+  const manifests = await strict
+  await untilSession(session, () => !session.snapshot().pendingCount)
+  assert.deepEqual(bound, manifests.get(layer.manifest_root_id!)!.tiles.map((slot) => slot.tile_id))
+  assert.deepEqual(published, [3])
+  assert.equal(session.renderedTransformCount, 1)
   session.dispose()
 })

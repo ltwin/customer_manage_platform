@@ -312,7 +312,7 @@ export class TileWorkerPool {
   }
 
   fetchAndDecodeTile(
-    url: string,
+    url: string | null,
     options: {
       expectedWidth?: number
       expectedHeight?: number

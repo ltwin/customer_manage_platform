@@ -15,6 +15,36 @@ import (
 
 type imageType struct{}
 
+type legacyReaderKey struct{}
+
+var ErrReaderUpgrade = errors.New("image reader upgrade required")
+
+func LegacyReader(ctx context.Context) context.Context {
+	return context.WithValue(ctx, legacyReaderKey{}, true)
+}
+
+func (d *DocumentState) checkReader(ctx context.Context) error {
+	if ctx.Value(legacyReaderKey{}) == true {
+		for _, l := range d.Layers {
+			if l.Source != nil && l.Source.Sampling != nil {
+				return ErrReaderUpgrade
+			}
+		}
+	}
+	return nil
+}
+
+func (imageType) CheckReader(ctx context.Context, p creativecontent.Payload) error {
+	if ctx.Value(legacyReaderKey{}) != true {
+		return nil
+	}
+	d, err := decodeState(p)
+	if err != nil {
+		return err
+	}
+	return d.checkReader(ctx)
+}
+
 func init()                           { creativedocument.Register(imageType{}) }
 func (imageType) Key() string         { return TypeKey }
 func (imageType) NodeTypeKey() string { return NodeTypeKey }
@@ -62,18 +92,37 @@ func (imageType) Units(p creativecontent.Payload) ([]string, error) {
 	return out, nil
 }
 
+type manifestFace struct {
+	name, root, format string
+	bounds             *Bounds
+}
+
+func (l Layer) manifestFaces() []manifestFace {
+	var faces []manifestFace
+	if l.Root != "" && (l.Source == nil || l.Source.Sampling == nil) {
+		faces = append(faces, manifestFace{"pixels", l.Root, "rgba8", &l.Bounds})
+	}
+	if l.Source != nil {
+		faces = append(faces, manifestFace{"source", l.Source.Root, "rgba8", &l.Source.Bounds})
+	}
+	if l.Mask != nil && l.Mask.Root != "" {
+		faces = append(faces, manifestFace{"mask", l.Mask.Root, "r8", nil})
+	}
+	return faces
+}
+
 func (imageType) AfterPersist(ctx context.Context, tx store.TxAccountScope, id string, rev int64, snapshot creativedocument.Snapshot) error {
 	d, err := decodeState(snapshot.Payload)
 	if err != nil {
+		return err
+	}
+	if err := d.checkReader(ctx); err != nil {
 		return err
 	}
 	rows := make([][]any, 0, len(d.Layers)*2)
 	manifests := make(map[string]Manifest)
 	count := 0
 	hold := func(face, root, format string, bounds *Bounds) error {
-		if root == "" {
-			return nil
-		}
 		m, ok := manifests[root]
 		if !ok {
 			var err error
@@ -96,17 +145,9 @@ func (imageType) AfterPersist(ctx context.Context, tx store.TxAccountScope, id s
 		rows = append(rows, []any{id, rev, face, root})
 		return nil
 	}
-	for _, l := range d.Layers {
-		if err := hold("layer:"+l.ID+":pixels", l.Root, "rgba8", &l.Bounds); err != nil {
-			return err
-		}
-		if s := l.Source; s != nil {
-			if err := hold("layer:"+l.ID+":source", s.Root, "rgba8", &s.Bounds); err != nil {
-				return err
-			}
-		}
-		if l.Mask != nil {
-			if err := hold("layer:"+l.ID+":mask", l.Mask.Root, "r8", nil); err != nil {
+	for _, layer := range d.Layers {
+		for _, face := range layer.manifestFaces() {
+			if err := hold("layer:"+layer.ID+":"+face.name, face.root, face.format, face.bounds); err != nil {
 				return err
 			}
 		}
@@ -132,9 +173,12 @@ func (imageType) Summary(ctx context.Context, tx store.ReadTxAccountScope, cur c
 	return json.Marshal(map[string]any{"image": out})
 }
 
-func (imageType) View(_ context.Context, _ store.ReadTxAccountScope, cur creativedocument.Current, units []string) (json.RawMessage, error) {
+func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creativedocument.Current, units []string) (json.RawMessage, error) {
 	d, err := decodeState(cur.Content.Payload)
 	if err != nil {
+		return nil, err
+	}
+	if err := d.checkReader(ctx); err != nil {
 		return nil, err
 	}
 	if len(units) == 0 {
