@@ -5,6 +5,7 @@
 // HTTP tile server delivers unique LTI1-encoded tiles for multi-tile benchmarks
 // and Low-tier 256 MiB > 192 MiB striped export verification.
 import assert from 'node:assert/strict'
+import { limitedImportUpload, measureClientEncoding, sampleImportMemory } from './creative-image-import-bench.mjs'
 import { forwardPlacementOriginal, runProgressivePlacement } from './creative-image-progressive.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -642,6 +643,8 @@ async function runSuite() {
   const fixtureDoc = process.env.I1_SOURCE_DOC
   if (api) assert.match(api, /^http:\/\/127\.0\.0\.1:\d+$/)
   const reliability = api && process.env.I1_RELIABILITY === '1'
+  const importBench = api && process.env.I1_IMPORT_BENCH === '1'
+  const limitedUpload = importBench ? limitedImportUpload(2_500_000) : null
   const commandBodies = []
   const sourcePosts = []
   const sourceMode = process.env.I1_SOURCE_MODE ?? 'original'
@@ -869,6 +872,13 @@ async function runSuite() {
       }
       if (source && sourceMode === 'mismatch') url.searchParams.set('pixel_digest', '0'.repeat(64))
       const start = performance.now()
+      if (limitedUpload && (source || path.endsWith('/media-parts'))) {
+        const res = await limitedUpload(req, api + path + url.search, process.env.I1_SOURCE_TEST_TOKEN)
+        const body = await res.text()
+        if (source) sourcePosts.push({ status: JSON.parse(body).status, digest: url.searchParams.get('pixel_digest'),
+          ms: Math.round(performance.now() - start), bytes: req.postDataBuffer()?.length ?? 0 })
+        return route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'text/plain', body })
+      }
       // Stream the original to the real loopback HTTP handler at 20 Mbit/s.
       // Playwright route.fetch itself bypasses browser network emulation.
       if (source && reliability) {
@@ -1227,7 +1237,7 @@ async function runSuite() {
   })
 
   const page = await context.newPage()
-  page.setDefaultTimeout(30_000)
+  page.setDefaultTimeout(importBench ? 120_000 : 30_000)
   page.on('pageerror', (err) => pageErrors.push(err.message))
   page.on('console', (msg) => {
     if (progressive && msg.location().url.startsWith(tileBaseURL + '/api/v1/creative/media/') &&
@@ -1339,6 +1349,10 @@ async function runSuite() {
     }
     if (progressive) {
       await runProgressivePlacement({ context, page, baseURL, editor, box, saved, fixtureDoc })
+      if (process.env.I1_IMPORT_PHOTO?.endsWith('.png')) {
+        assert.deepEqual(sourcePosts.map(({ bytes, status }) => ({ bytes, status })), [{ bytes: 0, status: 'ready' }])
+        assert.equal(tileUploads, 0)
+      }
       assert.deepEqual(pageErrors, [])
       assert.deepEqual(consoleErrors, [])
       return
@@ -1719,6 +1733,8 @@ async function runSuite() {
     }
     if (process.env.I1_IMPORT_PHOTO) {
       await page.locator('.cc-image-empty-card .btn-primary').click()
+      if (importBench) await page.evaluate(measureClientEncoding)
+      const stopMemory = importBench && await sampleImportMemory(browser)
       const start = performance.now()
       await page.locator('.cc-image-dropzone input').setInputFiles(process.env.I1_IMPORT_PHOTO)
       await page.locator('.cc-image-placement img').waitFor()
@@ -1873,13 +1889,17 @@ async function runSuite() {
       if (api) {
         await saved(2)
         const savedMs = Math.round(performance.now() - start)
+        if (stopMemory) {
+          console.log('IMPORT_BENCH', JSON.stringify({ visibleMs, editableMs, savedMs, sourcePosts, tileBytes,
+            tileUploads, browser: browser.version(), memory: await stopMemory(), encoding: await page.evaluate(() => window.readImportEncoding()) }))
+        }
         const hd = async () => {
           await page.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
           await page.mouse.move(5, 5)
           return createHash('sha256').update(await viewport.locator('canvas').first().screenshot()).digest('hex')
         }
         const before = await hd()
-        const originals = sourceMode === 'tiles' ? 0 : 1
+        const originals = ['tiles', 'ineligible'].includes(sourceMode) ? 0 : 1
         assert.equal(sourcePosts.length, originals)
         if (originals) {
           assert.equal(sourcePosts[0].status, sourceMode === 'mismatch' ? 'fallback' : 'ready')
@@ -1892,6 +1912,24 @@ async function runSuite() {
         await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
         await saved(2)
         assert.equal(await hd(), before, 'reopened server tiles must render identically')
+        if (importBench) {
+          const response = await context.request.get(api + '/api/v1/creative/documents/' + fixtureDoc, {
+            headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
+          })
+          assert.ok(response.ok())
+          const { width, height } = (await response.json()).image.canvas
+          const previewWidth = Math.min(width, 1920)
+          const exported = await page.evaluate(async (sizes) => {
+            const hashes = []
+            for (const [outputWidth, outputHeight] of sizes) {
+              const out = await window.__imageEditorDebug.runExport({ format: 'png', quality: 1, outputWidth, outputHeight })
+              const digest = await crypto.subtle.digest('SHA-256', out.bytes)
+              hashes.push(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''))
+            }
+            return hashes
+          }, [[previewWidth, Math.round(height * previewWidth / width)], [width, height]])
+          console.log('REOPENED_PNG', JSON.stringify(exported))
+        }
         if (reliability) {
           assert.equal(commandBodies.length, 2)
           assert.equal(commandBodies[0], commandBodies[1], 'same key, timestamp, expected versions and pixels')

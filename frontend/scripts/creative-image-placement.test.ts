@@ -10,7 +10,7 @@ import {
 import { inverseAffineMatrix, transformPatches } from '../src/creative-image/engine/geometry.ts'
 import { imageTileGroups } from '../src/creative-image/state/imageDecode.ts'
 import { localRaster, type LocalRaster } from '../src/creative-image/state/localPixels.ts'
-import { resolveImportTiles, pixelDigest, jpegNeedsConversion } from '../src/creative-image/state/importTiles.ts'
+import { resolveImportTiles, pixelDigest, jpegNeedsConversion, isLargeRgbaPng } from '../src/creative-image/state/importTiles.ts'
 import { sha256Hex } from '../src/creative-image/workers/lti1.ts'
 import { buildInverseOps } from '../src/creative-image/state/undo.ts'
 import { downsampleRgbaToMip } from '../src/creative-image/workers/mip.ts'
@@ -256,6 +256,60 @@ test('JPEG header preflight avoids sending rotated originals, CMYK and incomplet
 })
 const cold: ImportIO['lookup'] = async (items) => ({
   source_formats: ['image/jpeg'], items: items.map(() => ({ status: 'missing' })),
+})
+
+function pngPrefix(chunks: [string, number[]][], alpha = 6, interlace = 0) {
+  const buf = Buffer.alloc(33)
+  buf.write('89504e470d0a1a0a', 0, 'hex')
+  buf.writeUInt32BE(13, 8)
+  buf.write('IHDR', 12)
+  buf.writeUInt32BE(10000, 16)
+  buf.writeUInt32BE(4500, 20)
+  buf.set([8, alpha, 0, 0, interlace], 24)
+  const parts = chunks.map(([kind, data]) => {
+    const chunk = Buffer.alloc(12 + data.length)
+    chunk.writeUInt32BE(data.length)
+    chunk.write(kind, 4)
+    chunk.set(data, 8)
+    return chunk
+  })
+  return new Blob([Buffer.concat([buf, ...parts])], { type: 'image/png' })
+}
+
+test('large PNG preflight accepts straight RGBA8 and skips costly known fallbacks before upload', async () => {
+  const head: [string, number[]] = ['IDAT', []]
+  const check = (blob: Blob) => isLargeRgbaPng(blob, 10000, 4500)
+  const srgb = Buffer.alloc(32)
+  ;[31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000].forEach((v, i) => srgb.writeUInt32BE(v, i * 4))
+  assert.ok(await check(pngPrefix([['sRGB', [0]], ['gAMA', [0, 0, 177, 143]], ['cHRM', [...srgb]], head])))
+  srgb[3] = 0
+  assert.equal(await check(pngPrefix([['cHRM', [...srgb]], head])), false)
+  for (const kind of ['acTL', 'iCCP', 'cHRM', 'eXIf', 'tRNS']) {
+    assert.equal(await check(pngPrefix([[kind, []], head])), false, kind)
+  }
+  for (const blob of [pngPrefix([head], 3), pngPrefix([head], 6, 1), pngPrefix([]),
+    pngPrefix([['sRGB', [4]], head]), pngPrefix([['gAMA', [0, 0, 0, 1]], head]),
+    pngPrefix([['tEXt', Array(65536).fill(0)], head]), pngPrefix([head]).slice(0, 20)]) {
+    assert.equal(await check(blob), false)
+  }
+  assert.equal(await isLargeRgbaPng(pngPrefix([head]), 4500, 10000), false)
+})
+
+test('large PNG references reuse the frozen original; unsupported PNG and large WebP only upload missing tiles', async () => {
+  const raster = await sampleRaster([1], 512)
+  raster.manifest.bounds = { x: 0, y: 0, width: 10000, height: 4500 }
+  const plain = pngPrefix([['IDAT', []]])
+  for (const [blob, eligible] of [[plain, true], [pngPrefix([['IDAT', []]], 6, 1), false],
+    [new Blob([plain], { type: 'image/webp' }), false]] as const) {
+    raster.source = { blob, revision: 'frozen' }
+    let reused = false
+    const slots = await resolveImportTiles(raster, { ...io,
+      lookup: async () => ({ items: [reused ? { status: 'ready', tile_id: 'ready' } : { status: 'missing' }], source_formats: [blob.type] }),
+      importSource: async (source) => { assert.equal(source.revision, 'frozen'); reused = true; return true },
+    })
+    assert.equal(reused, eligible)
+    assert.equal(slots[0]!.tile_id, eligible ? 'ready' : '1')
+  }
 })
 
 test('frozen revision is optional, re-checks the original hashes and only reads remaining misses', async () => {

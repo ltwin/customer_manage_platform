@@ -15,6 +15,7 @@ import (
 	"image/png"
 	"io"
 	"os/exec"
+	"slices"
 	"time"
 
 	"golang.org/x/image/webp"
@@ -45,17 +46,30 @@ type sourceTile struct {
 	wire []byte
 }
 
-func sourceWire(raw []byte, w, h int) ([]byte, error) {
-	var b bytes.Buffer
-	b.Write(make([]byte, tileHeaderSize))
-	zw := zlib.NewWriter(&b)
-	if _, err := zw.Write(raw); err != nil {
+// Reuse each worker's scratch across the entire import. Only the finished
+// immutable compressed bytes survive the band, until the pixel digest matches.
+type sourceEncoder struct {
+	raw    []byte
+	out    bytes.Buffer
+	writer *zlib.Writer
+}
+
+func (e *sourceEncoder) wire(raw []byte, w, h int) ([]byte, error) {
+	e.out.Reset()
+	var header [tileHeaderSize]byte
+	e.out.Write(header[:])
+	if e.writer == nil {
+		e.writer = zlib.NewWriter(&e.out)
+	} else {
+		e.writer.Reset(&e.out)
+	}
+	if _, err := e.writer.Write(raw); err != nil {
 		return nil, err
 	}
-	if err := zw.Close(); err != nil {
+	if err := e.writer.Close(); err != nil {
 		return nil, err
 	}
-	wire := b.Bytes()
+	wire := bytes.Clone(e.out.Bytes())
 	copy(wire, "LTI1")
 	wire[4], wire[5], wire[6] = 1, 1, 1
 	le := binary.LittleEndian
@@ -122,8 +136,11 @@ func decodeStrips(ctx context.Context, data []byte, c image.Config, format strin
 	if format == "jpeg" {
 		return jpegStrips(ctx, data, c.Width, c.Height, consume)
 	}
-	// The PNG and WebP decoders allocate a whole raster, unlike the JPEG pipe.
+	// Only the narrow RGBA8 PNG path can decode large non-JPEGs in bounded bands.
 	if c.Width*c.Height > maxRasterPixels {
+		if format == "png" {
+			return pngStrips(ctx, data, c.Width, c.Height, consume)
+		}
 		return errSourceFallback
 	}
 	var img image.Image
@@ -149,23 +166,36 @@ func decodeStrips(ctx context.Context, data []byte, c image.Config, format strin
 	return nil
 }
 
-func encodeStrip(ctx context.Context, strip *image.NRGBA) ([]sourceTile, error) {
-	tiles := make([]sourceTile, (strip.Rect.Dx()+sourceEdge-1)/sourceEdge)
-	err := runTileBatch(ctx, len(tiles), func(i int) error {
-		x := i * sourceEdge
-		w, h := min(sourceEdge, strip.Rect.Dx()-x), strip.Rect.Dy()
-		raw := make([]byte, w*h*4)
-		for y := 0; y < h; y++ {
-			start := y*strip.Stride + x*4
-			copy(raw[y*w*4:], strip.Pix[start:start+w*4])
+func (e *sourceEncoder) tile(strip *image.NRGBA, x int) (sourceTile, error) {
+	w, h := min(sourceEdge, strip.Rect.Dx()-x), strip.Rect.Dy()
+	e.raw = slices.Grow(e.raw[:0], w*h*4)[:w*h*4]
+	for y := 0; y < h; y++ {
+		start := y*strip.Stride + x*4
+		copy(e.raw[y*w*4:], strip.Pix[start:start+w*4])
+	}
+	for a := 3; a < len(e.raw); a += 4 {
+		if e.raw[a] == 0 {
+			continue
 		}
-		for a := 3; a < len(raw); a += 4 {
-			if raw[a] == 0 {
-				continue
+		wire, err := e.wire(e.raw, w, h)
+		return sourceTile{TileDescriptor{fmt.Sprintf("%x", sha256.Sum256(e.raw)), "rgba8", w, h}, wire}, err
+	}
+	return sourceTile{}, nil
+}
+
+func encodeStrip(ctx context.Context, strip *image.NRGBA, workers []sourceEncoder) ([]sourceTile, error) {
+	tiles := make([]sourceTile, (strip.Rect.Dx()+sourceEdge-1)/sourceEdge)
+	count := min(len(tiles), len(workers))
+	err := runTileBatch(ctx, count, func(worker int) error {
+		for i := worker; i < len(tiles); i += count {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			wire, err := sourceWire(raw, w, h)
-			tiles[i] = sourceTile{TileDescriptor{fmt.Sprintf("%x", sha256.Sum256(raw)), "rgba8", w, h}, wire}
-			return err
+			tile, err := workers[worker].tile(strip, i*sourceEdge)
+			if err != nil {
+				return err
+			}
+			tiles[i] = tile
 		}
 		return nil
 	})
@@ -185,8 +215,9 @@ func decodeSource(ctx context.Context, data []byte, want string) ([]sourceTile, 
 	ty, total := 0, 0
 	seen := map[TileDescriptor]bool{}
 	var tiles []sourceTile
+	var workers [tileBatchConcurrency]sourceEncoder
 	err = decodeStrips(ctx, data, cfg, format, func(strip *image.NRGBA) error {
-		batch, err := encodeStrip(ctx, strip)
+		batch, err := encodeStrip(ctx, strip, workers[:])
 		if err != nil {
 			return err
 		}

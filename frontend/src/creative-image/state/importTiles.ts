@@ -57,17 +57,44 @@ export async function jpegNeedsConversion(blob: Blob) {
   return true
 }
 
+// Bandwidth preflight for the bounded server decoder. Stop at the first IDAT;
+// the server independently checks the entire file and the decoded tile digest.
+export async function isLargeRgbaPng(blob: Blob, width: number, height: number) {
+  const view = new DataView(await blob.slice(0, 64 * 1024).arrayBuffer())
+  if (view.byteLength < 41 || view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
+      view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
+      view.getUint32(16) !== width || view.getUint32(20) !== height ||
+      view.getUint16(24) !== 0x0806 || view.getUint16(26) !== 0 || view.getUint8(28) !== 0) return false
+  for (let i = 33; i + 8 <= view.byteLength;) {
+    const size = view.getUint32(i)
+    const kind = String.fromCharCode(...new Uint8Array(view.buffer, i + 4, 4))
+    if (kind === 'IDAT') return true
+    if (i + 12 + size > view.byteLength) return false
+    if (kind === 'gAMA') {
+      if (size !== 4 || view.getUint32(i + 8) !== 45455) return false
+    } else if (kind === 'cHRM') {
+      const srgb = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000]
+      if (size !== srgb.length * 4 || srgb.some((v, j) => view.getUint32(i + 8 + 4 * j) !== v)) return false
+    } else if (kind === 'sRGB') {
+      if (size !== 1 || view.getUint8(i + 8) > 3) return false
+    } else if (!['pHYs', 'tEXt', 'iTXt', 'zTXt', 'tIME'].includes(kind)) return false
+    i += 12 + size
+  }
+  return false
+}
+
 async function canUseSource(raster: LocalRaster, source: ImportSource, formats: string[], missing: LocalTile[]) {
   const { width, height } = raster.manifest.bounds
   const { blob } = source
   if (raster.manifest.tile_edge !== 512 || !formats.includes(blob.type) ||
       !blob.size || blob.size > 50 * 1024 * 1024 || !missing.length) return false
-  if (blob.type !== 'image/jpeg' && width * height > 16 * 1024 * 1024) return false
   // A revision reference costs no upload. For local files, prefer individual
   // tiles for small or mostly cached photos, and for large encoded sources.
   const raw = missing.reduce((n, t) => n + t.width * t.height * 4, 0)
   if (!source.revision && (raw < 4 * 1024 * 1024 || blob.size * 3 >= raw)) return false
-  return blob.type !== 'image/jpeg' || !await jpegNeedsConversion(blob).catch(() => true)
+  if (blob.type === 'image/jpeg') return !await jpegNeedsConversion(blob).catch(() => true)
+  if (width * height <= 16 * 1024 * 1024) return true
+  return blob.type === 'image/png' && await isLargeRgbaPng(blob, width, height).catch(() => false)
 }
 
 // Check hashes before touching any evicted pixels. After a server import only

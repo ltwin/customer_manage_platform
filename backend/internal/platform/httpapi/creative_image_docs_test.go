@@ -11,11 +11,13 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -301,7 +303,7 @@ func TestImageSourceHTTP(t *testing.T) {
 // versioned local storage through the real HTTP handlers.
 func TestImageSourceBrowser(t *testing.T) {
 	if os.Getenv("I1_SOURCE_E2E") != "1" {
-		t.Skip("requires browser, preview server and a large JPEG")
+		t.Skip("requires browser, preview server and a large image")
 	}
 	if os.Getenv("I1_IMPORT_PHOTO") == "" || os.Getenv("CREATIVE_EDITOR_URL") == "" {
 		t.Fatal("missing photo or preview URL")
@@ -342,7 +344,7 @@ func seedPlacementSources(t *testing.T, scope store.AccountScope, svc *creativem
 		t.Fatal(err)
 	}
 	for _, title := range []string{"仅素材库", "节点也持有"} {
-		prepared, err := svc.PrepareGeneratedMedia(ctx, scope, title, "image", "image/jpeg", stat.Size(), true, func(context.Context) (io.ReadCloser, error) { return os.Open(photo) })
+		prepared, err := svc.PrepareGeneratedMedia(ctx, scope, title, "image", mime.TypeByExtension(filepath.Ext(photo)), stat.Size(), true, func(context.Context) (io.ReadCloser, error) { return os.Open(photo) })
 		if err != nil {
 			t.Fatal(err)
 		}
