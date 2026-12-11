@@ -5,6 +5,7 @@
 // HTTP tile server delivers unique LTI1-encoded tiles for multi-tile benchmarks
 // and Low-tier 256 MiB > 192 MiB striped export verification.
 import assert from 'node:assert/strict'
+import { forwardPlacementOriginal, runProgressivePlacement } from './creative-image-progressive.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
@@ -318,6 +319,10 @@ const tileServer = createServer((req, res) => {
     return
   }
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+  if (process.env.I1_PROGRESSIVE === '1' && /^\/api\/v1\/creative\/media\/[^/]+\/original$/.test(url.pathname)) {
+    void forwardPlacementOriginal(req, res)
+    return
+  }
   if (url.pathname === '/preview/coarse.png') {
     res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=600' })
     res.end(coarsePreviewPng)
@@ -776,6 +781,18 @@ async function runSuite() {
     object_states: [],
   }
 
+  const progressive = process.env.I1_PROGRESSIVE === '1'
+  if (progressive) {
+    assert.ok(api && process.env.I1_PLACEMENT_CANVAS)
+    const response = await fetch(api + '/api/v1/creative/canvases/' + process.env.I1_PLACEMENT_CANVAS, {
+      headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
+    })
+    assert.equal(response.status, 200)
+    const nodes = (await response.json()).nodes.filter((node) => node.metadata.type_key === 'core.image')
+    assert.equal(nodes.length, 1)
+    canvasDoc.nodes.push(...nodes)
+  }
+
   let failNextCompletion = false
   let firstLookupAt
   let firstAuthorizeAt
@@ -829,6 +846,18 @@ async function runSuite() {
     const path = url.pathname
     const json = (value, status = 200) => route.fulfill({ status, json: value })
 
+    if (progressive && url.origin === tileBaseURL) return route.continue()
+    if (progressive && (path.includes('/creative/assets') || path.endsWith('/library/empty-trash') ||
+        path.includes('/creative/media/') || (path.endsWith('/media-access-tickets') &&
+          !req.postDataJSON().content_revision_id.startsWith('prev_')))) {
+      const res = await route.fetch({ url: api + path + url.search, maxRedirects: 0,
+        headers: { ...req.headers(), authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN } })
+      if (path.endsWith('/media-access-tickets') && req.postDataJSON().role === 'original' && res.ok()) {
+        const ticket = await res.json()
+        return json({ ...ticket, url: tileBaseURL + ticket.url })
+      }
+      return route.fulfill({ response: res })
+    }
     if (api && (path.endsWith('/media-parts') || path.includes('/image-tiles/') || path.includes('/image-manifests') ||
         (path.includes('/documents/' + fixtureDoc) && !path.endsWith('/image-preview')))) {
       const source = path.endsWith('/image-import')
@@ -1201,6 +1230,8 @@ async function runSuite() {
   page.setDefaultTimeout(30_000)
   page.on('pageerror', (err) => pageErrors.push(err.message))
   page.on('console', (msg) => {
+    if (progressive && msg.location().url.startsWith(tileBaseURL + '/api/v1/creative/media/') &&
+        /404|503/.test(msg.text())) return
     if (reliability && msg.location().url.split('?')[0].endsWith('/commands') && /409|ERR_CONNECTION_RESET/.test(msg.text())) return
     if (importStress && msg.location().url === `${tileBaseURL}/upload-part/${failPutID}` && msg.text().includes('503')) return
     if (msg.type() === 'error') consoleErrors.push(msg.text())
@@ -1305,6 +1336,12 @@ async function runSuite() {
     const saved = async (revision) => {
       await page.waitForFunction((r) => window.__imageEditorDebug?.getSessionRevision() === String(r), revision)
       await page.locator('.cc-image-placement').waitFor({ state: 'detached' })
+    }
+    if (progressive) {
+      await runProgressivePlacement({ context, page, baseURL, editor, box, saved, fixtureDoc })
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      return
     }
     const drop = async (w, h, target = viewport) => {
       const result = await target.evaluate(async (element, [width, height]) => {

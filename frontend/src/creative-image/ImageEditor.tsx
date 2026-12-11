@@ -100,7 +100,7 @@ import {
 } from './state/apply.ts'
 import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps,
-  layerTransform, originalSize, placementRect, placementTransform, planTransform, sampledSource, samplingPlan, type Placement,
+  layerTransform, originalSize, placementRect, placementTransform, planTransform, sampledSource, samplingPlan, type Placement, type PlacementPreview,
 } from './state/placement.ts'
 import { withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
 import {
@@ -120,6 +120,7 @@ import {
   type ExportDialogFailure,
   type ExportRequestParams,
 } from './ui/ExportDialog.tsx'
+import { usePlacementMedia } from './ui/usePlacementMedia.ts'
 import { HistoryDrawer } from './ui/HistoryDrawer.tsx'
 import { LayerDock } from './ui/LayerDock.tsx'
 import {
@@ -635,7 +636,21 @@ export default function ImageEditor({
 
   const [newLayerOpen, setNewLayerOpen] = useState(false)
   const [sourcePreview, setSourcePreview] = useState<string | null>(null)
-  const [placement, setPlacement] = useState<Placement | null>(null)
+  const [placementDraft, setPlacement] = useState<Placement | null>(null)
+  const remoteMedia = usePlacementMedia(placementDraft?.remote)
+  const placement = useMemo(() => {
+    const full = remoteMedia.original
+    if (!placementDraft || !full || (placementDraft.width === full.width && placementDraft.height === full.height)) {
+      return placementDraft
+    }
+    // Older media metadata can predate orientation correction. Retain the chosen
+    // centre, scale and angle, but always commit the actual decoded pixel extent.
+    const size = { width: full.width, height: full.height }
+    return { ...placementDraft, ...size, canvas: placementDraft.first ? size : placementDraft.canvas }
+  }, [placementDraft, remoteMedia.original])
+  const placementBlob = placement?.blob ?? remoteMedia.original?.blob
+  const placementURL = placement?.url ?? remoteMedia.original?.url ?? remoteMedia.previewURL
+  const waitingForOriginal = Boolean(placement?.remote && !placementBlob)
   const placingRef = useRef(false)
   const [draggingFile, setDraggingFile] = useState(false)
   const [placeOpen, setPlaceOpen] = useState(false)
@@ -794,7 +809,8 @@ export default function ImageEditor({
     }
   }, [placement, unsafeToLeave])
   useEffect(() => {
-    if (placement) return () => URL.revokeObjectURL(placement.url)
+    const url = placement?.url
+    if (url) return () => URL.revokeObjectURL(url)
   }, [placement])
 
   // Initialize GPU device, shared Session-owned Worker pool, Compositor (or WebGL2 preview), and Document session.
@@ -1506,11 +1522,11 @@ export default function ImageEditor({
       .catch((err: unknown) => setActionError(err instanceof Error ? err.message : '新建图层组失败'))
   }, [activeState, isReadOnly])
 
-  const savePlacement = useCallback(async (draft: Placement, transform: AffineTransform) => {
+  const savePlacement = useCallback(async (draft: Placement, transform: AffineTransform, blob = draft.blob) => {
     const session = sessionRef.current
     const pool = poolRef.current
     const compositor = compositorRef.current
-    if (!session || !pool || !compositor || placingRef.current) return
+    if (!session || !pool || !compositor || !blob || placingRef.current) return
     const currentState = () => {
       const { base, projected } = session.snapshot()
       if (sessionRef.current !== session || currentAccount() !== account || !base || !projected || base.trashed_at ||
@@ -1529,7 +1545,7 @@ export default function ImageEditor({
       const bounds = { x: 0, y: 0, width: draft.width, height: draft.height }
       const plan = planTransform(bounds, transform)
       checkImageSize(plan.output)
-      const tiles = await withImageTiles(draft.blob, gpuRef.current?.device ?? null, undefined,
+      const tiles = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
         async (size, batches) => {
           if (size.width !== draft.width || size.height !== draft.height) {
             throw new Error('图片解码尺寸与预览不一致，请重新置入')
@@ -1537,7 +1553,7 @@ export default function ImageEditor({
           return collectLocalTiles(batches)
         })
       currentState()
-      const original = await session.stagePixels(bounds, tiles, 512, { blob: draft.blob, revision: draft.revision })
+      const original = await session.stagePixels(bounds, tiles, 512, { blob, revision: draft.revision })
       staged.push(original)
       const ops = placementOps(currentState(), draft, plan.output, original,
         plan.identity ? undefined : sampledSource(original, bounds, transform, 0, 0))
@@ -1559,55 +1575,72 @@ export default function ImageEditor({
     }
   }, [account])
 
-  const handlePlaceBlob = useCallback(
-    async (blob: Blob, title: string, revision?: string) => {
-      const session = sessionRef.current
-      const base = session?.snapshot().base
-      if (!session || !base || !activeState || isReadOnly || placingRef.current || placement ||
-          busyAction || cropDraft || transformDraft || importingSource) {
-        throw new Error('请先完成当前操作再置入图片')
-      }
-      placingRef.current = true
-      setBusyAction('正在读取图片…')
-      setActionError(null)
-      const url = URL.createObjectURL(blob)
-      let draft: Placement
-      try {
-        const preview = new Image()
-        preview.src = url
-        await preview.decode()
-        if (sessionRef.current !== session) throw new Error('文档已关闭')
-        const width = preview.naturalWidth
-        const height = preview.naturalHeight
-        checkImageSize({ width, height })
-        draft = {
-          id: generateLayerID(), title, blob, revision, url, width, height, first: awaitingImage,
-          canvas: awaitingImage ? { width, height } : activeState.canvas,
-          layersRev: base.unit_revs.layers!, canvasRev: base.unit_revs.canvas!,
-        }
-      } catch (err) {
-        URL.revokeObjectURL(url)
-        throw err instanceof DOMException ? new Error('无法读取图片，请检查文件是否完好') : err
-      } finally {
-        placingRef.current = false
-        if (sessionRef.current === session) setBusyAction(null)
-      }
-      setPlaceOpen(false)
-      setDrawerKind(null)
-      setPlacement(draft)
-      const initial = placementTransform(draft, draft.canvas)
-      if (draft.first) {
-        setTool('move')
-        fitViewport()
-        await savePlacement(draft, initial)
-      } else {
-        setTool('transform')
-        setTransformDraft(initial)
-      }
-    },
-    [activeState, isReadOnly, placement, busyAction, cropDraft, transformDraft, importingSource,
-      awaitingImage, fitViewport, savePlacement],
-  )
+  // Capture the document and base revisions at selection, before asynchronous reads.
+  const preparePlacement = () => {
+    const session = sessionRef.current
+    const base = session?.snapshot().base
+    if (!session || !base || !activeState || isReadOnly || placingRef.current || placement ||
+        busyAction || cropDraft || transformDraft || importingSource) {
+      throw new Error('请先完成当前操作再置入图片')
+    }
+    return { id: generateLayerID(), first: awaitingImage, canvas: activeState.canvas,
+      layersRev: base.unit_revs.layers!, canvasRev: base.unit_revs.canvas! }
+  }
+
+  const showPlacement = (draft: Placement) => {
+    setActionError(null)
+    setPlaceOpen(false)
+    setDrawerKind(null)
+    setPlacement(draft)
+    const initial = placementTransform(draft, draft.canvas)
+    if (draft.first) {
+      setTool('move')
+      fitViewport()
+    } else {
+      setTool('transform')
+      setTransformDraft(initial)
+    }
+    return initial
+  }
+
+  const handlePlacePreview = (remote: PlacementPreview, title: string) => {
+    const base = preparePlacement()
+    showPlacement({ ...base, width: remote.width, height: remote.height, title, revision: remote.revision,
+      remote, canvas: base.first ? remote : base.canvas })
+  }
+
+  useEffect(() => {
+    if (placement?.first && remoteMedia.original && !isReadOnly) {
+      void savePlacement(placement, placementTransform(placement, placement.canvas), remoteMedia.original.blob)
+    }
+  }, [placement, remoteMedia.original, isReadOnly, savePlacement])
+
+  const handlePlaceBlob = async (blob: Blob, title: string, revision?: string) => {
+    const base = preparePlacement()
+    const session = sessionRef.current
+    placingRef.current = true
+    setBusyAction('正在读取图片…')
+    setActionError(null)
+    const url = URL.createObjectURL(blob)
+    let draft: Placement
+    try {
+      const preview = new Image()
+      preview.src = url
+      await preview.decode()
+      if (sessionRef.current !== session) throw new Error('文档已关闭')
+      const size = { width: preview.naturalWidth, height: preview.naturalHeight }
+      checkImageSize(size)
+      draft = { ...base, ...size, title, blob, revision, url, canvas: base.first ? size : base.canvas }
+    } catch (err) {
+      URL.revokeObjectURL(url)
+      throw err instanceof DOMException ? new Error('无法读取图片，请检查文件是否完好') : err
+    } finally {
+      placingRef.current = false
+      if (sessionRef.current === session) setBusyAction(null)
+    }
+    const initial = showPlacement(draft)
+    if (draft.first) await savePlacement(draft, initial)
+  }
 
   const canDrop = Boolean(activeState && !isReadOnly && !interactionLocked &&
     !cropDraft && !transformDraft && !newLayerOpen && !exportOpen && !settingsOpen && !placeOpen)
@@ -1818,7 +1851,7 @@ export default function ImageEditor({
     const compositor = compositorRef.current
     const pool = poolRef.current
     if (placement && transformDraft && !isReadOnly) {
-      await savePlacement(placement, transformDraft)
+      await savePlacement(placement, transformDraft, placementBlob)
       return
     }
     if (!session || !compositor || !pool || !activeLayer || !transformDraft || isReadOnly) return
@@ -1873,7 +1906,7 @@ export default function ImageEditor({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '自由变换提交失败')
     }
-  }, [activeLayer, activeManifests, transformDraft, isReadOnly, placement, savePlacement])
+  }, [activeLayer, activeManifests, transformDraft, isReadOnly, placement, placementBlob, savePlacement])
 
   const cancelTransform = useCallback(() => {
     if (placingRef.current) return
@@ -4262,9 +4295,11 @@ export default function ImageEditor({
       : localSave.offline ? '离线编辑' : '保存中…'
     : null
   const placementStatus = placement || importingSource
-    ? busyAction || sessionSnap?.firstImportState === 'importing'
-      ? '正在置入…'
-      : placement?.first || importingSource ? '尚未置入' : '等待确认置入'
+    ? waitingForOriginal
+      ? (remoteMedia.error ? '原图加载失败' : '正在加载原图…')
+      : busyAction || sessionSnap?.firstImportState === 'importing'
+        ? '正在置入…'
+        : placement?.first || importingSource ? '尚未置入' : '等待确认置入'
     : null
   const exportDisabled =
     interactionLocked || pendingSave ||
@@ -4624,7 +4659,7 @@ export default function ImageEditor({
             <button type="button" className="btn is-compact" onClick={cancelTransform}>
               <X size={13} /> 取消 (Esc)
             </button>
-            <button type="button" className="btn btn-primary is-compact" onClick={() => void commitTransform()}>
+            <button type="button" className="btn btn-primary is-compact" disabled={waitingForOriginal} onClick={() => void commitTransform()}>
               <Check size={13} /> 确认变换 (Enter)
             </button>
           </>
@@ -4844,12 +4879,22 @@ export default function ImageEditor({
             </div>
           )}
 
-          {placement?.first && !busyAction && (
+          {waitingForOriginal && (placement?.first || remoteMedia.error) && (
+            <div className={`cc-image-banner${remoteMedia.error ? ' is-danger' : ''}`} role={remoteMedia.error ? 'alert' : 'status'}>
+              <span>{remoteMedia.error ?? '正在加载原图…'}</span>
+              <button type="button" className="btn is-compact" onClick={cancelTransform}>取消置入</button>
+              {remoteMedia.error && (
+                <button type="button" className="btn is-compact" onClick={remoteMedia.retry}>重新读取原图</button>
+              )}
+            </div>
+          )}
+
+          {placement?.first && !waitingForOriginal && !busyAction && actionError && (
             <div className="cc-image-banner is-danger" role="alert">
-              <span>{actionError ?? '图片尚未保存'}</span>
+              <span>{actionError}</span>
               <button type="button" className="btn is-compact" onClick={cancelTransform}>取消置入</button>
               <button type="button" className="btn btn-primary is-compact" disabled={isReadOnly}
-                onClick={() => void savePlacement(placement, placementTransform(placement, placement.canvas))}>
+                onClick={() => void savePlacement(placement, placementTransform(placement, placement.canvas), placementBlob)}>
                 重试保存
               </button>
             </div>
@@ -4901,11 +4946,11 @@ export default function ImageEditor({
                   <img className="cc-image-source-preview" src={sourcePreview} alt="" draggable={false}
                     style={{ left: canvasTopLeft.x, top: canvasTopLeft.y, width: canvasScreenW, height: canvasScreenH }} />
                 )}
-                {placement && placedRect && !activeLayers.some((layer) => layer.id === placement.id) && (
+                {placement && placementURL && placedRect && !activeLayers.some((layer) => layer.id === placement.id) && (
                   <div className="cc-image-placement" style={{
                     left: canvasTopLeft.x, top: canvasTopLeft.y, width: canvasScreenW, height: canvasScreenH,
                   }}>
-                    <img src={placement.url} alt="" draggable={false} style={{
+                    <img src={placementURL} alt="" draggable={false} style={{
                       left: placedRect.x * camera.zoom, top: placedRect.y * camera.zoom,
                       width: placedRect.width * camera.zoom, height: placedRect.height * camera.zoom,
                       transform: `rotate(${transformDraft?.rotationRad ?? 0}rad)`,
@@ -5248,6 +5293,7 @@ export default function ImageEditor({
           canvasNodes={canvasNodes}
           busy={Boolean(busyAction)}
           onPlaceBlob={handlePlaceBlob}
+          onPlacePreview={handlePlacePreview}
           onClose={() => setPlaceOpen(false)}
         />
       )}

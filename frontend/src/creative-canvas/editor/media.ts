@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import { request } from '../../api/transport.ts'
+import { ApiError, request } from '../../api/transport.ts'
 import { getAuthSnapshot } from '../../auth/session.ts'
 import { read } from './api.ts'
 import { invalidateReads } from './readCache.ts'
@@ -456,6 +456,6 @@ export async function readMediaImage(url: string, signal: AbortSignal) {
     credentials: 'same-origin',
     cache: 'no-store',
   })
-  if (!response.ok) throw new Error('媒体加载失败')
+  if (!response.ok) throw new ApiError(response.status, 'media_read_failed', '媒体加载失败')
   return response.blob()
 }

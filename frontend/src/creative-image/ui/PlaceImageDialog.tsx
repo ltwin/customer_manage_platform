@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FolderOpen, Image as ImageIcon, Layers, Upload, X } from 'lucide-react'
 import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
 import * as api from '../../creative-canvas/editor/api.ts'
-import { droppedImage } from '../state/placement.ts'
+import { droppedImage, placementPreview, type PlacementPreview } from '../state/placement.ts'
 import { MediaFigure } from '../../creative-canvas/editor/MediaView.tsx'
-import { mediaTicket, readMediaImage } from '../../creative-canvas/editor/media.ts'
+import { readPlacementOriginal } from './usePlacementMedia.ts'
 
 type PlaceTab = 'local' | 'library' | 'canvas'
 
@@ -12,11 +12,13 @@ export function PlaceImageDialog({
   canvasNodes,
   busy,
   onPlaceBlob,
+  onPlacePreview,
   onClose,
 }: {
   canvasNodes: readonly CanvasNode[]
   busy: boolean
   onPlaceBlob: (blob: Blob, title: string, revision?: string) => Promise<void>
+  onPlacePreview: (source: PlacementPreview, title: string) => void
   onClose: () => void
 }) {
   const [tab, setTab] = useState<PlaceTab>('local')
@@ -25,6 +27,9 @@ export function PlaceImageDialog({
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [fetching, setFetching] = useState(false)
+
+  const reading = useRef<AbortController | null>(null)
+  useEffect(() => () => reading.current?.abort(), [])
 
   const readyCanvasImages = useMemo(
     () =>
@@ -60,19 +65,27 @@ export function PlaceImageDialog({
     return () => controller.abort()
   }, [tab, query])
 
-  const placeFromRevision = async (contentRevisionID: string, title: string) => {
+  const placeFromRevision = async (contentRevisionID: string, title: string, content?: api.Content) => {
     setError(null)
-    setFetching(true)
+    if (reading.current) return
     const controller = new AbortController()
     try {
-      const ticket = await mediaTicket(contentRevisionID, 'original', 'display')
-      const blob = await readMediaImage(ticket.url, controller.signal)
+      const preview = placementPreview(contentRevisionID, content)
+      if (preview) {
+        onPlacePreview(preview, title)
+        return
+      }
+      reading.current = controller
+      setFetching(true)
+      const blob = await readPlacementOriginal(contentRevisionID, controller.signal)
+      controller.signal.throwIfAborted()
       await onPlaceBlob(blob, title, contentRevisionID)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '置入图片失败')
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '置入图片失败')
     } finally {
-      setFetching(false)
+      reading.current = null
+      if (!controller.signal.aborted) setFetching(false)
     }
   }
 
@@ -94,7 +107,7 @@ export function PlaceImageDialog({
       className="cc-image-modal-backdrop"
       role="presentation"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !disabled) onClose()
+        if (e.target === e.currentTarget && !busy) onClose()
       }}
     >
       <div
@@ -104,7 +117,7 @@ export function PlaceImageDialog({
         aria-label="置入图片"
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.key === 'Escape' && !disabled) onClose()
+          if (e.key === 'Escape' && !busy) onClose()
         }}
       >
         <header className="cc-image-modal-head">
@@ -113,7 +126,7 @@ export function PlaceImageDialog({
             type="button"
             className="btn is-icon"
             aria-label="关闭"
-            disabled={disabled}
+            disabled={busy}
             onClick={onClose}
           >
             <X size={15} />
@@ -152,8 +165,10 @@ export function PlaceImageDialog({
           </div>
 
           <p className="cc-image-hint">
-            图片将成为独立图层。删除原资产或画布节点不会影响本文档。
+            置入完成后，文档会独立保留原图像素。
           </p>
+
+          {fetching && <p className="cc-image-hint" role="status">正在加载原图…</p>}
 
           {error && (
             <div className="cc-image-alert is-danger" role="alert">
@@ -215,7 +230,7 @@ export function PlaceImageDialog({
                       aria-selected={false}
                       className="cc-image-picker-card"
                       disabled={disabled}
-                      onClick={() => void placeFromRevision(asset.content_revision_id, asset.title)}
+                      onClick={() => void placeFromRevision(asset.content_revision_id, asset.title, asset.content)}
                     >
                       <MediaFigure
                         content={asset.content}
@@ -246,7 +261,7 @@ export function PlaceImageDialog({
                       className="cc-image-picker-card"
                       disabled={disabled}
                       onClick={() =>
-                        void placeFromRevision(node.content!.id, node.metadata.title || '画布图片')
+                        void placeFromRevision(node.content!.id, node.metadata.title || '画布图片', node.content!)
                       }
                     >
                       <MediaFigure
@@ -267,7 +282,7 @@ export function PlaceImageDialog({
         </div>
 
         <footer className="cc-image-modal-foot">
-          <button type="button" className="btn" disabled={disabled} onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             取消
           </button>
         </footer>

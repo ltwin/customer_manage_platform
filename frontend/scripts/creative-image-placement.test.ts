@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { Content } from '../src/creative-canvas/editor/api.ts'
 import type { ImageDocument, ImageState } from '../src/creative-image/api.ts'
 import { applyImageOps, applyUnitViewPatch, collectManifestRootIDs, isPixelOperation, touchedUnitsForOps } from '../src/creative-image/state/apply.ts'
 import {
-  awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps, placementRect, placementTransform,
+  awaitingFirstImage, checkImageSize, droppedImage, placementPreview, fitZoom, placementOps, placementRect, placementTransform,
   layerTransform, originalSize, planTransform, transformSource,
 } from '../src/creative-image/state/placement.ts'
 import { inverseAffineMatrix, transformPatches } from '../src/creative-image/engine/geometry.ts'
@@ -62,6 +63,20 @@ test('fit centers landscape and portrait, keeps small images native, and support
   assert.equal(fitZoom({ width: 20000, height: 2000 }, { width: 520, height: 600 }), 424 / 20000)
   assert.throws(() => checkImageSize({ width: 10500, height: 10500 }))
   assert.throws(() => checkImageSize({ width: 20001, height: 1 }))
+})
+
+test('progressive placement uses the selected revision and oriented original size for every preview role', () => {
+  const original = { role: 'original' as const, width: 4542, height: 10109, mime: 'image/jpeg', blob_id: 'src', byte_size: 100, duration_ms: null }
+  const display = { ...original, role: 'display' as const, width: 719, height: 1600, blob_id: 'preview' }
+  const thumb = { ...display, role: 'thumbnail' as const }
+  const content: Content = { id: 'r', content_id: 'c', kind: 'image', truncated: false, sequence: '1', payload: {}, media: [original, thumb, display] }
+  const wanted = { revision: 'r', width: 4542, height: 10109 }
+  assert.deepEqual(placementPreview('r', content), { ...wanted, role: 'display' })
+  assert.deepEqual(placementPreview('r', { ...content, media: [thumb, original] }), { ...wanted, role: 'thumbnail' })
+  assert.equal(placementPreview('other', content), undefined)
+  assert.equal(placementPreview('r', { ...content, media: [display, { ...original, height: null }] }), undefined)
+  assert.equal(placementPreview('r', { ...content, media: [original] }), undefined)
+  assert.equal(placementPreview('r'), undefined)
 })
 
 test('drop accepts one supported file, including empty MIME, rejects non-images and multiple files', () => {

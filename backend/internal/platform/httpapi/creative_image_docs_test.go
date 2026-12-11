@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,8 +22,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
+	"github.com/samson/customer-manage-platform/backend/internal/creativelibrary"
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/auth"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/httpapi"
@@ -29,7 +34,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/versionedfs"
 )
 
-func newImageHTTP(t *testing.T) (http.Handler, creativedocument.Document, string) {
+func newImageHTTP(t *testing.T, setup ...func(store.AccountScope, *creativemedia.Service)) (http.Handler, creativedocument.Document, string) {
 	t.Helper()
 	cfg := creativemedia.DefaultConfig()
 	key := bytes.Repeat([]byte{3}, 32)
@@ -41,7 +46,7 @@ func newImageHTTP(t *testing.T) (http.Handler, creativedocument.Document, string
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := creativemedia.NewService(cfg, local, creativemedia.NewVerifier(cfg), key, "/media")
+	svc, err := creativemedia.NewService(cfg, local, creativemedia.NewVerifier(cfg), key, "/api/v1/creative/media")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +71,9 @@ func newImageHTTP(t *testing.T) (http.Handler, creativedocument.Document, string
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	for _, init := range setup {
+		init(scope, svc)
 	}
 	return router, doc, issueToken(t, tokens, testAcctID)
 }
@@ -298,15 +306,73 @@ func TestImageSourceBrowser(t *testing.T) {
 	if os.Getenv("I1_IMPORT_PHOTO") == "" || os.Getenv("CREATIVE_EDITOR_URL") == "" {
 		t.Fatal("missing photo or preview URL")
 	}
-	router, doc, token := newImageHTTP(t)
+	var canvas string
+	router, doc, token := newImageHTTP(t, func(scope store.AccountScope, svc *creativemedia.Service) {
+		if os.Getenv("I1_PROGRESSIVE") == "1" {
+			canvas = seedPlacementSources(t, scope, svc)
+		}
+	})
 	server := httptest.NewServer(router)
 	defer server.Close()
 	cmd := exec.CommandContext(t.Context(), "node", "--experimental-transform-types", "scripts/creative-image.e2e.mjs")
 	cmd.Dir = "../../../../frontend"
-	cmd.Env = append(os.Environ(), "I1_IMPORT_ONLY=1", "I1_SOURCE_API="+server.URL, "I1_SOURCE_DOC="+doc.ID, "I1_SOURCE_TEST_TOKEN="+token)
+	cmd.Env = append(os.Environ(), "I1_IMPORT_ONLY=1", "I1_PLACEMENT_CANVAS="+canvas, "I1_SOURCE_API="+server.URL, "I1_SOURCE_DOC="+doc.ID, "I1_SOURCE_TEST_TOKEN="+token)
 	output, err := cmd.CombinedOutput()
 	t.Log(string(output))
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Two independent revisions of the same photograph. Only the second also has a canvas owner.
+func seedPlacementSources(t *testing.T, scope store.AccountScope, svc *creativemedia.Service) string {
+	t.Helper()
+	ctx := t.Context()
+	photo := os.Getenv("I1_IMPORT_PHOTO")
+	stat, err := os.Stat(photo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectReceipt, err := creativecanvas.CreateProject(ctx, scope, creativeCommand(t, creativecanvas.CreateProjectInput{Name: "渐进置入"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project creativecanvas.ProjectResult
+	if err := json.Unmarshal(projectReceipt.Outcome.Response, &project); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"仅素材库", "节点也持有"} {
+		prepared, err := svc.PrepareGeneratedMedia(ctx, scope, title, "image", "image/jpeg", stat.Size(), true, func(context.Context) (io.ReadCloser, error) { return os.Open(photo) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		var asset creativelibrary.AssetResult
+		err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+			if err := tx.LockCreativeWrite(ctx); err != nil {
+				return err
+			}
+			if _, err := creativelibrary.LockLibraryInTx(ctx, tx); err != nil {
+				return err
+			}
+			_, err := svc.CommitGeneratedMediaInTx(ctx, tx, prepared, func(r creativecontent.Revision) error {
+				var err error
+				asset, err = creativelibrary.CreateFromRevisionInTx(ctx, tx, r, creativelibrary.ImportTarget{Title: title})
+				return err
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if title == "节点也持有" {
+			_, err = creativecanvas.AddNode(ctx, scope, creativeCommand(t, creativecanvas.AddNodeInput{
+				CanvasID: project.CanvasID, NodeID: "cwnode_" + uuid.NewString(), Title: title, TypeKey: "core.image", ExpectedTopologyRevision: 1,
+				Asset: &creativelibrary.AssetReference{ID: asset.ID, Revision: asset.Revision, ContentRevisionID: asset.ContentRevisionID},
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return project.CanvasID
 }

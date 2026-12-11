@@ -1,3 +1,4 @@
+import type { Content } from '../../creative-canvas/editor/api.ts'
 import type { ImageDocument, ImageLayer, ImageState } from '../api.ts'
 import { transformedBoundingRect, type AffineTransform, type IntRect } from '../engine/geometry.ts'
 import { nextOrderInParent, type ImageOperation } from './apply.ts'
@@ -7,13 +8,28 @@ export type Size = Pick<IntRect, 'width' | 'height'>
 export type Placement = Size & {
   id: string
   title: string
-  blob: Blob
-  revision?: string
-  url: string
   first: boolean
   canvas: Size
   layersRev: string
   canvasRev: string
+} & (
+  | { blob: Blob; url: string; revision?: string; remote?: undefined }
+  | { remote: PlacementPreview; revision: string; blob?: undefined; url?: undefined }
+)
+
+export type PlacementPreview = Size & { revision: string; role: 'display' | 'thumbnail' }
+
+// Only the original's oriented dimensions can define a placement or its canvas.
+export function placementPreview(revision: string, content?: Content): PlacementPreview | undefined {
+  if (content?.id !== revision) return
+  const media = content.media
+  const original = media?.find((item) => item.role === 'original')
+  const role = media?.find((item) => item.role === 'display')?.role ??
+    media?.find((item) => item.role === 'thumbnail')?.role
+  if (!original?.width || !original.height || (role !== 'display' && role !== 'thumbnail')) return
+  const size = { width: original.width, height: original.height }
+  checkImageSize(size)
+  return { ...size, revision, role }
 }
 
 // The v1 wire format requires a valid canvas even before the first placement.

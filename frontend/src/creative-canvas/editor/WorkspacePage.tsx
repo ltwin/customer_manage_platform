@@ -2971,6 +2971,7 @@ function Workspace({ account }: { account: string }) {
           }
         >
           <LayeredImageEditor
+            key={`${account}:${maximized.id}`}
             documentID={maximized.id}
             canvasID={canvasID}
             nodeID={maximized.nodeID}
