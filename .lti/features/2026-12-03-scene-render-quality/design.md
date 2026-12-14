@@ -3,7 +3,7 @@
 > 围绕 3D 编辑器实时 GI（`realtime_gi`）画质短板，分阶段重构「清晰度与抗锯齿 → 探针抗薄墙漏光与粗糙反射 → 光追软阴影 → 逐像素漫反射 Final Gather → 视口静止原生分辨率精化与光学后处理」全链路：
 > - **去糊（Q1 已落地）**：解除视口 `pixelRatio: 1` 硬锁，锁定**方案 B+（原生 DPR 主渲染 + 1× CSS 低分效果 + `upsampleLowResBilateral`）**；升级 5-tap Catmull-Rom 历史采样 + YCoCg 裁剪 + 欠采样贴图负 `mipBias` + 带除零守卫的温和 RCAS（导出关 RCAS）；导出与 `render_view` 绕过 TRAA 递归混合与反射强空间模糊（`raw-history`，`warmup = 2`），由独立相机抖动所有者配合 `AccumulateNode` 做真 SSAA 累积；同步作为公共灯光模型缺陷修复 `cubePCSS` 坡度深度余量（`lightModelVersion → lights-v3`）。
 > - **止漏（Q2 已落地）**：统一线性 FP32 历史与编码图集写入协议（`PROBE_ENCODING = 'cross'`、`PROBE_GAMMA = 3`、`PROBE_BACK_FLOOR = 0.02`、`PROBE_BIAS_SCALE = 0.5`，含 `rescaleKernel` 与边界），深度矩平方前归一化 `(E[u], E[u²])`，拆分几何法线与查询方向；视口 `roughness > 0.5` 经材质高光响应接入探针光泽回退。
-> - **追平 Lumen（逐像素追踪层，Q3 穿刺锁定）**：在 `render/trace` 暴露最小有限距离可见性与可配置一阶采集接口，出图与静止视口在 `builder.context.getShadow` 接入 Fragment MRT 光追阴影遮罩（保持正向深度、暂缓 Reversed-Z）、经 Fragment Pass 逐像素发射 `K = 1` 全程纯 BVH 一阶半球漫反射光线（命中点以 `V = nGeom` 读加固探针承接多反弹 + 累积后 3×3 引导双边滤波、`envMip = 0.5`、跳过导出 SSGI），消除几何已建模且射程内的一阶薄墙漏光并补齐厘米级接触遮挡与近场渗色；Q6 采用 S1 预构建双管线零重编译切入静止原生 DPR 精化（运动期维持纯 Q2 探针），并补齐克制物理 Bloom（透明背景关闭）与 `SSRTraceNode.binaryRefine` 实测。
+> - **追平 Lumen（逐像素追踪层，Q3 穿刺锁定）**：在 `render/trace` 暴露最小有限距离可见性与可配置一阶采集接口，出图与静止视口在 `builder.context.getShadow` 接入 Fragment MRT 光追阴影遮罩（保持正向深度、暂缓 Reversed-Z）、经 Fragment Pass 逐像素发射 `K = 1` 全程纯 BVH 一阶半球漫反射光线（命中点以 `V = nGeom` 读加固探针承接多反弹 + 辐照度空间 3×3 引导双边滤波、`envMip = 0.5`、跳过导出 SSGI），消除几何已建模且射程内的一阶薄墙漏光并补齐厘米级接触遮挡与近场渗色；Q6 采用 S1 预构建双管线零重编译切入静止原生 DPR 精化（运动期维持纯 Q2 探针），并补齐克制物理 Bloom（透明背景关闭）与 `SSRTraceNode.binaryRefine` 实测。
 >
 > 逐像素追踪层仅在光追底座可用的 WebGPU 设备运行，其余情况及单 pass 编译失败均按隔离降级规则回退。不新增场景字段与用户渲染调参项。
 
@@ -14,7 +14,7 @@
 - **采用方案（Q1/Q2 已落地，Q3 穿刺锁定 Q4–Q6）**：
   - Q1（已结案）：固化改前基线；视口锁定方案 B+（原生 DPR 主通道 + 1× CSS 效果 + `upsampleLowResBilateral`）；导出绕过 TRAA 混合（唯一相机抖动所有者驱动真 SSAA）与反射强降噪（`raw-history`，`warmup = 2`，导出关 RCAS）；接入带除零与透明覆盖率守卫的视口 RCAS；建立 `render/depth.ts` 统一深度辅助语义；公共修复 `cubePCSS` 坡度深度余量（`lightModelVersion → lights-v3`）。
   - Q2（已结案）：统一探针编码读写（`PROBE_ENCODING = 'cross'`、`PROBE_GAMMA = 3`、`PROBE_BACK_FLOOR = 0.02`、`PROBE_BIAS_SCALE = 0.5`）与归一化深度矩 `(u, u²)`；拆分几何法线与辐照度查询方向；视口粗糙反射经材质高光响应复用探针光泽回退；三项历史草稿 issue 已归档关闭（`67eb79ca`）。
-  - Q4–Q6（Q3 穿刺锁定）：`render/trace` 暴露最小可见性（`occludedWithin`）与一阶采集（`gatherOne`）接口；Q4 在 `GILightingPass` 派生 `PassContext` 的 `builder.context.getShadow` 接入 Fragment MRT 光追阴影遮罩（保持正向深度、暂缓 Reversed-Z；不透明 GI 材质仅绑遮罩不绑阴影图；原始档 `1 mm` / 代理档 `3 mm` 沿几何面法线抬起，背光早退用平滑着色法线 `n`；`GILightingPass` `base` 附件显式 `UnsignedByteType + SRGBColorSpace`；`worldNs = 14`）并做单 pass 失败隔离；Q5 交付 Fragment Pass 逐像素 Final Gather（默认追原始层 `handle.reflect`、全程纯 BVH `maxDistance = 0`、`K = 1` + 累积后 3×3 深度/法线引导双边滤波、`envMip = 0.5`、跳过导出 SSGI、二跳 `probeIrradiance` 固定传 `V = nGeom`、同步供 `seen` 与合成、`worldNs = 22`、`PICTURE_AFTER_WARMUP = 'freeze'`）；Q6 交付候选 S1（预构建双管线 / 双 `PassContext` 指针切换）冷/暖零重编译视口静止原生 DPR 精化（运动期维持纯 Q2 探针）、非透明物理 Bloom、先验 `SSRTraceNode.binaryRefine`、修复 `gpu.ts:495` `saltMaterials()` 兼容，并升 `worldTraceVersion → 2` 交付全部目标契约。
+  - Q4–Q6（Q3 穿刺锁定）：`render/trace` 暴露最小可见性（`occludedWithin`）与一阶采集（`gatherOne`）接口；Q4 在 `GILightingPass` 派生 `PassContext` 的 `builder.context.getShadow` 接入 Fragment MRT 光追阴影遮罩（保持正向深度、暂缓 Reversed-Z；不透明 GI 材质仅绑遮罩不绑阴影图；原始档 `1 mm` / 代理档 `3 mm` 沿几何面法线抬起，背光早退用平滑着色法线 `n`；`GILightingPass` `base` 附件显式 `UnsignedByteType + SRGBColorSpace`；`worldNs = 14`）并做单 pass 失败隔离；Q5 交付 Fragment Pass 逐像素 Final Gather（默认追原始层 `handle.reflect`、全程纯 BVH `maxDistance = 0`、`K = 1` + 辐照度空间 3×3 深度/法线引导双边滤波、`envMip = 0.5`、跳过导出 SSGI、二跳 `probeIrradiance` 固定传 `V = nGeom`、同步供 `seen` 与合成、`worldNs = 22`、`PICTURE_AFTER_WARMUP = 'freeze'`）；Q6 交付候选 S1（预构建双管线 / 双 `PassContext` 指针切换）冷/暖零重编译视口静止原生 DPR 精化（运动期维持纯 Q2 探针）、非透明物理 Bloom、先验 `SSRTraceNode.binaryRefine`、修复 `gpu.ts:495` `saltMaterials()` 兼容，并升 `worldTraceVersion → 2` 交付全部目标契约。
 - **已验证假设与剩余验证限制**：
   - U1–U3 已由 Q1/Q2 实测并合入 `develop`；U4–U7、U9–U11 已由 Q3 五组真机 Metal WebGPU 穿刺全部锁定（详见 `2026-12-08-scene-traced-lighting-spike/discovery/research/summary.md`）；U12 已在 Q2 结案后归档关闭（`67eb79ca`）。
   - 剩余唯一开放验证限制为 **U8（低性能参考设备耗时标定）**：因当前暂缺配套低性能设备，按 owner 2026-12-08 决策暂记为后续独立补测校准项，当前保守沿用 `engines.ts` `slack = 8` 且坚持 J6 不降采样数（4 步补测核对清单见 Q3 `thresholds.md` §3）。
@@ -105,7 +105,7 @@ flowchart LR
 |---|---|---|---|
 | **视口清晰度与抗锯齿** | **已锁定（Q1）**：交互期采用**方案 B+（原生 DPR 主渲染 + 1× CSS 效果 + `upsampleLowResBilateral` + Catmull-Rom + YCoCg TRAA）**，配仅限欠采样材质贴图的负 `mipBias` 与带除零守卫的 `SharpenNode`；导出/静止跳过 TRAA 混合与导出 RCAS，由独立相机抖动所有者 + `AccumulateNode` + `raw-history`（`warmup = 2`）做真 SSAA | Q1 实测方案 B+ 在 2× 屏 `lap_rms ≥ +30%` 且无上游 `TAAUNode` 双附件/细线锁风险，显式解耦防止 `SSGINode` 4× 膨胀；导出真 SSAA + `raw-history` 兼顾锐度、反射细节与确定性 | 直接把全管线升至 DPR=2 会让 SSGI/SSR 耗时暴涨；上游 `TAAUNode` 存在 Metal 校验与细线锁风险 |
 | **探针抗薄墙漏光** | **已锁定（Q2）**：线性 FP32 历史 + 全写入点统一编码图集（`PROBE_ENCODING = 'cross'`、`PROBE_GAMMA = 3`、`PROBE_BACK_FLOOR = 0.02`、`PROBE_BIAS_SCALE = 0.5`）+ 归一化深度矩 `(E[u], E[u²])` + 独立 `nGeom` 与 `queryDir` + 障碍距离重定位 | Q2 单变量实测在压制薄墙漏光与封闭暗室能量守恒间达到最优平衡，并根除深度矩 FP16 精度与方差缺陷 | 无限加密 DDGI 网格（如 32³）显存与射线开销暴涨 8 倍不可承受；`γ = 5` 或过激背面裁切导致暗室退回天空偏亮 |
-| **一阶漫反射与接触遮挡** | **已锁定（Q3 → Q5）**：**Fragment Pass** 逐像素 Final Gather（`render/trace` 暴露 `gatherOne`），默认追原始几何层 `handle.reflect`（超容量随 `reflect` 降代理）、**全程纯 BVH（`maxDistance = 0`）**、**`K = 1` + 累积后 3×3 深度/法线引导双边滤波**、**`envMip = 0.5`**、**不叠额外 AO（导出/精化态跳过 SSGI pass）**；硬性不变量：**二跳查 `probeIrradiance` 时 `V` 固定传命中面几何法线 `nGeom`** | Q3 实测 Fragment 比 Compute 少 1 纹理槽（`11/16` vs `12/16`）且性能持平；全程纯 BVH 远优于 1m/2m 限距及 SS+BVH（SS+BVH 在 `thin-wall` 误差炸至 `33.92%`）；`K=1 + 3×3` 引导滤波在 64f/16f 均达标；跳过 SSGI 省整 pass 且接触 ROI 已在 `0.34%–3.41%`；`V=nGeom` 根治 2 cm 薄墙拐角 12.5 cm 穿墙亮边（`dark-room` 天花板 `0.0597 → 0.0101`） | 不做 8×8 Screen Probes 或 ReSTIR GI；不做限距回退或 SS+BVH 混合；二跳禁用 `V = -dir`；不叠导出 SSGI |
+| **一阶漫反射与接触遮挡** | **已锁定（Q3 → Q5）**：**Fragment Pass** 逐像素 Final Gather（`render/trace` 暴露 `gatherOne`），默认追原始几何层 `handle.reflect`（超容量随 `reflect` 降代理）、**全程纯 BVH（`maxDistance = 0`）**、**`K = 1` + 辐照度空间 3×3 深度/法线引导双边滤波**、**`envMip = 0.5`**、**不叠额外 AO（导出/精化态跳过 SSGI pass）**；硬性不变量：**二跳查 `probeIrradiance` 时 `V` 固定传命中面几何法线 `nGeom`** | Q3 实测 Fragment 比 Compute 少 1 纹理槽（`11/16` vs `12/16`）且性能持平；全程纯 BVH 远优于 1m/2m 限距及 SS+BVH（SS+BVH 在 `thin-wall` 误差炸至 `33.92%`）；`K=1 + 3×3` 引导滤波在 64f/16f 均达标；跳过 SSGI 省整 pass 且接触 ROI 已在 `0.34%–3.41%`；`V=nGeom` 根治 2 cm 薄墙拐角 12.5 cm 穿墙亮边（`dark-room` 天花板 `0.0597 → 0.0101`） | 不做 8×8 Screen Probes 或 ReSTIR GI；不做限距回退或 SS+BVH 混合；二跳禁用 `V = -dir`；不叠导出 SSGI |
 | **物理软阴影** | 短期（Q1 已落地）：公共修复 `cubePCSS` 坡度深度余量（`lightModelVersion → lights-v3`）；正式（**Q3 锁定 → Q4**）：**Fragment MRT Pass**（`outputStruct` 写 1–2 张 RGBA 遮罩），挂于 `GILightingPass` 派生 `PassContext` 的 **`builder.context.getShadow`**；起点沿 `nGeom` 抬起（原始档 `1 mm`、代理档 `3 mm`），背光早退用平滑着色法线 `n`；`GILightingPass` `base` 附件显式设为 `UnsignedByteType + SRGBColorSpace` | Q3 实测 Fragment MRT 在 2K 比 Compute 快 3–5% 且少 1 纹理槽；`builder.context.getShadow` 覆盖 `size = 0`（精确二值）与 85 m CSM 远影，满预算 8 灯不透明材质仅 `9/16` 纹理（`0` 阴影深度图）；`lift = 3 mm` 将 600k-tri 代理误自影降 8.5×（`0.171% → 0.020%`）；平滑法线早退避免曲面终结线竖条；显式 `base` 格式防止与 `realtimeGI` 材质缓存键冲突 | 仅改 `shadowFilter.ts` 会漏 `size = 0` 且受旧阴影视锥裁切；Compute 需多占 1 个槽且 2K 略慢；受遮挡 LTC 高光严格积分留待路径追踪 |
 | **深度精度与光学后处理** | **已锁定（Q3 → Q4/Q6）**：保留 Q1 建立的 `render/depth.ts` 统一深度辅助，**Q4 暂缓启用 WebGPU `reversedDepthBuffer`（保持正向深度独立交付）**；Q6 接入 Three 内置 `BloomNode`（透明导出关闭）并先测现有 `SSRTraceNode.binaryRefine` 开关 | Q3 实测 `three@0.186.1` 开启 Reversed-Z 触发 32 条 `GPUValidationError`（`CopyTextureToTexture` `Depth32Float → Depth24Plus` 校验失败、破坏 `gi_lit_cornell` 45.4% 像素），且需改 9 处本地文件 + 分叉 3 个上游节点（`DenoiseNode`/`SSSNode`/`SSRNode`）；而正向深度在 `≤ 80 m` 误差仅 `0.002–1.05 mm`（`< 3 mm` 代理抬起），收益与风险严重倒挂 | 不在 `three@0.186.1` 强推 Reversed-Z；不引入外部后处理库；不为透明 PNG 发明辉光 alpha 合成协议 |
 | **视口动静切换与运动期 GI** | **已锁定（Q3 → Q6）**：采用**候选 S1（预构建双管线 / 双 `PassContext` 指针切换）**，复用 `deferredBuild.ts` / `SceneRenderer.next` 异步预热精化管线；**运动期维持纯 Q2 探针**（不加半分辨率运动 FG）；顺手修复 `gpu.ts:495` `saltMaterials()` 对 `probeLightFragment` 的兼容 | Q3 实测 S1 在 `?cold=1` 冷首次停手与暖再次停手均 `Δprograms = 0`、`ΔWGSL = 0`、首帧 `27–33 ms`、编辑清零残影 `0.000000`；运动期 0.5× CSS FG 在无额外时域降噪时噪点过高，加降噪会突破 Metal 16 纹理上限 | 放弃 S2 单管线 uniform 开关（增加常驻纹理与分支复杂度）；运动期不加半分辨率 FG |
@@ -164,14 +164,16 @@ flowchart LR
   - **阴影遮罩 pass**：预通道之后、光照通道之前以 **Fragment MRT Pass**（`outputStruct` 写 1–2 张 RGBA 遮罩）运行，覆盖 `shadowBudget.ts` 选出的投射阴影灯（含 `size = 0` 与有尺寸太阳/球形/聚光/矩形/椭圆面光源）。每像素每灯每帧在物理发光面确定性取样 1 点，起点沿几何面法线 `nGeom` 抬起（原始档 `1 mm`、第 2 档代理 `3 mm`），背光早退判别使用平滑着色法线 `n`（防止 64 段曲面终结线竖条），经 `render/trace` 暴露的 `occludedWithin`（复用 `clip` 重试）发射阴影射线写入标量平均可见性；背对灯光或超出光锥/距离直接记 0。
   - **光照通道接入点与附件契约（重要）**：挂于 `GILightingPass` 派生 `PassContext` 的 **`builder.context.getShadow`**（覆盖 `size = 0` 灯且完全绕过 `ShadowNode`/`PointShadowNode` 视锥与近远裁切）；不透明 GI 材质走遮罩时**仅绑定遮罩纹理（`depthTex = 0`，满预算 8 灯材质阶段 `9/16` 纹理）**；`GILightingPass` 的 `base` 附件必须显式设为 `UnsignedByteType + SRGBColorSpace`（与 `realtimeGI` 共用材质缓存键一致）；主光追踪时关闭 `SSSNode` 屏幕接触阴影；半透明表面与体积保留阴影贴图路径（玻璃 `13/16` 纹理）。
 
-### 4. 逐像素漫反射 Final Gather 与合成接入（Q5，Q3 锁定）
+### 4. 逐像素漫反射 Final Gather 与合成接入（Q5）
 
-- **`render/trace` 接口扩展**：暴露可配置一阶采集入口 `gatherOne`，**Fragment Pass** 执行，默认追原始几何层 `handle.reflect`（超容量随 `reflect` 降代理）、**全程纯 BVH（`maxDistance = 0`）**、**`K = 1` + 累积后 3×3 深度/法线引导双边滤波**、未命中天空采用 **`envMip = 0.5`**，严格保留背面置 0 与 `clip` 重试，每个追踪 shader 只绑定一层几何（`11/16` 纹理）。
+- **`render/trace` 接口扩展**：暴露可配置一阶采集入口 `gatherOne`，**Fragment Pass** 执行，默认追原始几何层 `handle.reflect`（超容量随 `reflect` 降代理）、**全程纯 BVH（`maxDistance = 0`）**、**`K = 1` + 辐照度空间 3×3 深度/法线引导双边滤波**、未命中天空采用 **`envMip = 0.5`**，严格保留背面置 0 与 `clip` 重试，每个追踪 shader 只绑定一层几何（`11/16` 纹理）。
+- **滤波位置**。Q3 在累积的辐照度上执行 `F(mean(E_k))`。Q5 逐帧对辐照度执行 `F(E_k)`，同一结果供镜面与最终合成使用，再按原有方式累积成片。直接滤成片会连同材质和高光一起模糊。两种顺序会受到亚像素抖动、半精度钳位及反射历史的不同影响。固定射线、曝光、抖动与机位，按 AC-Q5-3、AC-Q5-4 核验 16/64 帧噪点、接触区域、薄墙、透明细边和高光。未达标时保留 Q3 参考，重新评估独立辐照度累积，禁止通过加大模糊半径掩盖偏差。
 - **二跳探针查询硬性不变量**：`gatherOne` 在一阶命中点调用 `probeIrradiance` 承接二阶及以上反弹时，**`V` 参数必须固定传入命中面几何法线 `nGeom`（严禁传 `-dir`）**，防止 `0.8 * V * 0.5 * s` 偏移把贴近薄墙拐角的短射线反推穿出 2 cm 墙外误采室外阳光探针。
 - **有效像素定义（`covered`）**：沿用原 `scene-traced-lighting` 语义——预通道存在不透明表面且光照通道对该材质执行了 `giSplit` 拆分（排除 `blend` 与 `transmission` 材质）。
 - **估计公式、跳过导出 SSGI 与双路供给**：
   ```text
-  E_gather(p) = π · L(p', ω_1)        // K = 1，ω_1 为绕着色法线余弦分布方向；多帧累积后接 3×3 深度/法线引导双边滤波
+  E_raw(p, k) = π · L(p', ω_1)        // 每帧按着色法线余弦分布取一条射线
+  E_gather(p, k) = F_3x3(E_raw, depth, normal)  // 按帧滤波，再供给反射与最终合成
   // 同一份 E_gather 同时供给 seen（镜面反射读取）与最终 composite；导出/静止精化态跳过 SSGI pass（ao = 1.0）:
   diffuse = mix(A_env, kd · c_E · E_gather / π, covered) + A_light · fill
   ```
@@ -229,8 +231,14 @@ stateDiagram-v2
   - **Q1**：2× 屏视口锐度、2K 导出斜边亚像素样本覆盖与反射噪点、透明背景黑白底复合（无除零 NaN / 空天空精确零）、工作台与实时 GI `cubePCSS` 无条纹；
   - **Q2**：3 项编码/重标定/深度矩数值单测 + 单变量对照表（固定终态参考）+ 单面/双面/封闭几何重定位 + 室内粗糙面无泛蓝；
   - **Q4/Q5**：阴影对照 1024-sample 可见性参考（含 `size = 0` 硬边与超差像素比），采集对照逐像素参考，64 帧导出与 16 帧 `render_view` 平坦区噪点；
-  - **Q6**：冷/暖停手零重编译、编辑清零无残影、降级设备停止重绘、透明导出关闭 Bloom、三阶段 Metal ≤ 16 纹理与双设备整体验收。
+  - **Q6**：冷/暖停手零重编译、编辑清零无残影、降级设备停止重绘、透明导出关闭 Bloom、三阶段 Metal ≤ 16 纹理与 M4 Pro 整体验收，低性能设备按 U8 后续补测。
 - **验证门禁**：遵循 `AGENTS.md` 验证范式——日常仅跑受影响前端单测与定向 e2e，合并 `develop` 前在主检出跑 `make check-merge`。
+
+### Q5 性能归因与验收
+
+- 固定 [Q4 机位和计时边界](../2026-10-24-scene-performance/discovery/research/scene-stress-geometry-and-timing.md)，比较 Q4、Q5 和关闭光追阴影的诊断组。对照时恢复各自的探针策略。记录几何档位、降级标志、有效样本数和图像，分开测冷启动和热态。
+- 按 `prepass → shadowMask → lit` 和 `prepass → finalGather → finalGatherFilter` 分别登记实际工作量。记录 CPU 提交与可获得的 GPU 时间，计时诊断和正式出图分开运行，避免读回同步影响结论。
+- 2011 万面描述去重几何。每通道的可见实例数、提交面数和 draw 数一起记录。超出 35 秒先定位成本，交由性能 Epic 对照验证，保持原阈值、64/16 帧和完整光栅几何。
 
 ## 未决事项
 
@@ -240,7 +248,7 @@ stateDiagram-v2
 | U2 | 导出绕过 `RecurrentDenoiseNode` 后的 SSR 多反弹历史与残余噪点 | Q1、Q6 | **已锁定（Q1 落地）**：`raw-history`（`warmup = 2`），64/16 帧噪点达标 | Q1 已完成 |
 | U3 | 探针编码变体、背面权重、偏移、`coverage` 回退与运动视口短 AO | Q2 | **已锁定（Q2 落地）**：`PROBE_ENCODING = 'cross'`、`PROBE_GAMMA = 3`、`PROBE_BACK_FLOOR = 0.02`、`PROBE_BIAS_SCALE = 0.5` | Q2 已完成 |
 | U4 | Final Gather 追原始/代理、全程/限距、纯 BVH/混合及起点抬起量 | Q4、Q5 | **已锁定（Q3 穿刺）**：默认追原始层 `handle.reflect`、全程纯 BVH（`maxDistance = 0`）、沿 `nGeom` 抬起（原始 `1 mm` / 代理 `3 mm`）、二跳探针 `V = nGeom` | Q3 已完成 |
-| U5 | Final Gather 每帧射线数 K、空间滤波、`envMip`、残余噪点与 `ao` 来源 | Q5 | **已锁定（Q3 穿刺）**：`K = 1` + 累积后 3×3 深度/法线引导双边滤波、`envMip = 0.5`、跳过导出 SSGI（`ao = 1.0`） | Q3 已完成 |
+| U5 | Final Gather 采样与滤波位置 | Q5 | Q3 已锁定 `K = 1`、`envMip = 0.5`、3×3 引导双边核及跳过导出 SSGI。Q5 采用逐帧辐照度滤波，与累积后参考对照 | Q5 验收前 |
 | U6 | 阴影遮罩与 FG 用 Fragment/Compute、每灯最终可见性入口与三阶段 ≤ 16 纹理 | Q4、Q5 | **已锁定（Q3 穿刺）**：双 pass 均用 Fragment（阴影 MRT），挂 `builder.context.getShadow`，三阶段实测 `9/16`（玻璃 `13/16`）、`4/16`（FG `11/16`）、`15/16`（双路 `≤ 16/16`）；`GILightingPass` `base` 显式 `UnsignedByteType + SRGBColorSpace` | Q3 已完成 |
 | U7 | 第 2 档（仅代理层）下光追阴影与 FG 的自阴影表现 | Q4、Q5 | **已锁定（Q3 穿刺）**：代理档沿 `nGeom` 抬起 `3 mm` + 平滑法线 `n` 背光早退（600k-tri `falseSelfShadow 0.020%`、`MAE 0.00138`） | Q3 已完成 |
 | U8 | 低性能参考设备耗时标定（AC-8 双设备校准） | Q4、Q5、Q6 | **已知验证限制（延期后续补测）**：owner 2026-12-08 确认当前暂缺配套低性能设备，先行推进 Q4–Q6；当前保守沿用 `engines.ts` `slack = 8` 且坚持 J6 不降采样数，待设备到位按 Q3 `thresholds.md` §3 四步清单补测校准 | 后续独立补测 |
