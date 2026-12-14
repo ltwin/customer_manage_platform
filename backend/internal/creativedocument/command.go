@@ -218,6 +218,13 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 	if err != nil {
 		return CommandResult{}, err
 	}
+	if guard, ok := t.(interface {
+		CheckReader(context.Context, creativecontent.Payload) error
+	}); ok {
+		if err := guard.CheckReader(ctx, cur.Content.Payload); err != nil {
+			return CommandResult{}, err
+		}
+	}
 	next := head.Revision + 1
 	pre := map[string]bool{}
 	retain := func(r creativecontent.Revision) error {
@@ -531,6 +538,9 @@ func persist(ctx context.Context, tx store.TxAccountScope, t Type, cur Current, 
 		return CommandResult{}, err
 	}
 	if err := insertRefs(ctx, tx, cur.Document.ID, next, refs, pre); err != nil {
+		return CommandResult{}, err
+	}
+	if err := afterPersist(ctx, tx, t, cur.Document.ID, next, Snapshot{Payload: w.snapshot.Payload, Refs: refs}); err != nil {
 		return CommandResult{}, err
 	}
 	if _, err := tx.Update(ctx, "creative_documents", "revision=$2,content_revision_id=$3,title=$4,unit_revs=$5,updated_at=clock_timestamp()", "id=$6",

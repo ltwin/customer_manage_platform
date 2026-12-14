@@ -1,0 +1,4 @@
+{"batch":1,"requests":1024,"requested":69632,"missing":103,"totalMs":171.8807640000001,"p95Ms":0.31229200000001356}
+{"batch":64,"requests":16,"requested":68624,"missing":103,"totalMs":1.9579989999999157,"p95Ms":0.18054200000000264}
+{"batch":256,"requests":4,"requested":68612,"missing":103,"totalMs":0.6860009999999761,"p95Ms":0.20608299999997826}
+{"batch":1024,"requests":1,"requested":68609,"missing":103,"totalMs":0.7763329999999655,"p95Ms":0.7763329999999655}

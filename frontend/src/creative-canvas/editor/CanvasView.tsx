@@ -68,6 +68,7 @@ import {
   ChevronDown,
   Contact,
   RefreshCw,
+  Layers,
 } from 'lucide-react'
 import {
   localMedia,
@@ -79,7 +80,7 @@ import { KindIcon } from './KindIcon.tsx'
 import { kindLabel, nodeKind, untitled } from './nodeKind.ts'
 import type { Asset, Canvas, CanvasNode, GraphAction } from './api.ts'
 import { MediaFigure } from './MediaView.tsx'
-import { isMediaKind, type MediaKind } from './media.ts'
+import { isMediaKind, mediaTicket, type MediaKind } from './media.ts'
 import { parentFirst, selectionRoots, worldPoint } from './graph.ts'
 import { CharacterImage } from '../assets/CharacterFields.tsx'
 import { characterOf } from '../assets/character.ts'
@@ -232,6 +233,66 @@ function SceneCard({ node }: { node: CanvasNode }) {
   )
 }
 
+// 分层图像文档卡片：冷画布阶段不加载编辑器引擎，直接展示预览缩略图与尺寸/层数摘要。
+function LayeredImageCard({ node }: { node: CanvasNode }) {
+  const summary = (
+    node.document_summary as
+      | {
+          image?: {
+            width?: number
+            height?: number
+            layer_count?: number
+            preview_content_revision_id?: string
+          }
+        }
+      | null
+      | undefined
+  )?.image
+  const previewRevID = summary?.preview_content_revision_id ?? null
+  const [previewURL, setPreviewURL] = useState<string | null>(null)
+  useEffect(() => {
+    if (!previewRevID) {
+      setPreviewURL(null)
+      return
+    }
+    let live = true
+    void mediaTicket(previewRevID, 'display', 'display')
+      .catch(() => mediaTicket(previewRevID, 'original', 'display'))
+      .then((t) => {
+        if (live) setPreviewURL(t.url)
+      })
+      .catch(() => {
+        if (live) setPreviewURL(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [previewRevID])
+  if (node.status.content_state === 'unavailable')
+    return <p>当前无法显示此图像文档</p>
+  const metaText =
+    typeof summary?.width === 'number' && typeof summary?.height === 'number'
+      ? `${summary.width} × ${summary.height} · ${summary.layer_count ?? 0} 层`
+      : '正在创建图像文档…'
+  return (
+    <div className="cc-layered-image-card" role="group" aria-label="图像文档">
+      {previewURL ? (
+        <>
+          <img src={previewURL} alt={node.metadata.title || '图像文档预览'} draggable={false} />
+          <span className="cc-layered-image-meta">{metaText}</span>
+        </>
+      ) : (
+        <>
+          <Layers size={36} />
+          <span>{metaText}</span>
+          {node.document_trashed && <small>图像文档在回收站</small>}
+          <small className="cc-empty-hint">双击打开编辑</small>
+        </>
+      )}
+    </div>
+  )
+}
+
 // 本机文件预览：上传中变暗加转圈和进度；服务器内容到达后叠在下面等它加载完。
 function LocalPreview({ local, done = false }: { local: LocalMedia; done?: boolean }) {
   const percent = Math.round((local.progress ?? 0) * 100)
@@ -324,6 +385,7 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
       'core.group',
       'internal.document',
       'core.scene',
+      'core.layered_image',
     ].includes(n.metadata.type_key)
   return (
     <article
@@ -394,9 +456,13 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
         {n.based_on_state === 'stale' && (
           <span
             className="cc-node-stale"
-            title="导出后场景有改动，这张图可能和场景不一致"
+            title={
+              n.based_on_source_type === 'layered_image'
+                ? '导出后图像文档有改动，这张图可能和图像文档不一致'
+                : '导出后场景有改动，这张图可能和场景不一致'
+            }
           >
-            场景已更新
+            {n.based_on_source_type === 'layered_image' ? '图像文档已更新' : '场景已更新'}
           </span>
         )}
       </header>
@@ -513,6 +579,8 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
             )
           ) : n.metadata.type_key === 'core.scene' ? (
             <SceneCard node={n} />
+          ) : n.metadata.type_key === 'core.layered_image' ? (
+            <LayeredImageCard node={n} />
           ) : data.inlineContent ? (
             data.inlineContent.draft ? (
               <InlineNodeText
@@ -866,6 +934,7 @@ export default function CanvasView({
   onImageEditApplied,
   onImageApplyFinished,
   onRefreshCanvas,
+  onRefineImage,
 }: {
   canvas: Canvas
   selected: string | null
@@ -944,6 +1013,8 @@ export default function CanvasView({
   onImageApplyFinished?: (canvasID: string, outcome: EditOutcome) => void
   /** 409 修订冲突时主动拉取最新权威画布快照。 */
   onRefreshCanvas?: () => Promise<Canvas | null>
+  /** 从已有图片节点发起「在编辑器中精修」，创建并打开 core.layered_image 文档。 */
+  onRefineImage?: (node: CanvasNode) => void
 }) {
   // 裁切期间画布快捷键（撤销、删除、移动等）都不生效，避免误改别的东西。
   const croppingRef = useRef(false)
@@ -1332,6 +1403,13 @@ export default function CanvasView({
         disabled: gate.disabled,
         sub: reason,
         action: () => setCompressing(n.id),
+      },
+      {
+        label: '在编辑器中精修',
+        icon: <Layers size={16} />,
+        disabled: gate.disabled || !onRefineImage,
+        sub: reason,
+        action: () => onRefineImage?.(n),
       },
     ]
   }
@@ -1790,6 +1868,22 @@ export default function CanvasView({
     onSelection([id])
     onSelect(id)
   }
+  function createLayeredImage(menu: AddMenuState) {
+    const id = `cwnode_${crypto.randomUUID()}`
+    const size = defaultNodeSize('core.layered_image')
+    act([
+      {
+        type: 'add_node',
+        node_id: id,
+        type_key: 'core.layered_image',
+        title: untitled('core.layered_image'),
+        x: menu.world.x - size.width / 2,
+        y: menu.world.y - size.height / 2,
+      },
+    ])
+    onSelection([id])
+    onSelect(id)
+  }
   function addMenuItems(menu: AddMenuState): CanvasMenuItem[] {
     const from =
       menu.link?.side === 'output'
@@ -1827,6 +1921,12 @@ export default function CanvasView({
           icon: <KindIcon typeKey="core.scene" size={16} />,
           disabled,
           action: () => createScene(menu),
+        },
+        {
+          label: '图像文档',
+          icon: <KindIcon typeKey="core.layered_image" size={16} />,
+          disabled,
+          action: () => createLayeredImage(menu),
         },
         'separator',
         {
@@ -1992,6 +2092,13 @@ export default function CanvasView({
     else if (target.metadata.type_key === 'core.scene')
       items.push({
         label: '打开场景',
+        icon: <Maximize2 size={16} />,
+        disabled: !target.data.document_id,
+        action: () => onEdit(target.id),
+      })
+    else if (target.metadata.type_key === 'core.layered_image')
+      items.push({
+        label: '打开图像编辑器',
         icon: <Maximize2 size={16} />,
         disabled: !target.data.document_id,
         action: () => onEdit(target.id),
@@ -2755,6 +2862,7 @@ export default function CanvasView({
             return [
               type === 'internal.document' && icon('最大化文档', <Maximize2 size={16} />, () => onEdit(one.id)),
               type === 'core.scene' && icon('打开场景', <Maximize2 size={16} />, () => onEdit(one.id), '打开场景', !one.data.document_id),
+              type === 'core.layered_image' && icon('打开图像编辑器', <Maximize2 size={16} />, () => onEdit(one.id), '打开图像编辑器', !one.data.document_id),
               type === 'core.link' && one.capabilities.actions.includes('edit') && tool('编辑', <Pencil size={16} />, () => onEdit(one.id)),
               more,
             ]

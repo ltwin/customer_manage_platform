@@ -101,6 +101,9 @@ func (s *Service) AdoptCandidate(ctx context.Context, scope store.AccountScope, 
 		if err := json.Unmarshal(candidate.Target, &target); err != nil {
 			return creativeops.Outcome{}, err
 		}
+		if target.ImageExport != nil || target.ImagePreview != nil {
+			return creativeops.Outcome{}, creativeops.Explain(creativeops.ErrValidation, "图像文档暂存图只能由所属文档消费")
+		}
 		if target.SceneExport != nil {
 			return creativeops.Outcome{}, creativeops.Explain(creativeops.ErrValidation, "分镜暂存图只能通过所属场景的导出操作放上画布")
 		}

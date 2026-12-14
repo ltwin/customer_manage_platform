@@ -11,6 +11,7 @@ export const kindLabel: Record<string, string> = {
   character: '角色卡',
   group: '布局分组',
   scene: '场景',
+  layered_image: '图像文档',
 }
 
 export const untitled = (typeKey: string) =>

@@ -38,6 +38,7 @@ func TestEveryCreativeRouteRequiresABearerToken(t *testing.T) {
 	// well as path, so adding an unauthenticated verb to an already-exempt path
 	// cannot slip through under the existing entry.
 	ticketAuthorised := map[string]bool{
+		"GET /api/v1/creative/image-tiles/:tile_id":      true,
 		"PUT /api/v1/creative/media-parts":               true,
 		"GET /api/v1/creative/media/:revision_id/:role":  true,
 		"HEAD /api/v1/creative/media/:revision_id/:role": true,

@@ -1111,3 +1111,75 @@ func TestTypeReceiptFields(t *testing.T) {
 		t.Fatalf("clashing receipt committed: %+v", v)
 	}
 }
+
+type observedBoard struct {
+	renamed
+	revisions []int64
+	fail      bool
+}
+
+func (b *observedBoard) AfterPersist(ctx context.Context, tx store.TxAccountScope, id string, revision int64, snap creativedocument.Snapshot) error {
+	n, err := tx.Count(ctx, "creative_document_revisions", "document_id=$2 AND revision=$3", id, revision)
+	if err != nil || n != 1 {
+		return fmt.Errorf("missing revision %d: %v", revision, err)
+	}
+	refs, err := tx.Query(ctx, "creative_document_content_refs", "content_revision_id", "document_id=$2 AND revision=$3", id, revision)
+	if err != nil {
+		return err
+	}
+	defer refs.Close()
+	var got []string
+	for refs.Next() {
+		var ref string
+		if err := refs.Scan(&ref); err != nil {
+			return err
+		}
+		got = append(got, ref)
+	}
+	if err := refs.Err(); err != nil {
+		return err
+	}
+	if len(got) != len(snap.Refs) {
+		return fmt.Errorf("hook saw %d refs, expected %d", len(got), len(snap.Refs))
+	}
+	b.revisions = append(b.revisions, revision)
+	if b.fail {
+		return errors.New("persist hook failed")
+	}
+	return nil
+}
+
+func TestPersistHookAllRevisionPaths(t *testing.T) {
+	f := setup(t)
+	hook := &observedBoard{renamed: renamed{key: "test.hook", node: "test.hook"}}
+	creativedocument.RegisterForTest(t, hook)
+	var d creativedocument.Document
+	err := f.a.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
+		var err error
+		d, err = creativedocument.CreateInTx(t.Context(), tx, hook, "initial", nil, creativedocument.Photographer)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustSend(t, f.a, batch{DocumentID: d.ID, Expected: map[string]any{"note": "1"}, Operations: []any{op{"op": "set_note", "text": "v2"}}})
+	mustSend(t, f.a, batch{DocumentID: d.ID, Expected: map[string]any{"meta": "1"}, Operations: []any{op{"op": "rename", "title": "v3"}}})
+	mustSend(t, f.a, batch{DocumentID: d.ID, Expected: map[string]any{"meta": "3"}, Operations: []any{op{"op": "restore_units", "from_revision": "1", "units": []string{"meta"}}}})
+	cmd := command(t, batch{DocumentID: d.ID, ExpectedRevision: "4", Operations: []any{op{"op": "restore", "revision": "2"}}})
+	hook.fail = true
+	if _, _, err := run(t, f.a, creativedocument.Photographer, cmd); err == nil || !strings.Contains(err.Error(), "persist hook failed") {
+		t.Fatal(err)
+	}
+	if n := count(t, f.db, "SELECT count(*) FROM creative_document_revisions WHERE document_id=$1", d.ID); n != 4 {
+		t.Fatalf("revision survived failed hook: %d", n)
+	}
+	hook.fail = false
+	for range 2 {
+		if _, _, err := run(t, f.a, creativedocument.Photographer, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(hook.revisions, []int64{1, 2, 3, 4, 5, 5}) {
+		t.Fatalf("hook invocations: %v", hook.revisions)
+	}
+}

@@ -78,7 +78,7 @@ func (s *Service) Handlers() []store.JobHandler {
 	}
 }
 func (s *Service) Capabilities() Capabilities {
-	return Capabilities{SchemaVersion: 1, Formats: s.verifier.Formats(), ImageMaxBytes: s.cfg.ImageMaxBytes, AVMaxBytes: s.cfg.AVMaxBytes, PartSize: s.cfg.PartSize, BatchLimit: batchLimit}
+	return Capabilities{ImageExportMaxBytes: s.cfg.SceneExportMaxBytes, MaxImageEdge: s.cfg.MaxImageEdge, MaxImagePixels: s.cfg.MaxImagePixels, SchemaVersion: 1, Formats: s.verifier.Formats(), ImageMaxBytes: s.cfg.ImageMaxBytes, AVMaxBytes: s.cfg.AVMaxBytes, PartSize: s.cfg.PartSize, BatchLimit: batchLimit}
 }
 func (s *Service) partCount(size int64) int {
 	return int(math.Ceil(float64(size) / float64(s.cfg.PartSize)))
@@ -107,12 +107,12 @@ func outcome(status int, kind, id string, revision creativeops.Revision, value a
 func (t Target) validate() error {
 	switch t.Kind {
 	case "asset":
-		if t.Asset == nil || t.Node != nil || t.SceneExport != nil {
+		if t.Asset == nil || t.Node != nil || t.scoped() {
 			return creativeops.ErrValidation
 		}
 		return creativelibrary.ValidateImportTarget(t.Asset.library())
 	case "node":
-		if t.Node == nil || t.Asset != nil || t.SceneExport != nil || t.Node.CanvasID == "" || t.Node.NodeID == "" || t.Node.ExpectedDataRevision < 1 || len(t.Node.ChangeGroupID) > 100 {
+		if t.Node == nil || t.Asset != nil || t.scoped() || t.Node.CanvasID == "" || t.Node.NodeID == "" || t.Node.ExpectedDataRevision < 1 || len(t.Node.ChangeGroupID) > 100 {
 			return creativeops.ErrValidation
 		}
 		return nil
@@ -120,9 +120,26 @@ func (t Target) validate() error {
 		if t.Node != nil || t.Asset != nil || t.SceneExport != nil && (t.SceneExport.CanvasID == "" || t.SceneExport.SceneNodeID == "") {
 			return creativeops.ErrValidation
 		}
-		return nil
+		return t.validateImageScope()
 	}
 	return creativeops.ErrValidation
+}
+
+func (t Target) validateImageScope() error {
+	if e := t.ImageExport; e != nil {
+		if t.SceneExport != nil || t.ImagePreview != nil || e.CanvasID == "" || e.DocumentID == "" || e.DocumentNodeID == "" || e.RenderedRevision < 1 || e.OutputWidth < 1 || e.OutputHeight < 1 {
+			return creativeops.ErrValidation
+		}
+		switch e.ExpectedMime {
+		case "image/png", "image/jpeg", "image/webp":
+		default:
+			return creativeops.ErrValidation
+		}
+	}
+	if p := t.ImagePreview; p != nil && (t.SceneExport != nil || p.DocumentID == "" || p.RenderedRevision < 1) {
+		return creativeops.ErrValidation
+	}
+	return nil
 }
 func (a AssetTarget) library() creativelibrary.ImportTarget {
 	return creativelibrary.ImportTarget{Title: a.Title, Description: a.Description, GroupIDs: a.GroupIDs, TagIDs: a.TagIDs, NewTags: a.NewTags, Favorite: a.Favorite}
@@ -137,6 +154,12 @@ func validateTargetInTx(ctx context.Context, tx store.TxAccountScope, t Target, 
 	if t.Kind == "staged" {
 		if t.SceneExport != nil {
 			return creativecanvas.ValidateSceneExportTargetInTx(ctx, tx, *t.SceneExport)
+		}
+		if e := t.ImageExport; e != nil {
+			return creativecanvas.ValidateImageExportTargetInTx(ctx, tx, *e)
+		}
+		if p := t.ImagePreview; p != nil {
+			return validateImageRevision(ctx, tx, p.DocumentID, p.RenderedRevision)
 		}
 		return nil
 	}
@@ -166,7 +189,10 @@ func (s *Service) validateCreate(v CreateUploadInput) error {
 	if err := v.Target.validate(); err != nil {
 		return err
 	}
-	if v.Target.SceneExport != nil && v.Kind != "image" {
+	if v.Target.scoped() && v.Kind != "image" {
+		return creativeops.ErrValidation
+	}
+	if e := v.Target.ImageExport; e != nil && (v.Mime != e.ExpectedMime || e.OutputWidth > s.cfg.MaxImageEdge || e.OutputHeight > s.cfg.MaxImageEdge || int64(e.OutputWidth)*int64(e.OutputHeight) > s.cfg.MaxImagePixels) {
 		return creativeops.ErrValidation
 	}
 	if v.Size > s.uploadMaxBytes(v.Kind, v.Target) || s.partCount(v.Size) > s.cfg.MaxParts {
@@ -183,7 +209,7 @@ func (s *Service) validateCreate(v CreateUploadInput) error {
 }
 
 func (s *Service) uploadMaxBytes(kind string, target Target) int64 {
-	if kind == "image" && target.SceneExport != nil && s.cfg.SceneExportMaxBytes > 0 {
+	if kind == "image" && (target.SceneExport != nil || target.ImageExport != nil) && s.cfg.SceneExportMaxBytes > 0 {
 		return s.cfg.SceneExportMaxBytes
 	}
 	return s.verifier.MaxBytes(kind)
@@ -520,3 +546,18 @@ func targetOf(u upload) (Target, error) {
 // failureCode is the client-visible reason class; the underlying error is
 // logged by the worker and never persisted or returned.
 func failureCode(code string) string { return strings.TrimSpace(code) }
+
+func validateImageRevision(ctx context.Context, tx store.TxAccountScope, id string, revision creativeops.Revision) error {
+	ok, err := tx.Exists(ctx, "creative_documents", "id=$2 AND type_key='layered_image' AND trashed_at IS NULL AND revision >= $3", id, int64(revision))
+	if err == nil && !ok {
+		return creativecanvas.ErrTargetChanged
+	}
+	return err
+}
+
+// TileStorage shares the same driver and quota ledger as media uploads.
+func (s *Service) TileStorage() versionedfs.Adapter { return s.adapter }
+
+func (s *Service) ReserveTileBytes(ctx context.Context, tx store.TxAccountScope, size int64) error {
+	return s.reserveQuota(ctx, tx, size)
+}

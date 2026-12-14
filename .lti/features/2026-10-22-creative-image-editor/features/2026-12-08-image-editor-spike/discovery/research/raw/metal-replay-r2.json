@@ -1,0 +1,1278 @@
+{
+  "requestedBackend": "metal",
+  "browserVersion": "158.0.8127.108",
+  "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "photo": [
+    {
+      "codec": "deflate",
+      "bytes": 453732,
+      "magic": [
+        120,
+        156,
+        92,
+        189,
+        201,
+        174,
+        45,
+        219,
+        146,
+        37,
+        52,
+        235
+      ],
+      "equal": true,
+      "ms": 28.100000023841858
+    },
+    {
+      "codec": "zstd",
+      "error": "Failed to construct 'CompressionStream': Unsupported compression format: 'zstd'"
+    },
+    {
+      "codec": "png",
+      "bytes": 454455,
+      "magic": [
+        137,
+        80,
+        78,
+        71,
+        13,
+        10,
+        26,
+        10,
+        0,
+        0,
+        0,
+        13
+      ],
+      "equal": true,
+      "ms": 44.09999996423721
+    },
+    {
+      "codec": "webp",
+      "bytes": 314092,
+      "magic": [
+        82,
+        73,
+        70,
+        70,
+        228,
+        202,
+        4,
+        0,
+        87,
+        69,
+        66,
+        80
+      ],
+      "equal": true,
+      "ms": 140
+    },
+    {
+      "opfsBytes": 1048576,
+      "writeMs": 3.199999988079071,
+      "readMs": 0.8999999761581421,
+      "equal": true
+    }
+  ],
+  "alpha": [
+    {
+      "codec": "deflate",
+      "bytes": 359518,
+      "magic": [
+        120,
+        156,
+        108,
+        189,
+        57,
+        179,
+        36,
+        219,
+        210,
+        44,
+        180,
+        198
+      ],
+      "equal": true,
+      "ms": 25.899999976158142
+    },
+    {
+      "codec": "zstd",
+      "error": "Failed to construct 'CompressionStream': Unsupported compression format: 'zstd'"
+    },
+    {
+      "codec": "png",
+      "bytes": 360353,
+      "magic": [
+        137,
+        80,
+        78,
+        71,
+        13,
+        10,
+        26,
+        10,
+        0,
+        0,
+        0,
+        13
+      ],
+      "equal": true,
+      "ms": 40.40000003576279
+    },
+    {
+      "codec": "webp",
+      "bytes": 249872,
+      "magic": [
+        82,
+        73,
+        70,
+        70,
+        8,
+        208,
+        3,
+        0,
+        87,
+        69,
+        66,
+        80
+      ],
+      "equal": true,
+      "ms": 196.19999998807907
+    },
+    {
+      "opfsBytes": 1048576,
+      "writeMs": 1.300000011920929,
+      "readMs": 0.30000001192092896,
+      "equal": true
+    }
+  ],
+  "adapter": {
+    "description": "",
+    "architecture": "metal-3",
+    "vendor": "apple",
+    "limits": {
+      "maxTextureDimension1D": 16384,
+      "maxTextureDimension2D": 16384,
+      "maxTextureDimension3D": 2048,
+      "maxTextureArrayLayers": 2048,
+      "maxBindGroups": 4,
+      "maxBindGroupsPlusVertexBuffers": 24,
+      "maxBindingsPerBindGroup": 1000,
+      "maxDynamicUniformBuffersPerPipelineLayout": 10,
+      "maxDynamicStorageBuffersPerPipelineLayout": 8,
+      "maxSampledTexturesPerShaderStage": 48,
+      "maxSamplersPerShaderStage": 16,
+      "maxStorageBuffersPerShaderStage": 10,
+      "maxStorageTexturesPerShaderStage": 8,
+      "maxUniformBuffersPerShaderStage": 12,
+      "maxUniformBufferBindingSize": 65536,
+      "maxStorageBufferBindingSize": 4294967292,
+      "minUniformBufferOffsetAlignment": 256,
+      "minStorageBufferOffsetAlignment": 256,
+      "maxVertexBuffers": 8,
+      "maxBufferSize": 4294967292,
+      "maxVertexAttributes": 30,
+      "maxVertexBufferArrayStride": 2048,
+      "maxInterStageShaderVariables": 28,
+      "maxColorAttachments": 8,
+      "maxColorAttachmentBytesPerSample": 128,
+      "maxComputeWorkgroupStorageSize": 32768,
+      "maxComputeInvocationsPerWorkgroup": 1024,
+      "maxComputeWorkgroupSizeX": 1024,
+      "maxComputeWorkgroupSizeY": 1024,
+      "maxComputeWorkgroupSizeZ": 64,
+      "maxComputeWorkgroupsPerDimension": 65535,
+      "maxImmediateSize": 64,
+      "maxStorageBuffersInFragmentStage": 10,
+      "maxStorageTexturesInFragmentStage": 8,
+      "maxStorageBuffersInVertexStage": 10,
+      "maxStorageTexturesInVertexStage": 8
+    }
+  },
+  "defaultLimits": {
+    "maxTextureDimension1D": 8192,
+    "maxTextureDimension2D": 8192,
+    "maxTextureDimension3D": 2048,
+    "maxTextureArrayLayers": 256,
+    "maxBindGroups": 4,
+    "maxBindGroupsPlusVertexBuffers": 24,
+    "maxBindingsPerBindGroup": 1000,
+    "maxDynamicUniformBuffersPerPipelineLayout": 8,
+    "maxDynamicStorageBuffersPerPipelineLayout": 4,
+    "maxSampledTexturesPerShaderStage": 16,
+    "maxSamplersPerShaderStage": 16,
+    "maxStorageBuffersPerShaderStage": 8,
+    "maxStorageTexturesPerShaderStage": 4,
+    "maxUniformBuffersPerShaderStage": 12,
+    "maxUniformBufferBindingSize": 65536,
+    "maxStorageBufferBindingSize": 134217728,
+    "minUniformBufferOffsetAlignment": 256,
+    "minStorageBufferOffsetAlignment": 256,
+    "maxVertexBuffers": 8,
+    "maxBufferSize": 268435456,
+    "maxVertexAttributes": 16,
+    "maxVertexBufferArrayStride": 2048,
+    "maxInterStageShaderVariables": 16,
+    "maxColorAttachments": 8,
+    "maxColorAttachmentBytesPerSample": 32,
+    "maxComputeWorkgroupStorageSize": 16384,
+    "maxComputeInvocationsPerWorkgroup": 256,
+    "maxComputeWorkgroupSizeX": 256,
+    "maxComputeWorkgroupSizeY": 256,
+    "maxComputeWorkgroupSizeZ": 64,
+    "maxComputeWorkgroupsPerDimension": 65535,
+    "maxImmediateSize": 64,
+    "maxStorageBuffersInFragmentStage": 8,
+    "maxStorageTexturesInFragmentStage": 4,
+    "maxStorageBuffersInVertexStage": 8,
+    "maxStorageTexturesInVertexStage": 4
+  },
+  "first": {
+    "edge": 512,
+    "planes": 20,
+    "masks": 20,
+    "passes": 20,
+    "sampledPerPass": 4,
+    "storagePerPass": 1,
+    "trackedTextureBytes": 28311808,
+    "stagingBytes": 1048576,
+    "coldPipelineMs": 506.4000000357628,
+    "warmPipelineMs": 0.3999999761581421,
+    "residentTileMedianMs": 1,
+    "residentTileP95Ms": 2.5,
+    "inputHash": "c7d20f50b4fa3176af975a5141813063049d4243200f0659084dfe0c52cf603d",
+    "original": "e25dda0a15335abba58a2f9c9f35696b7da6ad098c2528aa9d39ce7b2b480cca",
+    "changed": "af53dd0ccaecd5f4521b74d1e910ce62b1e29a374c9eb89d0d1f9a04748e3929",
+    "restored": "e25dda0a15335abba58a2f9c9f35696b7da6ad098c2528aa9d39ce7b2b480cca",
+    "passThrough": "e25dda0a15335abba58a2f9c9f35696b7da6ad098c2528aa9d39ce7b2b480cca",
+    "isolatedClipped": "a986e2f2296e05d1cce7f1911837a27c375dcd4330c3cdd33ff2dfda9a0f3b57",
+    "matrix": [
+      {
+        "mode": 0,
+        "route": {
+          "fourTileP95Ms": 1,
+          "readback256TilesMs": 106
+        },
+        "onePassP95Ms": 0.30000001192092896,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "c7d20f50b4fa3176af975a5141813063049d4243200f0659084dfe0c52cf603d"
+      },
+      {
+        "mode": 1,
+        "route": {
+          "fourTileP95Ms": 1,
+          "readback256TilesMs": 102.80000001192093
+        },
+        "onePassP95Ms": 0.40000003576278687,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "a8c2d0394c7f21e6923b6a2b5e2fc9c6a54053367de9240f7b94888981726c49"
+      },
+      {
+        "mode": 2,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          2,
+          255
+        ],
+        "sha256": "eda3fa550dc2ac85d1dd80219d2e92eadb60dffb5a7262e3b8c60f9d05fc6d44"
+      },
+      {
+        "mode": 3,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          14,
+          2,
+          2,
+          255
+        ],
+        "sha256": "ed5ecd587d360f35bdd4b32a83bab0cd3c0a51cf1af24e79b4265cfcf92e64bb"
+      },
+      {
+        "mode": 4,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          13,
+          1,
+          1,
+          255
+        ],
+        "sha256": "4e123f74c6539997f3d311bda49cb21743d094b8e26b7ba9d9e18d825e918025"
+      },
+      {
+        "mode": 5,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          12,
+          1,
+          1,
+          255
+        ],
+        "sha256": "bbff11ef49760f6a32b74dfa829eacc7fb2a39f4944037a37b0429e4f622eca0"
+      },
+      {
+        "mode": 6,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "6958fce8db712340162555b441d5350752ab87e7cd153b5ff0d7259a44eb3e70"
+      },
+      {
+        "mode": 7,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          4,
+          255
+        ],
+        "sha256": "a7594ddc006e1673b8b2fe19beb01405d960d2b598114884fee4a7e6a1e887a7"
+      },
+      {
+        "mode": 8,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          5,
+          255
+        ],
+        "sha256": "4dfa132b0ea62f1a298e2c07e54b422cc50232dffc1d4e895fbeacec5d337491"
+      },
+      {
+        "mode": 9,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          19,
+          2,
+          2,
+          255
+        ],
+        "sha256": "c4a2238e97e3d5a26bb3f4778c3b00b7de67f2ca7f70f04e49a5b9a2456b8122"
+      },
+      {
+        "mode": 10,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          25,
+          2,
+          7,
+          255
+        ],
+        "sha256": "17ae7c9a271dcf7d27401341438dac42b419f0f7ec44d8871d14096425fd74ec"
+      },
+      {
+        "mode": 11,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "d7f543c3b33f8553e1c8b62535afc4b0080ae1d45b18a73117c961a2d51eea81"
+      },
+      {
+        "mode": 12,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          4,
+          0,
+          0,
+          255
+        ],
+        "sha256": "d1064445703eb7047e4395f9422659ab5abae05fca944c9fa5f1a6799b2b9e76"
+      },
+      {
+        "mode": 13,
+        "route": {
+          "fourTileP95Ms": 3.300000011920929,
+          "readback256TilesMs": 94.19999998807907
+        },
+        "onePassP95Ms": 0.699999988079071,
+        "rgba": [
+          4,
+          0,
+          0,
+          255
+        ],
+        "sha256": "9f50b1e822cb87b28653a78b0b3a0e05d4aa4c7f9469e650676f1ebcebd52b4e"
+      },
+      {
+        "mode": 14,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          3,
+          0,
+          0,
+          255
+        ],
+        "sha256": "489e099b0b64bdbaab8bfb5d22dc654a35d5a168a203d9fcb03fd36116271a43"
+      },
+      {
+        "mode": 15,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "5b96b80386051bd5ee9c89da2fc1dcf41dcda6187e35be83b2d7a65c6b441cfd"
+      },
+      {
+        "mode": 16,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          2,
+          255
+        ],
+        "sha256": "771d73d7d076b30a1f8a5cfb0fa4a59ad20ad4e337273af6f7996562bdf67374"
+      },
+      {
+        "mode": 17,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          16,
+          2,
+          2,
+          255
+        ],
+        "sha256": "57b69a797e37f22cf5f51f29235b50092f529128cbbad0a7e66e383230a764e7"
+      },
+      {
+        "mode": 18,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          14,
+          2,
+          2,
+          255
+        ],
+        "sha256": "c772107a180f473597621941655325b3114688510fe2b465be962a96c22459b6"
+      },
+      {
+        "mode": 19,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          15,
+          2,
+          5,
+          255
+        ],
+        "sha256": "48f958d61fbe81961fe42dbc9a1697efbf1b6bed23cf7a1196290242b0fda138"
+      },
+      {
+        "mode": 20,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "edf72e8e1a44a024f5c023333351c905d89277c2d069a01554c36d611e9c01e9"
+      },
+      {
+        "mode": 21,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          2,
+          255
+        ],
+        "sha256": "d9bfbc8ef3b6034bbff363295265b382e64992599e32ef020e820b38306b4040"
+      },
+      {
+        "mode": 22,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          51,
+          38,
+          9,
+          255
+        ],
+        "sha256": "7a4c41b1f815d77c41666555c66bdfb5f39902ca5ef0e0c74fc4e1fc75b31bc5"
+      },
+      {
+        "mode": 23,
+        "route": {
+          "fourTileP95Ms": 1.800000011920929,
+          "readback256TilesMs": 77.30000001192093
+        },
+        "onePassP95Ms": 0.8999999761581421,
+        "rgba": [
+          17,
+          2,
+          5,
+          255
+        ],
+        "sha256": "225c1d4351d0ccf3def00478b167572e632ba13dc2053c41dd9fe2444d484170"
+      },
+      {
+        "mode": 24,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          19,
+          2,
+          2,
+          255
+        ],
+        "sha256": "ad514d0c64b4fe60513bb0450fa99b6ae111d67a4e0b807d9938b2e828c0616a"
+      },
+      {
+        "mode": 25,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          5,
+          255
+        ],
+        "sha256": "0c122a6fd6839283b1bed977642bc3f1c29880beceeda9d9a9ac4b83c8ab0f41"
+      },
+      {
+        "mode": 26,
+        "route": {
+          "fourTileP95Ms": 1.699999988079071,
+          "readback256TilesMs": 85.30000001192093
+        },
+        "onePassP95Ms": 0.30000001192092896,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "550049fdf0b28691e8face818554d5a9695c10d43f2417a7cc782d463662c56c"
+      },
+      {
+        "mode": 27,
+        "route": {
+          "fourTileP95Ms": 0.9000000357627869,
+          "readback256TilesMs": 87.30000001192093
+        },
+        "onePassP95Ms": 0.40000003576278687,
+        "rgba": [
+          42,
+          12,
+          12,
+          255
+        ],
+        "sha256": "d4e9b087d9d0358a1e61fd9e6c6eca16650c64d6ab3c9f6eba94f56c7efa83fb"
+      },
+      {
+        "mode": 28,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          12,
+          1,
+          1,
+          255
+        ],
+        "sha256": "c29109af06fd7f80cb114d4911728848633198515f6c5b6e8e336356a7d7f388"
+      },
+      {
+        "mode": 29,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          11,
+          1,
+          1,
+          255
+        ],
+        "sha256": "e1c4812cce7c4562127829c6201fb63edd0fecadc1ce69318496be51e20e5b70"
+      },
+      {
+        "mode": 30,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          23,
+          5,
+          5,
+          255
+        ],
+        "sha256": "e60bd5e61aac8faae743f9f1debea3a8ed5be2d7b3510afacfb3180b28bba6cd"
+      },
+      {
+        "mode": 31,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          19,
+          1,
+          4,
+          255
+        ],
+        "sha256": "b354da5c8b674438689f4771082c3a68c5bd4bbb1d15bdb1289fa5a6f28f59f3"
+      }
+    ]
+  },
+  "seams": [
+    {
+      "edge": 256,
+      "width": 997,
+      "height": 1003,
+      "maxAbsDiff": 0,
+      "first": null
+    },
+    {
+      "edge": 512,
+      "width": 997,
+      "height": 1003,
+      "maxAbsDiff": 0,
+      "first": null
+    }
+  ],
+  "validation": null,
+  "lost": "destroyed",
+  "opfsRecovery": {
+    "expected": "e97c81c4f7039ed88cd460879a59ce41ead907ccabaa7b82fbd3ff024500d53b",
+    "actual": "e97c81c4f7039ed88cd460879a59ce41ead907ccabaa7b82fbd3ff024500d53b",
+    "beforeGPU": "cd1567943196aaff2d0b598cdef2ca6a9dcbf22ae25bc7435acbdf4431b0b3d0",
+    "afterGPU": "cd1567943196aaff2d0b598cdef2ca6a9dcbf22ae25bc7435acbdf4431b0b3d0"
+  },
+  "requestedLimits": {
+    "maxTextureDimension1D": 16384,
+    "maxTextureDimension2D": 16384,
+    "maxTextureDimension3D": 2048,
+    "maxTextureArrayLayers": 2048,
+    "maxBindGroups": 4,
+    "maxBindGroupsPlusVertexBuffers": 24,
+    "maxBindingsPerBindGroup": 1000,
+    "maxDynamicUniformBuffersPerPipelineLayout": 10,
+    "maxDynamicStorageBuffersPerPipelineLayout": 8,
+    "maxSampledTexturesPerShaderStage": 48,
+    "maxSamplersPerShaderStage": 16,
+    "maxStorageBuffersPerShaderStage": 10,
+    "maxStorageTexturesPerShaderStage": 8,
+    "maxUniformBuffersPerShaderStage": 12,
+    "maxUniformBufferBindingSize": 65536,
+    "maxStorageBufferBindingSize": 4294967292,
+    "minUniformBufferOffsetAlignment": 256,
+    "minStorageBufferOffsetAlignment": 256,
+    "maxVertexBuffers": 8,
+    "maxBufferSize": 4294967292,
+    "maxVertexAttributes": 30,
+    "maxVertexBufferArrayStride": 2048,
+    "maxInterStageShaderVariables": 28,
+    "maxColorAttachments": 8,
+    "maxColorAttachmentBytesPerSample": 128,
+    "maxComputeWorkgroupStorageSize": 32768,
+    "maxComputeInvocationsPerWorkgroup": 1024,
+    "maxComputeWorkgroupSizeX": 1024,
+    "maxComputeWorkgroupSizeY": 1024,
+    "maxComputeWorkgroupSizeZ": 64,
+    "maxComputeWorkgroupsPerDimension": 65535,
+    "maxImmediateSize": 64,
+    "maxStorageBuffersInFragmentStage": 10,
+    "maxStorageTexturesInFragmentStage": 8,
+    "maxStorageBuffersInVertexStage": 10,
+    "maxStorageTexturesInVertexStage": 8
+  },
+  "recovered": {
+    "edge": 512,
+    "planes": 20,
+    "masks": 20,
+    "passes": 20,
+    "sampledPerPass": 4,
+    "storagePerPass": 1,
+    "trackedTextureBytes": 28311808,
+    "stagingBytes": 1048576,
+    "coldPipelineMs": 175.5999999642372,
+    "warmPipelineMs": 0.40000003576278687,
+    "residentTileMedianMs": 1,
+    "residentTileP95Ms": 1.600000023841858,
+    "inputHash": "c7d20f50b4fa3176af975a5141813063049d4243200f0659084dfe0c52cf603d",
+    "original": "e25dda0a15335abba58a2f9c9f35696b7da6ad098c2528aa9d39ce7b2b480cca",
+    "changed": "af53dd0ccaecd5f4521b74d1e910ce62b1e29a374c9eb89d0d1f9a04748e3929",
+    "restored": "e25dda0a15335abba58a2f9c9f35696b7da6ad098c2528aa9d39ce7b2b480cca",
+    "passThrough": "e25dda0a15335abba58a2f9c9f35696b7da6ad098c2528aa9d39ce7b2b480cca",
+    "isolatedClipped": "a986e2f2296e05d1cce7f1911837a27c375dcd4330c3cdd33ff2dfda9a0f3b57",
+    "matrix": [
+      {
+        "mode": 0,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "c7d20f50b4fa3176af975a5141813063049d4243200f0659084dfe0c52cf603d"
+      },
+      {
+        "mode": 1,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "a8c2d0394c7f21e6923b6a2b5e2fc9c6a54053367de9240f7b94888981726c49"
+      },
+      {
+        "mode": 2,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          2,
+          255
+        ],
+        "sha256": "eda3fa550dc2ac85d1dd80219d2e92eadb60dffb5a7262e3b8c60f9d05fc6d44"
+      },
+      {
+        "mode": 3,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          14,
+          2,
+          2,
+          255
+        ],
+        "sha256": "ed5ecd587d360f35bdd4b32a83bab0cd3c0a51cf1af24e79b4265cfcf92e64bb"
+      },
+      {
+        "mode": 4,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          13,
+          1,
+          1,
+          255
+        ],
+        "sha256": "4e123f74c6539997f3d311bda49cb21743d094b8e26b7ba9d9e18d825e918025"
+      },
+      {
+        "mode": 5,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          12,
+          1,
+          1,
+          255
+        ],
+        "sha256": "bbff11ef49760f6a32b74dfa829eacc7fb2a39f4944037a37b0429e4f622eca0"
+      },
+      {
+        "mode": 6,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "6958fce8db712340162555b441d5350752ab87e7cd153b5ff0d7259a44eb3e70"
+      },
+      {
+        "mode": 7,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          4,
+          255
+        ],
+        "sha256": "a7594ddc006e1673b8b2fe19beb01405d960d2b598114884fee4a7e6a1e887a7"
+      },
+      {
+        "mode": 8,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          5,
+          255
+        ],
+        "sha256": "4dfa132b0ea62f1a298e2c07e54b422cc50232dffc1d4e895fbeacec5d337491"
+      },
+      {
+        "mode": 9,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          19,
+          2,
+          2,
+          255
+        ],
+        "sha256": "c4a2238e97e3d5a26bb3f4778c3b00b7de67f2ca7f70f04e49a5b9a2456b8122"
+      },
+      {
+        "mode": 10,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          25,
+          2,
+          7,
+          255
+        ],
+        "sha256": "17ae7c9a271dcf7d27401341438dac42b419f0f7ec44d8871d14096425fd74ec"
+      },
+      {
+        "mode": 11,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "d7f543c3b33f8553e1c8b62535afc4b0080ae1d45b18a73117c961a2d51eea81"
+      },
+      {
+        "mode": 12,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          4,
+          0,
+          0,
+          255
+        ],
+        "sha256": "d1064445703eb7047e4395f9422659ab5abae05fca944c9fa5f1a6799b2b9e76"
+      },
+      {
+        "mode": 13,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          4,
+          0,
+          0,
+          255
+        ],
+        "sha256": "9f50b1e822cb87b28653a78b0b3a0e05d4aa4c7f9469e650676f1ebcebd52b4e"
+      },
+      {
+        "mode": 14,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          3,
+          0,
+          0,
+          255
+        ],
+        "sha256": "489e099b0b64bdbaab8bfb5d22dc654a35d5a168a203d9fcb03fd36116271a43"
+      },
+      {
+        "mode": 15,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "5b96b80386051bd5ee9c89da2fc1dcf41dcda6187e35be83b2d7a65c6b441cfd"
+      },
+      {
+        "mode": 16,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          2,
+          255
+        ],
+        "sha256": "771d73d7d076b30a1f8a5cfb0fa4a59ad20ad4e337273af6f7996562bdf67374"
+      },
+      {
+        "mode": 17,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          16,
+          2,
+          2,
+          255
+        ],
+        "sha256": "57b69a797e37f22cf5f51f29235b50092f529128cbbad0a7e66e383230a764e7"
+      },
+      {
+        "mode": 18,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          14,
+          2,
+          2,
+          255
+        ],
+        "sha256": "c772107a180f473597621941655325b3114688510fe2b465be962a96c22459b6"
+      },
+      {
+        "mode": 19,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          15,
+          2,
+          5,
+          255
+        ],
+        "sha256": "48f958d61fbe81961fe42dbc9a1697efbf1b6bed23cf7a1196290242b0fda138"
+      },
+      {
+        "mode": 20,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "edf72e8e1a44a024f5c023333351c905d89277c2d069a01554c36d611e9c01e9"
+      },
+      {
+        "mode": 21,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          2,
+          255
+        ],
+        "sha256": "d9bfbc8ef3b6034bbff363295265b382e64992599e32ef020e820b38306b4040"
+      },
+      {
+        "mode": 22,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          51,
+          38,
+          9,
+          255
+        ],
+        "sha256": "7a4c41b1f815d77c41666555c66bdfb5f39902ca5ef0e0c74fc4e1fc75b31bc5"
+      },
+      {
+        "mode": 23,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          5,
+          255
+        ],
+        "sha256": "225c1d4351d0ccf3def00478b167572e632ba13dc2053c41dd9fe2444d484170"
+      },
+      {
+        "mode": 24,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          19,
+          2,
+          2,
+          255
+        ],
+        "sha256": "ad514d0c64b4fe60513bb0450fa99b6ae111d67a4e0b807d9938b2e828c0616a"
+      },
+      {
+        "mode": 25,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          17,
+          2,
+          5,
+          255
+        ],
+        "sha256": "0c122a6fd6839283b1bed977642bc3f1c29880beceeda9d9a9ac4b83c8ab0f41"
+      },
+      {
+        "mode": 26,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          18,
+          2,
+          2,
+          255
+        ],
+        "sha256": "550049fdf0b28691e8face818554d5a9695c10d43f2417a7cc782d463662c56c"
+      },
+      {
+        "mode": 27,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          42,
+          12,
+          12,
+          255
+        ],
+        "sha256": "d4e9b087d9d0358a1e61fd9e6c6eca16650c64d6ab3c9f6eba94f56c7efa83fb"
+      },
+      {
+        "mode": 28,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          12,
+          1,
+          1,
+          255
+        ],
+        "sha256": "c29109af06fd7f80cb114d4911728848633198515f6c5b6e8e336356a7d7f388"
+      },
+      {
+        "mode": 29,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          11,
+          1,
+          1,
+          255
+        ],
+        "sha256": "e1c4812cce7c4562127829c6201fb63edd0fecadc1ce69318496be51e20e5b70"
+      },
+      {
+        "mode": 30,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          23,
+          5,
+          5,
+          255
+        ],
+        "sha256": "e60bd5e61aac8faae743f9f1debea3a8ed5be2d7b3510afacfb3180b28bba6cd"
+      },
+      {
+        "mode": 31,
+        "route": null,
+        "onePassP95Ms": null,
+        "rgba": [
+          19,
+          1,
+          4,
+          255
+        ],
+        "sha256": "b354da5c8b674438689f4771082c3a68c5bd4bbb1d15bdb1289fa5a6f28f59f3"
+      }
+    ]
+  },
+  "tsl": [
+    {
+      "id": 0,
+      "mode": 0,
+      "route": {
+        "fourTileP95Ms": 1.5,
+        "readback256TilesMs": 109.19999998807907
+      },
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 156.5,
+      "warmP95Ms": 0.40000003576278687,
+      "sha256": "c7d20f50b4fa3176af975a5141813063049d4243200f0659084dfe0c52cf603d",
+      "rgba": [
+        18,
+        2,
+        2,
+        255
+      ]
+    },
+    {
+      "id": 1,
+      "mode": 1,
+      "route": {
+        "fourTileP95Ms": 1.699999988079071,
+        "readback256TilesMs": 100
+      },
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 145.9000000357628,
+      "warmP95Ms": 0.30000001192092896,
+      "sha256": "a8c2d0394c7f21e6923b6a2b5e2fc9c6a54053367de9240f7b94888981726c49",
+      "rgba": [
+        18,
+        2,
+        2,
+        255
+      ]
+    },
+    {
+      "id": 13,
+      "mode": 13,
+      "route": {
+        "fourTileP95Ms": 1.800000011920929,
+        "readback256TilesMs": 103.69999998807907
+      },
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 152.19999998807907,
+      "warmP95Ms": 0.5,
+      "sha256": "9f50b1e822cb87b28653a78b0b3a0e05d4aa4c7f9469e650676f1ebcebd52b4e",
+      "rgba": [
+        4,
+        0,
+        0,
+        255
+      ]
+    },
+    {
+      "id": 23,
+      "mode": 23,
+      "route": {
+        "fourTileP95Ms": 1.199999988079071,
+        "readback256TilesMs": 100
+      },
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 154.39999997615814,
+      "warmP95Ms": 0.3999999761581421,
+      "sha256": "225c1d4351d0ccf3def00478b167572e632ba13dc2053c41dd9fe2444d484170",
+      "rgba": [
+        17,
+        2,
+        5,
+        255
+      ]
+    },
+    {
+      "id": 26,
+      "mode": 26,
+      "route": {
+        "fourTileP95Ms": 1.4000000357627869,
+        "readback256TilesMs": 103.39999997615814
+      },
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 156.5,
+      "warmP95Ms": 0.30000001192092896,
+      "sha256": "550049fdf0b28691e8face818554d5a9695c10d43f2417a7cc782d463662c56c",
+      "rgba": [
+        18,
+        2,
+        2,
+        255
+      ]
+    },
+    {
+      "id": 27,
+      "mode": 27,
+      "route": {
+        "fourTileP95Ms": 1.0999999642372131,
+        "readback256TilesMs": 103.89999997615814
+      },
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 149.39999997615814,
+      "warmP95Ms": 0.40000003576278687,
+      "sha256": "d4e9b087d9d0358a1e61fd9e6c6eca16650c64d6ab3c9f6eba94f56c7efa83fb",
+      "rgba": [
+        42,
+        12,
+        12,
+        255
+      ]
+    },
+    {
+      "id": "passThrough",
+      "mode": 27,
+      "route": null,
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 2.100000023841858,
+      "warmP95Ms": 1.199999988079071,
+      "sha256": "e25dda0a15335abba58a2f9c9f35696b7da6ad098c2528aa9d39ce7b2b480cca",
+      "rgba": [
+        17,
+        0,
+        0,
+        255
+      ]
+    },
+    {
+      "id": "groupResult",
+      "mode": 0,
+      "route": null,
+      "maxAbsDiff": 0,
+      "differentChannels": 0,
+      "first": null,
+      "firstDispatchMs": 3,
+      "warmP95Ms": 0.30000001192092896,
+      "sha256": "a986e2f2296e05d1cce7f1911837a27c375dcd4330c3cdd33ff2dfda9a0f3b57",
+      "rgba": [
+        18,
+        2,
+        2,
+        255
+      ]
+    }
+  ]
+}

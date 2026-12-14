@@ -1,0 +1,46 @@
+{
+  "pillow": "12.2.0",
+  "jpeg": "6.2",
+  "lcms": "2.18",
+  "rule": "Native upper-left crop; repeat modulo width/height; embedded ICC to sRGB perceptual; RGBA8 alpha 255; row-major.",
+  "samples": [
+    {
+      "name": "fronalpstock",
+      "credit": "Hannes Röst",
+      "license": "CC BY-SA 3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Fronalpstock_big.jpg",
+      "download": "https://upload.wikimedia.org/wikipedia/commons/3/3f/Fronalpstock_big.jpg",
+      "sourceSize": [
+        10109,
+        4542
+      ],
+      "sha256": "24eb29eccdf0af691b406d1a3d22c0ef5d761cc454d8a917848c33958f6fc857",
+      "icc": "IEC 61966-2.1 Default RGB colour space - sRGB",
+      "iccSHA256": "2b3aa1645779a9e634744faf9b01e9102b0c9b88fd6deced7934df86b949af7e",
+      "targets": {
+        "8192x8192": "bfe1e9a614872dba2f47afb0a7078cac6eee6fc0bb957f0918b8103e3a41d4b9",
+        "9504x6336": "a0ff46ff370f9eaffa8c64f60405da72fe22d524f2fae21c922e009a9c3b1acf",
+        "10240x10240": "5a3e713804904d759f5f0fde98537bc8403810e975d23ee4ae0fed755928bbe8"
+      }
+    },
+    {
+      "name": "orion",
+      "credit": "ESO/J. Emerson/VISTA. Acknowledgment: Cambridge Astronomical Survey Unit",
+      "license": "CC BY 4.0",
+      "source": "https://www.eso.org/public/images/eso1006a/",
+      "download": "https://cdn.eso.org/images/large/eso1006a.jpg",
+      "sourceSize": [
+        12640,
+        15546
+      ],
+      "sha256": "d028fd9757559b205ddfb40626004327d446619824408b4b2ec1efbacf2f30d1",
+      "icc": "IEC 61966-2.1 Default RGB colour space - sRGB",
+      "iccSHA256": "2b3aa1645779a9e634744faf9b01e9102b0c9b88fd6deced7934df86b949af7e",
+      "targets": {
+        "8192x8192": "d91e82ee99b7a25747c80dcb198338d7d07c5227e6ba37f4f3c0ff895a83c0d3",
+        "9504x6336": "b4bae55409ad98d4753e6264d9a2b3ac61c0d9b1a6d2c31a9b92c5a5db194f07",
+        "10240x10240": "ced9db688443a946ebef84799f32d4ba27fd35b9f2cf866da974acb373fe4c7b"
+      }
+    }
+  ]
+}

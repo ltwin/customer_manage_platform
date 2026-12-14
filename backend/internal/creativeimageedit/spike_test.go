@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -133,7 +132,7 @@ func spikeChild(t *testing.T, mode, dir string, args ...string) (string, time.Du
 	if err != nil {
 		t.Fatalf("spike %s: %v: %s", mode, err, out)
 	}
-	return string(out), time.Since(started), maxRSSBytes(cmd.ProcessState.SysUsage().(*syscall.Rusage))
+	return string(out), time.Since(started), processPeakRSSBytes(cmd.ProcessState)
 }
 
 func lastJSON(out string) string {

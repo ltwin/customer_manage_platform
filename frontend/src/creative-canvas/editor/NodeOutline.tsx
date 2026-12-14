@@ -22,6 +22,7 @@ const typeNames: Record<(typeof outlineTypes)[number], string> = {
   'core.text': '文本',
   'core.link': '链接',
   'core.scene': '3D 场景',
+  'core.layered_image': '图像文档',
   'core.character': '角色卡',
   'core.group': '分组',
 }

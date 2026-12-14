@@ -340,3 +340,13 @@ LLM 直接计算 3D 四元数或猜测局部骨骼轴极易出错（轴序混淆
 - **适用**：带标准人形映射的模型实例（内置男/女素体、VRM/Mixamo/手动映射的导入人形角色）经 `pose_character@1` 求解姿态。
 - **不适用**：非人形骨架（`rig_kind = "skeleton"`）；此类骨架维持 `edit_scene` 底层 `node:<节点下标>` 写法。
 - **实现与测试**：语义角/手势到 `q_b` 的纯函数映射与四阶段流水线在前端 TS 单一实现（复用 `rig/retarget.ts` 与 `pose/ik.ts`），配固定 JSON 测试向量验证左右对称、垂臂/T 姿势恒等、ROM 钳位、手腕滚转上限与 6 种手势展开；服务端 Go 仅做入参外形与回传 `posePatch` 合法性校验。
+
+## 图像编辑器分块着色
+
+2D 光栅内核采用原生 WebGPU WGSL Compute，按清单加载可见 mip 与相邻采样区，使用文档绝对像素中心计算变换、羽化、溶解与调整。像素与蒙版按批乒乓合成，在默认基线下每个 shader stage 采样纹理数不超过 16、纹理边长不超过 8192、单缓冲不超过 256 MiB；适配器支持更高能力时可按 `requiredLimits` 自适应申请（如 16384 边长 / 44–48 采样纹理）以降低合批与分条开销，同时保持默认基线完全可运行。
+
+视口交互严禁每帧 `onSubmittedWorkDone` 同步等待与同步 `await fetch` 阻塞换砖：平移与缩放以常驻视口合成金字塔和粗级 mip 零阻塞先行渲染，高清砖由多 Worker 池后台异步解码贴换；单层编辑使用下方静态层缓存（`belowCache`），缓存键覆盖底层图像修订、上方组和剪贴依赖，下层脏区按相同降采样与滤波邻域规则向上游相交 mip 与混合/调整效果精准失效。`I3` 画笔、橡皮擦与加深/减淡须由 GPU Compute 笔触盖章执行，禁止主线程 JS 逐像素涂抹循环。
+
+引擎启动时探测 `adapter.limits`、`adapter.info`、`navigator.hardwareConcurrency`（及可用时的 `deviceMemory`）自动映射三档显存与 Worker 池预算（`Low: 192 MiB / 1–2 Workers`、`Standard: 256–384 MiB / 2–4 Workers`、`High: 768 MiB–1.5 GiB / 4–8 Workers` + 宽预取环），并允许用户通过本地设置手动切换「自动 / 省内存 / 高性能」档位；连续掉帧或发生 `device.lost` 时自动安全降档，保留内存/OPFS 脏块并从清单根重建 GPU 资源。
+
+导出读回按最大 4096×64 条带、行对齐 256 B 执行，严禁申请整图宽 GPU 纹理。原生 WGSL 只允许出现在新的 `frontend/src/creative-image/` 2D 图像内核挂载点，`I1` 增加该路径专属静态检查，现有 `frontend/scripts/creative-scene-shading.test.ts` 场景守卫与例外均继续适用。

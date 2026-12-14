@@ -1,0 +1,18 @@
+[
+  {
+    "format": "rgba8",
+    "width": 2,
+    "height": 1,
+    "sha256": "0dfd96e47d99ac448272f728b59cd745ef0d8f0ad4717188afcebe14af4b3d70",
+    "raw_hex": "11223300ac00ff2a",
+    "wire_hex": "4c544931010101000200010008000000100000007dc67aa8789c1354326658c3f05f0b000788023c"
+  },
+  {
+    "format": "r8",
+    "width": 2,
+    "height": 1,
+    "sha256": "cc03fc678ee0f27c779bd58ce6d310cc6c441436b52bd1c9cacc1494a26d8beb",
+    "raw_hex": "1188",
+    "wire_hex": "4c5449310102010002000100020000000a00000037076317789c13ec000000ac009a"
+  }
+]

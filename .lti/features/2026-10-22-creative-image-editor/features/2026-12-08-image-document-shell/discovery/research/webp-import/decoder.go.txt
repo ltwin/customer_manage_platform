@@ -1,0 +1,91 @@
+// Research-only decoder, copied into a disposable build by prepare-probe.py.
+package creativeimagedoc
+
+/*
+#cgo pkg-config: libwebp
+#include <webp/decode.h>
+*/
+import "C"
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"image"
+	"runtime"
+	"syscall"
+	"unsafe"
+)
+
+// Restrict this experiment to one unprofiled still VP8L chunk with alpha.
+func probeLosslessWebP(ctx context.Context, data []byte, w, h int, consume func(*image.NRGBA) error) error {
+	if len(data) < 25 || string(data[:4]) != "RIFF" || string(data[8:16]) != "WEBPVP8L" ||
+		uint64(binary.LittleEndian.Uint32(data[4:]))+8 != uint64(len(data)) {
+		return errSourceFallback
+	}
+	size := uint64(binary.LittleEndian.Uint32(data[16:]))
+	if size < 5 || 20+size+(size&1) != uint64(len(data)) || data[20] != 0x2f || data[24]>>4 != 1 {
+		return errSourceFallback
+	}
+	dec := C.WebPINewRGB(C.MODE_RGBA, nil, 0, 0)
+	if dec == nil {
+		return errSourceFallback
+	}
+	defer C.WebPIDelete(dec)
+	written, firstBandAt, updatesWithBands := 0, 0, 0
+	for pos := 0; pos < len(data); {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		end := min(pos+64*1024, len(data))
+		status := C.WebPIAppend(dec, (*C.uint8_t)(unsafe.Pointer(&data[pos])), C.size_t(end-pos))
+		pos = end
+		if status != C.VP8_STATUS_OK && status != C.VP8_STATUS_SUSPENDED {
+			return errSourceFallback
+		}
+		var ready, width, height, stride C.int
+		ptr := C.WebPIDecGetRGB(dec, &ready, &width, &height, &stride)
+		if ptr != nil {
+			if int(width) != w || int(height) != h || int(stride) != 4*w || int(ready) > h || int(ready) < written {
+				return errSourceFallback
+			}
+			// Borrow decoded rows only until the synchronous consumer returns.
+			// The decoder retains its output allocation until WebPIDelete.
+			rows := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), int(ready)*int(stride))
+			before := written
+			for written < int(ready) {
+				n := min(sourceEdge, h-written)
+				if int(ready)-written < n {
+					break
+				}
+				strip := &image.NRGBA{Pix: rows[written*int(stride) : (written+n)*int(stride)], Stride: int(stride), Rect: image.Rect(0, 0, w, n)}
+				if err := consume(strip); err != nil {
+					return err
+				}
+				written += n
+			}
+			if written > before {
+				updatesWithBands++
+				if firstBandAt == 0 {
+					firstBandAt = pos
+				}
+			}
+		}
+		if status == C.VP8_STATUS_OK {
+			if written == h && pos == len(data) {
+				var usage syscall.Rusage
+				if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
+					return err
+				}
+				peakKiB := usage.Maxrss
+				if runtime.GOOS == "darwin" {
+					peakKiB /= 1024
+				}
+				fmt.Printf("VP8L_DECODE input=%d first_band_at=%d updates_with_bands=%d output_rgba_bytes=%d api_high_water_kib=%d\n", len(data), firstBandAt, updatesWithBands, w*h*4, peakKiB)
+				return nil
+			}
+			return errSourceFallback
+		}
+	}
+	return errSourceFallback
+}

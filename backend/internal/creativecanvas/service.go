@@ -120,7 +120,8 @@ type Node struct {
 	DocumentSummary json.RawMessage `json:"-"`
 	DocumentTrashed *bool           `json:"-"`
 	// 场景导出图的只读过时状态：based_on 生效时由快照读取填写，否则为空。
-	BasedOnState string `json:"-"`
+	BasedOnSourceType string `json:"-"`
+	BasedOnState      string `json:"-"`
 }
 
 // VersionSummary 是卡片外标签的版本元信息（PRD CV-10）。

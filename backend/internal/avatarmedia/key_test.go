@@ -156,6 +156,7 @@ func assertGoldenBytes(t *testing.T, rel string, got []byte) {
 	if err != nil {
 		t.Fatalf("read golden %s (set UPDATE_GOLDEN=1 to create): %v", path, err)
 	}
+	want = bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(want, got) {
 		t.Fatalf("golden mismatch %s\nwant:\n%s\ngot:\n%s", path, want, got)
 	}
