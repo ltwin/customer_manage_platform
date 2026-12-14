@@ -1,7 +1,11 @@
 // Opt-in loopback benchmark. All concurrent original/part bodies share one uplink.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
+import { decodeLti1 } from '../src/creative-image/workers/lti1.ts'
+
 const exec = promisify(execFile)
 
 export function limitedImportUpload(bytesPerSecond) {
@@ -81,4 +85,50 @@ export function measureClientEncoding() {
     return post.call(this, request, ...args)
   }
   window.readImportEncoding = () => ({ tiles, activeMs: Math.round(elapsed) })
+}
+
+// Read immutable source tiles after reopening. PNG export/compositing may discard
+// RGB under zero alpha, so also compare the unassociated RGBA of every saved tile.
+export async function verifyImportPixels(api, image, file, token) {
+  const ref = JSON.parse(await readFile(file, 'utf8'))
+  const post = async (path, body) => {
+    const response = await fetch(api + '/api/v1/creative/' + path, {
+      method: 'POST', redirect: 'error', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    assert.equal(response.status, 200, path)
+    return response.json()
+  }
+  assert.deepEqual([image.canvas.width, image.canvas.height], [ref.width, ref.height])
+  assert.equal(image.layers.length, 1)
+  const id = image.layers[0].manifest_root_id
+  const { manifests } = await post('image-manifests/batch-get', { manifest_ids: [id] })
+  const { tiles, tile_edge, pixel_format, bounds } = manifests[id]
+  assert.deepEqual(bounds, { x: 0, y: 0, width: ref.width, height: ref.height })
+  assert.equal(tile_edge, 512)
+  assert.equal(pixel_format, 'rgba8')
+  const hashes = {}
+  for (let i = 0; i < tiles.length; i += 256) {
+    const batch = tiles.slice(i, i + 256)
+    const ids = [...new Set(batch.map(t => t.tile_id))]
+    const { items } = await post('image-tiles/read-tickets', { tile_ids: ids })
+    const byID = new Map(items.map(t => [t.tile_id, t.url]))
+    for (const { tile_id, tx, ty } of batch) {
+      assert.ok(byID.has(tile_id), 'missing read ticket')
+      const url = new URL(byID.get(tile_id), api)
+      assert.equal(url.origin, api)
+      const response = await fetch(url, { redirect: 'error' })
+      assert.equal(response.status, 200)
+      const decoded = await decodeLti1(new Uint8Array(await response.arrayBuffer()), {
+        format: 'rgba8',
+        width: Math.min(tile_edge, ref.width - tx * tile_edge),
+        height: Math.min(tile_edge, ref.height - ty * tile_edge),
+      })
+      const key = tx + ',' + ty
+      assert.ok(!Object.hasOwn(hashes, key), key)
+      hashes[key] = decoded.sha256
+    }
+  }
+  assert.deepEqual(hashes, ref.tiles, 'persisted RGBA including hidden RGB must equal the independent source')
+  console.log('VERIFIED_RGBA', JSON.stringify({ tiles: tiles.length, hiddenRGB: ref.hiddenRGB, partial: ref.partial, alphaOne: ref.alphaOne }))
 }

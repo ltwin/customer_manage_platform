@@ -5,7 +5,7 @@
 // HTTP tile server delivers unique LTI1-encoded tiles for multi-tile benchmarks
 // and Low-tier 256 MiB > 192 MiB striped export verification.
 import assert from 'node:assert/strict'
-import { limitedImportUpload, measureClientEncoding, sampleImportMemory } from './creative-image-import-bench.mjs'
+import { limitedImportUpload, measureClientEncoding, sampleImportMemory, verifyImportPixels } from './creative-image-import-bench.mjs'
 import { forwardPlacementOriginal, runProgressivePlacement } from './creative-image-progressive.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -1917,7 +1917,11 @@ async function runSuite() {
             headers: { authorization: 'Bearer ' + process.env.I1_SOURCE_TEST_TOKEN },
           })
           assert.ok(response.ok())
-          const { width, height } = (await response.json()).image.canvas
+          const { image } = await response.json()
+          if (process.env.I1_PIXEL_REFERENCE) {
+            await verifyImportPixels(api, image, process.env.I1_PIXEL_REFERENCE, process.env.I1_SOURCE_TEST_TOKEN)
+          }
+          const { width, height } = image.canvas
           const previewWidth = Math.min(width, 1920)
           const exported = await page.evaluate(async (sizes) => {
             const hashes = []
