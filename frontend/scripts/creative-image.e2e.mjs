@@ -51,6 +51,147 @@ async function shot(page, name) {
   await page.screenshot({ path: join(screenshotDir, name), fullPage: false })
 }
 
+// Run on the first saved layer at fit zoom. None of the previews may write a revision.
+async function checkEditGestures(page, frame) {
+  const bar = page.locator('.cc-image-optionsbar')
+  const button = (name) => bar.getByRole('button', { name, exact: true })
+  const transform = page.locator('.cc-image-transform-box')
+  const crop = page.locator('.cc-image-crop-box')
+  const canvas = page.locator('.cc-image-canvas-frame')
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 2, `${a} should be near ${b}`)
+  const centre = (b) => [b.x + b.width / 2, b.y + b.height / 2]
+  const drag = async ([x, y], dx, dy, modifier) => {
+    if (modifier) await page.keyboard.down(modifier)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 5 })
+    await page.mouse.up()
+    if (modifier) await page.keyboard.up(modifier)
+  }
+  const point = async (box, h) => centre(await box.locator(`[data-handle="${h}"]`).boundingBox())
+  await page.keyboard.press('Shift+t')
+  await transform.waitFor()
+  assert.equal(await transform.locator('[data-handle]').count(), 8)
+  await drag(await point(transform, 'nw'), 100, 75)
+  const scaled = await transform.boundingBox()
+  near(scaled.width, frame.width - 100)
+  near(scaled.height, frame.height - 75)
+  near(scaled.x + scaled.width, frame.x + frame.width)
+  near(scaled.y + scaled.height, frame.y + frame.height)
+  await drag(await point(transform, 'e'), -40, 10, 'Shift')
+  const stretched = await transform.boundingBox()
+  near(stretched.height, scaled.height)
+  near(stretched.width, scaled.width - 40)
+  await drag(await point(transform, 's'), 0, -40, 'Alt')
+  const centred = await transform.boundingBox()
+  near(centred.height, stretched.height - 80)
+  centre(centred).forEach((n, i) => near(n, centre(stretched)[i]))
+  await button('重置变换').click()
+  const [ex, ey] = await point(transform, 'e')
+  await page.mouse.move(ex, ey)
+  await page.mouse.down()
+  await page.mouse.move(ex - 80, ey)
+  near((await transform.boundingBox()).height, frame.height - 60)
+  await page.keyboard.down('Shift')
+  near((await transform.boundingBox()).height, frame.height)
+  await page.keyboard.down('Alt')
+  near((await transform.boundingBox()).width, frame.width - 160)
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await page.keyboard.up('Shift')
+  await button('重置变换').click()
+  const [cx, cy] = centre(frame)
+  const r = frame.height / 2 + 20
+  await drag([cx, cy - r], r * 0.52, r * 0.14, 'Shift')
+  assert.equal(await bar.getByLabel('旋转角度').inputValue(), '30')
+  await shot(page, 'gestures-rotate.png')
+
+  // Moving and rotating the layer must not leave the cursor centred on the
+  // canvas or apply the layer angle twice. Read the actual hit target's CSS.
+  await bar.getByLabel('缩放百分比').fill('45')
+  await drag([cx, cy], 85, -46)
+  const [mx, my] = centre(await transform.boundingBox())
+  const radius = Math.hypot(frame.width, frame.height) * 0.225 + 25
+  const hoverAngle = async (angle) => {
+    const rad = angle * Math.PI / 180
+    const x = Math.round(mx + radius * Math.sin(rad))
+    const y = Math.round(my - radius * Math.cos(rad))
+    await page.mouse.move(x, y)
+    await page.waitForFunction(({ x, y, angle }) => {
+      const cursor = getComputedStyle(document.elementFromPoint(x, y)).cursor
+      return decodeURIComponent(cursor).includes(`rotate(${angle} 14 14)`)
+    }, { x, y, angle }, { timeout: 2000 })
+  }
+  for (const angle of [0, 45, 90, 135, 180, 225, 270, 315]) await hoverAngle(angle)
+  await hoverAngle(0)
+  await page.mouse.down()
+  await hoverAngle(90)
+  await page.mouse.up()
+  await page.mouse.move(mx, my)
+  assert.equal(await transform.evaluate((el) => getComputedStyle(el).cursor), 'move')
+  await button('重置变换').click()
+  await page.keyboard.press('Shift+ArrowRight')
+  near((await transform.boundingBox()).x, frame.x + 10 * frame.width / 1600)
+  await button('保持宽高比').click()
+  await bar.getByLabel('高度百分比').fill('65')
+  near((await transform.boundingBox()).width, frame.width)
+  await button('保持宽高比').click()
+  await bar.getByLabel('缩放百分比').fill('1')
+  const small = await transform.boundingBox()
+  await drag(centre(small), -20, 10)
+  near((await transform.boundingBox()).x, small.x - 20)
+  await bar.getByLabel('旋转角度').fill('-12.5')
+  await page.keyboard.press('Escape')
+  await transform.waitFor({ state: 'detached' })
+
+  await page.keyboard.press('c')
+  await crop.waitFor()
+  assert.equal(await crop.locator('[data-handle]').count(), 8)
+  await drag([cx - 200, cy - 130], 400, 260)
+  const drawn = await crop.boundingBox()
+  near(drawn.width, 400)
+  near(drawn.height, 260)
+  await drag(centre(drawn), 35, -18)
+  const fixed = await crop.boundingBox()
+  near(fixed.x, drawn.x)
+  near(fixed.y, drawn.y)
+  near((await canvas.boundingBox()).x, frame.x + 35)
+  near((await canvas.boundingBox()).y, frame.y - 18)
+  await drag(await point(crop, 'n'), 0, 30)
+  near((await crop.boundingBox()).height, drawn.height - 30)
+  await page.keyboard.press('o')
+  for (const guide of ['grid', 'diagonal', 'golden', 'none', 'thirds']) {
+    assert.equal(await crop.locator('.cc-image-crop-grid').count(), guide === 'none' ? 0 : 1)
+    if (guide !== 'none') assert.equal(await crop.locator('.cc-image-crop-grid').getAttribute('data-guide'), guide)
+    if (guide !== 'thirds') await page.keyboard.press('o')
+  }
+  await button('重置裁切').click()
+  near((await canvas.boundingBox()).x, frame.x)
+  await bar.getByLabel('比例宽度').fill('7')
+  await bar.getByLabel('比例高度').fill('5')
+  const custom = await crop.boundingBox()
+  near(custom.height, custom.width * 5 / 7)
+  await button('清除').click()
+  assert.equal(await bar.getByLabel('比例宽度').inputValue(), '')
+  near((await crop.boundingBox()).height, custom.height)
+  await button('重置裁切').click()
+  await bar.getByLabel('裁切比例').click()
+  await page.getByRole('option', { name: '16:9', exact: true }).click()
+  await drag(await point(crop, 'sw'), 80, -45)
+  const wide = await crop.boundingBox()
+  near(wide.height, wide.width * 9 / 16)
+  await shot(page, 'gestures-crop.png')
+  await button('交换宽高').click()
+  const portrait = await crop.boundingBox()
+  near(portrait.width, wide.height)
+  near(portrait.height, wide.width)
+  await button('交换宽高').click()
+  near((await crop.boundingBox()).y, wide.y)
+  await page.keyboard.press('Escape')
+  await crop.waitFor({ state: 'detached' })
+  near((await canvas.boundingBox()).y, frame.y)
+}
+
 // ── Real Loopback HTTP Tile & Coarse Preview Server (unique LTI1 per tile) ──
 const tileWireCache = new Map()
 const coarsePreviewPng = (() => {
@@ -1617,12 +1758,16 @@ async function runSuite() {
       await page.keyboard.press('Enter')
       await waitLayers(2)
       await buttons('裁切 / 画布尺寸').click()
+      await bar.getByLabel('裁切比例').click()
+      await page.getByRole('option', { name: '宽 × 高 × 分辨率' }).click()
       await bar.getByLabel('裁切宽度').fill('640')
       await bar.getByLabel('裁切高度').fill('480')
       await bar.getByLabel('删除裁剪的像素').check()
       await bar.getByText('应用裁切').click()
       await bar.getByLabel('偏移 X').waitFor()
       await buttons('裁切 / 画布尺寸').click()
+      await bar.getByLabel('裁切比例').click()
+      await page.getByRole('option', { name: '宽 × 高 × 分辨率' }).click()
       await bar.getByLabel('裁切宽度').fill('600')
       await bar.getByLabel('删除裁剪的像素').uncheck()
       await bar.getByText('应用裁切').click()
@@ -2270,6 +2415,285 @@ async function runSuite() {
     const vp = await viewport.boundingBox()
     assert.ok(frame.width <= vp.width && frame.height <= vp.height)
     await shot(page, 'import-first.png')
+    if (process.env.I1_PICK === '1') {
+      const bar = editor.locator('.cc-image-optionsbar')
+      const canvas = editor.locator('.cc-image-canvas-frame')
+      const selected = async (layer) => {
+        await editor.locator(`.cc-image-layer-row[data-layer-id="${layer.id}"][aria-selected="true"]`).waitFor({ timeout: 4000 })
+        await editor.locator(`[data-selected-layer="${layer.id}"]`).waitFor({ timeout: 4000 })
+      }
+      const row = (layer) => editor.locator(`[data-layer-id="${layer.id}"]`)
+      const pick = async (dx, dy) => {
+        const b = await canvas.boundingBox()
+        const zoom = b.width / 1600
+        await page.mouse.click(b.x + b.width / 2 + dx * zoom, b.y + b.height / 2 + dy * zoom)
+      }
+      const drag = async (dx, dy, amount) => {
+        const b = await canvas.boundingBox()
+        const x = Math.round(b.x + b.width / 2 + dx * b.width / 1600)
+        const y = Math.round(b.y + b.height / 2 + dy * b.width / 1600)
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x + amount, y)
+        await page.mouse.up()
+      }
+      // The upper layer contains an actual transparent hole and empty
+      // corners in its rotated bounding box. They must hit the lower layer.
+      await viewport.evaluate(async (target) => {
+        const canvas = new OffscreenCanvas(900, 600)
+        const ctx = canvas.getContext('2d')
+        ctx.fillStyle = '#dd6749'
+        ctx.fillRect(0, 0, 900, 600)
+        ctx.globalCompositeOperation = 'destination-out'
+        ctx.beginPath()
+        ctx.arc(450, 300, 120, 0, Math.PI * 2)
+        ctx.fill()
+        const transfer = new DataTransfer()
+        transfer.items.add(new File([await canvas.convertToBlob()], '圆孔.png', { type: 'image/png' }))
+        target.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }))
+      })
+      await box.waitFor()
+      await bar.getByLabel('旋转角度').fill('30')
+      await page.keyboard.press('Enter')
+      await saved(3)
+      const [bottom, top] = docState.layers
+      await selected(top)
+      assert.equal(await bar.getByLabel('自动选择图层').isChecked(), true)
+      const polygon = editor.locator('.cc-image-selection polygon')
+      assert.ok(await polygon.evaluate((el) => {
+        const [a, b] = Array.from(el.points)
+        return getComputedStyle(el).pointerEvents === 'none' && Math.abs(b.y - a.y) > 50
+      }))
+      const exportHash = () => page.evaluate(async () => {
+        const { bytes } = await window.__imageEditorDebug.runExport({
+          format: 'png', quality: 1, outputWidth: 1600, outputHeight: 1200,
+        })
+        return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
+      })
+      const beforeSelection = await exportHash()
+      await shot(page, 'pick-top.png')
+      await pick(0, 0)
+      await selected(bottom)
+      await shot(page, 'pick-through.png')
+      assert.deepEqual(await exportHash(), beforeSelection, 'selection highlight leaked into exported pixels')
+      await page.evaluate(() => window.__imageEditorDebug.setCamera({ zoom: 0.4, panX: 72, panY: -36 }))
+      await page.waitForFunction(() => Math.abs(document.querySelector('.cc-image-canvas-frame').getBoundingClientRect().width - 640) < 1)
+      await pick(230, 100)
+      await selected(top)
+      await pick(0, 0)
+      await selected(bottom)
+      await page.keyboard.press('Shift+1')
+      await page.waitForFunction((width) =>
+        Math.abs(document.querySelector('.cc-image-canvas-frame').getBoundingClientRect().width - width) < 1, frame.width)
+      await pick(230, 100)
+      await selected(top)
+      await pick(-440, 370)
+      await selected(bottom)
+      assert.equal(docRevision, 3, 'clicking must not write')
+      const cx = frame.x + frame.width / 2
+      const cy = frame.y + frame.height / 2
+      await page.mouse.move(cx, cy)
+      await page.mouse.down()
+      await page.mouse.move(cx + 60, cy)
+      await page.waitForFunction(() => Number(document.querySelector('input[aria-label="偏移 X"]').value) > 0)
+      await page.keyboard.press('Escape')
+      await page.mouse.up()
+      assert.equal(await bar.getByLabel('偏移 X').inputValue(), '0', 'Escape must cancel a move')
+      const before = top.offset_x
+      await drag(230, 100, 45)
+      await selected(top)
+      await saved(4)
+      const shift = Math.round(45 * 1600 / frame.width)
+      assert.equal(top.offset_x, before + shift, 'fast drag must move the newly picked layer')
+      assert.equal(bottom.offset_x, 0)
+      await editor.getByRole('button', { name: '锁定位置' }).click()
+      await saved(5)
+      await pick(shift, 0)
+      await selected(bottom)
+      await drag(shift + 230, 100, 40)
+      await selected(top)
+      assert.equal(top.offset_x, before + shift)
+      await row(top).getByRole('button', { name: /隐藏/ }).click()
+      await saved(6)
+      await pick(shift + 230, 100)
+      await selected(bottom)
+      assert.equal(bottom.offset_x, 0)
+      await row(top).getByRole('button', { name: /显示/ }).click()
+      await saved(7)
+      await bar.getByLabel('自动选择图层').uncheck()
+      await drag(shift + 230, 100, 30)
+      await saved(8)
+      assert.equal(bottom.offset_x, Math.round(30 * 1600 / frame.width))
+      await bar.getByLabel('自动选择图层').check()
+      await editor.getByRole('button', { name: '裁切 / 画布尺寸' }).click()
+      await editor.locator('.cc-image-crop-box').waitFor()
+      assert.equal(await polygon.count(), 0)
+      await page.keyboard.press('Escape')
+      const reopen = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+        await row(bottom).waitFor()
+      }
+      await reopen()
+      await selected(top)
+      await pick(shift, 0)
+      await selected(bottom)
+      await pick(shift + 230, 100)
+      await selected(top)
+      // The bottom layer was moved right. The transparent left strip has
+      // no target, so dragging it cannot move the current selection.
+      await pick(shift, 0)
+      await selected(bottom)
+      await drag(-780, 0, 60)
+      await selected(bottom)
+      assert.equal(docRevision, 8)
+
+      // Reopen with an isolated group over the background. The child order
+      // belongs to its group, not the document, and its parent mask applies.
+      const group = { ...bottom, kind: 'group', id: 'group-pick', name: '前景组',
+        order: top.order + 1, manifest_root_id: undefined, offset_x: 0, offset_y: 0,
+        pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
+        mask: { enabled: true, default_fill: 'black', density: 1, feather: 0 } }
+      top.parent_id = group.id
+      top.order = bottom.order
+      docState.layers.push(group)
+      unitRevs.layers = unitRevs[`layer:${group.id}`] = String(++docRevision)
+      await reopen()
+      await pick(shift + 230, 100)
+      await selected(bottom)
+      group.mask.enabled = false
+      unitRevs[`layer:${group.id}`] = String(++docRevision)
+      await reopen()
+      await row(bottom).click()
+      await row(group).getByRole('button', { name: '折叠图层组' }).click()
+      await row(top).waitFor({ state: 'detached' })
+      await pick(shift + 230, 100)
+      await selected(top)
+      assert.equal(docRevision, 10)
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      console.log('PASS move-tool picking, rotated transparency, click-drag, locking, visibility and reopen')
+      return
+    }
+    if (process.env.I1_CROP === '1') {
+      const crop = editor.locator('.cc-image-crop-box')
+      const bar = editor.locator('.cc-image-optionsbar')
+      const canvas = editor.locator('.cc-image-canvas-frame')
+      const original = await canvas.boundingBox()
+      const root = docState.layers[0].manifest_root_id
+      const settle = async () => {
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        await page.waitForFunction(() => window.__imageEditorDebug.getTelemetry().previewMode === 'hd')
+      }
+      const openCrop = async () => {
+        await editor.getByRole('button', { name: '裁切 / 画布尺寸' }).click()
+        await crop.waitFor()
+        await settle()
+      }
+      const drag = async (x, y, toX, toY) => {
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(toX, toY, { steps: 10 })
+        await page.mouse.up()
+      }
+      const trim = async (remove, revision) => {
+        await openCrop()
+        const { x, y, width, height } = await crop.boundingBox()
+        await drag(x + width * 0.2, y + height * 0.2, x + width * 0.8, y + height * 0.8)
+        assert.equal(await bar.getByLabel('删除裁剪的像素').isChecked(), false)
+        if (remove) await bar.getByLabel('删除裁剪的像素').check()
+        await bar.getByText('应用裁切').click()
+        await saved(revision)
+        assert.ok(docState.canvas.width < 970 && docState.canvas.width > 950)
+        assert.ok(docState.layers[0].offset_x < -300 && docState.layers[0].offset_y < -200)
+      }
+      const reload = async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+        await editor.locator('.cc-image-layer-row').first().waitFor()
+        await settle()
+      }
+      // Sample actual presented pixels under the shield on all four sides, not
+      // just the saved layer bounds. The test image is an opaque teal/gold ramp.
+      const outside = async () => {
+        const b = await crop.boundingBox()
+        const bytes = await page.screenshot({ scale: 'css' })
+        return page.evaluate(async ({ bytes, b }) => {
+          const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }))
+          const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d')
+          ctx.drawImage(image, 0, 0)
+          image.close()
+          const { x, y, width: w, height: h } = b
+          return [[x - 30, y + h / 2], [x + w + 30, y + h / 2], [x + w / 2, y - 30], [x + w / 2, y + h + 30]]
+            .map(([px, py]) => ctx.getImageData(Math.round(px), Math.round(py), 1, 1).data[1])
+        }, { bytes: Array.from(bytes), b })
+      }
+      await trim(false, 3)
+      assert.equal(docState.layers[0].manifest_root_id, root)
+      await openCrop()
+      await shot(page, 'crop-reentered.png')
+      const retained = await outside()
+      assert.ok(retained.every((g) => g > 26), 'missing retained pixels: ' + retained)
+      await page.keyboard.press('Escape')
+      await crop.waitFor({ state: 'detached' })
+      await settle()
+      assert.equal(docRevision, 3)
+      assert.ok((await canvas.boundingBox()).width > original.width * 0.9)
+      await reload()
+      await openCrop()
+      assert.deepEqual(await outside(), retained)
+      await editor.getByLabel('显示裁外区域').uncheck()
+      assert.ok((await outside()).every((g) => g === 0))
+      await editor.getByLabel('显示裁外区域').check()
+      const shade = editor.getByRole('slider', { name: '遮罩不透明度' })
+      await shade.press('Home')
+      assert.ok((await outside()).every((g, i) => g >= retained[i] * 1.8))
+      await bar.getByText('显示全部').click()
+      const all = await crop.boundingBox()
+      assert.ok(Math.abs(all.width - original.width) < 1 && Math.abs(all.x - original.x) < 1)
+      await bar.getByRole('button', { name: '重置裁切' }).click()
+      assert.deepEqual(await outside(), retained)
+      const resizeTo = async (handle, x, y) => {
+        const h = await crop.locator(`[data-handle="${handle}"]`).boundingBox()
+        await drag(h.x + h.width / 2, h.y + h.height / 2, x, y)
+      }
+      await resizeTo('nw', original.x, original.y)
+      await resizeTo('se', original.x + original.width, original.y + original.height)
+      await page.keyboard.press('Enter')
+      await saved(4)
+      assert.deepEqual([docState.canvas.width, docState.canvas.height], [1600, 1200])
+      assert.deepEqual([docState.layers[0].offset_x, docState.layers[0].offset_y], [0, 0])
+      assert.equal(docState.layers[0].manifest_root_id, root)
+      await trim(true, 5)
+      assert.notEqual(docState.layers[0].manifest_root_id, root)
+      await reload()
+      await openCrop()
+      await shot(page, 'crop-deleted.png')
+      assert.equal(await bar.getByRole('button', { name: '显示全部' }).count(), 0)
+      const deleted = await outside()
+      assert.ok(deleted.every((g) => g < 15), 'deleted pixels leaked: ' + deleted)
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      console.log('PASS crop re-entry, manual recovery and permanent trim after reload', { retained, deleted })
+      return
+    }
+    await checkEditGestures(page, frame)
+    assert.equal(docRevision, 2, 'cancelled gestures must not create revisions')
+    await page.setViewportSize({ width: 680, height: 620 })
+    for (const key of ['Shift+t', 'c']) {
+      await page.keyboard.press(key)
+      const actions = page.locator('.cc-image-edit-actions')
+      await actions.waitFor()
+      const bounds = await actions.boundingBox()
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 680)
+      if (key === 'c') {
+        assert.ok(await page.locator('.cc-image-crop-settings').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      }
+      await shot(page, 'narrow-' + key + '.png')
+      await actions.getByText('取消').click()
+    }
     await page.setViewportSize({ width: 1024, height: 650 })
     await page.waitForFunction(() => {
       const frame = document.querySelector('.cc-image-canvas-frame').getBoundingClientRect()
@@ -2369,6 +2793,30 @@ async function runSuite() {
     assert.equal(edge256.uploadedTileEdge, 256)
     assert.ok(edge256.maxTileEdge <= 256)
     assert.deepEqual([docState.canvas.width, docState.canvas.height], [1600, 1200])
+    // Commit a non-destructive crop from inside the frame, then check the
+    // persisted origin and undo with an unchanged original pixel manifest.
+    await page.keyboard.press('c')
+    const crop = page.locator('.cc-image-crop-box')
+    const bar = page.locator('.cc-image-optionsbar')
+    await bar.getByLabel('裁切比例').click()
+    await page.getByRole('option', { name: '宽 × 高 × 分辨率' }).click()
+    await bar.getByLabel('裁切宽度').fill('960')
+    await bar.getByLabel('裁切高度').fill('720')
+    const originalPpi = docState.canvas.ppi
+    await bar.getByLabel('分辨率', { exact: true }).fill('360')
+    await shot(page, 'crop-pixels.png')
+    await crop.click()
+    await page.keyboard.press('Shift+ArrowRight')
+    await crop.dblclick()
+    await saved(9)
+    assert.deepEqual([docState.canvas.width, docState.canvas.height], [960, 720])
+    assert.equal(docState.layers[0].offset_x, 10)
+    assert.equal(docState.canvas.ppi, 360)
+    await editor.getByRole('button', { name: '撤销本人操作' }).click()
+    await saved(10)
+    assert.equal(docState.canvas.ppi, originalPpi)
+    assert.deepEqual([docState.canvas.width, docState.canvas.height], [1600, 1200])
+    assert.equal(docState.layers[0].offset_x, 0)
     assert.deepEqual(pageErrors, [])
     assert.deepEqual(consoleErrors, [])
     console.log('PASS import: first canvas, fit, external drop, cancel, dialog, confirm, undo/redo, rotation, source restore, wide reduction', { docRevision, tileSeq, cross, edge256 })

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -18,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'
+import { GeometryInput } from './GeometryOptions.tsx'
 import { SplitHandle } from '../../creative-canvas/components/SplitHandle.tsx'
 import type { ImageCanvas, ImageLayer } from '../api.ts'
 import {
@@ -28,6 +29,7 @@ import {
   type LayerColorTag,
 } from '../engine/blendModes.ts'
 import type { AffineTransform, IntRect } from '../engine/geometry.ts'
+import { layerPath } from '../state/layerPick.ts'
 import type { ImageToolID } from '../state/keymap.ts'
 import {
   IMAGE_DOCK_WIDTH_MAX,
@@ -89,6 +91,7 @@ export function LayerDock({
   canvas,
   pendingSize,
   placing,
+  waitingForOriginal,
   busy,
   layers,
   selectedID,
@@ -96,7 +99,7 @@ export function LayerDock({
   tool,
   transformDraft,
   cropDraft,
-  deleteCroppedPixels,
+  cropProperties,
   readOnly,
   onResizeDock,
   onCommitDockWidth,
@@ -115,16 +118,13 @@ export function LayerDock({
   onChangeTransform,
   onCommitTransform,
   onCancelTransform,
-  onChangeCrop,
-  onToggleDeleteCropped,
-  onCommitCrop,
-  onCancelCrop,
 }: {
   width: number
   propsRatio: number
   canvas: ImageCanvas
   pendingSize: boolean
   placing: boolean
+  waitingForOriginal: boolean
   busy: boolean
   layers: readonly ImageLayer[]
   selectedID: string | null
@@ -132,7 +132,7 @@ export function LayerDock({
   tool: ImageToolID
   transformDraft: AffineTransform | null
   cropDraft: IntRect | null
-  deleteCroppedPixels: boolean
+  cropProperties: ReactNode
   readOnly: boolean
   onResizeDock: (w: number) => void
   onCommitDockWidth: (w: number) => void
@@ -151,10 +151,6 @@ export function LayerDock({
   onChangeTransform: (next: AffineTransform) => void
   onCommitTransform: () => void
   onCancelTransform: () => void
-  onChangeCrop: (next: IntRect) => void
-  onToggleDeleteCropped: (next: boolean) => void
-  onCommitCrop: () => void
-  onCancelCrop: () => void
 }) {
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
   const [editingNameID, setEditingNameID] = useState<string | null>(null)
@@ -168,6 +164,26 @@ export function LayerDock({
     () => layers.find((l) => l.id === selectedID) ?? null,
     [layers, selectedID],
   )
+  const listRef = useRef<HTMLDivElement>(null)
+  // A canvas click can select a layer inside a collapsed or off-screen group.
+  useLayoutEffect(() => {
+    if (!active) return
+    const ancestors = layerPath(active, new Map(layers.map((l) => [l.id, l]))).slice(1)
+    setCollapsedGroups((prev) => {
+      if (!ancestors.some((l) => prev.has(l.id))) return prev
+      const next = new Set(prev)
+      for (const l of ancestors) next.delete(l.id)
+      return next
+    })
+  }, [active, layers, selectedIDs])
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list || !selectedID) return
+    const row = Array.from(list.querySelectorAll<HTMLElement>('[data-layer-id]'))
+      .find((el) => el.dataset.layerId === selectedID)
+    row?.scrollIntoView({ block: 'nearest' })
+  }, [rows, selectedID])
+
   const selectedSet = useMemo(() => new Set(selectedIDs), [selectedIDs])
   const canMerge =
     !readOnly &&
@@ -208,163 +224,54 @@ export function LayerDock({
         <header className="cc-image-section-head">
           <h3>
             {tool === 'crop' && cropDraft
-              ? '裁切与画布尺寸'
+              ? '裁切框'
               : tool === 'transform' && transformDraft
                 ? '自由变换'
                 : '属性'}
           </h3>
           <span className="cc-image-hint">
-            {pendingSize ? '尺寸待定' : `${canvas.width} × ${canvas.height}`}
+            {cropDraft ? `${cropDraft.width} × ${cropDraft.height} px`
+              : pendingSize ? '尺寸待定' : `${canvas.width} × ${canvas.height}`}
           </span>
         </header>
 
         <div className="cc-image-props-body">
           {tool === 'crop' && cropDraft ? (
-            <div className="cc-image-form-stack">
-              <div className="cc-image-grid-2">
-                <label className="cc-image-field">
-                  <span>X</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    value={cropDraft.x}
-                    onChange={(e) => onChangeCrop({ ...cropDraft, x: Math.round(Number(e.target.value) || 0) })}
-                  />
-                </label>
-                <label className="cc-image-field">
-                  <span>Y</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    value={cropDraft.y}
-                    onChange={(e) => onChangeCrop({ ...cropDraft, y: Math.round(Number(e.target.value) || 0) })}
-                  />
-                </label>
-                <label className="cc-image-field">
-                  <span>宽度</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    min={1}
-                    max={20000}
-                    value={cropDraft.width}
-                    onChange={(e) =>
-                      onChangeCrop({ ...cropDraft, width: Math.max(1, Math.min(20000, Math.round(Number(e.target.value) || 1))) })
-                    }
-                  />
-                </label>
-                <label className="cc-image-field">
-                  <span>高度</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    min={1}
-                    max={20000}
-                    value={cropDraft.height}
-                    onChange={(e) =>
-                      onChangeCrop({ ...cropDraft, height: Math.max(1, Math.min(20000, Math.round(Number(e.target.value) || 1))) })
-                    }
-                  />
-                </label>
-              </div>
-              <label className="cc-image-check">
-                <input
-                  type="checkbox"
-                  checked={deleteCroppedPixels}
-                  onChange={(e) => onToggleDeleteCropped(e.target.checked)}
-                />
-                <span>删除裁剪的像素</span>
-              </label>
-              <p className="cc-image-hint">
-                {deleteCroppedPixels
-                  ? '开启后将持久化清除画布裁切区域外的像素。'
-                  : '关闭时保留负偏移与裁切外像素，后续扩大画布可完整显回。'}
-              </p>
-              <div className="cc-image-inline-actions">
-                <button type="button" className="btn" onClick={onCancelCrop}>
-                  取消
-                </button>
-                <button type="button" className="btn btn-primary" disabled={readOnly} onClick={onCommitCrop}>
-                  应用裁切
-                </button>
-              </div>
-            </div>
+            cropProperties
           ) : tool === 'transform' && transformDraft ? (
             <div className="cc-image-form-stack">
               <div className="cc-image-grid-2">
                 <label className="cc-image-field">
                   <span>位移 X</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    value={Math.round(transformDraft.tx)}
-                    onChange={(e) => onChangeTransform({ ...transformDraft, tx: Number(e.target.value) || 0 })}
-                  />
+                  <GeometryInput value={Math.round(transformDraft.tx)}
+                    onChange={(value) => onChangeTransform({ ...transformDraft, tx: Math.round(value) })} />
                 </label>
                 <label className="cc-image-field">
                   <span>位移 Y</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    value={Math.round(transformDraft.ty)}
-                    onChange={(e) => onChangeTransform({ ...transformDraft, ty: Number(e.target.value) || 0 })}
-                  />
+                  <GeometryInput value={Math.round(transformDraft.ty)}
+                    onChange={(value) => onChangeTransform({ ...transformDraft, ty: Math.round(value) })} />
                 </label>
                 <label className="cc-image-field">
                   <span>缩放 X (%)</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    min={0.005}
-                    step="any"
-                    max={2000}
-                    value={Number((transformDraft.scaleX * 100).toFixed(3))}
-                    onChange={(e) =>
-                      onChangeTransform({
-                        ...transformDraft,
-                        scaleX: Math.max(0.00005, Math.min(20, (Number(e.target.value) || 100) / 100)),
-                      })
-                    }
-                  />
+                  <GeometryInput value={Number((transformDraft.scaleX * 100).toFixed(3))} min={0.005} max={2000} step="any"
+                    onChange={(value) => onChangeTransform({ ...transformDraft, scaleX: value / 100 })} />
                 </label>
                 <label className="cc-image-field">
                   <span>缩放 Y (%)</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    min={0.005}
-                    step="any"
-                    max={2000}
-                    value={Number((transformDraft.scaleY * 100).toFixed(3))}
-                    onChange={(e) =>
-                      onChangeTransform({
-                        ...transformDraft,
-                        scaleY: Math.max(0.00005, Math.min(20, (Number(e.target.value) || 100) / 100)),
-                      })
-                    }
-                  />
+                  <GeometryInput value={Number((transformDraft.scaleY * 100).toFixed(3))} min={0.005} max={2000} step="any"
+                    onChange={(value) => onChangeTransform({ ...transformDraft, scaleY: value / 100 })} />
                 </label>
               </div>
               <label className="cc-image-field">
                 <span>旋转角度 (°)</span>
-                <input
-                  type="number"
-                  className="cc-image-input is-num"
-                  step={1}
-                  value={Math.round((transformDraft.rotationRad * 180) / Math.PI)}
-                  onChange={(e) =>
-                    onChangeTransform({
-                      ...transformDraft,
-                      rotationRad: ((Number(e.target.value) || 0) * Math.PI) / 180,
-                    })
-                  }
-                />
+                <GeometryInput value={Number((transformDraft.rotationRad * 180 / Math.PI).toFixed(2))} step="any"
+                  onChange={(value) => onChangeTransform({ ...transformDraft, rotationRad: (value % 360) * Math.PI / 180 })} />
               </label>
               <div className="cc-image-inline-actions">
                 <button type="button" className="btn" onClick={onCancelTransform}>
                   取消
                 </button>
-                <button type="button" className="btn btn-primary" disabled={readOnly} onClick={onCommitTransform}>
+                <button type="button" className="btn btn-primary" disabled={readOnly || waitingForOriginal} onClick={onCommitTransform}>
                   确认变换
                 </button>
               </div>
@@ -439,7 +346,7 @@ export function LayerDock({
         onCommit={(v) => onCommitPropsRatio(v / 100)}
       />
 
-      <section inert={placing || busy} className="cc-image-layers" aria-label="图层">
+      <section inert={placing || busy || !!transformDraft || !!cropDraft} className="cc-image-layers" aria-label="图层">
         <header className="cc-image-section-head">
           <h3>图层</h3>
           <span className="cc-image-hint">{layers.length} 个图层</span>
@@ -530,7 +437,7 @@ export function LayerDock({
           </div>
         )}
 
-        <div className="cc-image-layer-list" role="listbox" aria-label="图层栈">
+        <div ref={listRef} className="cc-image-layer-list" role="listbox" aria-label="图层栈">
           {rows.length === 0 ? (
             <div className="cc-image-layer-empty">
               <p className="cc-image-hint">暂无像素图层</p>

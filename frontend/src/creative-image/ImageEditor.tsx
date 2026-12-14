@@ -61,6 +61,7 @@ import {
 } from './engine/blendModes.ts'
 import {
   ImageCompositor,
+  cropPreviewExtent,
   type CompositorLayer,
   type CompositorManifest,
   type CompositorScene,
@@ -120,6 +121,15 @@ import {
   type ExportDialogFailure,
   type ExportRequestParams,
 } from './ui/ExportDialog.tsx'
+import { EditFrame } from './ui/EditFrame.tsx'
+import { TransformOptions } from './ui/GeometryOptions.tsx'
+import { CropOptions, CropProperties } from './ui/CropOptions.tsx'
+import { cropAspect, defaultCropPreview, freeCrop, nextGuide } from './state/crop.ts'
+import {
+  constrainedMove, cropSize, drawCrop, handles, resizeCrop, resizeTransform,
+  rotateDraft, rotationCursor, scaleBy, snapCropEdges, type Handle, type Point,
+} from './state/boxGestures.ts'
+import { movableLayer, moveDelta, selectionOutlines, type LayerMove } from './state/layerPick.ts'
 import { usePlacementMedia } from './ui/usePlacementMedia.ts'
 import { HistoryDrawer } from './ui/HistoryDrawer.tsx'
 import { LayerDock } from './ui/LayerDock.tsx'
@@ -186,8 +196,16 @@ const ZOOM_PRESET_OPTIONS: readonly SelectOption<string>[] = [
   { value: '4', label: '400%' },
 ]
 
+const ZERO = { x: 0, y: 0 }
+
 const clampZoom = (z: number) => Math.max(0.001, Math.min(16, z))
 const EMPTY_MANIFESTS: ReadonlyMap<string, ImageManifest> = new Map()
+
+function transformChanged(layer: ImageLayer, draft: AffineTransform): boolean {
+  const start = layerTransform(layer)
+  return draft.tx !== 0 || draft.ty !== 0 || draft.pivotX !== start.pivotX || draft.pivotY !== start.pivotY ||
+    draft.scaleX !== start.scaleX || draft.scaleY !== start.scaleY || draft.rotationRad !== start.rotationRad
+}
 
 function transformWorld(layer: ImageLayer): IntRect {
   const b = layer.transform_source?.pixel_bounds ?? layer.pixel_bounds
@@ -626,12 +644,24 @@ export default function ImageEditor({
   const [selectedID, setSelectedID] = useState<string | null>(null)
   const [selectedIDs, setSelectedIDs] = useState<string[]>([])
   const [manualCamera, setCamera] = useState<ViewportCamera | null>(null)
+  const beforeCropCamera = useRef<ViewportCamera | null>(null)
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 })
-  const [pointerDoc, setPointerDoc] = useState<{ x: number; y: number } | null>(null)
+  const [pointerLocal, setPointerLocal] = useState<Point | null>(null)
 
+  const [autoSelect, setAutoSelect] = useState(true)
+  const pendingPick = useRef<AbortController | null>(null)
+  const cancelPick = useCallback(() => {
+    pendingPick.current?.abort()
+    pendingPick.current = null
+  }, [])
   const [movePreview, setMovePreview] = useState<{ layerID: string; dx: number; dy: number } | null>(null)
   const [transformDraft, setTransformDraft] = useState<AffineTransform | null>(null)
   const [cropDraft, setCropDraft] = useState<IntRect | null>(null)
+  const [linked, setLinked] = useState(true)
+  const [cropConstraint, setCropConstraint] = useState(freeCrop)
+  const [cropPreview, setCropPreview] = useState(defaultCropPreview)
+  const [cropPpi, setCropPpi] = useState(72)
+  const [cropPan, setCropPan] = useState(ZERO)
   const [deleteCroppedPixels, setDeleteCroppedPixels] = useState(false)
 
   const [newLayerOpen, setNewLayerOpen] = useState(false)
@@ -687,15 +717,21 @@ export default function ImageEditor({
   const firstImportStartedRef = useRef<string | null>(null)
   const lastPreviewRevRef = useRef<string | null>(null)
   const lastPreviewErrorRef = useRef<string | null>(null)
+  const [gesture, setGesture] = useState<{ kind: string; cursor?: string } & Point | null>(null)
   const dragRef = useRef<{
-    kind: 'pan' | 'move' | 'transform-move' | 'transform-scale' | 'transform-rotate' | 'crop-move' | 'crop-handle'
+    pointerId: number
+    kind: 'pan' | 'move' | 'transform-move' | 'transform-scale' | 'transform-rotate' | 'crop-move' | 'crop-handle' | 'crop-draw'
     startClientX: number
     startClientY: number
     startCamera: ViewportCamera
-    startLayerID?: string
+    move?: LayerMove
     startTransform?: AffineTransform
     startCrop?: IntRect
-    handle?: string
+    handle?: Handle
+    origin?: Point
+    last?: Point
+    cursor?: string
+    cropPan?: Point
   } | null>(null)
 
   // Responsive Locked Layout 01 resolution.
@@ -759,11 +795,36 @@ export default function ImageEditor({
   const activeCanvas: ImageCanvas = placement?.first && activeState
     ? { ...activeState.canvas, width: placement.width, height: placement.height }
     : activeState?.canvas ?? { width: 1, height: 1, ppi: 72, color_space: 'srgb8' }
-  const camera = useMemo<ViewportCamera>(() => manualCamera ?? {
-    zoom: fitZoom({ width: activeCanvas.width, height: activeCanvas.height }, viewportSize),
-    panX: 0,
-    panY: 0,
-  }, [manualCamera, activeCanvas.width, activeCanvas.height, viewportSize])
+  const cropExtent = useMemo(() => tool === 'crop' && activeState
+    ? cropPreviewExtent(activeState.canvas, activeState.layers) : undefined, [tool, activeState])
+  const hasOverflow = Boolean(cropExtent &&
+    (cropExtent.width > activeCanvas.width || cropExtent.height > activeCanvas.height))
+  const revealable = hasOverflow && cropExtent && cropExtent.width <= 20000 && cropExtent.height <= 20000 &&
+    cropExtent.width * cropExtent.height <= 10240 ** 2 ? cropExtent : null
+  const camera = useMemo<ViewportCamera>(() => {
+    if (manualCamera) return manualCamera
+    const width = activeCanvas.width
+    const height = activeCanvas.height
+    // A far-away layer must not shrink the actual canvas to a speck.
+    if (!cropExtent || cropExtent.width > 20000 || cropExtent.height > 20000) {
+      return { zoom: fitZoom({ width, height }, viewportSize), panX: 0, panY: 0 }
+    }
+    const zoom = fitZoom(cropExtent, viewportSize)
+    return {
+      zoom,
+      panX: ((width - cropExtent.width) / 2 - cropExtent.x) * zoom,
+      panY: ((height - cropExtent.height) / 2 - cropExtent.y) * zoom,
+    }
+  }, [manualCamera, activeCanvas.width, activeCanvas.height, cropExtent, viewportSize])
+  const ratio = cropAspect(cropConstraint)
+  const nextPpi = cropConstraint.preset === 'pixels' ? cropPpi : activeCanvas.ppi
+  const drawOnCanvas = Boolean(cropDraft && !hasOverflow && !ratio && !cropDraft.x && !cropDraft.y &&
+    cropDraft.width === activeCanvas.width && cropDraft.height === activeCanvas.height)
+  // Reframe the image under a stationary crop border. Keep this temporary pan
+  // separate from view navigation so cancel restores the exact prior camera.
+  const displayCamera = useMemo(() => !cropDraft || cropPan === ZERO ? camera : {
+    ...camera, panX: camera.panX + cropPan.x * camera.zoom, panY: camera.panY + cropPan.y * camera.zoom,
+  }, [camera, cropDraft, cropPan])
   const cameraRef = useRef<ViewportCamera>(camera)
   cameraRef.current = camera
   const activeCanvasRef = useRef<ImageCanvas>(activeCanvas)
@@ -776,6 +837,10 @@ export default function ImageEditor({
     gpuMode !== 'webgpu' ||
     Boolean(deviceLostInfo) ||
     sessionSnap?.status.kind === 'loading' || sessionSnap?.status.kind === 'unavailable'
+
+  // The GPU read may finish after pointer-up. A different document, selected
+  // tool, edit or newer pointer gesture supersedes that outstanding request.
+  useEffect(() => cancelPick, [cancelPick, documentID, tool, autoSelect, activeLayers, isReadOnly, interactionLocked])
 
   // Keep selected layer valid as layers change.
   useEffect(() => {
@@ -1098,6 +1163,7 @@ export default function ImageEditor({
         sessionSnap?.revisionEpoch ?? 1,
         movePreview,
       )
+      scene.cropExtent = cropExtent
       const selected = activeState.layers.find((l) => l.id === selectedID)
       for (const layer of scene.layers) {
         const root = layer.manifest_root_id
@@ -1111,10 +1177,7 @@ export default function ImageEditor({
       }
       let preview = null
       if (!placement && tool === 'transform' && selected?.manifest_root_id && transformDraft) {
-        const start = layerTransform(selected)
-        if (transformDraft.tx || transformDraft.ty || transformDraft.pivotX !== start.pivotX ||
-            transformDraft.pivotY !== start.pivotY || transformDraft.scaleX !== start.scaleX ||
-            transformDraft.scaleY !== start.scaleY || transformDraft.rotationRad !== start.rotationRad) {
+        if (transformChanged(selected, transformDraft)) {
           const layer = scene.layers.find((l) => l.id === selected.id)!
           const source = selected.transform_source
           if (source) {
@@ -1130,12 +1193,12 @@ export default function ImageEditor({
       compositor.scheduleRender()
     }
   }, [activeState, activeManifests, gpuMode, sessionSnap?.revisionEpoch, movePreview,
-    selectedID, placement, tool, transformDraft])
+    selectedID, placement, tool, transformDraft, cropExtent])
 
   useEffect(() => {
     const compositor = compositorRef.current
     if (compositor) {
-      compositor.setCamera(camera)
+      compositor.setCamera(displayCamera)
       // Resizing the viewport can leave a manually set camera unchanged.
       compositor.scheduleRender()
     } else if (webgl2Ref.current) {
@@ -1147,7 +1210,7 @@ export default function ImageEditor({
         canvasHeight: activeCanvas.height,
       })
     }
-  }, [camera, viewportSize, gpuMode, activeCanvas.width, activeCanvas.height])
+  }, [camera, displayCamera, viewportSize, gpuMode, activeCanvas.width, activeCanvas.height])
 
   // Mount a fresh WebGL2ReadOnlyPreview whenever gpuMode enters 'unavailable' (fresh <canvas> key).
   useEffect(() => {
@@ -1379,7 +1442,30 @@ export default function ImageEditor({
     [activeLayers, selectedID],
   )
 
+  const transformUnavailable = !activeLayer?.manifest_root_id || activeLayer.kind !== 'pixel' ||
+    activeLayer.locked_all || activeLayer.locked_position
   const transformSize = placement ?? activeLayer?.transform_source?.pixel_bounds ?? activeLayer?.pixel_bounds
+
+  const changeTransform = (next: AffineTransform) => {
+    if (linked && transformDraft) {
+      if (next.scaleX !== transformDraft.scaleX) {
+        setTransformDraft(scaleBy(transformDraft, next.scaleX / transformDraft.scaleX))
+        return
+      }
+      if (next.scaleY !== transformDraft.scaleY) {
+        setTransformDraft(scaleBy(transformDraft, next.scaleY / transformDraft.scaleY))
+        return
+      }
+    }
+    setTransformDraft(next)
+  }
+
+  const changeCrop = (next: IntRect) => {
+    if (cropDraft && ratio && (next.width !== cropDraft.width || next.height !== cropDraft.height)) {
+      const axis = next.width !== cropDraft.width ? 'width' : 'height'
+      setCropDraft({ ...next, ...cropSize(next.width, next.height, ratio, axis) })
+    } else setCropDraft(next)
+  }
 
   const handleUpdateLayer = useCallback(
     (id: string, patch: Partial<ImageLayer>) => {
@@ -1403,6 +1489,15 @@ export default function ImageEditor({
     },
     [isReadOnly],
   )
+
+  const commitMove = (move: LayerMove) => {
+    const { layer, delta } = move
+    setMovePreview(null)
+    if (!layer || (!delta.x && !delta.y)) return
+    const current = activeLayers.find((l) => l.id === layer.id)
+    if (!current || !movableLayer(current, activeLayers)) return
+    handleUpdateLayer(current.id, { offset_x: current.offset_x + delta.x, offset_y: current.offset_y + delta.y })
+  }
 
   const handleQuickAddLayer = useCallback(() => {
     const session = sessionRef.current
@@ -1840,15 +1935,15 @@ export default function ImageEditor({
 
   // Enter / commit / cancel Free Transform.
   const enterTransform = useCallback(() => {
-    if (isReadOnly || !activeLayer || activeLayer.kind !== 'pixel' || activeLayer.locked_all || activeLayer.locked_position) {
-      return
-    }
+    if (isReadOnly || transformUnavailable || !activeLayer) return
     setCropDraft(null)
     setTool('transform')
     setTransformDraft(layerTransform(activeLayer))
-  }, [isReadOnly, activeLayer])
+  }, [isReadOnly, transformUnavailable, activeLayer])
 
   const commitTransform = useCallback(async () => {
+    if (dragRef.current || waitingForOriginal) return
+    setActionError(null)
     const session = sessionRef.current
     const compositor = compositorRef.current
     const pool = poolRef.current
@@ -1908,32 +2003,47 @@ export default function ImageEditor({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '自由变换提交失败')
     }
-  }, [activeLayer, activeManifests, transformDraft, isReadOnly, placement, placementBlob, savePlacement])
+  }, [activeLayer, activeManifests, transformDraft, isReadOnly, placement, placementBlob, savePlacement, waitingForOriginal])
 
   const cancelTransform = useCallback(() => {
     if (placingRef.current) return
     setPlacement(null)
     setActionError(null)
     dragRef.current = null
+    setGesture(null)
     compositorRef.current?.setTransformPreview(null)
     setTransformDraft(null)
     setTool('move')
   }, [])
 
   // Enter / commit / cancel Crop / Canvas Resize.
+  const resetCrop = useCallback(() => {
+    if (!activeState) return
+    setActionError(null)
+    setCropPan(ZERO)
+    setCropConstraint(freeCrop)
+    setCropPpi(activeState.canvas.ppi)
+    setCropPreview(defaultCropPreview)
+    setDeleteCroppedPixels(false)
+    setCropDraft({ x: 0, y: 0, width: activeState.canvas.width, height: activeState.canvas.height })
+  }, [activeState])
+
   const enterCrop = useCallback(() => {
     if (isReadOnly || !activeState || pendingSize) return
     compositorRef.current?.setTransformPreview(null)
     setTransformDraft(null)
+    beforeCropCamera.current = manualCamera
+    setCamera(null)
     setTool('crop')
-    setCropDraft({ x: 0, y: 0, width: activeState.canvas.width, height: activeState.canvas.height })
-  }, [isReadOnly, activeState, pendingSize])
+    resetCrop()
+  }, [isReadOnly, activeState, pendingSize, resetCrop, manualCamera])
 
   const commitCrop = useCallback(async () => {
     const session = sessionRef.current
     const compositor = compositorRef.current
     const pool = poolRef.current
-    if (!session || !activeState || !cropDraft || isReadOnly) return
+    if (!session || !activeState || !cropDraft || isReadOnly || dragRef.current) return
+    setActionError(null)
     const nextW = Math.max(1, Math.min(20000, Math.round(cropDraft.width)))
     const nextH = Math.max(1, Math.min(20000, Math.round(cropDraft.height)))
     if (nextW * nextH > 10240 * 10240) {
@@ -1947,18 +2057,19 @@ export default function ImageEditor({
 
     const resizeOp: Extract<ImageOperation, { op: 'resize_canvas' }> = {
       op: 'resize_canvas',
-      canvas: { ...activeState.canvas, width: nextW, height: nextH },
+      canvas: { ...activeState.canvas, width: nextW, height: nextH, ppi: nextPpi },
       ...(shiftX !== 0 ? { shift_x: shiftX } : {}),
       ...(shiftY !== 0 ? { shift_y: shiftY } : {}),
     }
 
     const canvasUnchanged =
       nextW === activeState.canvas.width &&
-      nextH === activeState.canvas.height &&
+      nextH === activeState.canvas.height && nextPpi === activeState.canvas.ppi &&
       shiftX === 0 &&
       shiftY === 0
 
     if (!deleteCroppedPixels && canvasUnchanged) {
+      setCamera(beforeCropCamera.current)
       setCropDraft(null)
       setTool('move')
       return
@@ -2062,29 +2173,39 @@ export default function ImageEditor({
         }
       }
 
-      setCropDraft(null)
-      setTool('move')
-      if (ops.length === 0) return
-      await session.commitOps({
+      if (ops.length) await session.commitOps({
         label: deleteCroppedPixels ? '裁切画布（删除裁外像素）' : '裁切画布（保留裁外像素）',
         ops,
       })
+      setCamera(null)
+      setCropDraft(null)
+      setTool('move')
     } catch (err) {
       session.discardStaged(ops)
       setActionError(err instanceof Error ? err.message : '裁切提交失败')
     } finally {
       setBusyAction(null)
     }
-  }, [activeState, cropDraft, deleteCroppedPixels, isReadOnly])
+  }, [activeState, cropDraft, deleteCroppedPixels, isReadOnly, nextPpi])
 
   const cancelCrop = useCallback(() => {
+    setCamera(beforeCropCamera.current)
+    dragRef.current = null
+    setGesture(null)
+    setActionError(null)
     setCropDraft(null)
     setTool('move')
   }, [])
 
-  // Select tool helper.
+  const hasTransformEdit = Boolean(transformDraft && activeLayer && transformChanged(activeLayer, transformDraft))
+  const cropChanged = Boolean(cropDraft && (deleteCroppedPixels || nextPpi !== activeCanvas.ppi || cropDraft.x || cropDraft.y ||
+    cropDraft.width !== activeCanvas.width || cropDraft.height !== activeCanvas.height))
+  const hasDraftChanges = hasTransformEdit || cropChanged
+  // Do not discard an in-progress gesture on an accidental tool shortcut.
   const selectTool = useCallback(
     (next: ImageToolID) => {
+      if (hasDraftChanges || (transformDraft && next === 'transform') || (cropDraft && next === 'crop')) return
+      if (cropDraft) setCamera(beforeCropCamera.current)
       if (next === 'transform') {
         enterTransform()
         return
@@ -2100,7 +2221,7 @@ export default function ImageEditor({
       if (cropDraft) setCropDraft(null)
       setTool(next)
     },
-    [enterTransform, enterCrop, transformDraft, cropDraft],
+    [enterTransform, enterCrop, transformDraft, cropDraft, hasDraftChanges],
   )
 
   // Writeback trust computation for ExportDialog.
@@ -2348,6 +2469,14 @@ export default function ImageEditor({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (pendingDraft || conflictOpen) return
+      if (e.key === 'Escape' && (pendingPick.current || dragRef.current?.move)) {
+        e.preventDefault()
+        e.stopPropagation()
+        cancelPick()
+        dragRef.current = null
+        setMovePreview(null)
+        return
+      }
       if (e.code === 'Space' && !isEditableEventTarget(e.target) && !hasOpenDarkroomSelect()) {
         e.preventDefault()
         e.stopPropagation()
@@ -2361,10 +2490,34 @@ export default function ImageEditor({
         exportOpen ||
         settingsOpen ||
         editingTitle ||
-        (isEditableEventTarget(e.target) && !(placement && e.target instanceof HTMLInputElement &&
-          e.target.type === 'number' && (e.key === 'Enter' || e.key === 'Escape')))
+        (isEditableEventTarget(e.target) && !((transformDraft || cropDraft) && e.target instanceof HTMLInputElement &&
+          e.target.closest('.cc-image-optionsbar, .cc-image-props-body') &&
+          (e.key === 'Enter' || e.key === 'Escape')))
       ) {
         return
+      }
+      if ((transformDraft || cropDraft) && !busyAction && !isReadOnly && !e.isComposing &&
+          !e.metaKey && !e.ctrlKey && !e.altKey && !dragRef.current) {
+        if (cropDraft && e.key.toLowerCase() === 'o') {
+          e.preventDefault()
+          e.stopPropagation()
+          if (!e.repeat) setCropPreview((prev) => ({ ...prev, guide: nextGuide(prev.guide) }))
+          return
+        }
+        const step = e.shiftKey ? 10 : 1
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+        if (dx || dy) {
+          e.preventDefault()
+          e.stopPropagation()
+          if (transformDraft) {
+            setTransformDraft({ ...transformDraft, tx: transformDraft.tx + dx, ty: transformDraft.ty + dy })
+          } else if (cropDraft) {
+            setCropDraft({ ...cropDraft, x: cropDraft.x - dx, y: cropDraft.y - dy })
+            setCropPan((p) => ({ x: p.x + dx, y: p.y + dy }))
+          }
+          return
+        }
       }
       const action = resolveImageShortcut(e, {
         hasActiveModalMode: Boolean(placement || transformDraft || cropDraft),
@@ -2373,12 +2526,15 @@ export default function ImageEditor({
       e.preventDefault()
       e.stopPropagation()
 
+      if ((dragRef.current && action !== 'mode:cancel') || (e.repeat && action.startsWith('mode:'))) return
       if (placement?.first && !busyAction && action === 'mode:cancel') {
         cancelTransform()
         return
       }
       if (interactionLocked && !action.startsWith('view:') &&
           !(placement && !busyAction && action.startsWith('mode:'))) return
+      if ((cropDraft || transformDraft) &&
+          (action.startsWith('edit:') || action === 'layer:new-dialog')) return
       switch (action) {
         case 'tool:move':
           selectTool('move')
@@ -2417,7 +2573,7 @@ export default function ImageEditor({
           setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom / 1.25) })
           break
         case 'doc:close':
-          onClose()
+          if (!transformDraft && !cropDraft) onClose()
           break
         case 'mode:commit':
           if (transformDraft) void commitTransform()
@@ -2462,41 +2618,46 @@ export default function ImageEditor({
     commitCrop,
     cancelTransform,
     cancelCrop,
+    cancelPick,
   ])
 
   // Coordinate conversions between viewport CSS pixels and document pixels.
   const docToScreen = useCallback(
     (docX: number, docY: number) => ({
-      x: viewportSize.width / 2 + camera.panX + (docX - activeCanvas.width / 2) * camera.zoom,
-      y: viewportSize.height / 2 + camera.panY + (docY - activeCanvas.height / 2) * camera.zoom,
+      x: viewportSize.width / 2 + displayCamera.panX + (docX - activeCanvas.width / 2) * displayCamera.zoom,
+      y: viewportSize.height / 2 + displayCamera.panY + (docY - activeCanvas.height / 2) * displayCamera.zoom,
     }),
-    [viewportSize.width, viewportSize.height, camera, activeCanvas.width, activeCanvas.height],
+    [viewportSize.width, viewportSize.height, displayCamera, activeCanvas.width, activeCanvas.height],
   )
 
   const screenToDoc = useCallback(
     (localX: number, localY: number) => ({
-      x: (localX - viewportSize.width / 2 - camera.panX) / camera.zoom + activeCanvas.width / 2,
-      y: (localY - viewportSize.height / 2 - camera.panY) / camera.zoom + activeCanvas.height / 2,
+      x: (localX - viewportSize.width / 2 - displayCamera.panX) / displayCamera.zoom + activeCanvas.width / 2,
+      y: (localY - viewportSize.height / 2 - displayCamera.panY) / displayCamera.zoom + activeCanvas.height / 2,
     }),
-    [viewportSize.width, viewportSize.height, camera, activeCanvas.width, activeCanvas.height],
+    [viewportSize.width, viewportSize.height, displayCamera, activeCanvas.width, activeCanvas.height],
   )
 
   // Viewport pointer interactions (Pan, Zoom, Move Layer, Free Transform, Crop).
   const onViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.button !== 1) return
+    if (dragRef.current || (e.button !== 0 && e.button !== 1)) return
+    cancelPick()
     const rect = viewportRef.current?.getBoundingClientRect()
     if (!rect) return
     const localX = e.clientX - rect.left
     const localY = e.clientY - rect.top
+    setPointerLocal({ x: localX, y: localY })
 
+    const start = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startCamera: camera,
+    }
     if (spacePressed || tool === 'hand' || e.button === 1) {
       e.currentTarget.setPointerCapture(e.pointerId)
-      dragRef.current = {
-        kind: 'pan',
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        startCamera: { ...camera },
-      }
+      dragRef.current = { ...start, kind: 'pan' }
+      setGesture({ kind: 'pan', x: localX, y: localY })
       return
     }
 
@@ -2513,43 +2674,96 @@ export default function ImageEditor({
       return
     }
 
-    if (tool === 'move' && !isReadOnly && activeLayer && activeLayer.kind === 'pixel' && !activeLayer.locked_all && !activeLayer.locked_position) {
+    if (tool === 'move' && !isReadOnly && !interactionLocked) {
+      const compositor = compositorRef.current
+      if (!compositor) return
+      const pt = screenToDoc(localX, localY)
+      if (autoSelect && (pt.x < 0 || pt.y < 0 || pt.x >= activeCanvas.width || pt.y >= activeCanvas.height)) return
+      e.currentTarget.focus({ preventScroll: true })
       e.currentTarget.setPointerCapture(e.pointerId)
-      dragRef.current = {
-        kind: 'move',
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        startCamera: { ...camera },
-        startLayerID: activeLayer.id,
+      const move: LayerMove = { delta: ZERO, released: false }
+      dragRef.current = { ...start, kind: 'move', move }
+      if (!autoSelect) {
+        if (activeLayer && movableLayer(activeLayer, activeLayers)) move.layer = activeLayer
+        return
       }
-      setMovePreview({ layerID: activeLayer.id, dx: 0, dy: 0 })
+
+      const request = new AbortController()
+      pendingPick.current = request
+      void compositor.pickLayerAt(pt.x, pt.y, request.signal).then((id) => {
+        if (request.signal.aborted || !id) return
+        const layer = activeLayers.find((l) => l.id === id)
+        if (!layer) return
+        setSelectedID(id)
+        setSelectedIDs([id])
+        if (!movableLayer(layer, activeLayers)) return
+        move.layer = layer
+        if (move.released) commitMove(move)
+        else if (move.delta.x || move.delta.y) {
+          setMovePreview({ layerID: id, dx: move.delta.x, dy: move.delta.y })
+        }
+      }).catch((err: unknown) => {
+        if (!request.signal.aborted) setActionError(err instanceof Error ? err.message : '读取图层像素失败')
+      }).finally(() => {
+        if (pendingPick.current === request) pendingPick.current = null
+      })
       return
     }
 
-    if (tool === 'transform' && transformDraft && !isReadOnly) {
-      e.currentTarget.setPointerCapture(e.pointerId)
+    if (isReadOnly || !(e.target instanceof Element) || (!transformDraft && !cropDraft)) return
+    const target = e.target
+    const control = target.closest<HTMLElement>('[data-handle]')
+    const handle = handles.find((h) => h === control?.dataset.handle)
+    const inside = target.closest('[data-frame]')
+    e.preventDefault()
+    e.currentTarget.focus({ preventScroll: true })
+    e.currentTarget.setPointerCapture(e.pointerId)
+    if (transformDraft && transformSize) {
+      const frame = placementRect(transformSize, transformDraft)
+      const center = docToScreen(frame.x + frame.width / 2, frame.y + frame.height / 2)
       dragRef.current = {
-        kind: 'transform-move',
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        startCamera: { ...camera },
-        startTransform: { ...transformDraft },
+        ...start, handle, startTransform: transformDraft, cursor: control?.style.cursor,
+        kind: handle ? 'transform-scale' : inside ? 'transform-move' : 'transform-rotate',
+        origin: { x: localX - center.x, y: localY - center.y },
+      }
+    } else if (cropDraft) {
+      const pt = screenToDoc(localX, localY)
+      dragRef.current = {
+        ...start, handle, startCrop: cropDraft, cropPan, cursor: control?.style.cursor,
+        kind: handle ? 'crop-handle' : inside && !drawOnCanvas ? 'crop-move' : 'crop-draw',
+        origin: { x: Math.round(pt.x), y: Math.round(pt.y) },
       }
     }
   }
 
-  const onViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = viewportRef.current?.getBoundingClientRect()
-    if (rect) {
-      const pt = screenToDoc(e.clientX - rect.left, e.clientY - rect.top)
-      setPointerDoc({ x: Math.round(pt.x), y: Math.round(pt.y) })
-    }
+  const updateDrag = useCallback((
+    clientX: number, clientY: number, { shiftKey, altKey }: Pick<MouseEvent, 'shiftKey' | 'altKey'>,
+  ) => {
     const drag = dragRef.current
-    if (!drag) return
-    const dxScreen = e.clientX - drag.startClientX
-    const dyScreen = e.clientY - drag.startClientY
-    const dxDoc = Math.round(dxScreen / drag.startCamera.zoom)
-    const dyDoc = Math.round(dyScreen / drag.startCamera.zoom)
+    const rect = viewportRef.current?.getBoundingClientRect()
+    if (!drag || !rect) return
+    drag.last = { x: clientX, y: clientY }
+    const dxScreen = clientX - drag.startClientX
+    const dyScreen = clientY - drag.startClientY
+    const dxDoc = dxScreen / drag.startCamera.zoom
+    const dyDoc = dyScreen / drag.startCamera.zoom
+    if (drag.move) {
+      const { layer } = drag.move
+      drag.move.delta = moveDelta(dxScreen, dyScreen, drag.startCamera.zoom)
+      if (layer) {
+        const { x: dx, y: dy } = drag.move.delta
+        setMovePreview(dx || dy ? { layerID: layer.id, dx, dy } : null)
+      }
+      return
+    }
+    const delta = constrainedMove(dxDoc, dyDoc, shiftKey)
+    if (drag.kind !== 'move' && drag.kind !== 'pan') {
+      if (drag.kind === 'crop-draw' && Math.hypot(dxScreen, dyScreen) < 3) {
+        if (drag.startCrop) setCropDraft(drag.startCrop)
+        return
+      }
+      setGesture({ kind: drag.kind, cursor: drag.cursor, x: clientX - rect.left, y: clientY - rect.top })
+    }
 
     if (drag.kind === 'pan') {
       setCamera({
@@ -2557,73 +2771,75 @@ export default function ImageEditor({
         panX: drag.startCamera.panX + dxScreen,
         panY: drag.startCamera.panY + dyScreen,
       })
-    } else if (drag.kind === 'move' && drag.startLayerID) {
-      setMovePreview({ layerID: drag.startLayerID, dx: dxDoc, dy: dyDoc })
     } else if (drag.kind === 'transform-move' && drag.startTransform) {
-      setTransformDraft({
-        ...drag.startTransform,
-        tx: drag.startTransform.tx + dxDoc,
-        ty: drag.startTransform.ty + dyDoc,
-      })
-    } else if (drag.kind === 'transform-scale' && drag.startTransform) {
-      const start = drag.startTransform
-      const signX = drag.handle?.includes('w') ? -1 : 1
-      const signY = drag.handle?.includes('n') ? -1 : 1
-      if (!transformSize?.width || !transformSize.height) return
-      const w = transformSize.width * start.scaleX
-      const h = transformSize.height * start.scaleY
-      const delta = 2 * ((dxDoc * Math.cos(start.rotationRad) + dyDoc * Math.sin(start.rotationRad)) * w * signX +
-        (dyDoc * Math.cos(start.rotationRad) - dxDoc * Math.sin(start.rotationRad)) * h * signY) / (w * w + h * h)
-      const factor = Math.max(0.00005 / Math.min(start.scaleX, start.scaleY),
-        Math.min(20 / Math.max(start.scaleX, start.scaleY), 1 + delta))
-      setTransformDraft({ ...start, scaleX: start.scaleX * factor, scaleY: start.scaleY * factor })
-    } else if (drag.kind === 'transform-rotate' && drag.startTransform) {
-      setTransformDraft({
-        ...drag.startTransform,
-        rotationRad: drag.startTransform.rotationRad + (dxScreen * Math.PI) / 180,
-      })
-    } else if (drag.kind === 'crop-move' && drag.startCrop) {
-      setCropDraft({
-        ...drag.startCrop,
-        x: drag.startCrop.x + dxDoc,
-        y: drag.startCrop.y + dyDoc,
-      })
-    } else if (drag.kind === 'crop-handle' && drag.startCrop) {
+      const t = drag.startTransform
+      setTransformDraft({ ...t, tx: t.tx + delta.x, ty: t.ty + delta.y })
+    } else if (drag.kind === 'transform-scale' && drag.startTransform && drag.handle && transformSize) {
+      setTransformDraft(resizeTransform(drag.startTransform, transformSize, drag.handle,
+        dxDoc, dyDoc, linked !== shiftKey, altKey))
+    } else if (drag.kind === 'transform-rotate' && drag.startTransform && drag.origin) {
+      const from = drag.origin
+      setTransformDraft(rotateDraft(drag.startTransform, from,
+        { x: from.x + dxScreen, y: from.y + dyScreen }, shiftKey))
+    } else if (drag.kind === 'crop-move' && drag.startCrop && drag.cropPan) {
       const c = drag.startCrop
-      if (drag.handle === 'se') {
-        setCropDraft({
-          ...c,
-          width: Math.max(1, c.width + dxDoc),
-          height: Math.max(1, c.height + dyDoc),
-        })
-      } else if (drag.handle === 'nw') {
-        const nextW = Math.max(1, c.width - dxDoc)
-        const nextH = Math.max(1, c.height - dyDoc)
-        setCropDraft({
-          x: c.x + (c.width - nextW),
-          y: c.y + (c.height - nextH),
-          width: nextW,
-          height: nextH,
-        })
-      }
+      setCropDraft({ ...c, x: c.x - delta.x, y: c.y - delta.y })
+      setCropPan({ x: drag.cropPan.x + delta.x, y: drag.cropPan.y + delta.y })
+    } else if (drag.kind === 'crop-handle' && drag.startCrop && drag.handle) {
+      const c = drag.startCrop
+      const constraint = ratio ?? (shiftKey ? c.width / c.height : null)
+      const next = resizeCrop(c, drag.handle, dxDoc, dyDoc, constraint, altKey)
+      setCropDraft(cropExtent && hasOverflow && !constraint && !altKey
+        ? snapCropEdges(next, drag.handle, cropExtent, 6 / drag.startCamera.zoom)
+        : next)
+    } else if (drag.kind === 'crop-draw' && drag.origin) {
+      setCropDraft(drawCrop(drag.origin, dxDoc, dyDoc, ratio ?? (shiftKey ? 1 : null), altKey))
     }
+  }, [linked, ratio, transformSize, cropExtent, hasOverflow])
+
+  // Recompute from the same pointer-down snapshot when the modifier changes
+  // mid-gesture, even if the mouse hasn't moved since the last frame.
+  useEffect(() => {
+    const onModifier = (e: KeyboardEvent) => {
+      const drag = dragRef.current
+      if (!drag?.last || e.repeat || (e.key !== 'Shift' && e.key !== 'Alt')) return
+      updateDrag(drag.last.x, drag.last.y, e)
+    }
+    window.addEventListener('keydown', onModifier)
+    window.addEventListener('keyup', onModifier)
+    return () => {
+      window.removeEventListener('keydown', onModifier)
+      window.removeEventListener('keyup', onModifier)
+    }
+  }, [updateDrag])
+
+  const onViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    setPointerLocal({ x: e.clientX - rect.left, y: e.clientY - rect.top })
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    updateDrag(e.clientX, e.clientY, e)
   }
 
-  const onViewportPointerUp = () => {
+  const onViewportPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
     dragRef.current = null
-    if (!drag) return
-    if (drag.kind === 'move' && drag.startLayerID && movePreview) {
-      const layer = activeLayers.find((l) => l.id === drag.startLayerID)
-      const dx = movePreview.dx
-      const dy = movePreview.dy
-      setMovePreview(null)
-      if (layer && (dx !== 0 || dy !== 0)) {
-        handleUpdateLayer(layer.id, {
-          offset_x: layer.offset_x + dx,
-          offset_y: layer.offset_y + dy,
-        })
+    setGesture(null)
+    if (e.type !== 'pointerup') {
+      if (drag.startTransform) setTransformDraft(drag.startTransform)
+      if (drag.startCrop) setCropDraft(drag.startCrop)
+      if (drag.cropPan) setCropPan(drag.cropPan)
+      if (drag.move) {
+        cancelPick()
+        setMovePreview(null)
       }
+      return
+    }
+    if (drag.move) {
+      drag.move.released = true
+      drag.move.delta = moveDelta(e.clientX - drag.startClientX, e.clientY - drag.startClientY, drag.startCamera.zoom)
+      if (drag.move.layer) commitMove(drag.move)
     }
   }
 
@@ -2633,6 +2849,7 @@ export default function ImageEditor({
     if (!el) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      if (dragRef.current) return
       if (e.ctrlKey || e.metaKey) {
         const rect = el.getBoundingClientRect()
         const localX = e.clientX - rect.left
@@ -4272,6 +4489,10 @@ export default function ImageEditor({
   const canvasScreenW = activeCanvas.width * camera.zoom
   const canvasScreenH = activeCanvas.height * camera.zoom
 
+  const outlines = useMemo(() => tool === 'move' && !isReadOnly && !pendingSize && !placement
+    ? selectionOutlines(activeLayers, selectedIDs, { width: activeCanvas.width, height: activeCanvas.height }, movePreview)
+    : [], [tool, isReadOnly, pendingSize, placement, activeLayers, selectedIDs, activeCanvas.width, activeCanvas.height, movePreview])
+
   const transformBox = useMemo(() => {
     if (tool !== 'transform' || !transformDraft || !transformSize) return null
     const rect = placementRect(transformSize, transformDraft)
@@ -4303,8 +4524,9 @@ export default function ImageEditor({
         ? '正在置入…'
         : placement?.first || importingSource ? '尚未置入' : '等待确认置入'
     : null
+  const editing = Boolean(transformDraft || cropDraft)
   const exportDisabled =
-    interactionLocked || pendingSave ||
+    interactionLocked || editing || pendingSave ||
     activeLayers.length === 0 ||
     isTrashed ||
     saveStatus.kind === 'loading' ||
@@ -4315,17 +4537,31 @@ export default function ImageEditor({
   const placedRect = placement && placementRect(placement, transformDraft ?? placementTransform(placement, placement.canvas))
   const zoomPercent = Number((camera.zoom * 100).toFixed(camera.zoom < 0.05 ? 1 : 0))
   const cursorKind =
-    dragRef.current?.kind === 'pan'
-      ? 'grabbing'
-      : spacePressed || tool === 'hand'
-        ? 'grab'
-        : tool === 'move'
-          ? 'move'
-          : tool === 'zoom'
-            ? 'zoom-in'
-            : tool === 'crop'
-              ? 'crosshair'
-              : 'default'
+    gesture?.kind === 'pan' ? 'grabbing'
+      : gesture?.kind.endsWith('-move') ? 'move'
+      : spacePressed || tool === 'hand' ? 'grab'
+      : tool === 'move' ? 'move'
+      : tool === 'zoom' ? 'zoom-in'
+      : tool === 'crop' ? 'crosshair'
+      : tool === 'transform' ? 'rotate' : 'default'
+
+  const pointerDoc = pointerLocal && screenToDoc(pointerLocal.x, pointerLocal.y)
+  // The box rotates about its centre. Its screen-space bearing already accounts
+  // for layer rotation, translation and view navigation.
+  const cursor = gesture?.cursor ?? (cursorKind === 'rotate' && transformBox && pointerLocal
+    ? rotationCursor(
+        pointerLocal.x - transformBox.left - transformBox.width / 2,
+        pointerLocal.y - transformBox.top - transformBox.height / 2,
+      )
+    : undefined)
+  const draftRect = transformDraft && transformSize ? placementRect(transformSize, transformDraft) : cropDraft
+  const readout = gesture && draftRect && gesture.kind !== 'pan' && (
+    gesture.kind === 'transform-rotate' && transformDraft
+      ? (transformDraft.rotationRad * 180 / Math.PI).toFixed(1) + '°'
+      : gesture.kind.endsWith('-move')
+        ? `X ${draftRect.x}   Y ${draftRect.y}`
+        : `${draftRect.width} × ${draftRect.height} px`
+  )
 
   return (
     <section
@@ -4363,7 +4599,7 @@ export default function ImageEditor({
             type="button"
             className="btn is-ghost"
             title="返回画布（Shift+W）"
-            disabled={Boolean(placement || busyAction)}
+            disabled={Boolean(placement || busyAction || editing)}
             onClick={onClose}
           >
             <ArrowLeft size={14} />
@@ -4442,7 +4678,7 @@ export default function ImageEditor({
             className="btn is-icon"
             aria-label="撤销本人操作"
             title="撤销本人操作（⌘Z）"
-            disabled={!sessionSnap?.canUndo || isReadOnly || interactionLocked}
+            disabled={!sessionSnap?.canUndo || isReadOnly || interactionLocked || editing}
             onClick={() => void sessionRef.current?.undo()}
           >
             <Undo2 size={14} />
@@ -4452,7 +4688,7 @@ export default function ImageEditor({
             className="btn is-icon"
             aria-label="重做"
             title="重做（⇧⌘Z）"
-            disabled={!sessionSnap?.canRedo || isReadOnly || interactionLocked}
+            disabled={!sessionSnap?.canRedo || isReadOnly || interactionLocked || editing}
             onClick={() => void sessionRef.current?.redo()}
           >
             <Redo2 size={14} />
@@ -4502,7 +4738,7 @@ export default function ImageEditor({
           <button
             type="button"
             className={`btn is-ghost ${drawerKind === 'history' && layout.drawerWidth > 0 ? 'is-active' : ''}`}
-            disabled={interactionLocked || pendingSave}
+            disabled={interactionLocked || editing || pendingSave}
             aria-label="历史版本"
             title="历史版本"
             onClick={() => {
@@ -4562,12 +4798,19 @@ export default function ImageEditor({
 
       {/* ── 36px 动态工具选项栏 ─────────────────────────────────────────── */}
       <div className="cc-image-optionsbar" inert={Boolean(busyAction || importingSource)} role="toolbar" aria-label="工具选项栏">
-        <span className="cc-image-tool-chip">
-          {I1_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
-        </span>
+        {tool !== 'crop' && (
+          <span className="cc-image-tool-chip">
+            {I1_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
+          </span>
+        )}
 
         {tool === 'move' && (
           <>
+            <label className="cc-image-check" title="点击可见像素选中图层，关闭后拖动当前选中的图层">
+              <input type="checkbox" checked={autoSelect} onChange={(e) => setAutoSelect(e.target.checked)} />
+              自动选择图层
+            </label>
+            <span className="cc-image-sep" />
             {activeLayer && activeLayer.kind === 'pixel' ? (
               <>
                 <span className="cc-image-opt-field">
@@ -4614,37 +4857,11 @@ export default function ImageEditor({
 
         {tool === 'transform' && transformDraft && (
           <>
-            <span className="cc-image-opt-field">
-              缩放 %
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="缩放百分比"
-                min={0.005}
-                step="any"
-                max={2000}
-                value={Number((transformDraft.scaleX * 100).toFixed(3))}
-                onChange={(e) => {
-                  const s = Math.max(0.00005, Math.min(20, (Number(e.target.value) || 100) / 100))
-                  setTransformDraft({ ...transformDraft, scaleX: s, scaleY: s })
-                }}
-              />
-            </span>
-            <span className="cc-image-opt-field">
-              旋转 °
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="旋转角度"
-                value={Math.round((transformDraft.rotationRad * 180) / Math.PI)}
-                onChange={(e) =>
-                  setTransformDraft({
-                    ...transformDraft,
-                    rotationRad: ((Number(e.target.value) || 0) * Math.PI) / 180,
-                  })
-                }
-              />
-            </span>
+            <TransformOptions draft={transformDraft} linked={linked} onLink={() => setLinked(!linked)}
+              onChange={changeTransform} onReset={() => {
+                if (placement) setTransformDraft(placementTransform(placement, placement.canvas))
+                else if (activeLayer) setTransformDraft(layerTransform(activeLayer))
+              }} />
             {transformSize && transformSize.width > 0 && (
               <>
                 <button type="button" className="btn is-compact"
@@ -4657,62 +4874,38 @@ export default function ImageEditor({
                 </button>
               </>
             )}
-            <span className="cc-image-opt-grow" />
-            <button type="button" className="btn is-compact" onClick={cancelTransform}>
-              <X size={13} /> 取消 (Esc)
-            </button>
-            <button type="button" className="btn btn-primary is-compact" disabled={waitingForOriginal} onClick={() => void commitTransform()}>
-              <Check size={13} /> 确认变换 (Enter)
-            </button>
           </>
         )}
 
         {tool === 'crop' && cropDraft && (
-          <>
-            <span className="cc-image-opt-field">
-              宽
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="裁切宽度"
-                min={1}
-                max={20000}
-                value={cropDraft.width}
-                onChange={(e) =>
-                  setCropDraft({ ...cropDraft, width: Math.max(1, Math.round(Number(e.target.value) || 1)) })
-                }
-              />
-            </span>
-            <span className="cc-image-opt-field">
-              高
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="裁切高度"
-                min={1}
-                max={20000}
-                value={cropDraft.height}
-                onChange={(e) =>
-                  setCropDraft({ ...cropDraft, height: Math.max(1, Math.round(Number(e.target.value) || 1)) })
-                }
-              />
-            </span>
-            <label className="cc-image-check">
-              <input
-                type="checkbox"
-                checked={deleteCroppedPixels}
-                onChange={(e) => setDeleteCroppedPixels(e.target.checked)}
-              />
-              <span>删除裁剪的像素</span>
-            </label>
-            <span className="cc-image-opt-grow" />
-            <button type="button" className="btn is-compact" onClick={cancelCrop}>
-              <X size={13} /> 取消 (Esc)
+          <CropOptions draft={cropDraft} canvas={activeCanvas} constraint={cropConstraint} ppi={nextPpi}
+            remove={deleteCroppedPixels} preview={cropPreview} onPreview={setCropPreview}
+            onRemove={setDeleteCroppedPixels} onPpi={setCropPpi} onChange={setCropDraft}
+            onConstraint={(next) => {
+              if (next.preset !== 'pixels') setCropPpi(activeCanvas.ppi)
+              setCropConstraint(next)
+            }}
+            onReset={resetCrop}
+            onReveal={revealable ? () => {
+              setCropConstraint(freeCrop)
+              setCropPpi(activeCanvas.ppi)
+              setCropPan(ZERO)
+              setCamera(null)
+              setCropDraft(revealable)
+            } : undefined} />
+        )}
+
+        {editing && (
+          <div className="cc-image-edit-actions">
+            <button type="button" className="btn is-compact" aria-label="取消 (Esc)"
+              onClick={transformDraft ? cancelTransform : cancelCrop}>
+              <X size={13} /> 取消 <span>(Esc)</span>
             </button>
-            <button type="button" className="btn btn-primary is-compact" onClick={() => void commitCrop()}>
-              <Check size={13} /> 应用裁切 (Enter)
+            <button type="button" className="btn btn-primary is-compact" disabled={waitingForOriginal || isReadOnly}
+              onClick={() => void (transformDraft ? commitTransform() : commitCrop())}>
+              <Check size={13} /> {transformDraft ? '确认变换' : '应用裁切'} <span>(Enter)</span>
             </button>
-          </>
+          </div>
         )}
 
         {(tool === 'hand' || tool === 'zoom') && (
@@ -4765,8 +4958,12 @@ export default function ImageEditor({
                   className={`cc-image-tool-btn ${active ? 'is-active' : ''}`}
                   aria-label={t.label}
                   aria-pressed={active}
-                  disabled={interactionLocked || (pendingSize && t.id === 'crop')}
-                  title={`${t.label}（${t.shortcut}）`}
+                  disabled={interactionLocked || (hasDraftChanges && !active) ||
+                    (t.id === 'crop' && (pendingSize || isReadOnly)) ||
+                    (t.id === 'transform' && (transformUnavailable || isReadOnly))}
+                  title={hasDraftChanges && !active ? '请先确认或取消当前操作'
+                    : t.id === 'transform' && transformUnavailable ? '请选择有内容且未锁定的像素图层'
+                      : `${t.label}（${t.shortcut}）`}
                   onClick={() => selectTool(t.id)}
                 >
                   <Icon size={16} />
@@ -4929,10 +5126,22 @@ export default function ImageEditor({
             ref={viewportRef}
             className="cc-image-viewport"
             data-cursor={cursorKind}
+            style={{ cursor }}
             onPointerDown={onViewportPointerDown}
             onPointerMove={onViewportPointerMove}
+            onPointerLeave={() => setPointerLocal(null)}
             onPointerUp={onViewportPointerUp}
             onPointerCancel={onViewportPointerUp}
+            onLostPointerCapture={onViewportPointerUp}
+            tabIndex={-1}
+            onDoubleClick={(e) => {
+              if (isReadOnly || busyAction || spacePressed || !editing) return
+              const hit = document.elementFromPoint(e.clientX, e.clientY)
+              if (!hit?.closest('[data-frame]') || hit.closest('[data-handle]')) return
+              e.stopPropagation()
+              if (transformDraft) void commitTransform()
+              else if (cropDraft) void commitCrop()
+            }}
           >
             <canvas
               key={gpuMode === 'unavailable' ? 'webgl2' : 'webgpu'}
@@ -4962,125 +5171,32 @@ export default function ImageEditor({
                 <div
                   className="cc-image-canvas-frame"
                   style={{
+                    borderColor: cropDraft ? 'transparent' : undefined,
                     left: canvasTopLeft.x,
                     top: canvasTopLeft.y,
                     width: canvasScreenW,
                     height: canvasScreenH,
                   }}
                 />
-                {transformBox && transformDraft && !busyAction && (
-                  <div
-                    className="cc-image-transform-box"
-                    style={{
-                      transform: `rotate(${transformDraft.rotationRad}rad)`,
-                      left: transformBox.left,
-                      top: transformBox.top,
-                      width: transformBox.width,
-                      height: transformBox.height,
-                    }}
-                  >
-                    {(placement ? ['nw', 'ne', 'sw', 'se'] : ['se']).map((corner) => (
-                      <button
-                        type="button"
-                        className="cc-image-handle"
-                        key={corner}
-                        aria-label={corner === 'se' ? '缩放控制点' : `缩放控制点 ${corner}`}
-                        style={{
-                          left: corner.includes('w') ? 0 : '100%', top: corner.includes('n') ? 0 : '100%',
-                          cursor: corner === 'sw' || corner === 'ne' ? 'nesw-resize' : 'nwse-resize',
-                        }}
-                        onPointerDown={(e) => {
-                          e.stopPropagation()
-                          viewportRef.current?.setPointerCapture(e.pointerId)
-                          dragRef.current = {
-                            kind: 'transform-scale',
-                            handle: corner,
-                            startClientX: e.clientX,
-                            startClientY: e.clientY,
-                            startCamera: { ...camera },
-                            startTransform: { ...transformDraft },
-                          }
-                        }}
-                      />
+                {outlines.length > 0 && (
+                  <svg className="cc-image-selection" aria-hidden="true">
+                    {outlines.map(({ id, points }) => (
+                      <polygon key={id} data-selected-layer={id} points={points.map(({ x, y }) => {
+                        const pt = docToScreen(x, y)
+                        return `${pt.x},${pt.y}`
+                      }).join(' ')} />
                     ))}
-                    <button
-                      type="button"
-                      className="cc-image-handle is-rotate"
-                      aria-label="旋转控制点"
-                      style={{ left: '50%', top: -18 }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation()
-                        viewportRef.current?.setPointerCapture(e.pointerId)
-                        dragRef.current = {
-                          kind: 'transform-rotate',
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
-                          startCamera: { ...camera },
-                          startTransform: { ...transformDraft },
-                        }
-                      }}
-                    />
-                  </div>
+                  </svg>
                 )}
-                {cropBox && cropDraft && (
-                  <div
-                    className="cc-image-crop-box"
-                    style={{
-                      left: cropBox.left,
-                      top: cropBox.top,
-                      width: cropBox.width,
-                      height: cropBox.height,
-                    }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation()
-                      viewportRef.current?.setPointerCapture(e.pointerId)
-                      dragRef.current = {
-                        kind: 'crop-move',
-                        startClientX: e.clientX,
-                        startClientY: e.clientY,
-                        startCamera: { ...camera },
-                        startCrop: { ...cropDraft },
-                      }
-                    }}
-                  >
-                    <div className="cc-image-crop-grid" />
-                    <button
-                      type="button"
-                      className="cc-image-handle"
-                      aria-label="左上裁切手柄"
-                      style={{ left: 0, top: 0 }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation()
-                        viewportRef.current?.setPointerCapture(e.pointerId)
-                        dragRef.current = {
-                          kind: 'crop-handle',
-                          handle: 'nw',
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
-                          startCamera: { ...camera },
-                          startCrop: { ...cropDraft },
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="cc-image-handle"
-                      aria-label="右下裁切手柄"
-                      style={{ left: '100%', top: '100%' }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation()
-                        viewportRef.current?.setPointerCapture(e.pointerId)
-                        dragRef.current = {
-                          kind: 'crop-handle',
-                          handle: 'se',
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
-                          startCamera: { ...camera },
-                          startCrop: { ...cropDraft },
-                        }
-                      }}
-                    />
-                  </div>
+                {transformBox && transformDraft && !busyAction && (
+                  <EditFrame box={transformBox} angle={transformDraft.rotationRad} />
+                )}
+                {cropBox && !busyAction && <EditFrame box={cropBox} crop={cropPreview} draw={drawOnCanvas} />}
+                {gesture && readout && (
+                  <span className="cc-image-edit-readout" style={{
+                    left: Math.max(4, Math.min(gesture.x + 18, viewportSize.width - 154)),
+                    top: gesture.y > 42 ? gesture.y - 34 : gesture.y + 18,
+                  }}>{readout}</span>
                 )}
               </div>
             )}
@@ -5184,14 +5300,20 @@ export default function ImageEditor({
                 />
               )}
               <span>
-                {!pendingSize && pointerDoc ? `X ${pointerDoc.x}  Y ${pointerDoc.y}` : 'X —  Y —'}
+                {!pendingSize && pointerDoc ? `X ${Math.round(pointerDoc.x)}  Y ${Math.round(pointerDoc.y)}` : 'X —  Y —'}
               </span>
             </div>
             <div className="cc-image-vp-bar-group">
               <span>
                 {pendingSize ? '画布尺寸待定' : `${activeCanvas.width} × ${activeCanvas.height}`} · 8 位 sRGB
               </span>
-              {telemetry && gpuMode === 'webgpu' && (
+              {editing && viewportSize.width > 720 && (
+                <span className="cc-image-gesture-hint">{transformDraft
+                  ? '框外旋转 · Shift 切换比例 / 15° · Alt 中心缩放'
+                  : drawOnCanvas ? '拖动绘制裁切框 · Shift 正方形 · Alt 从中心绘制'
+                    : '框内拖图 · 框外重画 · O 切换参考线'}</span>
+              )}
+              {!editing && telemetry && gpuMode === 'webgpu' && (
                 <span>
                   mip {telemetry.activeMip} · {telemetry.lastFrameMs.toFixed(1)} ms ·{' '}
                   {(telemetry.poolBytes / (1024 * 1024)).toFixed(0)}/
@@ -5227,6 +5349,7 @@ export default function ImageEditor({
             canvas={activeCanvas}
             pendingSize={pendingSize}
             placing={Boolean(placement)}
+            waitingForOriginal={waitingForOriginal}
             busy={Boolean(busyAction || importingSource)}
             layers={activeLayers}
             selectedID={selectedID}
@@ -5234,7 +5357,11 @@ export default function ImageEditor({
             tool={tool}
             transformDraft={transformDraft}
             cropDraft={cropDraft}
-            deleteCroppedPixels={deleteCroppedPixels}
+            cropProperties={cropDraft && (
+              <CropProperties draft={cropDraft} extent={hasOverflow ? cropExtent : undefined}
+                preview={cropPreview} remove={deleteCroppedPixels}
+                onPreview={setCropPreview} onChange={changeCrop} />
+            )}
             readOnly={isReadOnly}
             onResizeDock={(w) => setDockWidthWant(w)}
             onCommitDockWidth={(w) => {
@@ -5248,6 +5375,7 @@ export default function ImageEditor({
             }}
             onSelectLayer={(id, multi) => {
               if (transformDraft) return
+              cancelPick()
               setSelectedID(id)
               setSelectedIDs((prev) => {
                 if (!multi) return [id]
@@ -5270,13 +5398,9 @@ export default function ImageEditor({
             onMergeSelected={() => void handleMergeSelected()}
             onRemoveLayer={handleRemoveLayer}
             onReorderLayer={handleReorderLayer}
-            onChangeTransform={(next) => setTransformDraft(next)}
+            onChangeTransform={changeTransform}
             onCommitTransform={() => void commitTransform()}
             onCancelTransform={cancelTransform}
-            onChangeCrop={(next) => setCropDraft(next)}
-            onToggleDeleteCropped={setDeleteCroppedPixels}
-            onCommitCrop={() => void commitCrop()}
-            onCancelCrop={cancelCrop}
           />
         )}
       </div>

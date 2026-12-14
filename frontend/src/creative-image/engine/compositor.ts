@@ -68,6 +68,8 @@ export type CompositorScene = {
   revisionEpoch: number
   canvasWidth: number
   canvasHeight: number
+  /** Crop preview only. The document origin, layer offsets and export grid stay unchanged. */
+  cropExtent?: IntRect
   layers: readonly CompositorLayer[]
   manifests: ReadonlyMap<string, CompositorManifest>
 }
@@ -144,6 +146,26 @@ export type CompositorTelemetry = {
 type LayerTreeNode = {
   layer: CompositorLayer
   children: LayerTreeNode[]
+}
+
+type PickTarget = { id: string; branch: LayerTreeNode }
+
+// Front to back, preserving group stacking and masks. A group's own bounds
+// need not include its children, so cull only the pixel layers.
+function* pickTargets(nodes: LayerTreeNode[], point: IntRect): Generator<PickTarget> {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]!
+    const layer = node.layer
+    if (!layer.visible || !layer.opacity) continue
+    if (layer.kind === 'group') {
+      for (const hit of pickTargets(node.children, point)) {
+        yield { id: hit.id, branch: { layer, children: [hit.branch] } }
+      }
+    } else if (layer.manifest_root_id) {
+      const bounds = layerWorldRect(layer)
+      if (bounds && intersectRect(bounds, point)) yield { id: layer.id, branch: node }
+    }
+  }
 }
 
 type TileTextureRecord = {
@@ -335,6 +357,21 @@ function layerWorldRect(l: CompositorLayer): IntRect | null {
     width: l.pixel_bounds.width,
     height: l.pixel_bounds.height,
   }
+}
+
+export function cropPreviewExtent(canvas: Pick<IntRect, 'width' | 'height'>, layers: readonly CompositorLayer[]) {
+  let extent: IntRect = { x: 0, y: 0, width: canvas.width, height: canvas.height }
+  const include = ({ layer, children }: LayerTreeNode) => {
+    if (!layer.visible || !layer.opacity) return
+    if (layer.manifest_root_id) extent = unionRect(extent, layerWorldRect(layer))!
+    children.forEach(include)
+  }
+  buildLayerTree(layers).forEach(include)
+  return extent
+}
+
+function viewportBounds(scene: CompositorScene): IntRect {
+  return scene.cropExtent ?? { x: 0, y: 0, width: scene.canvasWidth, height: scene.canvasHeight }
 }
 
 function computeP95(samples: readonly number[]): number {
@@ -784,7 +821,8 @@ export class ImageCompositor {
     this.scene = next
     this.pool.bumpRevisionEpoch(next.revisionEpoch)
 
-    if (!prev || prev.canvasWidth !== next.canvasWidth || prev.canvasHeight !== next.canvasHeight) {
+    if (!prev || prev.canvasWidth !== next.canvasWidth || prev.canvasHeight !== next.canvasHeight ||
+        !rectsEqual(viewportBounds(prev), viewportBounds(next))) {
       this.invalidateAll()
     } else {
       const nextRects = new Map<string, IntRect | null>()
@@ -942,10 +980,11 @@ export class ImageCompositor {
     const halfH = viewHeight / (2 * zoom)
     const cx = scene.canvasWidth / 2 - this.camera.panX / zoom
     const cy = scene.canvasHeight / 2 - this.camera.panY / zoom
-    const x0 = Math.max(0, Math.floor(cx - halfW))
-    const y0 = Math.max(0, Math.floor(cy - halfH))
-    const x1 = Math.min(scene.canvasWidth, Math.ceil(cx + halfW))
-    const y1 = Math.min(scene.canvasHeight, Math.ceil(cy + halfH))
+    const bounds = viewportBounds(scene)
+    const x0 = Math.max(bounds.x, Math.floor(cx - halfW))
+    const y0 = Math.max(bounds.y, Math.floor(cy - halfH))
+    const x1 = Math.min(bounds.x + bounds.width, Math.ceil(cx + halfW))
+    const y1 = Math.min(bounds.y + bounds.height, Math.ceil(cy + halfH))
     return { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) }
   }
 
@@ -1219,9 +1258,7 @@ export class ImageCompositor {
     const pad = this.transformPreview
       ? TRANSFORM_HALO << targetMip
       : targetMip >= 2 ? 0 : Math.min(PAN_MARGIN << targetMip, prefetchRings * TILE_EDGE_DEFAULT)
-    const expanded = intersectRect(expandRect(visRect, pad), {
-      x: 0, y: 0, width: scene.canvasWidth, height: scene.canvasHeight,
-    }) ?? visRect
+    const expanded = intersectRect(expandRect(visRect, pad), viewportBounds(scene)) ?? visRect
 
     type TileNeed = {
       tileID: string
@@ -1633,6 +1670,77 @@ export class ImageCompositor {
     return true
   }
 
+  // Resolve alpha at the clicked document pixel with the same transform,
+  // dissolve, opacity, fill and mask passes as the viewport. Never read the
+  // whole viewport or download lower layers underneath an opaque hit.
+  pickLayerAt(x: number, y: number, signal: AbortSignal): Promise<string | null> {
+    const scene = this.scene
+    if (!scene || x < 0 || y < 0 || x >= scene.canvasWidth || y >= scene.canvasHeight) {
+      return Promise.resolve(null)
+    }
+    const point = { x: Math.floor(x), y: Math.floor(y), width: 1, height: 1 }
+    const stale = () => signal.aborted || this.disposed || this.scene !== scene
+    return this.queueReadback(async () => {
+      if (stale()) return null
+      const targets = [...pickTargets(buildLayerTree(scene.layers), point)]
+      for (let i = 0; i < targets.length;) {
+        const batch: PickTarget[] = []
+        // Batch already resident candidates into one small readback. A cold
+        // candidate needs just its own source footprint and ancestor masks.
+        while (i < targets.length && batch.length < 8 &&
+            this.areNodesTilesResident(scene, [targets[i]!.branch], point)) {
+          batch.push(targets[i++]!)
+        }
+        let pins: string[] = []
+        if (!batch.length) {
+          const target = targets[i++]!
+          batch.push(target)
+          const layers = collectVisibleLayersFromNodes([target.branch])
+          const ids = this.collectTileIDsInRect({ ...scene, layers }, point, true)
+          pins = await this.ensureTilesResidentPinned(ids)
+        }
+        try {
+          if (stale()) return null
+          const id = await this.readPickBatch(scene, point, batch)
+          if (stale()) return null
+          if (id) return id
+        } finally {
+          this.unpinTiles(pins)
+        }
+      }
+      return null
+    })
+  }
+
+  private async readPickBatch(scene: CompositorScene, point: IntRect, batch: PickTarget[]) {
+    const device = this.gpu.device
+    if (!device) return null
+    const rb = this.allocateTrackedBuffer(device, 'pick-alpha', batch.length * 4,
+      GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
+    try {
+      const encoder = device.createCommandEncoder({ label: 'pick-layer' })
+      this.inCommandEncoding = true
+      try {
+        for (const [index, target] of batch.entries()) {
+          const pixel = this.compositeNodeList(device, encoder, scene, [target.branch], point, 1, 1, 1, false)
+          this.pendingDestroyTrackedKeys.push(pixel.key)
+          encoder.copyTextureToBuffer({ texture: pixel.texture }, { buffer: rb.buffer, offset: index * 4 }, [1, 1])
+        }
+        device.queue.submit([encoder.finish()])
+      } finally {
+        this.inCommandEncoding = false
+        this.flushPendingDestroy()
+      }
+      await rb.buffer.mapAsync(GPUMapMode.READ)
+      const pixels = new Uint8Array(rb.buffer.getMappedRange())
+      const hit = batch.find((_, i) => pixels[i * 4 + 3] > 0)
+      rb.buffer.unmap()
+      return hit?.id ?? null
+    } finally {
+      this.tracker.release(rb.key)
+    }
+  }
+
   private areVisibleTilesResidentInRect(
     scene: CompositorScene,
     docRect: IntRect,
@@ -1816,19 +1924,22 @@ export class ImageCompositor {
     const padDoc = (this.transformPreview ? TRANSFORM_HALO : PAN_MARGIN) * scale
     const maxEdge = 2560
     const maxSpanDoc = maxEdge * scale
-    let paddedX0 = Math.max(0, visRect.x - padDoc)
-    let paddedY0 = Math.max(0, visRect.y - padDoc)
-    let paddedX1 = Math.min(scene.canvasWidth, visRect.x + visRect.width + padDoc)
-    let paddedY1 = Math.min(scene.canvasHeight, visRect.y + visRect.height + padDoc)
+    const bounds = viewportBounds(scene)
+    const right = bounds.x + bounds.width
+    const bottom = bounds.y + bounds.height
+    let paddedX0 = Math.max(bounds.x, visRect.x - padDoc)
+    let paddedY0 = Math.max(bounds.y, visRect.y - padDoc)
+    let paddedX1 = Math.min(right, visRect.x + visRect.width + padDoc)
+    let paddedY1 = Math.min(bottom, visRect.y + visRect.height + padDoc)
     if (paddedX1 - paddedX0 > maxSpanDoc) {
       const cx = Math.floor(visRect.x + visRect.width / 2)
-      paddedX0 = Math.max(0, Math.min(scene.canvasWidth - maxSpanDoc, cx - Math.floor(maxSpanDoc / 2)))
-      paddedX1 = Math.min(scene.canvasWidth, paddedX0 + maxSpanDoc)
+      paddedX0 = Math.max(bounds.x, Math.min(right - maxSpanDoc, cx - Math.floor(maxSpanDoc / 2)))
+      paddedX1 = Math.min(right, paddedX0 + maxSpanDoc)
     }
     if (paddedY1 - paddedY0 > maxSpanDoc) {
       const cy = Math.floor(visRect.y + visRect.height / 2)
-      paddedY0 = Math.max(0, Math.min(scene.canvasHeight - maxSpanDoc, cy - Math.floor(maxSpanDoc / 2)))
-      paddedY1 = Math.min(scene.canvasHeight, paddedY0 + maxSpanDoc)
+      paddedY0 = Math.max(bounds.y, Math.min(bottom - maxSpanDoc, cy - Math.floor(maxSpanDoc / 2)))
+      paddedY1 = Math.min(bottom, paddedY0 + maxSpanDoc)
     }
     const outW = Math.min(maxEdge, Math.max(1, Math.ceil((paddedX1 - paddedX0) / scale)))
     const outH = Math.min(maxEdge, Math.max(1, Math.ceil((paddedY1 - paddedY0) / scale)))
@@ -2621,6 +2732,7 @@ export class ImageCompositor {
     const scene = this.scene
     const canvasW = scene?.canvasWidth ?? 1920
     const canvasH = scene?.canvasHeight ?? 1080
+    const bounds = scene ? viewportBounds(scene) : { x: 0, y: 0, width: canvasW, height: canvasH }
 
     const activePyrHasPixels = [...this.viewportPyramid.values()].some(
       (entry) => entry.texture === this.activePresentTexture && entry.hasResidentPixels,
@@ -2637,17 +2749,19 @@ export class ImageCompositor {
       ? { x: 0, y: 0, width: canvasW, height: canvasH }
       : this.viewportTargetRegion
 
+    // Only the presenter needs a zero-based rectangle. Keep sampling, masks
+    // and dissolve in signed document coordinates, including the hidden edges.
     const uniforms = new Float32Array([
       cssW,
       cssH,
-      canvasW,
-      canvasH,
-      this.camera.panX,
-      this.camera.panY,
+      bounds.width,
+      bounds.height,
+      this.camera.panX + (bounds.x + (bounds.width - canvasW) / 2) * this.camera.zoom,
+      this.camera.panY + (bounds.y + (bounds.height - canvasH) / 2) * this.camera.zoom,
       this.camera.zoom,
       dpr,
-      region.x,
-      region.y,
+      region.x - bounds.x,
+      region.y - bounds.y,
       region.width,
       region.height,
     ])
@@ -2685,25 +2799,26 @@ export class ImageCompositor {
    * Collects the exact unique tile IDs from visible layers & enabled masks whose
    * document-space rectangles intersect `docRect`.
    */
-  collectTileIDsInRect(scene: CompositorScene, docRect: IntRect): string[] {
+  collectTileIDsInRect(scene: CompositorScene, docRect: IntRect, usePreview = false): string[] {
     const visibleLayers = collectVisibleLayersFromNodes(buildLayerTree(scene.layers))
     const ids = new Set<string>()
-    const inspect = (manifestID: string | undefined, offsetX: number, offsetY: number) => {
+    const inspect = (manifestID: string | undefined, offsetX: number, offsetY: number, layer?: CompositorLayer) => {
       if (!manifestID) return
       const m = scene.manifests.get(manifestID)
       if (!m) {
         throw new Error(`缺少分块清单：${manifestID}`)
       }
-      const slotMap = new Map<string, string>()
-      for (const s of m.tiles) slotMap.set(`${s.tx},${s.ty}`, s.tile_id)
-      const coords = tileCoordsInRect(docRect, offsetX, offsetY, m.bounds, m.tile_edge)
+      const preview = usePreview && layer ? this.previewWindow(layer, m, docRect) : null
+      if (preview && !preview.rect) return
+      const slotMap = getManifestSlotMap(m)
+      const coords = tileCoordsInRect(preview?.rect ?? docRect, offsetX, offsetY, m.bounds, m.tile_edge)
       for (const c of coords) {
         const tileID = slotMap.get(`${c.tx},${c.ty}`)
         if (tileID) ids.add(tileID)
       }
     }
     for (const l of visibleLayers) {
-      if (l.kind === 'pixel') inspect(l.manifest_root_id, l.offset_x, l.offset_y)
+      if (l.kind === 'pixel') inspect(l.manifest_root_id, l.offset_x, l.offset_y, l)
       if (l.mask?.enabled) inspect(l.mask.manifest_root_id, l.offset_x, l.offset_y)
     }
     return [...ids]
