@@ -1,0 +1,63 @@
+{
+  "uid": "132cd6b6-416e-4c9a-8d20-f25fb8b528ad",
+  "revision": 3,
+  "id": "image-selection-masks",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-image-editor",
+  "designBinding": {
+    "version": 7,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "architecture:图像文档模块",
+      "data:图像文档",
+      "data:像素分块",
+      "api:图像文档命令",
+      "api:上传像素分块",
+      "api:导出图像文档",
+      "patterns:图像编辑器分块着色",
+      "data:导出图来源"
+    ],
+    "delivers": [
+      "data:图像文档",
+      "api:图像文档命令"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-14T09:01:34.101Z",
+  "updatedAt": "2026-12-14T09:17:48.416Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "concurrency",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-14T09:17:47.864Z",
+      "contentHash": "22d2aaacfc30240c"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-14T09:17:47.864Z",
+      "contentHash": "518d76b3d0727dbc"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
