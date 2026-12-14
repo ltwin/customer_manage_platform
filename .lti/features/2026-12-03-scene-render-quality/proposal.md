@@ -6,6 +6,8 @@
 
 审计与背景依据见 `discovery/research/gi-blur-leak-and-lumen-gap.md`、`docs/research/scene-render-and-modeling-diagnosis.md` 与 `2026-11-15-scene-traced-lighting/discovery/brainstorm.md`。
 
+> **2026-12-14 · Q5 修订获批，Q6 暂停。** 现行批准版本为 v4。Q5 在生产物理天空下未通过止漏、重复性及性能验收。保留 Q4 作为生产基线，按[路线图](roadmap.md)先处理 Q5。本稿不改变已结案的 Q2–Q4 或三份目标契约的交付归属。
+
 ## 目标
 
 当前 3D 编辑器在实时 GI 模式下存在四类制约写实观感的突出问题：
@@ -43,7 +45,8 @@
   - **逐像素追踪层与 Reversed-Z 有界穿刺（Q3，已结案）**：已在 Metal WebGPU 真机完成五组穿刺并归档原型（`2026-12-08-scene-traced-lighting-spike/discovery/research/`），锁定每灯最终可见性入口（`builder.context.getShadow`，覆盖 `size = 0` 与 85 m CSM）、三阶段 ≤ 16 纹理预算、Final Gather 参数、视口 S1 冷/暖零重编译切换与 Reversed-Z 暂缓结论，并回填 AC-1..AC-8 数值阈值（U8 低端设备补测记为后续独立校准项）。
   - **光追软阴影与逐像素追踪公共底座（Q4）**：保持正向深度独立交付（Reversed-Z 暂缓）；在 `render/trace` 暴露最小有限距离可见性与发光面取点；出图时所有投射阴影灯光在每灯最终可见性层（`builder.context.getShadow`）改用 Fragment MRT 光追阴影遮罩（不透明 GI 材质仅绑遮罩不绑阴影图；原始档 1 mm / 代理档 3 mm 沿几何法线抬起，背光早退用着色法线），隔离单 pass 失败恢复。
   - **逐像素漫反射 Final Gather（Q5）**：在 `render/trace` 暴露可配置一阶采集接口（`gatherOne`），出图时每像素经 Fragment Pass 发一阶漫反射光线（默认追原始层 `handle.reflect`、全程纯 BVH `maxDistance = 0`、`K = 1` + 辐照度空间 3×3 深度/法线引导双边滤波，逐帧方案须与 Q3 累积后滤波实测对照、`envMip = 0.5`、跳过导出 SSGI），命中点以命中面几何法线 `V = nGeom` 读 Q2 加固探针承接多反弹；同一份 `E_gather` 同时供给 `seen`（镜中反射）与最终合成；重标定常数与出图时限（`worldNs = 22`，64f 预热后冻结探针）。
-  - **视口静止自动精化、光学收口与指纹升版（Q6）**：视口停手采用预构建双管线 / 双 `PassContext` 指针切换（候选 S1）零重编译切至原生 DPR 渐进收敛（运动期保持纯 Q2 探针，不加半分辨率运动 FG；含编辑清零无残影与降级停止重绘条件）；AgX 前接入克制物理 Bloom（透明背景关闭）；先实测开启现有 `SSRTraceNode` 的 `binaryRefine` 开关再按需决定是否建 Hi-Z；顺手修复 `gpu.ts:495` `saltMaterials()` 对 `probeLightFragment` 的兼容；将 `worldTraceVersion` 升至 `2` 并完整交付三份目标契约。
+  - **物理天空下的多次反弹止漏（并入 Q5）**。允许在同一子项内对探针更新与查询做可撤回的单变量实验。先区分探针贡献和覆盖不足时的环境补光，再决定是否修改共享路径。保留开放天空和室内真实反弹。增加生产射线、渲染通道或改变探针存储协议均须另审。
+  - **视口静止自动精化、光学收口与指纹升版（Q6，暂停）**：视口停手采用预构建双管线 / 双 `PassContext` 指针切换（候选 S1）零重编译切至原生 DPR 渐进收敛（运动期保持纯 Q2 探针，不加半分辨率运动 FG；含编辑清零无残影与降级停止重绘条件）；AgX 前接入克制物理 Bloom（透明背景关闭）；先实测开启现有 `SSRTraceNode` 的 `binaryRefine` 开关再按需决定是否建 Hi-Z；顺手修复 `gpu.ts:495` `saltMaterials()` 对 `probeLightFragment` 的兼容；将 `worldTraceVersion` 升至 `2` 并完整交付三份目标契约。
 - **非目标**（显式排除，防范围蔓延）：
   - **路径追踪渲染器（Path Tracing + OIDN-WebGPU）与受遮挡面光源 LTC 严格高光积分**：作为后续独立 Epic，直接复用光追底座与发光面取点。
   - **运动中 60 fps 达到离线/Lumen 级全动态 GI（如 8×8 Screen Probes 或 ReSTIR GI）**：运动视口目标是清晰锐利、压制漏光、帧时不退化，静止后渐进收敛到出图画质；交互期是否附带半分辨率采集由 Q3 穿刺决定。
@@ -83,6 +86,8 @@
 **AC-2 薄墙漏光压制（探针层 + Final Gather 双层验收）**
 - **WHEN** 在运动视口渲染 `thin-wall`（2 cm 薄墙室外阳光）、单面隔断与双面薄片场景，**THEN** 墙角、天花板接缝与窗框周围无成片亮斑或高亮度耀斑，Q2 探针 `dark-room` 漏光较改前基线降 `≥ 15%`（`≤ 0.015 @ EV15`），不因低权重回退导致封闭暗室偏亮。
 - **WHEN** 在出图或静止视口收敛后渲染 `thin-wall` 与真 2 cm `dark-room` 场景，**THEN** 几何已建模且在追踪射程内的一阶薄墙漏光基本消除：`thin-wall` 相对 16-bounce 固定参考 `meanDiff ≤ 8%`、四测量区 `|err| ≤ 10%`，真 2 cm `dark-room` 均值 `≤ 0.012` 且严格 `≤` Q2 探针基线（零拐角白边、无多反弹雪球偏亮）。
+- **WHEN** Q5 在生产物理天空下复验，**THEN** 同时通过三项新增检查。① 封闭暗室的线性辐照度峰值在 16、64 帧均不得超过冻结的原 Q2 峰值。② 2K 薄墙成片的墙顶角、墙脚相对邻墙的正亮度差逐点不得超过原 Q4。③ 竖缝最大局部亮度差不得高于原 Q4，四组同机位成片须逐组通过 owner 对照评审。测区、公式和基线见 Q5 详细设计 §6.3。任一失败或证据缺失都不能按平均值放行。
+- **WHEN** 共享探针有候选修正，**THEN** 保留原 Q2 的单面、双面、封闭盒、粗级联、曝光与编辑收敛回归，并复验运动视口、反射和降级路径。历史夹具单列，缺少夜空或大气字段的 Q3 对照不能替代物理天空验收。
 
 **AC-3 物理软阴影、硬阴影与消除条纹**
 - **WHEN** 在运动视口（实时 GI 及工作台）渲染「硬表面近景」面光源场景，**THEN** Q1 修复后曲面和掠射角侧面不再出现规律性自阴影斜条纹。
@@ -128,7 +133,8 @@
 3. **Q3 `scene-traced-lighting-spike`（P1，已结案）**：逐像素追踪层（阴影可见性入口 + Final Gather）、三阶段 16 纹理预算、视口冷/暖零重编译切换与 Reversed-Z 独立兼容性穿刺及阈值标定。
 4. **Q4 `scene-traced-shadows`（P1）**：逐像素追踪层公共底座 + 每灯最终可见性光追软阴影（Fragment MRT、`builder.context.getShadow`、保持正向深度独立交付）+ 单 pass 隔离降级。
 5. **Q5 `scene-pixel-final-gather`（P1）**：逐像素漫反射 Final Gather（Fragment Pass、全程纯 BVH、`K = 1` + 3×3 引导双边滤波、`envMip = 0.5`、二跳 `V = nGeom`、跳过导出 SSGI，消除一阶薄墙漏光与补齐接触遮挡/渗色，同步供给 `seen` 与合成）。
-6. **Q6 `scene-viewport-refine-and-optics`（P1/P2）**：视口静止原生 DPR 自动精化（S1 预构建双管线零重编译切换、运动期保持纯 Q2 探针）+ 克制物理 Bloom（透明背景关闭）+ `SSRTraceNode` 现成 `binaryRefine` 对照（按需再建 Hi-Z）+ `gpu.ts:495` 兼容修复 + `worldTraceVersion → 2` 与三份目标契约收口。
+   - 将共享探针止漏和 AC-2 三项新增检查纳入 Q5。重复出图零差异、参考 2K ≤ 12 s 和压力出图 ≤ 35 s 仍须独立达标。
+6. **Q6 `scene-viewport-refine-and-optics`（P1/P2，暂停至 Q5 验收、结案并合回）**：视口静止原生 DPR 自动精化（S1 预构建双管线零重编译切换、运动期保持纯 Q2 探针）+ 克制物理 Bloom（透明背景关闭）+ `SSRTraceNode` 现成 `binaryRefine` 对照（按需再建 Hi-Z）+ `gpu.ts:495` 兼容修复 + `worldTraceVersion → 2` 与三份目标契约收口。
 
 ## 决策记录
 

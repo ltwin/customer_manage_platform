@@ -105,7 +105,7 @@ flowchart LR
 |---|---|---|---|
 | **视口清晰度与抗锯齿** | **已锁定（Q1）**：交互期采用**方案 B+（原生 DPR 主渲染 + 1× CSS 效果 + `upsampleLowResBilateral` + Catmull-Rom + YCoCg TRAA）**，配仅限欠采样材质贴图的负 `mipBias` 与带除零守卫的 `SharpenNode`；导出/静止跳过 TRAA 混合与导出 RCAS，由独立相机抖动所有者 + `AccumulateNode` + `raw-history`（`warmup = 2`）做真 SSAA | Q1 实测方案 B+ 在 2× 屏 `lap_rms ≥ +30%` 且无上游 `TAAUNode` 双附件/细线锁风险，显式解耦防止 `SSGINode` 4× 膨胀；导出真 SSAA + `raw-history` 兼顾锐度、反射细节与确定性 | 直接把全管线升至 DPR=2 会让 SSGI/SSR 耗时暴涨；上游 `TAAUNode` 存在 Metal 校验与细线锁风险 |
 | **探针抗薄墙漏光** | **已锁定（Q2）**：线性 FP32 历史 + 全写入点统一编码图集（`PROBE_ENCODING = 'cross'`、`PROBE_GAMMA = 3`、`PROBE_BACK_FLOOR = 0.02`、`PROBE_BIAS_SCALE = 0.5`）+ 归一化深度矩 `(E[u], E[u²])` + 独立 `nGeom` 与 `queryDir` + 障碍距离重定位 | Q2 单变量实测在压制薄墙漏光与封闭暗室能量守恒间达到最优平衡，并根除深度矩 FP16 精度与方差缺陷 | 无限加密 DDGI 网格（如 32³）显存与射线开销暴涨 8 倍不可承受；`γ = 5` 或过激背面裁切导致暗室退回天空偏亮 |
-| **一阶漫反射与接触遮挡** | **已锁定（Q3 → Q5）**：**Fragment Pass** 逐像素 Final Gather（`render/trace` 暴露 `gatherOne`），默认追原始几何层 `handle.reflect`（超容量随 `reflect` 降代理）、**全程纯 BVH（`maxDistance = 0`）**、**`K = 1` + 辐照度空间 3×3 深度/法线引导双边滤波**、**`envMip = 0.5`**、**不叠额外 AO（导出/精化态跳过 SSGI pass）**；硬性不变量：**二跳查 `probeIrradiance` 时 `V` 固定传命中面几何法线 `nGeom`** | Q3 实测 Fragment 比 Compute 少 1 纹理槽（`11/16` vs `12/16`）且性能持平；全程纯 BVH 远优于 1m/2m 限距及 SS+BVH（SS+BVH 在 `thin-wall` 误差炸至 `33.92%`）；`K=1 + 3×3` 引导滤波在 64f/16f 均达标；跳过 SSGI 省整 pass 且接触 ROI 已在 `0.34%–3.41%`；`V=nGeom` 根治 2 cm 薄墙拐角 12.5 cm 穿墙亮边（`dark-room` 天花板 `0.0597 → 0.0101`） | 不做 8×8 Screen Probes 或 ReSTIR GI；不做限距回退或 SS+BVH 混合；二跳禁用 `V = -dir`；不叠导出 SSGI |
+| **一阶漫反射与接触遮挡** | **已锁定（Q3 → Q5）**：**Fragment Pass** 逐像素 Final Gather（`render/trace` 暴露 `gatherOne`），默认追原始几何层 `handle.reflect`（超容量随 `reflect` 降代理）、**全程纯 BVH（`maxDistance = 0`）**、**`K = 1` + 辐照度空间 3×3 深度/法线引导双边滤波**、**`envMip = 0.5`**、**不叠额外 AO（导出/精化态跳过 SSGI pass）**；硬性不变量：**二跳查 `probeIrradiance` 时 `V` 固定传命中面几何法线 `nGeom`** | Q3 实测 Fragment 比 Compute 少 1 纹理槽（`11/16` vs `12/16`）且性能持平；全程纯 BVH 远优于 1m/2m 限距及 SS+BVH（SS+BVH 在 `thin-wall` 误差炸至 `33.92%`）；`K=1 + 3×3` 引导滤波在 64f/16f 均达标；跳过 SSGI 省整 pass 且接触 ROI 已在 `0.34%–3.41%`；Q3 旧光照下 `V=nGeom` 降低了暗室天花板读数（`0.0597 → 0.0101`）。生产物理天空仍有局部亮边，按 U13 复核 | 不做 8×8 Screen Probes 或 ReSTIR GI；不做限距回退或 SS+BVH 混合；二跳禁用 `V = -dir`；不叠导出 SSGI |
 | **物理软阴影** | 短期（Q1 已落地）：公共修复 `cubePCSS` 坡度深度余量（`lightModelVersion → lights-v3`）；正式（**Q3 锁定 → Q4**）：**Fragment MRT Pass**（`outputStruct` 写 1–2 张 RGBA 遮罩），挂于 `GILightingPass` 派生 `PassContext` 的 **`builder.context.getShadow`**；起点沿 `nGeom` 抬起（原始档 `1 mm`、代理档 `3 mm`），背光早退用平滑着色法线 `n`；`GILightingPass` `base` 附件显式设为 `UnsignedByteType + SRGBColorSpace` | Q3 实测 Fragment MRT 在 2K 比 Compute 快 3–5% 且少 1 纹理槽；`builder.context.getShadow` 覆盖 `size = 0`（精确二值）与 85 m CSM 远影，满预算 8 灯不透明材质仅 `9/16` 纹理（`0` 阴影深度图）；`lift = 3 mm` 将 600k-tri 代理误自影降 8.5×（`0.171% → 0.020%`）；平滑法线早退避免曲面终结线竖条；显式 `base` 格式防止与 `realtimeGI` 材质缓存键冲突 | 仅改 `shadowFilter.ts` 会漏 `size = 0` 且受旧阴影视锥裁切；Compute 需多占 1 个槽且 2K 略慢；受遮挡 LTC 高光严格积分留待路径追踪 |
 | **深度精度与光学后处理** | **已锁定（Q3 → Q4/Q6）**：保留 Q1 建立的 `render/depth.ts` 统一深度辅助，**Q4 暂缓启用 WebGPU `reversedDepthBuffer`（保持正向深度独立交付）**；Q6 接入 Three 内置 `BloomNode`（透明导出关闭）并先测现有 `SSRTraceNode.binaryRefine` 开关 | Q3 实测 `three@0.186.1` 开启 Reversed-Z 触发 32 条 `GPUValidationError`（`CopyTextureToTexture` `Depth32Float → Depth24Plus` 校验失败、破坏 `gi_lit_cornell` 45.4% 像素），且需改 9 处本地文件 + 分叉 3 个上游节点（`DenoiseNode`/`SSSNode`/`SSRNode`）；而正向深度在 `≤ 80 m` 误差仅 `0.002–1.05 mm`（`< 3 mm` 代理抬起），收益与风险严重倒挂 | 不在 `three@0.186.1` 强推 Reversed-Z；不引入外部后处理库；不为透明 PNG 发明辉光 alpha 合成协议 |
 | **视口动静切换与运动期 GI** | **已锁定（Q3 → Q6）**：采用**候选 S1（预构建双管线 / 双 `PassContext` 指针切换）**，复用 `deferredBuild.ts` / `SceneRenderer.next` 异步预热精化管线；**运动期维持纯 Q2 探针**（不加半分辨率运动 FG）；顺手修复 `gpu.ts:495` `saltMaterials()` 对 `probeLightFragment` 的兼容 | Q3 实测 S1 在 `?cold=1` 冷首次停手与暖再次停手均 `Δprograms = 0`、`ΔWGSL = 0`、首帧 `27–33 ms`、编辑清零残影 `0.000000`；运动期 0.5× CSS FG 在无额外时域降噪时噪点过高，加降噪会突破 Metal 16 纹理上限 | 放弃 S2 单管线 uniform 开关（增加常驻纹理与分支复杂度）；运动期不加半分辨率 FG |
@@ -180,7 +180,15 @@ flowchart LR
   - 消除几何已建模且追踪射程内的一阶薄墙漏光，自然产出物件接地暗部、桌下/墙角缝隙遮挡与近场渗色；
   - 导出/静止精化态 `ao = 1.0`（跳过 SSGI pass，省去整 pass 开销且接触 ROI 已在 `0.34%–3.41%` 误差内）；双路供给 `seen + composite` 在 Metal 实测全链路 `≤ 16/16` 纹理、`0` GPU 校验错误。
 
-### 5. 视口静止自动精化与编辑无残影（Q6，Q3 锁定）
+#### 4.1 物理天空下的共享探针止漏（Q5）
+
+Q3 旧场景缺少夜空和大气字段，走普通光照。Q5 补齐后，封闭暗室均值虽然低于原探针，局部峰值却显著上升。关闭命中点间接光能让暗室归零，也会让带窗房间损失大量反弹光。J1 保留一阶真实采集，二跳及以上由探针承接。需验证以下假设。
+
+1. **定位能量来源。** 对同一冻结体积、相同射线分开记录预乘探针项、覆盖率和未覆盖环境项。真实天空未命中、表面覆盖不足和探针历史中的光照分开分析。只允许测试读回，正式计时不带诊断。
+2. **单变量验证。** 探针项主导时先单独验证探针更新射线命中后的偏移，再查跨墙插值、重定位及历史。环境项主导时区分遮挡、级联边界、未成熟与无效探针。保留开放面和范围外的环境光。各候选各自重新预热，禁止沿用另一候选的历史。
+3. **选择与回退。** 原 Q2 实现和 Q4 成片独立冻结。实验默认关闭，只有满足 AC-2、其余 Q5 验收与共享调用方回归的最小修正才可进入生产。保持几何与着色法线分工、线性历史、深度矩、曝光和覆盖率协议。若现有方案不足，保留失败并另提增加一次真实反弹的成本对照，未经审阅不加射线或通道。
+
+### 5. 视口静止自动精化与编辑无残影（Q6，已暂停）
 
 ```mermaid
 stateDiagram-v2
@@ -234,6 +242,10 @@ stateDiagram-v2
   - **Q6**：冷/暖停手零重编译、编辑清零无残影、降级设备停止重绘、透明导出关闭 Bloom、三阶段 Metal ≤ 16 纹理与 M4 Pro 整体验收，低性能设备按 U8 后续补测。
 - **验证门禁**：遵循 `AGENTS.md` 验证范式——日常仅跑受影响前端单测与定向 e2e，合并 `develop` 前在主检出跑 `make check-merge`。
 
+### Q5 物理天空复验
+
+按 AC-2 验证原有均值及分区误差，再分别核对暗室峰值、墙角相对邻墙亮度、Q4 全尺寸成片回归。Q2 线性探针读数与 Q4 经色调映射的成片分开比较。记录最差位置、局部放大图、原图哈希与逐场景结论。保留 Q5 初版作失败对照。共享查询变化须复验主视图、屏幕外反射、运动期粗糙反射、降级和资源释放。Q6 暂停，不将止漏或性能缺口留给静止精化解决。
+
 ### Q5 性能归因与验收
 
 - 固定 [Q4 机位和计时边界](../2026-10-24-scene-performance/discovery/research/scene-stress-geometry-and-timing.md)，比较 Q4、Q5 和关闭光追阴影的诊断组。对照时恢复各自的探针策略。记录几何档位、降级标志、有效样本数和图像，分开测冷启动和热态。
@@ -256,3 +268,4 @@ stateDiagram-v2
 | U10 | 视口冷/暖停手零重编译切换与运动期半分辨率 FG 性价比 | Q6 | **已锁定（Q3 穿刺）**：候选 S1（预构建双管线 / 双 `PassContext` 指针切换）冷/暖均 `Δprograms = 0`、`ΔWGSL = 0`；运动期保持纯 Q2 探针，不加半分辨率 FG；顺修 `gpu.ts:495` 兼容 | Q3 已完成 |
 | U11 | 全部 AC 的具体数值阈值与导出时限常数 | Q2–Q6 | **已锁定（Q3 穿刺）**：AC-1..AC-8 数值阈值已回填 `proposal.md`；`engines.ts` `worldNs`（Q4 `14` / Q5 `22`）与 `PICTURE_AFTER_WARMUP = 'freeze'` 已标定 | Q3 已完成 |
 | U12 | 存量草稿 issue（`scene-probe-thin-wall-bias`、`scene-probe-mirror-grazing-dots`、`scene-gi-box-room-mirror`）清理与归并 | Q1、Q2 | **已归档关闭（Q2 后，`67eb79ca`）**：三项草稿均已由 Q2 覆盖并归档关闭 | Q2 后已完成 |
+| U13 | 物理天空下暗室峰值与成片亮边的来源 | Q5，阻断 Q6 | 拆分探针与天空补偿，复核更新时的命中偏移、可见性和历史。保留 Q3 普通光照作对照，按 AC-2 三项新增检查和原门槛共同决定是否采用 | 选定修正前先定位，Q5 验收前完成回归 |
