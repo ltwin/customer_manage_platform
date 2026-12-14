@@ -1,5 +1,5 @@
 import { DirectionalLight as RayLight, HalfFloatType, Matrix4, SRGBColorSpace, UnsignedByteType, Vector2, Vector3, type Camera, type Color, type DataTexture, type DirectionalLight, type Layers, type PerspectiveCamera, type Scene, type SpotLight } from 'three'
-import { abs, clamp, convertToTexture, DFGLUT, dot, Fn, float, floor, getViewPosition, If, ivec2, length, max, mix, mrt, negateOnBackSide, normalView, normalViewGeometry, output as outputNode, packNormalToRGB, pass, positionView, pow, reflect, roughness, sample, select, smoothstep, step, texture, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity } from 'three/tsl'
+import { abs, builtin, clamp, convertToTexture, DFGLUT, dot, Fn, float, floor, getViewPosition, If, ivec2, length, Loop, max, mix, mrt, negateOnBackSide, normalView, normalViewGeometry, output as outputNode, packNormalToRGB, pass, positionView, pow, reflect, roughness, sample, select, smoothstep, step, texture, uniform, unpackRGBToNormal, uv, vec2, vec3, vec4, velocity } from 'three/tsl'
 import { NodeMaterial, PassNode, QuadMesh, RenderTarget, RendererUtils, TextureNode, type Node, type NodeFrame, type UniformNode } from 'three/webgpu'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { ssr } from 'three/addons/tsl/display/SSRNode.js'
@@ -17,8 +17,11 @@ import { temporalReproject } from './nodes/TemporalReprojectNode.js'
 import type { HitShading } from './trace/hit.ts'
 import type { TraceLayer } from './trace/layer.ts'
 import type { TraceTables } from './trace/tables.ts'
+import { FinalGatherNode, FinalGatherFilterNode } from './traced/finalGather.ts'
 import { ShadowMaskNode } from './traced/shadowMask.ts'
 import { probeIrradiance, type ProbeNodes } from './probes/lookup.ts'
+import { spacingOf } from './probes/cascade.ts'
+import { PROBE_BIAS_SCALE } from './probes/encoding.ts'
 import { aerialBehind } from '../world/atmosphere/aerial.ts'
 import { applyVolumes } from './volumes/composite.ts'
 import { VolumeNode } from './volumes/march.ts'
@@ -365,7 +368,7 @@ export function mergeReflectWithEnv(reflectTex: N, envSpec: N, ao: N, glossy?: M
     const envSample: N = loadAt(envSpec, centerUV)
     const envSpecRgb: N = envSample.rgb.toConst()
     const specScale: N = envSample.a.toConst()
-    const screenAO: N = mix(float(1), loadAt(glossy.aoBaked, centerUV).r, glossy.aoOn).toConst()
+    const screenAO: N = glossy.aoBaked ? mix(float(1), loadAt(glossy.aoBaked, centerUV).r, glossy.aoOn).toConst() : float(1)
 
     const depthSizeI: N = ivec2Node(glossy.depth.size()).toConst()
     const depthSizeF: N = vec2(depthSizeI).max(vec2(1)).toConst()
@@ -519,9 +522,36 @@ const prepassOutputsWithGeom = mrt({
   velocity,
   geomNormal: vec4(packNormalToRGB(geomNormalView), 1),
 })
+// On Metal, replaying the very same opaque pass can change the derivatives
+// of skinny triangles, affecting both geometric normals and roughness. Write
+// the rasterizer's own depth in both passes so visibility is resolved after
+// shading. Reconstructing Z from view space would introduce a second rounding.
+// three r186 exposes only xy via screenCoordinate. Request its WGSL builtin
+// through the same builder so position is declared once. FG requires WebGPU.
+// The material still controls depth testing and whether depth is stored.
+const rasterDepth = Fn((builder) => {
+  const b = builder as unknown as {
+    getBuiltin(name: string, property: string, type: string): string
+    getType(type: string): string
+  }
+  return builtin(b.getBuiltin('position', 'fragCoord', b.getType('vec4')) + '.z')
+})()
+// Within one offscreen shot the camera, pose and transforms are fixed.
+// Halton jitter is excluded from motion. Keep the velocity attachment for
+// reflection history, but avoid transforming all vertices twice more or
+// reading a previous shot's camera. Interactive passes keep real velocity.
+const gatherPrepass = mrt({ ...prepassOutputsWithGeom.outputNodes, velocity: vec4(0, 0, 0, 1), depth: rasterDepth })
 const lightingOutputs = mrt({ output: outputNode, base: giBase, ambient: giAmbient, envSpec: giEnvSpec })
+const gatherLighting = mrt({ ...lightingOutputs.outputNodes, depth: rasterDepth })
 // Blended as the picture is: glass writes alpha 0 there, which keeps what is behind it.
-for (const name of ['base', 'ambient', 'envSpec']) lightingOutputs.setBlendMode(name, lightingOutputs.getBlendMode('output'))
+for (const outputs of [lightingOutputs, gatherLighting]) {
+  for (const name of ['base', 'ambient', 'envSpec']) outputs.setBlendMode(name, outputs.getBlendMode('output'))
+}
+
+export function giPassOutputs({ world, tracedShadows, finalGather }: Pick<RealtimeGIOptions, 'world' | 'tracedShadows' | 'finalGather'>) {
+  if (world && finalGather) return { prepass: gatherPrepass, lighting: gatherLighting }
+  return { prepass: world || tracedShadows ? prepassOutputsWithGeom : prepassOutputsBase, lighting: lightingOutputs }
+}
 
 /**
  * A display node set up once (scene-gi-stalls diagnosis, root cause 1). three's set their own materials up anew in
@@ -594,6 +624,8 @@ export function createRoundedSpecInput(node: N, initialScale: number): N {
 }
 
 export type RealtimeGIOptions = {
+  /** Only the moving/settling viewport can use screen-space gap evidence. */
+  viewport?: boolean
   /** The viewport's, or a picture to keep's: the SSGI's samples, its denoising and the flicker suppression. */
   quality: Quality
   /** The layers the prepass draws: what has a surface. */
@@ -645,6 +677,7 @@ export type RealtimeGIOptions = {
    * Q4 per-pixel ray-traced shadow mask configuration (realtime_gi final accumulation when trace is ready
    * and device has not latched shadow-mask failure). Independent of `world` (works with probes off).
    */
+  finalGather?: { layer: TraceLayer; tables: TraceTables; tier: 'full' | 'proxy' } | null
   tracedShadows?: {
     layer: TraceLayer
     tables: TraceTables
@@ -667,6 +700,11 @@ export type RealtimeGI = {
   traced: object | null
   /** The traced shadow mask material when active, watched independently by SceneGPU.pipelineFailed (J6); null when off. */
   tracedShadow: object | null
+  tracedFinalGather: NodeMaterial | null
+  tracedFinalGatherFilter: NodeMaterial | null
+  setFinalGatherSampleIndex: ((k: number) => void) | null
+  gather: FinalGatherNode | null
+  gatherFilter: FinalGatherFilterNode | null
   /** Latches the valid zero-based sample index `max(k, 0)` on the traced shadow mask before rendering; null when off. */
   setShadowSampleIndex: ((k: number) => void) | null
   /** The active traced shadow mask node (for diagnostics/e2e); null when off. */
@@ -696,7 +734,7 @@ export type RealtimeGI = {
  * (their visibility is their own); the ambient lights keep theirs with the AO
  * and the fill. The SSGI's light is not added: the probes carry the bounces.
  */
-export function composite(i: { output: N; base: N; ambient: N; envSpec: N; gi: N; ao: N; contact: N; reflection: N; cover: N; split: N; world?: { probe: N; ambientLight: N; fill: N; probeAO?: N } }): N {
+export function composite(i: { output: N; base: N; ambient: N; envSpec: N; gi: N; ao: N; contact: N; reflection: N; cover: N; split: N; world?: { probe: N; ambientLight: N; fill: N; probeAO?: N; useSplit?: boolean } }): N {
   // Diffuse colour times (1 − metalness): what the indirect diffuse light is coloured by.
   const kd = i.base.rgb.mul(i.base.a.oneMinus())
   // Direct light and emission: the whole picture without its indirect light.
@@ -711,11 +749,67 @@ export function composite(i: { output: N; base: N; ambient: N; envSpec: N; gi: N
   const share = kd.mul(i.ambient.a).mul(1 / Math.PI)
   const aLight = share.mul(ambientLight)
   const aEnv = i.ambient.rgb.sub(aLight).max(0)
-  const covered = probe.a
+  const covered = i.world.useSplit ? probe.a.mul(i.split) : probe.a
   const fromProbes = probeAO ? share.mul(probe.rgb).mul(probeAO) : share.mul(probe.rgb)
   // mix(A_env · ao, D_probe, coverage) + A_light · fill · ao
   const diffuse = aEnv.mul(i.ao).mul(covered.oneMinus()).add(fromProbes.mul(covered)).add(aLight.mul(fill).mul(i.ao))
   return lit.add(diffuse)
+}
+
+// The viewport has no secondary hit. Search along the projected geometric
+// normal in the existing opaque prepass. Only visible, nearly opposing faces
+// can bound a slit. Keep the strongest observation, never count it twice.
+function viewportGapVisibility(
+  depth: N, geom: N, size: N, position: N, normal: N, grazing: N, projection: N, inverse: N,
+): N {
+  const pitch = spacingOf(0)
+  const reach = pitch * PROBE_BIAS_SCALE
+  const radius = reach / 4
+  const blocked: N = float(0).toVar()
+  If(grazing, () => {
+    const start = projection.mul(vec4(position, 1)).toVar()
+    const direction = projection.mul(vec4(normal, 0)).toVar()
+    const axis: N = select(normal.x.abs().greaterThan(normal.y.abs()), vec2(1, 0), vec2(0, 1)).toVar()
+    const last = (ivec2 as N)(size).sub(ivec2(1)).toVar()
+    const distance: N = float(radius / 2).toVar()
+    // Log spacing covers different gap widths without depending on the
+    // pixel ratio. Only an opposing normal needs a second depth read.
+    Loop(5, () => {
+      const clip = start.add(direction.mul(distance)).toVar()
+      distance.mulAssign(1.5)
+      const sampleUV = clip.xy.div(max(clip.w, 1e-5)).mul(vec2(0.5, -0.5)).add(0.5).toVar()
+      const inside = clip.w.greaterThan(0).and(sampleUV.x.greaterThanEqual(0)).and(sampleUV.x.lessThan(1))
+        .and(sampleUV.y.greaterThanEqual(0)).and(sampleUV.y.lessThan(1))
+      // Interpolate visibility along the dominant projected axis. Filtering
+      // depth itself would invent a surface across silhouettes.
+      const at = sampleUV.mul(size).sub(axis.mul(0.5)).toVar()
+      const t: N = dot(at.sub(floor(at)), axis).toVar()
+      const blended: N = float(0).toVar()
+      for (let i = 0; i < 2; i++) {
+        const pixel: N = (ivec2 as N)(floor(at.add(axis.mul(i)))).clamp(ivec2(0), last).toVar()
+        const other: N = unpackRGBToNormal(geom.load(pixel).rgb).toVar()
+        const facing: N = dot(normal, other).negate().sub(0.9).div(0.08).clamp(0, 1)
+        If(inside.and(facing.greaterThan(0)), () => {
+          const d = depth.load(pixel).r.toVar()
+          const center = vec2(pixel).add(0.5).div(size)
+          const delta: N = (getViewPosition(center, d, inverse) as N).sub(position).toVar()
+          const gap: N = dot(delta, normal).toVar()
+          const valid = isSurfaceDepth(d).and(gap.greaterThan(0.001)).and(dot(delta, other).lessThan(-0.001))
+          const dist2: N = dot(delta, delta).toVar()
+          const lateral2 = dist2.sub(gap.mul(gap)).max(0)
+          const local = dist2.div(pitch * pitch).clamp(0, 1).oneMinus().div(lateral2.div(reach * reach / 4).add(1))
+          const narrow = gap.mul(2 / reach).sub(1).clamp(0, 1).oneMinus()
+          // A disk's cosine-weighted solid angle, capped at half the
+          // hemisphere because we have no proof beyond this visible patch.
+          const fraction: N = float(radius * radius).div(gap.mul(gap).add(2 * radius * radius))
+          const amount = fraction.mul(facing).mul(local).mul(narrow)
+          blended.addAssign(select(valid, amount.mul(i ? t : t.oneMinus()), float(0)))
+        })
+      }
+      blocked.assign(max(blocked, blended))
+    })
+  })
+  return blocked.oneMinus()
 }
 
 /**
@@ -724,7 +818,8 @@ export function composite(i: { output: N; base: N; ambient: N; envSpec: N; gi: N
  * from the prepass, reconstructs world-space `(P, n, nGeom, V)`, and evaluates
  * `probeIrradiance(probes, P, nGeom, n, V)`.
  */
-export function probeLightFragment(probes: ProbeNodes, depth: N, normalPacked: N, geomNormalPacked: N, camera: Camera): N {
+export function probeLightFragment(probes: ProbeNodes, depth: N, normalPacked: N, geomNormalPacked: N, camera: Camera, viewport = false): N {
+  const projection = viewport && probes.guardPhysicalSky ? uniform(new Matrix4()).onRenderUpdate(() => camera.projectionMatrix) : null
   const projectionInverse = uniform(new Matrix4()).onRenderUpdate(() => camera.projectionMatrixInverse)
   const cameraWorld = uniform(new Matrix4()).onRenderUpdate(() => camera.matrixWorld)
   const at = new Vector3()
@@ -741,7 +836,8 @@ export function probeLightFragment(probes: ProbeNodes, depth: N, normalPacked: N
     const d: N = depth.load(depthCoord).r.toConst()
     const depthUV: N = vec2(depthCoord).add(0.5).div(depthSizeF).toConst()
 
-    const P: N = cameraWorld.mul(vec4(getViewPosition(depthUV, d, projectionInverse), 1)).xyz.toVar()
+    const position: N = getViewPosition(depthUV, d, projectionInverse)
+    const P: N = cameraWorld.mul(vec4(position, 1)).xyz.toVar()
     const nSizeI: N = ivec2Node(normalPacked.size()).toConst()
     const maxN: N = nSizeI.sub(ivec2Node(1)).max(ivec2Node(0)).toConst()
     const nCoord: N = clampNode(ivec2Node(floor(depthUV.mul(vec2(nSizeI)))), ivec2Node(0), maxN).toConst()
@@ -763,7 +859,13 @@ export function probeLightFragment(probes: ProbeNodes, depth: N, normalPacked: N
     const toEyeLen: N = length(toEye).toVar()
     const V: N = mix(n, toEye.div(max(toEyeLen, float(1e-6))), step(float(1e-6), toEyeLen)).toVar()
     const { pre, coverage } = probeIrradiance(probes, P, nGeom, n, V)
-    return select(isSurfaceDepth(d), vec4(pre.div(max(coverage, 1e-6)), coverage), vec4(0))
+    // Preserve coverage: reducing it here would fill the seam with sky.
+    const irradiance = pre.div(max(coverage, 1e-6))
+    if (!projection) return select(isSurfaceDepth(d), vec4(irradiance, coverage), vec4(0))
+    const cosine: N = dot(nGeom, V)
+    const grazing = isSurfaceDepth(d).and(gValid.greaterThan(0)).and(cosine.lessThan(0.5))
+    const visibility = viewportGapVisibility(depth, geomNormalPacked, depthSizeF, position, gView, grazing, projection, projectionInverse)
+    return select(isSurfaceDepth(d), vec4(irradiance.mul(visibility), coverage), vec4(0))
   })()
 }
 
@@ -779,11 +881,16 @@ function probeLight(
   normalPacked: N,
   geomNormalPacked: N,
   camera: Camera,
+  viewport: boolean,
   initialScale: number,
   own: <T extends { dispose(): void }>(n: T) => T,
 ) {
-  const light = probeLightFragment(world.probes, depth, normalPacked, geomNormalPacked, camera)
+  const light = probeLightFragment(world.probes, depth, normalPacked, geomNormalPacked, camera, viewport)
   const probe: N = own(createRoundedRTT(light, initialScale))
+  return diffuseWorld(world, probe)
+}
+
+function diffuseWorld(world: NonNullable<RealtimeGIOptions['world']>, probe: N) {
   const ambient = new Vector3()
   const ambientLight = uniform(new Vector3()).onRenderUpdate(() => ambient.set(world.ambient.r, world.ambient.g, world.ambient.b))
   return { probe, ambientLight, fill: uniform(world.fill) }
@@ -795,11 +902,13 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const own = <T extends { dispose(): void }>(n: T) => (disposables.push(n), n)
   const persp = camera as PerspectiveCamera
 
+  if (options.trace) own(options.trace)
   const needsGeomNormal = Boolean(options.world || options.tracedShadows)
+  const outputs = giPassOutputs(options)
   const prepass = own(pass(scene, camera, { samples: 0 }))
   prepass.transparent = false
   prepass.setLayers(options.layers)
-  prepass.setMRT(needsGeomNormal ? prepassOutputsWithGeom : prepassOutputsBase)
+  prepass.setMRT(outputs.prepass)
   // Its output stays three's: PassNode.setup sets it to the renderer's output buffer type (half float) each time it
   // is set up, and an 8-bit output asked for here held for the first draw alone, the materials built for it twice.
   prepass.getTexture('velocity').type = HalfFloatType
@@ -834,7 +943,7 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
       : new GILightingPass(PassNode.COLOR, scene, camera, { samples: 0 }, options.transparent === true),
   )
   lit.setLayers(options.pictureLayers)
-  lit.setMRT(lightingOutputs)
+  lit.setMRT(outputs.lighting)
   const output: N = lit.getTextureNode('output')
   const base: N = lit.getTextureNode('base')
   const ambient: N = lit.getTextureNode('ambient')
@@ -855,17 +964,18 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const scaledDenoisers: N[] = []
   let clearSpecHistory: (() => void) | null = null
 
-  const gi = own(setupOnce(ssgi(output, depth, normal, persp)))
-  gi.resolutionScale = initialScale
-  // With the probes the SSGI gives the AO alone: its light is not composited (Epic I6, S2 design D10).
-  gi.giIntensity.value = world ? 0 : GI_INTENSITY
-  if (world?.ao) {
-    gi.useScreenSpaceSampling.value = false
-    gi.radius.value = world.ao
-  }
-  gi.sliceCount.value = ssgiQuality[options.quality].slices
-  gi.stepCount.value = ssgiQuality[options.quality].steps
-  const giAO: N = gi.getTextureNode()
+  const gather = world && options.finalGather
+    ? own(new FinalGatherNode({
+        ...options.finalGather, scene, camera, probes: world.probes, fill: world.fill,
+        depthTex: depth, normalPackedTex: normalPacked, geomNormalPackedTex: geomNormalPacked,
+      }))
+    : null
+  const gatherFilter = gather ? own(new FinalGatherFilterNode(gather, depth, normalPacked, persp)) : null
+  const aoOn = uniform(1)
+  let gi: N = null
+  let ao: N = float(1)
+  let aoBaked: N = null
+  let aoFiltered: { node: N; input: N } | null = null
   // Filtered in space with depth and normals, as the AO is; the fixed noise keeps a picture the same every time.
   // A node made into a texture here is freed with the rest; one the display nodes convert themselves would be left behind.
   const filtered = (n: N, scale = 1): { node: N; input: N } => {
@@ -879,35 +989,47 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   const flicker = final ? 0 : 1
   let indirect: N = vec3(0)
   let indirectInput: N = null
-  if (world) {
-    // The SSGI's light goes nowhere: no denoising chain for it.
-  } else if (final) {
-    const f = filtered(vec4(giAO.rgb, 1), initialScale)
-    indirectInput = f.input
-    indirect = f.node.rgb
-  } else {
-    const reprojected: N = own(temporalReproject(giAO, depth, normalPacked, vel, camera, { mode: 'diffuse', accumulate: false }))
-    const denoised: N = own(recurrentDenoise(reprojected, camera, { depth, normal: normalPacked, raw: giAO, mode: 'diffuse', accumulate: true }))
-    reprojected.resolutionScale = initialScale
-    denoised.resolutionScale = initialScale
-    // raw.a is the AO: it sets the kernel and keeps AO edges.
-    denoised.alphaSource = 'ao'
-    // The history is last frame's denoised result; the denoiser is the one accumulator.
-    reprojected.setHistoryTexture(denoised)
-    reprojected.flickerSuppression.value = flicker
-    denoised.flickerSuppression.value = flicker
-    temporalReprojects.push(reprojected)
-    scaledDenoisers.push(denoised)
-    indirect = upsampleLowResBilateral(denoised.getTextureNode(), depth).rgb
+  if (!gather) {
+    gi = own(setupOnce(ssgi(output, depth, normal, persp)))
+    gi.resolutionScale = initialScale
+    // With the probes the SSGI gives the AO alone: its light is not composited (Epic I6, S2 design D10).
+    gi.giIntensity.value = world ? 0 : GI_INTENSITY
+    if (world?.ao) {
+      gi.useScreenSpaceSampling.value = false
+      gi.radius.value = world.ao
+    }
+    gi.sliceCount.value = ssgiQuality[options.quality].slices
+    gi.stepCount.value = ssgiQuality[options.quality].steps
+    const giAO: N = gi.getTextureNode()
+    if (world) {
+      // The SSGI's light goes nowhere: no denoising chain for it.
+    } else if (final) {
+      const f = filtered(vec4(giAO.rgb, 1), initialScale)
+      indirectInput = f.input
+      indirect = f.node.rgb
+    } else {
+      const reprojected: N = own(temporalReproject(giAO, depth, normalPacked, vel, camera, { mode: 'diffuse', accumulate: false }))
+      const denoised: N = own(recurrentDenoise(reprojected, camera, { depth, normal: normalPacked, raw: giAO, mode: 'diffuse', accumulate: true }))
+      reprojected.resolutionScale = initialScale
+      denoised.resolutionScale = initialScale
+      // raw.a is the AO: it sets the kernel and keeps AO edges.
+      denoised.alphaSource = 'ao'
+      // The history is last frame's denoised result; the denoiser is the one accumulator.
+      reprojected.setHistoryTexture(denoised)
+      reprojected.flickerSuppression.value = flicker
+      denoised.flickerSuppression.value = flicker
+      temporalReprojects.push(reprojected)
+      scaledDenoisers.push(denoised)
+      indirect = upsampleLowResBilateral(denoised.getTextureNode(), depth).rgb
+    }
+    // The recurrent denoiser does not give back a denoised AO: the AO is filtered on its own,
+    // baked once at effectScale (1x CSS in viewport) so seen & shaded share one lookup instead of
+    // running the 16-tap Poisson filter twice at native DPR (also saving 1 texture binding in aerial).
+    aoFiltered = filtered(vec4(vec3(giAO.a), 1), initialScale)
+    aoBaked = own(textureOf(aoFiltered.node))
+    if (aoBaked.isRTTNode) aoBaked.setResolutionScale(initialScale)
+    ao = mix(float(1), aoBaked.r, aoOn)
   }
-  // The recurrent denoiser does not give back a denoised AO: the AO is filtered on its own,
-  // baked once at effectScale (1x CSS in viewport) so seen & shaded share one lookup instead of
-  // running the 16-tap Poisson filter twice at native DPR (also saving 1 texture binding in aerial).
-  const aoFiltered = filtered(vec4(vec3(giAO.a), 1), initialScale)
-  const aoBaked: N = own(textureOf(aoFiltered.node))
-  if (aoBaked.isRTTNode) aoBaked.setResolutionScale(initialScale)
-  const aoOn = uniform(1)
-  const ao = mix(float(1), aoBaked.r, aoOn)
 
   // Contact shadows from the main light, along its direction (a spot's as if parallel: the rays are short).
   // SSSNode traces maxDistance times light − target, not made a unit: the sun stands 60 m from its target
@@ -951,7 +1073,10 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
   // Where the prepass saw a surface (not the background), and the lighting pass took a material apart there
   // (its c, above 0: giSplit.ts diffuseShare).
   const opaque = isSurfaceDepth(depth.r).select(1, 0)
-  const probes = world ? { ...probeLight(world, depth, normalPacked, geomNormalPacked, camera, initialScale, own), probeAO: world.ao ? ao : undefined } : undefined
+  // Keep the same producer in both node graphs so Three schedules it once per frame.
+  const probes = world && gatherFilter
+    ? { ...diffuseWorld(world, gatherFilter), useSplit: true }
+    : world ? { ...probeLight(world, depth, normalPacked, geomNormalPacked, camera, options.viewport === true, initialScale, own), probeAO: world.ao ? ao : undefined } : undefined
   const split = ambient.a.greaterThan(0).select(opaque, 0)
   // What a ray the screen-space march ends on shows, with the layer: the picture as the composite lights it, less
   // the reflections and the environment's specular (S2 tasks 5.2b). The lighting pass's own output has the
@@ -985,6 +1110,11 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
       copyQuad.name = 'SSR [ RawHistoryCopy ]'
       const origUpdateBefore = reflect.updateBefore.bind(reflect)
       let initialized = false
+      clearSpecHistory = () => {
+        initialized = false
+        // r186 SSR has its own stochastic sequence independent of NodeFrame.frameId.
+        reflect._noiseIndex.value = 0
+      }
       reflect.updateBefore = (frame: NodeFrame) => {
         const renderer = frame.renderer!
         const size = renderer.getDrawingBufferSize(rawHistorySize)
@@ -1032,7 +1162,7 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
       world && probes && !(gpuTestHooks as { probeDisableRoughFallback?: boolean }).probeDisableRoughFallback
         ? {
             probes: world.probes,
-            probeLight: probes.probe,
+            probeLight: gatherFilter?.outputTextureNode ?? probes.probe,
             aoBaked,
             aoOn,
             depth,
@@ -1091,6 +1221,32 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     }
   }
 
+  if (gpuTestHooks.fgPassOrderLog) {
+    const watch = (label: string, node: N) => {
+      if (!node?.updateBefore) return
+      const update = node.updateBefore.bind(node)
+      node.updateBefore = (frame: NodeFrame) => {
+        const stats = frame.renderer?.info.render
+        const triangles = stats?.triangles ?? 0
+        const draws = stats?.drawCalls ?? 0
+        const result = update(frame)
+        if (typeof frame.frameId === 'number') {
+          gpuTestHooks.fgPassOrderLog?.push({ label, frameId: frame.frameId, triangles: (stats?.triangles ?? 0) - triangles, draws: (stats?.drawCalls ?? 0) - draws })
+        }
+        return result
+      }
+    }
+    watch('prepass', prepass)
+    watch('lit', lit)
+    watch('shadowMask', shadowMask)
+    watch('finalGather', gather)
+    watch('finalGatherFilter', gatherFilter)
+    if (options.trace) watch('seen', seen)
+    watch('ssrTrace', reflect)
+    watch('ssgi', gi)
+    if (!gather) watch('probeLight', probes?.probe)
+  }
+
   const shaded = composite({ output, base, ambient, envSpec, gi: indirect, ao, contact, reflection, cover, split, world: probes })
   // The fog as three's rangeFogFactor has it, by the view depth of the opaque surface: glass takes the fog of
   // what is behind it. The background has none, as in three, where the sky box is too near for the fog.
@@ -1140,6 +1296,11 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     // Our fork's own material (nodes/SSRTraceNode.js), not upstream's API.
     traced: options.trace ? (reflect as unknown as { _ssrMaterial: object })._ssrMaterial : null,
     tracedShadow: shadowMask ? shadowMask.material : null,
+    tracedFinalGather: gather?.material ?? null,
+    tracedFinalGatherFilter: gatherFilter?.material ?? null,
+    gather,
+    gatherFilter,
+    setFinalGatherSampleIndex: gather ? (k: number) => gather.setSampleIndex(k) : null,
     setShadowSampleIndex: shadowMask ? (k: number) => shadowMask.setSampleIndex(k) : null,
     shadowMask,
     retraceMax: options.trace ? (reflect as unknown as { rMax: { value: number } }).rMax : null,
@@ -1147,13 +1308,13 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     prepass,
     setEffectScale(scale: number) {
       const clamped = Math.min(1, Math.max(0.1, scale))
-      gi.resolutionScale = clamped
+      if (gi) gi.resolutionScale = clamped
       reflect.resolutionScale = clamped
       shadow.resolutionScale = clamped
       for (const r of temporalReprojects) r.resolutionScale = clamped
       for (const d of scaledDenoisers) d.resolutionScale = clamped
       if (probes?.probe?.isRTTNode) probes.probe.setResolutionScale(clamped)
-      if (aoFiltered.input?.isRTTNode) aoFiltered.input.setResolutionScale(clamped)
+      if (aoFiltered?.input?.isRTTNode) aoFiltered.input.setResolutionScale(clamped)
       if (aoBaked?.isRTTNode) aoBaked.setResolutionScale(clamped)
       if (indirectInput?.isRTTNode) indirectInput.setResolutionScale(clamped)
       if (specInput?.isRTTNode) specInput.setResolutionScale(clamped)

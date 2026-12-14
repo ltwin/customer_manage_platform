@@ -1,0 +1,17 @@
+{
+  "out": {
+    "rgba8unorm": {
+      "steps": 160,
+      "pixels": 447283200,
+      "diffs": 0,
+      "positions": []
+    },
+    "rgba16float": {
+      "steps": 160,
+      "pixels": 447283200,
+      "diffs": 0,
+      "positions": []
+    }
+  },
+  "fatal": []
+}

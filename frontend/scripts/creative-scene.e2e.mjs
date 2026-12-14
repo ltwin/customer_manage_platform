@@ -6,7 +6,7 @@
 // browser context.
 import assert from 'node:assert/strict'
 import { execSync, spawn } from 'node:child_process'
-import { crc32, deflateSync } from 'node:zlib'
+import { crc32, deflateSync, gunzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
@@ -26,13 +26,18 @@ import { worldOf } from '../src/creative-scene/state/world.ts'
 import { defaultModuleCode } from '../src/creative-scene/sandbox/template.ts'
 import { inspect } from '../src/creative-scene/sandbox/inspect.ts'
 import { capModel, equivalence, hallScene, multiPart, primitives, scaleScene } from './scene-stress.mjs'
+import { q5Baselines, q5DarkFailures, q5Digest, q5PairFixture, q5Pixels, q5WallFailures, q5WallMetrics } from './creative-scene-gather-metrics.mjs'
 
+// Exercise the production settings without injecting an override. Only the
+// historical offscreen comparison opts out of physical-sky protection.
+const q5ProbeBaseline = process.env.SCENE_E2E_Q5_PROBES === 'baseline'
+const q5ProbeOverride = q5ProbeBaseline ? 'window.__sceneGPUHooks = { ...window.__sceneGPUHooks, probeLeakGuard:false };' : ''
 const DOC = 'cwdoc_scene'
 const fixture = new URL('../.scene-editor-qa.html', import.meta.url)
 const canvasFixture = new URL('../.scene-canvas-qa.html', import.meta.url)
 await writeFile(
   fixture,
-  `<html><body style="margin:0"><div id="root" class="cc-workspace" style="width:100vw;height:100vh"></div><script>window.__sceneTest = true; const q = new URLSearchParams(location.search); if (q.has('nomerge')) window.__sceneNoMerge = true; if (q.has('gpu')) window.__sceneGPUHooks = Object.fromEntries(q.get('gpu').split(',').map((k) => k.split(':')).map(([k, v]) => [k, v === undefined ? true : Number.isNaN(Number(v)) ? v : Number(v)]))</script><script type="module">
+  `<html><body style="margin:0"><div id="root" class="cc-workspace" style="width:100vw;height:100vh"></div><script>window.__sceneTest = true; ${q5ProbeOverride} const q = new URLSearchParams(location.search); if (q.has('nomerge')) window.__sceneNoMerge = true; if (q.has('gpu')) window.__sceneGPUHooks = Object.fromEntries(q.get('gpu').split(',').map((k) => k.split(':')).map(([k, v]) => [k, v === undefined ? true : Number.isNaN(Number(v)) ? v : Number(v)]))</script><script type="module">
 import React, {StrictMode, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import '/src/index.css';
@@ -7472,7 +7477,7 @@ await check('W2 exposure controls: a camera’s ISO, shutter and aperture with i
 const hiddenFixture = new URL('../.scene-hidden-qa.html', import.meta.url)
 await writeFile(
   hiddenFixture,
-  `<html><body><script>window.__sceneTest = true</script><script type="module">
+  `<html><body><script>window.__sceneTest = true; ${q5ProbeOverride}</script><script type="module">
 import { renderShots } from '/src/creative-scene/host/exportShots.ts';
 import { loadModels } from '/src/creative-scene/host/loadModels.ts';
 import { openShooter } from '/src/creative-scene/host/render.ts';
@@ -8690,7 +8695,7 @@ if (process.env.SCENE_E2E_W3_PERF) await check('W3 performance: the physical sky
 const giFixture = new URL('../.scene-gi-qa.html', import.meta.url)
 await writeFile(
   giFixture,
-  `<html><body><script>window.__sceneTest = true</script><script type="module">
+  `<html><head><link rel="icon" href="data:,"></head><body><script>window.__sceneTest = true; ${q5ProbeOverride}</script><script type="module">
 import * as THREE from 'three';
 import * as TSL from 'three/tsl';
 import * as WEBGPU from 'three/webgpu';
@@ -13758,7 +13763,7 @@ async function limitModelTimes() {
 const probesFixture = new URL('../.scene-probes-qa.html', import.meta.url)
 await writeFile(
   probesFixture,
-  `<html><body><script>window.__sceneTest = true</script><script type="module">
+  `<html><body><script>window.__sceneTest = true; ${q5ProbeOverride}</script><script type="module">
 import * as THREE from 'three';
 import * as tsl from 'three/tsl';
 window.__THREE = THREE;
@@ -19273,6 +19278,8 @@ function q4ClassifyWGSL(modules) {
     traceMaxTex: maxOf(traceStage),
     compositeMaxTex: maxOf(compositeStage),
     shadowMasks,
+    gather: frag.filter((f) => f.label.includes('traced_final_gather') && !f.label.includes('_filter')),
+    filter: frag.filter((f) => f.label.includes('traced_final_gather_filter')),
     opaqueGI,
     glassGI,
     opaqueShadowDepthBindings: opaqueGI.reduce((s, f) => s + f.depthTex, 0),
@@ -19394,8 +19401,28 @@ async function q4SideBySideLabeled(page, basePng, q4Png, leftLabel = 'Baseline (
 // 1. SCENE_E2E_Q4_ORDER=1: AC-Q4-2 outer graph execution order (prepass -> shadowMask -> lit),
 //    3-stage Metal <= 16 textures, opaque depthTex = 0, glass retains depth maps,
 //    probesOff (world === null, trace ready), 4 -> 5 -> 8 casting lights & reordered lights, zero multi-shot leak.
-if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepass->shadowMask->lit order, 3-stage <=16 textures, probesOff, 4->5->8 & zero leak', async () => {
-  const outDir = process.env.SCENE_E2E_Q4_OUT || null
+const q5Order = !!process.env.SCENE_E2E_Q5_ORDER
+function verifyGatherOrder(events, masks = true) {
+  const frames = Map.groupBy(events, (e) => e.frameId)
+  assert.equal(frames.size, 18, 'two settle + sixteen samples')
+  for (const [id, passes] of frames) {
+    const names = passes.map((p) => p.label)
+    const chain = (path) => {
+      let previous = -1
+      for (const name of path) {
+        const index = names.indexOf(name)
+        assert.ok(index > previous && index === names.lastIndexOf(name), 'bad frame ' + id + ' at ' + name + ': ' + names.join(','))
+        previous = index
+      }
+    }
+    chain(['prepass', 'finalGather', 'finalGatherFilter', 'seen', 'ssrTrace', 'composite'])
+    chain(masks ? ['prepass', 'shadowMask', 'lit', 'seen'] : ['lit', 'seen'])
+    assert.ok(!names.includes('ssgi') && !names.includes('probeLight'))
+    if (!masks) assert.ok(!names.includes('shadowMask'))
+  }
+}
+if (q5Order || process.env.SCENE_E2E_Q4_ORDER) await check((q5Order ? 'q5' : 'q4') + '-order-budget: AC-Q4-2 prepass->shadowMask->lit order, 3-stage <=16 textures, probesOff, 4->5->8 & zero leak', async () => {
+  const outDir = (q5Order ? process.env.SCENE_E2E_Q5_OUT : process.env.SCENE_E2E_Q4_OUT) || null
   if (outDir) await mkdir(outDir, { recursive: true })
   const gpu = await chromium.launch({ headless: true, args: metal })
   const report = { machine: machineInfo(), chromium: gpu.version() }
@@ -19419,11 +19446,18 @@ if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepas
 
     // (a) sun_plus_4 full-budget (5 casting lights = 2 masks, 3-map+clip, glass, volume): cold shot 1 + shot 2 (diff camera, same lights).
     const sunPlus4 = q4FullBudgetScene('sun_plus_4')
-    const rSun4 = await page.evaluate(async (scene) => {
+    const rSun4 = await page.evaluate(async ([scene, audit]) => {
       const { openShooter } = await import('/src/creative-scene/host/render.ts')
       const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
       const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
       const wgslStart = window.__wgslDetailed.length
+      if (audit) gpuTestHooks.fgPassOrderLog = []
+      // This isolated page runs the entire Q4 suite, including light-count transitions.
+      else {
+        gpuTestHooks.finalGatherOff = true
+        gpuTestHooks.probeLeakGuard = false
+        gpuTestHooks.probeAfterWarm = 'update'
+      }
       gpuTestHooks.passOrderLog = []
       const shooter = await openShooter(scene, {}, 'lit')
       try {
@@ -19459,6 +19493,8 @@ if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepas
         for (const d of destroyed3) { const i = leaked3.indexOf(d); if (i >= 0) leaked3.splice(i, 1) }
 
         return {
+          gatherLog: gpuTestHooks.fgPassOrderLog,
+          gatherFallback: shooter.finalGatherFallback,
           bytes1: b1.size,
           bytes2: b2.size,
           bytes3: b3.size,
@@ -19478,9 +19514,34 @@ if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepas
         gpuTestHooks.passOrderLog = null
         shooter.close()
       }
-    }, sunPlus4)
+    }, [sunPlus4, q5Order])
 
     const auditSun4 = q4ClassifyWGSL(rSun4.wgsl)
+    if (q5Order) {
+      report.gather = { events: rSun4.gatherLog, raw: auditSun4.gather, filter: auditSun4.filter, errors, fallback: rSun4.gatherFallback }
+      if (outDir) await writeFile(join(outDir, 'q5-order-budget.json'), JSON.stringify(report, null, 2))
+      assert.equal(rSun4.gatherFallback, false, JSON.stringify(errors).slice(0, 1000))
+      for (let i = 0; i < 3; i++) verifyGatherOrder(rSun4.gatherLog.slice(i * 144, (i + 1) * 144))
+      assert.equal(rSun4.gatherLog.length, 3 * 18 * 8)
+      assert.ok(auditSun4.gather.length && auditSun4.gather.every((m) => m.totalTex <= 11 && m.storageBuf <= 6))
+      assert.ok(auditSun4.filter.length && auditSun4.filter.every((m) => m.totalTex <= 3))
+      const simple = await page.evaluate(async (scene) => {
+        const hooks = window.__sceneGPU
+        hooks.tracedShadowsOff = true
+        hooks.fgPassOrderLog = []
+        try {
+          await window.__png(scene, 'lit', 512, 'view', false)
+          return hooks.fgPassOrderLog
+        } finally {
+          hooks.tracedShadowsOff = false
+          hooks.fgPassOrderLog = null
+        }
+      }, shooterScene('mirror-board', realtimeGI))
+      verifyGatherOrder(simple, false)
+      report.noShadow = simple
+    } else {
+      assert.deepEqual([...auditSun4.gather, ...auditSun4.filter], [], 'Q4 must run without either Q5 pass')
+    }
     const verifyTriplets = (order, label) => {
       const draws = order.filter((e) => !e.startsWith('prepare:'))
       assert.ok(draws.length >= 3 && draws.length % 3 === 0, `${label}: draw passOrderLog length ${draws.length} must be multiple of 3 (raw=${order.length})`)
@@ -19523,6 +19584,7 @@ if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepas
         opaqueShadowDepthBindings: auditSun4.opaqueShadowDepthBindings,
         glassShadowDepthBindings: auditSun4.glassShadowDepthBindings,
         shadowMaskTex: auditSun4.shadowMasks.map((s) => s.totalTex),
+        gatherModules: auditSun4.gather.length, filterModules: auditSun4.filter.length,
       },
     }
 
@@ -19552,12 +19614,19 @@ if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepas
       }, cfg.scene)
       verifyTriplets(r.order, cfg.key)
       const a = q4ClassifyWGSL(r.wgsl)
+      if (q5Order) {
+        assert.ok(a.gather.length && a.gather.every((m) => m.totalTex <= 11 && m.storageBuf <= 6))
+        assert.ok(a.filter.length && a.filter.every((m) => m.totalTex <= 3))
+      } else {
+        assert.deepEqual([...a.gather, ...a.filter], [], cfg.key + ': Q4 must run without either Q5 pass')
+      }
       assert.equal(r.shadowFallback, false, `${cfg.key}: no shadow fallback`)
       assert.equal(a.opaqueShadowDepthBindings, 0, `${cfg.key}: opaque depthTex = 0`)
       assert.ok(a.maxAllFragmentTextures <= 16, `${cfg.key}: max fragment textures <= 16 (got ${a.maxAllFragmentTextures})`)
       transitions[cfg.key] = {
         frames: r.order.length / 3,
         maxAllFragmentTextures: a.maxAllFragmentTextures,
+        gather: a.gather, filter: a.filter,
         materialMaxTex: a.materialMaxTex,
         traceMaxTex: a.traceMaxTex,
         compositeMaxTex: a.compositeMaxTex,
@@ -19599,8 +19668,8 @@ if (process.env.SCENE_E2E_Q4_ORDER) await check('q4-order-budget: AC-Q4-2 prepas
     report.probesOff = { frames: rProbesOff.order.length / 3, meanLuma: Number(rProbesOff.meanLuma.toFixed(2)), shadowFallback: rProbesOff.shadowFallback }
 
     assert.deepEqual(errors, [], `q4-order-budget GPU/page errors: ${errors.join('\n')}`)
-    console.log(`  q4-order-budget PASS: sun+4 maxTex=${auditSun4.maxAllFragmentTextures}/16 (mat=${auditSun4.materialMaxTex}, trace=${auditSun4.traceMaxTex}, comp=${auditSun4.compositeMaxTex}), 8-light maxTex=${transitions.eight_single.maxAllFragmentTextures}/16, shot2MatRecompiles=${auditShot2.opaqueGI.length + auditShot2.glassGI.length}, mem=(${rSun4.mem1.programs}->${rSun4.mem2.programs} prog, ${rSun4.mem1.renderTargets}->${rSun4.mem2.renderTargets} RT), probesOff luma=${rProbesOff.meanLuma.toFixed(1)}`)
-    if (outDir) await writeFile(`${outDir}/q4-order-budget.json`, `${JSON.stringify(report, null, 2)}\n`)
+    console.log(`  ${q5Order ? 'Q5' : 'Q4'} order PASS: sun+4 maxTex=${auditSun4.maxAllFragmentTextures}/16 (mat=${auditSun4.materialMaxTex}, trace=${auditSun4.traceMaxTex}, comp=${auditSun4.compositeMaxTex}), 8-light maxTex=${transitions.eight_single.maxAllFragmentTextures}/16, shot2MatRecompiles=${auditShot2.opaqueGI.length + auditShot2.glassGI.length}, mem=(${rSun4.mem1.programs}->${rSun4.mem2.programs} prog, ${rSun4.mem1.renderTargets}->${rSun4.mem2.renderTargets} RT), probesOff luma=${rProbesOff.meanLuma.toFixed(1)}`)
+    if (outDir) await writeFile(`${outDir}/${q5Order ? 'q5' : 'q4'}-order-budget.json`, `${JSON.stringify(report, null, 2)}\n`)
     await ctx.close()
   } finally {
     await gpu.close()
@@ -20724,18 +20793,1205 @@ if (process.env.SCENE_E2E_Q4_QUALITY) await check('q4-quality-accuracy: AC-Q4-3 
   }
 })
 
+// Q5 probes share the Q4 fixture. Set SCENE_E2E_ONLY=q5-<suite> and
+// SCENE_E2E_Q5_<SUITE>=1 for order, hits, lifetime, quality, pairs, compat or perf.
+// Use separate SCENE_E2E_Q5_OUT directories for split diagnostic runs.
+// One real GPU fragment per case. The first ray looks down -Z. The +Z shadow ray
+// crosses a plate behind the camera, so it can be tested independently of visibility.
+async function gatherHitCases() {
+  const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+  const { traceBase } = await import('/src/creative-scene/render/trace/base.ts')
+  const { hitShading } = await import('/src/creative-scene/render/trace/hit.ts')
+  const { catalogMaterial } = await import('/src/creative-scene/materials/resolve.ts')
+  const { makeMaterial } = await import('/src/creative-scene/materials/instances.ts')
+  const T = window.__THREE
+  const { NodeMaterial, QuadMesh, RenderTarget } = window.__WEBGPU
+  const { Fn, uint, float, vec3, vec4, screenCoordinate } = window.__TSL
+  const g = await createRenderer({ canvas: document.createElement('canvas'), alpha: false, output: 'pipeline', role: 'offscreen' })
+  const scene = new T.Scene()
+  const sun = new T.DirectionalLight(0xffffff, 2)
+  sun.position.set(0, 0, 8)
+  sun.castShadow = true
+  scene.add(sun)
+  const planes = []
+  const add = (x, z, { reverse = false, double = false, clip = false, cast = true } = {}) => {
+    const slot = catalogMaterial('principled@1', { color: '#ffffff', roughness: 1, opacity: clip ? 0 : 1 }, clip ? { alpha_mode: 'clip' } : undefined)
+    const plane = new T.Mesh(new T.PlaneGeometry(0.9,0.9), makeMaterial(slot, double))
+    plane.userData.objectID = 'sobj_q5case_' + planes.length
+    plane.geometry.userData.traceKey = 'q5-plane'
+    plane.position.set(x, 0, z)
+    plane.rotation.y = reverse ? Math.PI : 0
+    plane.castShadow = cast
+    planes.push(plane)
+    scene.add(plane)
+  }
+  add(1, -2)
+  add(2, -2, { reverse: true })
+  add(3, -2, { reverse: true, double: true })
+  add(4, -1, { clip: true })
+  add(4, -2)
+  for (const x of [5,6]) {
+    add(x, -2)
+    add(x, 1, { reverse: true, cast: x === 6 })
+  }
+  scene.updateMatrixWorld(true)
+  const tb = traceBase(g, scene, { incremental: false })
+  const target = new RenderTarget(16,1,{ type: T.FloatType, depthBuffer: false })
+  const material = new NodeMaterial()
+  const quad = new QuadMesh(material)
+  let shade
+  try {
+    if (!await tb.ready(30000)) throw new Error('gather fixtures failed to build')
+    tb.sync()
+    const handle = tb.handle()
+    shade = hitShading(handle.reflect, handle.tables, scene)
+    const run = async (bounded) => {
+      material.fragmentNode = Fn(() => {
+        const x = screenCoordinate.x.floor()
+        const h = shade.gatherOne(vec3(x,0,0), vec3(0,0,-1), uint(17), {
+          indirect: () => vec3(0), fill: float(0),
+          ...(bounded ? { maxDistance: 0.5, cutoffFallback: (at) => vec3(at.z.negate()) } : {}),
+        })
+        return vec4(h.L.r, h.t, h.hitKind, 1)
+      })()
+      material.needsUpdate = true
+      g.advanceFrame()
+      g.renderer.setRenderTarget(target)
+      quad.render(g.renderer)
+      const data = await g.renderer.readRenderTargetPixelsAsync(target,0,0,16,1)
+      return Array.from({ length: 7 }, (_,i) => Array.from(data.slice(4*i,4*i+3)))
+    }
+    return { rays: await run(false), bounded: await run(true) }
+  } finally {
+    g.renderer.setRenderTarget(null)
+    shade?.dispose()
+    quad.dispose()
+    material.dispose()
+    target.dispose()
+    for (const p of planes) { p.geometry.dispose(); p.material.dispose() }
+    g.dispose()
+  }
+}
+
+// A sub-cell gap between facing surfaces. Above the receiver is a bright
+// field, below it a constant indoor field. A single surviving side must
+// still normalize to its own radiance, with no new uncovered sky.
+async function gatherGapCases() {
+  const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+  const { probeIrradiance, TILES, IRRADIANCE_TILE } = await import('/src/creative-scene/render/probes/lookup.ts')
+  const { GRID, PROBES, spacingOf } = await import('/src/creative-scene/render/probes/cascade.ts')
+  const { NodeMaterial, QuadMesh, RenderTarget, FloatType, NoBlending } = window.__WEBGPU
+  const { DataTexture, RGBAFormat } = window.__THREE
+  const { texture, vec3, vec4, float, uint, uniform, Fn } = window.__TSL
+  const g = await createRenderer({ canvas: document.createElement('canvas'), output: 'pipeline', role: 'offscreen' })
+  const textures = []
+  const field = (data, w, h) => {
+    const tex = new DataTexture(data, w, h, RGBAFormat, FloatType)
+    tex.needsUpdate = true
+    textures.push(tex)
+    return texture(tex)
+  }
+  const cell = spacingOf(0), mid = GRID / 2
+  const state = new Float32Array(PROBES * 8)
+  for (let i=0; i<PROBES; i++) state.set([0,0,0,1, i%GRID, Math.floor(i/GRID)%GRID, Math.floor(i/(GRID*GRID)),0], 8*i)
+  const size = TILES * IRRADIANCE_TILE
+  const light = new Float32Array(size*size*4).fill(1)
+  light.fill(2, light.length/2)
+  const volume = {
+    allocated:1, levels:uint(1), rows:float(1), origins:[vec3(0)], fadeLo:vec3(1), fadeHi:vec3(1),
+    fadeIn:float(1), toExposed:float(1), guardPhysicalSky:true,
+    state:field(state,TILES*2,TILES), irradiance:field(light,size,size), depth:field(new Float32Array([1,1,1,1]),1,1),
+  }
+  const rt = new RenderTarget(1,1,{ type:FloatType, depthBuffer:false })
+  const material = new NodeMaterial()
+  const quad = new QuadMesh(material)
+  const base = (mid-0.5)*cell, z = mid*cell
+  const primary = uniform(new window.__THREE.Vector3(base,base,z))
+  const normal = uniform(new window.__THREE.Vector3(0,0,-1))
+  const p = vec3(base,base,z-0.035), up = vec3(0,0,1)
+  material.fragmentNode = Fn(() => {
+    const { pre, coverage } = probeIrradiance(volume,p,up,up,up,{ point:primary, normal })
+    return vec4(pre,coverage)
+  })()
+  material.toneMapped = false
+  material.blending = NoBlending
+  const draw = async () => {
+    g.advanceFrame()
+    g.renderer.setRenderTarget(rt)
+    quad.render(g.renderer)
+    return Array.from(await g.renderer.readRenderTargetPixelsAsync(rt,0,0,1,1))
+  }
+  // Feed the viewport's actual probe pass a narrow visible slit. The depth
+  // and geometric normals vary independently of a fixed shading normal.
+  async function viewportGap() {
+    const { probeLightFragment } = await import('/src/creative-scene/render/realtimeGI.ts')
+    const { PerspectiveCamera, Vector3, WebGPUCoordinateSystem } = window.__THREE
+    const camera = new PerspectiveCamera(60,1,0.1,10)
+    camera.coordinateSystem = WebGPUCoordinateSystem
+    camera.position.set(2,2,3)
+    camera.updateMatrixWorld()
+    camera.updateProjectionMatrix()
+    const zAt = distance => new Vector3(0,0,-distance).applyMatrix4(camera.projectionMatrix).z
+    const width = 129, mid = (width-1)/2
+    const depths = new Float32Array(4*width)
+    const normals = new Float32Array(4*width)
+    const constant = field(new Float32Array([1,0.5,0.5,1]),1,1)
+    const depth = field(depths,width,1), geom = field(normals,width,1)
+    const sample = async (first, direction, distance = 1) => {
+      for (let x=0;x<width;x++) {
+        const peer = x >= mid + first
+        depths[4*x] = peer ? (distance ? zAt(distance) : 1) : zAt(1)
+        normals.set(peer ? direction : [1,0.5,0.5,1],4*x)
+      }
+      geom.value.needsUpdate = depth.value.needsUpdate = true
+      return draw()
+    }
+    const values = {}
+    const opposed = [0,0.5,0.5,1]
+    for (const [mode,guard,viewport] of [['control',true,false],['plain',false,true],['preview',true,true]]) {
+      material.fragmentNode = probeLightFragment({...volume,guardPhysicalSky:guard},depth,constant,geom,camera,viewport)
+      material.needsUpdate = true
+      values[mode] = {
+        close:await sample(2,opposed), wider:await sample(5,opposed),
+        flat:await sample(2,[1,0.5,0.5,1]), edge:await sample(2,[0.5,1,0.5,1]),
+        sky:await sample(2,opposed,0), distant:await sample(2,opposed,1.5),
+      }
+    }
+    return values
+  }
+  try {
+    const facing = await draw()
+    primary.value.x += 2*cell
+    const far = await draw()
+    primary.value.x = base
+    normal.value.set(1,0,0)
+    const perpendicular = await draw()
+    normal.value.set(0,0,-1)
+    for (let i=0;i<PROBES/2;i++) state[8*i+3]=-1
+    textures[0].needsUpdate = true
+    const onlyOutside = await draw()
+    // Restore all probes and make the test field uniform so that the
+    // viewport comparison isolates the geometry signal.
+    for (let i=0;i<PROBES/2;i++) state[8*i+3]=1
+    light.fill(1)
+    textures[0].needsUpdate = textures[1].needsUpdate = true
+    return {facing,far,perpendicular,onlyOutside,viewport:await viewportGap()}
+  } finally {
+    g.renderer.setRenderTarget(null)
+    quad.dispose()
+    material.dispose()
+    rt.dispose()
+    textures.forEach(t=>t.dispose())
+    g.dispose()
+  }
+}
+
+if (process.env.SCENE_E2E_Q5_GAP) await check('q5-gap: limit near facing surfaces without clipping distant bounces or opening sky', async () => {
+  const gpu = await chromium.launch({ headless:true, args:metal })
+  try {
+    const {page,errors} = await shooterPage(gpu)
+    const r = await page.evaluate(gatherGapCases)
+    const out = process.env.SCENE_E2E_Q5_OUT
+    if (out) await writeFile(join(out,'q5-gap.json'), JSON.stringify(r,null,2))
+    assert.deepEqual(errors,[])
+    const {viewport,...offline} = r
+    for (const [key,[red,green,blue,alpha]] of Object.entries(offline)) {
+      assert.ok(Number.isFinite(red) && red > 0 && red === green && red === blue, key)
+      assert.equal(alpha,1,key)
+    }
+    assert.ok(Math.abs(r.facing[0]-1)<0.01, 'close gap must retain the inside irradiance')
+    assert.ok(r.far[0]>2, 'the unrestricted control must see the exterior')
+    assert.deepEqual(r.perpendicular,r.far)
+    assert.ok(Math.abs(r.onlyOutside[0]-8)<0.01, 'keep a constant field when all valid neighbors are across the plane')
+    for (const [mode,cases] of Object.entries(viewport)) {
+      for (const [name,[red,green,blue,alpha]] of Object.entries(cases)) {
+        assert.ok(red===green && red===blue && alpha===1, mode+' '+name+' hue or coverage')
+        if (mode==='preview' && (name==='close'||name==='wider')) continue
+        assert.ok(Math.abs(red-1)<0.001,mode+' '+name+' must keep the original probe light')
+      }
+    }
+    const {close,wider} = viewport.preview
+    assert.ok(close[0]>=0.5 && close[0]<wider[0] && wider[0]<1, 'viewport must reduce light through a visible gap and fade with separation')
+  } finally { await gpu.close() }
+})
+
+if (process.env.SCENE_E2E_Q5_HITS) await check('q5-hits: sky, cutoff, face orientation, clip and receiver', async () => {
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  try {
+    const { page, errors } = await shooterPage(gpu)
+    const actual = await page.evaluate(gatherHitCases)
+    actual.guides = await page.evaluate(async () => {
+      const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+      const { FinalGatherFilterNode } = await import('/src/creative-scene/render/traced/finalGather.ts')
+      const { DataTexture, DataUtils, HalfFloatType, RGBAFormat, PerspectiveCamera } = window.__THREE
+      const { texture } = window.__TSL
+      const gpu = await createRenderer({ canvas: document.createElement('canvas'), output: 'pipeline', role: 'offscreen' })
+      const textures = []
+      const field = (pixel) => {
+        const data = new Uint16Array(32 * 4)
+        for (let i = 0; i < 32; i++) data.set(pixel(i).map(DataUtils.toHalfFloat), i*4)
+        const t = new DataTexture(data, 32, 1, RGBAFormat, HalfFloatType)
+        t.needsUpdate = true
+        textures.push(t)
+        return texture(t)
+      }
+      // From left to right: black, 500x brighter at a different depth, black across
+      // a right-angle normal change, then sky. A one-row target checks top/bottom bounds.
+      const raw = field(i => i < 8 || (i >= 16 && i < 24) ? [0,0,0,1] : [500,500,500,1])
+      const depth = field(i => [i < 8 ? 0.6 : i < 24 ? 0.95 : 1, 0,0,0])
+      const normal = field(i => i < 16 ? [0.5,0.5,1,1] : [1,0.5,0.5,1])
+      const filter = new FinalGatherFilterNode({ outputTextureNode: raw }, depth, normal, new PerspectiveCamera(45, 32, 0.1, 100))
+      try {
+        gpu.renderer.setSize(32, 1, false)
+        gpu.advanceFrame()
+        filter.updateBefore({ renderer: gpu.renderer })
+        const result = await gpu.renderer.readRenderTargetPixelsAsync(filter.renderTarget,0,0,32,1)
+        return [0,7,8,15,16,23,24,31].map(i => [DataUtils.fromHalfFloat(result[i*4]), DataUtils.fromHalfFloat(result[i*4+3])])
+      } finally {
+        filter.dispose()
+        textures.forEach(t => t.dispose())
+        gpu.dispose()
+      }
+    })
+    console.log('Q5 rays', actual)
+    if (process.env.SCENE_E2E_Q5_OUT) await writeFile(join(process.env.SCENE_E2E_Q5_OUT, 'q5-hits.json'), JSON.stringify(actual, null, 2))
+    assert.deepEqual(errors, [])
+    assert.deepEqual(actual.guides, [[0,1],[0,1],[500,1],[500,1],[0,1],[0,1],[0,0],[0,0]])
+    assert.deepEqual(actual.rays.map((v) => v[2]), [0,1,-1,1,1,1,1])
+    assert.ok(actual.rays[1][0] > 0)
+    assert.deepEqual(actual.rays[2], [0,-2,-1])
+    assert.ok(actual.rays[3][0] > 0 && actual.rays[3][1] === 2)
+    assert.ok(Math.abs(actual.rays[4][1]-2) < 1e-4)
+    assert.ok(actual.rays[5][0] > 0 && actual.rays[6][0] === 0)
+    for (const v of actual.bounded) assert.deepEqual(v, [0.25,0.5,2])
+  } finally {
+    await gpu.close()
+  }
+})
+
+async function q5PairCapture(scene) {
+  const { openShooter } = await import('/src/creative-scene/host/render.ts')
+  const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+  const { PROBE_WARMUP, PICTURE_AFTER_WARMUP } = await import('/src/creative-scene/render/engines.ts')
+  const h = window.__sceneGPU
+  const capture = h.finalGatherCapture
+  const indices = []
+  const shooter = await openShooter(scene, {}, 'lit')
+  try {
+    if (h.finalGatherOff || h.tracedShadowsOff || h.probeAfterWarm != null || PROBE_WARMUP !== 64 || PICTURE_AFTER_WARMUP !== 'freeze') {
+      throw new Error('Q5 pairs require production tracing and probe settings')
+    }
+    let physical, aerial, probeGuard
+    h.finalGatherCapture = (_, gi, k) => {
+      const data = gi.gather.input.scene.userData
+      probeGuard = gi.gather.input.probes.guardPhysicalSky
+      physical = !!data.physical
+      aerial = !!data.aerial
+      if (scene.environment.sky.kind === 'physical' && !(physical && aerial)) throw new Error('Q5 physical lighting missing')
+      if (!gi.tracedShadow || !gi.tracedFinalGatherFilter) throw new Error('Q5 requires traced shadows and filtered gather')
+      indices.push(k)
+    }
+    const framing = cameraFraming(scene, scene.objects.find((o) => o.kind === 'camera').id, 2048)
+    const started = performance.now()
+    const blob = await shooter.shoot(framing, { kind: 'lit', type: 'image/png', use: 'export' })
+    await shooter.confirm()
+    const shootMs = performance.now() - started
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    let binary = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    return { png: btoa(binary), shootMs, indices, physical, aerial, probeGuard, warmup: PROBE_WARMUP, afterWarmup: PICTURE_AFTER_WARMUP,
+      capability: shooter.capability('lit'), world: shooter.world, shadowFallback: shooter.shadowFallback, gatherFallback: shooter.finalGatherFallback }
+  } finally {
+    h.finalGatherCapture = capture
+    shooter.close()
+  }
+}
+
+// These are visual aids only. M2 and M3 read the original byte arrays below.
+function q5Junctions(before, initial, candidate) {
+  // Three 2× crops of the same original pixels, with no interpolation.
+  const images = [before, initial, candidate]
+  return pngOf(1200, 600, (x, y) => {
+    const srcX = 1300 + Math.floor((x % 400) / 2)
+    const srcY = (y < 300 ? 78 : 930) + Math.floor((y % 300) / 2)
+    const i = 4 * (srcY * 2048 + srcX)
+    return images[Math.floor(x / 400)].subarray(i,i+4)
+  })
+}
+
+async function q5ReviewImages(out, name, a, b) {
+  const width = 2048, height = 1365
+  const regions = Object.entries(giRegions[name]).map(([key, r]) => [key, r.map((v, i) => Math.floor(v * (i % 2 ? height : width)))])
+  if (name === 'thin-wall') regions.push(['top', [1300, 104, 1460, 250]], ['seam', [1336, 224, 1456, 960]], ['foot', [1280, 900, 1440, 1060]])
+  if (name === 'mirror-board') regions.push(['mirror_edges', [640, 200, 1408, 1000]])
+  const channel = (i) => Math.min(255, 4 * Math.abs(a[i] - b[i]))
+  const diff = (i) => [channel(i), channel(i + 1), channel(i + 2), 255]
+  await writeFile(join(out, name + '-diff.png'), pngOf(width, height, (x, y) => diff(4 * (y * width + x))))
+  const crops = []
+  for (const [key, box] of regions) {
+    const [x0, y0, x1, y1] = box
+    assert.ok(x0 >= 0 && x0 < x1 && x1 <= width && y0 >= 0 && y0 < y1 && y1 <= height, 'invalid ROI ' + key)
+    const w = x1 - x0, h = y1 - y0
+    const png = pngOf(6 * w, 2 * h, (x, y) => {
+      const i = 4 * ((y0 + Math.floor(y / 2)) * width + x0 + Math.floor(x / 2) % w)
+      return x < 2 * w ? a.subarray(i, i + 4) : x < 4 * w ? b.subarray(i, i + 4) : diff(i)
+    })
+    const file = name + '-' + key + '.png'
+    await writeFile(join(out, file), png)
+    crops.push({ key, box, file, direction: null, evidence: null })
+  }
+  return { status: 'pending', owner: null, conclusion: null, layout: '2× Q4 | Q5 | 4× absolute RGB difference', crops }
+}
+
+if (process.env.SCENE_E2E_Q5_PAIRS) await check('q5-pairs: 2K production comparisons', async () => {
+  const out = process.env.SCENE_E2E_Q5_OUT || mkdtempSync(join(tmpdir(), 'q5-'))
+  await mkdir(out, { recursive: true })
+  const { pairs, originals, hashes } = await q5Baselines(out)
+  const all = Object.keys(pairs)
+  const names = process.env.SCENE_E2E_Q5_SCENES?.split(',') ?? all
+  assert.ok(names.every((name) => all.includes(name)) && new Set(names).size === names.length, 'expected distinct Q5 pair names')
+  const revision = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim()
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const report = { hashes, machine: machineInfo(), chromium: gpu.version(), revision,
+    scenes: {}, failures: [], missing: all.slice(), status: 'incomplete' }
+  const save = () => writeFile(join(out, 'q5-pairs.json'), JSON.stringify(report, null, 2))
+  try {
+    await save()
+    const { page, errors } = await shooterPage(gpu)
+    for (const name of names) {
+      const scene = shooterScene(name, realtimeGI)
+      const fixtureHash = q5PairFixture(name, scene, giRegions[name])
+      const { png, ...capture } = await page.evaluate(q5PairCapture, scene)
+      assert.equal(capture.probeGuard, !q5ProbeBaseline && capture.physical)
+      assert.deepEqual(capture.indices, Array.from({ length: 64 }, (_, i) => i))
+      assert.equal(capture.capability.backend, 'webgpu')
+      assert.equal(capture.capability.world_trace?.state, 'ready_full')
+      assert.ok(capture.world && !capture.shadowFallback && !capture.gatherFallback)
+      const { q4, initial } = originals[name]
+      const candidate = Buffer.from(png, 'base64')
+      const a = q5Pixels(q4), b = q5Pixels(candidate)
+      await writeFile(join(out, name + '-q4.png'), q4)
+      await writeFile(join(out, name + '-q5.png'), candidate)
+      const entry = { fixtureHash, capture, camera: scene.objects.find((o) => o.kind === 'camera'), environment: scene.environment,
+        q4: pairs[name].sha256[0], initial: pairs[name].sha256[1], candidate: q5Digest(candidate), sharpness: [] }
+      report.scenes[name] = entry
+      if (name === 'thin-wall') {
+        const first = q5Pixels(initial)
+        entry.wall = { q4: q5WallMetrics(a), initial: q5WallMetrics(first), candidate: q5WallMetrics(b) }
+        await writeFile(join(out,'thin-wall-junctions.png'),q5Junctions(a,first,b))
+        report.failures.push(...q5WallFailures(entry.wall.candidate, entry.wall.q4))
+        await save()
+      }
+      const roi = giRegions[name]?.checkerboard_edges
+      if (roi) for (const data of [q4, candidate]) entry.sharpness.push(await roiFrequencyStats(page, await cropPNG(page, data, roi)))
+      await writeFile(join(out, name + '-pair.png'), await q4SideBySideLabeled(page, q4, candidate, 'Q4   /   Probes + AO', 'Q5   /   Final Gather'))
+      entry.review = await q5ReviewImages(out, name, a, b)
+      report.missing = report.missing.filter((s) => s !== name)
+      await save()
+    }
+    report.failures.push(...errors)
+    report.status = report.failures.length ? 'failed' : report.missing.length ? 'incomplete' : 'pending-owner'
+    await save()
+    console.log('Q5 pairs', out, report.status, 'missing:', report.missing, 'failures:', report.failures)
+    assert.deepEqual(report.failures, [])
+  } finally {
+    await gpu.close()
+  }
+})
+
+if (process.env.SCENE_E2E_Q5_LIFETIME) await check('q5-lifetime: cached failures, scene replacement and proxy layer', async () => {
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  try {
+    const { page, errors } = await shooterPage(gpu)
+    const report = await page.evaluate(async (scene) => {
+      const { openShooter } = await import('/src/creative-scene/host/render.ts')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const { SceneRenderer } = await import('/src/creative-scene/render/sceneRenderer.ts')
+      const hooks = window.__sceneGPU
+      const history = []
+      const original = SceneRenderer.prototype.resetPicture
+      SceneRenderer.prototype.resetPicture = function () {
+        const h = this.world?.handle
+        history.push({ tier: h?.tier, bytes: h?.reflect.size.bytes, gather: !!this.built?.look.finalGather, frames: this.drawnExportCount })
+        return original.call(this)
+      }
+      const cameraID = scene.objects.find((o) => o.kind === 'camera').id
+      const shoot = async (s, doc, side = 512) => {
+        const blob = await s.shoot(cameraFraming(doc, cameraID, side), { kind: 'lit', type: 'image/png', use: 'view' })
+        await s.confirm()
+        const img = await createImageBitmap(blob)
+        const canvas = new OffscreenCanvas(img.width, img.height)
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0)
+        img.close()
+        const arr = ctx.getImageData(0,0,canvas.width,canvas.height).data
+        let sum = 0
+        for (let i=0; i<arr.length; i+=4) sum += arr[i]+arr[i+1]+arr[i+2]
+        return { mean: sum/(arr.length*0.75), hash: [...new Uint8Array(await crypto.subtle.digest('SHA-256', arr))].join('-') }
+      }
+      let first = await openShooter(scene, {}, 'lit')
+      try {
+        const a = await shoot(first, scene)
+        const repeat = await shoot(first, scene)
+        const other = structuredClone(scene)
+        other.environment.sky = { kind: 'procedural', sun_elevation_deg: 35, sun_azimuth_deg: 135, turbidity: 3 }
+        await first.setScene(other)
+        const b = await shoot(first, other)
+        await first.setScene(scene)
+        const back = await shoot(first, scene)
+        first.close()
+        first = null
+        if (!history[0].bytes) throw new Error('no original trace layer')
+        hooks.traceBudget = history[0].bytes
+        const small = await openShooter(scene, {}, 'lit')
+        try {
+          return { a, repeat, b, back, proxy: await shoot(small, scene), history }
+        } finally { small.close() }
+      } finally {
+        first?.close()
+        SceneRenderer.prototype.resetPicture = original
+        hooks.traceBudget = null
+      }
+    }, shooterScene('mirror-board', realtimeGI))
+    const out = process.env.SCENE_E2E_Q5_OUT
+    if (out) await writeFile(join(out, 'q5-lifetime.json'), JSON.stringify(report, null, 2))
+    assert.deepEqual(errors, [])
+    assert.equal(report.a.hash, report.repeat.hash)
+    assert.notEqual(report.a.hash, report.b.hash)
+    assert.equal(report.a.hash, report.back.hash)
+    assert.equal(report.history.at(-1).tier, 'proxy')
+    assert.ok(report.history.every((h) => h.frames === 18 && h.gather))
+    assert.ok(report.proxy.mean > 0.9 * report.a.mean)
+    const cache = await page.evaluate(async () => {
+      const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+      const { NodeMaterial, QuadMesh, RenderTarget } = window.__WEBGPU
+      const g = await createRenderer({ canvas: document.createElement('canvas'), alpha: false, output: 'pipeline', role: 'offscreen' })
+      const rt = new RenderTarget(4, 4)
+      const hooks = window.__sceneGPU
+      const quads = []
+      const renderer = g.renderer
+      let created = 0
+      const create = renderer.backend.createRenderPipeline.bind(renderer.backend)
+      renderer.backend.createRenderPipeline = (...args) => { created++; return create(...args) }
+      try {
+        renderer.setRenderTarget(rt)
+        hooks.breakFinalGatherPipeline = 'filter'
+        const failed = []
+        const creations = []
+        for (let i=0;i<2;i++) {
+          const mat = new NodeMaterial()
+          mat.name = 'traced_final_gather_filter'
+          mat.fragmentNode = window.__TSL.vec4(0.3,0.4,0.5,1)
+          mat.userData.watchPipeline = true
+          const quad = new QuadMesh(mat)
+          quads.push(quad)
+          g.advanceFrame()
+          quad.render(renderer)
+          await g.waitWatchedPipelines()
+          failed.push(g.pipelineFailed(mat))
+          creations.push(created)
+        }
+        return { failed, creations }
+      } finally {
+        hooks.breakFinalGatherPipeline = false
+        for (const q of quads) { q.material.dispose(); q.dispose() }
+        renderer.setRenderTarget(null)
+        rt.dispose()
+        g.dispose()
+      }
+    })
+    if (out) await writeFile(join(out, 'q5-cache.json'), JSON.stringify(cache, null, 2))
+    assert.deepEqual(cache.failed, [true, true])
+    assert.equal(cache.creations[1], cache.creations[0])
+  } finally { await gpu.close() }
+})
+
+// Replay the same samples on the same frozen volume. The four channels are
+// linear probe light, uncovered sky, their sum and coverage at the bounce.
+// A negative alpha names a different ray outcome (no surface, miss or back).
+async function probeBreakdown({ width, height }) {
+  const { ProbeVolume } = await import('/src/creative-scene/render/probes/volume.ts')
+  const { probeIrradiance } = await import('/src/creative-scene/render/probes/lookup.ts')
+  const { createOriginReconstructor } = await import('/src/creative-scene/render/traced/origin.ts')
+  const { cosineHemisphereTSL, r2PairTSL, FINAL_GATHER_SAMPLE_SLOT, gatherRaySeedTSL } = await import('/src/creative-scene/render/traced/sampling.ts')
+  const { Fn, If, vec4, vec3, ivec2, uint, dot, screenCoordinate, floor, select } = window.__TSL
+  const { FloatType, NodeMaterial, NoBlending, QuadMesh, RenderTarget, RendererUtils } = window.__WEBGPU
+  const { evaluateProbeWeightJS, toHalfFloat } = await import('/src/creative-scene/render/probes/encoding.ts')
+  const { encodeOct } = await import('/src/creative-scene/render/probes/octahedral.ts')
+  const { slotOf } = await import('/src/creative-scene/render/probes/cascade.ts')
+  let neighborhood
+  // Mirror the eight trilinear taps at the top corner, with the original
+  // depth moments rounded as in the FP16 atlas. This is diagnostic only.
+  function cornerNeighbors(E, cell, off, depth, scale, guard) {
+    const P = [-2,1.999,2.999], nGeom = [1,0,0]
+    function sample(slot,dir,n,store,nc,ch,convert) {
+      const [x,y] = encodeOct(dir).map(a => (a+1)*n/2-0.5)
+      let sum = 0
+      for (let i=Math.floor(x);i<=Math.floor(x)+1;i++) for(let j=Math.floor(y);j<=Math.floor(y)+1;j++) {
+        let u=i,v=j
+        if(u<0||u>=n) { u=u<0?0:n-1; v=n-1-v }
+        if(v<0||v>=n) { v=v<0?0:n-1; u=n-1-u }
+        sum += (1-Math.abs(x-i))*(1-Math.abs(y-j))*toHalfFloat(convert(store[((slot*n+v)*n+u)*nc+ch]))
+      }
+      return sum
+    }
+    return [0,1,2].map(level => {
+      const spacing=0.25*2**level
+      const biased=P.map((a,i)=>a+nGeom[i]*0.5*spacing)
+      const g=biased.map(v=>v/spacing-0.5)
+      const taps=Array.from({length:8},(_,corner)=>{
+        const at=g.map((v,j)=>Math.floor(v)+((corner>>j)&1))
+        const slot=slotOf(at)+4096*level
+        const probe=at.map((v,j)=>(v+0.5)*spacing+off[4*slot+j])
+        const valid=at.every((v,j)=>v===cell[4*slot+j]) && off[4*slot+3]>0
+        const dir=biased.map((v,j)=>v-probe[j])
+        const moments=[0,1].map(j=>sample(slot,dir,16,depth,2,j,v=>v))
+        const trilinear=g.reduce((t,v,j)=>t*(1-Math.abs(v-at[j])),1)
+        const encoded = [0,1,2].map(j=>sample(slot,nGeom,8,E,4,j,Math.cbrt))
+        const Eprobe = encoded.map(c=>scale*c**3)
+        const key = 0.03+0.2126*encoded[0]+0.7152*encoded[1]+0.0722*encoded[2]
+        const input = {P,biased,nGeom,probe,spacing,moments,trilinear,valid}
+        const { dNorm } = evaluateProbeWeightJS(input)
+        const tap = guard ? evaluateProbeWeightJS({...input,spacing:spacing/0.9}) : evaluateProbeWeightJS(input)
+        const cheb = tap.cheb
+        const weight = guard ? tap.weight / key**8 : tap.weight
+        return {at,probe,valid,interior: Math.abs(probe[0])<2&&Math.abs(probe[1])<2&&probe[2]<3,moments,dNorm,cheb,weight,Eprobe}
+      })
+      const total=taps.reduce((a,t)=>a+t.weight,0)
+      return {level, guard, P,nGeom,biased,taps:taps.map(t=>({...t,ratio:total?t.weight/total:0}))}
+    })
+  }
+  const history = []
+  const step = ProbeVolume.prototype.step
+  ProbeVolume.prototype.step = function (frame, camera, warming) {
+    step.call(this, frame, camera, warming)
+    if (![1,8,16,32,64].includes(frame + 1)) return
+    const scale = this.nodes.toExposed.value
+    const [energy, cells, offsets] = ['irradiance','cells','offsets'].map(key => this.renderer.getArrayBufferAsync(this.data[key].value))
+    const depth = frame===63 ? this.renderer.getArrayBufferAsync(this.data.depth.value) : null
+    history.push(Promise.all([energy, cells, offsets, depth]).then(buffers => {
+      const [E, cell, off] = buffers.map(b => new Float32Array(b))
+      if (buffers[3]) neighborhood = cornerNeighbors(E,cell,off,new Float32Array(buffers[3]),scale,!!this.nodes.guardPhysicalSky)
+      let count = 0, sum = 0, peak = 0
+      for (let i = 0; i < 4096; ++i) {
+        const [x,y,z] = [0,1,2].map(j => (cell[4*i+j]+0.5)*0.25+off[4*i+j])
+        if (off[4*i+3] <= 0 || Math.abs(x) >= 2 || z <= 0.02 || z >= 3 || Math.abs(y) >= 2) continue
+        for (let j = 0; j < 64; ++j) {
+          const at = (64*i+j)*4
+          const v = scale*(0.2126*E[at]+0.7152*E[at+1]+0.0722*E[at+2])
+          sum += v; peak = Math.max(peak,v); ++count
+        }
+      }
+      return { step: frame+1, interiorFineTexels: count, mean: count ? sum/count : null, peak }
+    }))
+  }
+  const rt = new RenderTarget(width, height, { type: FloatType, depthBuffer: false })
+  const mat = new NodeMaterial()
+  mat.blending = NoBlending
+  mat.toneMapped = false
+  const quad = new QuadMesh(mat)
+  const sums = new Float64Array(4*width*height)
+  const counts = { surface: 0, miss: 0, back: 0, other: 0, incomplete: 0 }
+  const queue = []
+  let residual = 0
+  function capture(renderer, gather) {
+    if (!mat.fragmentNode) {
+      const origin = createOriginReconstructor(gather.input)
+      mat.fragmentNode = Fn(() => {
+        const p = ivec2(floor(screenCoordinate.xy)).toConst()
+        const s = origin.reconstructAt(p, ivec2(width, height))
+        const k = gather.sampleIndex
+        const x = uint(p.x).toVar(), y = uint(p.y).toVar()
+        const out = vec4(0,0,0,-3).toVar()
+        If(s.surface, () => {
+          const dir = cosineHemisphereTSL(s.n, ...r2PairTSL(x,y,uint(FINAL_GATHER_SAMPLE_SLOT),k))
+          If(dot(dir,s.nGeom).greaterThan(0), () => {
+            const ray = gather.shading.gatherOne(s.lifted,dir,gatherRaySeedTSL(x,y,k),{
+              indirect: (P,geom,n,V) => {
+                const { pre, coverage } = probeIrradiance(gather.input.probes,P,geom,n,V,{ point:s.P, normal:s.nGeom })
+                const sky = gather.shading.environmentIrradiance(n).mul(coverage.oneMinus()).toVar()
+                const total = pre.add(sky).toVar()
+                const luma = v => dot(v,vec3(0.2126,0.7152,0.0722))
+                out.assign(vec4(luma(pre),luma(sky),luma(total),coverage))
+                return total
+              }, fill: window.__TSL.float(gather.input.fill), envMip: 0.5, maxDistance: 0,
+            })
+            If(ray.hitKind.lessThanEqual(0), () => { out.w.assign(select(ray.hitKind.equal(0),-1,-2)) })
+          })
+        })
+        return out
+      })()
+    }
+    const state = RendererUtils.resetRendererState(renderer)
+    try {
+      renderer.setMRT(null)
+      renderer.setRenderTarget(rt)
+      quad.render(renderer)
+      queue.push(renderer.readRenderTargetPixelsAsync(rt,0,0,width,height).then(data => {
+        for (let i=0;i<data.length;i+=4) {
+          const c = data[i+3]
+          if (c < 0) { counts[c === -1 ? 'miss' : c === -2 ? 'back' : 'other']++; continue }
+          counts.surface++
+          if (c < 0.9999) counts.incomplete++
+          const err = Math.abs(data[i]+data[i+1]-data[i+2])/Math.max(1, data[i+2])
+          residual = Math.max(residual,err)
+          for (let j=0;j<4;j++) sums[i+j] += data[i+j]
+        }
+      }))
+    } finally { RendererUtils.restoreRendererState(renderer,state) }
+  }
+  window.__q5Terms = {
+    capture,
+    async summarize(score, grey) {
+      await Promise.all(queue)
+      if (!(residual <= 1e-5) || !counts.surface || queue.length !== 64) throw new Error('Probe breakdown incomplete '+JSON.stringify({residual,counts}))
+      const terms = {}
+      const maps = {}
+      for (const [i,name] of ['pre','sky','total','coverage'].entries()) {
+        const values = Float32Array.from({length:width*height},(_,j) => sums[4*j+i]/queue.length)
+        terms[name] = score(values)
+        maps[name] = grey(values, name === 'coverage' ? 1 : Math.max(0.000001,terms[name].mean*5))
+      }
+      return { history: await Promise.all(history), neighborhood, counts, residual, terms, maps }
+    },
+    dispose() { ProbeVolume.prototype.step = step; quad.dispose(); mat.dispose(); rt.dispose() },
+  }
+}
+
+// Offline reference only. Copy the two producer textures before the next draw overwrites them.
+// Reuse the exact prefix of the production ray sequence for both filter orders.
+async function measureGather({ scene, regions, name, disableSecondary, prototype, fixed, checkPrecision, high, q5Control }) {
+  const { isPhysical } = await import('/src/creative-scene/world/physicalSky.ts')
+  const requirePhysical = ['thin-wall','dark-room'].includes(name) && !prototype
+  if (requirePhysical && !isPhysical(scene.environment.sky)) throw new Error('Missing physical sky fields')
+  const diagnostics = window.__q5Terms
+  let mounted = false
+  const hooks = window.__sceneGPU
+  const { gatherWeight } = await import('/src/creative-scene/render/traced/finalGather.ts')
+  const { NodeMaterial, RenderTarget, RendererUtils, QuadMesh, FloatType, NoBlending, DataUtils } = window.__WEBGPU
+  const { vec4, texture, ivec2, floor, screenCoordinate, unpackRGBToNormal, perspectiveDepthToViewZ } = window.__TSL
+  const width = 384, height = 256, pixels = width * height
+  const raw = new Float64Array(4 * pixels)
+  const filtered = new Float64Array(4 * pixels)
+  const trials = {}
+  // Test-only ablation on the gather's own shading instance. The 16-bounce
+  // reference and the frozen probe volume remain untouched.
+  const { FinalGatherNode } = await import('/src/creative-scene/render/traced/finalGather.ts')
+  const update = FinalGatherNode.prototype.updateBefore
+  if (disableSecondary) {
+    const patched = new WeakSet()
+    FinalGatherNode.prototype.updateBefore = function (frame) {
+      if (!patched.has(this)) {
+        patched.add(this)
+        const hit = this.shading.gatherOne
+        this.shading.gatherOne = (o, d, seed, opts) => hit(o, d, seed, { ...opts, indirect: () => window.__TSL.vec3(0) })
+      }
+      return update.call(this, frame)
+    }
+  }
+  const keep = []
+  const read = (renderer, target) => renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height)
+  const guide = (renderer, prepass) => {
+    const target = new RenderTarget(width, height, { type: FloatType, depthBuffer: false })
+    const mat = new NodeMaterial()
+    mat.blending = NoBlending
+    const p = ivec2(floor(screenCoordinate.xy))
+    const normal = unpackRGBToNormal(texture(prepass.getTexture('output')).load(p).rgb).normalize()
+    const depth = texture(prepass.getTexture('depth')).load(p).r
+    mat.fragmentNode = vec4(normal, perspectiveDepthToViewZ(depth, prepass.camera.near, prepass.camera.far))
+    const quad = new QuadMesh(mat)
+    const saved = RendererUtils.resetRendererState(renderer)
+    try {
+      renderer.setMRT(null)
+      renderer.setRenderTarget(target)
+      quad.render(renderer)
+      return read(renderer, target).finally(() => { quad.dispose(); mat.dispose(); target.dispose() })
+    } finally {
+      RendererUtils.restoreRendererState(renderer, saved)
+    }
+  }
+  let count = 0
+  hooks.finalGatherCapture = (renderer, gi, k) => {
+    const rt = gi.gather.renderTarget
+    const { physical, aerial } = gi.gather.input.scene.userData
+    if (gi.gather.input.probes.guardPhysicalSky !== (!!physical && hooks.probeLeakGuard)) throw new Error('Unexpected probe strategy')
+    mounted = !!physical && !!aerial
+    if (requirePhysical && !mounted) throw new Error('Physical lighting was not mounted')
+    if (requirePhysical && (!gi.tracedShadow || gi.gather.input.tier !== 'full')) throw new Error('Physical control degraded')
+    diagnostics?.capture(renderer, gi.gather)
+    if (k !== count++ || rt.width !== width || rt.height !== height) throw new Error('Invalid sample or capture dimensions: ' + [k, rt.width, rt.height])
+    keep.push(Promise.all([read(renderer, rt), read(renderer, gi.gatherFilter.renderTarget),
+      k === 15 || k === 63 ? guide(renderer, gi.prepass) : null]))
+  }
+  try {
+    if (fixed) await window.__png(scene, 'lit', width, 'export', false)
+    const result = fixed ?? await window.__probeRegions(scene, width, { regions, bounces: 16, terminal: 'zero', width, passes: 32, raw: true })
+    if (result.error || count !== 64 || result.width !== width || result.height !== height) throw new Error(result.error || 'invalid reference or sample count ' + count)
+    if (result.pathsPerPixel !== 256 || result.bounces !== 16 || result.terminal !== 'zero') throw new Error('Reference budget changed')
+    const { reference: original, drawn } = result.raw
+    const reference = high ?? original
+    if (high && (high.length !== pixels || high.some((v,i) => (v===null)!==(original[i]===null) || (v!==null && !Number.isFinite(v))))) {
+      throw new Error('High precision surface mask or radiance changed')
+    }
+    const score = (values, refValues = reference) => {
+      let sum = 0, ref = 0, diff = 0, n = 0, max = 0, peakAt = 0
+      for (let i = 0; i < pixels; i++) {
+        if (refValues[i] == null) continue
+        sum += values[i]
+        ref += refValues[i]
+        diff += Math.abs(values[i] - refValues[i])
+        if (values[i] > max) { max = values[i]; peakAt = i }
+        n++
+      }
+      const roi = {}
+      for (const [label, [x0,y0,x1,y1]] of Object.entries(regions)) {
+        let m = 0, a = 0, b = 0, overshoot = 0, worst = null
+        for (let y = Math.floor(y0*height); y < Math.floor(y1*height); y++) {
+          for (let x = Math.floor(x0*width); x < Math.floor(x1*width); x++) {
+            const i = y*width+x
+            if (refValues[i] == null) continue
+            m++; a += values[i]; b += refValues[i]
+            if (values[i]-refValues[i] > overshoot) { overshoot = values[i]-refValues[i]; worst = [x,y] }
+          }
+        }
+        if (!m) throw new Error('Empty ROI ' + label)
+        roi[label] = { pixels: m, overshoot, worst, mean: a/m, reference: b/m, error: b > 0 ? a/b-1 : null }
+      }
+      return { pixels: n, mean: sum/n, peak: max, peakAt: [peakAt%width, Math.floor(peakAt/width)], meanDiff: ref ? diff/ref : null, roi }
+    }
+    const grey = (values, exposure) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = width; canvas.height = height
+      const ctx = canvas.getContext('2d')
+      const img = ctx.createImageData(width, height)
+      const white = exposure ?? (name === 'dark-room' ? 0.25 : result.white)
+      values.forEach((v,i) => {
+        const b = 255 * Math.pow(Math.max(0, v / white), 1/2.2)
+        img.data.set(reference[i] === null ? [40, 0, 40, 255] : [b,b,b,255], i*4)
+      })
+      ctx.putImageData(img, 0, 0)
+      return canvas.toDataURL().split(',')[1]
+    }
+    const luma = (a,i) => 0.2126*a[i] + 0.7152*a[i+1] + 0.0722*a[i+2]
+    let peakSample = 0
+    for (let k = 0; k < count; k++) {
+      const [a,b,g] = await keep[k]
+      for (let i = 0; i < raw.length; i++) {
+        const v = DataUtils.fromHalfFloat(a[i])
+        const f = DataUtils.fromHalfFloat(b[i])
+        if (!Number.isFinite(v + f)) throw new Error('nonfinite irradiance')
+        raw[i] += v
+        filtered[i] += f
+        if (i % 4 !== 3) peakSample = Math.max(peakSample, v)
+      }
+      if (!g) continue
+      const n = k + 1
+      const perFrame = new Float32Array(pixels)
+      const after = new Float32Array(pixels)
+      let rgbDifference = 0, total = 0
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = y * width + x, c = 4*i
+          perFrame[i] = luma(filtered,c)/n
+          if (a[c+3] === 0) continue
+          let sumW = 1
+          const rgb = [raw[c],raw[c+1],raw[c+2]]
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if ((!dx && !dy) || x+dx<0 || x+dx>=width || y+dy<0 || y+dy>=height) continue
+              const j = c+4*(dy*width+dx)
+              if (a[j+3] === 0) continue
+              const cosine = g[c]*g[j]+g[c+1]*g[j+1]+g[c+2]*g[j+2]
+              const w = gatherWeight(dx,dy,g[c+3],g[j+3],cosine)
+              for (let ch = 0; ch < 3; ch++) rgb[ch] += w * raw[j+ch]
+              sumW += w
+            }
+          }
+          after[i] = luma(rgb,0)/(sumW*n)
+          for (let ch = 0; ch < 3; ch++) {
+            rgbDifference += Math.abs(filtered[c+ch] - rgb[ch]/sumW)
+            total += filtered[c+ch]
+          }
+        }
+      }
+      trials[n] = { perFrame: score(perFrame), original256: high ? score(perFrame,original) : undefined, after: score(after), rgbDifference: rgbDifference / Math.max(total, 1e-10), peakSample,
+        left: grey(after), right: grey(perFrame) }
+    }
+    const terms = await diagnostics?.summarize(score, grey)
+    let precision
+    if (checkPrecision && high) {
+      // A supplementary convergence study only. score() always uses
+      // the frozen references. This optional check cannot replace either one.
+      hooks.finalGatherCapture = null
+      const fine = await window.__probeRegions(scene, width, { regions, bounces:16, terminal:'zero', width, passes:256, raw:true })
+      if (fine.pathsPerPixel !== 2048) throw new Error('Invalid convergence study')
+      const sample = Float64Array.from(reference, (_,i)=>luma(filtered,4*i)/64)
+      const pooled = fine.raw.reference
+      // The first 32 passes share the same seeds. Remove the shared
+      // prefix to compare with the remaining 224 independent passes.
+      const heldOut = pooled.map((v,i)=>v===null ? null : (8*v-original[i])/7)
+      let n = 0, light = 0, heldError = 0, pooledError = 0, pooledLight = 0
+      for (let i=0; i<pixels; i++) {
+        if ((pooled[i]===null) !== (reference[i]===null)) throw new Error('Reference mask changed')
+        if (reference[i]===null) continue
+        n++
+        light += heldOut[i]
+        pooledLight += pooled[i]
+        heldError += Math.abs(sample[i]-heldOut[i])
+        pooledError += Math.abs(sample[i]-pooled[i])
+      }
+      precision = { pooled, n, originalPaths:256, pooledPaths:2048, heldOutPaths:1792,
+        originalToPooled:score(pooled,original).meanDiff, originalToHeldOut:score(heldOut,original).meanDiff,
+        candidateToOriginal:score(sample,original).meanDiff, candidateToPooled:pooledError/pooledLight, candidateToHeldOut:heldError/light }
+    }
+    return { reference: q5Control ? original : undefined, precision, mounted, terms, trials, baseline: fixed ? null : score(drawn), negative: score(new Float32Array(pixels)), paths: high ? 2048 : result.pathsPerPixel, width, height }
+  } finally {
+    hooks.finalGatherCapture = null
+    FinalGatherNode.prototype.updateBefore = update
+    diagnostics?.dispose()
+    delete window.__q5Terms
+  }
+}
+
+if (process.env.SCENE_E2E_Q5_LOCATE) await check('q5-locate: sparse differences', async () => {
+  const out=process.env.SCENE_E2E_Q5_OUT
+  const gpu = await chromium.launch({headless:true,args:metal})
+  try {
+    const {page}=await shooterPage(gpu)
+    const data=await page.evaluate(async scene=>{
+      const {openShooter}=await import('/src/creative-scene/host/render.ts')
+      const {cameraFraming}=await import('/src/creative-scene/host/framing.ts')
+      const h=window.__sceneGPU
+      const shot=await openShooter(scene,{},'lit')
+      const f=cameraFraming(scene,scene.objects.find(o=>o.camera).id,2048)
+      const base=[], changes=[]
+      // A pair of checksums per channel/stripe lets one changed half-float
+      // per stripe be located without keeping a 1.4 GB frame history.
+      const read = async (r,rt,k,stage,run) => {
+        const b = await r.readRenderTargetPixelsAsync(rt,0,0,f.width,f.height)
+        if (b.BYTES_PER_ELEMENT!==2) throw new Error(stage+' '+b.constructor.name)
+        const len=2048
+        const sums=new Float64Array(len*2)
+        for(let i=0;i<b.length;i++) {
+          const j=i&(len-1)
+          sums[j]+=b[i]
+          sums[j+len]+=b[i]*i
+        }
+        const id=stage+'-'+k
+        if(!run){base[id]=sums;return}
+        const old=base[id]
+        for(let j=0;j<len;j++) {
+          const delta=sums[j]-old[j]
+          if(delta===0) continue
+          const at=(sums[j+len]-old[j+len])/delta
+          const ok=at>=0 && at<b.length && at%len===j
+          changes.push({run,stage,k,ch:j%4,delta,at,ok,x:Math.floor(at/4)%f.width,y:Math.floor(at/(4*f.width)),old:ok?b[at]-delta:null,now:ok?b[at]:null})
+        }
+      }
+      try {
+        for(let run=0;run<3;run++) {
+          const jobs=[]
+          h.finalGatherCapture=(r,gi,k)=>{
+            jobs.push(read(r,gi.prepass.renderTarget,k,'normal',run))
+            jobs.push(read(r,gi.passes[0].node.renderTarget,k,'light',run))
+          }
+          await shot.shoot(f,{kind:'lit',type:'image/png',use:'export'})
+          await shot.confirm()
+          await Promise.all(jobs)
+        }
+        return changes
+      }finally{ h.finalGatherCapture=null; shot.close() }
+    },shooterScene('hard-surface-closeup',realtimeGI))
+    await writeFile(join(out,'changes.json'),JSON.stringify(data))
+    console.log('differences',data.length,JSON.stringify(data.slice(0,3)))
+  }finally{await gpu.close()}
+})
+
+// Diagnostic only. Compare offscreen attachments before encoding so an
+// occasional one-code-value difference can be traced upstream without
+// changing the acceptance threshold or hiding it behind image caching.
+if (process.env.SCENE_E2E_Q5_REPLAY) await check('q5-replay: first divergent render targets', async () => {
+  const out = process.env.SCENE_E2E_Q5_OUT || mkdtempSync(join(tmpdir(), 'q5-replay-'))
+  await mkdir(out,{recursive:true})
+  const gpu = await chromium.launch({ headless:true, args:metal })
+  try {
+    const {page,errors} = await shooterPage(gpu)
+    const side = Number(process.env.SCENE_E2E_Q5_REPLAY_SIDE ?? 1024)
+    assert.ok(side === 1024 || side === 2048)
+    const data = await page.evaluate(async ({scene,side}) => {
+      const {openShooter} = await import('/src/creative-scene/host/render.ts')
+      const {cameraFraming} = await import('/src/creative-scene/host/framing.ts')
+      const {AccumulateNode} = await import('/src/creative-scene/render/sceneRenderer.ts')
+      const h = window.__sceneGPU
+      const shot = await openShooter(scene,{},'lit')
+      const f = cameraFraming(scene,scene.objects.find(o=>o.camera).id,side)
+      const hash = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('')
+      const results = []
+      const update = AccumulateNode.prototype.updateBefore
+      let acc
+      AccumulateNode.prototype.updateBefore = function(frame) {
+        const result = update.call(this,frame)
+        acc = this.targets[0]
+        return result
+      }
+      h.probeDigest = true
+      try {
+        for (let run=0;run<(side===2048?2:3);run++) {
+          const frames = []
+          h.finalGatherCapture = (renderer,gi,k) => {
+            if (k !== frames.length) throw new Error('Unexpected replay sample index')
+            const read = (rt,i=0) => renderer.readRenderTargetPixelsAsync(rt,0,0,f.width,f.height,i).then(hash)
+            const channels = {
+              raw:read(gi.gather.renderTarget), filtered:read(gi.gatherFilter.renderTarget),
+              normal:read(gi.prepass.renderTarget), velocity:read(gi.prepass.renderTarget,1),
+              lit:read(gi.passes[0].node.renderTarget), accumulation: read(acc),
+            }
+            frames.push(Promise.all(Object.values(channels)).then(values => Object.fromEntries(Object.keys(channels).map((key,j)=>[key,values[j]]))))
+          }
+          const blob = await shot.shoot(f,{kind:'lit',type:'image/png',use:'export'})
+          await shot.confirm()
+          const image = await hash(await blob.arrayBuffer())
+          const at = await Promise.all(frames)
+          if (at.length!==64) throw new Error('Missing samples')
+          const differences = []
+          if(run) for (let k=0;k<64;k++) {
+            const keys=Object.keys(at[k]).filter(key=>at[k][key]!==results[0].frames[k][key])
+            if (keys.length) differences.push({k,keys})
+          }
+          results.push({image,probes:h.lastWarm.digests,frames:at,differences})
+        }
+        return results
+      } finally {
+        h.finalGatherCapture=null
+        h.probeDigest=false
+        AccumulateNode.prototype.updateBefore=update
+        shot.close()
+      }
+    },{ scene: shooterScene('hard-surface-closeup',realtimeGI),side })
+    await writeFile(join(out,'q5-replay.json'), JSON.stringify(data,null,2))
+    console.log(data.map(row=>[row.image,row.differences.slice(0,4)]))
+    assert.deepEqual(errors,[])
+    assert.ok(data.every(row=>row.image===data[0].image))
+  } finally { await gpu.close() }
+})
+
+// Extra checks for material and environment changes that a single opaque
+// irradiance score cannot cover. Keep the source images for visual review.
+if (process.env.SCENE_E2E_Q5_SURFACES) await check('q5-surfaces: tilted normals, mirror pan and HDR environment replacement', async () => {
+  const out = process.env.SCENE_E2E_Q5_OUT || mkdtempSync(join(tmpdir(), 'q5-surfaces-'))
+  await mkdir(out, { recursive: true })
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  try {
+    const { page, errors } = await shooterPage(gpu)
+    const server = new SceneServer()
+    stock(server)
+    await route(page, server)
+    await routeFiles(page, server)
+    const tilted = shooterScene('grounded-objects', realtimeGI)
+    const floor = tilted.objects.find(o => o.name === 'matte_floor')
+    floor.material_slots.main = principledSlot({ color:'#d0d0d0', roughness:0.8 }, {
+      maps:{ normal:map('ccr_ridges') }, mapping:{ kind:'triplanar', size_m:1, rotation_deg:0, normal_strength:2 },
+    })
+    const lamp = tilted.objects.find(o => o.name === 'area_key')
+    lamp.transform.position = [2.6,1.2,1.35]
+    const tilt = await page.evaluate(measureGather, { scene:evaluateAt(tilted,0), regions:{ ground:[0.25,0.78,0.7,0.9] }, name:'tilted' })
+    delete tilt.reference
+    for (const [n, trial] of Object.entries(tilt.trials)) {
+      await writeFile(join(out, 'tilted-'+n+'.png'),Buffer.from(trial.right,'base64'))
+      delete trial.left
+      delete trial.right
+    }
+    console.log('tilted ground',tilt.trials[64].perFrame.roi.ground)
+    const data = await page.evaluate(async (scene) => {
+      const { SceneRenderer } = await import('/src/creative-scene/render/sceneRenderer.ts')
+      const { DataTexture, FloatType, RGBAFormat, EquirectangularReflectionMapping } = window.__THREE
+      const { openShooter } = await import('/src/creative-scene/host/render.ts')
+      const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+      const camera = scene.objects.find(o => o.kind === 'camera')
+      const shot = await openShooter(scene, {}, 'lit')
+      const warm = SceneRenderer.prototype.warm
+      const images = []
+      const sample = async (key) => {
+        const blob = await shot.shoot(cameraFraming(scene,camera.id,768), {kind:'lit',type:'image/png',use:'view'})
+        await shot.confirm()
+        if (shot.shadowFallback || shot.finalGatherFallback || !shot.world) throw new Error('Unexpected surface test fallback')
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        const encoded = []
+        for (let i=0;i<bytes.length;i+=8192) encoded.push(String.fromCharCode(...bytes.subarray(i,i+8192)))
+        images.push([key,btoa(encoded.join(''))])
+      }
+      // The scene schema has no selectable HDRI assets. Supply an actual
+      // floating-point equirectangular map at the renderer boundary only.
+      const rgb = new Float32Array(128*64*4)
+      for (let i=0; i<128*64; i++) {
+        const hotspot = Math.abs(i%128-80)<8 && Math.abs(Math.floor(i/128)-28)<8
+        rgb.set(hotspot ? [12,5,1,1] : [0.1,0.3,0.8,1], i*4)
+      }
+      const hdr = new DataTexture(rgb,128,64,RGBAFormat,FloatType)
+      hdr.mapping = EquirectangularReflectionMapping
+      hdr.needsUpdate = true
+      try {
+        const x = camera.transform.position[0]
+        for (const dx of [0,-0.1,-0.05,0.05,0.1,0]) {
+          camera.transform.position[0] = x+dx
+          await shot.setScene(structuredClone(scene))
+          await sample('mirror-'+images.length)
+        }
+        const solid = structuredClone(scene)
+        solid.environment.sky = {kind:'color',color:'#3a3a3a'}
+        await shot.setScene(solid)
+        await sample('solid')
+        SceneRenderer.prototype.warm = function (...args) {
+          this.scene.environment = hdr
+          return warm.apply(this,args)
+        }
+        await shot.setScene(structuredClone(solid))
+        await sample('hdr')
+        SceneRenderer.prototype.warm = warm
+        await shot.setScene(scene)
+        await sample('back')
+        return images
+      } finally {
+        SceneRenderer.prototype.warm = warm
+        shot.close()
+        hdr.dispose()
+      }
+    }, shooterScene('mirror-board',realtimeGI))
+    const hashes = {}
+    for (const [name, encoded] of data) {
+      const png = Buffer.from(encoded,'base64')
+      await writeFile(join(out,name+'.png'),png)
+      hashes[name] = q5Digest(png)
+    }
+    await writeFile(join(out,'q5-surfaces.json'), JSON.stringify({tilt, hashes,errors},null,2))
+    assert.deepEqual(errors,[])
+    assert.ok(tilt.trials[64].perFrame.roi.ground.error <= 0.10)
+    assert.equal(hashes['mirror-0'],hashes['mirror-5'])
+    assert.notEqual(hashes.hdr,hashes.solid)
+    assert.equal(hashes.back,hashes['mirror-0'])
+  } finally { await gpu.close() }
+})
+
+// Frozen before any probe strategy change. The path reference has no
+// terminal probe samples, and includes nulls for the original surface mask.
+const q5PhysicalControls = {
+  'dark-room': ['279c48042b729d9103726f501d0ffd8d8374c82542bc1f607b72a882676713ed', '171702e94b49572aaebdb16c69543d1981e7aac1430def461485ae935f6d00c9'],
+  'thin-wall': ['6c95b409688288eddd988751f98db4ffd72c92e0a54b336d6a14761b2a3db49e', 'e69f4deb0ca9aa12f1a29c98e50575036402bdad3b9e322e49d0769cd24ff14d'],
+}
+
+if (process.env.SCENE_E2E_Q5_QUALITY) await check('q5-quality: same rays, 16-bounce reference, 16/64 frames', async () => {
+  const out = process.env.SCENE_E2E_Q5_OUT || mkdtempSync(join(tmpdir(), 'q5-'))
+  await mkdir(out, { recursive: true })
+  const frozen = await q5Baselines(out)
+  const gpu = await chromium.launch({ headless: true, args: metal })
+  const report = { machine: machineInfo(), probeGuard: !q5ProbeBaseline, hashes: frozen.hashes, scenes: {}, failures: [] }
+  try {
+    const { page, errors } = await shooterPage(gpu)
+    const prototype = process.env.SCENE_E2E_Q5_Q3_FIXTURE === '1'
+    const disableSecondary = process.env.SCENE_E2E_Q5_DIRECT_ONLY === '1'
+    report.mode = prototype ? 'q3-fixture' : disableSecondary ? 'secondary-off' : q5ProbeBaseline ? 'pre-guard-baseline' : 'production'
+    report.diagnosticOnly = prototype || disableSecondary || q5ProbeBaseline
+    const names = (process.env.SCENE_E2E_Q5_SCENES || 'thin-wall,dark-room,grounded-objects,cornell,color-bleed-detail,backlit-room,mirror-board').split(',')
+    for (const name of names) {
+      const { scene, regions } = q2SceneAndRegions(name)
+      if (name === 'dark-room') {
+        const wall = scene.objects.find((o) => o.name === 'leftbelow')
+        scene.objects = scene.objects.filter((o) => !['leftabove','leftnear','leftfar','windowseal'].includes(o.name))
+        wall.transform.position = [-2.01, 0, 0]
+        wall.material_slots.main.params.color = '#c8c8c4'
+        wall.primitive.params = { width: 0.02, height: 3, depth: 4.04 }
+      }
+      // Diagnostic only. Q3 fed raw JSON to evaluateAt, so its incomplete sky fails isPhysical().
+      // Never use this control to certify production lighting.
+      if (prototype && (name === 'thin-wall' || name === 'dark-room')) {
+        const raw = JSON.parse(readFileSync(new URL('fixtures/scene-reference/thin-wall.json', import.meta.url), 'utf8'))
+        scene.environment.sky = raw.environment.sky
+      }
+      if (process.env.SCENE_E2E_Q5_TERMS && q5PhysicalControls[name]) await page.evaluate(probeBreakdown, { width:384, height:256 })
+      const refDir = new URL('../../.lti/features/2026-12-03-scene-render-quality/features/2026-12-09-scene-pixel-final-gather/discovery/research/reference/',import.meta.url)
+      const readRef = id => JSON.parse(gunzipSync(readFileSync(new URL(id+'.json.gz',refDir))).toString())
+      const high = !prototype && name==='thin-wall' ? readRef('thin-wall-2048') : null
+      if (high) assert.equal(q5Digest(JSON.stringify(high)), '96bf06c6065faa8eb7f6a6a553d08fe6a66a95365c0272576b4c79a58633eda2')
+      let fixed
+      if (!prototype && q5PhysicalControls[name]) {
+        const reference = readRef(name+'-256')
+        assert.equal(q5Digest(JSON.stringify(reference)),q5PhysicalControls[name][1])
+        fixed = { raw: {reference}, width:384, height:256, pathsPerPixel:256, bounces:16, terminal:'zero',
+          white: 2*reference.reduce((x,v)=>x+(v??0),0)/reference.filter(v=>v!=null).length }
+      }
+      const m = await page.evaluate(measureGather, { scene: evaluateAt(scene, 0), regions, name, disableSecondary, prototype, fixed, high, q5Control: true, checkPrecision: !!process.env.SCENE_E2E_Q5_PRECISION })
+      m.referenceSource = fixed ? 'frozen' : 'live'
+      if (high) m.highHash = q5Digest(JSON.stringify(high))
+      if (m.precision) {
+        const regenerated = JSON.stringify(m.precision.pooled)
+        await writeFile(join(out,'thin-wall-2048-recheck.json'),regenerated)
+        m.precision.digest = q5Digest(regenerated)
+        delete m.precision.pooled
+      }
+      m.fixture = q5Digest(JSON.stringify({scene:evaluateAt(scene,0),regions}))
+      m.camera = scene.objects.find(o=>o.kind === 'camera')
+      m.render = scene.render
+      m.sky = scene.environment.sky
+      m.regions = regions
+      m.refHash = q5Digest(JSON.stringify(m.reference))
+      if (!prototype && q5PhysicalControls[name]) {
+        const [fixture, reference] = q5PhysicalControls[name]
+        assert.equal(m.fixture, fixture, name + ' scene, camera, exposure or ROI changed')
+        assert.equal(m.refHash, reference, name + ' reference or surface mask changed')
+      }
+      delete m.reference
+      if (m.terms) {
+        for (const [channel,data] of Object.entries(m.terms.maps)) await writeFile(join(out,name+'-'+channel+'.png'),Buffer.from(data,'base64'))
+        delete m.terms.maps
+      }
+      console.log('peak',name,m.trials[64].perFrame.peak,m.trials[64].perFrame.peakAt)
+      report.scenes[name] = m
+      for (const [n, v] of Object.entries(m.trials)) {
+        const pair = await q4SideBySideLabeled(page, Buffer.from(v.left, 'base64'), Buffer.from(v.right, 'base64'), 'Filter after average', 'Per-frame filter')
+        await writeFile(join(out, (prototype ? 'q3-' : disableSecondary ? 'direct-' : '') + name + '-order-' + n + '.png'), pair)
+        delete v.left
+        delete v.right
+        const a = v.perFrame
+        console.log('Q5', name, n, 'mean', a.mean, 'meanDiff', a.meanDiff, 'RGB vs after', v.rgbDifference,
+          Object.entries(a.roi).map(([key,r]) => key + '=' + (r.error == null ? '-' : (100*r.error).toFixed(2) + '%')).join(' '))
+      }
+      const actual = m.trials[64].perFrame
+      const requireMetric = (ok, label) => { if (!ok) report.failures.push(name + ' ' + label) }
+      if (name === 'dark-room') {
+        for (const failure of q5DarkFailures(m, frozen.quality.scenes[name].baseline)) requireMetric(false, failure)
+      } else {
+        const limit = { 'thin-wall': 0.08, 'grounded-objects': 0.10, 'color-bleed-detail': 0.12, cornell: 0.12 }[name]
+        if (limit) {
+          requireMetric(m.negative.meanDiff > limit, 'zero negative control')
+          requireMetric(actual.meanDiff <= limit, 'meanDiff ' + actual.meanDiff)
+        }
+        for (const [region, roi] of Object.entries(actual.roi)) {
+          const bound = region === 'mirror_bounce' || name === 'grounded-objects' ? 0.06 : name === 'backlit-room' ? 0.05 : 0.10
+          if (name !== 'mirror-board' || region === 'mirror') requireMetric(Math.abs(roi.error) <= (name === 'mirror-board' ? 0.06 : bound), region + ' ' + roi.error)
+        }
+      }
+      await writeFile(join(out, prototype ? 'q3-fixture-control.json' : disableSecondary ? 'q5-direct-control.json' : 'q5-quality.json'), JSON.stringify(report, null, 2))
+    }
+    assert.deepEqual(errors, [])
+    assert.deepEqual(report.failures, [])
+  } finally {
+    await gpu.close()
+  }
+})
+
 // 3. SCENE_E2E_Q4_COMPAT=1: AC-Q4-4 cold-start opaque + W5 volume (cast_shadow off/on, colored + god-ray),
 //    transparent background PNG (glass + DOF + empty sky), hidden-tab double-export determinism,
 //    forced WebGL2, real J6 traced_shadow_mask isolation + RenderPanel notice, shared TraceBase fail, and 64f/16f noise.
-if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 W5 volumes, transparent BG, hidden-tab, WebGL2, J6 isolation & noise', async () => {
-  const outDir = process.env.SCENE_E2E_Q4_OUT || null
+const q5Compat = !!process.env.SCENE_E2E_Q5_COMPAT
+if (q5Compat || process.env.SCENE_E2E_Q4_COMPAT) await check((q5Compat ? 'q5-compat' : 'q4-volumes-compat-j6') + ': AC-Q4-4 W5 volumes, transparent BG, hidden-tab, WebGL2, J6 isolation & noise', async () => {
+  const outDir = (q5Compat ? process.env.SCENE_E2E_Q5_OUT : process.env.SCENE_E2E_Q4_OUT) || null
   if (outDir) await mkdir(outDir, { recursive: true })
   const gpu = await chromium.launch({ headless: true, args: metal })
   const report = { machine: machineInfo(), chromium: gpu.version() }
   try {
     const { page, errors } = await shooterPage(gpu)
 
-    const compatParts = new Set((process.env.SCENE_E2E_Q4_COMPAT_PARTS ?? 'w5,transparent,webgl2,noise,j6,hidden').split(',').map((s) => s.trim()).filter(Boolean))
+    const compatParts = new Set(((q5Compat ? process.env.SCENE_E2E_Q5_COMPAT_PARTS : process.env.SCENE_E2E_Q4_COMPAT_PARTS) ?? 'w5,transparent,webgl2,noise,j6,hidden').split(',').map((s) => s.trim()).filter(Boolean))
     let beamOn = 0, barOn = 0, floorOffL = 0, floorOnL = 0
     let j6Shooter = { shadowFallback: false, worldStillReady: false }
     const noiseRes = {}
@@ -20809,13 +22065,34 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
         { id: 'sobj_cam', kind: 'camera', name: 'shot', parent_id: null, order: 6, transform: { position: [0, 1.45, 6.2], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, visible: true, locked: false, camera: { focal_mm: 40, sensor_mm: [36, 24], aspect: '3:2', near: 0.1, far: 200, label: '', depth_of_field: true, f_stop: 1.8, focus: 5.5, focus_object_id: '', exposure_mode: 'manual', iso: 100, shutter_s: 1 / 125, exposure_compensation: 0 } },
       ],
     }
-    const transRes = await page.evaluate(async (sc) => {
+    if (q5Compat) {
+      const plate = structuredClone(transScene.objects[1])
+      plate.id = gid('q5blend')
+      plate.transform = { ...plate.transform, position: [-0.65, 1.55, 0.82], scale: [1.55, 1.15, 0.035] }
+      plate.material_slots.main = { preset: 'principled@1', params: { color: '#ffaf86', roughness: 0.55, opacity: 0.5 }, alpha_mode: 'blend' }
+      const edge = structuredClone(plate)
+      edge.id = gid('q5edge')
+      edge.transform = { ...edge.transform, position: [0.2, 1.5, 0.8], scale: [0.025, 1.3, 0.04] }
+      edge.material_slots.main = { preset: 'principled@1', params: { emissive: '#fff3d1', emissive_intensity: 8 } }
+      transScene.objects.push(plate, edge)
+    }
+    if (q5Compat && outDir) {
+      const m = await page.evaluate(measureGather, { scene: transScene, name: 'transparent', regions: { center: [0.3, 0.4, 0.7, 0.8] } })
+      for (const [n, trial] of Object.entries(m.trials)) {
+        const pair = await q4SideBySideLabeled(page, Buffer.from(trial.left,'base64'), Buffer.from(trial.right,'base64'), 'Filter after average', 'Per-frame filter')
+        await writeFile(join(outDir, 'transparent-order-' + n + '.png'), pair)
+        delete trial.left
+        delete trial.right
+      }
+      report.transparentOrder = m
+    }
+    const transRes = await page.evaluate(async ([sc, audit]) => {
       const { openShooter } = await import('/src/creative-scene/host/render.ts')
       const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
       const shooter = await openShooter(sc, {}, 'lit')
       try {
         const cam = sc.objects.find((o) => o.kind === 'camera')
-        const blob = await shooter.shoot(cameraFraming(sc, cam.id, 1024), { kind: 'lit', type: 'image/png', use: 'export', transparent: true })
+        const blob = await shooter.shoot(cameraFraming(sc, cam.id, 1024), { kind: 'lit', type: 'image/png', use: 'export', transparent: true, depthOfField: audit })
         const bm = await createImageBitmap(blob)
         const c = new OffscreenCanvas(bm.width, bm.height)
         const g = c.getContext('2d')
@@ -20838,11 +22115,30 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
           if (a === 0 && (r > 0 || gr > 0 || b > 0)) badPremul++
           if (a >= 250) opaquePixels++
         }
-        return { width: c.width, height: c.height, skyMaxA, skyMaxRGB, badPremul, nonFinite, opaquePixels, shadowFallback: shooter.shadowFallback }
+        let edges = null
+        if (audit) {
+          const bg = document.createElement('canvas')
+          bg.width = c.width * 2
+          bg.height = c.height
+          const ctx = bg.getContext('2d')
+          ctx.fillStyle = '#000'
+          ctx.fillRect(0,0,c.width,c.height)
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(c.width,0,c.width,c.height)
+          ctx.drawImage(c,0,0)
+          ctx.drawImage(c,c.width,0)
+          edges = bg.toDataURL().split(',')[1]
+        }
+        return { width: c.width, height: c.height, skyMaxA, skyMaxRGB, badPremul, nonFinite, opaquePixels, edges, gatherFallback: shooter.finalGatherFallback, shadowFallback: shooter.shadowFallback }
       } finally {
         shooter.close()
       }
-    }, transScene)
+    }, [transScene, q5Compat])
+    if (q5Compat) {
+      if (outDir) await writeFile(join(outDir, 'q5-transparent-black-white.png'), Buffer.from(transRes.edges, 'base64'))
+      delete transRes.edges
+      assert.ok(!transRes.gatherFallback && !transRes.shadowFallback)
+    }
     assert.equal(transRes.skyMaxA, 0, `transparent empty sky alpha === 0 (got ${transRes.skyMaxA})`)
     assert.equal(transRes.skyMaxRGB, 0, `transparent empty sky RGB === 0 (got ${transRes.skyMaxRGB})`)
     assert.equal(transRes.nonFinite, 0, `transparent nonFinite === 0 (got ${transRes.nonFinite})`)
@@ -20867,14 +22163,14 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
     // (d) 64-frame export & 16-frame render_view flat-matte residual noise (<= 5% / <= 8%)
     for (const [sName, box] of [['cornell', [0.35, 0.78, 0.65, 0.92]], ['grounded-objects', [0.06, 0.72, 0.24, 0.90]]]) {
       const sc = shooterScene(sName, realtimeGI)
-      const n64 = await page.evaluate(async ([s, b]) => {
+      const n64 = await page.evaluate(async ([s, b, audit]) => {
         const { openShooter } = await import('/src/creative-scene/host/render.ts')
         const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
         const measure = async (use) => {
           const shooter = await openShooter(s, {}, 'lit')
           try {
             const cam = s.objects.find((o) => o.kind === 'camera')
-            const blob = await shooter.shoot(cameraFraming(s, cam.id, use === 'export' ? 1024 : 768), { kind: 'lit', type: 'image/png', use })
+            const blob = await shooter.shoot(cameraFraming(s, cam.id, audit ? (use === 'export' ? 2048 : 1024) : (use === 'export' ? 1024 : 768)), { kind: 'lit', type: 'image/png', use })
             const bm = await createImageBitmap(blob)
             const c = new OffscreenCanvas(bm.width, bm.height)
             const g = c.getContext('2d')
@@ -20906,13 +22202,14 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
               }
             const mad = diffSum / (w * h)
             const mean = meanSum / (w * h)
-            return { mad: Number(mad.toFixed(3)), mean: Number(mean.toFixed(2)), pct: Number(((mad / Math.max(mean, 1)) * 100).toFixed(3)) }
+            if (audit && (!shooter.world || shooter.finalGatherFallback || shooter.shadowFallback)) throw new Error('noise test requires full tracing')
+            return { width: c.width, height: c.height, mad: Number(mad.toFixed(3)), mean: Number(mean.toFixed(2)), pct: Number(((mad / Math.max(mean, 1)) * 100).toFixed(3)) }
           } finally {
             shooter.close()
           }
         }
         return { export64f: await measure('export'), view16f: await measure('view') }
-      }, [sc, box])
+      }, [sc, box, q5Compat])
       assert.ok(n64.export64f.pct <= 5, `${sName} 64f matte noise <= 5% (got ${n64.export64f.pct}%)`)
       assert.ok(n64.view16f.pct <= 8, `${sName} 16f matte noise <= 8% (got ${n64.view16f.pct}%)`)
       noiseRes[sName] = n64
@@ -20964,6 +22261,51 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
     assert.deepEqual(unexpectedJ6, [], `J6 unexpected errors outside injected validation: ${unexpectedJ6.join('\n')}`)
     report.j6ShooterIsolation = { ...j6Shooter, injectedValidationErrors: j6Errors.length }
 
+    if (q5Compat) {
+      report.gatherFaults = {}
+      for (const failure of ['gather', 'filter', 'both']) {
+        const start = errors.length
+        const r = await page.evaluate(async ([scene, kind]) => {
+          const { openShooter } = await import('/src/creative-scene/host/render.ts')
+          const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
+          const h = window.__sceneGPU
+          const shooter = await openShooter(scene, {}, 'lit')
+          try {
+            h.breakFinalGatherPipeline = kind === 'filter' ? 'filter' : 'gather'
+            h.breakShadowMaskPipeline = kind === 'both'
+            const cam = scene.objects.find((o) => o.kind === 'camera')
+            const framing = cameraFraming(scene, cam.id, 512)
+            const shoot = async () => {
+              h.fgPassOrderLog = []
+              const blob = await shooter.shoot(framing, { kind: 'lit', type: 'image/png', use: 'view' })
+              await shooter.confirm()
+              const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].join('-')
+              return { hash, bytes: blob.size, log: h.fgPassOrderLog.map((x) => x.label) }
+            }
+            const first = await shoot()
+            h.breakShadowMaskPipeline = h.breakFinalGatherPipeline = false
+            const second = await shoot()
+            return { first, second, world: shooter.world, shadow: shooter.shadowFallback, gather: shooter.finalGatherFallback }
+          } finally {
+            h.fgPassOrderLog = null
+            h.breakShadowMaskPipeline = h.breakFinalGatherPipeline = false
+            shooter.close()
+          }
+        }, [shooterScene('cornell', realtimeGI), failure])
+        report.gatherFaults[failure] = { ...r, validation: errors.slice(start).map((s) => s.slice(0, 180)) }
+        if (outDir) await writeFile(join(outDir, 'q5-compat.json'), JSON.stringify(report, null, 2))
+        assert.ok(r.gather && r.world && r.shadow === (failure === 'both'), failure + ' must isolate the failing passes')
+        assert.equal(r.first.hash, r.second.hash, failure + ' discarded partial frames')
+        for (const shot of [r.first, r.second]) {
+          assert.equal(shot.log.filter((s) => s === 'ssgi').length, 18)
+          assert.equal(shot.log.filter((s) => s === 'probeLight').length, 18)
+        }
+        assert.equal(r.second.log.includes('shadowMask'), failure !== 'both')
+        assert.equal(r.second.log.includes('finalGather'), false)
+        assert.deepEqual(errors.slice(start).filter((s) => !/INVALID_Q5_TEST|INVALID_WGSL_TOKEN|traced_(?:shadow_mask|final_gather)|Invalid (?:CommandBuffer|RenderPipeline)/.test(s)), [])
+      }
+    }
+
     // Also verify shared TraceBase error (`trace_original`) still triggers TraceBase.fail() while `traced_shadow_mask` does not.
     const sharedFailCheck = await page.evaluate(async (sc) => {
       const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
@@ -20988,10 +22330,13 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
         g.renderer.onError({ message: 'ShaderModule "fragment_traced_shadow_mask" validation failed' })
         const shadowLatched = g.shadowMaskFailed()
         const afterShadowErr = tb.state.state
+        g.renderer.onError({ message: '[RenderPipeline "renderPipeline_traced_final_gather_filter_557"] binding trace_original_nodes incompatible' })
+        const gatherLatched = g.finalGatherFailed()
+        const afterGatherErr = tb.state.state
         // Simulate shared TraceBase error (`trace_original`) -> TraceBase MUST fail!
         g.renderer.onError({ message: 'Storage buffer "trace_original" binding failed' })
         const afterSharedErr = tb.state.state
-        return { shadowLatched, afterShadowErr, afterSharedErr }
+        return { shadowLatched, afterShadowErr, gatherLatched, afterGatherErr, afterSharedErr }
       } finally {
         r.unmount()
         g?.dispose()
@@ -20999,6 +22344,8 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
     }, shooterScene('cornell', realtimeGI))
     assert.equal(sharedFailCheck.shadowLatched, true, 'traced_shadow_mask error latches gpu.shadowMaskFailed()')
     assert.equal(sharedFailCheck.afterShadowErr, 'ready', 'traced_shadow_mask error keeps TraceBase ready')
+    assert.equal(sharedFailCheck.gatherLatched, true, 'numbered filter error latches gpu.finalGatherFailed()')
+    assert.equal(sharedFailCheck.afterGatherErr, 'ready', 'numbered pipeline error keeps shared trace buffers available')
     assert.equal(sharedFailCheck.afterSharedErr, 'failed', 'shared trace_original error triggers TraceBase.fail()')
     report.sharedTraceFailIsolation = sharedFailCheck
 
@@ -21006,7 +22353,7 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
     const uiCtx = await gpu.newContext({ viewport: { width: 1280, height: 820 }, deviceScaleFactor: 1 })
     const uiServer = new SceneServer()
     referenceScene(uiServer, 'cornell', (s) => { realtimeGI(s); s.render.resolution = '1k' })
-    const uiOpened = await open(uiServer, { context: uiCtx, query: '?export=1&gpu=breakShadowMaskPipeline' })
+    const uiOpened = await open(uiServer, { context: uiCtx, query: q5Compat ? '?export=1&gpu=breakFinalGatherPipeline:filter' : '?export=1&gpu=breakShadowMaskPipeline' })
     try {
       await shading(uiOpened.page, '最终渲染')
       await waitFor(async () => (await uiOpened.page.evaluate(() => window.__sceneGPU.compiling)) === 0, 'J6 UI viewport compiled', 60_000)
@@ -21021,7 +22368,7 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
       await uiOpened.page.getByRole('tab', { name: '渲染' }).click()
       const noticeText = await uiOpened.page.locator('.cc-scene-render').innerText()
       assert.ok(
-        noticeText.includes('本次出图已改用常规阴影，屏幕外反射与间接光照仍可用'),
+        noticeText.includes(q5Compat ? '本次出图已改用探针近似间接光照，屏幕外反射与光追阴影仍可用' : '本次出图已改用常规阴影，屏幕外反射与间接光照仍可用'),
         `RenderPanel must show SHADOW_FALLBACK_NOTICE after J6 export fallback, got:\n${noticeText}`,
       )
       assert.doesNotMatch(noticeText, /WGSL|validation|INVALID_WGSL|traced_shadow_mask|pipeline/i, 'RenderPanel notice must not leak technical jargon')
@@ -21031,6 +22378,10 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
     }
     }
 
+    const saveCompat = async () => {
+      if (outDir) await writeFile(join(outDir, q5Compat ? 'q5-compat.json' : 'q4-volumes-compat-j6.json'), JSON.stringify(report, null, 2) + '\n')
+    }
+    await saveCompat()
     if (compatParts.has('hidden')) {
     // (g) Hidden-tab consecutive double export determinism on hard-surface-closeup & grounded-objects (CDP)
     const chromePath = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -21081,6 +22432,9 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
         const first = await evalCDP(`window.__export(${JSON.stringify(doc)}, ${JSON.stringify(plan)}, ${JSON.stringify(`q4_${sName}_1`)})`, 300_000)
         const second = await evalCDP(`window.__export(${JSON.stringify(doc)}, ${JSON.stringify(plan)}, ${JSON.stringify(`q4_${sName}_2`)})`, 300_000)
         const diffs12 = await evalCDP(`window.__differ(${JSON.stringify(`q4_${sName}_1`)}, ${JSON.stringify(`q4_${sName}_2`)})`)
+        hiddenResults[sName] = { cameras: camIds.length, first, second, diffs12, allHashEqual: first.every((f, i) => f.hash === second[i].hash), maxChDiff: Math.max(...diffs12.map((d) => d.max)) }
+        report.hiddenTabDeterminism = hiddenResults
+        await saveCompat()
         const vis = await evalCDP('document.visibilityState')
         assert.equal(vis, 'hidden', `${sName}: tab stayed hidden`)
         assert.equal(first.length, camIds.length, `${sName}: exported all ${camIds.length} cameras`)
@@ -21088,7 +22442,7 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
           assert.equal(diffs12[i].max, 0, `Q4 hidden-tab ${sName} cam[${i}]: maxChDiff must be 0 (got ${diffs12[i].max})`)
           assert.equal(first[i].hash, second[i].hash, `Q4 hidden-tab ${sName} cam[${i}]: SHA-256 hash equal`)
         }
-        hiddenResults[sName] = { visibility: vis, cameras: camIds.length, allHashEqual: first.every((f, i) => f.hash === second[i].hash), maxChDiff: Math.max(...diffs12.map((d) => d.max)) }
+        hiddenResults[sName].visibility = vis
       }
       report.hiddenTabDeterminism = hiddenResults
       ws.close()
@@ -21099,8 +22453,8 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
     }
     }
 
-    console.log(`  q4-volumes-compat-j6 PASS: W5 beam/bar=${beamOn.toFixed(1)}/${barOn.toFixed(1)} floor=${floorOffL.toFixed(1)}->${floorOnL.toFixed(1)}, J6 fallback=${j6Shooter.shadowFallback}/worldReady=${j6Shooter.worldStillReady}, hiddenTab=${JSON.stringify(report.hiddenTabDeterminism ?? null)}, noise64=${noiseRes.cornell?.export64f?.pct ?? '-'}%/${noiseRes['grounded-objects']?.export64f?.pct ?? '-'}%`)
-    if (outDir) await writeFile(`${outDir}/q4-volumes-compat-j6.json`, `${JSON.stringify(report, null, 2)}\n`)
+    console.log(q5Compat ? 'Q5' : 'Q4', 'compat checks', Object.keys(report))
+    await saveCompat()
   } finally {
     await gpu.close()
   }
@@ -21108,15 +22462,30 @@ if (process.env.SCENE_E2E_Q4_COMPAT) await check('q4-volumes-compat-j6: AC-Q4-4 
 
 // 4. SCENE_E2E_Q4_PERF=1: AC-Q4-5 M4 Pro serial Metal WebGPU timings:
 //    2K 64f reference <= 12s, 1K 16f render_view <= 3s, 20M-tri stress <= 35s, 2x warm viewport p50 <= 25ms.
-if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pro 2K 64f, 1K 16f, 20M-tri stress & 2x viewport warm p50', async () => {
-  const outDir = process.env.SCENE_E2E_Q4_OUT || null
+const q5Perf = Boolean(process.env.SCENE_E2E_Q5_PERF)
+function assertGatherStress({ instances, triangles, tier, q5 }) {
+  assert.equal(instances, 2000)
+  assert.equal(triangles, 20115680)
+  assert.equal(tier, 'full')
+  assert.deepEqual([q5.width, q5.height, q5.samples], [2048, 1365, 64])
+  assert.ok(q5.shadow && q5.gather && !q5.shadowFallback && !q5.gatherFallback, 'full tracing required')
+  assert.ok(q5.shootMs <= 35_000, `Q5 20M shoot took ${q5.shootMs} ms (limit 35000)`)
+}
+
+if (q5Perf || process.env.SCENE_E2E_Q4_PERF) await check((q5Perf ? 'q5' : 'q4') + '-perf-benchmark: M4 Pro 2K 64f, 1K 16f, 20M-tri stress & 2x viewport warm p50', async () => {
+  const outDir = q5Perf ? process.env.SCENE_E2E_Q5_OUT || mkdtempSync(join(tmpdir(), 'q5-perf-')) : process.env.SCENE_E2E_Q4_OUT || null
+  const persist = async () => {
+    if (outDir) await writeFile(`${outDir}/${q5Perf ? 'q5' : 'q4'}-perf-benchmark.json`, JSON.stringify(report, null, 2) + '\n')
+  }
+  if (q5Perf) console.log('Q5 performance artifacts', outDir)
   if (outDir) await mkdir(outDir, { recursive: true })
   const gpu = await chromium.launch({ headless: true, args: metal })
   const report = { machine: machineInfo(), chromium: gpu.version() }
   try {
     const { page, errors } = await shooterPage(gpu)
 
-    const perfParts = new Set((process.env.SCENE_E2E_Q4_PERF_PARTS ?? 'viewport,ref,stress').split(',').map((s) => s.trim()).filter(Boolean))
+    const label = q5Perf ? 'q5-perf' : 'q4-perf'
+    const perfParts = new Set(((q5Perf ? process.env.SCENE_E2E_Q5_PERF_PARTS : process.env.SCENE_E2E_Q4_PERF_PARTS) ?? 'viewport,ref,stress').split(',').map((s) => s.trim()).filter(Boolean))
 
     // (a) 2× Retina interactive viewport warm orbit p50 FIRST (before heavy 20M-tri stress allocation):
     //     <= 25 ms at Q3 800x533 CSS @ 2x spec + 1600x1000 @ 2x Q1/Q2 full-window parity.
@@ -21152,13 +22521,13 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
     for (const sName of ['hard-surface-closeup', 'grounded-objects', 'cornell']) {
       const m = await measureVp(sName, 1280, 760)
       vp2x.q3Spec[sName] = m
-      console.log(`  q4-perf 2x viewport (Q3-spec ${m.canvas.clientWidth}x${m.canvas.clientHeight} CSS = ${m.canvas.width}x${m.canvas.height} px) ${sName}: warm p50=${m.warm.p50.toFixed(1)} ms, p95=${m.warm.p95.toFixed(1)} ms, maxTex=${m.maxTex}/16`)
+      console.log(`  ${label} 2x viewport (Q3-spec ${m.canvas.clientWidth}x${m.canvas.clientHeight} CSS = ${m.canvas.width}x${m.canvas.height} px) ${sName}: warm p50=${m.warm.p50.toFixed(1)} ms, p95=${m.warm.p95.toFixed(1)} ms, maxTex=${m.maxTex}/16`)
       assert.ok(m.warm.p50 <= 25, `2x viewport (Q3-spec) ${sName} warm p50 <= 25 ms (got ${m.warm.p50.toFixed(1)} ms)`)
     }
     for (const sName of ['grounded-objects', 'cornell', 'hard-surface-closeup']) {
       const m = await measureVp(sName, 1600, 1000)
       vp2x.fullWindow1600[sName] = m
-      console.log(`  q4-perf 2x viewport (1600x1000 ${m.canvas.clientWidth}x${m.canvas.clientHeight} CSS = ${m.canvas.width}x${m.canvas.height} px) ${sName}: warm p50=${m.warm.p50.toFixed(1)} ms, p95=${m.warm.p95.toFixed(1)} ms, maxTex=${m.maxTex}/16`)
+      console.log(`  ${label} 2x viewport (1600x1000 ${m.canvas.clientWidth}x${m.canvas.clientHeight} CSS = ${m.canvas.width}x${m.canvas.height} px) ${sName}: warm p50=${m.warm.p50.toFixed(1)} ms, p95=${m.warm.p95.toFixed(1)} ms, maxTex=${m.maxTex}/16`)
     }
     assert.ok(vp2x.fullWindow1600['grounded-objects'].warm.p50 <= 35, `2x 1600x1000 grounded-objects warm p50 <= 35 ms`)
     assert.ok(vp2x.fullWindow1600.cornell.warm.p50 <= 25, `2x 1600x1000 cornell warm p50 <= 25 ms`)
@@ -21169,21 +22538,28 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
     // (b) 2K 64f reference exports (<= 12,000 ms) & 1K 16f render_view (<= 3,000 ms)
     const refTimings = {}
     if (perfParts.has('ref')) {
-    for (const sName of ['hard-surface-closeup', 'grounded-objects', 'area-studio']) {
+    for (const sName of (process.env.SCENE_E2E_Q5_REF_NAMES ?? 'hard-surface-closeup,grounded-objects,area-studio').split(',')) {
       const sc = shooterScene(sName, realtimeGI)
-      const t = await page.evaluate(async (scene) => {
+      const t = await page.evaluate(async ([scene, isQ5, quick]) => {
         const { openShooter } = await import('/src/creative-scene/host/render.ts')
         const { cameraFraming } = await import('/src/creative-scene/host/framing.ts')
         const { imageTypeOf } = await import('/src/creative-scene/render/engines.ts')
         const { gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
+        const experiment = gpuTestHooks.probeLeakGuard
         const run = async (side, use, off = false) => {
-          gpuTestHooks.tracedShadowsOff = off
+          gpuTestHooks.probeLeakGuard = experiment && isQ5 && !off
+          gpuTestHooks.finalGatherOff = !isQ5 || off
+          gpuTestHooks.probeAfterWarm = isQ5 && !off ? 'freeze' : 'update'
+          gpuTestHooks.tracedShadowsOff = off && !isQ5
+          let samples = 0
+          gpuTestHooks.finalGatherCapture = (_renderer, _gi, k) => { samples = k + 1 }
           const enc = imageTypeOf('lit', side >= 2048 ? '2k' : '1k')
           const shooter = await openShooter(scene, {}, 'lit')
           try {
             const cam = scene.objects.find((o) => o.kind === 'camera')
             const framing = cameraFraming(scene, cam.id, side)
             const marks = []
+            const warmMarks = []
             const t0 = performance.now()
             const blob = await shooter.shoot(framing, {
               kind: 'lit',
@@ -21196,24 +22572,59 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
             const ms = Math.round(performance.now() - t0)
             const warmMs = Math.round(gpuTestHooks.lastWarm?.ms ?? 0)
             const t1 = performance.now()
-            await shooter.shoot(framing, { kind: 'lit', type: enc.type, quality: enc.quality, use })
+            const firstSamples = samples
+            samples = 0
+            const warmBlob = await shooter.shoot(framing, {
+              kind: 'lit', type: enc.type, quality: enc.quality, use,
+              onFrame: (done, total) => warmMarks.push([done, total, Math.round(performance.now() - t1)]),
+            })
             await shooter.confirm()
             const warmShotMs = Math.round(performance.now() - t1)
-            return { ms, warmMs, warmShotMs, marks: marks.slice(-5), width: framing.width, height: framing.height, bytes: blob.size, type: blob.type, shadowFallback: shooter.shadowFallback }
+            const hash = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))].join(',')
+            const identical = await hash(blob) === await hash(warmBlob)
+            let maxChDiff = 0, changed = 0
+            let firstDifference = null
+            if (!identical) {
+              const pixels = async (b) => {
+                const bm = await createImageBitmap(b)
+                const ctx = new OffscreenCanvas(bm.width, bm.height).getContext('2d')
+                ctx.drawImage(bm, 0, 0)
+                bm.close()
+                return ctx.getImageData(0, 0, framing.width, framing.height).data
+              }
+              const a = await pixels(blob), b = await pixels(warmBlob)
+              for (let i = 0; i < a.length; i++) {
+                if (a[i] === b[i]) continue
+                changed++
+                maxChDiff = Math.max(maxChDiff, Math.abs(a[i]-b[i]))
+                // Keep enough evidence to locate even a one-code mismatch after the browser closes.
+                if (!firstDifference) {
+                  const pixel = Math.floor(i / 4)
+                  firstDifference = { x: pixel % framing.width, y: Math.floor(pixel / framing.width), channel: 'RGBA'[i % 4], cold: a[i], warm: b[i] }
+                }
+              }
+            }
+            return { ms, warmMs, warmShotMs, probeExperiment: gpuTestHooks.probeLeakGuard, firstSamples, samples, identical, maxChDiff, changed, firstDifference, warmMarks, gatherFallback: shooter.finalGatherFallback, marks: marks.slice(-5), width: framing.width, height: framing.height, bytes: blob.size, type: blob.type, shadowFallback: shooter.shadowFallback }
           } finally {
             shooter.close()
             gpuTestHooks.tracedShadowsOff = false
+            gpuTestHooks.finalGatherOff = false
+            gpuTestHooks.finalGatherCapture = null
+            gpuTestHooks.probeAfterWarm = null
+            gpuTestHooks.probeLeakGuard = experiment
           }
         }
         return {
           export2k64f: await run(2048, 'export', false),
-          export2k64fBase: await run(2048, 'export', true),
+          export2k64fBase: quick ? { ms: null } : await run(2048, 'export', true),
           view1k16f: await run(1024, 'view', false),
-          view1k16fBase: await run(1024, 'view', true),
+          view1k16fBase: quick ? { ms: null } : await run(1024, 'view', true),
         }
-      }, sc)
-      console.log(`  q4-perf ${sName}: 2K 64f cold=${t.export2k64f.ms}ms/warm2=${t.export2k64f.warmShotMs}ms (warm=${t.export2k64f.warmMs}, base=${t.export2k64fBase.ms}ms) | 1K 16f cold=${t.view1k16f.ms}ms/warm2=${t.view1k16f.warmShotMs}ms (warm=${t.view1k16f.warmMs}, base=${t.view1k16fBase.ms}ms)`)
+      }, [sc, q5Perf, !!process.env.SCENE_E2E_Q5_REF_ONLY])
+      console.log(`  ${label} ${sName}: 2K 64f cold=${t.export2k64f.ms}ms/warm2=${t.export2k64f.warmShotMs}ms (warm=${t.export2k64f.warmMs}, base=${t.export2k64fBase.ms}ms) | 1K 16f cold=${t.view1k16f.ms}ms/warm2=${t.view1k16f.warmShotMs}ms (warm=${t.view1k16f.warmMs}, base=${t.view1k16fBase.ms}ms)`)
       refTimings[sName] = t
+      report.referenceShots = refTimings
+      await persist()
     }
     report.referenceShots = refTimings
     }
@@ -21222,7 +22633,9 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
     //     through full production SceneRenderer + runExportCaptureLoop + JPEG capture at 2K (Q4 vs baseline).
     if (perfParts.has('stress')) {
     const stressBaseScene = shooterScene('cornell', realtimeGI)
-    const stressRes = await page.evaluate(async (baseSc) => {
+    const stressRes = await page.evaluate(async ([baseSc, testGather]) => {
+      const opened = performance.now()
+      const { HALTON_64 } = await import('/src/creative-scene/render/jitter.ts')
       const THREE = window.__THREE
       const { createRoot } = window.__R3F
       const { createElement } = window.__React
@@ -21230,8 +22643,7 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
       const { createRenderer, gpuTestHooks } = await import('/src/creative-scene/render/gpu.ts')
       const { SceneRenderer, runExportCaptureLoop } = await import('/src/creative-scene/render/sceneRenderer.ts')
       const { traceBase } = await import('/src/creative-scene/render/trace/base.ts')
-      const { PROBE_WARMUP } = await import('/src/creative-scene/render/probes/volume.ts')
-      const { drawnFrames } = await import('/src/creative-scene/render/engines.ts')
+      const { PROBE_WARMUP, drawnFrames } = await import('/src/creative-scene/render/engines.ts')
       const { makeMaterial } = await import('/src/creative-scene/materials/instances.ts')
       const { catalogMaterial } = await import('/src/creative-scene/materials/resolve.ts')
       const { generate: generateStress, counts: stressCounts } = await import('/scripts/fixtures/scene-stress/generate.mjs')
@@ -21305,8 +22717,13 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
         const traceReadyMs = Math.round(performance.now() - tTrace0)
         if (!readyOk) throw new Error(`20M stress TraceBase not ready: ${JSON.stringify(tb.state)}`)
 
-        const runOne = async (off) => {
+        const runOne = async (off, gather = false) => {
+          const saved = { probeLeakGuard: gpuTestHooks.probeLeakGuard, fgPassOrderLog: gpuTestHooks.fgPassOrderLog, tracedShadowsOff: gpuTestHooks.tracedShadowsOff, finalGatherOff: gpuTestHooks.finalGatherOff, probeAfterWarm: gpuTestHooks.probeAfterWarm }
+          gpuTestHooks.probeLeakGuard = saved.probeLeakGuard && gather
+          gpuTestHooks.finalGatherOff = !gather
+          gpuTestHooks.probeAfterWarm = gather ? 'freeze' : 'update'
           gpuTestHooks.tracedShadowsOff = off
+          gpuTestHooks.fgPassOrderLog = []
           g.resetFrames()
           const picture = new SceneRenderer(g, threeScene, camera)
           const frames = drawnFrames('realtime_gi', 'export', false)
@@ -21325,18 +22742,21 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
           }
           try {
             const tShoot0 = performance.now()
+            if (PROBE_WARMUP !== 64) throw new Error('Expected exactly 64 non-raster probe updates')
             await picture.warm(camera, frame, PROBE_WARMUP)
             const warmMs = Math.round(performance.now() - tShoot0)
             const tPrep0 = performance.now()
+            if (!picture.probeStats?.warm) throw new Error('Stress probes not ready')
             await picture.prepare(camera, frame)
             const prepareMs = Math.round(performance.now() - tPrep0)
             let f1Ms = 0
             let drawIdx = 0
             const tLoop0 = performance.now()
-            const { result: blob } = await runExportCaptureLoop({
+            const { result: blob, totalDraws } = await runExportCaptureLoop({
               frames,
               trackExportGI: true,
               drawnExportCount: () => picture.drawnExportCount,
+              allowOverlap: () => picture.canOverlapSamples,
               exportGeneration: () => picture.exportGeneration,
               drawOne: () => {
                 const tf0 = performance.now()
@@ -21350,11 +22770,31 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
               settle: () => g.settle(),
               waitWatchedPipelines: () => g.waitWatchedPipelines(),
               checkFallback: () => picture.checkFallback(),
+              fallbackDomains: () => picture.fallbackDomains,
               isLost: () => g.isLost(),
             })
             const loopMs = Math.round(performance.now() - tLoop0)
-            const shootMs = Math.round(performance.now() - tShoot0)
+            const shootMs = performance.now() - tShoot0
+            const firstImageMs = performance.now() - opened
+            const events = [...gpuTestHooks.fgPassOrderLog]
+            // Separate queue-fenced wall time, including CPU submission. No extra work in shootMs.
+            const replay = async (producer) => {
+              if (!producer) return null
+              const queue = g.renderer.backend.device.queue
+              await queue.onSubmittedWorkDone()
+              // Prime the different call depth of the stand-alone quad before measuring.
+              producer.updateBefore(g.renderer._nodes.nodeFrame)
+              await queue.onSubmittedWorkDone()
+              const triangles = g.renderer.info.render.triangles
+              const start = performance.now()
+              for (let i = 0; i < 8; i++) producer.updateBefore(g.renderer._nodes.nodeFrame)
+              const cpu = performance.now() - start
+              await queue.onSubmittedWorkDone()
+              return { triangles: g.renderer.info.render.triangles - triangles, submitMs: cpu / 8, fencedMs: (performance.now() - start) / 8 }
+            }
+            const replayTimes = gather ? { gather: await replay(picture.built.gi.gather), filter: await replay(picture.built.gi.gatherFilter) } : null
             return {
+              firstImageMs, events, replayTimes, totalDraws, warmup: PROBE_WARMUP, probeGuard: picture.built.look.world?.guardPhysicalSky,
               warmMs,
               prepareMs,
               firstDrawCpuMs: f1Ms,
@@ -21363,21 +22803,30 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
               shootMs,
               frames,
               bytes: blob.size,
+              width: w, height: h, exposure: frame.exposure, preExposure: frame.preExposure,
+              samples: picture.drawnExportCount - picture.built.settleWarmup,
+              shadow: !!picture.built.gi?.shadowMask,
+              gather: !!picture.built.gi?.tracedFinalGather,
+              gatherFallback: picture.finalGatherFallbackActive,
               shadowFallback: picture.shadowFallbackActive,
             }
           } finally {
             for (const s of heldShadows) s.autoUpdate = true
             picture.dispose()
-            gpuTestHooks.tracedShadowsOff = false
+            Object.assign(gpuTestHooks, saved)
           }
         }
+        const q5 = testGather ? await runOne(false, true) : null
+        const firstImageMs = q5?.firstImageMs
         const q4 = await runOne(false)
         const base = await runOne(true)
         return {
           triangles: cInfo.triangles,
           instances: cInfo.instances,
           tier: tb.state.state === 'ready' ? tb.state.tier : tb.state.state,
-          traceReadyMs,
+          traceReadyMs, firstImageMs, q5,
+          camera: { ...stressSpec.camera, fov: 45, near: 0.1, far: 200 }, jitter: HALTON_64,
+          deltaShootMs: q5 && q5.shootMs - q4.shootMs,
           q4,
           base,
           shadowMaskOverheadPerFrameMs: Number((q4.perFrameMs - base.perFrameMs).toFixed(1)),
@@ -21390,24 +22839,40 @@ if (process.env.SCENE_E2E_Q4_PERF) await check('q4-perf-benchmark: AC-Q4-5 M4 Pr
         root.unmount()
         g?.dispose()
       }
-    }, stressBaseScene)
+    }, [stressBaseScene, q5Perf])
     report.stress20M = stressRes
-    console.log(`  q4-perf 20M-tri stress (${stressRes.triangles} tris, ${stressRes.instances} inst, tier=${stressRes.tier}, traceReady=${stressRes.traceReadyMs}ms):`)
+    await persist()
+    for (const run of [stressRes.q5, stressRes.q4, stressRes.base].filter(Boolean)) {
+      assert.equal(run.totalDraws, 66, 'no wasted cold-probe raster frames')
+      assert.equal(run.events.filter((e) => e.label === 'composite').length, 66)
+      assert.equal(run.events[0].frameId, 65)
+    }
+    if (q5Perf) {
+      const { shootMs, totalDraws, samples, gatherFallback, shadowFallback, replayTimes } = stressRes.q5
+      console.log('Q5 full stress', { shootMs, totalDraws, samples, gatherFallback, shadowFallback, replayTimes })
+      assertGatherStress(stressRes)
+    }
+    console.log(`  ${label} 20M-tri stress (${stressRes.triangles} tris, ${stressRes.instances} inst, tier=${stressRes.tier}, traceReady=${stressRes.traceReadyMs}ms):`)
     console.log(`    Q4   : shoot=${stressRes.q4.shootMs}ms (warm=${stressRes.q4.warmMs}, prep=${stressRes.q4.prepareMs}, loop=${stressRes.q4.loopMs}, ${stressRes.q4.perFrameMs}ms/f, fallback=${stressRes.q4.shadowFallback})`)
     console.log(`    Base : shoot=${stressRes.base.shootMs}ms (warm=${stressRes.base.warmMs}, prep=${stressRes.base.prepareMs}, loop=${stressRes.base.loopMs}, ${stressRes.base.perFrameMs}ms/f)`)
     console.log(`    Delta: ShadowMask=${stressRes.shadowMaskOverheadPerFrameMs >= 0 ? '+' : ''}${stressRes.shadowMaskOverheadPerFrameMs}ms/f (Q4 vs Base shoot=${stressRes.q4.shootMs - stressRes.base.shootMs}ms)`)
     assert.equal(stressRes.q4.shadowFallback, false, '20M-tri stress did not fall back off traced shadows')
-    assert.ok(stressRes.q4.shootMs <= stressRes.base.shootMs + 2500, `20M-tri stress Q4 must stay within +2.5s of baseline (Q4=${stressRes.q4.shootMs}ms, base=${stressRes.base.shootMs}ms)`)
+    if (!q5Perf) assert.ok(stressRes.q4.shootMs <= stressRes.base.shootMs + 2500, `20M-tri stress Q4 must stay within +2.5s of baseline (Q4=${stressRes.q4.shootMs}ms, base=${stressRes.base.shootMs}ms)`)
     }
 
-    assert.deepEqual(errors, [], `q4-perf-benchmark errors: ${errors.join('\n')}`)
-    if (outDir) await writeFile(`${outDir}/q4-perf-benchmark.json`, `${JSON.stringify(report, null, 2)}\n`)
+    assert.deepEqual(errors, [], `${label}-benchmark errors: ${errors.join('\n')}`)
+    await persist()
     for (const [sName, t] of Object.entries(refTimings)) {
+      if (q5Perf) {
+        assert.deepEqual([t.export2k64f.firstSamples, t.view1k16f.firstSamples, t.export2k64f.samples, t.view1k16f.samples], [64, 16, 64, 16])
+        assert.deepEqual([t.export2k64f.maxChDiff, t.view1k16f.maxChDiff], [0,0], sName + ' warm image differs')
+        assert.ok(!t.export2k64f.gatherFallback && !t.view1k16f.gatherFallback)
+      }
       assert.equal(t.export2k64f.shadowFallback, false, `${sName} 2K export did not fall back`)
       assert.equal(t.view1k16f.shadowFallback, false, `${sName} 1K render_view did not fall back`)
       assert.ok(t.export2k64f.ms <= 12_000, `${sName} 2K 64f cold shoot() <= 12s (got ${t.export2k64f.ms} ms)`)
       assert.ok(t.view1k16f.warmShotMs <= 3_000, `${sName} 1K 16f render_view warm shoot() <= 3s (got ${t.view1k16f.warmShotMs} ms)`)
-      assert.ok(t.view1k16f.ms <= 4_000, `${sName} 1K 16f render_view cold shoot() <= 4s (got ${t.view1k16f.ms} ms)`)
+      if (!q5Perf) assert.ok(t.view1k16f.ms <= 4_000, `${sName} 1K 16f render_view cold shoot() <= 4s (got ${t.view1k16f.ms} ms)`)
     }
   } finally {
     await gpu.close()

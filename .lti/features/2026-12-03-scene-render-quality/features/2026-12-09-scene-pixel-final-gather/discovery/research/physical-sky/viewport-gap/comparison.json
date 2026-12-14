@@ -1,0 +1,30 @@
+{
+  "color-bleed-detail-q5.png": {
+    "current": "03266166db8eaafd4f6df5b7bab7f70cd1463042c86d58522b64b3434743165a",
+    "previous": "03266166db8eaafd4f6df5b7bab7f70cd1463042c86d58522b64b3434743165a",
+    "identical": true,
+    "deltaChannels": 0,
+    "maxChannelDiff": 0
+  },
+  "grounded-objects-q5.png": {
+    "current": "8fba7eee7f341a3d459f1f7293f65ee76cca13f2545899ca5b6f9409b79a33a9",
+    "previous": "8fba7eee7f341a3d459f1f7293f65ee76cca13f2545899ca5b6f9409b79a33a9",
+    "identical": true,
+    "deltaChannels": 0,
+    "maxChannelDiff": 0
+  },
+  "mirror-board-q5.png": {
+    "current": "cd1f60fb911b46bf0f72808fe0c6ef499ae7f691432b505c2a614a451c498156",
+    "previous": "cd1f60fb911b46bf0f72808fe0c6ef499ae7f691432b505c2a614a451c498156",
+    "identical": true,
+    "deltaChannels": 0,
+    "maxChannelDiff": 0
+  },
+  "thin-wall-q5.png": {
+    "current": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+    "previous": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+    "identical": true,
+    "deltaChannels": 0,
+    "maxChannelDiff": 0
+  }
+}

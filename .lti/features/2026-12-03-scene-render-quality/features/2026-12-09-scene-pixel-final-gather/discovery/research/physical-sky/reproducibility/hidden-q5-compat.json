@@ -1,0 +1,76 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "hiddenTabDeterminism": {
+    "cornell": {
+      "cameras": 1,
+      "first": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "395b4a9c5e0d92c1af7d7a2509e3ed6955cf7a2ae0eb12eb55e309a2e5b02e89"
+        }
+      ],
+      "second": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "395b4a9c5e0d92c1af7d7a2509e3ed6955cf7a2ae0eb12eb55e309a2e5b02e89"
+        }
+      ],
+      "diffs12": [
+        {
+          "max": 0,
+          "over": 0
+        }
+      ],
+      "allHashEqual": true,
+      "maxChDiff": 0,
+      "visibility": "hidden"
+    },
+    "grounded-objects": {
+      "cameras": 2,
+      "first": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "369377811272eefe2a62185a38177c3138db4940bab14c16477f20c59ebeadd5"
+        },
+        {
+          "camera": "sobj_shot20000000000000000",
+          "pass": "lit",
+          "hash": "189840a36f5bfcf3f6fa1bedf73b25791ef63efde4bc6845bc6c05fb2e334966"
+        }
+      ],
+      "second": [
+        {
+          "camera": "sobj_shot00000000000000000",
+          "pass": "lit",
+          "hash": "369377811272eefe2a62185a38177c3138db4940bab14c16477f20c59ebeadd5"
+        },
+        {
+          "camera": "sobj_shot20000000000000000",
+          "pass": "lit",
+          "hash": "189840a36f5bfcf3f6fa1bedf73b25791ef63efde4bc6845bc6c05fb2e334966"
+        }
+      ],
+      "diffs12": [
+        {
+          "max": 0,
+          "over": 0
+        },
+        {
+          "max": 0,
+          "over": 0
+        }
+      ],
+      "allHashEqual": true,
+      "maxChDiff": 0,
+      "visibility": "hidden"
+    }
+  }
+}

@@ -94,6 +94,7 @@ Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修
 
 **AC-Q5-3 一阶薄墙止漏、接触遮挡、逐帧滤波对照、边缘语义与镜面一致性（承接 Epic AC-2、AC-4、AC-5）**
 - **WHEN** 在本机 Metal WebGPU 上以测试钩子 `gpuTestHooks.finalGatherCapture` 直接采集生产 `FinalGatherFilterNode` 全部有效样本（`k >= 0`）的线性 RGB 均值，与同分辨率、曝光、表面掩码和 ROI 的 `probeCheck(..., { bounces: 16, terminal: 'zero' }).reference` 对照（并含负控验证 FG 关闭/置零必判不通过），同时以同射线/抖动/曝光对照逐帧滤波 vs Q3 累积后滤波 `F(mean(E_k))`，覆盖 `thin-wall`、真 2 cm `dark-room`、`grounded-objects`、`color-bleed-detail`、`cornell`、`backlit-room`、`mirror-board`（含跨屏边缘、镜中镜与中粗糙金属）、同法线高反差前后景深度边、强法线贴图斜光、架空 `plane@1` 夹于灯与二次命中面之间、`DoubleSide` 背面、`clip` 镂空与 Tier-2 仅代理（`3 mm`），**THEN**：
+  - **参考精度（2026-12-14 owner 批准）**。仅带窗 `thin-wall` 改用固定 2,048 路径并列报原 256 路径结果。机位、物理天空、曝光、分辨率、掩码、16 跳与末跳置零不变。全图和四区上限不变，暗室和其余场景沿用原 256 路径。
   - **薄墙止漏（AC-2，须同时满足 AC-Q5-6）**：`thin-wall` 全图 `meanDiff ≤ 8%`、四测量区 `|err| ≤ 10%`；真 2 cm `dark-room` 均值 `≤ 0.012` 且严格 `≤` 同场景 Q2 探针基线（零 12.5 cm 拐角白边、无多反弹雪球）；
   - **接触遮挡、渗色与滤波验证（AC-4）**：`grounded-objects` 全部 4 接触 ROI `|err| ≤ 6%`（`meanDiff ≤ 10%`），`color-bleed-detail` 与 `cornell` 各 ROI `|err| ≤ 10%`（`meanDiff ≤ 12%`），`backlit-room` 各 ROI `|err| ≤ 5%`；逐帧滤波与 `F(mean(E_k))` 在 16f/64f 接触 ROI、高亮离群点、镜中镜与透明细边均达标且 `color-bleed-detail` 棋盘高频锐度无退化、同法线前后景无跨边串色；
   - **镜面与屏缘连续性（AC-5）**：`mirror-board` `mirror_bounce |err| ≤ 6%`，镜中屏内 `seen` 命中与直接视野一致、无斑点闪烁，跨屏边缘（屏内 `seen` → 屏外探针）实测并记录无突兀接缝；

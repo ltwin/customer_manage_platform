@@ -3,7 +3,7 @@ import type { WebGPURenderer } from 'three/webgpu'
 import { textureKeys, type TextureKey } from '../../materials/images.ts'
 import { slotOf } from '../../materials/instances.ts'
 import { backgroundTicker } from '../../host/ticker.ts'
-import { endPoseDragFrame, gpuTestHooks, recordPoseRefit, type SceneGPU } from '../gpu.ts'
+import { endPoseDragFrame, gpuTestHooks, isolatedTracePassErrors, recordPoseRefit, type SceneGPU } from '../gpu.ts'
 import type { Segment } from './build.worker.ts'
 import { BUDGET, BYTES_PER_TRIANGLE, SPARE, buildsOriginal, epsilonAt, levelFor, tierOf } from './capacity.ts'
 import { collectLights, collectMeshes, type Slot, type Traced } from './collect.ts'
@@ -145,6 +145,11 @@ type Options = {
   builds?: Builds
 }
 
+export function isIsolatedPassError(message: string): boolean {
+  const pass = isolatedTracePassErrors(message)
+  return pass.shadow || pass.gather
+}
+
 export class TraceBase {
   readonly scene: Scene
   readonly incremental: boolean
@@ -244,9 +249,9 @@ export class TraceBase {
     this.tables.maps = this.maps
     this.unsubscribe = [
       // The layer's buffers are named for the device's messages (layer.ts, tables.ts: trace_<…>).
-      // Isolate traced_shadow_mask single-pass failures so they never tear down shared probes/reflections (Q4 J6).
+      // Isolate shadow and gather pipeline failures so they never tear down shared probes/reflections (Q4 J6).
       gpu.onError((message) => {
-        if (/\btrace_/.test(message) && !/traced_shadow_mask/.test(message)) this.fail()
+        if (/\btrace_/.test(message) && !isIsolatedPassError(message)) this.fail()
       }),
     ]
     // The e2e's pressed budget holds each buffer too: a scene goes to tier 2, then too large.

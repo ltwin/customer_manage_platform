@@ -8,7 +8,7 @@ import { probeIrradiance, type ProbeNodes } from '../probes/lookup.ts'
 import { EXTRA_WORDS } from './cache.ts'
 import type { TraceLayer } from './layer.ts'
 import { LIGHT, LIGHT_ROW, MAPS_AT, presets, type TraceTables } from './tables.ts'
-import { traceFirst, type Hit } from './wgsl.ts'
+import { traceFirst, traceWithin, type Hit } from './wgsl.ts'
 import { hybridLobe } from '../lightModel/formulas.ts'
 import { clippedFormFactor, ltcEllipse, ltcTables } from '../lightModel/ltc.ts'
 import { CUT_RETRIES, pcg, unit, visibilityOps } from './visibility.ts'
@@ -118,7 +118,23 @@ export type Surface = { albedo: TSLNode; rough: TSLNode; metal: TSLNode; emissio
  */
 export type ShadeMode = 'lit' | 'unshadowed' | 'direct' | 'directUnshadowed' | 'albedo' | 'outputs' | 'id' | 'object' | 'distance' | 'exhausted'
 
+export type GatherDistanceOptions =
+  | { maxDistance?: 0; cutoffFallback?: undefined }
+  | { maxDistance: number; cutoffFallback: (P: TSLNode, dir: TSLNode) => TSLNode }
+
+export type GatherOneOptions = GatherDistanceOptions & {
+  envMip?: number
+  coneSpread?: number
+  fill: TSLNode
+  indirect: (P: TSLNode, geom: TSLNode, n: TSLNode, view: TSLNode) => TSLNode
+}
+
+// hitKind: sky 0, surface 1, finite cutoff 2, single-sided backface −1.
+export type GatherHit = { L: TSLNode; t: TSLNode; hitKind: TSLNode }
+
 export type HitShading = {
+  gatherOne(origin: TSLNode, dir: TSLNode, seed: TSLNode, options: GatherOneOptions): GatherHit
+  dispose(): void
   /**
    * The first hit along origin → dir (normalised), shaded: color, and dist
    * along the ray (−1 where nothing is hit). coneWidth is the ray's width
@@ -199,7 +215,6 @@ function atHit(fn: (i: PatternInput) => PatternOut, base: Omit<PatternInput, 'wi
 export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene, world: { probes: ProbeNodes; fill: number } | null = null): HitShading {
   const table = tables.node
   // three's LTC tables for the area lights' specular, the half-float ones: filterable on every device.
-  const ltc = ltcTables()
   const { transforms } = layer.stores
   const extras = layer.extrasNode
   const maps = tables.maps
@@ -307,6 +322,7 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
           const F = F_Schlick({ f0: specularColor, f90: specularF90, dotVH: clamp(dot(v, h), 0, 1) } as never)
           light.addAssign(a.color.mul(E).mul(visible).mul(BRDF_Lambert({ diffuseColor: diffuseContribution } as never)).mul(float(1).sub(F)))
           const uv = LTC_Uv({ N: n, V: v, roughness } as never)
+          const ltc = ltcTables()
           const t1 = texture(ltc.LTC_HALF_1, uv).level(0).toVar()
           const t2 = texture(ltc.LTC_HALF_2, uv).level(0).toVar()
           const mInv = mat3(vec3(t1.x, 0, t1.y), vec3(0, 1, 0), vec3(t1.z, 0, t1.w)).toVar()
@@ -480,7 +496,7 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
    * Unbiased; one shadow ray a hit however many lights; the probes' 64 rays
    * and their history average the noise (S2 design「探针光线」, D6).
    */
-  function directAt(P: TSLNode, n: TSLNode, liftedIn: TSLNode, seedIn: TSLNode): TSLNode {
+  function directAt(P: TSLNode, n: TSLNode, liftedIn: TSLNode, seedIn: TSLNode, respectCastShadow = false): TSLNode {
     const lifted = liftedIn.toVar()
     const seed = seedIn.toVar()
     const e = vec3(0).toVar()
@@ -523,11 +539,64 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
       })
     })
     If(total.greaterThan(0), () => {
-      If(occludedWithin(lifted, towards, reach, { finite: pickedFinite }).not(), () => {
+      If(occludedWithin(lifted, towards, reach, { finite: pickedFinite, respectCastShadow }).not(), () => {
         e.addAssign(picked.mul(total.div(max(luminance(picked), 1e-30))))
       })
     })
     return e
+  }
+
+  function diffuseAlbedo(s: Surface, n: TSLNode, dir: TSLNode) {
+    // c as the composite's (giSplit.ts diffuseShare): what the specular lobe leaves the diffuse layer, a hit's
+    // dielectric specular as lightAt's.
+    const dfg = dfgLutAt(min(max(s.rough, 0.0525), 1), clamp(dot(n, dir.negate()), 0, 1)).toVar()
+    const Ess = dfg.x.add(dfg.y)
+    const FssEss = float(0.04).mul(dfg.x).add(dfg.y)
+    const Favg = float(0.04).add(float(0.96).mul(0.047619))
+    const c = float(1).sub(FssEss.add(FssEss.mul(Favg).div(float(1).sub(float(1).sub(Ess).mul(Favg))).mul(float(1).sub(Ess))))
+    const kd = s.albedo.mul(float(1).sub(s.metal))
+    // A metal's specular reflectance taken as diffuse (S2 tasks 5.2b): diffuse alone, a mirror is black to the
+    // probes, and a ball before it, lit by its probes there, black in the mirror where it sees the sky.
+    return kd.mul(c).add(s.albedo.mul(s.metal)).toVar()
+  }
+
+  function gatherOne(originIn: TSLNode, dirIn: TSLNode, seedIn: TSLNode, opts: GatherOneOptions): GatherHit {
+    const distance = opts.maxDistance ?? 0
+    if (!Number.isFinite(distance) || distance < 0 || (distance > 0 && !opts.cutoffFallback)) {
+      throw new RangeError('Expected a nonnegative distance and a cutoffFallback for a bounded ray')
+    }
+    const origin = originIn.toVar()
+    const dir = dirIn.toVar()
+    const seed = seedIn.toVar()
+    const L = vec3(0).toVar()
+    const t = float(distance || MISS).toVar()
+    const hitKind = float(distance ? 2 : 0).toVar()
+    const reach = distance ? float(distance) : null
+    const hit = (reach ? traceWithin(layer, origin, dir, reach) : traceFirst(layer, origin, dir)).toVar() as Hit
+    const travelled = float(0).toVar()
+    // The receiver is visible to diffuse rays. Only the next shadow segment skips non-casters.
+    pastCuts(hit, travelled, origin, dir, reach)
+    If(hit.get('didHit'), () => {
+      t.assign(travelled.add(hit.get('dist')))
+      If(backFace(hit), () => {
+        t.assign(t.negate())
+        hitKind.assign(-1)
+      }).Else(() => {
+        const spread = float(opts.coneSpread ?? Math.sqrt(2 * Math.PI / 16))
+        const { P, n, nGeom, s, lifted } = surfaceHit(origin, dir, hit, t, float(0), spread)
+        const albedo = diffuseAlbedo(s, n, dir)
+        const direct = directAt(P, n, lifted, seed, true)
+        // Keep the lookup bias on the hit side even at grazing angles along thin walls.
+        const indirect = opts.indirect(P, nGeom, n, nGeom).add(header(1).xyz.mul(opts.fill))
+        L.assign(albedo.mul(direct.add(indirect.mul(s.ao))).div(Math.PI).add(s.emission))
+        hitKind.assign(1)
+      })
+    }).Else(() => {
+      L.assign(distance && opts.cutoffFallback
+        ? opts.cutoffFallback(origin.add(dir.mul(distance * 0.5)), dir)
+        : environmentAt(dir, float(opts.envMip ?? 0.5)))
+    })
+    return { L, t, hitKind }
   }
 
   function bounce(originIn: TSLNode, dirIn: TSLNode, seedIn: TSLNode, indirect: (P: TSLNode, nGeom: TSLNode, n: TSLNode) => TSLNode, fill: TSLNode): Bounce {
@@ -558,17 +627,7 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
       }).Else(() => {
         // The cone a probe's ray covers, from a point.
         const { P, n, nGeom, s, lifted } = surfaceHit(origin, dir, hit, t, float(0), float(PROBE_SPREAD))
-        // c as the composite's (giSplit.ts diffuseShare): what the specular lobe leaves the diffuse layer, a hit's
-        // dielectric specular as lightAt's.
-        const dfg = dfgLutAt(min(max(s.rough, 0.0525), 1), clamp(dot(n, dir.negate()), 0, 1)).toVar()
-        const Ess = dfg.x.add(dfg.y)
-        const FssEss = float(0.04).mul(dfg.x).add(dfg.y)
-        const Favg = float(0.04).add(float(0.96).mul(0.047619))
-        const c = float(1).sub(FssEss.add(FssEss.mul(Favg).div(float(1).sub(float(1).sub(Ess).mul(Favg))).mul(float(1).sub(Ess))))
-        const kd = s.albedo.mul(float(1).sub(s.metal))
-        // A metal's specular reflectance taken as diffuse (S2 tasks 5.2b): diffuse alone, a mirror is black to the
-        // probes, and a ball before it, lit by its probes there, black in the mirror where it sees the sky.
-        const albedo = kd.mul(c).add(s.albedo.mul(s.metal)).toVar()
+        const albedo = diffuseAlbedo(s, n, dir)
         // The ORM's occlusion on the indirect light alone (C5c1).
         const E = directAt(P, n, lifted, seed).add(indirect(P, nGeom, n).add(header(1).xyz.mul(fill)).mul(s.ao))
         out.L.assign(albedo.mul(E).div(Math.PI).add(s.emission))
@@ -593,6 +652,8 @@ export function hitShading(layer: TraceLayer, tables: TraceTables, scene: Scene,
 
   return {
     shade,
+    gatherOne,
+    dispose() { environment?.dispose?.() },
     radiance,
     bounce,
     // π: the roughest level is the cosine-weighted mean radiance, as EnvironmentNode's irradiance multiplies it.

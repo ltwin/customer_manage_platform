@@ -324,6 +324,7 @@ test('TracedShadowBinding prevents TextureNode.getUniformHash aliasing on 5+ lig
   const res5 = buildMaterial(new MeshStandardNodeMaterial({ color: 0xcccccc, roughness: 0.5 }), makeLights(5))
   assert.equal(countDepth(res5.wgsl), 0, '5-light opaque GI material binds 0 shadow depth textures')
   assert.equal(countLoadedMasks(res5.wgsl), 2, '5-light opaque GI material binds BOTH mask0 and mask1 without uniform-hash aliasing')
+  assert.equal(res5.wgsl.match(/\bround\(\s*\w+\.[xyzw]\s*\)/g)?.length, 5, 'each slot decodes a single visibility bit before volume transmittance')
   assert.equal(count2D(res5.wgsl), count2D(res4.wgsl) + 1, '5th light adds exactly 1 extra texture_2d<f32> (mask1)')
   assert.equal(countShadowUpdates(res5.updateBefore), 0, '5-light opaque GI material prunes unused ShadowNode updateBefore')
 

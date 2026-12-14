@@ -1,0 +1,119 @@
+{
+  "created": "2026-12-14",
+  "model": "gpt-image-2.5-sunburst",
+  "backend": "RunningHub",
+  "prompt": "Redraw this supplied 3D reference as a photorealistic photograph of exactly the same scene. Preserve the camera, framing, focal length, object count and positions, geometry, colours, materials, checker pattern if present, windows, lighting direction, exposure, shadows, contact with the ground and reflections. Keep the image clean, physically plausible and faithful. Do not add, remove or move objects. Do not insert text, borders or watermarks.",
+  "settings": {
+    "resolution": "2K",
+    "aspect_ratio": "3:2",
+    "quality": "medium",
+    "background": "opaque",
+    "count": 1
+  },
+  "scenes": {
+    "grounded-objects": {
+      "render-q4": {
+        "path": "render/grounded-objects-q4.png",
+        "sha256": "5adcac1d94ee15f37e7fe462108946a1e69d47f30ddd2e18935a69d7c3396b4f",
+        "w": 2048,
+        "h": 1365
+      },
+      "render-q5": {
+        "path": "render/grounded-objects-q5.png",
+        "sha256": "8fba7eee7f341a3d459f1f7293f65ee76cca13f2545899ca5b6f9409b79a33a9",
+        "w": 2048,
+        "h": 1365
+      },
+      "redraw-q4": {
+        "path": "redraw/grounded-objects-q4.png",
+        "sha256": "be6cdde8943ae3f1f5622d42301382eb1d58e8270b9b4b78cb96d9c14bc407f3",
+        "w": 2512,
+        "h": 1664
+      },
+      "redraw-q5": {
+        "path": "redraw/grounded-objects-q5.png",
+        "sha256": "d2c9a85247abdb7e343c0ff22e10530596fb54cc9fb2773337f26aea28f18309",
+        "w": 2512,
+        "h": 1664
+      }
+    },
+    "thin-wall": {
+      "render-q4": {
+        "path": "render/thin-wall-q4.png",
+        "sha256": "04c2088c1ffe5f5d4fe4295ab07b1b4c5dfd98023f840e10f119c5b2ec4aab21",
+        "w": 2048,
+        "h": 1365
+      },
+      "render-q5": {
+        "path": "render/thin-wall-q5.png",
+        "sha256": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+        "w": 2048,
+        "h": 1365
+      },
+      "redraw-q4": {
+        "path": "redraw/thin-wall-q4.png",
+        "sha256": "9a1c594687c0e0581a3a2eeab8cb17be9b5b986bae731faa63c49d2c3ef133a0",
+        "w": 2512,
+        "h": 1664
+      },
+      "redraw-q5": {
+        "path": "redraw/thin-wall-q5.png",
+        "sha256": "7ec9854096826c314178ae1e3219efca1071ed1b16a7ff23d44ce8beb44d444a",
+        "w": 2512,
+        "h": 1664
+      }
+    },
+    "color-bleed-detail": {
+      "render-q4": {
+        "path": "render/color-bleed-detail-q4.png",
+        "sha256": "6a76f499c199a2769dc7ea2981d222e24d46465bafcd8ae4200e609941119fbd",
+        "w": 2048,
+        "h": 1365
+      },
+      "render-q5": {
+        "path": "render/color-bleed-detail-q5.png",
+        "sha256": "03266166db8eaafd4f6df5b7bab7f70cd1463042c86d58522b64b3434743165a",
+        "w": 2048,
+        "h": 1365
+      },
+      "redraw-q4": {
+        "path": "redraw/color-bleed-detail-q4.png",
+        "sha256": "fdf25ae1658ddd802f4565718d60ce0435698212fb91b71dd8454bce4829a4b2",
+        "w": 2512,
+        "h": 1664
+      },
+      "redraw-q5": {
+        "path": "redraw/color-bleed-detail-q5.png",
+        "sha256": "13f4f02366688d87d66eebb613d8f9dcf29ffd2494996162550da7de5c801da0",
+        "w": 2512,
+        "h": 1664
+      }
+    },
+    "mirror-board": {
+      "render-q4": {
+        "path": "render/mirror-board-q4.png",
+        "sha256": "0808ab856b670abdf2511fc969dd24ca724c46148cd5ba5940c99a33e1454644",
+        "w": 2048,
+        "h": 1365
+      },
+      "render-q5": {
+        "path": "render/mirror-board-q5.png",
+        "sha256": "0142415579d029f417a06a4348e0c4b82f7666da83d15160a5a7221674e34e7a",
+        "w": 2048,
+        "h": 1365
+      },
+      "redraw-q4": {
+        "path": "redraw/mirror-board-q4.png",
+        "sha256": "84600cc60f17ac9f15ea6dccd24de2ea7886343b262b41f9a3c4aa4dc2a5978a",
+        "w": 2512,
+        "h": 1664
+      },
+      "redraw-q5": {
+        "path": "redraw/mirror-board-q5.png",
+        "sha256": "dadca66389fcd39d911732edf80d175a0cac3fbdb6945ecb19f05accef56f677",
+        "w": 2512,
+        "h": 1664
+      }
+    }
+  }
+}

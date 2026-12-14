@@ -1,0 +1,939 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "thinWall": {
+    "f7": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "inWallTotal": 49,
+        "inWallEscaped": 49,
+        "inWallOn": 49,
+        "stayDarkTotal": 49,
+        "stayDarkKeptSide": 49,
+        "stayDarkOn": 49
+      },
+      "irradiance": [
+        {
+          "name": "bright_side",
+          "pre": [
+            0.4128841459751129,
+            0.4128841459751129,
+            0.41100916266441345
+          ],
+          "luma": 0.41274877218008044,
+          "coverage": 0.578125,
+          "finite": true
+        },
+        {
+          "name": "dark_side",
+          "pre": [
+            0.000003523855866660597,
+            0.000003523855866660597,
+            0.0000030940234410081757
+          ],
+          "luma": 0.000003492821965528492,
+          "coverage": 0.578125,
+          "finite": true
+        }
+      ]
+    },
+    "f8": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "inWallTotal": 49,
+        "inWallEscaped": 49,
+        "inWallOn": 49,
+        "stayDarkTotal": 49,
+        "stayDarkKeptSide": 49,
+        "stayDarkOn": 49
+      },
+      "irradiance": [
+        {
+          "name": "bright_side",
+          "pre": [
+            0.46993663907051086,
+            0.46993663907051086,
+            0.4674359858036041
+          ],
+          "luma": 0.4697560919046402,
+          "coverage": 0.628692626953125,
+          "finite": true
+        },
+        {
+          "name": "dark_side",
+          "pre": [
+            0.000004813174655282637,
+            0.000004813174655282637,
+            0.00000416993771068519
+          ],
+          "luma": 0.000004766732947882701,
+          "coverage": 0.628692626953125,
+          "finite": true
+        }
+      ]
+    },
+    "f9": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "inWallTotal": 49,
+        "inWallEscaped": 49,
+        "inWallOn": 49,
+        "stayDarkTotal": 49,
+        "stayDarkKeptSide": 49,
+        "stayDarkOn": 49
+      },
+      "irradiance": [
+        {
+          "name": "bright_side",
+          "pre": [
+            0.5099546909332275,
+            0.5099546909332275,
+            0.5069772601127625
+          ],
+          "luma": 0.50973972042799,
+          "coverage": 0.675048828125,
+          "finite": true
+        },
+        {
+          "name": "dark_side",
+          "pre": [
+            0.000009436784239369445,
+            0.000009436784239369445,
+            0.000008205461199395359
+          ],
+          "luma": 0.000009347882715883316,
+          "coverage": 0.675048828125,
+          "finite": true
+        }
+      ]
+    },
+    "f31": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "inWallTotal": 49,
+        "inWallEscaped": 49,
+        "inWallOn": 49,
+        "stayDarkTotal": 49,
+        "stayDarkKeptSide": 49,
+        "stayDarkOn": 49
+      },
+      "irradiance": [
+        {
+          "name": "bright_side",
+          "pre": [
+            0.8006292581558228,
+            0.8006292581558228,
+            0.792014479637146
+          ],
+          "luma": 0.8000072711467743,
+          "coverage": 1,
+          "finite": true
+        },
+        {
+          "name": "dark_side",
+          "pre": [
+            0.00013280267012305558,
+            0.00013280267012305558,
+            0.0001055224784067832
+          ],
+          "luma": 0.0001308330402811407,
+          "coverage": 1,
+          "finite": true
+        }
+      ]
+    }
+  },
+  "frontPartition": {
+    "f7": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "behindNearTotal": 42,
+        "behindNearOn": 42,
+        "behindNearCrossed": 0,
+        "behindOpenTotal": 126,
+        "behindOpenOn": 126,
+        "behindOpenCrossed": 0
+      },
+      "irradiance": [
+        {
+          "name": "front_lit",
+          "pre": [
+            0.4018721878528595,
+            0.4018721878528595,
+            0.4000035524368286
+          ],
+          "luma": 0.401737272375822,
+          "coverage": 0.578125,
+          "finite": true
+        },
+        {
+          "name": "back_blocked",
+          "pre": [
+            0.0017276437720283866,
+            0.0017276437720283866,
+            0.0017276437720283866
+          ],
+          "luma": 0.0017276437720283866,
+          "coverage": 0.578125,
+          "finite": true
+        }
+      ]
+    },
+    "f8": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "behindNearTotal": 42,
+        "behindNearOn": 42,
+        "behindNearCrossed": 0,
+        "behindOpenTotal": 126,
+        "behindOpenOn": 126,
+        "behindOpenCrossed": 0
+      },
+      "irradiance": [
+        {
+          "name": "front_lit",
+          "pre": [
+            0.43768852949142456,
+            0.43768852949142456,
+            0.4355608820915222
+          ],
+          "luma": 0.43753491334915157,
+          "coverage": 0.628692626953125,
+          "finite": true
+        },
+        {
+          "name": "back_blocked",
+          "pre": [
+            0.009382622316479683,
+            0.009382622316479683,
+            0.009382622316479683
+          ],
+          "luma": 0.009382622316479683,
+          "coverage": 0.628692626953125,
+          "finite": true
+        }
+      ]
+    },
+    "f9": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "behindNearTotal": 42,
+        "behindNearOn": 42,
+        "behindNearCrossed": 0,
+        "behindOpenTotal": 126,
+        "behindOpenOn": 126,
+        "behindOpenCrossed": 0
+      },
+      "irradiance": [
+        {
+          "name": "front_lit",
+          "pre": [
+            0.49313339591026306,
+            0.49313339591026306,
+            0.49044305086135864
+          ],
+          "luma": 0.49293915299773217,
+          "coverage": 0.675048828125,
+          "finite": true
+        },
+        {
+          "name": "back_blocked",
+          "pre": [
+            0.0041103544645011425,
+            0.0041103544645011425,
+            0.0041103544645011425
+          ],
+          "luma": 0.0041103544645011425,
+          "coverage": 0.675048828125,
+          "finite": true
+        }
+      ]
+    },
+    "f31": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "behindNearTotal": 42,
+        "behindNearOn": 42,
+        "behindNearCrossed": 0,
+        "behindOpenTotal": 126,
+        "behindOpenOn": 126,
+        "behindOpenCrossed": 0
+      },
+      "irradiance": [
+        {
+          "name": "front_lit",
+          "pre": [
+            0.7914521098136902,
+            0.7914521098136902,
+            0.7831993103027344
+          ],
+          "luma": 0.7908562576889991,
+          "coverage": 1,
+          "finite": true
+        },
+        {
+          "name": "back_blocked",
+          "pre": [
+            0.0022267962340265512,
+            0.0022267962340265512,
+            0.0022267962340265512
+          ],
+          "luma": 0.0022267962340265512,
+          "coverage": 1,
+          "finite": true
+        }
+      ]
+    }
+  },
+  "doubleSheet": {
+    "f7": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontNearTotal": 42,
+        "frontNearOn": 42,
+        "backNearTotal": 42,
+        "backNearOn": 42,
+        "backNearCrossed": 0,
+        "backOpenTotal": 126,
+        "backOpenOn": 126
+      },
+      "irradiance": [
+        {
+          "name": "front_side",
+          "pre": [
+            5.417760848999023,
+            1.697439193725586,
+            0.27687835693359375
+          ],
+          "luma": 2.3858150852203366,
+          "coverage": 0.578125,
+          "finite": true
+        },
+        {
+          "name": "back_side",
+          "pre": [
+            7.519723892211914,
+            2.3561742305755615,
+            0.3839310109615326
+          ],
+          "luma": 3.311548928183317,
+          "coverage": 0.578125,
+          "finite": true
+        }
+      ]
+    },
+    "f8": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontNearTotal": 42,
+        "frontNearOn": 42,
+        "backNearTotal": 42,
+        "backNearOn": 42,
+        "backNearCrossed": 0,
+        "backOpenTotal": 126,
+        "backOpenOn": 126
+      },
+      "irradiance": [
+        {
+          "name": "front_side",
+          "pre": [
+            6.0302510261535645,
+            1.8892382383346558,
+            0.3078615665435791
+          ],
+          "luma": 2.65544216132164,
+          "coverage": 0.628692626953125,
+          "finite": true
+        },
+        {
+          "name": "back_side",
+          "pre": [
+            7.547749042510986,
+            2.3653016090393066,
+            0.3852763772010803
+          ],
+          "luma": 3.3241321116566658,
+          "coverage": 0.628692626953125,
+          "finite": true
+        }
+      ]
+    },
+    "f9": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontNearTotal": 42,
+        "frontNearOn": 42,
+        "backNearTotal": 42,
+        "backNearOn": 42,
+        "backNearCrossed": 0,
+        "backOpenTotal": 126,
+        "backOpenOn": 126
+      },
+      "irradiance": [
+        {
+          "name": "front_side",
+          "pre": [
+            6.569563388824463,
+            2.0591721534729004,
+            0.3352874517440796
+          ],
+          "luma": 2.8936168546438217,
+          "coverage": 0.675048828125,
+          "finite": true
+        },
+        {
+          "name": "back_side",
+          "pre": [
+            9.518007278442383,
+            2.9827721118927,
+            0.48524409532546997
+          ],
+          "luma": 4.191841585505008,
+          "coverage": 0.675048828125,
+          "finite": true
+        }
+      ]
+    },
+    "f31": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontNearTotal": 42,
+        "frontNearOn": 42,
+        "backNearTotal": 42,
+        "backNearOn": 42,
+        "backNearCrossed": 0,
+        "backOpenTotal": 126,
+        "backOpenOn": 126
+      },
+      "irradiance": [
+        {
+          "name": "front_side",
+          "pre": [
+            19.347471237182617,
+            6.026821613311768,
+            0.9738638997077942
+          ],
+          "luma": 8.493968176424502,
+          "coverage": 1,
+          "finite": true
+        },
+        {
+          "name": "back_side",
+          "pre": [
+            19.425832748413086,
+            6.042720317840576,
+            0.9751409292221069
+          ],
+          "luma": 8.522090788722037,
+          "coverage": 1,
+          "finite": true
+        }
+      ]
+    }
+  },
+  "closedBoxes": {
+    "f7": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontDeepTotal": 4,
+        "frontDeepOff": 0,
+        "doubleDeepTotal": 4,
+        "doubleDeepOff": 0,
+        "frontShallowTotal": 4,
+        "frontShallowOn": 4,
+        "movedDestTotal": 8,
+        "movedDestOff": 0
+      },
+      "irradiance": [
+        {
+          "name": "old_front_box_center",
+          "pre": [
+            0.4687551259994507,
+            0.4566291272640228,
+            0.45663097500801086
+          ],
+          "luma": 0.4592072480022907,
+          "coverage": 0.4375,
+          "finite": true
+        },
+        {
+          "name": "open_outside",
+          "pre": [
+            1.0968974828720093,
+            1.0831971168518066,
+            1.1057496070861816
+          ],
+          "luma": 1.0877381044626233,
+          "coverage": 0.578125,
+          "finite": true
+        }
+      ]
+    },
+    "f8": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontDeepTotal": 4,
+        "frontDeepOff": 4,
+        "doubleDeepTotal": 4,
+        "doubleDeepOff": 4,
+        "frontShallowTotal": 4,
+        "frontShallowOn": 0,
+        "movedDestTotal": 8,
+        "movedDestOff": 0
+      },
+      "irradiance": [
+        {
+          "name": "old_front_box_center",
+          "pre": [
+            0.44068676233291626,
+            0.4317743182182312,
+            0.4321387708187103
+          ],
+          "luma": 0.43369541731476785,
+          "coverage": 0.4833984375,
+          "finite": true
+        },
+        {
+          "name": "open_outside",
+          "pre": [
+            1.1801778078079224,
+            1.1627548933029175,
+            1.1873726844787598
+          ],
+          "luma": 1.1682364094495774,
+          "coverage": 0.628692626953125,
+          "finite": true
+        }
+      ]
+    },
+    "f9": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontDeepTotal": 4,
+        "frontDeepOff": 4,
+        "doubleDeepTotal": 4,
+        "doubleDeepOff": 4,
+        "frontShallowTotal": 4,
+        "frontShallowOn": 0,
+        "movedDestTotal": 8,
+        "movedDestOff": 0
+      },
+      "irradiance": [
+        {
+          "name": "old_front_box_center",
+          "pre": [
+            0.6134396195411682,
+            0.5887620449066162,
+            0.5887547135353088
+          ],
+          "luma": 0.5940079679489136,
+          "coverage": 0.52734375,
+          "finite": true
+        },
+        {
+          "name": "open_outside",
+          "pre": [
+            1.2727832794189453,
+            1.2559993267059326,
+            1.2853002548217773
+          ],
+          "luma": 1.261683122062683,
+          "coverage": 0.675048828125,
+          "finite": true
+        }
+      ]
+    },
+    "f31": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "frontDeepTotal": 4,
+        "frontDeepOff": 4,
+        "doubleDeepTotal": 4,
+        "doubleDeepOff": 4,
+        "frontShallowTotal": 4,
+        "frontShallowOn": 0,
+        "movedDestTotal": 8,
+        "movedDestOff": 0
+      },
+      "irradiance": [
+        {
+          "name": "old_front_box_center",
+          "pre": [
+            1.6900612115859985,
+            1.4679089784622192,
+            1.5017226934432983
+          ],
+          "luma": 1.5175798934459686,
+          "coverage": 0.9999999403953552,
+          "finite": true
+        },
+        {
+          "name": "open_outside",
+          "pre": [
+            1.9051973819732666,
+            1.8475419282913208,
+            1.916983962059021
+          ],
+          "luma": 1.8648131925821303,
+          "coverage": 1,
+          "finite": true
+        }
+      ]
+    },
+    "afterEdit": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 1,
+      "summary": {
+        "frontDeepTotal": 4,
+        "frontDeepOff": 0,
+        "doubleDeepTotal": 4,
+        "doubleDeepOff": 4,
+        "frontShallowTotal": 4,
+        "frontShallowOn": 4,
+        "movedDestTotal": 8,
+        "movedDestOff": 8
+      },
+      "irradiance": [
+        {
+          "name": "old_front_box_center",
+          "pre": [
+            1.432273507118225,
+            1.4455668926239014,
+            1.5335155725479126
+          ],
+          "luma": 1.449090613555908,
+          "coverage": 1,
+          "finite": true
+        },
+        {
+          "name": "open_outside",
+          "pre": [
+            0.9382475018501282,
+            0.9415335059165955,
+            1.023832082748413
+          ],
+          "luma": 0.9467768586993218,
+          "coverage": 1,
+          "finite": true
+        }
+      ]
+    }
+  },
+  "narrowCorridor": {
+    "f7": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "insideTotal": 48,
+        "insideOn": 48,
+        "pushedOut": 0
+      },
+      "irradiance": [
+        {
+          "name": "corridor_wall",
+          "pre": [
+            0.06708760559558868,
+            0.06708760559558868,
+            0.06537768244743347
+          ],
+          "luma": 0.06696414914429187,
+          "coverage": 0.560546875,
+          "finite": true
+        },
+        {
+          "name": "outside_bright",
+          "pre": [
+            0.33072230219841003,
+            0.33072230219841003,
+            0.32963794469833374
+          ],
+          "luma": 0.3306440115869045,
+          "coverage": 0.5778822302818298,
+          "finite": true
+        }
+      ]
+    },
+    "f8": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "insideTotal": 48,
+        "insideOn": 48,
+        "pushedOut": 0
+      },
+      "irradiance": [
+        {
+          "name": "corridor_wall",
+          "pre": [
+            0.06873700767755508,
+            0.06873700767755508,
+            0.06597654521465302
+          ],
+          "luma": 0.06853770228773355,
+          "coverage": 0.612548828125,
+          "finite": true
+        },
+        {
+          "name": "outside_bright",
+          "pre": [
+            0.3292795717716217,
+            0.3292795717716217,
+            0.3280990719795227
+          ],
+          "luma": 0.32919433968663214,
+          "coverage": 0.628469705581665,
+          "finite": true
+        }
+      ]
+    },
+    "f9": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "insideTotal": 48,
+        "insideOn": 48,
+        "pushedOut": 0
+      },
+      "irradiance": [
+        {
+          "name": "corridor_wall",
+          "pre": [
+            0.0740918219089508,
+            0.0740918219089508,
+            0.07081744819879532
+          ],
+          "luma": 0.07385541212707758,
+          "coverage": 0.6602783203125,
+          "finite": true
+        },
+        {
+          "name": "outside_bright",
+          "pre": [
+            0.37207332253456116,
+            0.37207332253456116,
+            0.3704794943332672
+          ],
+          "luma": 0.3719582481384277,
+          "coverage": 0.6748448610305786,
+          "finite": true
+        }
+      ]
+    },
+    "f31": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "insideTotal": 48,
+        "insideOn": 48,
+        "pushedOut": 0
+      },
+      "irradiance": [
+        {
+          "name": "corridor_wall",
+          "pre": [
+            0.571597158908844,
+            0.571597158908844,
+            0.5023289322853088
+          ],
+          "luma": 0.5665959929466247,
+          "coverage": 1,
+          "finite": true
+        },
+        {
+          "name": "outside_bright",
+          "pre": [
+            0.625464677810669,
+            0.625464677810669,
+            0.6203940510749817
+          ],
+          "luma": 0.6250985785603523,
+          "coverage": 1,
+          "finite": true
+        }
+      ]
+    }
+  },
+  "openNarrowSlit": {
+    "f7": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "slitTotal": 49,
+        "slitOn": 49,
+        "slitCrossedBack": 0,
+        "slitCrossedFront": 0
+      },
+      "irradiance": [
+        {
+          "name": "bright_outside",
+          "pre": [
+            0.4133168160915375,
+            0.4133168160915375,
+            0.411429762840271
+          ],
+          "luma": 0.413180570846796,
+          "coverage": 0.578125,
+          "finite": true
+        },
+        {
+          "name": "inside_slit",
+          "pre": [
+            0.4212368130683899,
+            0.4212368130683899,
+            0.4192385673522949
+          ],
+          "luma": 0.42109253972768784,
+          "coverage": 0.578125,
+          "finite": true
+        }
+      ]
+    },
+    "f8": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "slitTotal": 49,
+        "slitOn": 49,
+        "slitCrossedBack": 0,
+        "slitCrossedFront": 0
+      },
+      "irradiance": [
+        {
+          "name": "bright_outside",
+          "pre": [
+            0.4692859649658203,
+            0.4692859649658203,
+            0.4668571949005127
+          ],
+          "luma": 0.4691106077671051,
+          "coverage": 0.628692626953125,
+          "finite": true
+        },
+        {
+          "name": "inside_slit",
+          "pre": [
+            0.48670387268066406,
+            0.48670387268066406,
+            0.48410120606422424
+          ],
+          "luma": 0.48651596015095705,
+          "coverage": 0.628692626953125,
+          "finite": true
+        }
+      ]
+    },
+    "f9": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "slitTotal": 49,
+        "slitOn": 49,
+        "slitCrossedBack": 0,
+        "slitCrossedFront": 0
+      },
+      "irradiance": [
+        {
+          "name": "bright_outside",
+          "pre": [
+            0.5099053978919983,
+            0.5099053978919983,
+            0.5071187615394592
+          ],
+          "luma": 0.509704202747345,
+          "coverage": 0.675048828125,
+          "finite": true
+        },
+        {
+          "name": "inside_slit",
+          "pre": [
+            0.5200323462486267,
+            0.5200323462486267,
+            0.5171464681625366
+          ],
+          "luma": 0.519823985850811,
+          "coverage": 0.675048828125,
+          "finite": true
+        }
+      ]
+    },
+    "f31": {
+      "finite": true,
+      "computeFailed": false,
+      "relocations": 0,
+      "summary": {
+        "slitTotal": 49,
+        "slitOn": 49,
+        "slitCrossedBack": 0,
+        "slitCrossedFront": 0
+      },
+      "irradiance": [
+        {
+          "name": "bright_outside",
+          "pre": [
+            0.8030827045440674,
+            0.8030827045440674,
+            0.7943307161331177
+          ],
+          "luma": 0.8024508109807967,
+          "coverage": 1,
+          "finite": true
+        },
+        {
+          "name": "inside_slit",
+          "pre": [
+            0.8121230602264404,
+            0.8121230602264404,
+            0.8029137253761292
+          ],
+          "luma": 0.8114581462502479,
+          "coverage": 1,
+          "finite": true
+        }
+      ]
+    }
+  }
+}

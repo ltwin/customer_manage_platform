@@ -80,3 +80,35 @@ export function r2PairTSL(px: TSLNode, py: TSLNode, slot: TSLNode, sampleIndex: 
   const u2 = fract(shiftY.add(kf.mul(float(R2_ALPHA_2)))).toVar()
   return [u1, u2] as const
 }
+
+export const FINAL_GATHER_SAMPLE_SLOT = 16
+const MAX_U = 1 - 1e-6
+type Triple = readonly [number, number, number]
+
+// Duff's orthonormal basis is well-conditioned even at the south pole.
+export function cosineHemisphereCPU([x, y, z]: Triple, u: number, v: number): Triple {
+  const s = z < 0 ? -1 : 1
+  const a = -1 / (s + z)
+  const b = x * y * a
+  const r2 = Math.min(MAX_U, Math.max(0, u))
+  const p = Math.sqrt(r2) * Math.cos(2 * Math.PI * v)
+  const q = Math.sqrt(r2) * Math.sin(2 * Math.PI * v)
+  const h = Math.sqrt(1 - r2)
+  return [(1 + s * x * x * a) * p + b * q + x * h, s * b * p + (s + y * y * a) * q + y * h, -s * x * p - y * q + z * h]
+}
+
+export function cosineHemisphereTSL(n: TSLNode, u: TSLNode, v: TSLNode): TSLNode {
+  const s = T.select(n.z.lessThan(0), float(-1), float(1)).toVar()
+  const a = float(-1).div(s.add(n.z)).toVar()
+  const b = n.x.mul(n.y).mul(a).toVar()
+  const tangent = T.vec3(s.mul(n.x).mul(n.x).mul(a).add(1), s.mul(b), s.mul(n.x).negate())
+  const bitangent = T.vec3(b, s.add(n.y.mul(n.y).mul(a)), n.y.negate())
+  const r2 = u.clamp(0, MAX_U).toVar()
+  const r = r2.sqrt().toVar()
+  const phi = v.mul(2 * Math.PI).toVar()
+  return tangent.mul(r.mul(phi.cos())).add(bitangent.mul(r.mul(phi.sin()))).add(n.mul(r2.oneMinus().sqrt())).normalize().toVar()
+}
+
+export function gatherRaySeedTSL(px: TSLNode, py: TSLNode, k: TSLNode): TSLNode {
+  return pcg(px.mul(uint(0x9e3779b1)).bitXor(py.mul(uint(0x85ebca77))).bitXor(k.mul(uint(0xc2b2ae3d))).bitXor(uint(0x27d4eb2f))).toVar()
+}

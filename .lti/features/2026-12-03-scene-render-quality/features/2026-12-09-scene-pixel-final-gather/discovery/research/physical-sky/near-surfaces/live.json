@@ -1,0 +1,67 @@
+{
+  "version": "145.0.7632.6",
+  "errors": [],
+  "shots": {
+    "thin-wall": {
+      "hash": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+      "status": "渲染完成 · 2048 × 1365 · 64 帧 · 9.50 秒（含准备）",
+      "width": 2048,
+      "height": 1365,
+      "identical": true
+    },
+    "mirror-board": {
+      "hash": "cd1f60fb911b46bf0f72808fe0c6ef499ae7f691432b505c2a614a451c498156",
+      "status": "渲染完成 · 2048 × 1365 · 64 帧 · 6.49 秒（含准备）",
+      "width": 2048,
+      "height": 1365,
+      "identical": true
+    }
+  },
+  "tests": [
+    {
+      "i": 0,
+      "ms": 11829,
+      "hash": "0fc23a508d4c7bc7d25f3cc12f0e13cf59d2e420b554f13ec2a4cc90b2bbd2dd",
+      "count": 0,
+      "max": 0,
+      "example": null,
+      "fallback": false
+    },
+    {
+      "i": 1,
+      "ms": 7519,
+      "hash": "0fc23a508d4c7bc7d25f3cc12f0e13cf59d2e420b554f13ec2a4cc90b2bbd2dd",
+      "count": 0,
+      "max": 0,
+      "example": null,
+      "fallback": false
+    },
+    {
+      "i": 2,
+      "ms": 6415,
+      "hash": "0fc23a508d4c7bc7d25f3cc12f0e13cf59d2e420b554f13ec2a4cc90b2bbd2dd",
+      "count": 0,
+      "max": 0,
+      "example": null,
+      "fallback": false
+    },
+    {
+      "i": 3,
+      "ms": 6457,
+      "hash": "0fc23a508d4c7bc7d25f3cc12f0e13cf59d2e420b554f13ec2a4cc90b2bbd2dd",
+      "count": 0,
+      "max": 0,
+      "example": null,
+      "fallback": false
+    },
+    {
+      "i": 4,
+      "ms": 6430,
+      "hash": "0fc23a508d4c7bc7d25f3cc12f0e13cf59d2e420b554f13ec2a4cc90b2bbd2dd",
+      "count": 0,
+      "max": 0,
+      "example": null,
+      "fallback": false
+    }
+  ]
+}

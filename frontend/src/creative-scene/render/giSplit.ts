@@ -280,7 +280,11 @@ export function tracedShadowContext(base: PassContext, binding: TracedShadowBind
       const coord = clampOp(ivec2Op(floorOp((screenCoordinate as unknown as TSLNode).xy)), zero2, maxC).toConst()
       const maskVec = texNode.load(coord)
       const ch = slot % 4
-      const vis: TSLNode = ch === 0 ? maskVec.r : ch === 1 ? maskVec.g : ch === 2 ? maskVec.b : maskVec.a
+      // One ray per light per sample. The mask encodes a bit (0 or 255),
+      // even for area lights. Decode it before applying continuous volume
+      // transmittance. Soft penumbrae come from accumulation across samples.
+      const bit = ch === 0 ? maskVec.r : ch === 1 ? maskVec.g : ch === 2 ? maskVec.b : maskVec.a
+      const vis: TSLNode = bit.round()
       const factor: TSLNode = volumesCast(builder) ? applyVolumeTransmittance(vis, lightNode.light) : vis
       return lightNode.baseColorNode.mul(factor)
     }

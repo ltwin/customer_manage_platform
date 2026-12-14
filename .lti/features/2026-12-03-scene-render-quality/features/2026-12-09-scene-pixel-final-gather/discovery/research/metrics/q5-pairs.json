@@ -1,0 +1,51 @@
+{
+  "grounded-objects": {
+    "sha256": [
+      "5adcac1d94ee15f37e7fe462108946a1e69d47f30ddd2e18935a69d7c3396b4f",
+      "57bbd9d19acff63e4efa4e74f7b5bf15bb72e872f8fbb037cfb529dedb03357e"
+    ],
+    "sharpness": []
+  },
+  "thin-wall": {
+    "sha256": [
+      "04c2088c1ffe5f5d4fe4295ab07b1b4c5dfd98023f840e10f119c5b2ec4aab21",
+      "d58f59871c62880c997c70d0cff8a2fcac530d6b9f562f6eaab77c89e9b53850"
+    ],
+    "sharpness": []
+  },
+  "color-bleed-detail": {
+    "sha256": [
+      "6a76f499c199a2769dc7ea2981d222e24d46465bafcd8ae4200e609941119fbd",
+      "a5832f03ca4bcc12658594f7b459cbe9e942d6970363e718d3ff6f0438aa7128"
+    ],
+    "sharpness": [
+      {
+        "mean": 149.34,
+        "std": 68.57,
+        "gx": 4.211,
+        "gy": 4.545,
+        "lap_rms": 38.85,
+        "bp_std": 31.45,
+        "bp_p99": 86.8,
+        "fft_ratio": 89.5
+      },
+      {
+        "mean": 149.47,
+        "std": 68.56,
+        "gx": 4.187,
+        "gy": 4.523,
+        "lap_rms": 38.89,
+        "bp_std": 31.41,
+        "bp_p99": 86.77,
+        "fft_ratio": 89.6
+      }
+    ]
+  },
+  "mirror-board": {
+    "sha256": [
+      "0808ab856b670abdf2511fc969dd24ca724c46148cd5ba5940c99a33e1454644",
+      "c826544487dfda589e559a02566126453b3deb338ef68d698d18193e4da25162"
+    ],
+    "sharpness": []
+  }
+}

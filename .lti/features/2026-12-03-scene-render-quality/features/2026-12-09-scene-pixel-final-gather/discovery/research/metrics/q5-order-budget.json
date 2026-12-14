@@ -1,0 +1,3628 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "gather": {
+    "events": [
+      {
+        "label": "prepass",
+        "frameId": 65,
+        "triangles": 40430,
+        "draws": 82
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 65,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 65,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 65,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 65,
+        "triangles": 47539,
+        "draws": 140
+      },
+      {
+        "label": "prepass",
+        "frameId": 66,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 66,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 66,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 66,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 66,
+        "triangles": 61067,
+        "draws": 183
+      },
+      {
+        "label": "prepass",
+        "frameId": 67,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 67,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 67,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 67,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 67,
+        "triangles": 74595,
+        "draws": 226
+      },
+      {
+        "label": "prepass",
+        "frameId": 68,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 68,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 68,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 68,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 68,
+        "triangles": 88123,
+        "draws": 269
+      },
+      {
+        "label": "prepass",
+        "frameId": 69,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 69,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 69,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 69,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 69,
+        "triangles": 101651,
+        "draws": 312
+      },
+      {
+        "label": "prepass",
+        "frameId": 70,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 70,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 70,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 70,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 70,
+        "triangles": 115179,
+        "draws": 355
+      },
+      {
+        "label": "prepass",
+        "frameId": 71,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 71,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 71,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 71,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 71,
+        "triangles": 128707,
+        "draws": 398
+      },
+      {
+        "label": "prepass",
+        "frameId": 72,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 72,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 72,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 72,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 72,
+        "triangles": 142235,
+        "draws": 441
+      },
+      {
+        "label": "prepass",
+        "frameId": 73,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 73,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 73,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 73,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 73,
+        "triangles": 155763,
+        "draws": 484
+      },
+      {
+        "label": "prepass",
+        "frameId": 74,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 74,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 74,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 74,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 74,
+        "triangles": 169291,
+        "draws": 527
+      },
+      {
+        "label": "prepass",
+        "frameId": 75,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 75,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 75,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 75,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 75,
+        "triangles": 182819,
+        "draws": 570
+      },
+      {
+        "label": "prepass",
+        "frameId": 76,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 76,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 76,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 76,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 76,
+        "triangles": 196347,
+        "draws": 613
+      },
+      {
+        "label": "prepass",
+        "frameId": 77,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 77,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 77,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 77,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 77,
+        "triangles": 209875,
+        "draws": 656
+      },
+      {
+        "label": "prepass",
+        "frameId": 78,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 78,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 78,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 78,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 78,
+        "triangles": 223403,
+        "draws": 699
+      },
+      {
+        "label": "prepass",
+        "frameId": 79,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 79,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 79,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 79,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 79,
+        "triangles": 236931,
+        "draws": 742
+      },
+      {
+        "label": "prepass",
+        "frameId": 80,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 80,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 80,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 80,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 80,
+        "triangles": 250459,
+        "draws": 785
+      },
+      {
+        "label": "prepass",
+        "frameId": 81,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 81,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 81,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 81,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 81,
+        "triangles": 263987,
+        "draws": 828
+      },
+      {
+        "label": "prepass",
+        "frameId": 82,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 82,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 82,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 82,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 82,
+        "triangles": 277515,
+        "draws": 871
+      },
+      {
+        "label": "prepass",
+        "frameId": 65,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 65,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 65,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 65,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 65,
+        "triangles": 291043,
+        "draws": 914
+      },
+      {
+        "label": "prepass",
+        "frameId": 66,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 66,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 66,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 66,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 66,
+        "triangles": 304571,
+        "draws": 957
+      },
+      {
+        "label": "prepass",
+        "frameId": 67,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 67,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 67,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 67,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 67,
+        "triangles": 318099,
+        "draws": 1000
+      },
+      {
+        "label": "prepass",
+        "frameId": 68,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 68,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 68,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 68,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 68,
+        "triangles": 331627,
+        "draws": 1043
+      },
+      {
+        "label": "prepass",
+        "frameId": 69,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 69,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 69,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 69,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 69,
+        "triangles": 345155,
+        "draws": 1086
+      },
+      {
+        "label": "prepass",
+        "frameId": 70,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 70,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 70,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 70,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 70,
+        "triangles": 358683,
+        "draws": 1129
+      },
+      {
+        "label": "prepass",
+        "frameId": 71,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 71,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 71,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 71,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 71,
+        "triangles": 372211,
+        "draws": 1172
+      },
+      {
+        "label": "prepass",
+        "frameId": 72,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 72,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 72,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 72,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 72,
+        "triangles": 385739,
+        "draws": 1215
+      },
+      {
+        "label": "prepass",
+        "frameId": 73,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 73,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 73,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 73,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 73,
+        "triangles": 399267,
+        "draws": 1258
+      },
+      {
+        "label": "prepass",
+        "frameId": 74,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 74,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 74,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 74,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 74,
+        "triangles": 412795,
+        "draws": 1301
+      },
+      {
+        "label": "prepass",
+        "frameId": 75,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 75,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 75,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 75,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 75,
+        "triangles": 426323,
+        "draws": 1344
+      },
+      {
+        "label": "prepass",
+        "frameId": 76,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 76,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 76,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 76,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 76,
+        "triangles": 439851,
+        "draws": 1387
+      },
+      {
+        "label": "prepass",
+        "frameId": 77,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 77,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 77,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 77,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 77,
+        "triangles": 453379,
+        "draws": 1430
+      },
+      {
+        "label": "prepass",
+        "frameId": 78,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 78,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 78,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 78,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 78,
+        "triangles": 466907,
+        "draws": 1473
+      },
+      {
+        "label": "prepass",
+        "frameId": 79,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 79,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 79,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 79,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 79,
+        "triangles": 480435,
+        "draws": 1516
+      },
+      {
+        "label": "prepass",
+        "frameId": 80,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 80,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 80,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 80,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 80,
+        "triangles": 493963,
+        "draws": 1559
+      },
+      {
+        "label": "prepass",
+        "frameId": 81,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 81,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 81,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 81,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 81,
+        "triangles": 507491,
+        "draws": 1602
+      },
+      {
+        "label": "prepass",
+        "frameId": 82,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 82,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 82,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 82,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 82,
+        "triangles": 521019,
+        "draws": 1645
+      },
+      {
+        "label": "prepass",
+        "frameId": 65,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 65,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 65,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 65,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 65,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 65,
+        "triangles": 534547,
+        "draws": 1688
+      },
+      {
+        "label": "prepass",
+        "frameId": 66,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 66,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 66,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 66,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 66,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 66,
+        "triangles": 548075,
+        "draws": 1731
+      },
+      {
+        "label": "prepass",
+        "frameId": 67,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 67,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 67,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 67,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 67,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 67,
+        "triangles": 561603,
+        "draws": 1774
+      },
+      {
+        "label": "prepass",
+        "frameId": 68,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 68,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 68,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 68,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 68,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 68,
+        "triangles": 575131,
+        "draws": 1817
+      },
+      {
+        "label": "prepass",
+        "frameId": 69,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 69,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 69,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 69,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 69,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 69,
+        "triangles": 588659,
+        "draws": 1860
+      },
+      {
+        "label": "prepass",
+        "frameId": 70,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 70,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 70,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 70,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 70,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 70,
+        "triangles": 602187,
+        "draws": 1903
+      },
+      {
+        "label": "prepass",
+        "frameId": 71,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 71,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 71,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 71,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 71,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 71,
+        "triangles": 615715,
+        "draws": 1946
+      },
+      {
+        "label": "prepass",
+        "frameId": 72,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 72,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 72,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 72,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 72,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 72,
+        "triangles": 629243,
+        "draws": 1989
+      },
+      {
+        "label": "prepass",
+        "frameId": 73,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 73,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 73,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 73,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 73,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 73,
+        "triangles": 642771,
+        "draws": 2032
+      },
+      {
+        "label": "prepass",
+        "frameId": 74,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 74,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 74,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 74,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 74,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 74,
+        "triangles": 656299,
+        "draws": 2075
+      },
+      {
+        "label": "prepass",
+        "frameId": 75,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 75,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 75,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 75,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 75,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 75,
+        "triangles": 669827,
+        "draws": 2118
+      },
+      {
+        "label": "prepass",
+        "frameId": 76,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 76,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 76,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 76,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 76,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 76,
+        "triangles": 683355,
+        "draws": 2161
+      },
+      {
+        "label": "prepass",
+        "frameId": 77,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 77,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 77,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 77,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 77,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 77,
+        "triangles": 696883,
+        "draws": 2204
+      },
+      {
+        "label": "prepass",
+        "frameId": 78,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 78,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 78,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 78,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 78,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 78,
+        "triangles": 710411,
+        "draws": 2247
+      },
+      {
+        "label": "prepass",
+        "frameId": 79,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 79,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 79,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 79,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 79,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 79,
+        "triangles": 723939,
+        "draws": 2290
+      },
+      {
+        "label": "prepass",
+        "frameId": 80,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 80,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 80,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 80,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 80,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 80,
+        "triangles": 737467,
+        "draws": 2333
+      },
+      {
+        "label": "prepass",
+        "frameId": 81,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 81,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 81,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 81,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 81,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 81,
+        "triangles": 750995,
+        "draws": 2376
+      },
+      {
+        "label": "prepass",
+        "frameId": 82,
+        "triangles": 6746,
+        "draws": 15
+      },
+      {
+        "label": "shadowMask",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "lit",
+        "frameId": 82,
+        "triangles": 6770,
+        "draws": 17
+      },
+      {
+        "label": "finalGather",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "finalGatherFilter",
+        "frameId": 82,
+        "triangles": 1,
+        "draws": 1
+      },
+      {
+        "label": "seen",
+        "frameId": 82,
+        "triangles": 3,
+        "draws": 3
+      },
+      {
+        "label": "ssrTrace",
+        "frameId": 82,
+        "triangles": 5,
+        "draws": 5
+      },
+      {
+        "label": "composite",
+        "frameId": 82,
+        "triangles": 764523,
+        "draws": 2419
+      }
+    ],
+    "raw": [
+      {
+        "label": "fragment_traced_final_gather",
+        "sampledTex": 10,
+        "depthTex": 1,
+        "totalTex": 11,
+        "storageBuf": 6,
+        "isShadowMask": false,
+        "isTrace": true,
+        "isOpaqueGI": false,
+        "isGlass": false,
+        "hasMaskLoad": true
+      }
+    ],
+    "filter": [
+      {
+        "label": "fragment_traced_final_gather_filter",
+        "sampledTex": 2,
+        "depthTex": 1,
+        "totalTex": 3,
+        "storageBuf": 0,
+        "isShadowMask": false,
+        "isTrace": true,
+        "isOpaqueGI": false,
+        "isGlass": false,
+        "hasMaskLoad": true
+      }
+    ],
+    "errors": [],
+    "fallback": false
+  },
+  "noShadow": [
+    {
+      "label": "lit",
+      "frameId": 65,
+      "triangles": 20658,
+      "draws": 29
+    },
+    {
+      "label": "prepass",
+      "frameId": 65,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 65,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 65,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 65,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 65,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 65,
+      "triangles": 24987,
+      "draws": 71
+    },
+    {
+      "label": "lit",
+      "frameId": 66,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 66,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 66,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 66,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 66,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 66,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 66,
+      "triangles": 32995,
+      "draws": 88
+    },
+    {
+      "label": "lit",
+      "frameId": 67,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 67,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 67,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 67,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 67,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 67,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 67,
+      "triangles": 41003,
+      "draws": 105
+    },
+    {
+      "label": "lit",
+      "frameId": 68,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 68,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 68,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 68,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 68,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 68,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 68,
+      "triangles": 49011,
+      "draws": 122
+    },
+    {
+      "label": "lit",
+      "frameId": 69,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 69,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 69,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 69,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 69,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 69,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 69,
+      "triangles": 57019,
+      "draws": 139
+    },
+    {
+      "label": "lit",
+      "frameId": 70,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 70,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 70,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 70,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 70,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 70,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 70,
+      "triangles": 65027,
+      "draws": 156
+    },
+    {
+      "label": "lit",
+      "frameId": 71,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 71,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 71,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 71,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 71,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 71,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 71,
+      "triangles": 73035,
+      "draws": 173
+    },
+    {
+      "label": "lit",
+      "frameId": 72,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 72,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 72,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 72,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 72,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 72,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 72,
+      "triangles": 81043,
+      "draws": 190
+    },
+    {
+      "label": "lit",
+      "frameId": 73,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 73,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 73,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 73,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 73,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 73,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 73,
+      "triangles": 89051,
+      "draws": 207
+    },
+    {
+      "label": "lit",
+      "frameId": 74,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 74,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 74,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 74,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 74,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 74,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 74,
+      "triangles": 97059,
+      "draws": 224
+    },
+    {
+      "label": "lit",
+      "frameId": 75,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 75,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 75,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 75,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 75,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 75,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 75,
+      "triangles": 105067,
+      "draws": 241
+    },
+    {
+      "label": "lit",
+      "frameId": 76,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 76,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 76,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 76,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 76,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 76,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 76,
+      "triangles": 113075,
+      "draws": 258
+    },
+    {
+      "label": "lit",
+      "frameId": 77,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 77,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 77,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 77,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 77,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 77,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 77,
+      "triangles": 121083,
+      "draws": 275
+    },
+    {
+      "label": "lit",
+      "frameId": 78,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 78,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 78,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 78,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 78,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 78,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 78,
+      "triangles": 129091,
+      "draws": 292
+    },
+    {
+      "label": "lit",
+      "frameId": 79,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 79,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 79,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 79,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 79,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 79,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 79,
+      "triangles": 137099,
+      "draws": 309
+    },
+    {
+      "label": "lit",
+      "frameId": 80,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 80,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 80,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 80,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 80,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 80,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 80,
+      "triangles": 145107,
+      "draws": 326
+    },
+    {
+      "label": "lit",
+      "frameId": 81,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 81,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 81,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 81,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 81,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 81,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 81,
+      "triangles": 153115,
+      "draws": 343
+    },
+    {
+      "label": "lit",
+      "frameId": 82,
+      "triangles": 4006,
+      "draws": 5
+    },
+    {
+      "label": "prepass",
+      "frameId": 82,
+      "triangles": 3994,
+      "draws": 4
+    },
+    {
+      "label": "finalGather",
+      "frameId": 82,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "finalGatherFilter",
+      "frameId": 82,
+      "triangles": 1,
+      "draws": 1
+    },
+    {
+      "label": "seen",
+      "frameId": 82,
+      "triangles": 3,
+      "draws": 3
+    },
+    {
+      "label": "ssrTrace",
+      "frameId": 82,
+      "triangles": 5,
+      "draws": 5
+    },
+    {
+      "label": "composite",
+      "frameId": 82,
+      "triangles": 161123,
+      "draws": 360
+    }
+  ],
+  "sunPlus4": {
+    "orderFrames1": 18,
+    "orderFrames2": 18,
+    "orderFrames3": 18,
+    "shot2PrepareRan": false,
+    "mem1": {
+      "attributes": 56,
+      "attributesSize": 112920,
+      "geometries": 30,
+      "indexAttributes": 19,
+      "indexAttributesSize": 81408,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 63,
+      "programsSize": 2653863,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 24,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 57,
+      "texturesSize": 247915216,
+      "uniformBuffers": 304,
+      "uniformBuffersSize": 97136,
+      "total": 251449151
+    },
+    "mem2": {
+      "attributes": 56,
+      "attributesSize": 112920,
+      "geometries": 30,
+      "indexAttributes": 19,
+      "indexAttributesSize": 81408,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 63,
+      "programsSize": 2653863,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 24,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 57,
+      "texturesSize": 247915216,
+      "uniformBuffers": 304,
+      "uniformBuffersSize": 97136,
+      "total": 251449151
+    },
+    "mem3": {
+      "attributes": 56,
+      "attributesSize": 112920,
+      "geometries": 30,
+      "indexAttributes": 19,
+      "indexAttributesSize": 81408,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 63,
+      "programsSize": 2653863,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 24,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 57,
+      "texturesSize": 247915216,
+      "uniformBuffers": 304,
+      "uniformBuffersSize": 97136,
+      "total": 251449151
+    },
+    "shot2MaterialRecompiles": 0,
+    "audit": {
+      "maxAllFragmentTextures": 16,
+      "materialMaxTex": 11,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 6,
+      "shadowMaskTex": [
+        4
+      ]
+    }
+  },
+  "lightTransitions": {
+    "four_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 2
+    },
+    "five_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 2
+    },
+    "eight_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 3
+    },
+    "eight_reversed": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 3
+    }
+  },
+  "probesOff": {
+    "frames": 18,
+    "meanLuma": 170.33,
+    "shadowFallback": false
+  }
+}

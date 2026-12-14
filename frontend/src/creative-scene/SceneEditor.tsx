@@ -95,7 +95,7 @@ import { openScene } from './session.ts'
 import { applyOps, cameraDefaults, localContent, localRevision, sameValue, subtree, withoutNoops, worldAreaScale, type WireOp } from './state/apply.ts'
 import {
   activeBucketKey, applyDraftDeltas, changedDraftBaselines, collectPendingDrafts, diffDraftDeltas, draftsAfterFrameEdit, contextOf, createEditorStore, discardActiveDraftPath, discardDrafts, displayModes, displayOf, emptyDraftHistory, formatPendingDraftLines,
-  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, nextShadowFallbackNote, noticeDurationMs, noticePatch, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, evictedCoupledIDs, reconcileDrafts, removeDraftPaths, resolveActiveMarkerID, restoreDraftEntries, pendingPosePaths, settleCoupledDraft,
+  invalidateStashedBaselines, isSceneTab, isScrubCommit, modeOf, navigateFrame, nextHistoryTarget, nextFinalGatherFallbackNote, nextShadowFallbackNote, noticeDurationMs, noticePatch, OptimisticDraftPrunes, prioritizePanel, pruneDraftHistoryPaths, pushDraftHistory, evictedCoupledIDs, reconcileDrafts, removeDraftPaths, resolveActiveMarkerID, restoreDraftEntries, pendingPosePaths, settleCoupledDraft,
   stampActiveDraftMeta, startPlaybackState, stopPlaybackState, tabAfterSelection, tabAvailability, toggleWireframe, writeAutoKey,
   type BottomTab, type DraftBoneCheck, type DraftHistory, type DraftState, type EditorUI, type MenuKind, type NoticeLevel, type PendingDraftEntry, type PendingDraftGroup, type Popup, type PropertiesTab,
 } from './state/sceneStore.ts'
@@ -2406,7 +2406,11 @@ export default function SceneEditor({
     )
     if (exportAbort.current === controller) exportAbort.current = null
     if (out.ok) {
-      ui.setState((prev) => ({ shadowFallbackNote: nextShadowFallbackNote(prev.shadowFallbackNote, plan.passes, shooters) }))
+      ui.setState((prev) => ({
+        shadowFallbackNote: nextShadowFallbackNote(prev.shadowFallbackNote, plan.passes, shooters),
+        finalGatherFallbackNote: nextFinalGatherFallbackNote(prev.finalGatherFallbackNote, plan.passes, shooters),
+        sharedTraceFallbackNote: plan.passes.includes('lit') ? shooters.some((s) => s.sharedTraceFallback) : prev.sharedTraceFallbackNote,
+      }))
       const nodeIDs = out.result.nodes.map((n) => n.node_id)
       const exportedIDs = plan.markerIDs?.length ? plan.markerIDs : plan.cameraObjectIDs
       setExportRun({
@@ -3458,6 +3462,8 @@ export default function SceneEditor({
                         trace={u.trace}
                         warming={u.probesWarming}
                         shadowFallbackNote={u.shadowFallbackNote}
+                        finalGatherFallbackNote={u.finalGatherFallbackNote}
+                        sharedTraceFallbackNote={u.sharedTraceFallbackNote}
                         readOnly={readOnly}
                         display={display}
                         physical={shown.environment.sky.kind === 'physical'}

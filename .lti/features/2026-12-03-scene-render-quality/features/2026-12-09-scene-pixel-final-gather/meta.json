@@ -1,6 +1,6 @@
 {
   "uid": "0062002d-2cb9-469f-b7aa-ee34fa4d51d8",
-  "revision": 7,
+  "revision": 9,
   "id": "scene-pixel-final-gather",
   "kind": "feature",
   "assurance": "governed",
@@ -24,7 +24,7 @@
   },
   "state": "in-progress",
   "createdAt": "2026-12-09T11:42:48.886Z",
-  "updatedAt": "2026-12-14T06:19:45.997Z",
+  "updatedAt": "2026-12-14T06:35:14.909Z",
   "risk": {
     "factors": [
       "perf-sensitive",
@@ -34,13 +34,13 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-12-14T06:19:45.420Z",
-      "contentHash": "ea18a2e86b88af6e"
+      "at": "2026-12-14T06:35:14.350Z",
+      "contentHash": "3b8e413317f40192"
     },
     "design": {
       "by": "samson",
-      "at": "2026-12-14T06:19:45.420Z",
-      "contentHash": "79be80dc05a315dc"
+      "at": "2026-12-14T06:35:14.350Z",
+      "contentHash": "893884edfdf4bfe9"
     }
   },
   "approvalHistory": [
@@ -55,6 +55,18 @@
       "at": "2026-12-14T03:11:03.467Z",
       "contentHash": "a5c60f3b8304ee54",
       "role": "design"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-14T06:19:45.420Z",
+      "contentHash": "ea18a2e86b88af6e",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-14T06:19:45.420Z",
+      "contentHash": "79be80dc05a315dc",
+      "role": "design"
     }
   ],
   "revisions": [
@@ -62,6 +74,13 @@
       "at": "2026-12-14T04:55:35.749Z",
       "summary": "待 owner 审阅。生产物理天空下墙角和暗室峰值退化，拟在 Q5 内分离探针与环境贡献，单变量验证共享探针止漏，并增设暗室峰值、墙角亮度差及 Q4 成片回归三项门槛。Q6 暂停，原指标保留，未批准实施。",
       "contentHash": "82178058b6cf6926",
+      "added": [],
+      "removed": []
+    },
+    {
+      "at": "2026-12-14T06:35:09.244Z",
+      "summary": "owner 批准仅将带窗薄墙的固定 16 跳参考从 256 提高至 2048 路径，保留原对照与 8% 等全部上限。",
+      "contentHash": "3b8e413317f40192",
       "added": [],
       "removed": []
     }

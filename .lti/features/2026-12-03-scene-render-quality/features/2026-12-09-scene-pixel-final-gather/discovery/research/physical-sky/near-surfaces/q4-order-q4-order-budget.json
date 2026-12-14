@@ -1,0 +1,244 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "sunPlus4": {
+    "orderFrames1": 18,
+    "orderFrames2": 18,
+    "orderFrames3": 18,
+    "shot2PrepareRan": false,
+    "mem1": {
+      "attributes": 56,
+      "attributesSize": 112920,
+      "geometries": 30,
+      "indexAttributes": 19,
+      "indexAttributesSize": 81408,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 63,
+      "programsSize": 2650184,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 24,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 57,
+      "texturesSize": 247915216,
+      "uniformBuffers": 304,
+      "uniformBuffersSize": 92672,
+      "total": 251441008
+    },
+    "mem2": {
+      "attributes": 56,
+      "attributesSize": 112920,
+      "geometries": 30,
+      "indexAttributes": 19,
+      "indexAttributesSize": 81408,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 63,
+      "programsSize": 2650184,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 24,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 57,
+      "texturesSize": 247915216,
+      "uniformBuffers": 304,
+      "uniformBuffersSize": 92672,
+      "total": 251441008
+    },
+    "mem3": {
+      "attributes": 56,
+      "attributesSize": 112920,
+      "geometries": 30,
+      "indexAttributes": 19,
+      "indexAttributesSize": 81408,
+      "indirectStorageAttributes": 0,
+      "indirectStorageAttributesSize": 0,
+      "programs": 63,
+      "programsSize": 2650184,
+      "readbackBuffers": 0,
+      "readbackBuffersSize": 0,
+      "renderTargets": 24,
+      "storageAttributes": 11,
+      "storageAttributesSize": 588608,
+      "textures": 57,
+      "texturesSize": 247915216,
+      "uniformBuffers": 304,
+      "uniformBuffersSize": 92672,
+      "total": 251441008
+    },
+    "shot2MaterialRecompiles": 0,
+    "audit": {
+      "maxAllFragmentTextures": 16,
+      "materialMaxTex": 11,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 6,
+      "shadowMaskTex": [
+        4
+      ]
+    }
+  },
+  "lightTransitions": {
+    "four_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 2
+    },
+    "five_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 2
+    },
+    "eight_single": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 3
+    },
+    "eight_reversed": {
+      "frames": 20,
+      "maxAllFragmentTextures": 16,
+      "gather": [
+        {
+          "label": "fragment_traced_final_gather",
+          "sampledTex": 10,
+          "depthTex": 1,
+          "totalTex": 11,
+          "storageBuf": 6,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "filter": [
+        {
+          "label": "fragment_traced_final_gather_filter",
+          "sampledTex": 2,
+          "depthTex": 1,
+          "totalTex": 3,
+          "storageBuf": 0,
+          "isShadowMask": false,
+          "isTrace": true,
+          "isOpaqueGI": false,
+          "isGlass": false,
+          "hasMaskLoad": true
+        }
+      ],
+      "materialMaxTex": 8,
+      "traceMaxTex": 16,
+      "compositeMaxTex": 14,
+      "opaqueShadowDepthBindings": 0,
+      "glassShadowDepthBindings": 3
+    }
+  },
+  "probesOff": {
+    "frames": 18,
+    "meanLuma": 170.33,
+    "shadowFallback": false
+  }
+}
