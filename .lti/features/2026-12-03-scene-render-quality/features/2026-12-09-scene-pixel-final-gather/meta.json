@@ -1,12 +1,12 @@
 {
   "uid": "0062002d-2cb9-469f-b7aa-ee34fa4d51d8",
-  "revision": 3,
+  "revision": 7,
   "id": "scene-pixel-final-gather",
   "kind": "feature",
   "assurance": "governed",
   "epic": "scene-render-quality",
   "designBinding": {
-    "version": 3,
+    "version": 4,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -22,9 +22,9 @@
     ],
     "delivers": []
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-09T11:42:48.886Z",
-  "updatedAt": "2026-12-14T03:11:03.904Z",
+  "updatedAt": "2026-12-14T06:19:45.997Z",
   "risk": {
     "factors": [
       "perf-sensitive",
@@ -34,19 +34,51 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-12-14T03:11:03.467Z",
-      "contentHash": "f94bb42a90fe08e1"
+      "at": "2026-12-14T06:19:45.420Z",
+      "contentHash": "ea18a2e86b88af6e"
     },
     "design": {
       "by": "samson",
-      "at": "2026-12-14T03:11:03.467Z",
-      "contentHash": "a5c60f3b8304ee54"
+      "at": "2026-12-14T06:19:45.420Z",
+      "contentHash": "79be80dc05a315dc"
     }
   },
-  "approvalHistory": [],
-  "revisions": [],
+  "approvalHistory": [
+    {
+      "by": "samson",
+      "at": "2026-12-14T03:11:03.467Z",
+      "contentHash": "f94bb42a90fe08e1",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-14T03:11:03.467Z",
+      "contentHash": "a5c60f3b8304ee54",
+      "role": "design"
+    }
+  ],
+  "revisions": [
+    {
+      "at": "2026-12-14T04:55:35.749Z",
+      "summary": "待 owner 审阅。生产物理天空下墙角和暗室峰值退化，拟在 Q5 内分离探针与环境贡献，单变量验证共享探针止漏，并增设暗室峰值、墙角亮度差及 Q4 成片回归三项门槛。Q6 暂停，原指标保留，未批准实施。",
+      "contentHash": "82178058b6cf6926",
+      "added": [],
+      "removed": []
+    }
+  ],
+  "baseline": {
+    "commit": "d9659925a5dc3244231c8e1809ccae1c9ba7da03",
+    "at": "2026-12-14T03:11:55.472Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "89ec2ed1626a4d1fd3bec75018f02e83244be50e3fc2ab808e43f67aea150eda"
+    },
+    "preExisting": [
+      ".lti/snapshots/89ec2ed1626a4d1fd3bec75018f02e83244be50e3fc2ab808e43f67aea150eda.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

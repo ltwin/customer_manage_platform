@@ -10,9 +10,23 @@ decisionsPending: false
 ---
 # 本次交付
 
+> **2026-12-14 · 探针止漏修订已获 owner 批准。** 本次继承画质 Epic v4。Q6 暂停，生产保留 Q4，Q5 仍须通过全部验收。
+
+### 本次审阅重点
+
+[首轮验证](discovery/research/q5-verification.md)中，物理天空下薄墙误差 18.51%，封闭暗室均值 0.04555。关闭命中点的间接光后，暗室归零，带窗薄墙误差升至 79.64%。现有证据只定位到探针和未覆盖环境补光的合计贡献。Q3 原始夹具走普通光照，不能作为生产验收依据。
+
+| 新增的硬指标 | 冻结基线 | Q5 初版复核 | 通过条件 |
+|---|---:|---:|---|
+| M1 封闭暗室峰值，384 × 256 线性辐照度 | 原 Q2 约 0.2240 | 16 帧 2.1967，64 帧 2.1643 | 两档均不超过原 Q2 峰值 |
+| M2 薄墙墙顶角、墙脚相对邻墙的亮度差，灰阶 | Q4 +6.56、−5.55 | +36.59、+14.34 | 两处的正差分别不超过 Q4，墙脚不可发亮 |
+| M3 相较 Q4 的成片退化 | Q4 竖缝最大亮度差 +0.43 灰阶 | +15.67 灰阶，墙边可见亮线 | 竖缝不超过 Q4，四组原尺寸对照均无新增或加重缺陷 |
+
+以上读数仅供审阅。判定使用[详细设计 §6.3](design.md)规定的原始精度、坐标及[冻结数据](discovery/research/metrics/q5-quality.json)。初版三项均失败。原 4.2–4.4 仍未通过，详见[任务与复验顺序](tasks.md)。
+
 ## Why
 
-Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修订基线 v3）在 Q1（清晰度与方案 B+ 锁定、`cubePCSS` 修复）、Q2（DDGI 探针抗漏光与粗糙反射加固）、Q3（五组真机 Metal WebGPU 穿刺锁定 U4–U11 与 AC-1..AC-8 数值阈值）与 Q4（`render/traced/` 公共底座、逐像素光追软阴影与 J6 单 pass 隔离降级）全部结案合入 `develop` 后的第五个串行子项。
+Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修订基线 v4）在 Q1（清晰度与方案 B+ 锁定、`cubePCSS` 修复）、Q2（DDGI 探针抗漏光与粗糙反射加固）、Q3（五组真机 Metal WebGPU 穿刺锁定 U4–U11 与 AC-1..AC-8 数值阈值）与 Q4（`render/traced/` 公共底座、逐像素光追软阴影与 J6 单 pass 隔离降级）全部结案合入 `develop` 后的第五个串行子项。
 
 当前实时 GI（`realtime_gi`）出图与 `render_view` 已具备逐像素光追软阴影与加固探针，但漫反射间接光照仍由像素直接查询 0.25~4 m 粗探针网格，存在三类制约写实观感的物理短板：
 1. **一阶薄墙间接光漏光仍未彻底根除**：Q2 探针层虽已将 2 cm 暗室漏光压低约 17.7%，但粗网格探针在物理分辨率上无法精确贴合 2 cm 薄墙与墙角边界，室外强天光/亮墙的间接光仍有残留渗透。
@@ -29,7 +43,7 @@ Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修
    - 在 `HitShading` 新增 `gatherOne(origin, dir, seed, opts)` 与必需清理入口 `dispose(): void`，直接复用 `hit.ts` 内部单源的 `surfaceHit`、`directAt`、`environmentAt`、`pastCuts`、`backFace` 与 `dfgLutAt`（仅计算纯漫反射直光 + 探针二跳多反弹，不引入 GGX/LTC 高光绑定，严守 J2 不复制材质/贴图/光源定义）；
    - 默认参数锁定 Q3 实测结论：默认追踪 `handle.reflect`（Tier-1 原始几何层；超容量随 `reflect` 自动降级至 Tier-2 代理层）、全程纯 BVH（`maxDistance = 0`，类型层用可辨识联合保证 `maxDistance > 0` 时必传返回入射辐射亮度的 `cutoffFallback`）、真天空未命中在 miss 分支按 `envMip = 0.5`（`PMREMUtils` 显式梯度）采样、严格保留 `FrontSide` 背面置 0（`hitKind = -1`）与 `CUT_RETRIES = 4` 透明裁切穿透；
    - **二次命中直光遵循 `castShadow` 语义**：`directAt` 增加可选 `respectCastShadow` 开关并在 `gatherOne` 中开启（同时保持 Q2 既有 `bounce()`/`radiance()` 为 `false` 不漂移基线），确保架空 `plane@1` 等 `castShadow = false` 仅接收平面在主光照与一阶反弹直光中表现一致（一阶反弹可命中并反射，但其自身不遮挡二次命中点的直光阴影射线）；
-   - **二跳探针偏移硬性不变量（遵循 lesson `ddgi-bounce2-probe-bias-hit-normal`）**：`gatherOne` 在命中点回调 `indirect(P, nGeom, n, V)` 时，**`V` 固定传入 `surfaceHit` 已朝入射光翻转后的命中面几何法线 `nGeom`（严禁传 `-dir`）**，杜绝 2 cm 薄墙拐角 12.5 cm 反向穿墙亮边（含 `DoubleSide` 背面仍正确着色）。
+   - **二跳探针偏移硬性不变量（遵循 lesson `ddgi-bounce2-probe-bias-hit-normal`）**：`gatherOne` 在命中点回调 `indirect(P, nGeom, n, V)` 时，**`V` 固定传入 `surfaceHit` 已朝入射光翻转后的命中面几何法线 `nGeom`（严禁传 `-dir`）**，降低短射线反向偏移穿墙的风险（含 `DoubleSide` 背面仍正确着色）。这一约束无法单独保证物理天空下止漏。
 
 2. **在 `render/traced/` 扩展无偏可见半球采样与逐像素 Final Gather 双 pass**：
    - `render/traced/sampling.ts`：新增确定性余弦权重半球方向构造 `cosineHemisphereTSL` / `cosineHemisphereCPU`（Duff et al. 2017 无分支正交基 + Malley 映射，`u1` 钳位至 `[0, 1 - 1e-6]` 保证平面上无边界弃射），复用 Q4 显式 `sampleIndex = max(k, 0)` 的 Cranley-Patterson 位移 R2 低差异序列（`FINAL_GATHER_SAMPLE_SLOT = 16`，与 Q4 阴影槽 `0..7` 严格隔离），并补充无 `frameId` 依赖的 `directAt` 随机种子 `gatherRaySeedTSL`；
@@ -56,6 +70,11 @@ Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修
    - `engines.ts` 将 `worldNs` 从 `14` 升至 `22`、`PICTURE_AFTER_WARMUP` 从 `'update'` 改为 `'freeze'`，保守维持 `slack = 8`（延续 Epic U8 延期补测限制，严守 J6 不降采样）；
    - 在 M4 Pro 产出改前（Q4）vs 改后（Q5）典型参考场景 2K 导出对照包存档于 `discovery/research/`，交 owner 完成目视验收与下游重绘（`gpt-image-2.5`）评审。
 
+6. **在 Q5 内修复物理天空下的多次反弹漏光**
+   - 对同一冻结体积拆分探针项、覆盖率和未覆盖天空项。仅在有对应证据时，对探针更新的命中偏移、跨墙插值可见性或覆盖回退逐一验证。控制组复用原 Q2，单独冻结原 Q4 的成片。
+   - 保留每像素每帧一条一阶采集射线、逐帧 3×3 滤波、探针编码与深度矩协议。若现有路径无法兼顾止漏与真实反弹，另提关键区域额外一次真实反弹的实验预算与评审，本次不实施该实验。
+   - 保持主视图的视向语义。禁止全局压暗、追加 AO 或扩大滤波半径来遮盖白边。未达标就撤销候选并保留失败记录。Q5 通过技术与 owner 验收、结案并合回 `develop` 后才恢复 Q6。
+
 > **契约交付映射**：`delivers: []`（不交付 Epic 目标契约；无后端代码、快照 schema、HTTP API 或 `worldTraceVersion` 变更，均由 Q6 统一收口）。
 
 ## Acceptance Criteria
@@ -75,7 +94,7 @@ Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修
 
 **AC-Q5-3 一阶薄墙止漏、接触遮挡、逐帧滤波对照、边缘语义与镜面一致性（承接 Epic AC-2、AC-4、AC-5）**
 - **WHEN** 在本机 Metal WebGPU 上以测试钩子 `gpuTestHooks.finalGatherCapture` 直接采集生产 `FinalGatherFilterNode` 全部有效样本（`k >= 0`）的线性 RGB 均值，与同分辨率、曝光、表面掩码和 ROI 的 `probeCheck(..., { bounces: 16, terminal: 'zero' }).reference` 对照（并含负控验证 FG 关闭/置零必判不通过），同时以同射线/抖动/曝光对照逐帧滤波 vs Q3 累积后滤波 `F(mean(E_k))`，覆盖 `thin-wall`、真 2 cm `dark-room`、`grounded-objects`、`color-bleed-detail`、`cornell`、`backlit-room`、`mirror-board`（含跨屏边缘、镜中镜与中粗糙金属）、同法线高反差前后景深度边、强法线贴图斜光、架空 `plane@1` 夹于灯与二次命中面之间、`DoubleSide` 背面、`clip` 镂空与 Tier-2 仅代理（`3 mm`），**THEN**：
-  - **薄墙止漏（AC-2）**：`thin-wall` 全图 `meanDiff ≤ 8%`、四测量区 `|err| ≤ 10%`；真 2 cm `dark-room` 均值 `≤ 0.012` 且严格 `≤` 同场景 Q2 探针基线（零 12.5 cm 拐角白边、无多反弹雪球）；
+  - **薄墙止漏（AC-2，须同时满足 AC-Q5-6）**：`thin-wall` 全图 `meanDiff ≤ 8%`、四测量区 `|err| ≤ 10%`；真 2 cm `dark-room` 均值 `≤ 0.012` 且严格 `≤` 同场景 Q2 探针基线（零 12.5 cm 拐角白边、无多反弹雪球）；
   - **接触遮挡、渗色与滤波验证（AC-4）**：`grounded-objects` 全部 4 接触 ROI `|err| ≤ 6%`（`meanDiff ≤ 10%`），`color-bleed-detail` 与 `cornell` 各 ROI `|err| ≤ 10%`（`meanDiff ≤ 12%`），`backlit-room` 各 ROI `|err| ≤ 5%`；逐帧滤波与 `F(mean(E_k))` 在 16f/64f 接触 ROI、高亮离群点、镜中镜与透明细边均达标且 `color-bleed-detail` 棋盘高频锐度无退化、同法线前后景无跨边串色；
   - **镜面与屏缘连续性（AC-5）**：`mirror-board` `mirror_bounce |err| ≤ 6%`，镜中屏内 `seen` 命中与直接视野一致、无斑点闪烁，跨屏边缘（屏内 `seen` → 屏外探针）实测并记录无突兀接缝；
   - **边缘语义**：架空 `plane@1` 不遮挡二次命中点直光、`DoubleSide` 背面正确着色、`FrontSide` 背面置 0、`clip` 镂空透光、Tier-2 代理（`3 mm`）无自交发黑、强法线贴图斜光无能量过亮；
@@ -95,7 +114,17 @@ Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修
   - 产出改前（Q4）vs 改后（Q5）2K 导出对照样例存档于 `discovery/research/` 供 owner 完成视觉验收与下游 `gpt-image-2.5` 重绘评审并记录结论；
   - `make check-frontend` 与合回 `develop` 前主检出 `make check-merge` 全绿。
 
+**AC-Q5-6 物理天空下的局部止漏与 Q4 成片回归（补充 AC-Q5-3，承接 Epic AC-2）**
+
+- **WHEN** 正式夹具完成天空字段补全并确认生产物理光照已挂载，**THEN** 按设计 §6.2–6.3 固定机位、光照、曝光、采样序列、几何、对照文件与测区。缺失基线、误用普通天空、降级、样本不足、非有限值或参考漂移均不得放行。
+- **WHEN** 测量全封闭 2 cm 暗室，**THEN** M1 在 384 × 256 同一采集序列的前 16、全部 64 帧上分别取逐像素时间均值的峰值，两档均不超过冻结的原 Q2 同场峰值。保留暗室均值 ≤ 0.012 且不高于原 Q2、带窗薄墙全图误差 ≤ 8% 和四区绝对相对误差各 ≤ 10%。
+- **WHEN** 测量固定薄墙 2K 导出的两处墙角，**THEN** M2 每处相对邻近墙面的正亮度差不高于原 Q4。分别记录有符号差值，禁止两处互相抵消。
+- **WHEN** 对照四组成片，**THEN** M3 的薄墙竖缝最差段不超过原 Q4，owner 按场景逐项确认无新增或加重的亮边、异常压暗、色偏、噪斑、细节损失或镜边接缝。以原始成片判断，重绘另评。任一失败或待审都阻断验收。
+- **WHEN** 候选影响共享探针，**THEN** 原交互、反射、曝光变化、编辑收敛、降级、资源和几何边界回归通过，保留合法天光和反弹。重跑 AC-Q5-1 至 AC-Q5-5，重复出图最大通道差仍须为 0，64/16 帧与 12/3/35 秒上限不变。
+
 ## Impact
+
+- **本次扩大范围**。允许在 `frontend/src/creative-scene/render/probes/kernels.ts` 和 `frontend/src/creative-scene/render/probes/lookup.ts` 做有证据支持的单变量实验。诊断、基线校验和指标测试复用以下逐像素追踪层与前端测试入口。保留 Q2 归档与固定参考，禁止将实验策略写入场景或用户设置。
 
 - **前端光追底座（可配置一阶采集接口）**：
   - `frontend/src/creative-scene/render/trace/hit.ts`（新增 `gatherOne` 与必需 `dispose()`；`directAt` 增加可选 `respectCastShadow` 并在 `gatherOne` 中开启）
@@ -118,7 +147,7 @@ Q5（`scene-pixel-final-gather`）是已批准 Epic `scene-render-quality`（修
 ## Risk Notes
 
 - **性能敏感（`perf-sensitive`）**：
-  - 参考场景预计通过跳过屏幕空间 AO、屏幕探针查询和持续探针更新节约部分耗时。收益及是否能抵消 FG 开销以生产图实测为准。
+  - 首版参考 2K 复测最慢 12.163 s，修正预热后的压力出图为 28.851 / 38.669 s。早期脚本缺失预热常量，以下历史计时仅作背景。独立跟踪耗时与重复导出偶发 1 级差异，修复漏光后仍须复测。
   - [Q4 固定压力机位](../2026-12-08-scene-traced-shadows/discovery/research/q4-verification.md#L130) 出图为 35.582 秒，关闭光追阴影后仍为 34.957 秒，含其余 GI 工作。历史 37–39 秒推算采用 Q3 的代理层 FG 耗时，不能替代 Q5 原始层实测。独立的 [P1a 实验](../../../2026-10-24-scene-performance/design.md) 负责研究性能优化。Q5 不引入 Rust 依赖、简化光栅几何或修改采样数。
   - 延续 Epic U8 已知验证限制：当前无低性能参考设备真机，保守维持 `engines.ts` `slack = 8`（绝不降低 64f/16f 采样数）。
 - **滤波顺序差异与影响面广（`broad-impact`）**：
