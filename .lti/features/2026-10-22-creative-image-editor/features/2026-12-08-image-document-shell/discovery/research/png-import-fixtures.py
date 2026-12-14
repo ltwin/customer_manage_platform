@@ -22,8 +22,7 @@ def photo_cutout(source):
     return canvas
 
 
-def dense_gradient():
-    width, height = 8193, 7323
+def dense_gradient(width=8193, height=7323):
     x = np.arange(width)[None, :]
     rgba = np.empty((height, width, 4), dtype=np.uint8)
     for top in range(0, height, 64):
@@ -40,7 +39,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("photo", type=Path)
     parser.add_argument("output_directory", type=Path)
+    parser.add_argument("--extra", action="store_true", help="另生成 10240² 的 WebP 源图")
     args = parser.parse_args()
     args.output_directory.mkdir(parents=True, exist_ok=True)
     photo_cutout(args.photo).save(args.output_directory / "transparent.png", compress_level=6)
     dense_gradient().save(args.output_directory / "dense.png", compress_level=6)
+
+    if args.extra:
+        dense_gradient(10240, 10240).save(args.output_directory / "limit.png", compress_level=1)

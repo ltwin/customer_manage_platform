@@ -35,7 +35,7 @@ if __name__ == "__main__":
         }
         if c.Width*c.Height > maxRasterPixels && !simpleVP8L {""")
     source = root / "frontend/src/creative-image/state/importTiles.ts"
-    old = "  return blob.type === 'image/png' && await isLargeRgbaPng"
+    old = "  return blob.type === 'image/png' && await "
     replace_once(source, old, """  if (blob.type === 'image/webp') {
     const header = new DataView(await blob.slice(0, 25).arrayBuffer())
     if (header.byteLength !== 25 || header.getUint32(0) !== 0x52494646 ||
