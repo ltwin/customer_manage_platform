@@ -11,15 +11,31 @@ import (
 	"io"
 )
 
-// The large-image path accepts a single non-interlaced RGBA8 raster. Keep the
-// compressed IDAT spans in place and inflate directly into one reusable tile band.
-func pngData(data []byte, w, h int) (*bufio.Reader, error) {
+// Only direct 8-bit samples with no interlacing or palette. A transparency
+// key (tRNS) would change the expansion rules and is rejected by pngData.
+func pngBytesPerPixel(data []byte, w, h int) int {
 	if len(data) < 33 || string(data[:8]) != "\x89PNG\r\n\x1a\n" || binary.BigEndian.Uint32(data[8:]) != 13 ||
 		string(data[12:16]) != "IHDR" || binary.BigEndian.Uint32(data[16:]) != uint32(w) ||
-		binary.BigEndian.Uint32(data[20:]) != uint32(h) || string(data[24:29]) != "\x08\x06\x00\x00\x00" ||
+		binary.BigEndian.Uint32(data[20:]) != uint32(h) || data[24] != 8 || data[26] != 0 || data[27] != 0 || data[28] != 0 ||
 		crc32.ChecksumIEEE(data[12:29]) != binary.BigEndian.Uint32(data[29:]) {
-		return nil, errSourceFallback
+		return 0
 	}
+	switch data[25] {
+	case 0:
+		return 1 // grayscale
+	case 2:
+		return 3 // RGB
+	case 4:
+		return 2 // grayscale and alpha
+	case 6:
+		return 4 // RGBA
+	default:
+		return 0
+	}
+}
+
+// Keep the compressed IDAT spans in place and inflate one row at a time.
+func pngData(data []byte) (*bufio.Reader, error) {
 	var spans []io.Reader
 	data = data[33:]
 	ended := false
@@ -81,7 +97,11 @@ func plainPNGMetadata(kind string, body []byte) bool {
 }
 
 func pngStrips(ctx context.Context, data []byte, w, h int, consume func(*image.NRGBA) error) error {
-	input, err := pngData(data, w, h)
+	bpp := pngBytesPerPixel(data, w, h)
+	if bpp == 0 {
+		return errSourceFallback
+	}
+	input, err := pngData(data)
 	if err != nil {
 		return err
 	}
@@ -91,32 +111,30 @@ func pngStrips(ctx context.Context, data []byte, w, h int, consume func(*image.N
 	}
 	defer func() { _ = zr.Close() }()
 	strip := image.NewNRGBA(image.Rect(0, 0, w, min(sourceEdge, h)))
-	prev := make([]byte, strip.Stride)
-	var filter [1]byte
+	// Filters reference the preceding *encoded-layout* row, even across bands.
+	// Keep both rows separate from the expanded, straight-alpha output.
+	row, prev := make([]byte, w*bpp+1), make([]byte, w*bpp+1)
 	for top := 0; top < h; top += sourceEdge {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		strip.Rect.Max.Y = min(sourceEdge, h-top)
 		for y := 0; y < strip.Rect.Dy(); y++ {
-			row := strip.Pix[y*strip.Stride : (y+1)*strip.Stride]
-			if _, err := io.ReadFull(zr, filter[:]); err != nil {
-				return err
-			}
 			if _, err := io.ReadFull(zr, row); err != nil {
 				return err
 			}
-			if err := unfilterRGBA(filter[0], row, prev); err != nil {
+			if err := unfilterPNG(row[0], row[1:], prev[1:], bpp); err != nil {
 				return err
 			}
-			prev = row
+			expandPNGRow(strip.Pix[y*strip.Stride:(y+1)*strip.Stride], row[1:], bpp)
+			row, prev = prev, row
 		}
 		if err := consume(strip); err != nil {
 			return err
 		}
 	}
 	// Force the Adler checksum and reject extra raster bytes or compressed streams.
-	if n, err := io.ReadFull(zr, filter[:]); n != 0 || err != io.EOF {
+	if n, err := io.ReadFull(zr, row[:1]); n != 0 || err != io.EOF {
 		return errSourceFallback
 	}
 	if _, err := input.ReadByte(); err != io.EOF {
@@ -125,8 +143,24 @@ func pngStrips(ctx context.Context, data []byte, w, h int, consume func(*image.N
 	return nil
 }
 
-func unfilterRGBA(filter byte, row, prev []byte) error {
-	const bpp = 4
+func expandPNGRow(dst, src []byte, bpp int) {
+	if bpp == 4 {
+		copy(dst, src)
+		return
+	}
+	for i, j := 0, 0; i < len(src); i, j = i+bpp, j+4 {
+		switch bpp {
+		case 1:
+			dst[j], dst[j+1], dst[j+2], dst[j+3] = src[i], src[i], src[i], 255
+		case 2:
+			dst[j], dst[j+1], dst[j+2], dst[j+3] = src[i], src[i], src[i], src[i+1]
+		case 3:
+			dst[j], dst[j+1], dst[j+2], dst[j+3] = src[i], src[i+1], src[i+2], 255
+		}
+	}
+}
+
+func unfilterPNG(filter byte, row, prev []byte, bpp int) error {
 	switch filter {
 	case 0:
 	case 1:

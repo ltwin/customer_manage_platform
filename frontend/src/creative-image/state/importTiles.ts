@@ -59,12 +59,13 @@ export async function jpegNeedsConversion(blob: Blob) {
 
 // Bandwidth preflight for the bounded server decoder. Stop at the first IDAT;
 // the server independently checks the entire file and the decoded tile digest.
-export async function isLargeRgbaPng(blob: Blob, width: number, height: number) {
+export async function isLargeDirectPng(blob: Blob, width: number, height: number) {
   const view = new DataView(await blob.slice(0, 64 * 1024).arrayBuffer())
   if (view.byteLength < 41 || view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
       view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452 ||
       view.getUint32(16) !== width || view.getUint32(20) !== height ||
-      view.getUint16(24) !== 0x0806 || view.getUint16(26) !== 0 || view.getUint8(28) !== 0) return false
+      view.getUint8(24) !== 8 || ![0, 2, 4, 6].includes(view.getUint8(25)) ||
+      view.getUint16(26) !== 0 || view.getUint8(28) !== 0) return false
   for (let i = 33; i + 8 <= view.byteLength;) {
     const size = view.getUint32(i)
     const kind = String.fromCharCode(...new Uint8Array(view.buffer, i + 4, 4))
@@ -94,7 +95,7 @@ async function canUseSource(raster: LocalRaster, source: ImportSource, formats: 
   if (!source.revision && (raw < 4 * 1024 * 1024 || blob.size * 3 >= raw)) return false
   if (blob.type === 'image/jpeg') return !await jpegNeedsConversion(blob).catch(() => true)
   if (width * height <= 16 * 1024 * 1024) return true
-  return blob.type === 'image/png' && await isLargeRgbaPng(blob, width, height).catch(() => false)
+  return blob.type === 'image/png' && await isLargeDirectPng(blob, width, height).catch(() => false)
 }
 
 // Check hashes before touching any evicted pixels. After a server import only

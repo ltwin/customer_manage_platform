@@ -102,7 +102,7 @@ import {
   awaitingFirstImage, checkImageSize, droppedImage, fitZoom, placementOps,
   layerTransform, originalSize, placementRect, placementTransform, planTransform, sampledSource, samplingPlan, type Placement, type PlacementPreview,
 } from './state/placement.ts'
-import { withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
+import { importSourceFor, withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
 import {
   isEditableEventTarget,
   resolveImageShortcut,
@@ -1211,12 +1211,12 @@ export default function ImageEditor({
       if (sessionRef.current !== session) return
       previewUrl = URL.createObjectURL(blob)
       setSourcePreview(previewUrl)
-      const { decoded, tiles } = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
+      const device = gpuRef.current?.device ?? null
+      const { decoded, tiles } = await withImageTiles(blob, device, undefined,
         async (size, batches) => ({ decoded: size, tiles: await collectLocalTiles(batches) }))
+      const source = await importSourceFor(blob, device, origin.initial_content_revision_id)
       if (sessionRef.current !== session || currentAccount() !== account) return
-      const manifestID = await session.stagePixels({ x: 0, y: 0, ...decoded }, tiles, 512, {
-        blob, revision: origin.initial_content_revision_id,
-      })
+      const manifestID = await session.stagePixels({ x: 0, y: 0, ...decoded }, tiles, 512, source)
       const ops: ImageOperation[] = []
       if (
         decoded.width !== base.image.canvas.width ||
@@ -1545,15 +1545,17 @@ export default function ImageEditor({
       const bounds = { x: 0, y: 0, width: draft.width, height: draft.height }
       const plan = planTransform(bounds, transform)
       checkImageSize(plan.output)
-      const tiles = await withImageTiles(blob, gpuRef.current?.device ?? null, undefined,
+      const device = gpuRef.current?.device ?? null
+      const tiles = await withImageTiles(blob, device, undefined,
         async (size, batches) => {
           if (size.width !== draft.width || size.height !== draft.height) {
             throw new Error('图片解码尺寸与预览不一致，请重新置入')
           }
           return collectLocalTiles(batches)
         })
+      const source = await importSourceFor(blob, device, draft.revision)
       currentState()
-      const original = await session.stagePixels(bounds, tiles, 512, { blob, revision: draft.revision })
+      const original = await session.stagePixels(bounds, tiles, 512, source)
       staged.push(original)
       const ops = placementOps(currentState(), draft, plan.output, original,
         plan.identity ? undefined : sampledSource(original, bounds, transform, 0, 0))

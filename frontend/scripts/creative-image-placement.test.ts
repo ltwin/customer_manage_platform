@@ -8,9 +8,9 @@ import {
   layerTransform, originalSize, planTransform, transformSource,
 } from '../src/creative-image/state/placement.ts'
 import { inverseAffineMatrix, transformPatches } from '../src/creative-image/engine/geometry.ts'
-import { imageTileGroups } from '../src/creative-image/state/imageDecode.ts'
+import { imageTileGroups, importSourceFor } from '../src/creative-image/state/imageDecode.ts'
 import { localRaster, type LocalRaster } from '../src/creative-image/state/localPixels.ts'
-import { resolveImportTiles, pixelDigest, jpegNeedsConversion, isLargeRgbaPng } from '../src/creative-image/state/importTiles.ts'
+import { resolveImportTiles, pixelDigest, jpegNeedsConversion, isLargeDirectPng } from '../src/creative-image/state/importTiles.ts'
 import { sha256Hex } from '../src/creative-image/workers/lti1.ts'
 import { buildInverseOps } from '../src/creative-image/state/undo.ts'
 import { downsampleRgbaToMip } from '../src/creative-image/workers/mip.ts'
@@ -258,14 +258,14 @@ const cold: ImportIO['lookup'] = async (items) => ({
   source_formats: ['image/jpeg'], items: items.map(() => ({ status: 'missing' })),
 })
 
-function pngPrefix(chunks: [string, number[]][], alpha = 6, interlace = 0) {
+function pngPrefix(chunks: [string, number[]][], colorType = 6, interlace = 0, depth = 8) {
   const buf = Buffer.alloc(33)
   buf.write('89504e470d0a1a0a', 0, 'hex')
   buf.writeUInt32BE(13, 8)
   buf.write('IHDR', 12)
   buf.writeUInt32BE(10000, 16)
   buf.writeUInt32BE(4500, 20)
-  buf.set([8, alpha, 0, 0, interlace], 24)
+  buf.set([depth, colorType, 0, 0, interlace], 24)
   const parts = chunks.map(([kind, data]) => {
     const chunk = Buffer.alloc(12 + data.length)
     chunk.writeUInt32BE(data.length)
@@ -276,9 +276,39 @@ function pngPrefix(chunks: [string, number[]][], alpha = 6, interlace = 0) {
   return new Blob([Buffer.concat([buf, ...parts])], { type: 'image/png' })
 }
 
-test('large PNG preflight accepts straight RGBA8 and skips costly known fallbacks before upload', async () => {
+test('PNG readback probe failure skips the source hint and is cached per device', async () => {
+  const png = pngPrefix([['IDAT', []]])
+  const device = {} as GPUDevice
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap')
+  let attempts = 0
+  try {
+    Object.defineProperty(globalThis, 'createImageBitmap', { configurable: true, value: async () => {
+      attempts++
+      throw new Error('bitmap readback unavailable')
+    } })
+    assert.equal(await importSourceFor(png, null), undefined)
+    const hints = await Promise.all([importSourceFor(png, device), importSourceFor(png, device, 'frozen')])
+    assert.deepEqual(hints, [undefined, undefined])
+    assert.equal(attempts, 1)
+    assert.equal(await importSourceFor(png, {} as GPUDevice), undefined)
+    assert.equal(attempts, 2)
+    assert.deepEqual(await importSourceFor(jpeg, device, 'frozen'), { blob: jpeg, revision: 'frozen' })
+    assert.equal(attempts, 2)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'createImageBitmap', previous)
+    else Reflect.deleteProperty(globalThis, 'createImageBitmap')
+  }
+})
+
+test('large PNG preflight accepts non-indexed 8-bit pixels and skips costly known fallbacks before upload', async () => {
   const head: [string, number[]] = ['IDAT', []]
-  const check = (blob: Blob) => isLargeRgbaPng(blob, 10000, 4500)
+  const check = (blob: Blob) => isLargeDirectPng(blob, 10000, 4500)
+  for (const kind of [0, 2, 4, 6]) {
+    assert.ok(await check(pngPrefix([head], kind)))
+    assert.equal(await check(pngPrefix([head], kind, 0, 16)), false)
+    assert.equal(await check(pngPrefix([head], kind, 1)), false)
+    assert.equal(await check(pngPrefix([['tRNS', [0, 0]], head], kind)), false)
+  }
   const srgb = Buffer.alloc(32)
   ;[31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000].forEach((v, i) => srgb.writeUInt32BE(v, i * 4))
   assert.ok(await check(pngPrefix([['sRGB', [0]], ['gAMA', [0, 0, 177, 143]], ['cHRM', [...srgb]], head])))
@@ -292,7 +322,7 @@ test('large PNG preflight accepts straight RGBA8 and skips costly known fallback
     pngPrefix([['tEXt', Array(65536).fill(0)], head]), pngPrefix([head]).slice(0, 20)]) {
     assert.equal(await check(blob), false)
   }
-  assert.equal(await isLargeRgbaPng(pngPrefix([head]), 4500, 10000), false)
+  assert.equal(await isLargeDirectPng(pngPrefix([head]), 4500, 10000), false)
 })
 
 test('large PNG references reuse the frozen original; unsupported PNG and large WebP only upload missing tiles', async () => {

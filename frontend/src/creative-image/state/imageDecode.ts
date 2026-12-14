@@ -1,5 +1,6 @@
 import { checkImageSize, type Size } from './placement.ts'
 import { align256 } from '../engine/geometry.ts'
+import { StreamingPngEncoder } from '../workers/pngCodec.ts'
 import { TILE_EDGE_DEFAULT } from '../workers/protocol.ts'
 
 export type DecodedTileSlice = Size & { tx: number; ty: number; pixels: Uint8Array }
@@ -28,6 +29,38 @@ export async function withImageTiles<T>(
   } finally {
     if (bitmap.width) bitmap.close()
   }
+}
+
+// Some bitmap/GPU paths round-trip through premultiplied channels even when
+// straight alpha is requested. Detect the loss before uploading a large file.
+// The server still compares every tile for each original it actually receives.
+const pngFidelity = new WeakMap<GPUDevice, Promise<boolean>>()
+
+async function probePngFidelity(device: GPUDevice) {
+  const pixels = Uint8Array.of(17, 99, 201, 0, 19, 123, 177, 1, 81, 132, 47, 128, 65, 23, 212, 255)
+  const encoder = new StreamingPngEncoder(4, 1, 1024, 0)
+  encoder.pushStrip(pixels, 1)
+  const png = new Blob([new Uint8Array(encoder.finish())], { type: 'image/png' })
+  return withImageTiles(png, device, undefined, async (_, batches) => {
+    for await (const batch of batches) {
+      const actual = batch.tiles[0]?.pixels
+      return actual?.length === pixels.length && pixels.every((v, i) => v === actual[i])
+    }
+    return false
+  })
+}
+
+export async function importSourceFor(blob: Blob, device: GPUDevice | null, revision?: string) {
+  if (blob.type === 'image/png') {
+    if (!device) return undefined
+    let exact = pngFidelity.get(device)
+    if (!exact) {
+      exact = probePngFidelity(device).catch(() => false)
+      pngFidelity.set(device, exact)
+    }
+    if (!await exact) return undefined
+  }
+  return { blob, revision }
 }
 
 type TileRect = Omit<DecodedTileSlice, 'pixels'>
