@@ -54,7 +54,7 @@ export type TraceStatus =
  * (render/nodes/SSRTraceNode.js), the original at tier 1 and the proxies at
  * tier 2; probes, the one the probes trace, the proxies at either tier (the
  * original only for the e2e's gpuTestHooks.probeLayer); and the tables. key
- * changes with either layer: a pipeline is built again for another
+ * changes with either layer or the presence of texture bindings
  * (sceneRenderer.ts keyOf).
  */
 export type TraceHandle = { readonly reflect: TraceLayer; readonly probes: TraceLayer; readonly tables: TraceTables; readonly tier: 'full' | 'proxy'; readonly key: string }
@@ -294,7 +294,7 @@ export class TraceBase {
     const reflect = this.reflecting
     if (s.state !== 'ready' || !reflect || !this.probing) return null
     const probes = gpuTestHooks.probeLayer === 'original' && reflect.kind === 'original' ? reflect : this.probing
-    return { reflect: reflect.layer, probes: probes.layer, tables: this.tables, tier: s.tier, key: `${s.tier}#${reflect.serial}+${probes.serial}` }
+    return { reflect: reflect.layer, probes: probes.layer, tables: this.tables, tier: s.tier, key: `${s.tier}#${reflect.serial}+${probes.serial}${this.tables.maps ? '' : '+plain'}` }
   }
 
   /** Where traced meshes changed since the last call (an empty box for nowhere), and none from then on. */
@@ -410,7 +410,15 @@ export class TraceBase {
       for (const p of Object.values(this.precisions)) p.blocked = false
     }
     const mapsChanged = this.maps.update(texturesOf(traced))
-    if (this.restyle(traced, mapsChanged)) this.lightingVersion++
+    const restyled = this.restyle(traced, mapsChanged)
+    if (restyled) this.lightingVersion++
+    // Pictures compile after ready() and discard their graph on scene changes.
+    // Skip generating all array sampling and cutout traversal for plain slots.
+    // Even a clip with *no* images needs its opacity test. The live viewport
+    // keeps the full path since a material can change between any two frames.
+    if (!this.incremental && (changed || restyled)) {
+      this.tables.maps = this.rows.some(({ material }) => material.kind === 'principled' && material.texturing) ? this.maps : null
+    }
     const geometries = new Map(traced.map((t) => [sourceKey(t), t.triangles]))
     this.geometries = geometries
     const total = [...geometries.values()].reduce((n, x) => n + x, 0)

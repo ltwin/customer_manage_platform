@@ -77,16 +77,19 @@ ownViewportTextures(ViewportTextureNode.prototype)
 /** The most a material may write: under RGBA16F's 65 504, with room for blending. */
 export const MAX_OUTPUT = 60000
 
-/** A label in the validation stack can refer to a consumer of a broken shared buffer. */
-function sharedTraceBufferError(message: string): boolean {
-  return /\btrace_/i.test(message) &&
-    /(?:destroyed|invalid)\s+buffer|buffer[^\n]*(?:destroyed|is invalid|was invalid)|(?:write|copy)buffer|out of (?:bounds|memory)|\boom\b/i.test(message)
+/** A failed shared resource may name its consumer in the validation stack.
+ * A shader binding mismatch alone still belongs to the individual pass. */
+function sharedTraceResourceError(message: string): boolean {
+  if (!/\btrace_/i.test(message)) return false
+  return /\b(?:destroyed|invalid)\s+\[?(?:buffer|texture(?:view)?)\b/i.test(message) ||
+    /\b(?:buffer|texture(?:view)?)\b[^\n]{0,160}\s+(?:destroyed|(?:is|was)\s+invalid)\b/i.test(message) ||
+    /(?:write|copy)(?:buffer|texture)|out of (?:bounds|memory)|\boom\b/i.test(message)
 }
 
 // Shader modules use the pass label. Render pipelines also append their numeric id.
 // Both the device latches and TraceBase must agree on which failure owns the error.
 export function isolatedTracePassErrors(message: string) {
-  const shared = sharedTraceBufferError(message)
+  const shared = sharedTraceResourceError(message)
   return {
     shadow: !shared && /traced_shadow_mask(?:_\d+)?\b/.test(message),
     gather: !shared && /traced_final_gather(?:_filter)?(?:_\d+)?\b/.test(message),

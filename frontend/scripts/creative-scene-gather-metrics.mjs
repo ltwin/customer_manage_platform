@@ -63,6 +63,19 @@ export function q5DarkFailures(m, baseline) {
   return failures
 }
 
+// Iterate expected regions so that absent scores cannot pass. Only dark-room
+// permits a zero reference and has its own absolute (rather than relative) test.
+export function q5RegionFailures(scene, regions, scores) {
+  const failures = []
+  for (const name of regions) {
+    const error = scores[name]?.error
+    const mirror = (scene === 'mirror-board' && name === 'mirror') || (scene === 'color-bleed-detail' && name === 'mirror_bounce')
+    const limit = mirror || scene === 'grounded-objects' ? 0.06 : scene === 'backlit-room' ? 0.05 : 0.10
+    if (!Number.isFinite(error) || Math.abs(error) > limit) failures.push(name + ' ' + error)
+  }
+  return failures
+}
+
 // Completed shooterScene + camera, exposure, lights, geometry and the review regions.
 const fixtures = {
   'grounded-objects': '0e5d1da5a13217cc4b6186f6c06e9607fa4300be4ab920ef0ced9ad57c28c146',

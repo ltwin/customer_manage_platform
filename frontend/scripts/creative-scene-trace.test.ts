@@ -89,7 +89,7 @@ test('a normal goes into a float exactly and comes back within 0.12° (D4)', () 
 
 import { AmbientLight, BoxGeometry, BufferGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute, FrontSide, Group, Mesh, MeshBasicMaterial, PointLight, Scene, type Material } from 'three'
 import { collectLights, collectMeshes, type SlotOf } from '../src/creative-scene/render/trace/collect.ts'
-import type { SlotMaterial } from '../src/creative-scene/materials/resolve.ts'
+import { catalogMaterial, type SlotMaterial } from '../src/creative-scene/materials/resolve.ts'
 
 /** A scene of objects as SceneObjects mounts them, and the slot materials its meshes draw with. */
 function sceneOf() {
@@ -785,6 +785,35 @@ function sceneWith() {
   return { scene, red, blue, materials, add, remove, keyed }
 }
 
+test('plain shots skip map shaders, clip-only materials restore them and live edits keep them', async () => {
+  await MeshoptSimplifier.ready
+  for (const incremental of [false, true]) {
+    const { gpu } = deviceOf()
+    const { scene, materials, add, keyed } = sceneWith()
+    const mesh = add('sobj_plain', new Mesh(keyed('plain'), materials.red))
+    const base = new TraceBase(gpu, scene, { incremental, builds: buildsOf() })
+    const clip = makeMaterial(catalogMaterial('principled@1', { opacity: 0.2 }, { alpha_mode: 'clip' })!, false)
+    try {
+      // Material rows are synced even while the viewport debounces its BVH build.
+      if (incremental) base.sync()
+      else await until(base, ready('full'), 'plain layer')
+      const original = base.handle()?.key
+      assert.equal(base.tables.maps, incremental ? base.maps : null)
+      mesh.material = clip
+      base.sync()
+      assert.equal(base.tables.maps, base.maps, 'constant alpha below cutoff still cuts')
+      if (!incremental) assert.notEqual(base.handle()!.key, original)
+      mesh.material = materials.red
+      base.sync()
+      assert.equal(base.tables.maps, incremental ? base.maps : null)
+      if (!incremental) assert.equal(base.handle()!.key, original)
+    } finally {
+      base.dispose()
+      clip.dispose()
+    }
+  }
+})
+
 test('an export’s layer is laid out once for all it holds, the top level’s room with it; one material draws a geometry as one root (design A9, A13)', async () => {
   const { gpu } = deviceOf()
   const { scene, red, blue, materials, add, keyed } = sceneWith()
@@ -1076,6 +1105,16 @@ test('only isolated shader errors are exempt from shared trace recovery', async 
     assert.ok(isIsolatedPassError('fragment_' + name + ' invalid pipeline binding trace_original_nodes'))
     const label = '[RenderPipeline "renderPipeline_' + name + '_496"]'
     assert.ok(isIsolatedPassError(label + ' binding trace_original_nodes incompatible'))
+    for (const shared of [
+      'Destroyed [Buffer "trace_original_nodes"] used in a submit.',
+      'Invalid [Texture "trace_maps_color"]',
+      '[TextureView of Texture "trace_maps_orm"] is invalid',
+      '[Buffer "trace_original_nodes"]\nis invalid',
+      'writeTexture on trace_maps_normal',
+    ]) {
+      assert.equal(isIsolatedPassError(label + '\n' + shared), false, shared)
+    }
+    assert.equal(isIsolatedPassError(label + ' invalid shader binding trace_maps_color'), true)
     assert.equal(isIsolatedPassError(label + ' Buffer "trace_original_nodes" was destroyed'), false)
     assert.equal(isIsolatedPassError('fragment_' + name + '_unrelated binding trace_original_nodes'), false)
     for (const error of ['destroyed buffer', 'invalid buffer', 'Buffer "trace_original_nodes" was destroyed', 'writeBuffer out of bounds', 'copyBufferToBuffer failure', 'Out of memory']) {

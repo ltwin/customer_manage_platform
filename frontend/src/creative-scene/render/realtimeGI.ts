@@ -1110,11 +1110,7 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
       copyQuad.name = 'SSR [ RawHistoryCopy ]'
       const origUpdateBefore = reflect.updateBefore.bind(reflect)
       let initialized = false
-      clearSpecHistory = () => {
-        initialized = false
-        // r186 SSR has its own stochastic sequence independent of NodeFrame.frameId.
-        reflect._noiseIndex.value = 0
-      }
+      clearSpecHistory = () => { initialized = false }
       reflect.updateBefore = (frame: NodeFrame) => {
         const renderer = frame.renderer!
         const size = renderer.getDrawingBufferSize(rawHistorySize)
@@ -1321,6 +1317,8 @@ export function realtimeGI(scene: Scene, camera: Camera, options: RealtimeGIOpti
     },
     resetHistory() {
       sharpAA?.resetHistory()
+      // Both export modes have a stochastic sequence independent of NodeFrame.
+      if (exportAccumulate) reflect._noiseIndex.value = 0
       clearSpecHistory?.()
       for (const r of temporalReprojects) r.resetHistory()
     },

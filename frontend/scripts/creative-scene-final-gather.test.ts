@@ -4,9 +4,21 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { completeSky } from '../src/creative-scene/world/physicalSky.ts'
-import { q5Baselines, q5DarkFailures, q5PairFixture, q5Pixels, q5WallFailures, q5WallMetrics } from './creative-scene-gather-metrics.mjs'
+import { q5Baselines, q5DarkFailures, q5PairFixture, q5Pixels, q5RegionFailures, q5WallFailures, q5WallMetrics } from './creative-scene-gather-metrics.mjs'
 import { cosineHemisphereCPU, FINAL_GATHER_SAMPLE_SLOT as slot, r2PairCPU } from '../src/creative-scene/render/traced/sampling.ts'
 import { gatherWeight, safeIrradiance } from '../src/creative-scene/render/traced/finalGather.ts'
+
+test('mirror-board checks every measured region, and the bounce belongs to the colour-bleed fixture', () => {
+  const regions = ['mirror', 'ball', 'floor_near']
+  const roi = { mirror: { error: 0.06 }, ball: { error: -0.1 }, floor_near: { error: 0.1 } }
+  assert.deepEqual(q5RegionFailures('mirror-board', regions, roi), [])
+  for (const name of regions) {
+    for (const error of [undefined, null, NaN, -0.101]) {
+      assert.equal(q5RegionFailures('mirror-board', regions, { ...roi, [name]: { error } }).length, 1)
+    }
+  }
+  assert.equal(q5RegionFailures('color-bleed-detail', ['mirror_bounce'], { mirror_bounce: { error: 0.061 } }).length, 1)
+})
 
 test('FG samples are deterministic, separate from all eight shadow dimensions and unit length', () => {
   assert.equal(slot, 16)

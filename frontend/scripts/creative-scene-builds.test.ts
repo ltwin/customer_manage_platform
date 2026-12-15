@@ -209,6 +209,7 @@ test('retired probes keep kernels, buffers and atlases until compute compilation
     }
     const kernels = {
       ready: false, compiled: Promise.resolve(),
+      shading: { dispose() { events.push('shading') } },
       ...Object.fromEntries(['rays', 'update', 'rescale'].map((name) => {
         const c = { dispose() {
           assert.ok(r._bindings.get(c).bindings, 'disposing an unfinished shader must not trigger a synchronous rebuild')
@@ -234,7 +235,7 @@ test('retired probes keep kernels, buffers and atlases until compute compilation
     ready.resolve()
     await buildLifetime(r).settled()
     await Promise.resolve()
-    assert.deepEqual(events, [...(failed ? [] : ['pipeline created']), 'rays', 'update', 'rescale', 'buffer released', 'atlas released', 'device released'])
+    assert.deepEqual(events, [...(failed ? [] : ['pipeline created']), 'rays', 'update', 'rescale', 'shading', 'buffer released', 'atlas released', 'device released'])
   }
 })
 

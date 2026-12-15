@@ -207,7 +207,12 @@ function levelAt(v: ProbeNodes, k: TSLNode, P: TSLNode, nGeom: TSLNode, queryDir
   const farthest = s.mul(PROBE_MAX_DISTANCE_FACTOR).toVar()
   const sum = vec3(0).toVar()
   const weights = float(0).toVar()
-  const mature = float(0).toVar()
+  const ageWeight = float(0).toVar()
+  // Maturity and coverage describe geometry. Keep their weights independent
+  // of colour, even while new cells fade into the viewport.
+  const geometry = v.guardPhysicalSky ? float(0).toVar() : weights
+  const visible = v.guardPhysicalSky ? vec3(0).toVar() : sum
+  const obstruction = v.guardPhysicalSky ? float(0).toVar() : null
   Loop({ start: uint(0), end: uint(8), type: 'uint', condition: '<', name: 'corner' }, ({ corner: c }: { corner: TSLNode }) => {
     const bit = (j: number) => float(c.shiftRight(uint(j)).bitAnd(uint(1)))
     const off = vec3(bit(0), bit(1), bit(2)).toVar()
@@ -239,38 +244,66 @@ function levelAt(v: ProbeNodes, k: TSLNode, P: TSLNode, nGeom: TSLNode, queryDir
     const cheb = chebyshevVisibilityTSL(v.guardPhysicalSky ? dNorm.mul(0.90) : dNorm, m, fromProbeZero).toVar()
     const w0 = max(side.mul(side).add(PROBE_BACK_FLOOR).mul(max(pow(cheb, 3), 0)), PROBE_WEIGHT_FLOOR).toVar()
     // Crush the small weights (DDGI): they otherwise leak through thin walls.
-    const w = select(w0.lessThan(0.2), w0.mul(w0).mul(w0).div(0.04), w0).mul(tri.x.mul(tri.y).mul(tri.z)).mul(select(valid, float(1), float(0))).toVar()
+    const spatial = tri.x.mul(tri.y).mul(tri.z).toVar()
+    const w = select(w0.lessThan(0.2), w0.mul(w0).mul(w0).div(0.04), w0).mul(spatial).mul(select(valid, float(1), float(0))).toVar()
     if (gap) {
       // Test the relocated probe against the primary plane in hit-local coordinates.
       const behind = dot(toProbeVec, gap.normal).add(gap.distance).lessThan(0)
       w.mulAssign(select(behind, gap.across, float(1)))
     }
     const irrTex = texture(v.irradiance, atlasUV(queryDir, slot, k, IRRADIANCE_TILE, IRRADIANCE_TEXELS, v.rows)).level(0).rgb.toVar()
-    if (v.guardPhysicalSky) {
-      // A depth cone straddling a silhouette can report full visibility
-      // for a daylight outlier. Bound its influence before normalizing
-      // all eight taps. One scalar for all channels preserves hue, and
-      // a constant field is invariant. Work on the cube-root atlas in
-      // stored units. The toe bounds the weight of a near-black probe.
-      const key = dot(irrTex, vec3(0.2126, 0.7152, 0.0722)).add(0.03).toVar()
+    const sample = decodeSampleIrradianceTSL(irrTex, PROBE_ENCODING, PROBE_GAMMA)
+    if (!feedback) {
+      const age = min(a.w.div(v.fadeIn), 1)
+      // Sum the deficit so a fully mature guarded field has exactly unit coverage.
+      ageWeight.addAssign(w.mul(obstruction ? float(1).sub(age) : age))
+    }
+    if (obstruction) {
+      geometry.addAssign(w)
+      visible.addAssign(sample.mul(w))
+      // Only use the conservative estimate near a depth discontinuity.
+      // Leave a quarter-cell transition beyond one cell of clearance.
+      const clearance = m.x.sub(dNorm).mul(PROBE_MAX_DISTANCE_FACTOR)
+      // Fade the obstruction with the tap at cell boundaries. A tap with
+      // zero trilinear weight must never switch the other seven to a new estimate.
+      const near = float(1.25).sub(clearance).mul(4).clamp(0, 1)
+      const influence = near.mul(spatial)
+      obstruction.addAssign(select(valid, influence, float(0)))
+      // Bound contrast in sky-relative cube-root units on both sides.
+      // The maximum ratio is 16^8. A fully occluded tap (2.5e-17 before
+      // interpolation) stays below 1.1e-7 relative to a unit visible tap.
+      const key = dot(irrTex, vec3(0.2126, 0.7152, 0.0722)).clamp(1.5 / 16, 1.5).toVar()
       const square = key.mul(key).toVar()
       const fourth = square.mul(square).toVar()
       w.divAssign(fourth.mul(fourth))
     }
-    sum.addAssign(decodeSampleIrradianceTSL(irrTex, PROBE_ENCODING, PROBE_GAMMA).mul(w))
+    sum.addAssign(sample.mul(w))
     weights.addAssign(w)
-    if (!feedback) mature.addAssign(w.mul(min(a.w.div(v.fadeIn), 1)))
   })
-  const covered = weights.greaterThan(0).toVar()
-  const safeW = max(weights, 1e-30).toVar()
-  const avg = select(covered, sum.div(safeW), vec3(0)).toVar()
+  const covered = geometry.greaterThan(0).toVar()
+  const safeW = max(geometry, 1e-30).toVar()
+  const plain = visible.div(safeW).toVar()
+  // In a room dominated by artificial light the sky is the dark side
+  // of the wall. Fade back to geometric interpolation in that regime.
+  let avg = plain
+  if (obstruction) {
+    // A corner may have only a fraction of a cell behind the wall.
+    // Ramp up to the guarded estimate at 1/32 of the interpolation mass.
+    const occlusion = min(1, obstruction.mul(32))
+    const blocked = gap ? max(occlusion, gap.strength) : occlusion
+    // Encoded levels 2..3 represent 8..27 times unit sky irradiance.
+    const sky = float(3).sub(dot(plain, vec3(0.2126, 0.7152, 0.0722))).clamp(0, 1)
+    avg = mix(plain, sum.div(max(weights, 1e-30)), blocked.mul(sky))
+  }
+  const ratio = ageWeight.div(safeW)
+  const maturity = obstruction ? float(1).sub(ratio).clamp(0, 1) : ratio
   const decoded = decodeLevelIrradianceTSL(avg, PROBE_ENCODING, PROBE_GAMMA)
   return {
     stored: select(covered, decoded, vec3(0)),
     // Maturity fades the displayed result, not the feedback that builds
     // its history. Treating a young valid tap as sky feeds unoccluded
     // daylight back into closed rooms. Preserve geometric cascade fade.
-    coverage: select(covered, feedback ? fade : fade.mul(mature.div(safeW)), float(0)),
+    coverage: select(covered, feedback ? fade : fade.mul(maturity), float(0)),
   }
 }
 

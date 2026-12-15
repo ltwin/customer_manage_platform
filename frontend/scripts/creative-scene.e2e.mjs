@@ -26,7 +26,7 @@ import { worldOf } from '../src/creative-scene/state/world.ts'
 import { defaultModuleCode } from '../src/creative-scene/sandbox/template.ts'
 import { inspect } from '../src/creative-scene/sandbox/inspect.ts'
 import { capModel, equivalence, hallScene, multiPart, primitives, scaleScene } from './scene-stress.mjs'
-import { q5Baselines, q5DarkFailures, q5Digest, q5PairFixture, q5Pixels, q5WallFailures, q5WallMetrics } from './creative-scene-gather-metrics.mjs'
+import { q5Baselines, q5DarkFailures, q5Digest, q5PairFixture, q5Pixels, q5RegionFailures, q5WallFailures, q5WallMetrics } from './creative-scene-gather-metrics.mjs'
 
 // Exercise the production settings without injecting an override. Only the
 // historical offscreen comparison opts out of physical-sky protection.
@@ -37,7 +37,7 @@ const fixture = new URL('../.scene-editor-qa.html', import.meta.url)
 const canvasFixture = new URL('../.scene-canvas-qa.html', import.meta.url)
 await writeFile(
   fixture,
-  `<html><body style="margin:0"><div id="root" class="cc-workspace" style="width:100vw;height:100vh"></div><script>window.__sceneTest = true; ${q5ProbeOverride} const q = new URLSearchParams(location.search); if (q.has('nomerge')) window.__sceneNoMerge = true; if (q.has('gpu')) window.__sceneGPUHooks = Object.fromEntries(q.get('gpu').split(',').map((k) => k.split(':')).map(([k, v]) => [k, v === undefined ? true : Number.isNaN(Number(v)) ? v : Number(v)]))</script><script type="module">
+  `<html><body style="margin:0"><div id="root" class="cc-workspace" style="width:100vw;height:100vh"></div><script>window.__sceneTest = true; ${q5ProbeOverride} const q = new URLSearchParams(location.search); if (q.has('nomerge')) window.__sceneNoMerge = true; if (q.has('gpu')) Object.assign(window.__sceneGPUHooks ??= {}, Object.fromEntries(q.get('gpu').split(',').map((k) => k.split(':')).map(([k, v]) => [k, v === undefined ? true : Number.isNaN(Number(v)) ? v : Number(v)])))</script><script type="module">
 import React, {StrictMode, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import '/src/index.css';
@@ -20873,6 +20873,103 @@ async function gatherHitCases() {
   }
 }
 
+// Read the production shader on three cascade levels. One of the eight taps
+// in each cell can be young, dark, or occluded. Keep the same geometry for
+// both estimators, including the atlas format and the viewport fade-in time.
+async function probeWeightCases() {
+  const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+  const { probeIrradiance, TILES, IRRADIANCE_TILE, DEPTH_TILE } = await import('/src/creative-scene/render/probes/lookup.ts')
+  const { GRID, PROBES, spacingOf, VIEWPORT, LEVELS_MIN } = await import('/src/creative-scene/render/probes/cascade.ts')
+  const { NodeMaterial, QuadMesh, RenderTarget, FloatType, NoBlending } = window.__WEBGPU
+  const { DataTexture, RGBAFormat, HalfFloatType, LinearFilter, DataUtils } = window.__THREE
+  const { texture, vec3, vec4, float, uint, Fn } = window.__TSL
+  const g = await createRenderer({ canvas: document.createElement('canvas'), output: 'pipeline', role: 'offscreen' })
+  const levels = LEVELS_MIN
+  const textures = []
+  const atlas = (data, width, height, half = true) => {
+    const t = new DataTexture(data, width, height * levels, RGBAFormat, half ? HalfFloatType : FloatType)
+    if (half) t.minFilter = t.magFilter = LinearFilter
+    textures.push(t)
+    return texture(t)
+  }
+  const state = new Float32Array(PROBES * 8 * levels)
+  const size = TILES * IRRADIANCE_TILE, ds = TILES * DEPTH_TILE
+  const light = new Uint16Array(size * size * levels * 4)
+  const depth = new Uint16Array(ds * ds * levels * 4)
+  const age = VIEWPORT.A0
+  const field = {
+    allocated: levels, levels: uint(levels), rows: float(levels), origins: Array.from({ length: levels }, () => vec3(0)),
+    fadeLo: vec3(1), fadeHi: vec3(1), fadeIn: float(age), toExposed: float(0.125),
+    state: atlas(state,TILES*2,TILES,false), irradiance: atlas(light,size,size), depth: atlas(depth,ds,ds),
+  }
+  const rt = new RenderTarget(1,1,{type:FloatType,depthBuffer:false})
+  const material = new NodeMaterial()
+  const quad = new QuadMesh(material)
+  material.toneMapped = false
+  material.blending = NoBlending
+  const center = GRID * spacingOf(0) / 2
+  const p = vec3(center,center,center - spacingOf(0)/2), up = vec3(0,0,1)
+  const slots = Array.from({ length: levels }, (_,k) => {
+    const cell = center / spacingOf(k) - 1
+    return k * PROBES + cell * (1 + GRID + GRID * GRID)
+  })
+  const tile = (slot, extent, data, rgba) => {
+    const top = Math.floor(slot / TILES) * extent
+    const left = (slot % TILES) * extent
+    const pixel = rgba.map(v => DataUtils.toHalfFloat(v))
+    for (let y = top; y < top + extent; y++) {
+      for (let x = left; x < left + extent; x++) data.set(pixel, 4 * (y * TILES * extent + x))
+    }
+  }
+  const results = {}
+  try {
+    for (const guardPhysicalSky of [false,true]) {
+      const volume = { ...field, guardPhysicalSky }
+      material.fragmentNode = Fn(() => {
+        const { pre, coverage } = probeIrradiance(volume,p,up,up,up)
+        return vec4(pre,coverage)
+      })()
+      material.needsUpdate = true
+      const read = async (high, low, updates, blocked = 'none', count = levels) => {
+        for (let i=0; i<PROBES*levels; i++) state.set([0,0,0,age,i%GRID,Math.floor(i/GRID)%GRID,Math.floor(i/(GRID*GRID))%GRID,0],8*i)
+        light.fill(DataUtils.toHalfFloat(high))
+        depth.fill(DataUtils.toHalfFloat(blocked === 'all' ? 0 : 1))
+        for (const slot of slots.slice(0,count)) {
+          state[8*slot+3] = updates
+          tile(slot,IRRADIANCE_TILE,light,[low,low,low,1])
+          if (blocked === 'one') tile(slot,DEPTH_TILE,depth,[1/16,1/256,0,1])
+        }
+        for (const tex of textures) tex.needsUpdate = true
+        g.advanceFrame()
+        g.renderer.setRenderTarget(rt)
+        quad.render(g.renderer)
+        const [red,,,coverage] = await g.renderer.readRenderTargetPixelsAsync(rt,0,0,1,1)
+        return { irradiance: red / coverage, coverage }
+      }
+      results[guardPhysicalSky ? 'guard' : 'original'] = {
+        uniform: await read(1.5,1.5,1),
+        entering: await read(1.5,0.1,1,'none',1),
+        young: await read(1.5,0.1,1),
+        mature: await read(1.5,0.1,age),
+        gradient: await read(1,0.5,age),
+        night: await read(12.8,0.01,age,'one'),
+        hdr: await read(60,60,age),
+        // The visibility floor is the only weight left. Normalization
+        // must preserve a bright constant and fully mature coverage.
+        enclosed: await read(60,60,age,'all'),
+      }
+    }
+    return results
+  } finally {
+    g.renderer.setRenderTarget(null)
+    quad.dispose()
+    material.dispose()
+    rt.dispose()
+    textures.forEach(t=>t.dispose())
+    g.dispose()
+  }
+}
+
 // A sub-cell gap between facing surfaces. Above the receiver is a bright
 // field, below it a constant indoor field. A single surviving side must
 // still normalize to its own radiance, with no new uncovered sky.
@@ -20990,10 +21087,18 @@ if (process.env.SCENE_E2E_Q5_GAP) await check('q5-gap: limit near facing surface
   const gpu = await chromium.launch({ headless:true, args:metal })
   try {
     const {page,errors} = await shooterPage(gpu)
+    const weights = await page.evaluate(probeWeightCases)
     const r = await page.evaluate(gatherGapCases)
     const out = process.env.SCENE_E2E_Q5_OUT
     if (out) await writeFile(join(out,'q5-gap.json'), JSON.stringify(r,null,2))
     assert.deepEqual(errors,[])
+    if (out) await writeFile(join(out,'q5-weights.json'), JSON.stringify(weights,null,2))
+    for (const [key, control] of Object.entries(weights.original)) {
+      const actual = weights.guard[key]
+      assert.ok(control.coverage > 0.99 && control.irradiance > 0, key+' invalid control')
+      assert.ok(Math.abs(actual.coverage - control.coverage) < 1e-5, key+' changed geometric coverage')
+      assert.ok(Math.abs(actual.irradiance / control.irradiance - 1) < 0.01, key+' lost visible indirect light')
+    }
     const {viewport,...offline} = r
     for (const [key,[red,green,blue,alpha]] of Object.entries(offline)) {
       assert.ok(Number.isFinite(red) && red > 0 && red === green && red === blue, key)
@@ -21239,16 +21344,21 @@ if (process.env.SCENE_E2E_Q5_LIFETIME) await check('q5-lifetime: cached failures
         const b = await shoot(first, other)
         await first.setScene(scene)
         const back = await shoot(first, scene)
+        hooks.exportReflectMode = 'raw-no-bounce'
+        const noBounce = await shoot(first, scene)
+        const noBounceRepeat = await shoot(first, scene)
+        hooks.exportReflectMode = null
         first.close()
         first = null
         if (!history[0].bytes) throw new Error('no original trace layer')
         hooks.traceBudget = history[0].bytes
         const small = await openShooter(scene, {}, 'lit')
         try {
-          return { a, repeat, b, back, proxy: await shoot(small, scene), history }
+          return { a, repeat, b, back, noBounce, noBounceRepeat, proxy: await shoot(small, scene), history }
         } finally { small.close() }
       } finally {
         first?.close()
+        hooks.exportReflectMode = null
         SceneRenderer.prototype.resetPicture = original
         hooks.traceBudget = null
       }
@@ -21260,7 +21370,9 @@ if (process.env.SCENE_E2E_Q5_LIFETIME) await check('q5-lifetime: cached failures
     assert.notEqual(report.a.hash, report.b.hash)
     assert.equal(report.a.hash, report.back.hash)
     assert.equal(report.history.at(-1).tier, 'proxy')
-    assert.ok(report.history.every((h) => h.frames === 18 && h.gather))
+    assert.equal(report.noBounce.hash, report.noBounceRepeat.hash)
+    assert.deepEqual(report.history.map(h => h.frames), [18,18,18,18,16,16,18])
+    assert.ok(report.history.every(h => h.gather))
     assert.ok(report.proxy.mean > 0.9 * report.a.mean)
     const cache = await page.evaluate(async () => {
       const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
@@ -21462,7 +21574,7 @@ async function probeBreakdown({ width, height }) {
 // Reuse the exact prefix of the production ray sequence for both filter orders.
 async function measureGather({ scene, regions, name, disableSecondary, prototype, fixed, checkPrecision, high, q5Control }) {
   const { isPhysical } = await import('/src/creative-scene/world/physicalSky.ts')
-  const requirePhysical = ['thin-wall','dark-room'].includes(name) && !prototype
+  const requirePhysical = ['thin-wall','dark-room','night-interior'].includes(name) && !prototype
   if (requirePhysical && !isPhysical(scene.environment.sky)) throw new Error('Missing physical sky fields')
   const diagnostics = window.__q5Terms
   let mounted = false
@@ -21491,21 +21603,29 @@ async function measureGather({ scene, regions, name, disableSecondary, prototype
   }
   const keep = []
   const read = (renderer, target) => renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height)
-  const guide = (renderer, prepass) => {
-    const target = new RenderTarget(width, height, { type: FloatType, depthBuffer: false })
-    const mat = new NodeMaterial()
-    mat.blending = NoBlending
-    const p = ivec2(floor(screenCoordinate.xy))
-    const normal = unpackRGBToNormal(texture(prepass.getTexture('output')).load(p).rgb).normalize()
-    const depth = texture(prepass.getTexture('depth')).load(p).r
-    mat.fragmentNode = vec4(normal, perspectiveDepthToViewZ(depth, prepass.camera.near, prepass.camera.far))
-    const quad = new QuadMesh(mat)
+  // Compare filter orders on the same ray prefix. Keep the depth and normal
+  // of the closest-to-centre valid sample per pixel, never the last frame's
+  // silhouette. Update a single guide for both checkpoints in sample order.
+  const { halton64Offset } = await import('/src/creative-scene/render/jitter.ts')
+  const g = new Float32Array(pixels * 4)
+  const nearest = new Float64Array(pixels).fill(Infinity)
+  const guideTarget = new RenderTarget(width, height, { type: FloatType, depthBuffer: false })
+  const guideMat = new NodeMaterial()
+  const guideQuad = new QuadMesh(guideMat)
+  const guide = (renderer, prepass, k) => {
+    if (k === 0) {
+      guideMat.blending = NoBlending
+      const p = ivec2(floor(screenCoordinate.xy))
+      const normal = unpackRGBToNormal(texture(prepass.getTexture('output')).load(p).rgb).normalize()
+      const depth = texture(prepass.getTexture('depth')).load(p).r
+      guideMat.fragmentNode = vec4(normal, perspectiveDepthToViewZ(depth, prepass.camera.near, prepass.camera.far))
+    }
     const saved = RendererUtils.resetRendererState(renderer)
     try {
       renderer.setMRT(null)
-      renderer.setRenderTarget(target)
-      quad.render(renderer)
-      return read(renderer, target).finally(() => { quad.dispose(); mat.dispose(); target.dispose() })
+      renderer.setRenderTarget(guideTarget)
+      guideQuad.render(renderer)
+      return read(renderer, guideTarget)
     } finally {
       RendererUtils.restoreRendererState(renderer, saved)
     }
@@ -21520,8 +21640,7 @@ async function measureGather({ scene, regions, name, disableSecondary, prototype
     if (requirePhysical && (!gi.tracedShadow || gi.gather.input.tier !== 'full')) throw new Error('Physical control degraded')
     diagnostics?.capture(renderer, gi.gather)
     if (k !== count++ || rt.width !== width || rt.height !== height) throw new Error('Invalid sample or capture dimensions: ' + [k, rt.width, rt.height])
-    keep.push(Promise.all([read(renderer, rt), read(renderer, gi.gatherFilter.renderTarget),
-      k === 15 || k === 63 ? guide(renderer, gi.prepass) : null]))
+    keep.push(Promise.all([read(renderer, rt), read(renderer, gi.gatherFilter.renderTarget), guide(renderer, gi.prepass, k)]))
   }
   try {
     if (fixed) await window.__png(scene, 'lit', width, 'export', false)
@@ -21575,7 +21694,10 @@ async function measureGather({ scene, regions, name, disableSecondary, prototype
     const luma = (a,i) => 0.2126*a[i] + 0.7152*a[i+1] + 0.0722*a[i+2]
     let peakSample = 0
     for (let k = 0; k < count; k++) {
-      const [a,b,g] = await keep[k]
+      const [a,b,frameGuide] = await keep[k]
+      keep[k] = null
+      const [jx,jy] = halton64Offset(k)
+      const distance = jx*jx + jy*jy
       for (let i = 0; i < raw.length; i++) {
         const v = DataUtils.fromHalfFloat(a[i])
         const f = DataUtils.fromHalfFloat(b[i])
@@ -21583,8 +21705,12 @@ async function measureGather({ scene, regions, name, disableSecondary, prototype
         raw[i] += v
         filtered[i] += f
         if (i % 4 !== 3) peakSample = Math.max(peakSample, v)
+        else if (v && distance < nearest[i >> 2]) {
+          nearest[i >> 2] = distance
+          for (let j = i-3; j <= i; j++) g[j] = frameGuide[j]
+        }
       }
-      if (!g) continue
+      if (k !== 15 && k !== 63) continue
       const n = k + 1
       const perFrame = new Float32Array(pixels)
       const after = new Float32Array(pixels)
@@ -21593,23 +21719,26 @@ async function measureGather({ scene, regions, name, disableSecondary, prototype
         for (let x = 0; x < width; x++) {
           const i = y * width + x, c = 4*i
           perFrame[i] = luma(filtered,c)/n
-          if (a[c+3] === 0) continue
+          const hits = raw[c+3]
+          if (!hits) continue
           let sumW = 1
-          const rgb = [raw[c],raw[c+1],raw[c+2]]
+          // Filter conditional surface means, then restore the centre pixel's
+          // coverage. Missing rays are sky, not black samples of the neighbour.
+          const rgb = [raw[c]/hits,raw[c+1]/hits,raw[c+2]/hits]
           for (let dy = -1; dy <= 1; dy++) {
             for (let dx = -1; dx <= 1; dx++) {
               if ((!dx && !dy) || x+dx<0 || x+dx>=width || y+dy<0 || y+dy>=height) continue
               const j = c+4*(dy*width+dx)
-              if (a[j+3] === 0) continue
+              if (!raw[j+3]) continue
               const cosine = g[c]*g[j]+g[c+1]*g[j+1]+g[c+2]*g[j+2]
               const w = gatherWeight(dx,dy,g[c+3],g[j+3],cosine)
-              for (let ch = 0; ch < 3; ch++) rgb[ch] += w * raw[j+ch]
+              for (let ch = 0; ch < 3; ch++) rgb[ch] += w * raw[j+ch] / raw[j+3]
               sumW += w
             }
           }
-          after[i] = luma(rgb,0)/(sumW*n)
+          after[i] = luma(rgb,0)*hits/(sumW*n)
           for (let ch = 0; ch < 3; ch++) {
-            rgbDifference += Math.abs(filtered[c+ch] - rgb[ch]/sumW)
+            rgbDifference += Math.abs(filtered[c+ch] - rgb[ch]*hits/sumW)
             total += filtered[c+ch]
           }
         }
@@ -21648,6 +21777,9 @@ async function measureGather({ scene, regions, name, disableSecondary, prototype
   } finally {
     hooks.finalGatherCapture = null
     FinalGatherNode.prototype.updateBefore = update
+    guideQuad.dispose()
+    guideMat.dispose()
+    guideTarget.dispose()
     diagnostics?.dispose()
     delete window.__q5Terms
   }
@@ -21891,9 +22023,21 @@ if (process.env.SCENE_E2E_Q5_QUALITY) await check('q5-quality: same rays, 16-bou
     const disableSecondary = process.env.SCENE_E2E_Q5_DIRECT_ONLY === '1'
     report.mode = prototype ? 'q3-fixture' : disableSecondary ? 'secondary-off' : q5ProbeBaseline ? 'pre-guard-baseline' : 'production'
     report.diagnosticOnly = prototype || disableSecondary || q5ProbeBaseline
-    const names = (process.env.SCENE_E2E_Q5_SCENES || 'thin-wall,dark-room,grounded-objects,cornell,color-bleed-detail,backlit-room,mirror-board').split(',')
+    const names = (process.env.SCENE_E2E_Q5_SCENES || 'thin-wall,dark-room,grounded-objects,cornell,color-bleed-detail,backlit-room,mirror-board,night-interior').split(',')
     for (const name of names) {
-      const { scene, regions } = q2SceneAndRegions(name)
+      const { scene, regions } = q2SceneAndRegions(name === 'night-interior' ? 'thin-wall' : name)
+      if (name === 'night-interior') {
+        // Same thin wall and window as the daylight fixture, now illuminated
+        // from the inside. Match the existing W3 full moon location and time.
+        Object.assign(scene.environment.sky, { sun_mode:'location', latitude_deg:39.9042, longitude_deg:116.4074,
+          place:'北京', date:'2026-10-26', local_time:'22:00' })
+        scene.environment.ambient.intensity = 0
+        const light = shooterScene('grounded-objects').objects.find(o => o.kind === 'light')
+        light.transform.position = [0.9,2.4,1.1]
+        light.light.intensity = 100
+        scene.objects.push(light)
+        Object.assign(scene.objects.find(o => o.camera).camera, { shutter_s:0.125, iso:400 })
+      }
       if (name === 'dark-room') {
         const wall = scene.objects.find((o) => o.name === 'leftbelow')
         scene.objects = scene.objects.filter((o) => !['leftabove','leftnear','leftfar','windowseal'].includes(o.name))
@@ -21960,15 +22104,12 @@ if (process.env.SCENE_E2E_Q5_QUALITY) await check('q5-quality: same rays, 16-bou
       if (name === 'dark-room') {
         for (const failure of q5DarkFailures(m, frozen.quality.scenes[name].baseline)) requireMetric(false, failure)
       } else {
-        const limit = { 'thin-wall': 0.08, 'grounded-objects': 0.10, 'color-bleed-detail': 0.12, cornell: 0.12 }[name]
+        const limit = { 'thin-wall': 0.08, 'night-interior': 0.10, 'grounded-objects': 0.10, 'color-bleed-detail': 0.12, cornell: 0.12 }[name]
         if (limit) {
           requireMetric(m.negative.meanDiff > limit, 'zero negative control')
           requireMetric(actual.meanDiff <= limit, 'meanDiff ' + actual.meanDiff)
         }
-        for (const [region, roi] of Object.entries(actual.roi)) {
-          const bound = region === 'mirror_bounce' || name === 'grounded-objects' ? 0.06 : name === 'backlit-room' ? 0.05 : 0.10
-          if (name !== 'mirror-board' || region === 'mirror') requireMetric(Math.abs(roi.error) <= (name === 'mirror-board' ? 0.06 : bound), region + ' ' + roi.error)
-        }
+        for (const failure of q5RegionFailures(name, Object.keys(regions), actual.roi)) requireMetric(false, failure)
       }
       await writeFile(join(out, prototype ? 'q3-fixture-control.json' : disableSecondary ? 'q5-direct-control.json' : 'q5-quality.json'), JSON.stringify(report, null, 2))
     }
@@ -22604,7 +22745,7 @@ if (q5Perf || process.env.SCENE_E2E_Q4_PERF) await check((q5Perf ? 'q5' : 'q4') 
                 }
               }
             }
-            return { ms, warmMs, warmShotMs, probeExperiment: gpuTestHooks.probeLeakGuard, firstSamples, samples, identical, maxChDiff, changed, firstDifference, warmMarks, gatherFallback: shooter.finalGatherFallback, marks: marks.slice(-5), width: framing.width, height: framing.height, bytes: blob.size, type: blob.type, shadowFallback: shooter.shadowFallback }
+            return { ms, warmMs, warmShotMs, probeExperiment: gpuTestHooks.probeLeakGuard, firstSamples, samples, identical, maxChDiff, changed, firstDifference, warmMarks, gatherFallback: shooter.finalGatherFallback, marks, width: framing.width, height: framing.height, bytes: blob.size, type: blob.type, shadowFallback: shooter.shadowFallback }
           } finally {
             shooter.close()
             gpuTestHooks.tracedShadowsOff = false
@@ -22872,7 +23013,9 @@ if (q5Perf || process.env.SCENE_E2E_Q4_PERF) await check((q5Perf ? 'q5' : 'q4') 
       assert.equal(t.view1k16f.shadowFallback, false, `${sName} 1K render_view did not fall back`)
       assert.ok(t.export2k64f.ms <= 12_000, `${sName} 2K 64f cold shoot() <= 12s (got ${t.export2k64f.ms} ms)`)
       assert.ok(t.view1k16f.warmShotMs <= 3_000, `${sName} 1K 16f render_view warm shoot() <= 3s (got ${t.view1k16f.warmShotMs} ms)`)
-      if (!q5Perf) assert.ok(t.view1k16f.ms <= 4_000, `${sName} 1K 16f render_view cold shoot() <= 4s (got ${t.view1k16f.ms} ms)`)
+      // renderView opens a fresh shooter for every request, so its first
+      // shot needs the inherited 4s check as well as the warm 3s budget.
+      assert.ok(t.view1k16f.ms <= 4_000, `${sName} 1K 16f render_view cold shoot() <= 4s (got ${t.view1k16f.ms} ms)`)
     }
   } finally {
     await gpu.close()
