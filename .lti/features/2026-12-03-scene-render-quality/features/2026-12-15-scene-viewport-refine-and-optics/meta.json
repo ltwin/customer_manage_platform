@@ -1,0 +1,59 @@
+{
+  "uid": "6755ebd7-6af5-4e7b-b158-86fa0ce542fd",
+  "revision": 4,
+  "id": "scene-viewport-refine-and-optics",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-render-quality",
+  "designBinding": {
+    "version": 5,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "architecture:场景模块",
+      "patterns:场景着色写法",
+      "data:场景文档",
+      "api:场景辉光读写"
+    ],
+    "delivers": [
+      "architecture:场景模块",
+      "patterns:场景着色写法",
+      "data:场景文档",
+      "api:场景辉光读写"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-15T03:59:47.650Z",
+  "updatedAt": "2026-12-15T07:59:59.967Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-15T07:59:59.501Z",
+      "contentHash": "e63b06f2c478e030"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-15T07:59:59.501Z",
+      "contentHash": "226fbe37cd2e7980"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
