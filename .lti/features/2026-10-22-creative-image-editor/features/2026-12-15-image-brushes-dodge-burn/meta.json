@@ -1,6 +1,6 @@
 {
   "uid": "75dd329f-c3d0-4ffb-9472-29be465e33be",
-  "revision": 7,
+  "revision": 11,
   "id": "image-brushes-dodge-burn",
   "kind": "feature",
   "assurance": "governed",
@@ -31,9 +31,9 @@
       "patterns:图像编辑器分块着色"
     ]
   },
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-15T07:30:41.257Z",
-  "updatedAt": "2026-12-15T10:35:02.028Z",
+  "updatedAt": "2026-12-15T13:59:40.502Z",
   "risk": {
     "factors": [
       "concurrency",
@@ -94,8 +94,248 @@
       ".lti/snapshots/812030b8ee0558015f7cfdefe940df575423a2c3b3ff774917c60dac3068e0ce.json"
     ]
   },
-  "verify": [],
-  "checkRuns": [],
+  "verify": [
+    {
+      "by": "Codex",
+      "at": "2026-12-15T13:59:17.923Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "本机 Chrome WebGPU、模拟文档服务和隔离存储。A1 使用合成压力，实体压感笔、Windows 实机与 Safari 未测。A4 缺 Photoshop 2026 实际输出和独立复录，误差及容限未验证。未接入真实 OSS。历史波动及补测流程见 tasks.md。",
+        "followUp": "图像编辑器维护者在首轮样张与独立复录到齐后按 I0 校准哨兵和 24 组路径，不一致先重录，超差修正响应曲线并回归。实体压感笔、Windows 和 Safari 可用时复测输入及快捷键，隔离 OSS 到位后补远端回执验证。",
+        "coverage": [
+          {
+            "criterionId": "AC-b39ea1ef2f43",
+            "status": "deferred",
+            "evidence": "A1 部分满足。state/brush.ts 的 BrushInput 和 ui/useBrush.ts。creative-image-brush.test.ts 回放鼠标、合成压力与分帧，I3_BRUSH 覆盖点按、拖动和直线。实体压感笔与真实压力轨迹待补。"
+          },
+          {
+            "criterionId": "AC-e7079f77103f",
+            "status": "verified",
+            "evidence": "A1 状态与像素。BrushStroke、brush.wgsl、recoverPointerCapture。WebGPU 整图和 256/512 块对照，I3_CONTINUITY 的 release、capture、interrupt、anchor 检查失捕续画、自动收笔、主动取消和预测不落盘。压力开关用模拟输入。"
+          },
+          {
+            "criterionId": "AC-dc6e6dcb4976",
+            "status": "verified",
+            "evidence": "A2 目标。brushBlockReason、state/localPixels.ts 和 visibleCoverage。I3_SELECT、I3_BAKE、I3_MASK 与画笔单测核对裁外、锁定、选区、图像及蒙版。"
+          },
+          {
+            "criterionId": "AC-da19b722315d",
+            "status": "verified",
+            "evidence": "A2 像素。BrushEditing、BrushEngine 和 brush.wgsl。GPU 画笔与覆盖度对照，变换确认、取消、撤销和重开回放，检查受限区域、alpha 和另一面保持不变。"
+          },
+          {
+            "criterionId": "AC-1896e3621183",
+            "status": "verified",
+            "evidence": "A3 取色。sampleBrushColor、sampleBounds、averageColor、averageMask。I3_SELECT、eyedropper、sample-error 和 creative-image-coverage.e2e.mjs 验证全分辨率采样、延迟和失败。"
+          },
+          {
+            "criterionId": "AC-82d3fd584c26",
+            "status": "verified",
+            "evidence": "A3 交互。useBrush、BrushCursor、state/keymap.ts。toolbar、layout、eyedropper 和 I2 快捷键复测，覆盖输入焦点、双色环、临时取色、三档视口与浏览器替代操作。Windows 平台键位模拟。"
+          },
+          {
+            "criterionId": "AC-d32815b98617",
+            "status": "verified",
+            "evidence": "A3b 手势。brushGesture、stepBrushSize、stepHardness、adjustTip 与 BrushOptions。creative-image-brush.test.ts、I3_BRUSH 覆盖四工具、方括号、Alt 右键、Control+Option 拖动与取消。"
+          },
+          {
+            "criterionId": "AC-1b7e5b6e2913",
+            "status": "verified",
+            "evidence": "A3b 反馈。useBrush、BrushCursor 与 ValueControl。I3_BRUSH、values、preview、layout 检查画布和面板联动、取消不写、菜单隔离、回执不覆盖预览。"
+          },
+          {
+            "criterionId": "AC-15a2d0ee91f1",
+            "status": "verified",
+            "evidence": "A4 内部对照。engine/shaders/brush.wgsl 和 creative-image-brush.e2e.mjs 覆盖肤色、灰阶、半透明各 24 组。I3_MASK 检查柔光灰层、范围、曝光和无损导出。"
+          },
+          {
+            "criterionId": "AC-48203b76b94d",
+            "status": "deferred",
+            "evidence": "A4 部分满足。内部对照的中性灰由 128 分别至 141、115，原图与透明度保留。缺 Photoshop 2026 真实首轮及独立复录，像素误差和容限未验证。补测命令和失败处理见 tasks.md 的 A4 与结案核对。"
+          },
+          {
+            "criterionId": "AC-6ca538107690",
+            "status": "verified",
+            "evidence": "A5 排序。StrokeQueue.afterPen、ImageSession.stepHistory、BrushEditing。creative-image-strokes.test.ts、I3_RACE、I3_LOST、I3_DETACH、I3_INTERLEAVE 八组覆盖先后、冲突、撤销、迟到和资源释放。"
+          },
+          {
+            "criterionId": "AC-b3166910b5c8",
+            "status": "verified",
+            "evidence": "A5 保全。ImageSession、resolveTip、LayerThumbnailCache。I3_CONFLICT、I3_CONTINUITY=hundred、会话草稿和版本测试验证保全冲突、百笔撤销重做、重开导出及版本隔离。强退时尚未写入本地的输入不在恢复范围。"
+          },
+          {
+            "criterionId": "AC-c8c6ce75b59c",
+            "status": "verified",
+            "evidence": "A6 夹具。ImageCompositor 和 BrushEditing。I3_BENCH、I2_MASK_BENCH、I2_OUTBOX_BENCH 及 I3_TIER 三档，60MP 十层和 67MP 二十层带蒙版，512 px 软硬圆共 12 组，隔离存储和模拟回执。"
+          },
+          {
+            "criterionId": "AC-cee44f0e585f",
+            "status": "verified",
+            "evidence": "A6 按本机标准。末轮每组稳态 60 次呈现提交，输入到 GPU 完成 P95 为 2.0–5.3 ms，五块模拟回执 P95 86.9 ms，高清恢复 68.1/117.4 ms，冷开 857.6/59.4 ms，67MP 热重开 16 ms。GPU 分块和取消还原对照通过。历次波动见 tasks.md，未测出光延迟和真实 OSS。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "I3 实现 576e768b 的四项项目检查通过。按 Epic v9 核对两节契约和 18 个行为场景。Neon xhigh 审查后修复笔序与读取、捕获、预览和资源清理问题，复跑 215 项图像单测、两套 WebGPU 对照、31 组生产包场景和 12 组大图稳态回放。A1、A4 外部核验详见待补项。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "3c0338ca7e5dc1115f7f62fd2a2450bb8c64ae6eeb41f7e1f3ccb7fac6fc559e"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-15T13:59:33.472Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "本机 Chrome WebGPU、模拟文档服务和隔离存储。A1 使用合成压力，实体压感笔、Windows 实机与 Safari 未测。A4 缺 Photoshop 2026 实际输出和独立复录，误差及容限未验证。未接入真实 OSS。历史波动及补测流程见 tasks.md。",
+        "followUp": "图像编辑器维护者在首轮样张与独立复录到齐后按 I0 校准哨兵和 24 组路径，不一致先重录，超差修正响应曲线并回归。实体压感笔、Windows 和 Safari 可用时复测输入及快捷键，隔离 OSS 到位后补远端回执验证。",
+        "coverage": [
+          {
+            "criterionId": "AC-b39ea1ef2f43",
+            "status": "deferred",
+            "evidence": "A1 部分满足。state/brush.ts 的 BrushInput 和 ui/useBrush.ts。creative-image-brush.test.ts 回放鼠标、合成压力与分帧，I3_BRUSH 覆盖点按、拖动和直线。实体压感笔与真实压力轨迹待补。"
+          },
+          {
+            "criterionId": "AC-e7079f77103f",
+            "status": "verified",
+            "evidence": "A1 状态与像素。BrushStroke、brush.wgsl、recoverPointerCapture。WebGPU 整图和 256/512 块对照，I3_CONTINUITY 的 release、capture、interrupt、anchor 检查失捕续画、自动收笔、主动取消和预测不落盘。压力开关用模拟输入。"
+          },
+          {
+            "criterionId": "AC-dc6e6dcb4976",
+            "status": "verified",
+            "evidence": "A2 目标。brushBlockReason、state/localPixels.ts 和 visibleCoverage。I3_SELECT、I3_BAKE、I3_MASK 与画笔单测核对裁外、锁定、选区、图像及蒙版。"
+          },
+          {
+            "criterionId": "AC-da19b722315d",
+            "status": "verified",
+            "evidence": "A2 像素。BrushEditing、BrushEngine 和 brush.wgsl。GPU 画笔与覆盖度对照，变换确认、取消、撤销和重开回放，检查受限区域、alpha 和另一面保持不变。"
+          },
+          {
+            "criterionId": "AC-1896e3621183",
+            "status": "verified",
+            "evidence": "A3 取色。sampleBrushColor、sampleBounds、averageColor、averageMask。I3_SELECT、eyedropper、sample-error 和 creative-image-coverage.e2e.mjs 验证全分辨率采样、延迟和失败。"
+          },
+          {
+            "criterionId": "AC-82d3fd584c26",
+            "status": "verified",
+            "evidence": "A3 交互。useBrush、BrushCursor、state/keymap.ts。toolbar、layout、eyedropper 和 I2 快捷键复测，覆盖输入焦点、双色环、临时取色、三档视口与浏览器替代操作。Windows 平台键位模拟。"
+          },
+          {
+            "criterionId": "AC-d32815b98617",
+            "status": "verified",
+            "evidence": "A3b 手势。brushGesture、stepBrushSize、stepHardness、adjustTip 与 BrushOptions。creative-image-brush.test.ts、I3_BRUSH 覆盖四工具、方括号、Alt 右键、Control+Option 拖动与取消。"
+          },
+          {
+            "criterionId": "AC-1b7e5b6e2913",
+            "status": "verified",
+            "evidence": "A3b 反馈。useBrush、BrushCursor 与 ValueControl。I3_BRUSH、values、preview、layout 检查画布和面板联动、取消不写、菜单隔离、回执不覆盖预览。"
+          },
+          {
+            "criterionId": "AC-15a2d0ee91f1",
+            "status": "verified",
+            "evidence": "A4 内部对照。engine/shaders/brush.wgsl 和 creative-image-brush.e2e.mjs 覆盖肤色、灰阶、半透明各 24 组。I3_MASK 检查柔光灰层、范围、曝光和无损导出。"
+          },
+          {
+            "criterionId": "AC-48203b76b94d",
+            "status": "deferred",
+            "evidence": "A4 部分满足。内部对照的中性灰由 128 分别至 141、115，原图与透明度保留。缺 Photoshop 2026 真实首轮及独立复录，像素误差和容限未验证。补测命令和失败处理见 tasks.md 的 A4 与结案核对。"
+          },
+          {
+            "criterionId": "AC-6ca538107690",
+            "status": "verified",
+            "evidence": "A5 排序。StrokeQueue.afterPen、ImageSession.stepHistory、BrushEditing。creative-image-strokes.test.ts、I3_RACE、I3_LOST、I3_DETACH、I3_INTERLEAVE 八组覆盖先后、冲突、撤销、迟到和资源释放。"
+          },
+          {
+            "criterionId": "AC-b3166910b5c8",
+            "status": "verified",
+            "evidence": "A5 保全。ImageSession、resolveTip、LayerThumbnailCache。I3_CONFLICT、I3_CONTINUITY=hundred、会话草稿和版本测试验证保全冲突、百笔撤销重做、重开导出及版本隔离。强退时尚未写入本地的输入不在恢复范围。"
+          },
+          {
+            "criterionId": "AC-c8c6ce75b59c",
+            "status": "verified",
+            "evidence": "A6 夹具。ImageCompositor 和 BrushEditing。I3_BENCH、I2_MASK_BENCH、I2_OUTBOX_BENCH 及 I3_TIER 三档，60MP 十层和 67MP 二十层带蒙版，512 px 软硬圆共 12 组，隔离存储和模拟回执。"
+          },
+          {
+            "criterionId": "AC-cee44f0e585f",
+            "status": "verified",
+            "evidence": "A6 按本机标准。末轮每组稳态 60 次呈现提交，输入到 GPU 完成 P95 为 2.0–5.3 ms，五块模拟回执 P95 86.9 ms，高清恢复 68.1/117.4 ms，冷开 857.6/59.4 ms，67MP 热重开 16 ms。GPU 分块和取消还原对照通过。历次波动见 tasks.md，未测出光延迟和真实 OSS。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests"
+      ],
+      "summary": "负责人在试用反馈、异构审查和本机修复回归后明确同意 I3 收尾并合入 develop。按已披露的本机验证范围接受当前交付，保留外部标定和设备验证。仅限本子项。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "3c0338ca7e5dc1115f7f62fd2a2450bb8c64ae6eeb41f7e1f3ccb7fac6fc559e"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-15T13:57:52.802Z",
+      "commit": "576e768bad07e702a356f0eee48e050bc49f045e",
+      "codeDigest": "2d7bb39e0a61a8c4ba4ba913f30e7fe5a474aa7be5374ac4e93653a73b476f6c",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-15T13:58:07.234Z",
+      "commit": "576e768bad07e702a356f0eee48e050bc49f045e",
+      "codeDigest": "2d7bb39e0a61a8c4ba4ba913f30e7fe5a474aa7be5374ac4e93653a73b476f6c",
+      "tail": "…(truncated)\n-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-node-create.e2e.mjs:97:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:109:7: warning eslint(no-unused-vars): Variable 'meta' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:118:7: warning eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:120:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:128:7: warning eslint(no-unused-vars): Variable 'textEditor' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:150:7: warning eslint(no-unused-vars): Variable 'activeLabel' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:151:7: warning eslint(no-unused-vars): Variable 'selectedIDs' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-projects.e2e.mjs:129:7: warning eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-15T13:58:27.053Z",
+      "commit": "576e768bad07e702a356f0eee48e050bc49f045e",
+      "codeDigest": "2d7bb39e0a61a8c4ba4ba913f30e7fe5a474aa7be5374ac4e93653a73b476f6c",
+      "tail": "…(truncated)\ns bounded (2.344417ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (1.198958ms)\n(node:26425) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (13.651166ms)\n✔ reconnects resume from the caller cursor (1167.497792ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2192.533292ms)\n(node:26426) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (30.097084ms)\n✔ working windows count as active; idle hours around them collapse (5.738792ms)\n✔ overnight slots keep their hours active before the working window (5.613625ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (3.152458ms)\n✔ filtered-out slot types do not count as active (41.035458ms)\n✔ cancelled shoots are ignored unless explicitly shown (5.923583ms)\n✔ idle runs shorter than two hours do not collapse (11.537583ms)\n✔ segments cover the timeline and honour expanded keys (0.210583ms)\n✔ weekCollapseBandKey is stable across weeks (0.06875ms)\n✔ scale maps minutes through collapsed bands (0.194916ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.294125ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.886375ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (1.876458ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.161291ms)\n✔ cross-month week headings disclose the month of each date (0.331583ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (1.210083ms)\nℹ tests 1751\nℹ suites 0\nℹ pass 1751\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 19059.56275"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-15T13:58:29.246Z",
+      "commit": "576e768bad07e702a356f0eee48e050bc49f045e",
+      "codeDigest": "2d7bb39e0a61a8c4ba4ba913f30e7fe5a474aa7be5374ac4e93653a73b476f6c",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [192.3ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-15T13:59:40.075Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "develop"
+  "stage": "closed"
 }
