@@ -1,0 +1,62 @@
+{
+  "uid": "75dd329f-c3d0-4ffb-9472-29be465e33be",
+  "revision": 3,
+  "id": "image-brushes-dodge-burn",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-image-editor",
+  "designBinding": {
+    "version": 9,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "architecture:图像文档模块",
+      "data:图像文档",
+      "data:像素分块",
+      "api:图像文档命令",
+      "api:上传像素分块",
+      "api:导出图像文档",
+      "patterns:图像编辑器分块着色",
+      "data:导出图来源"
+    ],
+    "delivers": [
+      "data:图像文档",
+      "patterns:图像编辑器分块着色"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-15T07:30:41.257Z",
+  "updatedAt": "2026-12-15T08:06:48.729Z",
+  "risk": {
+    "factors": [
+      "concurrency",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-15T08:06:48.243Z",
+      "contentHash": "1f63ba8025b0fe62"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-15T08:06:48.243Z",
+      "contentHash": "3727ba4817b5a0ad"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
