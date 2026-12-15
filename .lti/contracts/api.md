@@ -3829,6 +3829,55 @@ data: {}
 
 `add_layers`、`set_layer_pixels` 与像素单元回执支持上述可选源图。源、参数和显示结果属于同一 `layer:<id>:pixels` 单元，提交时校验两份清单。替换像素时省略来源会清除旧关联，撤销和历史恢复切回整组引用。
 
+### I2 编辑图像和蒙版
+
+沿用「提交文档命令」的 `POST /api/v1/creative/documents/{id}/commands`、账号范围、`manual_write`、幂等键、修订号字符串、成功回执和错误信封。无新端点。下表是 `payload.operations[]` 的增量。`id` 均指已有图层，除明确允许删除外不接受 null。未出现的补丁字段保持原值，拒绝未知字段。
+
+| 操作 | 请求与约束 | 预期单元与结果 |
+|---|---|---|
+| `add_layers`、`update_layers` | `layers[]` 中可带「图像文档」的三项布尔值。新层可带完整蒙版。已有层可带非空 `mask_properties` 补丁，限已有蒙版的 `enabled`、`density`、`feather`，不得夹带根或默认色 | 添加检查集合。补丁检查并推进该层属性。新增剪贴层，以及改变剪贴标记或顺序时，检查并推进 `layers`，避免其他标签沿旧关系剪错基底。 |
+| `add_layers`、`duplicate_layers`、`remove_layers` | 可附 `placements[]`，用一次命令调整存续成员的位置。添加或复制先调整再插入，移除先删除再调整。每项只允许 `id`、`parent_id`、`order`，三者必传。根级显式用 `parent_id: null`，其余指向组。顺序为非负整数，允许 0，拒绝 null。与 `reparent_layers.layers[]` 的定位要求一致。复制目标的定位字段相同，另须提供 `source_id`。 | 原有预期单元不变，集合 `layers` 只推进一次。拒绝重复、已删除、全锁或位置锁定的移动目标。以完成操作后的整棵树检查父级、循环、同级顺序和剪贴基底，失败不写入部分修订。撤销恢复存续成员的父级与顺序。 |
+| `set_layer_mask` | 必传 `id`、`mask`。完整对象创建或整体替换，显式 null 移除。I2 编辑器只在创建、移除、恢复完整蒙版时使用 | 检查该层属性及已有蒙版面。存在性变化时一并检查并推进集合 `layers`，属性、蒙版单元按实际变化新增、修改或移除。 |
+| `set_mask_pixels` | 必传 `id`、`manifest_root_id`。仅限已有蒙版。非空字符串写入 `r8` 根，空串清回默认色，不能替换属性 | 检查蒙版面和定位依赖，仅推进蒙版面。 |
+| `set_layer_pixels` | I2 填充、油漆桶或渐变沿用 `id`、`pixel_bounds` 和 `manifest_root_id`，不传 `transform_source` | 检查图像面和定位依赖，仅推进图像面。编辑器在透明锁时保留每一像素的 alpha。服务端按锁、操作和根类型校验，不执行像素渲染或逐点比对。 |
+
+位置补丁与新增、删除或复制属于同一历史步骤。无补丁时沿用原有命令。先升级服务端再发布发送补丁的编辑器，旧服务端拒绝未知字段时客户端保留操作供恢复，不能去掉补丁后单独重试成员变更。
+
+I2 由画布定位产生的像素写入及从选区建蒙版，以 `canvas`、对应 `layer:<id>` 的版本为定位依赖。`image_render=masks-v1` 的两种写面和创建蒙版请求都附带这些预期，服务端显式纳入 `Touched`。按批前快照分别收集读依赖和实际写入。两者的并集每个键只交给通用层一次。依赖与同批写入重合时只按一次写入检查，纯读取不推进修订号，重复实际写同一单元仍拒绝。整批校验，不允许利用组合命令绕过锁或制造无基底剪贴层。全锁下须先解锁，像素锁拒绝换图像面。删除、重排、合并或局部恢复会形成非法树时整批拒绝，编辑器提前提示先解除相关剪贴。参数调整不重传像素。两种面各自沿用查缺、暂存、创建清单、交接与超时回收。
+
+按单元恢复沿用「提交文档命令」。若新旧蒙版存在性或默认色不同，必须在同一 `restore_units` 中指明图层属性与蒙版面并检查两者的预期版本，缺失单元预期为 null。存在性变化还须检查并推进 `layers`。仅恢复同默认色的参数可保留当前根。局部恢复不能绕过锁，恢复剪贴关系也要检查并推进 `layers`。整份恢复仍按文档修订号校验。
+
+### 兼容与失败
+
+读取文档、读取旧版与单元、提交命令、预览和导出沿用可选查询参数 `image_render`。`masks-v1` 包含 `affine-v1`。无声明的页面仍受旧采样能力检查。涉及蒙版、新锁或剪贴的修订要求 `masks-v1`，包含命令当前版本、恢复或写入结果及实际渲染版本。能力不足返回 426 `image_reader_upgrade`，保留草稿并提示刷新。旧版无新增语义的文档仍可按原能力访问。先升级服务端，撤回新客户端时保留兼容读取和写入保护。新数据存在后不可回退到会丢弃未知字段的服务端。
+
+缺项、无目标、非法参数、锁冲突或非法层级返回 400 `validation_failed`。账号隔离、根校验和大小限制沿用图像文档与分块原规则。已通过结构校验的版本冲突返回 409 `creative_document_conflict`。失败均不产生部分修订。重试同一操作复用幂等键。
+
+### 调用示例
+
+在已有蒙版上调低浓度，保持原根。
+
+```http
+POST /api/v1/creative/documents/cwdoc_0f8e2a6c-1d3b-4e5f-9a7b-2c4d6e8f0a1b/commands?image_render=masks-v1
+Authorization: Bearer <token>
+Idempotency-Key: 4027c0d2-ac70-4825-8bea-328c73907b35
+Content-Type: application/json
+
+{"operation_id":"4027c0d2-ac70-4825-8bea-328c73907b35","client_created_at":"2026-12-14T09:00:00Z","payload":{"expected":{"layer:lyr_0123456789ABCDEFGHIJK":"8"},"operations":[{"op":"update_layers","layers":[{"id":"lyr_0123456789ABCDEFGHIJK","mask_properties":{"density":0.65}}]}]}}
+```
+
+成功返回 200。
+
+```json
+{"revision":"9","changed_units":["layer:lyr_0123456789ABCDEFGHIJK"],"annotated_units":[],"removed_units":[],"reset_required":false}
+```
+
+若另一标签已将属性推进到修订 10，首次提交上述请求返回 409。
+
+```json
+{"error":{"code":"creative_document_conflict","message":"文档已被修改","details":{"conflicts":[{"unit":"layer:lyr_0123456789ABCDEFGHIJK","expected_rev":"8","current_rev":"10"}]}}}
+```
+
 ## 上传像素分块
 
 批量查缺从 256 个哈希一批起步，按认证账号返回可用、需补传或仍在验证状态。服务端分配作用域和有效期，客户端多 Worker 池可并行直传暂存。验证固定头、声明实长、解码后像素哈希、透明 RGB、边长、单块上限；压缩流逐步解到固定容量。并发同哈希只允许一个已计费实体，失败或重复会话释放其预留；过期或已进入删除态必须重新取得可用块。普通图片 MIME 上传入口继续使用现有白名单。
