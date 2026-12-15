@@ -1,6 +1,6 @@
 {
   "uid": "75dd329f-c3d0-4ffb-9472-29be465e33be",
-  "revision": 11,
+  "revision": 12,
   "id": "image-brushes-dodge-burn",
   "kind": "feature",
   "assurance": "governed",
@@ -33,7 +33,57 @@
   },
   "state": "closed",
   "createdAt": "2026-12-15T07:30:41.257Z",
-  "updatedAt": "2026-12-15T13:59:40.502Z",
+  "updatedAt": "2026-12-15T15:00:37.546Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-15T15:00:37.302Z",
+    "summary": "负责人同意 I3 收尾并合入 develop。主检出非快进合并 cf97f30a，提交 dc256b1a。make check-merge 通过，覆盖构建、lint、生成物、1751 项前端单测和全仓 Go 包，按项目规则跳过未改动的 ops。外部标定、实体压感笔、跨平台和真实 OSS 仍待补。",
+    "method": "checks",
+    "sourceCommit": "cf97f30af45edd197b50377db65e14f7bc62a9e8",
+    "targetCommit": "dc256b1a4de1e1802f734565bb9b5c2ff87c3a7f",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "b3af576b31b3eade43046ee63c851b9c5fd0115991ce51288c864f565f7abe68"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-15T14:59:48.960Z",
+        "commit": "dc256b1a4de1e1802f734565bb9b5c2ff87c3a7f",
+        "codeDigest": "6085351e11d6451ca7b3bbd95a6991f0af331e6cc5742faee4007acbbc2dd6d9",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-15T15:00:12.262Z",
+        "commit": "dc256b1a4de1e1802f734565bb9b5c2ff87c3a7f",
+        "codeDigest": "6085351e11d6451ca7b3bbd95a6991f0af331e6cc5742faee4007acbbc2dd6d9",
+        "tail": "…(truncated)\n): Variable 'meta' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:118:7: warning eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:120:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45: warning eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used. help: Consider removing this import.\nsrc/creative-canvas/assets/AssetDescriptionInput.tsx:4:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:128:7: warning eslint(no-unused-vars): Variable 'textEditor' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:150:7: warning eslint(no-unused-vars): Variable 'activeLabel' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-toolbar.e2e.mjs:151:7: warning eslint(no-unused-vars): Variable 'selectedIDs' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/creative-canvas/editor/EgressNotice.tsx:56:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-15T15:00:30.795Z",
+        "commit": "dc256b1a4de1e1802f734565bb9b5c2ff87c3a7f",
+        "codeDigest": "6085351e11d6451ca7b3bbd95a6991f0af331e6cc5742faee4007acbbc2dd6d9",
+        "tail": "…(truncated)\nays bounded (0.548583ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.430959ms)\n(node:62926) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (71.550083ms)\n✔ reconnects resume from the caller cursor (1183.0405ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2257.618292ms)\n(node:62927) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (23.276541ms)\n✔ working windows count as active; idle hours around them collapse (14.624791ms)\n✔ overnight slots keep their hours active before the working window (12.730542ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (7.585834ms)\n✔ filtered-out slot types do not count as active (11.107292ms)\n✔ cancelled shoots are ignored unless explicitly shown (6.294833ms)\n✔ idle runs shorter than two hours do not collapse (8.890959ms)\n✔ segments cover the timeline and honour expanded keys (0.263458ms)\n✔ weekCollapseBandKey is stable across weeks (0.072208ms)\n✔ scale maps minutes through collapsed bands (0.206458ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.056083ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.701708ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.716042ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.04425ms)\n✔ cross-month week headings disclose the month of each date (0.050875ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.4315ms)\nℹ tests 1751\nℹ suites 0\nℹ pass 1751\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 17700.563834"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-15T15:00:34.110Z",
+        "commit": "dc256b1a4de1e1802f734565bb9b5c2ff87c3a7f",
+        "codeDigest": "6085351e11d6451ca7b3bbd95a6991f0af331e6cc5742faee4007acbbc2dd6d9",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [184.7ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "concurrency",
