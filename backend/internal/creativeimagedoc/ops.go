@@ -3,6 +3,7 @@ package creativeimagedoc
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -13,20 +14,70 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+// A missing patch member means preserve. Go's ordinary pointer decoding
+// collapses null into missing, so reject null explicitly on the command path.
+func decodeFields(raw []byte, dst any, nullable ...string) error {
+	if err := creativeops.Decode(raw, dst); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return creativeops.ErrValidation
+	}
+	for key, v := range fields {
+		if string(v) == "null" && !slices.Contains(nullable, key) {
+			return creativeops.ErrValidation
+		}
+	}
+	return nil
+}
+
+type layerInput Layer
+
+func (l *layerInput) UnmarshalJSON(raw []byte) error {
+	return decodeFields(raw, (*Layer)(l), "parent_id")
+}
+
+type maskProperties struct {
+	Enabled *bool    `json:"enabled,omitempty"`
+	Density *float64 `json:"density,omitempty"`
+	Feather *float64 `json:"feather,omitempty"`
+}
+
+func (m *maskProperties) UnmarshalJSON(raw []byte) error {
+	type fields maskProperties
+	if err := decodeFields(raw, (*fields)(m)); err != nil {
+		return err
+	}
+	if *m == (maskProperties{}) {
+		return creativeops.ErrValidation
+	}
+	return nil
+}
+
 // The collection owns identity, ordering and parentage. Property patches
 // cannot write a manifest reference or silently move a layer between groups.
 type LayerPatch struct {
-	ID             string   `json:"id"`
-	Name           *string  `json:"name,omitempty"`
-	Visible        *bool    `json:"visible,omitempty"`
-	Color          *string  `json:"color_tag,omitempty"`
-	Blend          *string  `json:"blend_mode,omitempty"`
-	Opacity        *float64 `json:"opacity,omitempty"`
-	Fill           *float64 `json:"fill_opacity,omitempty"`
-	PositionLocked *bool    `json:"locked_position,omitempty"`
-	Locked         *bool    `json:"locked_all,omitempty"`
-	X              *int     `json:"offset_x,omitempty"`
-	Y              *int     `json:"offset_y,omitempty"`
+	ID                 string          `json:"id"`
+	Name               *string         `json:"name,omitempty"`
+	Visible            *bool           `json:"visible,omitempty"`
+	Color              *string         `json:"color_tag,omitempty"`
+	Blend              *string         `json:"blend_mode,omitempty"`
+	Opacity            *float64        `json:"opacity,omitempty"`
+	Fill               *float64        `json:"fill_opacity,omitempty"`
+	TransparencyLocked *bool           `json:"locked_transparency,omitempty"`
+	PixelsLocked       *bool           `json:"locked_pixels,omitempty"`
+	Clipped            *bool           `json:"clipped,omitempty"`
+	Mask               *maskProperties `json:"mask_properties,omitempty"`
+	PositionLocked     *bool           `json:"locked_position,omitempty"`
+	Locked             *bool           `json:"locked_all,omitempty"`
+	X                  *int            `json:"offset_x,omitempty"`
+	Y                  *int            `json:"offset_y,omitempty"`
+}
+
+func (p *LayerPatch) UnmarshalJSON(raw []byte) error {
+	type fields LayerPatch
+	return decodeFields(raw, (*fields)(p))
 }
 
 func setField[T any](dst *T, v *T) {
@@ -35,12 +86,28 @@ func setField[T any](dst *T, v *T) {
 	}
 }
 func (p LayerPatch) apply(l *Layer) error {
-	if l.Locked && (p.Locked == nil || *p.Locked) {
+	if l.Locked && (p.Locked == nil || *p.Locked || p != (LayerPatch{ID: p.ID, Locked: p.Locked})) {
 		return creativeops.ErrValidation
 	}
 	if l.PositionLocked && (p.X != nil || p.Y != nil) {
 		return creativeops.ErrValidation
 	}
+	if l.Kind != "pixel" && (p.PixelsLocked != nil || p.TransparencyLocked != nil) {
+		return creativeops.ErrValidation
+	}
+	if p.Mask != nil {
+		if l.Mask == nil {
+			return creativeops.ErrValidation
+		}
+		m := *l.Mask
+		setField(&m.Enabled, p.Mask.Enabled)
+		setField(&m.Density, p.Mask.Density)
+		setField(&m.Feather, p.Mask.Feather)
+		l.Mask = &m
+	}
+	setField(&l.TransparencyLocked, p.TransparencyLocked)
+	setField(&l.PixelsLocked, p.PixelsLocked)
+	setField(&l.Clipped, p.Clipped)
 	setField(&l.Name, p.Name)
 	setField(&l.Visible, p.Visible)
 	setField(&l.Color, p.Color)
@@ -63,6 +130,49 @@ type copyLayer struct {
 	Source string `json:"source_id"`
 	placement
 }
+
+// A null parent explicitly selects the root. Missing fields must not silently
+// move an existing layer, and a null order must not collapse to a valid zero.
+type placementFields struct {
+	ID     string          `json:"id"`
+	Parent json.RawMessage `json:"parent_id"`
+	Order  *int            `json:"order"`
+}
+
+func (v placementFields) decode(p *placement) error {
+	if v.ID == "" || v.Order == nil || v.Parent == nil {
+		return creativeops.ErrValidation
+	}
+	*p = placement{ID: v.ID, Order: *v.Order}
+	if err := json.Unmarshal(v.Parent, &p.Parent); err != nil {
+		return creativeops.ErrValidation
+	}
+	return nil
+}
+
+func (p *placement) UnmarshalJSON(raw []byte) error {
+	var v placementFields
+	if err := creativeops.Decode(raw, &v); err != nil {
+		return err
+	}
+	return v.decode(p)
+}
+
+func (c *copyLayer) UnmarshalJSON(raw []byte) error {
+	var v struct {
+		placementFields
+		Source string `json:"source_id"`
+	}
+	if err := creativeops.Decode(raw, &v); err != nil {
+		return err
+	}
+	if v.Source == "" {
+		return creativeops.ErrValidation
+	}
+	c.Source = v.Source
+	return v.decode(&c.placement)
+}
+
 type pixels struct {
 	Source *TransformSource `json:"transform_source,omitempty"`
 	ID     string           `json:"id"`
@@ -110,6 +220,8 @@ func (d *DocumentState) applyOne(op string, raw json.RawMessage) error {
 		return d.mergeLayers(raw)
 	case "set_layer_pixels":
 		return d.setLayerPixels(raw)
+	case "set_mask_pixels":
+		return d.setMaskPixels(raw)
 	case "set_layer_mask":
 		return d.setLayerMask(raw)
 	case "resize_canvas":
@@ -121,13 +233,22 @@ func (d *DocumentState) applyOne(op string, raw json.RawMessage) error {
 
 func (d *DocumentState) addLayers(raw json.RawMessage) error {
 	var v struct {
-		Op     string
-		Layers []Layer `json:"layers"`
+		Placements []placement `json:"placements,omitempty"`
+		Op         string
+		Layers     []layerInput `json:"layers"`
 	}
-	if err := creativeops.Decode(raw, &v); err != nil {
+	if err := decodeFields(raw, &v); err != nil {
 		return err
 	}
-	d.Layers = append(d.Layers, v.Layers...)
+	if len(v.Layers) == 0 {
+		return creativeops.ErrValidation
+	}
+	if err := d.placeLayers(v.Placements); err != nil {
+		return err
+	}
+	for _, l := range v.Layers {
+		d.Layers = append(d.Layers, Layer(l))
+	}
 	return nil
 }
 
@@ -139,7 +260,12 @@ func (d *DocumentState) updateLayers(raw json.RawMessage) error {
 	if err := creativeops.Decode(raw, &v); err != nil {
 		return err
 	}
+	seen := make(map[string]bool, len(v.Layers))
 	for _, p := range v.Layers {
+		if seen[p.ID] {
+			return creativeops.ErrValidation
+		}
+		seen[p.ID] = true
 		l, err := d.find(p.ID)
 		if err != nil {
 			return err
@@ -159,7 +285,18 @@ func (d *DocumentState) reparentLayers(raw json.RawMessage) error {
 	if err := creativeops.Decode(raw, &v); err != nil {
 		return err
 	}
-	for _, p := range v.Layers {
+	return d.placeLayers(v.Layers)
+}
+
+// Membership and placement share one collection revision. Validate the
+// resulting tree once, including when a new group receives existing members.
+func (d *DocumentState) placeLayers(placements []placement) error {
+	seen := make(map[string]bool, len(placements))
+	for _, p := range placements {
+		if seen[p.ID] {
+			return creativeops.ErrValidation
+		}
+		seen[p.ID] = true
 		l, err := d.find(p.ID)
 		if err != nil || l.Locked || l.PositionLocked {
 			return creativeops.ErrValidation
@@ -171,10 +308,17 @@ func (d *DocumentState) reparentLayers(raw json.RawMessage) error {
 
 func (d *DocumentState) duplicateLayers(raw json.RawMessage) error {
 	var v struct {
-		Op     string
-		Layers []copyLayer `json:"layers"`
+		Placements []placement `json:"placements,omitempty"`
+		Op         string
+		Layers     []copyLayer `json:"layers"`
 	}
-	if err := creativeops.Decode(raw, &v); err != nil {
+	if err := decodeFields(raw, &v); err != nil {
+		return err
+	}
+	if len(v.Layers) == 0 {
+		return creativeops.ErrValidation
+	}
+	if err := d.placeLayers(v.Placements); err != nil {
 		return err
 	}
 	for _, p := range v.Layers {
@@ -191,20 +335,24 @@ func (d *DocumentState) duplicateLayers(raw json.RawMessage) error {
 
 func (d *DocumentState) removeLayers(raw json.RawMessage) error {
 	var v struct {
-		Op  string
-		IDs []string `json:"ids"`
+		Placements []placement `json:"placements,omitempty"`
+		Op         string
+		IDs        []string `json:"ids"`
 	}
-	if err := creativeops.Decode(raw, &v); err != nil {
+	if err := decodeFields(raw, &v); err != nil {
 		return err
 	}
-	return d.drop(v.IDs)
+	if err := d.drop(v.IDs); err != nil {
+		return err
+	}
+	return d.placeLayers(v.Placements)
 }
 
 func (d *DocumentState) mergeLayers(raw json.RawMessage) error {
 	var v struct {
 		Op    string
-		IDs   []string `json:"ids"`
-		Layer Layer    `json:"layer"`
+		IDs   []string   `json:"ids"`
+		Layer layerInput `json:"layer"`
 	}
 	if err := creativeops.Decode(raw, &v); err != nil {
 		return err
@@ -212,10 +360,15 @@ func (d *DocumentState) mergeLayers(raw json.RawMessage) error {
 	if len(v.IDs) < 2 || v.Layer.Kind != "pixel" {
 		return creativeops.ErrValidation
 	}
+	for _, id := range v.IDs {
+		if l, err := d.find(id); err != nil || l.PixelsLocked {
+			return creativeops.ErrValidation
+		}
+	}
 	if err := d.drop(v.IDs); err != nil {
 		return err
 	}
-	d.Layers = append(d.Layers, v.Layer)
+	d.Layers = append(d.Layers, Layer(v.Layer))
 	return nil
 }
 
@@ -228,7 +381,7 @@ func (d *DocumentState) setLayerPixels(raw json.RawMessage) error {
 		return err
 	}
 	l, err := d.find(v.ID)
-	if err != nil || l.Kind != "pixel" || l.Locked {
+	if err != nil || l.Kind != "pixel" || l.Locked || l.PixelsLocked {
 		return creativeops.ErrValidation
 	}
 	l.Root, l.Bounds, l.Source = v.Root, v.Bounds, v.Source
@@ -239,16 +392,49 @@ func (d *DocumentState) setLayerMask(raw json.RawMessage) error {
 	var v struct {
 		Op   string
 		ID   string
-		Mask *LayerMask
+		Mask json.RawMessage
 	}
 	if err := creativeops.Decode(raw, &v); err != nil {
 		return err
 	}
 	l, err := d.find(v.ID)
-	if err != nil || l.Locked {
+	if err != nil || l.Locked || v.Mask == nil {
 		return creativeops.ErrValidation
 	}
-	l.Mask = v.Mask
+	if string(v.Mask) == "null" {
+		if l.Mask == nil {
+			return creativeops.ErrValidation
+		}
+		l.Mask = nil
+		return nil
+	}
+	var m LayerMask
+	if err := creativeops.Decode(v.Mask, &m); err != nil {
+		return err
+	}
+	if l.Mask != nil && l.Mask.Default != m.Default {
+		return creativeops.ErrValidation
+	}
+	l.Mask = &m
+	return nil
+}
+
+func (d *DocumentState) setMaskPixels(raw json.RawMessage) error {
+	var v struct {
+		Op   string
+		ID   string
+		Root *string `json:"manifest_root_id"`
+	}
+	if err := creativeops.Decode(raw, &v); err != nil {
+		return err
+	}
+	l, err := d.find(v.ID)
+	if err != nil || l.Locked || l.Mask == nil || v.Root == nil {
+		return creativeops.ErrValidation
+	}
+	m := *l.Mask
+	m.Root = *v.Root
+	l.Mask = &m
 	return nil
 }
 
@@ -266,7 +452,7 @@ func (d *DocumentState) resizeCanvas(raw json.RawMessage) error {
 	// A new canvas origin changes the coordinate frame, including for locked layers.
 	for i := range d.Layers {
 		layer := &d.Layers[i]
-		if layer.Kind == "pixel" {
+		if layer.Kind == "pixel" || layer.Mask != nil {
 			layer.X += v.ShiftX
 			layer.Y += v.ShiftY
 		}
@@ -291,10 +477,16 @@ func layerAttributes(l Layer) Layer {
 type unitMap map[string]any
 
 func (d *DocumentState) units() unitMap {
-	positions := make(map[string]placement, len(d.Layers))
+	// Structural changes must invalidate stale clipping-base choices and
+	// protect mask removal followed by recreation (including all-default masks).
+	type member struct {
+		placement
+		clipped, masked bool
+	}
+	positions := make(map[string]member, len(d.Layers))
 	values := unitMap{"canvas": d.Canvas, "layers": positions}
 	for _, l := range d.Layers {
-		positions[l.ID] = placement{l.ID, l.Parent, l.Order}
+		positions[l.ID] = member{placement{l.ID, l.Parent, l.Order}, l.Clipped, l.Mask != nil}
 		k := "layer:" + l.ID
 		values[k] = layerAttributes(l)
 		if l.Kind == "pixel" {
@@ -329,48 +521,133 @@ func unitDiff(before, after unitMap) (touched []string, c creativedocument.Chang
 	sort.Strings(c.Removed)
 	return touched, c
 }
-func runOps(cur creativedocument.Current, ops []json.RawMessage) (DocumentState, []string, creativedocument.Changes, error) {
-	d, err := decodeState(cur.Content.Payload)
-	var touched []string
-	var changes creativedocument.Changes
-	if err != nil {
-		return d, nil, changes, err
+
+// The version guard sees dependencies once, while receipts advance only
+// actual writes. In particular canvas + layer can be both read and shifted
+// when a destructive crop replaces its two faces in the same batch.
+type unitBatch struct {
+	checks  map[string]bool
+	written map[string]bool
+	changes creativedocument.Changes
+}
+
+func (b *unitBatch) checkFaces(op, id string, before unitMap, masks bool) {
+	k := "layer:" + id
+	switch op {
+	case "set_layer_mask":
+		b.checks[k] = true
+		if _, exists := before[k+":mask"]; exists {
+			b.checks[k+":mask"] = true
+			return
+		}
+	case "set_mask_pixels", "set_layer_pixels":
+	default:
+		return
 	}
+	if masks {
+		b.checks["canvas"] = true
+		b.checks[k] = true
+	}
+}
+
+func (b *unitBatch) record(op string, before, after unitMap) error {
+	touched, c := unitDiff(before, after)
+	if len(c.Changed)+len(c.Removed) == 0 {
+		return creativeops.ErrValidation
+	}
+	// A translated origin revises the canvas even when its dimensions stay the same.
+	if op == "resize_canvas" && !slices.Contains(touched, "canvas") {
+		touched = append(touched, "canvas")
+		c.Changed = append(c.Changed, "canvas")
+	}
+	for _, u := range touched {
+		b.checks[u] = true
+	}
+	for _, u := range slices.Concat(c.Changed, c.Removed) {
+		if b.written[u] {
+			return creativeops.ErrValidation
+		}
+		b.written[u] = true
+	}
+	b.changes.Changed = append(b.changes.Changed, c.Changed...)
+	b.changes.Removed = append(b.changes.Removed, c.Removed...)
+	return nil
+}
+
+// Check against the starting snapshot too: an unlock followed by a write in
+// the same request must not defeat the lock observed at the start of a stroke.
+func checkLocked(before []Layer, after DocumentState, resize bool) error {
+	for _, old := range before {
+		if !old.Locked && !old.PositionLocked && !old.PixelsLocked {
+			continue
+		}
+		next, err := after.find(old.ID)
+		if err != nil {
+			if old.Locked {
+				return creativeops.ErrValidation
+			}
+			continue
+		}
+		if resize {
+			old.X, old.Y = next.X, next.Y
+		}
+		if old.Locked {
+			old.Locked = next.Locked
+			if !reflect.DeepEqual(old, *next) {
+				return creativeops.ErrValidation
+			}
+		}
+		if old.PositionLocked && (old.X != next.X || old.Y != next.Y || old.Order != next.Order || !reflect.DeepEqual(old.Parent, next.Parent)) {
+			return creativeops.ErrValidation
+		}
+		if old.PixelsLocked && (old.Root != next.Root || old.Bounds != next.Bounds || !reflect.DeepEqual(old.Source, next.Source)) {
+			return creativeops.ErrValidation
+		}
+	}
+	return nil
+}
+
+func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMessage) (DocumentState, []string, creativedocument.Changes, error) {
+	d, err := decodeState(cur.Content.Payload)
+	b := unitBatch{checks: map[string]bool{}, written: map[string]bool{}}
+	if err != nil {
+		return d, nil, b.changes, err
+	}
+	start := slices.Clone(d.Layers)
 	for _, raw := range ops {
 		var tag struct {
 			Op string `json:"op"`
+			ID string `json:"id"`
 		}
 		if err := json.Unmarshal(raw, &tag); err != nil {
-			return d, nil, changes, err
+			return d, nil, b.changes, creativeops.ErrValidation
 		}
 		before := d.units()
 		if err := d.applyOne(tag.Op, raw); err != nil {
-			return d, nil, changes, err
+			return d, nil, b.changes, err
 		}
 		if err := d.validate(); err != nil {
-			return d, nil, changes, err
+			return d, nil, b.changes, err
 		}
-		units, c := unitDiff(before, d.units())
-		if len(c.Changed)+len(c.Removed) == 0 {
-			return d, nil, changes, creativeops.ErrValidation
+		if err := d.checkReader(ctx); err != nil {
+			return d, nil, b.changes, err
 		}
-		// A translated origin revises the canvas even when its dimensions stay the same.
-		if tag.Op == "resize_canvas" && !slices.Contains(units, "canvas") {
-			units = append(units, "canvas")
-			c.Changed = append(c.Changed, "canvas")
+		b.checkFaces(tag.Op, tag.ID, before, ctx.Value(readerKey{}) == maskReader)
+		if err := b.record(tag.Op, before, d.units()); err != nil {
+			return d, nil, b.changes, err
 		}
-		touched = append(touched, units...)
-		changes.Changed = append(changes.Changed, c.Changed...)
-		changes.Removed = append(changes.Removed, c.Removed...)
 	}
-	return d, touched, changes, nil
+	if err := checkLocked(start, d, b.written["canvas"]); err != nil {
+		return d, nil, b.changes, err
+	}
+	return d, slices.Sorted(maps.Keys(b.checks)), b.changes, nil
 }
-func (imageType) Touched(_ context.Context, _ store.TxAccountScope, cur creativedocument.Current, _ creativedocument.Actor, ops []json.RawMessage) ([]string, error) {
-	_, u, _, err := runOps(cur, ops)
+func (imageType) Touched(ctx context.Context, _ store.TxAccountScope, cur creativedocument.Current, _ creativedocument.Actor, ops []json.RawMessage) ([]string, error) {
+	_, u, _, err := runOps(ctx, cur, ops)
 	return u, err
 }
-func (imageType) Apply(_ context.Context, _ store.TxAccountScope, cur creativedocument.Current, _ creativedocument.Actor, _ creativedocument.Retain, ops []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
-	d, _, c, err := runOps(cur, ops)
+func (imageType) Apply(ctx context.Context, _ store.TxAccountScope, cur creativedocument.Current, _ creativedocument.Actor, _ creativedocument.Retain, ops []json.RawMessage) (creativedocument.Snapshot, creativedocument.Changes, error) {
+	d, _, c, err := runOps(ctx, cur, ops)
 	if err != nil {
 		return creativedocument.Snapshot{}, c, err
 	}
@@ -430,6 +707,30 @@ func restoreOne(old DocumentState, cur *DocumentState, u string) error {
 	}
 	return nil
 }
+
+// Missing tiles inherit the default color. Restoring only the root or
+// only the metadata across that boundary would silently invert those tiles.
+func checkMaskPairs(src, cur DocumentState, units []string) error {
+	requested := map[string]bool{}
+	for _, u := range units {
+		requested[u] = true
+	}
+	for _, l := range cur.Layers {
+		k := "layer:" + l.ID
+		if requested[k] == requested[k+":mask"] {
+			continue
+		}
+		other, err := src.find(l.ID)
+		if err != nil {
+			continue
+		}
+		if (other.Mask == nil) != (l.Mask == nil) || l.Mask != nil && other.Mask.Default != l.Mask.Default {
+			return creativeops.ErrValidation
+		}
+	}
+	return nil
+}
+
 func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentState, []string, creativedocument.Changes, error) {
 	before, err := decodeState(cur.Content.Payload)
 	var c creativedocument.Changes
@@ -440,6 +741,10 @@ func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentSt
 	if err != nil {
 		return before, nil, c, err
 	}
+	if err := checkMaskPairs(src, before, units); err != nil {
+		return before, nil, c, err
+	}
+	start := slices.Clone(before.Layers)
 	initial := before.units()
 	if slices.Contains(units, "layers") {
 		restoreCollection(src, &before)
@@ -459,6 +764,9 @@ func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentSt
 				return before, nil, c, err
 			}
 		}
+	}
+	if err := checkLocked(start, before, false); err != nil {
+		return before, nil, c, err
 	}
 	touched, c := unitDiff(initial, before.units())
 	for _, u := range units {

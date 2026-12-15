@@ -17,9 +17,7 @@ import (
 )
 
 func imageReaderCapability(c *gin.Context) {
-	if c.Query("image_render") != "affine-v1" {
-		c.Request = c.Request.WithContext(creativeimagedoc.LegacyReader(c.Request.Context()))
-	}
+	c.Request = c.Request.WithContext(creativeimagedoc.WithReader(c.Request.Context(), c.Query("image_render")))
 	c.Next()
 }
 
@@ -217,7 +215,7 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 	var upload *creativescene.UploadUnavailableError
 	switch {
 	case errors.Is(err, creativeimagedoc.ErrReaderUpgrade):
-		abortError(c, 426, "image_reader_upgrade", "此修订使用新版图层变换，请保留本地草稿并刷新编辑器")
+		abortError(c, 426, "image_reader_upgrade", "此修订包含新版图层功能，请保留本地草稿并刷新编辑器")
 	case errors.As(err, &poses):
 		var details ErrorDetails
 		if e := details.FromCreativePoseIncompatibleDetails(poseDetails(poses)); e != nil {

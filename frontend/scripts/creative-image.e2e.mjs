@@ -362,6 +362,16 @@ function generateUniqueTileLti1(tileID) {
   const cached = tileWireCache.get(tileID)
   if (cached) return cached
 
+  const maskTile = /^i2_mask_(\d+)_(\d+)x(\d+)$/.exec(tileID)
+  if(maskTile){
+    const [,layer,w,h]=maskTile.map(Number)
+    const px=new Uint8Array(w*h)
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)px[y*w+x]=255-((x+y+layer*7)&63)
+    const wire=encodeLti1NativeFast(px,w,h,'r8')
+    tileWireCache.set(tileID,wire)
+    return wire
+  }
+
   // Case 1: B5 Low-tier 8192x8192 256-unique-tile fixture (256 MiB > 192 MiB cap)
   const lowMatch = /^lowtier_u_(\d+)_(\d+)$/.exec(tileID)
   if (lowMatch) {
@@ -451,6 +461,9 @@ const putAttempts = new Map()
 let failPutID
 let firstPutAt
 let lastPutAt
+const moveReopen = process.env.I2_MOVE_REOPEN === '1'
+const traffic = { tickets: 0, ids: 0, reads: 0, publishes: 0 }
+let holdPreviewRead
 const tileServer = createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, OPTIONS')
@@ -500,7 +513,22 @@ const tileServer = createServer((req, res) => {
     return
   }
   if (url.pathname.startsWith('/tiles/')) {
+    if (moveReopen || process.env.I2_THUMBNAIL_IMPORT === '1') traffic.reads++
     const tileID = decodeURIComponent(url.pathname.slice('/tiles/'.length))
+    if (holdPreviewRead && tileID.startsWith('i0_67mp_l0_')) {
+      const probe = holdPreviewRead
+      holdPreviewRead = undefined
+      const fallback = setTimeout(() => {
+        res.writeHead(503)
+        res.end()
+      }, 5000)
+      res.on('close', () => {
+        clearTimeout(fallback)
+        probe.closed.resolve(!res.writableEnded)
+      })
+      probe.started.resolve()
+      return
+    }
     if (tileID === 'missing_tile_must_abort') {
       res.writeHead(404, { 'Cache-Control': 'no-store' })
       res.end('missing tile')
@@ -582,6 +610,15 @@ function buildI0FixtureDoc(id, title, tag, canvasWidth, canvasHeight, layerCount
       pixel_bounds: { x: 0, y: 0, width: canvasWidth, height: canvasHeight },
       manifest_root_id: rootID,
     })
+    if (process.env.I2_MASK_BENCH === '1') {
+      const maskID=`i2_${rootID}`
+      manifests[maskID]={
+        ...manifests[rootID],pixel_format:'r8',
+        tiles:slots.map(({tx,ty})=>({tx,ty,tile_id:`i2_mask_${l}_${Math.min(edge,canvasWidth-tx*edge)}x${Math.min(edge,canvasHeight-ty*edge)}`})),
+      }
+      layers.at(-1).mask={enabled:true,density:.75,feather:0,default_fill:'white',manifest_root_id:maskID}
+      unitRevs[`layer:${layerID}:mask`]='2'
+    }
     unitRevs[`layer:${layerID}`] = '2'
     unitRevs[`layer:${layerID}:pixels`] = '2'
   }
@@ -609,7 +646,7 @@ function buildI0FixtureDoc(id, title, tag, canvasWidth, canvasHeight, layerCount
 }
 
 const fixture60 = buildI0FixtureDoc('doc_bench_60mp', 'I0 60MP 10层样片', '60mp', 9504, 6336, 10)
-const fixture67 = buildI0FixtureDoc('doc_bench_67mp', 'I0 67MP 20层样片', '67mp', 8192, 8192, 20)
+const fixture67 = buildI0FixtureDoc('doc_bench_67mp', 'I0 67MP 20层样片', '67mp', 8192, 8192, moveReopen ? 4 : 20)
 
 const launchArgs = ['--enable-unsafe-webgpu', '--use-angle=metal']
 const browser = await (async () => {
@@ -913,7 +950,7 @@ async function runSuite() {
         prompt: null,
         capabilities: { actions: ['move', 'resize', 'rename', 'duplicate', 'remove', 'maximize'], prompt_mode: 'unavailable', disabled_reason: null },
         document_summary: {
-          image: { width: 8192, height: 8192, layer_count: 20, preview_content_revision_id: 'prev_67mp' },
+          image: { width: 8192, height: 8192, layer_count: 20, preview_content_revision_id: 'prev_67mp', ...(moveReopen ? { preview_revision: '2' } : {}) },
         },
         placement_revision: '1',
         data_revision: '1',
@@ -945,6 +982,9 @@ async function runSuite() {
   const authorizationSizes = []
   const pendingKeys = new Map()
   let docRevision = 1
+  const maskRace = process.env.I2_CONCURRENCY ? {
+    first: Promise.withResolvers(), release: Promise.withResolvers(), conflicts: 0, writes: 0,
+  } : null
   const docState = {
     schema_version: 1,
     canvas: { width: 1920, height: 1080, ppi: 72, color_space: 'srgb8' },
@@ -1153,6 +1193,18 @@ async function runSuite() {
           assert.equal(unitRevs[unit], expected, 'stale expected revision for ' + unit)
         }
       }
+      if (maskRace && payload.operations[0].op === 'set_mask_pixels') {
+        const op = payload.operations[0]
+        if (++maskRace.writes === 1) {
+          maskRace.first.resolve(op.manifest_root_id)
+          await maskRace.release.promise
+        }
+        const unit = `layer:${op.id}:mask`
+        if (payload.expected?.[unit] !== unitRevs[unit]) {
+          maskRace.conflicts++
+          return json({ error: { code: 'creative_document_conflict', message: '蒙版版本已变化' } }, 409)
+        }
+      }
       strictCommandValidations += 1
       const ops = payload.operations
       docRevision += 1
@@ -1160,15 +1212,42 @@ async function runSuite() {
       const changed = []
       const removed = []
       for (const op of ops) {
-        if (op.op === 'add_layers') {
-          docState.layers.push(...op.layers)
-          changed.push('layers', ...op.layers.map((l) => `layer:${l.id}`), ...op.layers.filter((l) => l.kind === 'pixel').map((l) => `layer:${l.id}:pixels`))
+        for (const pos of (op.op === 'reparent_layers' ? op.layers : op.placements) ?? []) {
+          const target = docState.layers.find((l) => l.id === pos.id)
+          assert.ok(target && !target.locked_all && !target.locked_position)
+          Object.assign(target, pos)
+          changed.push('layers')
+        }
+        if (op.op === 'add_layers' || op.op === 'duplicate_layers') {
+          for (const item of op.layers) {
+            const { source_id, ...values } = item
+            const layer = source_id ? { ...structuredClone(docState.layers.find((l) => l.id === source_id)), ...values } : item
+            docState.layers.push(layer)
+            changed.push('layers', `layer:${layer.id}`)
+            if (layer.kind === 'pixel') changed.push(`layer:${layer.id}:pixels`)
+            if (layer.mask) changed.push(`layer:${layer.id}:mask`)
+          }
         } else if (op.op === 'update_layers') {
           for (const patch of op.layers) {
             const target = docState.layers.find((l) => l.id === patch.id)
-            if (target) Object.assign(target, patch)
+            if (target) {
+              const { mask_properties, ...props } = patch
+              if (mask_properties) Object.assign(target.mask, mask_properties)
+              if (props.clipped !== undefined && target.clipped !== props.clipped) changed.push('layers')
+              Object.assign(target, props)
+            }
             changed.push(`layer:${patch.id}`)
           }
+        } else if (op.op === 'set_layer_mask') {
+          const target = docState.layers.find((l) => l.id === op.id)
+          if (Boolean(target.mask) !== Boolean(op.mask)) changed.push('layers')
+          target.mask = op.mask ?? undefined
+          changed.push(`layer:${op.id}`)
+          ;(op.mask ? changed : removed).push(`layer:${op.id}:mask`)
+        } else if (op.op === 'set_mask_pixels') {
+          const target = docState.layers.find((l) => l.id === op.id)
+          target.mask.manifest_root_id = op.manifest_root_id || undefined
+          changed.push(`layer:${op.id}:mask`)
         } else if (op.op === 'set_layer_pixels') {
           const target = docState.layers.find((l) => l.id === op.id)
           if (target) {
@@ -1187,7 +1266,9 @@ async function runSuite() {
           const gone = new Set(op.ids)
           docState.layers = docState.layers.filter((l) => !gone.has(l.id))
           changed.push('layers')
-          removed.push(...op.ids.map((id) => `layer:${id}`))
+          for (const id of op.ids) {
+            removed.push(...Object.keys(unitRevs).filter((u) => u === `layer:${id}` || u.startsWith(`layer:${id}:`)))
+          }
         } else if (op.op === 'resize_canvas') {
           docState.canvas = op.canvas
           changed.push('canvas')
@@ -1290,6 +1371,10 @@ async function runSuite() {
     }
     if (path.endsWith('/image-tiles/read-tickets')) {
       const ids = req.postDataJSON()?.tile_ids ?? []
+      if (moveReopen) {
+        traffic.tickets++
+        traffic.ids += ids.length
+      }
       return json({
         items: ids.map((tile_id) => ({
           tile_id,
@@ -1360,6 +1445,7 @@ async function runSuite() {
       return json(uploadSessions.get(id) ?? { id, revision: '1', state: 'ready', part_size: 8 * 1024 * 1024, part_count: 1 })
     }
     if (path.endsWith('/image-preview') || path.endsWith('/preview')) {
+      if (moveReopen) traffic.publishes++
       const body = req.postDataJSON()
       return json({
         current_rendered_revision: body?.payload?.rendered_revision ?? String(docRevision),
@@ -1378,11 +1464,16 @@ async function runSuite() {
   })
 
   const page = await context.newPage()
+  if (process.env.I2_SHORTCUTS && process.env.I2_WINDOWS) {
+    // Exercise Windows labels on a Mac CI host. OS-reserved chords still need native QA.
+    await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }))
+  }
   page.setDefaultTimeout(importBench ? 120_000 : 30_000)
   page.on('pageerror', (err) => pageErrors.push(err.message))
   page.on('console', (msg) => {
     if (progressive && msg.location().url.startsWith(tileBaseURL + '/api/v1/creative/media/') &&
         /404|503/.test(msg.text())) return
+    if (maskRace && msg.location().url.split('?')[0].endsWith('/commands') && msg.text().includes('409')) return
     if (reliability && msg.location().url.split('?')[0].endsWith('/commands') && /409|ERR_CONNECTION_RESET/.test(msg.text())) return
     if (importStress && msg.location().url === `${tileBaseURL}/upload-part/${failPutID}` && msg.text().includes('503')) return
     if (msg.type() === 'error') consoleErrors.push(msg.text())
@@ -1419,6 +1510,8 @@ async function runSuite() {
 
   // ── 2. Open Layered Image Editor lazily ──
   editorOpened = true
+  if (moveReopen) return runMoveReopen(page, canvasDoc)
+  if (process.env.I2_THUMBNAIL_BENCH === '1') return runThumbnailBenchmark(page)
   if (process.env.I1_BENCH_ONLY === '1') return runViewportBenchmarks(page)
   if (process.env.I1_INTERACTION === '1') {
     for (const tag of ['60mp', '67mp']) await measureEditorInteraction(page, tag)
@@ -1473,7 +1566,10 @@ async function runSuite() {
   assert.deepEqual(emptyCheck.railButtons, [
     '移动图层',
     '自由变换',
+    '矩形选框',
+    '套索',
     '裁切 / 画布尺寸',
+    '油漆桶',
     '抓手（空格临时平移）',
     '缩放视图',
   ])
@@ -2339,6 +2435,26 @@ async function runSuite() {
         canvas: docState.canvas, tiles: tileSeq - 1, fingerprint: fingerprint.digest('hex'),
         bytes: [...dynamicTileBytes].filter(([key]) => key.startsWith('tile_')).reduce((n, [, bytes]) => n + bytes.length, 0) })
       await shot(page, 'import-photo.png')
+      if (process.env.I2_THUMBNAIL_IMPORT === '1') {
+        const thumb = editor.locator('.cc-image-layer-thumb.is-pixels canvas[data-ready="true"]')
+        const image = () => thumb.evaluate((c) => ({ source: c.dataset.source, pixels: c.toDataURL() }))
+        const imported = await image()
+        assert.equal(imported.source, 'memory')
+        const beforeReload = traffic.reads
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        const reopened = await image()
+        assert.equal(reopened.pixels, imported.pixels)
+        assert.notEqual(reopened.source, 'render')
+        await page.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
+        const reads = traffic.reads - beforeReload
+        console.log('First fitted view after import and reload', { reads, tiles: slots.length })
+        assert.equal(reads, 0, 'the newly published fitted tiles should already be cached')
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS import, whole-page reload and identical cached thumbnail', imported.source, reopened.source)
+        return
+      }
       const coldSeq = tileSeq
       await page.locator('.cc-image-optionsbar').getByText('置入图片').click()
       await page.locator('.cc-image-dropzone input').setInputFiles(process.env.I1_IMPORT_PHOTO)
@@ -2415,6 +2531,637 @@ async function runSuite() {
     const vp = await viewport.boundingBox()
     assert.ok(frame.width <= vp.width && frame.height <= vp.height)
     await shot(page, 'import-first.png')
+    if (process.env.I2_SELECTION === '1') {
+      const ants = editor.locator('.cc-image-ants[data-max-coverage="255"]')
+      const bar = editor.locator('.cc-image-optionsbar')
+      const button = (name) => editor.getByRole('button', { name, exact: true })
+      const selectionReady = () => editor.locator('.cc-image-viewport[aria-busy="false"]').waitFor({ timeout: 5000 })
+      const draw = async (points) => {
+        const b = await editor.locator('.cc-image-canvas-frame').boundingBox()
+        for (const [i, [x, y]] of points.entries()) {
+          await page.mouse.move(b.x + b.width * x, b.y + b.height * y, { steps: i ? 8 : 1 })
+          if (!i) await page.mouse.down()
+        }
+        await page.mouse.up()
+        await ants.waitFor({ timeout: 5000 })
+        await selectionReady()
+      }
+      await page.keyboard.press('m')
+      await button('矩形选框').waitFor()
+      // Polling after pointerup misses a banner that appears and disappears within one frame.
+      const watchSelection = await editor.evaluateHandle((root) => {
+        const view = root.querySelector('.cc-image-viewport')
+        const top = view.getBoundingClientRect().top
+        const flashes = []
+        const observer = new MutationObserver(() => {
+          const dy = view.getBoundingClientRect().top - top
+          if (dy || root.textContent.includes('正在计算选区')) flashes.push({ dy })
+        })
+        observer.observe(root, { childList: true, subtree: true })
+        return () => {
+          observer.disconnect()
+          return flashes
+        }
+      })
+      await draw([
+        [0.2, 0.25],
+        [0.8, 0.75],
+      ])
+      const rect = await ants.locator('path').first().getAttribute('d')
+      assert.deepEqual(
+        await watchSelection.evaluate((stop) => stop()),
+        [],
+        'quick marquee flashed or moved the viewport',
+      )
+      await watchSelection.dispose()
+
+      // Hold only the next selection job so cancellation and slow feedback do not depend on CPU speed.
+      const footer = editor.locator('.cc-image-vp-bar')
+      const progress = footer.getByText('正在计算选区…')
+      for (const early of [true, false]) {
+        await page.evaluate(() => {
+          const post = Worker.prototype.postMessage
+          Worker.prototype.postMessage = function (msg, ...args) {
+            if (msg?.op !== 'select') return post.call(this, msg, ...args)
+            Worker.prototype.postMessage = post
+          }
+        })
+        const start = performance.now()
+        await button('反选').click()
+        await editor.locator('.cc-image-viewport[aria-busy="true"]').waitFor({ timeout: 2000 })
+        assert.equal(await progress.count(), 0)
+        assert.ok(await button('全选').isDisabled())
+        if (early) {
+          await page.keyboard.press('Escape')
+        } else {
+          await progress.waitFor({ timeout: 2000 })
+          assert.ok(performance.now() - start >= 400)
+          assert.deepEqual(await viewport.boundingBox(), vp)
+          await shot(page, 'selection-progress.png')
+          await footer.getByRole('button', { name: '停止计算' }).click()
+        }
+        await selectionReady()
+        assert.equal(await progress.count(), 0)
+        assert.equal(await ants.locator('path').first().getAttribute('d'), rect)
+      }
+      await page.keyboard.press('Shift+m')
+      await button('椭圆选框').waitFor()
+      await page.keyboard.down('Alt')
+      await draw([
+        [0.35, 0.38],
+        [0.65, 0.62],
+      ])
+      await page.keyboard.up('Alt')
+      await page.waitForFunction(
+        (d) => document.querySelector('.cc-image-ants path')?.getAttribute('d') !== d,
+        rect,
+      )
+      await shot(page, 'marquee.png')
+      await page.keyboard.press('Control+z')
+      assert.equal(await ants.locator('path').first().getAttribute('d'), rect)
+      await page.keyboard.press('l')
+      await button('添加到选区').click()
+      await draw([
+        [0.08, 0.15],
+        [0.25, 0.3],
+        [0.3, 0.15],
+        [0.08, 0.15],
+      ])
+      await button('反选').click()
+      await selectionReady()
+      await bar.getByLabel('羽化半径').fill('6')
+      await button('羽化当前选区').click()
+      await selectionReady()
+      for (const width of [1024, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 820 })
+        await page.waitForFunction(() => document.querySelector('.cc-image-viewport').clientWidth >= 520)
+        assert.ok(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+        await shot(page, 'selection-' + width + '.png')
+      }
+      await page.keyboard.press('v')
+      await ants.waitFor()
+      await page.keyboard.press('Control+d')
+      await ants.waitFor({ state: 'detached' })
+      assert.equal(docRevision, 2)
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      console.log('PASS selection, subtract ellipse, undo, lasso, feather, 3 widths, no revision')
+      if (!process.env.I2_MASK) return
+      await page.keyboard.press('m')
+      await button('新选区').click()
+      await draw([
+        [0.15, 0.2],
+        [0.85, 0.8],
+      ])
+      const thumbnail = (id, mask = false) => editor.locator(
+        `[data-layer-id="${id}"] ${mask ? '.cc-image-mask-thumb' : '.cc-image-layer-thumb.is-pixels'} canvas[data-ready="true"]`,
+      ).evaluate((el) => {
+        const { width, height } = el
+        const pixels = el.getContext('2d').getImageData(0, 0, width, height).data
+        const sample = (x, y) => {
+          const offset = 4 * (y * width + x)
+          return [...pixels.slice(offset, offset + 4)]
+        }
+        return {
+          ratio: width / height, corner: sample(0, 0), center: sample(width >> 1, height >> 1),
+          end: sample(width - 1, height - 1), opaque: pixels.filter((v, i) => i % 4 === 3 && v === 255).length,
+        }
+      }, undefined, { timeout: 5000 })
+      const original = docState.layers[0].manifest_root_id
+      const thumbSource = (id, mask = false) => editor.locator(
+        `[data-layer-id="${id}"] ${mask ? '.cc-image-mask-thumb' : '.cc-image-layer-thumb.is-pixels'} canvas[data-ready="true"]`,
+      ).getAttribute('data-source')
+      const originalThumb = await thumbnail(docState.layers[0].id)
+      assert.equal(await thumbSource(docState.layers[0].id), 'memory', 'import should seed its own thumbnail')
+      assert.ok(Math.abs(originalThumb.ratio - 4 / 3) < 0.02)
+      assert.ok(originalThumb.corner[0] < 18 && originalThumb.end[0] > 200, 'image thumbnail has the source gradient')
+      if (process.env.I2_REVIEW) {
+        const press = async (key, revision) => {
+          await page.keyboard.press(key)
+          await saved(revision)
+        }
+        const selectionPath = () => ants.locator('path').first().getAttribute('d')
+        const first = await selectionPath()
+        await draw([[0.01, 0.02], [0.07, 0.12]])
+        assert.notEqual(await selectionPath(), first)
+        await button('撤销本人操作').click()
+        assert.equal(await selectionPath(), first)
+        await press('Alt+Backspace', 3)
+        const filled = docState.layers[0].manifest_root_id
+        await press('Control+z', 4)
+        assert.equal(docState.layers[0].manifest_root_id, original)
+        await button('重做').click()
+        await saved(5)
+        assert.equal(docState.layers[0].manifest_root_id, filled)
+        assert.equal(await selectionPath(), first, 'redo fill must not resurrect abandoned selection')
+        await button('添加图层蒙版').click()
+        await saved(6)
+        await ants.waitFor({ state: 'detached' })
+        await page.keyboard.press('Shift+2')
+        await editor.getByLabel('启用蒙版').waitFor({ state: 'detached' })
+        await page.keyboard.press('Shift+Backslash')
+        await editor.getByLabel('启用蒙版').waitFor()
+        await press('Control+z', 7)
+        await ants.waitFor()
+        assert.equal(await selectionPath(), first)
+        await button('重做').click()
+        await saved(8)
+        await ants.waitFor({ state: 'detached' })
+        await press('Control+z', 9)
+        await ants.waitFor()
+        await draw([[0.01, 0.02], [0.07, 0.12]])
+        assert.notEqual(await selectionPath(), first)
+        assert.ok(await button('重做').isDisabled(), 'a new selection must invalidate old mask redo')
+        await button('锁定图像像素').click()
+        await saved(10)
+        await press('Shift+j', 11)
+        assert.equal(docState.layers.length, 2)
+        assert.ok(docState.layers[0].locked_pixels)
+        assert.ok(!docState.layers[1].locked_pixels)
+        assert.equal(docState.layers[0].manifest_root_id, filled)
+        await press('n', 12)
+        await press('Alt+Backspace', 13)
+        const top = docState.layers.at(-1)
+        const topRow = editor.locator(`[data-layer-id="${top.id}"]`)
+        await topRow.getByRole('button', { name: /隐藏/ }).click()
+        await saved(14)
+        await page.keyboard.press('Shift+e')
+        await editor.getByText(/选中范围包含隐藏图层/).waitFor({ timeout: 2500 })
+        assert.equal(docState.layers.length, 3)
+        assert.equal(docRevision, 14)
+        await topRow.getByRole('button', { name: /显示/ }).click()
+        await saved(15)
+        await press('Shift+e', 16)
+        assert.equal(docState.layers.length, 2)
+        assert.deepEqual((await thumbnail(docState.layers.at(-1).id)).center, [0, 0, 0, 255])
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS history branching, paired undo, fallback keys, copy locked source, hidden layer and merge')
+        return
+      }
+      await button('添加图层蒙版').click()
+      await saved(3)
+      const layer = docState.layers[0]
+      const root = layer.mask.manifest_root_id
+      assert.equal(manifestStore.get(root).pixel_format, 'r8')
+      assert.equal(layer.manifest_root_id, original)
+      await ants.waitFor({ state: 'detached' })
+      const maskThumb = await thumbnail(layer.id, true)
+      assert.equal(await thumbSource(layer.id, true), 'memory', 'mask creation should seed its own thumbnail')
+      assert.deepEqual(maskThumb.corner, [0, 0, 0, 255])
+      assert.deepEqual(maskThumb.center, [255, 255, 255, 255])
+      assert.deepEqual(await thumbnail(layer.id), originalThumb, 'mask must not hide the image thumbnail')
+      await shot(page, 'mask.png')
+      if (maskRace) {
+        const other = await context.newPage()
+        other.on('pageerror', (err) => pageErrors.push(err.message))
+        try {
+          await other.goto(`${baseURL}/creative/canvases/qa`, { waitUntil: 'domcontentloaded' })
+          await other.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await other.waitForFunction(() => window.__imageEditorDebug?.getSessionRevision() === '3')
+          await other.getByRole('button', { name: '图层蒙版缩略图', exact: true }).click()
+          await page.bringToFront()
+          await page.keyboard.press('Shift+i')
+          const localRoot = await Promise.race([
+            maskRace.first.promise,
+            page.waitForTimeout(10000).then(() => { throw new Error('missing first mask write') }),
+          ])
+          assert.ok(localRoot && localRoot !== root)
+          await other.bringToFront()
+          await other.keyboard.press('Alt+Backspace')
+          await other.waitForFunction(() => window.__imageEditorDebug?.getSessionRevision() === '4')
+          const remoteRoot = docState.layers[0].mask.manifest_root_id
+          assert.notEqual(remoteRoot, localRoot)
+          maskRace.release.resolve()
+          await page.bringToFront()
+          await saved(5)
+          assert.equal(maskRace.conflicts, 1)
+          assert.equal(docState.layers.length, 2)
+          assert.equal(docState.layers[0].mask.manifest_root_id, remoteRoot)
+          const copy = docState.layers[1]
+          assert.equal(copy.visible, false)
+          assert.equal(copy.name, '未合并的改动')
+          assert.equal(copy.mask.manifest_root_id, localRoot)
+          assert.equal(copy.manifest_root_id, original)
+          await page.reload({ waitUntil: 'domcontentloaded' })
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await saved(5)
+          assert.deepEqual((await thumbnail(copy.id, true)).center, [0, 0, 0, 255])
+          assert.equal(maskRace.writes, 2)
+          assert.deepEqual(pageErrors, [])
+          assert.deepEqual(consoleErrors, [])
+          console.log('PASS two browser tabs: mask 409, preserved remote and recovered hidden local copy')
+        } finally {
+          maskRace.release.resolve()
+          await other.close()
+        }
+        return
+      }
+      await editor.getByLabel('启用蒙版').uncheck()
+      await saved(4)
+      assert.equal(layer.mask.enabled, false)
+      await page.keyboard.press('Control+z')
+      await saved(5)
+      assert.equal(layer.mask.enabled, true)
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+      await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+      await button('图层蒙版缩略图').click()
+      await editor.getByLabel('启用蒙版').waitFor()
+      assert.equal(layer.mask.manifest_root_id, root)
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      assert.deepEqual(await thumbnail(layer.id, true), maskThumb)
+      const reopened = await thumbnail(layer.id)
+      assert.deepEqual(reopened, originalThumb)
+      const sources = [await thumbSource(layer.id), await thumbSource(layer.id, true)]
+      assert.ok(sources.every((s) => s === 'disk' || s === 'memory'), 'reload must not resample either face')
+      console.log('PASS persistent image and mask thumbnails after reload', sources)
+      assert.ok(reopened.corner[0] < 18 && reopened.end[0] > 200)
+      console.log('PASS R8 mask from selection, toggle, undo and reopen, separate thumbnails')
+      if (process.env.I2_SHORTCUTS) {
+        const row = (id) => editor.locator(`[data-layer-id="${id}"]`)
+        const order = () => docState.layers.filter((l) => !l.parent_id).sort((a, b) => b.order - a.order).map((l) => l.id)
+        const press = async (key, revision) => {
+          await page.keyboard.press(key)
+          await saved(revision)
+          console.log('PASS', key, revision)
+        }
+        await press('Control+i', 6)
+        assert.notEqual(layer.mask.manifest_root_id, root)
+        assert.equal(layer.manifest_root_id, original)
+        assert.equal((await thumbnail(layer.id, true)).center[0], 0)
+        assert.deepEqual(await thumbnail(layer.id), reopened)
+        await press('Meta+z', 7)
+        assert.deepEqual(await thumbnail(layer.id, true), maskThumb)
+        assert.equal(layer.mask.manifest_root_id, root)
+        await button('图像缩略图').click()
+        await press('Meta+i', 8)
+        assert.notEqual(layer.manifest_root_id, original)
+        assert.equal(layer.mask.manifest_root_id, root)
+        const negative = await thumbnail(layer.id)
+        assert.equal(await thumbSource(layer.id), 'memory')
+        assert.deepEqual(await thumbnail(layer.id, true), maskThumb)
+        assert.ok(negative.corner[0] > 235 && negative.end[0] < 55)
+        await press('Control+z', 9)
+        assert.equal(layer.manifest_root_id, original)
+        assert.deepEqual(await thumbnail(layer.id), reopened)
+        await press('n', 10)
+        const second = docState.layers.at(-1)
+        assert.deepEqual((await thumbnail(second.id)).center, [0, 0, 0, 0])
+        assert.deepEqual(order(), [second.id, layer.id])
+        await page.keyboard.press('Shift+n')
+        const dialog = editor.getByRole('dialog', { name: '新建图层' })
+        await dialog.waitFor()
+        const apple = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))
+        assert.equal(await dialog.locator('.cc-image-kbd').innerText(), (apple ? '⌘' : 'Ctrl') + '+Shift+N · Shift+N')
+        await dialog.getByLabel('名称').fill('柔光')
+        await page.keyboard.press('n')
+        await page.keyboard.press('Control+i')
+        assert.equal(await dialog.getByLabel('名称').inputValue(), '柔光n')
+        assert.equal(docRevision, 10)
+        await dialog.getByLabel('名称').fill('柔光修饰')
+        await dialog.getByLabel('不透明度', { exact: true }).fill('80')
+        await dialog.getByRole('radio', { name: '蓝' }).click()
+        await dialog.getByRole('combobox').click()
+        await page.locator('.cc-darkroom-select-option[data-value="soft_light"]').click()
+        await dialog.getByRole('checkbox', { name: /填充柔光中性色/ }).check()
+        await shot(page, 'layer-create.png')
+        await dialog.getByRole('button', { name: '创建图层' }).click()
+        await saved(11)
+        const third = docState.layers.at(-1)
+        assert.equal(third.name, '柔光修饰')
+        assert.equal(third.opacity, 0.8)
+        assert.equal(third.blend_mode, 'soft_light')
+        assert.equal(third.color_tag, 'blue')
+        assert.ok(third.manifest_root_id)
+        await page.keyboard.down('Alt')
+        await row(second.id).locator('.cc-image-layer-text').click()
+        assert.equal(docRevision, 11, 'Alt on the body must not clip')
+        const boundary = row(second.id).locator('.cc-image-clip-edge')
+        await boundary.hover()
+        assert.match(await boundary.evaluate((el) => getComputedStyle(el).cursor), /svg/)
+        await shot(page, 'layer-clip-edge.png')
+        await boundary.click()
+        await page.keyboard.up('Alt')
+        await saved(12)
+        assert.equal(third.clipped, true)
+        assert.ok(!second.clipped)
+        await row(third.id).click()
+        await press('Control+Alt+g', 13)
+        assert.equal(third.clipped, false)
+        await row(third.id).dragTo(row(layer.id), { targetPosition: { x: 110, y: 32 } })
+        await saved(14)
+        assert.deepEqual(order(), [second.id, layer.id, third.id])
+        await press('Control+z', 15)
+        assert.deepEqual(order(), [third.id, second.id, layer.id])
+        await press('Control+g', 16)
+        const group = docState.layers.at(-1)
+        assert.equal(group.kind, 'group')
+        assert.equal(third.parent_id, group.id)
+        await row(second.id).dragTo(row(group.id))
+        await saved(17)
+        assert.equal(second.parent_id, group.id)
+        assert.ok(second.order > third.order)
+        assert.deepEqual((await thumbnail(third.id)).center, [128, 128, 128, 255])
+        assert.deepEqual(await thumbnail(layer.id, true), maskThumb)
+        await shot(page, 'layer-group.png')
+        if (screenshotDir) {
+          await editor.locator('.cc-image-layers').screenshot({ path: join(screenshotDir, 'layer-thumbnails.png') })
+        }
+        await row(second.id).dragTo(row(layer.id), { targetPosition: { x: 110, y: 5 } })
+        await saved(18)
+        assert.equal(second.parent_id, null)
+        assert.deepEqual(order(), [group.id, second.id, layer.id])
+        await row(group.id).click()
+        await press('Control+Shift+g', 19)
+        assert.deepEqual(order(), [third.id, second.id, layer.id])
+        await row(second.id).click()
+        await press('Control+BracketRight', 20)
+        assert.deepEqual(order(), [second.id, third.id, layer.id])
+        await press('Control+j', 21)
+        assert.equal(order()[1], second.id)
+        await row(layer.id).locator('.cc-image-layer-text').click()
+        await page.keyboard.press('m')
+        await draw([[0.06, 0.06], [0.16, 0.18]])
+        await press('Control+j', 22)
+        const copy = docState.layers.at(-1)
+        assert.notEqual(copy.manifest_root_id, original)
+        assert.ok(copy.pixel_bounds.width <= 512 && copy.pixel_bounds.height <= 512)
+        assert.equal(copy.mask, undefined)
+        const copied = await thumbnail(copy.id)
+        assert.equal(copied.center[3], 0)
+        assert.ok(copied.opaque > 0 && copied.opaque < 200)
+        assert.equal(layer.manifest_root_id, original)
+        await ants.waitFor({ state: 'detached' })
+        await press('Control+z', 23)
+        await ants.waitFor()
+        assert.ok(!docState.layers.some((l) => l.id === copy.id))
+        await page.keyboard.press('Control+d')
+        await ants.waitFor({ state: 'detached' })
+        // Send cancelable document events for chords that the real browser may reserve.
+        const nKey = (shiftKey, mac) => page.evaluate(([shift, apple]) =>
+          document.dispatchEvent(new KeyboardEvent('keydown', {
+            key: 'n', code: 'KeyN', bubbles: true, cancelable: true, shiftKey: shift, metaKey: apple, ctrlKey: !apple,
+          })), [shiftKey, mac])
+        assert.equal(await nKey(false, false), false)
+        await saved(24)
+        assert.equal(await nKey(true, true), false)
+        await dialog.waitFor()
+        await page.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'detached' })
+        const stack = order()
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+        await row(layer.id).waitFor()
+        assert.deepEqual(await editor.locator('[data-layer-id]').evaluateAll((els) => els.map((el) => el.dataset.layerId)), stack)
+        await button('图层蒙版缩略图').click()
+        await button('图层操作').click()
+        assert.ok((await editor.locator('[data-layer-menu]').innerText()).includes(apple ? '⌘+Option+G' : 'Ctrl+Alt+G'))
+        await shot(page, 'layer-menu.png')
+        await editor.locator('[data-layer-menu]').getByText('反相蒙版').click()
+        await saved(25)
+        assert.notEqual(layer.mask.manifest_root_id, root)
+        assert.equal(layer.manifest_root_id, original)
+        await press('Shift+i', 26)
+        assert.equal(layer.manifest_root_id, original)
+        await page.keyboard.press('v')
+        await press('Shift+ArrowRight', 27)
+        assert.equal(layer.offset_x, 10)
+        await press('ArrowLeft', 28)
+        assert.equal(layer.offset_x, 9)
+        await press('5', 29)
+        assert.equal(layer.opacity, 0.5)
+        await editor.getByRole('button', { name: '性能与快捷键设置' }).click()
+        await editor.getByText('新建透明图层', { exact: true }).scrollIntoViewIfNeeded()
+        await shot(page, 'layer-shortcuts.png')
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS shortcuts, invert both faces, boundary clipping, drag stacking/grouping, undo and duplicate')
+        return
+      }
+      if (process.env.I2_GEOMETRY) {
+        const clip = editor.locator('.cc-image-crop-box')
+        await button('图像缩略图').click()
+        await button('自由变换').click()
+        await bar.getByLabel('旋转角度').fill('15')
+        await page.keyboard.press('Enter')
+        await saved(6)
+        assert.ok(layer.transform_source)
+        assert.notEqual(layer.mask.manifest_root_id, root)
+        const rotated = await thumbnail(layer.id)
+        assert.equal(rotated.center[3], 255)
+        assert.ok(rotated.opaque < reopened.opaque && rotated.opaque > reopened.opaque * 0.75)
+        assert.equal((await thumbnail(layer.id, true)).center[0], 255)
+        await shot(page, 'mask-transform.png')
+        await button('撤销本人操作').click()
+        await saved(7)
+        assert.equal(layer.mask.manifest_root_id, root)
+        assert.equal(layer.manifest_root_id, original)
+        assert.deepEqual(await thumbnail(layer.id), reopened)
+        for (const remove of [false, true]) {
+          await button('裁切 / 画布尺寸').click()
+          const b = await clip.boundingBox()
+          await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.2)
+          await page.mouse.down()
+          await page.mouse.move(b.x + b.width * 0.8, b.y + b.height * 0.8, { steps: 8 })
+          await page.mouse.up()
+          if (remove) await bar.getByLabel('删除裁剪的像素').check()
+          await bar.getByText('应用裁切').click()
+          await saved(remove ? 10 : 8)
+          assert.ok(docState.canvas.width < 970)
+          if (remove) {
+            assert.notEqual(layer.mask.manifest_root_id, root)
+            assert.equal(manifestStore.get(layer.mask.manifest_root_id).bounds.width, docState.canvas.width)
+          } else assert.equal(layer.mask.manifest_root_id, root)
+          const cropped = await thumbnail(layer.id)
+          assert.ok(cropped.corner[0] > reopened.corner[0] + 16)
+          assert.equal((await thumbnail(layer.id, true)).center[0], 255)
+          await shot(page, 'mask-crop-' + remove + '.png')
+          await button('撤销本人操作').click()
+          await saved(remove ? 11 : 9)
+          assert.equal(docState.canvas.width, 1600)
+          assert.equal(layer.mask.manifest_root_id, root)
+          assert.equal(layer.manifest_root_id, original)
+        }
+        assert.deepEqual(pageErrors, [])
+        assert.deepEqual(consoleErrors, [])
+        console.log('PASS transformed mask, retained/deleted crop and joint undo')
+        return
+      }
+      if (!process.env.I2_FILL) return
+      const canvas = editor.locator('.cc-image-canvas-frame')
+      const ramp = async () => {
+        const b = await canvas.boundingBox()
+        await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.3)
+        await page.mouse.down()
+        await page.mouse.move(b.x + b.width * 0.8, b.y + b.height * 0.7, { steps: 12 })
+        await page.mouse.up()
+        await page.locator('.cc-image-gradient-line[data-preview="true"]').waitFor({ timeout: 7000 })
+      }
+      const next = async (n) => {
+        await page
+          .waitForFunction((r) => window.__imageEditorDebug.getSessionRevision() === String(r), n, {
+            timeout: 6000,
+          })
+          .catch(async (err) => {
+            console.log(
+              'state',
+              await page.evaluate(() => window.__imageEditorDebug.getSessionSummary()),
+              await editor.locator('.cc-image-banner').allTextContents(),
+              pageErrors,
+              consoleErrors,
+            )
+            throw err
+          })
+      }
+      await page.keyboard.press('Shift+g')
+      await ramp()
+      await shot(page, 'gradient-mask.png')
+      await page.keyboard.press('Escape')
+      await editor.locator('.cc-image-gradient-line').waitFor({ state: 'detached' })
+      assert.equal(docRevision, 5)
+      await ramp()
+      await button('编辑渐变').click()
+      await editor.getByRole('dialog', { name: '渐变编辑器' }).waitFor({ timeout: 3000 })
+      await shot(page, 'gradient-editor.png')
+      await page.keyboard.press('Escape')
+      await button('确认渐变').click()
+      await next(6)
+      const gradientMask = layer.mask.manifest_root_id
+      assert.notEqual(gradientMask, root)
+      assert.equal(manifestStore.get(gradientMask).pixel_format, 'r8')
+      assert.equal(layer.manifest_root_id, original)
+      await button('撤销本人操作').click()
+      await next(7)
+      assert.equal(layer.mask.manifest_root_id, root)
+      await button('图像缩略图').click()
+      const colorDispatches = await page.evaluateHandle(() => {
+        const create = GPUDevice.prototype.createCommandEncoder
+        let count = 0
+        GPUDevice.prototype.createCommandEncoder = function (options) {
+          if (options?.label === 'color-tile') count++
+          return create.call(this, options)
+        }
+        return {
+          count: () => count,
+          restore: () => { GPUDevice.prototype.createCommandEncoder = create },
+        }
+      })
+      await ramp()
+      const previewDispatches = await colorDispatches.evaluate((stats) => stats.count())
+      assert.ok(previewDispatches > 0)
+      await page.keyboard.press('Enter')
+      await next(8)
+      assert.equal(await colorDispatches.evaluate((stats) => stats.count()), previewDispatches,
+        'confirm should use the rendered gradient without rerunning colorTile')
+      await colorDispatches.evaluate((stats) => stats.restore())
+      await colorDispatches.dispose()
+      console.log('PASS gradient confirm reused the preview', previewDispatches, 'dispatches')
+      assert.equal(layer.mask.manifest_root_id, root)
+      const painted = layer.manifest_root_id
+      assert.notEqual(painted, original)
+      const exportHash = () =>
+        page.evaluate(async () => {
+          const { bytes } = await window.__imageEditorDebug.runExport({
+            format: 'png',
+            quality: 1,
+            outputWidth: 1600,
+            outputHeight: 1200,
+          })
+          return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
+        })
+      const firstExport = await exportHash()
+      assert.deepEqual(await exportHash(), firstExport, 'identical dithered gradient export')
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+      await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+      await button('图层蒙版缩略图').waitFor()
+      assert.deepEqual(await exportHash(), firstExport, 'gradient export after reload')
+      await page.keyboard.press('g')
+      await bar.getByRole('button', { name: '填充…' }).click()
+      await editor.getByRole('button', { name: '确定', exact: true }).click()
+      await next(9)
+      const solid = layer.manifest_root_id
+      assert.notEqual(solid, painted)
+      await page.keyboard.press('x')
+      const b = await canvas.boundingBox()
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+      await next(10)
+      assert.notEqual(layer.manifest_root_id, solid)
+      assert.equal(layer.mask.manifest_root_id, root)
+      await button('锁定图像像素').click()
+      await next(11)
+      assert.equal(layer.locked_pixels, true)
+      await button('锁定图像像素').click()
+      await next(12)
+      await editor.getByRole('button', { name: /^新建图层（按住/ }).click()
+      await next(13)
+      await button('创建剪贴蒙版').click()
+      await next(14)
+      assert.equal(docState.layers.at(-1).clipped, true)
+      await shot(page, 'clipping.png')
+      await button('释放剪贴蒙版').click()
+      await next(15)
+      await editor.getByRole('button', { name: /^新建图层（按住/ }).click({ modifiers: ['Alt'] })
+      await editor.getByLabel('使用前一图层创建剪贴蒙版').check()
+      await editor.locator('.cc-image-modal .btn-primary').click()
+      await next(16)
+      assert.equal(docState.layers.at(-1).clipped, true)
+      await editor.locator(`[data-layer-id="${docState.layers.at(-1).id}"] .cc-image-layer-text`).click()
+      await editor
+        .locator(`[data-layer-id="${layer.id}"] .cc-image-layer-text`)
+        .click({ modifiers: ['Shift'] })
+      assert.equal(await editor.locator('.cc-image-layer-row[aria-selected="true"]').count(), 2)
+      await button('合并选中图层').click({ timeout: 2500 })
+      await editor.getByText('请选择连续图层和完整的剪贴关系，或先释放剪贴蒙版').waitFor({ timeout: 2000 })
+      assert.equal(docRevision, 16)
+      assert.deepEqual(pageErrors, [])
+      assert.deepEqual(consoleErrors, [])
+      console.log('PASS I2 mask and image gradient, Escape, undo, solid and bucket fill, lock and clipping')
+      return
+    }
     if (process.env.I1_PICK === '1') {
       const bar = editor.locator('.cc-image-optionsbar')
       const canvas = editor.locator('.cc-image-canvas-frame')
@@ -2860,11 +3607,11 @@ async function runSuite() {
   // Add layers via real UI (strict wire validation enforces { expected, operations }!)
   await page.getByRole('button', { name: '新建空白图层' }).click()
   await page.waitForTimeout(150)
-  await page.locator('.cc-image-layer-foot button[aria-label="新建图层（按住 Alt 打开中性色参数弹窗）"]').click({ modifiers: ['Alt'] })
+  await page.locator('.cc-image-layer-foot button[aria-label^="新建图层（按住"]').click({ modifiers: ['Alt'] })
   await page.locator('[role="dialog"][aria-label="新建图层"]').waitFor()
   await page.locator('[role="dialog"][aria-label="新建图层"] button[role="combobox"]').click()
   await page.locator('.cc-darkroom-select-option[data-value="soft_light"]').click()
-  await page.locator('[role="dialog"][aria-label="新建图层"] input[type="checkbox"]').check()
+  await page.getByRole('checkbox', { name: '填充柔光中性色（50% 灰）' }).check()
   await page.getByRole('button', { name: '创建图层' }).click()
   await page.waitForTimeout(250)
   assert.ok(strictCommandValidations >= 2, `Expected >= 2 strict OpenAPI commands, got ${strictCommandValidations}`)
@@ -3316,6 +4063,177 @@ async function runSuite() {
   await runViewportBenchmarks(page)
 }
 
+// This measures the Layers panel only, independently of HD canvas readiness.
+async function runThumbnailBenchmark(page) {
+  // Measure at the first ready animation frame inside the page. Playwright
+  // selector polling alone can overstate a warm hit by hundreds of ms.
+  const open = () =>
+    page.locator('.react-flow__node[data-id="node_bench_67mp"]').evaluate(
+      (el) =>
+        new Promise((resolve, reject) => {
+          const start = performance.now()
+          let mounted = 0
+          const tick = () => {
+            const now = performance.now()
+            if (now - start > 40000) return reject(new Error('thumbnail panel did not settle in 40s'))
+            const list = document.querySelector('.cc-image-layer-list')
+            if (list?.querySelector('[data-layer-id]')) {
+              if (!mounted) mounted = now
+              const box = list.getBoundingClientRect()
+              const visible = [...list.querySelectorAll('.cc-image-layer-thumb canvas')].filter((c) => {
+                const r = c.getBoundingClientRect()
+                return r.top < box.bottom && r.bottom > box.top
+              })
+              if (visible.length && visible.every((c) => c.dataset.ready === 'true')) {
+                return resolve({
+                  ms: Math.round(now - start),
+                  panelMs: Math.round(now - mounted),
+                  faces: visible.length,
+                  renders: visible.filter((c) => c.dataset.source === 'render').length,
+                  disk: visible.filter((c) => c.dataset.source === 'disk').length,
+                })
+              }
+            }
+            requestAnimationFrame(tick)
+          }
+          el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+          requestAnimationFrame(tick)
+        }),
+      undefined,
+      { timeout: 45000 },
+    )
+  const cold = await open()
+  console.log('Uncached 67MP / 20 layers', cold)
+  assert.ok(cold.renders > 0)
+  await shot(page, 'thumbnail-cold.png')
+  const warm = []
+  for (let i = 0; i < 3; i++) {
+    // Reload the whole app, not just the panel: no in-memory session survives.
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const result = await open()
+    console.log('Reopen', i + 1, result)
+    assert.equal(result.faces, cold.faces)
+    assert.equal(result.renders, 0)
+    warm.push(result)
+  }
+  await shot(page, 'thumbnail-warm.png')
+  assert.deepEqual(pageErrors, [])
+  assert.deepEqual(consoleErrors, [])
+  if (screenshotDir)
+    writeFileSync(join(screenshotDir, 'thumbnail-benchmark.json'), JSON.stringify({ cold, warm }))
+}
+
+// Use real pointer events, a complete page reload and the same account's OPFS.
+// Camera sweeps and a time-to-first-frame check both miss the idle preview race.
+async function runMoveReopen(page, canvasDoc) {
+  const stats = () => ({ ...traffic })
+  const diff = (before) => Object.fromEntries(Object.entries(traffic).map(([key, n]) => [key, n - before[key]]))
+  const open = async (onReady) => {
+    const start = stats()
+    await page.locator('.react-flow__node[data-id="node_bench_67mp"]').evaluate((node) =>
+      node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    if (onReady) {
+      await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu' &&
+        document.querySelector('.cc-image-selection polygon') && document.querySelector('.cc-image-canvas-frame'))
+      await onReady()
+    }
+    await page.waitForFunction(() => {
+      const t = window.__imageEditorDebug?.getTelemetry()
+      return t?.previewMode === 'hd' && t.inFlightTiles === 0
+    }, null, { timeout: 60_000 })
+    const opened = diff(start)
+    console.log('Open to HD', opened)
+    return opened
+  }
+  // Sample the interior, clear of the selection outline and controls.
+  const pixels = async () => {
+    const box = await page.locator('.cc-image-canvas-frame').boundingBox()
+    const clip = { x: Math.round(box.x + box.width / 2 - 80), y: Math.round(box.y + box.height / 2 - 80),
+      width: 160, height: 160 }
+    return createHash('sha256').update(await page.screenshot({ clip })).digest('hex')
+  }
+  const drag = async (original) => {
+    const frame = await page.locator('.cc-image-canvas-frame').boundingBox()
+    const x = Math.round(frame.x + frame.width * 0.80)
+    const y = Math.round(frame.y + frame.height * 0.5)
+    await page.mouse.move(x, y)
+    const submitted = await page.evaluateHandle(() => {
+      const proto = GPUDevice.prototype
+      const encode = proto.createCommandEncoder
+      let frames = 0
+      proto.createCommandEncoder = function (desc) {
+        if (desc?.label === 'viewport-present') frames++
+        return encode.call(this, desc)
+      }
+      return () => { proto.createCommandEncoder = encode; return frames }
+    })
+    const start = stats()
+    const pending = await page.evaluate(() => window.__imageEditorDebug.getTelemetry().inFlightTiles)
+    const now = performance.now()
+    await page.mouse.down()
+    await page.mouse.move(x + 12, y)
+    await page.waitForFunction(() => Number(document.querySelector('input[aria-label="偏移 X"]')?.value) > 0)
+    const first = Math.round(performance.now() - now)
+    await page.mouse.move(x + 72, y, { steps: 24 })
+    const frames = await submitted.evaluate((finish) => finish())
+    const moved = diff(start)
+    console.log('Drag', { pending, first, frames, ...moved })
+    assert.ok(frames >= 18, 'too few canvas presentations over 24 pointer steps')
+    assert.notEqual(await pixels(), original, 'the layer pixels must move before pointer-up')
+    await page.mouse.move(x, y)
+    await page.mouse.up()
+    return { first, ...moved }
+  }
+  await open()
+  const original = await pixels()
+  await page.waitForTimeout(700)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  const reopened = await open()
+  assert.equal(await pixels(), original, 'fitted view changed across a full reload')
+  const start = stats()
+  await page.waitForTimeout(2130)
+  const idle = diff(start)
+  console.log('Idle', idle)
+  const moved = await drag(original)
+  await page.waitForTimeout(900)
+  assert.equal(await pixels(), original, 'the layer must return to its starting pixels')
+  console.log('Idle + drag + settle', diff(start))
+  assert.equal(idle.tickets, 0, 'a saved preview at head must not re-read full-resolution tiles')
+  assert.equal(idle.publishes, 0)
+  assert.ok(moved.ids <= 1 && moved.reads <= 1, 'only the top pixel is needed to pick this opaque layer')
+  assert.equal(reopened.reads, 0, 'identical fitted view should re-use cached pixels')
+  assert.equal(reopened.tickets, 0)
+
+  // A second reopen begins the gesture as soon as the tool becomes ready.
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  const immediate = await open(() => drag(original))
+  assert.ok(immediate.ids <= 1 && immediate.reads <= 1)
+  assert.equal(await pixels(), original)
+
+  // Stale card: hold a real Worker HTTP response until the gesture cancels it.
+  // Picking must still work, then the unchanged revision must publish exactly once.
+  canvasDoc.nodes.find((n) => n.id === 'node_bench_67mp').document_summary.image.preview_revision = '1'
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await open()
+  const probe = { started: Promise.withResolvers(), closed: Promise.withResolvers() }
+  holdPreviewRead = probe
+  await Promise.race([probe.started.promise, page.waitForTimeout(9000).then(() => assert.fail('preview never started'))])
+  const published = page.waitForRequest((req) => new URL(req.url()).pathname.endsWith('/image-preview'), { timeout: 30_000 })
+  const interrupted = await drag(original)
+  assert.ok(await probe.closed.promise, 'pressing on the canvas must cancel the background download')
+  assert.ok(interrupted.first < 1000, 'picking was blocked by the 5-second tile read')
+  const publication = await published.catch(async (error) => {
+    console.log('Missing publication', stats(), await page.locator('.cc-image-editor').innerText(), consoleErrors)
+    throw error
+  })
+  assert.equal(publication.postDataJSON().payload.rendered_revision, '2')
+  await page.waitForTimeout(2300)
+  assert.equal(traffic.publishes, 1)
+  console.log('PASS interrupted stale preview and resumed after pointer release')
+  assert.deepEqual(pageErrors, [])
+  assert.deepEqual(consoleErrors, [])
+}
+
 async function runViewportBenchmarks(page) {
   // ── 10. B8: Real I0 Multi-Tile Unique-Per-Tile Fixtures (60MP/10L & 67MP/20L) with Real Close+Reopen Hot Open ──
   const runI0FixtureBenchmark = async (nodeID, uniqueTileCount, measureHotReopen) => {
@@ -3355,10 +4273,39 @@ async function runViewportBenchmarks(page) {
       'hd',
       `R2-7: motionFallback frame must NOT report premature 'hd' (got ${motionHdCheck.previewModeOnMotionFrame})`,
     )
+    if (motionHdCheck.previewModeAfterSettle !== 'hd') {
+      console.log('HD settle failed', nodeID, motionHdCheck, JSON.stringify(await page.evaluate(()=>window.__imageEditorDebug.getTelemetry())),pageErrors,consoleErrors)
+    }
     assert.equal(motionHdCheck.previewModeAfterSettle, 'hd')
     assert.ok(motionHdCheck.hdTilesUploaded > 0, 'R2-7: target mip HD tiles must genuinely upload before reporting hd')
-    const pan = await page.evaluate(() => window.__imageEditorDebug.benchmarkPanZoom(60))
+    const masks = process.env.I2_MASK_BENCH === '1'
+    if (masks) {
+      await page.keyboard.press('Shift+m')
+      await page.keyboard.press('Shift+1')
+      await page.waitForFunction(
+        () =>
+          document.querySelector('.cc-image-canvas-frame').clientWidth <=
+          document.querySelector('.cc-image-viewport').clientWidth,
+      )
+      const frame = await page.locator('.cc-image-canvas-frame').boundingBox()
+      await page.mouse.move(frame.x + frame.width * 0.18, frame.y + frame.height * 0.18)
+      await page.mouse.down()
+      await page.mouse.move(frame.x + frame.width * 0.82, frame.y + frame.height * 0.82, { steps: 12 })
+      const t = performance.now()
+      await page.mouse.up()
+      await page.locator('.cc-image-ants[data-max-coverage="255"]').waitFor()
+      console.log('I2 selection', nodeID, Math.round(performance.now() - t), 'ms')
+      await shot(page, 'selection-' + nodeID + '.png')
+    }
+    const pan = await page.evaluate(
+      (distant) => window.__imageEditorDebug.benchmarkPanZoom(60, distant),
+      masks,
+    )
 
+    // Closing disposes the compositor. Its peak would otherwise be replaced
+    // by a near-empty first-frame allocation from the reopened instance.
+    const panTel = await page.evaluate(() => window.__imageEditorDebug.getTelemetry())
+    assert.ok(panTel.peakPoolBytes <= panTel.poolLimitBytes)
     let hotReopenMs = null
     if (measureHotReopen) {
       // Genuine close (`返回画布`) -> full unmount -> genuine reopen!
@@ -3404,10 +4351,12 @@ async function runViewportBenchmarks(page) {
         hdConvergenceP95Ms: pan.hdConvergenceP95Ms,
         hdConvergenceSamples: pan.hdConvergenceSamples,
         hdTilesDecoded: pan.hdTilesDecoded,
+        hdWork: pan.hdWork,
         rafIntervalsMs: pan.rafIntervalsMs.map((v) => Math.round(v * 10) / 10),
       },
       poolBytes: finalTel.poolBytes,
-      peakPoolBytes: finalTel.peakPoolBytes,
+      peakPoolBytes: Math.max(panTel.peakPoolBytes, finalTel.peakPoolBytes),
+      peakBeforeReopen: panTel.peakPoolBytes,
       poolLimitBytes: finalTel.poolLimitBytes,
       residentTiles: finalTel.residentTiles,
     }
@@ -3421,6 +4370,8 @@ async function runViewportBenchmarks(page) {
   // - Raw unrounded steadyRafFps >= 59.95 (no 1-decimal rounding; exact value reported verbatim)
   const bench60MP = await runI0FixtureBenchmark('node_bench_60mp', fixture60.uniqueTileCount, false)
   console.log('60MP benchmark', JSON.stringify(bench60MP))
+  const bench67MP = await runI0FixtureBenchmark('node_bench_67mp', fixture67.uniqueTileCount, true)
+  console.log('67MP benchmark', JSON.stringify(bench67MP))
   assert.ok(bench60MP.coldWallMs <= 1000, `60MP cold open exceeded 1s: ${bench60MP.coldWallMs}`)
   assert.ok(bench60MP.pan.hdTilesDecoded > 0, `60MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench60MP.pan)}`)
   assert.ok(roundUs(bench60MP.pan.steadyRafP95Ms) <= 16.8, `60MP presented rAF p95 exceeded Owner-approved 60Hz 0.1ms quantization cap (16.8ms): ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)
@@ -3430,8 +4381,6 @@ async function runViewportBenchmarks(page) {
   assert.ok(bench60MP.pan.hdConvergenceP95Ms <= 150, `60MP HD convergence p95 exceeded 150ms: ${bench60MP.pan.hdConvergenceP95Ms} | ${JSON.stringify(bench60MP.pan.hdConvergenceSamples)}`)
   assert.ok(bench60MP.peakPoolBytes <= bench60MP.poolLimitBytes)
 
-  const bench67MP = await runI0FixtureBenchmark('node_bench_67mp', fixture67.uniqueTileCount, true)
-  console.log('67MP benchmark', JSON.stringify(bench67MP))
   assert.ok(bench67MP.coldWallMs <= 1000, `67MP cold open exceeded 1s: ${bench67MP.coldWallMs}`)
   assert.ok(bench67MP.hotReopenMs <= 50, `67MP genuine close+reopen exceeded 50ms: ${bench67MP.hotReopenMs}`)
   assert.ok(bench67MP.pan.hdTilesDecoded > 0, `67MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench67MP.pan)}`)

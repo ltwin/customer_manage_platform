@@ -1,6 +1,9 @@
-import { downsampleRgbaToMip } from '../workers/mip.ts'
+import { ThumbnailTiles, type ThumbnailReader } from '../state/layerThumbnail.ts'
+import { downsampleR8ToMip, downsampleRgbaToMip } from '../workers/mip.ts'
 import { readBlock, type LocalTile, type LocalRaster, type DeferredTransform } from '../state/localPixels.ts'
 import compositeWgsl from './shaders/composite.wgsl?raw'
+import coverageWgsl from './shaders/coverage.wgsl?raw'
+import fillWgsl from './shaders/fill.wgsl?raw'
 import downsampleWgsl from './shaders/downsample.wgsl?raw'
 import presentWgsl from './shaders/present.wgsl?raw'
 import resampleWgsl from './shaders/resample.wgsl?raw'
@@ -13,8 +16,10 @@ import {
   fnv1aHex,
   intersectRect,
   inverseAffineMatrix,
+  maskFeatherRadius,
   selectMipLevel,
   sourceSupportRectForDestTile,
+  tileArrivalRect,
   tileCoordsInRect,
   transformedBoundingRect,
   transformPatches,
@@ -30,7 +35,7 @@ import {
   type TierBudget,
 } from './profile.ts'
 import { StaleEpochError, type TileWorkerPool } from '../workers/pool.ts'
-import { TILE_EDGE_DEFAULT, type OpfsCleanKey } from '../workers/protocol.ts'
+import { TILE_EDGE_DEFAULT } from '../workers/protocol.ts'
 
 export type CompositorLayer = {
   id: string
@@ -41,6 +46,7 @@ export type CompositorLayer = {
   blend_mode: string
   opacity: number
   fill_opacity: number
+  clipped?: boolean
   offset_x: number
   offset_y: number
   pixel_bounds: IntRect
@@ -105,6 +111,80 @@ function exactScene(scene: CompositorScene) {
   return { scene: { ...scene, layers, manifests }, tiles }
 }
 
+type FillPoint = { x: number; y: number }
+
+export type TileColoring = {
+  pixels: Uint8Array
+  coverage: Uint8Array
+  width: number
+  height: number
+  x: number
+  y: number
+  mask: boolean
+  lockAlpha: boolean
+  invert?: boolean
+  color?: string
+  opacity: number
+  gradient?: {
+    kind: 'linear' | 'radial'
+    start: FillPoint
+    end: FillPoint
+    reverse: boolean
+    dither: boolean
+    colors: readonly { at: number; color: string }[]
+    alphas: readonly { at: number; opacity: number }[]
+  }
+}
+
+// Mirrors FillParams in fill.wgsl. Both stop lists are stored in one buffer,
+// with a two-word record per stop, regardless of the tile's pixel format.
+function fillParameters(args: TileColoring): Uint8Array {
+  const gradient = args.gradient
+  const colors = gradient?.colors ?? []
+  const alphas = gradient?.alphas ?? []
+  const bytes = new ArrayBuffer(4 * (14 + 2 * Math.max(1, colors.length + alphas.length)))
+  const signed = new Int32Array(bytes)
+  const words = new Uint32Array(bytes)
+  const floats = new Float32Array(bytes)
+  const color = (s: string) => {
+    if (!/^#[a-f0-9]{6}$/i.test(s)) throw new Error('颜色格式无效')
+    return Number.parseInt(s.slice(1), 16)
+  }
+  const fraction = (v: number) => {
+    if (!Number.isFinite(v) || v < 0 || v > 1) throw new Error('色标或不透明度超出范围')
+    return v
+  }
+  signed.set([args.x, args.y])
+  floats[6] = fraction(args.opacity)
+  words[7] = args.width
+  words[8] = args.width * args.height
+  words[9] = Number(args.mask) | (Number(args.lockAlpha) << 1)
+  if (args.invert) {
+    words[9] |= 32
+  } else if (!gradient) {
+    words[10] = color(args.color ?? '')
+  } else {
+    const { start, end } = gradient
+    floats.set([start.x, start.y, end.x - start.x, end.y - start.y], 2)
+    const length = Math.hypot(floats[4]!, floats[5]!)
+    if (!Number.isFinite(start.x) || !Number.isFinite(start.y) || !Number.isFinite(length) || length < 1e-6 ||
+        !colors.length || !alphas.length) throw new Error('渐变端点或色标无效')
+    words[9] |= (gradient.kind === 'radial' ? 4 : 0) | (gradient.reverse ? 8 : 0) | (gradient.dither ? 16 : 0)
+    words[11] = colors.length
+    words[12] = alphas.length
+    let i = 14
+    for (const stop of [...colors].sort((a, b) => a.at - b.at)) {
+      floats[i++] = fraction(stop.at)
+      words[i++] = color(stop.color)
+    }
+    for (const stop of [...alphas].sort((a, b) => a.at - b.at)) {
+      floats[i++] = fraction(stop.at)
+      floats[i++] = fraction(stop.opacity)
+    }
+  }
+  return new Uint8Array(bytes)
+}
+
 export type ViewportCamera = {
   zoom: number
   panX: number
@@ -114,9 +194,11 @@ export type ViewportCamera = {
 export type TransformPreviewState = {
   layerID: string
   transform: AffineTransform
+  /** Relative to the current display raster when reopening a sampled layer. */
+  maskTransform?: AffineTransform
 }
 
-export type TileTicketResolver = (tileIDs: readonly string[]) => Promise<Map<string, string>>
+export type TileTicketResolver = (tileIDs: readonly string[], signal?: AbortSignal) => Promise<Map<string, string>>
 
 export type CompositorTelemetry = {
   previewMode: 'empty' | 'coarse-preview' | 'hd'
@@ -146,6 +228,8 @@ export type CompositorTelemetry = {
 type LayerTreeNode = {
   layer: CompositorLayer
   children: LayerTreeNode[]
+  clipStack?: boolean
+  pickClip?: boolean
 }
 
 type PickTarget = { id: string; branch: LayerTreeNode }
@@ -159,7 +243,12 @@ function* pickTargets(nodes: LayerTreeNode[], point: IntRect): Generator<PickTar
     if (!layer.visible || !layer.opacity) continue
     if (layer.kind === 'group') {
       for (const hit of pickTargets(node.children, point)) {
-        yield { id: hit.id, branch: { layer, children: [hit.branch] } }
+        // A clipped candidate contributes alpha only where its actual base is
+        // visible. Include that base, not any intervening clipped siblings.
+        const children = node.clipStack && hit.branch.layer.clipped
+          ? [node.children[0]!, { ...hit.branch, pickClip: true }]
+          : [hit.branch]
+        yield { id: hit.id, branch: { layer, children } }
       }
     } else if (layer.manifest_root_id) {
       const bounds = layerWorldRect(layer)
@@ -195,7 +284,37 @@ function rectsEqual(a: IntRect, b: IntRect): boolean {
 }
 
 function isPassThroughGroup(l: CompositorLayer): boolean {
-  return l.kind === 'group' && l.blend_mode === 'pass_through' && l.opacity >= 0.999 && !(l.mask?.enabled)
+  return usesBackdrop(l) && l.opacity === 1 && l.fill_opacity === 1 && !l.mask?.enabled
+}
+
+function usesBackdrop(l: CompositorLayer) {
+  return l.kind === 'group' && l.blend_mode === 'pass_through' && !l.clipped
+}
+
+function maskHalo(layer: CompositorLayer, step: number) {
+  return layer.mask?.enabled && layer.mask.density > 0 && layer.mask.manifest_root_id
+    ? maskFeatherRadius(layer.mask.feather, step) : 0
+}
+
+function maskRegion(layer: CompositorLayer, rect: IntRect, step: number) {
+  const pad = maskHalo(layer, step) * step
+  return pad ? expandRect(rect, pad) : rect
+}
+
+type MaskScratch = {
+  raw?: TrackedScratchTexture
+  horizontal?: TrackedScratchTexture
+  result?: TrackedScratchTexture
+  capacity?: number
+}
+
+// A sibling group consumes its result before the next sibling starts. Keep
+// one pair per active depth, not one pair for every clip stack in the document.
+type GroupScratch = {
+  ping?: TrackedScratchTexture
+  pong?: TrackedScratchTexture
+  layer?: TrackedScratchTexture
+  child?: GroupScratch
 }
 
 function flattenPassThroughNodes(nodes: readonly LayerTreeNode[]): LayerTreeNode[] {
@@ -234,6 +353,7 @@ function collectVisibleLayersFromNodes(nodes: readonly LayerTreeNode[]): Composi
 
 type CompiledDevicePipelines = {
   composite: GPUComputePipeline
+  coverage: GPUComputePipeline
   resample: GPUComputePipeline
   downsample: GPUComputePipeline
   presentByFormat: Map<GPUTextureFormat, GPURenderPipeline>
@@ -249,6 +369,7 @@ function getOrCreatePipelines(
   preferredFormat: GPUTextureFormat,
 ): {
   composite: GPUComputePipeline
+  coverage: GPUComputePipeline
   resample: GPUComputePipeline
   downsample: GPUComputePipeline
   present: GPURenderPipeline
@@ -266,6 +387,11 @@ function getOrCreatePipelines(
         label: 'image-composite-pipeline',
         layout: 'auto',
         compute: { module: compositeModule, entryPoint: 'main' },
+      }),
+      coverage: device.createComputePipeline({
+        label: 'image-coverage-pipeline',
+        layout: 'auto',
+        compute: { module: device.createShaderModule({ label: 'image-coverage', code: coverageWgsl }), entryPoint: 'main' },
       }),
       resample: device.createComputePipeline({
         label: 'image-resample-pipeline',
@@ -301,6 +427,7 @@ function getOrCreatePipelines(
   }
   return {
     composite: cached.composite,
+    coverage: cached.coverage,
     resample: cached.resample,
     downsample: cached.downsample,
     present,
@@ -341,12 +468,39 @@ function buildLayerTree(layers: readonly CompositorLayer[]): LayerTreeNode[] {
       roots.push(node)
     }
   }
-  const sortRecursive = (list: LayerTreeNode[]) => {
+  // Group siblings before hiding or flattening anything. The temporary group
+  // composites the base and its clips in isolation, then applies the base's
+  // mask, blend mode, fill and opacity exactly once over the previous backdrop.
+  const arrange = (list: LayerTreeNode[]): LayerTreeNode[] => {
     list.sort((a, b) => a.layer.order - b.layer.order)
-    for (const n of list) sortRecursive(n.children)
+    for (const n of list) if (n.children.length) n.children = arrange(n.children)
+    if (!list.some((n) => n.layer.clipped)) return list
+    const result: LayerTreeNode[] = []
+    for (let index = 0; index < list.length;) {
+      const base = list[index++]!
+      if (base.layer.clipped) continue // Never expose an orphan in a transient scene.
+      const start = index
+      while (index < list.length && list[index]!.layer.clipped) index++
+      const clips = list.slice(start, index).filter((node) => node.layer.visible && node.layer.opacity > 0)
+      if (clips.length === 0) {
+        result.push(base)
+        continue
+      }
+      const layer = base.layer
+      const baseOnly: LayerTreeNode = {
+        ...base,
+        layer: { ...layer, mask: undefined, opacity: 1, fill_opacity: 1, blend_mode: 'normal' },
+      }
+      result.push({
+        clipStack: true,
+        layer: { ...layer, kind: 'group', manifest_root_id: undefined,
+          blend_mode: layer.blend_mode === 'pass_through' ? 'normal' : layer.blend_mode },
+        children: [baseOnly, ...clips],
+      })
+    }
+    return result
   }
-  sortRecursive(roots)
-  return roots
+  return arrange(roots)
 }
 
 function layerWorldRect(l: CompositorLayer): IntRect | null {
@@ -361,10 +515,14 @@ function layerWorldRect(l: CompositorLayer): IntRect | null {
 
 export function cropPreviewExtent(canvas: Pick<IntRect, 'width' | 'height'>, layers: readonly CompositorLayer[]) {
   let extent: IntRect = { x: 0, y: 0, width: canvas.width, height: canvas.height }
-  const include = ({ layer, children }: LayerTreeNode) => {
+  const include = ({ layer, children, clipStack }: LayerTreeNode) => {
     if (!layer.visible || !layer.opacity) return
+    if (layer.mask?.enabled && !layer.mask.manifest_root_id &&
+        layer.mask.density === 1 && layer.mask.default_fill === 'black') return
     if (layer.manifest_root_id) extent = unionRect(extent, layerWorldRect(layer))!
-    children.forEach(include)
+    // A clip cannot reveal anything beyond the rect of its own base.
+    if (clipStack) include(children[0]!)
+    else children.forEach(include)
   }
   buildLayerTree(layers).forEach(include)
   return extent
@@ -401,6 +559,8 @@ export class ImageCompositor {
 
   private ctx: GPUCanvasContext | null = null
   private compositePipeline: GPUComputePipeline | null = null
+  private coveragePipeline: GPUComputePipeline | null = null
+  private fillPipeline: GPUComputePipeline | null = null
   private resamplePipeline: GPUComputePipeline | null = null
   private downsamplePipeline: GPUComputePipeline | null = null
   private presentPipeline: GPURenderPipeline | null = null
@@ -417,7 +577,7 @@ export class ImageCompositor {
   // Resident source tile textures keyed by `${tileID}:m${mip}` (also local dirty pixels in memory).
   private readonly tileTextures = new Map<string, TileTextureRecord>()
   private readonly localTilePixels = new Map<string, { pixels: Uint8Array; width: number; height: number; format: 'rgba8' | 'r8' }>()
-  private readonly inFlightTiles = new Set<string>()
+  private readonly inFlightTiles = new Map<string, { docRect: IntRect }>()
   private readonly inFlightVisibleTiles = new Set<string>()
   private readonly tileTicketCache = new Map<string, string>()
   private readonly missingOffline = new Set<string>()
@@ -465,6 +625,11 @@ export class ImageCompositor {
   private pendingDirtyDocRect: IntRect | null = null
   private pendingTileDirtyRect: IntRect | null = null
   private cameraMovedSinceLastFrame = false
+  private readonly streamStats = { cleanHits: 0, downloads: 0, uploadCpuMs: 0 }
+
+  viewportStreamStats() {
+    return { ...this.streamStats }
+  }
   private disposed = false
   private inCommandEncoding = false
   private scratchSeq = 1
@@ -545,6 +710,7 @@ export class ImageCompositor {
 
     const pipes = getOrCreatePipelines(device, this.gpu.preferredFormat)
     this.compositePipeline = pipes.composite
+    this.coveragePipeline = pipes.coverage
     this.resamplePipeline = pipes.resample
     this.downsamplePipeline = pipes.downsample
     this.presentPipeline = pipes.present
@@ -703,6 +869,8 @@ export class ImageCompositor {
     this.presentUniformBuf?.destroy()
     this.presentUniformBuf = null
     this.compositePipeline = null
+    this.coveragePipeline = null
+    this.fillPipeline = null
     this.resamplePipeline = null
     this.downsamplePipeline = null
     this.presentPipeline = null
@@ -728,9 +896,48 @@ export class ImageCompositor {
   }
 
   private readonly imported = new Map<string, LocalTile>()
+  private readonly thumbnailTiles = new ThumbnailTiles()
+  private thumbnailQueue: Promise<void> = Promise.resolve()
+  private readonly thumbnailRequests = new Set<ReadonlySet<string>>()
 
-  releaseInactiveImports(live: ReadonlySet<string>): void {
-    for (const id of this.imported.keys()) if (!live.has(id)) this.imported.delete(id)
+  // Let the normal viewport pipeline populate the small cache first. At most
+  // one missing tile per editor may occupy a worker for panel-only reads.
+  readonly readThumbnail: ThumbnailReader = async (id, signal, wanted = new Set([id])) => {
+    signal.throwIfAborted()
+    const cached = this.thumbnailTiles.get(id)
+    if (cached) return cached
+    this.thumbnailRequests.add(wanted)
+    try {
+      return await this.loadThumbnail(id, signal)
+    } finally {
+      this.thumbnailRequests.delete(wanted)
+    }
+  }
+
+  private async loadThumbnail(id: string, signal: AbortSignal) {
+    // Wait outside the serial queue: a hidden layer must not block another
+    // row that can already be drawn from the viewport's decoded tiles.
+    const deadline = performance.now() + 1000
+    while (this.loadingVisibleTiles() && !this.disposed && performance.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      signal.throwIfAborted()
+      const hit = this.thumbnailTiles.get(id)
+      if (hit) return hit
+    }
+    const job = this.thumbnailQueue.then(async () => {
+      signal.throwIfAborted()
+      if (this.disposed) throw new Error('图像会话已关闭')
+      const hit = this.thumbnailTiles.get(id)
+      if (hit) return hit
+      const tile = await this.readTile(id, signal, true)
+      return this.thumbnailTiles.capture(id, tile)
+    })
+    this.thumbnailQueue = job.then(() => {}, () => {})
+    return job
+  }
+
+  releaseInactiveImports(live: ReadonlySet<string>, candidates: Iterable<string> = this.imported.keys()): void {
+    for (const id of candidates) if (!live.has(id)) this.imported.delete(id)
   }
 
   // Keep the block, never a second strong reference to its evictable bytes.
@@ -755,6 +962,142 @@ export class ImageCompositor {
 
   getLocalTilePixels(tileID: string): { pixels: Uint8Array; width: number; height: number; format: 'rgba8' | 'r8' } | undefined {
     return this.localTilePixels.get(tileID)
+  }
+
+  /** Unblended, editable bytes. Never lend the caller a writable view of the undo cache. */
+  readRawTile(tileID: string, signal?: AbortSignal) {
+    return this.readTile(tileID, signal, false)
+  }
+
+  private async readTile(tileID: string, signal: AbortSignal | undefined, thumbnail: boolean): Promise<{
+    pixels: Uint8Array; width: number; height: number; format: 'rgba8' | 'r8'
+  }> {
+    const check = () => {
+      signal?.throwIfAborted()
+      if (this.disposed) throw new Error('图像会话已关闭')
+    }
+    check()
+    const imported = this.imported.get(tileID)
+    if (imported) {
+      const pixels = await readBlock(imported.block)
+      check()
+      return { pixels: thumbnail ? pixels : pixels.slice(), width: imported.width, height: imported.height, format: imported.format ?? 'rgba8' }
+    }
+    const local = this.localTilePixels.get(tileID)
+    if (local) return thumbnail ? local : { ...local, pixels: local.pixels.slice() }
+    if (tileID.startsWith('local-')) throw new Error('本地像素暂不可用')
+    const read = (url: string | null) => this.pool.fetchAndDecodeTile(url, {
+      cleanCache: { accountID: this.accountID, tileID },
+      // A visible row gets a single slot behind direct edits (distance zero).
+      // Prefetch and repeated viewport loads cannot indefinitely block it.
+      priority: 0,
+      distanceSq: thumbnail ? 1 : 0,
+      downsampleMip: thumbnail ? 3 : undefined,
+    })
+    // The worker checks OPFS before the network. A hot edit should not need
+    // a request for every tile just to find out that all its pixels are local.
+    const offline = globalThis.navigator?.onLine === false
+    const cached = this.tileTicketCache.get(tileID)
+    const { pixels, width, height, format } = await read(offline ? null : cached ?? null).catch(async (err) => {
+      check()
+      if (offline || err instanceof StaleEpochError) throw err
+      this.tileTicketCache.delete(tileID)
+      // Full-canvas fills scan the manifest in order. Batch ticket issuance
+      // on a cold miss, but never pre-fetch pixel bytes outside the edit.
+      const ids = new Set([tileID])
+      if (this.scene) {
+        for (const manifest of this.scene.manifests.values()) {
+          const start = manifest.tiles.findIndex((tile) => tile.tile_id === tileID)
+          if (start < 0) continue
+          for (const tile of manifest.tiles.slice(start + 1, start + 64)) {
+            const id = tile.tile_id
+            if (!id.startsWith('local-') && !this.imported.has(id) && !this.tileTicketCache.has(id)) ids.add(id)
+          }
+          break
+        }
+      }
+      const tickets = await this.resolveTickets([...ids])
+      check()
+      for (const [id, url] of tickets) this.tileTicketCache.set(id, url)
+      const url = tickets.get(tileID)
+      if (!url) throw new Error(`无法获取分块读票据：${tileID}`)
+      return read(url)
+    })
+    check()
+    return { pixels, width, height, format }
+  }
+
+  /** Preview and commit both call this kernel. Inputs remain owned by the caller. */
+  colorTile(args: TileColoring): Promise<Uint8Array> {
+    return this.queueReadback(async () => {
+      const device = this.gpu.device
+      if (!device || this.disposed) throw new Error('WebGPU 填色管线未就绪')
+      const { width, height, pixels, coverage, mask } = args
+      if (![width, height, args.x, args.y].every(Number.isSafeInteger) || width < 1 || height < 1 ||
+          width > TILE_EDGE_DEFAULT || height > TILE_EDGE_DEFAULT || coverage.length !== width * height ||
+          pixels.length !== coverage.length * (mask ? 1 : 4)) throw new Error('填色分块尺寸无效')
+      const params = fillParameters(args)
+      if (!this.fillPipeline) {
+        const pipeline = await device.createComputePipelineAsync({
+          label: 'image-fill-pipeline',
+          layout: 'auto',
+          compute: { module: device.createShaderModule({ label: 'image-fill', code: fillWgsl }), entryPoint: 'main' },
+        })
+        if (this.disposed || device !== this.gpu.device) throw new Error('填色期间图形设备已重置')
+        this.fillPipeline = pipeline
+      }
+      const keys: string[] = []
+      const allocate = (label: string, size: number, usage: GPUBufferUsageFlags) => {
+        const item = this.allocateTrackedBuffer(device, 'fill-' + label, size, usage)
+        keys.push(item.key)
+        return item.buffer
+      }
+      const upload = (label: string, bytes: Uint8Array) => {
+        const length = (bytes.byteLength + 3) & ~3
+        const input = allocate(label, length, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+        if (length === bytes.byteLength) {
+          device.queue.writeBuffer(input, 0, bytes.buffer, bytes.byteOffset, length)
+        } else {
+          const padded = new Uint8Array(length)
+          padded.set(bytes)
+          device.queue.writeBuffer(input, 0, padded)
+        }
+        return input
+      }
+      // Invalid compute commands may otherwise map as all-zero pixels.
+      // Pop synchronously before any other editor operation can use the device.
+      device.pushErrorScope('validation')
+      let scoped = true
+      try {
+        const size = (pixels.length + 3) & ~3
+        const output = allocate('output', size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
+        const staging = allocate('readback', size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
+        const buffers = [upload('pixels', pixels), upload('coverage', coverage), output, upload('params', params)]
+        const bind = device.createBindGroup({
+          layout: this.fillPipeline.getBindGroupLayout(0),
+          entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+        })
+        const encoder = device.createCommandEncoder({ label: 'color-tile' })
+        const pass = encoder.beginComputePass()
+        pass.setPipeline(this.fillPipeline)
+        pass.setBindGroup(0, bind)
+        pass.dispatchWorkgroups(Math.ceil(size / (4 * 128)))
+        pass.end()
+        encoder.copyBufferToBuffer(output, 0, staging, 0, size)
+        device.queue.submit([encoder.finish()])
+        const validation = device.popErrorScope()
+        scoped = false
+        const [error] = await Promise.all([validation, staging.mapAsync(GPUMapMode.READ)])
+        if (error) throw new Error('填色计算失败：' + error.message)
+        if (this.disposed || device !== this.gpu.device) throw new Error('填色期间图形设备已重置')
+        const result = new Uint8Array(staging.getMappedRange(), 0, pixels.length).slice()
+        staging.unmap()
+        return result
+      } finally {
+        if (scoped) void device.popErrorScope()
+        for (const key of keys) this.tracker.release(key)
+      }
+    })
   }
 
   getGpuDevice(): GPUDevice | null {
@@ -798,6 +1141,10 @@ export class ImageCompositor {
     this.scheduleRender()
   }
 
+  loadingVisibleTiles(): boolean {
+    return this.inFlightVisibleTiles.size !== 0
+  }
+
   isCameraRecentlyActive(windowMs = 600): boolean {
     return this.cameraMovedSinceLastFrame || performance.now() - this.lastCameraMoveMs < windowMs
   }
@@ -819,6 +1166,13 @@ export class ImageCompositor {
   setScene(next: CompositorScene): void {
     const prev = this.scene
     this.scene = next
+    let thumbnailCells = 0
+    for (const layer of next.layers) {
+      if (layer.manifest_root_id) thumbnailCells += next.manifests.get(layer.manifest_root_id)?.tiles.length ?? 0
+      const mask = layer.mask?.manifest_root_id
+      if (mask) thumbnailCells += (next.manifests.get(mask)?.tiles.length ?? 0) / 4
+    }
+    this.thumbnailTiles.sizeForScene(thumbnailCells)
     this.pool.bumpRevisionEpoch(next.revisionEpoch)
 
     if (!prev || prev.canvasWidth !== next.canvasWidth || prev.canvasHeight !== next.canvasHeight ||
@@ -853,6 +1207,7 @@ export class ImageCompositor {
         const changed =
           !old ||
           old.visible !== l.visible ||
+          old.clipped !== l.clipped ||
           old.blend_mode !== l.blend_mode ||
           old.opacity !== l.opacity ||
           old.fill_opacity !== l.fill_opacity ||
@@ -871,25 +1226,36 @@ export class ImageCompositor {
           old.mask?.manifest_root_id !== l.mask?.manifest_root_id ||
           old.mask?.enabled !== l.mask?.enabled ||
           old.mask?.density !== l.mask?.density ||
+          old.mask?.feather !== l.mask?.feather ||
           old.mask?.default_fill !== l.mask?.default_fill
 
         if (changed) {
           anyDirty = true
-          if (!old || old.order !== l.order || old.parent_id !== l.parent_id || belowIDs.has(l.id) || l.kind === 'group') {
+          // A new base (or removal of one) can expose clipped pixels outside
+          // the old bounds. Never splice a cached result through a clip stack.
+          const regroup = old?.clipped !== l.clipped ||
+            (l.clipped && (old?.visible !== l.visible || !!old?.opacity !== !!l.opacity)) ||
+            ((!old || old.order !== l.order || old.parent_id !== l.parent_id) &&
+              next.layers.some((layer) => layer.clipped))
+          if (regroup) this.fullRecompositeRequired = true
+          if (regroup || !old || old.order !== l.order || old.parent_id !== l.parent_id || belowIDs.has(l.id) || l.kind === 'group') {
             dirtyBelow = true
           }
-          const layerUnion = unionRect(oldRect, curRect)
+          const pad = Math.max(old ? maskHalo(old, 1) : 0, maskHalo(l, 1))
+          const bounds = unionRect(oldRect, curRect)
+          const layerUnion = bounds && expandRect(bounds, pad)
           if (layerUnion) {
             dirtyDocUnion = unionRect(dirtyDocUnion, layerUnion)
           } else {
             this.fullRecompositeRequired = true
           }
-          const mipRects = computeCrossMipDirtyRects(oldRect, curRect, maxMip, 1)
+          const mipRects = computeCrossMipDirtyRects(oldRect, curRect, maxMip, pad + 1)
           this.invalidateMipRects(mipRects, dirtyBelow)
         }
       }
       for (const [oldID, oldRect] of this.prevLayerRects.entries()) {
         if (!nextByID.has(oldID)) {
+          if (prev.layers.some((layer) => layer.clipped)) this.fullRecompositeRequired = true
           anyDirty = true
           dirtyBelow = true
           if (oldRect) {
@@ -962,6 +1328,19 @@ export class ImageCompositor {
     this.tileTextures.clear()
     this.invalidateAll()
     this.previewMode = this.previewTexture ? 'coarse-preview' : 'empty'
+  }
+
+  /** During a warm remount the device, session and canvas are all ready.
+   * Submit before the next paint instead of waiting an extra animation frame.
+   * No tile, queue or device completion is awaited here. */
+  presentInitialScene(): void {
+    if (!this.scene || this.coldFirstVisibleMs !== null || !this.canvas.clientWidth || !this.canvas.clientHeight) {
+      this.scheduleRender()
+      return
+    }
+    if (this.rafID !== null) cancelAnimationFrame(this.rafID)
+    this.rafID = null
+    this.renderFrame()
   }
 
   scheduleRender(): void {
@@ -1073,6 +1452,10 @@ export class ImageCompositor {
       // Skip streaming transient intermediate-zoom tiles while actively dragging/zooming with a
       // resident pyramid covering the viewport; the settle timer triggers HD streaming on pause.
       const deferredMotionStream = cameraMoving && fastPyramidHit
+      // Recheck at the next display opportunity. A continuing gesture updates
+      // the camera first and still skips intermediate mips. Once it stops,
+      // start missing HD reads without a 32 ms debounce plus a further frame.
+      if (deferredMotionStream && (!residentBeforeEnqueue || motionFallback)) this.scheduleRender()
       const missingCount = deferredMotionStream
         ? (residentBeforeEnqueue ? 0 : 1)
         : this.enqueueMissingVisibleTiles(scene, visRect, budget?.prefetchRings ?? 1)
@@ -1104,10 +1487,7 @@ export class ImageCompositor {
         this.viewportTargetRegion = motionFallback.entry.region
         presentedExactMipHD = false
         if (this.settleTimer !== null) clearTimeout(this.settleTimer)
-        this.settleTimer = setTimeout(() => {
-          this.settleTimer = null
-          if (!this.disposed) this.scheduleRender()
-        }, 32)
+        this.settleTimer = null
       } else if (
         this.needsRecomposite &&
         !this.fullRecompositeRequired &&
@@ -1187,7 +1567,7 @@ export class ImageCompositor {
           this.hdRequestStartMs = performance.now()
         }
         // Guarantee forward convergence whenever no in-flight visible tile callback will wake us up.
-        if (this.inFlightVisibleTiles.size === 0 && this.settleTimer === null) {
+        if (this.rafID === null && this.inFlightVisibleTiles.size === 0 && this.settleTimer === null) {
           const delayMs = cameraMoving ? 32 : 16
           this.settleTimer = setTimeout(() => {
             this.settleTimer = null
@@ -1229,8 +1609,15 @@ export class ImageCompositor {
     return this.transformPreview?.layerID === layer.id ? this.transformPreview.transform : layer.deferred?.transform
   }
 
-  private previewWindow(layer: CompositorLayer, manifest: CompositorManifest, rect: IntRect) {
-    const t = this.layerPreview(layer)
+  private maskPreview(layer: CompositorLayer) {
+    const preview = this.transformPreview
+    // Saved masks are already aligned to the display, never apply the image's
+    // deferred source sampling a second time.
+    return preview?.layerID === layer.id ? preview.maskTransform ?? preview.transform : undefined
+  }
+
+  private previewWindow(layer: CompositorLayer, manifest: CompositorManifest, rect: IntRect, mask = false) {
+    const t = mask ? this.maskPreview(layer) : this.layerPreview(layer)
     if (!t) return null
     const b = manifest.bounds
     const world = { ...b, x: b.x + layer.offset_x, y: b.y + layer.offset_y }
@@ -1241,6 +1628,38 @@ export class ImageCompositor {
 
   private previewMip(t: AffineTransform, zoom = this.camera.zoom) {
     return selectMipLevel(zoom * Math.min(t.scaleX, t.scaleY), 3)
+  }
+
+  // First probe the worker's account-scoped cache. The first miss starts
+  // one shared ticket request for the window, never one request per tile.
+  private batchReader(ids: readonly string[], signal?: AbortSignal) {
+    let pending: Promise<Map<string, string>> | undefined
+    return async (tileID: string, options: Parameters<TileWorkerPool['fetchAndDecodeTile']>[1]) => {
+      const offline = globalThis.navigator?.onLine === false
+      const cached = offline ? null : this.tileTicketCache.get(tileID) ?? null
+      const load = (url: string | null) => this.pool.fetchAndDecodeTile(url, {
+        ...options, signal, cleanCache: { accountID: this.accountID, tileID },
+      })
+      try {
+        return await load(cached)
+      } catch (err) {
+        signal?.throwIfAborted()
+        if (offline || this.disposed || err instanceof StaleEpochError) throw err
+        if (cached) {
+          this.tileTicketCache.delete(tileID)
+          if (!ids.includes(tileID)) throw err
+        }
+        pending ??= this.resolveTickets(ids, signal).then((tickets) => {
+          for (const [id, url] of tickets) this.tileTicketCache.set(id, url)
+          return tickets
+        })
+        const url = (await pending).get(tileID)
+        signal?.throwIfAborted()
+        if (this.disposed) throw new StaleEpochError()
+        if (!url) throw new Error(`无法获取分块读票据：${tileID}`)
+        return load(url)
+      }
+    }
   }
 
   private enqueueMissingVisibleTiles(
@@ -1273,26 +1692,28 @@ export class ImageCompositor {
     }
 
     const needed: TileNeed[] = []
-    const seen = new Set<string>()
+    const queued = new Map<string, TileNeed>()
     let alreadyInFlightVisible = 0
     const inspectManifest = (
       manifestRootID: string | undefined,
       offsetX: number,
       offsetY: number,
-      layer?: CompositorLayer,
+      layer: CompositorLayer,
+      mask = false,
     ) => {
       if (!manifestRootID) return
       const manifest = scene.manifests.get(manifestRootID)
       if (!manifest) return
       const slotMap = getManifestSlotMap(manifest)
-      const preview = layer && this.previewWindow(layer, manifest, expanded)
+      const support = mask ? maskRegion(layer, expanded, 1 << targetMip) : expanded
+      const visible = mask ? maskRegion(layer, visRect, 1 << targetMip) : visRect
+      const preview = this.previewWindow(layer, manifest, support, mask)
       if (preview && !preview.rect) return
       const uploadMip = preview?.mip ?? targetMip
-      const coords = tileCoordsInRect(preview?.rect ?? expanded, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
+      const coords = tileCoordsInRect(preview?.rect ?? support, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
       for (const c of coords) {
         const tileID = slotMap.get(`${c.tx},${c.ty}`)
-        if (!tileID || seen.has(tileID + ':' + uploadMip)) continue
-        seen.add(tileID + ':' + uploadMip)
+        if (!tileID) continue
         const m0Key = `${tileID}:m0`
         const mipKey = `${tileID}:m${uploadMip}`
         if (this.tileTextures.has(m0Key)) {
@@ -1303,13 +1724,24 @@ export class ImageCompositor {
           this.tracker.touch(mipKey)
           continue
         }
-        const inView = !!preview ||
-          intersectRect(visRect, { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight }) !== null
-        const flightKey = `${tileID}:m${uploadMip}`
-        if (this.inFlightTiles.has(flightKey)) {
+        // A transformed tile is in source coordinates. Its entire projected
+        // viewport is conservative. Other masks need just their filter halo.
+        const tile = preview ? expanded : { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight }
+        const inView = !!preview || intersectRect(visible, tile) !== null
+        const flightKey = mipKey
+        const prior = queued.get(flightKey)
+        const flight = prior ?? this.inFlightTiles.get(flightKey)
+        const docRect = tileArrivalRect(tile, mask && !preview ? layer.mask!.feather : 0,
+          1 << targetMip, flight?.docRect)
+        if (flight) {
+          // Scrolling may reveal another use of a block already in flight.
+          flight.docRect = docRect
           if (inView) {
-            this.inFlightVisibleTiles.add(flightKey)
-            alreadyInFlightVisible += 1
+            if (prior) prior.priority = 0
+            else {
+              this.inFlightVisibleTiles.add(flightKey)
+              alreadyInFlightVisible += 1
+            }
           }
           continue
         }
@@ -1319,7 +1751,7 @@ export class ImageCompositor {
           continue
         }
         if (imported?.block.pixels) {
-          this.uploadTileTexture(tileID, imported.block.pixels, imported.width, imported.height, 'rgba8', false, uploadMip)
+          this.uploadTileTexture(tileID, imported.block.pixels, imported.width, imported.height, imported.format ?? 'rgba8', false, uploadMip)
           continue
         }
         const local = this.localTilePixels.get(tileID)
@@ -1329,7 +1761,7 @@ export class ImageCompositor {
         }
         const dx = c.docX + c.tileWidth / 2 - centerX
         const dy = c.docY + c.tileHeight / 2 - centerY
-        needed.push({
+        const request: TileNeed = {
           tileID,
           width: c.tileWidth,
           height: c.tileHeight,
@@ -1340,16 +1772,18 @@ export class ImageCompositor {
           // At mip >= 2 (<= 42% zoom), upload downsampled mip tiles directly (16x-64x smaller VRAM!)
           // so 20-layer 67MP documents never thrash the GPU pool when zoomed out.
           uploadMip,
-          docRect: preview ? visRect : { x: c.docX, y: c.docY, width: c.tileWidth, height: c.tileHeight },
-        })
+          docRect,
+        }
+        queued.set(flightKey, request)
+        needed.push(request)
       }
     }
 
     const visibleLayers = collectVisibleLayersFromNodes(buildLayerTree(scene.layers))
     for (const l of visibleLayers) {
       if (l.kind === 'pixel') inspectManifest(l.manifest_root_id, l.offset_x, l.offset_y, l)
-      if (l.mask?.enabled && l.mask.manifest_root_id) {
-        inspectManifest(l.mask.manifest_root_id, l.offset_x, l.offset_y)
+      if (l.mask?.enabled && l.mask.density > 0 && l.mask.manifest_root_id) {
+        inspectManifest(l.mask.manifest_root_id, l.offset_x, l.offset_y, l, true)
       }
     }
 
@@ -1383,128 +1817,110 @@ export class ImageCompositor {
       this.hdRequestStartMs = performance.now()
     }
 
-    // Batch-resolve tickets asynchronously without blocking this frame.
-    const uncached = toDispatch.map((n) => n.tileID).filter((id) => !this.tileTicketCache.has(id) && !id.startsWith('local-') && !this.imported.has(id))
+    const uncached = toDispatch.map((n) => n.tileID)
+      .filter((id) => !this.tileTicketCache.has(id) && !id.startsWith('local-') && !this.imported.has(id))
     for (const item of toDispatch) {
       const fk = `${item.tileID}:m${item.uploadMip}`
-      this.inFlightTiles.add(fk)
+      this.inFlightTiles.set(fk, item)
       if (item.priority === 0) this.inFlightVisibleTiles.add(fk)
     }
 
     const boundDeviceEpoch = this.gpu.deviceEpoch
     const boundRevEpoch = scene.revisionEpoch
-    const kickOff = async () => {
-      try {
-        const offline = globalThis.navigator?.onLine === false
-        if (!offline && uncached.length > 0) {
-          for (let i = 0; i < uncached.length; i += 256) {
-            const batch = uncached.slice(i, i + 256)
-            const resolved = await this.resolveTickets(batch)
-            for (const [id, url] of resolved.entries()) {
-              this.tileTicketCache.set(id, url)
+    const offline = globalThis.navigator?.onLine === false
+    const read = this.batchReader(uncached)
+    for (const item of toDispatch) {
+      const fk = `${item.tileID}:m${item.uploadMip}`
+      const imported = this.imported.get(item.tileID)
+      if (!imported && item.tileID.startsWith('local-')) {
+        this.inFlightTiles.delete(fk)
+        this.inFlightVisibleTiles.delete(fk)
+        continue
+      }
+      const loaded = imported
+        ? readBlock(imported.block).then((pixels) => ({ pixels, width: imported.width,
+          height: imported.height, format: imported.format ?? 'rgba8' as const }))
+        : read(item.tileID, {
+          expectedWidth: item.width,
+          expectedHeight: item.height,
+          expectedFormat: item.format,
+          downsampleMip: item.uploadMip,
+          priority: item.priority,
+          distanceSq: item.distanceSq,
+          epoch: {
+            deviceEpoch: boundDeviceEpoch,
+            revisionEpoch: boundRevEpoch,
+            manifestRootID: item.manifestRootID,
+          },
+        })
+      void loaded
+        .then((decoded) => {
+          if (this.inFlightTiles.get(fk) !== item) return
+          this.inFlightTiles.delete(fk)
+          const wasVisible = this.inFlightVisibleTiles.delete(fk)
+          if (
+            this.disposed ||
+            this.gpu.deviceEpoch !== boundDeviceEpoch ||
+            this.scene?.revisionEpoch !== boundRevEpoch
+          ) {
+            return
+          }
+          if ('fromCleanCache' in decoded) {
+            if (decoded.fromCleanCache) this.streamStats.cleanHits++
+            else this.streamStats.downloads++
+          }
+          const uploadStart = performance.now()
+          this.uploadTileTexture(
+            item.tileID,
+            decoded.pixels,
+            decoded.width,
+            decoded.height,
+            decoded.format,
+            false,
+            item.uploadMip,
+            !imported && item.uploadMip > 0,
+          )
+          this.streamStats.uploadCpuMs += performance.now() - uploadStart
+          const curMip = selectMipLevel(this.camera.zoom, this.gpu.effectiveBudget?.maxPyramidMip ?? 3)
+          let touchedCurrent = false
+          for (const [m, entry] of [...this.viewportPyramid.entries()]) {
+            if (m === curMip && intersectRect(entry.region, item.docRect)) {
+              touchedCurrent = true
             }
           }
-        }
-        for (const item of toDispatch) {
-          const fk = `${item.tileID}:m${item.uploadMip}`
-          if (this.disposed || this.gpu.deviceEpoch !== boundDeviceEpoch || this.scene?.revisionEpoch !== boundRevEpoch) {
-            this.inFlightTiles.delete(fk)
-            this.inFlightVisibleTiles.delete(fk)
-            continue
+          if (touchedCurrent || this.viewportPyramid.size === 0 || item.priority === 0 || wasVisible) {
+            this.pendingTileDirtyRect = unionRect(this.pendingTileDirtyRect, item.docRect)
+            if (!this.cameraMovedSinceLastFrame) {
+              // Coalesce multi-layer tile arrivals: composite immediately once the visible
+              // batch completes, or progressively every 80ms on slow networks (avoids redundant
+              // 20-layer GPU recomposites on every individual tile arrival).
+              const now = performance.now()
+              if (this.inFlightVisibleTiles.size === 0 || now - this.lastProgressiveFlushMs >= 80) {
+                this.lastProgressiveFlushMs = now
+                this.scheduleRender()
+              }
+            }
           }
-          const url = this.tileTicketCache.get(item.tileID)
-          const imported = this.imported.get(item.tileID)
-          if (!url && !imported && !offline) {
-            this.inFlightTiles.delete(fk)
-            this.inFlightVisibleTiles.delete(fk)
-            continue
-          }
-          const cleanCache: OpfsCleanKey = { accountID: this.accountID, tileID: item.tileID }
-          const loaded = imported
-            ? readBlock(imported.block).then((pixels) => ({ pixels, width: imported.width,
-              height: imported.height, format: 'rgba8' as const }))
-            : this.pool.fetchAndDecodeTile(offline ? null : url!, {
-              expectedWidth: item.width,
-              expectedHeight: item.height,
-              expectedFormat: item.format,
-              cleanCache,
-              downsampleMip: item.uploadMip,
-              priority: item.priority,
-              distanceSq: item.distanceSq,
-              epoch: {
-                deviceEpoch: boundDeviceEpoch,
-                revisionEpoch: boundRevEpoch,
-                manifestRootID: item.manifestRootID,
-              },
-            })
-          void loaded.then((decoded) => {
-              this.inFlightTiles.delete(fk)
-              const wasVisible = this.inFlightVisibleTiles.delete(fk)
-              if (
-                this.disposed ||
-                this.gpu.deviceEpoch !== boundDeviceEpoch ||
-                this.scene?.revisionEpoch !== boundRevEpoch
-              ) {
-                return
-              }
-              this.uploadTileTexture(
-                item.tileID,
-                decoded.pixels,
-                decoded.width,
-                decoded.height,
-                decoded.format,
-                false,
-                item.uploadMip,
-                !imported && item.uploadMip > 0 && decoded.format === 'rgba8',
-              )
-              const curMip = selectMipLevel(this.camera.zoom, this.gpu.effectiveBudget?.maxPyramidMip ?? 3)
-              let touchedCurrent = false
-              for (const [m, entry] of [...this.viewportPyramid.entries()]) {
-                if (m === curMip && intersectRect(entry.region, item.docRect)) {
-                  touchedCurrent = true
-                }
-              }
-              if (touchedCurrent || this.viewportPyramid.size === 0 || item.priority === 0 || wasVisible) {
-                this.pendingTileDirtyRect = unionRect(this.pendingTileDirtyRect, item.docRect)
-                if (!this.cameraMovedSinceLastFrame) {
-                  // Coalesce multi-layer tile arrivals: composite immediately once the visible
-                  // batch completes, or progressively every 80ms on slow networks (avoids redundant
-                  // 20-layer GPU recomposites on every individual tile arrival).
-                  const now = performance.now()
-                  if (this.inFlightVisibleTiles.size === 0 || now - this.lastProgressiveFlushMs >= 80) {
-                    this.lastProgressiveFlushMs = now
-                    this.scheduleRender()
-                  }
-                }
-              }
-            })
-            .catch((err) => {
-              this.inFlightTiles.delete(fk)
-              this.inFlightVisibleTiles.delete(fk)
-              if (!(err instanceof StaleEpochError)) {
-                if (offline && !imported && globalThis.navigator?.onLine === false) {
-                  this.missingOffline.add(item.tileID)
-                  return
-                }
-                // Allow retry on next navigation if transient.
-                this.tileTicketCache.delete(item.tileID)
-                if (item.priority === 0 && !this.disposed) {
-                  setTimeout(() => {
-                    if (!this.disposed) this.scheduleRender()
-                  }, 40)
-                }
-              }
-            })
-        }
-      } catch {
-        for (const item of toDispatch) {
-          const fk = `${item.tileID}:m${item.uploadMip}`
+        })
+        .catch((err) => {
+          if (this.inFlightTiles.get(fk) !== item) return
           this.inFlightTiles.delete(fk)
           this.inFlightVisibleTiles.delete(fk)
-        }
-      }
+          if (!(err instanceof StaleEpochError)) {
+            if (offline && !imported && globalThis.navigator?.onLine === false) {
+              this.missingOffline.add(item.tileID)
+              return
+            }
+            // Allow retry on next navigation if transient.
+            this.tileTicketCache.delete(item.tileID)
+            if (item.priority === 0 && !this.disposed) {
+              setTimeout(() => {
+                if (!this.disposed) this.scheduleRender()
+              }, 40)
+            }
+          }
+        })
     }
-    void kickOff()
     return totalVisibleMissing
   }
 
@@ -1521,11 +1937,34 @@ export class ImageCompositor {
     const device = this.gpu.device
     if (!device || this.disposed) return false
 
-    // Expand r8 masks into rgba8unorm (R channel) so the 4-sampled-texture pipeline stays uniform.
-    let rgba: Uint8Array
-    if (format === 'rgba8') {
-      rgba = pixels
-    } else {
+    // A single miss in the Layers panel must not sample every layer en
+    // route to the GPU. Completed/cancelled previews leave no subscription.
+    for (const wanted of this.thumbnailRequests) {
+      if (!wanted.has(tileID)) continue
+      this.thumbnailTiles.capture(tileID, { pixels, width, height, format })
+      break
+    }
+
+    // Worker results already have the requested dimensions. Local import
+    // blocks are full-size. Keep R8 compact until the last possible moment.
+    if (targetMip > 0 && !alreadyDownsampled) {
+      const downsample = format === 'r8' ? downsampleR8ToMip : downsampleRgbaToMip
+      const ds = downsample(pixels, width, height, targetMip)
+      pixels = ds.pixels
+      width = ds.width
+      height = ds.height
+      // Publication replaces provisional names with immutable server IDs.
+      // Seed the same fitted view even when the server decoded the source
+      // directly and no downloadable LTI1 tile passed through this browser.
+      if (targetMip >= 2 && this.imported.has(tileID) && !tileID.startsWith('local-')) {
+        this.pool.cacheViewportMip({ accountID: this.accountID, tileID, mip: targetMip },
+          pixels, width, height, format)
+      }
+    }
+    const tex = this.allocateTileTexture(device, tileID, width, height, targetMip, pinned)
+    if (!tex) return false
+    let rgba = pixels
+    if (format === 'r8') {
       rgba = new Uint8Array(width * height * 4)
       for (let i = 0; i < width * height; i++) {
         const v = pixels[i]!
@@ -1535,23 +1974,11 @@ export class ImageCompositor {
         rgba[i * 4 + 3] = 255
       }
     }
-
-    let upW = width
-    let upH = height
-    if (targetMip > 0 && !alreadyDownsampled) {
-      const ds = downsampleRgbaToMip(rgba, width, height, targetMip)
-      rgba = ds.pixels
-      upW = ds.width
-      upH = ds.height
-    }
-
-    const tex = this.allocateTileTexture(device, tileID, upW, upH, targetMip, pinned)
-    if (!tex) return false
     device.queue.writeTexture(
       { texture: tex },
       rgba.buffer,
-      { offset: rgba.byteOffset, bytesPerRow: upW * 4 },
-      [upW, upH],
+      { offset: rgba.byteOffset, bytesPerRow: width * 4 },
+      [width, height],
     )
     this.tilesUploadedCount += 1
     return true
@@ -1656,14 +2083,17 @@ export class ImageCompositor {
           if (tileID && !hasTile(tileID, preview?.mip)) return false
         }
       }
-      if (l.mask?.enabled && l.mask.manifest_root_id) {
+      if (l.mask?.enabled && l.mask.density > 0 && l.mask.manifest_root_id) {
         const m = scene.manifests.get(l.mask.manifest_root_id)
         if (!m) return false
         const slotMap = getManifestSlotMap(m)
-        const coords = tileCoordsInRect(docRect, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
+        const support = maskRegion(l, docRect, 1 << mipLevel)
+        const preview = this.previewWindow(l, m, support, true)
+        if (preview && !preview.rect) continue
+        const coords = tileCoordsInRect(preview?.rect ?? support, l.offset_x, l.offset_y, m.bounds, m.tile_edge)
         for (const c of coords) {
           const tileID = slotMap.get(`${c.tx},${c.ty}`)
-          if (tileID && !hasTile(tileID)) return false
+          if (tileID && !hasTile(tileID, preview?.mip)) return false
         }
       }
     }
@@ -1696,8 +2126,8 @@ export class ImageCompositor {
           const target = targets[i++]!
           batch.push(target)
           const layers = collectVisibleLayersFromNodes([target.branch])
-          const ids = this.collectTileIDsInRect({ ...scene, layers }, point, true)
-          pins = await this.ensureTilesResidentPinned(ids)
+          const ids = this.tileIDsForLayers(scene, layers, point, true)
+          pins = await this.ensureTilesResidentPinned(ids, true, undefined, signal)
         }
         try {
           if (stale()) return null
@@ -2142,12 +2572,15 @@ export class ImageCompositor {
     mipScale: number,
     strictTiles: boolean,
     initialBottom?: { texture: GPUTexture; srcOriginX: number; srcOriginY: number },
+    maskScratch: MaskScratch = {},
+    group: GroupScratch = {},
   ): TrackedScratchTexture {
     // Track EVERY scratch texture allocated in this recursive frame so any allocation failure
     // (e.g. deeply nested isolated groups exceeding Low-tier budget) releases 100% of held scratch.
     const localOwned = new Set<string>()
     try {
-      const ping = this.allocateTrackedScratchTexture(device, 'comp-ping', outW, outH, strictTiles)
+      if (group.ping && !initialBottom) this.clearTextureOnGpu(encoder, group.ping.texture)
+      const ping = group.ping ??= this.allocateTrackedScratchTexture(device, 'comp-ping', outW, outH, strictTiles)
       localOwned.add(ping.key)
       // A cached bottom starting at (0,0) can be sampled directly. Never write
       // into it or return it as our output. One top layer then needs only ping.
@@ -2162,146 +2595,48 @@ export class ImageCompositor {
       }
       if (!direct) copyBottom()
       let cur: TrackedScratchTexture | null = direct ? null : ping
-      let pong: TrackedScratchTexture | undefined
       const nextTarget = () => {
         if (cur !== ping) return ping
-        if (!pong) {
-          pong = this.allocateTrackedScratchTexture(device, 'comp-pong', outW, outH, strictTiles)
-          localOwned.add(pong.key)
-        }
+        const pong = group.pong ??= this.allocateTrackedScratchTexture(device, 'comp-pong', outW, outH, strictTiles)
+        localOwned.add(pong.key)
         return pong
       }
-      // Reuse a single GPU-cleared layer scratch & mask scratch across all sibling layers in this
-      // encoder pass (cuts 20-layer peak scratch VRAM by 20x from ~168 MiB down to ~8 MiB).
-      const scratch: { layer: TrackedScratchTexture | null; mask: TrackedScratchTexture | null } = {
-        layer: null,
-        mask: null,
-      }
+      // Reuse one pixel patch across sibling draws. The mask scratch can
+      // even span recursive groups because it is consumed before the next draw.
       const walkNodes = (list: readonly LayerTreeNode[]) => {
         for (const node of list) {
           const l = node.layer
           if (!l.visible) continue
-          if (l.kind === 'group') {
-            if (isPassThroughGroup(l)) {
-              walkNodes(node.children)
-            } else {
-              // Isolated group renders its children into its own private ping/pong textures.
-              const iso = this.compositeNodeList(
-                device,
-                encoder,
-                scene,
-                node.children,
-                docRect,
-                outW,
-                outH,
-                mipScale,
-                strictTiles,
-              )
-              localOwned.add(iso.key)
-
-              let groupMask: TrackedScratchTexture | null = null
-              if (l.mask?.enabled && l.mask.manifest_root_id) {
-                groupMask = this.assembleManifestPatch(
-                  device,
-                  encoder,
-                  scene.manifests.get(l.mask.manifest_root_id),
-                  l.offset_x,
-                  l.offset_y,
-                  docRect,
-                  outW,
-                  outH,
-                  mipScale,
-                  strictTiles,
-                  scratch.mask ?? undefined,
-                )
-                if (groupMask && !scratch.mask) {
-                  scratch.mask = groupMask
-                  localOwned.add(groupMask.key)
-                }
-              }
-
-              const dst = nextTarget()
-              this.dispatchCompositePass(device, encoder, {
-                bottom: cur?.texture ?? initialBottom!.texture,
-                top: iso.texture,
-                mask: groupMask?.texture ?? this.white1x1!,
-                output: dst.texture,
-                mode: blendModeCode(l.blend_mode === 'pass_through' ? 'normal' : l.blend_mode),
-                docOriginX: docRect.x,
-                docOriginY: docRect.y,
-                seed: dissolveSeedForLayer(l.id),
-                opacity: l.opacity,
-                fillOpacity: l.fill_opacity,
-                hasMask: Boolean(groupMask),
-                maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
-                maskDensity: l.mask?.density ?? 1,
-                mipScale,
-              })
-              cur = dst
-            }
+          if (isPassThroughGroup(l)) {
+            walkNodes(node.children)
             continue
           }
-
-          const isTransformed = !strictTiles && !!this.layerPreview(l)
-          const layerPatch = this.assembleLayerPatch(
-            device,
-            encoder,
-            scene,
-            l,
-            docRect,
-            outW,
-            outH,
-            mipScale,
-            strictTiles,
-            isTransformed ? undefined : (scratch.layer ?? undefined),
-          )
-          if (!layerPatch) continue
-          if (isTransformed) {
-            localOwned.add(layerPatch.key)
-          } else if (!scratch.layer) {
-            scratch.layer = layerPatch
-            localOwned.add(layerPatch.key)
-          }
-
-          let maskPatch: TrackedScratchTexture | null = null
-          const hasMask = Boolean(l.mask?.enabled && l.mask.manifest_root_id)
-          if (hasMask && l.mask?.manifest_root_id) {
-            maskPatch = this.assembleManifestPatch(
-              device,
-              encoder,
-              scene.manifests.get(l.mask.manifest_root_id),
-              l.offset_x,
-              l.offset_y,
-              docRect,
-              outW,
-              outH,
-              mipScale,
-              strictTiles,
-              scratch.mask ?? undefined,
-            )
-            if (maskPatch && !scratch.mask) {
-              scratch.mask = maskPatch
-              localOwned.add(maskPatch.key)
+          const bottom = cur?.texture ?? initialBottom!.texture
+          let patch: TrackedScratchTexture | null
+          if (l.kind === 'group') {
+            patch = this.compositeNodeList(device, encoder, scene, node.children, docRect,
+              outW, outH, mipScale, strictTiles,
+              usesBackdrop(l) ? { texture: bottom, srcOriginX: 0, srcOriginY: 0 } : undefined,
+              maskScratch, group.child ??= {})
+            localOwned.add(patch.key)
+          } else {
+            const transformed = !strictTiles && !!this.layerPreview(l)
+            patch = this.assembleLayerPatch(device, encoder, scene, l, docRect,
+              outW, outH, mipScale, strictTiles, transformed ? undefined : group.layer)
+            if (!patch) {
+              if (node.pickClip) {
+                // An empty clipped candidate must not inherit its base's hit.
+                cur = nextTarget()
+                this.clearTextureOnGpu(encoder, cur.texture)
+              }
+              continue
             }
+            localOwned.add(patch.key)
+            if (!transformed) group.layer = patch
           }
-
           const dst = nextTarget()
-          this.dispatchCompositePass(device, encoder, {
-            bottom: cur?.texture ?? initialBottom!.texture,
-            top: layerPatch.texture,
-            mask: maskPatch?.texture ?? this.white1x1!,
-            output: dst.texture,
-            mode: blendModeCode(l.blend_mode),
-            docOriginX: docRect.x,
-            docOriginY: docRect.y,
-            seed: dissolveSeedForLayer(l.id),
-            opacity: l.opacity,
-            fillOpacity: l.fill_opacity,
-            hasMask: Boolean(maskPatch),
-            maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
-            maskDensity: l.mask?.density ?? 1,
-            mipScale,
-          })
+          this.blendLayer(device, encoder, scene, l, docRect, mipScale, strictTiles, bottom, patch.texture,
+            dst.texture, maskScratch, undefined, node.pickClip)
           cur = dst
         }
       }
@@ -2405,7 +2740,7 @@ export class ImageCompositor {
     outH: number,
     mipScale: number,
     strictTiles: boolean,
-    reuse?: TrackedScratchTexture,
+    reuse?: TrackedScratchTexture | (() => TrackedScratchTexture),
   ): TrackedScratchTexture | null {
     if (!manifest || (!manifest.tiles.length && !manifest.sampledSlots)) return null
     const coords = tileCoordsInRect(docRect, offsetX, offsetY, manifest.bounds, manifest.tile_edge)
@@ -2430,7 +2765,7 @@ export class ImageCompositor {
 
     let patch: TrackedScratchTexture
     if (reuse) {
-      patch = reuse
+      patch = typeof reuse === 'function' ? reuse() : reuse
       this.clearTextureOnGpu(encoder, patch.texture)
     } else {
       patch = this.allocateTrackedScratchTexture(device, 'layer-patch', outW, outH, strictTiles)
@@ -2659,6 +2994,132 @@ export class ImageCompositor {
     pass.end()
   }
 
+  // Share the same mask assembly/filter/blend operation for the viewport,
+  // hit testing, isolated groups and both the batched and streamed export paths.
+  private blendLayer(
+    device: GPUDevice,
+    encoder: GPUCommandEncoder,
+    scene: CompositorScene,
+    layer: CompositorLayer,
+    docRect: IntRect,
+    mipScale: number,
+    strictTiles: boolean,
+    bottom: GPUTexture,
+    top: GPUTexture,
+    output: GPUTexture,
+    scratch: MaskScratch,
+    preloaded?: TrackedScratchTexture | null,
+    pickClip = false,
+  ) {
+    const mask = layer.mask?.enabled ? layer.mask : undefined
+    const background = mask?.default_fill === 'black' ? 0 : 1
+    let patch = preloaded
+    if (mask?.manifest_root_id && mask.density > 0) {
+      const radius = maskHalo(layer, mipScale)
+      const width = output.width, height = output.height
+      const halo = () => scratch.capacity ??= scene.layers.reduce((max, l) =>
+        l.visible && l.mask?.manifest_root_id && l.mask.density > 0 ? Math.max(max, maskHalo(l, mipScale)) : max, radius)
+      const reserve = (key: 'raw' | 'horizontal' | 'result', w: number, h: number) => {
+        const value = scratch[key]
+        if (value && value.texture.width >= w && value.texture.height >= h) return value
+        const next = this.allocateTrackedScratchTexture(device, 'mask-' + key, w, h, strictTiles)
+        this.pendingDestroyTrackedKeys.push(next.key)
+        scratch[key] = next
+        return next
+      }
+
+      if (patch === undefined) {
+        const manifest = scene.manifests.get(mask.manifest_root_id)
+        if (!manifest && strictTiles) throw new Error(`缺少分块清单：${mask.manifest_root_id}`)
+        if (manifest && manifest.tiles.length) {
+          const rect = maskRegion(layer, docRect, mipScale)
+          const w = width + 2 * radius, h = height + 2 * radius
+          const transform = !strictTiles && this.maskPreview(layer)
+          if (transform) {
+            patch = this.renderTransformedPatch(device, encoder, manifest, layer.offset_x, layer.offset_y,
+              transform, rect, w, h, false, mipScale)
+            if (patch) this.pendingDestroyTrackedKeys.push(patch.key)
+          } else {
+            patch = this.assembleManifestPatch(device, encoder, manifest, layer.offset_x, layer.offset_y,
+              rect, w, h, mipScale, strictTiles, () => reserve('raw', width + 2 * halo(), height + 2 * halo()))
+          }
+        }
+      }
+      if (patch && radius > 0) {
+        const temp = reserve('horizontal', width, height + 2 * halo())
+        const result = reserve('result', width, height)
+        this.filterMask(device, encoder, patch.texture, temp.texture, result.texture,
+          radius, mask.feather / mipScale, background)
+        patch = result
+      }
+    }
+    this.dispatchCompositePass(device, encoder, {
+      bottom, top, output,
+      mask: patch?.texture ?? this.white1x1!,
+      mode: blendModeCode(layer.blend_mode === 'pass_through' ? 'normal' : layer.blend_mode),
+      docOriginX: docRect.x,
+      docOriginY: docRect.y,
+      seed: dissolveSeedForLayer(layer.id),
+      opacity: layer.opacity,
+      fillOpacity: layer.fill_opacity,
+      hasMask: Boolean(patch),
+      maskDefault: background,
+      maskDensity: mask?.density ?? 1,
+      operation: pickClip ? 2 : layer.clipped ? 1 : usesBackdrop(layer) ? 3 : 0,
+      mipScale,
+    })
+  }
+
+  private filterMask(
+    device: GPUDevice,
+    encoder: GPUCommandEncoder,
+    raw: GPUTexture,
+    horizontal: GPUTexture,
+    result: GPUTexture,
+    radius: number,
+    sigma: number,
+    background: number,
+  ) {
+    const pipeline = this.coveragePipeline
+    if (!pipeline) throw new Error('蒙版羽化管线未就绪')
+    // Tail weights fall off at 3σ. Store one half of the symmetric kernel.
+    const kernel = new Float32Array(radius + 4)
+    const header = new Uint32Array(kernel.buffer)
+    header[1] = radius
+    kernel[2] = background
+    kernel[3] = 1
+    let sum = 1
+    for (let i = 1; i <= radius; i++) {
+      const weight = Math.exp(-0.5 * (i / sigma) ** 2)
+      kernel[i + 3] = weight
+      sum += 2 * weight
+    }
+    for (let i = 3; i < kernel.length; i++) kernel[i] = kernel[i]! / sum
+    const run = (src: GPUTexture, dst: GPUTexture, vertical: boolean) => {
+      header[0] = Number(vertical)
+      const buffer = this.allocateTrackedBuffer(device, 'mask-kernel', kernel.byteLength,
+        GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)
+      this.pendingDestroyTrackedKeys.push(buffer.key)
+      device.queue.writeBuffer(buffer.buffer, 0, kernel)
+      const bind = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: src.createView() },
+          { binding: 1, resource: dst.createView() },
+          { binding: 2, resource: { buffer: buffer.buffer } },
+        ],
+      })
+      const pass = encoder.beginComputePass()
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, bind)
+      if (vertical) pass.dispatchWorkgroups(Math.ceil(result.height / 64), result.width)
+      else pass.dispatchWorkgroups(Math.ceil(result.width / 64), result.height + 2 * radius)
+      pass.end()
+    }
+    run(raw, horizontal, false)
+    run(horizontal, result, true)
+  }
+
   private dispatchCompositePass(
     device: GPUDevice,
     encoder: GPUCommandEncoder,
@@ -2676,6 +3137,7 @@ export class ImageCompositor {
       hasMask: boolean
       maskDefault: number
       maskDensity: number
+      operation: number
       mipScale: number
     },
   ): void {
@@ -2694,7 +3156,7 @@ export class ImageCompositor {
     f32[7] = args.maskDefault
     f32[8] = args.maskDensity
     u32[9] = args.mipScale
-    u32[10] = 0
+    u32[10] = args.operation
     u32[11] = 0
 
     const uBuf = this.allocateTrackedBuffer(
@@ -2801,25 +3263,31 @@ export class ImageCompositor {
    */
   collectTileIDsInRect(scene: CompositorScene, docRect: IntRect, usePreview = false): string[] {
     const visibleLayers = collectVisibleLayersFromNodes(buildLayerTree(scene.layers))
+    return this.tileIDsForLayers(scene, visibleLayers, docRect, usePreview)
+  }
+
+  private tileIDsForLayers(scene: CompositorScene, visibleLayers: readonly CompositorLayer[],
+    docRect: IntRect, usePreview: boolean): string[] {
     const ids = new Set<string>()
-    const inspect = (manifestID: string | undefined, offsetX: number, offsetY: number, layer?: CompositorLayer) => {
+    const inspect = (manifestID: string | undefined, layer: CompositorLayer, mask = false) => {
       if (!manifestID) return
       const m = scene.manifests.get(manifestID)
       if (!m) {
         throw new Error(`缺少分块清单：${manifestID}`)
       }
-      const preview = usePreview && layer ? this.previewWindow(layer, m, docRect) : null
+      const support = mask ? maskRegion(layer, docRect, 1) : docRect
+      const preview = usePreview ? this.previewWindow(layer, m, support, mask) : null
       if (preview && !preview.rect) return
       const slotMap = getManifestSlotMap(m)
-      const coords = tileCoordsInRect(preview?.rect ?? docRect, offsetX, offsetY, m.bounds, m.tile_edge)
+      const coords = tileCoordsInRect(preview?.rect ?? support, layer.offset_x, layer.offset_y, m.bounds, m.tile_edge)
       for (const c of coords) {
         const tileID = slotMap.get(`${c.tx},${c.ty}`)
         if (tileID) ids.add(tileID)
       }
     }
     for (const l of visibleLayers) {
-      if (l.kind === 'pixel') inspect(l.manifest_root_id, l.offset_x, l.offset_y, l)
-      if (l.mask?.enabled) inspect(l.mask.manifest_root_id, l.offset_x, l.offset_y)
+      if (l.kind === 'pixel') inspect(l.manifest_root_id, l)
+      if (l.mask?.enabled && l.mask.density > 0) inspect(l.mask.manifest_root_id, l, true)
     }
     return [...ids]
   }
@@ -2832,7 +3300,9 @@ export class ImageCompositor {
     tileIDs: readonly string[],
     strict = true,
     sourceTiles?: ReadonlyMap<string, LocalTile>,
+    signal = this.bandSignal,
   ): Promise<string[]> {
+    signal?.throwIfAborted()
     const device = this.gpu.device
     if (!device) throw new Error('WebGPU 设备未就绪')
 
@@ -2871,10 +3341,12 @@ export class ImageCompositor {
 
       const remoteMissing: string[] = []
       for (const tileID of toLoad) {
+        signal?.throwIfAborted()
         const imported = sourceTiles?.get(tileID) ?? this.imported.get(tileID)
         const local = imported ? { pixels: await readBlock(imported.block), width: imported.width,
-          height: imported.height, format: 'rgba8' as const } : this.localTilePixels.get(tileID)
+          height: imported.height, format: imported.format ?? 'rgba8' as const } : this.localTilePixels.get(tileID)
         if (local) {
+          signal?.throwIfAborted()
           const ok = this.uploadTileTexture(tileID, local.pixels, local.width, local.height, local.format, true)
           if (!ok) {
             if (strict) throw new Error(`导出所需分块超出显存池预算：${tileID}`)
@@ -2888,8 +3360,7 @@ export class ImageCompositor {
       }
 
       if (remoteMissing.length > 0) {
-        const offline = globalThis.navigator?.onLine === false
-        const tickets = offline ? new Map<string, string>() : await this.resolveTickets(remoteMissing)
+        const read = this.batchReader(remoteMissing, signal)
         const epoch = this.gpu.deviceEpoch
         const concurrency = Math.max(2, this.gpu.effectiveBudget?.workerCount ?? 4)
         let aborted = false
@@ -2902,22 +3373,14 @@ export class ImageCompositor {
           const settled = await Promise.allSettled(
             batch.map(async (tileID) => {
               if (aborted) return
-              const url = tickets.get(tileID)
-              if (!url && !offline) {
-                if (strict) {
-                  aborted = true
-                  throw new Error(`无法获取分块读票据：${tileID}`)
-                }
-                return
-              }
               try {
-                const decoded = await this.pool.fetchAndDecodeTile(url ?? null, {
-                  priority: 0,
+                const decoded = await read(tileID, {
+                  priority: this.bandSignal ? 1 : 0,
                   // Export/transform reads immutable content-addressed tiles for an explicit frozen
                   // scene snapshot; bind only deviceEpoch so concurrent revision bumps don't abort it.
                   epoch: { deviceEpoch: epoch },
-                  cleanCache: { accountID: this.accountID, tileID },
                 })
+                signal?.throwIfAborted()
                 if (aborted) return
                 if (this.disposed || !this.gpu.device || this.gpu.deviceEpoch !== epoch) {
                   aborted = true
@@ -2971,6 +3434,7 @@ export class ImageCompositor {
   private readonly exactScenes = new WeakMap<CompositorScene, ReturnType<typeof exactScene>>()
   // Bound only for the duration of a serialized strict read.
   private displayTiles?: ReadonlyMap<string, DisplayTile>
+  private bandSignal?: AbortSignal
 
   private async renderDisplayTile(device: GPUDevice, id: string, { source, recipe, rect }: DisplayTile) {
     const texture = this.allocateTileTexture(device, id, rect.width, rect.height, 0, true)
@@ -3082,12 +3546,25 @@ export class ImageCompositor {
     return this.queueReadback(() => this.transformTiles(layer, manifest, transform, output, sourceTiles))
   }
 
+  commitMaskTransform(
+    layer: Pick<CompositorLayer, 'offset_x' | 'offset_y'>,
+    manifest: CompositorManifest,
+    transform: AffineTransform,
+    defaultFill: 'white' | 'black',
+    output?: IntRect,
+  ) {
+    if (manifest.pixel_format !== 'r8') throw new Error('蒙版必须使用单通道分块')
+    const value = defaultFill === 'white' ? 255 : 0
+    return this.queueReadback(() => this.transformTiles(layer, manifest, transform, output, undefined, value))
+  }
+
   private async transformTiles(
     layer: Pick<CompositorLayer, 'offset_x' | 'offset_y'>,
     manifest: CompositorManifest,
     transform: AffineTransform,
     output?: IntRect,
     sourceTiles?: ReadonlyMap<string, LocalTile>,
+    maskDefault?: number,
   ): Promise<{
     bounds: IntRect
     tileEdge: 256 | 512
@@ -3104,6 +3581,8 @@ export class ImageCompositor {
     }
     const inv = inverseAffineMatrix(transform)
     const dstWorld = output ?? transformedBoundingRect(srcWorld, transform)
+    if (maskDefault !== undefined && (dstWorld.width > 20000 || dstWorld.height > 20000 ||
+        dstWorld.width * dstWorld.height > 10240 ** 2)) throw new Error('变换后的蒙版超出像素上限')
     const edge = manifest.tile_edge || TILE_EDGE_DEFAULT
     const tilesX = Math.ceil(dstWorld.width / edge)
     const tilesY = Math.ceil(dstWorld.height / edge)
@@ -3121,7 +3600,8 @@ export class ImageCompositor {
           width: w,
           height: h,
         }
-        const pixels = new Uint8Array(w * h * 4)
+        const pixels = new Uint8Array(w * h * (maskDefault === undefined ? 4 : 1))
+        if (maskDefault) pixels.fill(maskDefault)
         let nonEmpty = false
         for (const { patch, support } of transformPatches(destTile, inv, srcWorld)) {
           const { width: w, height: h } = patch
@@ -3183,7 +3663,18 @@ export class ImageCompositor {
             const mapped = new Uint8Array(readbackBuf.getMappedRange())
             for (let row = 0; row < h; row++) {
               const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + w * 4)
-              pixels.set(srcRow, ((patch.y - destTile.y + row) * destTile.width + patch.x - destTile.x) * 4)
+              const offset = (patch.y - destTile.y + row) * destTile.width + patch.x - destTile.x
+              if (maskDefault !== undefined) {
+                // The affine sampler carries missing support in alpha; restore
+                // the mask's background and never bake in density or feather.
+                for (let x = 0; x < w; x++) {
+                  const value: number = maskDefault + Math.round((srcRow[x * 4]! - maskDefault) * srcRow[x * 4 + 3]! / 255)
+                  pixels[offset + x] = value
+                  if (value !== maskDefault) nonEmpty = true
+                }
+                continue
+              }
+              pixels.set(srcRow, offset * 4)
               if (!nonEmpty) {
                 for (let i = 3; i < srcRow.length; i += 4) {
                   if (srcRow[i]! !== 0) {
@@ -3241,13 +3732,14 @@ export class ImageCompositor {
     scene: CompositorScene,
     layer: CompositorLayer,
     docRect: IntRect,
+    mipScale: number,
   ): string[] {
     const ids = new Set<string>()
     if (layer.kind === 'pixel') {
       this.collectManifestTileIDsInRect(scene, layer.manifest_root_id, layer.offset_x, layer.offset_y, docRect, ids)
     }
-    if (layer.mask?.enabled) {
-      this.collectManifestTileIDsInRect(scene, layer.mask.manifest_root_id, layer.offset_x, layer.offset_y, docRect, ids)
+    if (layer.mask?.enabled && layer.mask.density > 0) {
+      this.collectManifestTileIDsInRect(scene, layer.mask.manifest_root_id, layer.offset_x, layer.offset_y, maskRegion(layer, docRect, mipScale), ids)
     }
     return [...ids]
   }
@@ -3387,6 +3879,7 @@ export class ImageCompositor {
     outH: number,
     mipScale: number,
     strictTiles: boolean,
+    initialBottom?: GPUTexture,
   ): Promise<TrackedScratchTexture> {
     const flat = flattenPassThroughNodes(nodes)
     const owned = new Set<string>()
@@ -3396,6 +3889,11 @@ export class ImageCompositor {
       const pong = this.allocateTrackedScratchTexture(device, 'exp-comp-pong', outW, outH, strictTiles)
       owned.add(pong.key)
       let cur = ping
+      if (initialBottom) {
+        const encoder = device.createCommandEncoder({ label: 'group-backdrop' })
+        encoder.copyTextureToTexture({ texture: initialBottom }, { texture: ping.texture }, [outW, outH])
+        device.queue.submit([encoder.finish()])
+      }
 
       // Account for m0 (1 MiB) + optional GPU mip chain (~0.4 MiB) per 512px tile.
       const perTileBytes = mipScale > 1 ? Math.ceil(1.45 * 1024 * 1024) : 1024 * 1024
@@ -3415,7 +3913,7 @@ export class ImageCompositor {
           this.inCommandEncoding = true
           try {
             let layerScratch: TrackedScratchTexture | null = null
-            let maskScratch: TrackedScratchTexture | null = null
+            const maskScratch: MaskScratch = {}
             for (const l of batchLayers) {
               const layerPatch = this.assembleLayerPatch(
                 device,
@@ -3435,44 +3933,9 @@ export class ImageCompositor {
                 batchOwned.add(layerPatch.key)
               }
 
-              let maskPatch: TrackedScratchTexture | null = null
-              if (l.mask?.enabled && l.mask.manifest_root_id) {
-                maskPatch = this.assembleManifestPatch(
-                  device,
-                  encoder,
-                  scene.manifests.get(l.mask.manifest_root_id),
-                  l.offset_x,
-                  l.offset_y,
-                  docRect,
-                  outW,
-                  outH,
-                  mipScale,
-                  strictTiles,
-                  maskScratch ?? undefined,
-                )
-                if (maskPatch && !maskScratch) {
-                  maskScratch = maskPatch
-                  batchOwned.add(maskPatch.key)
-                }
-              }
-
               const dst = cur === ping ? pong : ping
-              this.dispatchCompositePass(device, encoder, {
-                bottom: cur.texture,
-                top: layerPatch.texture,
-                mask: maskPatch?.texture ?? this.white1x1!,
-                output: dst.texture,
-                mode: blendModeCode(l.blend_mode),
-                docOriginX: docRect.x,
-                docOriginY: docRect.y,
-                seed: dissolveSeedForLayer(l.id),
-                opacity: l.opacity,
-                fillOpacity: l.fill_opacity,
-                hasMask: Boolean(maskPatch),
-                maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
-                maskDensity: l.mask?.density ?? 1,
-                mipScale,
-              })
+              this.blendLayer(device, encoder, scene, l, docRect, mipScale, strictTiles,
+                cur.texture, layerPatch.texture, dst.texture, maskScratch)
               cur = dst
             }
             for (const k of batchOwned) {
@@ -3495,96 +3958,44 @@ export class ImageCompositor {
         }
       }
 
-      const flushSingleLayerBudgeted = async (l: CompositorLayer) => {
-        if (!l.manifest_root_id) return
-        const layerManifest = scene.manifests.get(l.manifest_root_id)
-        if (!layerManifest) {
-          if (strictTiles) {
-            throw new Error(`图层 ${l.id} 缺少分块清单：${l.manifest_root_id}`)
-          }
-          return
-        }
-        const singleOwned = new Set<string>()
+      // A large mask is itself a streamed manifest. Its expanded support
+      // includes the filter halo even if the output strip has no local tiles.
+      const blendSingle = async (l: CompositorLayer, patch: TrackedScratchTexture) => {
+        let maskPatch: TrackedScratchTexture | null = null
         try {
-          const layerPatch = await this.assembleManifestPatchBudgeted(
-            device,
-            layerManifest,
-            l.offset_x,
-            l.offset_y,
-            docRect,
-            outW,
-            outH,
-            mipScale,
-            strictTiles,
-            computeBatchMaxTiles,
-          )
-          if (!layerPatch) return
-          singleOwned.add(layerPatch.key)
-
-          let maskPatch: TrackedScratchTexture | null = null
-          if (l.mask?.enabled && l.mask.manifest_root_id) {
-            const maskManifest = scene.manifests.get(l.mask.manifest_root_id)
-            if (!maskManifest && strictTiles) {
-              throw new Error(`缺少分块清单：${l.mask.manifest_root_id}`)
-            }
-            maskPatch = await this.assembleManifestPatchBudgeted(
-              device,
-              maskManifest,
-              l.offset_x,
-              l.offset_y,
-              docRect,
-              outW,
-              outH,
-              mipScale,
-              strictTiles,
-              computeBatchMaxTiles,
-            )
-            if (maskPatch) singleOwned.add(maskPatch.key)
+          if (l.mask?.enabled && l.mask.manifest_root_id && l.mask.density > 0) {
+            const manifest = scene.manifests.get(l.mask.manifest_root_id)
+            if (!manifest && strictTiles) throw new Error(`缺少分块清单：${l.mask.manifest_root_id}`)
+            const radius = maskHalo(l, mipScale)
+            maskPatch = await this.assembleManifestPatchBudgeted(device, manifest, l.offset_x, l.offset_y,
+              maskRegion(l, docRect, mipScale), outW + 2 * radius, outH + 2 * radius, mipScale, strictTiles,
+              computeBatchMaxTiles)
           }
-
-          const encoder = device.createCommandEncoder({ label: `export-single-chunked-${l.id}` })
+          const encoder = device.createCommandEncoder({ label: `export-isolated-${l.id}` })
           this.inCommandEncoding = true
           try {
             const dst = cur === ping ? pong : ping
-            this.dispatchCompositePass(device, encoder, {
-              bottom: cur.texture,
-              top: layerPatch.texture,
-              mask: maskPatch?.texture ?? this.white1x1!,
-              output: dst.texture,
-              mode: blendModeCode(l.blend_mode),
-              docOriginX: docRect.x,
-              docOriginY: docRect.y,
-              seed: dissolveSeedForLayer(l.id),
-              opacity: l.opacity,
-              fillOpacity: l.fill_opacity,
-              hasMask: Boolean(maskPatch),
-              maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
-              maskDensity: l.mask?.density ?? 1,
-              mipScale,
-            })
-            cur = dst
-            for (const k of singleOwned) {
-              this.pendingDestroyTrackedKeys.push(k)
-            }
-            singleOwned.clear()
+            this.blendLayer(device, encoder, scene, l, docRect, mipScale, strictTiles,
+              cur.texture, patch.texture, dst.texture, {}, maskPatch)
             device.queue.submit([encoder.finish()])
-          } catch (err) {
-            for (const k of singleOwned) {
-              this.pendingDestroyTrackedKeys.push(k)
-            }
-            singleOwned.clear()
-            throw err
+            cur = dst
           } finally {
             this.inCommandEncoding = false
             this.flushPendingDestroy()
           }
-        } catch (err) {
-          for (const k of singleOwned) {
-            this.tracker.release(k)
-          }
-          singleOwned.clear()
-          throw err
+        } finally {
+          if (maskPatch) this.tracker.release(maskPatch.key)
+          this.tracker.release(patch.key)
         }
+      }
+
+      const flushSingleLayerBudgeted = async (l: CompositorLayer) => {
+        if (!l.manifest_root_id) return
+        const manifest = scene.manifests.get(l.manifest_root_id)
+        if (!manifest && strictTiles) throw new Error(`图层 ${l.id} 缺少分块清单：${l.manifest_root_id}`)
+        const patch = await this.assembleManifestPatchBudgeted(device, manifest, l.offset_x, l.offset_y,
+          docRect, outW, outH, mipScale, strictTiles, computeBatchMaxTiles)
+        if (patch) await blendSingle(l, patch)
       }
 
       let pendingBatch: CompositorLayer[] = []
@@ -3601,107 +4012,14 @@ export class ImageCompositor {
             pendingBatch = []
             pendingTiles = new Set<string>()
           }
-          const iso = await this.compositeNodeListBudgeted(
-            device,
-            scene,
-            node.children,
-            docRect,
-            outW,
-            outH,
-            mipScale,
-            strictTiles,
-          )
-          owned.add(iso.key)
-
-          const maskIDs = new Set<string>()
-          if (l.mask?.enabled) {
-            this.collectManifestTileIDsInRect(scene, l.mask.manifest_root_id, l.offset_x, l.offset_y, docRect, maskIDs)
-          }
-          const isoMaskOwned = new Set<string>()
-          let groupMask: TrackedScratchTexture | null = null
-          let pinnedMask: string[] = []
-          try {
-            if (l.mask?.enabled && l.mask.manifest_root_id) {
-              const maskManifest = scene.manifests.get(l.mask.manifest_root_id)
-              if (maskIDs.size > computeBatchMaxTiles()) {
-                groupMask = await this.assembleManifestPatchBudgeted(
-                  device,
-                  maskManifest,
-                  l.offset_x,
-                  l.offset_y,
-                  docRect,
-                  outW,
-                  outH,
-                  mipScale,
-                  strictTiles,
-                  computeBatchMaxTiles,
-                )
-                if (groupMask) isoMaskOwned.add(groupMask.key)
-              } else if (maskIDs.size > 0) {
-                pinnedMask = await this.ensureTilesResidentPinned([...maskIDs], strictTiles)
-              }
-            }
-            const encoder = device.createCommandEncoder({ label: `export-iso-group-${l.id}` })
-            this.inCommandEncoding = true
-            try {
-              if (!groupMask && l.mask?.enabled && l.mask.manifest_root_id) {
-                groupMask = this.assembleManifestPatch(
-                  device,
-                  encoder,
-                  scene.manifests.get(l.mask.manifest_root_id),
-                  l.offset_x,
-                  l.offset_y,
-                  docRect,
-                  outW,
-                  outH,
-                  mipScale,
-                  strictTiles,
-                )
-                if (groupMask) isoMaskOwned.add(groupMask.key)
-              }
-              const dst = cur === ping ? pong : ping
-              this.dispatchCompositePass(device, encoder, {
-                bottom: cur.texture,
-                top: iso.texture,
-                mask: groupMask?.texture ?? this.white1x1!,
-                output: dst.texture,
-                mode: blendModeCode(l.blend_mode === 'pass_through' ? 'normal' : l.blend_mode),
-                docOriginX: docRect.x,
-                docOriginY: docRect.y,
-                seed: dissolveSeedForLayer(l.id),
-                opacity: l.opacity,
-                fillOpacity: l.fill_opacity,
-                hasMask: Boolean(groupMask),
-                maskDefault: l.mask?.enabled ? (l.mask.default_fill === 'black' ? 0 : 1) : 1,
-                maskDensity: l.mask?.density ?? 1,
-                mipScale,
-              })
-              cur = dst
-              owned.delete(iso.key)
-              this.pendingDestroyTrackedKeys.push(iso.key)
-              for (const k of isoMaskOwned) this.pendingDestroyTrackedKeys.push(k)
-              isoMaskOwned.clear()
-              device.queue.submit([encoder.finish()])
-            } catch (err) {
-              for (const k of isoMaskOwned) this.pendingDestroyTrackedKeys.push(k)
-              isoMaskOwned.clear()
-              throw err
-            } finally {
-              this.inCommandEncoding = false
-              this.flushPendingDestroy()
-            }
-          } catch (err) {
-            for (const k of isoMaskOwned) this.tracker.release(k)
-            isoMaskOwned.clear()
-            throw err
-          } finally {
-            this.unpinTiles(pinnedMask)
-          }
+          const iso = await this.compositeNodeListBudgeted(device, scene, node.children, docRect, outW,
+            outH, mipScale, strictTiles, usesBackdrop(l) ? cur.texture : undefined)
+          await blendSingle(l, iso)
           batchMaxTiles = computeBatchMaxTiles()
           continue
         }
 
-        const layerTiles = this.collectLayerTileIDsInRect(scene, l, docRect)
+        const layerTiles = this.collectLayerTileIDsInRect(scene, l, docRect, mipScale)
         if (layerTiles.length === 0) continue
 
         // If this single layer alone exceeds available pool headroom, flush preceding layers
@@ -3760,14 +4078,25 @@ export class ImageCompositor {
    *   complete cleanly under Low tier's 192 MiB budget without OOM.
    * - strictTiles=true: any missing/evicted tile throws immediately and aborts export.
    */
-  readbackCompositedBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number, outHeight: number) {
+  readbackCompositedBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number,
+    outHeight: number, signal?: AbortSignal) {
     return this.queueReadback(async () => {
-      if (!scene.layers.some((layer) => layer.recipe)) return this.readBand(scene, docY, bandHeight, outWidth, outHeight)
+      signal?.throwIfAborted()
       let exact = this.exactScenes.get(scene)
-      if (!exact) { exact = exactScene(scene); this.exactScenes.set(scene, exact) }
-      this.displayTiles = exact.tiles
-      try { return await this.readBand(exact.scene, docY, bandHeight, outWidth, outHeight) }
-      finally { this.displayTiles = undefined }
+      if (!exact && scene.layers.some((layer) => layer.recipe)) {
+        exact = exactScene(scene)
+        this.exactScenes.set(scene, exact)
+      }
+      // Also interrupt nested tiles of a deferred transform. Only this
+      // serialized band sees the signal, never another export or edit.
+      this.bandSignal = signal
+      this.displayTiles = exact?.tiles
+      try {
+        return await this.readBand(exact?.scene ?? scene, docY, bandHeight, outWidth, outHeight)
+      } finally {
+        this.displayTiles = undefined
+        this.bandSignal = undefined
+      }
     })
   }
 
@@ -3790,7 +4119,10 @@ export class ImageCompositor {
         : Math.max(1, 1 << Math.min(3, Math.floor(Math.log2(Math.max(1, Math.min(scaleX, scaleY))))))
 
     const isConstrainedPool = this.tracker.limitBytes <= 256 * 1024 * 1024
-    const maxSrcDocSpan = isConstrainedPool ? 2048 : 4096
+    // Reserve headroom for the expanded raw mask, the horizontal pass,
+    // and nested clip stacks. The halo is sampled from adjacent tiles.
+    const expanded = scene.layers.some((l) => l.clipped || maskHalo(l, pow2) > 0)
+    const maxSrcDocSpan = expanded ? (isConstrainedPool ? 1024 : 2048) : (isConstrainedPool ? 2048 : 4096)
     // Allow sub-strip width down to 1px on extreme downscales (e.g. 20000x5000 -> 32x8) so
     // srcDocRect does not inflate across full canvas width; intra-layer chunking in
     // compositeNodeListBudgeted also bounds even single-pixel regions covering >192 MiB of tiles.
@@ -3803,7 +4135,7 @@ export class ImageCompositor {
       maxStripWBySrc,
     )
     const maxSubBandH = isOneToOne
-      ? bandHeight
+      ? Math.min(maxSrcDocSpan, bandHeight)
       : Math.max(1, Math.min(bandHeight, Math.floor((maxSrcDocSpan - 2 * pow2) / Math.max(1, scaleY))))
 
     const tree = buildLayerTree(scene.layers)
@@ -3814,6 +4146,7 @@ export class ImageCompositor {
       const curOutY = docY + relY
 
       for (let x = 0; x < outWidth; x += maxStripW) {
+        this.bandSignal?.throwIfAborted()
         const subW = Math.min(maxStripW, outWidth - x)
         const srcDocRect: IntRect =
           isOneToOne || !this.resamplePipeline
@@ -3962,6 +4295,7 @@ export class ImageCompositor {
   async renderPreviewRGBA(
     scene: CompositorScene,
     maxEdge = 1600,
+    signal?: AbortSignal,
   ): Promise<{ width: number; height: number; rgba: Uint8Array }> {
     const scale = Math.min(1, maxEdge / Math.max(scene.canvasWidth, scene.canvasHeight))
     const width = Math.max(1, Math.round(scene.canvasWidth * scale))
@@ -3969,7 +4303,8 @@ export class ImageCompositor {
     const rgba = new Uint8Array(width * height * 4)
     for (let y = 0; y < height; y += 64) {
       const rows = Math.min(64, height - y)
-      const band = await this.readbackCompositedBand(scene, y, rows, width, height)
+      signal?.throwIfAborted()
+      const band = await this.readbackCompositedBand(scene, y, rows, width, height, signal)
       rgba.set(band, y * width * 4)
     }
     return { width, height, rgba }
@@ -4016,7 +4351,7 @@ export class ImageCompositor {
         .filter((l) => l.visible)
         .map(
           (l) =>
-            `${l.id}:${l.kind}:${l.blend_mode}:${l.opacity}:${l.fill_opacity}:${l.offset_x},${l.offset_y}:${l.pixel_bounds.x},${l.pixel_bounds.y},${l.pixel_bounds.width},${l.pixel_bounds.height}:${l.deferred?.root ?? l.manifest_root_id ?? ''}:${l.mask?.enabled ? `${l.mask.manifest_root_id ?? ''}:${l.mask.density}:${l.mask.default_fill}` : ''}`,
+            `${l.id}:${l.parent_id}:${l.order}:${l.kind}:${!!l.clipped}:${l.blend_mode}:${l.opacity}:${l.fill_opacity}:${l.offset_x},${l.offset_y}:${l.pixel_bounds.x},${l.pixel_bounds.y},${l.pixel_bounds.width},${l.pixel_bounds.height}:${l.deferred?.root ?? l.manifest_root_id ?? ''}:${l.mask?.enabled ? `${l.mask.manifest_root_id ?? ''}:${l.mask.density}:${l.mask.feather}:${l.mask.default_fill}` : ''}`,
         )
         .join('|'),
     )
@@ -4043,5 +4378,7 @@ export class ImageCompositor {
     this.releaseGpuObjects()
     this.localTilePixels.clear()
     this.imported.clear()
+    this.thumbnailRequests.clear()
+    this.thumbnailTiles.clear()
   }
 }

@@ -179,7 +179,63 @@ func TestImageDocumentHTTP(t *testing.T) {
 	}
 	testImageCropCommands(t, root, command, read)
 	testTransformSourceHTTP(t, doc.ID, root, post, read)
-	testSampledClientHTTP(t, router, doc.ID, root, token, read().Layers[0].ID, post)
+	sampledID := read().Layers[0].ID
+	testSampledClientHTTP(t, router, doc.ID, root, token, sampledID, post)
+	testMaskClientHTTP(t, router, doc.ID, token, sampledID, root, post)
+}
+
+func testMaskClientHTTP(t *testing.T, router http.Handler, docID, token, id, rgbaRoot string, post func(string, map[string]any, bool, int) map[string]any) {
+	t.Helper()
+	type dict = map[string]any
+	doc := "documents/" + docID
+	path := doc + "/commands?image_render=masks-v1"
+	k := "layer:" + id
+	request := func(expected dict, ops ...dict) dict { return dict{"expected": expected, "operations": ops} }
+	read := func(suffix string, want int) string {
+		t.Helper()
+		res := shootPlanningRequest(t, router, "GET", "/api/v1/creative/"+doc+suffix, token, "", "")
+		if res.Code != want {
+			t.Fatalf("mask read %s: %d %s", suffix, res.Code, res.Body)
+		}
+		return res.Body.String()
+	}
+	mask := dict{"op": "set_layer_mask", "id": id, "mask": dict{"default_fill": "white", "enabled": true, "density": 1, "feather": 2}}
+	expected := dict{k: "5", "layers": "2", "canvas": "6"}
+	post(doc+"/commands?image_render=affine-v1", request(expected, mask), true, 426)
+	post(path, request(dict{k: "5", "layers": "2"}, mask), true, 400)
+	post(path, request(expected, mask), true, 200)
+	read("?image_render=affine-v1", 426)
+	read("/revisions/9?image_render=affine-v1&units="+k+":mask", 426)
+	read("/revisions/8?image_render=affine-v1", 200)
+	post(doc+"/image-preview?image_render=affine-v1", dict{"upload_id": "unused", "rendered_revision": "9"}, true, 426)
+	post(doc+"/commands?image_render=affine-v1", dict{"expected_revision": "9", "operations": []dict{{"op": "restore", "revision": "8"}}}, true, 426)
+
+	// Both edits start at revision 9. Neither may advance the other's face.
+	maskRoot := post("image-manifests", dict{"document_id": docID, "bounds": dict{"x": 0, "y": 0, "width": 2, "height": 1}, "pixel_format": "r8"}, false, 200)["manifest_id"]
+	replace := dict{"id": id, "op": "set_mask_pixels", "manifest_root_id": rgbaRoot}
+	maskExpected := dict{k: "9", "canvas": "6", k + ":mask": "9"}
+	post(path, request(maskExpected, replace), true, 400)
+	replace["manifest_root_id"] = maskRoot
+	changed := post(path, request(maskExpected, replace), true, 200)
+	if !reflect.DeepEqual(changed["changed_units"], []any{k + ":mask"}) {
+		t.Fatalf("unexpected mask changes: %v", changed)
+	}
+	pixel := dict{"id": id, "op": "set_layer_pixels", "manifest_root_id": "", "pixel_bounds": creativeimagedoc.Bounds{}}
+	post(path, request(dict{k: "9", "canvas": "6", k + ":pixels": "8"}, pixel), true, 200)
+	replace["manifest_root_id"] = ""
+	conflict := post(path, request(maskExpected, replace), true, 409)
+	if !strings.Contains(fmt.Sprint(conflict), k+":mask") {
+		t.Fatal("missing conflict unit", conflict)
+	}
+	patch := dict{"op": "update_layers", "layers": []dict{{"id": id, "mask_properties": dict{"density": 0}, "locked_pixels": true}}}
+	post(path, request(dict{k: "9"}, patch), true, 200)
+	post(path, request(maskExpected, replace), true, 409)
+	post(path, request(dict{k: "12", k + ":mask": "10", "canvas": "6"}, replace), true, 200)
+	view := read("/revisions/13?image_render=masks-v1&units="+k+","+k+":mask", 200)
+	if !strings.Contains(view, `"locked_pixels":true`) || !strings.Contains(view, `"density":0`) || !strings.Contains(view, `"manifest_root_id":""`) {
+		t.Fatal(view)
+	}
+	post(path, request(dict{k: "12", k + ":mask": "13", "layers": "9"}, dict{"op": "set_layer_mask", "id": id, "mask": nil}), true, 200)
 }
 
 func testSampledClientHTTP(t *testing.T, router http.Handler, docID, root, token, sampledID string, post func(string, map[string]any, bool, int) map[string]any) {

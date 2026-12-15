@@ -1,3 +1,6 @@
+import type { BucketInput } from './bucket.ts'
+import type { Selection, SelectionCommand, SelectSize } from '../state/selection.ts'
+
 export const LTI1_MAGIC = [0x4c, 0x54, 0x49, 0x31] as const
 export const LTI1_VERSION = 1
 export const LTI1_HEADER_SIZE = 24
@@ -20,6 +23,8 @@ export type OpfsDirtyKey = {
 export type OpfsCleanKey = {
   accountID: string
   tileID: string
+  /** Only fitted viewport reads may use a reduced copy. */
+  mip?: number
 }
 
 export type OpfsDirtyOpMeta = {
@@ -45,7 +50,19 @@ export type OpfsDirtyOpMeta = {
 }
 
 export type TileWorkerRequest =
-  | { id: number; op: 'compressTile'; pixels: Uint8Array; width: number; height: number }
+  | { id: number; op: 'cancelFetch' }
+  | {
+      id: number
+      op: 'cacheViewportMip'
+      key: OpfsCleanKey & { mip: number }
+      pixels: Uint8Array
+      width: number
+      height: number
+      format: PixelFormat
+    }
+  | { id: number; op: 'bucket'; input: BucketInput }
+  | {id:number; op:'select'; old:Selection|null; size:SelectSize; command:SelectionCommand}
+  | { id: number; op: 'compressTile'; pixels: Uint8Array; width: number; height: number; format?: PixelFormat }
   | {
       id: number
       op: 'encodeTile'
@@ -124,6 +141,8 @@ export type OpfsDirtyEntry = {
 }
 
 export type TileWorkerResponse =
+  | { id: number; ok: true; op: 'bucket'; result: Map<number, Uint8Array> }
+  | {id:number; ok:true; op:'select'; result:Selection}
   | { id: number; ok: true; op: 'compressTile'; wire: Uint8Array }
   | {
       id: number
@@ -147,7 +166,7 @@ export type TileWorkerResponse =
   | {
       id: number
       ok: true
-      op: 'putOpfsDirty' | 'putOpfsOpMeta' | 'deleteOpfsOperation' | 'clearAccountCleanCache'
+      op: 'cacheViewportMip' | 'putOpfsDirty' | 'putOpfsOpMeta' | 'deleteOpfsOperation' | 'clearAccountCleanCache'
     }
   | {
       id: number

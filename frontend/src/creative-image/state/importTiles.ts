@@ -14,7 +14,7 @@ type ImportIO = {
   check: () => void
 }
 
-const key = (t: LocalTile) => `${t.block.hash}:${t.width}x${t.height}`
+const key = (t: LocalTile) => `${t.format ?? 'rgba8'}:${t.block.hash}:${t.width}x${t.height}`
 
 // Includes repeated slots, omits fully transparent slots, preserves hidden RGB
 // in partially transparent tiles. Identical canonicalization in source_decode.go.
@@ -87,7 +87,7 @@ export async function isLargeDirectPng(blob: Blob, width: number, height: number
 async function canUseSource(raster: LocalRaster, source: ImportSource, formats: string[], missing: LocalTile[]) {
   const { width, height } = raster.manifest.bounds
   const { blob } = source
-  if (raster.manifest.tile_edge !== 512 || !formats.includes(blob.type) ||
+  if (raster.manifest.pixel_format !== 'rgba8' || raster.manifest.tile_edge !== 512 || !formats.includes(blob.type) ||
       !blob.size || blob.size > 50 * 1024 * 1024 || !missing.length) return false
   // A revision reference costs no upload. For local files, prefer individual
   // tiles for small or mostly cached photos, and for large encoded sources.
@@ -108,7 +108,7 @@ export async function resolveImportTiles(raster: LocalRaster, io: ImportIO): Pro
   const lookup = async () => {
     io.check()
     const result = await io.lookup(missing.map(({ block, width, height }) =>
-      ({ tile_hash: block.hash, pixel_format: 'rgba8', width, height })))
+      ({ tile_hash: block.hash, pixel_format: raster.manifest.pixel_format, width, height })))
     if (result.items.length !== missing.length) throw new Error('分块查重响应不完整')
     missing = missing.filter((tile, i) => {
       const item = result.items[i]!
@@ -132,11 +132,14 @@ export async function resolveImportTiles(raster: LocalRaster, io: ImportIO): Pro
   }
   if (missing.length) await uploadMissing({ manifest: raster.manifest, tiles: missing }, io, ids)
   io.check()
-  return raster.tiles.map((tile) => {
+  const slots = raster.tiles.map((tile) => {
     const tile_id = ids.get(key(tile))
     if (!tile_id) throw new Error(`缺少分块 ID：${tile.tx},${tile.ty}`)
     return { tx: tile.tx, ty: tile.ty, tile_id }
   })
+  // Untouched published IDs are immutable, already account scoped, and
+  // checked again by the server when it assembles the new manifest.
+  return slots.concat(raster.manifest.tiles.slice(raster.tiles.length))
 }
 
 // At most one bounded batch being prepared while another uploads. Observe a
@@ -154,8 +157,9 @@ async function uploadMissing(raster: LocalRaster, io: ImportIO, ids: Map<string,
       const prepared = new Array<PreparedUploadTile>(tiles.length)
       await runTileTasks(tiles, io.pool.workerCount, async ({ tx, ty, width, height, pixels, sha256 }, i) => {
         check()
-        const wire = await io.pool.compressTile(pixels, width, height)
-        prepared[i] = { tx, ty, width, height, sha256, format: 'rgba8', wire }
+        const format = raster.manifest.pixel_format
+        const wire = await io.pool.compressTile(pixels, width, height, format)
+        prepared[i] = { tx, ty, width, height, sha256, format, wire }
       })
       await pending
       check()

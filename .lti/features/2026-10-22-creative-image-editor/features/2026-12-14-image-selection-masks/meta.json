@@ -1,12 +1,12 @@
 {
   "uid": "132cd6b6-416e-4c9a-8d20-f25fb8b528ad",
-  "revision": 3,
+  "revision": 6,
   "id": "image-selection-masks",
   "kind": "feature",
   "assurance": "governed",
   "epic": "creative-image-editor",
   "designBinding": {
-    "version": 7,
+    "version": 8,
     "uses": [
       "design:设计上下文",
       "design:领域模型与业务规则",
@@ -31,9 +31,9 @@
       "api:图像文档命令"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-14T09:01:34.101Z",
-  "updatedAt": "2026-12-14T09:17:48.416Z",
+  "updatedAt": "2026-12-15T04:00:32.135Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -45,19 +45,43 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-12-14T09:17:47.864Z",
+      "at": "2026-12-15T04:00:31.503Z",
       "contentHash": "22d2aaacfc30240c"
     },
     "design": {
       "by": "samson",
-      "at": "2026-12-14T09:17:47.864Z",
+      "at": "2026-12-15T04:00:31.503Z",
       "contentHash": "518d76b3d0727dbc"
     }
   },
-  "approvalHistory": [],
+  "approvalHistory": [
+    {
+      "by": "samson",
+      "at": "2026-12-14T09:17:47.864Z",
+      "contentHash": "22d2aaacfc30240c",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-14T09:17:47.864Z",
+      "contentHash": "518d76b3d0727dbc",
+      "role": "design"
+    }
+  ],
   "revisions": [],
+  "baseline": {
+    "commit": "269726fd308a60d118c090db3ed3746a5f7eb20f",
+    "at": "2026-12-14T09:18:14.908Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "8efaac6cf80be873498426ae15636645baaf7fe1fd3729190ea8d61ef5a1f081"
+    },
+    "preExisting": [
+      ".lti/snapshots/8efaac6cf80be873498426ae15636645baaf7fe1fd3729190ea8d61ef5a1f081.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

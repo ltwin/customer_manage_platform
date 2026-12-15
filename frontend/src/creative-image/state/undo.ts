@@ -1,5 +1,8 @@
 import type { ImageState } from '../api.ts'
-import type { ImageOperation } from './apply.ts'
+import type { Selection } from './selection.ts'
+import { replacementUnit, type ImageOperation } from './apply.ts'
+
+type SelectionStep = { before: Selection | null; after: Selection | null; at: string | null }
 
 export type UndoEntry = {
   id: string
@@ -12,6 +15,8 @@ export type UndoEntry = {
   unitRevsBefore: Record<string, string>
   // A local gesture can cancel another one without writing this unit at all.
   localOnly?: boolean
+  /** Revision before a confirmed merge. Later undo/redo relinking can change unit heads. */
+  mergeFrom?: string
   /** Inverse operations to undo (for pixel changes, swaps directly back to previous immutable manifest_root_id with zero reupload!). */
   inverseOps: ImageOperation[]
   /** Forward operations to redo. */
@@ -35,10 +40,19 @@ export class OwnUndoStack {
   private readonly ownRevisions = new Set<number>()
   private readonly undoStack: UndoEntry[] = []
   private readonly redoStack: UndoEntry[] = []
+  // The selection only lives in this tab. Its steps are anchored to the
+  // document cursor but never serialized into a command, draft or revision.
+  private selectionPast: SelectionStep[] = []
+  private selectionFuture: SelectionStep[] = []
+  private readonly selectionPairs = new Map<string, SelectionStep>()
   private readonly maxDepth: number
 
   constructor(maxDepth = 100) {
     this.maxDepth = maxDepth
+  }
+
+  get cursor(): string | null {
+    return this.undoStack.at(-1)?.id ?? null
   }
 
   get canUndo(): boolean {
@@ -70,13 +84,76 @@ export class OwnUndoStack {
     }
   }
 
+  // Once a gesture disappears its anchored steps can never be reached.
+  // Leaving one on top would hide older, still usable selection history.
+  forgetSelections(id: string): void {
+    this.selectionPairs.delete(id)
+    this.selectionPast = this.selectionPast.filter((step) => step.at !== id)
+    this.selectionFuture = this.selectionFuture.filter((step) => step.at !== id)
+  }
+
+  private branch(): void {
+    for (const step of this.redoStack) this.selectionPairs.delete(step.id)
+    this.redoStack.length = 0
+    this.selectionFuture.length = 0
+  }
+
+  resetSelections(): void {
+    this.selectionPast.length = 0
+    this.selectionFuture.length = 0
+    this.selectionPairs.clear()
+  }
+
+  recordSelection(before: Selection | null, after: Selection | null): void {
+    if (before === after) return
+    this.branch()
+    const past = this.selectionPast
+    past.push({ before, after, at: this.cursor })
+    let bytes = 0
+    for (let i = past.length - 1; i >= 0; i--) {
+      const item = past[i]!.before
+      if (item) for (const tile of item.tiles.values()) if (typeof tile !== 'number') bytes += tile.byteLength
+      if (bytes > 64 * 1024 * 1024 || past.length - i > 40) {
+        past.splice(0, i + 1)
+        break
+      }
+    }
+  }
+
+  // Cropping and selection-to-mask are one gesture, not two undo steps.
+  pairSelection(before: Selection | null, after: Selection | null): void {
+    const at = this.cursor
+    if (!at || before === after) return
+    const pairs = this.selectionPairs
+    pairs.set(at, { before, after, at })
+    if (pairs.size > 20) pairs.delete(pairs.keys().next().value!)
+  }
+
+  pairedSelection(id: string, redo: boolean): Selection | null | undefined {
+    const pair = this.selectionPairs.get(id)
+    return redo ? pair?.after : pair?.before
+  }
+
+  canStepSelection(redo: boolean): boolean {
+    return (redo ? this.selectionFuture : this.selectionPast).at(-1)?.at === this.cursor
+  }
+
+  // Undefined delegates to a document gesture. Null explicitly clears the selection.
+  stepSelection(redo: boolean): Selection | null | undefined {
+    if (!this.canStepSelection(redo)) return
+    const step = (redo ? this.selectionFuture : this.selectionPast).pop()!
+    const to = redo ? this.selectionPast : this.selectionFuture
+    to.push(step)
+    return redo ? step.after : step.before
+  }
+
   push(entry: UndoEntry): void {
     if (!entry.localOnly) this.recordOwnRevision(entry.confirmedRevision)
+    this.branch()
     this.undoStack.push(entry)
     if (this.undoStack.length > this.maxDepth) {
-      this.undoStack.shift()
+      this.forgetSelections(this.undoStack.shift()!.id)
     }
-    this.redoStack.length = 0
   }
 
   // Bind only this batch's references, including predecessors on the opposite
@@ -98,6 +175,29 @@ export class OwnUndoStack {
     }
   }
 
+  // A transformed mask can resolve to its previous root. Its no-op command
+  // would invalidate the entire batch and incorrectly claim a version on undo.
+  omitUnchangedFaces(marker: string, units: ReadonlySet<string>): void {
+    const keep = (op: ImageOperation) => !units.has(replacementUnit(op) ?? '')
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const entry of stack) {
+        if (!Object.entries(entry.unitRevsAfter).some(([unit, rev]) => rev === marker && units.has(unit))) continue
+        entry.forwardOps = entry.forwardOps.filter(keep)
+        entry.inverseOps = entry.inverseOps.filter(keep)
+        for (const unit of units) {
+          delete entry.unitRevsBefore[unit]
+          delete entry.unitRevsAfter[unit]
+        }
+      }
+    }
+  }
+
+  confirmMerge(gesture: string, previous: string): void {
+    const entry = this.undoStack.findLast((step) => step.id === gesture)
+      ?? this.redoStack.findLast((step) => step.id === gesture)
+    if (entry) entry.mergeFrom = previous
+  }
+
   // A disjoint remote patch can be retained when retrying. It still breaks
   // the chain to older gestures on that unit, even in the same account.
   rebaseBatch(marker: string, head: Record<string, string>): void {
@@ -115,7 +215,10 @@ export class OwnUndoStack {
   discardBatch(marker: string): void {
     for (const stack of [this.undoStack, this.redoStack]) {
       for (let i = stack.length - 1; i >= 0; i--) {
-        if (Object.values(stack[i]!.unitRevsAfter).includes(marker)) stack.splice(i, 1)
+        if (Object.values(stack[i]!.unitRevsAfter).includes(marker)) {
+          this.forgetSelections(stack[i]!.id)
+          stack.splice(i, 1)
+        }
       }
     }
   }
@@ -125,6 +228,7 @@ export class OwnUndoStack {
   }
 
   clear(): void {
+    this.resetSelections()
     this.undoStack.length = 0
     this.redoStack.length = 0
     this.ownRevisions.clear()
@@ -162,6 +266,7 @@ export class OwnUndoStack {
       }
 
       if (externalConflict) {
+        this.forgetSelections(entry.id)
         skipped++
         lastReason = `已跳过「${entry.label}」（${externalConflict}）`
         continue
@@ -227,6 +332,7 @@ export class OwnUndoStack {
         expected[unit] = curRev
       }
       if (!valid) {
+        this.forgetSelections(entry.id)
         skipped++
         continue
       }
@@ -250,18 +356,22 @@ export function buildInverseOps(
 
   for (let i = ops.length - 1; i >= 0; i--) {
     const op = ops[i]!
+    const placements = op.op === 'reparent_layers' ? op.layers : 'placements' in op ? op.placements : undefined
+    const previous = placements?.flatMap((p) => {
+      const old = before.layers.find((l) => l.id === p.id)
+      return old ? [{ id: old.id, parent_id: old.parent_id, order: old.order }] : []
+    })
+    const restore = previous?.length ? { placements: previous } : {}
     switch (op.op) {
       case 'add_layers':
-        inverse.push({ op: 'remove_layers', ids: op.layers.map((l) => l.id) })
-        break
       case 'duplicate_layers':
-        inverse.push({ op: 'remove_layers', ids: op.layers.map((l) => l.id) })
+        inverse.push({ op: 'remove_layers', ids: op.layers.map((l) => l.id), ...restore })
         break
       case 'remove_layers': {
         const gone = new Set(op.ids)
         const restored = before.layers.filter((l) => gone.has(l.id))
         if (restored.length !== op.ids.length) return null
-        inverse.push({ op: 'add_layers', layers: restored })
+        inverse.push({ op: 'add_layers', layers: restored, ...restore })
         break
       }
       case 'update_layers': {
@@ -279,6 +389,16 @@ export function buildInverseOps(
               ...(p.fill_opacity !== undefined ? { fill_opacity: old.fill_opacity } : {}),
               ...(p.locked_all !== undefined ? { locked_all: old.locked_all } : {}),
               ...(p.locked_position !== undefined ? { locked_position: old.locked_position } : {}),
+              ...(p.locked_pixels !== undefined ? { locked_pixels: old.locked_pixels ?? false } : {}),
+              ...(p.locked_transparency !== undefined ? { locked_transparency: old.locked_transparency ?? false } : {}),
+              ...(p.clipped !== undefined ? { clipped: old.clipped ?? false } : {}),
+              ...(p.mask_properties && old.mask ? {
+                mask_properties: {
+                  ...(p.mask_properties.enabled !== undefined && { enabled: old.mask.enabled }),
+                  ...(p.mask_properties.density !== undefined && { density: old.mask.density }),
+                  ...(p.mask_properties.feather !== undefined && { feather: old.mask.feather }),
+                },
+              } : {}),
               ...(p.offset_x !== undefined ? { offset_x: old.offset_x } : {}),
               ...(p.offset_y !== undefined ? { offset_y: old.offset_y } : {}),
             },
@@ -288,11 +408,7 @@ export function buildInverseOps(
         break
       }
       case 'reparent_layers': {
-        const placements = op.layers.flatMap((p) => {
-          const old = before.layers.find((l) => l.id === p.id)
-          return old ? [{ id: old.id, parent_id: old.parent_id, order: old.order }] : []
-        })
-        inverse.push({ op: 'reparent_layers', layers: placements })
+        inverse.push({ op: 'reparent_layers', layers: previous ?? [] })
         break
       }
       case 'set_layer_pixels': {
@@ -306,6 +422,13 @@ export function buildInverseOps(
           ...(old.transform_source && { transform_source: structuredClone(old.transform_source) }),
           pixel_bounds: { ...old.pixel_bounds },
         })
+        break
+      }
+      case 'set_mask_pixels': {
+        const old = before.layers.find((l) => l.id === op.id)
+        if (!old?.mask) return null
+        isPixelUndo = true
+        inverse.push({ op: 'set_mask_pixels', id: old.id, manifest_root_id: old.mask.manifest_root_id ?? '' })
         break
       }
       case 'set_layer_mask': {

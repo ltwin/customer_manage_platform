@@ -34,7 +34,7 @@ func Preview(ctx context.Context, scope store.AccountScope, c creativeops.Comman
 		if cur.Document.TrashedAt != nil || in.Revision < 1 || int64(in.Revision) > cur.Revision {
 			return creativeops.Outcome{}, creativeops.ErrValidation
 		}
-		if ctx.Value(legacyReaderKey{}) == true {
+		if limitedReader(ctx) {
 			source, err := creativedocument.ReadAtInTx(ctx, tx, in.DocumentID, TypeKey, int64(in.Revision))
 			if err != nil {
 				return creativeops.Outcome{}, err
@@ -160,17 +160,38 @@ func exportInTx(ctx context.Context, tx store.TxAccountScope, in ExportInput, op
 	return cmdOutcome(out)
 }
 
+// Resolve clipping against siblings before filtering hidden layers. Removing
+// the hidden base first would silently attach the chain to a different base.
+func visibleLayers(layers []Layer) map[string]bool {
+	ordered := slices.Clone(layers)
+	slices.SortFunc(ordered, func(a, b Layer) int { return a.Order - b.Order })
+	base := map[string]bool{}
+	shown := map[string]bool{}
+	for _, l := range ordered {
+		parent := ""
+		if l.Parent != nil {
+			parent = *l.Parent
+		}
+		if !l.Clipped {
+			base[parent] = l.Visible
+		}
+		shown[l.ID] = l.Visible && base[parent]
+	}
+	return shown
+}
+
 func fingerprint(d DocumentState, p creativecanvas.ImageExportParams) string {
 	byID := make(map[string]Layer, len(d.Layers))
 	for _, l := range d.Layers {
 		byID[l.ID] = l
 	}
+	shown := visibleLayers(d.Layers)
 	visible := make([]Layer, 0, len(d.Layers))
 	for _, l := range d.Layers {
-		show := l.Visible
+		show := shown[l.ID]
 		for parent := l.Parent; parent != nil && show; {
 			group := byID[*parent]
-			show = group.Visible
+			show = shown[group.ID]
 			parent = group.Parent
 		}
 		if !show {
@@ -183,7 +204,9 @@ func fingerprint(d DocumentState, p creativecanvas.ImageExportParams) string {
 		l.Color = ""
 		l.Locked = false
 		l.PositionLocked = false
-		if l.Mask != nil && !l.Mask.Enabled {
+		l.TransparencyLocked = false
+		l.PixelsLocked = false
+		if l.Mask != nil && (!l.Mask.Enabled || l.Mask.Density == 0) {
 			l.Mask = nil
 		}
 		visible = append(visible, l)

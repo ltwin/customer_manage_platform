@@ -12,6 +12,7 @@ export type ImageCanvas = components['schemas']['CreativeImageCanvas']
 export type ImageOrigin = components['schemas']['CreativeImageOrigin']
 export type ImageLayer = components['schemas']['CreativeImageLayer']
 export type ImageMask = components['schemas']['CreativeImageMask']
+export type ImageMaskProperties = components['schemas']['CreativeImageMaskProperties']
 export type ImageBounds = components['schemas']['CreativeImageBounds']
 export type ImageManifest = components['schemas']['CreativeImageManifest']
 export type ImageSlot = components['schemas']['CreativeImageSlot']
@@ -33,8 +34,9 @@ export type PartAuthorization = components['schemas']['CreativeUploadPartAuthori
 
 const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
 
-function imageRenderPath(path: string) {
-  return path + (path.includes('?') ? '&' : '?') + 'image_render=affine-v1'
+function imageRenderPath(path: string, legacyPixels = false) {
+  const capability = legacyPixels ? 'affine-v1' : 'masks-v1'
+  return path + (path.includes('?') ? '&' : '?') + 'image_render=' + capability
 }
 
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -78,7 +80,12 @@ export function commandImageDocument(
     payload,
   })
   const before = getAuthSnapshot()
-  return request<CommandReceipt>(imageRenderPath(`/creative${documentPath(id)}/commands`), {
+  // Old outbox requests have frozen idempotency keys and no positioning
+  // dependencies. Replaying them must not invent versions from a newer head.
+  const legacyPixels = payload.operations.some((op) =>
+    op.op === 'set_layer_pixels' && typeof op.id === 'string' &&
+    (!payload.expected?.canvas || !payload.expected['layer:' + op.id]))
+  return request<CommandReceipt>(imageRenderPath(`/creative${documentPath(id)}/commands`, legacyPixels), {
     method: 'POST',
     headers: { 'Idempotency-Key': operationID },
     body,

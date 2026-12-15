@@ -6992,7 +6992,7 @@ type CreativeDocumentListItem struct {
 	UpdatedAt time.Time                                  `json:"updated_at"`
 }
 
-// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。
+// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。
 type CreativeDocumentOperation struct {
 	Op                   string                 `json:"op"`
 	AdditionalProperties map[string]interface{} `json:"-"`
@@ -7532,24 +7532,33 @@ type CreativeImageImportResultStatus string
 
 // CreativeImageLayer defines model for CreativeImageLayer.
 type CreativeImageLayer struct {
-	BlendMode       string                        `json:"blend_mode"`
-	ColorTag        CreativeImageLayerColorTag    `json:"color_tag"`
-	FillOpacity     float32                       `json:"fill_opacity"`
-	Id              string                        `json:"id"`
-	Kind            CreativeImageLayerKind        `json:"kind"`
-	LockedAll       bool                          `json:"locked_all"`
-	LockedPosition  bool                          `json:"locked_position"`
-	ManifestRootId  *string                       `json:"manifest_root_id,omitempty"`
-	Mask            *CreativeImageMask            `json:"mask,omitempty"`
-	Name            string                        `json:"name"`
-	OffsetX         int                           `json:"offset_x"`
-	OffsetY         int                           `json:"offset_y"`
-	Opacity         float32                       `json:"opacity"`
-	Order           int                           `json:"order"`
-	ParentId        nullable.Nullable[string]     `json:"parent_id"`
-	PixelBounds     CreativeImageBounds           `json:"pixel_bounds"`
-	TransformSource *CreativeImageTransformSource `json:"transform_source,omitempty"`
-	Visible         bool                          `json:"visible"`
+	BlendMode string `json:"blend_mode"`
+
+	// Clipped 剪贴至同父级下方最近的非剪贴层。缺省为 false。
+	Clipped     *bool                      `json:"clipped,omitempty"`
+	ColorTag    CreativeImageLayerColorTag `json:"color_tag"`
+	FillOpacity float32                    `json:"fill_opacity"`
+	Id          string                     `json:"id"`
+	Kind        CreativeImageLayerKind     `json:"kind"`
+	LockedAll   bool                       `json:"locked_all"`
+
+	// LockedPixels 仅像素层，禁止更换图像面。缺省为 false。
+	LockedPixels   *bool `json:"locked_pixels,omitempty"`
+	LockedPosition bool  `json:"locked_position"`
+
+	// LockedTransparency 仅像素层，填色保持 alpha。缺省为 false。
+	LockedTransparency *bool                         `json:"locked_transparency,omitempty"`
+	ManifestRootId     *string                       `json:"manifest_root_id,omitempty"`
+	Mask               *CreativeImageMask            `json:"mask,omitempty"`
+	Name               string                        `json:"name"`
+	OffsetX            int                           `json:"offset_x"`
+	OffsetY            int                           `json:"offset_y"`
+	Opacity            float32                       `json:"opacity"`
+	Order              int                           `json:"order"`
+	ParentId           nullable.Nullable[string]     `json:"parent_id"`
+	PixelBounds        CreativeImageBounds           `json:"pixel_bounds"`
+	TransformSource    *CreativeImageTransformSource `json:"transform_source,omitempty"`
+	Visible            bool                          `json:"visible"`
 }
 
 // CreativeImageLayerColorTag defines model for CreativeImageLayer.ColorTag.
@@ -7612,11 +7621,13 @@ type CreativeImageManifests struct {
 
 // CreativeImageMask defines model for CreativeImageMask.
 type CreativeImageMask struct {
-	DefaultFill    CreativeImageMaskDefaultFill `json:"default_fill"`
-	Density        float32                      `json:"density"`
-	Enabled        bool                         `json:"enabled"`
-	Feather        float32                      `json:"feather"`
-	ManifestRootId *string                      `json:"manifest_root_id,omitempty"`
+	DefaultFill CreativeImageMaskDefaultFill `json:"default_fill"`
+	Density     float32                      `json:"density"`
+	Enabled     bool                         `json:"enabled"`
+	Feather     float32                      `json:"feather"`
+
+	// ManifestRootId 账号内的 r8 根，省略时整面采用默认色
+	ManifestRootId *string `json:"manifest_root_id,omitempty"`
 }
 
 // CreativeImageMaskDefaultFill defines model for CreativeImageMask.DefaultFill.
@@ -11776,13 +11787,13 @@ type ListCreativeDocumentsParams struct {
 
 // GetCreativeDocumentParams defines parameters for GetCreativeDocument.
 type GetCreativeDocumentParams struct {
-	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 }
 
 // CommandCreativeDocumentParams defines parameters for CommandCreativeDocument.
 type CommandCreativeDocumentParams struct {
-	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -11794,7 +11805,7 @@ type GetCreativeDocumentConversationParams struct {
 
 // ExportCreativeImageDocumentParams defines parameters for ExportCreativeImageDocument.
 type ExportCreativeImageDocumentParams struct {
-	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -11810,7 +11821,7 @@ type ImportCreativeImageSourceParams struct {
 
 // SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
 type SetCreativeImagePreviewParams struct {
-	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -11830,7 +11841,7 @@ type ListCreativeDocumentRevisionsParams struct {
 
 // GetCreativeDocumentRevisionParams defines parameters for GetCreativeDocumentRevision.
 type GetCreativeDocumentRevisionParams struct {
-	// ImageRender 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	Units       *string                `form:"units,omitempty" json:"units,omitempty"`
 }

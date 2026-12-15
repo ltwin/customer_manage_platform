@@ -14,7 +14,7 @@ struct CompositeParams {
   maskDefault: f32,
   maskDensity: f32,
   mipScale: u32,
-  pad0: u32,
+  operation: u32,
   pad1: u32,
 };
 
@@ -187,12 +187,21 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
   let b = textureLoad(bottomTex, xy, 0);
   let s = textureLoad(topTex, xy, 0);
 
-  var maskVal = 1.0;
+  var coverage = p.maskDefault;
   if (p.hasMask != 0u) {
-    let rawMask = textureLoad(maskTex, xy, 0).r;
-    maskVal = mix(1.0, rawMask, p.maskDensity);
-  } else {
-    maskVal = p.maskDefault;
+    let m = textureLoad(maskTex, xy, 0);
+    coverage = mix(p.maskDefault, m.r, m.a);
+  }
+  let maskVal = mix(1.0, coverage, p.maskDensity);
+  if (p.operation == 3u) {
+    // Pass-through groups already contain the original backdrop. Attenuate
+    // their contribution in premultiplied space instead of layering it twice.
+    let amount = clamp(maskVal * p.opacity * p.fillOpacity, 0.0, 1.0);
+    let alpha = mix(b.a, s.a, amount);
+    let premul = mix(b.rgb * b.a, s.rgb * s.a, amount);
+    let rgb = select(b.rgb, premul / max(alpha, 0.000001), alpha > 0.0);
+    textureStore(outTex, xy, vec4f(rgb, alpha));
+    return;
   }
 
   let specialFill = isSpecialFillMode(p.mode);
@@ -211,6 +220,14 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
   }
 
   let blended = blendRgb(b.rgb, s.rgb, p.mode, fillFactor);
+  if (p.operation == 1u || p.operation == 2u) {
+    // A clip recolors its base without filling holes or accumulating alpha.
+    // Picking needs only the intersection of candidate and base coverage.
+    let rgb = select(b.rgb, mix(b.rgb, blended, a), b.a > 0.0);
+    let alpha = select(b.a, b.a * a, p.operation == 2u);
+    textureStore(outTex, xy, vec4f(rgb, alpha));
+    return;
+  }
   let outAlpha = a + b.a * (1.0 - a);
   if (outAlpha <= 0.000001) {
     // Preserve bottom straight RGB when bottom carries hidden RGB, else preserve source straight RGB.

@@ -15,27 +15,53 @@ import (
 
 type imageType struct{}
 
-type legacyReaderKey struct{}
+type readerKey struct{}
+type readerVersion uint8
+
+const (
+	legacyReader readerVersion = iota
+	affineReader
+	maskReader
+)
 
 var ErrReaderUpgrade = errors.New("image reader upgrade required")
 
-func LegacyReader(ctx context.Context) context.Context {
-	return context.WithValue(ctx, legacyReaderKey{}, true)
+// WithReader records the HTTP page's declared rendering capabilities.
+// Internal consumers do not submit an HTTP capability declaration.
+func WithReader(ctx context.Context, render string) context.Context {
+	v := legacyReader
+	switch render {
+	case "affine-v1":
+		v = affineReader
+	case "masks-v1":
+		v = maskReader
+	}
+	return context.WithValue(ctx, readerKey{}, v)
+}
+
+func limitedReader(ctx context.Context) bool {
+	v, http := ctx.Value(readerKey{}).(readerVersion)
+	return http && v < maskReader
 }
 
 func (d *DocumentState) checkReader(ctx context.Context) error {
-	if ctx.Value(legacyReaderKey{}) == true {
-		for _, l := range d.Layers {
-			if l.Source != nil && l.Source.Sampling != nil {
-				return ErrReaderUpgrade
-			}
+	v, http := ctx.Value(readerKey{}).(readerVersion)
+	if !http || v == maskReader {
+		return nil
+	}
+	for _, l := range d.Layers {
+		if l.Mask != nil || l.Clipped || l.PixelsLocked || l.TransparencyLocked {
+			return ErrReaderUpgrade
+		}
+		if v == legacyReader && l.Source != nil && l.Source.Sampling != nil {
+			return ErrReaderUpgrade
 		}
 	}
 	return nil
 }
 
 func (imageType) CheckReader(ctx context.Context, p creativecontent.Payload) error {
-	if ctx.Value(legacyReaderKey{}) != true {
+	if !limitedReader(ctx) {
 		return nil
 	}
 	d, err := decodeState(p)
@@ -224,5 +250,11 @@ func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creat
 
 func propertyView(l Layer) map[string]any {
 	attr := layerAttributes(l)
-	return map[string]any{"id": attr.ID, "name": attr.Name, "visible": attr.Visible, "color_tag": attr.Color, "blend_mode": attr.Blend, "opacity": attr.Opacity, "fill_opacity": attr.Fill, "locked_position": attr.PositionLocked, "locked_all": attr.Locked, "offset_x": attr.X, "offset_y": attr.Y, "mask": attr.Mask}
+	return map[string]any{
+		"id": attr.ID, "name": attr.Name, "visible": attr.Visible, "color_tag": attr.Color,
+		"blend_mode": attr.Blend, "opacity": attr.Opacity, "fill_opacity": attr.Fill,
+		"locked_position": attr.PositionLocked, "locked_all": attr.Locked,
+		"locked_pixels": attr.PixelsLocked, "locked_transparency": attr.TransparencyLocked,
+		"clipped": attr.Clipped, "offset_x": attr.X, "offset_y": attr.Y, "mask": attr.Mask,
+	}
 }

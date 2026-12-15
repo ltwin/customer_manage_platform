@@ -1,18 +1,23 @@
+import type { ImageLayer } from '../api.ts'
 import { iterDirEntries, sanitizeSegment } from '../workers/opfs.ts'
 import { StreamingPngEncoder } from '../workers/pngCodec.ts'
 import { runTileTasks } from '../workers/tileTasks.ts'
-import { localRaster, localRoots, readBlock, TAB_SESSION_LOCK_PREFIX, type DraftCandidate, type LocalRaster,
+import { localRaster, localRoots, localTileID, readBlock, tileBytes, TAB_SESSION_LOCK_PREFIX, type DraftCandidate, type LocalRaster,
   type LocalTile, type PixelBlock, type PixelDraft, type PixelDraftStore } from './localPixels.ts'
 
 type Rect = Omit<LocalTile, 'block'>
 type Asset<T> = { manifest: LocalRaster['manifest']; tiles: T[] }
 type Legacy = { version: 1; commands: PixelDraft['commands']; assets: Record<string, Asset<Rect>> }
-type Index = { version: 2 | 3 | 4; commands: PixelDraft['commands']; assets: Record<string,
+type Index = { version: 2 | 3 | 4 | 5 | 6; commands: PixelDraft['commands']; assets: Record<string,
   Asset<Rect & { hash: string }> & { deferred?: LocalRaster['deferred'] }>
   token: string; bytes: number; preview?: string }
 type Dir = FileSystemDirectoryHandle
 const indexName = 'pending.json'
-const blockName = (hash: string) => 'block-' + hash
+const blockName = (key: string) => 'block-' + key
+function blockKey(tile: LocalTile, typed: boolean) {
+  if (!typed) return tile.block.hash
+  return `${tile.format ?? 'rgba8'}-${tile.width}x${tile.height}-${tile.block.hash}`
+}
 const missing = (err: unknown) => err instanceof DOMException && err.name === 'NotFoundError'
 
 async function replace(dir: Dir, name: string, data: string | Uint8Array) {
@@ -40,6 +45,21 @@ function hasSampledLayer(command: PixelDraft['commands'][number]) {
   })
 }
 
+function hasMaskEditing(command: PixelDraft['commands'][number]) {
+  const needsNewReader = (layer: ImageLayer) =>
+    layer.mask || layer.clipped || layer.locked_transparency || layer.locked_pixels
+  if (command.undoMerge || command.beforeState?.layers.some(needsNewReader)) return true
+  return command.ops.some((op) => {
+    if ('placements' in op && op.placements?.length) return true
+    if (op.op === 'set_layer_mask' || op.op === 'set_mask_pixels') return true
+    if (op.op === 'update_layers') return op.layers.some((patch) =>
+      patch.mask_properties || patch.clipped !== undefined ||
+      patch.locked_pixels !== undefined || patch.locked_transparency !== undefined)
+    if (op.op === 'add_layers') return op.layers.some(needsNewReader)
+    return op.op === 'merge_layers' && !!needsNewReader(op.layer)
+  })
+}
+
 async function indexOf(dir: Dir) {
   let file: File
   try {
@@ -50,7 +70,7 @@ async function indexOf(dir: Dir) {
   }
   if (!file.size) return null
   const index: Legacy | Index = JSON.parse(await file.text())
-  if (index.version !== 1 && index.version !== 2 && index.version !== 3 && index.version !== 4) throw new Error('不支持的本地草稿版本')
+  if (![1, 2, 3, 4, 5, 6].includes(index.version)) throw new Error('不支持的本地草稿版本')
   const token = index.version !== 1 ? index.token : file.lastModified + '-' + file.size
   return { index, updated: file.lastModified, token }
 }
@@ -58,7 +78,8 @@ async function indexOf(dir: Dir) {
 // A source-layer thumbnail, not a composited document preview. Sample only
 // already-resident pixels and never make a draft depend on GPU readback.
 function thumbnail(raster: LocalRaster) {
-  const { bounds, tile_edge: edge } = raster.manifest
+  if (raster.tiles.length !== raster.manifest.tiles.length) return
+  const { bounds, tile_edge: edge, pixel_format: format } = raster.manifest
   const scale = Math.min(1, 96 / Math.max(bounds.width, bounds.height))
   const w = Math.max(1, Math.round(bounds.width * scale)), h = Math.max(1, Math.round(bounds.height * scale))
   const pixels = new Uint8Array(w * h * 4)
@@ -68,8 +89,14 @@ function thumbnail(raster: LocalRaster) {
     const t = slots.get(Math.floor(sx / edge) + ',' + Math.floor(sy / edge))
     if (!t) continue
     if (!t.block.pixels) return
-    const offset = ((sy % edge) * t.width + sx % edge) * 4
-    pixels.set(t.block.pixels.subarray(offset, offset + 4), (y * w + x) * 4)
+    const offset = (sy % edge) * t.width + sx % edge
+    const dst = (y * w + x) * 4
+    if (format === 'r8') {
+      pixels.fill(t.block.pixels[offset]!, dst, dst + 3)
+      pixels[dst + 3] = 255
+    } else {
+      pixels.set(t.block.pixels.subarray(offset * 4, offset * 4 + 4), dst)
+    }
   }
   const png = new StreamingPngEncoder(w, h, 65536)
   png.pushStrip(pixels, h)
@@ -94,19 +121,42 @@ async function decode(dir: Dir, index: Legacy | Index): Promise<PixelDraft> {
       rasters.set(root, await localRaster(meta.manifest.bounds, slices, edge, rasters.values()))
     }
   } else {
-    const blocks = new Map<string, { block: PixelBlock; size: number }>()
+    const blocks = new Map<string, { block: PixelBlock; size: number; key: string }>()
     for (const [root, meta] of Object.entries(index.assets)) {
-      if (meta.tiles.length !== meta.manifest.tiles.length) throw new Error('本地像素清单不一致')
+      const format = meta.manifest.pixel_format ?? 'rgba8'
+      if (meta.tiles.length > meta.manifest.tiles.length ||
+          (meta.tiles.length !== meta.manifest.tiles.length && (index.version !== 6 || meta.deferred)) ||
+          (format !== 'rgba8' && (format !== 'r8' || index.version < 5 || meta.deferred))) {
+        throw new Error('本地像素清单不一致')
+      }
+      if (index.version === 6 && !meta.deferred) {
+        const { bounds, tile_edge: edge } = meta.manifest
+        const seen = new Set<string>()
+        for (const [i, slot] of meta.manifest.tiles.entries()) {
+          const { tx, ty, tile_id: id } = slot
+          const key = tx + ',' + ty
+          if ((edge !== 256 && edge !== 512) || !Number.isInteger(tx) || !Number.isInteger(ty) ||
+              tx < 0 || ty < 0 || tx * edge >= bounds.width || ty * edge >= bounds.height ||
+              seen.has(key) || typeof id !== 'string' || !id || id.startsWith('local-') !== (i < meta.tiles.length)) {
+            throw new Error('本地像素清单不一致')
+          }
+          seen.add(key)
+        }
+      }
       const tiles = meta.tiles.map(({ hash, ...rect }, i) => {
-        const size = rect.width * rect.height * 4
-        const entry = blocks.get(hash) ?? { block: { hash }, size }
+        const tile = { ...rect, format, block: { hash } }
+        const size = tileBytes(tile)
+        const key = blockKey(tile, index.version >= 5)
+        const entry = blocks.get(key) ?? { block: tile.block, size, key }
         const slot = meta.manifest.tiles[i]!
-        if (!/^[a-f0-9]{64}$/.test(hash) || size !== entry.size || size <= 0 || size > 512 * 512 * 4 ||
-          slot.tx !== rect.tx || slot.ty !== rect.ty || slot.tile_id !== 'local-' + hash + '/' + rect.width + 'x' + rect.height) {
+        if (!/^[a-f0-9]{64}$/.test(hash) || size !== entry.size ||
+          (rect.format !== undefined && rect.format !== format) ||
+          ![rect.width, rect.height].every((n) => Number.isInteger(n) && n > 0 && n <= 512) ||
+          slot.tx !== rect.tx || slot.ty !== rect.ty || slot.tile_id !== localTileID(hash, rect.width, rect.height, format)) {
           throw new Error('本地像素清单不一致')
         }
-        blocks.set(hash, entry)
-        return { ...rect, block: entry.block }
+        blocks.set(key, entry)
+        return { ...tile, block: entry.block }
       })
       const recipe = meta.deferred
       if (recipe) {
@@ -126,8 +176,8 @@ async function decode(dir: Dir, index: Legacy | Index): Promise<PixelDraft> {
       rasters.set(root, { manifest: meta.manifest, tiles, deferred: recipe })
     }
     // Validate every block before resuming a command, with bounded scratch space.
-    await runTileTasks([...blocks.values()], 4, async ({ block, size }) => {
-      block.file = await dir.getFileHandle(blockName(block.hash))
+    await runTileTasks([...blocks.values()], 4, async ({ block, size, key }) => {
+      block.file = await dir.getFileHandle(blockName(key))
       if ((await readBlock(block)).length !== size) throw new Error('本地像素不完整')
     })
   }
@@ -154,6 +204,7 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
   const known = new Map<string, FileSystemFileHandle>()
   const backed = new Map<string, WeakRef<PixelBlock>>()
   let garbage: Set<string> | undefined
+  let typed = false
   async function directory(tab?: string, create = false) {
     let dir = await navigator.storage.getDirectory()
     const parts = ['creative-image', 'draft-v1', account, documentID]
@@ -166,10 +217,13 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
     const draft = await decode(dir, index)
     known.clear()
     backed.clear()
-    for (const { tiles } of draft.rasters.values()) for (const { block } of tiles) {
+    typed = index.version >= 5
+    for (const { tiles } of draft.rasters.values()) for (const tile of tiles) {
+      const { block } = tile
       if (block.file) {
-        known.set(block.hash, block.file)
-        backed.set(block.hash, new WeakRef(block))
+        const key = blockKey(tile, typed)
+        known.set(key, block.file)
+        backed.set(key, new WeakRef(block))
       }
     }
     bytes = sizeOf(index)
@@ -180,7 +234,7 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
 
   function sizeOf(index: Legacy | Index) {
     return index.version !== 1 ? index.bytes : Object.values(index.assets)
-      .reduce((sum, asset) => sum + asset.tiles.reduce((n, t) => n + t.width * t.height * 4, 0), 0)
+      .reduce((sum, asset) => sum + asset.tiles.reduce((n, t) => n + tileBytes(t), 0), 0)
   }
 
   return {
@@ -262,32 +316,38 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
     async write(tab, { commands, rasters, retained }) {
       const dir = await directory(owner ?? tab, true)
       if (!garbage) garbage = new Set((await iterDirEntries(dir)).map(([name]) => name)
-        .filter((name) => /^(block-[a-f0-9]{64}|local-[a-f0-9-]+)$/.test(name)))
+        .filter((name) => /^(block-((rgba8|r8)-\d+x\d+-)?[a-f0-9]{64}|local-[a-f0-9-]+)$/.test(name)))
+      // Once a journal uses v5 names, keep them stable through later edits.
+      const patched = [...rasters.values()].some(raster => raster.tiles.length !== raster.manifest.tiles.length)
+      typed ||= patched || commands.some(hasMaskEditing) || [...rasters.values(), ...(retained ?? [])]
+        .some((raster) => raster.manifest.pixel_format === 'r8')
+      const keyOf = (tile: LocalTile) => blockKey(tile, typed)
       const assets: Index['assets'] = {}
       const blocks = new Map<string, LocalTile>()
       for (const [root, raster] of rasters) {
         assets[root] = { manifest: raster.manifest, deferred: raster.deferred, tiles: raster.tiles.map(({ block, ...rect }) =>
           ({ ...rect, hash: block.hash })) }
-        for (const tile of raster.tiles) blocks.set(tile.block.hash, tile)
+        for (const tile of raster.tiles) blocks.set(keyOf(tile), tile)
       }
       const first = [...rasters].find(([, raster]) => !raster.deferred)?.[0]
       if (first !== previewRoot || !preview) {
         previewRoot = first
         preview = first ? thumbnail(rasters.get(first)!) : undefined
       }
-      const size = [...blocks.values()].reduce((n, t) => n + t.width * t.height * 4, 0)
-      const fresh = [...blocks.values()].filter((t) => !known.has(t.block.hash))
+      const size = [...blocks.values()].reduce((n, t) => n + tileBytes(t), 0)
+      const fresh = [...blocks.values()].filter((t) => !known.has(keyOf(t)))
       const estimate = await navigator.storage.estimate?.().catch(() => undefined)
-      const required = fresh.reduce((n, t) => n + t.width * t.height * 4, 0)
+      const required = fresh.reduce((n, t) => n + tileBytes(t), 0)
       lowSpace = !!estimate?.quota && estimate.quota - (estimate.usage ?? 0) < required + 64 * 1024 ** 2
-      const writeBlock = async ({ block }: LocalTile) => {
-        const name = blockName(block.hash)
+      const writeBlock = async (tile: LocalTile) => {
+        const key = keyOf(tile)
+        const name = blockName(key)
         garbage!.add(name)
-        const file = await replace(dir, name, await readBlock(block))
-        known.set(block.hash, file)
+        const file = await replace(dir, name, await readBlock(tile.block))
+        known.set(key, file)
       }
       await runTileTasks(fresh, 4, writeBlock)
-      const version = commands.some(hasSampledLayer) ? 4 : Object.values(assets).some((asset) => asset.deferred) ? 3 : 2
+      const version = patched ? 6 : typed ? 5 : commands.some(hasSampledLayer) ? 4 : Object.values(assets).some((asset) => asset.deferred) ? 3 : 2
       const index: Index = { version, token: crypto.randomUUID(), commands, assets, bytes: size, preview }
       await replace(dir, indexName, JSON.stringify(index))
       bytes = size
@@ -297,28 +357,35 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
       if (retained?.length && !lowSpace) {
         const extra = new Map<string, LocalTile>()
         for (const raster of retained) for (const tile of raster.tiles) {
-          if (!known.has(tile.block.hash)) extra.set(tile.block.hash, tile)
+          if (!known.has(keyOf(tile))) extra.set(keyOf(tile), tile)
         }
-        const need = [...extra.values()].reduce((n, t) => n + t.width * t.height * 4, 0)
+        const need = [...extra.values()].reduce((n, t) => n + tileBytes(t), 0)
         if (!estimate?.quota || estimate.quota - (estimate.usage ?? 0) >= required + need + 64 * 1024 ** 2) {
           await runTileTasks([...extra.values()], 4, writeBlock).catch(() => { lowSpace = true })
         } else lowSpace = true
       }
       const keep = new Set<string>()
-      for (const { tiles } of [...rasters.values(), ...(retained ?? [])]) for (const { block } of tiles) {
-        block.file = known.get(block.hash)
-        if (block.file && backed.get(block.hash)?.deref() !== block) backed.set(block.hash, new WeakRef(block))
-        keep.add(blockName(block.hash))
+      for (const { tiles } of [...rasters.values(), ...(retained ?? [])]) for (const tile of tiles) {
+        const key = keyOf(tile)
+        const { block } = tile
+        if (known.has(key)) {
+          block.file = known.get(key)
+          if (backed.get(key)?.deref() !== block) backed.set(key, new WeakRef(block))
+          keep.add(blockName(key))
+        } else if (block.file) {
+          // An older undo-only block may remain on disk during a low-space v5 migration.
+          keep.add(block.file.name)
+        }
       }
       for (const name of garbage) {
         if (keep.has(name)) continue
-        const hash = name.slice('block-'.length)
-        const cached = backed.get(hash)?.deref()
-        if (cached) cached.file = undefined
-        backed.delete(hash)
+        const key = name.slice('block-'.length)
+        const cached = backed.get(key)?.deref()
+        if (cached && cached.file === known.get(key)) cached.file = undefined
+        backed.delete(key)
         try { await dir.removeEntry(name) } catch (err) { if (!missing(err)) continue }
         garbage.delete(name)
-        known.delete(hash)
+        known.delete(key)
       }
       if (owner && !commands.length && !keep.size) {
         // Subsequent edits belong to the current tab. Do not hold the old
