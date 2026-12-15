@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { ImageState } from '../src/creative-image/api.ts'
 import { localRaster, rasterBatches, trimPixelCache, readBlock, type PixelDraft } from '../src/creative-image/state/localPixels.ts'
 import { pixelDraftStore } from '../src/creative-image/state/pixelDraft.ts'
 
@@ -21,7 +22,8 @@ function storageFixture(t: import('node:test').TestContext) {
   const files = new Map<string, File>()
   const writes: string[] = []
   let fail = ''
-  const dir = (prefix: string): unknown => ({
+  let generation = 0
+  const dir = (prefix: string, opened = generation): unknown => ({
     getDirectoryHandle: async (name: string) => dir(prefix + name + '/'),
     async *entries() {
       for (const path of files.keys()) if (path.startsWith(prefix)) yield [path.slice(prefix.length), { kind: 'file' }]
@@ -33,6 +35,7 @@ function storageFixture(t: import('node:test').TestContext) {
       }
     },
     getFileHandle: async (name: string) => {
+      if (opened !== generation) throw new DOMException('folder purged', 'NotFoundError')
       const path = prefix + name
       return {
         getFile: async () => {
@@ -59,7 +62,7 @@ function storageFixture(t: import('node:test').TestContext) {
     getDirectory: async () => dir(''), estimate: async () => ({ usage: 100, quota: 150 }),
   } })
   t.after(() => { Reflect.deleteProperty(navigator, 'storage') })
-  return { files, writes, fail: (name: string) => { fail = name } }
+  return { files, writes, purge: () => { generation++; files.clear() }, fail: (name: string) => { fail = name } }
 }
 
 test('atomic index, incremental disk bytes, quota warning, cold upload, corruption checks and GC', async (t) => {
@@ -208,4 +211,149 @@ test('sampled layer commands use a versioned recoverable journal without display
   assert.deepEqual(fs.writes, ['pending.json'])
   assert.equal(JSON.parse(await [...fs.files.values()][0]!.text()).version, 4)
   assert.deepEqual((await store.read('tab'))?.commands, [cmd])
+})
+
+test('low disk space pauses disposable tile writes, still allows thumbnails, and a clean purge retains drafts', async (t) => {
+  const { createNativeOpfsBackend } = await import('../src/creative-image/workers/opfs.ts')
+  const { LayerThumbnailCache } = await import('../src/creative-image/state/thumbnailCache.ts')
+  const fs = storageFixture(t)
+  const store = createNativeOpfsBackend()!
+  const tile = { accountID: 'a', tileID: 'tile' }
+  await store.putClean(tile, Uint8Array.of(1))
+  assert.equal(await store.getClean(tile), null)
+  const plan = {
+    root: 'published',
+    w: 1,
+    h: 1,
+    width: 1,
+    height: 1,
+    signature: 'p',
+    matrix: { a: 1, b: 0, tx: 0, c: 0, d: 1, ty: 0 },
+    background: null,
+  }
+  const bytes = Uint8ClampedArray.of(10, 20, 30, 255)
+  const cache = new LayerThumbnailCache('a', 'doc')
+  cache.save(plan, bytes)
+  await cache.flush()
+  assert.deepEqual((await new LayerThumbnailCache('a', 'doc').lookup(plan))?.pixels, bytes)
+  const dirty = { accountID: 'a', documentID: 'doc', tabSessionID: 'x', operationID: 'op', tileKey: 'tile' }
+  await store.putDirty(dirty, Uint8Array.of(42))
+  await store.clearAccountClean('a')
+  assert.equal(await new LayerThumbnailCache('a', 'doc').lookup(plan), undefined)
+  assert.deepEqual(await store.getDirty(dirty), Uint8Array.of(42))
+  assert.ok(fs.writes.includes('tile.lti1'))
+  navigator.storage.estimate = async () => ({ usage: 0, quota: 512 * 1024 ** 2 })
+  const recovered = createNativeOpfsBackend()!
+  await recovered.putClean(tile, Uint8Array.of(2))
+  assert.deepEqual(await recovered.getClean(tile), Uint8Array.of(2))
+})
+
+test('clean cache handles optimistic quota estimates without removing drafts or previews', async (t) => {
+  const { createNativeOpfsBackend } = await import('../src/creative-image/workers/opfs.ts')
+  const fs = storageFixture(t)
+  navigator.storage.estimate = async () => ({ usage: 0, quota: 1024 ** 3 })
+  const store = createNativeOpfsBackend()!
+  const key = { accountID: 'a', tileID: 'first' }
+  const dirty = { accountID: 'a', documentID: 'doc', tabSessionID: 'x', operationID: 'op', tileKey: 'draft' }
+  await store.putDirty(dirty, Uint8Array.of(17))
+  await store.putClean(key, new Uint8Array(65536))
+  assert.equal((await store.getClean(key))?.length, 65536)
+  fs.fail('second')
+  await store.putClean({ ...key, tileID: 'second' }, new Uint8Array(65536))
+  assert.equal(await store.getClean(key), null)
+  fs.fail('')
+  await store.putClean(key, Uint8Array.of(4))
+  assert.equal(await store.getClean(key), null)
+  assert.deepEqual(await store.getDirty(dirty), Uint8Array.of(17))
+})
+
+test('thumbnail directory recovers separately on reads and writes after another tab purges the clean cache', async (t) => {
+  const { LayerThumbnailCache } = await import('../src/creative-image/state/thumbnailCache.ts')
+  const fs = storageFixture(t)
+  const open = () => new LayerThumbnailCache('account', 'doc')
+  const plan = {
+    root: 'published', w: 1, h: 1, width: 1, height: 1, signature: 'image',
+    matrix: { a: 1, b: 0, tx: 0, c: 0, d: 1, ty: 0 }, background: null,
+  }
+  const reader = open(), writer = open(), other = open()
+  const bytes = Uint8ClampedArray.of(12, 21, 33, 255)
+  const first = { ...plan, root: 'first' }
+  writer.save(first, bytes)
+  await writer.flush()
+  assert.equal((await reader.lookup(first))?.source, 'disk')
+  fs.purge()
+  other.save(plan, bytes)
+  await other.flush()
+  assert.equal((await reader.lookup(plan))?.source, 'disk')
+  const latest = { ...plan, root: 'latest' }
+  writer.save(latest, bytes)
+  await writer.flush()
+  assert.deepEqual((await open().lookup(latest))?.pixels, bytes)
+  assert.equal(fs.writes.length, 3)
+})
+
+function thumbnailDocument(width: number): ImageState {
+  return {
+    schema_version: 1, canvas: { width, height: 512, color_space: 'srgb8', ppi: 72 },
+    layers: [{
+      id: 'photo', kind: 'pixel', name: '底片', parent_id: null, order: 0, visible: true,
+      color_tag: 'none', blend_mode: 'normal', opacity: 1, fill_opacity: 1,
+      locked_position: false, locked_all: false, offset_x: 0, offset_y: 0,
+      manifest_root_id: 'local-img', pixel_bounds: { x: 0, y: 0, width: 1024, height: 512 },
+    }],
+  }
+}
+
+test('thumbnail preparation reads evicted blocks without pinning them, even when publication races', async (t) => {
+  const { LayerThumbnailCache, thumbnailPlan } = await import('../src/creative-image/state/thumbnailCache.ts')
+  storageFixture(t)
+  const cache = new LayerThumbnailCache('a', 'doc')
+  const doc = thumbnailDocument(1024)
+  const region = doc.layers[0]!.pixel_bounds
+  const tiles = [10, 65].map((n, tx) => ({
+    tx, ty: 0, width: 512, height: 512, pixels: new Uint8Array(512 * 512 * 4).fill(n),
+  }))
+  const raster = await localRaster(region, tiles, 512, [])
+  const rasters = new Map([['local-img', raster]])
+  await pixelDraftStore('a', 'doc').write('tab', { commands, rasters })
+  cache.prepare(doc, rasters)
+  assert.equal(trimPixelCache([raster], 0).resident, 0)
+  cache.promote('local-img', 'published')
+  await cache.flush()
+  const plan = thumbnailPlan({ ...doc.layers[0]!, manifest_root_id: 'published' }, doc.canvas, false)
+  const hit = await new LayerThumbnailCache('a', 'doc').lookup(plan)
+  assert.equal(hit?.source, 'disk')
+  assert.equal(hit.pixels[0], 10)
+  assert.equal(hit.pixels.at(-4), 65)
+  assert.equal(raster.tiles[1]!.block.pixels, undefined)
+})
+
+test('sparse edit preparation never substitutes a local tile for a sampled remote slot', async () => {
+  const { LayerThumbnailCache, thumbnailPlan } = await import('../src/creative-image/state/thumbnailCache.ts')
+  const cache = new LayerThumbnailCache('', 'doc')
+  const doc = thumbnailDocument(512)
+  const region = doc.layers[0]!.pixel_bounds
+  const raster = await localRaster(region, [
+    { tx: 1, ty: 0, width: 512, height: 512, pixels: new Uint8Array(512 * 512 * 4).fill(183) },
+  ], 512, [])
+  raster.manifest.tiles.unshift({ tx: 0, ty: 0, tile_id: 'remote' })
+  const rasters = new Map([['local-img', raster]])
+  cache.prepare(doc, rasters)
+  assert.equal(await cache.lookup(thumbnailPlan(doc.layers[0]!, doc.canvas, false)), undefined)
+  doc.layers[0]!.offset_x = -512
+  cache.prepare(doc, rasters)
+  const hit = await cache.lookup(thumbnailPlan(doc.layers[0]!, doc.canvas, false))
+  assert.equal(hit?.pixels[0], 183)
+})
+
+test('coarse source writes have a bounded burst and replenish without admitting a backlog', async () => {
+  const { coarseWriteBudget } = await import('../src/creative-image/workers/opfs.ts')
+  const admit = coarseWriteBudget()
+  const mib = 1024 * 1024
+  assert.equal(admit(16 * mib, 0), true)
+  assert.equal(admit(1, 0), false)
+  assert.equal(admit(mib, 512), false)
+  assert.equal(admit(mib, 1024), true)
+  assert.equal(admit(17 * mib, 60000), false)
+  assert.equal(admit(16 * mib, 60000), true)
 })

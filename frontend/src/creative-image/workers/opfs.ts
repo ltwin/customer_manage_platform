@@ -54,12 +54,18 @@ export function dirtyOpfsPath(key: OpfsDirtyKey): readonly string[] {
   ]
 }
 
+function cleanName(key: OpfsCleanKey): string {
+  // Different extension prevents even an unusual tile ID aliasing source bytes.
+  const name = sanitizeSegment(key.tileID)
+  return key.mip ? `${name}.v1.m${key.mip}` : `${name}.lti1`
+}
+
 export function cleanOpfsPath(key: OpfsCleanKey): readonly string[] {
   return [
     'creative-image',
     'clean',
     sanitizeSegment(key.accountID),
-    `${sanitizeSegment(key.tileID)}.lti1`,
+    cleanName(key),
   ]
 }
 
@@ -122,9 +128,48 @@ export async function iterDirEntries(
   return entries
 }
 
+// Fit-to-window and thumbnail requests can scan gigabytes of original tiles.
+// Limit speculative writes per worker. Full-detail requests keep priority,
+// including when the browser's storage estimate overstates free space.
+export function coarseWriteBudget() {
+  const limit = 16 * 1024 * 1024
+  let available = limit
+  let updated = 0
+  return (bytes: number, now: number) => {
+    available = Math.min(limit, available + Math.max(0, now - updated) * 1024)
+    updated = now
+    if (bytes > available) return false
+    available -= bytes
+    return true
+  }
+}
+
 export function createNativeOpfsBackend(): OpfsBackend | null {
   const storage = (globalThis as { navigator?: { storage?: StorageManager } }).navigator?.storage
   if (!storage || typeof storage.getDirectory !== 'function') return null
+
+  // Rebuildable source tiles must not consume the space needed by drafts
+  // and layer previews. Recheck at most once per 8 MiB in each worker.
+  let cleanAllowance = 0
+  let pausedUntil = 0
+  let lastClean: { accountID: string; dir: FileSystemDirectoryHandle; name: string } | undefined
+  let checking: Promise<void> | undefined
+  const allowClean = async (bytes: number) => {
+    if (performance.now() < pausedUntil) return false
+    if (cleanAllowance < bytes) {
+      checking ??= (async () => {
+        const estimate = await storage.estimate?.().catch(() => undefined)
+        const available = estimate?.quota ? estimate.quota - (estimate.usage ?? 0) : Infinity
+        // Include the outstanding writes of up to eight workers.
+        cleanAllowance = Math.min(8 * 1024 ** 2, available - 160 * 1024 ** 2)
+        if (cleanAllowance < bytes) pausedUntil = performance.now() + 5000
+      })().finally(() => { checking = undefined })
+      await checking
+    }
+    if (cleanAllowance < bytes) return false
+    cleanAllowance -= bytes
+    return true
+  }
 
   const rootPromise = storage.getDirectory()
   const cleanDirCache = new Map<string, Promise<FileSystemDirectoryHandle | null>>()
@@ -287,18 +332,35 @@ export function createNativeOpfsBackend(): OpfsBackend | null {
     },
 
     async putClean(key, wire) {
-      const dir = await getCleanDir(key.accountID, true)
-      if (!dir) return
-      const file = (await dir.getFileHandle(`${sanitizeSegment(key.tileID)}.lti1`, { create: true })) as SyncCapableFileHandle
-      // Clean read-through cache does not require per-tile F_FULLFSYNC durability.
-      await writeFileBytes(file, wire, false)
+      if (!(await allowClean(wire.byteLength))) return
+      try {
+        const dir = await getCleanDir(key.accountID, true)
+        if (!dir) return
+        const name = cleanName(key)
+        const file = (await dir.getFileHandle(name, { create: true })) as SyncCapableFileHandle
+        // Clean read-through cache does not require per-tile F_FULLFSYNC durability.
+        await writeFileBytes(file, wire, false)
+        if (wire.byteLength >= 65536) lastClean = { accountID: key.accountID, dir, name }
+      } catch (err) {
+        if (!(err instanceof DOMException) || err.name !== 'QuotaExceededError') throw err
+        // Browsers can report a much larger estimate than the real quota.
+        // Roll back at most this worker's most recent expendable tile, then
+        // pause read-through caching so tiny preview writes can finish.
+        cleanAllowance = 0
+        pausedUntil = performance.now() + 60_000
+        const previous = lastClean
+        lastClean = undefined
+        if (previous?.accountID === key.accountID) {
+          await previous.dir.removeEntry(previous.name).catch(() => {})
+        }
+      }
     },
 
     async getClean(key) {
       const dir = await getCleanDir(key.accountID, false)
       if (!dir) return null
       try {
-        const file = (await dir.getFileHandle(`${sanitizeSegment(key.tileID)}.lti1`)) as SyncCapableFileHandle
+        const file = (await dir.getFileHandle(cleanName(key))) as SyncCapableFileHandle
         return await readFileBytes(file)
       } catch {
         return null

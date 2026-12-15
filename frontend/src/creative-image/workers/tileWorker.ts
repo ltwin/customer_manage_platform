@@ -1,9 +1,13 @@
+import { bucketCoverage } from './bucket.ts'
+import { applySelection } from '../state/selection.ts'
 /// <reference lib="webworker" />
-import { downsampleRgbaToMip } from './mip.ts'
+import { downsampleR8ToMip, downsampleRgbaToMip } from './mip.ts'
 import { decodeLti1, decodeLti1Sync, encodeLti1, encodeLti1Sync, type DecodedLti1Tile } from './lti1.ts'
-import { createMemoryOpfsBackend, createNativeOpfsBackend, type OpfsBackend } from './opfs.ts'
+import { coarseWriteBudget, createMemoryOpfsBackend, createNativeOpfsBackend, type OpfsBackend } from './opfs.ts'
 import { LTI1_HEADER_SIZE, type TileWorkerRequest, type TileWorkerResponse } from './protocol.ts'
 
+let activeRead: { id: number; controller: AbortController } | undefined
+const allowCoarseWrite = coarseWriteBudget()
 const opfs: OpfsBackend = createNativeOpfsBackend() ?? createMemoryOpfsBackend()
 
 function respond(msg: TileWorkerResponse, transfer: Transferable[] = []): void {
@@ -14,8 +18,20 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
   const req = event.data
   try {
     switch (req.op) {
+      case 'bucket': {
+        const result = bucketCoverage(req.input)
+        respond({ id: req.id, ok: true, op: 'bucket', result }, Array.from(result.values(), (tile) => tile.buffer))
+        return
+      }
+      case 'select': {
+        const result = applySelection(req.old, req.size, req.command)
+        const transfers: Transferable[] = []
+        for (const tile of result.tiles.values()) if (typeof tile !== 'number') transfers.push(tile.buffer)
+        respond({ id: req.id, ok: true, op: 'select', result }, transfers)
+        return
+      }
       case 'compressTile': {
-        const wire = encodeLti1Sync(req.pixels, req.width, req.height, 'rgba8')
+        const wire = encodeLti1Sync(req.pixels, req.width, req.height, req.format ?? 'rgba8')
         respond({ id: req.id, ok: true, op: 'compressTile', wire }, [wire.buffer])
         return
       }
@@ -65,7 +81,23 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         return
       }
 
+      case 'cacheViewportMip': {
+        if (req.key.mip >= 2) {
+          const wire = encodeLti1Sync(req.pixels, req.width, req.height, req.format)
+          await opfs.putClean(req.key, wire)
+        }
+        respond({ id: req.id, ok: true, op: req.op })
+        return
+      }
+      case 'cancelFetch': {
+        if (activeRead?.id === req.id) activeRead.controller.abort()
+        return // The original task replies once, after cleanup.
+      }
       case 'fetchAndDecodeTile': {
+        const controller = new AbortController()
+        activeRead = { id: req.id, controller }
+        const mip = req.downsampleMip ?? 0
+        const reduced = mip >= 2 && req.cleanCache ? { ...req.cleanCache, mip } : undefined
         let fromCleanCache = false
         let wire: Uint8Array | null = null
         let decoded: Omit<DecodedLti1Tile, 'sha256'> | null = null
@@ -85,9 +117,27 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
             }
           }
         }
+        // Fit-to-window scans can exceed the full-resolution cache budget.
+        // Never lend a reduced tile to picking, editing or exact export.
+        if (!decoded && reduced) {
+          const cached = await opfs.getClean(reduced).catch(() => null)
+          if (cached) {
+            const dimension = (n?: number) => n === undefined ? undefined : Math.ceil(n / (1 << mip))
+            try {
+              const tile = decodeLti1Sync(cached, {
+                width: dimension(req.expectedWidth), height: dimension(req.expectedHeight), format: req.expectedFormat,
+              })
+              respond({ id: req.id, ok: true, op: req.op, ...tile, sha256: '', fromCleanCache: true }, [tile.pixels.buffer])
+              return
+            } catch {
+              // A partial or outdated entry is a cache miss.
+            }
+          }
+        }
+        controller.signal.throwIfAborted()
         if (!decoded) {
           if (!req.url) throw new Error('部分原图分块尚未缓存，请联网后重试')
-          const res = await fetch(req.url, { credentials: 'omit' })
+          const res = await fetch(req.url, { credentials: 'omit', signal: controller.signal })
           if (!res.ok) {
             throw new Error(`Tile fetch failed (${res.status})`)
           }
@@ -101,11 +151,22 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
         let outPixels = decoded.pixels
         let outWidth = decoded.width
         let outHeight = decoded.height
-        if (req.downsampleMip && req.downsampleMip > 0 && decoded.format === 'rgba8') {
-          const ds = downsampleRgbaToMip(outPixels, outWidth, outHeight, req.downsampleMip)
+        if (mip > 0) {
+          const downsample = decoded.format === 'r8' ? downsampleR8ToMip : downsampleRgbaToMip
+          const ds = downsample(outPixels, outWidth, outHeight, mip)
           outPixels = ds.pixels
           outWidth = ds.width
           outHeight = ds.height
+        }
+        if (!fromCleanCache && req.cleanCache && wire) {
+          if (!mip || allowCoarseWrite(wire.byteLength, performance.now())) {
+            void opfs.putClean(req.cleanCache, wire).catch(() => {})
+          } else if (reduced) {
+            // Encode before transferring outPixels. This is at most 1/16th
+            // of the source and remains subject to the same disk reserve.
+            const compact = encodeLti1Sync(outPixels, outWidth, outHeight, decoded.format)
+            void opfs.putClean(reduced, compact).catch(() => {})
+          }
         }
         respond(
           {
@@ -121,10 +182,6 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
           },
           [outPixels.buffer],
         )
-        // Populate clean OPFS cache asynchronously after delivering decoded pixels to GPU.
-        if (!fromCleanCache && req.cleanCache && wire) {
-          void opfs.putClean(req.cleanCache, wire).catch(() => {})
-        }
         return
       }
 
@@ -176,5 +233,7 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
       ok: false,
       error: err instanceof Error ? err.message : String(err),
     })
+  } finally {
+    if (req.op === 'fetchAndDecodeTile' && activeRead?.id === req.id) activeRead = undefined
   }
 }

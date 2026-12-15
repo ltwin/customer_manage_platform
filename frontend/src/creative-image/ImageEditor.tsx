@@ -1,6 +1,8 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +21,11 @@ import {
   History,
   ImagePlus,
   Layers,
+  Lasso,
+  PaintBucket,
+  Blend,
+  SquareDashed,
+  CircleDashed,
   Move,
   Plus,
   Redo2,
@@ -83,6 +90,7 @@ import {
 import {
   intersectRect,
   unionRect,
+  relativeTransform,
   type AffineTransform,
   type IntRect,
 } from './engine/geometry.ts'
@@ -95,7 +103,6 @@ import {
 import { WebGL2ReadOnlyPreview } from './engine/webgl2Preview.ts'
 import { bindTransformViewport, openImageDocument } from './session.ts'
 import {
-  nextOrderInParent,
   type ImageOperation,
   type LayerPatch,
 } from './state/apply.ts'
@@ -107,6 +114,7 @@ import { importSourceFor, withImageTiles, type DecodedTileBatch, type DecodedTil
 import {
   isEditableEventTarget,
   resolveImageShortcut,
+  shortcutLabel,
   type ImageToolID,
 } from './state/keymap.ts'
 import {
@@ -115,6 +123,7 @@ import {
   resolveTabSessionID,
   type ImageSession,
   type ImageSessionSnapshot,
+  warmImageSnapshot,
 } from './state/session.ts'
 import {
   ExportDialog,
@@ -123,6 +132,17 @@ import {
 } from './ui/ExportDialog.tsx'
 import { EditFrame } from './ui/EditFrame.tsx'
 import { TransformOptions } from './ui/GeometryOptions.tsx'
+import { SelectionOptions, ToolGroup } from './ui/SelectionOptions.tsx'
+import {
+  canClip, groupLayers, insertLayer, neighbor, planDrop, siblings, stepDrop, ungroupLayers,
+  type LayerDirection, type LayerDrop,
+} from './state/layerStack.ts'
+import { isMarquee, useSelection } from './ui/useSelection.ts'
+import { useFill } from './ui/useFill.ts'
+import { ColorSwatches, FillDialog, FillOptions } from './ui/FillOptions.tsx'
+import { maskTiles } from './state/selection.ts'
+import type { ImageMaskProperties } from './api.ts'
+import { SelectionOverlay } from './ui/SelectionOverlay.tsx'
 import { CropOptions, CropProperties } from './ui/CropOptions.tsx'
 import { cropAspect, defaultCropPreview, freeCrop, nextGuide } from './state/crop.ts'
 import {
@@ -169,7 +189,13 @@ export type ImageEditorProps = {
   onClose: () => void
 }
 
-const I1_TOOLS: readonly {
+const marquees=[{id:'rect',label:'矩形选框',icon:SquareDashed},{id:'ellipse',label:'椭圆选框',icon:CircleDashed}] as const
+
+const paintTools = [
+  {id:'bucket',label:'油漆桶',icon:PaintBucket},
+  {id:'gradient',label:'渐变',icon:Blend},
+] as const
+const IMAGE_TOOLS: readonly {
   id: ImageToolID
   label: string
   shortcut: string
@@ -179,10 +205,13 @@ const I1_TOOLS: readonly {
   {
     id: 'transform',
     label: '自由变换',
-    shortcut: '⌘T / Shift+T',
+    shortcut: 'Ctrl+T / Shift+T',
     icon: SquareDashedMousePointer,
   },
+  { id: 'rect', label: '矩形选框', shortcut: 'M', icon: SquareDashed },
+  { id: 'lasso', label: '套索', shortcut: 'L', icon: Lasso },
   { id: 'crop', label: '裁切 / 画布尺寸', shortcut: 'C', icon: Crop },
+  { id: 'bucket',label:'油漆桶',shortcut:'G',icon:PaintBucket },
   { id: 'hand', label: '抓手（空格临时平移）', shortcut: 'H / Space', icon: Hand },
   { id: 'zoom', label: '缩放视图', shortcut: 'Z', icon: Search },
 ]
@@ -212,6 +241,14 @@ function transformWorld(layer: ImageLayer): IntRect {
   return { ...b, x: layer.offset_x + b.x, y: layer.offset_y + b.y }
 }
 
+function maskDelta(layer: ImageLayer, draft: AffineTransform): AffineTransform {
+  const start = layerTransform(layer)
+  const src = transformWorld(layer)
+  const prev = planTransform(src, start).transform
+  const next = planTransform(src, draft).transform
+  return relativeTransform(prev, next)
+}
+
 function toCompositorScene(
   state: ImageState,
   manifests: ReadonlyMap<string, ImageManifest>,
@@ -236,7 +273,7 @@ function toCompositorScene(
         ty: recipe.transform.ty + l.pixel_bounds.y - recipe.output.y + recipe.offset_y },
     }
     return {
-      recipe, deferred,
+      recipe, deferred, clipped: l.clipped,
       id: l.id,
       kind: l.kind,
       parent_id: l.parent_id,
@@ -525,7 +562,7 @@ export type ImageEditorDebugHandle = {
   simulateDeviceLoss(): void
   reconnectGpu(): Promise<void>
   runExport(options: Omit<ExportPipelineOptions, 'scene'>): Promise<ExportPipelineResult>
-  benchmarkPanZoom(steps?: number): Promise<{
+  benchmarkPanZoom(steps?: number, includeDistantSwap?: boolean): Promise<{
     frames: number
     rafP95Ms: number
     rafAvgFps: number
@@ -638,11 +675,18 @@ export default function ImageEditor({
     nextTier: string
   } | null>(null)
 
-  const [sessionSnap, setSessionSnap] = useState<ImageSessionSnapshot | null>(null)
+  const [sessionSnap, setSessionSnap] = useState<ImageSessionSnapshot | null>(() =>
+    warmImageSnapshot(account, documentID),
+  )
   const [tool, setTool] = useState<ImageToolID>('move')
   const [spacePressed, setSpacePressed] = useState(false)
-  const [selectedID, setSelectedID] = useState<string | null>(null)
-  const [selectedIDs, setSelectedIDs] = useState<string[]>([])
+  const [maskTarget,setMaskTarget]=useState<string|null>(null)
+  const [maskPreview,setMaskPreview]=useState<{layer:ImageLayer;patch:ImageMaskProperties}|null>(null)
+  const [selectedID, setSelectedID] = useState<string | null>(() => {
+    const layers = sessionSnap?.projected?.layers
+    return layers?.length ? layers.reduce((a, b) => b.order > a.order ? b : a).id : null
+  })
+  const [selectedIDs, setSelectedIDs] = useState<string[]>(() => selectedID ? [selectedID] : [])
   const [manualCamera, setCamera] = useState<ViewportCamera | null>(null)
   const beforeCropCamera = useRef<ViewportCamera | null>(null)
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 })
@@ -688,6 +732,15 @@ export default function ImageEditor({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [conflictOpen, setConflictOpen] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [busyNotice, setBusyNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!busyAction) return
+    const timer = window.setTimeout(() => setBusyNotice(busyAction), 400)
+    return () => {
+      window.clearTimeout(timer)
+      setBusyNotice(null)
+    }
+  }, [busyAction])
   const [actionError, setActionError] = useState<string | null>(null)
 
   const [exportBusy, setExportBusy] = useState(false)
@@ -715,7 +768,7 @@ export default function ImageEditor({
   const sessionRef = useRef<ImageSession | null>(null)
   const replayingOpfsIDsRef = useRef<Set<string>>(new Set())
   const firstImportStartedRef = useRef<string | null>(null)
-  const lastPreviewRevRef = useRef<string | null>(null)
+  const idlePreview = useRef<AbortController | null>(null)
   const lastPreviewErrorRef = useRef<string | null>(null)
   const [gesture, setGesture] = useState<{ kind: string; cursor?: string } & Point | null>(null)
   const dragRef = useRef<{
@@ -769,10 +822,9 @@ export default function ImageEditor({
     const el = viewportRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const update = () => {
-      setViewportSize({
-        width: Math.max(1, el.clientWidth),
-        height: Math.max(1, el.clientHeight),
-      })
+      const width = Math.max(1, el.clientWidth)
+      const height = Math.max(1, el.clientHeight)
+      setViewportSize(prev => prev.width === width && prev.height === height ? prev : { width, height })
     }
     update()
     const obs = new ResizeObserver(update)
@@ -838,6 +890,54 @@ export default function ImageEditor({
     Boolean(deviceLostInfo) ||
     sessionSnap?.status.kind === 'loading' || sessionSnap?.status.kind === 'unavailable'
 
+  const sel = useSelection(documentID, activeCanvas, tool, poolRef, sessionRef, setActionError)
+  const { cancel: cancelSelection, reset: resetSelection, pair: pairSelection, value: selection } = sel
+  useEffect(() => {
+    if (isReadOnly) cancelSelection()
+  }, [isReadOnly, cancelSelection])
+
+  const activeLayer = useMemo(
+    () => activeLayers.find((l) => l.id === selectedID) ?? null,
+    [activeLayers, selectedID],
+  )
+
+  const editingMask = !!activeLayer?.mask && maskTarget === activeLayer.id
+
+  const canvasRevision = sessionSnap?.base?.unit_revs.canvas
+  const previousCanvas = useRef(canvasRevision)
+  useEffect(() => {
+    const prev = previousCanvas.current
+    previousCanvas.current = canvasRevision
+    if (
+      prev &&
+      canvasRevision &&
+      prev !== canvasRevision &&
+      !sessionRef.current?.ownRevisions.has(Number(canvasRevision))
+    ) {
+      if (selection || sel.pending || sel.active.current) {
+        sessionRef.current?.setNotice('画布已在别处更改，当前选区已清除')
+      }
+      resetSelection()
+      setTransformDraft(null)
+      setCropDraft(null)
+      if (tool === 'transform' || tool === 'crop') setTool('move')
+    }
+  }, [canvasRevision, resetSelection, selection, sel.pending, sel.active, tool])
+  const paint = useFill({
+    tool,
+    state: activeState,
+    layer: activeLayer,
+    mask: editingMask,
+    selection,
+    sessionRef,
+    poolRef,
+    compositorRef,
+    blocked: isReadOnly || interactionLocked || pendingSize || sel.pending,
+    setBusy: setBusyAction,
+    error: setActionError,
+  })
+  const isPainting = tool === 'bucket' || tool === 'gradient'
+  const paintPreview = paint.preview
   // The GPU read may finish after pointer-up. A different document, selected
   // tool, edit or newer pointer gesture supersedes that outstanding request.
   useEffect(() => cancelPick, [cancelPick, documentID, tool, autoSelect, activeLayers, isReadOnly, interactionLocked])
@@ -846,7 +946,7 @@ export default function ImageEditor({
   useEffect(() => {
     if (activeLayers.length === 0) {
       setSelectedID(null)
-      setSelectedIDs([])
+      setSelectedIDs(prev => prev.length ? [] : prev)
       return
     }
     if (!selectedID || !activeLayers.some((l) => l.id === selectedID)) {
@@ -856,7 +956,8 @@ export default function ImageEditor({
     } else {
       setSelectedIDs((prev) => {
         const filtered = prev.filter((id) => activeLayers.some((l) => l.id === id))
-        return filtered.length > 0 ? filtered : [selectedID]
+        if (filtered.length === 0) return [selectedID]
+        return filtered.length === prev.length ? prev : filtered
       })
     }
   }, [activeLayers, selectedID])
@@ -878,8 +979,8 @@ export default function ImageEditor({
     if (url) return () => URL.revokeObjectURL(url)
   }, [placement])
 
-  // Initialize GPU device, shared Session-owned Worker pool, Compositor (or WebGL2 preview), and Document session.
-  useEffect(() => {
+  // Bind a warm session before the first paint. A cold GPU probe remains async.
+  useLayoutEffect(() => {
     let cancelled = false
     let unbindViewport: (() => void) | undefined
     const { session, pool } = openImageDocument(documentID)
@@ -912,8 +1013,8 @@ export default function ImageEditor({
       }
     })
 
-    const resolveTickets = async (tileIDs: readonly string[]): Promise<Map<string, string>> => {
-      const tickets = await issueImageTileTickets(tileIDs)
+    const resolveTickets = async (tileIDs: readonly string[], signal?: AbortSignal): Promise<Map<string, string>> => {
+      const tickets = await issueImageTileTickets(tileIDs, signal)
       const map = new Map<string, string>()
       for (const t of tickets) {
         map.set(t.tile_id, t.url)
@@ -976,8 +1077,19 @@ export default function ImageEditor({
                 null,
               ),
             )
-            compositor.setCamera(camera)
-            compositor.scheduleRender()
+            // The initial React camera still describes the 1 × 1 loading
+            // placeholder. Avoid starting a full-resolution stream for it.
+            const canvas = canvasRef.current
+            compositor.setCamera({
+              zoom: fitZoom(existingSnap.projected.canvas, {
+                width: canvas.clientWidth,
+                height: canvas.clientHeight,
+              }),
+              panX: 0,
+              panY: 0,
+            })
+            session.seedLocalPixels((id, tile) => compositor.adoptImportedTile(id, tile))
+            compositor.presentInitialScene()
           }
           setTelemetry(compositor.getTelemetry())
         }
@@ -1014,12 +1126,14 @@ export default function ImageEditor({
   }, [documentID, account])
 
   // Load cold-open coarse preview bitmap if document summary already has one.
-  const summaryPreviewRevID = (
+  const summaryImage = (
     documentNode?.document_summary as
-      | { image?: { preview_content_revision_id?: string } }
+      | { image?: { preview_content_revision_id?: string; preview_revision?: string } }
       | null
       | undefined
-  )?.image?.preview_content_revision_id
+  )?.image
+  const summaryPreviewRevID = summaryImage?.preview_content_revision_id
+  const savedPreviewRevision = summaryPreviewRevID ? summaryImage?.preview_revision : undefined
 
   useEffect(() => {
     if (!summaryPreviewRevID) return
@@ -1158,12 +1272,16 @@ export default function ImageEditor({
     const compositor = compositorRef.current
     if (compositor && activeState) {
       const scene = toCompositorScene(
-        activeState,
-        activeManifests,
+        paintPreview?.state ?? activeState,
+        paintPreview?.manifests ?? activeManifests,
         sessionSnap?.revisionEpoch ?? 1,
         movePreview,
       )
       scene.cropExtent = cropExtent
+      if(maskPreview && activeState.layers.includes(maskPreview.layer)){
+        const layer=scene.layers.find(l=>l.id===maskPreview.layer.id)
+        if(layer?.mask)layer.mask={...layer.mask,...maskPreview.patch}
+      }
       const selected = activeState.layers.find((l) => l.id === selectedID)
       for (const layer of scene.layers) {
         const root = layer.manifest_root_id
@@ -1184,7 +1302,7 @@ export default function ImageEditor({
             layer.manifest_root_id = source.manifest_root_id
             layer.pixel_bounds = source.pixel_bounds
           }
-          preview = { layerID: selected.id, transform: planTransform(transformWorld(selected), transformDraft).transform }
+          preview = { layerID: selected.id, maskTransform: maskDelta(selected,transformDraft), transform: planTransform(transformWorld(selected), transformDraft).transform }
         }
       }
       compositor.setScene(scene)
@@ -1193,7 +1311,7 @@ export default function ImageEditor({
       compositor.scheduleRender()
     }
   }, [activeState, activeManifests, gpuMode, sessionSnap?.revisionEpoch, movePreview,
-    selectedID, placement, tool, transformDraft, cropExtent])
+    selectedID, placement, tool, transformDraft, cropExtent,maskPreview,paintPreview])
 
   useEffect(() => {
     const compositor = compositorRef.current
@@ -1367,17 +1485,23 @@ export default function ImageEditor({
     ) {
       return
     }
-    if (lastPreviewRevRef.current === base.revision) return
+    // The canvas summary survives a reload. The live receipt also covers a
+    // quick remount before the parent has refreshed that summary.
     const targetRev = base.revision
+    if (savedPreviewRevision === targetRev || sessionSnap.lastPreviewRevision === targetRev) return
     let cancelled = false
     let timer = 0
     const runIdlePreview = async () => {
       if (cancelled) return
-      // Never stall an active interactive pan/zoom gesture with background 1600px GPU readback + PNG encode.
-      if (compositor.isCameraRecentlyActive(600)) {
+      // The full-document preview reads original tiles. Let the viewport and
+      // layer thumbnails reuse the zoomed-out tiles before starting that work.
+      if (dragRef.current || pendingPick.current || sel.active.current || paint.drag.current ||
+          compositor.isCameraRecentlyActive(600) || compositor.loadingVisibleTiles()) {
         timer = window.setTimeout(() => void runIdlePreview(), 1000)
         return
       }
+      const job = new AbortController()
+      idlePreview.current = job
       try {
         const scene = toCompositorScene(
           base.image,
@@ -1385,7 +1509,9 @@ export default function ImageEditor({
           session.snapshot().revisionEpoch,
           null,
         )
-        const rendered = await compositor.renderPreviewRGBA(scene, 1600)
+        const rendered = await compositor.renderPreviewRGBA(scene, 1600, job.signal)
+        job.signal.throwIfAborted()
+        idlePreview.current = null
         if (cancelled) return
         const enc = new StreamingPngEncoder(rendered.width, rendered.height, 48 * 1024 * 1024, 1)
         enc.pushStrip(rendered.rgba, rendered.height)
@@ -1408,23 +1534,34 @@ export default function ImageEditor({
         if (cancelled) return
         const result = await session.publishMonotonicPreview(uploaded.id, targetRev)
         if (result) {
-          lastPreviewRevRef.current = result.current_rendered_revision
           lastPreviewErrorRef.current = null
           onPreviewPublished?.()
         }
       } catch (err) {
         if (cancelled) return
+        if (job.signal.aborted) {
+          // A click may not change the revision. Retry once the gesture is idle.
+          timer = window.setTimeout(() => void runIdlePreview(), 1800)
+          return
+        }
         const msg = err instanceof Error ? err.message : '空闲预览生成或上传失败'
         lastPreviewErrorRef.current = msg
         session.setNotice(`预览图更新失败：${msg}`)
+      } finally {
+        if (idlePreview.current === job) idlePreview.current = null
       }
     }
     timer = window.setTimeout(() => void runIdlePreview(), 1800)
     return () => {
       cancelled = true
+      idlePreview.current?.abort()
       window.clearTimeout(timer)
     }
   }, [
+    savedPreviewRevision,
+    sessionSnap?.lastPreviewRevision,
+    sel.active,
+    paint.drag,
     sessionSnap?.base,
     sessionSnap?.status.kind,
     previewRevision,
@@ -1437,13 +1574,98 @@ export default function ImageEditor({
   ])
 
   // Layer & canvas command helpers.
-  const activeLayer = useMemo(
-    () => activeLayers.find((l) => l.id === selectedID) ?? null,
-    [activeLayers, selectedID],
-  )
+  useEffect(() => {
+    if (!editingMask) setMaskTarget(null)
+    setMaskPreview(null)
+  }, [editingMask, selectedID, activeLayer?.mask, documentID])
+  const getThumbnailCache = useCallback(() => {
+    const session = sessionRef.current
+    return session?.accountID === account && session.documentID === documentID ? session.thumbnails : undefined
+  }, [account, documentID])
+  const readThumbnail = useCallback(async (id: string, signal: AbortSignal, wanted?: ReadonlySet<string>) => {
+    const comp = compositorRef.current
+    if (!comp) throw new Error('合成器尚未准备好')
+    return comp.readThumbnail(id, signal, wanted)
+  }, [])
+
+  const editMask = async (remove: boolean, invert = false) => {
+    const session = sessionRef.current
+    if (!session || !activeLayer || activeLayer.locked_all || isReadOnly || interactionLocked || sel.pending)
+      return
+    if (remove !== Boolean(activeLayer.mask) || (!remove && selection?.max === 0)) return
+    const id = activeLayer.id
+    const guard = session.guardRender([id], 'mask')
+    const ops: ImageOperation[] = []
+    setBusyAction(remove ? '正在移除图层蒙版…' : '正在创建图层蒙版…')
+    setActionError(null)
+    try {
+      const pixels = selection && !remove ? maskTiles(selection, invert) : []
+      const root =
+        selection && pixels.length
+          ? await session.stageMask(
+              {
+                x: -activeLayer.offset_x,
+                y: -activeLayer.offset_y,
+                width: selection.width,
+                height: selection.height,
+              },
+              pixels,
+            )
+          : undefined
+      const black = selection ? !invert : invert
+      ops.push({
+        op: 'set_layer_mask',
+        id,
+        mask: remove
+          ? null
+          : {
+              enabled: true,
+              density: 1,
+              feather: 0,
+              default_fill: black ? 'black' : 'white',
+              ...(root ? { manifest_root_id: root } : {}),
+            },
+      })
+      const now = session.snapshot().projected
+      const layer = now?.layers.find((item) => item.id === id)
+      if (
+        !layer ||
+        layer.offset_x !== activeLayer.offset_x ||
+        layer.offset_y !== activeLayer.offset_y ||
+        layer.locked_all ||
+        !!layer.mask !== remove ||
+        session !== sessionRef.current
+      )
+        throw new Error('图层已更新，请重新操作')
+      guard()
+      await session.commitOps({ ops, label: remove ? '移除图层蒙版' : '添加图层蒙版', localEdit: true })
+      setMaskTarget(remove ? null : id)
+      if (!remove && selection) pairSelection(selection, null)
+    } catch (error) {
+      session.discardStaged(ops)
+      setActionError(error instanceof Error ? error.message : '蒙版操作失败')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+  const adjustMask = (layer: ImageLayer, patch: ImageMaskProperties, preview: boolean) => {
+    if (!layer.mask || layer.locked_all || isReadOnly) return
+    setMaskPreview(preview && Object.keys(patch).length ? { layer, patch } : null)
+    if (
+      preview ||
+      Object.entries(patch).every(([key, v]) => layer.mask?.[key as keyof ImageMaskProperties] === v)
+    )
+      return
+    void sessionRef.current
+      ?.commitOps({
+        label: '调整图层蒙版',
+        ops: [{ op: 'update_layers', layers: [{ id: layer.id, mask_properties: patch }] }],
+      })
+      .catch((e: unknown) => setActionError(e instanceof Error ? e.message : '调整蒙版失败'))
+  }
 
   const transformUnavailable = !activeLayer?.manifest_root_id || activeLayer.kind !== 'pixel' ||
-    activeLayer.locked_all || activeLayer.locked_position
+    activeLayer.locked_all || activeLayer.locked_pixels || activeLayer.locked_position
   const transformSize = placement ?? activeLayer?.transform_source?.pixel_bounds ?? activeLayer?.pixel_bounds
 
   const changeTransform = (next: AffineTransform) => {
@@ -1472,6 +1694,9 @@ export default function ImageEditor({
       const session = sessionRef.current
       if (!session || isReadOnly) return
       const clean: LayerPatch = { id }
+      if(patch.locked_pixels!==undefined) clean.locked_pixels=patch.locked_pixels
+      if(patch.locked_transparency!==undefined) clean.locked_transparency=patch.locked_transparency
+      if(patch.clipped!==undefined) clean.clipped=patch.clipped
       if (patch.name !== undefined) clean.name = patch.name
       if (patch.visible !== undefined) clean.visible = patch.visible
       if (patch.color_tag !== undefined) clean.color_tag = patch.color_tag
@@ -1483,7 +1708,7 @@ export default function ImageEditor({
       if (patch.offset_x !== undefined) clean.offset_x = patch.offset_x
       if (patch.offset_y !== undefined) clean.offset_y = patch.offset_y
       void session.commitOps({
-        label: '调整图层属性',
+        label: patch.clipped === undefined ? '调整图层属性' : patch.clipped ? '创建剪贴蒙版' : '释放剪贴蒙版',
         ops: [{ op: 'update_layers', layers: [clean] }],
       }).catch((err: unknown) => setActionError(err instanceof Error ? err.message : '操作失败'))
     },
@@ -1499,106 +1724,123 @@ export default function ImageEditor({
     handleUpdateLayer(current.id, { offset_x: current.offset_x + delta.x, offset_y: current.offset_y + delta.y })
   }
 
-  const handleQuickAddLayer = useCallback(() => {
+  const selectLayer = (id: string, multi = false, mask = false) => {
+    if (transformDraft || cropDraft || paint.line) return
+    cancelPick()
+    const ids = !multi
+      ? [id]
+      : selectedIDs.includes(id)
+        ? selectedIDs.length > 1
+          ? selectedIDs.filter((x) => x !== id)
+          : [id]
+        : [...selectedIDs, id]
+    setMaskTarget(mask ? id : null)
+    setSelectedID(ids.includes(id) ? id : ids.at(-1)!)
+    setSelectedIDs(ids)
+  }
+
+  const toggleClip = (layer: ImageLayer) => {
+    if (isReadOnly || interactionLocked || layer.locked_all || transformDraft || cropDraft || paint.line)
+      return
+    if (!canClip(activeLayers, layer)) {
+      setActionError('下方没有可用的同组基底')
+      return
+    }
+    setActionError(null)
+    handleUpdateLayer(layer.id, { clipped: !layer.clipped })
+  }
+
+  const editStack = (label: string, plan: () => ImageOperation | null, focus?: string) => {
     const session = sessionRef.current
-    if (!session || !activeState || isReadOnly) return
+    if (!session || isReadOnly || interactionLocked || transformDraft || cropDraft || paint.line) return
+    const fail = (e: unknown) => setActionError(e instanceof Error ? e.message : label + '失败')
+    try {
+      const op = plan()
+      if (!op) return
+      setActionError(null)
+      void session.commitOps({ label, ops: [op] }).catch(fail)
+      if (focus) selectLayer(focus)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  const handleCreateLayerFromDialog = async (values?: NewLayerSubmit) => {
+    const session = sessionRef.current
+    if (
+      !session ||
+      !activeState ||
+      isReadOnly ||
+      interactionLocked ||
+      paint.line ||
+      transformDraft ||
+      cropDraft
+    )
+      return
+    setNewLayerOpen(false)
+    setActionError(null)
     const id = generateLayerID()
+    const neutral = values?.fillNeutral && neutralFillForBlendMode(values.blendMode)
     const layer: ImageLayer = {
       id,
       kind: 'pixel',
-      name: `图层 ${activeState.layers.length + 1}`,
+      name: values?.name || `图层 ${activeLayers.length + 1}`,
       parent_id: null,
-      order: nextOrderInParent(activeState.layers, null),
+      order: 0,
       visible: true,
-      blend_mode: 'normal',
-      opacity: 1,
+      blend_mode: values?.blendMode ?? 'normal',
+      opacity: values?.opacity ?? 1,
       fill_opacity: 1,
-      color_tag: 'none',
+      color_tag: values?.colorTag ?? 'none',
       locked_position: false,
       locked_all: false,
       offset_x: 0,
       offset_y: 0,
       pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
+      ...(values?.clipped ? { clipped: true } : {}),
     }
-    setSelectedID(id)
-    setSelectedIDs([id])
-    void session
-      .commitOps({ label: '新建空白图层', ops: [{ op: 'add_layers', layers: [layer] }] })
-      .catch((err: unknown) => setActionError(err instanceof Error ? err.message : '新建图层失败'))
-  }, [activeState, isReadOnly])
-
-  const handleCreateLayerFromDialog = useCallback(
-    async (values: NewLayerSubmit) => {
-      const session = sessionRef.current
-      const pool = poolRef.current
-      if (!session || !pool || !activeState || isReadOnly) return
-      setNewLayerOpen(false)
-      setActionError(null)
-      const id = generateLayerID()
-      let manifestID: string | undefined
-      let bounds = { x: 0, y: 0, width: 0, height: 0 }
-      try {
-        if (values.fillNeutral) {
-          const neutral = neutralFillForBlendMode(values.blendMode)
-          if (neutral) {
-            setBusyAction(`正在填充${neutral.label}…`)
-            const tiles = solidFillTiles(
-              activeState.canvas.width,
-              activeState.canvas.height,
-              neutral.rgba,
-            )
-            bounds = {
-              x: 0,
-              y: 0,
-              width: activeState.canvas.width,
-              height: activeState.canvas.height,
-            }
-            manifestID = await session.stagePixels(bounds, tiles)
-          }
-        }
-        const layer: ImageLayer = {
-          id,
-          kind: 'pixel',
-          name: values.name,
-          parent_id: null,
-          order: nextOrderInParent(activeState.layers, null),
-          visible: true,
-          blend_mode: values.blendMode,
-          opacity: values.opacity,
-          fill_opacity: 1,
-          color_tag: values.colorTag,
-          locked_position: false,
-          locked_all: false,
-          offset_x: 0,
-          offset_y: 0,
-          pixel_bounds: bounds,
-          manifest_root_id: manifestID,
-        }
-        setSelectedID(id)
-        setSelectedIDs([id])
-        await session.commitOps({
-          label: values.fillNeutral ? `新建中性色图层（${values.name}）` : `新建图层（${values.name}）`,
-          ops: [{ op: 'add_layers', layers: [layer] }],
-        })
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : '创建图层失败')
-      } finally {
-        setBusyAction(null)
+    let op: ImageOperation | undefined
+    try {
+      op = insertLayer(activeLayers, activeLayer, layer)
+      if (neutral && op.op === 'add_layers') {
+        const guard = session.guardRender(activeLayer ? [activeLayer.id] : [])
+        setBusyAction(`正在填充${neutral.label}…`)
+        const { width, height } = activeState.canvas
+        const bounds = { x: 0, y: 0, width, height }
+        op.layers[0]!.pixel_bounds = bounds
+        op.layers[0]!.manifest_root_id = await session.stagePixels(
+          bounds,
+          solidFillTiles(width, height, neutral.rgba),
+        )
+        guard()
       }
-    },
-    [activeState, isReadOnly],
-  )
+      const result = session.commitOps({
+        label: neutral
+          ? `新建中性色图层（${layer.name}）`
+          : values
+            ? `新建图层（${layer.name}）`
+            : '新建空白图层',
+        ops: [op],
+      })
+      selectLayer(id)
+      await result
+    } catch (err) {
+      if (op) session.discardStaged([op])
+      setActionError(err instanceof Error ? err.message : '创建图层失败')
+    } finally {
+      if (neutral) setBusyAction(null)
+    }
+  }
+  const handleQuickAddLayer = () => void handleCreateLayerFromDialog()
 
-  const handleAddGroup = useCallback(() => {
-    const session = sessionRef.current
-    if (!session || !activeState || isReadOnly) return
+  const handleAddGroup = (wrap = false) => {
     const id = generateLayerID()
     const group: ImageLayer = {
       id,
       kind: 'group',
-      name: `图层组 ${activeState.layers.filter((l) => l.kind === 'group').length + 1}`,
+      name: `图层组 ${activeLayers.filter((l) => l.kind === 'group').length + 1}`,
       parent_id: null,
-      order: nextOrderInParent(activeState.layers, null),
+      order: 0,
       visible: true,
       blend_mode: 'pass_through',
       opacity: 1,
@@ -1610,12 +1852,15 @@ export default function ImageEditor({
       offset_y: 0,
       pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
     }
-    setSelectedID(id)
-    setSelectedIDs([id])
-    void session
-      .commitOps({ label: '新建图层组', ops: [{ op: 'add_layers', layers: [group] }] })
-      .catch((err: unknown) => setActionError(err instanceof Error ? err.message : '新建图层组失败'))
-  }, [activeState, isReadOnly])
+    editStack(
+      '新建图层组',
+      () =>
+        wrap && selectedIDs.length
+          ? groupLayers(activeLayers, selectedIDs, group)
+          : insertLayer(activeLayers, activeLayer, group),
+      id,
+    )
+  }
 
   const savePlacement = useCallback(async (draft: Placement, transform: AffineTransform, blob = draft.blob) => {
     const session = sessionRef.current
@@ -1753,36 +1998,38 @@ export default function ImageEditor({
     }
   }
 
-  const handleDuplicateLayer = useCallback(
-    (sourceID: string) => {
-      const session = sessionRef.current
-      if (!session || !activeState || isReadOnly) return
-      const src = activeState.layers.find((l) => l.id === sourceID)
-      if (!src) return
-      const id = generateLayerID()
-      setSelectedID(id)
-      setSelectedIDs([id])
-      void session
-        .commitOps({
-          label: '复制图层',
-          ops: [
-            {
-              op: 'duplicate_layers',
-              layers: [
-                {
-                  source_id: sourceID,
-                  id,
-                  parent_id: src.parent_id,
-                  order: nextOrderInParent(activeState.layers, src.parent_id),
-                },
-              ],
-            },
-          ],
-        })
-        .catch((err: unknown) => setActionError(err instanceof Error ? err.message : '复制图层失败'))
-    },
-    [activeState, isReadOnly],
-  )
+  const handleDuplicateLayer = (sourceID: string) => {
+    const id = generateLayerID()
+    editStack(
+      '复制图层',
+      () => {
+        const source = activeLayers.find((l) => l.id === sourceID)
+        if (!source) return null
+        const op = insertLayer(
+          activeLayers,
+          source,
+          { ...source, id, locked_position: false, locked_all: false },
+          true,
+        )
+        if (op.op !== 'duplicate_layers') return null
+        // Include group descendants in the same command, with new parent IDs.
+        for (const spec of op.layers) {
+          const original = activeLayers.find((l) => l.id === spec.source_id)
+          if (original?.locked_all) throw new Error('请先解除图层的全部锁定')
+          for (const child of siblings(activeLayers, spec.source_id)) {
+            op.layers.push({
+              source_id: child.id,
+              id: generateLayerID(),
+              parent_id: spec.id,
+              order: child.order,
+            })
+          }
+        }
+        return op
+      },
+      id,
+    )
+  }
 
   const handleRemoveLayer = useCallback(
     (id: string) => {
@@ -1791,10 +2038,18 @@ export default function ImageEditor({
       const target = activeState.layers.find((l) => l.id === id)
       if (!target || target.locked_all) return
       const ids = [id]
-      if (target.kind === 'group') {
-        for (const l of activeState.layers) {
-          if (l.parent_id === id && !l.locked_all) ids.push(l.id)
+      for (const parent of ids) {
+        for (const child of siblings(activeState.layers, parent)) {
+          if (child.locked_all) {
+            setActionError('组内有锁定图层，请先解锁')
+            return
+          }
+          ids.push(child.id)
         }
+      }
+      if (!target.clipped && neighbor(activeState.layers, target, true)?.clipped) {
+        setActionError('请先释放上方的剪贴蒙版')
+        return
       }
       void session
         .commitOps({ label: '删除图层', ops: [{ op: 'remove_layers', ids }] })
@@ -1803,48 +2058,46 @@ export default function ImageEditor({
     [activeState, isReadOnly],
   )
 
-  const handleReorderLayer = useCallback(
-    (id: string, direction: 'up' | 'down') => {
-      const session = sessionRef.current
-      if (!session || !activeState || isReadOnly) return
-      const target = activeState.layers.find((l) => l.id === id)
-      if (!target || target.locked_all || target.locked_position) return
-      const siblings = activeState.layers
-        .filter((l) => l.parent_id === target.parent_id)
-        .sort((a, b) => a.order - b.order)
-      const idx = siblings.findIndex((l) => l.id === id)
-      const swapIdx = direction === 'up' ? idx + 1 : idx - 1
-      if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return
-      const other = siblings[swapIdx]!
-      if (other.locked_all || other.locked_position) return
-      void session
-        .commitOps({
-          label: direction === 'up' ? '上移图层' : '下移图层',
-          ops: [
-            {
-              op: 'reparent_layers',
-              layers: [
-                { id: target.id, parent_id: target.parent_id, order: other.order },
-                { id: other.id, parent_id: other.parent_id, order: target.order },
-              ],
-            },
-          ],
-        })
-        .catch((err: unknown) => setActionError(err instanceof Error ? err.message : '排序图层失败'))
-    },
-    [activeState, isReadOnly],
-  )
+  const handleReorderLayer = (id: string, destination: LayerDirection | LayerDrop) => {
+    const ids = selectedIDs.includes(id) ? selectedIDs : [id]
+    editStack(
+      '移动图层',
+      () => {
+        const drop = typeof destination === 'string' ? stepDrop(activeLayers, ids, destination) : destination
+        if (!drop) return null
+        const layers = planDrop(activeLayers, ids, drop)
+        return layers.length ? { op: 'reparent_layers', layers } : null
+      },
+      ids.length === 1 ? id : undefined,
+    )
+  }
 
-  const handleMergeSelected = useCallback(async () => {
+  const handleMergeSelected = useCallback(async (ids = selectedIDs) => {
     const session = sessionRef.current
     const compositor = compositorRef.current
     const pool = poolRef.current
-    if (!session || !compositor || !pool || !activeState || isReadOnly || selectedIDs.length < 2) return
+    if (!session || !compositor || !pool || !activeState || isReadOnly || ids.length < 2) return
     const picked = activeState.layers
-      .filter((l) => selectedIDs.includes(l.id) && l.kind === 'pixel' && !l.locked_all)
+      .filter((l) => ids.includes(l.id) && l.kind === 'pixel' && !l.locked_all && !l.locked_pixels)
       .sort((a, b) => a.order - b.order)
-    if (picked.length < 2) return
+    if (picked.length < 2||picked.length!==ids.length) return
+    if (picked.some((layer) => !layer.visible)) {
+      setActionError('选中范围包含隐藏图层，请先显示或取消选择该图层')
+      return
+    }
+    if(picked[0]!.clipped||picked.some(l=>l.parent_id!==picked[0]!.parent_id)){
+      setActionError('合并时请选择同组图层和剪贴基底')
+      return
+    }
 
+    const siblings=activeState.layers.filter(l=>l.parent_id===picked[0]!.parent_id).sort((a,b)=>a.order-b.order)
+    const first=siblings.indexOf(picked[0]!)
+    if (picked.some((layer,index)=>siblings[first+index]!==layer)||siblings[first+picked.length]?.clipped){
+      setActionError('请选择连续图层和完整的剪贴关系，或先释放剪贴蒙版')
+      return
+    }
+    const guard=session.guardRender(ids)
+    const staged:ImageOperation[]=[]
     let mergedRect: IntRect | null = null
     for (const l of picked) {
       if (l.pixel_bounds.width > 0 && l.pixel_bounds.height > 0) {
@@ -1865,6 +2118,7 @@ export default function ImageEditor({
       let offsetY = 0
       let bounds = { x: 0, y: 0, width: 0, height: 0 }
       if (mergedRect && mergedRect.width > 0 && mergedRect.height > 0) {
+        checkImageSize(mergedRect)
         const manifests = await session.pixelsForRead(picked, (id, tile) => compositor.adoptImportedTile(id, tile))
         const subScene = toCompositorScene(
           {
@@ -1873,7 +2127,6 @@ export default function ImageEditor({
             layers: picked.map((l) => ({
               ...l,
               parent_id: null,
-              visible: true,
               offset_x: l.offset_x - mergedRect!.x,
               offset_y: l.offset_y - mergedRect!.y,
             })),
@@ -1882,19 +2135,37 @@ export default function ImageEditor({
           session.snapshot().revisionEpoch,
           null,
         )
-        const rgba = new Uint8Array(mergedRect.width * mergedRect.height * 4)
-        for (let y = 0; y < mergedRect.height; y += 64) {
-          const rows = Math.min(64, mergedRect.height - y)
-          const band = await compositor.readbackCompositedBand(
-            subScene,
-            y,
-            rows,
-            mergedRect.width,
-            mergedRect.height,
-          )
-          rgba.set(band, y * mergedRect.width * 4)
+        // Stream directly into the final tile buffers. Keep one short strip
+        // and one tile row in progress, even for a wide non-destructive crop.
+        const { width, height } = mergedRect
+        const tiles: ReturnType<typeof sliceRgbaIntoTiles> = []
+        const edge = TILE_EDGE_DEFAULT
+        for (let top = 0; top < height; top += edge) {
+          const h = Math.min(edge, height - top)
+          const row = Array.from({ length: Math.ceil(width / edge) }, (_, tx) => {
+            const w = Math.min(edge, width - tx * edge)
+            return { tx, ty: top / edge, width: w, height: h, pixels: new Uint8Array(w * h * 4) }
+          })
+          for (let y = 0; y < h; y += 64) {
+            guard()
+            const rows = Math.min(64, h - y)
+            const band = await compositor.readbackCompositedBand(subScene, top + y, rows, width, height)
+            for (const tile of row) {
+              for (let i = 0; i < rows; ++i) {
+                const start = (i * width + tile.tx * edge) * 4
+                tile.pixels.set(band.subarray(start, start + tile.width * 4), (i + y) * tile.width * 4)
+              }
+            }
+          }
+          for (const tile of row) {
+            for (let i = 3; i < tile.pixels.length; i += 4) {
+              if (tile.pixels[i]) {
+                tiles.push(tile)
+                break
+              }
+            }
+          }
         }
-        const tiles = sliceRgbaIntoTiles(rgba, mergedRect.width, mergedRect.height)
         if (tiles.length > 0) {
           bounds = { x: 0, y: 0, width: mergedRect.width, height: mergedRect.height }
           manifestID = await session.stagePixels(bounds, tiles)
@@ -1920,18 +2191,38 @@ export default function ImageEditor({
         pixel_bounds: bounds,
         manifest_root_id: manifestID,
       }
+      staged.push({ op: 'merge_layers', ids: picked.map((l) => l.id), layer: mergedLayer })
+      guard()
+      await session.commitOps({ label: '合并图层', ops: staged })
       setSelectedID(newID)
       setSelectedIDs([newID])
-      await session.commitOps({
-        label: '合并图层',
-        ops: [{ op: 'merge_layers', ids: picked.map((l) => l.id), layer: mergedLayer }],
-      })
     } catch (err) {
+      session.discardStaged(staged)
       setActionError(err instanceof Error ? err.message : '合并图层失败')
     } finally {
       setBusyAction(null)
     }
   }, [activeState, isReadOnly, selectedIDs])
+
+  const mergeLayers = () => {
+    if (!activeLayer) return
+    const lower = neighbor(activeLayers, activeLayer, false)
+    if (selectedIDs.length > 1) void handleMergeSelected()
+    else if (lower) void handleMergeSelected([lower.id, activeLayer.id])
+  }
+  const ungroup = () => {
+    if (activeLayer) editStack('取消编组', () => ungroupLayers(activeLayers, activeLayer),
+      siblings(activeLayers, activeLayer.id).at(-1)?.id)
+  }
+  const copyLayer = () => {
+    if (selection && !editingMask && activeLayer?.kind === 'pixel') {
+      paint.copy((id) => {
+        selectLayer(id)
+        pairSelection(selection, null)
+      })
+    } else if (activeLayer) handleDuplicateLayer(activeLayer.id)
+  }
+
 
   // Enter / commit / cancel Free Transform.
   const enterTransform = useCallback(() => {
@@ -1957,6 +2248,8 @@ export default function ImageEditor({
       setTool('move')
       return
     }
+    if (activeLayer.locked_pixels || busyAction) return
+    const guard=session.guardRender([activeLayer.id])
     const source = activeLayer.transform_source
     const original = source?.manifest_root_id ?? activeLayer.manifest_root_id
     const manifest = activeManifests.get(original)
@@ -1965,11 +2258,11 @@ export default function ImageEditor({
       return
     }
 
+    const ops: ImageOperation[] = []
     try {
       const id = activeLayer.id
       const plan = planTransform(transformWorld(activeLayer), transformDraft)
       checkImageSize(plan.output)
-      const ops: ImageOperation[] = []
       const start = layerTransform(activeLayer)
       const sameShape = start.scaleX === transformDraft.scaleX && start.scaleY === transformDraft.scaleY &&
         start.rotationRad === plan.transform.rotationRad
@@ -1994,16 +2287,40 @@ export default function ImageEditor({
         ops.push({ op: 'set_layer_pixels', id, manifest_root_id: original, pixel_bounds: bounds,
           transform_source: sampledSource(original, manifest.bounds, transformDraft, offset_x, offset_y) })
       }
+      if (!sameShape && activeLayer.mask?.manifest_root_id) {
+        setBusyAction('正在变换图层蒙版…')
+        const manifests = await session.pixelsForRead([activeLayer], (key, tile) =>
+          compositor.adoptImportedTile(key, tile),
+        )
+        const face = manifests.get(activeLayer.mask.manifest_root_id)
+        if (!face) throw new Error('蒙版分块尚未加载')
+        const next = await compositor.commitMaskTransform(
+          activeLayer,
+          face,
+          maskDelta(activeLayer, transformDraft),
+          activeLayer.mask.default_fill,
+        )
+        const move = ops.find((op) => op.op === 'update_layers')?.layers[0]
+        const bounds = {
+          ...next.bounds,
+          x: next.bounds.x + activeLayer.offset_x - (move?.offset_x ?? activeLayer.offset_x),
+          y: next.bounds.y + activeLayer.offset_y - (move?.offset_y ?? activeLayer.offset_y),
+        }
+        const root = next.tiles.length ? await session.stageMask(bounds, next.tiles, next.tileEdge) : ''
+        ops.push({ op: 'set_mask_pixels', id, manifest_root_id: root })
+      }
       if (ops.length) {
+        guard()
         await session.commitOps({ label: '自由变换', ops, localEdit: true })
       }
       compositor.setTransformPreview(null)
       setTransformDraft(null)
       setTool('move')
     } catch (err) {
+      session.discardStaged(ops)
       setActionError(err instanceof Error ? err.message : '自由变换提交失败')
-    }
-  }, [activeLayer, activeManifests, transformDraft, isReadOnly, placement, placementBlob, savePlacement, waitingForOriginal])
+    } finally { setBusyAction(null) }
+  }, [busyAction, activeLayer, activeManifests, transformDraft, isReadOnly, placement, placementBlob, savePlacement, waitingForOriginal])
 
   const cancelTransform = useCallback(() => {
     if (placingRef.current) return
@@ -2042,7 +2359,7 @@ export default function ImageEditor({
     const session = sessionRef.current
     const compositor = compositorRef.current
     const pool = poolRef.current
-    if (!session || !activeState || !cropDraft || isReadOnly || dragRef.current) return
+    if (!session || !activeState || !cropDraft || isReadOnly || dragRef.current || sel.pending || busyAction) return
     setActionError(null)
     const nextW = Math.max(1, Math.min(20000, Math.round(cropDraft.width)))
     const nextH = Math.max(1, Math.min(20000, Math.round(cropDraft.height)))
@@ -2075,6 +2392,7 @@ export default function ImageEditor({
       return
     }
 
+    const guard=session.guardRender(activeState.layers.map(l=>l.id))
     const ops: ImageOperation[] = canvasUnchanged ? [] : [resizeOp]
 
     setBusyAction(deleteCroppedPixels ? '正在裁剪并清理画布外像素…' : '正在应用无损裁切…')
@@ -2084,7 +2402,32 @@ export default function ImageEditor({
         // locked_position and locked_all) while preserving lock flags; set_layer_pixels
         // only touches layer:<id>:pixels on unlocked pixel layers.
         for (const l of activeState.layers) {
-          if (l.kind !== 'pixel' || l.locked_all || !l.manifest_root_id) continue
+          const crop = { x: cropX, y: cropY, width: nextW, height: nextH }
+          if (l.mask?.manifest_root_id) {
+            const manifest = (
+              await session.pixelsForRead([l], (id, t) => compositor.adoptImportedTile(id, t))
+            ).get(l.mask.manifest_root_id)
+            if (!manifest) throw new Error('蒙版分块尚未加载')
+            const b = manifest.bounds
+            const world = { ...b, x: l.offset_x + b.x, y: l.offset_y + b.y }
+            const kept = intersectRect(crop, world)
+            if (!kept || kept.width !== b.width || kept.height !== b.height) {
+              if (l.locked_all) throw new Error('请先解除图层锁定，再删除裁外蒙版')
+              let root = ''
+              if (kept) {
+                const next = await compositor.commitMaskTransform(
+                  l,
+                  manifest,
+                  { pivotX: 0, pivotY: 0, tx: 0, ty: 0, scaleX: 1, scaleY: 1, rotationRad: 0 },
+                  l.mask.default_fill,
+                  kept,
+                )
+                if (next.tiles.length) root = await session.stageMask(next.bounds, next.tiles, next.tileEdge)
+              }
+              ops.push({ op: 'set_mask_pixels', id: l.id, manifest_root_id: root })
+            }
+          }
+          if (l.kind !== 'pixel' || !l.manifest_root_id) continue
           const worldRect: IntRect = {
             x: l.offset_x + l.pixel_bounds.x,
             y: l.offset_y + l.pixel_bounds.y,
@@ -2092,6 +2435,8 @@ export default function ImageEditor({
             height: l.pixel_bounds.height,
           }
           const clipped = intersectRect(worldRect, { x: cropX, y: cropY, width: nextW, height: nextH })
+          if((l.locked_all||l.locked_pixels)&&(!clipped||clipped.width!==worldRect.width||clipped.height!==worldRect.height))
+            throw new Error('请先解除图像像素锁定，再删除裁外像素')
           if (!clipped) {
             ops.push({
               op: 'set_layer_pixels',
@@ -2116,6 +2461,7 @@ export default function ImageEditor({
               layers: [
                 {
                   ...l,
+                  mask: undefined, clipped: false,
                   parent_id: null,
                   visible: true,
                   blend_mode: 'normal',
@@ -2173,10 +2519,14 @@ export default function ImageEditor({
         }
       }
 
+      const shifted = selection && pool && !canvasUnchanged ? await pool.select(selection, resizeOp.canvas,
+        { type: 'move', dx: shiftX, dy: shiftY }) : selection
+      guard()
       if (ops.length) await session.commitOps({
         label: deleteCroppedPixels ? '裁切画布（删除裁外像素）' : '裁切画布（保留裁外像素）',
         ops,
       })
+      if (selection) pairSelection(selection, shifted)
       setCamera(null)
       setCropDraft(null)
       setTool('move')
@@ -2186,7 +2536,7 @@ export default function ImageEditor({
     } finally {
       setBusyAction(null)
     }
-  }, [activeState, cropDraft, deleteCroppedPixels, isReadOnly, nextPpi])
+  }, [activeState, cropDraft, deleteCroppedPixels, isReadOnly, nextPpi, pairSelection, selection, sel.pending, busyAction])
 
   const cancelCrop = useCallback(() => {
     setCamera(beforeCropCamera.current)
@@ -2200,7 +2550,7 @@ export default function ImageEditor({
   const hasTransformEdit = Boolean(transformDraft && activeLayer && transformChanged(activeLayer, transformDraft))
   const cropChanged = Boolean(cropDraft && (deleteCroppedPixels || nextPpi !== activeCanvas.ppi || cropDraft.x || cropDraft.y ||
     cropDraft.width !== activeCanvas.width || cropDraft.height !== activeCanvas.height))
-  const hasDraftChanges = hasTransformEdit || cropChanged
+  const hasDraftChanges = hasTransformEdit || cropChanged || !!paint.line
   // Do not discard an in-progress gesture on an accidental tool shortcut.
   const selectTool = useCallback(
     (next: ImageToolID) => {
@@ -2455,6 +2805,7 @@ export default function ImageEditor({
     setHistoryError(null)
     try {
       await session.restoreWhole(rev)
+      resetSelection()
       setPreviewRevision(null)
       setPreviewState(null)
       setPreviewManifests(null)
@@ -2463,128 +2814,310 @@ export default function ImageEditor({
     } finally {
       setRestoring(false)
     }
-  }, [])
+  }, [resetSelection])
+
+  const opacityDigit = useRef<{ layer: string; at: number; value: number } | null>(null)
 
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (pendingDraft || conflictOpen) return
-      if (e.key === 'Escape' && (pendingPick.current || dragRef.current?.move)) {
-        e.preventDefault()
-        e.stopPropagation()
-        cancelPick()
-        dragRef.current = null
-        setMovePreview(null)
-        return
-      }
-      if (e.code === 'Space' && !isEditableEventTarget(e.target) && !hasOpenDarkroomSelect()) {
-        e.preventDefault()
-        e.stopPropagation()
-        setSpacePressed(true)
-        return
-      }
-      if (
-        hasOpenDarkroomSelect() ||
-        newLayerOpen ||
-        placeOpen ||
-        exportOpen ||
-        settingsOpen ||
-        editingTitle ||
-        (isEditableEventTarget(e.target) && !((transformDraft || cropDraft) && e.target instanceof HTMLInputElement &&
-          e.target.closest('.cc-image-optionsbar, .cc-image-props-body') &&
-          (e.key === 'Enter' || e.key === 'Escape')))
-      ) {
-        return
-      }
-      if ((transformDraft || cropDraft) && !busyAction && !isReadOnly && !e.isComposing &&
-          !e.metaKey && !e.ctrlKey && !e.altKey && !dragRef.current) {
-        if (cropDraft && e.key.toLowerCase() === 'o') {
-          e.preventDefault()
-          e.stopPropagation()
-          if (!e.repeat) setCropPreview((prev) => ({ ...prev, guide: nextGuide(prev.guide) }))
-          return
-        }
-        const step = e.shiftKey ? 10 : 1
-        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
-        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-        if (dx || dy) {
-          e.preventDefault()
-          e.stopPropagation()
-          if (transformDraft) {
-            setTransformDraft({ ...transformDraft, tx: transformDraft.tx + dx, ty: transformDraft.ty + dy })
-          } else if (cropDraft) {
-            setCropDraft({ ...cropDraft, x: cropDraft.x - dx, y: cropDraft.y - dy })
-            setCropPan((p) => ({ x: p.x + dx, y: p.y + dy }))
-          }
-          return
-        }
-      }
-      const action = resolveImageShortcut(e, {
-        hasActiveModalMode: Boolean(placement || transformDraft || cropDraft),
-      })
-      if (!action) return
+  const dispatchShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.keyCode === 229 ||
+      pendingDraft ||
+      conflictOpen ||
+      paint.dialog ||
+      newLayerOpen ||
+      placeOpen ||
+      exportOpen ||
+      settingsOpen ||
+      editingTitle ||
+      hasOpenDarkroomSelect() ||
+      document.querySelector(
+        '[data-fill-modal], [data-layer-menu], [aria-modal="true"][role="dialog"], .cc-image-group-popup, .cc-image-layer-list[data-dragging]',
+      )
+    )
+      return
+    if (e.key === 'Escape' && paint.painting.current && !isEditableEventTarget(e.target)) {
       e.preventDefault()
       e.stopPropagation()
-
-      if ((dragRef.current && action !== 'mode:cancel') || (e.repeat && action.startsWith('mode:'))) return
-      if (placement?.first && !busyAction && action === 'mode:cancel') {
-        cancelTransform()
+      paint.cancel()
+      return
+    }
+    if (paint.line && !isEditableEventTarget(e.target) && !e.isComposing) {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.key === 'Escape') paint.cancel()
+        else if (!e.repeat) paint.confirm()
+      }
+      if (e.code !== 'Space') return
+    }
+    if (e.key === 'Escape' && (sel.active.current || sel.pending)) {
+      e.preventDefault()
+      e.stopPropagation()
+      sel.cancel()
+      return
+    }
+    if (e.key === 'Escape' && (pendingPick.current || dragRef.current?.move)) {
+      e.preventDefault()
+      e.stopPropagation()
+      cancelPick()
+      dragRef.current = null
+      setMovePreview(null)
+      return
+    }
+    if (e.code === 'Space' && (e.target instanceof HTMLInputElement || e.altKey || e.metaKey || e.ctrlKey))
+      return
+    if (e.code === 'Space' && !isEditableEventTarget(e.target) && !hasOpenDarkroomSelect()) {
+      e.preventDefault()
+      e.stopPropagation()
+      setSpacePressed(true)
+      return
+    }
+    if (
+      isEditableEventTarget(e.target) &&
+      !(
+        (transformDraft || cropDraft) &&
+        e.target instanceof HTMLInputElement &&
+        e.target.closest('.cc-image-optionsbar, .cc-image-props-body') &&
+        (e.key === 'Enter' || e.key === 'Escape')
+      )
+    ) {
+      return
+    }
+    if (
+      (transformDraft || cropDraft) &&
+      !busyAction &&
+      !isReadOnly &&
+      !e.isComposing &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !dragRef.current
+    ) {
+      if (cropDraft && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!e.repeat) setCropPreview((prev) => ({ ...prev, guide: nextGuide(prev.guide) }))
         return
       }
-      if (interactionLocked && !action.startsWith('view:') &&
-          !(placement && !busyAction && action.startsWith('mode:'))) return
-      if ((cropDraft || transformDraft) &&
-          (action.startsWith('edit:') || action === 'layer:new-dialog')) return
-      switch (action) {
-        case 'tool:move':
-          selectTool('move')
-          break
-        case 'tool:transform':
-          selectTool('transform')
-          break
-        case 'tool:crop':
-          selectTool('crop')
-          break
-        case 'tool:hand':
-          selectTool('hand')
-          break
-        case 'tool:zoom':
-          selectTool('zoom')
-          break
-        case 'edit:undo':
-          void sessionRef.current?.undo()
-          break
-        case 'edit:redo':
-          void sessionRef.current?.redo()
-          break
-        case 'layer:new-dialog':
-          if (!isReadOnly) setNewLayerOpen(true)
-          break
-        case 'view:fit':
-          fitViewport()
-          break
-        case 'view:actual':
-          setCamera({ ...cameraRef.current, zoom: 1 })
-          break
-        case 'view:zoom-in':
-          setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom * 1.25) })
-          break
-        case 'view:zoom-out':
-          setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom / 1.25) })
-          break
-        case 'doc:close':
-          if (!transformDraft && !cropDraft) onClose()
-          break
-        case 'mode:commit':
-          if (transformDraft) void commitTransform()
-          else if (cropDraft) void commitCrop()
-          break
-        case 'mode:cancel':
-          if (transformDraft) cancelTransform()
-          else if (cropDraft) cancelCrop()
-          break
+      const step = e.shiftKey ? 10 : 1
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+      if (dx || dy) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (transformDraft) {
+          setTransformDraft({ ...transformDraft, tx: transformDraft.tx + dx, ty: transformDraft.ty + dy })
+        } else if (cropDraft) {
+          setCropDraft({ ...cropDraft, x: cropDraft.x - dx, y: cropDraft.y - dy })
+          setCropPan((p) => ({ x: p.x + dx, y: p.y + dy }))
+        }
+        return
       }
     }
+    const action = resolveImageShortcut(e, {
+      hasActiveModalMode: Boolean(placement || transformDraft || cropDraft),
+    })
+    if (action !== 'layer:opacity') opacityDigit.current = null
+    if (!action) return
+    if (action === 'layer:nudge' || action === 'layer:opacity') {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+      if (tool !== 'move' && !(action === 'layer:nudge' && isMarquee(tool) && selection)) return
+    }
+    const writing =
+      action.startsWith('layer:') ||
+      action.startsWith('paint:') ||
+      action.startsWith('edit:') ||
+      action.startsWith('selection:')
+    if (writing && isReadOnly) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (
+      (writing && e.repeat && action !== 'layer:nudge') ||
+      (dragRef.current && action !== 'mode:cancel') ||
+      (e.repeat && action.startsWith('mode:'))
+    )
+      return
+    if (placement?.first && !busyAction && action === 'mode:cancel') {
+      cancelTransform()
+      return
+    }
+    if (
+      interactionLocked &&
+      !action.startsWith('view:') &&
+      !(placement && !busyAction && action.startsWith('mode:'))
+    )
+      return
+    if ((cropDraft || transformDraft) && writing) return
+    if (
+      sel.active.current ||
+      (sel.pending && !action.startsWith('view:') && action !== 'selection:none') ||
+      (isReadOnly && action.startsWith('selection:'))
+    )
+      return
+    switch (action) {
+      case 'tool:paint':
+        selectTool(paint.lastTool)
+        break
+      case 'tool:next-paint':
+        selectTool(paint.lastTool === 'gradient' ? 'bucket' : 'gradient')
+        break
+      case 'paint:fill':
+        paint.open()
+        break
+      case 'paint:reset':
+        paint.reset()
+        break
+      case 'paint:swap':
+        paint.swap()
+        break
+      case 'tool:marquee':
+        selectTool(sel.marquee)
+        break
+      case 'tool:next-marquee':
+        selectTool(sel.next)
+        break
+      case 'tool:lasso':
+        selectTool('lasso')
+        break
+      case 'selection:all':
+        void sel.execute({ type: 'all' })
+        break
+      case 'selection:none':
+        void sel.execute(null)
+        break
+      case 'selection:invert':
+        if (selection) void sel.execute({ type: 'invert' })
+        break
+      case 'tool:move':
+        selectTool('move')
+        break
+      case 'tool:transform':
+        selectTool('transform')
+        break
+      case 'tool:crop':
+        selectTool('crop')
+        break
+      case 'tool:hand':
+        selectTool('hand')
+        break
+      case 'tool:zoom':
+        selectTool('zoom')
+        break
+      case 'edit:undo':
+        void sel.step(false)
+        break
+      case 'edit:redo':
+        void sel.step(true)
+        break
+      case 'paint:invert':
+        paint.invert()
+        break
+      case 'paint:foreground':
+      case 'paint:background':
+        paint.fill(action === 'paint:foreground' ? paint.settings.foreground : paint.settings.background, 1)
+        break
+      case 'layer:nudge': {
+        const step = e.shiftKey ? 10 : 1
+        const dx = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0
+        const dy = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0
+        if (isMarquee(tool) && selection) void sel.execute({ type: 'move', dx, dy })
+        else if (activeLayer && movableLayer(activeLayer, activeLayers)) {
+          handleUpdateLayer(activeLayer.id, {
+            offset_x: activeLayer.offset_x + dx,
+            offset_y: activeLayer.offset_y + dy,
+          })
+        }
+        break
+      }
+      case 'layer:opacity': {
+        if (!activeLayer || activeLayer.locked_all) break
+        const previous = opacityDigit.current
+        const digit = Number(e.key)
+        const paired = previous?.layer === activeLayer.id && e.timeStamp - previous.at <= 700
+        const opacity = (paired ? previous.value * 10 + digit : digit * 10 || 100) / 100
+        opacityDigit.current = paired ? null : { layer: activeLayer.id, at: e.timeStamp, value: digit }
+        if (opacity !== activeLayer.opacity) handleUpdateLayer(activeLayer.id, { opacity })
+        break
+      }
+      case 'layer:new':
+        handleQuickAddLayer()
+        break
+      case 'layer:new-dialog':
+        setNewLayerOpen(true)
+        break
+      case 'layer:clip':
+        if (activeLayer) toggleClip(activeLayer)
+        break
+      case 'layer:duplicate':
+        copyLayer()
+        break
+      case 'layer:group':
+        handleAddGroup(true)
+        break
+      case 'layer:ungroup':
+        ungroup()
+        break
+      case 'layer:merge':
+        mergeLayers()
+        break
+      case 'layer:next':
+      case 'layer:previous': {
+        const other = activeLayer && neighbor(activeLayers, activeLayer, action === 'layer:next')
+        if (other) selectLayer(other.id)
+        break
+      }
+      case 'layer:image':
+      case 'layer:mask':
+        if (activeLayer && (action === 'layer:image' || activeLayer.mask))
+          selectLayer(activeLayer.id, false, action === 'layer:mask')
+        break
+      case 'layer:up':
+      case 'layer:down':
+      case 'layer:bottom':
+      case 'layer:top':
+        if (activeLayer)
+          handleReorderLayer(
+            activeLayer.id,
+            (
+              {
+                'layer:up': 'up',
+                'layer:down': 'down',
+                'layer:bottom': 'bottom',
+                'layer:top': 'top',
+              } as const
+            )[action],
+          )
+        break
+      case 'view:fit':
+        fitViewport()
+        break
+      case 'view:actual':
+        setCamera({ ...cameraRef.current, zoom: 1 })
+        break
+      case 'view:zoom-in':
+        setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom * 1.25) })
+        break
+      case 'view:zoom-out':
+        setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom / 1.25) })
+        break
+      case 'doc:close':
+        if (!transformDraft && !cropDraft) onClose()
+        break
+      case 'mode:commit':
+        if (transformDraft) void commitTransform()
+        else if (cropDraft) void commitCrop()
+        break
+      case 'mode:cancel':
+        if (transformDraft) cancelTransform()
+        else if (cropDraft) cancelCrop()
+        break
+    }
+  })
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => dispatchShortcut(e)
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePressed(false)
     }
@@ -2597,29 +3130,7 @@ export default function ImageEditor({
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
     }
-  }, [
-    pendingDraft,
-    conflictOpen,
-    interactionLocked,
-    placement,
-    busyAction,
-    newLayerOpen,
-    placeOpen,
-    exportOpen,
-    settingsOpen,
-    editingTitle,
-    transformDraft,
-    cropDraft,
-    isReadOnly,
-    selectTool,
-    fitViewport,
-    onClose,
-    commitTransform,
-    commitCrop,
-    cancelTransform,
-    cancelCrop,
-    cancelPick,
-  ])
+  }, [])
 
   // Coordinate conversions between viewport CSS pixels and document pixels.
   const docToScreen = useCallback(
@@ -2640,7 +3151,8 @@ export default function ImageEditor({
 
   // Viewport pointer interactions (Pan, Zoom, Move Layer, Free Transform, Crop).
   const onViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current || (e.button !== 0 && e.button !== 1)) return
+    if (dragRef.current || sel.active.current || paint.drag.current || (e.button !== 0 && e.button !== 1)) return
+    idlePreview.current?.abort()
     cancelPick()
     const rect = viewportRef.current?.getBoundingClientRect()
     if (!rect) return
@@ -2674,6 +3186,20 @@ export default function ImageEditor({
       return
     }
 
+    if (isPainting && !isReadOnly && !interactionLocked && !sel.pending) {
+      e.preventDefault()
+      e.currentTarget.focus({ preventScroll: true })
+      paint.begin(e.pointerId, screenToDoc(localX, localY), camera.zoom)
+      if (paint.drag.current) e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
+    if (isMarquee(tool) && !isReadOnly && !interactionLocked) {
+      e.preventDefault()
+      e.currentTarget.focus({ preventScroll: true })
+      if (sel.begin(e.pointerId, screenToDoc(localX, localY), e, camera.zoom))
+        e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
     if (tool === 'move' && !isReadOnly && !interactionLocked) {
       const compositor = compositorRef.current
       if (!compositor) return
@@ -2694,6 +3220,7 @@ export default function ImageEditor({
         if (request.signal.aborted || !id) return
         const layer = activeLayers.find((l) => l.id === id)
         if (!layer) return
+        setMaskTarget(null)
         setSelectedID(id)
         setSelectedIDs([id])
         if (!movableLayer(layer, activeLayers)) return
@@ -2816,12 +3343,34 @@ export default function ImageEditor({
   const onViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
     setPointerLocal({ x: e.clientX - rect.left, y: e.clientY - rect.top })
+    if(paint.drag.current?.pointer===e.pointerId){
+      paint.move(screenToDoc(e.clientX-rect.left,e.clientY-rect.top),e.shiftKey,false)
+      return
+    }
+    if (sel.active.current) {
+      sel.drag(e.pointerId,screenToDoc(e.clientX-rect.left,e.clientY-rect.top),e,spacePressed,false)
+      return
+    }
     const drag = dragRef.current
     if (!drag || drag.pointerId !== e.pointerId) return
     updateDrag(e.clientX, e.clientY, e)
   }
 
   const onViewportPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (paint.drag.current?.pointer === e.pointerId) {
+      const rect = e.currentTarget.getBoundingClientRect()
+      if (e.type !== 'pointerup') paint.cancel()
+      else paint.move(screenToDoc(e.clientX - rect.left, e.clientY - rect.top), e.shiftKey, true)
+      return
+    }
+    if (sel.active.current?.id === e.pointerId) {
+      if (e.type !== 'pointerup') sel.cancel()
+      else {
+        const rect = e.currentTarget.getBoundingClientRect()
+        sel.drag(e.pointerId, screenToDoc(e.clientX - rect.left, e.clientY - rect.top), e, spacePressed, true)
+      }
+      return
+    }
     const drag = dragRef.current
     if (!drag || drag.pointerId !== e.pointerId) return
     dragRef.current = null
@@ -2849,6 +3398,7 @@ export default function ImageEditor({
     if (!el) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      idlePreview.current?.abort()
       if (dragRef.current) return
       if (e.ctrlKey || e.metaKey) {
         const rect = el.getBoundingClientRect()
@@ -3376,7 +3926,7 @@ export default function ImageEditor({
         if (!scene) throw new Error('No active scene')
         return runStripedExport(compositor, { ...options, scene })
       },
-      benchmarkPanZoom: async (steps = 40) => {
+      benchmarkPanZoom: async (steps = 40, includeDistantSwap = false) => {
         const compositor = compositorRef.current
         if (!compositor) throw new Error('Compositor not ready')
         // 1. Measure multi-Worker HD convergence across pan/zoom moves (100% / 200% detail swaps)
@@ -3391,8 +3941,11 @@ export default function ImageEditor({
           { zoom: 1.5, panX: 1100, panY: -700 },
           { zoom: 2.0, panX: 1400, panY: 1400 },
         ]
+        // In the masked fixture, scheduling a slower composite can allow the
+        // entire normal route to be prefetched while settling the centre.
+        if (includeDistantSwap) hdMoves.push({ zoom: 2, panX: -3400, panY: 0 })
         // Warm local/OPFS cache on first pass, then evict 100% of GPU tile textures and measure
-        // genuine multi-Worker OPFS hot-cache decode -> GPU upload convergence across 6 distinct
+        // genuine multi-Worker OPFS hot-cache decode -> GPU upload convergence across distinct
         // un-resident pan/zoom regions (starting from settled center view).
         for (const cam of [{ zoom: 1.0, panX: 0, panY: 0 }, ...hdMoves]) {
           compositor.setCamera(cam)
@@ -3412,7 +3965,7 @@ export default function ImageEditor({
         }
         await new Promise<void>((r) => setTimeout(r, 350))
         compositor.evictGpuTiles()
-        // Re-settle center 100% view before measuring 6 incremental pan/zoom HD swaps across fresh tile regions.
+        // Re-settle center 100% view before measuring incremental pan/zoom HD swaps across fresh tile regions.
         compositor.setCamera({ zoom: 1.0, panX: 0, panY: 0 })
         await new Promise<void>((r) => requestAnimationFrame(() => r()))
         const centerDeadline = performance.now() + 5000
@@ -3424,7 +3977,9 @@ export default function ImageEditor({
         }
         compositor.resetFrameStats()
         const uploadedBeforeHd = compositor.getTelemetry().tilesUploadedCount
+        const hdWork = []
         for (const cam of hdMoves) {
+          const before = compositor.viewportStreamStats()
           const tSwap0 = performance.now()
           compositor.setCamera(cam)
           await new Promise<void>((r) => requestAnimationFrame(() => r()))
@@ -3437,6 +3992,12 @@ export default function ImageEditor({
           }
           const tSwapMs = performance.now() - tSwap0
           hdConvergenceSamples.push(tSwapMs)
+          const after = compositor.viewportStreamStats()
+          hdWork.push({
+            cleanHits: after.cleanHits - before.cleanHits,
+            downloads: after.downloads - before.downloads,
+            uploadCpuMs: after.uploadCpuMs - before.uploadCpuMs,
+          })
         }
         const hdTilesDecoded = compositor.getTelemetry().tilesUploadedCount - uploadedBeforeHd
 
@@ -3501,6 +4062,7 @@ export default function ImageEditor({
           hdConvergenceMs: hdConvergenceSamples.at(-1) ?? null,
           hdConvergenceP95Ms: hdP95,
           hdConvergenceSamples,
+          hdWork,
           hdTilesDecoded,
           rafIntervalsMs,
         }
@@ -4162,6 +4724,8 @@ export default function ImageEditor({
         const opID = crypto.randomUUID()
         const pixelUnitKey = `layer:${layer.id}:pixels`
         const frozenExpected: Record<string, string> = {
+          canvas: base.unit_revs.canvas ?? base.revision,
+          [`layer:${layer.id}`]: base.unit_revs[`layer:${layer.id}`] ?? base.revision,
           [pixelUnitKey]: base.unit_revs[pixelUnitKey] ?? base.revision,
         }
         await session.writeOpfsDirtyTiles(
@@ -4524,7 +5088,8 @@ export default function ImageEditor({
         ? '正在置入…'
         : placement?.first || importingSource ? '尚未置入' : '等待确认置入'
     : null
-  const editing = Boolean(transformDraft || cropDraft)
+  const editing = Boolean(transformDraft || cropDraft || paint.line)
+  const gradientLine=paint.line&&[paint.line.start,paint.line.end].map(p=>docToScreen(p.x,p.y))
   const exportDisabled =
     interactionLocked || editing || pendingSave ||
     activeLayers.length === 0 ||
@@ -4542,13 +5107,19 @@ export default function ImageEditor({
       : spacePressed || tool === 'hand' ? 'grab'
       : tool === 'move' ? 'move'
       : tool === 'zoom' ? 'zoom-in'
-      : tool === 'crop' ? 'crosshair'
+      : isPainting || isMarquee(tool) || tool === 'crop' ? 'crosshair'
       : tool === 'transform' ? 'rotate' : 'default'
 
+  const selectionNotice = !previewRevision && (
+    sel.showProgress ? '正在计算选区…'
+      : selection && selection.max < 128
+        ? selection.max ? '选区很淡，边界不可见' : '选区为空，取消选区后可编辑整个画布'
+        : null
+  )
   const pointerDoc = pointerLocal && screenToDoc(pointerLocal.x, pointerLocal.y)
   // The box rotates about its centre. Its screen-space bearing already accounts
   // for layer rotation, translation and view navigation.
-  const cursor = gesture?.cursor ?? (cursorKind === 'rotate' && transformBox && pointerLocal
+  const cursor = gesture?.cursor ?? (isMarquee(tool) && !spacePressed ? sel.cursor(pointerDoc) : undefined) ?? (cursorKind === 'rotate' && transformBox && pointerLocal
     ? rotationCursor(
         pointerLocal.x - transformBox.left - transformBox.width / 2,
         pointerLocal.y - transformBox.top - transformBox.height / 2,
@@ -4677,9 +5248,9 @@ export default function ImageEditor({
             type="button"
             className="btn is-icon"
             aria-label="撤销本人操作"
-            title="撤销本人操作（⌘Z）"
-            disabled={!sessionSnap?.canUndo || isReadOnly || interactionLocked || editing}
-            onClick={() => void sessionRef.current?.undo()}
+            title={shortcutLabel('撤销本人操作（Ctrl+Z）')}
+            disabled={(!sessionSnap?.canUndo && !sel.canUndo) || sel.pending || isReadOnly || interactionLocked || editing}
+            onClick={() => void sel.step(false)}
           >
             <Undo2 size={14} />
           </button>
@@ -4687,9 +5258,9 @@ export default function ImageEditor({
             type="button"
             className="btn is-icon"
             aria-label="重做"
-            title="重做（⇧⌘Z）"
-            disabled={!sessionSnap?.canRedo || isReadOnly || interactionLocked || editing}
-            onClick={() => void sessionRef.current?.redo()}
+            title={shortcutLabel('重做（Ctrl+Shift+Z）')}
+            disabled={(!sessionSnap?.canRedo && !sel.canRedo) || sel.pending || isReadOnly || interactionLocked || editing}
+            onClick={() => void sel.step(true)}
           >
             <Redo2 size={14} />
           </button>
@@ -4700,7 +5271,7 @@ export default function ImageEditor({
             <button
               type="button"
               className="cc-image-meta-btn"
-              title="点击适应视口（⌘0 / Shift+1）"
+              title={shortcutLabel('点击适应视口（Ctrl+0 / Shift+1）')}
               onClick={() => fitViewport()}
             >
               {pendingSize ? '等待首张图片' : `${activeCanvas.width} × ${activeCanvas.height} · ${zoomPercent}%`}
@@ -4800,10 +5371,16 @@ export default function ImageEditor({
       <div className="cc-image-optionsbar" inert={Boolean(busyAction || importingSource)} role="toolbar" aria-label="工具选项栏">
         {tool !== 'crop' && (
           <span className="cc-image-tool-chip">
-            {I1_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
+            {tool==='gradient'?'渐变':tool==='ellipse'?'椭圆选框':IMAGE_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
           </span>
         )}
 
+        {isMarquee(tool) && <>
+          <SelectionOptions s={sel} />
+          <button type="button" className="btn is-compact" disabled={sel.pending||!activeLayer} onClick={paint.open}>填充…</button>
+        </>}
+        {isPainting&&<FillOptions tool={tool} settings={paint.settings} onChange={paint.change} target={paint.target}
+            onFill={paint.open} editing={!!paint.line} confirm={paint.confirm} cancel={paint.cancel}/>}
         {tool === 'move' && (
           <>
             <label className="cc-image-check" title="点击可见像素选中图层，关闭后拖动当前选中的图层">
@@ -4895,7 +5472,7 @@ export default function ImageEditor({
             } : undefined} />
         )}
 
-        {editing && (
+        {editing && !paint.line && (
           <div className="cc-image-edit-actions">
             <button type="button" className="btn is-compact" aria-label="取消 (Esc)"
               onClick={transformDraft ? cancelTransform : cancelCrop}>
@@ -4911,14 +5488,14 @@ export default function ImageEditor({
         {(tool === 'hand' || tool === 'zoom') && (
           <>
             <button type="button" className="btn is-compact" onClick={() => fitViewport()}>
-              适应视口 (⌘0)
+              {shortcutLabel('适应视口 (Ctrl+0)')}
             </button>
             <button
               type="button"
               className="btn is-compact"
               onClick={() => setCamera({ ...cameraRef.current, zoom: 1 })}
             >
-              100% (⌘1)
+              {shortcutLabel('100% (Ctrl+1)')}
             </button>
             <button
               type="button"
@@ -4934,21 +5511,43 @@ export default function ImageEditor({
             >
               缩小 (-)
             </button>
-            <span className="cc-image-hint">滚轮平移 · ⌘+滚轮以光标为中心缩放 · 按住空格临时抓手</span>
+            <span className="cc-image-hint">{shortcutLabel('滚轮平移 · Ctrl+滚轮以光标为中心缩放 · 按住空格临时抓手')}</span>
           </>
         )}
       </div>
 
       {/* ── 主工作区 ────────────────────────────────────────────────────── */}
       <div className="cc-image-body">
-        {/* 左侧工具轨（仅含 I1 真实工具；<1200px 仍保留 36px） */}
+        {/* 左侧工具轨（仅含可用工具；<1200px 仍保留 36px） */}
         {layout.toolRailWidth > 0 && (
           <nav
             className="cc-image-toolrail"
             aria-label="图像编辑工具轨"
             style={{ width: layout.toolRailWidth }}
           >
-            {I1_TOOLS.map((t) => {
+            {IMAGE_TOOLS.map((t) => {
+              if (t.id === 'bucket')
+                return (
+                  <ToolGroup
+                    key={t.id}
+                    active={isPainting}
+                    items={paintTools}
+                    current={paint.lastTool}
+                    disabled={isReadOnly || hasDraftChanges || interactionLocked}
+                    choose={selectTool}
+                  />
+                )
+              if (t.id === 'rect')
+                return (
+                  <ToolGroup
+                    key={t.id}
+                    active={tool === 'rect' || tool === 'ellipse'}
+                    items={marquees}
+                    current={sel.marquee}
+                    disabled={interactionLocked || hasDraftChanges || isReadOnly}
+                    choose={selectTool}
+                  />
+                )
               const Icon = t.icon
               const active = tool === t.id
               return (
@@ -4963,13 +5562,14 @@ export default function ImageEditor({
                     (t.id === 'transform' && (transformUnavailable || isReadOnly))}
                   title={hasDraftChanges && !active ? '请先确认或取消当前操作'
                     : t.id === 'transform' && transformUnavailable ? '请选择有内容且未锁定的像素图层'
-                      : `${t.label}（${t.shortcut}）`}
+                      : `${t.label}（${shortcutLabel(t.shortcut)}）`}
                   onClick={() => selectTool(t.id)}
                 >
                   <Icon size={16} />
                 </button>
               )
             })}
+            <ColorSwatches settings={paint.settings} onChange={paint.change}/>
           </nav>
         )}
 
@@ -5116,15 +5716,10 @@ export default function ImageEditor({
             </div>
           )}
 
-          {busyAction && (
-            <div className="cc-image-banner" role="status">
-              <span>{busyAction}</span>
-            </div>
-          )}
-
           <div
             ref={viewportRef}
             className="cc-image-viewport"
+            aria-busy={sel.pending}
             data-cursor={cursorKind}
             style={{ cursor }}
             onPointerDown={onViewportPointerDown}
@@ -5135,7 +5730,7 @@ export default function ImageEditor({
             onLostPointerCapture={onViewportPointerUp}
             tabIndex={-1}
             onDoubleClick={(e) => {
-              if (isReadOnly || busyAction || spacePressed || !editing) return
+              if (isReadOnly || busyAction || spacePressed || !editing || paint.line) return
               const hit = document.elementFromPoint(e.clientX, e.clientY)
               if (!hit?.closest('[data-frame]') || hit.closest('[data-handle]')) return
               e.stopPropagation()
@@ -5178,6 +5773,13 @@ export default function ImageEditor({
                     height: canvasScreenH,
                   }}
                 />
+                {!previewRevision && !placement && !cropDraft && (
+                  <SelectionOverlay origin={canvasTopLeft} zoom={displayCamera.zoom} value={selection} preview={sel.preview} />
+                )}
+                {gradientLine&&<svg className="cc-image-gradient-line" data-preview={!!paintPreview}>
+                  <line x1={gradientLine[0]!.x} y1={gradientLine[0]!.y} x2={gradientLine[1]!.x} y2={gradientLine[1]!.y}/>
+                  {gradientLine.map(({x,y},i)=><circle key={i} cx={x} cy={y} r={5} fill={i?'white':'black'}/>)}
+                </svg>}
                 {outlines.length > 0 && (
                   <svg className="cc-image-selection" aria-hidden="true">
                     {outlines.map(({ id, points }) => (
@@ -5304,16 +5906,31 @@ export default function ImageEditor({
               </span>
             </div>
             <div className="cc-image-vp-bar-group">
-              <span>
-                {pendingSize ? '画布尺寸待定' : `${activeCanvas.width} × ${activeCanvas.height}`} · 8 位 sRGB
-              </span>
-              {editing && viewportSize.width > 720 && (
-                <span className="cc-image-gesture-hint">{transformDraft
-                  ? '框外旋转 · Shift 切换比例 / 15° · Alt 中心缩放'
-                  : drawOnCanvas ? '拖动绘制裁切框 · Shift 正方形 · Alt 从中心绘制'
+              {((!selectionNotice && !busyNotice) || viewportSize.width > 720) && (
+                <span>
+                  {pendingSize ? '画布尺寸待定' : `${activeCanvas.width} × ${activeCanvas.height}`} · 8 位 sRGB
+                </span>
+              )}
+              {busyNotice && <span role="status">{busyNotice}</span>}
+              {!busyNotice && selectionNotice && (
+                <>
+                  <span role="status">{selectionNotice}</span>
+                  <button
+                    type="button"
+                    className="btn is-compact"
+                    onClick={sel.showProgress ? sel.cancel : () => void sel.execute(null)}
+                  >
+                    {sel.showProgress ? '停止计算' : '取消选区'}
+                  </button>
+                </>
+              )}
+              {!busyNotice && !selectionNotice && editing && viewportSize.width > 720 && (
+                <span className="cc-image-gesture-hint">{paint.line?'拖动端点 · Shift 约束角度 · Enter 确认 · Esc 取消':transformDraft
+                  ? shortcutLabel('框外旋转 · Shift 切换比例 / 15° · Alt 中心缩放')
+                  : drawOnCanvas ? shortcutLabel('拖动绘制裁切框 · Shift 正方形 · Alt 从中心绘制')
                     : '框内拖图 · 框外重画 · O 切换参考线'}</span>
               )}
-              {!editing && telemetry && gpuMode === 'webgpu' && (
+              {!busyNotice && !selectionNotice && !editing && telemetry && gpuMode === 'webgpu' && (
                 <span>
                   mip {telemetry.activeMip} · {telemetry.lastFrameMs.toFixed(1)} ms ·{' '}
                   {(telemetry.poolBytes / (1024 * 1024)).toFixed(0)}/
@@ -5362,7 +5979,7 @@ export default function ImageEditor({
                 preview={cropPreview} remove={deleteCroppedPixels}
                 onPreview={setCropPreview} onChange={changeCrop} />
             )}
-            readOnly={isReadOnly}
+            readOnly={isReadOnly || !!paint.line || sel.pending}
             onResizeDock={(w) => setDockWidthWant(w)}
             onCommitDockWidth={(w) => {
               setDockWidthWant(w)
@@ -5373,29 +5990,30 @@ export default function ImageEditor({
               setPropsRatio(r)
               writeImageLayout(window.localStorage, { dockWidth: dockWidthWant, propsRatio: r })
             }}
-            onSelectLayer={(id, multi) => {
-              if (transformDraft) return
-              cancelPick()
-              setSelectedID(id)
-              setSelectedIDs((prev) => {
-                if (!multi) return [id]
-                return prev.includes(id)
-                  ? prev.length > 1
-                    ? prev.filter((x) => x !== id)
-                    : prev
-                  : [...prev, id]
-              })
+            manifests={activeManifests}
+            getThumbnailCache={getThumbnailCache}
+            readThumbnail={gpuMode === 'webgpu' ? readThumbnail : null}
+            maskControls={{
+              editing:editingMask,allowCreate:!sel.pending&&selection?.max!==0,
+              select: id => selectLayer(id, false, true),
+              create:invert=>void editMask(false,invert),remove:()=>void editMask(true),patch:adjustMask,
             }}
+            onSelectLayer={selectLayer}
+            onToggleClip={toggleClip}
             onUpdateLayer={handleUpdateLayer}
             onQuickAddLayer={handleQuickAddLayer}
             onOpenNewLayerDialog={() => setNewLayerOpen(true)}
             onAddGroup={handleAddGroup}
+            onUngroup={ungroup}
+            onInvert={paint.invert}
+            hasSelection={!!selection && selection.max > 0 && !editingMask && activeLayer?.kind === 'pixel'}
+            emptySelection={selection?.max === 0 && !editingMask && activeLayer?.kind === 'pixel'}
             onOpenPlaceImage={() => {
               if (transformDraft || cropDraft) setActionError('请先确认或取消当前操作')
               else setPlaceOpen(true)
             }}
-            onDuplicateLayer={handleDuplicateLayer}
-            onMergeSelected={() => void handleMergeSelected()}
+            onDuplicateLayer={copyLayer}
+            onMergeSelected={mergeLayers}
             onRemoveLayer={handleRemoveLayer}
             onReorderLayer={handleReorderLayer}
             onChangeTransform={changeTransform}
@@ -5406,8 +6024,10 @@ export default function ImageEditor({
       </div>
 
       {/* 弹窗集合 */}
+      {paint.dialog&&<FillDialog settings={paint.settings} onClose={paint.close} onFill={paint.fill}/>}
       {newLayerOpen && (
         <NewLayerDialog
+          canClip={!!activeLayer}
           defaultName={`图层 ${activeLayers.length + 1}`}
           onSubmit={(vals) => void handleCreateLayerFromDialog(vals)}
           onClose={() => setNewLayerOpen(false)}

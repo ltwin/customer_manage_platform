@@ -591,6 +591,9 @@ test('B3: own-undo 409 before SSE skips without overwriting Tab B rename, and do
   const session = new ImageSession({ documentID: serverDoc.id, accountID: 'acc_1', transport, clock })
   await session.start()
 
+  // Retain a reachable selection before the rejected document step.
+  const originalSelection = { width: 2, height: 2, max: 255, background: 255, tiles: new Map(), outline: '' }
+  session.recordSelection(null, originalSelection)
   // Tab A renames layer -> rev 2
   await session.commitOps({
     label: '重命名图层',
@@ -598,6 +601,8 @@ test('B3: own-undo 409 before SSE skips without overwriting Tab B rename, and do
   })
   assert.equal(session.snapshot().base?.revision, '2')
 
+  // A selection anchored to a rejected edit must not obscure earlier entries.
+  session.recordSelection(originalSelection, null)
   // Tab B advances layer to rev 3 on server BEFORE SSE reaches Tab A!
   serverDoc = makeDoc('3', [makeLayer(idA, 0, { name: 'Tab B 新命名' })])
   mode = 'undo_conflict'
@@ -608,6 +613,9 @@ test('B3: own-undo 409 before SSE skips without overwriting Tab B rename, and do
   assert.equal(undoRes.applied, false)
   assert.equal(undoRes.skipped, true)
   assert.match(undoRes.notice ?? '', /已跳过.*避免覆盖新改动/)
+  assert.equal(session.canStepSelection(false), true)
+  assert.equal(session.stepSelection(false), null)
+  assert.equal(session.stepSelection(true), originalSelection)
   // Exactly ONE command attempt (the rejected undo), ZERO replay command!
   assert.equal(sentPayloads.length, beforeCalls + 1)
   assert.equal(session.snapshot().base?.image.layers[0]?.name, 'Tab B 新命名')
@@ -2731,7 +2739,7 @@ test('cold pixel history can undo and redo through a blocked receipt, then branc
     transport: localTransport(doc, async (_, __, ___, body) => {
       const op = body.operations[0] as ImageOperation
       if (op.op !== 'set_layer_pixels') return assert.fail()
-      assert.deepEqual(body.expected, { 'layer:photo:pixels': String(saved.length + 1) })
+      assert.deepEqual(body.expected, { canvas: '1', 'layer:photo': '1', 'layer:photo:pixels': String(saved.length + 1) })
       saved.push(op.manifest_root_id)
       if (saved.length === 2) { sent.resolve(); await release.promise }
       return ack(saved.length + 1, 'layer:photo:pixels')
@@ -2964,4 +2972,24 @@ test('a recovered v3 draft shares one exact render with a concurrent pixel reade
   assert.deepEqual(published, [3])
   assert.equal(session.renderedTransformCount, 1)
   session.dispose()
+})
+
+test('idle detach keeps the document through remount grace, then releases it without polling', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, advance } = makeClock()
+  const session = new ImageSession({
+    accountID: 'a', documentID: doc.id, clock,
+    transport: localTransport(doc, async () => assert.fail('no write')),
+  })
+  session.attach()
+  await session.start()
+  session.detach()
+  advance(80)
+  assert.equal(session.isDisposed, false)
+  session.attach()
+  advance(2000)
+  assert.equal(session.isDisposed, false, 'cancel prior disposal when reopened')
+  session.detach()
+  advance(1201)
+  assert.equal(session.isDisposed, true)
 })

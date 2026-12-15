@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { shortcutLabel } from '../state/keymap.ts'
 import { X } from 'lucide-react'
 import { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'
 import {
@@ -14,6 +15,7 @@ export type NewLayerSubmit = {
   colorTag: LayerColorTag
   blendMode: PixelBlendMode
   opacity: number
+  clipped: boolean
   fillNeutral: boolean
 }
 
@@ -25,10 +27,12 @@ const BLEND_OPTIONS: SelectOption<PixelBlendMode>[] = PIXEL_BLEND_MODES.map((m) 
 
 export function NewLayerDialog({
   defaultName,
+  canClip,
   onSubmit,
   onClose,
 }: {
   defaultName: string
+  canClip: boolean
   onSubmit: (values: NewLayerSubmit) => void
   onClose: () => void
 }) {
@@ -36,6 +40,7 @@ export function NewLayerDialog({
   const [colorTag, setColorTag] = useState<LayerColorTag>('none')
   const [blendMode, setBlendMode] = useState<PixelBlendMode>('normal')
   const [opacityPct, setOpacityPct] = useState(100)
+  const [clipped, setClipped] = useState(false)
   const [fillNeutral, setFillNeutral] = useState(false)
 
   const neutral = neutralFillForBlendMode(blendMode)
@@ -56,13 +61,13 @@ export function NewLayerDialog({
         aria-label="新建图层"
         onKeyDown={(e) => {
           e.stopPropagation()
-          if (e.key === 'Escape') onClose()
+          if (e.key === 'Escape' && !e.nativeEvent.isComposing) onClose()
         }}
       >
         <header className="cc-image-modal-head">
           <div className="cc-image-modal-title-row">
             <h3>新建图层</h3>
-            <span className="cc-image-kbd">Alt + 点击新建 · ⇧⌘N</span>
+            <span className="cc-image-kbd">{shortcutLabel('Ctrl+Shift+N')} · Shift+N</span>
           </div>
           <button type="button" className="btn is-icon" aria-label="关闭" onClick={onClose}>
             <X size={15} />
@@ -78,6 +83,7 @@ export function NewLayerDialog({
               colorTag,
               blendMode,
               opacity: Math.max(0, Math.min(1, opacityPct / 100)),
+              clipped: canClip && clipped,
               fillNeutral: Boolean(neutral && fillNeutral),
             })
           }}
@@ -92,6 +98,7 @@ export function NewLayerDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               autoFocus
+              onFocus={(e) => e.currentTarget.select()}
             />
           </div>
 
@@ -142,23 +149,44 @@ export function NewLayerDialog({
                 </span>
               </label>
               <p className="cc-image-hint">
-                填满{neutral.label}后当前合成画面保持视觉不变；相同中性色分块将在同账号内自动去重仅计费一份。
+                {neutral.label}是{blendLabel}模式的中性色，填充后可保持下方画面的原貌。
               </p>
             </div>
           )}
 
           <div className="cc-image-form-row">
+            <label className="cc-image-check" title={canClip ? undefined : '请先建立基底图层'}>
+              <input
+                type="checkbox"
+                disabled={!canClip}
+                checked={canClip && clipped}
+                onChange={(e) => setClipped(e.target.checked)}
+              />
+              使用前一图层创建剪贴蒙版
+            </label>
+          </div>
+          <div className="cc-image-form-row">
             <label htmlFor="cc-img-new-layer-opacity">不透明度</label>
             <div className="cc-image-slider-row">
               <input
-                id="cc-img-new-layer-opacity"
+                aria-label="拖动调整图层不透明度"
                 type="range"
                 min={0}
                 max={100}
                 value={opacityPct}
                 onChange={(e) => setOpacityPct(Number(e.target.value))}
               />
-              <span className="cc-image-num-chip">{opacityPct}%</span>
+              <input
+                id="cc-img-new-layer-opacity"
+                type="number"
+                className="cc-image-input is-num"
+                min={0}
+                max={100}
+                value={opacityPct}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setOpacityPct(Math.min(100, Math.max(0, Number(e.target.value))))}
+              />
+              <span>%</span>
             </div>
           </div>
 

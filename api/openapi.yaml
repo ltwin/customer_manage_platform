@@ -7288,7 +7288,7 @@ components:
     ImageRenderCapability:
       in: query
       name: image_render
-      description: 能读取参数化像素层的客户端传 affine-v1。旧客户端遇到此表示时返回 426，须保留本地草稿并刷新。
+      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
       schema:
         type: string
     AvatarIfMatch:
@@ -16395,17 +16395,39 @@ components:
       properties:
         manifest_root_id:
           type: string
+          pattern: '^m2_[0-9a-f]{64}$'
+          description: 账号内的 r8 根，省略时整面采用默认色
         enabled:
           type: boolean
         density:
           type: number
+          minimum: 0
+          maximum: 1
         feather:
           type: number
+          minimum: 0
+          maximum: 250
         default_fill:
           type: string
           enum:
           - white
           - black
+    CreativeImageMaskProperties:
+      type: object
+      description: update_layers 中 mask_properties 仅更新已有蒙版参数，不改变默认色或根引用。
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        enabled:
+          type: boolean
+        density:
+          type: number
+          minimum: 0
+          maximum: 1
+        feather:
+          type: number
+          minimum: 0
+          maximum: 250
     CreativeImageTransformSource:
       type: object
       additionalProperties: false
@@ -16508,6 +16530,15 @@ components:
           type: boolean
         locked_all:
           type: boolean
+        locked_transparency:
+          type: boolean
+          description: 仅像素层，填色保持 alpha。缺省为 false。
+        locked_pixels:
+          type: boolean
+          description: 仅像素层，禁止更换图像面。缺省为 false。
+        clipped:
+          type: boolean
+          description: 剪贴至同父级下方最近的非剪贴层。缺省为 false。
         offset_x:
           type: integer
         offset_y:
@@ -18593,7 +18624,7 @@ components:
         nullable: true
     CreativeDocumentOperation:
       type: object
-      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。
+      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。
       required:
       - op
       properties:

@@ -3,6 +3,7 @@ import type {
   ImageCanvas,
   ImageLayer,
   ImageMask,
+  ImageMaskProperties,
   ImageOrigin,
   ImageState,
 } from '../api.ts'
@@ -18,6 +19,10 @@ export type LayerPatch = {
   fill_opacity?: number
   locked_position?: boolean
   locked_all?: boolean
+  locked_transparency?: boolean
+  locked_pixels?: boolean
+  clipped?: boolean
+  mask_properties?: ImageMaskProperties
   offset_x?: number
   offset_y?: number
 }
@@ -33,15 +38,22 @@ export type LayerDuplicateSpec = LayerPlacement & {
 }
 
 export type ImageOperation =
-  | { op: 'add_layers'; layers: ImageLayer[] }
+  | { op: 'add_layers'; layers: ImageLayer[]; placements?: LayerPlacement[] }
   | { op: 'update_layers'; layers: LayerPatch[] }
   | { op: 'reparent_layers'; layers: LayerPlacement[] }
-  | { op: 'duplicate_layers'; layers: LayerDuplicateSpec[] }
-  | { op: 'remove_layers'; ids: string[] }
+  | { op: 'duplicate_layers'; layers: LayerDuplicateSpec[]; placements?: LayerPlacement[] }
+  | { op: 'remove_layers'; ids: string[]; placements?: LayerPlacement[] }
   | { op: 'merge_layers'; ids: string[]; layer: ImageLayer }
   | { op: 'set_layer_pixels'; id: string; manifest_root_id: string; pixel_bounds: ImageBounds; transform_source?: ImageLayer['transform_source'] }
+  | { op: 'set_mask_pixels'; id: string; manifest_root_id: string }
   | { op: 'set_layer_mask'; id: string; mask: ImageMask | null }
   | { op: 'resize_canvas'; canvas: ImageCanvas; shift_x?: number; shift_y?: number }
+
+export function replacementUnit(op: ImageOperation) {
+  if (op.op === 'set_layer_pixels') return `layer:${op.id}:pixels`
+  if (op.op === 'set_mask_pixels') return `layer:${op.id}:mask`
+  return null
+}
 
 function cloneSource(source: ImageLayer['transform_source']) {
   return source && { ...source, pixel_bounds: { ...source.pixel_bounds }, ...(source.sampling && { sampling: { ...source.sampling } }) }
@@ -65,11 +77,18 @@ export function cloneImageState(state: ImageState): ImageState {
   }
 }
 
-/** Applies a single I1 image operation onto a cloned ImageState (mirrors backend ops.go). */
+/** Applies a single image operation onto a cloned ImageState (mirrors backend ops.go). */
 export function applyImageOp(state: ImageState, op: ImageOperation): ImageState {
   const next = cloneImageState(state)
   const find = (id: string) => next.layers.find((l) => l.id === id)
 
+  const placements = op.op === 'reparent_layers' ? op.layers : 'placements' in op ? op.placements : undefined
+  for (const p of placements ?? []) {
+    const target = find(p.id)
+    if (!target || target.locked_all || target.locked_position) continue
+    target.parent_id = p.parent_id
+    target.order = p.order
+  }
   switch (op.op) {
     case 'add_layers':
       next.layers.push(...op.layers.map(cloneLayer))
@@ -89,18 +108,18 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
         if (patch.fill_opacity !== undefined) target.fill_opacity = patch.fill_opacity
         if (patch.locked_all !== undefined) target.locked_all = patch.locked_all
         if (patch.locked_position !== undefined) target.locked_position = patch.locked_position
+        if (patch.locked_transparency !== undefined) target.locked_transparency = patch.locked_transparency
+        if (patch.locked_pixels !== undefined) target.locked_pixels = patch.locked_pixels
+        if (patch.clipped !== undefined) target.clipped = patch.clipped
+        if (patch.mask_properties && target.mask) {
+          target.mask = { ...target.mask, ...patch.mask_properties }
+        }
         if (patch.offset_x !== undefined) target.offset_x = patch.offset_x
         if (patch.offset_y !== undefined) target.offset_y = patch.offset_y
       }
       return next
 
     case 'reparent_layers':
-      for (const p of op.layers) {
-        const target = find(p.id)
-        if (!target || target.locked_all || target.locked_position) continue
-        target.parent_id = p.parent_id
-        target.order = p.order
-      }
       return next
 
     case 'duplicate_layers':
@@ -130,11 +149,19 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
 
     case 'set_layer_pixels': {
       const target = find(op.id)
-      if (target && target.kind === 'pixel' && !target.locked_all) {
+      if (target && target.kind === 'pixel' && !target.locked_all && !target.locked_pixels) {
         target.manifest_root_id = op.manifest_root_id || undefined
         target.pixel_bounds = { ...op.pixel_bounds }
         if (op.transform_source) target.transform_source = cloneSource(op.transform_source)
         else delete target.transform_source
+      }
+      return next
+    }
+
+    case 'set_mask_pixels': {
+      const target = find(op.id)
+      if (target?.mask && !target.locked_all) {
+        target.mask.manifest_root_id = op.manifest_root_id || undefined
       }
       return next
     }
@@ -154,7 +181,7 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
       if (shiftX !== 0 || shiftY !== 0) {
         // Matches backend ops.go: a translated canvas origin shifts every pixel layer, including locked ones.
         for (const l of next.layers) {
-          if (l.kind === 'pixel') {
+          if (l.kind === 'pixel' || l.mask) {
             l.offset_x += shiftX
             l.offset_y += shiftY
           }
@@ -173,11 +200,16 @@ export function applyImageOps(state: ImageState, ops: readonly ImageOperation[])
   return cur
 }
 
-/** Computes the exact set of existing document units touched by ops for optimistic expected checks. */
-export function touchedUnitsForOps(
-  state: ImageState,
-  ops: readonly ImageOperation[],
-): string[] {
+/** Read dependencies guard the operation but never grant ownership of undo units. */
+export function touchedUnitsForOps(state: ImageState, ops: readonly ImageOperation[]): string[] {
+  return existingUnits(state, ops, true)
+}
+
+export function writtenUnitsForOps(state: ImageState, ops: readonly ImageOperation[]): string[] {
+  return existingUnits(state, ops, false)
+}
+
+function existingUnits(state: ImageState, ops: readonly ImageOperation[], includeReads: boolean): string[] {
   const existing = new Set<string>(['canvas', 'layers'])
   for (const l of state.layers) {
     existing.add(`layer:${l.id}`)
@@ -216,22 +248,41 @@ export function touchedUnitsForOps(
       case 'update_layers':
         for (const patch of op.layers) {
           addIfExisting(`layer:${patch.id}`)
+          if (patch.clipped !== undefined &&
+              patch.clipped !== !!state.layers.find((layer) => layer.id === patch.id)?.clipped) {
+            addIfExisting('layers')
+          }
         }
         break
       case 'set_layer_pixels':
-        addIfExisting(`layer:${op.id}:pixels`)
+      case 'set_mask_pixels':
+        if (includeReads) {
+          addIfExisting('canvas')
+          addIfExisting(`layer:${op.id}`)
+        }
+        addIfExisting(replacementUnit(op)!)
         break
-      case 'set_layer_mask':
-        addIfExisting(`layer:${op.id}`)
-        addIfExisting(`layer:${op.id}:mask`)
+      case 'set_layer_mask': {
+        const old = state.layers.find((layer) => layer.id === op.id)?.mask
+        if (!!old !== !!op.mask) addIfExisting('layers')
+        if (includeReads && !old && op.mask) addIfExisting('canvas')
+        if (includeReads || !old || !op.mask || old.enabled !== op.mask.enabled ||
+            old.density !== op.mask.density || old.feather !== op.mask.feather ||
+            old.default_fill !== op.mask.default_fill) {
+          addIfExisting(`layer:${op.id}`)
+        }
+        if (includeReads || !op.mask || old?.manifest_root_id !== op.mask.manifest_root_id) {
+          addIfExisting(`layer:${op.id}:mask`)
+        }
         break
+      }
       case 'resize_canvas': {
         addIfExisting('canvas')
         const shiftX = op.shift_x ?? 0
         const shiftY = op.shift_y ?? 0
         if (shiftX !== 0 || shiftY !== 0) {
           for (const l of state.layers) {
-            if (l.kind === 'pixel') {
+            if (l.kind === 'pixel' || l.mask) {
               addIfExisting(`layer:${l.id}`)
             }
           }
@@ -258,8 +309,8 @@ export function expectedMapForUnits(
 export function isPixelOperation(ops: readonly ImageOperation[]): boolean {
   // An imported layer carries a real pixel root. Replaying it as a simple
   // attribute change after a 409 could resize a canvas another tab just filled.
-  return ops.some((o) => o.op === 'set_layer_pixels' || o.op === 'set_layer_mask' ||
-    (o.op === 'add_layers' && o.layers.some((layer) => Boolean(layer.manifest_root_id))))
+  return ops.some((o) => o.op === 'set_layer_pixels' || o.op === 'set_layer_mask' || o.op === 'set_mask_pixels' ||
+    (o.op === 'add_layers' && o.layers.some((layer) => Boolean(layer.manifest_root_id || layer.mask))))
 }
 
 export function collectManifestRootIDs(state: ImageState): Set<string> {
@@ -349,7 +400,9 @@ export function applyUnitViewPatch(
     }
   }
 
-  // 4. Per-layer properties (`layer:<id>`), pixels (`layer:<id>:pixels`), and mask (`layer:<id>:mask`).
+  // Properties create the mask container. A face may precede its properties
+  // in a batched revision response, so apply the roots in a second pass.
+  const maskRoots = new Map<ImageLayer, string | undefined>()
   for (const [unit, raw] of Object.entries(imageUnits)) {
     if (!unit.startsWith('layer:') || !raw || typeof raw !== 'object') continue
     const parts = unit.split(':')
@@ -366,6 +419,10 @@ export function applyUnitViewPatch(
       if (props.fill_opacity !== undefined) target.fill_opacity = props.fill_opacity
       if (props.locked_position !== undefined) target.locked_position = props.locked_position
       if (props.locked_all !== undefined) target.locked_all = props.locked_all
+      // These optional flags are omitted when false in a complete attribute unit.
+      target.locked_pixels = props.locked_pixels ?? false
+      target.locked_transparency = props.locked_transparency ?? false
+      target.clipped = props.clipped ?? false
       if (props.offset_x !== undefined) target.offset_x = props.offset_x
       if (props.offset_y !== undefined) target.offset_y = props.offset_y
       if ('mask' in props) {
@@ -386,12 +443,13 @@ export function applyUnitViewPatch(
       else delete target.transform_source
     } else if (parts[2] === 'mask') {
       const mk = raw as { manifest_root_id?: string }
-      if (target.mask) {
-        target.mask = { ...target.mask, manifest_root_id: mk.manifest_root_id || undefined }
-      }
+      maskRoots.set(target, mk.manifest_root_id || undefined)
     }
   }
 
+  for (const [target, root] of maskRoots) {
+    if (target.mask) target.mask.manifest_root_id = root
+  }
   next.layers = [...byID.values()]
   return next
 }

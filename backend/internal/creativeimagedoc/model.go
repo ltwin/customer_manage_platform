@@ -35,6 +35,30 @@ type LayerMask struct {
 	Default string  `json:"default_fill"`
 }
 
+// Complete masks have no implicit parameters. In particular, zero density and
+// disabled are valid edits, distinct from a missing field.
+func (m *LayerMask) UnmarshalJSON(raw []byte) error {
+	var v struct {
+		Root    json.RawMessage `json:"manifest_root_id"`
+		Enabled *bool           `json:"enabled"`
+		Density *float64        `json:"density"`
+		Feather *float64        `json:"feather"`
+		Default string          `json:"default_fill"`
+	}
+	if err := creativeops.Decode(raw, &v); err != nil {
+		return err
+	}
+	if v.Enabled == nil || v.Density == nil || v.Feather == nil || v.Default == "" {
+		return creativeops.ErrValidation
+	}
+	var root string
+	if v.Root != nil && (json.Unmarshal(v.Root, &root) != nil || root == "") {
+		return creativeops.ErrValidation
+	}
+	*m = LayerMask{Root: root, Enabled: *v.Enabled, Density: *v.Density, Feather: *v.Feather, Default: v.Default}
+	return nil
+}
+
 // Sampling freezes the coordinate system used by the RGBA8 resampler.
 // Moving a committed layer changes its displayed location only.
 type Sampling struct {
@@ -103,24 +127,27 @@ func (s *TransformSource) matchesDisplay(root string, bounds Bounds) bool {
 }
 
 type Layer struct {
-	ID             string           `json:"id"`
-	Kind           string           `json:"kind"`
-	Name           string           `json:"name"`
-	Parent         *string          `json:"parent_id"`
-	Order          int              `json:"order"`
-	Visible        bool             `json:"visible"`
-	Color          string           `json:"color_tag"`
-	Blend          string           `json:"blend_mode"`
-	Opacity        float64          `json:"opacity"`
-	Fill           float64          `json:"fill_opacity"`
-	PositionLocked bool             `json:"locked_position"`
-	Locked         bool             `json:"locked_all"`
-	X              int              `json:"offset_x"`
-	Y              int              `json:"offset_y"`
-	Bounds         Bounds           `json:"pixel_bounds"`
-	Root           string           `json:"manifest_root_id,omitempty"`
-	Source         *TransformSource `json:"transform_source,omitempty"`
-	Mask           *LayerMask       `json:"mask,omitempty"`
+	ID                 string           `json:"id"`
+	Kind               string           `json:"kind"`
+	Name               string           `json:"name"`
+	Parent             *string          `json:"parent_id"`
+	Order              int              `json:"order"`
+	Visible            bool             `json:"visible"`
+	Color              string           `json:"color_tag"`
+	Blend              string           `json:"blend_mode"`
+	Opacity            float64          `json:"opacity"`
+	Fill               float64          `json:"fill_opacity"`
+	TransparencyLocked bool             `json:"locked_transparency,omitempty"`
+	PixelsLocked       bool             `json:"locked_pixels,omitempty"`
+	Clipped            bool             `json:"clipped,omitempty"`
+	PositionLocked     bool             `json:"locked_position"`
+	Locked             bool             `json:"locked_all"`
+	X                  int              `json:"offset_x"`
+	Y                  int              `json:"offset_y"`
+	Bounds             Bounds           `json:"pixel_bounds"`
+	Root               string           `json:"manifest_root_id,omitempty"`
+	Source             *TransformSource `json:"transform_source,omitempty"`
+	Mask               *LayerMask       `json:"mask,omitempty"`
 }
 type DocumentState struct {
 	Version int           `json:"schema_version"`
@@ -138,6 +165,9 @@ func between(n, lo, hi float64) bool { return !math.IsNaN(n) && n >= lo && n <= 
 
 func (l Layer) valid() bool {
 	if !layerID.MatchString(l.ID) || l.Kind != "pixel" && l.Kind != "group" || l.Order < 0 || strings.TrimSpace(l.Name) == "" || utf8.RuneCountInString(l.Name) > 200 {
+		return false
+	}
+	if l.Kind != "pixel" && (l.TransparencyLocked || l.PixelsLocked) {
 		return false
 	}
 	if !slices.Contains(colors, l.Color) || !slices.Contains(blends, l.Blend) && (l.Kind != "group" || l.Blend != "pass_through") {
@@ -177,6 +207,7 @@ func (d *DocumentState) validate() error {
 		order  int
 	}
 	places := map[position]bool{}
+	bottoms := map[string]Layer{}
 	for _, l := range d.Layers {
 		if !l.valid() {
 			return creativeops.ErrValidation
@@ -192,7 +223,17 @@ func (d *DocumentState) validate() error {
 			return creativeops.ErrValidation
 		}
 		places[key] = true
+		if first, ok := bottoms[key.parent]; !ok || l.Order < first.Order {
+			bottoms[key.parent] = l
+		}
 		nodes[l.ID] = l
+	}
+	// Exactly one sibling can be bottom-most. All higher clipped siblings
+	// then necessarily have a base, even when it is hidden.
+	for _, l := range bottoms {
+		if l.Clipped {
+			return creativeops.ErrValidation
+		}
 	}
 	for _, l := range nodes {
 		for depth := 0; l.Parent != nil; depth++ {

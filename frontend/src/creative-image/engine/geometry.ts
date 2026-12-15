@@ -9,6 +9,8 @@ export type AffineTransform = {
   /** Translation in document pixels */
   tx: number
   ty: number
+  /** Undo the previous rotation before scaling an already transformed mask. */
+  inputRotationRad?: number
   /** Scale around pivot */
   scaleX: number
   scaleY: number
@@ -61,6 +63,17 @@ export function expandRect(r: IntRect, pad: number): IntRect {
   }
 }
 
+export function maskFeatherRadius(feather: number, step: number): number {
+  return Math.ceil(3 * feather / step)
+}
+
+// A single in-flight fetch may serve several slots or layers. Include the
+// filter support of every placement even if the first slot was a prefetch.
+export function tileArrivalRect(tile: IntRect, feather: number, step: number, previous?: IntRect): IntRect {
+  const current = feather ? expandRect(tile, maskFeatherRadius(feather, step) * step) : tile
+  return previous ? unionRect(previous, current)! : current
+}
+
 /**
  * Computes the dirty region across mip levels for a layer change:
  * union(oldWorldRect, newWorldRect) expanded by the downsample filter
@@ -99,10 +112,12 @@ export function computeCrossMipDirtyRects(
 export function forwardAffineMatrix(t: AffineTransform): Matrix2x3 {
   const cos = Math.cos(t.rotationRad)
   const sin = Math.sin(t.rotationRad)
-  const a = cos * t.scaleX
-  const b = -sin * t.scaleY
-  const c = sin * t.scaleX
-  const d = cos * t.scaleY
+  const ci = Math.cos(t.inputRotationRad ?? 0)
+  const si = Math.sin(t.inputRotationRad ?? 0)
+  const a = cos * t.scaleX * ci - sin * t.scaleY * si
+  const b = -cos * t.scaleX * si - sin * t.scaleY * ci
+  const c = sin * t.scaleX * ci + cos * t.scaleY * si
+  const d = -sin * t.scaleX * si + cos * t.scaleY * ci
   const tx = t.pivotX + t.tx - (a * t.pivotX + b * t.pivotY)
   const ty = t.pivotY + t.ty - (c * t.pivotX + d * t.pivotY)
   return { a, b, tx, c, d, ty }
@@ -123,6 +138,18 @@ export function inverseAffineMatrix(t: AffineTransform): Matrix2x3 {
   const tx = -(a * m.tx + b * m.ty)
   const ty = -(c * m.tx + d * m.ty)
   return { a, b, tx, c, d, ty }
+}
+
+// next × inverse(previous) maps the displayed mask back to the original
+// source axes before applying the new (possibly non-uniform) scale.
+export function relativeTransform(previous: AffineTransform, next: AffineTransform): AffineTransform {
+  const pivotX = previous.pivotX + previous.tx
+  const pivotY = previous.pivotY + previous.ty
+  return {
+    pivotX, pivotY, tx: next.pivotX + next.tx - pivotX, ty: next.pivotY + next.ty - pivotY,
+    inputRotationRad: -previous.rotationRad, rotationRad: next.rotationRad,
+    scaleX: next.scaleX / previous.scaleX, scaleY: next.scaleY / previous.scaleY,
+  }
 }
 
 export function applyMatrix(m: Matrix2x3, x: number, y: number): [number, number] {

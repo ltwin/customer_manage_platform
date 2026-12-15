@@ -1,3 +1,5 @@
+import type { BucketInput } from './bucket.ts'
+import type { Selection, SelectionCommand, SelectSize } from '../state/selection.ts'
 import type {
   OpfsCleanKey,
   OpfsDirtyEntry,
@@ -25,7 +27,7 @@ type WorkerRequestBody = TileWorkerRequest extends infer R
 type DecodeTileSuccess = Extract<TileWorkerResponse, { ok: true; op: 'decodeTile' | 'fetchAndDecodeTile' }>
 type VoidOpSuccess = Extract<
   TileWorkerResponse,
-  { ok: true; op: 'putOpfsDirty' | 'putOpfsOpMeta' | 'deleteOpfsOperation' | 'clearAccountCleanCache' }
+  { ok: true; op: 'cacheViewportMip' | 'putOpfsDirty' | 'putOpfsOpMeta' | 'deleteOpfsOperation' | 'clearAccountCleanCache' }
 >
 
 type PendingTask = {
@@ -249,11 +251,52 @@ export class TileWorkerPool {
     })
   }
 
+  select(old: Selection | null, size: SelectSize, command: SelectionCommand, signal?: AbortSignal): Promise<Selection> {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    const id = this.nextID
+    const result = this.enqueue<Extract<TileWorkerResponse, { op: 'select' }>>(
+      { op: 'select', old, size, command }, { priority: 0 },
+    ).then((reply) => reply.result)
+    return this.abortTask(id, result, signal)
+  }
+
+  private abortTask<T>(id: number, result: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return result
+    // CPU-only selections and bucket fills can be terminated. A network read
+    // may share its worker with pending OPFS writes, so cancel just its fetch.
+    const abort = () => {
+      const index = this.queue.findIndex((item) => item.id === id)
+      if (index >= 0) this.queue.splice(index, 1)[0]!.reject(signal.reason)
+      const slot = this.slots.find((item) => item.busy?.id === id)
+      if (slot?.busy?.request.op === 'fetchAndDecodeTile') {
+        slot.worker.postMessage({ op: 'cancelFetch', id } satisfies TileWorkerRequest)
+      } else if (slot) {
+        this.onError(slot, slot.busy?.request.op === 'bucket' ? '油漆桶计算已中止' : '选区计算已中止')
+      }
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    return result.finally(() => signal.removeEventListener('abort', abort))
+  }
+
+  /** Consumes the caller's source copies. Selection buffers remain live in the editor. */
+  bucket(input: BucketInput, signal?: AbortSignal): Promise<Map<number, Uint8Array>> {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    const id = this.nextID
+    const unique = new Set<ArrayBuffer>()
+    for (const tile of input.tiles.values()) {
+      if (tile.buffer instanceof ArrayBuffer) unique.add(tile.buffer)
+    }
+    const result = this.enqueue<Extract<TileWorkerResponse, { op: 'bucket' }>>(
+      { op: 'bucket', input }, { priority: 0, transfer: [...unique] },
+    ).then((reply) => reply.result)
+    return this.abortTask(id, result, signal)
+  }
+
   /** Compress a cache miss whose raw pixels were already hashed before lookup. */
-  compressTile(pixels: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+  compressTile(pixels: Uint8Array, width: number, height: number, format: PixelFormat = 'rgba8'): Promise<Uint8Array> {
     const copy = pixels.slice()
     return this.enqueue<Extract<TileWorkerResponse, { ok: true; op: 'compressTile' }>>(
-      { op: 'compressTile', pixels: copy, width, height },
+      { op: 'compressTile', pixels: copy, width, height, format },
       { priority: 2, transfer: [copy.buffer] },
     ).then((r) => r.wire)
   }
@@ -319,12 +362,16 @@ export class TileWorkerPool {
       expectedFormat?: PixelFormat
       cleanCache?: OpfsCleanKey
       downsampleMip?: number
+      signal?: AbortSignal
       priority?: TaskPriority
       distanceSq?: number
       epoch?: TaskEpoch
     } = {},
   ): Promise<{ pixels: Uint8Array; width: number; height: number; format: PixelFormat; sha256: string; fromCleanCache: boolean }> {
-    return this.enqueue<DecodeTileSuccess>(
+    const { signal } = options
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    const id = this.nextID
+    const result = this.enqueue<DecodeTileSuccess>(
       {
         op: 'fetchAndDecodeTile',
         url,
@@ -347,6 +394,23 @@ export class TileWorkerPool {
       sha256: r.sha256,
       fromCleanCache: r.fromCleanCache,
     }))
+    return this.abortTask(id, result, signal)
+  }
+
+  // Imported viewport data is already reduced. Bound the copies waiting
+  // behind foreground work and never transfer a live raster's backing buffer.
+  private pendingMipBytes = 0
+
+  cacheViewportMip(key: OpfsCleanKey & { mip: number }, pixels: Uint8Array,
+    width: number, height: number, format: PixelFormat): void {
+    const bytes = pixels.byteLength
+    if (key.mip < 2 || this.pendingMipBytes + bytes > 8 * 1024 * 1024) return
+    this.pendingMipBytes += bytes
+    const copy = pixels.slice()
+    void this.enqueue<VoidOpSuccess>(
+      { op: 'cacheViewportMip', key, pixels: copy, width, height, format },
+      { priority: 2, transfer: [copy.buffer] },
+    ).catch(() => {}).finally(() => { this.pendingMipBytes -= bytes })
   }
 
   putOpfsDirty(key: OpfsDirtyKey, wire: Uint8Array): Promise<void> {
