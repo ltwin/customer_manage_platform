@@ -1,6 +1,6 @@
 {
   "uid": "132cd6b6-416e-4c9a-8d20-f25fb8b528ad",
-  "revision": 10,
+  "revision": 11,
   "id": "image-selection-masks",
   "kind": "feature",
   "assurance": "governed",
@@ -33,7 +33,57 @@
   },
   "state": "closed",
   "createdAt": "2026-12-14T09:01:34.101Z",
-  "updatedAt": "2026-12-15T04:05:14.574Z",
+  "updatedAt": "2026-12-15T04:09:46.122Z",
+  "integration": {
+    "by": "samson",
+    "at": "2026-12-15T04:09:45.925Z",
+    "summary": "负责人已确认 I2 收尾并合入 develop。主检出将 f23ce1ac 通过非快进合并提交 6af7567c 集成。make check-merge 通过，构建、lint、生成物、1718 项前端单测及全仓 Go 包测试通过。按项目规则跳过未改动的 ops。真实 OSS、Windows 实机和 Photoshop 参照标定仍未测。",
+    "method": "checks",
+    "sourceCommit": "f23ce1ac571f26f6268d6bcf0d4e08ea888f9bfb",
+    "targetCommit": "6af7567ca7ec8d8b73100b9fc7d274fa5ba52556",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "f909e310b98f13a84d4adb1254f0b76d479b573940e9b61fd2a09c99680aad2b"
+    },
+    "runs": [
+      {
+        "id": "backend-check",
+        "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+        "exitCode": 0,
+        "at": "2026-12-15T04:09:09.305Z",
+        "commit": "6af7567ca7ec8d8b73100b9fc7d274fa5ba52556",
+        "codeDigest": "12bbc70524e389906dca22602f65fdbe3cd133a898e17b6eda2b695ed4ec61b0",
+        "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+      },
+      {
+        "id": "frontend-check",
+        "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+        "exitCode": 0,
+        "at": "2026-12-15T04:09:21.269Z",
+        "commit": "6af7567ca7ec8d8b73100b9fc7d274fa5ba52556",
+        "codeDigest": "12bbc70524e389906dca22602f65fdbe3cd133a898e17b6eda2b695ed4ec61b0",
+        "tail": "…(truncated)\na file only exports components. Use a new file to share constants or functions between components.\nsrc/account/AccountCenterContext.tsx:116:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/account/AccountCenterContext.tsx:124:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/Toolbar.tsx:41:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/Properties.tsx:442:14: warning react(only-export-components): Fast refresh only works when a file only exports components. Move your React context(s) to a separate file.\nsrc/creative-scene/panels/ExportDialog.tsx:17:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/ExportDialog.tsx:21:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/creative-scene/panels/MaterialSlots.tsx:36:14: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/MaterialSlots.tsx:48:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components."
+      },
+      {
+        "id": "frontend-test",
+        "command": "make test-frontend",
+        "exitCode": 0,
+        "at": "2026-12-15T04:09:37.779Z",
+        "commit": "6af7567ca7ec8d8b73100b9fc7d274fa5ba52556",
+        "codeDigest": "12bbc70524e389906dca22602f65fdbe3cd133a898e17b6eda2b695ed4ec61b0",
+        "tail": "…(truncated)\nys bounded (0.436458ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.388541ms)\n(node:45578) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (16.091834ms)\n✔ reconnects resume from the caller cursor (1064.218292ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2203.601709ms)\n(node:45579) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (15.272458ms)\n✔ working windows count as active; idle hours around them collapse (7.289125ms)\n✔ overnight slots keep their hours active before the working window (12.9985ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (4.643125ms)\n✔ filtered-out slot types do not count as active (9.095583ms)\n✔ cancelled shoots are ignored unless explicitly shown (5.638583ms)\n✔ idle runs shorter than two hours do not collapse (3.746708ms)\n✔ segments cover the timeline and honour expanded keys (0.189375ms)\n✔ weekCollapseBandKey is stable across weeks (0.065291ms)\n✔ scale maps minutes through collapsed bands (0.184209ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.055084ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.924542ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.880583ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.065333ms)\n✔ cross-month week headings disclose the month of each date (0.068916ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.994125ms)\nℹ tests 1718\nℹ suites 0\nℹ pass 1718\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 15697.519916"
+      },
+      {
+        "id": "generate-check",
+        "command": "make generate-check",
+        "exitCode": 0,
+        "at": "2026-12-15T04:09:41.001Z",
+        "commit": "6af7567ca7ec8d8b73100b9fc7d274fa5ba52556",
+        "codeDigest": "12bbc70524e389906dca22602f65fdbe3cd133a898e17b6eda2b695ed4ec61b0",
+        "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [214.8ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+      }
+    ]
+  },
   "risk": {
     "factors": [
       "trust-boundary",
