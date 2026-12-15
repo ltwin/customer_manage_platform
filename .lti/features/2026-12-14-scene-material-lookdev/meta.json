@@ -1,0 +1,15 @@
+{
+  "uid": "3451d482-0ded-4b17-981b-6f4d5208b87c",
+  "revision": 1,
+  "id": "scene-material-lookdev",
+  "createdAt": "2026-12-14T09:37:55.762Z",
+  "updatedAt": "2026-12-14T09:37:56.031Z",
+  "state": "proposed",
+  "designBaselines": [],
+  "children": [],
+  "policy": "serial",
+  "verifications": [],
+  "resolutions": [],
+  "type": "epic",
+  "stage": "define"
+}

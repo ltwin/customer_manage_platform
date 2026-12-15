@@ -1,0 +1,314 @@
+{
+  "schemaVersion": 1,
+  "uid": "776848fb-436b-4391-a6a0-daf9ef48a184",
+  "id": "scene-cinematic-cg",
+  "title": "影视级 3D CG 创作体系",
+  "createdAt": "2026-12-14T09:37:55.065Z",
+  "updatedAt": "2026-12-15T12:26:29.640Z",
+  "revision": 31,
+  "milestones": [
+    {
+      "id": "m0-lighting-baseline",
+      "goal": "稳定实时 GI、静止精化与大光比曝光，形成可复拍的检查基线",
+      "acceptance": "Q5、Q6 与曝光专项收口，核对薄墙、夜景人工灯和窗光。锁机位与曝光留存基础参考和带观感图，记录配置并释放共享契约。",
+      "dependsOn": [],
+      "items": [
+        {
+          "uid": "218824f6-b7b7-4a77-8eb2-17cb8c874b56",
+          "id": "scene-render-quality",
+          "scope": "CG-01：实时 GI 清晰度、探针抗漏光、光追阴影、Q5 逐像素 Final Gather 与 Q6 静止精化/温和 Bloom 收口",
+          "linkedAt": "2026-12-15T12:26:13.793Z",
+          "planHash": "1ec199d9d9fab085cbe108b39c5bf2e578504d832ae88832776c23057ac495e4",
+          "planCommit": null
+        },
+        {
+          "uid": "1db51d20-6a71-4b18-9f55-04bafa082955",
+          "id": "scene-exposure-dynamic-range",
+          "scope": "CG-02：物理天空人工灯测光、测光下限、实时 EV100 读数、AgX 观感与局部曝光",
+          "linkedAt": "2026-12-15T12:26:16.941Z",
+          "planHash": "1ec199d9d9fab085cbe108b39c5bf2e578504d832ae88832776c23057ac495e4",
+          "planCommit": null
+        }
+      ]
+    },
+    {
+      "id": "m1-lookdev-and-modeling",
+      "goal": "同一道具完成新品辨材、使用两年、指定返修与跨镜头复用",
+      "acceptance": "按 A2 和器材箱六组样片逐项验收。三套光下区分四种新品材料，独立控制短程缝隙与中程 AO。同槽局部返修不波及保护区，喷号和检修签先后正确，双副本重放互不影响。核对 4K 局部、透明叠底和兼容路径，受支持的 WebGPU 另验画外反射与 GI。遵守 Metal 16 纹理、8 存储缓冲和 512 KiB 快照上限。",
+      "dependsOn": [
+        "m0-lighting-baseline"
+      ],
+      "items": [
+        {
+          "uid": "3451d482-0ded-4b17-981b-6f4d5208b87c",
+          "id": "scene-material-lookdev",
+          "scope": "CG-03 新品控光与辨材、分尺度烘焙与通道查看、共享着色器图、按层局部返修、分阶段贴花、组合重放增量及高阶 PBR 还原",
+          "linkedAt": "2026-12-15T12:26:19.728Z",
+          "planHash": "1ec199d9d9fab085cbe108b39c5bf2e578504d832ae88832776c23057ac495e4",
+          "planCommit": null
+        },
+        {
+          "uid": "0c7a99ef-0a83-4e7e-92a4-1d5a0596e3a0",
+          "id": "scene-agent-modeling",
+          "scope": "CG-04 几何诊断、原机位局部回看、圆角与受限扫掠、挂点及源码修改。M2 核定 UV 与法线支持范围，材质调试归 CG-03",
+          "linkedAt": "2026-12-15T12:26:22.502Z",
+          "planHash": "1ec199d9d9fab085cbe108b39c5bf2e578504d832ae88832776c23057ac495e4",
+          "planCommit": null
+        },
+        {
+          "uid": "3dbbafb0-7d64-43d1-a41d-6a4388a09ff6",
+          "id": "scene-procedural-world",
+          "scope": "CG-05：程序化世界环境，与 scene-material-lookdev 共用无头声明式 Shader Graph IR → TSL 编译器",
+          "linkedAt": "2026-12-15T12:26:24.720Z",
+          "planHash": "1ec199d9d9fab085cbe108b39c5bf2e578504d832ae88832776c23057ac495e4",
+          "planCommit": null
+        },
+        {
+          "uid": "1860f61f-cee3-4c96-90bc-8fbf17122718",
+          "id": "scene-assembly-and-grouping",
+          "scope": "CG-06 父子层级、模型合并与组合资产库。与 CG-03 联验内部目标重映射、修正保留和独立双副本",
+          "linkedAt": "2026-12-15T12:26:27.246Z",
+          "planHash": "1ec199d9d9fab085cbe108b39c5bf2e578504d832ae88832776c23057ac495e4",
+          "planCommit": null
+        }
+      ]
+    },
+    {
+      "id": "m2-cinematic-rendering",
+      "goal": "离线参考、降噪成片与可重组的线性后期交付",
+      "acceptance": "按 A3 对照高采样未降噪参考和降噪成片，验证多灯阴影、折射与焦散、SSS、置换、体积、控光和镜头光学。重组场景线性 16/32-bit EXR 光照层，核对 Cryptomatte 选区、预乘边缘和独立 LUT 审片图。",
+      "dependsOn": [
+        "m1-lookdev-and-modeling"
+      ],
+      "items": []
+    },
+    {
+      "id": "m3-dynamic-performance",
+      "goal": "物理缓存、角色表演与镜头动画连续交付",
+      "acceptance": "刚体、粒子、布料、柔体、液体与烟雾缓存配合表情、曲线和轨迹约束，交付序列与视频。按 A4 复测同一短镜头连续渲染与分段续渲的接缝、材质和高光。",
+      "dependsOn": [
+        "m1-lookdev-and-modeling"
+      ],
+      "items": [
+        {
+          "uid": "b80e5540-c995-4e40-b9ae-c4d4548c218c",
+          "id": "scene-simulation-system",
+          "scope": "CG-08：统一多物理模拟与多帧序列缓存（刚体、粒子、布料、柔体、液体、动态烟雾）",
+          "linkedAt": "2026-12-15T12:26:29.614Z",
+          "planHash": "1ec199d9d9fab085cbe108b39c5bf2e578504d832ae88832776c23057ac495e4",
+          "planCommit": null
+        }
+      ]
+    },
+    {
+      "id": "m4-large-scale-ecosystem",
+      "goal": "大场景、毛发及带材质主道具的工业管线互通",
+      "acceptance": "交付合规 AI 资产接入、万级散布、毛发梳理与 UDIM/OpenUSD/Alembic 互通。按 A5 用同一道具做外部 DCC 往返，核对比例、法线、纹理方向、贴花与外观，交代烘焙替代或损失，守住性能及配额。",
+      "dependsOn": [
+        "m2-cinematic-rendering",
+        "m3-dynamic-performance"
+      ],
+      "items": []
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-14T09:37:55.065Z",
+      "action": "create"
+    },
+    {
+      "at": "2026-12-14T09:39:15.688Z",
+      "action": "add-milestone:m0-lighting-baseline",
+      "by": "owner",
+      "reason": "Owner 2026-12-14 拍板 Wave 0 先收口已锁定的实时 GI 与曝光动态范围基线"
+    },
+    {
+      "at": "2026-12-14T09:39:16.058Z",
+      "action": "add-milestone:m1-lookdev-and-modeling",
+      "by": "owner",
+      "reason": "Owner 2026-12-14 拍板 Wave 1 将材质 LookDev（吸收 scene-hdri 并统一 Shader Graph IR）与硬表面建模闭环排在最高优先级"
+    },
+    {
+      "at": "2026-12-14T09:39:16.381Z",
+      "action": "add-milestone:m2-cinematic-rendering",
+      "by": "owner",
+      "reason": "Owner 2026-12-14 拍板 Wave 2 推进无偏物理真值渲染与专业后期交付"
+    },
+    {
+      "at": "2026-12-14T09:39:16.734Z",
+      "action": "add-milestone:m3-dynamic-performance",
+      "by": "owner",
+      "reason": "Owner 2026-12-14 拍板 Wave 3 推进多物理仿真与表演动画成片"
+    },
+    {
+      "at": "2026-12-14T09:39:17.075Z",
+      "action": "add-milestone:m4-large-scale-ecosystem",
+      "by": "owner",
+      "reason": "Owner 2026-12-14 拍板 Wave 4 推进大场景生态与专业工业管线互通"
+    },
+    {
+      "at": "2026-12-14T09:39:32.606Z",
+      "action": "link:m0-lighting-baseline:218824f6-b7b7-4a77-8eb2-17cb8c874b56",
+      "by": "owner",
+      "reason": "纳入 Wave 0 画质与契约收口基线"
+    },
+    {
+      "at": "2026-12-14T09:39:34.289Z",
+      "action": "link:m0-lighting-baseline:1db51d20-6a71-4b18-9f55-04bafa082955",
+      "by": "owner",
+      "reason": "纳入 Wave 0 动态范围与测光基线"
+    },
+    {
+      "at": "2026-12-14T09:39:35.696Z",
+      "action": "link:m1-lookdev-and-modeling:3451d482-0ded-4b17-981b-6f4d5208b87c",
+      "by": "owner",
+      "reason": "Wave 1 核心 P0 新建 Epic，彻底解决硬表面材质做旧、贴花与反射环境痛点"
+    },
+    {
+      "at": "2026-12-14T09:39:37.175Z",
+      "action": "link:m1-lookdev-and-modeling:0c7a99ef-0a83-4e7e-92a4-1d5a0596e3a0",
+      "by": "owner",
+      "reason": "Wave 1 硬表面建模协同主力"
+    },
+    {
+      "at": "2026-12-14T09:39:39.545Z",
+      "action": "link:m1-lookdev-and-modeling:3dbbafb0-7d64-43d1-a41d-6a4388a09ff6",
+      "by": "owner",
+      "reason": "Owner 2026-12-14 决定统一 Shader Graph IR 底座"
+    },
+    {
+      "at": "2026-12-14T09:39:41.073Z",
+      "action": "link:m1-lookdev-and-modeling:1860f61f-cee3-4c96-90bc-8fbf17122718",
+      "by": "owner",
+      "reason": "Wave 1 硬表面组件装配与复用支撑"
+    },
+    {
+      "at": "2026-12-14T09:39:46.854Z",
+      "action": "link:m3-dynamic-performance:b80e5540-c995-4e40-b9ae-c4d4548c218c",
+      "by": "owner",
+      "reason": "Wave 3 动态物理 VFX 主力"
+    },
+    {
+      "at": "2026-12-14T10:03:56.638Z",
+      "action": "relink:m0-lighting-baseline:218824f6-b7b7-4a77-8eb2-17cb8c874b56",
+      "by": "owner",
+      "reason": "红队评审后补充 plan.md 追踪阶段资源红线与重型任务 32 KiB 回执说明，不影响既有交付范围，同步基线"
+    },
+    {
+      "at": "2026-12-14T10:03:58.824Z",
+      "action": "relink:m0-lighting-baseline:1db51d20-6a71-4b18-9f55-04bafa082955",
+      "by": "owner",
+      "reason": "红队评审后补充 plan.md 追踪阶段资源红线与重型任务 32 KiB 回执说明，不影响既有交付范围，同步基线"
+    },
+    {
+      "at": "2026-12-14T10:04:00.728Z",
+      "action": "relink:m1-lookdev-and-modeling:3451d482-0ded-4b17-981b-6f4d5208b87c",
+      "by": "owner",
+      "reason": "红队评审后补充 plan.md 追踪阶段资源红线与重型任务 32 KiB 回执说明，不影响既有交付范围，同步基线"
+    },
+    {
+      "at": "2026-12-14T10:04:02.530Z",
+      "action": "relink:m1-lookdev-and-modeling:0c7a99ef-0a83-4e7e-92a4-1d5a0596e3a0",
+      "by": "owner",
+      "reason": "红队评审后补充 plan.md 追踪阶段资源红线与重型任务 32 KiB 回执说明，不影响既有交付范围，同步基线"
+    },
+    {
+      "at": "2026-12-14T10:04:04.263Z",
+      "action": "relink:m1-lookdev-and-modeling:3dbbafb0-7d64-43d1-a41d-6a4388a09ff6",
+      "by": "owner",
+      "reason": "红队评审后补充 plan.md 追踪阶段资源红线与重型任务 32 KiB 回执说明，不影响既有交付范围，同步基线"
+    },
+    {
+      "at": "2026-12-14T10:04:06.058Z",
+      "action": "relink:m1-lookdev-and-modeling:1860f61f-cee3-4c96-90bc-8fbf17122718",
+      "by": "owner",
+      "reason": "红队评审后补充 plan.md 追踪阶段资源红线与重型任务 32 KiB 回执说明，不影响既有交付范围，同步基线"
+    },
+    {
+      "at": "2026-12-14T10:04:07.821Z",
+      "action": "relink:m3-dynamic-performance:b80e5540-c995-4e40-b9ae-c4d4548c218c",
+      "by": "owner",
+      "reason": "红队评审后补充 plan.md 追踪阶段资源红线与重型任务 32 KiB 回执说明，不影响既有交付范围，同步基线"
+    },
+    {
+      "at": "2026-12-15T12:26:00.881Z",
+      "action": "revise-milestone:m0-lighting-baseline",
+      "by": "owner",
+      "reason": "按 2026-12-15 美术评审修订 A1 的交付证据，保留波次和依赖",
+      "detail": "previous: {\"goal\":\"实时 GI 接触遮挡、静止精化、温和 Bloom 与单帧大光比测光/观感基线闭环\",\"acceptance\":\"Q5 逐像素 Final Gather 与 Q6 静止精化/Bloom 合入结案，夜景人工灯不再爆曝，高光比室内可通过 AgX 观感与局部曝光稳定出图并释放共享契约归属\",\"dependsOn\":[]}"
+    },
+    {
+      "at": "2026-12-15T12:26:03.649Z",
+      "action": "revise-milestone:m1-lookdev-and-modeling",
+      "by": "owner",
+      "reason": "按 2026-12-15 美术评审修订 A2 的交付证据，保留波次和依赖",
+      "detail": "previous: {\"goal\":\"硬表面与影视静帧 LookDev 质变：HDRI、网格几何烘焙、分层做旧、投影贴花、工业 PBR 与硬表面建模/装配/程序化世界闭环\",\"acceptance\":\"创作者或助手可在 HDRI 环境下完成带倒角与自动 UV 的硬表面精模，经几何烘焙驱动分层做旧并叠加分通道投影贴花，在视口、实时 GI 与 4K 导出中消除塑料 CG 感，同时严守 Metal <= 16 纹理绑定与 512 KiB 快照红线\",\"dependsOn\":[\"m0-lighting-baseline\"]}"
+    },
+    {
+      "at": "2026-12-15T12:26:05.959Z",
+      "action": "revise-milestone:m2-cinematic-rendering",
+      "by": "owner",
+      "reason": "按 2026-12-15 美术评审修订 A3 的交付证据，保留波次和依赖",
+      "detail": "previous: {\"goal\":\"跨越实时渲染近似上限：无偏物理 Path Tracing、有机与微表面物理（SSS/置换/非均匀体积）、影视控光与 EXR/AOV 专业交付闭环\",\"acceptance\":\"支持 Path Tracing + 降噪离线真值出图（玻璃真折射/焦散、突破 8 阴影灯限制），具备 SSS/置换、IES/Gobo/光链接、电影镜头光学/3D LUT 与 16/32-bit OpenEXR + AOV/Cryptomatte 多通道交付\",\"dependsOn\":[\"m1-lookdev-and-modeling\"]}"
+    },
+    {
+      "at": "2026-12-15T12:26:08.674Z",
+      "action": "revise-milestone:m3-dynamic-performance",
+      "by": "owner",
+      "reason": "按 2026-12-15 美术评审修订 A4 的交付证据，保留波次和依赖",
+      "detail": "previous: {\"goal\":\"动态物理特效与电影级角色表演动画闭环：多物理模拟缓存、面部 Blendshapes、动画曲线与序列/视频成片\",\"acceptance\":\"刚体/粒子/布料/柔体/液体/烟雾统一多帧缓存回放与导出稳定运行，角色支持 Blendshapes 表情、Graph Editor 运镜曲线与动画约束并可输出序列帧/视频成片\",\"dependsOn\":[\"m1-lookdev-and-modeling\"]}"
+    },
+    {
+      "at": "2026-12-15T12:26:11.039Z",
+      "action": "revise-milestone:m4-large-scale-ecosystem",
+      "by": "owner",
+      "reason": "按 2026-12-15 美术评审修订 A5 的交付证据，保留波次和依赖",
+      "detail": "previous: {\"goal\":\"大场景生态与专业管线互通：AI 3D 高精生成直连、GPU Instancing 地表散布、毛发梳理与 UDIM/OpenUSD 工业交换\",\"acceptance\":\"支持合规 AI 3D 资产直连、万级实例生态散布、写实毛发渲染以及多象限 UDIM 与 OpenUSD/Alembic 工业格式交换\",\"dependsOn\":[\"m2-cinematic-rendering\",\"m3-dynamic-performance\"]}"
+    },
+    {
+      "at": "2026-12-15T12:26:13.824Z",
+      "action": "relink:m0-lighting-baseline:218824f6-b7b7-4a77-8eb2-17cb8c874b56",
+      "by": "owner",
+      "reason": "同步美术评审修订后的 v1.1 规划，保留本项交付范围"
+    },
+    {
+      "at": "2026-12-15T12:26:16.982Z",
+      "action": "relink:m0-lighting-baseline:1db51d20-6a71-4b18-9f55-04bafa082955",
+      "by": "owner",
+      "reason": "同步美术评审修订后的 v1.1 规划，保留本项交付范围"
+    },
+    {
+      "at": "2026-12-15T12:26:19.758Z",
+      "action": "relink:m1-lookdev-and-modeling:3451d482-0ded-4b17-981b-6f4d5208b87c",
+      "by": "owner",
+      "reason": "按 v1.1 明确器材箱验收与专项间的职责，现行批准基线不变",
+      "detail": "scope: CG-03：HDRI 环境（吸收原 scene-hdri）、工业硬表面 PBR 库、网格几何烘焙、分层做旧与统一 Shader Graph IR、表面投影贴花及高阶 PBR 通道补齐 -> CG-03 新品控光与辨材、分尺度烘焙与通道查看、共享着色器图、按层局部返修、分阶段贴花、组合重放增量及高阶 PBR 还原"
+    },
+    {
+      "at": "2026-12-15T12:26:22.539Z",
+      "action": "relink:m1-lookdev-and-modeling:0c7a99ef-0a83-4e7e-92a4-1d5a0596e3a0",
+      "by": "owner",
+      "reason": "按 v1.1 明确器材箱验收与专项间的职责，现行批准基线不变",
+      "detail": "scope: CG-04：Agent 硬表面建模闭环（几何诊断、多视角局部裁切/调试通道、lib@2 倒角/扫掠/加权法线/自动 UV、关系摆放与源码 Patch） -> CG-04 几何诊断、原机位局部回看、圆角与受限扫掠、挂点及源码修改。M2 核定 UV 与法线支持范围，材质调试归 CG-03"
+    },
+    {
+      "at": "2026-12-15T12:26:24.744Z",
+      "action": "relink:m1-lookdev-and-modeling:3dbbafb0-7d64-43d1-a41d-6a4388a09ff6",
+      "by": "owner",
+      "reason": "同步美术评审修订后的 v1.1 规划，保留本项交付范围"
+    },
+    {
+      "at": "2026-12-15T12:26:27.274Z",
+      "action": "relink:m1-lookdev-and-modeling:1860f61f-cee3-4c96-90bc-8fbf17122718",
+      "by": "owner",
+      "reason": "按 v1.1 明确器材箱验收与专项间的职责，现行批准基线不变",
+      "detail": "scope: CG-06：任意父子层级（支撑贴花与零件随主体随动）、多模型原地合并与组合资产库复用 -> CG-06 父子层级、模型合并与组合资产库。与 CG-03 联验内部目标重映射、修正保留和独立双副本"
+    },
+    {
+      "at": "2026-12-15T12:26:29.640Z",
+      "action": "relink:m3-dynamic-performance:b80e5540-c995-4e40-b9ae-c4d4548c218c",
+      "by": "owner",
+      "reason": "同步美术评审修订后的 v1.1 规划，保留本项交付范围"
+    }
+  ]
+}
