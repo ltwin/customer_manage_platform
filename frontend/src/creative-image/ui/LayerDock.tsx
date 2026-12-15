@@ -22,7 +22,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'
-import { GeometryInput } from './GeometryOptions.tsx'
+import { ValueControl } from './ValueControl'
 import { SplitHandle } from '../../creative-canvas/components/SplitHandle.tsx'
 import type { ImageCanvas, ImageLayer, ImageManifest, ImageMaskProperties } from '../api.ts'
 import {
@@ -216,6 +216,32 @@ const LayerThumb = memo(function LayerThumb({
   return <canvas ref={ref} width={w} height={h} aria-hidden="true" style={{ width: w / 2, height: h / 2 }} />
 })
 
+export type LayerPreview = { layer: ImageLayer; patch: Partial<ImageLayer> }
+
+export function LayerValue({ layer, field, disabled, toolbar, delta = 0, preview, update }: {
+  layer: ImageLayer | null
+  field: 'opacity' | 'fill_opacity' | 'offset_x' | 'offset_y'
+  disabled: boolean
+  toolbar?: boolean
+  delta?: number
+  preview: (value: LayerPreview | null) => void
+  update: (id: string, patch: Partial<ImageLayer>) => void
+}) {
+  const percent = field === 'opacity' || field === 'fill_opacity'
+  const label = { opacity: '不透明度', fill_opacity: '填充不透明度', offset_x: '偏移 X', offset_y: '偏移 Y' }[field]
+  const factor = percent ? 100 : 1
+  return <ValueControl key={layer?.id} label={label} disabled={disabled || !layer}
+    className={percent ? 'cc-image-mini-num' : toolbar ? 'cc-image-opt-field' : 'cc-image-field'}
+    caption={toolbar ? label.slice(-1) : field === 'fill_opacity' ? '填充' : label}
+    min={percent ? 0 : undefined} max={percent ? 100 : undefined} unit={percent ? '%' : undefined}
+    value={Math.round((layer?.[field] ?? 1) * factor) + delta}
+    onPreview={n => preview(layer && n !== null ? { layer, patch: { [field]: n / factor } } : null)}
+    onChange={n => {
+      const value = percent ? n / 100 : Math.round(n)
+      if (layer && value !== layer[field]) update(layer.id, { [field]: value })
+    }} />
+}
+
 function MaskProperties({
   layer,
   controls,
@@ -226,52 +252,16 @@ function MaskProperties({
   disabled: boolean
 }) {
   const mask = layer.mask!
-  const [temp, setTemp] = useState<ImageMaskProperties>({})
   return (
     <div className="cc-image-form-stack">
-      {(['density', 'feather'] as const).map((field) => {
-        const density = field === 'density',
-          max = density ? 100 : 250,
-          label = density ? '浓度' : '羽化'
-        const v = Math.round((temp[field] ?? mask[field]) * (density ? 100 : 1))
-        const commit = (val: number) => {
-          setTemp({})
-          controls.patch(layer, { [field]: density ? val / 100 : val }, false)
-        }
-        return (
-          <label key={field} className="cc-image-mask-param">
-            <span>{label}</span>
-            <input
-              type="range"
-              min={0}
-              max={max}
-              value={v}
-              aria-label={'蒙版' + label}
-              disabled={disabled}
-              onChange={(e) => {
-                const next = Number(e.target.value) / (density ? 100 : 1)
-                setTemp({ [field]: next })
-                controls.patch(layer, { [field]: next }, true)
-              }}
-              onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-              onPointerUp={(e) => commit(Number(e.currentTarget.value))}
-              onKeyUp={(e) => {
-                if (temp[field] !== undefined) commit(Number(e.currentTarget.value))
-              }}
-              onBlur={(e) => {
-                if (temp[field] !== undefined) commit(Number(e.currentTarget.value))
-              }}
-              onPointerCancel={() => {
-                setTemp({})
-                controls.patch(layer, {}, true)
-              }}
-            />
-            <span className="cc-image-num-chip">
-              {v}
-              {density ? '%' : ' px'}
-            </span>
-          </label>
-        )
+      {(['density', 'feather'] as const).map(field => {
+        const density = field === 'density', factor = density ? 100 : 1
+        const caption = density ? '浓度' : '羽化'
+        return <ValueControl key={field} layout="range" className="cc-image-mask-param"
+          label={'蒙版' + caption} caption={caption} min={0} max={density ? 100 : 250} disabled={disabled}
+          unit={density ? '%' : ' px'} value={Math.round(mask[field] * factor)}
+          onPreview={n => controls.patch(layer, n === null ? {} : { [field]: n / factor }, true)}
+          onChange={n => controls.patch(layer, { [field]: n / factor }, false)} />
       })}
       <label className="cc-image-check">
         <input
@@ -318,6 +308,7 @@ export function LayerDock({
   onCommitPropsRatio,
   onSelectLayer,
   onUpdateLayer,
+  onPreviewLayer,
   onQuickAddLayer,
   onOpenNewLayerDialog,
   onAddGroup,
@@ -360,6 +351,7 @@ export function LayerDock({
   onCommitPropsRatio: (ratio: number) => void
   onSelectLayer: (id: string, multi: boolean) => void
   onUpdateLayer: (id: string, patch: Partial<ImageLayer>) => void
+  onPreviewLayer: (preview: LayerPreview | null) => void
   onQuickAddLayer: () => void
   onOpenNewLayerDialog: () => void
   onAddGroup: (wrap?: boolean) => void
@@ -564,32 +556,17 @@ export function LayerDock({
           ) : tool === 'transform' && transformDraft ? (
             <div className="cc-image-form-stack">
               <div className="cc-image-grid-2">
-                <label className="cc-image-field">
-                  <span>位移 X</span>
-                  <GeometryInput value={Math.round(transformDraft.tx)}
+                <ValueControl className="cc-image-field" label="位移 X" value={Math.round(transformDraft.tx)}
                     onChange={(value) => onChangeTransform({ ...transformDraft, tx: Math.round(value) })} />
-                </label>
-                <label className="cc-image-field">
-                  <span>位移 Y</span>
-                  <GeometryInput value={Math.round(transformDraft.ty)}
+                <ValueControl className="cc-image-field" label="位移 Y" value={Math.round(transformDraft.ty)}
                     onChange={(value) => onChangeTransform({ ...transformDraft, ty: Math.round(value) })} />
-                </label>
-                <label className="cc-image-field">
-                  <span>缩放 X (%)</span>
-                  <GeometryInput value={Number((transformDraft.scaleX * 100).toFixed(3))} min={0.005} max={2000} step="any"
+                <ValueControl className="cc-image-field" label="缩放 X (%)" value={Number((transformDraft.scaleX * 100).toFixed(3))} min={0.005} max={2000} step="any"
                     onChange={(value) => onChangeTransform({ ...transformDraft, scaleX: value / 100 })} />
-                </label>
-                <label className="cc-image-field">
-                  <span>缩放 Y (%)</span>
-                  <GeometryInput value={Number((transformDraft.scaleY * 100).toFixed(3))} min={0.005} max={2000} step="any"
+                <ValueControl className="cc-image-field" label="缩放 Y (%)" value={Number((transformDraft.scaleY * 100).toFixed(3))} min={0.005} max={2000} step="any"
                     onChange={(value) => onChangeTransform({ ...transformDraft, scaleY: value / 100 })} />
-                </label>
               </div>
-              <label className="cc-image-field">
-                <span>旋转角度 (°)</span>
-                <GeometryInput value={Number((transformDraft.rotationRad * 180 / Math.PI).toFixed(2))} step="any"
+              <ValueControl className="cc-image-field" label="旋转角度 (°)" value={Number((transformDraft.rotationRad * 180 / Math.PI).toFixed(2))} step="any" sliderLimit={360}
                   onChange={(value) => onChangeTransform({ ...transformDraft, rotationRad: (value % 360) * Math.PI / 180 })} />
-              </label>
               <div className="cc-image-inline-actions">
                 <button type="button" className="btn" onClick={onCancelTransform}>
                   取消
@@ -602,30 +579,9 @@ export function LayerDock({
           ) : active ? (
             <div className="cc-image-form-stack">
               <div className="cc-image-grid-2">
-                <label className="cc-image-field">
-                  <span>偏移 X</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    disabled={activePosLocked}
-                    value={active.offset_x}
-                    onChange={(e) =>
-                      onUpdateLayer(active.id, { offset_x: Math.round(Number(e.target.value) || 0) })
-                    }
-                  />
-                </label>
-                <label className="cc-image-field">
-                  <span>偏移 Y</span>
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    disabled={activePosLocked}
-                    value={active.offset_y}
-                    onChange={(e) =>
-                      onUpdateLayer(active.id, { offset_y: Math.round(Number(e.target.value) || 0) })
-                    }
-                  />
-                </label>
+                {(['offset_x','offset_y'] as const).map(field =>
+                  <LayerValue key={field} layer={active} field={field} disabled={activePosLocked}
+                    preview={onPreviewLayer} update={onUpdateLayer} />)}
               </div>
               <div className="cc-image-prop-meta">
                 <span>像素边界</span>
@@ -711,24 +667,8 @@ export function LayerDock({
                 onChange={(mode) => active && onUpdateLayer(active.id, { blend_mode: mode })}
               />
             </div>
-            <label className="cc-image-mini-num" title="不透明度">
-              <span>不透明度</span>
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="不透明度"
-                min={0}
-                max={100}
-                disabled={!active || activeLocked}
-                value={Math.round((active?.opacity ?? 1) * 100)}
-                onChange={(e) => {
-                  if (!active) return
-                  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0))
-                  onUpdateLayer(active.id, { opacity: pct / 100 })
-                }}
-              />
-              <span>%</span>
-            </label>
+            <LayerValue layer={active} field="opacity" disabled={activeLocked}
+              preview={onPreviewLayer} update={onUpdateLayer} />
           </div>
 
           <div className="cc-image-layer-ctrl-row">
@@ -762,24 +702,8 @@ export function LayerDock({
                 <Lock size={13} />
               </button>
             </div>
-            <label className="cc-image-mini-num" title="填充不透明度">
-              <span>填充</span>
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="填充不透明度"
-                min={0}
-                max={100}
-                disabled={!active || activeLocked}
-                value={Math.round((active?.fill_opacity ?? 1) * 100)}
-                onChange={(e) => {
-                  if (!active) return
-                  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0))
-                  onUpdateLayer(active.id, { fill_opacity: pct / 100 })
-                }}
-              />
-              <span>%</span>
-            </label>
+            <LayerValue layer={active} field="fill_opacity" disabled={activeLocked}
+              preview={onPreviewLayer} update={onUpdateLayer} />
           </div>
         </div>
 

@@ -1,3 +1,4 @@
+import { ValueControl } from './ValueControl'
 import { useState } from 'react'
 import { AlertTriangle, Info, Link2, Unlink2, X } from 'lucide-react'
 import type { ExportFormat } from '../workers/protocol.ts'
@@ -166,21 +167,8 @@ export function ExportDialog({
           </div>
 
           {format !== 'png' && (
-            <div className="cc-image-form-row">
-              <label htmlFor="cc-img-export-quality">压缩质量</label>
-              <div className="cc-image-slider-row">
-                <input
-                  id="cc-img-export-quality"
-                  type="range"
-                  min={1}
-                  max={100}
-                  value={quality}
-                  disabled={busy}
-                  onChange={(e) => setQuality(Number(e.target.value))}
-                />
-                <span className="cc-image-num-chip">{quality}%</span>
-              </div>
-            </div>
+            <ValueControl className="cc-image-form-row cc-image-slider-row" layout="range"
+              label="压缩质量" min={1} max={100} unit="%" value={quality} disabled={busy} onChange={setQuality} />
           )}
 
           {format === 'jpeg' && (
@@ -221,27 +209,10 @@ export function ExportDialog({
           <div className="cc-image-form-row">
             <span>输出分辨率</span>
             <div className="cc-image-dim-row">
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="输出宽度"
-                min={1}
-                max={20000}
-                value={outputWidth}
-                disabled={busy}
-                onChange={(e) => updateWidth(Number(e.target.value))}
-              />
-              <span className="cc-image-hint">×</span>
-              <input
-                type="number"
-                className="cc-image-input is-num"
-                aria-label="输出高度"
-                min={1}
-                max={20000}
-                value={outputHeight}
-                disabled={busy}
-                onChange={(e) => updateHeight(Number(e.target.value))}
-              />
+              <ValueControl label="输出宽度" caption="宽" min={1} max={20000} value={outputWidth}
+                disabled={busy} onChange={updateWidth} />
+              <ValueControl label="输出高度" caption="高" min={1} max={20000} value={outputHeight}
+                disabled={busy} onChange={updateHeight} />
               <button
                 type="button"
                 className="btn is-icon"

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowLeftRight, Check, ChevronDown, PaintBucket, X } from 'lucide-react'
 import type { FillSettings } from '../state/fill.ts'
-import { GeometryInput } from './GeometryOptions.tsx'
+import { ValueControl } from './ValueControl'
 import { ColorField, FillModal, GradientEditor, GradientStrip, OpacityField } from './GradientEditor.tsx'
 
 type Controls = { settings: FillSettings; onChange: (next: FillSettings) => void }
@@ -81,16 +81,8 @@ export function FillOptions({
               </span>
               前景色
             </label>
-            <label className="cc-image-opt-field">
-              容差
-              <GeometryInput
-                label="容差"
-                value={settings.tolerance}
-                min={0}
-                max={255}
-                onChange={(value) => update({ tolerance: Math.round(value) })}
-              />
-            </label>
+            <ValueControl label="容差" value={settings.tolerance} min={0} max={255}
+              onChange={n => update({ tolerance: Math.round(n) })} />
             <label className="cc-image-check" title="仅填充与落点相连的相近颜色">
               <input
                 type="checkbox"
@@ -150,17 +142,8 @@ export function FillOptions({
             </label>
           </>
         )}
-        <label className="cc-image-opt-field">
-          不透明度
-          <GeometryInput
-            label="工具不透明度"
-            min={0}
-            max={100}
-            value={Math.round(settings.opacity * 100)}
-            onChange={(value) => update({ opacity: value / 100 })}
-          />
-          %
-        </label>
+        <ValueControl label="工具不透明度" caption="不透明度" min={0} max={100} unit="%"
+          value={Math.round(settings.opacity * 100)} onChange={n => update({ opacity: n / 100 })} />
         <span className="cc-image-sep" />
         <span className="cc-fill-target" title={target}>
           {target}

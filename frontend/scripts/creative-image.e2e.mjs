@@ -46,6 +46,11 @@ const baseURL = process.env.CREATIVE_EDITOR_URL ?? 'http://127.0.0.1:18080'
 const screenshotDir = process.env.SCREENSHOT_DIR ?? ''
 if (screenshotDir) mkdirSync(screenshotDir, { recursive: true })
 
+async function commitNumber(field, value) {
+  await field.fill(String(value))
+  await field.press('Enter')
+}
+
 async function shot(page, name) {
   if (!screenshotDir) return
   await page.screenshot({ path: join(screenshotDir, name), fullPage: false })
@@ -982,6 +987,7 @@ async function runSuite() {
   const authorizationSizes = []
   const pendingKeys = new Map()
   let docRevision = 1
+  let penReceipt
   const maskRace = process.env.I2_CONCURRENCY ? {
     first: Promise.withResolvers(), release: Promise.withResolvers(), conflicts: 0, writes: 0,
   } : null
@@ -1192,6 +1198,12 @@ async function runSuite() {
         for (const [unit, expected] of Object.entries(payload.expected)) {
           assert.equal(unitRevs[unit], expected, 'stale expected revision for ' + unit)
         }
+      }
+      if (penReceipt && ['set_layer_pixels','set_mask_pixels'].includes(payload.operations[0].op)) {
+        const { started, release } = penReceipt
+        penReceipt = undefined
+        started.resolve()
+        await release.promise
       }
       if (maskRace && payload.operations[0].op === 'set_mask_pixels') {
         const op = payload.operations[0]
@@ -1464,6 +1476,14 @@ async function runSuite() {
   })
 
   const page = await context.newPage()
+  if (process.env.I3_BENCH && process.env.I3_TIER) {
+    // Reproduce each editor budget on the same GPU. The standard tier is
+    // auto-selected on a six-core host. Only the reported count is emulated.
+    await page.addInitScript(tier => {
+      if (tier === 'standard') Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 6 })
+      if (tier === 'low' && location.protocol === 'http:') localStorage.setItem('creative-image-perf-mode:v1', 'low')
+    }, process.env.I3_TIER)
+  }
   if (process.env.I2_SHORTCUTS && process.env.I2_WINDOWS) {
     // Exercise Windows labels on a Mac CI host. OS-reserved chords still need native QA.
     await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { get: () => 'Win32' }))
@@ -1512,6 +1532,47 @@ async function runSuite() {
   editorOpened = true
   if (moveReopen) return runMoveReopen(page, canvasDoc)
   if (process.env.I2_THUMBNAIL_BENCH === '1') return runThumbnailBenchmark(page)
+  if (process.env.I3_BENCH && process.env.I3_TIER) {
+    // Isolate the brush working set under each budget. The full cold open,
+    // pan / zoom / HD and hot reopen gates run separately on the reference host.
+    const timings = []
+    for (const tag of ['node_bench_60mp', 'node_bench_67mp']) {
+      await page.locator(`.react-flow__node[data-id="${tag}"]`).evaluate(el => {
+        el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      })
+      await page.waitForFunction(() => window.__imageEditorDebug?.getGpuMode() === 'webgpu')
+      await page.evaluate(() => window.__imageEditorDebug.setCamera({ zoom: 1, panX: 0, panY: 0 }))
+      try {
+        await page.waitForFunction(() => {
+          const tel = window.__imageEditorDebug.getTelemetry()
+          return tel?.activeMip === 0 && tel.previewMode === 'hd' && tel.residentTiles > 0 && tel.inFlightTiles === 0
+        }, undefined, { timeout: 30_000 })
+      } catch (error) {
+        const state = await page.evaluate(() => window.__imageEditorDebug.getTelemetry())
+        console.error('Failed to reach 100% detail', tag, JSON.stringify(state), pageErrors, consoleErrors)
+        throw error
+      }
+      const capture = async suffix => {
+        await page.mouse.move(3, 3)
+        const png = await page.locator('.cc-image-viewport canvas').first().screenshot()
+        if (screenshotDir) writeFileSync(join(screenshotDir, tag + '-' + suffix + '.png'), png)
+        return createHash('sha256').update(png).digest('hex')
+      }
+      await page.keyboard.press('b')
+      const initial = await capture('ready')
+      timings.push(...await brushBench(page, tag))
+      await page.keyboard.press('b')
+      const final = await capture('restored')
+      console.log('I3 viewport', tag, initial, final)
+      assert.equal(final, initial, 'switching layers and cancelling must restore the entire viewport')
+      await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
+      await page.locator('.cc-image-editor').waitFor({ state: 'detached' })
+    }
+    assert.deepEqual(pageErrors, [])
+    assert.deepEqual(consoleErrors, [])
+    assertBrushTimings(timings)
+    return
+  }
   if (process.env.I1_BENCH_ONLY === '1') return runViewportBenchmarks(page)
   if (process.env.I1_INTERACTION === '1') {
     for (const tag of ['60mp', '67mp']) await measureEditorInteraction(page, tag)
@@ -1569,7 +1630,11 @@ async function runSuite() {
     '矩形选框',
     '套索',
     '裁切 / 画布尺寸',
+    '吸管',
+    '画笔',
+    '橡皮擦',
     '油漆桶',
+    '减淡',
     '抓手（空格临时平移）',
     '缩放视图',
   ])
@@ -1800,7 +1865,7 @@ async function runSuite() {
       }
       if (process.env.I1_COMPACT_MOVES === '1') {
         const offset = bar.getByLabel('偏移 X')
-        for (let i = 1; i <= 100; i++) await offset.fill(String(i))
+        for (let i = 1; i <= 100; i++) await commitNumber(offset, i)
         await checkpoint()
         assert.equal(strictCommandValidations, 0)
         await buttons('撤销本人操作').click()
@@ -1821,9 +1886,9 @@ async function runSuite() {
         assert.equal(strictCommandValidations, 2)
         await saved(4)
         assert.equal(docState.layers[0].offset_x, 98)
-        for (const x of [101, 102, 103, 104]) await offset.fill(String(x))
+        for (const x of [101, 102, 103, 104]) await commitNumber(offset, x)
         await checkpoint()
-        assert.equal((await editor.locator('.cc-image-save-pill').innerText()).trim(), '保存中…')
+        assert.equal((await editor.locator('.cc-image-save-pill').innerText()).trim(), '已存本机')
         assert.equal(strictCommandValidations, 3)
         await saved(5)
         assert.equal(docState.layers[0].offset_x, 104)
@@ -1843,7 +1908,7 @@ async function runSuite() {
       await buttons('释放可重新读取的像素缓存').click()
       assert.ok(await buttons('释放可重新读取的像素缓存').isDisabled())
       await buttons('完成').click()
-      await bar.getByLabel('偏移 X').fill('8')
+      await commitNumber(bar.getByLabel('偏移 X'), 8)
       await buttons('自由变换').click()
       await bar.getByLabel('缩放百分比').fill('90')
       await bar.getByLabel('旋转角度').fill('15')
@@ -2095,7 +2160,7 @@ async function runSuite() {
       }
       if (reliability && process.env.I1_COMPACT_MOVES === '1') {
         const x = editor.locator('.cc-image-optionsbar').getByLabel('偏移 X')
-        for (let i = 1; i <= 100; i++) await x.fill(String(i))
+        for (let i = 1; i <= 100; i++) await commitNumber(x, i)
         assert.equal(commandBodies.length, 0, 'moves must precede the throttled upload ACK')
         await saved(3)
         assert.equal(commandBodies.length, 3)
@@ -2110,7 +2175,7 @@ async function runSuite() {
         }
         assert.equal(commandBodies.length, 3)
         await saved(4)
-        for (let value = 97; value >= 88; value--) await x.fill(String(value))
+        for (let value = 97; value >= 88; value--) await commitNumber(x, value)
         assert.equal(commandBodies.length, 4)
         await saved(5)
         assert.equal(commandBodies.length, 5)
@@ -2196,7 +2261,7 @@ async function runSuite() {
           }
           await page.bringToFront()
           await network(true)
-          await x(page).fill('17')
+          await commitNumber(x(page), 17)
           await editor.getByText('离线编辑', { exact: true }).waitFor()
           await page.waitForFunction(() => window.__imageEditorDebug?.getSessionSummary()?.draftDurable)
           await drop(260, 150)
@@ -2207,7 +2272,7 @@ async function runSuite() {
           await page.waitForFunction(() => window.__imageEditorDebug?.getSessionSummary()?.draftDurable)
           assert.equal(commandBodies.length, 2)
           await other.bringToFront()
-          await x(other).fill('41')
+          await commitNumber(x(other), 41)
           await other.waitForFunction(() => window.__imageEditorDebug?.getSessionRevision() === '3')
           await other.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd')
           await other.mouse.move(5, 5)
@@ -2515,12 +2580,14 @@ async function runSuite() {
       return
     }
     failNextCompletion = true
-    await drop(1600, 1200)
+    const bigBrush = process.env.I3_BRUSH === '1' && process.env.I3_CONTINUITY === 'large'
+    const importSize = bigBrush ? [8000,6000] : [1600,1200]
+    await drop(...importSize)
     await editor.getByRole('button', { name: '重试保存' }).waitFor()
     assert.equal(docRevision, 1, 'failed completion must not commit the provisional canvas')
     await editor.getByRole('button', { name: '重试保存' }).click()
     await saved(2)
-    assert.deepEqual([docState.canvas.width, docState.canvas.height], [1600, 1200])
+    assert.deepEqual([docState.canvas.width, docState.canvas.height], importSize)
     assert.equal(docState.layers.length, 1)
     assert.equal(docState.layers[0].offset_x, 0)
     assert.equal(docState.layers[0].offset_y, 0)
@@ -2531,6 +2598,1226 @@ async function runSuite() {
     const vp = await viewport.boundingBox()
     assert.ok(frame.width <= vp.width && frame.height <= vp.height)
     await shot(page, 'import-first.png')
+    if (process.env.I3_BRUSH === '1') {
+      const { keyboard: kb, mouse } = page
+      const bar = editor.locator('.cc-image-optionsbar')
+      const tip = bar.getByRole('button', { name: '笔尖设置' })
+      const point = (x, y) => [frame.x + frame.width * x, frame.y + frame.height * y]
+      const center = point(0.5, 0.5)
+      const root = () => docState.layers[0].manifest_root_id
+      const original = root()
+      const persistedPixel = (manifestID, x, y) => {
+        const {tiles, bounds, tile_edge: edge, pixel_format} = manifestStore.get(manifestID)
+        const u=x-bounds.x, v=y-bounds.y, tx=Math.floor(u/edge), ty=Math.floor(v/edge)
+        const slot = tiles.find(t=>t.tx===tx && t.ty===ty)
+        assert.ok(slot, 'missing slot at '+[tx,ty].join())
+        const pixels = inflateSync(dynamicTileBytes.get(slot.tile_id).subarray(LTI1_HEADER_SIZE))
+        const size = pixel_format==='r8' ? 1 : 4
+        const idx = ((v % edge)*Math.min(edge,bounds.width-tx*edge) + (u%edge))*size
+        return [...pixels.subarray(idx,idx+size)]
+      }
+      const waitIdle = async () => {
+        await page.waitForFunction(() => {
+          const s = window.__imageEditorDebug?.getSessionSummary()
+          return s?.statusKind === 'idle' && !s.pendingStrokes
+        }, undefined, {timeout:8000})
+      }
+      await kb.press('b')
+      await tip.waitFor({ timeout: 3000 })
+      if (process.env.I3_CONTINUITY) {
+        const run = process.env.I3_CONTINUITY
+        const checkReopen = async () => {
+          const hash=()=>page.evaluate(async()=>{
+            const {bytes}=await window.__imageEditorDebug.runExport({format:'png',quality:1,outputWidth:1600,outputHeight:1200})
+            return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))]
+          })
+          const before=await hash()
+          await page.reload({waitUntil:'domcontentloaded'})
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await page.waitForFunction(()=>window.__imageEditorDebug?.getGpuMode()==='webgpu')
+          await saved(docRevision)
+          // The session revision can be ready before the editor binds its first scene.
+          await page.waitForFunction(() => window.__imageEditorDebug?.getTelemetry()?.previewMode === 'hd'
+            && document.querySelector('.cc-image-layer-row[data-layer-id]'))
+          assert.deepEqual(await hash(),before)
+        }
+        const start = async (y) => {
+          await mouse.move(...point(.18, y))
+          await mouse.down()
+          await mouse.move(...point(.81, y), { steps: 7 })
+        }
+        if (run === 'toolbar') {
+          // A one-pixel button translation can summon two scrollbars on systems
+          // with non-overlay scrollbars. Observe the pressed frame too.
+          const check = async (button, popup) => {
+            await button.hover()
+            const monitor = await button.evaluateHandle(trigger => {
+              const elements = [trigger, trigger.closest('.cc-brush-options,.cc-fill-options,.cc-image-crop-settings'),
+                trigger.closest('.cc-image-optionsbar'), document.querySelector('.cc-image-viewport')].filter(Boolean)
+              const measure = () => elements.map(el => {
+                const {x,y,width,height} = el.getBoundingClientRect()
+                return [x,y,width,height,el.clientWidth,el.clientHeight,el.scrollWidth,el.scrollHeight]
+              })
+              const initial = JSON.stringify(measure())
+              let changed = null, frame
+              const record = () => {
+                const next = measure()
+                if (initial !== JSON.stringify(next)) changed ??= { initial:JSON.parse(initial), next }
+                frame = requestAnimationFrame(record)
+              }
+              record()
+              return () => { cancelAnimationFrame(frame); return changed }
+            })
+            await mouse.down()
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+            await mouse.up()
+            await popup.waitFor({timeout:2000})
+            await kb.press('Escape')
+            await popup.waitFor({state:'detached',timeout:2000})
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(done)))
+            assert.equal(await monitor.evaluate(stop => stop()), null, await button.getAttribute('aria-label'))
+            await monitor.dispose()
+          }
+          await check(tip,page.getByRole('dialog',{name:'笔尖设置'}))
+          await check(bar.locator('[data-value="流量"] .cc-value-trigger'),bar.getByRole('slider',{name:'流量滑条'}))
+          for (const [key,label] of [['i','取样大小'],['i','取样来源'],['o','明暗工具'],['c','裁切比例']]) {
+            await kb.press(key)
+            await check(bar.getByRole('combobox',{name:label}),page.getByRole('listbox',{name:label}))
+          }
+          assert.equal(docRevision,2)
+        } else if (run === 'layout') {
+          for (const width of [1440, 1024, 680]) {
+            await page.setViewportSize({width, height:760})
+            for (const k of ['i','b','o','g','Shift+g','c']) {
+              await kb.press(k)
+              await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+              const dims = await bar.evaluate(el => [el, ...el.querySelectorAll('.cc-image-crop-settings,.cc-brush-options,.cc-fill-options')].map(e=>[e.clientWidth, e.scrollWidth]))
+              assert.ok(dims.every(([w, scroll]) => scroll <= w+1), JSON.stringify({width,k,dims}))
+              if (k==='i' || k==='c') await shot(page,'bar-'+width+'-'+k+'.png')
+              if (k==='c') await kb.press('Escape')
+            }
+          }
+        } else if (run === 'eyedropper') {
+          const ring = viewport.locator('.cc-sample-ring')
+          const source = () => editor.locator('.cc-fill-swatch.is-foreground input').inputValue()
+          const cursor = () => viewport.evaluate(el => getComputedStyle(el).cursor)
+          const waitColor = async () => {
+            await page.waitForFunction(() => !!document.querySelector('.cc-sample-ring')?.dataset.color, undefined, {timeout:3000})
+            return ring.getAttribute('data-color')
+          }
+          await tip.click()
+          const panel = page.getByRole('dialog',{name:'笔尖设置'})
+          await panel.getByRole('button',{name:'硬边圆'}).click()
+          await panel.getByRole('spinbutton',{name:'大小'}).fill('20')
+          await kb.press('Enter')
+          await kb.press('Escape')
+          // A small black dot straddles a tile boundary. Area sampling must
+          // include both the dot and its surroundings at native resolution.
+          await panel.waitFor({state:'detached',timeout:1500})
+          const at = point(512/1600, .5)
+          await mouse.click(...at)
+          await waitIdle()
+          await kb.press('i')
+          await mouse.move(...at)
+          assert.deepEqual(persistedPixel(root(),512,600), [0,0,0,255])
+          const eye = await cursor()
+          assert.match(eye, /image\/svg/)
+          assert.equal(await ring.count(),0,'hover should leave the image clear')
+          const toggle = bar.getByRole('checkbox',{name:'显示取样环'})
+          assert.equal(await toggle.isChecked(),true)
+          await mouse.down()
+          assert.equal(await waitColor(), '#000000')
+          const {width,height} = await ring.boundingBox()
+          assert.equal(width,height)
+          assert.ok(width < 56)
+          await mouse.up()
+          assert.equal(await ring.count(),0)
+          await bar.getByLabel('取样大小').click()
+          await page.getByRole('option',{name:'101 × 101 平均'}).click()
+          await mouse.move(...at)
+          assert.equal(await ring.count(),0)
+          await mouse.down()
+          const mean = await waitColor()
+          assert.notEqual(mean, '#000000')
+          assert.equal(await source(), '#000000', 'preview must not commit foreground')
+          await mouse.move(...point(.75,.5))
+          await page.waitForFunction(v => {
+            const color = document.querySelector('.cc-sample-ring')?.dataset.color
+            return color && color !== v
+          }, mean, {timeout:2000})
+          const picked = await waitColor()
+          await shot(page,'eyedropper.png')
+          await mouse.up()
+          assert.equal(await ring.count(),0)
+          await page.waitForFunction(v => document.querySelector('.cc-fill-swatch.is-foreground input').value === v, picked)
+          await toggle.uncheck()
+          await mouse.move(...at)
+          await mouse.down()
+          await page.waitForFunction(v => document.querySelector('.cc-brush-color:last-child[title="'+v+'"]'),mean)
+          assert.equal(await ring.count(),0)
+          await mouse.up()
+          await page.waitForFunction(v => document.querySelector('.cc-fill-swatch.is-foreground input').value === v, mean)
+          await toggle.check()
+          await mouse.move(...point(.75,.5))
+          await kb.press('b')
+          await viewport.locator('.cc-brush-ring').waitFor({timeout:2000})
+          assert.equal(await cursor(),'none')
+          await kb.down('Alt')
+          assert.equal(await cursor(),eye)
+          assert.equal(await ring.count(),0)
+          await mouse.down()
+          assert.equal(await waitColor(),picked)
+          await kb.press('Escape')
+          await mouse.up()
+          assert.equal(await ring.count(),0)
+          assert.equal(await source(),mean)
+          await kb.up('Alt')
+          assert.equal(await cursor(),'none')
+          // Hide the ring on release even if the final GPU read is delayed.
+          await kb.press('i')
+          await mouse.move(...at)
+          await mouse.down()
+          assert.equal(await waitColor(),mean)
+          await page.evaluate(() => {
+            const map = GPUBuffer.prototype.mapAsync
+            GPUBuffer.prototype.mapAsync = async function(...args) {
+              GPUBuffer.prototype.mapAsync = map
+              const ready = map.apply(this,args)
+              await new Promise(done => { window.resumeSample = done })
+              await ready
+            }
+          })
+          await mouse.move(...point(.75,.5))
+          await page.waitForFunction(() => !!window.resumeSample,undefined,{timeout:2500})
+          await mouse.up()
+          assert.equal(await ring.count(),0)
+          assert.equal(await source(),mean)
+          await page.evaluate(() => window.resumeSample())
+          await page.waitForFunction(v => document.querySelector('.cc-fill-swatch.is-foreground input').value === v,picked)
+          assert.equal(await ring.count(),0)
+          await kb.press('g')
+          const bucket = await cursor()
+          await kb.press('Shift+g')
+          const gradient = await cursor()
+          assert.match(bucket,/image\/svg/)
+          assert.match(gradient,/image\/svg/)
+          assert.equal(new Set([eye,bucket,gradient]).size,3)
+          // Native cursors aren't part of a page screenshot. Check the actual
+          // browser-resolved resource for each tool, including SVG decoding.
+          await page.evaluate(async urls => {
+            for (const url of urls) {
+              const img = new Image()
+              img.src = url.match(/url\("([^"]+)"\)/)[1]
+              await img.decode()
+              if (img.naturalWidth !== 28 || img.naturalHeight !== 28) throw new Error('cursor size')
+            }
+          },[eye,bucket,gradient])
+          await kb.down('Space')
+          assert.equal(await cursor(),'grab')
+          await kb.up('Space')
+          assert.equal(docRevision,3)
+        } else if (run === 'preview') {
+          // Keep a document-property drag active across a real pen ACK.
+          // Compare the same image region, excluding cursor and status UI.
+          const image = async () => {
+            await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+            const bytes = await page.screenshot({clip:{x:center[0]-20,y:center[1]-20,width:40,height:40}})
+            return createHash('sha256').update(bytes).digest('hex')
+          }
+          for (const mask of [false,true]) {
+            if (mask) {
+              const revision = docRevision
+              await editor.getByRole('button',{name:'添加图层蒙版',exact:true}).click()
+              await saved(revision+1)
+              await editor.getByRole('button',{name:'图层蒙版缩略图',exact:true}).click()
+            }
+            const gate = Promise.withResolvers()
+            const started = Promise.withResolvers()
+            penReceipt = { started, release: gate }
+            try {
+              await mouse.click(...center)
+              await mouse.move(5,5)
+              await Promise.race([started.promise,page.waitForTimeout(4500).then(()=>{throw new Error('missing pen ACK')})])
+              const normal = await image()
+              const name = editor.locator(mask ? '[data-value="蒙版浓度"] .cc-value-name'
+                : '.cc-image-layer-controls [data-value="不透明度"] .cc-value-name')
+              const b = await name.boundingBox({timeout:2000})
+              await mouse.move(b.x+5,b.y+b.height/2)
+              await mouse.down()
+              await mouse.move(b.x-55,b.y+b.height/2,{steps:4})
+              const preview = await image()
+              gate.resolve()
+              await waitIdle()
+              assert.notEqual(preview,normal,'no preview for '+(mask ? 'mask' : 'layer'))
+              assert.equal(await image(),preview,'ACK dropped the preview')
+              await kb.press('Escape')
+              await mouse.up()
+              assert.equal(await image(),normal,'Escape did not cancel preview')
+            } finally {
+              gate.resolve()
+            }
+          }
+        } else if (run === 'sample-error') {
+          await kb.press('i')
+          const ring = viewport.locator('.cc-sample-ring')
+          const swatch = editor.locator('.cc-fill-swatch.is-foreground input')
+          const originalColor = await swatch.inputValue()
+          await mouse.move(...point(.2,.5))
+          await mouse.down()
+          await ring.waitFor({timeout:2500})
+          await page.evaluate(() => {
+            const map = GPUBuffer.prototype.mapAsync
+            GPUBuffer.prototype.mapAsync = async function(...args) {
+              GPUBuffer.prototype.mapAsync = map
+              await map.apply(this,args)
+              this.unmap()
+              throw new Error('test sample read failure')
+            }
+          })
+          await mouse.move(...point(.6,.5))
+          await ring.waitFor({state:'detached',timeout:2500})
+          await mouse.up()
+          assert.equal(await swatch.inputValue(),originalColor)
+          assert.equal(docRevision,2)
+        } else if (run === 'anchor') {
+          // A click that misses the selection must not steer the next line.
+          await kb.press('m')
+          await mouse.move(...point(.1,.35))
+          await mouse.down()
+          await mouse.move(...point(.9,.65),{steps:5})
+          await mouse.up()
+          await editor.locator('.cc-image-ants[data-max-coverage="255"]').waitFor({timeout:2500})
+          await kb.press('b')
+          await tip.waitFor({timeout:2500})
+          await mouse.click(...point(.25,.5))
+          await waitIdle()
+          await mouse.click(...point(.75,.1))
+          await waitIdle()
+          await kb.down('Shift')
+          await mouse.click(...point(.75,.5))
+          await kb.up('Shift')
+          await waitIdle()
+          assert.deepEqual(persistedPixel(root(),800,600),[0,0,0,255])
+        } else if (run === 'values') {
+          const control = (label, parent = bar) => parent.locator('[data-value="'+label+'"]')
+          const number = el => el.getByRole('spinbutton').inputValue()
+          const scrub = async (el, dx, cancel=false) => {
+            const name = el.locator('.cc-value-name')
+            await name.scrollIntoViewIfNeeded()
+            const {x,y,width,height} = await name.boundingBox()
+            await mouse.move(x+width/2,y+height/2)
+            await mouse.down()
+            await mouse.move(x+width/2+dx,y+height/2,{steps:8})
+            if (cancel) await kb.press('Escape')
+            await mouse.up()
+          }
+          const slide = async (el, pos) => {
+            await el.locator('.cc-value-trigger').click()
+            const slider = el.getByRole('slider')
+            await slider.waitFor({timeout:1500})
+            const box = await slider.boundingBox()
+            assert.ok(box.width > 90 && box.x >= 0 && box.x+box.width <= page.viewportSize().width)
+            await mouse.move(box.x+box.width*.8,box.y+box.height/2)
+            await mouse.down()
+            await mouse.move(box.x+box.width*pos,box.y+box.height/2,{steps:10})
+            await mouse.up()
+            const now = await slider.inputValue()
+            assert.equal(await number(el), now)
+            await kb.press('Escape')
+            await slider.waitFor({state:'detached',timeout:1500})
+            return Number(now)
+          }
+          await scrub(control('流量'),-25)
+          assert.equal(await number(control('流量')),'75')
+          await scrub(control('流量'),-25,true)
+          assert.equal(await number(control('流量')),'75')
+          const pct = await slide(control('不透明度'),.34)
+          assert.ok(pct > 20 && pct < 40)
+          await kb.press('o')
+          await scrub(control('曝光度'),18)
+          assert.equal(await number(control('曝光度')),'28')
+          await kb.press('g')
+          await scrub(control('容差'),14)
+          await kb.press('Shift+g')
+          await scrub(control('工具不透明度'),-33)
+          assert.equal(await number(control('工具不透明度')),'67')
+          await kb.press('m')
+          await scrub(control('羽化半径'),8)
+          assert.equal(await number(control('羽化半径')),'8')
+          assert.equal(docRevision,2)
+          const dock = editor.locator('.cc-image-layer-controls')
+          const opacity = control('不透明度',dock)
+          const field = opacity.getByRole('spinbutton')
+          await field.fill('43')
+          await field.press('Escape')
+          await waitIdle()
+          assert.equal(docState.layers[0].opacity,1)
+          assert.equal(docRevision,2,'cancelled typing must not publish a document command')
+          await scrub(opacity,-21,true)
+          assert.equal(await number(opacity),'100')
+          await scrub(opacity,-30)
+          await waitIdle()
+          assert.equal(docRevision,3,'one scrub, one history step')
+          assert.equal(docState.layers[0].opacity,.7)
+          const fill = await slide(control('填充不透明度',dock),.58)
+          await waitIdle()
+          assert.equal(docRevision,4,'one slider drag, one history step')
+          assert.ok(fill > 50 && fill < 65)
+          assert.equal(docState.layers[0].fill_opacity,fill/100)
+          await kb.press('Control+z')
+          await waitIdle()
+          assert.equal(docState.layers[0].fill_opacity,1)
+          assert.equal(docState.layers[0].opacity,.7)
+          await kb.press('Control+z')
+          await waitIdle()
+          assert.equal(docState.layers[0].opacity,1)
+          await kb.press('b')
+          await control('流量').locator('.cc-value-trigger').click()
+          await shot(page,'brush-flow.png')
+          await kb.press('Escape')
+          await editor.locator('.cc-image-topbar .btn-primary').click()
+          const modal = page.getByRole('dialog',{name:'导出图像文档'})
+          await scrub(control('输出宽度',modal),-40)
+          assert.equal(await number(control('输出宽度',modal)),'1560')
+          assert.equal(await number(control('输出高度',modal)),'1170')
+          await shot(page,'output-size.png')
+          await modal.getByRole('button',{name:'关闭',exact:true}).click()
+          const beforeMask = docRevision
+          await editor.getByRole('button',{name:'添加图层蒙版',exact:true}).click()
+          await saved(beforeMask + 1)
+          await editor.getByRole('button',{name:'图层蒙版缩略图',exact:true}).click()
+          const track = control('蒙版浓度',editor).getByRole('slider')
+          const box = await track.boundingBox()
+          const at = fraction => mouse.move(box.x + box.width*fraction,box.y + box.height/2)
+          await at(.97)
+          await mouse.down()
+          await at(.4)
+          assert.ok(Number(await track.inputValue()) < 50)
+          await kb.press('Escape')
+          await at(.54)
+          await mouse.up()
+          await waitIdle()
+          assert.equal(await track.inputValue(),'100')
+          assert.equal(docState.layers[0].mask.density,1)
+          assert.equal(docRevision,beforeMask+1)
+          await scrub(control('蒙版浓度',editor),-18)
+          await waitIdle()
+          assert.equal(docState.layers[0].mask.density,.82)
+          assert.equal(docRevision,beforeMask+2)
+          await scrub(control('蒙版羽化',editor),12,true)
+          assert.equal(docState.layers[0].mask.feather,0)
+          assert.equal(docRevision,beforeMask+2)
+          const zoom = control('缩放',editor)
+          const startZoom = Number(await zoom.getByRole('slider').inputValue())
+          await scrub(zoom,10)
+          assert.ok(Math.abs(Number(await zoom.getByRole('slider').inputValue())-startZoom-10) < .01)
+          assert.equal(docRevision,beforeMask+2)
+        } else if (run === 'selection') {
+          await kb.press('m')
+          await mouse.move(...point(.15,.15))
+          await mouse.down()
+          await mouse.move(...point(.85,.85), { steps: 4 })
+          await viewport.evaluate(el => el.releasePointerCapture(1))
+          await mouse.up()
+          await kb.press('b')
+          await editor.locator('.cc-image-ants[data-max-coverage="255"]').waitFor({ timeout: 2500 })
+          await mouse.click(...point(.94,.5))
+          await tip.waitFor({ timeout: 1000 })
+          assert.equal(await editor.locator('.cc-image-ants').count(), 1)
+          assert.equal(root(), original)
+        } else if (run === 'release') {
+          // A release just before mouse.up (no move in between) makes Chrome
+          // report lostpointercapture with buttons=0 BEFORE the real pointerup.
+          const observed = await viewport.evaluateHandle(el => {
+            const events = []
+            for (const type of ['lostpointercapture', 'pointerup']) {
+              el.addEventListener(type, e => events.push([type, e.buttons]))
+            }
+            return events
+          })
+          await start(.25)
+          await viewport.evaluate(el => el.releasePointerCapture(1))
+          await mouse.up()
+          assert.deepEqual(await observed.jsonValue(), [['lostpointercapture', 0], ['pointerup', 0]])
+          const phases = () => page.evaluate(() => window.__imageEditorDebug.getStrokeTrace().map(e => e.phase))
+          assert.ok((await phases()).includes('up'), 'real pointerup ignored after early capture loss')
+          // Continue immediately, using the same pointer ID.
+          await start(.55)
+          await mouse.up()
+          // Capture transfers to another element on the last event. An
+          // unrelated pointer and a hovered position must not finish or extend the stroke.
+          await start(.8)
+          const [x, y] = point(.45, .1)
+          await viewport.evaluate((el, [x,y]) => {
+            window.addEventListener('lostpointercapture', () => {
+              const extra = { bubbles:true, clientX:x, clientY:y, pointerType:'mouse', buttons:0 }
+              window.dispatchEvent(new PointerEvent('pointerup', { ...extra, pointerId:77 }))
+              el.dispatchEvent(new PointerEvent('pointermove', { ...extra, pointerId:1 }))
+            }, { once:true })
+            document.body.setPointerCapture(1)
+          }, [x,y])
+          await mouse.up()
+          await waitIdle()
+          const trace = await phases()
+          for (const name of ['down', 'up', 'accepted']) assert.equal(trace.filter(p => p === name).length, 3, name)
+          assert.equal(await page.getByRole('dialog').count(), 0)
+          for (const y of [300,660,960]) assert.deepEqual(persistedPixel(root(),800,y), [0,0,0,255])
+          assert.deepEqual(persistedPixel(root(),720,120), persistedPixel(original,720,120), 'hover drew a stray line')
+          await kb.press('Control+z')
+          await waitIdle()
+          assert.deepEqual(persistedPixel(root(),800,960), persistedPixel(original,800,960))
+          assert.deepEqual(persistedPixel(root(),800,660), [0,0,0,255])
+        } else if (run === 'capture') {
+          // If the browser refuses recapture, real held movement must not
+          // time out. Transfer capture away from React to test the fallback.
+          const deny = el => {
+            el.setPointerCapture = () => { throw new DOMException('capture denied','NotFoundError') }
+          }
+          await viewport.evaluate(deny)
+          await mouse.click(...center)
+          await viewport.evaluate(el => { delete el.setPointerCapture })
+          assert.equal(await page.evaluate(()=>window.__imageEditorDebug.getSessionSummary().pendingStrokes),0)
+          // Remove the error banner before sampling the original document
+          // coordinates. It temporarily reduces the height at fit zoom.
+          await editor.getByRole('button',{name:'关闭提示',exact:true}).click()
+          await page.waitForFunction(box => {
+            const now = document.querySelector('.cc-image-canvas-frame')?.getBoundingClientRect()
+            return now && Math.abs(now.y-box.y)<.5 && Math.abs(now.height-box.height)<.5
+          },frame,{timeout:2000})
+          for (const key of ['b','m']) {
+            await kb.press(key)
+            await mouse.move(...point(.25,.4))
+            await mouse.down()
+            await mouse.move(...point(.38,.47),{steps:4})
+            await viewport.evaluate(deny)
+            await page.evaluate(()=>document.body.setPointerCapture(1))
+            await mouse.move(...point(.4,.5))
+            await page.waitForTimeout(120)
+            await mouse.move(...point(.8,.7),{steps:5})
+            await mouse.up()
+            await viewport.evaluate(el => { delete el.setPointerCapture })
+            if (key === 'b') {
+              await waitIdle()
+              const phases = await page.evaluate(()=>window.__imageEditorDebug.getStrokeTrace().map(e=>e.phase))
+              assert.ok(phases.includes('lost-capture') && phases.includes('up') && !phases.includes('capture-timeout'))
+              assert.deepEqual(persistedPixel(root(),1280,840),[0,0,0,255])
+            } else await editor.locator('.cc-image-ants[data-max-coverage="255"]').waitFor({timeout:2000})
+          }
+        } else if (run === 'interrupt') {
+          const dialogs = await page.evaluateHandle(() => {
+            const opened = []
+            const show = HTMLDialogElement.prototype.showModal
+            HTMLDialogElement.prototype.showModal = function() {
+              opened.push(this.textContent)
+              return show.call(this)
+            }
+            return opened
+          })
+          const trace = () => page.evaluate(() => window.__imageEditorDebug.getStrokeTrace().map(e => e.phase))
+          const black = [0,0,0,255]
+          const base = y => persistedPixel(original,800,y)
+          const at = y => persistedPixel(root(),800,y)
+          // Losing capture mid-drag should continue with the same stroke.
+          await start(.12)
+          await viewport.evaluate(el => el.releasePointerCapture(1))
+          await mouse.move(...point(.92,.12))
+          await mouse.up()
+          // A blur can arrive before a late mouseup elsewhere. Neither its
+          // coordinates nor further movement while released belong to this pen.
+          await start(.32)
+          await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+          assert.ok((await trace()).includes('window-blur'))
+          await mouse.move(...point(.5,.93))
+          await mouse.up()
+          await kb.press('e')
+          await start(.52)
+          await viewport.evaluate((el,[clientX,clientY]) => {
+            el.dispatchEvent(new PointerEvent('pointercancel', {
+              bubbles:true, pointerId:1, pointerType:'mouse', clientX, clientY,
+            }))
+          }, point(.5,.93))
+          await mouse.up()
+          // No subsequent release at all in the capture grace period.
+          await kb.press('b')
+          await start(.72)
+          await viewport.evaluate(el => {
+            el.releasePointerCapture(1)
+            el.dispatchEvent(new PointerEvent('lostpointercapture', {
+              bubbles:true, pointerId:1, pointerType:'mouse', buttons:0,
+            }))
+          })
+          await page.waitForFunction(() => window.__imageEditorDebug.getStrokeTrace()
+            .some(e => e.phase === 'capture-timeout'), undefined, {timeout:1500})
+          await mouse.up()
+          // An explicit Escape is still a cancellation, even followed by blur.
+          await start(.93)
+          await kb.press('Escape')
+          await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+          await mouse.up()
+          await waitIdle()
+          assert.deepEqual(await dialogs.jsonValue(), [])
+          const phases = await trace()
+          for (const event of ['window-blur','pointer-cancel','capture-timeout','cancel']) {
+            assert.equal(phases.filter(p => p === event).length, 1, event)
+          }
+          assert.equal(phases.filter(p => p === 'accepted').length, 4)
+          assert.deepEqual(persistedPixel(root(),1460,144), black, 'tail after recapture')
+          assert.deepEqual(at(1116), base(1116), 'unexpected line to cancelled or late position')
+          const check = n => {
+            assert.deepEqual(at(144), black)
+            assert.deepEqual(at(384), n >= 2 ? black : base(384))
+            if (n >= 3) assert.equal(at(624)[3],0)
+            else assert.deepEqual(at(624), base(624))
+            assert.deepEqual(at(864), n >= 4 ? black : base(864))
+          }
+          check(4)
+          for (const [i,n] of [3,2,1,2,3,4].entries()) {
+            await kb.press(i < 3 ? 'Control+z' : 'Control+Shift+z')
+            await waitIdle()
+            check(n)
+          }
+          await checkReopen()
+        } else if (run === 'native') {
+          await page.reload({waitUntil:'domcontentloaded'})
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await page.waitForFunction(()=>window.__imageEditorDebug?.getGpuMode()==='webgpu')
+          await page.evaluate(()=>window.__imageEditorDebug.setCamera({zoom:1,panX:0,panY:0}))
+          await page.waitForFunction(()=>{
+            const t=window.__imageEditorDebug.getTelemetry()
+            return t?.previewMode==='hd' && !t.inFlightTiles &&
+              document.querySelector('.cc-image-canvas-frame')?.clientWidth>=1598
+          })
+          const area=await viewport.boundingBox()
+          let reads=0
+          page.on('request',req=>{if(req.method()==='GET'&&new URL(req.url()).pathname.includes('/tiles/'))reads++})
+          for (const tool of ['b','e']) {
+            await kb.press(tool)
+            await tip.waitFor()
+            const cx=area.x+area.width/2,cy=area.y+area.height/2
+            await mouse.move(cx-340,cy)
+            await mouse.down()
+            await mouse.move(cx+340,cy,{steps:12})
+            await mouse.up()
+            await waitIdle()
+            for (const x of [490,511,512,800,1023,1024,1090]) {
+              const rgba=persistedPixel(root(),x,600)
+              if(tool==='b')assert.deepEqual(rgba,[0,0,0,255])
+              else assert.equal(rgba[3],0)
+            }
+          }
+          assert.equal(reads,0,'resident full-resolution brush source should not download again')
+        } else if (run === 'large') {
+          // Include cold full-resolution inputs, all six pointerups, the next
+          // gesture during readback, OPFS, publication and actual output bytes.
+          await page.reload({waitUntil:'domcontentloaded'})
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await page.waitForFunction(()=>window.__imageEditorDebug?.getTelemetry()?.previewMode==='hd')
+          await kb.press('b')
+          await tip.click()
+          const options=page.getByRole('dialog',{name:'笔尖设置'})
+          await options.getByRole('button',{name:'硬边圆'}).click()
+          await options.getByRole('spinbutton',{name:'大小'}).fill('160')
+          await kb.press('Enter')
+          await kb.press('Escape')
+          let reads=0
+          page.on('request',req=>{if(req.method()==='GET'&&new URL(req.url()).pathname.includes('/tiles/'))reads++})
+          await page.evaluate(()=>{
+            const submit=GPUQueue.prototype.submit, create=GPUDevice.prototype.createCommandEncoder
+            let present=false, started=0, moving=0, ink=false, last=0, done=false
+            const costs=[], gaps=[], promises=[]
+            window.addEventListener('pointermove', e=>{
+              if(e.buttons!==1)return
+              moving++
+              started ||= performance.now()
+              ink=false
+            },true)
+            GPUDevice.prototype.createCommandEncoder=function(d){
+              if(d?.label==='viewport-present')present=true
+              if(d?.label==='brush-real' || d?.label==='brush-replay')ink=true
+              return create.call(this,d)
+            }
+            GPUQueue.prototype.submit=function(buffers){
+              const r=submit.call(this,buffers)
+              if(present && started && ink){
+                const t=started
+                started=0
+                promises.push(this.onSubmittedWorkDone().then(()=>costs.push(performance.now()-t)))
+              }
+              present=false
+              return r
+            }
+            const count=t=>{
+              if(done)return
+              if(last)gaps.push(t-last)
+              last=t
+              requestAnimationFrame(count)
+            }
+            requestAnimationFrame(count)
+            window.finishInput=async()=>{
+              done=true
+              await Promise.all(promises)
+              const p95=a=>a.sort((a,b)=>a-b)[Math.ceil(a.length*.95)-1]
+              return {moving,presented:costs.length,gpuP95:p95(costs),maxGap:Math.max(...gaps),intervalP95:p95(gaps)}
+            }
+          })
+          const ys=[1200,1590,1980,2370,2760,3150]
+          for(const y of ys) {
+            await mouse.move(...point(.18,y/6000))
+            await mouse.down()
+            await mouse.move(...point(.82,y/6000),{steps:10})
+            await mouse.up()
+          }
+          await page.waitForFunction(()=>window.__imageEditorDebug.getSessionSummary()?.draftDurable)
+          const stats=await page.evaluate(()=>window.finishInput())
+          await waitIdle()
+          console.log('48MP continuous',JSON.stringify({ ...stats, reads }))
+          const painted = manifestStore.get(root()).tiles
+          const old = new Set(manifestStore.get(original).tiles.map(t=>t.tile_id))
+          const changed=painted.filter(t=>!old.has(t.tile_id))
+          assert.ok(reads<=changed.length,'unrelated downloads: '+reads+' for '+changed.length+' touched tiles')
+          for(const y of ys)for(const x of [1600,2047,2048,4000,5119,5120,6400])
+            assert.deepEqual(persistedPixel(root(),x,y),[0,0,0,255])
+          await mouse.move(1110,740)
+          await shot(page,'six-pens.png')
+          assert.equal(stats.moving,60)
+          assert.ok(stats.presented>=57 && stats.gpuP95<=16.7,'slow input: '+JSON.stringify(stats))
+        } else if (run === 'sync') {
+          for (const [i, combo] of ['Control+s', 'Meta+s', 'button'].entries()) {
+            await start(.22 + .18*i)
+            await mouse.up()
+            await editor.getByRole('button',{name:'已存本机，立即同步'}).waitFor({ timeout: 2500 })
+            assert.equal(docRevision,2+i)
+            if(combo==='button')await editor.getByRole('button',{name:'已存本机，立即同步'}).click()
+            else await kb.press(combo)
+            await waitIdle()
+            assert.equal(docRevision,3+i)
+            assert.deepEqual(persistedPixel(root(),800,264+216*i),[0,0,0,255])
+          }
+          const trace=await page.evaluate(()=>window.__imageEditorDebug.getStrokeTrace())
+          for (const phase of ['down','up','read','accepted','ack']) assert.equal(trace.filter(e=>e.phase===phase).length,3,phase)
+          assert.ok(trace.some(e=>e.phase==='draft'))
+          assert.ok(!trace.some(e=>e.phase==='error'))
+        } else if (run === 'hundred') {
+          const dots=Array.from({length:100},(_,i)=>[55+43*(i%10),55+43*Math.floor(i/10)])
+          for (const tool of ['e','b']) {
+            await kb.press(tool)
+            await tip.click()
+            const options=page.getByRole('dialog',{name:'笔尖设置'})
+            await options.getByRole('button',{name:'硬边圆'}).click()
+            await options.getByRole('spinbutton',{name:'大小'}).fill('22')
+            await kb.press('Enter')
+            await kb.press('Escape')
+          }
+          let reads=0
+          page.on('request',req=>{if(req.method()==='GET' && new URL(req.url()).pathname.includes('/tiles/'))reads++})
+          await page.evaluate(() => {
+            const stats=window.penStats=[]
+            for(const k of ['pointerdown','pointerup','pointercancel','lostpointercapture'])
+              window.addEventListener(k,e=>{
+                const s=window.__imageEditorDebug.getSessionSummary()
+                stats.push([e.type,s.pendingStrokes,s.revision,document.querySelector('.cc-image-banner')?.textContent])
+              })
+          })
+          for(const [i,[x,y]] of dots.entries()) {
+            await kb.press(i%2?'e':'b')
+            await mouse.click(...point(x/1600,y/1200))
+          }
+          await waitIdle()
+          const stats=await page.evaluate(()=>window.penStats)
+          console.log('pen stats',stats.length,Math.max(...stats.map(s=>s[1])),[...new Set(stats.map(s=>s[3]))])
+          const check=n=>{
+            for(const [i,[x,y]] of dots.entries()) {
+              const actual=persistedPixel(root(),x,y)
+              if(i>=n)assert.deepEqual(actual,persistedPixel(original,x,y),'undo dot '+i)
+              else if(i%2)assert.equal(actual[3],0,'erased dot '+i)
+              else assert.deepEqual(actual,[0,0,0,255],'painted dot '+i)
+            }
+          }
+          check(100)
+          console.log('100 pens persisted; tile reads',reads)
+          assert.equal(reads,0,'painting a cached layer must not download untouched tiles')
+          for(const [key,n] of [['Control+z',0],['Control+Shift+z',100]]) {
+            for(let i=0;i<100;i++) await kb.press(key)
+            await waitIdle()
+            check(n)
+          }
+          await checkReopen()
+        } else if (run === 'handoff') {
+          await page.reload({waitUntil:'domcontentloaded'})
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await page.waitForFunction(()=>window.__imageEditorDebug?.getTelemetry()?.previewMode==='hd')
+          await kb.press('b')
+          await tip.waitFor()
+          const id = manifestStore.get(root()).tiles.find(t=>t.tx===1 && t.ty===0).tile_id
+          // Keep the middle full-resolution tile unavailable. A fitted preview
+          // still has enough information to show an unbroken stroke.
+          await page.evaluate(({id,frame})=>{
+            const post = Worker.prototype.postMessage
+            const {promise, resolve} = Promise.withResolvers()
+            window.resumeExact = resolve
+            Worker.prototype.postMessage = function(m,...args) {
+              if(m.op==='fetchAndDecodeTile' && m.cleanCache?.tileID===id && !m.downsampleMip) {
+                window.heldTile = true
+                void promise.then(()=>post.call(this,m,...args))
+              } else post.call(this,m,...args)
+            }
+            // A fast mouse move can supply extrapolations many pixels past
+            // the tip. Stopping should not leave fictitious ink until release.
+            Object.defineProperty(PointerEvent.prototype,'getPredictedEvents',{configurable:true,value(){
+              return [new PointerEvent('pointermove',{clientX:this.clientX+112,clientY:this.clientY})]
+            }})
+            const canvas=document.querySelector('.cc-image-canvas')
+            const area=canvas.getBoundingClientRect()
+            const ctx=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true})
+            const x=Math.round((frame.x+frame.width*.5-area.x)*canvas.width/area.width)
+            const y=Math.round((frame.y+frame.height*.25-area.y)*canvas.height/area.height)
+            const beyond=Math.round((frame.x+frame.width*.93-area.x)*canvas.width/area.width)
+            const create=GPUDevice.prototype.createCommandEncoder, submit=GPUQueue.prototype.submit
+            let present=false
+            window.samples=[]
+            GPUDevice.prototype.createCommandEncoder=function(d) {
+              if(d?.label==='viewport-present')present=true
+              return create.call(this,d)
+            }
+            GPUQueue.prototype.submit=function(buffers) {
+              const result=submit.call(this,buffers)
+              if(present) {
+                present=false
+                ctx.drawImage(canvas,x,y,1,1,0,0,1,1)
+                window.samples.push(ctx.getImageData(0,0,1,1).data[1])
+                ctx.drawImage(canvas,beyond,y,1,1,0,0,1,1)
+                window.beyondTip=ctx.getImageData(0,0,1,1).data[1]
+              }
+              return result
+            }
+          },{id,frame})
+          await start(.25)
+          await page.waitForFunction(()=>window.heldTile,{},{timeout:2000})
+          await page.waitForTimeout(80)
+          const [pressed,beyondTip]=await page.evaluate(()=>[window.samples.at(-1),window.beyondTip])
+          await mouse.up()
+          await page.evaluate(()=>window.resumeExact())
+          await waitIdle()
+          assert.deepEqual(persistedPixel(root(),800,300),[0,0,0,255])
+          assert.ok(pressed < 5, 'missing middle tile while pressed: '+pressed)
+          assert.ok(beyondTip>100, 'fictitious mouse ink beyond stationary tip: '+beyondTip)
+          const samples=await page.evaluate(()=>window.samples)
+          assert.ok(samples.slice(samples.findIndex(c=>c<5)).every(c=>c<5),'old frame after ink: '+samples)
+        } else throw new Error('Unknown I3_CONTINUITY case')
+        assert.deepEqual(pageErrors,[])
+        assert.deepEqual(consoleErrors,[])
+        console.log('PASS continuous editing',run)
+        return
+      }
+      if (process.env.I3_RACE || process.env.I3_INTERLEAVE) {
+        const operation = process.env.I3_INTERLEAVE
+        const ants = editor.locator('.cc-image-ants[data-max-coverage="255"]')
+        if (operation === 'layer' || operation === 'merge') {
+          await kb.press('Control+j')
+          await saved(3)
+        }
+        if (operation === 'copy' || operation === 'selection') {
+          await kb.press('m')
+          await mouse.move(...point(.15,.15))
+          await mouse.down()
+          await mouse.move(...point(.85,.85), {steps:5})
+          await mouse.up()
+          await ants.waitFor({timeout:2500})
+          await kb.press('b')
+          await tip.waitFor({timeout:2500})
+        }
+        // Hold only the first real GPU map. The next two pens must still draw on
+        // top of its confirmed face. All three dots are on the same 512px cell.
+        await page.evaluate(() => {
+          const actual=GPUBuffer.prototype.mapAsync
+          GPUBuffer.prototype.mapAsync=async function(...args) {
+            if(this.size!==512*512*4) return actual.apply(this,args)
+            GPUBuffer.prototype.mapAsync=actual
+            const map=actual.apply(this,args)
+            await new Promise(resolve=>{window.resumeBrush=resolve})
+            await map
+          }
+        })
+        const points=[600,765,930]
+        const dot = x=>mouse.click(...point(x/1600,700/1200))
+        await dot(points[0])
+        await page.waitForFunction(()=>!!window.resumeBrush, undefined, {timeout:3000})
+        if (operation) {
+          const black = [0,0,0,255]
+          const pixel = (index, x) => persistedPixel(docState.layers[index].manifest_root_id, x, 700)
+          const originalAt = x => persistedPixel(original, x, 700)
+          const tool = () => editor.locator('.cc-image-toolrail button.is-active').first().getAttribute('aria-label')
+          if (operation === 'undo' || operation === 'held') {
+            await kb.press('Control+z')
+            await mouse.move(...point(765/1600,700/1200))
+            await mouse.down()
+            if (operation === 'undo') await mouse.up()
+            assert.equal(await page.evaluate(()=>window.__imageEditorDebug.getSessionSummary().pendingStrokes),2)
+          } else if (operation === 'layer') {
+            const id = docState.layers[0].id
+            const row = editor.locator('[data-layer-id="'+id+'"]')
+            await row.locator('.cc-image-layer-text').click()
+            assert.equal(await row.getAttribute('aria-selected'),'true')
+            await dot(points[1])
+          } else if (operation === 'switch') {
+            await kb.press('i')
+            await kb.press('v') // a deferred tool request must not beat the next choice
+            await kb.press('e')
+            assert.equal(await tool(),'橡皮擦')
+          } else if (operation === 'selection') {
+            await kb.press('Control+d')
+            assert.equal(await ants.count(),0)
+          } else {
+            const key = { merge:'Control+e', invert:'Control+i', copy:'Control+j' }[operation]
+            assert.ok(key,'unknown I3_INTERLEAVE operation')
+            await kb.press(key)
+            // Give the competing async pixel operation time to finish if
+            // it incorrectly reads the pre-pen version.
+            await page.waitForTimeout(450)
+          }
+          await page.evaluate(()=>window.resumeBrush())
+          if (operation === 'held') {
+            await page.waitForFunction(()=>window.__imageEditorDebug.getSessionSummary().pendingStrokes===1,
+              undefined,{timeout:3000})
+            await mouse.up()
+          }
+          await waitIdle()
+          if (operation === 'undo' || operation === 'held') {
+            assert.deepEqual(pixel(0,600),originalAt(600))
+            assert.deepEqual(pixel(0,765),black)
+            await kb.press('Control+z')
+            await waitIdle()
+            assert.deepEqual(pixel(0,765),originalAt(765))
+          } else if (operation === 'layer') {
+            assert.deepEqual(pixel(1,600),black)
+            assert.deepEqual(pixel(1,765),originalAt(765))
+            assert.deepEqual(pixel(0,600),originalAt(600))
+            assert.deepEqual(pixel(0,765),black)
+          } else if (operation === 'selection') {
+            await kb.press('Control+z')
+            await ants.waitFor({timeout:2000})
+            assert.deepEqual(pixel(0,600),black)
+          } else if (operation === 'switch') {
+            assert.equal(await tool(),'橡皮擦')
+          } else if (operation === 'invert') {
+            assert.deepEqual(pixel(0,600),[255,255,255,255])
+            await kb.press('Control+z')
+            await waitIdle()
+            assert.deepEqual(pixel(0,600),black)
+          } else {
+            assert.equal(docState.layers.length,operation==='copy'?2:1)
+            assert.deepEqual(pixel(docState.layers.length-1,600),black)
+          }
+          assert.deepEqual(pageErrors,[])
+          assert.deepEqual(consoleErrors,[])
+          console.log('PASS pen-up ordered before',operation)
+          return
+        }
+        await dot(points[1])
+        await dot(points[2])
+        await page.waitForFunction(()=>window.__imageEditorDebug.getSessionSummary().pendingStrokes===3,undefined,{timeout:3000})
+        await shot(page,'three-pending.png')
+        assert.equal(docRevision,2)
+        if (process.env.I3_LOST) {
+          await page.evaluate(() => window.__imageEditorDebug.simulateDeviceLoss())
+          await page.waitForFunction(()=>window.__imageEditorDebug.getDeviceLost())
+          for (const name of ['画笔','橡皮擦','吸管']) {
+            assert.ok(await editor.locator('.cc-image-toolrail').getByRole('button',{name,exact:true}).isDisabled())
+          }
+          await page.evaluate(() => window.resumeBrush())
+          await page.waitForFunction(()=>document.querySelector('.cc-image-banner')?.textContent.includes('笔迹') ||
+            document.querySelector('.cc-image-editor')?.innerText.includes('重试'),undefined,{timeout:5000})
+          await page.evaluate(() => window.__imageEditorDebug.reconnectGpu())
+          await waitIdle()
+          for(const x of points) assert.deepEqual(persistedPixel(root(),x,700),[0,0,0,255])
+          console.log('PASS device loss after three pen-ups before the first readback')
+          assert.deepEqual(pageErrors,[])
+          return
+        }
+        if (process.env.I3_DETACH) {
+          await page.evaluate(() => {
+            window.retiredPresents = 0
+            const original = GPUCanvasContext.prototype.getCurrentTexture
+            GPUCanvasContext.prototype.getCurrentTexture = function() {
+              if (!this.canvas.isConnected) window.retiredPresents++
+              return original.call(this)
+            }
+          })
+          await page.locator('.cc-image-topbar button[title*="返回画布"]').click()
+          await editor.waitFor({state:'detached'})
+          await page.evaluate(()=>window.dispatchEvent(new Event('online')))
+          await page.waitForTimeout(1420)
+          assert.equal(await page.evaluate(()=>window.retiredPresents),0)
+          await page.evaluate(()=>window.resumeBrush())
+          await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+          await page.waitForFunction(()=>window.__imageEditorDebug?.getGpuMode()==='webgpu')
+          await waitIdle()
+          for(const x of points) assert.deepEqual(persistedPixel(root(),x,700),[0,0,0,255])
+          assert.deepEqual(pageErrors,[])
+          console.log('PASS pen-up retained on view detach beyond session grace')
+          return
+        }
+        await page.evaluate(()=>window.resumeBrush())
+        await waitIdle()
+        const check = n=>points.forEach((x,i)=>assert.equal(
+          persistedPixel(root(),x,700).slice(0,3).every(v=>v===0),i<n,'retained dots '+n+' at '+x))
+        check(3)
+        for (const [i,n] of [2,1,0,1,2,3].entries()) {
+          await kb.press(i<3 ? 'Control+z' : 'Control+Shift+z')
+          await waitIdle()
+          check(n)
+        }
+        await page.reload({waitUntil:'domcontentloaded'})
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await page.waitForFunction(()=>window.__imageEditorDebug?.getGpuMode()==='webgpu')
+        check(3)
+        assert.deepEqual(pageErrors,[])
+        assert.deepEqual(consoleErrors,[])
+        console.log('PASS three pens before first readback, all six undo/redo steps and reload')
+        return
+      }
+      if (process.env.I3_BAKE) {
+        await editor.getByRole('button',{name:'自由变换',exact:true}).click()
+        await bar.getByLabel('缩放百分比').fill('82')
+        await bar.getByLabel('旋转角度').fill('17')
+        await bar.getByText('确认变换').click()
+        await saved(3)
+        const transformed=structuredClone(docState.layers[0])
+        assert.ok(transformed.transform_source)
+        await kb.press('b')
+        await tip.waitFor({timeout:3000})
+        let confirms = 0
+        page.on('dialog',async dialog=>{
+          assert.match(dialog.message(),/固定图层/)
+          if (++confirms===1) await dialog.dismiss()
+          else await dialog.accept()
+        })
+        await mouse.click(...center)
+        await mouse.click(...center)
+        assert.equal(confirms,2)
+        assert.equal(docRevision,3)
+        await mouse.click(...center)
+        await saved(4)
+        assert.equal(docState.layers[0].transform_source,undefined)
+        assert.notEqual(root(),original)
+        await kb.press('Control+z')
+        await saved(5)
+        assert.deepEqual(docState.layers[0].transform_source,transformed.transform_source)
+        assert.equal(root(),transformed.manifest_root_id)
+        assert.deepEqual(pageErrors,[])
+        assert.deepEqual(consoleErrors,[])
+        console.log('PASS transform confirmation, first stroke and single undo')
+        return
+      }
+      if (process.env.I3_LONG) {
+        await page.evaluate(tier=>window.__imageEditorDebug.setPreference(tier),process.env.I3_LONG)
+        await tip.click()
+        const panel=page.getByRole('dialog',{name:'笔尖设置'})
+        await panel.getByRole('button',{name:'硬边圆'}).click()
+        await panel.getByRole('spinbutton',{name:'大小'}).fill('512')
+        await kb.press('Enter')
+        await kb.press('Escape')
+        await kb.press('5')
+        await mouse.move(...point(.04,.16))
+        await mouse.down()
+        for(const [x,y] of [[.98,.16],[.98,.53],[.04,.53],[.04,.90],[.98,.90],[.04,.16]])
+          await mouse.move(...point(x,y),{steps:10})
+        await shot(page,'brush-return.png')
+        await mouse.up()
+        await waitIdle()
+        assert.equal(docRevision,3)
+        for(const [x,y] of [[135,195],[1400,642],[150,1100]]) {
+          const was=persistedPixel(original,x,y)
+          const now=persistedPixel(root(),x,y)
+          assert.ok(now.slice(0,3).every((v,i)=>Math.abs(v-was[i]*.5)<=1),JSON.stringify({x,y,was,now}))
+        }
+        const tel=await page.evaluate(()=>window.__imageEditorDebug.getTelemetry())
+        assert.ok(tel.peakPoolBytes<=tel.poolLimitBytes)
+        assert.deepEqual(pageErrors,[])
+        assert.deepEqual(consoleErrors,[])
+        console.log('PASS 512px stroke, return at 50% opacity',tel.tier,tel.peakPoolBytes,tel.poolLimitBytes)
+        return
+      }
+      if (process.env.I3_SELECT) {
+        // Draw through a marquee across tile boundaries, then sample at full
+        // resolution and compare with stored bytes (the viewport is scaled).
+        const foreground=editor.locator('.cc-fill-swatch.is-foreground input')
+        const source=async () => foreground.inputValue()
+        await kb.press('m')
+        await mouse.move(...point(.42,.34))
+        await mouse.down()
+        await mouse.move(...point(.58,.66),{steps:6})
+        await mouse.up()
+        await editor.locator('.cc-image-ants').waitFor()
+        await editor.locator('.cc-image-viewport[aria-busy="false"]').waitFor()
+        await kb.press('b')
+        await tip.waitFor({timeout:2500})
+        await mouse.move(...point(.15,.5))
+        await mouse.down()
+        await mouse.move(...point(.85,.5),{steps:17})
+        await shot(page,'limited.png')
+        await mouse.up()
+        await waitIdle()
+        await saved(3)
+        assert.deepEqual(persistedPixel(root(),800,600),[0,0,0,255])
+        for (const xx of [404,660,952,1235]) assert.deepEqual(persistedPixel(root(),xx,600),persistedPixel(original,xx,600))
+        await kb.press('Control+d')
+        await kb.press('i')
+        await mouse.click(...point(.25,.25))
+        await page.waitForFunction(()=>document.querySelector('.cc-fill-swatch.is-foreground input')?.value!=='#000000')
+        const sampled=await source()
+        assert.match(sampled,/^#[0-9a-f]{6}$/)
+        const expected=persistedPixel(original,400,300)
+        const sampledRgb=Buffer.from(sampled.slice(1),'hex')
+        assert.ok(sampledRgb.every((v,i)=>Math.abs(v-expected[i])<=1))
+        await kb.press('b')
+        await kb.down('Alt')
+        await mouse.click(...center)
+        await kb.up('Alt')
+        await page.waitForFunction(()=>document.querySelector('.cc-fill-swatch.is-foreground input')?.value==='#000000')
+        assert.equal(docRevision,3)
+        await kb.press('n')
+        await saved(4)
+        const target=docState.layers.find(l=>l!==docState.layers[0])
+        assert.ok(target && !target.manifest_root_id)
+        await mouse.click(...point(.78,.68))
+        await saved(5)
+        await mouse.click(...point(.18,.22))
+        await saved(6)
+        for(const [x,y] of [[1248,816],[288,264]])
+          assert.deepEqual(persistedPixel(target.manifest_root_id,x,y),[0,0,0,255])
+        assert.deepEqual(pageErrors,[])
+        assert.deepEqual(consoleErrors,[])
+        console.log('PASS selection clip, sample from photo',sampled,'temporary Alt and growing empty layer')
+        return
+      }
+      if (process.env.I3_MASK) {
+        await editor.getByRole('button',{name:'添加图层蒙版',exact:true}).click()
+        await saved(3)
+        await editor.getByRole('button',{name:'图层蒙版缩略图',exact:true}).click()
+        await mouse.click(...center)
+        await saved(4)
+        const maskRoot=()=>docState.layers[0].mask.manifest_root_id
+        assert.deepEqual(persistedPixel(maskRoot(),800,600),[0])
+        assert.equal(root(),original)
+        await kb.press('e')
+        await mouse.click(...center)
+        await saved(5)
+        assert.deepEqual(persistedPixel(maskRoot(),800,600),[255])
+        assert.equal(root(),original)
+        await kb.press('Control+z')
+        await saved(6)
+        assert.deepEqual(persistedPixel(maskRoot(),800,600),[0])
+        await editor.getByRole('button',{name:'中性灰',exact:true}).click()
+        const dialog=page.getByRole('dialog',{name:'新建图层'})
+        await dialog.getByRole('combobox').click()
+        await page.locator('.cc-darkroom-select-option[data-value="soft_light"]').click()
+        await dialog.getByRole('checkbox',{name:/填充柔光中性色/}).check()
+        await dialog.getByRole('button',{name:'创建图层'}).click()
+        await saved(7)
+        const gray=()=>docState.layers.find(l=>l.blend_mode==='soft_light').manifest_root_id
+        assert.deepEqual(persistedPixel(gray(),800,600),[128,128,128,255])
+        await kb.press('o')
+        await mouse.click(...point(.33,.25))
+        await saved(8)
+        const light=persistedPixel(gray(),528,300)
+        assert.ok(light[0]>128 && light[3]===255)
+        await kb.press('Shift+o')
+        await mouse.click(...point(.67,.75))
+        await saved(9)
+        const dark=persistedPixel(gray(),1072,900)
+        assert.ok(dark[0]<128 && dark[3]===255)
+        assert.equal(root(),original)
+        await shot(page,'gray-burn.png')
+        const exported = () => page.evaluate(async () => {
+          const { bytes } = await window.__imageEditorDebug.runExport({
+            format:'png', quality:1, outputWidth:1600, outputHeight:1200,
+          })
+          return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))]
+        })
+        const frozen = await exported()
+        assert.deepEqual(await exported(),frozen,'two lossless exports match byte for byte')
+        assert.doesNotMatch(JSON.stringify(docState),/round-soft|round-hard|pressureSize|pressureOpacity/)
+        await page.reload({waitUntil:'domcontentloaded'})
+        await page.locator('.react-flow__node[data-id="node_img_doc"]').dblclick()
+        await page.waitForFunction(()=>window.__imageEditorDebug?.getGpuMode()==='webgpu')
+        await saved(9)
+        assert.deepEqual(await exported(),frozen,'reopened export uses saved pixels')
+        assert.deepEqual(pageErrors,[])
+        assert.deepEqual(consoleErrors,[])
+        console.log('PASS mask paint, eraser and undo; neutral gray dodge and burn', light, dark)
+        return
+      }
+      const adjust = async (dir) => {
+        await mouse.move(...center)
+        await kb.down('Alt')
+        await mouse.down({ button: 'right' })
+        await mouse.move(center[0] + 12, center[1] + 64, { steps: 6 })
+        await editor.locator('.cc-brush-hud').waitFor({ timeout: 2000 })
+        if (dir === 'cancel') await kb.press('Escape')
+        else if (dir === 'blur') await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+        else await shot(page, 'brush-hud.png')
+        await kb.up('Alt')
+        await mouse.up({ button: 'right' })
+        await editor.locator('.cc-brush-hud').waitFor({ state: 'detached' })
+      }
+      for (const key of ['b', 'e', 'o', 'Shift+o']) {
+        await kb.press(key)
+        await tip.waitFor({ timeout: 3000 })
+        await kb.press('BracketLeft')
+        await kb.press('BracketRight')
+        await kb.press('Shift+BracketLeft')
+        await adjust('cancel')
+      }
+      await kb.press('b')
+      const initialTip = await tip.innerHTML()
+      await adjust('blur')
+      assert.equal(await tip.innerHTML(), initialTip, 'interrupting adjustment restores size and hardness')
+      await adjust('commit')
+      await mouse.click(...center, {button: 'right'})
+      const panel = page.getByRole('dialog', { name: '笔尖设置' })
+      await panel.waitFor({timeout:3000})
+      await shot(page, 'brush-panel.png')
+      await kb.press('Escape')
+      await panel.waitFor({state:'detached'})
+      assert.equal(docRevision,2)
+      await mouse.move(...point(.21,.52))
+      await mouse.down()
+      await mouse.move(...point(.65,.52), {steps:14})
+      await kb.press('Escape')
+      await mouse.up()
+      assert.equal(root(), original)
+      await mouse.move(...point(.21,.52))
+      await mouse.down()
+      await mouse.move(...point(.65,.52), {steps:14})
+      await shot(page, 'brush-pressed.png')
+      await mouse.up()
+      await saved(3)
+      const painted = root()
+      assert.notEqual(painted, original)
+      await kb.press('Control+z')
+      await saved(4)
+      assert.equal(root(),original)
+      await kb.press('Control+Shift+z')
+      await saved(5)
+      assert.equal(root(),painted)
+      await kb.press('i')
+      await mouse.click(...center)
+      await kb.press('e')
+      await mouse.click(...center)
+      await saved(6)
+      assert.notEqual(root(),painted)
+      await kb.press('o')
+      await mouse.click(...point(.35,.28))
+      await saved(7)
+      await kb.press('Shift+o')
+      await mouse.click(...point(.36,.28))
+      await saved(8)
+      assert.deepEqual(pageErrors,[])
+      assert.deepEqual(consoleErrors,[])
+      console.log('PASS I3 brush, HUD, cancel, paint, undo, redo, eraser, dodge and burn')
+      return
+    }
     if (process.env.I2_SELECTION === '1') {
       const ants = editor.locator('.cc-image-ants[data-max-coverage="255"]')
       const bar = editor.locator('.cc-image-optionsbar')
@@ -2761,14 +4048,22 @@ async function runSuite() {
           await other.waitForFunction(() => window.__imageEditorDebug?.getSessionRevision() === '3')
           await other.getByRole('button', { name: '图层蒙版缩略图', exact: true }).click()
           await page.bringToFront()
-          await page.keyboard.press('Shift+i')
+          const penOnMask = async (tab, u) => {
+            const rect=await tab.locator('.cc-image-canvas-frame').boundingBox()
+            await tab.keyboard.press('b')
+            await tab.locator('.cc-brush-trigger').waitFor()
+            await tab.mouse.click(rect.x + rect.width*u, rect.y + rect.height*.5)
+          }
+          if (process.env.I3_CONFLICT) await penOnMask(page,.5)
+          else await page.keyboard.press('Shift+i')
           const localRoot = await Promise.race([
             maskRace.first.promise,
             page.waitForTimeout(10000).then(() => { throw new Error('missing first mask write') }),
           ])
           assert.ok(localRoot && localRoot !== root)
           await other.bringToFront()
-          await other.keyboard.press('Alt+Backspace')
+          if (process.env.I3_CONFLICT) await penOnMask(other,.58)
+          else await other.keyboard.press('Alt+Backspace')
           await other.waitForFunction(() => window.__imageEditorDebug?.getSessionRevision() === '4')
           const remoteRoot = docState.layers[0].mask.manifest_root_id
           assert.notEqual(remoteRoot, localRoot)
@@ -4234,7 +5529,124 @@ async function runMoveReopen(page, canvasDoc) {
   assert.deepEqual(consoleErrors, [])
 }
 
+// Drive real editor handlers with a captured mouse. After pointerdown, feed
+// a fixed point sequence from the page to exclude Playwright IPC jitter. GPU
+// completions are measured asynchronously and never gate the next event.
+async function brushBench(page, tag) {
+  await page.evaluate(() => window.__imageEditorDebug.setCamera({ zoom: 1, panX: 0, panY: 0 }))
+  await page.keyboard.press('b')
+  const viewport = page.locator('.cc-image-viewport')
+  const bar = page.locator('.cc-image-optionsbar')
+  const panel = page.getByRole('dialog', { name: '笔尖设置' })
+  await bar.getByRole('button', {name:'笔尖设置'}).waitFor({timeout:5000})
+  const box = await viewport.boundingBox()
+  const x = box.x+box.width/2, y=box.y+box.height/2
+  const proof = async () => createHash('sha256').update(await page.screenshot({
+    clip:{x:Math.round(x-48), y:Math.round(y-32), width:96, height:64},
+  })).digest('hex')
+  // Changing the active layer drops the cached backdrop without changing the
+  // picture. A first stroke must rebuild it even if no camera movement follows.
+  const rows=page.locator('.cc-image-layer-row')
+  await rows.nth(1).locator('.cc-image-layer-text').click()
+  await rows.first().locator('.cc-image-layer-text').click()
+  const results=[]
+  for (const hardness of [0,100]) {
+    await bar.getByRole('button',{name:'笔尖设置'}).click()
+    await panel.getByRole('button',{name:hardness?'硬边圆':'柔边圆'}).click()
+    await panel.getByRole('spinbutton',{name:'大小'}).fill('512')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Escape')
+    await panel.waitFor({state:'detached',timeout:3000})
+    await page.mouse.move(x-130,y)
+    await page.waitForFunction(() => {
+      const t = window.__imageEditorDebug.getTelemetry()
+      return t?.previewMode === 'hd' && t.inFlightTiles === 0
+    })
+    const before=await proof()
+    await page.mouse.down()
+    await page.waitForFunction(()=>window.__imageEditorDebug.getSessionSummary().pendingStrokes===1,undefined,{timeout:3000})
+    const result=await page.evaluate(async ({x,y})=>{
+      const area=document.querySelector('.cc-image-viewport')
+      const frames=[],costs=[],settled=[],submitTimes=[]
+      const telemetry=()=>window.__imageEditorDebug.getTelemetry()
+      const frame=()=>new Promise(requestAnimationFrame)
+      const move=(i)=>area.dispatchEvent(new PointerEvent('pointermove',{
+        pointerType:'mouse', isPrimary:true, pointerId:1, buttons:1, clientX:x+Math.sin(i*.11)*135,
+        clientY:y+Math.cos(i*.11)*78, bubbles:true, cancelable:true, pressure:0.5,
+      }))
+      for(let i=-24;i<0;i++){await frame();move(i)}
+      const cold=telemetry()
+      const create=GPUDevice.prototype.createCommandEncoder, submit=GPUQueue.prototype.submit
+      let flagged=false, start=0, presented=0
+      GPUDevice.prototype.createCommandEncoder=function(desc){
+        if(desc?.label==='viewport-present')flagged=true
+        return create.call(this,desc)
+      }
+      GPUQueue.prototype.submit=function(buffers){
+        const r=submit.call(this,buffers)
+        if(flagged&&start){
+          flagged=false
+          const input=start
+          submitTimes.push(performance.now()-input)
+          start=0
+          presented++
+          settled.push(this.onSubmittedWorkDone().then(()=>costs.push(performance.now()-input)))
+        }
+        return r
+      }
+      try {
+        for (let i=0;i<60;i++) {
+          frames.push(await frame())
+          start=performance.now()
+          move(i)
+        }
+        frames.push(await frame())
+        await Promise.all(settled)
+      } finally {
+        GPUDevice.prototype.createCommandEncoder=create
+        GPUQueue.prototype.submit=submit
+      }
+      const p95=a=>a.sort((a,b)=>a-b)[Math.ceil(a.length*.95)-1]
+      const intervals=frames.slice(1).map((v,i)=>v-frames[i])
+      const hot=telemetry()
+      return {presented, tier:hot.tier, submitP95:p95(submitTimes), uploads:hot.tilesUploadedCount-cold.tilesUploadedCount,
+        belowHits:hot.belowCacheHits-cold.belowCacheHits, partial:hot.partialScissorUpdates-cold.partialScissorUpdates,
+        gpuCompletionP95:p95(costs), intervalP95:p95(intervals),
+        worst:Math.max(...intervals),fps:60000/(frames.at(-1)-frames[0])}
+    },{x,y})
+    const after=await proof()
+    assert.notEqual(after,before,'real canvas changed before release')
+    const tel=await page.evaluate(()=>window.__imageEditorDebug.getTelemetry())
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.waitForFunction(()=>!window.__imageEditorDebug.getSessionSummary().pendingStrokes)
+    await page.mouse.move(x-130,y)
+    const restored=await proof()
+    assert.equal(restored,before,'discarded stroke must not alter displayed pixels')
+    const row={tag,hardness,...result,peakMiB:tel.peakPoolBytes/1048576,limitMiB:tel.poolLimitBytes/1048576}
+    if(process.env.I3_TIER)assert.equal(row.tier,process.env.I3_TIER)
+    console.log('I3 brush 512', JSON.stringify(row))
+    results.push(row)
+    assert.ok(tel.peakPoolBytes<=tel.poolLimitBytes)
+  }
+  if(screenshotDir)writeFileSync(join(screenshotDir,tag+'-brush.json'),JSON.stringify(results,null,2))
+  await page.keyboard.press('v')
+  return results
+}
+
+function assertBrushTimings(results) {
+  for (const row of results) {
+    assert.equal(row.presented,60,'a visible submission per input frame')
+    assert.equal(row.uploads,0,'steady strokes should not reload lower-layer tiles')
+    assert.ok(row.belowHits>=59 && row.partial>=59,'lost active-layer backdrop: '+JSON.stringify(row))
+    assert.ok(row.fps>=59.95 && row.worst<20 && Math.round(row.intervalP95*1000)<=16800,
+      'brush dropped a display frame: '+JSON.stringify(row))
+    assert.ok(row.gpuCompletionP95<=16.7,'input to GPU completion: '+JSON.stringify(row))
+  }
+}
+
 async function runViewportBenchmarks(page) {
+  const timings = []
   // ── 10. B8: Real I0 Multi-Tile Unique-Per-Tile Fixtures (60MP/10L & 67MP/20L) with Real Close+Reopen Hot Open ──
   const runI0FixtureBenchmark = async (nodeID, uniqueTileCount, measureHotReopen) => {
     const tCold0 = await page.evaluate(() => performance.now())
@@ -4278,6 +5690,7 @@ async function runViewportBenchmarks(page) {
     }
     assert.equal(motionHdCheck.previewModeAfterSettle, 'hd')
     assert.ok(motionHdCheck.hdTilesUploaded > 0, 'R2-7: target mip HD tiles must genuinely upload before reporting hd')
+    if (process.env.I3_BENCH) timings.push(...await brushBench(page, nodeID))
     const masks = process.env.I2_MASK_BENCH === '1'
     if (masks) {
       await page.keyboard.press('Shift+m')
@@ -4372,6 +5785,7 @@ async function runViewportBenchmarks(page) {
   console.log('60MP benchmark', JSON.stringify(bench60MP))
   const bench67MP = await runI0FixtureBenchmark('node_bench_67mp', fixture67.uniqueTileCount, true)
   console.log('67MP benchmark', JSON.stringify(bench67MP))
+  assertBrushTimings(timings)
   assert.ok(bench60MP.coldWallMs <= 1000, `60MP cold open exceeded 1s: ${bench60MP.coldWallMs}`)
   assert.ok(bench60MP.pan.hdTilesDecoded > 0, `60MP HD benchmark must genuinely decode tiles: ${JSON.stringify(bench60MP.pan)}`)
   assert.ok(roundUs(bench60MP.pan.steadyRafP95Ms) <= 16.8, `60MP presented rAF p95 exceeded Owner-approved 60Hz 0.1ms quantization cap (16.8ms): ${bench60MP.pan.steadyRafP95Ms} | ${JSON.stringify(bench60MP.pan)}`)

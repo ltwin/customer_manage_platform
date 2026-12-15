@@ -1,6 +1,6 @@
 {
   "uid": "75dd329f-c3d0-4ffb-9472-29be465e33be",
-  "revision": 3,
+  "revision": 7,
   "id": "image-brushes-dodge-burn",
   "kind": "feature",
   "assurance": "governed",
@@ -31,9 +31,9 @@
       "patterns:图像编辑器分块着色"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-15T07:30:41.257Z",
-  "updatedAt": "2026-12-15T08:06:48.729Z",
+  "updatedAt": "2026-12-15T10:35:02.028Z",
   "risk": {
     "factors": [
       "concurrency",
@@ -44,19 +44,58 @@
   "approvals": {
     "proposal": {
       "by": "samson",
-      "at": "2026-12-15T08:06:48.243Z",
-      "contentHash": "1f63ba8025b0fe62"
+      "at": "2026-12-15T10:35:01.453Z",
+      "contentHash": "057bfc1cdd6736f5"
     },
     "design": {
       "by": "samson",
-      "at": "2026-12-15T08:06:48.243Z",
-      "contentHash": "3727ba4817b5a0ad"
+      "at": "2026-12-15T10:35:01.453Z",
+      "contentHash": "b90b48e2f09d67b2"
     }
   },
-  "approvalHistory": [],
-  "revisions": [],
+  "approvalHistory": [
+    {
+      "by": "samson",
+      "at": "2026-12-15T08:06:48.243Z",
+      "contentHash": "1f63ba8025b0fe62",
+      "role": "proposal"
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-15T08:06:48.243Z",
+      "contentHash": "3727ba4817b5a0ad",
+      "role": "design"
+    }
+  ],
+  "revisions": [
+    {
+      "at": "2026-12-15T10:34:24.547Z",
+      "summary": "负责人确认 I3 绘制中断保留规则。正常松笔和短暂失捕不弹窗，系统中断时以最后的真实输入自动收笔，仍可单笔撤销。Esc 主动取消和笔尖调节回滚不变。",
+      "contentHash": "1f63ba8025b0fe62",
+      "added": [],
+      "removed": []
+    },
+    {
+      "at": "2026-12-15T10:34:56.303Z",
+      "summary": "同步 A1、A5 与验收场景。区分 Esc 主动取消和系统中断，短暂失捕等真实松笔，中断后只保存已画的真实部分，独立撤销，无需弹窗确认。",
+      "contentHash": "057bfc1cdd6736f5",
+      "added": [],
+      "removed": []
+    }
+  ],
+  "baseline": {
+    "commit": "f7a68d54e23cd11e316dfaffddf2ad2ef3f95bba",
+    "at": "2026-12-15T08:08:01.330Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "812030b8ee0558015f7cfdefe940df575423a2c3b3ff774917c60dac3068e0ce"
+    },
+    "preExisting": [
+      ".lti/snapshots/812030b8ee0558015f7cfdefe940df575423a2c3b3ff774917c60dac3068e0ce.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

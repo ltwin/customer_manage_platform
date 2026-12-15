@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
 import type { FillSettings } from '../state/fill.ts'
-import { GeometryInput } from './GeometryOptions.tsx'
+import { ValueControl } from './ValueControl'
 
 type Ramp = Pick<FillSettings, 'colors' | 'alphas'>
 type Lane = keyof Ramp
@@ -110,21 +110,8 @@ export function OpacityField({
   value: number
   onChange: (value: number) => void
 }) {
-  const percent = Math.round(value * 100)
-  return (
-    <div className="cc-fill-control">
-      <span>不透明度</span>
-      <input
-        aria-label={label + '滑块'}
-        type="range"
-        min={0}
-        max={100}
-        value={percent}
-        onChange={(e) => onChange(e.target.valueAsNumber / 100)}
-      />
-      <GeometryInput label={label} min={0} max={100} value={percent} onChange={(v) => onChange(v / 100)} />%
-    </div>
-  )
+  return <ValueControl className="cc-fill-control" label={label} caption="不透明度" layout="inline"
+    sliderLabel={label + '滑块'} min={0} max={100} unit="%" value={Math.round(value * 100)} onChange={n => onChange(n / 100)} />
 }
 
 // The two ramps are independent. Interpolating RGBA stops together would shift
@@ -322,11 +309,10 @@ export function GradientEditor({
       </div>
       <div className="cc-fill-stop-fields">
         <div className="cc-fill-control">
-          <span>位置</span>
           {endpoint ? (
-            <output className="cc-fill-position">{Math.round(stops[index].at * 100)}</output>
+            <><span>位置</span><output className="cc-fill-position">{Math.round(stops[index].at * 100)}</output></>
           ) : (
-            <GeometryInput
+            <ValueControl caption="位置"
               key={lane + index}
               label="色标位置"
               min={Math.round(min * 100)}

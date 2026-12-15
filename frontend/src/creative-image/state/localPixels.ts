@@ -2,9 +2,11 @@ import type { PixelFormat } from '../workers/protocol.ts'
 import type { AffineTransform } from '../engine/geometry.ts'
 import { sha256Hex } from '../workers/lti1.ts'
 import { runTileTasks } from '../workers/tileTasks.ts'
-import type { ImageBounds, ImageManifest } from '../api.ts'
+import type { ImageBounds, ImageLayer, ImageManifest } from '../api.ts'
 import type { DecodedTileSlice } from './imageDecode.ts'
 import type { ImageOperation } from './apply.ts'
+import { checkImageSize } from './placement.ts'
+import type { StrokePatch } from './strokes.ts'
 import type { PendingImageCommand } from './session.ts'
 
 // Coordinates belong to a version. The immutable bytes and their backing file
@@ -122,6 +124,147 @@ export async function patchRaster(
     next.manifest.tiles.push(slot)
   })
   return next
+}
+
+// Preserve all straight colour channels, including RGB underneath alpha zero.
+// The right/bottom edge is tight so padding a last cell cannot cross the
+// document size limits. A full interior cell only needs the empty check.
+function occupied(tile: DecodedTileSlice, channels: number, fill: number, interior: boolean) {
+  const { width, height, pixels } = tile
+  if (pixels.length !== width * height * channels) throw new Error('笔迹分块长度不匹配')
+  const aligned = channels === 4 && pixels.byteOffset % 4 === 0
+  const data = aligned ? new Uint32Array(pixels.buffer, pixels.byteOffset, width * height) : pixels
+  const stride = aligned ? 1 : channels
+  let right = 0, bottom = 0
+  for (let y = height - 1; y >= 0; y--) {
+    const start = y * width * stride
+    for (let i = start + width * stride - 1; i >= start + right * stride; i--) {
+      if (data[i] === fill) continue
+      if (interior) return { width, height }
+      bottom ||= y + 1
+      right = Math.floor((i - start) / stride) + 1
+      break
+    }
+    if (right === width) break
+  }
+  return right ? { width: right, height: bottom } : null
+}
+
+function resizeCell(source: DecodedTileSlice, width: number, height: number, channels: number, fill: number) {
+  if (source.pixels.length !== source.width * source.height * channels) throw new Error('原始分块长度不匹配')
+  if (source.width === width && source.height === height) return source
+  const pixels = new Uint8Array(width * height * channels)
+  if (fill) pixels.fill(fill)
+  const bytes = Math.min(width, source.width) * channels
+  for (let y = 0; y < Math.min(height, source.height); y++) {
+    const from = y * source.width * channels
+    pixels.set(source.pixels.subarray(from, from + bytes), y * width * channels)
+  }
+  return { tx: source.tx, ty: source.ty, width, height, pixels }
+}
+
+// Use the latest accepted root, not the root captured when the GPU started.
+// Translate slots, not pixel buffers. Only a changed edge stride needs a read.
+export async function strokeRaster(
+  layer: ImageLayer, mask: boolean, patch: StrokePatch,
+  base: ImageManifest | undefined, local: readonly LocalTile[], existing: Iterable<LocalRaster>,
+  published?: LocalRaster,
+): Promise<LocalRaster> {
+  const { edge, x, y } = patch
+  const channels = mask ? 1 : 4
+  const format = mask ? 'r8' : 'rgba8'
+  const fill = mask && layer.mask?.default_fill === 'white' ? 255 : 0
+  const bake = !mask && layer.transform_source?.sampling
+  const source = mask ? base?.bounds : layer.pixel_bounds
+  const old = source?.width && source.height ? source : undefined
+  if (!base && !bake && (mask ? layer.mask?.manifest_root_id : layer.manifest_root_id)) {
+    throw new Error('编辑目标清单未就绪')
+  }
+  if (base && !bake && (base.pixel_format !== format || base.tile_edge !== edge)) {
+    throw new Error('笔迹与图层分块格式不一致')
+  }
+  if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
+      (old && ((old.x - x) % edge || (old.y - y) % edge))) throw new Error('笔迹与图层网格不对齐')
+
+  let left = old?.x ?? Infinity, top = old?.y ?? Infinity
+  let right = old ? old.x + old.width : -Infinity
+  let bottom = old ? old.y + old.height : -Infinity
+  const dirty: DecodedTileSlice[] = []
+  const cleared: TilePosition[] = []
+  for (const tile of patch.tiles) {
+    if (!Number.isSafeInteger(tile.tx) || !Number.isSafeInteger(tile.ty) ||
+        tile.width !== edge || tile.height !== edge) throw new Error('笔迹分块尺寸无效')
+    const px = x + tile.tx * edge, py = y + tile.ty * edge
+    const extent = occupied(tile, channels, fill, px + edge <= right && py + edge <= bottom)
+    if (!extent) {
+      if (old && px >= old.x && py >= old.y && px < old.x + old.width && py < old.y + old.height) cleared.push(tile)
+      continue
+    }
+    left = Math.min(left, px)
+    top = Math.min(top, py)
+    right = Math.max(right, px + extent.width)
+    bottom = Math.max(bottom, py + extent.height)
+    dirty.push(tile)
+  }
+  if (!old && !dirty.length) return localRaster({ x: 0, y: 0, width: 0, height: 0 }, [], edge, [], format)
+  const bounds = { x: left, y: top, width: right - left, height: bottom - top }
+  checkImageSize(bounds)
+  const shiftX = (x - left) / edge, shiftY = (y - top) / edge
+  const translate = ({ tx, ty }: TilePosition) => ({ tx: tx + shiftX, ty: ty + shiftY })
+  const size = ({ tx, ty }: TilePosition) => ({
+    width: Math.min(edge, bounds.width - tx * edge), height: Math.min(edge, bounds.height - ty * edge),
+  })
+  const removed = cleared.map(translate)
+  const changed = dirty.map((tile) => {
+    const moved = { ...tile, ...translate(tile) }
+    const { width, height } = size(moved)
+    return resizeCell(moved, width, height, channels, fill)
+  })
+  const next: ImageManifest = { bounds, tile_edge: edge, pixel_format: format, tiles: [] }
+  if (!old) return patchRaster(next, [], changed, removed, existing)
+  const dx = (old.x - left) / edge, dy = (old.y - top) / edge
+  if (!bake && base && !dx && !dy && bounds.width === old.width && bounds.height === old.height) {
+    return patchRaster({ ...base, bounds }, local, changed, removed, existing)
+  }
+  const touched = new Set([...changed, ...removed].map(position))
+  if (bake) {
+    if (!patch.baked) throw new Error('缺少已固定的变换像素')
+    for (const tile of patch.baked) {
+      const moved = { ...tile, tx: tile.tx + dx, ty: tile.ty + dy }
+      if (touched.has(position(moved)) || !occupied(tile, channels, fill, true)) continue
+      const { width, height } = size(moved)
+      changed.push(resizeCell(moved, width, height, channels, fill))
+    }
+    return patchRaster(next, [], changed, removed, existing)
+  }
+  if (!base) throw new Error('编辑目标清单未就绪')
+  const kept: LocalTile[] = []
+  const edges: { index: number; width: number; height: number }[] = []
+  base.tiles.forEach((slot, i) => {
+    const moved = { ...slot, tx: slot.tx + dx, ty: slot.ty + dy }
+    if (touched.has(position(moved))) return
+    const width = Math.min(edge, old.width - slot.tx * edge)
+    const height = Math.min(edge, old.height - slot.ty * edge)
+    const now = size(moved)
+    if (width !== now.width || height !== now.height) {
+      edges.push({ index: i, width, height })
+      return
+    }
+    next.tiles.push(moved)
+    const tile = local[i]
+    if (tile) kept.push({ ...tile, tx: moved.tx, ty: moved.ty })
+  })
+  const cached = published && edges.length ? new Map(published.tiles.map((tile) => [position(tile), tile])) : undefined
+  await runTileTasks(edges, 4, async ({ index, width, height }, i) => {
+    const slot = base.tiles[index]!
+    const tile = local[index] ?? cached?.get(position(slot))
+    const pixels = tile ? await readBlock(tile.block) : await patch.read?.(slot.tile_id)
+    if (!pixels) throw new Error('缺少扩边所需的原始分块')
+    const src = { tx: slot.tx + dx, ty: slot.ty + dy, width, height, pixels }
+    const now = size(src)
+    changed[dirty.length + i] = resizeCell(src, now.width, now.height, channels, fill)
+  })
+  return patchRaster(next, kept, changed, removed, existing)
 }
 
 // Newly staged and failed writes stay pinned. This budget covers retained

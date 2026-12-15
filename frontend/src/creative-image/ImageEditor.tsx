@@ -23,6 +23,11 @@ import {
   Layers,
   Lasso,
   PaintBucket,
+  Brush,
+  Eraser,
+  Pipette,
+  Sun,
+  Moon,
   Blend,
   SquareDashed,
   CircleDashed,
@@ -36,6 +41,13 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
+import { BrushEditing, brushBlockReason, sampleBrushColor } from './engine/brushEditing'
+import { BrushOptions } from './ui/BrushOptions'
+import { BrushCursor } from './ui/BrushCursor'
+import { toolCursors } from './ui/toolCursors'
+import { isBrushTool } from './state/brush'
+import { useBrush } from './ui/useBrush'
+import { recoverPointerCapture } from './ui/pointerCapture'
 import { ApiError } from '../api/transport.ts'
 import {
   DarkroomSelect,
@@ -113,6 +125,7 @@ import {
 import { importSourceFor, withImageTiles, type DecodedTileBatch, type DecodedTileSlice } from './state/imageDecode.ts'
 import {
   isEditableEventTarget,
+  mac,
   resolveImageShortcut,
   shortcutLabel,
   type ImageToolID,
@@ -131,6 +144,7 @@ import {
   type ExportRequestParams,
 } from './ui/ExportDialog.tsx'
 import { EditFrame } from './ui/EditFrame.tsx'
+import { ValueControl } from './ui/ValueControl'
 import { TransformOptions } from './ui/GeometryOptions.tsx'
 import { SelectionOptions, ToolGroup } from './ui/SelectionOptions.tsx'
 import {
@@ -140,7 +154,7 @@ import {
 import { isMarquee, useSelection } from './ui/useSelection.ts'
 import { useFill } from './ui/useFill.ts'
 import { ColorSwatches, FillDialog, FillOptions } from './ui/FillOptions.tsx'
-import { maskTiles } from './state/selection.ts'
+import { coverageAt, maskTiles } from './state/selection.ts'
 import type { ImageMaskProperties } from './api.ts'
 import { SelectionOverlay } from './ui/SelectionOverlay.tsx'
 import { CropOptions, CropProperties } from './ui/CropOptions.tsx'
@@ -152,7 +166,7 @@ import {
 import { movableLayer, moveDelta, selectionOutlines, type LayerMove } from './state/layerPick.ts'
 import { usePlacementMedia } from './ui/usePlacementMedia.ts'
 import { HistoryDrawer } from './ui/HistoryDrawer.tsx'
-import { LayerDock } from './ui/LayerDock.tsx'
+import { LayerDock, LayerValue, type LayerPreview } from './ui/LayerDock.tsx'
 import {
   promoteImagePanel,
   readImageLayout,
@@ -191,6 +205,10 @@ export type ImageEditorProps = {
 
 const marquees=[{id:'rect',label:'矩形选框',icon:SquareDashed},{id:'ellipse',label:'椭圆选框',icon:CircleDashed}] as const
 
+const toneTools = [
+  { id: 'dodge', label: '减淡', icon: Sun },
+  { id: 'burn', label: '加深', icon: Moon },
+] as const
 const paintTools = [
   {id:'bucket',label:'油漆桶',icon:PaintBucket},
   {id:'gradient',label:'渐变',icon:Blend},
@@ -211,7 +229,11 @@ const IMAGE_TOOLS: readonly {
   { id: 'rect', label: '矩形选框', shortcut: 'M', icon: SquareDashed },
   { id: 'lasso', label: '套索', shortcut: 'L', icon: Lasso },
   { id: 'crop', label: '裁切 / 画布尺寸', shortcut: 'C', icon: Crop },
+  { id: 'eyedropper', label: '吸管', shortcut: 'I', icon: Pipette },
+  { id: 'brush', label: '画笔', shortcut: 'B', icon: Brush },
+  { id: 'eraser', label: '橡皮擦', shortcut: 'E', icon: Eraser },
   { id: 'bucket',label:'油漆桶',shortcut:'G',icon:PaintBucket },
+  { id: 'dodge', label: '减淡', shortcut: 'O', icon: Sun },
   { id: 'hand', label: '抓手（空格临时平移）', shortcut: 'H / Space', icon: Hand },
   { id: 'zoom', label: '缩放视图', shortcut: 'Z', icon: Search },
 ]
@@ -543,7 +565,9 @@ export type ImageEditorDebugHandle = {
     previewModeAfterSettle: string
     hdTilesUploaded: number
   }>
+  getStrokeTrace(): ReturnType<ImageSession['strokeTrace']>
   getSessionSummary(): {
+    pendingStrokes: number
     revision: string | null
     statusKind: string
     renderedTransforms: number
@@ -681,6 +705,7 @@ export default function ImageEditor({
   const [tool, setTool] = useState<ImageToolID>('move')
   const [spacePressed, setSpacePressed] = useState(false)
   const [maskTarget,setMaskTarget]=useState<string|null>(null)
+  const [layerPreview, setLayerPreview] = useState<LayerPreview | null>(null)
   const [maskPreview,setMaskPreview]=useState<{layer:ImageLayer;patch:ImageMaskProperties}|null>(null)
   const [selectedID, setSelectedID] = useState<string | null>(() => {
     const layers = sessionSnap?.projected?.layers
@@ -764,6 +789,8 @@ export default function ImageEditor({
   const gpuRef = useRef<ImageGpuDevice | null>(null)
   const poolRef = useRef<TileWorkerPool | null>(null)
   const compositorRef = useRef<ImageCompositor | null>(null)
+  const brushRef = useRef<BrushEditing | null>(null)
+  const confirmedBake = useRef<string | null>(null)
   const webgl2Ref = useRef<WebGL2ReadOnlyPreview | null>(null)
   const sessionRef = useRef<ImageSession | null>(null)
   const replayingOpfsIDsRef = useRef<Set<string>>(new Set())
@@ -841,8 +868,8 @@ export default function ImageEditor({
   const pendingDraft = Boolean(sessionSnap?.draftCandidates.length)
   const interactionLocked = Boolean(placement || busyAction || importingSource || pendingDraft || conflictOpen)
   const localSave = sessionSnap?.localSave
-  const pendingSave = Boolean(sessionSnap?.pendingCount)
-  const unsafeToLeave = Boolean(localSave && !localSave.durable)
+  const pendingSave = Boolean(sessionSnap?.pendingCount || sessionSnap?.pendingStrokes)
+  const unsafeToLeave = Boolean(sessionSnap?.pendingStrokes || (localSave && !localSave.durable))
   const pendingSize = !activeState || (awaitingImage && !placement)
   const activeCanvas: ImageCanvas = placement?.first && activeState
     ? { ...activeState.canvas, width: placement.width, height: placement.height }
@@ -1006,6 +1033,7 @@ export default function ImageEditor({
         pool.setWorkerCount(ev.budget.workerCount)
         setBudget(ev.budget)
         setDeviceLostInfo(null)
+        if (session.pendingStrokes) session.retryLocal()
         void session.refreshRecoveredOpfsOps()
       } else if (ev.type === 'budget') {
         pool.setWorkerCount(ev.budget.workerCount)
@@ -1066,6 +1094,10 @@ export default function ImageEditor({
             },
           })
           compositorRef.current = compositor
+          compositor.onCameraChange = () => idlePreview.current?.abort()
+          brushRef.current = new BrushEditing(session, compositor, gpu, error => {
+            if (!cancelled) setActionError(error)
+          })
           unbindViewport = bindTransformViewport(pool, compositor)
           const existingSnap = session.snapshot()
           if (existingSnap.projected) {
@@ -1113,11 +1145,20 @@ export default function ImageEditor({
       sessionRef.current = null
       session.detach()
       unbindViewport?.()
-      compositorRef.current?.dispose()
+      const retired = compositorRef.current
+      const release = () => {
+        retired?.dispose()
+        releaseSharedImageGpuDevice(gpu)
+      }
+      if (brushRef.current) brushRef.current.detach(release)
+      else release()
+      brushRef.current = null
+      confirmedBake.current = null
+      pendingLayer.current = null
+      pendingTool.current = null
       compositorRef.current = null
       webgl2Ref.current?.dispose()
       webgl2Ref.current = null
-      releaseSharedImageGpuDevice(gpu)
       gpuRef.current = null
       poolRef.current = null
     }
@@ -1271,14 +1312,17 @@ export default function ImageEditor({
   useEffect(() => {
     const compositor = compositorRef.current
     if (compositor && activeState) {
+      const state = paintPreview?.state ?? activeState
       const scene = toCompositorScene(
-        paintPreview?.state ?? activeState,
+        layerPreview && layerPreview.layer.id === selectedID
+          ? { ...state, layers: state.layers.map(l => l.id === layerPreview.layer.id ? { ...l, ...layerPreview.patch } : l) }
+          : state,
         paintPreview?.manifests ?? activeManifests,
         sessionSnap?.revisionEpoch ?? 1,
         movePreview,
       )
       scene.cropExtent = cropExtent
-      if(maskPreview && activeState.layers.includes(maskPreview.layer)){
+      if(maskPreview && maskPreview.layer.id === selectedID){
         const layer=scene.layers.find(l=>l.id===maskPreview.layer.id)
         if(layer?.mask)layer.mask={...layer.mask,...maskPreview.patch}
       }
@@ -1311,7 +1355,7 @@ export default function ImageEditor({
       compositor.scheduleRender()
     }
   }, [activeState, activeManifests, gpuMode, sessionSnap?.revisionEpoch, movePreview,
-    selectedID, placement, tool, transformDraft, cropExtent,maskPreview,paintPreview])
+    selectedID, placement, tool, transformDraft, cropExtent,maskPreview,paintPreview,layerPreview])
 
   useEffect(() => {
     const compositor = compositorRef.current
@@ -1475,7 +1519,7 @@ export default function ImageEditor({
       !base ||
       !compositor ||
       !session ||
-      sessionSnap.status.kind !== 'idle' ||
+      sessionSnap.status.kind !== 'idle' || sessionSnap.pendingStrokes ||
       base.trashed_at ||
       base.image.layers.length === 0 ||
       previewRevision !== null ||
@@ -1495,7 +1539,7 @@ export default function ImageEditor({
       if (cancelled) return
       // The full-document preview reads original tiles. Let the viewport and
       // layer thumbnails reuse the zoomed-out tiles before starting that work.
-      if (dragRef.current || pendingPick.current || sel.active.current || paint.drag.current ||
+      if (session.pendingStrokes || dragRef.current || pendingPick.current || sel.active.current || paint.drag.current ||
           compositor.isCameraRecentlyActive(600) || compositor.loadingVisibleTiles()) {
         timer = window.setTimeout(() => void runIdlePreview(), 1000)
         return
@@ -1560,6 +1604,7 @@ export default function ImageEditor({
   }, [
     savedPreviewRevision,
     sessionSnap?.lastPreviewRevision,
+    sessionSnap?.pendingStrokes,
     sel.active,
     paint.drag,
     sessionSnap?.base,
@@ -1577,7 +1622,7 @@ export default function ImageEditor({
   useEffect(() => {
     if (!editingMask) setMaskTarget(null)
     setMaskPreview(null)
-  }, [editingMask, selectedID, activeLayer?.mask, documentID])
+  }, [editingMask, selectedID, documentID])
   const getThumbnailCache = useCallback(() => {
     const session = sessionRef.current
     return session?.accountID === account && session.documentID === documentID ? session.thumbnails : undefined
@@ -1594,18 +1639,22 @@ export default function ImageEditor({
       return
     if (remove !== Boolean(activeLayer.mask) || (!remove && selection?.max === 0)) return
     const id = activeLayer.id
-    const guard = session.guardRender([id], 'mask')
     const ops: ImageOperation[] = []
     setBusyAction(remove ? '正在移除图层蒙版…' : '正在创建图层蒙版…')
     setActionError(null)
     try {
+      if (session.pendingStrokes) await session.flushStrokes()
+      if (sessionRef.current !== session) return
+      const source = session.snapshot().projected?.layers.find(l => l.id === id)
+      if (!source || source.locked_all || !!source.mask !== remove) throw new Error('图层已更新，请重新操作')
+      const guard = session.guardRender([id], 'mask')
       const pixels = selection && !remove ? maskTiles(selection, invert) : []
       const root =
         selection && pixels.length
           ? await session.stageMask(
               {
-                x: -activeLayer.offset_x,
-                y: -activeLayer.offset_y,
+                x: -source.offset_x,
+                y: -source.offset_y,
                 width: selection.width,
                 height: selection.height,
               },
@@ -1630,8 +1679,8 @@ export default function ImageEditor({
       const layer = now?.layers.find((item) => item.id === id)
       if (
         !layer ||
-        layer.offset_x !== activeLayer.offset_x ||
-        layer.offset_y !== activeLayer.offset_y ||
+        layer.offset_x !== source.offset_x ||
+        layer.offset_y !== source.offset_y ||
         layer.locked_all ||
         !!layer.mask !== remove ||
         session !== sessionRef.current
@@ -1724,7 +1773,18 @@ export default function ImageEditor({
     handleUpdateLayer(current.id, { offset_x: current.offset_x + delta.x, offset_y: current.offset_y + delta.y })
   }
 
+  const pendingLayer = useRef<{ id: string; multi: boolean; mask: boolean } | null>(null)
+  const pendingTool = useRef<ImageToolID | null>(null)
   const selectLayer = (id: string, multi = false, mask = false) => {
+    // A sealed pen already owns its target. Switching now lets the next
+    // pointer-down capture the newly selected layer, even during readback.
+    const session = sessionRef.current
+    if (session?.drawing || (session?.pendingStrokes && !activeLayers.some(l => l.id === id))) {
+      // A new layer may itself be queued behind the preceding pen.
+      pendingLayer.current = { id, multi, mask }
+      return
+    }
+    pendingLayer.current = null
     if (transformDraft || cropDraft || paint.line) return
     cancelPick()
     const ids = !multi
@@ -1803,8 +1863,10 @@ export default function ImageEditor({
     try {
       op = insertLayer(activeLayers, activeLayer, layer)
       if (neutral && op.op === 'add_layers') {
-        const guard = session.guardRender(activeLayer ? [activeLayer.id] : [])
         setBusyAction(`正在填充${neutral.label}…`)
+        if (session.pendingStrokes) await session.flushStrokes()
+        if (sessionRef.current !== session) return
+        const guard = session.guardRender(activeLayer ? [activeLayer.id] : [])
         const { width, height } = activeState.canvas
         const bounds = { x: 0, y: 0, width, height }
         op.layers[0]!.pixel_bounds = bounds
@@ -2076,8 +2138,22 @@ export default function ImageEditor({
     const session = sessionRef.current
     const compositor = compositorRef.current
     const pool = poolRef.current
-    if (!session || !compositor || !pool || !activeState || isReadOnly || ids.length < 2) return
-    const picked = activeState.layers
+    if (!session || !compositor || !pool || isReadOnly || ids.length < 2) return
+    if (session.pendingStrokes) {
+      setBusyAction('正在合并图层…')
+      try {
+        await session.flushStrokes()
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : '笔迹尚未就绪')
+        return
+      } finally {
+        setBusyAction(null)
+      }
+    }
+    if (sessionRef.current !== session) return
+    const state = session.snapshot().projected
+    if (!state) return
+    const picked = state.layers
       .filter((l) => ids.includes(l.id) && l.kind === 'pixel' && !l.locked_all && !l.locked_pixels)
       .sort((a, b) => a.order - b.order)
     if (picked.length < 2||picked.length!==ids.length) return
@@ -2090,7 +2166,7 @@ export default function ImageEditor({
       return
     }
 
-    const siblings=activeState.layers.filter(l=>l.parent_id===picked[0]!.parent_id).sort((a,b)=>a.order-b.order)
+    const siblings=state.layers.filter(l=>l.parent_id===picked[0]!.parent_id).sort((a,b)=>a.order-b.order)
     const first=siblings.indexOf(picked[0]!)
     if (picked.some((layer,index)=>siblings[first+index]!==layer)||siblings[first+picked.length]?.clipped){
       setActionError('请选择连续图层和完整的剪贴关系，或先释放剪贴蒙版')
@@ -2122,8 +2198,8 @@ export default function ImageEditor({
         const manifests = await session.pixelsForRead(picked, (id, tile) => compositor.adoptImportedTile(id, tile))
         const subScene = toCompositorScene(
           {
-            ...activeState,
-            canvas: { ...activeState.canvas, width: mergedRect.width, height: mergedRect.height },
+            ...state,
+            canvas: { ...state.canvas, width: mergedRect.width, height: mergedRect.height },
             layers: picked.map((l) => ({
               ...l,
               parent_id: null,
@@ -2202,7 +2278,7 @@ export default function ImageEditor({
     } finally {
       setBusyAction(null)
     }
-  }, [activeState, isReadOnly, selectedIDs])
+  }, [isReadOnly, selectedIDs])
 
   const mergeLayers = () => {
     if (!activeLayer) return
@@ -2554,6 +2630,12 @@ export default function ImageEditor({
   // Do not discard an in-progress gesture on an accidental tool shortcut.
   const selectTool = useCallback(
     (next: ImageToolID) => {
+      if (sessionRef.current?.pendingStrokes && (sessionRef.current.drawing ||
+        (!isBrushTool(next) && next !== 'eyedropper' && !isMarquee(next)))) {
+        pendingTool.current = next
+        return
+      }
+      pendingTool.current = null
       if (hasDraftChanges || (transformDraft && next === 'transform') || (cropDraft && next === 'crop')) return
       if (cropDraft) setCamera(beforeCropCamera.current)
       if (next === 'transform') {
@@ -2573,6 +2655,18 @@ export default function ImageEditor({
     },
     [enterTransform, enterCrop, transformDraft, cropDraft, hasDraftChanges],
   )
+
+  const finishSwitch = useEffectEvent(() => {
+    const target = pendingLayer.current
+    const next = pendingTool.current
+    pendingLayer.current = null
+    pendingTool.current = null
+    if (target && activeLayers.some(layer => layer.id === target.id)) selectLayer(target.id, target.multi, target.mask)
+    if (next) selectTool(next)
+  })
+  useEffect(() => {
+    if (!sessionSnap?.pendingStrokes) finishSwitch()
+  }, [sessionSnap?.pendingStrokes])
 
   // Writeback trust computation for ExportDialog.
   const sourceOrigin = sessionSnap?.base?.image.source_origin ?? null
@@ -2616,7 +2710,7 @@ export default function ImageEditor({
       const session = sessionRef.current
       const compositor = compositorRef.current
       const base = session?.snapshot().base
-      if (!session || !compositor || !base || session.snapshot().pendingCount || base.image.layers.length === 0) return
+      if (!session || !compositor || !base || session.pendingStrokes || session.snapshot().pendingCount || base.image.layers.length === 0) return
 
       setExportBusy(true)
       setExportFailure(null)
@@ -2818,11 +2912,87 @@ export default function ImageEditor({
 
   const opacityDigit = useRef<{ layer: string; at: number; value: number } | null>(null)
 
+  const screenToDoc = useCallback(
+    (localX: number, localY: number) => ({
+      x: (localX - viewportSize.width / 2 - displayCamera.panX) / displayCamera.zoom + activeCanvas.width / 2,
+      y: (localY - viewportSize.height / 2 - displayCamera.panY) / displayCamera.zoom + activeCanvas.height / 2,
+    }),
+    [viewportSize.width, viewportSize.height, displayCamera, activeCanvas.width, activeCanvas.height],
+  )
+
+  const brush = useBrush({
+    tool, zoom: displayCamera.zoom, spacePressed, screenToDoc, selectTool,
+    targetKey: JSON.stringify([account, documentID, selectedID, editingMask, activeCanvas.width, activeCanvas.height]),
+    blocked: isReadOnly || interactionLocked || pendingSize || sel.pending || !!deviceLostInfo || gpuMode !== 'webgpu',
+    colors: paint.settings,
+    setColor: (target, color) => paint.change({ ...paint.settings, [target]: color }),
+    error: setActionError,
+    begin(mode, settings, point) {
+      const controller = brushRef.current
+      const state = controller?.session.snapshot().projected
+      if (!controller || !state) return false
+      const layer = state.layers.find(l => l.id === selectedID) ?? null
+      const reason = brushBlockReason(state, layer, editingMask, selection, mode)
+      if (!layer || reason) {
+        setActionError(reason ?? '请先选择图层')
+        return false
+      }
+      if (settings.opacity === 0 || settings.flow === 0 ||
+          ((mode === 'burn' || mode === 'dodge') && settings.exposure === 0)) return false
+      if (!editingMask && layer.transform_source) {
+        const key = JSON.stringify([documentID, layer.id, layer.transform_source])
+        if (confirmedBake.current !== key) {
+          if (window.confirm('继续绘制将固定图层的当前变换，撤销首笔可恢复原变换。确认后请重新落笔。')) {
+            confirmedBake.current = key
+          }
+          return false
+        }
+      } else confirmedBake.current = null
+      setActionError(null)
+      return controller.begin({
+        tool: mode, settings, layer, mask: editingMask, canvas: state.canvas, selection,
+        color: mode === 'eraser' ? paint.settings.background : paint.settings.foreground,
+      }, point)
+    },
+    append: (points, predicted) => brushRef.current?.append(points, predicted),
+    end: reason => brushRef.current?.end(reason),
+    validAnchor: ({ x, y }) => x >= 0 && y >= 0 && x < activeCanvas.width && y < activeCanvas.height &&
+      (!selection || coverageAt(selection, Math.floor(x), Math.floor(y)) > 0),
+    lostCapture: () => brushRef.current?.lostCapture(),
+    cancel: () => brushRef.current?.cancel(),
+    sample: (point, scope, size, signal) => {
+      const editing = brushRef.current
+      return editing
+        ? sampleBrushColor(editing.session, editing.gpu, toCompositorScene, selectedID ?? undefined,
+          editingMask, point, scope, size, signal)
+        : Promise.resolve(null)
+    },
+  })
+  const stepHistory = (redo: boolean) => {
+    brush.clearAnchor()
+    confirmedBake.current = null
+    const session = sessionRef.current
+    void sel.step(redo).catch((error: unknown) => {
+      if (sessionRef.current === session) setActionError(error instanceof Error ? error.message : '撤销失败')
+    })
+  }
+
+  const syncNow = () => {
+    const session = sessionRef.current
+    if (!session || session.drawing) return
+    void session.flushStrokes().then(() => {
+      if (session === sessionRef.current) session.flushPending()
+    }).catch((err: unknown) => {
+      if (session === sessionRef.current) setActionError(err instanceof Error ? err.message : '笔迹尚未保存')
+    })
+  }
+
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
   const dispatchShortcut = useEffectEvent((e: KeyboardEvent) => {
     if (
       e.defaultPrevented ||
       e.isComposing ||
+      (e.target instanceof HTMLInputElement && e.target.type === 'range' && e.target.closest('.cc-value-control')) ||
       e.keyCode === 229 ||
       pendingDraft ||
       conflictOpen ||
@@ -2834,10 +3004,11 @@ export default function ImageEditor({
       editingTitle ||
       hasOpenDarkroomSelect() ||
       document.querySelector(
-        '[data-fill-modal], [data-layer-menu], [aria-modal="true"][role="dialog"], .cc-image-group-popup, .cc-image-layer-list[data-dragging]',
+        '[data-value-adjusting], .cc-value-popup, [data-fill-modal], [data-layer-menu], [aria-modal="true"][role="dialog"], .cc-image-group-popup, .cc-image-layer-list[data-dragging]',
       )
     )
       return
+    if (brush.intercept(e)) return
     if (e.key === 'Escape' && paint.painting.current && !isEditableEventTarget(e.target)) {
       e.preventDefault()
       e.stopPropagation()
@@ -2918,7 +3089,7 @@ export default function ImageEditor({
       }
     }
     const action = resolveImageShortcut(e, {
-      hasActiveModalMode: Boolean(placement || transformDraft || cropDraft),
+      hasActiveModalMode: Boolean(placement || transformDraft || cropDraft), tool,
     })
     if (action !== 'layer:opacity') opacityDigit.current = null
     if (!action) return
@@ -2953,10 +3124,12 @@ export default function ImageEditor({
     if ((cropDraft || transformDraft) && writing) return
     if (
       sel.active.current ||
-      (sel.pending && !action.startsWith('view:') && action !== 'selection:none') ||
+      (sel.pending && !action.startsWith('view:') && action !== 'selection:none' &&
+        !(action.startsWith('tool:') && action !== 'tool:crop' && action !== 'tool:transform')) ||
       (isReadOnly && action.startsWith('selection:'))
     )
       return
+    if (!isReadOnly && brush.shortcut(action, e)) return
     switch (action) {
       case 'tool:paint':
         selectTool(paint.lastTool)
@@ -3007,10 +3180,10 @@ export default function ImageEditor({
         selectTool('zoom')
         break
       case 'edit:undo':
-        void sel.step(false)
+        stepHistory(false)
         break
       case 'edit:redo':
-        void sel.step(true)
+        stepHistory(true)
         break
       case 'paint:invert':
         paint.invert()
@@ -3103,6 +3276,9 @@ export default function ImageEditor({
       case 'view:zoom-out':
         setCamera({ ...cameraRef.current, zoom: clampZoom(cameraRef.current.zoom / 1.25) })
         break
+      case 'doc:save':
+        if (!e.repeat && !isReadOnly) syncNow()
+        break
       case 'doc:close':
         if (!transformDraft && !cropDraft) onClose()
         break
@@ -3141,19 +3317,12 @@ export default function ImageEditor({
     [viewportSize.width, viewportSize.height, displayCamera, activeCanvas.width, activeCanvas.height],
   )
 
-  const screenToDoc = useCallback(
-    (localX: number, localY: number) => ({
-      x: (localX - viewportSize.width / 2 - displayCamera.panX) / displayCamera.zoom + activeCanvas.width / 2,
-      y: (localY - viewportSize.height / 2 - displayCamera.panY) / displayCamera.zoom + activeCanvas.height / 2,
-    }),
-    [viewportSize.width, viewportSize.height, displayCamera, activeCanvas.width, activeCanvas.height],
-  )
-
   // Viewport pointer interactions (Pan, Zoom, Move Layer, Free Transform, Crop).
   const onViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current || sel.active.current || paint.drag.current || (e.button !== 0 && e.button !== 1)) return
+    if (dragRef.current || sel.active.current || paint.drag.current) return
     idlePreview.current?.abort()
     cancelPick()
+    if (brush.down(e) || (e.button !== 0 && e.button !== 1)) return
     const rect = viewportRef.current?.getBoundingClientRect()
     if (!rect) return
     const localX = e.clientX - rect.left
@@ -3173,7 +3342,7 @@ export default function ImageEditor({
       return
     }
 
-    if (busyAction || importingSource || pendingSize) return
+    if (busyAction || importingSource || pendingSize || sel.pending) return
     if (tool === 'zoom') {
       const factor = e.altKey ? 0.8 : 1.25
       const docPt = screenToDoc(localX, localY)
@@ -3196,8 +3365,12 @@ export default function ImageEditor({
     if (isMarquee(tool) && !isReadOnly && !interactionLocked) {
       e.preventDefault()
       e.currentTarget.focus({ preventScroll: true })
-      if (sel.begin(e.pointerId, screenToDoc(localX, localY), e, camera.zoom))
-        e.currentTarget.setPointerCapture(e.pointerId)
+      if (sel.begin(e.pointerId, screenToDoc(localX, localY), e, camera.zoom)) {
+        try { e.currentTarget.setPointerCapture(e.pointerId) } catch {
+          sel.cancel()
+          setActionError('未能跟踪指针，请重新按下')
+        }
+      }
       return
     }
     if (tool === 'move' && !isReadOnly && !interactionLocked) {
@@ -3341,6 +3514,13 @@ export default function ImageEditor({
   }, [updateDrag])
 
   const onViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (brush.move(e)) {
+      const drag = brush.active.current
+      if (drag?.kind === 'sample' && drag.id === e.pointerId) {
+        setPointerLocal({ x: e.clientX - drag.rect.left, y: e.clientY - drag.rect.top })
+      }
+      return
+    }
     const rect = e.currentTarget.getBoundingClientRect()
     setPointerLocal({ x: e.clientX - rect.left, y: e.clientY - rect.top })
     if(paint.drag.current?.pointer===e.pointerId){
@@ -3348,6 +3528,7 @@ export default function ImageEditor({
       return
     }
     if (sel.active.current) {
+      if (!(e.buttons & 1)) return
       sel.drag(e.pointerId,screenToDoc(e.clientX-rect.left,e.clientY-rect.top),e,spacePressed,false)
       return
     }
@@ -3357,17 +3538,28 @@ export default function ImageEditor({
   }
 
   const onViewportPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (brush.up(e)) return
     if (paint.drag.current?.pointer === e.pointerId) {
       const rect = e.currentTarget.getBoundingClientRect()
       if (e.type !== 'pointerup') paint.cancel()
       else paint.move(screenToDoc(e.clientX - rect.left, e.clientY - rect.top), e.shiftKey, true)
       return
     }
-    if (sel.active.current?.id === e.pointerId) {
-      if (e.type !== 'pointerup') sel.cancel()
-      else {
-        const rect = e.currentTarget.getBoundingClientRect()
-        sel.drag(e.pointerId, screenToDoc(e.clientX - rect.left, e.clientY - rect.top), e, spacePressed, true)
+    const selectionDrag = sel.active.current
+    if (selectionDrag?.id === e.pointerId) {
+      const viewport = e.currentTarget
+      const track = (event?: PointerEvent) => {
+        if (sel.active.current !== selectionDrag) return
+        if (!event || event.type === 'pointercancel') return sel.cancel()
+        const rect = viewport.getBoundingClientRect()
+        sel.drag(event.pointerId, screenToDoc(event.clientX - rect.left, event.clientY - rect.top),
+          event, spacePressed, event.type === 'pointerup')
+      }
+      if (e.type === 'lostpointercapture') {
+        selectionDrag.stopRecovery ??= recoverPointerCapture(viewport, e.nativeEvent, track, track)
+      } else {
+        selectionDrag.stopRecovery?.()
+        track(e.nativeEvent)
       }
       return
     }
@@ -3392,6 +3584,7 @@ export default function ImageEditor({
     }
   }
 
+  const brushActive = brush.active
   // Non-passive wheel handler for smooth trackpad pan + pinch/Cmd+wheel zoom.
   useEffect(() => {
     const el = viewportRef.current
@@ -3399,7 +3592,7 @@ export default function ImageEditor({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       idlePreview.current?.abort()
-      if (dragRef.current) return
+      if (dragRef.current || brushActive.current) return
       if (e.ctrlKey || e.metaKey) {
         const rect = el.getBoundingClientRect()
         const localX = e.clientX - rect.left
@@ -3425,7 +3618,7 @@ export default function ImageEditor({
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [activeCanvas.width, activeCanvas.height])
+  }, [activeCanvas.width, activeCanvas.height, brushActive])
 
   // Expose deterministic E2E debug handle while mounted.
   useEffect(() => {
@@ -3878,10 +4071,12 @@ export default function ImageEditor({
           hdTilesUploaded: telAfter.tilesUploadedCount - uploadedBefore,
         }
       },
+      getStrokeTrace: () => sessionRef.current?.strokeTrace() ?? [],
       getSessionSummary: () => {
         const snap = sessionRef.current?.snapshot()
         if (!snap) return null
         return {
+          pendingStrokes: snap.pendingStrokes,
           renderedTransforms: sessionRef.current!.renderedTransformCount,
           revision: snap.base?.revision ?? null,
           statusKind: snap.status.kind,
@@ -5079,7 +5274,8 @@ export default function ImageEditor({
   const docTitle = documentNode?.metadata.title || sessionSnap?.base?.title || '未命名图像文档'
   const localStatus = localSave
     ? localSave.conflict ? '版本冲突' : localSave.error ? '保存失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
-      : localSave.offline ? '离线编辑' : '保存中…'
+      : localSave.drawing ? '绘制中' : localSave.offline ? '离线编辑'
+        : !localSave.durable ? '保存中…' : localSave.syncing ? '同步中…' : '已存本机'
     : null
   const placementStatus = placement || importingSource
     ? waitingForOriginal
@@ -5119,7 +5315,10 @@ export default function ImageEditor({
   const pointerDoc = pointerLocal && screenToDoc(pointerLocal.x, pointerLocal.y)
   // The box rotates about its centre. Its screen-space bearing already accounts
   // for layer rotation, translation and view navigation.
-  const cursor = gesture?.cursor ?? (isMarquee(tool) && !spacePressed ? sel.cursor(pointerDoc) : undefined) ?? (cursorKind === 'rotate' && transformBox && pointerLocal
+  const toolCursor = !spacePressed && !gesture && !isReadOnly && !interactionLocked
+    ? brush.showCursor && brush.dropper ? toolCursors.eyedropper : isPainting ? toolCursors[tool] : undefined
+    : undefined
+  const cursor = gesture?.cursor ?? toolCursor ?? (isMarquee(tool) && !spacePressed ? sel.cursor(pointerDoc) : undefined) ?? (cursorKind === 'rotate' && transformBox && pointerLocal
     ? rotationCursor(
         pointerLocal.x - transformBox.left - transformBox.width / 2,
         pointerLocal.y - transformBox.top - transformBox.height / 2,
@@ -5231,7 +5430,10 @@ export default function ImageEditor({
             role="status"
             title={localSave?.progress || (localSave?.durable ? '已存本机' : undefined)}
           >
-            {placementStatus ?? localStatus ?? (saveStatus.kind === 'loading'
+            {localStatus === '已存本机' && !placementStatus ? (
+              <button type="button" className="cc-image-sync-now" onClick={syncNow}
+                title={mac ? '立即同步 (⌘S)' : '立即同步 (Ctrl+S)'} aria-label="已存本机，立即同步">已存本机</button>
+            ) : placementStatus ?? localStatus ?? (saveStatus.kind === 'loading'
               ? '加载中…'
               : saveStatus.kind === 'unavailable' ? '未能打开'
               : saveStatus.kind === 'saving'
@@ -5250,7 +5452,7 @@ export default function ImageEditor({
             aria-label="撤销本人操作"
             title={shortcutLabel('撤销本人操作（Ctrl+Z）')}
             disabled={(!sessionSnap?.canUndo && !sel.canUndo) || sel.pending || isReadOnly || interactionLocked || editing}
-            onClick={() => void sel.step(false)}
+            onClick={() => stepHistory(false)}
           >
             <Undo2 size={14} />
           </button>
@@ -5260,7 +5462,7 @@ export default function ImageEditor({
             aria-label="重做"
             title={shortcutLabel('重做（Ctrl+Shift+Z）')}
             disabled={(!sessionSnap?.canRedo && !sel.canRedo) || sel.pending || isReadOnly || interactionLocked || editing}
-            onClick={() => void sel.step(true)}
+            onClick={() => stepHistory(true)}
           >
             <Redo2 size={14} />
           </button>
@@ -5369,7 +5571,8 @@ export default function ImageEditor({
 
       {/* ── 36px 动态工具选项栏 ─────────────────────────────────────────── */}
       <div className="cc-image-optionsbar" inert={Boolean(busyAction || importingSource)} role="toolbar" aria-label="工具选项栏">
-        {tool !== 'crop' && (
+        {brush.enabled && <BrushOptions brush={brush} />}
+        {tool !== 'crop' && !brush.enabled && (
           <span className="cc-image-tool-chip">
             {tool==='gradient'?'渐变':tool==='ellipse'?'椭圆选框':IMAGE_TOOLS.find((t) => t.id === tool)?.label ?? '移动图层'}
           </span>
@@ -5389,34 +5592,11 @@ export default function ImageEditor({
             </label>
             <span className="cc-image-sep" />
             {activeLayer && activeLayer.kind === 'pixel' ? (
-              <>
-                <span className="cc-image-opt-field">
-                  X
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    aria-label="偏移 X"
-                    disabled={isReadOnly || activeLayer.locked_all || activeLayer.locked_position}
-                    value={activeLayer.offset_x + (movePreview?.layerID === activeLayer.id ? movePreview.dx : 0)}
-                    onChange={(e) =>
-                      handleUpdateLayer(activeLayer.id, { offset_x: Math.round(Number(e.target.value) || 0) })
-                    }
-                  />
-                </span>
-                <span className="cc-image-opt-field">
-                  Y
-                  <input
-                    type="number"
-                    className="cc-image-input is-num"
-                    aria-label="偏移 Y"
-                    disabled={isReadOnly || activeLayer.locked_all || activeLayer.locked_position}
-                    value={activeLayer.offset_y + (movePreview?.layerID === activeLayer.id ? movePreview.dy : 0)}
-                    onChange={(e) =>
-                      handleUpdateLayer(activeLayer.id, { offset_y: Math.round(Number(e.target.value) || 0) })
-                    }
-                  />
-                </span>
-              </>
+              (['offset_x','offset_y'] as const).map(field =>
+                <LayerValue key={field} toolbar layer={activeLayer} field={field}
+                  delta={movePreview?.layerID === activeLayer.id ? field === 'offset_x' ? movePreview.dx : movePreview.dy : 0}
+                  disabled={isReadOnly || activeLayer.locked_all || activeLayer.locked_position}
+                  preview={setLayerPreview} update={handleUpdateLayer} />)
             ) : (
               <span className="cc-image-hint">选中像素图层后可在视口拖动或输入坐标微调</span>
             )}
@@ -5526,6 +5706,10 @@ export default function ImageEditor({
             style={{ width: layout.toolRailWidth }}
           >
             {IMAGE_TOOLS.map((t) => {
+              if (t.id === 'dodge')
+                return <ToolGroup key={t.id} items={toneTools} current={brush.lastTone}
+                  active={tool === 'dodge' || tool === 'burn'}
+                  disabled={isReadOnly || hasDraftChanges || interactionLocked} choose={selectTool} />
               if (t.id === 'bucket')
                 return (
                   <ToolGroup
@@ -5558,6 +5742,7 @@ export default function ImageEditor({
                   aria-label={t.label}
                   aria-pressed={active}
                   disabled={interactionLocked || (hasDraftChanges && !active) ||
+                    (isReadOnly && (isBrushTool(t.id) || t.id === 'eyedropper')) ||
                     (t.id === 'crop' && (pendingSize || isReadOnly)) ||
                     (t.id === 'transform' && (transformUnavailable || isReadOnly))}
                   title={hasDraftChanges && !active ? '请先确认或取消当前操作'
@@ -5580,7 +5765,7 @@ export default function ImageEditor({
               <div className="cc-image-banner-text">
                 <AlertTriangle size={15} />
                 <span>
-                  WebGPU 渲染设备已重置（已自动降档至 {deviceLostInfo.nextTier}，未提交脏分块已由本地 OPFS 保留）：
+                  WebGPU 渲染设备已重置（已自动降档至 {deviceLostInfo.nextTier}）。{sessionSnap?.pendingStrokes ? '已抬笔的笔迹仍在当前会话，请重新连接并等待保存后再关闭。' : '重新连接后将恢复已落盘的改动。'}
                   {deviceLostInfo.message}
                 </span>
               </div>
@@ -5724,7 +5909,8 @@ export default function ImageEditor({
             style={{ cursor }}
             onPointerDown={onViewportPointerDown}
             onPointerMove={onViewportPointerMove}
-            onPointerLeave={() => setPointerLocal(null)}
+            onPointerLeave={() => { brush.leave(); setPointerLocal(null) }}
+            onContextMenu={brush.contextMenu}
             onPointerUp={onViewportPointerUp}
             onPointerCancel={onViewportPointerUp}
             onLostPointerCapture={onViewportPointerUp}
@@ -5738,6 +5924,7 @@ export default function ImageEditor({
               else if (cropDraft) void commitCrop()
             }}
           >
+            <BrushCursor brush={brush} fallback={pointerLocal && { ...pointerLocal, ...viewportSize, pressure: 1 }} />
             <canvas
               key={gpuMode === 'unavailable' ? 'webgl2' : 'webgpu'}
               ref={canvasRef}
@@ -5888,18 +6075,22 @@ export default function ImageEditor({
           <footer className="cc-image-vp-bar">
             <div className="cc-image-vp-bar-group">
               {!pendingSize && (
-                <DarkroomSelect
-                  ariaLabel="视图缩放比例"
-                  size="sm"
-                  className="cc-image-zoom-select"
-                  value={ZOOM_PRESET_OPTIONS.some((o) => o.value === String(camera.zoom)) ? String(camera.zoom) : 'custom'}
-                  placeholder={`${zoomPercent}%`}
-                  options={ZOOM_PRESET_OPTIONS}
-                  onChange={(val) => {
-                    if (val === 'fit') fitViewport()
-                    else setCamera({ ...camera, zoom: clampZoom(Number(val) || 1) })
-                  }}
-                />
+                <ValueControl label="缩放" sliderLabel="缩放滑条" className="cc-image-zoom-control"
+                  layout="range" min={0.1} max={1600} step="any" value={camera.zoom * 100}
+                  onChange={n => setCamera({ ...cameraRef.current, zoom: clampZoom(n / 100) })}>
+                  <DarkroomSelect
+                    ariaLabel="视图缩放比例"
+                    size="sm"
+                    className="cc-image-zoom-select"
+                    value={ZOOM_PRESET_OPTIONS.some((o) => o.value === String(camera.zoom)) ? String(camera.zoom) : 'custom'}
+                    placeholder={`${zoomPercent}%`}
+                    options={ZOOM_PRESET_OPTIONS}
+                    onChange={(val) => {
+                      if (val === 'fit') fitViewport()
+                      else setCamera({ ...camera, zoom: clampZoom(Number(val) || 1) })
+                    }}
+                  />
+                </ValueControl>
               )}
               <span>
                 {!pendingSize && pointerDoc ? `X ${Math.round(pointerDoc.x)}  Y ${Math.round(pointerDoc.y)}` : 'X —  Y —'}
@@ -5930,7 +6121,7 @@ export default function ImageEditor({
                   : drawOnCanvas ? shortcutLabel('拖动绘制裁切框 · Shift 正方形 · Alt 从中心绘制')
                     : '框内拖图 · 框外重画 · O 切换参考线'}</span>
               )}
-              {!busyNotice && !selectionNotice && !editing && telemetry && gpuMode === 'webgpu' && (
+              {!busyNotice && !selectionNotice && !editing && viewportSize.width > 650 && telemetry && gpuMode === 'webgpu' && (
                 <span>
                   mip {telemetry.activeMip} · {telemetry.lastFrameMs.toFixed(1)} ms ·{' '}
                   {(telemetry.poolBytes / (1024 * 1024)).toFixed(0)}/
@@ -6001,6 +6192,7 @@ export default function ImageEditor({
             onSelectLayer={selectLayer}
             onToggleClip={toggleClip}
             onUpdateLayer={handleUpdateLayer}
+            onPreviewLayer={setLayerPreview}
             onQuickAddLayer={handleQuickAddLayer}
             onOpenNewLayerDialog={() => setNewLayerOpen(true)}
             onAddGroup={handleAddGroup}
@@ -6090,7 +6282,6 @@ export default function ImageEditor({
     </section>
   )
 }
-
 
 function ConflictDialog({ count, layers, close, resolve }: {
   count: number
