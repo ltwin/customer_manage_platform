@@ -257,6 +257,9 @@ test('the composite with the world-space layer: the probes in place of the envir
   const probe = kd.map((k) => (k * 0.5 * E) / Math.PI)
   near(composite({ ...neutral, world: world(new V(E, E, E, 1)) }), direct.map((d, i) => d + spec(1) + probe[i] + aLight[i]))
   near(composite({ ...neutral, ao: new V(0.5), world: world(new V(E, E, E, 1)) }), direct.map((d, i) => d + spec(0.5) + probe[i] + aLight[i] * 0.5))
+  const gather = { ...world(new V(E, E, E, 1)), useSplit: true }
+  near(composite({ ...neutral, world: gather, split: new V(0) }), [0.9, 0.7, 0.5])
+  near(composite({ ...neutral, world: gather }), direct.map((d, i) => d + spec(1) + probe[i] + aLight[i]))
   // Half covered: the two mixed.
   const env = aLight.map((a) => 0.2 - a)
   near(composite({ ...neutral, world: world(new V(E, E, E, 0.5)) }), direct.map((d, i) => d + spec(1) + 0.5 * env[i] + 0.5 * probe[i] + aLight[i]))
@@ -305,6 +308,53 @@ test('the main light: the sun while up, else the shadow-casting light that light
   fill.castShadow = false
   spot.castShadow = false
   assert.equal(mainLight(scene), null, 'lights without shadows and point lights give none')
+})
+
+test('Q5 writes raster depth unchanged in both gather passes and preserves the viewport and fallback layouts', async () => {
+  const { giPassOutputs } = await import('../src/creative-scene/render/realtimeGI.ts')
+  const world = {} as never
+  const finalGather = {} as never
+  const viewport = giPassOutputs({ world })
+  const gather = giPassOutputs({ world, finalGather })
+  const fallback = giPassOutputs({ world: null })
+  assert.equal(giPassOutputs({ world, finalGather }).prepass, gather.prepass)
+  assert.equal(giPassOutputs({ world, finalGather }).lighting, gather.lighting)
+  assert.equal(giPassOutputs({ world: null, tracedShadows: {} as never }).prepass, viewport.prepass)
+  assert.equal(giPassOutputs({ world: null, finalGather }).lighting, fallback.lighting)
+  assert.equal(fallback.lighting, viewport.lighting)
+  assert.ok(!fallback.prepass.has('geomNormal'))
+  assert.equal(viewport.prepass.get('velocity'), velocity)
+  assert.equal(fallback.prepass.get('velocity'), velocity)
+  assert.notEqual(gather.prepass.get('velocity'), velocity, 'static samples do not reproject against a previous camera')
+  for (const [pass, names] of [
+    ['prepass', ['output', 'velocity', 'geomNormal']],
+    ['lighting', ['output', 'base', 'ambient', 'envSpec']],
+  ] as const) {
+    const target = new RenderTarget(4, 4, { count: names.length })
+    names.forEach((name, i) => { target.textures[i].name = name })
+    const r = renderer as unknown as { getRenderTarget(): unknown; getMRT(): unknown }
+    const { getRenderTarget, getMRT } = r
+    r.getRenderTarget = () => target
+    try {
+      r.getMRT = () => viewport[pass]
+      assert.doesNotMatch(fragment(new MeshStandardNodeMaterial()), /@builtin\(\s*frag_depth/)
+      r.getMRT = () => gather[pass]
+      const wgsl = fragment(new MeshStandardNodeMaterial())
+      assert.match(wgsl, /@builtin\(\s*frag_depth\s*\)\s+depth\s*:\s*f32/)
+      assert.match(wgsl, /output\.depth\s*=\s*fragCoord\.z;/)
+      assert.equal(wgsl.match(/output\.m\d+ =/g)?.length, names.length)
+      if (pass === 'prepass') {
+        assert.doesNotMatch(wgsl, /\bpositionPrevious\b/)
+        assert.match(wgsl, /output\.m1\s*=\s*vec4<f32>\(\s*0\.0,\s*0\.0,\s*0\.0,\s*1\.0\s*\);/)
+      }
+      assert.doesNotMatch(fragment(new MeshStandardNodeMaterial({ depthWrite: false, depthTest: false })), /@builtin\(\s*frag_depth/)
+      for (const name of names) assert.equal(gather[pass].getBlendMode(name), viewport[pass].getBlendMode(name))
+    } finally {
+      r.getRenderTarget = getRenderTarget
+      r.getMRT = getMRT
+      target.dispose()
+    }
+  }
 })
 
 test('TRAA keeps its first previous depth where realtimeGI frees it', () => {
@@ -437,11 +487,12 @@ test('time limits follow what a picture costs: pixels, frames, encoding; eight t
 test('a picture drawing the world-space layer gets its share of time, its probes too; render_view as if it drew it, and waited the most for it (S1 tasks 6.2, S2 tasks 5.4)', async () => {
   const { drawnFrames, estimateMs, PICTURE_AFTER_WARMUP, PROBE_WARMUP, shotBudgetMs, traceWaitMs, viewBudgetMs } = await import('../src/creative-scene/render/engines.ts')
   const frames = drawnFrames('realtime_gi', 'export')
-  // 14 ns a pixel and frame (Q4): S1 base 10 ns + ~4 ns for 2K per-pixel traced shadow mask (Q3 thresholds.md §2).
-  // The probes: 10 ms a level and frame at five levels, the warm-up's and, updated after it, every frame drawn's.
-  const probes = 10 * 5 * (PROBE_WARMUP + (PICTURE_AFTER_WARMUP === 'update' ? frames : 0))
+  assert.equal(PICTURE_AFTER_WARMUP, 'freeze')
+  assert.equal(frames, 66)
+  assert.equal(drawnFrames('realtime_gi', 'view'), 18)
+  const probes = 10 * 5 * PROBE_WARMUP
   const share = (w: number, h: number) => estimateMs('realtime_gi', w, h, frames, 'image/png', true) - estimateMs('realtime_gi', w, h, frames, 'image/png', false)
-  assert.ok(Math.abs(share(2048, 1365) - (2048 * 1365 * frames * 14) / 1e6 - probes) < 1e-6, `${share(2048, 1365)}`)
+  assert.ok(Math.abs(share(2048, 1365) - (2048 * 1365 * frames * 22) / 1e6 - probes) < 1e-6, `${share(2048, 1365)}`)
   // Above the floor the limit grows by eight times the share.
   const grown = shotBudgetMs('realtime_gi', 8192, 5461, frames, 'image/png', true) - shotBudgetMs('realtime_gi', 8192, 5461, frames, 'image/png', false)
   assert.ok(Math.abs(grown - 8 * share(8192, 5461)) < 1e-6, `${grown}`)
@@ -2297,6 +2348,9 @@ test('Q1 Issue 1: idempotent setup across scratch -> canvas builders keeps mater
   assert.equal(shouldKeepFirstNext(null, baseGI, { ...baseGI, trace: trace1 }), true, 'keeps first GI next when +trace arrives')
   assert.equal(shouldKeepFirstNext(null, baseGI, { ...baseGI, trace: trace1, world: world1 }), true, 'keeps first GI next when +trace+probes arrive')
   assert.equal(shouldKeepFirstNext(null, { ...baseGI, trace: trace1 }, { ...baseGI, trace: trace1, world: world1 }), true, 'keeps first +trace next when +probes arrives')
+  const withProbes = { ...baseGI, trace: trace1, world: world1 }
+  assert.equal(shouldKeepFirstNext(null, withProbes, { ...withProbes }), true, 'retains the same probe view while the camera moves')
+  assert.equal(shouldKeepFirstNext(null, withProbes, { ...withProbes, world: { guardPhysicalSky: true } as never }), false, 'a different sky strategy cannot draw through the retired probe view')
   assert.equal(shouldKeepFirstNext(baseGI, baseGI, { ...baseGI, trace: trace1 }), false, 'once built exists, upgrades next immediately')
   assert.equal(shouldKeepFirstNext(null, { ...baseGI, trace: trace1 }, baseGI), false, 'drops next immediately if trace fails/disappears')
   assert.equal(shouldKeepFirstNext(null, { ...baseGI, trace: trace1 }, { ...baseGI, trace: trace2 }), false, 'drops next immediately if trace key changes')
@@ -3008,6 +3062,19 @@ test('Q2 2.2/2.3: mergeReflectWithEnv WGSL+GLSL (hoisted DFGLUT outside If, ivec
         if (!forceWebGL) {
           const texCount = countWgslTextures(shader)
           assert.equal(texCount, 6, `probeLight WGSL binds exact locked 6/16 textures incl. geomNormal (got ${texCount})`)
+          const loads = (source: string) => source.match(/\btextureLoad\(/g)?.length ?? 0
+          for (const [viewport, guardPhysicalSky] of [[true, true], [false, true], [true, false]]) {
+            const preview = new NodeMaterial()
+            preview.fog = false
+            preview.fragmentNode = probeLightFragment(
+              { ...p.nodes, guardPhysicalSky }, texNode(depthTex), texNode(normRt.texture), texNode(geomRt.texture), camera, viewport,
+            )
+            const code = compileFragment(false, preview)
+            preview.dispose()
+            assert.equal(countWgslTextures(code), 6, 'gap evidence must reuse the prepass')
+            assert.doesNotMatch(code, /\btextureSample\(/, 'no implicit derivatives in a divergent branch')
+            assert.equal(loads(code) - loads(shader), viewport && guardPhysicalSky ? 4 : 0, 'only the physical sky viewport reads depth and geometry for two taps in its loop')
+          }
         } else {
           assert.doesNotMatch(
             shader,

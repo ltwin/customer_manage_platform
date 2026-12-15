@@ -1,0 +1,6 @@
+(node:77118) ExperimentalWarning: Transform Types is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+FAIL q5-compat: AC-Q4-4 W5 volumes, transparent BG, hidden-tab, WebGL2, J6 isolation & noise
+     AssertionError [ERR_ASSERTION]: Q4 hidden-tab grounded-objects cam[0]: maxChDiff must be 0 (got 1)
+
+     1 !== 0

@@ -1,0 +1,38 @@
+{
+  "base/new": {
+    "mean": 0.067185,
+    "max": 45,
+    "over8": 212,
+    "clock": 45
+  },
+  "base/originalvp-again": {
+    "mean": 0.000132,
+    "max": 23,
+    "over8": 1,
+    "clock": 0
+  },
+  "new/again": {
+    "mean": 0.06718,
+    "max": 45,
+    "over8": 211,
+    "clock": 45
+  },
+  "originalvp-again/again": {
+    "mean": 0.001809,
+    "max": 23,
+    "over8": 8,
+    "clock": 0
+  },
+  "base/again": {
+    "mean": 0.001692,
+    "max": 13,
+    "over8": 7,
+    "clock": 0
+  },
+  "originalvp-again/new": {
+    "mean": 0.067192,
+    "max": 45,
+    "over8": 213,
+    "clock": 45
+  }
+}

@@ -1,0 +1,165 @@
+{
+  "tilt": {
+    "mounted": false,
+    "trials": {
+      "16": {
+        "perFrame": {
+          "pixels": 98304,
+          "mean": 0.9111314890351423,
+          "peak": 3.139028549194336,
+          "peakAt": [
+            348,
+            188
+          ],
+          "meanDiff": 0.1386339796021856,
+          "roi": {
+            "ground": {
+              "pixels": 5332,
+              "overshoot": 1.1240296540166752,
+              "worst": [
+                234,
+                208
+              ],
+              "mean": 0.7601500696824711,
+              "reference": 0.7419656186141069,
+              "error": 0.024508482080787486
+            }
+          }
+        },
+        "after": {
+          "pixels": 98304,
+          "mean": 0.9114991436675458,
+          "peak": 3.085033416748047,
+          "peakAt": [
+            347,
+            189
+          ],
+          "meanDiff": 0.13907787132480198,
+          "roi": {
+            "ground": {
+              "pixels": 5332,
+              "overshoot": 1.0698181567098515,
+              "worst": [
+                234,
+                208
+              ],
+              "mean": 0.7604416499762542,
+              "reference": 0.7419656186141069,
+              "error": 0.024901465645615906
+            }
+          }
+        },
+        "rgbDifference": 0.008039650219343495,
+        "peakSample": 15.0625
+      },
+      "64": {
+        "perFrame": {
+          "pixels": 98304,
+          "mean": 0.9109221382220009,
+          "peak": 2.951991081237793,
+          "peakAt": [
+            343,
+            189
+          ],
+          "meanDiff": 0.11665038956062657,
+          "roi": {
+            "ground": {
+              "pixels": 5332,
+              "overshoot": 0.7054151557444381,
+              "worst": [
+                262,
+                220
+              ],
+              "mean": 0.7569892200552604,
+              "reference": 0.7419656186141069,
+              "error": 0.02024837952628533
+            }
+          }
+        },
+        "after": {
+          "pixels": 98304,
+          "mean": 0.9113099969777068,
+          "peak": 2.986318826675415,
+          "peakAt": [
+            343,
+            189
+          ],
+          "meanDiff": 0.11731826815012385,
+          "roi": {
+            "ground": {
+              "pixels": 5332,
+              "overshoot": 0.685611154889946,
+              "worst": [
+                262,
+                220
+              ],
+              "mean": 0.7574008812279694,
+              "reference": 0.7419656186141069,
+              "error": 0.02080320465885399
+            }
+          }
+        },
+        "rgbDifference": 0.005606474064924332,
+        "peakSample": 15.0625
+      }
+    },
+    "baseline": {
+      "pixels": 98304,
+      "mean": 0.9679825645437935,
+      "peak": 2.734619379043579,
+      "peakAt": [
+        350,
+        172
+      ],
+      "meanDiff": 0.12119863377183397,
+      "roi": {
+        "ground": {
+          "pixels": 5332,
+          "overshoot": 0.9198638445520025,
+          "worst": [
+            165,
+            203
+          ],
+          "mean": 0.7551209320386191,
+          "reference": 0.7419656186141069,
+          "error": 0.01773035447260285
+        }
+      }
+    },
+    "negative": {
+      "pixels": 98304,
+      "mean": 0,
+      "peak": 0,
+      "peakAt": [
+        0,
+        0
+      ],
+      "meanDiff": 1,
+      "roi": {
+        "ground": {
+          "pixels": 5332,
+          "overshoot": 0,
+          "worst": null,
+          "mean": 0,
+          "reference": 0.7419656186141069,
+          "error": -1
+        }
+      }
+    },
+    "paths": 256,
+    "width": 384,
+    "height": 256
+  },
+  "hashes": {
+    "mirror-0": "b913e68ff808d34b0d56e8a339b275197b31e15c9bbbe0675dbfefc1fb16aab3",
+    "mirror-1": "d2b1d2d561f8b156be3498e449862df534e5769e97253540b97b7b5f2d162a59",
+    "mirror-2": "3b8fa97e2fcb1094e6e99fd92f5e9f136611d27ea4652899915dd1c354fbade6",
+    "mirror-3": "c33761037e77cb0b26b3920660c45937944105969db26da0c186bd8d6cf1c456",
+    "mirror-4": "384a4335b41c2e0685dffbb3445486d4fed487e5bc14043d33c98301fea54722",
+    "mirror-5": "b913e68ff808d34b0d56e8a339b275197b31e15c9bbbe0675dbfefc1fb16aab3",
+    "solid": "9dd0a1ca1b48f89e05998792926da779e3cf88591601f324f7af432d753b0e71",
+    "hdr": "a922029bdb686ff8ecfc1b2dee426d25e3051314bf2c042b34d011467b20a572",
+    "back": "b913e68ff808d34b0d56e8a339b275197b31e15c9bbbe0675dbfefc1fb16aab3"
+  },
+  "errors": []
+}

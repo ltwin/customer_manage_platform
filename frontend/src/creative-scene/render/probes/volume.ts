@@ -393,6 +393,7 @@ export class ProbeVolume {
         data.bindings ??= internals._nodes.get(c).nodeBuilderState?.bindings ?? []
         c.dispose()
       }
+      kernels.shading.dispose()
     }
     if (kernels.ready) release()
     else {

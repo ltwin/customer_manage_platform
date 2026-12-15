@@ -209,6 +209,7 @@ test('retired probes keep kernels, buffers and atlases until compute compilation
     }
     const kernels = {
       ready: false, compiled: Promise.resolve(),
+      shading: { dispose() { events.push('shading') } },
       ...Object.fromEntries(['rays', 'update', 'rescale'].map((name) => {
         const c = { dispose() {
           assert.ok(r._bindings.get(c).bindings, 'disposing an unfinished shader must not trigger a synchronous rebuild')
@@ -234,7 +235,7 @@ test('retired probes keep kernels, buffers and atlases until compute compilation
     ready.resolve()
     await buildLifetime(r).settled()
     await Promise.resolve()
-    assert.deepEqual(events, [...(failed ? [] : ['pipeline created']), 'rays', 'update', 'rescale', 'buffer released', 'atlas released', 'device released'])
+    assert.deepEqual(events, [...(failed ? [] : ['pipeline created']), 'rays', 'update', 'rescale', 'shading', 'buffer released', 'atlas released', 'device released'])
   }
 })
 
@@ -275,6 +276,7 @@ test('SceneRenderer keeps the first compatible GI next pipeline until it breaks 
       pipelineFailed: () => false,
       computeFailed: () => false,
       shadowMaskFailed: () => false,
+      finalGatherFailed: () => false,
       waitWatchedPipelines: async () => {},
       onError: () => () => {},
       dispose: () => {},
@@ -713,6 +715,11 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
     })
     const shadowMat = { name: 'traced_shadow_mask' }
     const ssrMat = { name: 'ssr_trace' }
+    const gather = { name: 'traced_final_gather' }
+    const filter = { name: 'traced_final_gather_filter' }
+    let failed: object | null = null
+    const indices: number[] = []
+    let steps = 0
     let shadowPipFailed = false
     let shadowErrFlag = false
     let ssrPipFailed = false
@@ -736,9 +743,10 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
       compiler: null,
       cache: <T extends { dispose(): void }>(_k: string, create: () => T) => create(),
       release: () => {},
-      pipelineFailed: (m: object) => (m === shadowMat ? shadowPipFailed : m === ssrMat ? ssrPipFailed : false),
+      pipelineFailed: (m: object) => m === failed || (m === shadowMat ? shadowPipFailed : m === ssrMat ? ssrPipFailed : false),
       computeFailed: () => computeErrFlag,
       shadowMaskFailed: () => shadowErrFlag,
+      finalGatherFailed: () => false,
       waitWatchedPipelines: async () => {},
       onError: () => () => {},
       dispose: () => {},
@@ -767,13 +775,14 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
       layer: {},
       nodes: {},
       stats: { drawn: true },
-      step: () => {},
+      compiled: async () => {},
+      step: () => { steps++ },
       dispose: () => {},
     }
     const priv = sr as unknown as {
-      built: { key: string; look: { trace: unknown; world: unknown; tracedShadows: number } } | null
+      built: { key: string; look: { trace: unknown; world: unknown; tracedShadows: number; finalGather: boolean } } | null
       view: { bind(): void } | null
-      build(look: { gi: boolean; quality: string; accumulate: boolean; trace: { key: string } | null; world: unknown; tracedShadows: number }): unknown
+      build(look: { gi: boolean; quality: string; accumulate: boolean; trace: { key: string } | null; world: unknown; tracedShadows: number; finalGather: boolean }): unknown
       trace(): unknown
       probesFor(): unknown
     }
@@ -781,7 +790,7 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
     priv.trace = () => stubTrace
     priv.probesFor = () => stubProbes
     priv.build = (look) => {
-      const key = `gi-${look.quality}${look.trace ? `+trace-${look.trace.key}` : ''}${look.world ? '+probes' : ''}${look.tracedShadows > 0 ? `+tshad${look.tracedShadows}` : ''}+acc`
+      const key = `gi-${look.quality}${look.trace ? `+trace-${look.trace.key}` : ''}${look.world ? '+probes' : ''}${look.tracedShadows > 0 ? `+tshad${look.tracedShadows}` : ''}${look.finalGather ? '+fg' : ''}+acc`
       builtKeys.push(key)
       return {
         key,
@@ -796,6 +805,9 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
         gi: {
           traced: look.trace ? ssrMat : null,
           tracedShadow: look.tracedShadows > 0 ? shadowMat : null,
+          tracedFinalGather: look.finalGather ? gather : null,
+          tracedFinalGatherFilter: look.finalGather ? filter : null,
+          setFinalGatherSampleIndex: (k: number) => indices.push(k),
           setShadowSampleIndex: () => {},
           setEffectScale: () => {},
           resetHistory: () => {},
@@ -815,6 +827,9 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
       camera,
       frame,
       builtKeys,
+      indices, stubProbes,
+      get steps() { return steps },
+      failGather: (filterOnly: boolean) => { failed = filterOnly ? filter : gather },
       get traceFailCalls() {
         return traceFailCalls
       },
@@ -825,11 +840,35 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
     }
   }
 
+  for (const filterOnly of [false, true]) {
+    const h = makeExportHarness()
+    await h.sr.warm(h.camera, h.frame, 1)
+    for (let i = 0; i < 4; i++) h.sr.render(h.camera, h.frame)
+    assert.deepEqual(h.indices, [-2, -1, 0, 1])
+    assert.equal(h.steps, 1)
+    h.failGather(filterOnly)
+    assert.ok(h.sr.checkFallback())
+    assert.equal(h.sr.finalGatherFallbackActive, true)
+    h.sr.render(h.camera, h.frame)
+    assert.equal(h.traceFailCalls, 0)
+    assert.equal(h.priv.built?.key, 'gi-final+trace-full#1+probes+tshad1+acc')
+    assert.equal(h.steps, 1, 'same warmed volume survives the rebuild')
+    h.sr.render(h.camera, { ...h.frame, preExposure: 2 })
+    assert.equal(h.steps, 2)
+    h.sr.render(h.camera, h.frame)
+    assert.equal(h.steps, 3, 'returning to the previous EV cannot freeze mutated probes')
+    await h.sr.warm(h.camera, h.frame, 1)
+    h.priv.probesFor = () => ({ ...h.stubProbes, warm: false })
+    h.sr.render(h.camera, h.frame)
+    assert.equal(h.steps, 5, 'replacement volume is stepped')
+    h.sr.dispose()
+  }
+
   // Case A: Shadow mask pipeline failure isolates cleanly — trace().fail() NEVER called, probes+reflections survive!
   {
     const h = makeExportHarness()
     h.sr.render(h.camera, h.frame)
-    assert.equal(h.priv.built?.key, 'gi-final+trace-full#1+probes+tshad1+acc')
+    assert.equal(h.priv.built?.key, 'gi-final+trace-full#1+probes+tshad1+fg+acc')
     assert.equal(h.sr.exportGeneration, 1)
     assert.equal(h.sr.drawnExportCount, 1)
     assert.equal(h.sr.shadowFallbackActive, false)
@@ -842,7 +881,7 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
 
     // Next render rebuilds WITHOUT +tshad while KEEPING +trace+probes, increments exportGeneration, resets drawnExportCount.
     h.sr.render(h.camera, h.frame)
-    assert.equal(h.priv.built?.key, 'gi-final+trace-full#1+probes+acc', 'fallback keeps trace reflections and probes alive')
+    assert.equal(h.priv.built?.key, 'gi-final+trace-full#1+probes+fg+acc', 'fallback keeps trace reflections and probes alive')
     assert.equal(h.sr.exportGeneration, 2)
     assert.equal(h.sr.drawnExportCount, 1, 'drawnExportCount reset cleanly for new generation')
     assert.equal(h.sr.checkFallback(), false, 'rebuilt fallback pipeline is now valid')
@@ -863,4 +902,183 @@ test('Q4 J6: SceneRenderer isolates traced_shadow_mask failure without calling t
     assert.equal(h.priv.built?.key, 'gi-final+acc', 'rebuilt without trace/probes/tshad')
     h.sr.dispose()
   }
+})
+
+test('Q5 grants a third full capture only for new failures in separate generations', async () => {
+  const { runExportCaptureLoop } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  const simulate = async (failures: number[], maxTotalDraws?: number, initial = 0) => {
+    let gen = 0, draws = 0, mask = initial, invalid = false
+    let retries = 0
+    const draw = () => {
+      if (invalid) { gen++; draws = 0; invalid = false }
+      draws++
+    }
+    return runExportCaptureLoop({
+      frames: 6, trackExportGI: true, maxTotalDraws,
+      drawnExportCount: () => draws, exportGeneration: () => gen,
+      fallbackDomains: () => mask,
+      onRetry: () => { retries++ },
+      drawOne: draw,
+      captureFinal: () => {
+        draw()
+        if (failures[gen]) { invalid = true; mask |= failures[gen] }
+        return [gen, draws, retries]
+      },
+      settle: async () => {}, waitWatchedPipelines: async () => {},
+      checkFallback: () => invalid, isLost: () => false,
+    })
+  }
+  for (const order of [[1, 2], [2, 1], [1, 4]]) {
+    const out = await simulate(order)
+    assert.deepEqual(out.result, [2, 6, 2])
+    assert.equal(out.totalDraws, 18)
+    await assert.rejects(simulate(order, 17), /多次降级/)
+  }
+  assert.equal((await simulate([3])).totalDraws, 12)
+  for (const order of [[1, 1], [3, 2], [1, 2, 4]]) await assert.rejects(simulate(order, 50), /多次降级/)
+  await assert.rejects(simulate([1, 2], undefined, 1), /多次降级/)
+})
+
+test('three early independent failures still cannot start a fourth generation', async () => {
+  const { runExportCaptureLoop } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  let generation = 0, calls = 0
+  await assert.rejects(runExportCaptureLoop({
+    frames: 18, trackExportGI: true, drawnExportCount: () => 1,
+    exportGeneration: () => generation,
+    fallbackDomains: () => (1 << calls) - 1,
+    checkFallback: () => calls > 0,
+    drawOne() { calls++; generation++ },
+    captureFinal() { assert.fail('no partial capture') },
+    settle: async () => {}, waitWatchedPipelines: async () => {}, isLost: () => false,
+  }), /多次降级/)
+  assert.equal(calls, 3)
+})
+
+
+test('Q5 overlap keeps validation per draw, never has more than two outstanding, and drains before capture or cancellation', async () => {
+  const { runExportCaptureLoop } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  for (const cancel of [false, true]) {
+    const signal = new AbortController()
+    let draws = 0, outstanding = 0, checked = 0, captured = false
+    const fences: number[] = []
+    const run = runExportCaptureLoop({
+      frames: 10, trackExportGI: true, allowOverlap: () => true,
+      drawnExportCount: () => draws, exportGeneration: () => 1,
+      drawOne() { draws++; assert.ok(++outstanding <= 2) },
+      captureFinal() {
+        assert.equal(outstanding, 0)
+        assert.equal(draws, 9)
+        captured = true
+        return ++draws
+      },
+      settle: async () => { outstanding = 0; fences.push(draws) },
+      waitWatchedPipelines: async () => {
+        assert.equal(++checked, draws)
+        if (draws === 5 && cancel) signal.abort()
+      },
+      checkFallback: () => false, isLost: () => false, signal: signal.signal,
+    })
+    if (cancel) await assert.rejects(run, { name: 'AbortError' })
+    else assert.equal((await run).result, 10)
+    assert.equal(outstanding, 0)
+    assert.equal(captured, !cancel)
+    assert.deepEqual(fences, cancel ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 6, 8, 9])
+  }
+})
+
+
+test('Q5 guards physical-sky pictures and viewports by default, with an offscreen-only baseline override', async () => {
+  const { SceneRenderer } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  const { gpuTestHooks } = await import('../src/creative-scene/render/gpu.ts')
+  const guard = (SceneRenderer.prototype as unknown as { guardPhysicalSky(): boolean }).guardPhysicalSky
+  const picture = { viewport: false, scene: { userData: { physical: {} } } }
+  const original = gpuTestHooks.probeLeakGuard
+  try {
+    assert.equal(guard.call(picture), true)
+    assert.equal(guard.call({ ...picture, viewport: true }), true)
+    for (const enabled of [false, true]) {
+      gpuTestHooks.probeLeakGuard = enabled
+      assert.equal(guard.call(picture), enabled)
+      assert.equal(guard.call({ ...picture, viewport: true }), true)
+      for (const viewport of [false, true]) {
+        assert.equal(guard.call({ viewport, scene: { userData: {} } }), false)
+      }
+    }
+  } finally {
+    gpuTestHooks.probeLeakGuard = original
+  }
+})
+
+test('Q5 viewport retains guarded probes across camera moves and starts cold on a sky change', async () => {
+  const { Box3, PerspectiveCamera, Scene } = await import('three')
+  const { SceneRenderer } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  const scene = new Scene()
+  const camera = new PerspectiveCamera()
+  const handle = { key: 'full#1', probes: {} }
+  const gpu = { renderer: {}, release() {} }
+  const sr = new SceneRenderer(gpu as never, scene, camera, { aside: () => [], top: () => [] })
+  const trace = { handle: () => handle, bounds: new Box3(), slots: [] }
+  const view = sr as unknown as {
+    trace(): unknown
+    lookOf(eye: typeof camera, frame: object): {
+      look: { world: { guardPhysicalSky: boolean } | null; finalGather: boolean }
+      probes: InstanceType<typeof ProbeVolume>
+    }
+  }
+  view.trace = () => trace
+  const frame = () => view.lookOf(camera, { engine: 'realtime_gi', quality: 'interactive' })
+  try {
+    scene.userData.physical = {}
+    const first = frame()
+    assert.equal(first.look.world, null)
+    assert.equal(first.probes.nodes.guardPhysicalSky, true)
+    Object.defineProperty(first.probes, 'warm', { value: true })
+    const still = frame()
+    assert.equal(still.look.world?.guardPhysicalSky, true)
+    assert.equal(still.look.finalGather, false)
+    camera.position.x += 0.4
+    const moved = frame()
+    assert.equal(moved.probes, first.probes)
+    assert.equal(moved.look.world, still.look.world)
+    assert.equal(moved.look.finalGather, false)
+
+    delete scene.userData.physical
+    const ordinary = frame()
+    assert.notEqual(ordinary.probes, first.probes)
+    assert.equal(ordinary.look.world, null)
+    Object.defineProperty(ordinary.probes, 'warm', { value: true })
+    assert.equal(frame().look.world?.guardPhysicalSky, false)
+    scene.userData.physical = {}
+    const restored = frame()
+    assert.notEqual(restored.probes, first.probes)
+    assert.equal(restored.probes.nodes.guardPhysicalSky, true)
+    assert.equal(restored.look.world, null)
+  } finally {
+    sr.dispose()
+  }
+})
+
+test('Q5 invalidates a pending sample before retrying a degraded picture', async () => {
+  const { runExportCaptureLoop } = await import('../src/creative-scene/render/sceneRenderer.ts')
+  let generation = 0, draws = 0, pending = false, trip = false
+  const { result, totalDraws } = await runExportCaptureLoop({
+    frames: 8, trackExportGI: true, allowOverlap: () => generation === 0,
+    drawnExportCount: () => draws, exportGeneration: () => generation,
+    drawOne() {
+      if (trip) {
+        assert.equal(pending, false, 'old generation was drained')
+        generation++
+        draws = 0
+        trip = false
+      }
+      draws++
+      pending = true
+    },
+    waitWatchedPipelines: async () => { trip = generation === 0 && draws === 5 },
+    checkFallback: () => trip, isLost: () => false,
+    settle: async () => { pending = false },
+    captureFinal() { return [generation, ++draws] },
+  })
+  assert.deepEqual(result, [1, 8])
+  assert.equal(totalDraws, 13)
 })

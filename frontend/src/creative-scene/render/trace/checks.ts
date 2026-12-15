@@ -434,6 +434,7 @@ async function check(renderer: WebGPURenderer, scene: Scene, camera: Perspective
     const meshes = [...sums].map(([row, s]) => ({ row, material: name(row), pixels: s.pixels, albedo: s.albedo / s.pixels, outputs: s.outputs / s.pixels, lit: s.lit / s.pixels }))
     return { ...size, meshes: meshes.sort((a, b) => a.row - b.row), shadow, exposure, surfaces, exhausted }
   } finally {
+    shading.dispose()
     for (const rt of raster.values()) rt.dispose()
     for (const { rt, pass } of hits.values()) {
       rt.dispose()
@@ -726,6 +727,7 @@ export function probeView(renderer: WebGPURenderer, scene: Scene, camera: Perspe
     dispose() {
       pass.dispose()
       target.dispose()
+      shading.dispose()
     },
   }
 }
@@ -851,6 +853,7 @@ export async function probeCheck(
   } finally {
     RendererUtils.restoreRendererState(renderer, state)
     for (const d of [...targets, surface, surfaceRgb, reference]) d.dispose()
+    shading.dispose()
   }
   const held = await volume.inspect()
   const levels = Array.from({ length: volume.allocated }, (_, l) => {

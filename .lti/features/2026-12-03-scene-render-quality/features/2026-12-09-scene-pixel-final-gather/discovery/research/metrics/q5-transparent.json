@@ -1,0 +1,118 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "transparentOrder": {
+    "trials": {
+      "16": {
+        "perFrame": {
+          "pixels": 36860,
+          "mean": 0.8047330647448256,
+          "peak": 0.856260359287262,
+          "meanDiff": 0.016114795106803977,
+          "roi": {
+            "center": {
+              "pixels": 7550,
+              "mean": 0.7782259817865511,
+              "reference": 0.7832002391224014,
+              "error": -0.0063511948635565085
+            }
+          }
+        },
+        "after": {
+          "pixels": 36860,
+          "mean": 0.803741361509667,
+          "peak": 0.8563111424446106,
+          "meanDiff": 0.017562606981534636,
+          "roi": {
+            "center": {
+              "pixels": 7550,
+              "mean": 0.7786564060157498,
+              "reference": 0.7832002391224014,
+              "error": -0.005801623747897722
+            }
+          }
+        },
+        "rgbDifference": 0.0020348308485419247,
+        "peakSample": 0.984375
+      },
+      "64": {
+        "perFrame": {
+          "pixels": 36860,
+          "mean": 0.8047704523444434,
+          "peak": 0.8562062978744507,
+          "meanDiff": 0.014385266933206894,
+          "roi": {
+            "center": {
+              "pixels": 7550,
+              "mean": 0.7781495798976216,
+              "reference": 0.7832002391224014,
+              "error": -0.006448745764479513
+            }
+          }
+        },
+        "after": {
+          "pixels": 36860,
+          "mean": 0.8037785478959055,
+          "peak": 0.8563054203987122,
+          "meanDiff": 0.01585058102076112,
+          "roi": {
+            "center": {
+              "pixels": 7550,
+              "mean": 0.7785790273132703,
+              "reference": 0.7832002391224014,
+              "error": -0.005900421856751992
+            }
+          }
+        },
+        "rgbDifference": 0.0020525688200282275,
+        "peakSample": 0.984375
+      }
+    },
+    "baseline": {
+      "pixels": 36860,
+      "mean": 0.8104014937944277,
+      "peak": 0.855563223361969,
+      "meanDiff": 0.011980467719869591,
+      "roi": {
+        "center": {
+          "pixels": 7550,
+          "mean": 0.7871378568624029,
+          "reference": 0.7832002391224014,
+          "error": 0.005027600278076472
+        }
+      }
+    },
+    "negative": {
+      "pixels": 36860,
+      "mean": 0,
+      "peak": 0,
+      "meanDiff": 1,
+      "roi": {
+        "center": {
+          "pixels": 7550,
+          "mean": 0,
+          "reference": 0.7832002391224014,
+          "error": -1
+        }
+      }
+    },
+    "paths": 256,
+    "width": 384,
+    "height": 256
+  },
+  "transparentBG": {
+    "width": 1024,
+    "height": 683,
+    "skyMaxA": 0,
+    "skyMaxRGB": 0,
+    "badPremul": 0,
+    "nonFinite": 0,
+    "opaquePixels": 254463,
+    "gatherFallback": false,
+    "shadowFallback": false
+  }
+}

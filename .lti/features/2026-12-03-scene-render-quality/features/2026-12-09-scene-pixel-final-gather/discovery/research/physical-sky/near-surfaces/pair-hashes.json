@@ -1,0 +1,66 @@
+{
+  "grounded-objects-q4.png": {
+    "review": "5adcac1d94ee15f37e7fe462108946a1e69d47f30ddd2e18935a69d7c3396b4f",
+    "new": "5adcac1d94ee15f37e7fe462108946a1e69d47f30ddd2e18935a69d7c3396b4f",
+    "identical": true,
+    "max": 0,
+    "pixels": 0,
+    "mean": 0.0
+  },
+  "grounded-objects-q5.png": {
+    "review": "8fba7eee7f341a3d459f1f7293f65ee76cca13f2545899ca5b6f9409b79a33a9",
+    "new": "8fba7eee7f341a3d459f1f7293f65ee76cca13f2545899ca5b6f9409b79a33a9",
+    "identical": true,
+    "max": 0,
+    "pixels": 0,
+    "mean": 0.0
+  },
+  "thin-wall-q4.png": {
+    "review": "04c2088c1ffe5f5d4fe4295ab07b1b4c5dfd98023f840e10f119c5b2ec4aab21",
+    "new": "04c2088c1ffe5f5d4fe4295ab07b1b4c5dfd98023f840e10f119c5b2ec4aab21",
+    "identical": true,
+    "max": 0,
+    "pixels": 0,
+    "mean": 0.0
+  },
+  "thin-wall-q5.png": {
+    "review": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+    "new": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+    "identical": true,
+    "max": 0,
+    "pixels": 0,
+    "mean": 0.0
+  },
+  "color-bleed-detail-q4.png": {
+    "review": "6a76f499c199a2769dc7ea2981d222e24d46465bafcd8ae4200e609941119fbd",
+    "new": "6a76f499c199a2769dc7ea2981d222e24d46465bafcd8ae4200e609941119fbd",
+    "identical": true,
+    "max": 0,
+    "pixels": 0,
+    "mean": 0.0
+  },
+  "color-bleed-detail-q5.png": {
+    "review": "03266166db8eaafd4f6df5b7bab7f70cd1463042c86d58522b64b3434743165a",
+    "new": "03266166db8eaafd4f6df5b7bab7f70cd1463042c86d58522b64b3434743165a",
+    "identical": true,
+    "max": 0,
+    "pixels": 0,
+    "mean": 0.0
+  },
+  "mirror-board-q4.png": {
+    "review": "0808ab856b670abdf2511fc969dd24ca724c46148cd5ba5940c99a33e1454644",
+    "new": "0808ab856b670abdf2511fc969dd24ca724c46148cd5ba5940c99a33e1454644",
+    "identical": true,
+    "max": 0,
+    "pixels": 0,
+    "mean": 0.0
+  },
+  "mirror-board-q5.png": {
+    "review": "0142415579d029f417a06a4348e0c4b82f7666da83d15160a5a7221674e34e7a",
+    "new": "cd1f60fb911b46bf0f72808fe0c6ef499ae7f691432b505c2a614a451c498156",
+    "identical": false,
+    "max": 5,
+    "pixels": 783,
+    "mean": 0.00023728441697191697
+  }
+}

@@ -110,7 +110,7 @@ export function rayKernel(d: ProbeData, shading: HitShading, count: number) {
     // P3: the frame, the probe and the ray, so a probe's 64 rays draw their lights apart.
     const seed = pcg(d.u.frame.mul(uint(0x9e3779b1)).bitXor(pcg(p.g.mul(uint(RAYS)).add(p.lane))))
     const indirect = (P: TSLNode, nGeom: TSLNode, n: TSLNode) => {
-      const { pre, coverage } = probeIrradiance(d.nodes, P, nGeom, n, dir.negate())
+      const { pre, coverage } = probeIrradiance(d.nodes, P, nGeom, n, dir.negate(), 'feedback')
       return pre.add(shading.environmentIrradiance(n).mul(float(1).sub(coverage)))
     }
     const L = shading.radiance(origin, dir, seed, indirect, d.u.fill).toVar()

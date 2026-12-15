@@ -1,6 +1,8 @@
 # 详细设计：Q5 `scene-pixel-final-gather`
 
-> 继承 [画质 Epic v3](../../design.md) 的 J1–J8，复用 Q4 的追踪底座和降级机制。Q3 的 [Final Gather 原型](../2026-12-08-scene-traced-lighting-spike/discovery/research/final-gather.md) 是累积后滤波的对照，性能阈值见 [Q3 标定](../2026-12-08-scene-traced-lighting-spike/discovery/research/thresholds.md)。本子项只交付离屏出图与回看。
+> 继承 [画质 Epic v4](../../design.md) 的 J1–J8，复用 Q4 的追踪底座和降级机制。Q3 的 [Final Gather 原型](../2026-12-08-scene-traced-lighting-spike/discovery/research/final-gather.md) 是累积后滤波的对照，性能阈值见 [Q3 标定](../2026-12-08-scene-traced-lighting-spike/discovery/research/thresholds.md)。逐像素采集只用于离屏出图与回看。共享探针实验可能影响交互与反射，须按 §6.2–6.4 验证。
+
+> **本次修订已获批准。** 共享探针实验按画质 Epic v4 与下文边界进行，Q6 暂停。
 
 ---
 
@@ -45,8 +47,8 @@ flowchart LR
   SR --> UI
 ```
 
-**明确不做（防范围蔓延与过度设计）**：
-- 不修改 Q2 探针内核（`probes/kernels.ts`、`probes/lookup.ts`）或 `hit.ts` 既有 `bounce()`/`radiance()` 行为，确保 Q2 锁定基线与 `probeCheck` 16-bounce 固定参考零漂移；
+**范围与回退边界**
+- 仅把探针自身反弹与查询（`probes/kernels.ts`、`probes/lookup.ts`）纳入本次实验。保留原 Q2 算法作为独立对照，不改 `hit.ts` 既有 `bounce()` / `radiance()` 着色语义及 `probeCheck` 的 16 跳固定参考。禁止改写归档样张或用实验路径重算对照上限。
 - 不先引入生产期独立 `E_gather` 时域累积 ping-pong 缓冲（先按 §3.2 逐帧辐照度双边滤波方案实施并用同射线/抖动/曝光对照 `F(mean(E_k))` 实测把关）；
 - 不提前实现 Q6 S1 视口静止精化、Bloom、`SSRTraceNode.binaryRefine`、`gpu.ts:495` `saltMaterials` 修复或 `worldTraceVersion → 2`。
 
@@ -107,7 +109,7 @@ export type GatherHit = {
    - `maxDistance > 0`：调用 `traceWithin(layer, origin, dir, float(maxDistance))` 与 `pastCuts(..., float(maxDistance))`，未命中时调用必传的 `cutoffFallback(origin + dir * maxDistance * 0.5, dir)` 返回辐射亮度 `L` 与 `hitKind = 2`。
 3. **二次命中直光遵循 `castShadow`（修补与 Q4 的可见性不一致）**：
    - 扩展内部 `directAt(P, n, lifted, seed, respectCastShadow = false)`：
-     - `bounce()` / `radiance()` 保持 `respectCastShadow = false`（零改动 Q2 探针与 `probeCheck` 固定参考）；
+     - `bounce()` / `radiance()` 保持 `respectCastShadow = false`（保留 Q2 的直光投影语义和 `probeCheck` 固定参考）；
      - **`gatherOne()` 传入 `respectCastShadow = true`**，使 `directAt` 内部阴影射线 `occludedWithin(lifted, towards, reach, { finite: pickedFinite, respectCastShadow: true })` 跳过 `castShadow = false` 的架空接收板（如 `plane@1`），与 Q4 主表面光追阴影完全一致（0 额外缓冲与纹理，复用 Q4 已写入的 `row(MAPS_AT + 2).y`）。
 4. **背面置 0 与 `DoubleSide` 背面正确着色**：命中单面材质背面（`backFace(hit)`）置 `L = vec3(0)`、`t = -t`、`hitKind = -1`；命中 `DoubleSide` 背面时 `backFace(hit)` 为假，`surfaceHit` 自动将 `n` 与 `nGeom` 翻转朝向入射光（`dot(nGeom, dir) <= 0`）并正常着色。
 5. **二跳 `V = nGeom` 硬不变量与能量守恒**：
@@ -234,6 +236,8 @@ export type GatherHit = {
 
 | 位置 | 动作 | 说明 |
 |---|---|---|
+| `frontend/src/creative-scene/render/probes/kernels.ts` | 实验 | `rayKernel` 的命中查询和更新诊断，保留原路径 |
+| `frontend/src/creative-scene/render/probes/lookup.ts` | 实验 | `levelAt` 邻居权重、`probeIrradiance` 级联与覆盖诊断，具体修正由分项证据决定 |
 | `frontend/src/creative-scene/render/trace/hit.ts` | 修改 | 一阶采集、二跳与二次命中阴影 |
 | `frontend/src/creative-scene/render/trace/base.ts` | 修改 | 区分共享资源与独立 pass 故障 |
 | `frontend/src/creative-scene/render/traced/sampling.ts` | 修改 | 确定性余弦半球采样与独立样本槽 |
@@ -246,11 +250,11 @@ export type GatherHit = {
 | `frontend/src/creative-scene/state/sceneStore.ts` | 修改 | 降级提示的状态转换 |
 | `frontend/src/creative-scene/SceneEditor.tsx` | 修改 | 透传最近一次出图状态 |
 | `frontend/src/creative-scene/panels/RenderPanel.tsx` | 修改 | 展示与清除提示 |
-| `frontend/scripts/creative-scene-final-gather.test.ts` | 新增 | 采样、滤波与组合验证 |
+| `frontend/scripts/creative-scene-final-gather.test.ts` | 新增 | 采样、滤波、组合验证以及 M1–M3 边界与负控 |
 | `frontend/scripts/creative-scene-builds.test.ts` | 修改 | 独立故障、预算与冻结 |
 | `frontend/scripts/creative-scene-gi.test.ts` | 修改 | 合成、出图估算与回退 |
 | `frontend/scripts/creative-scene-trace.test.ts` | 修改 | 几何命中及底座故障语义 |
-| `frontend/scripts/creative-scene.e2e.mjs` | 修改 | 真实 GPU、画质、性能对照与回归 |
+| `frontend/scripts/creative-scene.e2e.mjs` | 修改 | 真实 GPU、画质、性能、光照分项及 M1–M3 对照 |
 
 ## 6. 分层验证与验收矩阵
 
@@ -260,13 +264,69 @@ export type GatherHit = {
 | **整图恢复与冻结单测** | `frontend/scripts/creative-scene-builds.test.ts` | 单 pass `traced_final_gather` 与 `traced_final_gather_filter` 失败（含缓存命中）、阴影→FG 与 FG→阴影先后双降级、同帧双降级合并重建、deadline 先到弃图；`warmedVolume` 在不同 EV 双机位、同体积单 pass 重建、冷体积替换下的精确行为。 |
 | **本机 Metal — DAG 图序、绑定与零泄漏** | `frontend/scripts/creative-scene.e2e.mjs`（`SCENE_E2E_Q5_ORDER=1`） | 生产 `openShooter` 覆盖阴影开/关/零灯/阴影降级重建/同 shooter 切 HDRI + FG 降级后复拍/满预算 8 灯+3 贴图+`clip`+玻璃+W5/连续 3 轮多机位：按 `frameId` 核验 DAG 序且每生产者每帧仅执行 1 次、`seen` 与外层 `composite` 读当帧结果；无 `SSGINode`/`probeLight`；真实生产图 WGSL `traced_final_gather ≤ 11/16` (`≤ 6/8` SBO)、`filter ≤ 3/16`、三阶段全着色器 `≤ 16/16`、`0` GPU 错误；第 2/3 轮 `renderTargets`/`textures`/`programs` 零泄漏；同步复跑 Q4 `q4-order-budget`。 |
 | **本机 Metal — AC-2 / AC-4 / AC-5 与滤波对照** | `frontend/scripts/creative-scene.e2e.mjs`（`SCENE_E2E_Q5_QUALITY=1`） | 用 `gpuTestHooks.finalGatherCapture` 采集生产 `FinalGatherFilterNode` 有效帧（`k >= 0`）线性 RGB 均值，与同分辨率/曝光/掩码/ROI 的 `probeCheck(..., { bounces: 16, terminal: 'zero' }).reference` 对照（附负控确认 FG 关闭/置零必判不通过）；同射线/抖动/曝光对照逐帧滤波 vs 累积后 `F(mean(E_k))`（16f/64f 接触 ROI、高亮离群点、镜中镜、透明细边）；覆盖 `thin-wall`、`dark-room`、`grounded-objects`、`color-bleed-detail`（含棋盘锐度）、`cornell`、`backlit-room`、`mirror-board`（含跨屏边缘与中粗糙金属）、同法线高反差深度边、强法线贴图斜光、架空 `plane@1` 夹灯与二次命中面、`DoubleSide` 背面、`clip` 镂空与 Tier-2 代理（`3 mm`）；产出 Q4 vs Q5 并排图与 2K 重绘对照包。 |
+| **本机 Metal · AC-Q5-6** | `SCENE_E2E_Q5_QUALITY`、`SCENE_E2E_Q5_PAIRS` | 固定物理天空、原 Q2 / Q4 对照，按 §6.2–6.4 输出分项、峰值坐标、墙角与接缝读数和逐组评审记录。 |
 | **本机 Metal — AC-7 噪点、透明与 J6 故障** | `frontend/scripts/creative-scene.e2e.mjs`（`SCENE_E2E_Q5_COMPAT=1`） | 最终成片平坦哑光区 64f `≤ 5%` / 16f `≤ 8%`；隐藏标签页默认 `freeze` 连续双次多机位 `maxChDiff = 0`；透明背景（玻璃 + `blend` 叠天空/叠受光墙 + 发光细边 + DOF，黑白底复合）零黑边、空天空精确零、`nonFinite = 0`、`badPremul = 0`；`Frame.ao` 在 FG 下无操作、降级后恢复；WebGL2 零回归；真机分别注错 `breakFinalGatherPipeline = 'gather'` 与 `'filter'` 及缓存命中复用，核验 `finalGatherFallback = true`、`shadowFallback = false`、`world = true`、RenderPanel 非技术提示与无混帧重出。 |
 | **本机 Metal — AC-8 M4 Pro 性能** | `frontend/scripts/creative-scene.e2e.mjs`（`SCENE_E2E_Q5_PERF=1`，串行单进程） | 完整 `shoot()` 实测 M4 Pro 2K 64f 参考 `≤ 12 s`、1K 16f `render_view ≤ 3 s`、2× 视口暖 `p50 ≤ 25 ms`；压力出图按下方口径保存数据，执行绝对时限与无降级断言。 |
 | **仓库门禁** | `make check-frontend` → 合回前主检出 `make check-merge` | 全绿 0 error。 |
 
 ### 6.1 压力场景的计时与对照
 
-按[夹具和计时复核](../../../2026-10-24-scene-performance/discovery/research/scene-stress-geometry-and-timing.md) 保留 Q4 机位、几何和编码方式。使用相同预曝光、固定光源与相机抖动。对照组分别为 Q4（FG 关、阴影开、持续更新探针）与 Q4 关闭光追阴影。Q5 开启 FG 与阴影、预热后冻结探针。每组恢复测试开关，避免设备锁存跨组污染。
+按[夹具和计时复核](../../../2026-10-24-scene-performance/discovery/research/scene-stress-geometry-and-timing.md) 保留 Q4 机位、几何和编码方式。使用相同预曝光、固定光源与相机抖动。对照组分别为 Q4（FG 关、阴影开、持续更新探针）与 Q4 关闭光追阴影。Q5 开启 FG 与阴影、预热后冻结探针。两组 Q4 均使用原 Q2 更新与查询，显式禁用 `kernels.ts` 和 `lookup.ts` 的候选策略。每组从空体积和独立渲染管线开始，记录策略标识，仅复用同一就绪几何底座。每组结束恢复测试开关，避免设备锁存跨组污染。
 
 - `traceReadyMs` 单列。以预热开始至最终捕获完成的墙钟为 `shootMs`，包含 64 帧探针预热、管线准备、2 帧稳定、64 帧有效累积、重出与编码。另报打开到首图总时间、首绘 CPU、逐通道 draw 和面数、可用的 GPU 时间与视口 p95。诊断读回单独运行。
 - 先保存逐轮结果，再断言 `shootMs <= 35000`、`tier === 'full'`、两项追踪均启用且未回退、有效样本恰为 64。Q4 数据仅作对照。超标时保留失败证据并定位，禁止用超时预算、减样、缩图或改几何避免红灯。
+
+### 6.2 物理天空与止漏实验
+
+**先锁定对照。** 使用 `shooterScene` 的生产补全流程。对 `thin-wall`、`dark-room` 验证 `isPhysical(sky)`，并在当前场景挂载后检查 `scene.userData.physical` 与 `scene.userData.aerial`。测试记录完整天空参数、曝光、机位、几何档、抖动、种子、设备、代码版本和各项开关。保留带窗房和用整块 2 cm 实墙封窗、环境填充为零的暗室。禁止替换为旧 JSON、改变光源或调整曝光。
+
+| 路径 | 用途与隔离方式 |
+|---|---|
+| 固定参考 | `probeCheck`，384 × 256，带窗薄墙每像素 256 × 8 条路径，另记原 32 × 8 对照。其余场景仍为 32 × 8 条路径。统一 16 跳，`terminal: 'zero'`。在原路径上保存线性参考、掩码、四区坐标与摘要。候选复用同份参考，参考不得读取候选探针作为末跳。 |
+| 原 Q2 | 固定首版记录的 `baseline`（直接查询原探针）。后续候选的 `drawn` 可能已受共享修改影响，只用于诊断。 |
+| 原 Q4 | 首版保存的 2K 无标题 PNG。光追阴影开，FG 关，保留屏幕 AO 和持续更新的原探针。只关 FG 不能隔离共享探针修改。 |
+| 初版 Q5 与候选 | 预热 64 帧后冻结，逐帧 3×3 滤波，保持相同样本顺序和曝光。初版失败记录用于检查门槛能识别退化。正式候选不得走回退或诊断分支。 |
+
+**薄墙参考精度。** 原 256 路径与去除共享前缀后的 1,792 路径相差 10.23%。2026-12-14 owner 批准仅将带窗薄墙参考改为同条件固定 2,048 路径。改动前的探针路径生成参考，先核对原掩码及机位哈希，再固定两组参考的摘要。每个候选用相同的 64 个有效采集样本分别对两组参考计算全图和分区误差。仅 2,048 路径用于本场景判定，仍按 8% 和 10% 执行。生产采样、暗室和其他场景不变。
+
+**拆分能量。** 在 `FinalGatherNode` 的 `fromProbes` 与 `rayKernel` 的 `indirect` 分开观测。命中点读取线性预乘项 `P = pre`、覆盖率 `c`、环境项 `S = environmentIrradiance(n) × (1 − c)`，核对 `E = P + S`。预乘项已含级联覆盖与预曝光换算，不再乘一次覆盖率。记录真实天空未命中、背面、表面命中和覆盖不足的各自数量。命中直光、材质反照率、AO、填充和自发光在组间保持一致。回调能量在同一线性阶段核对，不能把成片灰阶与辐照度相加。
+
+- 先对同一冻结体积和同一组射线分别读完整项、仅探针、仅环境补偿、关闭两项。保存四区均值、峰值坐标、热图和分项重建残差。若在 FG 输出端作差，先扣除关闭两项时的共同贡献，只在钳位和色调映射前核对。存在非有限值、饱和遮蔽或超出读回精度的残差时先排查测量。
+- 对更新历史另建独立体积，从相同冷态开始，在预热第 1、8、16、32、64 步观察污染如何累积。相同冻结体积只用于查询侧分项。更换更新策略必须重建体积和相关管线，禁止在已污染历史上判断新策略。
+- 测试入口独立运行，结束后即使抛错也恢复开关并释放临时节点、纹理、读回目标和体积。生产图不新增诊断绑定，不在正式耗时内读回。
+
+**每次只改变一个变量。** 先看失败像素和接缝处的分项贡献，再决定实验。均值和峰值指向不同来源时分别追查，首个候选未改善即撤销。
+
+| 证据 | 候选与排除条件 |
+|---|---|
+| 探针项或其更新历史偏亮 | 只对照 `rayKernel` 在探针射线命中后查询的 `toward`，从原 `−dir` 切换到命中面 `nGeom`。FG 的 `gatherOne` 始终传 `V = nGeom`。主视图与反射的真实视向保持原语义。 |
+| 偏移无法解释亮边 | 还原偏移。在 `levelAt` 记录八邻居的墙侧、重定位位置、深度矩、可见性、成熟度、归一化权重和级联剩余量。只在查明跨墙贡献时对照可见性或权重的一项修正。 |
+| 天空补偿偏亮 | 在 `probeIrradiance` 区分级联边界、未成熟、无效探针和有遮挡证据的内部表面。只对最后一类试验保守回退。真实天空未命中、开放区域与级联外仍接收天光。 |
+| 无法归因或现有方案均失效 | 恢复原探针，保留失败，不按场景特判、不统一压暗、改曝光或扩大滤波。另提关键区域多一次真实反弹的画质收益、射线数、显存与耗时对照，获单独批准前不实施。 |
+
+### 6.3 三项新增硬指标（AC-Q5-6）
+
+**固定输入。** [质量记录](discovery/research/metrics/q5-quality.json) 与 [成片哈希清单](discovery/research/metrics/q5-pairs.json) 的 SHA-256 依次为 `27b70b50d608a10d60e6e09d5bc5de6d67fcb77e8fafa1019b223f9d82891052`、`87bb7debeedf2b1ef49700b0b3fdd976a5e2f8906e1ddd73d7a2dedc30626602`。核对清单中每组 `sha256[0]` 的原 Q4，`sha256[1]` 的初版 Q5。新结果另存。基线缺失、摘要不符、测区无效或采集条件不符，停止判定并补证，禁止就地更新基线。
+
+**M1 · 封闭暗室峰值。** 固定在 384 × 256 网格上，取 `dark-room` 全部 98,304 个参考有效像素，不裁边。1K 回看和 2K 导出另验，不套用本峰值上限。对每个像素先求前 N 个有效样本滤后线性 RGB 的均值，再按 (0.2126, 0.7152, 0.0722) 求亮度，最后取空间最大值。N = 16、64 分别比较，均须 ≤ 原 `scenes["dark-room"].baseline.peak`（0.22399576008319855）。两档取同一序列前缀。记录最亮坐标、局部图、全图均值与四区读数。原 AC-Q5-3 独立判定，64 帧暗室均值 ≤ 0.012 且 ≤ 原 Q2 同场均值，薄墙全图误差 ≤ 8%，窗下、墙角、阴影地面、天花板每区绝对相对误差 ≤ 10%。禁止用未滤波的单帧 `peakSample` 或分位数替代。带窗房保留原四区判据，另报各区超出参考的最大正偏差，避免把真实窗光当作暗室漏光。
+
+**M2 · 墙角与邻墙亮度差。** 使用 [Q4](discovery/research/exports/thin-wall-q4.png) 与候选的 2048 × 1365、64 帧不透明原始 PNG。左上角为 (0,0)，直接读取 8 位 RGB，不做线性化、缩放或附加色彩转换。令 `Y8 = (2126 R + 7152 G + 722 B) / 10000`。每个中心取 `[x−8,x+8) × [y−8,y+8)` 的 256 像素均值。记录有符号差 `Δ = 角区均值 − 邻墙均值`，逐处要求 `max(0, Δ候选) ≤ max(0, ΔQ4)`。亮边和过度压暗分别由本项与原参考误差、M3 把关。
+
+| 位置 | 角区中心 | 同侧邻墙中心 | Q4 Δ | 初版 Q5 Δ |
+|---|---|---|---:|---:|
+| 右上墙顶角 | (1403,146) | (1339,210) | +6.5633 | +36.5869 |
+| 右下墙脚 | (1388,1003) | (1324,939) | −5.5464 | +14.3414 |
+
+**M3 · 对照 Q4 的成片退化。** 量化竖缝并逐组目视。两项都通过才可放行。
+
+1. 在同一薄墙 PNG 上，取 `224 ≤ y < 960` 的竖缝，沿 y 每 16 行分一段，共 46 段。每行中心为 `x = round(1403 − 15 × (y−146) / 857)`。以 x、x−24、x+24 为中心各读连续 3 列，每段各 48 像素。用 M2 的 Y8，计算 `D = 中带均值 − (左带均值 + 右带均值) / 2`。要求 `max(0, max D候选) ≤ max(0, max DQ4)`。记录所有段与最差段位置。Q4 最差段始于 y=784，约 +0.4343，初版 Q5 始于 y=864，约 +15.6691。此处限制竖缝增亮，合法暗部保留。
+2. 按同机位与光照对照 [四组 2K 原图](discovery/research/exports/)，提供 100% 原图、同位置局部放大和差分图。薄墙看顶缝、竖缝、墙脚、窗下和暗部噪斑。接地物体看桌下、球底与柱脚。渗色细节看棋盘锐度、合法彩色反弹与亮侧。镜面板看镜内外一致性、接缝和色偏。每组记录原图哈希、候选标识、位置、变化方向、owner 结论和依据。任一新增或加重的缺陷即失败，缺评保持待审。运动镜边与下游同条件重绘分别沿用 AC-Q5-3、AC-Q5-5，静帧结论不能替代。
+
+M2、M3 按未舍入整数加权和比较，表中近似值只用于展示。基线恰好相等通过，超限不得四舍五入放行。M3 对细小噪声敏感，若重复性不足先处理 AC-Q5-4，不从多轮中选取最优值。
+
+### 6.4 复验与退出条件
+
+- 先用原 Q4 自比和初版失败数据检验判据，覆盖阈值相等、刚超限、暗室单点尖峰、墙脚由负转正、移位竖缝、错误天空、无效测区与文件缺失。保留 16/64 帧同射线滤波对照。
+- 重新执行单面隔断、双面薄片、封闭盒、粗级联、走廊留出、开放天空、逆光、曝光切换与编辑收敛。检查运动视口的探针与粗糙反射、屏幕外补追和 FG 降级回退。共享探针变化不得引入黑墙、漏反弹、接缝或资源增长。保持三阶段纹理上限。
+- 用同一最终候选重跑全部 Q5 验收，性能与诊断分开。压力夹具必须核实生产预热常量、首绘帧号 65、实际绘制 66 次及 64 个有效样本。2K、1K 和压力场景串行复测两轮，每轮都须过线。保留重复导出最大通道差 0 和无降级要求。
+- 不达标的实验不进入产品。保留原 Q2 及已交付 Q4，记录失败和剩余假设。自动检查通过后交 owner 目视、重绘评审。补齐判定证据后做正式验收，owner 明确接受后方可结案。Q6 继续暂停至 Q5 结案并合回。

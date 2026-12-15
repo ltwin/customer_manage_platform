@@ -80,6 +80,23 @@ export function nextShadowFallbackNote(
   return prev
 }
 
+export const FINAL_GATHER_FALLBACK_NOTICE = '本次出图已改用探针近似间接光照，屏幕外反射与光追阴影仍可用'
+export const TRACED_BOTH_FALLBACK_NOTICE = '本次出图已改用常规阴影与探针近似间接光照，屏幕外反射仍可用'
+
+export function nextFinalGatherFallbackNote(
+  prev: boolean,
+  passes: readonly string[],
+  shooters: readonly { readonly finalGatherFallback?: boolean }[],
+): boolean {
+  return passes.includes('lit') ? shooters.some((s) => s.finalGatherFallback === true) : prev
+}
+
+export function tracedFallbackNotice(shadow: boolean, gather: boolean, shared = false): string | null {
+  if (shared) return '本次出图已改用屏幕空间光照与反射，画面效果可能有所变化'
+  if (shadow) return gather ? TRACED_BOTH_FALLBACK_NOTICE : SHADOW_FALLBACK_NOTICE
+  return gather ? FINAL_GATHER_FALLBACK_NOTICE : null
+}
+
 export type Popup =
   | { kind: 'menu'; menu: MenuKind; x: number; y: number; targetID?: string }
   | { kind: 'face-assign'; slot: string; edit: FaceEdit; source: 'menu' | 'npanel' | 'material'; shared: readonly string[] }
@@ -198,6 +215,8 @@ export type EditorUI = {
   probesWarming: boolean
   /** Latest manual lit export fell back from traced shadows to conventional shadow maps while keeping reflections/probes (Q4 J6). */
   shadowFallbackNote: boolean
+  finalGatherFallbackNote: boolean
+  sharedTraceFallbackNote: boolean
   popup: Popup | null
   sheet: boolean
   history: boolean
@@ -1016,6 +1035,8 @@ export function createEditorStore(device: DevicePreference, saved: SavedView | n
     trace: null,
     probesWarming: false,
     shadowFallbackNote: false,
+    finalGatherFallbackNote: false,
+    sharedTraceFallbackNote: false,
     popup: null,
     sheet: false,
     history: saved?.history ?? false,

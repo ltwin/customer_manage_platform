@@ -1,0 +1,170 @@
+{
+  "machine": {
+    "model": "Mac16,8",
+    "chip": "Apple M4 Pro",
+    "os": "darwin 27.2.1"
+  },
+  "chromium": "145.0.7632.6",
+  "viewport2x": {
+    "q3Spec": {
+      "hard-surface-closeup": {
+        "window": "1280x760@2x",
+        "canvas": {
+          "width": 1864,
+          "height": 808,
+          "clientWidth": 932,
+          "clientHeight": 404,
+          "dpr": 2
+        },
+        "compileMs": 132,
+        "cold": {
+          "mean": 25,
+          "p50": 8.399999999999864,
+          "p95": 125,
+          "max": 283.3000000000002,
+          "frames": 48
+        },
+        "warm": {
+          "mean": 55.86296296296297,
+          "p50": 16.700000000000273,
+          "p95": 108.30000000000018,
+          "max": 933.3000000000002,
+          "frames": 54
+        },
+        "maxTex": 16
+      },
+      "grounded-objects": {
+        "window": "1280x760@2x",
+        "canvas": {
+          "width": 1864,
+          "height": 808,
+          "clientWidth": 932,
+          "clientHeight": 404,
+          "dpr": 2
+        },
+        "compileMs": 103,
+        "cold": {
+          "mean": 93.225,
+          "p50": 16.40000000000009,
+          "p95": 891.6999999999998,
+          "max": 891.6999999999998,
+          "frames": 16
+        },
+        "warm": {
+          "mean": 28.925961538461532,
+          "p50": 9.299999999999272,
+          "p95": 108.30000000000018,
+          "max": 958.3999999999996,
+          "frames": 104
+        },
+        "maxTex": 16
+      },
+      "cornell": {
+        "window": "1280x760@2x",
+        "canvas": {
+          "width": 1864,
+          "height": 808,
+          "clientWidth": 932,
+          "clientHeight": 404,
+          "dpr": 2
+        },
+        "compileMs": 91,
+        "cold": {
+          "mean": 23.36862745098039,
+          "p50": 8.399999999999864,
+          "p95": 108.20000000000005,
+          "max": 283.29999999999995,
+          "frames": 51
+        },
+        "warm": {
+          "mean": 34.890697674418604,
+          "p50": 8.399999999999636,
+          "p95": 75,
+          "max": 966.7999999999997,
+          "frames": 86
+        },
+        "maxTex": 16
+      }
+    },
+    "fullWindow1600": {
+      "grounded-objects": {
+        "window": "1600x1000@2x",
+        "canvas": {
+          "width": 2496,
+          "height": 1288,
+          "clientWidth": 1248,
+          "clientHeight": 644,
+          "dpr": 2
+        },
+        "compileMs": 920,
+        "cold": {
+          "mean": 100.73636363636363,
+          "p50": 17.5,
+          "p95": 874.7000000000003,
+          "max": 874.7000000000003,
+          "frames": 11
+        },
+        "warm": {
+          "mean": 53.21228070175439,
+          "p50": 25.100000000000364,
+          "p95": 117.5,
+          "max": 999.8999999999996,
+          "frames": 57
+        },
+        "maxTex": 16
+      },
+      "cornell": {
+        "window": "1600x1000@2x",
+        "canvas": {
+          "width": 2496,
+          "height": 1288,
+          "clientWidth": 1248,
+          "clientHeight": 644,
+          "dpr": 2
+        },
+        "compileMs": 435,
+        "cold": {
+          "mean": 34.17,
+          "p50": 8.300000000000182,
+          "p95": 42.299999999999955,
+          "max": 875.1000000000004,
+          "frames": 50
+        },
+        "warm": {
+          "mean": 23.502343749999998,
+          "p50": 16.40000000000009,
+          "p95": 25.90000000000009,
+          "max": 932.8000000000002,
+          "frames": 128
+        },
+        "maxTex": 16
+      },
+      "hard-surface-closeup": {
+        "window": "1600x1000@2x",
+        "canvas": {
+          "width": 2496,
+          "height": 1288,
+          "clientWidth": 1248,
+          "clientHeight": 644,
+          "dpr": 2
+        },
+        "compileMs": 121,
+        "cold": {
+          "mean": 41.116666666666674,
+          "p50": 8.400000000000091,
+          "p95": 200,
+          "max": 291.7000000000003,
+          "frames": 30
+        },
+        "warm": {
+          "mean": 66.5,
+          "p50": 25.09999999999991,
+          "p95": 91.70000000000073,
+          "max": 1008.0999999999995,
+          "frames": 50
+        },
+        "maxTex": 16
+      }
+    }
+  }
+}

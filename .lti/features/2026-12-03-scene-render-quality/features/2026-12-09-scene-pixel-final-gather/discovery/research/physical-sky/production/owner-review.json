@@ -1,0 +1,278 @@
+{
+  "date": "2026-12-14",
+  "reviewer": "samson",
+  "packet": "Q5-1b3d3039bfbd",
+  "scope": "Q5 分支原图及已展示重绘",
+  "decision": "认可四组及已展示重绘，接受镜面旧样局限，按此收尾",
+  "newRedrawCalls": 0,
+  "scenes": {
+    "grounded-objects": {
+      "fixture": "0e5d1da5a13217cc4b6186f6c06e9607fa4300be4ab920ef0ced9ad57c28c146",
+      "q4": "5adcac1d94ee15f37e7fe462108946a1e69d47f30ddd2e18935a69d7c3396b4f",
+      "q5": "8fba7eee7f341a3d459f1f7293f65ee76cca13f2545899ca5b6f9409b79a33a9",
+      "candidateMatchesReview": true,
+      "renderDecision": "可接受",
+      "redrawDecision": "可接受",
+      "redrawInputMatchesCurrent": true,
+      "redraw": {
+        "render-q4": "5adcac1d94ee15f37e7fe462108946a1e69d47f30ddd2e18935a69d7c3396b4f",
+        "render-q5": "8fba7eee7f341a3d459f1f7293f65ee76cca13f2545899ca5b6f9409b79a33a9",
+        "redraw-q4": "be6cdde8943ae3f1f5622d42301382eb1d58e8270b9b4b78cb96d9c14bc407f3",
+        "redraw-q5": "d2c9a85247abdb7e343c0ff22e10530596fb54cc9fb2773337f26aea28f18309"
+      },
+      "regions": [
+        {
+          "key": "under_table",
+          "box": [
+            1191,
+            892,
+            1675,
+            966
+          ],
+          "file": "grounded-objects-under_table.png"
+        },
+        {
+          "key": "cylinder_contact",
+          "box": [
+            537,
+            861,
+            778,
+            939
+          ],
+          "file": "grounded-objects-cylinder_contact.png"
+        },
+        {
+          "key": "sphere_contact",
+          "box": [
+            739,
+            1006,
+            1075,
+            1103
+          ],
+          "file": "grounded-objects-sphere_contact.png"
+        },
+        {
+          "key": "wall_corner",
+          "box": [
+            258,
+            150,
+            369,
+            463
+          ],
+          "file": "grounded-objects-wall_corner.png"
+        }
+      ]
+    },
+    "thin-wall": {
+      "fixture": "9171b965b481e0e9c95d3942b2e936fa3541afe463812f96cd07fb92e2a15273",
+      "q4": "04c2088c1ffe5f5d4fe4295ab07b1b4c5dfd98023f840e10f119c5b2ec4aab21",
+      "q5": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+      "candidateMatchesReview": true,
+      "renderDecision": "可接受",
+      "redrawDecision": "可接受",
+      "redrawInputMatchesCurrent": true,
+      "redraw": {
+        "render-q4": "04c2088c1ffe5f5d4fe4295ab07b1b4c5dfd98023f840e10f119c5b2ec4aab21",
+        "render-q5": "c53a7f8cd2338fb386addfbf89ba1ff7b95333834940da69c7b70ec885e4cf1d",
+        "redraw-q4": "9a1c594687c0e0581a3a2eeab8cb17be9b5b986bae731faa63c49d2c3ef133a0",
+        "redraw-q5": "7ec9854096826c314178ae1e3219efca1071ed1b16a7ff23d44ce8beb44d444a"
+      },
+      "regions": [
+        {
+          "key": "window_wall_below",
+          "box": [
+            102,
+            819,
+            1024,
+            1023
+          ],
+          "file": "thin-wall-window_wall_below.png"
+        },
+        {
+          "key": "corner",
+          "box": [
+            1290,
+            273,
+            1474,
+            955
+          ],
+          "file": "thin-wall-corner.png"
+        },
+        {
+          "key": "floor_in_shade",
+          "box": [
+            102,
+            1173,
+            716,
+            1324
+          ],
+          "file": "thin-wall-floor_in_shade.png"
+        },
+        {
+          "key": "ceiling",
+          "box": [
+            1556,
+            0,
+            2007,
+            81
+          ],
+          "file": "thin-wall-ceiling.png"
+        },
+        {
+          "key": "top",
+          "box": [
+            1300,
+            104,
+            1460,
+            250
+          ],
+          "file": "thin-wall-top.png"
+        },
+        {
+          "key": "seam",
+          "box": [
+            1336,
+            224,
+            1456,
+            960
+          ],
+          "file": "thin-wall-seam.png"
+        },
+        {
+          "key": "foot",
+          "box": [
+            1280,
+            900,
+            1440,
+            1060
+          ],
+          "file": "thin-wall-foot.png"
+        }
+      ]
+    },
+    "color-bleed-detail": {
+      "fixture": "b1837f770919f0892ab1f5a80198b91a0f3aa92f179b0dc6ce6e9f2f8027440a",
+      "q4": "6a76f499c199a2769dc7ea2981d222e24d46465bafcd8ae4200e609941119fbd",
+      "q5": "03266166db8eaafd4f6df5b7bab7f70cd1463042c86d58522b64b3434743165a",
+      "candidateMatchesReview": true,
+      "renderDecision": "可接受",
+      "redrawDecision": "可接受",
+      "redrawInputMatchesCurrent": true,
+      "redraw": {
+        "render-q4": "6a76f499c199a2769dc7ea2981d222e24d46465bafcd8ae4200e609941119fbd",
+        "render-q5": "03266166db8eaafd4f6df5b7bab7f70cd1463042c86d58522b64b3434743165a",
+        "redraw-q4": "fdf25ae1658ddd802f4565718d60ce0435698212fb91b71dd8454bce4829a4b2",
+        "redraw-q5": "13f4f02366688d87d66eebb613d8f9dcf29ffd2494996162550da7de5c801da0"
+      },
+      "regions": [
+        {
+          "key": "floor_red_bleed",
+          "box": [
+            27,
+            967,
+            373,
+            1077
+          ],
+          "file": "color-bleed-detail-floor_red_bleed.png"
+        },
+        {
+          "key": "white_cube_red_face",
+          "box": [
+            274,
+            716,
+            387,
+            951
+          ],
+          "file": "color-bleed-detail-white_cube_red_face.png"
+        },
+        {
+          "key": "checkerboard_edges",
+          "box": [
+            904,
+            344,
+            1223,
+            638
+          ],
+          "file": "color-bleed-detail-checkerboard_edges.png"
+        },
+        {
+          "key": "medium_rough_metal",
+          "box": [
+            1378,
+            742,
+            1829,
+            1073
+          ],
+          "file": "color-bleed-detail-medium_rough_metal.png"
+        },
+        {
+          "key": "mirror_bounce",
+          "box": [
+            1509,
+            370,
+            1779,
+            837
+          ],
+          "file": "color-bleed-detail-mirror_bounce.png"
+        }
+      ]
+    },
+    "mirror-board": {
+      "fixture": "63220379bfdb21628769332e4b7f5c7301ec69414cbcd614ea36b7989dc75a9c",
+      "q4": "0808ab856b670abdf2511fc969dd24ca724c46148cd5ba5940c99a33e1454644",
+      "q5": "cd1f60fb911b46bf0f72808fe0c6ef499ae7f691432b505c2a614a451c498156",
+      "candidateMatchesReview": true,
+      "renderDecision": "可接受",
+      "redrawDecision": "认可旧样，接受本次输入差异，不要求追加重绘",
+      "redrawInputMatchesCurrent": false,
+      "redraw": {
+        "render-q4": "0808ab856b670abdf2511fc969dd24ca724c46148cd5ba5940c99a33e1454644",
+        "render-q5": "0142415579d029f417a06a4348e0c4b82f7666da83d15160a5a7221674e34e7a",
+        "redraw-q4": "84600cc60f17ac9f15ea6dccd24de2ea7886343b262b41f9a3c4aa4dc2a5978a",
+        "redraw-q5": "dadca66389fcd39d911732edf80d175a0cac3fbdb6945ecb19f05accef56f677"
+      },
+      "regions": [
+        {
+          "key": "mirror",
+          "box": [
+            757,
+            300,
+            1290,
+            900
+          ],
+          "file": "mirror-board-mirror.png"
+        },
+        {
+          "key": "ball",
+          "box": [
+            1454,
+            723,
+            1884,
+            1119
+          ],
+          "file": "mirror-board-ball.png"
+        },
+        {
+          "key": "floor_near",
+          "box": [
+            102,
+            1255,
+            1024,
+            1351
+          ],
+          "file": "mirror-board-floor_near.png"
+        },
+        {
+          "key": "mirror_edges",
+          "box": [
+            640,
+            200,
+            1408,
+            1000
+          ],
+          "file": "mirror-board-mirror_edges.png"
+        }
+      ]
+    }
+  }
+}

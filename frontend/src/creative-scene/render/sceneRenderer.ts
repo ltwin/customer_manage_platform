@@ -485,12 +485,13 @@ type Look = {
   world: ProbeView | null
   /** 0: off, 1: 1-attachment RGBA8 shadow mask (0..4 casters), 2: 2-attachment mask (5..8 casters). */
   tracedShadows: 0 | 1 | 2
+  finalGather: boolean
 }
 
-const keyOf = ({ wireframe, blur, transparent, gi, quality, accumulate, exportReflectMode, exportSharpen, trace, world, tracedShadows }: Look) =>
+const keyOf = ({ wireframe, blur, transparent, gi, quality, accumulate, exportReflectMode, exportSharpen, trace, world, tracedShadows, finalGather }: Look) =>
   wireframe
     ? 'wire'
-    : `${gi ? `gi-${quality}${trace ? `+trace-${trace.key}` : ''}${world ? '+probes' : ''}${tracedShadows > 0 ? `+tshad${tracedShadows}` : ''}` : 'shaded'}${blur ? '+dof' : ''}${transparent ? '+transparent' : ''}${accumulate ? '+acc' : ''}${exportReflectMode !== DEFAULT_EXPORT_REFLECT_MODE ? `+ref-${exportReflectMode}` : ''}${exportSharpen !== null ? `+sharp-${exportSharpen}` : ''}`
+    : `${gi ? `gi-${quality}${trace ? `+trace-${trace.key}` : ''}${world ? '+probes' : ''}${world?.guardPhysicalSky ? '+guard' : ''}${tracedShadows > 0 ? `+tshad${tracedShadows}` : ''}${finalGather ? '+fg' : ''}` : 'shaded'}${blur ? '+dof' : ''}${transparent ? '+transparent' : ''}${accumulate ? '+acc' : ''}${exportReflectMode !== DEFAULT_EXPORT_REFLECT_MODE ? `+ref-${exportReflectMode}` : ''}${exportSharpen !== null ? `+sharp-${exportSharpen}` : ''}`
 
 /** A picture's warm-up frames dispatched in one run, some 40 ms of the page's time (warm). */
 const WARM_CHUNK = 16
@@ -501,7 +502,7 @@ const WARM_CHUNK = 16
  * within the real-time GI (the layer or the probes coming on, the solid view to the rendered one, the blur), not
  * out of it or into or out of wireframe: those build as before.
  */
-const keeps = (a: Look, b: Look) => b.gi && a.wireframe === b.wireframe && a.transparent === b.transparent && (!a.trace || a.trace.key === b.trace?.key) && (!a.world || b.world !== null)
+const keeps = (a: Look, b: Look) => b.gi && a.wireframe === b.wireframe && a.transparent === b.transparent && (!a.trace || a.trace.key === b.trace?.key) && (!a.world || a.world === b.world)
 
 /**
  * While the viewport has no built pipeline on screen yet (`built === null`), let the first
@@ -522,10 +523,12 @@ export const shouldKeepFirstNext = (
 
 /** The pipeline's structure apart from what it draws with (keyOf without the layer's and probes' serials): its passes draw at the same depths. */
 const shapeOf = (look: Look) =>
-  `${look.gi}|${look.wireframe}|${look.transparent}|${look.quality}|${look.blur}|${look.accumulate}|${look.trace !== null}|${look.world !== null}|${look.tracedShadows}`
+  `${look.gi}|${look.wireframe}|${look.transparent}|${look.quality}|${look.blur}|${look.accumulate}|${look.trace !== null}|${look.world !== null}|${look.tracedShadows}|${look.finalGather}`
 
 /** Device-scoped latch disabling traced shadows after a single-pass failure (Q4 J6: keeps TraceBase probes/reflections alive). */
 const tracedShadowsDisabled = new WeakSet<SceneGPU>()
+const finalGatherDisabled = new WeakSet<SceneGPU>()
+export function clearFinalGatherDisabled(gpu: SceneGPU) { finalGatherDisabled.delete(gpu) }
 
 /** Resets the device-scoped traced-shadow disable latch (unit tests / e2e teardown only). */
 export function clearTracedShadowsDisabled(gpu: SceneGPU) {
@@ -598,12 +601,16 @@ export async function runExportCaptureLoop<T>(opts: {
   frames: number
   trackExportGI: boolean
   drawnExportCount: () => number
+  /** Permit one pending submission only for static, fully initialized FG pictures. */
+  allowOverlap?: () => boolean
   exportGeneration: () => number
   drawOne: () => void
   captureFinal: () => T | Promise<T>
   settle: () => Promise<void>
   waitWatchedPipelines: () => Promise<void>
   checkFallback: () => boolean
+  fallbackDomains?: () => number
+  onRetry?: () => void
   isLost: () => boolean
   signal?: AbortSignal
   deadline?: number
@@ -632,7 +639,28 @@ export async function runExportCaptureLoop<T>(opts: {
     return { result, totalDraws: draws, generation: opts.exportGeneration() }
   }
 
-  const limit = opts.maxTotalDraws ?? opts.frames * 2
+  // The optional caller budget is a ceiling. Only a new domain in a later generation
+  // can grant another full retry. Simultaneous failures invalidate one candidate.
+  const ceiling = opts.maxTotalDraws ?? Infinity
+  let limit = Math.min(ceiling, opts.frames * 2)
+  let known = opts.fallbackDomains?.() ?? 0
+  let failedGeneration: number | undefined
+  let retries = 0
+  const invalidated = () => {
+    if (!opts.checkFallback()) return false
+    if (!opts.fallbackDomains) return true
+    const mask = opts.fallbackDomains()
+    const generation = opts.exportGeneration()
+    if (!(mask & ~known) || retries >= 2) throw new Error('导出图渲染管线多次降级后仍未能完成完整图像，请重试')
+    known |= mask
+    if (failedGeneration !== undefined && generation !== failedGeneration) {
+      limit = Math.min(ceiling, opts.frames * 3)
+    }
+    failedGeneration = generation
+    retries++
+    opts.onRetry?.()
+    return true
+  }
   let totalDraws = 0
   let pendingFallback = false
   while (totalDraws < limit) {
@@ -643,10 +671,23 @@ export async function runExportCaptureLoop<T>(opts: {
       pendingFallback = false
       totalDraws++
       opts.drawOne()
-      await opts.settle()
-      await opts.waitWatchedPipelines()
-      checkGuards()
-      if (opts.checkFallback()) {
+      const pending = opts.drawnExportCount()
+      // Avoid a CPU/GPU bubble every sample. The WebGPU queue keeps
+      // writes, draws and ping-pong targets ordered. Bound the batch to
+      // two and retain compilation, progress and pre-capture fences.
+      const overlap = pending >= 5 && (pending & 1) === 1 && pending < targetPre && totalDraws < limit && opts.allowOverlap?.()
+      let retry = false
+      try {
+        if (!overlap) await opts.settle()
+        await opts.waitWatchedPipelines()
+        checkGuards()
+        retry = invalidated()
+      } catch (error) {
+        if (overlap) await opts.settle()
+        throw error
+      }
+      if (retry) {
+        if (overlap) await opts.settle()
         // Fallback just latched: force next drawOne() to rebuild into fallback generation instead of capturing.
         pendingFallback = true
         continue
@@ -657,7 +698,7 @@ export async function runExportCaptureLoop<T>(opts: {
     if (pendingFallback || opts.drawnExportCount() < targetPre || totalDraws >= limit) break
 
     // Pre-capture guard: if a fallback is already latched, rebuild in the fallback generation instead of capturing.
-    if (opts.checkFallback()) {
+    if (invalidated()) {
       pendingFallback = true
       continue
     }
@@ -669,7 +710,7 @@ export async function runExportCaptureLoop<T>(opts: {
     const candidate = await opts.captureFinal()
     await opts.waitWatchedPipelines()
     checkGuards()
-    const tripped = opts.checkFallback()
+    const tripped = invalidated()
     const genAfter = opts.exportGeneration()
     const countAfter = opts.drawnExportCount()
     if (!tripped && genAfter === genBefore && countAfter >= opts.frames) {
@@ -948,7 +989,7 @@ export class SceneRenderer {
   private view: ProbeView | null = null
   private viewing: ProbeVolume | null = null
   /** A picture's probes warmed (warm): frozen from then on, if pictures freeze them (engines.ts PICTURE_AFTER_WARMUP). */
-  private warmed = false
+  private warmedVolume: { volume: ProbeVolume; preExposure: number } | null = null
   /** Frames this renderer has stepped its probes for: their rays' turn and random numbers come from it alone (P3). */
   private frames = 0
 
@@ -1080,6 +1121,7 @@ export class SceneRenderer {
           : null
       gi = own(
         realtimeGI(scene, camera, {
+          viewport: this.viewport,
           quality: look.quality,
           layers: layers(0),
           pictureLayers: look.transparent ? layers(0) : layers(0, SKY_LAYER),
@@ -1095,16 +1137,16 @@ export class SceneRenderer {
           exportReflectMode: look.exportReflectMode,
           effectScale,
           tracedShadows: tracedShadowConfig,
+          finalGather: look.finalGather && look.trace ? { layer: look.trace.reflect, tables: look.trace.tables, tier: look.trace.tier } : null,
         }),
       )
       if (gpuTestHooks.passOrderLog) {
-        const log = gpuTestHooks.passOrderLog
         const hookPass = (label: string, node: { updateBefore(frame: unknown): unknown } | null | undefined) => {
           if (!node) return
           const orig = node.updateBefore.bind(node)
           node.updateBefore = (f: unknown) => {
             const isPrepare = typeof (f as { frameId?: unknown } | null)?.frameId !== 'number'
-            log.push(isPrepare ? `prepare:${label}` : label)
+            gpuTestHooks.passOrderLog?.push(isPrepare ? `prepare:${label}` : label)
             return orig(f)
           }
         }
@@ -1276,6 +1318,20 @@ export class SceneRenderer {
     return this._exportGeneration
   }
 
+  get canOverlapSamples(): boolean {
+    return !!this.built?.look.finalGather && !this.viewport
+  }
+
+  private sharedTraceFailed = false
+
+  get fallbackDomains(): number {
+    return (this.shadowFallbackActive ? 1 : 0) | (this.finalGatherFallbackActive ? 2 : 0) | (this.sharedTraceFailed ? 4 : 0)
+  }
+
+  get finalGatherFallbackActive(): boolean {
+    return finalGatherDisabled.has(this.gpu)
+  }
+
   /** Whether this device has latched J6 single-pass fallback off traced shadows (while keeping TraceBase alive). */
   get shadowFallbackActive(): boolean {
     return tracedShadowsDisabled.has(this.gpu)
@@ -1291,6 +1347,12 @@ export class SceneRenderer {
    */
   checkFallback(): boolean {
     let invalid = false
+    const gather = this.built?.gi?.tracedFinalGather
+    const filter = this.built?.gi?.tracedFinalGatherFilter
+    if ((gather && this.gpu.pipelineFailed(gather)) || (filter && this.gpu.pipelineFailed(filter)) || this.gpu.finalGatherFailed()) {
+      finalGatherDisabled.add(this.gpu)
+    }
+    if (this.built?.look.finalGather && this.finalGatherFallbackActive) invalid = true
     const shadowMat = this.built?.gi?.tracedShadow
     if ((shadowMat && this.gpu.pipelineFailed(shadowMat)) || this.gpu.shadowMaskFailed()) {
       tracedShadowsDisabled.add(this.gpu)
@@ -1306,6 +1368,7 @@ export class SceneRenderer {
         this.trace().fail(true)
       }
       if (this.trace().state.state === 'failed') {
+        this.sharedTraceFailed = true
         invalid = true
       }
     }
@@ -1346,7 +1409,7 @@ export class SceneRenderer {
    */
   private probesFor(handle: TraceHandle, camera: Camera): ProbeVolume {
     const p = this.probes
-    if (!p || p.layer !== handle.probes || (p.outgrown && !(this.viewport && p.warm))) {
+    if (!p || !!p.nodes.guardPhysicalSky !== this.guardPhysicalSky() || p.layer !== handle.probes || (p.outgrown && !(this.viewport && p.warm))) {
       this.dropProbes()
       return (this.probes = this.newProbes(handle, camera))
     }
@@ -1360,9 +1423,17 @@ export class SceneRenderer {
     return this.probes
   }
 
+  private guardPhysicalSky() {
+    // Keep one estimator and history throughout movement and settling.
+    // Local-light scenes retain their colour bleed. Only offscreen tests can select the old estimator.
+    return !!this.scene.userData.physical && (this.viewport || gpuTestHooks.probeLeakGuard)
+  }
+
   private newProbes(handle: TraceHandle, camera: Camera): ProbeVolume {
     const gpu = this.gpu
-    return new ProbeVolume(gpu.renderer, handle, this.scene, this.trace(), camera, this.viewport ? 'viewport' : 'picture', (a) => gpu.release(a))
+    const volume = new ProbeVolume(gpu.renderer, handle, this.scene, this.trace(), camera, this.viewport ? 'viewport' : 'picture', (a) => gpu.release(a))
+    volume.nodes.guardPhysicalSky = this.guardPhysicalSky()
+    return volume
   }
 
   private dropGrowing() {
@@ -1374,6 +1445,7 @@ export class SceneRenderer {
     this.dropGrowing()
     this.probes?.dispose()
     this.probes = null
+    this.warmedVolume = null
     return null
   }
 
@@ -1391,6 +1463,7 @@ export class SceneRenderer {
     const handle = this.trace().handle()
     if (!handle) return
     const probes = this.probesFor(handle, camera)
+    this.warmedVolume = null
     await probes.compiled()
     for (let i = 0; i < n; ) {
       if (signal?.aborted) return
@@ -1410,7 +1483,7 @@ export class SceneRenderer {
       }
       onProgress?.(i)
     }
-    this.warmed = true
+    if (probes.warm && n > 0) this.warmedVolume = { volume: probes, preExposure: frame.preExposure ?? 1 }
   }
 
   /** Draws a frame into the renderer's canvas. */
@@ -1448,12 +1521,18 @@ export class SceneRenderer {
       // As last frame's sync left it: becoming ready asks for the frame that draws with it (base.ts).
       trace,
       world: null,
+      finalGather: false,
       tracedShadows,
     }
     // The probes once warm: the viewport warms them in the background first, drawing as before (S2 design「就绪的那一刻」).
     // Another display mode or an orthographic view keeps them, unstepped: only another layer, or none, lets them go.
     const probes = look.trace ? this.probesFor(look.trace, camera) : gi ? this.dropProbes() : null
-    if (probes?.warm && !gpuTestHooks.probesOff) look.world = this.view ??= new ProbeView(probes.nodes)
+    if (probes?.warm && !gpuTestHooks.probesOff) {
+      if (!this.view || !!this.view.guardPhysicalSky !== !!probes.nodes.guardPhysicalSky) this.view = new ProbeView(probes.nodes)
+      look.world = this.view
+    }
+    look.finalGather = !this.viewport && gi && quality === 'final' && accumulate && !!trace && !!look.world &&
+      !finalGatherDisabled.has(this.gpu) && !gpuTestHooks.finalGatherOff && gpuTestHooks.probeAO === null
     return { look, probes, dof }
   }
 
@@ -1466,6 +1545,7 @@ export class SceneRenderer {
   async prepare(camera: Camera, frame: Frame) {
     if (this.viewport || !pageYields) return
     const { look } = this.lookOf(camera, frame)
+    if (this.built?.key === keyOf(look)) return
     const depths = pictureDepths.get(shapeOf(look))
     if (!depths) return
     const key = keyOf(look)
@@ -1590,7 +1670,10 @@ export class SceneRenderer {
     if (gi && !frame.playing) {
       if (this.scene.matrixWorldAutoUpdate) this.scene.updateMatrixWorld()
       this.trace().sync()
-      if (probes && !(this.warmed && (gpuTestHooks.probeAfterWarm ?? PICTURE_AFTER_WARMUP) === 'freeze')) {
+      const frozen = probes && this.warmedVolume?.volume === probes && probes.warm &&
+        this.warmedVolume.preExposure === (frame.preExposure ?? 1) && (gpuTestHooks.probeAfterWarm ?? PICTURE_AFTER_WARMUP) === 'freeze'
+      if (probes && !frozen) {
+        this.warmedVolume = null
         // A cold start's levels every frame till they are warm, the viewport asking for frames meanwhile.
         const warming = !probes.warm
         const frame = this.frames++
@@ -1646,12 +1729,16 @@ export class SceneRenderer {
               const k = this.drawnExportFrames - built.settleWarmup
               built.accumulate?.setSampleIndex(k)
               built.gi?.setShadowSampleIndex?.(k)
+              built.gi?.setFinalGatherSampleIndex?.(k)
               const drawingSize = renderer.getDrawingBufferSize(canvasSize)
               const jitterW = drawingSize.width > 0 ? drawingSize.width : physW
               const jitterH = drawingSize.height > 0 ? drawingSize.height : physH
               withExportJitter(camera as PerspectiveCamera, jitterW, jitterH, k, () => {
                 built.pipeline.render()
+                // Diagnostic replays must use exactly the same projection as the source ray.
+                if (k >= 0 && built.gi?.gatherFilter) gpuTestHooks.finalGatherCapture?.(renderer, built.gi, k)
               })
+              gpuTestHooks.fgPassOrderLog?.push({ label: 'composite', frameId: renderer.info.frame, triangles: renderer.info.render.triangles, draws: renderer.info.render.drawCalls })
               this.drawnExportFrames++
             } else {
               built.pipeline.render()
@@ -1699,6 +1786,23 @@ export class SceneRenderer {
     } finally {
       renderer.setRenderTarget(was)
     }
+  }
+
+  /**
+   * Retain only the compiled, static final graph between shots of an unchanged scene.
+   * A fresh ProbeVolume is rebound through ProbeView on the next shot. SSAA starts with
+   * unit weight and the reflection history clears before the first new ray is traced.
+   */
+  resetPicture(): boolean {
+    const built = this.built
+    if (this.viewport || !built?.look.finalGather || !built.gi || !built.accumulate || this.checkFallback()) return false
+    this.dropProbes()
+    this.viewing = null
+    this.frames = 0
+    this.drawnExportFrames = 0
+    built.accumulate.reset()
+    built.gi.resetHistory()
+    return true
   }
 
   private dropNext() {
