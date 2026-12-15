@@ -8,7 +8,7 @@ import {
   type CropConstraint, type CropPreview,
 } from '../state/crop.ts'
 import type { Size } from '../state/placement.ts'
-import { GeometryInput } from './GeometryOptions.tsx'
+import { ValueControl } from './ValueControl'
 
 const presets = [
   { value: 'ratio', label: '比例' },
@@ -53,26 +53,13 @@ export function CropOptions({
   const field = (axis: 'width' | 'height') => {
     const label = axis === 'width' ? '宽' : '高'
     if (pixels) return (
-      <label className="cc-image-crop-number">
-        <GeometryInput label={`裁切${label}度`} value={draft[axis]} min={1} max={20000}
-          onChange={(n) => onChange({ ...draft, [axis]: Math.round(n) })} />
-        <span>px</span>
-      </label>
+      <ValueControl className="cc-image-crop-number" label={`裁切${label}度`} caption={label} unit="px"
+        value={draft[axis]} min={1} max={20000} onChange={n => onChange({ ...draft, [axis]: Math.round(n) })} />
     )
-    return (
-      <input type="number" className="cc-image-input is-num" min={0} max={20000} step="any"
-        placeholder={label} aria-label={`比例${label}度`} value={constraint[axis]}
-        onFocus={(e) => {
-          initial.current = draft
-          e.currentTarget.select()
-        }}
-        onChange={(e) => {
-          const value = e.currentTarget.value
-          if (Number(value) >= 0 && Number(value) <= 20000) {
-            constrain({ ...constraint, preset: 'ratio', [axis]: value }, initial.current)
-          }
-        }} />
-    )
+    const ratio = (value: string) => constrain({ ...constraint, preset: 'ratio', [axis]: value }, initial.current)
+    return <ValueControl className="cc-image-crop-number" label={`比例${label}度`} caption={label}
+      value={constraint[axis] === '' ? NaN : Number(constraint[axis])} min={0} max={20000} step="any" sliderLimit={32}
+      onStart={() => { initial.current = draft }} onChange={n => ratio(String(n))} onClear={() => ratio('')} />
   }
   const swap = () => {
     if (!pixels) {
@@ -94,10 +81,8 @@ export function CropOptions({
         </button>
         {field('height')}
         {pixels && (
-          <label className="cc-image-crop-number" title="文档分辨率，保留原始像素采样">
-            <GeometryInput label="分辨率" value={ppi} min={1} max={2400} onChange={(n) => onPpi(Math.round(n))} />
-            <span>ppi</span>
-          </label>
+          <ValueControl className="cc-image-crop-number" label="分辨率" caption="分辨率" unit="ppi"
+            value={ppi} min={1} max={2400} onChange={n => onPpi(Math.round(n))} />
         )}
         <button type="button" className="btn is-compact" title="清除尺寸约束，保留当前取景"
           onClick={() => onConstraint(freeCrop)}>清除</button>
@@ -133,14 +118,9 @@ export function CropProperties({ draft, extent, preview, remove, onPreview, onCh
 }) {
   const field = (key: keyof IntRect, label: string, name: string) => {
     const dimension = key === 'width' || key === 'height'
-    return (
-      <label className="cc-image-crop-number">
-        <span>{label}</span>
-        <GeometryInput label={name} value={draft[key]} min={dimension ? 1 : undefined} max={dimension ? 20000 : undefined}
-          onChange={(value) => onChange({ ...draft, [key]: Math.round(value) })} />
-        <span>px</span>
-      </label>
-    )
+    return <ValueControl className="cc-image-crop-number" label={name} caption={label} unit="px"
+      value={draft[key]} min={dimension ? 1 : undefined} max={dimension ? 20000 : undefined}
+      onChange={n => onChange({ ...draft, [key]: Math.round(n) })} />
   }
   return (
     <div className="cc-image-crop-properties">
@@ -162,13 +142,9 @@ export function CropProperties({ draft, extent, preview, remove, onPreview, onCh
             onChange={(e) => onPreview({ ...preview, showOutside: e.target.checked })} />
           显示裁外区域
         </label>
-        <label className="cc-image-crop-shade">
-          <span>遮罩不透明度</span>
-          <input type="range" min={0} max={100} value={preview.shade} aria-label="遮罩不透明度"
-            disabled={!preview.showOutside}
-            onChange={(e) => onPreview({ ...preview, shade: e.target.valueAsNumber })} />
-          <span>{preview.showOutside ? preview.shade + '%' : '—'}</span>
-        </label>
+        <ValueControl className="cc-image-crop-shade" label="遮罩不透明度" layout="range"
+          min={0} max={100} unit="%" value={preview.shade} disabled={!preview.showOutside}
+          onChange={n => onPreview({ ...preview, shade: n })} />
       </div>
       {remove && <p className="cc-image-crop-warning"><TriangleAlert size={14} />应用后将删除未锁定图层的裁外像素</p>}
     </div>

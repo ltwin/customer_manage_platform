@@ -19,6 +19,7 @@ const SELECTION_PROGRESS_DELAY_MS = 400
 
 type Keys = { shiftKey: boolean; altKey: boolean }
 type Drag = {
+  stopRecovery?: () => void
   id: number
   start: SelectPoint
   last: SelectPoint
@@ -69,6 +70,7 @@ export function useSelection(
   const cancel = useCallback(() => {
     job.current?.abort()
     job.current = null
+    active.current?.stopRecovery?.()
     active.current = null
     setPreview(null)
     setPhase('idle')
@@ -126,12 +128,7 @@ export function useSelection(
   const step = async (redo: boolean) => {
     const doc = session.current
     if (!doc || pending || active.current) return
-    const selection = doc.stepSelection(redo)
-    if (selection !== undefined) {
-      assign(selection)
-      return
-    }
-    const result = await (redo ? doc.redo() : doc.undo())
+    const result = await doc.stepHistory(redo)
     if (doc === session.current && result.applied && result.selection !== undefined) assign(result.selection)
   }
   const execute = async (command: SelectionCommand | null) => {

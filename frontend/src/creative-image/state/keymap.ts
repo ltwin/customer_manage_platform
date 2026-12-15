@@ -1,9 +1,14 @@
+import { isBrushTool, type BrushTool } from './brush.ts'
+
 export type ImageToolID = 'rect' | 'ellipse' | 'lasso' | 'bucket' | 'gradient' | 'move' | 'transform' | 'crop' | 'hand' | 'zoom'
+  | BrushTool | 'eyedropper'
 
 export type ImageShortcutAction =
   | 'tool:marquee' | 'tool:next-marquee' | 'tool:lasso'
   | 'selection:all' | 'selection:none' | 'selection:invert'
   | 'tool:paint' | 'tool:next-paint' | 'paint:swap' | 'paint:reset' | 'paint:fill'
+  | 'tool:brush' | 'tool:eraser' | 'tool:eyedropper' | 'tool:tone' | 'tool:next-tone'
+  | 'brush:smaller' | 'brush:larger' | 'brush:softer' | 'brush:harder' | 'brush:percent'
   | 'tool:move'
   | 'tool:transform'
   | 'tool:crop'
@@ -20,7 +25,7 @@ export type ImageShortcutAction =
   | 'view:actual'
   | 'view:zoom-in'
   | 'view:zoom-out'
-  | 'doc:close'
+  | 'doc:save' | 'doc:close'
   | 'mode:commit'
   | 'mode:cancel'
 
@@ -32,7 +37,7 @@ export type ShortcutSpec = {
   clickableEntry: string
 }
 
-const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+export const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function shortcutLabel(label: string, apple = mac) {
   return apple ? label.replaceAll('Ctrl', '⌘').replaceAll('Alt', 'Option').replaceAll('Backspace', 'Delete') : label
@@ -44,6 +49,13 @@ export const IMAGE_SHORTCUTS: readonly ShortcutSpec[] = [
   { action: 'tool:lasso', label: '自由套索', psKey: 'L', clickableEntry: '工具轨套索' },
   { action: 'selection:all', label: '全选 / 取消选区 / 反选', psKey: 'Ctrl+A / Ctrl+D / Ctrl+Shift+I', clickableEntry: '选区选项栏' },
   { action: 'tool:paint', label: '油漆桶 / 渐变', psKey: 'G / Shift+G', clickableEntry: '工具轨填色组' },
+  { action: 'tool:brush', label: '画笔 / 直线', psKey: 'B / Shift+点击', clickableEntry: '工具轨画笔' },
+  { action: 'tool:eraser', label: '橡皮擦', psKey: 'E', clickableEntry: '工具轨橡皮擦' },
+  { action: 'tool:eyedropper', label: '吸管 / 取背景色', psKey: 'I / Alt+点击', clickableEntry: '吸管选项栏' },
+  { action: 'tool:tone', label: '减淡 / 加深', psKey: 'O / Shift+O', clickableEntry: '工具轨明暗组' },
+  { action: 'brush:smaller', label: '缩小 / 放大笔尖', psKey: '[ / ]', clickableEntry: '笔尖设置 · 大小' },
+  { action: 'brush:softer', label: '变软 / 变硬', psKey: 'Shift+[ / Shift+]', clickableEntry: '笔尖设置 · 硬度' },
+  { action: 'brush:percent', label: '不透明度 / 曝光度', psKey: '0–9，连按两位数', clickableEntry: '工具选项栏' },
   { action: 'paint:fill', label: '填充', psKey: 'Shift+F5', clickableEntry: '填充按钮' },
   { action: 'tool:move', label: '移动图层', psKey: 'V', clickableEntry: '左侧工具轨「移动」' },
   { action: 'tool:transform', label: '自由变换', psKey: 'Ctrl+T', altKey: 'Shift+T', clickableEntry: '左侧工具轨「自由变换」' },
@@ -71,6 +83,7 @@ export const IMAGE_SHORTCUTS: readonly ShortcutSpec[] = [
   { action: 'view:actual', label: '100% 原始像素', psKey: 'Ctrl+1', altKey: 'Shift+0', clickableEntry: '底部缩放「100%」' },
   { action: 'view:zoom-in', label: '放大视图', psKey: '+', clickableEntry: '底部缩放选择' },
   { action: 'view:zoom-out', label: '缩小视图', psKey: '-', clickableEntry: '底部缩放选择' },
+  { action: 'doc:save', label: '立即同步', psKey: 'Ctrl+S', clickableEntry: '顶栏「已存本机」' },
   { action: 'doc:close', label: '返回画布', psKey: 'Shift+W', clickableEntry: '顶栏「返回画布」' },
   { action: 'mode:commit', label: '确认变换/裁切', psKey: 'Enter', clickableEntry: '选项栏「确认」' },
   { action: 'mode:cancel', label: '取消变换/裁切', psKey: 'Esc', clickableEntry: '选项栏「取消」' },
@@ -89,7 +102,7 @@ export type KeyEventLike = {
 
 export function resolveImageShortcut(
   e: KeyEventLike,
-  options: { hasActiveModalMode: boolean },
+  options: { hasActiveModalMode: boolean; tool?: ImageToolID },
 ): ImageShortcutAction | null {
   if (e.isComposing || (e.metaKey && e.ctrlKey) || e.getModifierState?.('AltGraph')) return null
   const mod = e.metaKey || e.ctrlKey
@@ -103,11 +116,15 @@ export function resolveImageShortcut(
   if (!options.hasActiveModalMode) {
     if (!mod && !e.altKey) {
       if (/^Arrow(Left|Right|Up|Down)$/.test(e.key)) return 'layer:nudge'
-      if (!e.shiftKey && /^[0-9]$/.test(e.key)) return 'layer:opacity'
+      if (!e.shiftKey && /^[0-9]$/.test(e.key)) return isBrushTool(options.tool) ? 'brush:percent' : 'layer:opacity'
     }
     // Option on macOS may produce ©, “ or ” instead of the physical key.
     const left = e.code === 'BracketLeft' || e.key === '[' || e.key === '{'
     const right = e.code === 'BracketRight' || e.key === ']' || e.key === '}'
+    if (!mod && !e.altKey && isBrushTool(options.tool)) {
+      if (left) return e.shiftKey ? 'brush:softer' : 'brush:smaller'
+      if (right) return e.shiftKey ? 'brush:harder' : 'brush:larger'
+    }
     if (mod && e.altKey) {
       if (!e.shiftKey && (e.code === 'KeyG' || lower === 'g')) return 'layer:clip'
       if (e.shiftKey && (e.code === 'KeyN' || lower === 'n')) return 'layer:new'
@@ -150,6 +167,10 @@ export function resolveImageShortcut(
       if (lower === 'm') return e.shiftKey ? 'tool:next-marquee' : 'tool:marquee'
       if (lower === 'l' && !e.shiftKey) return 'tool:lasso'
       if (lower === 'g') return e.shiftKey ? 'tool:next-paint' : 'tool:paint'
+      if (lower === 'b' && !e.shiftKey) return 'tool:brush'
+      if (lower === 'e' && !e.shiftKey) return 'tool:eraser'
+      if (lower === 'i' && !e.shiftKey) return 'tool:eyedropper'
+      if (lower === 'o') return e.shiftKey ? 'tool:next-tone' : 'tool:tone'
       if (lower === 'x' && !e.shiftKey) return 'paint:swap'
       if (lower === 'd' && !e.shiftKey) return 'paint:reset'
       if (lower === 'f5' && e.shiftKey) return 'paint:fill'
@@ -157,6 +178,7 @@ export function resolveImageShortcut(
   }
 
   if (mod && !e.altKey) {
+    if (lower === 's' && !e.shiftKey) return 'doc:save'
     if (lower === 'z') return e.shiftKey ? 'edit:redo' : 'edit:undo'
     if (lower === 't' && !e.shiftKey) return 'tool:transform'
     if (e.key === '0') return 'view:fit'

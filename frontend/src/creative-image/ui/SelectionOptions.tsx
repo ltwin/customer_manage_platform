@@ -1,3 +1,4 @@
+import { ValueControl } from './ValueControl'
 import { useEffect, useRef, useState } from 'react'
 import { Square, SquarePlus, SquareMinus, Blend, ChevronDown } from 'lucide-react'
 import type { ImageToolID } from '../state/keymap.ts'
@@ -28,19 +29,8 @@ export function SelectionOptions({ s }: { s: ReturnType<typeof useSelection> }) 
         ))}
       </div>
       <span className="cc-image-sep" />
-      <label className="cc-image-opt-field">
-        羽化
-        <input
-          aria-label="羽化半径"
-          type="number"
-          min={0}
-          max={250}
-          className="cc-image-input is-num"
-          value={s.feather}
-          onChange={(e) => s.setFeather(Math.max(0, Math.min(250, Number(e.target.value))))}
-        />{' '}
-        px
-      </label>
+      <ValueControl label="羽化半径" caption="羽化" value={s.feather} min={0} max={250} unit="px"
+        onChange={s.setFeather} />
       <button
         type="button"
         className="btn is-compact"

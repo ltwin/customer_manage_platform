@@ -159,14 +159,37 @@ export function useFill({
             : request.seed
               ? '油漆桶'
               : '填充'
+    // Wait before computing a replacement, not only before publishing it.
+    // A previously captured React layer can still reference the pre-pen root.
+    if (session.pendingStrokes) {
+      painting.current = true
+      setBusy('正在应用' + label + '…')
+      try {
+        await session.flushStrokes()
+      } catch (e) {
+        error(e instanceof Error ? e.message : '笔迹尚未就绪')
+        return
+      } finally {
+        painting.current = false
+        setBusy(null)
+      }
+    }
+    if (session !== sessionRef.current || gpu !== compositorRef.current) return
+    const source = session.snapshot().projected
+    const targetLayer = source?.layers.find(item => item.id === layer.id)
+    const reason = paintBlockReason(targetLayer ?? null, mask, selection, !!copied)
+    if (!source || !targetLayer || reason) {
+      error(reason ?? '编辑目标已变化，请重新操作')
+      return
+    }
     if (
       !mask &&
       !copied &&
-      layer.transform_source &&
+      targetLayer.transform_source &&
       !window.confirm(`${label}将固定此图层的当前变换。可通过撤销恢复原始变换。继续${label}？`)
     )
       return
-    const guard = session.guardRender([layer.id], mask ? 'mask' : 'pixels', !!copied)
+    const guard = session.guardRender([targetLayer.id], mask ? 'mask' : 'pixels', !!copied)
     // A confirmation can arrive during debounce, GPU work or after display.
     // Claim the exact inputs synchronously before setBusy cleans up the effect.
     const candidate = draft.current
@@ -176,9 +199,9 @@ export function useFill({
       candidate.line === request.line &&
       candidate.settings === settings &&
       candidate.selection === selection &&
-      candidate.state === state &&
+      candidate.state === source &&
       candidate.session === session &&
-      candidate.layer === layer &&
+      candidate.layer === targetLayer &&
       candidate.gpu === gpu &&
       candidate.mask === mask &&
       !candidate.controller.signal.aborted
@@ -202,34 +225,34 @@ export function useFill({
             session,
             gpu,
             pool,
-            layer,
+            layer: targetLayer,
             mask,
             settings,
             selection,
             request,
-            canvas: state.canvas,
+            canvas: source.canvas,
             signal: controller.signal,
           })
       controller.signal.throwIfAborted()
       const now = session.snapshot().projected
-      const latest = now?.layers.find((l) => l.id === layer.id)
+      const latest = now?.layers.find((l) => l.id === targetLayer.id)
       if (
         !now ||
         session !== sessionRef.current ||
-        now.canvas.width !== state.canvas.width ||
-        now.canvas.height !== state.canvas.height ||
+        now.canvas.width !== source.canvas.width ||
+        now.canvas.height !== source.canvas.height ||
         !latest ||
-        latest.offset_x !== layer.offset_x ||
-        latest.offset_y !== layer.offset_y ||
+        latest.offset_x !== targetLayer.offset_x ||
+        latest.offset_y !== targetLayer.offset_y ||
         latest.locked_all ||
         (mask
           ? !latest.mask ||
-            latest.mask.manifest_root_id !== layer.mask?.manifest_root_id ||
-            latest.mask.default_fill !== layer.mask?.default_fill
-          : latest.manifest_root_id !== layer.manifest_root_id ||
+            latest.mask.manifest_root_id !== targetLayer.mask?.manifest_root_id ||
+            latest.mask.default_fill !== targetLayer.mask?.default_fill
+          : latest.manifest_root_id !== targetLayer.manifest_root_id ||
             (!copied && latest.locked_pixels) ||
-            !!latest.locked_transparency !== !!layer.locked_transparency ||
-            JSON.stringify(latest.transform_source) !== JSON.stringify(layer.transform_source))
+            !!latest.locked_transparency !== !!targetLayer.locked_transparency ||
+            JSON.stringify(latest.transform_source) !== JSON.stringify(targetLayer.transform_source))
       ) {
         throw new Error('编辑期间目标已变化，请确认图层后重试')
       }

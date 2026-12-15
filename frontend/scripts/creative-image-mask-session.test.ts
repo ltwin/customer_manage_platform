@@ -612,6 +612,36 @@ test('two layers and a mask share cached pixels across undo; only the modified f
   assert.equal(writes.length, 4)
 })
 
+test('局部画笔复用同位置、同投影的缩略图采样，删除与移动不会残留旧像素', async () => {
+  const { LayerThumbnailCache, thumbnailPlan } = await import('../src/creative-image/state/thumbnailCache.ts')
+  const cache = new LayerThumbnailCache('test', 'partial')
+  const size = { ...canvas, width: 768 }
+  const old = { ...photo, offset_x: 0, offset_y: 0 }
+  const plan = thumbnailPlan(old, size, false)
+  const frozen = new Uint8ClampedArray(plan.w * plan.h * 4).fill(45)
+  cache.save(plan, frozen)
+  const base = {
+    tile_edge: 256 as const, pixel_format: 'rgba8' as const,
+    bounds: { x: 0, y: 0, width: 768, height: 256 },
+    tiles: [0,1,2].map(tx => ({ tx, ty: 0, tile_id: 'id-' + tx })),
+  }
+  const manifest = new Map([['pix', base]])
+  const before = { state: { ...image, canvas: size, layers: [old] }, manifests: manifest }
+  const pixels = new Uint8Array(256 * 256 * 4).fill(91)
+  const patch = await patchRaster(base, [], [{ tx: 1, ty: 0, width: 256, height: 256, pixels }], [{ tx: 2, ty: 0 }], [])
+  const next = { ...old, manifest_root_id: 'local-patch' }
+  const rasters = new Map([['local-patch', patch]])
+  const update = (layer: ImageLayer) => {
+    cache.prepare({ ...before.state, layers: [layer] }, rasters, new Set(['local-patch']), before)
+    return cache.lookup(thumbnailPlan(layer, size, false))
+  }
+  const result = await update(next)
+  assert.ok(result)
+  assert.deepEqual([0, 44, 85].map(x => result.pixels[x*4]), [45, 91, 0])
+  assert.ok(frozen.every(v => v===45))
+  assert.equal(await update({ ...next, offset_x: 6 }), undefined)
+})
+
 test('局部编辑沿用远程图块，连续编辑、删除和重新发布只处理本地差量', async () => {
   for (const format of ['rgba8', 'r8'] as const) {
     const base = {

@@ -1,0 +1,255 @@
+import { ValueControl } from './ValueControl'
+import { useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
+import { Brush, ChevronDown, Eraser, Moon, PenTool, Pipette, Sun, X } from 'lucide-react'
+import { DarkroomSelect } from '../../creative-canvas/components/DarkroomSelect.tsx'
+import { SAMPLE_SIZES, type SampleSize } from '../state/brushSample.ts'
+import { BRUSH_PRESETS, type BrushSettings } from '../state/brush.ts'
+import type { BrushController } from './useBrush.ts'
+
+const names = {
+  size: '大小', hardness: '硬度', spacing: '间距', smoothing: '平滑',
+  opacity: '不透明度', flow: '流量', exposure: '曝光度',
+}
+
+type Props = { brush: BrushController }
+type Field = keyof typeof names
+
+function NumberField({ brush, field, slider }: Props & { field: Field; slider?: boolean }) {
+  return <ValueControl label={names[field]} value={brush.tip[field]}
+    layout={slider ? 'stack' : 'popup'} className={slider ? 'cc-brush-slider' : 'cc-image-opt-field'}
+    min={field === 'size' || field === 'spacing' ? 1 : 0} max={field === 'size' ? 1024 : 100}
+    unit={field === 'size' ? 'px' : '%'} onChange={n => brush.change({ [field]: Math.round(n) })} />
+}
+
+const pressureNames = { pressureSize: '笔压控制大小', pressureOpacity: '笔压控制不透明度' }
+
+function Pressure({ brush, field, check }: Props & { field: keyof typeof pressureNames; check?: boolean }) {
+  const value = brush.tip[field]
+  const toggle = () => brush.change({ [field]: !value })
+  const name = pressureNames[field]
+  return check ? (
+    <label className="cc-image-check">
+      <input type="checkbox" checked={value} onChange={toggle} />{name}
+    </label>
+  ) : (
+    <button type="button" className="btn is-icon" aria-pressed={value} title={name} aria-label={name} onClick={toggle}>
+      <PenTool size={14} />
+    </button>
+  )
+}
+
+function Dot({ hardness }: { hardness: number }) {
+  return <span className="cc-brush-dot" style={{ background: `radial-gradient(circle closest-side, currentColor ${hardness}%, transparent)` }} />
+}
+
+/** Demonstrate the selected tip without sampling or editing the document. */
+function TipPreview({ tip }: { tip: BrushSettings }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useLayoutEffect(() => {
+    const ctx = canvas.current?.getContext('2d')
+    if (!ctx) return
+    const { width, height } = ctx.canvas
+    ctx.clearRect(0, 0, width, height)
+    const color = getComputedStyle(ctx.canvas).color
+    const radius = Math.min(34, 4 + Math.sqrt(tip.size) * 2)
+    for (let x = 44; x <= width - 44; x += Math.max(1, radius * 2 * tip.spacing / 100)) {
+      const t = (x - 44) / (width - 88)
+      const y = height / 2 + Math.sin(2 * Math.PI * t) * 14
+      const pressure = tip.pressureSize ? 0.25 + 0.75 * Math.sin(Math.PI * t) : 1
+      const r = radius * pressure
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, r)
+      gradient.addColorStop(0, color)
+      gradient.addColorStop(tip.hardness / 100, color)
+      gradient.addColorStop(1, 'transparent')
+      ctx.globalAlpha = tip.flow / 100 * (tip.pressureOpacity ? t : 1)
+      ctx.fillStyle = gradient
+      ctx.fillRect(x - r, y - r, r * 2, r * 2)
+    }
+  }, [tip])
+  return <canvas ref={canvas} className="cc-brush-preview" aria-label="笔触预览" width={560} height={106} style={{ opacity: tip.opacity / 100 }} />
+}
+
+function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController['panel']> }) {
+  const popup = useRef<HTMLDivElement>(null)
+  const { tip } = brush
+  const paint = brush.tool === 'brush' || brush.tool === 'eraser'
+  useLayoutEffect(() => {
+    const el = popup.current
+    if (!el) return
+    const place = () => {
+      const fit = (origin: number, size: number, available: number) => {
+        const end = available - size - 6
+        return Math.max(6, Math.min(end, origin + 4 <= end ? origin + 4 : origin - size - 4))
+      }
+      el.style.left = fit(panel.x, el.offsetWidth, panel.editor.clientWidth) + 'px'
+      el.style.top = fit(panel.y, el.offsetHeight, panel.editor.clientHeight) + 'px'
+    }
+    place()
+    el.focus({ preventScroll: true })
+    const observer = new ResizeObserver(place)
+    observer.observe(panel.editor)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [panel])
+
+  return createPortal(
+    <div
+      className="cc-brush-shade"
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        e.preventDefault()
+        e.stopPropagation()
+        brush.closePanel()
+      }}
+    >
+      <div
+        className="cc-brush-panel"
+        ref={popup}
+        role="dialog"
+        aria-modal="true"
+        aria-label="笔尖设置"
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            brush.closePanel()
+          }
+          if (e.key === 'Tab') {
+            const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button,input'))
+              .filter((node) => node.offsetWidth > 0)
+            const first = controls[0], last = controls.at(-1)
+            if (e.shiftKey ? e.target === first || e.target === e.currentTarget : e.target === last) {
+              e.preventDefault()
+              if (e.shiftKey) last?.focus()
+              else first?.focus()
+            }
+          }
+        }}
+      >
+        <header>
+          <strong>笔尖设置</strong>
+          <button type="button" className="btn is-icon" onClick={brush.closePanel} aria-label="关闭笔尖设置"><X size={14} /></button>
+        </header>
+        <TipPreview tip={tip} />
+        <NumberField brush={brush} field="size" slider />
+        <NumberField brush={brush} field="hardness" slider />
+        <section>
+          <strong>常规画笔</strong>
+          <div className="cc-brush-presets">
+            {BRUSH_PRESETS.map(({ id, version, label, hardness }) => (
+              <button
+                type="button"
+                key={id + version}
+                className="btn"
+                aria-pressed={tip.preset.id === id && tip.preset.version === version && tip.hardness === hardness}
+                onClick={() => brush.change({ preset: { id, version }, hardness })}
+              >
+                <Dot hardness={hardness} />{label}
+              </button>
+            ))}
+          </div>
+        </section>
+        <section>
+          <NumberField brush={brush} field="spacing" slider />
+          <div className={paint ? 'cc-brush-narrow' : undefined}>
+            <NumberField brush={brush} field="smoothing" slider />
+          </div>
+          <div className="cc-brush-pressure">
+            <Pressure brush={brush} field="pressureSize" check />
+            {paint && <Pressure brush={brush} field="pressureOpacity" check />}
+          </div>
+        </section>
+      </div>
+    </div>, panel.editor,
+  )
+}
+
+function EyedropperOptions({ brush }: Props) {
+  const target = brush.sample?.target ?? brush.target
+  const original = brush.sample?.original ?? brush.colors[target]
+  const candidate = brush.sample?.candidate ?? original
+  return (
+    <>
+      <span className="cc-image-tool-chip"><Pipette size={14} />吸管</span>
+      <span className="cc-image-opt-field">
+        取样大小
+        <DarkroomSelect ariaLabel="取样大小" size="sm" value={String(brush.size)}
+          onChange={v => brush.setSize(Number(v) as SampleSize)}
+          options={SAMPLE_SIZES.map(n => ({ value: String(n), label: n === 1 ? '单个像素' : `${n} × ${n} 平均` }))} />
+      </span>
+      <span className="cc-image-opt-field">
+        取样
+        <DarkroomSelect ariaLabel="取样来源" size="sm" value={brush.scope} onChange={brush.setScope}
+          options={[{ value: 'current', label: '当前编辑面' }, { value: 'all', label: '全部图层' }]} />
+      </span>
+      <span className="cc-image-opt-field">
+        目标
+        <DarkroomSelect ariaLabel="取样目标" size="sm" value={target} onChange={brush.setTarget}
+          options={[{ value: 'foreground', label: '前景色' }, { value: 'background', label: '背景色' }]} />
+      </span>
+      <label className="cc-image-check">
+        <input type="checkbox" checked={brush.showSamplingRing}
+          onChange={e => brush.setShowSamplingRing(e.target.checked)} />
+        显示取样环
+      </label>
+      <span className="cc-image-opt-field">原色<i className="cc-brush-color" style={{ background: original }} title={original} /></span>
+      <span className="cc-image-opt-field">候选色<i className="cc-brush-color" style={{ background: candidate }} title={candidate} /></span>
+    </>
+  )
+}
+
+export function BrushOptions({ brush }: Props) {
+  const { tool, tip, change, panel } = brush
+  const tone = tool === 'burn' || tool === 'dodge'
+  if (!brush.enabled) return null
+  if (tool === 'eyedropper') return <div className="cc-brush-options"><EyedropperOptions brush={brush} /></div>
+  return (
+    <div className="cc-brush-options">
+      {tone ? (
+        <span className="cc-image-opt-field">
+          {tool === 'burn' ? <Moon size={14} /> : <Sun size={14} />}
+          <DarkroomSelect ariaLabel="明暗工具" value={tool} size="sm" onChange={brush.selectTool}
+            options={[{ value: 'dodge', label: '减淡' }, { value: 'burn', label: '加深' }]} />
+        </span>
+      ) : (
+        <span className="cc-image-tool-chip">
+          {tool === 'brush' ? <><Brush size={14} />画笔</> : <><Eraser size={14} />橡皮擦</>}
+        </span>
+      )}
+      <button type="button" className="btn cc-brush-trigger" aria-label="笔尖设置" aria-haspopup="dialog"
+        aria-expanded={!!panel} title="笔尖设置（也可右键点击画布）"
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          brush.openPanel(e.currentTarget, rect.left - 4, rect.bottom)
+        }}>
+        <Dot hardness={tip.hardness} /><span>{tip.size} px</span><ChevronDown size={12} />
+      </button>
+      {tone ? (
+        <>
+          <span className="cc-image-opt-field">
+            范围
+            <DarkroomSelect ariaLabel="范围" value={tip.range} size="sm" onChange={(range) => change({ range })}
+              options={[{ value: 'shadows', label: '阴影' }, { value: 'midtones', label: '中间调' }, { value: 'highlights', label: '高光' }]} />
+          </span>
+          <NumberField brush={brush} field="exposure" />
+          <label className="cc-image-check">
+            <input type="checkbox" checked={tip.protectTones} onChange={(e) => change({ protectTones: e.target.checked })} />
+            保护色调
+          </label>
+        </>
+      ) : (
+        <>
+          <NumberField brush={brush} field="opacity" />
+          <Pressure brush={brush} field="pressureOpacity" />
+          <NumberField brush={brush} field="flow" />
+          <div className="cc-brush-wide"><NumberField brush={brush} field="smoothing" /></div>
+        </>
+      )}
+      <Pressure brush={brush} field="pressureSize" />
+      {panel && <TipPanel brush={brush} panel={panel} />}
+    </div>
+  )
+}

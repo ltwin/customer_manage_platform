@@ -97,6 +97,7 @@ export async function rasterThumbnail(
   read: ThumbnailReader,
   signal: AbortSignal,
   progress?: (pixels: Uint8ClampedArray<ArrayBuffer>) => void,
+  previous?: { manifest: Manifest; pixels: Uint8ClampedArray },
 ) {
   signal.throwIfAborted()
   const pixels = new Uint8ClampedArray(width * height * 4)
@@ -112,6 +113,25 @@ export async function rasterThumbnail(
   const { tile_edge: edge, bounds } = manifest
   const stride = Math.ceil(bounds.width / edge)
   const ids = new Map(manifest.tiles.map((slot) => [slot.ty * stride + slot.tx, slot.tile_id]))
+  // A sparse paint changes the manifest ID even when all but one sample
+  // remain valid. Reuse only immutable slots at the same document location.
+  const old = previous?.manifest
+  const unchanged = new Set<number>()
+  if (old && old.tile_edge === edge && old.pixel_format === manifest.pixel_format) {
+    const dx = (old.bounds.x - bounds.x) / edge
+    const dy = (old.bounds.y - bounds.y) / edge
+    if (Number.isInteger(dx) && Number.isInteger(dy)) {
+      for (const slot of old.tiles) {
+        const tx = slot.tx + dx, ty = slot.ty + dy
+        if (tx < 0 || ty < 0 || tx >= stride || ty * edge >= bounds.height) continue
+        const pos = ty * stride + tx
+        if (ids.get(pos) === slot.tile_id &&
+            Math.min(edge, old.bounds.width - slot.tx * edge) === Math.min(edge, bounds.width - tx * edge) &&
+            Math.min(edge, old.bounds.height - slot.ty * edge) === Math.min(edge, bounds.height - ty * edge))
+          unchanged.add(pos)
+      }
+    }
+  }
   const samples = new Map<string, number[]>()
   for (let y = 0; y < height; y++) {
     const cy = ((y + 0.5) * canvas.height) / height
@@ -122,8 +142,14 @@ export async function rasterThumbnail(
       if (sx < 0 || sy < 0 || sx >= bounds.width || sy >= bounds.height) continue
       const tx = Math.floor(sx / edge)
       const ty = Math.floor(sy / edge)
-      const id = ids.get(ty * stride + tx)
+      const pos = ty * stride + tx
+      const id = ids.get(pos)
       if (!id) continue
+      if (previous && unchanged.has(pos)) {
+        const dest = (y * width + x) * 4
+        for (let i = dest; i < dest + 4; i++) pixels[i] = previous.pixels[i]!
+        continue
+      }
       let list = samples.get(id)
       if (!list) {
         list = []

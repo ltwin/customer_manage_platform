@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 import { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'
 import type { CompositorTelemetry } from '../engine/compositor.ts'
 import type { PerformanceModePreference, TierBudget } from '../engine/profile.ts'
-import { IMAGE_SHORTCUTS, shortcutLabel } from '../state/keymap.ts'
+import { IMAGE_SHORTCUTS, mac, shortcutLabel } from '../state/keymap.ts'
 
 const PERF_OPTIONS: readonly SelectOption<PerformanceModePreference>[] = [
   { value: 'auto', label: '自动（推荐）', subtitle: '按本机 GPU 与内存自动分级并在持续掉帧时安全降档' },
@@ -108,6 +108,13 @@ export function PerformanceSettingsDialog({
           <div className="cc-image-form-stack">
             <span className="cc-image-label">图像编辑快捷键</span>
             <span className="cc-image-hint">浏览器可能保留部分组合键。可用 N 快速新建图层，Shift+N 打开参数，Shift+I 反相。</span>
+            <span className="cc-image-hint">
+              {mac ? 'Option+右键或 Control+Option 按住主键拖动' : 'Alt+右键拖动'}，左右调大小，上下调硬度。
+              也可右键单击画布或点选项栏笔尖。Esc 取消。
+            </span>
+            <span className="cc-image-hint">
+              按住 {shortcutLabel('Alt')} 点击，画笔和橡皮擦可临时取前景色，加深和减淡可临时互换。
+            </span>
             <div className="cc-image-shortcut-table">
               {IMAGE_SHORTCUTS.map((s) => (
                 <div key={s.action} className="cc-image-shortcut-row">

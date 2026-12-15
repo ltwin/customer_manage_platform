@@ -1,4 +1,4 @@
-import type { ImageCanvas, ImageLayer, ImageState } from '../api.ts'
+import type { ImageCanvas, ImageLayer, ImageManifest, ImageState } from '../api.ts'
 import { crc32, sha256Hex } from '../workers/lti1.ts'
 import { iterDirEntries, sanitizeSegment } from '../workers/opfs.ts'
 import { rasterThumbnail, thumbnailMatrix } from './layerThumbnail.ts'
@@ -176,7 +176,8 @@ export class LayerThumbnailCache {
 
   // At commit time the decoded import/edit blocks are already in RAM. Build
   // even a collapsed layer's preview before OPFS can evict its source pixels.
-  prepare(state: ImageState, rasters: ReadonlyMap<string, LocalRaster>, roots?: ReadonlySet<string>) {
+  prepare(state: ImageState, rasters: ReadonlyMap<string, LocalRaster>, roots?: ReadonlySet<string>,
+    previous?: { state: ImageState; manifests: ReadonlyMap<string, ImageManifest> }) {
     for (const layer of state.layers) {
       for (const mask of [false, true]) {
         const root = mask ? layer.mask?.manifest_root_id : layer.manifest_root_id
@@ -194,7 +195,13 @@ export class LayerThumbnailCache {
           const tile = bySlot.get(slot.ty * stride + slot.tx)
           if (tile) tiles.set(slot.tile_id, tile)
         }
-        const pixels = rasterThumbnail(
+        const old = previous?.state.layers.find(l => l.id === layer.id)
+        const prior = previous && old && thumbnailPlan(old, previous.state.canvas, mask)
+        const original = prior?.root && previous?.manifests.get(prior.root)
+        const reuse = original && prior?.signature === plan.signature && prior.root !== root
+          ? this.lookup(prior).then(hit => hit && ({ manifest: original, pixels: hit.pixels }))
+          : undefined
+        const render = (seed?: Awaited<typeof reuse>) => rasterThumbnail(
           plan,
           plan.w,
           plan.h,
@@ -212,8 +219,10 @@ export class LayerThumbnailCache {
             }
           },
           new AbortController().signal,
+          undefined,
+          seed,
         )
-        this.remember({ root, signature: plan.signature, pixels }, false)
+        this.remember({ root, signature: plan.signature, pixels: reuse ? reuse.then(render) : render() }, false)
       }
     }
   }

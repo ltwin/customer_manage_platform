@@ -1,3 +1,4 @@
+import { ValueControl } from './ValueControl'
 import { useState } from 'react'
 import { shortcutLabel } from '../state/keymap.ts'
 import { X } from 'lucide-react'
@@ -165,30 +166,9 @@ export function NewLayerDialog({
               使用前一图层创建剪贴蒙版
             </label>
           </div>
-          <div className="cc-image-form-row">
-            <label htmlFor="cc-img-new-layer-opacity">不透明度</label>
-            <div className="cc-image-slider-row">
-              <input
-                aria-label="拖动调整图层不透明度"
-                type="range"
-                min={0}
-                max={100}
-                value={opacityPct}
-                onChange={(e) => setOpacityPct(Number(e.target.value))}
-              />
-              <input
-                id="cc-img-new-layer-opacity"
-                type="number"
-                className="cc-image-input is-num"
-                min={0}
-                max={100}
-                value={opacityPct}
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => setOpacityPct(Math.min(100, Math.max(0, Number(e.target.value))))}
-              />
-              <span>%</span>
-            </div>
-          </div>
+          <ValueControl className="cc-image-form-row cc-image-slider-row" layout="inline"
+            label="不透明度" sliderLabel="拖动调整图层不透明度" unit="%" min={0} max={100}
+            value={opacityPct} onChange={setOpacityPct} />
 
           <footer className="cc-image-modal-foot">
             <button type="button" className="btn" onClick={onClose}>

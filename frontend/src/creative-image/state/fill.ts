@@ -82,7 +82,7 @@ function* blocks(bounds: IntRect) {
     }
 }
 
-function visibleCoverage(
+export function visibleCoverage(
   selection: Selection | null,
   region: IntRect,
   canvas: SelectSize,

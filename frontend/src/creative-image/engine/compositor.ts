@@ -257,6 +257,14 @@ function* pickTargets(nodes: LayerTreeNode[], point: IntRect): Generator<PickTar
   }
 }
 
+export type BrushPreviewTile = { x: number; y: number; texture: GPUTexture }
+type BrushPreview = {
+  layerID: string
+  mask: boolean
+  tiles: Map<string, BrushPreviewTile>
+  dirty: IntRect | null
+}
+
 type TileTextureRecord = {
   texture: GPUTexture
   width: number
@@ -266,6 +274,8 @@ type TileTextureRecord = {
 }
 
 type BelowCacheEntry = {
+  /** An exact, contiguous prefix of the flattened stack, independent of source residency. */
+  prefix?: number
   texture: GPUTexture
   depsHash: string
   region: IntRect
@@ -618,6 +628,7 @@ export class ImageCompositor {
   private camera: ViewportCamera = { zoom: 1, panX: 0, panY: 0 }
 
   private rafID: number | null = null
+  private brushFrame: number | null = null
   private settleTimer: ReturnType<typeof setTimeout> | null = null
   private needsRecomposite = false
   private sceneDirtyOtherMips = false
@@ -631,6 +642,7 @@ export class ImageCompositor {
     return { ...this.streamStats }
   }
   private disposed = false
+  private viewportDetached = false
   private inCommandEncoding = false
   private scratchSeq = 1
   private openedAtMs = performance.now()
@@ -648,6 +660,13 @@ export class ImageCompositor {
   private previewMode: CompositorTelemetry['previewMode'] = 'empty'
   private unsubDevice: (() => void) | null = null
 
+  // Temporary faces never change the layer or manifest used for strict reads.
+  private readonly brushPreviews = new Map<string, BrushPreview>()
+  // Identity, not position. New cells with the same coordinates may hold
+  // different pixels. Weak keys let history eviction reclaim the CPU blocks.
+  private readonly brushPixels = new WeakMap<Uint8Array, string>()
+  private readonly brushHandoffs = new Map<string, { epoch: number; release: (presented: boolean) => void }>()
+  private brushBackdropAttempt = -1
   private readonly pendingDestroyTrackedKeys: string[] = []
   private readonly pendingDestroyRawTextures: GPUTexture[] = []
   private readonly pendingDestroyRawBuffers: GPUBuffer[] = []
@@ -844,7 +863,10 @@ export class ImageCompositor {
   private releaseGpuObjects(): void {
     this.inCommandEncoding = false
     this.flushPendingDestroy()
+    for (const entry of this.brushHandoffs.values()) entry.release(false)
+    this.brushHandoffs.clear()
     this.tracker.clear()
+    this.brushPreviews.clear()
     this.tileTextures.clear()
     this.compositeTiles.clear()
     this.viewportPyramid.clear()
@@ -962,6 +984,32 @@ export class ImageCompositor {
 
   getLocalTilePixels(tileID: string): { pixels: Uint8Array; width: number; height: number; format: 'rgba8' | 'r8' } | undefined {
     return this.localTilePixels.get(tileID)
+  }
+
+  // Borrow only until the caller submits a copy in this turn. Acquiring
+  // scratch memory can evict the tile, so look it up after reservation.
+  brushSource(tileID: string) {
+    if (this.imported.get(tileID)?.block.pixels || this.localTilePixels.has(tileID)) return
+    const max = this.gpu.effectiveBudget?.maxPyramidMip ?? 3
+    for (let mip = 0; mip <= max; mip++) {
+      const key = tileID + ':m' + mip
+      const tile = this.tileTextures.get(key)
+      if (tile) {
+        this.tracker.touch(key)
+        return tile
+      }
+    }
+  }
+
+  // One speculative local read per pen. Never issue a ticket or download
+  // for an untouched cell. Exact reads and final writes have priority.
+  async warmBrushSource(tileID: string, signal: AbortSignal) {
+    if (this.disposed || signal.aborted || this.imported.has(tileID) ||
+        this.localTilePixels.has(tileID) || this.tileTextures.has(tileID + ':m0') ||
+        tileID.startsWith('local-')) return
+    return this.pool.fetchAndDecodeTile(null, {
+      cleanCache: { accountID: this.accountID, tileID }, priority: 1, signal,
+    }).catch(() => undefined)
   }
 
   /** Unblended, editable bytes. Never lend the caller a writable view of the undo cache. */
@@ -1108,12 +1156,130 @@ export class ImageCompositor {
     this.tracker.resetPeak()
   }
 
+  reserveBrushMemory(bytes: number): () => void {
+    const key = `brush:${this.scratchSeq++}`
+    // The stroke owns its textures. Charge their bytes until it releases them.
+    if (this.disposed || bytes < 0 ||
+        !this.tracker.allocate({ key, category: 'scratch', bytes, pinned: true, dispose: () => {} })) {
+      throw new Error('笔迹缓存已满，请稍候或减小画笔直径')
+    }
+    return () => this.tracker.release(key)
+  }
+
+  private dirtyBrushArea(layerID: string, mask: boolean, dirty: IntRect) {
+    const layer = this.scene?.layers.find(l => l.id === layerID)
+    const maxMip = this.gpu.effectiveBudget?.maxPyramidMip ?? 3
+    const padding = (mask ? Math.ceil(3 * (layer?.mask?.feather ?? 0)) : 0) + (1 << maxMip)
+    this.invalidateMipRects(computeCrossMipDirtyRects(null, dirty, maxMip, padding), layerID !== this.activeLayerID)
+    this.pendingDirtyDocRect = unionRect(this.pendingDirtyDocRect, expandRect(dirty, padding))
+    this.sceneDirtyOtherMips = true
+    this.needsRecomposite = true
+    this.scheduleRender()
+  }
+
+  private expireBrushMips(id: string) {
+    for (let m = 1; m <= (this.gpu.effectiveBudget?.maxPyramidMip ?? 3); m++) {
+      this.tracker.release(`${id}:m${m}`)
+    }
+  }
+
+  updateBrushPreview(
+    key: string, layerID: string, mask: boolean, tiles: readonly BrushPreviewTile[], dirty: IntRect,
+  ) {
+    if (this.disposed) return
+    const frame = this.brushPreviews.get(key) ?? { layerID, mask, tiles: new Map<string, BrushPreviewTile>(), dirty: null }
+    if (!this.brushPreviews.has(key)) {
+      this.brushPreviews.set(key, frame)
+      this.brushBackdropAttempt = -1
+    }
+    for (const tile of tiles) {
+      const { texture, x, y } = tile
+      const id = `stroke/${key}/${x}/${y}`
+      if (frame.tiles.has(id)) this.expireBrushMips(id)
+      frame.tiles.set(id, tile)
+      // Borrow the stroke's texture. Its owner accounts for the allocation.
+      this.tileTextures.set(id + ':m0', { texture, width: texture.width, height: texture.height, mip: 0, bytes: 0 })
+    }
+    frame.dirty = unionRect(frame.dirty, dirty)
+    this.dirtyBrushArea(layerID, mask, dirty)
+  }
+
+  rememberBrushPixels(key: string, x: number, y: number, pixels: Uint8Array) {
+    const id = `stroke/${key}/${x}/${y}`
+    if (this.brushPreviews.get(key)?.tiles.has(id)) this.brushPixels.set(pixels, id)
+  }
+
+  // The local queue can settle before React has bound the new manifest.
+  // Keep the immutable preview alive through the first matching submission.
+  handoffBrushPreview(key: string, epoch: number, release: (presented: boolean) => void) {
+    if (this.disposed || !this.brushPreviews.has(key)) return release(false)
+    this.brushHandoffs.set(key, { epoch, release })
+    this.scheduleRender()
+  }
+
+  private retireBrushPreviews(epoch: number, presented: boolean) {
+    for (const [key, job] of this.brushHandoffs) {
+      if (job.epoch > epoch || (job.epoch === epoch && !presented)) continue
+      this.brushHandoffs.delete(key)
+      job.release(presented && job.epoch === epoch)
+    }
+  }
+
+  clearBrushPreview(key: string) {
+    const frame = this.brushPreviews.get(key)
+    if (!frame) return
+    this.brushPreviews.delete(key)
+    for (const id of frame.tiles.keys()) {
+      this.expireBrushMips(id)
+      this.tileTextures.delete(id + ':m0')
+    }
+    if (frame.dirty) this.dirtyBrushArea(frame.layerID, frame.mask, frame.dirty)
+  }
+
+  private applyBrushPreview(
+    device: GPUDevice, encoder: GPUCommandEncoder, layerID: string, mask: boolean, area: IntRect,
+    scale: number, patch: TrackedScratchTexture | null, allocate: () => TrackedScratchTexture,
+  ) {
+    // Splice the straight, unblended face before feather, clip and blend passes.
+    // An empty layer and an all-default mask have no underlying texture yet.
+    // Arrival of the first tile is not necessarily in pen order.
+    const ordered = this.brushPreviews.size <= 1 ? this.brushPreviews.values()
+      : [...this.brushPreviews].sort(([a], [b]) => Number(a) - Number(b)).map(([, frame]) => frame)
+    for (const frame of ordered) {
+      if (frame.layerID !== layerID || frame.mask !== mask || !intersectRect(area, frame.dirty!)) continue
+      for (const [id, tile] of frame.tiles) {
+        const { texture, x, y } = tile
+        const clip = intersectRect(area, { x, y, width: texture.width, height: texture.height })
+        if (!clip) continue
+        const src = this.ensureTileMip(device, encoder, id, Math.log2(scale))
+        if (!src || src.mip !== Math.log2(scale)) continue
+        if (!patch) {
+          patch = allocate()
+          this.clearTextureOnGpu(encoder, patch.texture)
+        }
+        const sx = Math.floor((clip.x - x) / scale), sy = Math.floor((clip.y - y) / scale)
+        const dx = Math.floor((clip.x - area.x) / scale), dy = Math.floor((clip.y - area.y) / scale)
+        const w = Math.min(Math.ceil(clip.width / scale), patch.texture.width - dx, src.width - sx)
+        const h = Math.min(Math.ceil(clip.height / scale), patch.texture.height - dy, src.height - sy)
+        if (w > 0 && h > 0) encoder.copyTextureToTexture(
+          { texture: src.texture, origin: [sx, sy] },
+          { texture: patch.texture, origin: [dx, dy] }, [w, h])
+      }
+    }
+    return patch
+  }
+
   setActiveLayer(layerID: string | null): void {
     if (this.activeLayerID === layerID) return
     this.activeLayerID = layerID
+    // The compact backdrop may be the only resident copy of some layers.
+    // Replenish the changed working set before the next pointerdown.
+    if (this.belowCache.get('below:0')?.prefix) this.scheduleRender()
     this.tracker.evictCategory('belowCache')
     this.belowCache.clear()
   }
+
+  onCameraChange?: () => void
 
   setCamera(camera: ViewportCamera): void {
     if (
@@ -1129,6 +1295,7 @@ export class ImageCompositor {
       const t = this.layerPreview(layer)
       return t && this.previewMip(t) !== this.previewMip(t, camera.zoom)
     })
+    this.onCameraChange?.()
     this.camera = { ...camera }
     if (sourceMipChanged) {
       this.belowCache.clear()
@@ -1166,6 +1333,8 @@ export class ImageCompositor {
   setScene(next: CompositorScene): void {
     const prev = this.scene
     this.scene = next
+    // Undo or a newer edit can supersede an entire frame before it presents.
+    this.retireBrushPreviews(next.revisionEpoch, false)
     let thumbnailCells = 0
     for (const layer of next.layers) {
       if (layer.manifest_root_id) thumbnailCells += next.manifests.get(layer.manifest_root_id)?.tiles.length ?? 0
@@ -1242,14 +1411,26 @@ export class ImageCompositor {
             dirtyBelow = true
           }
           const pad = Math.max(old ? maskHalo(old, 1) : 0, maskHalo(l, 1))
-          const bounds = unionRect(oldRect, curRect)
-          const layerUnion = bounds && expandRect(bounds, pad)
+          // A single pen changes a face, not the entire layer. If React
+          // skipped a version or the layer geometry changed, stay conservative.
+          let patch: IntRect | null = null
+          if (old && !regroup && prev.revisionEpoch + 1 === next.revisionEpoch &&
+              oldRect && curRect && rectsEqual(oldRect, curRect) && !old.deferred && !l.deferred &&
+              old.mask?.feather === l.mask?.feather && old.mask?.density === l.mask?.density) {
+            for (const [key, job] of this.brushHandoffs) {
+              const face = this.brushPreviews.get(key)
+              if (job.epoch === next.revisionEpoch && face?.layerID === l.id)
+                patch = face.dirty
+            }
+          }
+          const bounds = patch ?? unionRect(oldRect, curRect)
+          const layerUnion = bounds && expandRect(bounds, pad + (patch ? 1 << maxMip : 0))
           if (layerUnion) {
             dirtyDocUnion = unionRect(dirtyDocUnion, layerUnion)
           } else {
             this.fullRecompositeRequired = true
           }
-          const mipRects = computeCrossMipDirtyRects(oldRect, curRect, maxMip, pad + 1)
+          const mipRects = computeCrossMipDirtyRects(patch ?? oldRect, patch ?? curRect, maxMip, pad + 1)
           this.invalidateMipRects(mipRects, dirtyBelow)
         }
       }
@@ -1340,12 +1521,35 @@ export class ImageCompositor {
     }
     if (this.rafID !== null) cancelAnimationFrame(this.rafID)
     this.rafID = null
+    this.beforePresent?.()
     this.renderFrame()
   }
 
+  // Run queued stylus samples immediately before encoding the next viewport
+  // pass. A second rAF would add an avoidable frame of input latency.
+  beforePresent: (() => void) | null = null
+
+  // A pointer sample often arrives at the start of a display opportunity.
+  // Submit that first batch now. Waiting for another rAF adds an entire
+  // display interval. Further samples share a single scheduled pass.
+  scheduleBrushRender(): void {
+    if (this.disposed || !this.beforePresent) return
+    if (this.brushFrame !== null) return this.scheduleRender()
+    this.brushFrame = requestAnimationFrame(() => { this.brushFrame = null })
+    queueMicrotask(() => {
+      if (this.disposed || !this.beforePresent) return
+      this.beforePresent()
+      if (!this.needsRecomposite) return
+      if (this.rafID !== null) cancelAnimationFrame(this.rafID)
+      this.rafID = null
+      this.renderFrame()
+    })
+  }
+
   scheduleRender(): void {
-    if (this.disposed || this.rafID !== null) return
+    if (this.disposed || this.viewportDetached || this.rafID !== null) return
     this.rafID = requestAnimationFrame(() => {
+      this.beforePresent?.()
       this.rafID = null
       this.renderFrame()
     })
@@ -1373,7 +1577,7 @@ export class ImageCompositor {
    * missing HD tiles in the background Worker pool ordered by center distance.
    */
   private renderFrame(): void {
-    if (this.disposed || this.closeAfterSampling || !this.gpu.device || !this.ctx || !this.presentPipeline) return
+    if (this.disposed || this.viewportDetached || this.closeAfterSampling || !this.gpu.device || !this.ctx || !this.presentPipeline) return
     const frameStart = performance.now()
     const device = this.gpu.device
     const dpr = Math.max(1, globalThis.devicePixelRatio || 1)
@@ -1396,7 +1600,6 @@ export class ImageCompositor {
     if (scene && scene.layers.length > 0) {
       const cameraMoving = this.cameraMovedSinceLastFrame
       this.cameraMovedSinceLastFrame = false
-      const cached = this.viewportPyramid.get(mip)
       const rectContains = (outer: IntRect, inner: IntRect) =>
         inner.x >= outer.x &&
         inner.y >= outer.y &&
@@ -1404,14 +1607,19 @@ export class ImageCompositor {
         inner.y + inner.height <= outer.y + outer.height
       const rectCovers = (region: IntRect) => rectContains(region, visRect)
       if (!cameraMoving && this.pendingTileDirtyRect !== null) {
-        if (this.belowCache.size > 0) {
-          this.tracker.evictCategory('belowCache')
-          this.belowCache.clear()
+        for (const [key, entry] of this.belowCache) {
+          // A streamed prefix is already complete. Later arrivals supply
+          // the remaining layers. Actual edits invalidate it in setScene.
+          if (!entry.prefix) this.tracker.release(key)
         }
         this.pendingDirtyDocRect = unionRect(this.pendingDirtyDocRect, this.pendingTileDirtyRect)
         this.pendingTileDirtyRect = null
         this.needsRecomposite = true
       }
+      const compact = this.compactViewport(scene, visRect, mip)
+      if (compact && !cameraMoving) this.advanceBackdrop(device, scene, visRect)
+      // Building the prefix may have recycled the previous viewport texture.
+      const cached = this.viewportPyramid.get(mip)
       const residentBeforeEnqueue = this.areVisibleTilesResidentInRect(scene, visRect, mip)
       // The padded region may only be partly loaded. A pan into the portion
       // backed by the same resident tiles is still exact. New arrivals must
@@ -1458,7 +1666,7 @@ export class ImageCompositor {
       if (deferredMotionStream && (!residentBeforeEnqueue || motionFallback)) this.scheduleRender()
       const missingCount = deferredMotionStream
         ? (residentBeforeEnqueue ? 0 : 1)
-        : this.enqueueMissingVisibleTiles(scene, visRect, budget?.prefetchRings ?? 1)
+        : this.enqueueMissingVisibleTiles(scene, visRect, compact ? 0 : budget?.prefetchRings ?? 1, compact)
       let presentedExactMipHD = false
       if (coversVis && cached) {
         this.tracker.touch(`vppyr:${mip}`)
@@ -1493,10 +1701,13 @@ export class ImageCompositor {
         !this.fullRecompositeRequired &&
         this.pendingDirtyDocRect !== null &&
         cached !== undefined &&
+        (!compact || rectsEqual(cached.region, visRect)) &&
         rectCovers(cached.region)
       ) {
         // Local scissor / dirty sub-rect update into existing viewport pyramid texture!
-        const updated = this.recompositeViewportDirtySubRect(device, scene, cached, mip, this.pendingDirtyDocRect)
+        const updated = this.recompositeViewportDirtySubRect(
+          device, scene, cached, mip, this.pendingDirtyDocRect, residentBeforeEnqueue,
+        )
         this.pendingDirtyDocRect = null
         this.needsRecomposite = false
         if (this.sceneDirtyOtherMips) {
@@ -1584,6 +1795,8 @@ export class ImageCompositor {
     }
 
     this.presentToCanvas(device, cssW, cssH, dpr)
+    if (scene && this.brushHandoffs.size && this.previewMode !== 'coarse-preview')
+      this.retireBrushPreviews(scene.revisionEpoch, true)
 
     const frameMs = performance.now() - frameStart
     this.lastFrameMs = frameMs
@@ -1666,6 +1879,7 @@ export class ImageCompositor {
     scene: CompositorScene,
     visRect: IntRect,
     prefetchRings: number,
+    compact: boolean,
   ): number {
     const maxMip = this.gpu.effectiveBudget?.maxPyramidMip ?? 3
     const targetMip = selectMipLevel(this.camera.zoom, maxMip)
@@ -1779,7 +1993,7 @@ export class ImageCompositor {
       }
     }
 
-    const visibleLayers = collectVisibleLayersFromNodes(buildLayerTree(scene.layers))
+    const visibleLayers = collectVisibleLayersFromNodes(this.viewportNodes(scene, visRect, targetMip))
     for (const l of visibleLayers) {
       if (l.kind === 'pixel') inspectManifest(l.manifest_root_id, l.offset_x, l.offset_y, l)
       if (l.mask?.enabled && l.mask.density > 0 && l.mask.manifest_root_id) {
@@ -1799,7 +2013,9 @@ export class ImageCompositor {
       performance.now() - this.lastCameraMoveMs >= 180
     const eligible = allowPrefetch ? needed : visibleNeeded
     if (eligible.length === 0) return totalVisibleMissing
-    eligible.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.distanceSq - b.distanceSq))
+    // On constrained devices, finish the lower layers first so their
+    // individual tiles can be released before the top of the stack arrives.
+    if (!compact) eligible.sort((a, b) => a.priority - b.priority || a.distanceSq - b.distanceSq)
 
     // Sliding-window streaming cap: keep the Worker pool saturated with the closest visible
     // tiles to the CURRENT camera without queueing thousands of tiles that go stale on pan/zoom.
@@ -1924,6 +2140,34 @@ export class ImageCompositor {
     return totalVisibleMissing
   }
 
+  // Reuse a confirmed stroke's exact viewport level, then use its local
+  // equivalent again on ACK. No synchronous CPU reduction of every new block.
+  private copyBrushTexture(tileID: string, pixels: Uint8Array, width: number, height: number, mip: number) {
+    const from = this.brushPixels.get(pixels)
+    const device = this.gpu.device
+    if (!from || from === tileID || !device || this.inCommandEncoding) return false
+    const scale = 1 << mip
+    if (!this.tileTextures.has(from + ':m0') && !this.tileTextures.has(from + ':m' + mip)) return false
+    this.inCommandEncoding = true
+    try {
+      const encoder = device.createCommandEncoder({ label: 'brush-promote' })
+      const src = this.ensureTileMip(device, encoder, from, mip)
+      if (!src || src.mip !== mip || src.width !== Math.ceil(width / scale) || src.height !== Math.ceil(height / scale)) {
+        device.queue.submit([encoder.finish()])
+        return false
+      }
+      const tex = this.allocateTileTexture(device, tileID, src.width, src.height, mip, false)
+      if (tex) encoder.copyTextureToTexture({ texture: src.texture }, { texture: tex }, [src.width, src.height])
+      device.queue.submit([encoder.finish()])
+      if (!tex) return false
+      this.brushPixels.set(pixels, tileID)
+      return true
+    } finally {
+      this.inCommandEncoding = false
+      this.flushPendingDestroy()
+    }
+  }
+
   private uploadTileTexture(
     tileID: string,
     pixels: Uint8Array,
@@ -1944,6 +2188,8 @@ export class ImageCompositor {
       this.thumbnailTiles.capture(tileID, { pixels, width, height, format })
       break
     }
+
+    if (!alreadyDownsampled && !pinned && this.copyBrushTexture(tileID, pixels, width, height, targetMip)) return true
 
     // Worker results already have the requested dimensions. Local import
     // blocks are full-size. Keep R8 compact until the last possible moment.
@@ -2176,7 +2422,7 @@ export class ImageCompositor {
     docRect: IntRect,
     mipLevel = 0,
   ): boolean {
-    return this.areNodesTilesResident(scene, buildLayerTree(scene.layers), docRect, mipLevel)
+    return this.areNodesTilesResident(scene, this.viewportNodes(scene, docRect, mipLevel), docRect, mipLevel)
   }
 
   private hasAnyVisibleTileResidentInRect(
@@ -2207,7 +2453,81 @@ export class ImageCompositor {
     return !anySlotted
   }
 
-  private splitNodesForBelowCache(scene: CompositorScene): {
+  // At 100%, even the visible 20-layer stack can fill a 192 MiB pool.
+  // Estimate the worst aligned grid (including a mask), leaving headroom
+  // for scratch textures. Large budgets retain the normal pan margin.
+  private compactViewport(scene: CompositorScene, rect: IntRect, mip: number): boolean {
+    if (mip || this.transformPreview || rect.width > 2560 || rect.height > 2560) return false
+    const cols = Math.ceil(rect.width / TILE_EDGE_DEFAULT) + 1
+    const rows = Math.ceil(rect.height / TILE_EDGE_DEFAULT) + 1
+    const faces = scene.layers.reduce((n, l) => n + (l.visible ? 1 + Number(!!l.mask?.enabled) : 0), 0)
+    return cols * rows * faces * TILE_EDGE_DEFAULT ** 2 * 4 > this.tracker.limitBytes * 0.8
+  }
+
+  private viewportNodes(scene: CompositorScene, rect: IntRect, mip: number): LayerTreeNode[] {
+    const entry = this.belowCache.get(`below:${mip}`)
+    if (entry?.prefix && rectsEqual(rect, entry.region) && this.compactViewport(scene, rect, mip)) {
+      const split = this.splitNodesForBelowCache(scene, rect, mip)
+      if (entry.depsHash === split.belowSig) {
+        this.tracker.touch(`below:${mip}`)
+        return split.aboveNodes
+      }
+    }
+    return buildLayerTree(scene.layers)
+  }
+
+  // Fold only complete, consecutive nodes. This preserves clipping and group
+  // boundaries, never substitutes a preview for missing pixels, and does not
+  // change the scene used for sampling, export, or editing a source tile.
+  private advanceBackdrop(device: GPUDevice, scene: CompositorScene, region: IntRect): void {
+    const { belowNodes } = this.splitNodesForBelowCache(scene)
+    if (!belowNodes.length) return
+    const key = 'below:0'
+    const cached = this.belowCache.get(key)
+    const signature = (count: number) =>
+      ImageCompositor.belowDepsSignature(collectVisibleLayersFromNodes(belowNodes.slice(0, count)))
+    const base = cached?.prefix && cached.prefix <= belowNodes.length &&
+      rectsEqual(cached.region, region) && cached.depsHash === signature(cached.prefix) ? cached : null
+    const start = base?.prefix ?? 0
+    // Bound each pass even when the whole stack was resident before a
+    // layer switch. Leave room for the old backdrop and ping/pong textures.
+    const { width, height } = region
+    const limit = Math.max(1, Math.floor(this.tracker.limitBytes / (width * height * 4 * 6)))
+    let end = start
+    while (end < Math.min(belowNodes.length, start + limit) &&
+           this.areNodesTilesResident(scene, [belowNodes[end]!], region)) end++
+    if (end === start) return
+    const batch = belowNodes.slice(start, end)
+
+    const encoder = device.createCommandEncoder({ label: 'viewport-stream-below' })
+    this.inCommandEncoding = true
+    if (base) this.tracker.setPinned(key, true)
+    try {
+      const result = this.compositeNodeList(device, encoder, scene, batch, region, width, height, 1,
+        false, base ? { texture: base.texture, srcOriginX: 0, srcOriginY: 0 } : undefined)
+      this.pendingDestroyTrackedKeys.push(result.key)
+      // Scratch allocations can evict an input before the encoder visits
+      // it. Never promote an incomplete result into the exact prefix.
+      if (!this.areNodesTilesResident(scene, batch, region)) return
+      device.queue.submit([encoder.finish()])
+      const texture = result.texture
+      if (this.tracker.reclassify(result.key, key, 'belowCache', false, () => {
+        this.destroyTextureSafe(texture)
+        if (this.belowCache.get(key)?.texture === texture) this.belowCache.delete(key)
+      })) {
+        this.belowCache.set(key, { prefix: end, depsHash: signature(end), region, width, height,
+          texture, bytes: width * height * 4 })
+        this.belowCacheMisses++
+        if (end < belowNodes.length && end === start + limit) this.scheduleRender()
+      }
+    } finally {
+      this.tracker.setPinned(key, false)
+      this.inCommandEncoding = false
+      this.flushPendingDestroy()
+    }
+  }
+
+  private splitNodesForBelowCache(scene: CompositorScene, region?: IntRect, mip = 0): {
     allNodes: LayerTreeNode[]
     belowNodes: LayerTreeNode[]
     aboveNodes: LayerTreeNode[]
@@ -2221,8 +2541,11 @@ export class ImageCompositor {
     if (activeIdx <= 0) {
       return { allNodes, belowNodes: [], aboveNodes: allNodes, belowSig: '' }
     }
-    const belowNodes = allNodes.slice(0, activeIdx)
-    const aboveNodes = allNodes.slice(activeIdx)
+    const cached = region && this.belowCache.get(`below:${mip}`)
+    const count = cached?.prefix && region && rectsEqual(region, cached.region)
+      ? Math.min(activeIdx, cached.prefix) : activeIdx
+    const belowNodes = allNodes.slice(0, count)
+    const aboveNodes = allNodes.slice(count)
     const belowSig = ImageCompositor.belowDepsSignature(collectVisibleLayersFromNodes(belowNodes))
     return { allNodes, belowNodes, aboveNodes, belowSig }
   }
@@ -2237,6 +2560,7 @@ export class ImageCompositor {
     cached: { texture: GPUTexture; width: number; height: number; region: IntRect },
     mip: number,
     dirtyDocRect: IntRect,
+    visibleResident: boolean,
   ): boolean {
     const scale = 1 << mip
     const expanded = expandRect(dirtyDocRect, 2 * scale)
@@ -2271,23 +2595,31 @@ export class ImageCompositor {
       height: subH * scale,
     }
 
+    const { allNodes, belowNodes, aboveNodes, belowSig } = this.splitNodesForBelowCache(scene, cached.region, mip)
+    const belowKey = `below:${mip}`
+    const cachedBelow = this.belowCache.get(belowKey)
+    const reuseBelow = belowNodes.length > 0 &&
+      cachedBelow &&
+      cachedBelow.depsHash === belowSig &&
+      cachedBelow.width === cached.width &&
+      cachedBelow.height === cached.height &&
+      rectsEqual(cachedBelow.region, cached.region)
+    // A layer switch or late tile can leave the viewport intact but drop its
+    // backdrop. A scissor pass cannot rebuild that texture. Request one full
+    // pass when ready, without retrying every sample under memory pressure.
+    if (!reuseBelow && belowNodes.length && visibleResident && this.brushPreviews.size &&
+        this.brushBackdropAttempt !== this.tilesUploadedCount) {
+      this.brushBackdropAttempt = this.tilesUploadedCount
+      return false
+    }
+
     const encoder = device.createCommandEncoder({ label: `viewport-dirty-subrect-m${mip}` })
     this.inCommandEncoding = true
     try {
-      const { allNodes, belowNodes, aboveNodes, belowSig } = this.splitNodesForBelowCache(scene)
-      const belowKey = `below:${mip}`
-      const cachedBelow = this.belowCache.get(belowKey)
       let pinnedBelowKey: string | null = null
       let subRes: TrackedScratchTexture
       try {
-        if (
-          belowNodes.length > 0 &&
-          cachedBelow &&
-          cachedBelow.depsHash === belowSig &&
-          cachedBelow.width === cached.width &&
-          cachedBelow.height === cached.height &&
-          rectsEqual(cachedBelow.region, cached.region)
-        ) {
+        if (reuseBelow) {
           this.belowCacheHits += 1
           this.tracker.touch(belowKey)
           this.tracker.setPinned(belowKey, true)
@@ -2351,7 +2683,10 @@ export class ImageCompositor {
     const scale = 1 << mip
     // A live transform invalidates its output every frame. Keep only the
     // sampling halo, not the speculative pan margin, for this short-lived target.
-    const padDoc = (this.transformPreview ? TRANSFORM_HALO : PAN_MARGIN) * scale
+    // A brush backdrop needs only visible tiles. A partly loaded pan margin
+    // must not prevent it from being cached for the rest of the stroke.
+    const compact = this.brushPreviews.size > 0 || this.compactViewport(scene, visRect, mip)
+    const padDoc = (this.transformPreview ? TRANSFORM_HALO : compact ? 0 : PAN_MARGIN) * scale
     const maxEdge = 2560
     const maxSpanDoc = maxEdge * scale
     const bounds = viewportBounds(scene)
@@ -2384,7 +2719,7 @@ export class ImageCompositor {
     this.inCommandEncoding = true
     let newlyPromotedBelowKey: string | null = null
     try {
-      const { allNodes, belowNodes, aboveNodes, belowSig } = this.splitNodesForBelowCache(scene)
+      const { allNodes, belowNodes, aboveNodes, belowSig } = this.splitNodesForBelowCache(scene, region, mip)
       const belowKey = `below:${mip}`
       const cachedBelow = this.belowCache.get(belowKey)
       let pinnedBelowKey: string | null = null
@@ -2623,6 +2958,10 @@ export class ImageCompositor {
             const transformed = !strictTiles && !!this.layerPreview(l)
             patch = this.assembleLayerPatch(device, encoder, scene, l, docRect,
               outW, outH, mipScale, strictTiles, transformed ? undefined : group.layer)
+            if (!strictTiles && this.brushPreviews.size) {
+              patch = this.applyBrushPreview(device, encoder, l.id, false, docRect, mipScale, patch,
+                () => group.layer ?? this.allocateTrackedScratchTexture(device, 'brush-face', outW, outH))
+            }
             if (!patch) {
               if (node.pickClip) {
                 // An empty clipped candidate must not inherit its base's hit.
@@ -3014,11 +3353,13 @@ export class ImageCompositor {
     const mask = layer.mask?.enabled ? layer.mask : undefined
     const background = mask?.default_fill === 'black' ? 0 : 1
     let patch = preloaded
-    if (mask?.manifest_root_id && mask.density > 0) {
-      const radius = maskHalo(layer, mipScale)
+    const liveMask = !strictTiles && !!mask && this.brushPreviews.size > 0 &&
+      [...this.brushPreviews.values()].some(frame => frame.mask && frame.layerID === layer.id)
+    if (mask && (mask.manifest_root_id || liveMask) && mask.density > 0) {
+      const radius = liveMask ? maskFeatherRadius(mask.feather, mipScale) : maskHalo(layer, mipScale)
       const width = output.width, height = output.height
-      const halo = () => scratch.capacity ??= scene.layers.reduce((max, l) =>
-        l.visible && l.mask?.manifest_root_id && l.mask.density > 0 ? Math.max(max, maskHalo(l, mipScale)) : max, radius)
+      const halo = () => Math.max(radius, scratch.capacity ??= scene.layers.reduce((max, l) =>
+        l.visible && l.mask?.manifest_root_id && l.mask.density > 0 ? Math.max(max, maskHalo(l, mipScale)) : max, radius))
       const reserve = (key: 'raw' | 'horizontal' | 'result', w: number, h: number) => {
         const value = scratch[key]
         if (value && value.texture.width >= w && value.texture.height >= h) return value
@@ -3029,10 +3370,10 @@ export class ImageCompositor {
       }
 
       if (patch === undefined) {
-        const manifest = scene.manifests.get(mask.manifest_root_id)
+        const manifest = mask.manifest_root_id ? scene.manifests.get(mask.manifest_root_id) : undefined
         if (!manifest && strictTiles) throw new Error(`缺少分块清单：${mask.manifest_root_id}`)
         if (manifest && manifest.tiles.length) {
-          const rect = maskRegion(layer, docRect, mipScale)
+          const rect = radius ? expandRect(docRect, radius * mipScale) : docRect
           const w = width + 2 * radius, h = height + 2 * radius
           const transform = !strictTiles && this.maskPreview(layer)
           if (transform) {
@@ -3044,6 +3385,11 @@ export class ImageCompositor {
               rect, w, h, mipScale, strictTiles, () => reserve('raw', width + 2 * halo(), height + 2 * halo()))
           }
         }
+      }
+      if (liveMask) {
+        const region = radius ? expandRect(docRect, radius * mipScale) : docRect
+        patch = this.applyBrushPreview(device, encoder, layer.id, true, region, mipScale, patch ?? null,
+          () => reserve('raw', width + 2 * halo(), height + 2 * halo()))
       }
       if (patch && radius > 0) {
         const temp = reserve('horizontal', width, height + 2 * halo())
@@ -4078,8 +4424,12 @@ export class ImageCompositor {
    *   complete cleanly under Low tier's 192 MiB budget without OOM.
    * - strictTiles=true: any missing/evicted tile throws immediately and aborts export.
    */
+  sampleArea(scene: CompositorScene, area: IntRect, signal: AbortSignal) {
+    return this.readbackCompositedBand(scene, area.y, area.height, scene.canvasWidth, scene.canvasHeight, signal, area)
+  }
+
   readbackCompositedBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number,
-    outHeight: number, signal?: AbortSignal) {
+    outHeight: number, signal?: AbortSignal, area?: IntRect) {
     return this.queueReadback(async () => {
       signal?.throwIfAborted()
       let exact = this.exactScenes.get(scene)
@@ -4092,7 +4442,7 @@ export class ImageCompositor {
       this.bandSignal = signal
       this.displayTiles = exact?.tiles
       try {
-        return await this.readBand(exact?.scene ?? scene, docY, bandHeight, outWidth, outHeight)
+        return await this.readBand(exact?.scene ?? scene, docY, bandHeight, outWidth, outHeight, area)
       } finally {
         this.displayTiles = undefined
         this.bandSignal = undefined
@@ -4106,6 +4456,7 @@ export class ImageCompositor {
     bandHeight: number,
     outWidth: number,
     outHeight: number,
+    area?: IntRect,
   ): Promise<Uint8Array> {
     const device = this.gpu.device
     if (!device) throw new Error('WebGPU 设备未就绪')
@@ -4139,18 +4490,19 @@ export class ImageCompositor {
       : Math.max(1, Math.min(bandHeight, Math.floor((maxSrcDocSpan - 2 * pow2) / Math.max(1, scaleY))))
 
     const tree = buildLayerTree(scene.layers)
-    const band = new Uint8Array(outWidth * bandHeight * 4)
+    const readWidth = area?.width ?? outWidth
+    const band = new Uint8Array(readWidth * bandHeight * 4)
 
     for (let relY = 0; relY < bandHeight; relY += maxSubBandH) {
       const subH = Math.min(maxSubBandH, bandHeight - relY)
       const curOutY = docY + relY
 
-      for (let x = 0; x < outWidth; x += maxStripW) {
+      for (let x = 0; x < readWidth; x += maxStripW) {
         this.bandSignal?.throwIfAborted()
-        const subW = Math.min(maxStripW, outWidth - x)
+        const subW = Math.min(maxStripW, readWidth - x)
         const srcDocRect: IntRect =
           isOneToOne || !this.resamplePipeline
-            ? { x, y: curOutY, width: subW, height: subH }
+            ? { x: (area?.x ?? 0) + x, y: curOutY, width: subW, height: subH }
             : (() => {
                 const rawX0 = Math.max(0, Math.floor(x * scaleX) - pow2)
                 const rawY0 = Math.max(0, Math.floor(curOutY * scaleY) - pow2)
@@ -4237,7 +4589,7 @@ export class ImageCompositor {
           const mapped = new Uint8Array(readbackBuf!.getMappedRange())
           for (let row = 0; row < subH; row++) {
             const srcRow = mapped.subarray(row * rowBytes, row * rowBytes + subW * 4)
-            band.set(srcRow, ((relY + row) * outWidth + x) * 4)
+            band.set(srcRow, ((relY + row) * readWidth + x) * 4)
           }
           readbackBuf!.unmap()
         } finally {
@@ -4357,22 +4709,26 @@ export class ImageCompositor {
     )
   }
 
+  // Stop presentation immediately. Readbacks may still own GPU resources.
+  detachViewport(): void {
+    if (this.viewportDetached) return
+    this.viewportDetached = true
+    window.removeEventListener('online', this.resumeSourceReads)
+    this.beforePresent = null
+    if (this.brushFrame !== null) cancelAnimationFrame(this.brushFrame)
+    if (this.rafID !== null) cancelAnimationFrame(this.rafID)
+    if (this.settleTimer !== null) clearTimeout(this.settleTimer)
+    this.brushFrame = this.rafID = this.settleTimer = null
+  }
+
   dispose(): void {
+    this.detachViewport()
     if (this.activeSamples) {
       this.closeAfterSampling = true
       return
     }
     if (this.disposed) return
     this.disposed = true
-    window.removeEventListener('online', this.resumeSourceReads)
-    if (this.rafID !== null) {
-      cancelAnimationFrame(this.rafID)
-      this.rafID = null
-    }
-    if (this.settleTimer !== null) {
-      clearTimeout(this.settleTimer)
-      this.settleTimer = null
-    }
     this.unsubDevice?.()
     this.unsubDevice = null
     this.releaseGpuObjects()

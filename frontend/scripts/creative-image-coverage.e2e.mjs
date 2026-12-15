@@ -121,6 +121,11 @@ try {
       const shifted = await render([layer('green', 0, { offset_x: -2, mask })])
       const shiftedPicks = [await pick(509), await pick(510)]
       const feather = await render([layer('green', 0, { mask: { ...mask, feather: 1 } })])
+      // The footprint crosses the 512 px boundary and needs feathered pixels from both sides.
+      const area = await engine.sampleArea(feather.scene,
+        { x: 510, y: 2, width: 5, height: 5 }, new AbortController().signal)
+      const areaMatches = area.length === 100 && area.every((v, i) =>
+        v === feather.rgba[((2 + Math.floor(i / 20)) * 1024 + 510) * 4 + i % 20])
       const bands = new Uint8Array(1024 * 8 * 4)
       for (let y = 0; y < 8; y++)
         bands.set(await engine.readbackCompositedBand(feather.scene, y, 1, 1024, 8), y * 1024 * 4)
@@ -198,9 +203,41 @@ try {
           { at: 1, opacity: 1 },
         ],
       })
+      // A provisional brush face must be composited under its clips and mask,
+      // but never appear in the strict sampler or an export.
+      const strokeScene = await render([layer('green', 0), layer('red', 1, {
+        manifest_root_id: undefined, pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
+      }), layer('blue', 2, { clipped: true })])
+      engine.setActiveLayer('red')
+      engine.setCamera({ zoom: 1, panX: 0, panY: 0 })
+      const tex = device.createTexture({ size: [8, 8], format: 'rgba8unorm',
+        usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING })
+      device.queue.writeTexture({ texture: tex }, new Uint8Array(8 * 8 * 4).fill(255), { bytesPerRow: 32 }, [8, 8])
+      const region = { x: 508, y: 0, width: 8, height: 8 }
+      const preview = async (x) => {
+        await new Promise(requestAnimationFrame)
+        const view = await engine.readbackViewportPyramidRgba()
+        const i = ((3 - view.region.y) * view.width + x - view.region.x) * 4
+        return [...view.rgba.slice(i, i + 4)]
+      }
+      engine.updateBrushPreview('test', 'red', false, [{ x: 508, y: 0, texture: tex }], region)
+      const held = [await preview(511), await preview(512)]
+      const sampled = await engine.sampleArea(strokeScene.scene,
+        { x: 512, y: 3, width: 1, height: 1 }, new AbortController().signal)
+      engine.clearBrushPreview('test')
+      const cleared = await preview(511)
+      const paintedMask = layer('green', 0, {mask:{...mask, manifest_root_id:undefined,default_fill:'black'}})
+      await render([paintedMask])
+      engine.updateBrushPreview('mask', 'green', true, [{ x: 508, y: 0, texture: tex }], region)
+      const revealed = await preview(512)
+      engine.clearBrushPreview('mask')
+      const concealed = await preview(512)
+      tex.destroy()
       const copy = await engine.readRawTile('black')
       copy.pixels[0] = 255
       return {
+        areaMatches,
+        stroke: {held, sampled: [...sampled], cleared, revealed, concealed},
         groupedClips: [groupedClips.pixel(511), groupedClips.pixel(512)],
         groupPicks,
         shifted: [shifted.pixel(509)[3], shifted.pixel(510)[3]],
@@ -250,6 +287,11 @@ try {
     [0, 0, 0, 255],
   ])
   assert.ok(report.blur[0] > 0 && report.blur[0] < 128 && report.blur[1] > 128 && report.blur[1] < 255)
+  assert.ok(report.areaMatches)
+  assert.deepEqual(report.stroke, {
+    held: [[0,0,255,255],[0,0,255,255]], sampled: [0,255,0,255],
+    cleared: [0,255,0,255], revealed: [0,255,0,255], concealed: [0,255,0,0],
+  })
   assert.deepEqual(report.groupedClips, [
     [0, 255, 0, 255],
     [0, 127, 128, 255],
