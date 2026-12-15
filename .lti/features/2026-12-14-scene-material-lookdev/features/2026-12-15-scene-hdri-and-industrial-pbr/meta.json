@@ -1,0 +1,61 @@
+{
+  "uid": "851989f6-291b-45cf-a59a-d4149120312a",
+  "revision": 3,
+  "id": "scene-hdri-and-industrial-pbr",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "scene-material-lookdev",
+  "designBinding": {
+    "version": 1,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "glossary:HDRI 环境贴图",
+      "data:HDRI 环境配置与内置库",
+      "data:工业硬表面内置材质扩展",
+      "api:读取内置 HDRI 与环境上传"
+    ],
+    "delivers": [
+      "glossary:HDRI 环境贴图",
+      "data:HDRI 环境配置与内置库",
+      "data:工业硬表面内置材质扩展",
+      "api:读取内置 HDRI 与环境上传"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-15T13:21:36.470Z",
+  "updatedAt": "2026-12-15T13:30:17.983Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "data-migration",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-15T13:30:17.516Z",
+      "contentHash": "0a61eede87e0b060"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-15T13:30:17.516Z",
+      "contentHash": "6af0731c1b7bb29a"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}

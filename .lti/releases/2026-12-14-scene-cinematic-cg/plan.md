@@ -1,6 +1,6 @@
 # 版本规划：影视级 3D CG 创作体系
 
-> 状态：版本规划 v1.1（2026-12-15，美术评审修订）。统筹存量与新增 3D 专项 Epic，按成果里程碑分波次推进；各具体交付的实施方案与验收以所属 Epic / Feature 的批准基线为准。
+> 状态：版本规划 v1.2（2026-12-15 架构评审修订，R1、R3、R9 由 Owner 随 `scene-material-lookdev` 激活确认；v1.1 为同日美术评审修订）。本次修订改写 R1、R3，新增 R9；版本范围与 Wave 2 立项闸门以未决问题 Q7、Q8 待 Owner 拍板。统筹存量与新增 3D 专项 Epic，按成果里程碑分波次推进；各具体交付的实施方案与验收以所属 Epic / Feature 的批准基线为准。
 >
 > 标记：`〔事实〕` 经当前代码与契约核实；`〔决定〕` Owner 拍板（带日期）；`〔建议〕` 本规划建议方案；`〔假设〕` 待穿刺或上线验证。
 >
@@ -36,7 +36,7 @@
 
 ### 为什么现在做
 
-- **统一底层资产，避免重复建设**：`scene-procedural-world` 与材质分层做旧均需声明式节点图 → TSL 编译底座，L0 对拍后共同定稿 Shader Graph IR，避免日后裂变成两套互斥节点体系。
+- **统一底层资产，避免重复建设**：`scene-procedural-world` 与材质分层做旧都需要声明式节点 → TSL 的编译底座。LookDev L3 先交付共享编译核，程序化世界晋升时复用并定稿 Shader Graph IR 的持久化 schema，避免日后裂变成两套互斥节点体系。
 - **排布契约归属与实施顺序**：以已交付的 Q5 为基线，先收口 `scene-render-quality` Q6 与 `scene-exposure-dynamic-range`，既立刻释放画质与大光比收益，又平稳交接共享契约写入权；同时完善首个新增 P0 专项 `scene-material-lookdev` 并吸收 `scene-hdri` 遗留草稿。
 
 ## 角色与核心场景
@@ -58,14 +58,15 @@
 
 ### 关键业务与架构规则
 
-- **R1 统一无头 Shader Graph IR 底座**〔决定 2026-12-14〕：材质分层做旧图（`scene-material-lookdev`）与程序化世界环境（`scene-procedural-world`）共用同一套声明式 JSON DAG IR、服务端白名单校验与前端确定性 TSL 编译器（纯函数、零墙钟时间、禁屏幕导数耦合），为远期可视化节点编辑器保留无损演进路径。
+- **R1 统一无头 Shader Graph IR 底座**〔决定 2026-12-14；落地方式 2026-12-15 修订，Owner 确认〕：材质分层做旧（`scene-material-lookdev`）与程序化世界环境（`scene-procedural-world`）共用同一套编译核——TSL 节点函数库、声明式 JSON DAG IR 的类型与白名单校验内核（Go + TS 共享测试向量）、前端确定性 TSL 编译器（纯函数、零墙钟时间、禁屏幕导数耦合），不各造一套。IR 的持久化 schema 由第一个能满足 R3 的消费方定稿：世界图烘进天空背景与 PBR 环境，不经命中点逐点求值，因此由程序化世界晋升时以 `world_sky` 域首先定稿；LookDev 本期只持久化面板化图层栈，材质槽上的自由图随可视化节点编辑器再引入。
 - **R2 严守 Metal 单着色阶段 ≤ 16 纹理绑定红线**〔事实〕：新增材质分层、烘焙遮罩、贴花、非均匀体积与后处理严禁按层堆叠独立 2D Texture 槽位，须通过通道打包、Texture2DArray / Atlas 与独立 Pass 拆分在真机 Metal 上实测守线。
-- **R3 一份材质与贴花定义贯通多渲染后端**〔事实〕：严格遵守 `patterns: 场景着色写法`（WebGPU + 纯 TSL，双后端策略与显式 WebGPU-only 降级声明），确保材质分层与贴花在光栅视口、`lit` 导出、屏幕外反射、探针 GI、Final Gather 与未来 Path Tracing 中同源求值。分别验表面通道、镜中可辨细节和间接光贡献。WebGL2 在兼容路径验材质和投影，画外追踪仅在支持的 WebGPU 路径验证。
+- **R3 一份材质与贴花定义贯通多渲染后端**〔事实〕：严格遵守 `patterns: 场景着色写法`（WebGPU + 纯 TSL，双后端策略与显式 WebGPU-only 降级声明），确保材质分层与贴花在光栅视口、`lit` 导出、屏幕外反射、探针 GI、Final Gather 与未来 Path Tracing 中同源求值。同源由结构保证：表面属性只经一个表面闭包模块（`evalSurface()`）组合，光栅与追踪共用；只能在光栅求值、追踪端只能代理近似的表面特性不进入持久化契约。分别验表面通道、镜中可辨细节和间接光贡献。WebGL2 在兼容路径验材质和投影，画外追踪仅在支持的 WebGPU 路径验证。
 - **R4 重派生资产外置不可变内容修订，守住 512 KiB 快照红线**〔事实〕：网格烘焙图、HDRI 原件、模拟缓存与多通道产物一律走既有 `creative_uploads` → `creative-worker` 静态校验 → `creativestaging` 交接 → `creative_document_content_refs` 全量持有与媒体 GC 体系；场景快照仅保存声明式配置、变换与不可变修订指针。
 - **R5 跨 Epic 契约写入隔离**〔事实〕：不覆盖其他活动 Epic 正在持有的 `MODIFY` 契约条目；新立项 Epic 以独立 `ADD` 条目增量演进，或在原持有人结案释放后再合流修订。
 - **R6 严格账号隔离与确定性导出**〔事实〕：全链路遵守 ADR-001 账号隔离，禁止在渲染与烘焙中读取墙钟时间，确保同修订、同帧、同机位导出逐像素可复现；禁止在产品文案与规格中使用“用户”，统一称“创作者”/“摄影师”/“账号”。
 - **R7 灯光与色彩交接**〔决定 2026-12-15〕。Wave 0 记录基础与成片设置。Wave 1 从 HDRI 入库开始说明源色彩空间、无标记文件的解释、到工作空间的转换和曝光标定，检查灯光可切回镜头灯光。Wave 2 标明线性工作色域和颜色标识、透明度预乘约定、可相加分层与数据通道。可重建母版保留高光，显示用 AgX、局部曝光、LUT 只进审片图。
 - **R8 副本和配方分开验收**〔决定 2026-12-15〕。材质配方传递生成规则，成品组合保留对象位置修正、积尘方向和内部贴花关系。外部遮挡按目的场景重新计算。跨 Epic 分工见 [LookDev 路线](../../features/2026-12-14-scene-material-lookdev/roadmap.md#与其他-epic-及活动变更的关系)。
+- **R9 追踪层热点单一归属**〔决定 2026-12-15〕。Wave 1 有多个 Epic 同时扩展命中点着色与追踪材质表。「只 ADD 不 MODIFY」（R5）能避免契约文档冲突，避免不了代码布局冲突。`scene-material-lookdev` L2 交付后，追踪材质表（`TraceTables.node`）的段目录与表面闭包字段由该 Epic 维护；`scene-procedural-world`、`scene-simulation-system` 等需要新段或新字段时按目录追加，不改写他人段。与 `scene-render-quality` 持有的场景模块契约的交接按 R5 进行。
 
 ## 范围、非目标与优先级
 
@@ -75,9 +76,9 @@
 |---|---|---|---|---|---|
 | CG-01 | Wave 0 | 实时 GI Q5 已交付，Q6 静止精化与温和 Bloom | 存量收口 | **P0** | 已有 Epic `scene-render-quality` |
 | CG-02 | Wave 0 | 物理天空人工灯测光、测光下限、AgX 观感与局部曝光 | 存量收口 | **P0** | 已有 Feature `scene-exposure-dynamic-range` |
-| CG-03 | Wave 1 | **新品辨材、HDRI、分尺度烘焙、局部返修、分阶段贴花与组合复用**（吸收遗留草稿 `scene-hdri`） | **新建核心 Epic** | **P0** | 已起草 `scene-material-lookdev`（L0–L5） |
+| CG-03 | Wave 1 | **新品辨材、HDRI、分尺度烘焙、局部返修、分阶段贴花与组合复用**（吸收遗留草稿 `scene-hdri`） | **新建核心 Epic** | **P0** | 已起草 `scene-material-lookdev`（L0a/L0b 调查 + L1–L5） |
 | CG-04 | Wave 1 | 助手建模、数值诊断、原机位局部回看、圆角基础体、轮廓倒角、受限扫掠、挂点与源码修改。M2 核定方向性材质的 UV 与法线支持范围，通用自动 UV、加权法线待论证。烘焙图和材质调试归 CG-03 | 存量推进 | **P0** | 已有 Epic `scene-agent-modeling`（M0–M4） |
-| CG-05 | Wave 1 | 程序化世界环境（复用统一 Shader Graph IR → TSL 编译器） | 探索晋升 | **P1** | 已有探索 `scene-procedural-world` |
+| CG-05 | Wave 1 | 程序化世界环境（复用共享着色器编译核，晋升时定稿 Shader Graph IR 持久化 schema） | 探索晋升 | **P1** | 已有探索 `scene-procedural-world` |
 | CG-06 | Wave 1 | 任意父子层级、模型原地合并与组合资产库，和 CG-03 联验贴花重映射、遮罩及烘焙复用（子项 1 已交付，子项 2 待实施） | 存量推进 | **P1** | 已有 Epic `scene-assembly-and-grouping` |
 | CG-07 | Wave 2 | 高采样 Path Tracing 参考与降噪成片、SSS/置换/多散射非均匀体积、IES/Gobo/光链接、镜头光学/LUT、OpenEXR + AOV/Cryptomatte | 远期新建 Epic | **P1** | 临近实施新建 `scene-cinematic-rendering` |
 | CG-08 | Wave 3 | 统一多物理模拟与多帧缓存（刚体、粒子、布料、柔体、液体、动态烟雾） | 存量推进 | **P2** | 已有 Epic `scene-simulation-system`（S1a–S6） |
@@ -88,7 +89,7 @@
 
 - **不做完整 DCC 手工多边形点线面拓扑建模器与手工笔刷纹理绘制（Substance Painter 式 3D 实时笔刷）**：保持「代码/参数化建模 + 几何烘焙遮罩 + 声明式分层做旧 + 投影贴花 + AI 助手协同」的轻量高效范式。
 - **不做服务端无头 GPU 渲染农场**：维持「渲染、烘焙与模拟只在浏览器执行，服务端负责校验、任务编排、权威指纹与不可变内容托管」的现行架构边界。
-- **不在 Wave 1 内做完整可视化节点连线画布 UI**：先冻结无头 Shader Graph IR + 面板化图层栈/参数滑块，可视化节点画布留作后续独立 UI 迭代。
+- **不在 Wave 1 内做完整可视化节点连线画布 UI**：材质侧先交付共享编译核与面板化图层栈/参数滑块，世界侧由程序化世界定稿 Shader Graph IR；材质槽上的自由节点图与可视化节点画布留作后续独立 UI 迭代。
 - **不替其他业务线重造策划/订单管理或通用图像编辑器**：本版本仅负责 3D 场景创作能力及其与画布/资产库的标准衔接。
 
 ## 成功标准
@@ -120,7 +121,7 @@
 本版本按 **Wave 0 → Wave 1 → Wave 2 → Wave 3 → Wave 4** 组织 5 个成果里程碑（里程碑目标、验收标准、依赖与交付项关联由 CLI 维护在 `meta.json`，实时进度通过 `lti release status scene-cinematic-cg` 查看，此处仅解释顺序取舍）：
 
 1. **为什么先收口 Wave 0（`m0-lighting-baseline`）**：Q5 已结案，Q6 与 `scene-exposure-dynamic-range` 已批准，投入产出比最高，且 Q6 结案后可释放共享场景契约写入权，为后续材质与渲染扩展提供干净底盘。
-2. **为什么将材质 LookDev（`scene-material-lookdev`）与硬表面建模并列排在 Wave 1（`m1-lookdev-and-modeling`）**：把造型、控光与材料放在同一件实物上检验，避免做旧掩盖基础造型问题；将 `scene-hdri` 吸收进 L1 可一次性闭环「金属反射环境 + 工业 PBR + 几何烘焙 + 分层做旧 + 投影贴花」，同时与 `scene-procedural-world` 在 L0 对拍中验证共享 Shader Graph IR；`scene-assembly-and-grouping` 子项 1 已交付任意父子层级，贴花与零件天然可随主体联动。
+2. **为什么将材质 LookDev（`scene-material-lookdev`）与硬表面建模并列排在 Wave 1（`m1-lookdev-and-modeling`）**：把造型、控光与材料放在同一件实物上检验，避免做旧掩盖基础造型问题；将 `scene-hdri` 吸收进 L1 可一次性闭环「金属反射环境 + 工业 PBR + 几何烘焙 + 分层做旧 + 投影贴花」，L3 交付的共享着色器编译核供 `scene-procedural-world` 晋升后直接复用；`scene-assembly-and-grouping` 子项 1 已交付任意父子层级，贴花与零件天然可随主体联动。
 3. **为什么 Wave 2（`m2-cinematic-rendering`）排在 Wave 1 之后**：Path Tracing 必须消费统一后的材质分层、贴花与高阶 PBR 定义，避免先写一套旧光追再为做旧和贴花重写一遍。
 4. **为什么 Wave 3（`m3-dynamic-performance`）可与 Wave 2 解耦并在 Wave 1 后并行准备**：`scene-simulation-system` 已激活并设计完备，不强依赖 Path Tracing；待材质与装配稳固后即可推进物理与表演动画。
 5. **远期策略**：Wave 2/3/4 的新建 Epic（`scene-cinematic-rendering`、`scene-cinematic-animation`、`scene-assets-and-grooming`）遵循临近实施再建 Epic 的原则，当前仅在版本规划与里程碑保留目标。
@@ -135,20 +136,22 @@
 
 ### 假设
 
-- **H1** 通过通道打包（RGBA 单张 Mesh Map）与 Texture2DArray/Pass 拆分，可在不突破 Metal 16 纹理红线的前提下支持分层做旧与投影贴花（将在 `scene-material-lookdev` L0 实测验证）。
-- **H2** 浏览器端基于现有 `three-mesh-bvh` 烘焙 50–200 万面模型的曲率/缝隙/AO 耗时与峰值内存处于交互可接受区间（将在 L0 实测标定）。
+- **H1** 通过通道打包（RGBA 单张 Mesh Map）、按分辨率分桶的 Texture2DArray 与 Pass 拆分，可在 WebGPU（Metal 后端）与 WebGL2（ANGLE-Metal 同为 16 个纹理单元）两条路径上都不突破单阶段 16 纹理红线，且共享纹理数组的显存字节守住预算，支持分层做旧与投影贴花（将在 `scene-material-lookdev` L0a 实测验证）。
+- **H2** 浏览器端基于现有 `three-mesh-bvh` 烘焙 50–200 万面模型的曲率/缝隙/AO 耗时与峰值内存处于交互可接受区间，无 UV 模型自动生成烘焙 UV2 的面数与内存上限可标定（将在 L0a 实测标定）。
 - **H3** 外部 MCP 助手须在 `creative-mcp-server` 实际具备对应工具和客户端任务能力后，联验写入、认领、等待和回看。内置助手可独立验证。
 
 ### 未决问题
 
 | 编号 | 问题 | 影响范围 | 解决方式 | 最晚解决时点 |
 |---|---|---|---|---|
-| Q1 | `scene-editor-3d` 下遗留草稿 `scene-hdri` 的正式退役记录 | `m1-lookdev-and-modeling` / `scene-material-lookdev` | 待 Owner 批准激活 `scene-material-lookdev` 时，同步由 Owner 决定对 `scene-hdri` 执行放弃/收口标注 | `scene-material-lookdev` 激活时 |
-| Q2 | `scene-procedural-world` 探索晋升后的独立 Epic 边界与 IR 版本同步节奏 | `m1-lookdev-and-modeling` | 在 L0 用样片与性能证据核定共享节点，按结论修订后再定稿并同步 `scene-procedural-world` | `scene-material-lookdev` L3 开工前 |
-| Q3 | 单场景引用图片上限（当前 64 张）在引入工业 PBR、贴花与多通道贴图后的新阈值 | `scene-material-lookdev` L1 / L4 / L5 | 在 L0 穿刺与 L1 实测中结合 `TraceMaps` 显存与账号配额重新标定 | `scene-material-lookdev` L1 验收前 |
+| Q1 | `scene-editor-3d` 下遗留草稿 `scene-hdri` 的正式退役记录 | `m1-lookdev-and-modeling` / `scene-material-lookdev` | 已解决：Owner 2026-12-15 激活 `scene-material-lookdev` 时同步放弃 `scene-hdri` 草稿 | `scene-material-lookdev` 激活时 |
+| Q2 | `scene-procedural-world` 探索晋升后的独立 Epic 边界，以及共享编译核的交付方与 IR 持久化 schema 定稿 | `m1-lookdev-and-modeling` | 按 R1：编译核（节点函数库、校验内核与共享测试向量、TSL 编译器）由先开工者交付——LookDev L3 先开工则由其交付，程序化世界先晋升则由其交付、L3 复用；IR 持久化 schema 由程序化世界以 `world_sky` 域定稿 | `scene-material-lookdev` L3 与 `scene-procedural-world` 晋升二者先开工者的详细设计前 |
+| Q3 | 单场景引用图片上限（当前 64 张）在引入工业 PBR、贴花与多通道贴图后的新阈值 | `scene-material-lookdev` L1 / L4 / L5 | 以 L0a 标定的显存字节预算（U1，含分桶 `TraceMaps`）与账号配额为输入，在 L1 详细设计中重新标定 | `scene-material-lookdev` L1 验收前 |
 | Q4 | Path Tracing 降噪采用 `oidn-webgpu` 还是浏览器自研 SVGF/双边滤波，以及 EXR 编码在浏览器的内存上限 | `m2-cinematic-rendering` | 留待 Wave 2 立项 `scene-cinematic-rendering` 时在 R0 穿刺中实测锁定 | Wave 2 R0 穿刺结案前 |
-| Q5 | 方向性材质依赖的 UV、法线与诊断由谁交付 | CG-03 / CG-04 | 建模 M2 给出支持清单与不支持时的导入/映射方案，L2/L3 提供遮罩和材质检查。自动烘焙 UV2 仅供几何遮罩 | M2 定稿与 L3 联验前 |
+| Q5 | 方向性材质依赖的 UV、法线与诊断由谁交付 | CG-03 / CG-04 | 建模 M2 给出支持清单与不支持时的导入/映射方案，L2/L3 提供遮罩和材质检查。烘焙 UV 依次取现成不重叠 UV0、导入的 `TEXCOORD_1`、自动生成 UV2，仅供几何遮罩，不替代方向性材质所需的 UV0 | M2 定稿与 L3 联验前 |
 | Q6 | 组合存放时的局部修正、贴花目标和烘焙绑定 | CG-03 / CG-06 | L4 定义增量并与组合库维护方按届时基线合入，双副本复测，不提前变更已批准范围 | L4 详细设计前定归属，A2 前联验 |
+| Q7 | 〔建议·待 Owner 拍板〕本版本范围是否收窄为 Wave 0–1 加 Wave 2 的 R0 穿刺 | 全部里程碑，`m2`–`m4` | 架构评审发现 `m2-cinematic-rendering` 与 `m4` 尚无交付项，Wave 2–4 的新建 Epic 按「临近实施再建」原则目前只有目标。建议本版本以 `m0`、`m1` 为交付范围，`m2` 只保留 Path Tracing R0 穿刺（同时回答 Q4），Wave 2 其余与 Wave 3–4 移入能力愿景或下一版本；`scene-simulation-system` 已激活，按其自身节奏推进，不受本版本范围约束。Owner 决定后经 `lti release milestone` 调整里程碑，不手改 `meta.json` | `scene-material-lookdev` 激活前 |
+| Q8 | 〔建议·待 Owner 拍板〕Wave 2 立项闸门 | `m2-cinematic-rendering` | 以 Wave 1 上线后观察指标为依据：HDRI、分层做旧与贴花的采用占比，指定局部返修成功率，助手建模一次可接受率。达到 Owner 认可的水平再新建 `scene-cinematic-rendering`；未达到则先补 Wave 1 体验 | `m1-lookdev-and-modeling` 验收时 |
 
 ## 决策与范围调整
 
@@ -157,3 +160,4 @@
 - **2026-12-14**〔Owner 决定〕将 `scene-procedural-world` 探索中的「无头声明式 Shader Graph IR → TSL 编译器」与 `scene-material-lookdev` 的材质分层/做旧图统一为同一套底层 IR。
 - **2026-12-14**〔Owner 决定〕确认 Wave 0 → Wave 4 的整体推进顺序与优先级安排（Wave 0 存量画质/测光收口 → Wave 1 材质 LookDev/烘焙做旧/贴花 + 硬表面建模/装配/程序化世界 → Wave 2 Path Tracing/SSS/控光/EXR-AOV → Wave 3 物理仿真与表演动画 → Wave 4 大场景生态与工业交换）。
 - **2026-12-15**〔Owner 同意修订〕保留五波次和既定依赖。新增同一道具的新品、使用、局部返修及跨镜头证据，按 A1–A5 区分中性参考、显示观感、线性母版和交付验证。首个 Epic 仍在提案阶段，硬件阈值与格式以 L0 证据定稿。
+- **2026-12-15**〔架构评审修订，Owner 随 `scene-material-lookdev` 激活确认 ①–⑤；⑥ 仍待拍板〕不改波次与依赖，修订落地方式：① R1 统一意图不变，改为共享着色器编译核，IR 持久化 schema 交给第一个满足 R3 的消费方（程序化世界 `world_sky` 域）定稿，LookDev 本期只持久化图层栈——材质槽上的自由图在命中点无法同源求值，本期也没有消费方；② R3 由单一表面闭包 `evalSurface()` 在结构上保证同源；③ 新增 R9，追踪材质表段目录与表面闭包归 `scene-material-lookdev` 维护，其他 Epic 追加；④ `scene-material-lookdev` 的 L0 拆为 L0a（纹理/字节预算与烘焙）和 L0b（表面闭包与贴花），L1 与之并行；⑤ H1 补 WebGL2 纹理单元与显存字节两条红线，Q2/Q3/Q5 按上述口径改写；⑥ 以 Q7、Q8 提出范围收窄与 Wave 2 立项闸门，由 Owner 拍板。细节见该 Epic 决策记录。
