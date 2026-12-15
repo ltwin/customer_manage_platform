@@ -4,9 +4,11 @@
 
 串行推进（`policy: serial`）：前一项结案并合回 `develop` 之后，下一项才进入实施；后续子项可在前一项实施期间提前准备设计。
 
-**当前进度（2026-12-14）**　Q1–Q4 已验收并合入 `develop`。保留 Q4 生产基线和[当时的计时记录](features/2026-12-08-scene-traced-shadows/discovery/research/q4-verification.md#L130)。[Q5](features/2026-12-09-scene-pixel-final-gather/proposal.md) 已完成四组原图与重绘评审，owner 接受镜面旧重绘的适用边界。[分支验收记录](features/2026-12-09-scene-pixel-final-gather/discovery/research/physical-sky/production/README.md)保留止漏、重复出图、耗时与既往失败数据。尚未合回 develop。
+**当前进度**　Q1–Q5 已结案并合入 `develop`。保留 [Q4 生产基线与计时](features/2026-12-08-scene-traced-shadows/discovery/research/q4-verification.md#L130)和 [Q5 分支验收记录](features/2026-12-09-scene-pixel-final-gather/discovery/research/physical-sky/production/README.md)。Q5 包含 Neon 审查修复 `fef720ed`，主检出 `make check-merge` 通过，合并提交为 `bbf6233b`。[集成检查](features/2026-12-09-scene-pixel-final-gather/meta.json)单独记录合入版本。四组原图与下游重绘的人工意见沿用原送审版本，保留镜面旧样限制，修复后未追加重绘。
 
-**Q6 已暂停。** 暂停方案推进与实施。Q5 完成分支验收、结案并通过主检出门禁合回 `develop` 后才可恢复 Q6。Q6 的静止精化、Bloom、反射细化、指纹与契约交付保留原归属。
+**Q5 审查后复验**　[10 组场景及性能对照](discovery/research/q5-neon-recheck.json)中，固定参考夜景误差从 33.29% 降至 3.31%，白天薄墙从 6.31% 升至 6.50%，仍低于 8% 上限。留出走廊按局部测区验收，顶缝偏差为 +9.23%，整图误差为 14.36%。两轮压力出图最慢 23.637 秒，含追踪准备的首图最慢 39.126 秒，35 秒门槛只适用于出图阶段。
+
+**Q6 继续暂停。** 静止精化、Bloom、反射细化、指纹与契约交付保留原归属，等待 owner 明确恢复。
 
 **排序原则**：
 - **先留存基线、止痛并打好清晰度与探针底座（Q1–Q2，P0）**：Q1 开工前即固化 3 个新参考场景并留存同条件改前基线；优先解决“实时 GI 画面发糊”“面光源斜条纹”“薄墙漏光”“室内粗糙面泛蓝”四大显性短板，同时为后续逐像素追踪打好清晰度、统一深度语义与干净二次反弹探针源。
