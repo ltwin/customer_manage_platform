@@ -1,6 +1,6 @@
 # L1 开发与验证记录
 
-2026-12-16，工作树 `.worktrees/l1-hdri-industrial-pbr`，基线 `5f3b046b`。工作树内的开发与本机验收记录。按 Owner 指示保留改动供检查，尚未提交或合并。提案、设计及其已批准内容保持原样。
+2026-12-16，工作树 `.worktrees/l1-hdri-industrial-pbr`，基线 `5f3b046b`。工作树内的开发与本机验收记录。Owner 于 12 月 16 日随后授权收尾并合入 develop。提案、设计及其已批准内容保持原样。
 
 ## 已验证
 
@@ -31,7 +31,7 @@
 | 4096×2048 | 2952 MiB | 4208 MiB | 10.648 s |
 | 8192×4096 | 2952 MiB | 7280 MiB | 11.163 s |
 
-视口将大于 4096 像素宽的全景缩到 4096 宽，导出仍按原图处理。每个设备保留最近两项缓存，仍在使用的纹理保留到释放。初次挂载时全景加载失败也会释放离屏设备。内存紧张时先关闭额外视图或降低导出分辨率。
+视口将大于 4096 像素宽的全景缩到 4096 宽，导出仍按原图处理。每个设备保留最近两项缓存，仍在使用的纹理保留到释放。初次挂载时全景加载失败也会释放离屏设备。内存紧张可先建议关闭额外视图。降低正式输出分辨率须由创作者明确选择。
 
 峰值按 WebGPU 纹理的格式、尺寸、采样数、层与 mip 层级估算。CPU 缓冲、其他进程和驱动开销不计入。三组带灯导出均实测角落透明、中心金属像素不透明并有反射。复测命令见 [全景开发指南](../../../../../docs/dev/scene-hdri-library.md)。
 
@@ -57,4 +57,30 @@
 - 定向 `make check-go` 的构建、lint、复杂度及其他所选包通过，HTTP 包最初因旧的 MCP 目录断言失败。更新目录断言、补上 HDRI 的缩略图处理后，单独重跑整个 HTTP 包通过。后续对变化的目录与上传路径再次做定向验证。
 - 面板回归覆盖已选修订不在资产首屏时从文档摘要展示输入空间，以及不可用时提示并禁用补灯。导出复测覆盖场景初始加载和切换时的 503、隐藏背景后纯色不随旋转而变、强度调低、透明与模糊组合。扩库后 `make generate-check` 和 `make check-ops` 再次通过，包含 64 个生产预检用例与 148 个运维契约用例。
 - 扩库后重跑 creativescene 与 creativectl，构建、lint、复杂度、完整包测试通过。creativeagent 与 httpapi 针对内置资产、HDRI 和 MCP OAuth 的测试通过。
-- 6.1 暂不勾选。按 Owner 2026-12-16 的明确要求，不提交，在合入时再于主检出执行试合并和 `make check-merge`。
+- 6.1 在主检出 `develop` 的 `1ed172ed` 上先后试合入 `99fb46d0` 和 `ed2cc87e`。第一次 `make check-merge` 通过。第二次全量 Go 与前端均已通过，在 test-ops 的 TestAuthLegacyCutoverHarness 启动 PostgreSQL 期间 Docker 查询映射端口超时。保持同一合并树，单独串行重跑该用例三次（-count=1 -parallel=1），第一、三轮通过，第二轮在 reaper 端口 8080 发布时超时。失败均在测试断言前且位置变化。随后在同一代码上再次完整运行 `make check-merge` 通过。以 `ed2cc87e` 为交付代码，包括生成物、全仓构建与 lint、前端 1,800 项、Go 包、64 项生产预检和 148 项运维契约。另在该合并结果串行运行 `scene-hdri-panel.e2e.mjs`、`scene-hdri-export.e2e.mjs` 及 `scene-hdri-quality.e2e.mjs 4096 --lights` 的 Metal 和 WebGL2 两条路径。合并提交前比较所有非 .lti 文件，必须与该次通过门禁的内容相同。
+
+## 逐项验收
+
+| 提案顺序 | 本机证据 |
+|---|---|
+| 1 | 标定板 01/02 由 Owner 盲评通过。四种样件与三档光照见 progress.md 工业材质与盲评。L0a 的程序件联验只补几何与换光参照。 |
+| 2 | TestAccountHDRISky、TestHDRIUpload、TestAssistantHDRI，scene-hdri-rotation、panel、account、export E2E。新增撤销可用性后卸载、恢复时重新取票。素材的 input_space 与 space_source 从修订读取。 |
+| 3 | scene-hdri-quality.e2e.mjs 的 8K 细线输入、独立重投影和实际绘制尺寸。4K/8K SSIM 0.999876 / 0.999878，高于 0.98。 |
+| 4 | scene-hdri-export.e2e.mjs --composite 用四种底色复核 06。空天空不变，实心平均差 0，边缘最大 0.83 级。 |
+| 5 | scene-hdri-quality.e2e.mjs 4096 --lights，WebGPU 和 WebGL2 对照。8 张阴影全部用于人工光，透明天空和金属反射通过。不含既有 17 槽透射组合。 |
+| 6 | scene-hdri-account.e2e.mjs 登录态退出、Esc、切换文档，比较场景修订与三个指纹。 |
+| 7 | scene-hdri-account.e2e.mjs 放灯和撤销，creative-scene-hdri.test.ts 满配额分支。撤销后恢复出图指纹。 |
+| 8 | TestHDRIUploadRefusal、TestReject、TestRejectMixedEXRChannels、TestUnavailableHDRIsAreRefused、TestAgentAccountHDRIScope，含跨账号、撤权、混合精度与配额。 |
+| 9 | TestLegacyExportAfterHDRIUpgrade、TestHDRISkyDefaultsKeepAnchoredFingerprints、TestHDRIBackgroundColorCase。未启用新能力保持原三种指纹。 |
+| 10 | TestAssistantHDRI、TestAgentHDRISelection、TestAgentAccountHDRIScope、TestIndustrialTags、creative-assets-builtin.test.ts，覆盖内置、账号读取边界和中英混搜。 |
+| 11 | 四套通过后扩至 20 套，按 Owner 授权再补两套。旧 44 条逐项相同，22 套工业材质 66 张贴图按 SHA-256 与长度核验。生成物校验通过。 |
+
+## 合入复核
+
+- **变更范围**。基线 `5f3b046b` 到 `ed2cc87e`。运行 `git diff --name-status 5f3b046b ed2cc87e` 查看完整清单。只合并 L1，不包含研究原型、L2 方案和其他专项的未提交文件。主检出与图像编辑器 OpenAPI 的合并冲突限于生成的 Go 文件，从自动合并后的定义重建两端生成物。
+- **独立审查与处理**。新引入的账号全景由 `AgentEditInTx → readableImages → requireAgentHDRI` 复核，`scene_tools.go` 直接按本轮 `readableInTx` 检查，未提供授权拒绝新增。已引用全景可调参，场景写入仍查账号与展示权。`read_asset` 返回可写 sky 片段。`SceneEditor → Viewport → Lighting` 收到不可用摘要后卸载旧图与反射，不用缓存跳过再次取票。面板浏览器夹具在同一场景连续撤销和恢复，确认第二次取票。混合 HALF/FLOAT 在浏览器读错颜色，新增测试先复现接受混合通道，改为归档前明确要求统一精度。非默认背景色统一小写。
+- **授权与迁移**。`creative_scene_textures.go:GetCreativeSceneHDRI` 复用认证与清单限制。`TestSceneHDRIRead` 与 `TestLocalHDRIRoutes` 核对 HTTP 行为及 6 个本机对象。`verifyHDRI`、`TestHDRIUpload`、`TestHDRIUploadRefusal` 覆盖媒体边界。`TestCreativeHDRIMigration` 验证 0091 升降与新数据阻止回滚。先部署可读取新种类的后端、worker，再开放客户端写入。已有全景记录时不能直接回退到不认识新类型的写端。
+- **挂载点偏差**。`builtins.go` 中无须插入目录，独立 `builtin_hdris.go` 持有。`restore.go` 通用恢复逻辑不改，由 `type.go` 的 `RestoreUnits / AfterRestore` 复核。HTTP 复用 `creative_scene_textures.go`，依赖注入和路由在 auth/router/server。`sceneRenderer.ts` 与 `render/trace/{tables,checks}.ts` 沿用天空层和环境矩阵，改动在 `objects/HdriLighting.tsx`、`render/panorama.ts` 和 `host/render.ts`。CLI 用按 ID 导入，脚本负责清单再生、素材处理和浏览器对照。设计中仅列文件名、目录或花括号的项由实际路径和测试覆盖。
+- **增量影响面**。可用 `git grep -nE 'BuiltinMaterials[(]|BuiltinHDRIs[(]|AgentEditInTx[(]|verifySceneHDRI[(]|holdPanorama[(]|waitForPanorama[(]' ed2cc87e -- backend frontend` 复核调用。内置目录同时供助手、资产库、缩略图和渲染用。素材信息卡、筛选、上传、预览与 MIME 的调用方联动修改。worker、GC、配额、内容种类、画布拒绝、命令行和所有升级到最新迁移的 store 测试属于同一数据变化。Dockerfile、compose、预检及 fixture 负责部署配置和启动检查。OpenAPI 生成物、两端清单和 WebP 属编译复制物。
+- **素材增补**。原先 20 套全部保留。2026-12-16 Owner 同意补齐契约中点名的直纹拉丝不锈钢和黑色阳极氧化铝。复用 Metal050B，在本机生成 6 张 2K PNG，无新增下载。共 22 套 66 张，210,774,980 B。最终目录 66 条，46 套上架展示、5 套素体专用、15 条参数预设。主检出本机对象目录已导入 6 张 HDRI 及 66 张贴图，HDRI 检查就绪，工业贴图重复导入跳过 66，失败 0。首轮真实账号测试覆盖其中 60 张，补充 6 张经原件校验、导入和缩略图渲染验证。
+- **边界**。不包含生产环境部署、向外部对象存储上传、历史素材全量就绪承诺或第二台物理设备。L0a 确认现有工作台叠加四图、透射、面光与八阴影时有 17 槽缺件问题，按渲染质量专项 P0 单独处理。L1 不以减少阴影或降质掩盖该问题。
