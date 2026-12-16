@@ -87,7 +87,7 @@
   - 图层蒙版（I2）：像素蒙版（A2 独立不可变清单根引用），含启用、浓度、羽化、默认色（白/黑）。
 - **像素图层（I1）**：偏移 + A2 不可变分块清单根引用（`manifest_root_id`）+ 逻辑包围盒；**显式分离画布可见矩形（受 I8 约束）与图层像素逻辑边界及资源上限**——允许关闭「删除裁剪的像素」时保留负偏移与跨裁切边像素，但受每层最大像素包围盒与单文档分块总数上限保护。若由 I5 代码作画产生，额外携带只读 `paint_source`（大段源码存不可变根引用、`params_schema`、当前 `params`、只读 `initial_params`、所用内置画笔定义副本与版本）供调参数重画与「恢复助手初始参数」。
 - **图层组（I1）**：子图层列表；默认穿透模式（`pass_through`），支持改为普通隔离模式；支持不透明度与图层蒙版（I2）。
-- **常规调整图层（I4，Phase 1 共 5 种）**：`curves`（曲线）、`levels`（色阶）、`hue_saturation`（色相/饱和度）、`brightness_contrast`（亮度/对比度）、`color_balance`（色彩平衡），作用于下方合成结果（剪贴时仅作用于基底），支持自带蒙版。
+- **常规调整图层（I4，Phase 1 共 5 种）**：`curves`（曲线）、`levels`（色阶）、`hue_saturation`（色相/饱和度）、`brightness_contrast`（亮度/对比度）、`color_balance`（色彩平衡），作为 `kind=adjustment` 的属性保存在图层单元，作用于下方合成结果，支持自带蒙版。剪贴时只调整基底所在剪贴链中本层以下的内容，保留基底覆盖度。调整层无图像面，不能充当剪贴基底。创建时可把当前选区转成独立蒙版。
 - **Phase 2 扩展预留位（不在 I0–I5 实现）**：`layer_styles`（图层样式）、`blend_if`（混合颜色带）、`text` 图层类型、`paths` 文档级路径列表、扩展调整类型（色调分离/可选颜色等）。
 - **单元划分（已定案）**：`meta`（标题）、`canvas`（尺寸与分辨率）、`layers`（集合单元：图层树结构、层级与顺序）、`layer:<id>`（图层属性、锁定、蒙版元数据与调整参数）、`layer:<id>:pixels`（像素面 A2 清单根）、`layer:<id>:mask`（蒙版面 A2 清单根）。含 `meta` 单元总数至多 `4096`；当图层增删或层级变化时，`Touched` 必返回集合单元 `layers`（遵循 `patterns: 文档类型端口`）。
 
@@ -259,6 +259,8 @@ flowchart LR
 
 ## 接口设计
 
+I4 的五种调整共用已有图层命令。新页面以 `adjustments-v1` 声明能力，新增与调参分别通过 `add_layers` 和 `update_layers`。仍按单元处理冲突。拖动只在本地预览，确认后只形成一个历史步骤，无需重写原图。调整对象、能力检查、幂等与回滚详见本 Epic 的「图像文档」和「图像文档命令」。
+
 - **I2 增量**见 `api: MODIFY 图像文档命令`。沿用既有路由，在图像读取能力协商中保护新旧页面。
 
 - **沿用通用文档底座端点**：`GET/POST /api/v1/creative/documents/{id}[/commands|/revisions|/trash|/untrash|/purge|/conversation]` 及画布 `add_node` 新建/放回文档节点。
@@ -269,6 +271,8 @@ flowchart LR
   - 预览图单调修订写入与 `data: MODIFY 导出图来源` 过时查询。OpenAPI 变更后执行 `make generate` 提交 Go/TS 两份生成物并手写补齐 `httpapi` 路由注册。
 
 ## 数据与存储设计
+
+I4 将可复算的调整参数与解释版本放入现有图层属性。直方图与查找表按需重建。该层仅可持有独立蒙版根，沿用既有生命周期。视口、取色、预览和导出采用相同顺序及算法，已保存文档的参数解释不随实现升级静默改变。
 
 - **数据存储与迁移**：
   - 当前 `origin/develop` 最新迁移为 `0089_creative_scene_jobs_tool_task_terminal_trigger`，后续迁移号在 `I1`/`I5` 开工时按当时最新编号顺延分配。
