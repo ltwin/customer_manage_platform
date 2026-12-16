@@ -164,16 +164,16 @@ func TestLiveRunningHubVideos(t *testing.T) {
 		},
 		{
 			name:     "image_to_video_single_webp",
-			modelKey: "minimax-h3-frames",
+			modelKey: "minimax-h3",
 			prompt:   "Slow subtle camera push-in with soft ambient light shifting across the frame.",
-			params:   `{"resolution":"768P","duration":"5"}`,
+			params:   `{"generation_mode":"frames","resolution":"768P","duration":"5"}`,
 			refList:  []gw.GenerationReference{refs.ref("webp1", "image/webp", gw.GenerationImage)},
 		},
 		{
 			name:     "image_to_video_two_frames",
-			modelKey: "minimax-h3-frames",
+			modelKey: "minimax-h3",
 			prompt:   "Smooth luminous color transition from the first frame to the last frame.",
-			params:   `{"resolution":"768P","duration":"5"}`,
+			params:   `{"generation_mode":"frames","resolution":"768P","duration":"5"}`,
 			refList: []gw.GenerationReference{
 				refs.ref("png1", "image/png", gw.GenerationImage),
 				refs.ref("png2", "image/png", gw.GenerationImage),

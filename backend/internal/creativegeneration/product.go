@@ -20,6 +20,8 @@ type Parameter struct {
 	Options  []string `json:"options"`
 	// Default 与Options同为字符串表示；空表示没有默认值。
 	Default string `json:"default,omitempty"`
+	// Modes 仅当参数只在部分 generation_mode 下生效时非空；空表示对全部模式通用。
+	Modes []string `json:"modes,omitempty"`
 }
 type Model struct {
 	ConfigurationRevision string      `json:"configuration_revision"`
@@ -71,6 +73,11 @@ func NewProduct(runtime *Service, registrations []Registration) (*Product, error
 			}
 			keys[param.Key] = true
 			m.Parameters[i].Options = append([]string{}, param.Options...)
+			if len(param.Modes) > 0 {
+				m.Parameters[i].Modes = append([]string{}, param.Modes...)
+			} else {
+				m.Parameters[i].Modes = nil
+			}
 		}
 		r.Model = m
 		p.registrations[m.Key] = r

@@ -12,19 +12,19 @@
 ### 职责与边界
 - 视频生成沿用既有图像生成底座（`llmgateway` 策略引擎 + `llm_generation_routes` 故障切换路由 + `creativegeneration` 共享编排 + `creativemedia` 校验入库 + `creativecanvas` 版本发布），不新增独立任务表、数据库迁移或公开 OpenAPI 破坏性字段。
 - `backend/internal/platform/llmgateway`：
-  - 统一生成部署策略绑定 `GenerationPolicy`（保留 `ImagePolicy` 兼容别名），支持单逻辑模型下多模式互斥（如文生视频 vs 多模态参考生视频）与单模式首尾帧策略。
-  - `RunningHubVideos`（`runninghub-videos-1`）负责 RunningHub 视频标准模型 API 翻译（`minimax/hailuo-h3/text-to-video`、`multimodal-to-video`、`image-to-video`）、线协议参考编号对齐与 `/openapi/v2/query` 观察；声明 `ProvidesUsageEvidence() = false`（不接入供应商计费，实际预留语义由冻结策略的 `Billing` 决定）。
-  - 参考外发守住可验收不变量：上传前全量核对参考元数据/格式/大小，逐文件流式核对冻结 SHA-256 与字节数后再以精确 `Content-Length` 有界并发（≤3 路）保序上传并及时关闭源流与临时资源，提交前保留 ≥15 秒余量；区分永久本地拒绝与瞬时未派发，无 `taskId` 的不确定提交错误绝不重试。
+  - 统一生成部署策略绑定 `GenerationPolicy`（保留 `ImagePolicy` 兼容别名），支持单一逻辑模型 `minimax-h3` 下三模式互斥（以参数 `generation_mode = "reference" | "frames"` 区分全能参考与首尾帧，全能参考内部再按媒体参考数自动路由文生 vs 多模态）。
+  - `RunningHubVideos`（`runninghub-videos-1`）负责 RunningHub 视频标准模型 API 翻译（`minimax/hailuo-h3/text-to-video`、`multimodal-to-video`、`image-to-video`）、不扩长的线协议参考编号对齐与 `/openapi/v2/query` 观察；声明 `ProvidesUsageEvidence() = false`（不接入供应商计费，实际预留语义由冻结策略的 `Billing` 决定）。
+  - 参考外发守住可验收不变量：上传前全量核对参考元数据/格式/大小，逐文件流式核对冻结 SHA-256 与字节数后再以精确 `Content-Length` 有界并发（≤3 路）保序上传并及时关闭源流与临时资源，提交前保留 ≥15 秒余量；区分永久本地拒绝（含 `creativemedia/generation_reference.go` 边界翻译的撤权/缺失/大小不符）与瞬时未派发，HTTP 5xx 与矛盾携带 `taskId` 等不确定提交错误一律判 `ErrProtocol` 绝不重试。
   - `GenerationRuntime.advanceGeneration` 对 `submit` 阶段以业务截止时间钳位调用上下文，并为视频提交提供独立的调用时限（3 分钟）与租约（4 分钟），仍严格短于 Worker 步长租约（5 分钟）。
   - `RunningHubResultHosts()` 作为 RunningHub 结果取件精确 HTTPS 主机白名单的单一真源（`RunningHubImageHosts()` 委托复用），与上传回传域名隔离，禁止通配符与重定向。
 - `backend/internal/creativegeneration`：
-  - 图像与视频共用同一套策略注册、跨候选跨模式参数聚合与路由准备内核；候选循环外仅读取一次画布草稿、参考与事实；仅在首个通过可用性检查的候选上冻结统一参数，并对后续备选过滤不满足路由一致性的候选（不毒化主候选）。
-  - `Compose` 以 `mergePoliciesByPriority` 按配置的供应商优先级顺序合并同名逻辑模型候选（接入新视频供应商时须配齐策略、适配器、取件 fetcher、凭证与计费声明），并核验 `creativemedia` 具备 `video/mp4` 校验能力（`ffprobe` 可用）后才暴露视频模型；API（`cmd/server`）与 Worker（`cmd/creative-worker`）共用同一装配入口。
-  - `Product.request` 按目标节点草稿的 `model_key` 精确 `Ensure` 对应模型部署，避免无关模型登记影响既有生图与幂等重放。
+  - 图像与视频共用同一套策略注册、跨候选跨模式参数聚合（含按策略自动推导参数 `Modes`）与路由准备内核；注册期按部署 ID 去重，候选循环外仅读取一次画布草稿、参考与事实；仅在首个通过可用性检查的候选上冻结统一参数，并对后续备选过滤不满足路由一致性与预留上界的候选（不毒化主候选）。
+  - `Compose` 以 `mergePoliciesByPriority` 按配置的供应商优先级顺序合并同名逻辑模型候选（接入新视频供应商时须配齐策略、适配器、取件 fetcher、凭证与计费声明）；配齐凭证时始终装配恢复用视频适配器与 fetcher，仅在核验 `creativemedia` 具备 `video/mp4` 校验能力（`ffprobe` 可用）后才向目录暴露视频模型；API（`cmd/server`）与 Worker（`cmd/creative-worker`）共用同一装配入口。
+  - `Product.request` 先查幂等回执再按目标节点草稿的 `model_key` 精确 `Ensure` 对应模型部署，避免无关模型登记影响既有生图与幂等重放。
 - `backend/internal/creativecanvas` 与前端 `frontend/src/creative-canvas/editor`：
   - `core.video` 节点继续复用既有草稿提示词、连线端口（`output` / `reference`）、版本管理、发布规则（`applied` / 固定主版本 / `conflicted` / `discarded` / `expired`）与视频播放器；`creativecanvas` 保持供应商无关，不修改扁平附件提示词契约。
   - `core.character` 节点开放连接到 `core.video` 的 `reference` 端口，沿用 `patterns: 角色卡展开为生成参考` 的统一展开、提示词追加、超限诊断与版本溯源/GC 持有规则。
-  - 前端生成参数组件去「Image」化命名（`GenerationParameters`），支持 `duration`（秒）与 `adaptive`（「自适应」），仅图片 `auto` 比例禁用 `resolution`，视频 `adaptive` 保持 `resolution` 可选，空节点比例展示与最小尺寸约束与目录保持一致。
+  - 前端生成面板采用 TapNow 范式：`GenerationParameters` 顶部提供 `generation_mode` 分段 Tab（由目录 `modes` 自动显隐参数，切换保留公共参数），连续 `duration` 以滑块呈现，仅图片 `auto` 比例禁用 `resolution`，视频 `adaptive` 保持 `resolution` 可选；参考区在首尾帧模式下提供首帧/尾帧视觉槽位（传完首帧出可选尾帧），在全能参考模式下提供 `+`/`×` 三选一浮层（从画布添加、从本机上传自动建节点连线、从资产库选择）。
 - 不职责：不新增画布 `first_frame` / `last_frame` 连线端口角色；不接入 RunningHub 供应商费用核算；不在服务端为助手 `read_asset` 做视频抽帧；不改变外部 MCP `get_capabilities` 只读投影结构。
 - 依赖方向（无循环依赖）：`httpapi` / `creativeagent` → `creativegeneration` → `creativecanvas` / `creativemedia` / `platform/llmgateway`；`creativecanvas` 仍禁止导入 `creativemedia` 或 `llmgateway`；`creativemcp` 经 `creativeagent.ExternalTools` 自动暴露模型摘要，不硬编码模型清单。
 
@@ -95,7 +95,7 @@
   - `GET /api/v1/creative/generation/catalog`（operationId: `getCreativeGenerationCatalog`）
   - `POST /api/v1/creative/canvases/{id}/executions`（operationId: `requestCreativeNodeExecution`）
   - `GET /api/v1/creative/canvases/{id}/executions/{execution_id}`（operationId: `getCreativeNodeExecution`）
-- **格式**：`application/json`，请求与响应信封完全遵循 `api/openapi.yaml` 现有定义；无新增公开字段。
+- **格式**：`application/json`，请求与响应信封遵循 `api/openapi.yaml`；仅在 `CreativeGenerationParameter` 新增向后兼容可选字段 `modes?: string[]`（缺省表示该参数对所有 `generation_mode` 通用）。
 - **权限**：登录账号会话；查询目录需账号具备 `node_generate` 与 `generation_apply` 能力（缺任一能力时返回空 `models: []` 与 `disabled_reason: "账号当前不可用"`）；提交执行校验 `node_generate`、画布账号归属（ADR-001）与画布非归档状态，参考素材逐项复核账号归属、就绪状态与生成用途授权；查询执行仅校验 `creative_read` 与账号归属，允许读取已归档画布的历史执行记录。
 
 ### 请求
@@ -104,17 +104,17 @@
 
 | 字段路径（节点草稿内） | 位置 | 类型/格式 | 必传 | 可为 null | 缺省行为 | 约束与业务含义 |
 |---|---|---|---|---|---|---|
-| `model_key` | 草稿 | string enum | 是 | 否 | 缺失拒绝 | 本次新增 `minimax-h3`（文生 + 多模态参考）、`minimax-h3-frames`（首尾帧图生视频） |
-| `parameters.aspect_ratio` | 草稿 | string enum | 否 | 否 | `minimax-h3` 缺省 `"16:9"`；`minimax-h3-frames` 禁止传入 | `minimax-h3` 文生模式取 `21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16`；多模态参考模式额外允许 `adaptive`（无媒体参考时传 `adaptive` 拒绝） |
+| `model_key` | 草稿 | string enum | 是 | 否 | 缺失拒绝 | 本次新增单一视频模型 `minimax-h3` |
+| `parameters.generation_mode` | 草稿 | string enum | 否 | 否 | 缺省 `"reference"` | 取 `"reference"`（全能参考：文生/多模态）或 `"frames"`（首尾帧图生视频） |
+| `parameters.aspect_ratio` | 草稿 | string enum | 否 | 否 | `reference` 模式缺省 `"16:9"`；`frames` 模式禁止传入 | 仅 `generation_mode = "reference"` 生效（目录返回 `modes: ["reference"]`）：文生取 `21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16`，多模态参考额外允许 `adaptive`（无媒体参考传 `adaptive` 拒绝） |
 | `parameters.resolution` | 草稿 | string enum | 否 | 否 | 缺省 `"2K"` | 取 `768P` / `2K` |
 | `parameters.duration` | 草稿 | string enum | 否 | 否 | 缺省 `"5"` | 取 `"5"`…`"15"`（单位：秒，字符串枚举） |
-| `references`（节点入边与草稿参考，含角色卡展开结果） | 画布图 | array | 视模式 | 否 | 空数组表示无参考 | 顺序为草稿参考 → 节点输入 → 入边（同组按 `slot`/`ordinal`/`ID`，角色卡原地按 `views` 展开，`@` 不重排；角色卡 ≤8 张，展开后总输入 ≤50 项）。`minimax-h3`：无媒体参考走文生；有媒体参考走多模态（最多 9 图 JPEG/PNG/WebP ≤30MB、3 视频 MP4 ≤50MB、3 音频 MP3/WAV ≤15MB，可混文本参考）；`minimax-h3-frames`：仅允许 1–2 张图（JPEG/PNG/WebP ≤30MB，可含文本参考），第 1 张为首帧、第 2 张为尾帧 |
+| `references`（节点入边与草稿参考，含角色卡展开结果） | 画布图 | array | 视模式 | 否 | 空数组表示无参考 | 顺序为草稿参考 → 节点输入 → 入边（同组按 `slot`/`ordinal`/`ID`，角色卡原地按 `views` 展开，`@` 不重排；角色卡 ≤8 张，展开后总输入 ≤50 项）。`generation_mode = "reference"`：无媒体参考走文生；有媒体参考走多模态（最多 9 图 JPEG/PNG/WebP ≤30MB、3 视频 MP4 ≤50MB、3 音频 MP3/WAV ≤15MB，可混文本参考）；`generation_mode = "frames"`：仅允许 1–2 张图（JPEG/PNG/WebP ≤30MB，可含文本参考），第 1 张为首帧、第 2 张为尾帧 |
 
 ### 成功响应
-- `GET /api/v1/creative/generation/catalog`：200，当配置 `RUNNINGHUB_API_KEY`、`CREATIVE_GENERATION_PROTECTION_KEY` 且运行环境具备 `video/mp4` 校验能力（`ffprobe` 可用）时，`models[]` 在既有图像模型之后按规范顺序包含两个 `kind = "video"` 条目：
-  - `key = "minimax-h3"`，`label = "MiniMax H3"`，`configuration_revision` 为首候选策略版本号（首期 `"runninghub-videos-2026-12-04"`），`parameters` 含 `resolution`、`duration`、`aspect_ratio`（选项含 `adaptive` 及 6 种比例，默认 `"16:9"`）。
-  - `key = "minimax-h3-frames"`，`label = "MiniMax H3 · 首尾帧"`，`parameters` 仅含 `resolution`、`duration`（不含 `aspect_ratio`）。
-  - 未配置 `RUNNINGHUB_API_KEY` 或缺少 `ffprobe` 时不包含上述视频模型。
+- `GET /api/v1/creative/generation/catalog`：200，当配置 `RUNNINGHUB_API_KEY`、`CREATIVE_GENERATION_PROTECTION_KEY` 且运行环境具备 `video/mp4` 校验能力（`ffprobe` 可用）时，`models[]` 在既有图像模型之后包含单一 `kind = "video"` 条目：
+  - `key = "minimax-h3"`，`label = "MiniMax H3"`，`configuration_revision` 为首候选策略版本号（首期 `"runninghub-videos-2026-12-04"`），`parameters` 含 `generation_mode`（`["reference", "frames"]`，默认 `"reference"`）、`aspect_ratio`（`adaptive` 及 6 种比例，默认 `"16:9"`，`modes: ["reference"]`）、`resolution`（`768P` / `2K`，默认 `"2K"`）与 `duration`（`"5"`–`"15"`，默认 `"5"`）。
+  - 未配置 `RUNNINGHUB_API_KEY` 或缺少 `ffprobe` 时不包含该视频模型。
 - `POST /api/v1/creative/canvases/{id}/executions`：202，返回 `CreativeNodeExecution`（`state = "queued"`，`apply_state = "pending"`，`deadline` 约为 `created_at + 25m`）。202 仅表示受理与路由候选冻结，不等于视频生成完成或结果已采用。
 
 ### 失败响应
@@ -122,7 +122,7 @@
 
 | HTTP 状态码 | 业务错误码 | 触发条件 | 调用方处理/是否可重试 |
 |---|---|---|---|
-| 400 | `validation_failed` | 编译后提示词为空或超过 16,000 码点、非法参数枚举、`minimax-h3` 无媒体参考却选 `adaptive`、普通参考超数量/字节/格式上限、`minimax-h3-frames` 缺图/超 2 图/含音视频参考/传 `aspect_ratio`（`creativeops.ErrValidation`） | 修正提示词、参数或参考后重试；原样重试无意义 |
+| 400 | `validation_failed` | 编译后提示词为空或超过 16,000 码点、非法参数枚举、`reference` 模式无媒体参考却选 `adaptive`、普通参考超数量/字节/格式上限、`frames` 模式缺图/超 2 图/含音视频参考/传 `aspect_ratio`（`creativeops.ErrValidation`） | 修正提示词、参数或参考后重试；原样重试无意义 |
 | 422 | `creative_generation_parameters` | 角色卡展开触发图片超限或某张视角图不可用/超限（`CharacterGenerationError`，附 `CreativeCharacterGenerationDetails` 含 `limit`、`total`、`characters[]` 或 `image_index`、`content_revision_id`）；或网关参数/能力校验错误（`gw.ErrValidation`/`gw.ErrCapability`） | 按详情调整角色卡或参考图后重试 |
 | 403 | `creative_usage_denied` | 参考素材缺乏生成用途授权（`creativecontent.ErrUsageDenied`） | 更换已授权参考素材 |
 | 404 | `not_found` | 画布、节点或参考内容不存在或不属于当前账号（`creativecanvas.ErrNotFound`/`creativecontent.ErrNotFound`） | 刷新画布或更换有效参考素材 |
@@ -147,21 +147,11 @@
       "configuration_revision": "runninghub-videos-2026-12-04",
       "key": "minimax-h3",
       "label": "MiniMax H3",
-      "description": "文生视频；连上图片、视频或音频参考即按多模态参考生成",
+      "description": "支持全能参考（无媒体参考走文生视频，连入图/视频/音频走多模态参考）与首尾帧图生视频（generation_mode=frames，按参考顺序取 1–2 张图作首帧/尾帧）",
       "kind": "video",
       "parameters": [
-        {"key": "resolution", "label": "清晰度", "type": "string", "required": false, "options": ["768P", "2K"], "default": "2K"},
-        {"key": "duration", "label": "时长", "type": "string", "required": false, "options": ["5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"], "default": "5"},
-        {"key": "aspect_ratio", "label": "比例", "type": "string", "required": false, "options": ["adaptive", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"], "default": "16:9"}
-      ]
-    },
-    {
-      "configuration_revision": "runninghub-videos-2026-12-04",
-      "key": "minimax-h3-frames",
-      "label": "MiniMax H3 · 首尾帧",
-      "description": "首尾帧图生视频；按参考顺序取第 1 张作首帧，第 2 张作尾帧",
-      "kind": "video",
-      "parameters": [
+        {"key": "generation_mode", "label": "生成方式", "type": "string", "required": false, "options": ["reference", "frames"], "default": "reference"},
+        {"key": "aspect_ratio", "label": "比例", "type": "string", "required": false, "options": ["adaptive", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"], "default": "16:9", "modes": ["reference"]},
         {"key": "resolution", "label": "清晰度", "type": "string", "required": false, "options": ["768P", "2K"], "default": "2K"},
         {"key": "duration", "label": "时长", "type": "string", "required": false, "options": ["5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"], "default": "5"}
       ]
@@ -189,4 +179,4 @@
 ```
 
 ### 兼容与变更
-纯扩展，向后兼容：未改动 `api/openapi.yaml` 现有 DTO 字段，旧客户端与既有生图调用不受影响；新增 `duration` 参数键与 `aspect_ratio = "adaptive"` 取值已同步适配前端参数面板与内置助手工具描述。
+纯扩展，向后兼容：`api/openapi.yaml` 仅在 `CreativeGenerationParameter` 新增可选属性 `modes?: string[]`（旧图像模型不输出该字段，响应字节不变），旧客户端与既有生图调用不受影响；新增 `generation_mode` / `duration` 参数键与 `aspect_ratio = "adaptive"` 取值已同步适配前端参数面板与内置助手工具描述。

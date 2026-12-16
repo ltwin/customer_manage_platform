@@ -127,10 +127,44 @@ func policyParameters(baseParams []Parameter, candidates []gw.GenerationPolicy) 
 	if len(parsed) == 0 {
 		return nil
 	}
+	// 汇总该逻辑模型全部 generation_mode（保留规范顺序），用于自动推导各参数适用的模式子集。
+	var canonicalModes []string
+	for _, base := range baseParams {
+		if base.Key == "generation_mode" {
+			canonicalModes = base.Options
+			break
+		}
+	}
+	allGenModeSet := map[string]bool{}
+	var rawGenModes []string
+	for _, pm := range parsed {
+		for _, gm := range pm.fields["generation_mode"] {
+			if !allGenModeSet[gm] {
+				allGenModeSet[gm] = true
+				rawGenModes = append(rawGenModes, gm)
+			}
+		}
+	}
+	allGenModes := make([]string, 0, len(rawGenModes))
+	usedGenMode := map[string]bool{}
+	for _, gm := range canonicalModes {
+		if allGenModeSet[gm] && !usedGenMode[gm] {
+			usedGenMode[gm] = true
+			allGenModes = append(allGenModes, gm)
+		}
+	}
+	for _, gm := range rawGenModes {
+		if !usedGenMode[gm] {
+			usedGenMode[gm] = true
+			allGenModes = append(allGenModes, gm)
+		}
+	}
+
 	var out []Parameter
 	for _, base := range baseParams {
 		var present bool
 		seen := map[string]bool{}
+		seenGenModes := map[string]bool{}
 		var rawOrder []string
 		for _, pm := range parsed {
 			opts, ok := pm.fields[base.Key]
@@ -138,6 +172,9 @@ func policyParameters(baseParams []Parameter, candidates []gw.GenerationPolicy) 
 				continue
 			}
 			present = true
+			for _, gm := range pm.fields["generation_mode"] {
+				seenGenModes[gm] = true
+			}
 			for _, opt := range opts {
 				if !seen[opt] {
 					seen[opt] = true
@@ -174,6 +211,18 @@ func policyParameters(baseParams []Parameter, candidates []gw.GenerationPolicy) 
 					base.Default = string(v)
 				}
 				break
+			}
+		}
+		base.Modes = nil
+		if base.Key != "generation_mode" && len(allGenModes) > 1 {
+			applicable := make([]string, 0, len(allGenModes))
+			for _, gm := range allGenModes {
+				if seenGenModes[gm] {
+					applicable = append(applicable, gm)
+				}
+			}
+			if len(applicable) > 0 && len(applicable) < len(allGenModes) {
+				base.Modes = applicable
 			}
 		}
 		out = append(out, base)

@@ -1,12 +1,12 @@
 {
   "uid": "fb491a98-575f-4995-b8b7-7a173f6309e6",
-  "revision": 5,
+  "revision": 6,
   "id": "runninghub-minimax-h3-video",
   "kind": "feature",
   "assurance": "governed",
   "state": "in-progress",
   "createdAt": "2026-12-04T04:22:24.167Z",
-  "updatedAt": "2026-12-07T02:38:47.387Z",
+  "updatedAt": "2026-12-07T03:32:53.982Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -251,6 +251,112 @@
       "snapshotRef": {
         "version": 2,
         "digest": "4930f9446bd5b8f21a50ee0b5f22c619adc716b1fc5fdfc823542c9c0526d8df"
+      }
+    },
+    {
+      "by": "antigravity",
+      "at": "2026-12-07T03:32:53.777Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-be67fcff5f7e",
+            "status": "verified",
+            "evidence": "api/openapi.yaml + creativegeneration/{compose.go,video.go,policy_route.go,product.go}; verified by make generate-check (0 drift) and TestComposeIndependentImageSuppliers asserting single minimax-h3 with generation_mode/aspect_ratio(modes=[reference])/resolution/duration (creativegeneration ok 17.94s)"
+          },
+          {
+            "criterionId": "AC-7a66fbe80e29",
+            "status": "verified",
+            "evidence": "creativegeneration/compose.go gates video catalog on video/mp4 (ffprobe) while retaining recovery RunningHubVideos adapter + fetcher whenever RUNNINGHUB_API_KEY is set; verified by TestComposeIndependentImageSuppliers/no_ffprobe_hides_video_models and TestComposeWithoutFFProbeRetainsInFlightVideoRecovery (creativegeneration ok 17.94s)"
+          },
+          {
+            "criterionId": "AC-ba30b4655fe8",
+            "status": "verified",
+            "evidence": "creativecanvas/generation.go + creativegeneration/agent.go:DraftParameters/submitNode; verified by TestVideoGenerationDualModeAndFramesFlow (video_test.go, ok 17.94s)"
+          },
+          {
+            "criterionId": "AC-6ed4732aa978",
+            "status": "verified",
+            "evidence": "creativegeneration/{compose.go,policy_route.go,product.go}; verified by TestVideoMultiSupplierPriorityFailoverAndRouteConsistency, TestVideoRouteMixedBillingDuplicateDeploymentAndReplayEnsure, and TestProductRequestTargetedEnsure (creativegeneration ok 17.94s)"
+          },
+          {
+            "criterionId": "AC-2fc55e4f5144",
+            "status": "verified",
+            "evidence": "llmgateway/{generation_runninghub_video.go,generation_runninghub_video_policy.go} + creativegeneration/video.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment, TestVideoGenerationDualModeAndFramesFlow, and prior live run TestLiveRunningHubVideos/text_to_video"
+          },
+          {
+            "criterionId": "AC-367765bae605",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go:uploadReferences/alignRunningHubVideoPrompt + generation_runninghub_video_policy.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment (character lookalike & 16000-rune edge) and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-4628fd28d464",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video_policy.go + creativegeneration/policy_route.go; verified by TestRunningHubVideoPoliciesCompileAndModeExclusivity and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-3c66837fc95e",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video.go (generation_mode=frames -> image-to-video, omits ratio and generation_mode) + generation_runninghub_video_policy.go; verified by TestRunningHubVideosThreeEndpointsAndWirePromptAlignment and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-2ae7351674bd",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub_video_policy.go + creativegeneration/agent.go:DraftParameters; verified by TestRunningHubVideoPoliciesCompileAndModeExclusivity/frames/* and TestVideoGenerationDualModeAndFramesFlow"
+          },
+          {
+            "criterionId": "AC-1567da307b31",
+            "status": "verified",
+            "evidence": "creativecanvas/character_node.go + frontend/assetPlacement.ts; verified by TestCharacterConnectToVideoNodeAndGCRetention (real GCDelete + readback, creativecanvas) and TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal"
+          },
+          {
+            "criterionId": "AC-aea4073a02ee",
+            "status": "verified",
+            "evidence": "creativegeneration/policy_route.go:characterPolicyIssue + creativegeneration/agent.go:AgentRefusal/submitNode; verified by TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal (3-view card on generation_mode=frames -> limit=2/total=3; 9 single-view cards preserving PublicMessage)"
+          },
+          {
+            "criterionId": "AC-25fb960aa924",
+            "status": "verified",
+            "evidence": "creativecanvas/character_node.go + frontend/assetPlacement.ts; verified by TestCharacterConnectToVideoNodeAndGCRetention and creative-generation.test.ts"
+          },
+          {
+            "criterionId": "AC-4f50f06bcb22",
+            "status": "verified",
+            "evidence": "frontend/src/creative-canvas/editor/{generation.ts,GenerationParameters.tsx,GenerationReference.tsx,LibraryDrawer.tsx,NodeGenerationPanel.tsx,WorkspacePage.tsx,CanvasView.tsx,generation.css}; verified by 41/41 frontend unit tests (1.13s), 8-file oxlint --deny-warnings (0 warnings/0 errors), npm run lint (0 errors), vite build (850ms), and Playwright Chromium 10-step TapNow UI audit (single model, segmented tabs, 5-15s range slider, preserved 8s across tab switch, first-frame local upload creating core.image+connect_reference revealing last-frame slot, last-frame from canvas, reference + 3-way menu, 0 page errors)"
+          },
+          {
+            "criterionId": "AC-ba3bc20f9320",
+            "status": "verified",
+            "evidence": "creativeagent/canvas_tools.go (outputs Description and Parameter.Modes) + creativegeneration/agent.go; verified by golangci-lint (0 issues), creativeagent targeted tests (4.38s), creativemcp (0.50s), and TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal"
+          },
+          {
+            "criterionId": "AC-de8fb25ea71c",
+            "status": "verified",
+            "evidence": "llmgateway/generation_runninghub.go (5xx/contradictory taskId -> ErrProtocol, single-submit) + creativemedia/generation_reference.go (translateReferenceOpenError) + generation_runninghub_video.go + generation_dispatch.go; verified by llmgateway full suite (39.18s) and TestVideoRealOpenerRevocationStopsRouteImmediately (creativegeneration ok 17.94s)"
+          },
+          {
+            "criterionId": "AC-3fb87f43fd08",
+            "status": "verified",
+            "evidence": "Prior live run executed RUNNINGHUB_VIDEO_LIVE=1 TestLiveRunningHubVideos (768P/5s): all 4 cases passed creativemedia.Verifier on direct HTTP 200 COS host; updated runninghub_video_live_test.go to unified minimax-h3 + generation_mode=frames + production GenerationHTTPFetcher (compiled & verified offline per owner direction; live re-run deferred at owner's discretion)"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "TapNow interaction paradigm redesign completed: unified minimax-h3 single model with generation_mode (reference/frames), backward-compatible OpenAPI CreativeGenerationParameter.modes, duration range slider, first/last frame visual slots with local upload auto-node+edge and general + 3-way menu. Offline checks all green: make generate-check (0 drift), llmgateway (0 issues, 39.18s), creativegeneration (0 issues, 17.94s), creativeagent/httpapi lint (0 issues) + targeted tests (4.38s), creativemcp (0.50s), 41/41 frontend unit tests (1.13s), 8-file oxlint --deny-warnings (0 warnings/0 errors), npm run build (850ms), Playwright Chromium 10-step TapNow UI audit (0 page errors), git diff --check, 0 forbidden words.",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "e059b952a965392eb5d54f19996ded70e4cb69e37587c7b618ba13001a948583"
       }
     }
   ],

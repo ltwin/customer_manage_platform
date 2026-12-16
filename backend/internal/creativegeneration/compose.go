@@ -166,7 +166,6 @@ var canonicalImageModels = []string{
 
 var canonicalVideoModels = []string{
 	"minimax-h3",
-	"minimax-h3-frames",
 }
 
 func mergePoliciesByPriority(canonical []string, suppliers ...[]gw.GenerationPolicy) []gw.GenerationPolicy {

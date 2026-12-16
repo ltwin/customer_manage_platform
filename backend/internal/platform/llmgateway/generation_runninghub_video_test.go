@@ -137,7 +137,7 @@ func (r *videoTestReferences) assertAllClosed(t *testing.T) {
 
 func TestRunningHubVideoPoliciesCompileAndModeExclusivity(t *testing.T) {
 	models := gw.RunningHubVideoModels()
-	if len(models) != 2 || models[0] != "minimax-h3" || models[1] != "minimax-h3-frames" {
+	if len(models) != 1 || models[0] != "minimax-h3" {
 		t.Fatalf("unexpected video models: %v", models)
 	}
 	var billingCap gw.GenerationBillingCapabilities = (*gw.RunningHubVideos)(nil)
@@ -146,13 +146,10 @@ func TestRunningHubVideoPoliciesCompileAndModeExclusivity(t *testing.T) {
 	}
 
 	h3 := runningHubVideoPolicy(t, "minimax-h3")
-	frames := runningHubVideoPolicy(t, "minimax-h3-frames")
-	for _, p := range []gw.GenerationPolicy{h3, frames} {
-		if p.Definition.Billing != gw.GenerationBillingDisabled ||
-			p.Definition.Version != gw.RunningHubMiniMaxH3PolicyVersion ||
-			p.Definition.AdapterVersion != gw.RunningHubVideoAdapterVersion {
-			t.Fatalf("unexpected policy header: %+v", p.Definition)
-		}
+	if h3.Definition.Billing != gw.GenerationBillingDisabled ||
+		h3.Definition.Version != gw.RunningHubMiniMaxH3PolicyVersion ||
+		h3.Definition.AdapterVersion != gw.RunningHubVideoAdapterVersion {
+		t.Fatalf("unexpected policy header: %+v", h3.Definition)
 	}
 
 	refs := newVideoTestReferences(map[string][]byte{
@@ -172,12 +169,14 @@ func TestRunningHubVideoPoliciesCompileAndModeExclusivity(t *testing.T) {
 		wantMode string
 	}{
 		{"text_defaults", `{}`, nil, true, "text_to_video"},
+		{"text_explicit_reference", `{"generation_mode":"reference"}`, nil, true, "text_to_video"},
 		{"text_with_text_ref", `{"aspect_ratio":"21:9","resolution":"768P","duration":"15"}`, []gw.GenerationReference{refs.ref("txt", "text/plain", gw.GenerationText)}, true, "text_to_video"},
 		{"text_rejects_adaptive", `{"aspect_ratio":"adaptive"}`, nil, false, ""},
+		{"text_rejects_unknown_mode", `{"generation_mode":"unknown"}`, nil, false, ""},
 		{"text_rejects_duration_4", `{"duration":"4"}`, nil, false, ""},
 		{"text_rejects_duration_16", `{"duration":"16"}`, nil, false, ""},
 		{"text_rejects_unknown_param", `{"unknown":true}`, nil, false, ""},
-		{"multimodal_image_adaptive", `{"aspect_ratio":"adaptive","resolution":"2K","duration":"6"}`, []gw.GenerationReference{refs.ref("img", "image/webp", gw.GenerationImage)}, true, "multimodal_to_video"},
+		{"multimodal_image_adaptive", `{"generation_mode":"reference","aspect_ratio":"adaptive","resolution":"2K","duration":"6"}`, []gw.GenerationReference{refs.ref("img", "image/webp", gw.GenerationImage)}, true, "multimodal_to_video"},
 		{"multimodal_video_only", `{"aspect_ratio":"16:9"}`, []gw.GenerationReference{refs.ref("vid", "video/mp4", gw.GenerationVideo)}, true, "multimodal_to_video"},
 		{"multimodal_audio_only", `{"aspect_ratio":"adaptive"}`, []gw.GenerationReference{refs.ref("aud", "audio/wav", gw.GenerationAudio)}, true, "multimodal_to_video"},
 		{"multimodal_rejects_gif", `{}`, []gw.GenerationReference{refs.ref("img", "image/gif", gw.GenerationImage)}, false, ""},
@@ -254,24 +253,24 @@ func TestRunningHubVideoPoliciesCompileAndModeExclusivity(t *testing.T) {
 		t.Fatalf("expected reference_count limit=9 observation, got %+v", res10.Issues)
 	}
 
-	// minimax-h3-frames: 1-2 images ok, 0 or 3 images denied, video/audio denied, aspect_ratio denied.
+	// minimax-h3 (generation_mode=frames): 1-2 images ok -> image_to_video; 0 or 3 images denied, video/audio denied, aspect_ratio denied.
 	for _, tc := range []struct {
 		name   string
 		params string
 		refs   []gw.GenerationReference
 		allow  bool
 	}{
-		{"one_webp", `{}`, []gw.GenerationReference{refs.ref("img", "image/webp", gw.GenerationImage)}, true},
-		{"two_images_plus_text", `{"resolution":"768P","duration":"10"}`, []gw.GenerationReference{refs.ref("txt", "text/plain", gw.GenerationText), refs.ref("img", "image/png", gw.GenerationImage), refs.ref("img2", "image/jpeg", gw.GenerationImage)}, true},
-		{"zero_images", `{}`, nil, false},
-		{"three_images", `{}`, []gw.GenerationReference{refs.ref("img", "image/png", gw.GenerationImage), refs.ref("img", "image/png", gw.GenerationImage), refs.ref("img", "image/png", gw.GenerationImage)}, false},
-		{"rejects_aspect_ratio", `{"aspect_ratio":"16:9"}`, []gw.GenerationReference{refs.ref("img", "image/png", gw.GenerationImage)}, false},
-		{"rejects_video_ref", `{}`, []gw.GenerationReference{refs.ref("img", "image/png", gw.GenerationImage), refs.ref("vid", "video/mp4", gw.GenerationVideo)}, false},
+		{"one_webp", `{"generation_mode":"frames"}`, []gw.GenerationReference{refs.ref("img", "image/webp", gw.GenerationImage)}, true},
+		{"two_images_plus_text", `{"generation_mode":"frames","resolution":"768P","duration":"10"}`, []gw.GenerationReference{refs.ref("txt", "text/plain", gw.GenerationText), refs.ref("img", "image/png", gw.GenerationImage), refs.ref("img2", "image/jpeg", gw.GenerationImage)}, true},
+		{"zero_images", `{"generation_mode":"frames"}`, nil, false},
+		{"three_images", `{"generation_mode":"frames"}`, []gw.GenerationReference{refs.ref("img", "image/png", gw.GenerationImage), refs.ref("img", "image/png", gw.GenerationImage), refs.ref("img", "image/png", gw.GenerationImage)}, false},
+		{"rejects_aspect_ratio", `{"generation_mode":"frames","aspect_ratio":"16:9"}`, []gw.GenerationReference{refs.ref("img", "image/png", gw.GenerationImage)}, false},
+		{"rejects_video_ref", `{"generation_mode":"frames"}`, []gw.GenerationReference{refs.ref("img", "image/png", gw.GenerationImage), refs.ref("vid", "video/mp4", gw.GenerationVideo)}, false},
 	} {
 		t.Run("frames/"+tc.name, func(t *testing.T) {
 			req := gw.GenerationRequest{
 				Version:  gw.GenerationContractVersion,
-				ModelKey: "minimax-h3-frames",
+				ModelKey: "minimax-h3",
 				Kind:     gw.GenerationVideo,
 				Input:    gw.GenerationInput{Prompt: "transition", References: tc.refs, Parameters: json.RawMessage(tc.params)},
 			}
@@ -279,12 +278,30 @@ func TestRunningHubVideoPoliciesCompileAndModeExclusivity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			res, err := frames.Policy.Prepare(req, facts)
+			res, err := h3.Policy.Prepare(req, facts)
 			if err != nil {
 				t.Fatalf("unexpected err: %v", err)
 			}
 			if (res.Verdict == gw.GenerationAllow) != tc.allow {
 				t.Fatalf("allow=%v want %v issues=%+v", res.Verdict == gw.GenerationAllow, tc.allow, res.Issues)
+			}
+			if tc.allow {
+				if gotMode := res.Prepared.Generation().Snapshot().Request.Mode; gotMode != "image_to_video" {
+					t.Fatalf("mode=%q want image_to_video", gotMode)
+				}
+			}
+			if tc.name == "three_images" {
+				sawLimit2 := false
+				for _, issue := range res.Issues {
+					for _, obs := range issue.Observations {
+						if obs.Ref.Source == "references" && obs.Ref.Kind == gw.GenerationImage && obs.Ref.Aggregate == "count" && len(obs.Expected) == 1 && string(obs.Expected[0]) == "2" {
+							sawLimit2 = true
+						}
+					}
+				}
+				if !sawLimit2 {
+					t.Fatalf("expected frames reference_count limit=2 observation, got %+v", res.Issues)
+				}
 			}
 		})
 	}
@@ -585,7 +602,7 @@ func TestRunningHubVideosThreeEndpointsAndWirePromptAlignment(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				p := runningHubVideoPolicy(t, "minimax-h3-frames")
+				p := runningHubVideoPolicy(t, "minimax-h3")
 				refList := []gw.GenerationReference{refs.ref("f1", "image/webp", gw.GenerationImage)}
 				prompt := "平滑过渡\n\n参考编号说明：[图1] 对应附件第 1 项。按提示词描述使用对应附件，未点名的附件仍作为整体风格与内容参考。"
 				if twoFrames {
@@ -594,9 +611,9 @@ func TestRunningHubVideosThreeEndpointsAndWirePromptAlignment(t *testing.T) {
 				}
 				req := gw.GenerationRequest{
 					Version:  gw.GenerationContractVersion,
-					ModelKey: "minimax-h3-frames",
+					ModelKey: "minimax-h3",
 					Kind:     gw.GenerationVideo,
-					Input:    gw.GenerationInput{Prompt: prompt, References: refList, Parameters: json.RawMessage(`{"resolution":"2K","duration":"5"}`)},
+					Input:    gw.GenerationInput{Prompt: prompt, References: refList, Parameters: json.RawMessage(`{"generation_mode":"frames","resolution":"2K","duration":"5"}`)},
 				}
 				facts, err := gw.ReadGenerationFacts(t.Context(), req, refs)
 				if err != nil {
@@ -611,8 +628,8 @@ func TestRunningHubVideosThreeEndpointsAndWirePromptAlignment(t *testing.T) {
 					t.Fatalf("submit: %v %+v", err, ev)
 				}
 				refs.assertAllClosed(t)
-				if gotBody["ratio"] != nil {
-					t.Fatalf("image-to-video must omit ratio: %+v", gotBody)
+				if gotBody["ratio"] != nil || gotBody["generation_mode"] != nil {
+					t.Fatalf("image-to-video must omit ratio and generation_mode: %+v", gotBody)
 				}
 				if gotBody["firstFrameUrl"] != "https://rh-hk-images-switch.xiaoyaoyou.com/first.webp" {
 					t.Fatalf("firstFrameUrl mismatch: %+v", gotBody)
@@ -652,12 +669,12 @@ func TestRunningHubVideosErrorClassificationAndSecurity(t *testing.T) {
 		defer server.Close()
 
 		a, _ := gw.NewRunningHubVideos(server.Client(), server.URL, func() (string, bool) { return "k", true })
-		p := runningHubVideoPolicy(t, "minimax-h3-frames")
+		p := runningHubVideoPolicy(t, "minimax-h3")
 		req := gw.GenerationRequest{
 			Version:  gw.GenerationContractVersion,
-			ModelKey: "minimax-h3-frames",
+			ModelKey: "minimax-h3",
 			Kind:     gw.GenerationVideo,
-			Input:    gw.GenerationInput{Prompt: "go", References: []gw.GenerationReference{refs.ref("bad", "image/png", gw.GenerationImage)}, Parameters: json.RawMessage(`{}`)},
+			Input:    gw.GenerationInput{Prompt: "go", References: []gw.GenerationReference{refs.ref("bad", "image/png", gw.GenerationImage)}, Parameters: json.RawMessage(`{"generation_mode":"frames"}`)},
 		}
 		facts, _ := gw.ReadGenerationFacts(t.Context(), req, refs)
 		res, _ := p.Policy.Prepare(req, facts)
@@ -687,12 +704,12 @@ func TestRunningHubVideosErrorClassificationAndSecurity(t *testing.T) {
 		defer server.Close()
 
 		a, _ := gw.NewRunningHubVideos(server.Client(), server.URL, func() (string, bool) { return "k", true })
-		p := runningHubVideoPolicy(t, "minimax-h3-frames")
+		p := runningHubVideoPolicy(t, "minimax-h3")
 		req := gw.GenerationRequest{
 			Version:  gw.GenerationContractVersion,
-			ModelKey: "minimax-h3-frames",
+			ModelKey: "minimax-h3",
 			Kind:     gw.GenerationVideo,
-			Input:    gw.GenerationInput{Prompt: "go", References: []gw.GenerationReference{refs.ref("f1", "image/png", gw.GenerationImage)}, Parameters: json.RawMessage(`{}`)},
+			Input:    gw.GenerationInput{Prompt: "go", References: []gw.GenerationReference{refs.ref("f1", "image/png", gw.GenerationImage)}, Parameters: json.RawMessage(`{"generation_mode":"frames"}`)},
 		}
 		facts, _ := gw.ReadGenerationFacts(t.Context(), req, refs)
 		res, _ := p.Policy.Prepare(req, facts)

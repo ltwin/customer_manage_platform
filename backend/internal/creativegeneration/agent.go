@@ -143,6 +143,22 @@ func (p *Product) DraftParameters(modelKey, nodeType string, given map[string]an
 			out[key] = text
 		}
 	}
+	if modeIdx := slices.IndexFunc(m.Parameters, func(p Parameter) bool { return p.Key == "generation_mode" }); modeIdx >= 0 {
+		activeMode := m.Parameters[modeIdx].Default
+		if raw, ok := out["generation_mode"].(string); ok && raw != "" {
+			activeMode = raw
+		}
+		if activeMode != "" {
+			for key := range out {
+				if i := slices.IndexFunc(m.Parameters, func(p Parameter) bool { return p.Key == key }); i >= 0 {
+					param := m.Parameters[i]
+					if len(param.Modes) > 0 && !slices.Contains(param.Modes, activeMode) {
+						return nil, refuse("参数 %s 仅在 generation_mode=%s 时可用，当前 %s 模式不支持", key, strings.Join(param.Modes, "/"), activeMode)
+					}
+				}
+			}
+		}
+	}
 	return json.Marshal(out)
 }
 
@@ -241,15 +257,28 @@ func (p *Product) submitNode(ctx context.Context, scope store.AccountScope, in A
 		var public creativeops.Public
 		if !errors.As(err, &refusal) && !errors.As(err, &charErr) && !errors.As(err, &public) &&
 			(errors.Is(err, creativeops.ErrValidation) || errors.Is(err, gw.ErrValidation)) {
-			return videoValidationRefusal(m.Key)
+			return videoValidationRefusal(m.Key, draftGenerationMode(node.Prompt.Parameters))
 		}
 	}
 	return err
 }
 
-func videoValidationRefusal(modelKey string) error {
-	if modelKey == "minimax-h3-frames" {
-		return refuse("首尾帧视频模型（minimax-h3-frames）需要 1–2 张参考图（JPEG/PNG/WebP，单张不超过 30MB），不支持视频或音频参考，也不支持设置比例（aspect_ratio）参数；提示词需为 1–16000 字")
+func draftGenerationMode(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var params struct {
+		GenerationMode string `json:"generation_mode"`
+	}
+	if json.Unmarshal(raw, &params) != nil {
+		return ""
+	}
+	return params.GenerationMode
+}
+
+func videoValidationRefusal(modelKey, mode string) error {
+	if mode == "frames" {
+		return refuse("模型 %s 的首尾帧模式（generation_mode=frames）需要 1–2 张参考图（JPEG/PNG/WebP，单张不超过 30MB），不支持视频或音频参考，也不支持设置比例（aspect_ratio）参数；提示词需为 1–16000 字", modelKey)
 	}
 	return refuse("提示词、参数或参考不符合视频模型 %s 的要求（未连媒体参考时不支持 adaptive 自适应比例；多模态参考最多 9 张图≤30MB、3 段 MP4 视频≤50MB、3 段 MP3/WAV 音频≤15MB；提示词需为 1–16000 字）", modelKey)
 }

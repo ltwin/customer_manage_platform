@@ -30,7 +30,7 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 	must(t, err)
 	videoCount := 0
 	if slices.ContainsFunc(media.Capabilities().Formats, func(f creativemedia.Format) bool { return f.Mime == "video/mp4" }) {
-		videoCount = 2
+		videoCount = 1
 	}
 	for _, tc := range []struct {
 		name   string
@@ -69,7 +69,7 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 				"gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare",
 				"gpt-image-2.6-sunburst", "gpt-image-2.6-flare",
 				"nano-banana-pro", "nano-banana-2", "nano-banana-2.1",
-				"minimax-h3", "minimax-h3-frames",
+				"minimax-h3",
 			}
 			lastPos := -1
 			seen := map[string]bool{}
@@ -146,29 +146,31 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 						t.Fatalf("minimax-h3 header=%+v", m)
 					}
 					var keys []string
-					var ratioParam creativegeneration.Parameter
+					var modeParam, ratioParam, resParam, durParam creativegeneration.Parameter
 					for _, p := range m.Parameters {
 						keys = append(keys, p.Key)
-						if p.Key == "aspect_ratio" {
+						switch p.Key {
+						case "generation_mode":
+							modeParam = p
+						case "aspect_ratio":
 							ratioParam = p
+						case "resolution":
+							resParam = p
+						case "duration":
+							durParam = p
 						}
 					}
-					if !slices.Equal(keys, []string{"resolution", "duration", "aspect_ratio"}) {
+					if !slices.Equal(keys, []string{"generation_mode", "aspect_ratio", "resolution", "duration"}) {
 						t.Fatalf("minimax-h3 parameter keys=%v", keys)
 					}
-					if ratioParam.Default != "16:9" || !slices.Equal(ratioParam.Options, []string{"adaptive", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}) {
+					if modeParam.Default != "reference" || !slices.Equal(modeParam.Options, []string{"reference", "frames"}) || len(modeParam.Modes) != 0 {
+						t.Fatalf("minimax-h3 generation_mode=%+v", modeParam)
+					}
+					if ratioParam.Default != "16:9" || !slices.Equal(ratioParam.Options, []string{"adaptive", "16:9", "9:16", "4:3", "3:4", "1:1", "21:9"}) || !slices.Equal(ratioParam.Modes, []string{"reference"}) {
 						t.Fatalf("minimax-h3 aspect_ratio=%+v", ratioParam)
 					}
-				case m.Key == "minimax-h3-frames":
-					if m.Kind != "video" || m.ConfigurationRevision != gw.RunningHubMiniMaxH3PolicyVersion {
-						t.Fatalf("minimax-h3-frames header=%+v", m)
-					}
-					var keys []string
-					for _, p := range m.Parameters {
-						keys = append(keys, p.Key)
-					}
-					if !slices.Equal(keys, []string{"resolution", "duration"}) {
-						t.Fatalf("minimax-h3-frames parameter keys=%v", keys)
+					if len(resParam.Modes) != 0 || len(durParam.Modes) != 0 {
+						t.Fatalf("minimax-h3 common params must not restrict modes: res=%+v dur=%+v", resParam, durParam)
 					}
 				}
 				if m.Key == "nano-banana-2.1" && m.Label != "Nano Banana 2.1" {
@@ -186,8 +188,8 @@ func TestComposeIndependentImageSuppliers(t *testing.T) {
 				t.Fatal("Nano Banana 2.1 availability must follow RunningHub key")
 			}
 			wantVideo := videoCount > 0 && tc.values["RUNNINGHUB_API_KEY"] != ""
-			if seen["minimax-h3"] != wantVideo || seen["minimax-h3-frames"] != wantVideo {
-				t.Fatalf("video availability mismatch: got h3=%v frames=%v want=%v", seen["minimax-h3"], seen["minimax-h3-frames"], wantVideo)
+			if seen["minimax-h3"] != wantVideo {
+				t.Fatalf("video availability mismatch: got h3=%v want=%v", seen["minimax-h3"], wantVideo)
 			}
 		})
 	}

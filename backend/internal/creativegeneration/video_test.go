@@ -282,9 +282,15 @@ func TestVideoGenerationDualModeAndFramesFlow(t *testing.T) {
 		t.Fatalf("text_to_video adaptive must be rejected, got %v", err)
 	}
 
-	// 3. 首尾帧无图预检拒绝。
-	if _, err := submitDraft(vidNode, "minimax-h3-frames", "过渡", `{}`); !errors.Is(err, creativeops.ErrValidation) {
+	// 3. 首尾帧无图预检拒绝；助手 DraftParameters 拒绝在 frames 下传 aspect_ratio。
+	if _, err := submitDraft(vidNode, "minimax-h3", "过渡", `{"generation_mode":"frames"}`); !errors.Is(err, creativeops.ErrValidation) {
 		t.Fatalf("frames without image must be rejected, got %v", err)
+	}
+	if _, err := product.DraftParameters("minimax-h3", "core.video", map[string]any{"generation_mode": "frames", "aspect_ratio": "16:9"}); err == nil {
+		t.Fatal("DraftParameters must reject aspect_ratio in frames mode")
+	}
+	if raw, err := product.DraftParameters("minimax-h3", "core.video", map[string]any{"generation_mode": "frames", "resolution": "768P", "duration": "6"}); err != nil || !strings.Contains(string(raw), `"generation_mode":"frames"`) {
+		t.Fatalf("DraftParameters valid frames params failed: raw=%s err=%v", raw, err)
 	}
 
 	// 4. 文生视频成功入库并采用。
@@ -351,10 +357,10 @@ func TestVideoGenerationDualModeAndFramesFlow(t *testing.T) {
 	}
 
 	// 首尾帧拒绝 aspect_ratio，正常参数通过
-	if _, err := submitDraft(framesNode, "minimax-h3-frames", "首尾帧过渡", `{"aspect_ratio":"16:9"}`); !errors.Is(err, creativeops.ErrValidation) {
+	if _, err := submitDraft(framesNode, "minimax-h3", "首尾帧过渡", `{"generation_mode":"frames","aspect_ratio":"16:9"}`); !errors.Is(err, creativeops.ErrValidation) {
 		t.Fatalf("frames with aspect_ratio must be rejected, got %v", err)
 	}
-	receipt, err = submitDraft(framesNode, "minimax-h3-frames", "从 @["+refImg1+"] 过渡到 @["+refImg2+"]", `{"resolution":"768P","duration":"5"}`)
+	receipt, err = submitDraft(framesNode, "minimax-h3", "从 @["+refImg1+"] 过渡到 @["+refImg2+"]", `{"generation_mode":"frames","resolution":"768P","duration":"5"}`)
 	must(t, err)
 	must(t, json.Unmarshal(receipt.Outcome.Response, &exec))
 	done = runVideoToDone(t, e, svc, creativecanvas.ExecutionTarget{CanvasID: proj.CanvasID, ExecutionID: exec.ID})
@@ -853,7 +859,7 @@ func TestVideoRealOpenerRevocationStopsRouteImmediately(t *testing.T) {
 	_, err = creativecanvas.SaveNodePrompt(t.Context(), e.scope, cmd(creativecanvas.SavePromptInput{
 		CanvasID: proj.CanvasID, NodeID: vidNode, ExpectedTopologyRevision: canvas.TopologyRevision,
 		ReadSet: creativecanvas.ReadSetFor(canvas), ActionKey: creativecanvas.GenerationAction,
-		Text: "撤权测试", ModelKey: "minimax-h3-frames", Parameters: json.RawMessage(`{}`),
+		Text: "撤权测试", ModelKey: "minimax-h3", Parameters: json.RawMessage(`{"generation_mode":"frames"}`),
 	}))
 	must(t, err)
 	canvas, err = creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
@@ -1185,13 +1191,13 @@ func TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal(t *testing.T) {
 	}))
 	must(t, err)
 
-	// (a) minimax-h3-frames 连 3 视图角色卡 -> CharacterGenerationError{Limit: 2, Total: 3}
+	// (a) minimax-h3 (generation_mode=frames) 连 3 视图角色卡 -> CharacterGenerationError{Limit: 2, Total: 3}
 	canvas, err := creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
 	must(t, err)
 	_, err = creativecanvas.SaveNodePrompt(t.Context(), e.scope, cmd(creativecanvas.SavePromptInput{
 		CanvasID: proj.CanvasID, NodeID: vidNode, ExpectedTopologyRevision: canvas.TopologyRevision,
 		ReadSet: creativecanvas.ReadSetFor(canvas), ActionKey: creativecanvas.GenerationAction,
-		Text: "@[" + cardNode + "] 迎着海风回头微笑", ModelKey: "minimax-h3-frames", Parameters: json.RawMessage(`{}`),
+		Text: "@[" + cardNode + "] 迎着海风回头微笑", ModelKey: "minimax-h3", Parameters: json.RawMessage(`{"generation_mode":"frames"}`),
 	}))
 	must(t, err)
 	canvas, err = creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
@@ -1219,7 +1225,7 @@ func TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal(t *testing.T) {
 	_, err = creativecanvas.SaveNodePrompt(t.Context(), e.scope, cmd(creativecanvas.SavePromptInput{
 		CanvasID: proj.CanvasID, NodeID: emptyVid, ExpectedTopologyRevision: canvas.TopologyRevision,
 		ReadSet: creativecanvas.ReadSetFor(canvas), ActionKey: creativecanvas.GenerationAction,
-		Text: "无图首尾帧", ModelKey: "minimax-h3-frames", Parameters: json.RawMessage(`{}`),
+		Text: "无图首尾帧", ModelKey: "minimax-h3", Parameters: json.RawMessage(`{"generation_mode":"frames"}`),
 	}))
 	must(t, err)
 	canvas, err = creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
@@ -1234,7 +1240,7 @@ func TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal(t *testing.T) {
 		Seed: "agent-vid-empty-frames", CanvasID: proj.CanvasID, NodeID: emptyVid, DraftRevision: int64(evNode.Prompt.Revision),
 	})
 	var refusal *creativegeneration.Refusal
-	if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "minimax-h3-frames") || strings.Contains(refusal.Message, "25MiB") {
+	if !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "generation_mode=frames") || strings.Contains(refusal.Message, "25MiB") {
 		t.Fatalf("agent video refusal mismatch: %v", err)
 	}
 

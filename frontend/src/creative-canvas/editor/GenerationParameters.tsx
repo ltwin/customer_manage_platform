@@ -1,8 +1,12 @@
+import type { CSSProperties } from 'react'
 import {
+  activeGenerationMode,
+  consecutiveIntegerOptions,
   generationParameterKeys,
   optionLabel,
   parameterValue,
   selectedOption,
+  visibleParameters,
   type GenerationParameter,
 } from './generation.ts'
 
@@ -39,31 +43,116 @@ type Props = {
   values: Record<string, unknown>
   disabled: boolean
   onChange: (key: string, value: string | number | boolean) => void
+  onModeChange?: (mode: string) => void
   onError: (message: string) => void
 }
 
-/** 图像与视频生成模型的分节参数面板：画质、清晰度、时长、背景、比例、数量。 */
+/** 图像与视频生成模型的分节参数面板：生成方式 Tab、比例、画质、清晰度、时长滑块、背景、数量。 */
 export default function GenerationParameters({
   fields,
   values,
   disabled,
   onChange,
+  onModeChange,
   onError,
 }: Props) {
-  const ratio = fields.find((f) => f.key === 'aspect_ratio')
+  const active = visibleParameters(fields, values)
+  const mode = activeGenerationMode(fields, values)
+  const hasRatioInModel = fields.some((f) => f.key === 'aspect_ratio')
+  const ratio = active.find((f) => f.key === 'aspect_ratio')
   const autoRatio = !!ratio && selectedOption(ratio, values) === 'auto'
   return (
     <div className="cc-image-params">
       {generationParameterKeys.map((key) => {
-        const field = fields.find((f) => f.key === key)
+        const field = active.find((f) => f.key === key)
         if (!field) return null
+        if (key === 'generation_mode' && field.options.length <= 1) return null
         const current = selectedOption(field, values)
+        if (key === 'generation_mode') {
+          const ratioHidden = mode === 'frames' && hasRatioInModel && !ratio
+          return (
+            <fieldset key={key} disabled={disabled}>
+              <legend>{field.label}</legend>
+              <div
+                className="cc-mode-tabs"
+                role="tablist"
+                aria-label={field.label}
+              >
+                {field.options.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    role="tab"
+                    aria-selected={current === option}
+                    className={current === option ? 'is-active' : ''}
+                    onClick={() => {
+                      if (option === current) return
+                      if (onModeChange) onModeChange(option)
+                      else onChange(key, option)
+                    }}
+                  >
+                    {optionLabel(key, option)}
+                  </button>
+                ))}
+              </div>
+              {ratioHidden && (
+                <p className="cc-mode-hint">
+                  画幅跟随首帧，按参考顺序取第 1 张作首帧、第 2 张作尾帧
+                </p>
+              )}
+            </fieldset>
+          )
+        }
+        const sliderRange =
+          key === 'duration' ? consecutiveIntegerOptions(field.options) : null
+        if (sliderRange) {
+          const currentNum = Number(current) || sliderRange.min
+          const span = Math.max(1, sliderRange.max - sliderRange.min)
+          const pct = Math.max(
+            0,
+            Math.min(100, ((currentNum - sliderRange.min) / span) * 100),
+          )
+          return (
+            <fieldset key={key} disabled={disabled}>
+              <legend className="cc-slider-legend">
+                <span>{field.label}</span>
+                <output className="cc-slider-value">
+                  {optionLabel(key, String(currentNum))}
+                </output>
+              </legend>
+              <div className="cc-duration-slider">
+                <span className="cc-slider-bound">{sliderRange.min}s</span>
+                <input
+                  type="range"
+                  className="cc-range-input"
+                  min={sliderRange.min}
+                  max={sliderRange.max}
+                  step={1}
+                  value={currentNum}
+                  disabled={disabled}
+                  aria-label={field.label}
+                  aria-valuetext={optionLabel(key, String(currentNum))}
+                  style={{ '--slider-pct': `${pct}%` } as CSSProperties}
+                  onChange={(e) => {
+                    try {
+                      const v = parameterValue(field, e.target.value)
+                      if (v !== undefined) onChange(key, v)
+                    } catch (err) {
+                      onError(err instanceof Error ? err.message : String(err))
+                    }
+                  }}
+                />
+                <span className="cc-slider-bound">{sliderRange.max}s</span>
+              </div>
+            </fieldset>
+          )
+        }
         const muted = key === 'resolution' && autoRatio
         const gridClass =
           key === 'aspect_ratio'
             ? 'cc-ratio-grid'
-            : key === 'duration'
-              ? 'cc-duration-grid'
+            : field.options.length === 2
+              ? 'cc-segment is-two'
               : 'cc-segment'
         return (
           <fieldset key={key} disabled={disabled || muted}>

@@ -179,7 +179,7 @@
   color: var(--fg);
 }
 .cc-generation-options {
-  max-width: 240px;
+  max-width: 270px;
 }
 .cc-generation .cc-generation-chip {
   height: 30px;
@@ -646,25 +646,240 @@
   font-size: 10px;
 }
 
-.cc-ref-frame-slot {
+.cc-generation-refs.is-frames-mode {
+  padding-top: 12px;
+  gap: 8px;
+}
+
+.cc-generation button.cc-ref-add-trigger {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--s3);
+  color: var(--fg-2);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.cc-generation button.cc-ref-add-trigger:hover,
+.cc-generation button.cc-ref-add-trigger.is-open {
+  background: var(--s4);
+  color: var(--fg);
+}
+
+.cc-frame-card {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  width: 50px;
+  height: 50px;
+  flex: none;
+}
+.cc-generation button.cc-frame-card-body {
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--line-2);
+  background: var(--s3);
+  overflow: hidden;
+}
+.cc-frame-card-body .cc-media,
+.cc-frame-card-body .cc-media img,
+.cc-frame-local-img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+  display: block;
+}
+.cc-generation button.cc-frame-card-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--s2);
+  color: var(--fg-2);
+  border: 1px solid var(--line-2);
+}
+.cc-generation button.cc-frame-card-remove:hover {
+  background: var(--s4);
+  color: var(--fg);
+}
+.cc-frame-card > .cc-ref-frame-badge,
+.cc-frame-add-slot > .cc-ref-frame-badge {
+  position: absolute;
+  top: -7px;
+  left: 4px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.cc-generation button.cc-frame-add-slot {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--fg-2);
+  flex: none;
+}
+.cc-generation button.cc-frame-add-slot:hover,
+.cc-generation button.cc-frame-add-slot.is-open,
+.cc-generation button.cc-frame-add-slot.is-drag-over {
+  border-color: var(--fg-2);
+  background: var(--s3);
+  color: var(--fg);
 }
 
 .cc-ref-frame-badge {
   flex: none;
   padding: 1px 5px;
   border: 1px solid var(--line-2);
-  border-radius: 3px;
-  background: var(--s4);
+  border-radius: 999px;
+  background: var(--s2);
   color: var(--fg-2);
   font-style: normal;
   font-size: 10px;
-  line-height: 1.4;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
-/* 图片模型参数：分节按钮与比例网格（参考 owner 2026-10-09 截图）。 */
+.cc-generation-frame-warn {
+  margin: 4px 12px 0;
+  color: var(--warn, #e2a74b);
+  font-size: 11px;
+}
+
+/* TapNow 风格「+」添加参考三选一菜单（浮在画布顶层，避免被面板滚动裁剪）。 */
+.cc-ref-add-menu {
+  position: fixed;
+  z-index: 68;
+  padding: 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--s2);
+  box-shadow: var(--shadow);
+  color: var(--fg);
+  font-size: 12px;
+}
+.cc-ref-add-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.cc-ref-add-menu > button:hover {
+  background: var(--s4);
+  color: var(--fg);
+}
+.cc-ref-add-menu > button small {
+  margin-left: auto;
+  color: var(--fg-3);
+  font-size: 11px;
+}
+.cc-ref-canvas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--fg-3);
+  font-size: 11px;
+}
+.cc-ref-canvas-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  padding: 2px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  font: inherit;
+}
+.cc-ref-canvas-head button:hover {
+  background: var(--s4);
+  color: var(--fg);
+}
+.cc-ref-canvas-list {
+  max-height: 220px;
+  overflow: auto;
+  padding-top: 4px;
+}
+.cc-ref-canvas-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.cc-ref-canvas-item:hover {
+  background: var(--s4);
+  color: var(--fg);
+}
+.cc-ref-canvas-thumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--s3);
+  overflow: hidden;
+}
+.cc-ref-canvas-thumb .cc-media,
+.cc-ref-canvas-thumb .cc-media img,
+.cc-ref-canvas-thumb .cc-media video,
+.cc-ref-canvas-thumb img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+}
+.cc-ref-canvas-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-ref-canvas-item small {
+  flex: none;
+  color: var(--fg-3);
+  font-size: 10px;
+}
+.cc-ref-canvas-empty {
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--fg-3);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* 参数弹层：TapNow 风格生成方式分段 Tab、比例网格、清晰度与时长滑块。 */
 .cc-image-params fieldset {
   margin: 0 0 12px;
   padding: 0;
@@ -678,6 +893,7 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
+  width: 100%;
   margin-bottom: 6px;
   color: var(--fg-2);
 }
@@ -685,24 +901,105 @@
   color: var(--fg-3);
   font-size: 10px;
 }
+.cc-mode-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--s3);
+  border: 1px solid var(--line);
+}
+.cc-generation .cc-mode-tabs button {
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+.cc-generation .cc-mode-tabs button.is-active {
+  background: var(--s4);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 28%);
+}
+.cc-mode-hint {
+  margin: 6px 0 0;
+  color: var(--fg-3);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.cc-slider-legend {
+  justify-content: space-between;
+}
+.cc-slider-value {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.cc-duration-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.cc-slider-bound {
+  flex: none;
+  color: var(--fg-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cc-generation .cc-range-input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--fg) 0%,
+    var(--fg) var(--slider-pct, 0%),
+    var(--s4) var(--slider-pct, 0%),
+    var(--s4) 100%
+  );
+  cursor: pointer;
+}
+.cc-generation .cc-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: 2px solid var(--s2);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+  cursor: pointer;
+}
+.cc-generation .cc-range-input::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: 2px solid var(--s2);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+  cursor: pointer;
+}
 .cc-segment {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
+.cc-segment.is-two {
+  grid-template-columns: repeat(2, 1fr);
+}
 .cc-ratio-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 6px;
-}
-.cc-duration-grid {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 6px;
-}
-.cc-generation .cc-duration-grid button {
-  padding: 0 2px;
-  font-size: 11px;
 }
 .cc-generation .cc-image-params button {
   min-width: 0;
@@ -710,6 +1007,10 @@
   border: 1px solid var(--line-2);
   background: transparent;
   color: var(--fg-2);
+}
+.cc-generation .cc-image-params .cc-mode-tabs button {
+  height: 30px;
+  border: 0;
 }
 .cc-generation .cc-ratio-grid button {
   flex-direction: column;

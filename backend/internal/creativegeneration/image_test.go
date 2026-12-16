@@ -452,7 +452,7 @@ func TestRunningHubKeyOnlyRestartRetainsRecovery(t *testing.T) {
 	composed.Service.SetRuntime(queue)
 	wantModels := 8
 	if slices.ContainsFunc(f.media.Capabilities().Formats, func(format creativemedia.Format) bool { return format.Mime == "video/mp4" }) {
-		wantModels = 10
+		wantModels = 9
 	}
 	if len(composed.Product.Models()) != wantModels {
 		t.Fatalf("key-only composition must enable %d models and retain recovery, got %d", wantModels, len(composed.Product.Models()))

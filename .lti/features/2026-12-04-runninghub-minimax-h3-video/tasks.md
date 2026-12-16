@@ -25,3 +25,8 @@
 ## 5. 运维文档与端到端实测验收（docs & verification）
 
 - [x] 5.1 更新生成路由运维文档并完成分级验证、浏览器视检与低成本真机协议抽验（`docs/dev/creative-generation-routing.md`）：同步视频生成路由、多供应商优先级故障切换、RunningHub MiniMax H3 两轮实测基线与分层时限运维说明；串行完成受影响 Go 包测试、前端单测/构建、浏览器实测空视频节点面板样式与交互，以及 `RUNNINGHUB_VIDEO_LIVE=1` 低成本协议抽验。
+
+## 6. TapNow 交互范式重构（单一模型 + 参数模式 Tab + 时长滑块 + 节点内参考槽位与上传）
+
+- [x] 6.1 扩展 OpenAPI `CreativeGenerationParameter.modes` 并合并为单一 `minimax-h3` 三模式策略（`api/openapi.yaml`、`api.gen.go`、`schema.d.ts`、`llmgateway`、`creativegeneration`、`creativeagent`）：合并 `minimax-h3` 与 `minimax-h3-frames` 为单一模型（以 `generation_mode = reference | frames` 区分）；`policyParameters` 自动推导参数 `Modes`；更新 `DraftParameters`、`canvas_tools.go` 与全套后端单测/集成测试。
+- [x] 6.2 实现 TapNow 前端参数弹层、时长滑块与节点内参考上传/连线交互（`generation.ts`、`GenerationParameters.tsx`、`GenerationReference.tsx`、`LibraryDrawer.tsx`、`NodeGenerationPanel.tsx`、`WorkspacePage.tsx`、`generation.css`、`creative-generation.test.ts`）：参数弹层顶部「生成方式」分段 Tab 与公共参数保留、连续时长滑块、底栏芯片显性回显模式；首尾帧模式视觉槽位（先首帧后尾帧，支持拖拽与本机上传自动建图节点连线、画布选图与资产库单帧选择）；全能参考模式 `+`/`×` 三选一浮层（从画布添加 / 从本机上传 / 从资产库选择）；补齐前端单测与 Chromium 浏览器端到端实测。

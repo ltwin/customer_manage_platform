@@ -6807,9 +6807,12 @@ type CreativeGenerationModelKind string
 // CreativeGenerationParameter defines model for CreativeGenerationParameter.
 type CreativeGenerationParameter struct {
 	// Default 与 options 相同的字符串表示；缺省表示没有默认值，服务端按规则补齐。
-	Default  *string                         `json:"default,omitempty"`
-	Key      string                          `json:"key"`
-	Label    string                          `json:"label"`
+	Default *string `json:"default,omitempty"`
+	Key     string  `json:"key"`
+	Label   string  `json:"label"`
+
+	// Modes 仅当参数只在部分 generation_mode 下生效时返回，列举适用模式键（如 ["reference"]）；缺省表示对全部模式通用。
+	Modes    *[]string                       `json:"modes,omitempty"`
 	Options  []string                        `json:"options"`
 	Required bool                            `json:"required"`
 	Type     CreativeGenerationParameterType `json:"type"`

@@ -18,7 +18,6 @@ const (
 func RunningHubVideoModels() []string {
 	return []string{
 		"minimax-h3",
-		"minimax-h3-frames",
 	}
 }
 
@@ -44,11 +43,7 @@ func RunningHubVideoPolicies(currency string) ([]GenerationPolicy, error) {
 	if err != nil {
 		return nil, err
 	}
-	frames, err := runningHubMiniMaxH3FramesPolicy(currency)
-	if err != nil {
-		return nil, err
-	}
-	return []GenerationPolicy{h3, frames}, nil
+	return []GenerationPolicy{h3}, nil
 }
 
 func runningHubVideoOutputPolicy() GenerationOutputPolicy {
@@ -66,9 +61,10 @@ func runningHubMiniMaxH3Policy(currency string) (GenerationPolicy, error) {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"aspect_ratio": map[string]any{"type": "string", "enum": runningHubVideoFixedRatios()},
-			"resolution":   map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
-			"duration":     map[string]any{"type": "string", "enum": runningHubVideoDurations()},
+			"generation_mode": map[string]any{"type": "string", "enum": []string{"reference"}},
+			"aspect_ratio":    map[string]any{"type": "string", "enum": runningHubVideoFixedRatios()},
+			"resolution":      map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
+			"duration":        map[string]any{"type": "string", "enum": runningHubVideoDurations()},
 		},
 	}
 	textSchema, err := generationInputSchema([]string{"text"}, textParamsSchema)
@@ -79,24 +75,51 @@ func runningHubMiniMaxH3Policy(currency string) (GenerationPolicy, error) {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"aspect_ratio": map[string]any{"type": "string", "enum": runningHubVideoMultimodalRatios()},
-			"resolution":   map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
-			"duration":     map[string]any{"type": "string", "enum": runningHubVideoDurations()},
+			"generation_mode": map[string]any{"type": "string", "enum": []string{"reference"}},
+			"aspect_ratio":    map[string]any{"type": "string", "enum": runningHubVideoMultimodalRatios()},
+			"resolution":      map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
+			"duration":        map[string]any{"type": "string", "enum": runningHubVideoDurations()},
 		},
 	}
 	multiSchema, err := generationInputSchema([]string{"image", "video", "audio", "text"}, multiParamsSchema)
 	if err != nil {
 		return GenerationPolicy{}, err
 	}
-	params := map[string]GenerationFactType{
-		"aspect_ratio": {Type: "string"},
-		"resolution":   {Type: "string"},
-		"duration":     {Type: "string"},
+	// 首尾帧模式显式要求 generation_mode=frames 且无默认值，避免省略 generation_mode 时与全能参考模式歧义。
+	framesParamsSchema := map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"generation_mode"},
+		"properties": map[string]any{
+			"generation_mode": map[string]any{"type": "string", "enum": []string{"frames"}},
+			"resolution":      map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
+			"duration":        map[string]any{"type": "string", "enum": runningHubVideoDurations()},
+		},
 	}
-	defaults := map[string]json.RawMessage{
-		"aspect_ratio": json.RawMessage(`"16:9"`),
-		"resolution":   json.RawMessage(`"2K"`),
-		"duration":     json.RawMessage(`"5"`),
+	framesSchema, err := generationInputSchema([]string{"image", "text"}, framesParamsSchema)
+	if err != nil {
+		return GenerationPolicy{}, err
+	}
+	refParams := map[string]GenerationFactType{
+		"generation_mode": {Type: "string"},
+		"aspect_ratio":    {Type: "string"},
+		"resolution":      {Type: "string"},
+		"duration":        {Type: "string"},
+	}
+	refDefaults := map[string]json.RawMessage{
+		"generation_mode": json.RawMessage(`"reference"`),
+		"aspect_ratio":    json.RawMessage(`"16:9"`),
+		"resolution":      json.RawMessage(`"2K"`),
+		"duration":        json.RawMessage(`"5"`),
+	}
+	framesParams := map[string]GenerationFactType{
+		"generation_mode": {Type: "string"},
+		"resolution":      {Type: "string"},
+		"duration":        {Type: "string"},
+	}
+	framesDefaults := map[string]json.RawMessage{
+		"resolution": json.RawMessage(`"2K"`),
+		"duration":   json.RawMessage(`"5"`),
 	}
 	imageMIMEs := []json.RawMessage{
 		json.RawMessage(`"image/jpeg"`),
@@ -115,8 +138,8 @@ func runningHubMiniMaxH3Policy(currency string) (GenerationPolicy, error) {
 			Kind:        GenerationVideo,
 			InputSchema: textSchema,
 		},
-		Parameters: params,
-		Defaults:   defaults,
+		Parameters: refParams,
+		Defaults:   refDefaults,
 		Pricing:    []GenerationPriceComponent{},
 		Output:     runningHubVideoOutputPolicy(),
 	}
@@ -127,8 +150,8 @@ func runningHubMiniMaxH3Policy(currency string) (GenerationPolicy, error) {
 			Kind:        GenerationVideo,
 			InputSchema: multiSchema,
 		},
-		Parameters: params,
-		Defaults:   defaults,
+		Parameters: refParams,
+		Defaults:   refDefaults,
 		Pricing:    []GenerationPriceComponent{},
 		Output:     runningHubVideoOutputPolicy(),
 		Rules: []GenerationConstraint{
@@ -181,62 +204,15 @@ func runningHubMiniMaxH3Policy(currency string) (GenerationPolicy, error) {
 			},
 		},
 	}
-	def := GenerationPolicyDefinition{
-		EngineVersion:  GenerationPolicyEngineVersion,
-		Version:        RunningHubMiniMaxH3PolicyVersion,
-		Profile:        GenerationProfileDefinition{ModelKey: "minimax-h3", ModelRevision: "2026-12-04", Version: "1"},
-		DeploymentID:   "runninghub-videos-minimax-h3",
-		AdapterVersion: RunningHubVideoAdapterVersion,
-		Currency:       currency,
-		Billing:        GenerationBillingDisabled,
-		Modes:          []GenerationPolicyMode{textMode, multiMode},
-	}
-	target := GenerationPolicyTarget{
-		ModelKey:       def.Profile.ModelKey,
-		ModelRevision:  def.Profile.ModelRevision,
-		DeploymentID:   def.DeploymentID,
-		AdapterVersion: def.AdapterVersion,
-		Modes:          []string{"text_to_video", "multimodal_to_video"},
-		Billing:        GenerationBillingDisabled,
-	}
-	return compileRunningHubVideoPolicy(def, target)
-}
-
-func runningHubMiniMaxH3FramesPolicy(currency string) (GenerationPolicy, error) {
-	paramsSchema := map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"resolution": map[string]any{"type": "string", "enum": runningHubVideoResolutions()},
-			"duration":   map[string]any{"type": "string", "enum": runningHubVideoDurations()},
-		},
-	}
-	schema, err := generationInputSchema([]string{"image", "text"}, paramsSchema)
-	if err != nil {
-		return GenerationPolicy{}, err
-	}
-	params := map[string]GenerationFactType{
-		"resolution": {Type: "string"},
-		"duration":   {Type: "string"},
-	}
-	defaults := map[string]json.RawMessage{
-		"resolution": json.RawMessage(`"2K"`),
-		"duration":   json.RawMessage(`"5"`),
-	}
-	imageMIMEs := []json.RawMessage{
-		json.RawMessage(`"image/jpeg"`),
-		json.RawMessage(`"image/png"`),
-		json.RawMessage(`"image/webp"`),
-	}
-	mode := GenerationPolicyMode{
+	framesMode := GenerationPolicyMode{
 		Definition: GenerationModeDefinition{
 			Key:         "image_to_video",
 			Version:     "1",
 			Kind:        GenerationVideo,
-			InputSchema: schema,
+			InputSchema: framesSchema,
 		},
-		Parameters: params,
-		Defaults:   defaults,
+		Parameters: framesParams,
+		Defaults:   framesDefaults,
 		Pricing:    []GenerationPriceComponent{},
 		Output:     runningHubVideoOutputPolicy(),
 		Rules: []GenerationConstraint{
@@ -261,19 +237,19 @@ func runningHubMiniMaxH3FramesPolicy(currency string) (GenerationPolicy, error) 
 	def := GenerationPolicyDefinition{
 		EngineVersion:  GenerationPolicyEngineVersion,
 		Version:        RunningHubMiniMaxH3PolicyVersion,
-		Profile:        GenerationProfileDefinition{ModelKey: "minimax-h3-frames", ModelRevision: "2026-12-04", Version: "1"},
-		DeploymentID:   "runninghub-videos-minimax-h3-frames",
+		Profile:        GenerationProfileDefinition{ModelKey: "minimax-h3", ModelRevision: "2026-12-04", Version: "1"},
+		DeploymentID:   "runninghub-videos-minimax-h3",
 		AdapterVersion: RunningHubVideoAdapterVersion,
 		Currency:       currency,
 		Billing:        GenerationBillingDisabled,
-		Modes:          []GenerationPolicyMode{mode},
+		Modes:          []GenerationPolicyMode{textMode, multiMode, framesMode},
 	}
 	target := GenerationPolicyTarget{
 		ModelKey:       def.Profile.ModelKey,
 		ModelRevision:  def.Profile.ModelRevision,
 		DeploymentID:   def.DeploymentID,
 		AdapterVersion: def.AdapterVersion,
-		Modes:          []string{"image_to_video"},
+		Modes:          []string{"text_to_video", "multimodal_to_video", "image_to_video"},
 		Billing:        GenerationBillingDisabled,
 	}
 	return compileRunningHubVideoPolicy(def, target)

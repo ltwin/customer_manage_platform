@@ -182,6 +182,9 @@ func (t *canvasTool) Info(context.Context) (*schema.ToolInfo, error) {
 					catalog.WriteString("；")
 				}
 				fmt.Fprintf(&catalog, "%s（%s）可取 %s，默认 %s", p.Key, p.Label, strings.Join(p.Options, "/"), p.Default)
+				if len(p.Modes) > 0 {
+					fmt.Fprintf(&catalog, "（仅 generation_mode=%s 时可用）", strings.Join(p.Modes, "/"))
+				}
 			}
 		}
 		return &schema.ToolInfo{

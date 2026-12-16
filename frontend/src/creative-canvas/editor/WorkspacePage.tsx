@@ -320,8 +320,12 @@ function Workspace({ account }: { account: string }) {
   const [savingMany, setSavingMany] = useState<string[] | null>(null)
   const nodeFileInput = useRef<HTMLInputElement>(null)
   const canvasFileInput = useRef<HTMLInputElement>(null)
+  const refFileInput = useRef<HTMLInputElement>(null)
   const canvasFileTarget = useRef({ x: 0, y: 0 })
   const nodeUploadTarget = useRef<{ id: string; kind: MediaKind } | null>(null)
+  const refUploadTarget = useRef<{ id: string; framesOnly: boolean } | null>(
+    null,
+  )
   const [compare, setCompare] = useState<{
     content: api.ContentDraft
     node: api.CanvasNode
@@ -1043,8 +1047,145 @@ function Workspace({ account }: { account: string }) {
       { select: [id] },
     )
   }
+  // 参考节点统一竖排在目标节点左侧并自动向左避让已有节点。
+  function referenceColumnOrigin(target: api.CanvasNode, heights: number[]) {
+    const gap = 32
+    const column =
+      heights.reduce((sum, h) => sum + h, 0) +
+      gap * Math.max(0, heights.length - 1)
+    const top = target.metadata.y + target.metadata.height / 2 - column / 2
+    const others = (view?.nodes ?? []).filter(
+      (n) =>
+        n.id !== target.id &&
+        n.metadata.type_key !== 'core.group' &&
+        !n.parent_id,
+    )
+    const hit = (x: number) =>
+      others.some(
+        (n) =>
+          n.metadata.x < x + NODE_WIDTH + 24 &&
+          n.metadata.x + n.metadata.width + 24 > x &&
+          n.metadata.y < top + column + 24 &&
+          n.metadata.y + n.metadata.height + 24 > top,
+      )
+    let x = target.metadata.x - NODE_WIDTH - 100
+    for (let i = 0; i < 8 && hit(x); i++) x -= NODE_WIDTH + 60
+    return { x, top, gap }
+  }
+  // 从节点内直接上传本机文件作为参考：立即创建媒体节点并连线到目标节点，同时保持目标节点选中。
+  function uploadReferenceFiles(
+    targetID: string,
+    files: File[],
+    framesOnly: boolean,
+  ) {
+    const target = view?.nodes.find((n) => n.id === targetID)
+    if (!view || !target || !editable || !files.length) return
+    if (!uploads.capabilities || uploads.capabilitiesError) {
+      setMediaError(uploads.capabilitiesError || '媒体上传暂不可用')
+      return
+    }
+    let accepted: { file: File; kind: MediaKind }[] = []
+    if (framesOnly) {
+      const file = files[0]!
+      const classified = classifyFile(file, uploads.capabilities, 'image')
+      if ('error' in classified) {
+        setMediaError(classified.error)
+        return
+      }
+      accepted = [{ file, kind: 'image' }]
+    } else {
+      const plan = importPlan(files, uploads.capabilities)
+      uploads.reject(plan.rejected)
+      if (!plan.accepted.length) return
+      accepted = plan.accepted
+    }
+    setMediaError('')
+    const heights = accepted.map(({ kind }) =>
+      kind === 'image' || kind === 'video'
+        ? NODE_WIDTH
+        : defaultNodeSize(`core.${kind}`).height,
+    )
+    const { x, top, gap } = referenceColumnOrigin(target, heights)
+    const ids = accepted.map(() => `cwnode_${crypto.randomUUID()}`)
+    const group = `import_${crypto.randomUUID()}`
+    setRedoStack([])
+    accepted.forEach(({ file, kind }, i) => showLocal(ids[i]!, file, kind))
+    let y = top
+    const actions: api.GraphAction[] = []
+    for (const [i, { file, kind }] of accepted.entries()) {
+      actions.push({
+        type: 'add_node',
+        node_id: ids[i]!,
+        type_key: `core.${kind}`,
+        title: fileTitle(file.name),
+        x,
+        y,
+      })
+      y += heights[i]! + gap
+    }
+    for (const id of ids) {
+      actions.push({
+        type: 'connect_reference',
+        source_node_id: id,
+        target_node_id: targetID,
+        source_port: 'output',
+        target_port: 'reference',
+        role: 'reference',
+      })
+    }
+    void stage(
+      { kind: 'actions', changeGroupID: group, actions },
+      { select: [targetID] },
+    )
+    importGroups.current.set(group, {
+      nodes: ids,
+      created: true,
+      edits: editCount.current,
+      fills: 0,
+    })
+    uploads.start(
+      accepted.map((a) => a.file),
+      () => ({ kind: 'staged' }),
+      group,
+      ids,
+    )
+    setCopyNotice(
+      framesOnly
+        ? '已添加首尾帧图片并连接到视频节点'
+        : `已上传并连接 ${accepted.length} 个参考`,
+    )
+  }
+  function openReferenceUpload(
+    targetID: string,
+    options: { framesOnly: boolean; multiple: boolean },
+  ) {
+    if (!uploads.capabilities || uploads.capabilitiesError) {
+      setMediaError(uploads.capabilitiesError || '媒体上传暂不可用')
+      return
+    }
+    const input = refFileInput.current
+    if (!input) return
+    const accept = options.framesOnly
+      ? mediaFileAccept(uploads.capabilities, 'image')
+      : (['image', 'video', 'audio'] as const)
+          .map((kind) => mediaFileAccept(uploads.capabilities!, kind))
+          .filter(Boolean)
+          .join(',')
+    if (!accept) {
+      setMediaError('当前未启用此类媒体上传')
+      return
+    }
+    refUploadTarget.current = { id: targetID, framesOnly: options.framesOnly }
+    input.accept = accept
+    input.multiple = options.multiple
+    input.click()
+  }
   // 为节点选参考：素材竖排在目标左侧并连线；左边已有节点就继续往左让。
-  function pickReferences(targetID: string, list: api.Asset[]) {
+  function pickReferences(
+    targetID: string,
+    list: api.Asset[],
+    options: { insertMention?: boolean } = {},
+  ) {
     const target = view?.nodes.find((n) => n.id === targetID)
     if (!view || !target || !queue || !editable) return
     if (hasPoseAsset(list)) return setCopyNotice(posePlacementNotice)
@@ -1060,26 +1201,7 @@ function Workspace({ account }: { account: string }) {
           ? NODE_WIDTH
           : defaultNodeSize(`core.${a.kind}`).height
     })
-    const gap = 32
-    const column =
-      heights.reduce((sum, h) => sum + h, 0) + gap * (heights.length - 1)
-    const top = target.metadata.y + target.metadata.height / 2 - column / 2
-    const others = view.nodes.filter(
-      (n) =>
-        n.id !== targetID &&
-        n.metadata.type_key !== 'core.group' &&
-        !n.parent_id,
-    )
-    const hit = (x: number) =>
-      others.some(
-        (n) =>
-          n.metadata.x < x + NODE_WIDTH + 24 &&
-          n.metadata.x + n.metadata.width + 24 > x &&
-          n.metadata.y < top + column + 24 &&
-          n.metadata.y + n.metadata.height + 24 > top,
-      )
-    let x = target.metadata.x - NODE_WIDTH - 100
-    for (let i = 0; i < 8 && hit(x); i++) x -= NODE_WIDTH + 60
+    const { x, top, gap } = referenceColumnOrigin(target, heights)
     const ids = picked.map(() => `cwnode_${crypto.randomUUID()}`)
     const preview: Record<string, api.Content> = {}
     let y = top
@@ -1108,9 +1230,10 @@ function Workspace({ account }: { account: string }) {
       })
     closeLibrary()
     setRedoStack([])
+    const shouldMention = options.insertMention !== false
     void stage({ kind: 'actions', preview, actions }, { select: [targetID] })
       .then(async (ok) => {
-        if (!ok) return
+        if (!ok || !shouldMention) return
         // 即使选材期间关闭输入框或切到另一个节点，引用也要留在目标的本机草稿中。
         const key = `prompt:${view.id}:${targetID}`
         const base =
@@ -1686,7 +1809,9 @@ function Workspace({ account }: { account: string }) {
           }}
           onPick={(list) => {
             if (libraryTask?.kind === 'pick')
-              pickReferences(libraryTask.nodeID, list)
+              pickReferences(libraryTask.nodeID, list, {
+                insertMention: libraryTask.insertMention,
+              })
           }}
           onClose={closeLibrary}
           tab={canvasID ? panelTab : 'assets'}
@@ -1957,13 +2082,37 @@ function Workspace({ account }: { account: string }) {
                       }
                       refresh={() => refreshCanvas.current()}
                       onPromptSaved={() => setConfirmedCanvas(canvasID)}
-                      onPickReferences={() =>
+                      onPickReferences={(opts) =>
                         openLibraryTask({
                           kind: 'pick',
-                          allowCharacter: acceptsCharacterReference(node.metadata.type_key),
+                          allowCharacter:
+                            opts?.allowCharacter ??
+                            acceptsCharacterReference(node.metadata.type_key),
+                          mediaKind: opts?.mediaKind,
+                          maxSelect: opts?.maxSelect,
+                          insertMention: opts?.insertMention,
+                          slotLabel: opts?.slotLabel,
                           nodeID: node.id,
                           title: node.metadata.title || '节点',
                         })
+                      }
+                      onUploadReferences={(opts) =>
+                        openReferenceUpload(node.id, opts)
+                      }
+                      onUploadReferenceFiles={(files, opts) =>
+                        uploadReferenceFiles(node.id, files, opts.framesOnly)
+                      }
+                      onConnectNode={(sourceNodeID) =>
+                        graphActions([
+                          {
+                            type: 'connect_reference',
+                            source_node_id: sourceNodeID,
+                            target_node_id: node.id,
+                            source_port: 'output',
+                            target_port: 'reference',
+                            role: 'reference',
+                          },
+                        ])
                       }
                       referenceRequest={referenceRequest}
                       onReferencesInserted={() => setReferenceRequest(null)}
@@ -2097,6 +2246,20 @@ function Workspace({ account }: { account: string }) {
           e.target.value = ''
           const { x, y } = canvasFileTarget.current
           if (files.length) void dropFiles(files, x, y)
+        }}
+      />
+      <input
+        ref={refFileInput}
+        type="file"
+        hidden
+        aria-label="上传参考媒体文件"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? [])
+          e.target.value = ''
+          const target = refUploadTarget.current
+          refUploadTarget.current = null
+          if (target && files.length)
+            uploadReferenceFiles(target.id, files, target.framesOnly)
         }}
       />
       <UploadTray

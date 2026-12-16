@@ -7721,6 +7721,8 @@ export interface components {
             options: string[];
             /** @description 与 options 相同的字符串表示；缺省表示没有默认值，服务端按规则补齐。 */
             default?: string;
+            /** @description 仅当参数只在部分 generation_mode 下生效时返回，列举适用模式键（如 ["reference"]）；缺省表示对全部模式通用。 */
+            modes?: string[];
         };
         CreativeGenerationModel: {
             configuration_revision: string;

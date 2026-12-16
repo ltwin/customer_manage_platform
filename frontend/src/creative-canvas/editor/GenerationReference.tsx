@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { Contact, FileText, X } from 'lucide-react'
+import { AudioLines, Contact, FileText, X } from 'lucide-react'
 import type { Content } from './api.ts'
 import { characterOf } from '../assets/character.ts'
+import { useLocalMedia } from './localMedia.ts'
 import { ReferenceContent, ReferencePreview } from './ReferencePreview.tsx'
 import { MediaFigure } from './MediaView.tsx'
 
-// 参考的预览独立于节点当前查看的版本，始终展示实际发送的主版本。
+// 参考的预览独立于节点当前查看的版本，始终展示实际发送的主版本；刚本机上传尚未入库时使用本机预览。
 export default function GenerationReference({
+  sourceID,
   title,
   content,
   disabled,
@@ -15,6 +17,7 @@ export default function GenerationReference({
   label,
   updated = false,
 }: {
+  sourceID?: string | null
   title: string
   content?: Content
   disabled: boolean
@@ -24,6 +27,7 @@ export default function GenerationReference({
   updated?: boolean
 }) {
   const [peek, setPeek] = useState<HTMLElement | null>(null)
+  const local = useLocalMedia(sourceID ?? '')
   const card = characterOf(content)
   const media = content && ['image', 'video', 'audio'].includes(content.kind)
   const open = (el: HTMLElement) => setPeek(el)
@@ -52,6 +56,18 @@ export default function GenerationReference({
       >
         {media ? (
           <MediaFigure content={content} kind={content.kind} title={title} />
+        ) : !content && local ? (
+          local.kind === 'image' ? (
+            <span className="cc-media">
+              <img src={local.url} alt={title} />
+            </span>
+          ) : local.kind === 'video' ? (
+            <span className="cc-media">
+              <video src={local.url} muted />
+            </span>
+          ) : (
+            <AudioLines size={13} />
+          )
         ) : card ? (
           <Contact size={13} />
         ) : (
@@ -84,13 +100,22 @@ export default function GenerationReference({
           title={title}
           description={
             card ? `生成时展开 ${card.views.length} 张参考图`
+              : !content && local ? (local.failed ? '本机上传失败' : '正在上传…')
               : label ? content?.kind === 'text'
                 ? '文本参考 · 引用处展开为原文'
                 : `发送时记为 [${label}]`
                 : '生成时使用的参考'
           }
         >
-          {content ? <ReferenceContent content={content} title={title} /> : <p>节点尚无内容</p>}
+          {content ? (
+            <ReferenceContent content={content} title={title} />
+          ) : local?.kind === 'image' ? (
+            <img src={local.url} alt={title} />
+          ) : local?.kind === 'video' ? (
+            <video src={local.url} muted />
+          ) : (
+            <p>节点尚无内容</p>
+          )}
         </ReferencePreview>
       )}
     </span>

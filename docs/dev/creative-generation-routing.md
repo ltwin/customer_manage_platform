@@ -137,12 +137,14 @@ RunningHub 结果域名增加精确的 `rh-hk-images-1252422369.cos.ap-hongkong.
 
 ## 2026-12-04：首次接入视频生成（RunningHub MiniMax H3）与共享多供应商路由
 
-- **双逻辑模型与共享路由内核**：
-  - `llmgateway` 泛化 `GenerationPolicy`（保留 `ImagePolicy` 兼容别名），`creativegeneration` 提炼图像与视频共享的 `policy_route.go`（`policyRegistrations` / `policyParameters` / `prepareGenerationRoute`）：单次读取画布草稿、参考与事实，仅在首个通过 `CheckDeploymentInTx` 的可用候选上冻结参数，并过滤不满足 `PrepareRouteInTx` 一致性不变量（超过 8 候选、重复部署、异币种、序列化 `Input` 不一致）的次候选，防止不兼容备选毒化主候选。
-  - `Product.request` 收敛为先只读查询目标草稿的 `model_key` 再仅 `Ensure` 对应模型部署，避免无关模型阻塞既有生图或幂等重放。
-  - `Compose` 泛化 `mergePoliciesByPriority` 并检查 `creativemedia.Service.Capabilities().Formats` 包含 `video/mp4`（`ffprobe` 可用）后才暴露视频模型，沿用 `RUNNINGHUB_API_KEY`（`billing=disabled`、`ProvidesUsageEvidence() = false`），目录规范顺序新增两个 `kind = "video"` 模型（策略版本 `runninghub-videos-2026-12-04`，适配器 `runninghub-videos-1`）：
-    - `minimax-h3`（**MiniMax H3**）：未连媒体参考走 `POST /openapi/v2/minimax/hailuo-h3/text-to-video`（6 种固定比例、`768P`/`2K`、`5`–`15` 秒）；连上图片（≤9 张，JPEG/PNG/WebP，单张 ≤30,000,000 B）、视频（≤3 段，MP4，单段 ≤50,000,000 B）或音频（≤3 段，MP3/WAV，单段 ≤15,000,000 B）参考走 `POST /openapi/v2/minimax/hailuo-h3/multimodal-to-video`（另支持 `ratio="adaptive"`）。
-    - `minimax-h3-frames`（**MiniMax H3 · 首尾帧**）：`POST /openapi/v2/minimax/hailuo-h3/image-to-video`，按画布既定参考顺序取第 1 张图映射 `firstFrameUrl`、存在第 2 张时映射 `lastFrameUrl`（1–2 张 JPEG/PNG/WebP ≤30,000,000 B，不暴露也不发送 `ratio`）。
+- **单一逻辑模型、参数模式元数据与共享路由内核**：
+  - `llmgateway` 泛化 `GenerationPolicy`（保留 `ImagePolicy` 兼容别名），`creativegeneration` 提炼图像与视频共享的 `policy_route.go`（`policyRegistrations` / `policyParameters` / `prepareGenerationRoute`）：单次读取画布草稿、参考与事实，注册期按 `(ModelKey, DeploymentID)` 去重，仅在首个通过 `CheckDeploymentInTx` 的可用候选上冻结参数，并过滤不满足 `PrepareRouteInTx` 一致性不变量（超过 8 候选、重复部署、异币种、预留上界缺失/溢出、序列化 `Input` 不一致）的次候选，防止不兼容备选毒化主候选。
+  - `policyParameters` 跨候选与跨模式自动推导各参数的 `Modes`（仅在部分 `generation_mode` 下生效时返回，映射到 OpenAPI `CreativeGenerationParameter.modes` 可选字段），避免前端或助手硬编码不同视频模型的首尾帧参数差异。
+  - `Product.request` 收敛为先查幂等回执（命中直接返回，免触发 `Ensure`），未命中再只读查询目标草稿 `model_key` 并仅 `Ensure` 对应模型部署，避免无关模型阻塞既有生图或幂等重放。
+  - `Compose` 泛化 `mergePoliciesByPriority`：只要配齐 `RUNNINGHUB_API_KEY` 即始终装配恢复用 `RunningHubVideos` 与 `cfg.Fetchers`，仅在 `creativemedia.Service.Capabilities().Formats` 包含 `video/mp4`（`ffprobe` 可用）时才向目录暴露视频模型（策略版本 `runninghub-videos-2026-12-04`，适配器 `runninghub-videos-1`，`billing=disabled`、`ProvidesUsageEvidence() = false`）：
+    - `minimax-h3`（**MiniMax H3**）：单一逻辑模型内置 3 个严格互斥模式，由参数 `generation_mode`（默认 `reference`）区分：
+      - `generation_mode = "reference"`（**全能参考**，默认）：未连媒体参考走 `POST /openapi/v2/minimax/hailuo-h3/text-to-video`（6 种固定比例、`768P`/`2K`、`5`–`15` 秒）；连上图片（≤9 张，JPEG/PNG/WebP，单张 ≤30,000,000 B）、视频（≤3 段，MP4，单段 ≤50,000,000 B）或音频（≤3 段，MP3/WAV，单段 ≤15,000,000 B）参考走 `POST /openapi/v2/minimax/hailuo-h3/multimodal-to-video`（另支持 `ratio="adaptive"`）。
+      - `generation_mode = "frames"`（**首尾帧**）：`POST /openapi/v2/minimax/hailuo-h3/image-to-video`，按画布既定参考顺序取第 1 张图映射 `firstFrameUrl`、存在第 2 张时映射 `lastFrameUrl`（1–2 张 JPEG/PNG/WebP ≤30,000,000 B，不暴露也不发送 `ratio`，`aspect_ratio` 由目录标注 `modes: ["reference"]`）。
   - 后续接入第二家视频供应商需配齐策略、适配器、按部署注册的取件 fetcher、凭证回调与（若计费）报价规则并排入 `mergePoliciesByPriority` 优先级切片；单供应商首期已强制走 `llm_generation_routes`。
 - **分层时限、截止钳位与流式验真并发上传**：
   - 视频总截止设为 **25 分钟**；`llmgateway` 为视频 `submit` 阶段配置独立调用时限 **3 分钟**（配 `Compose` 3 分钟视频 HTTP 客户端）与租约 **4 分钟**（严格短于 Worker 的 5 分钟步长租约）；`advanceGeneration` 仅对 `submit` 阶段按 `request.deadline` 相对剩余时长钳位 `callCtx`，`observe`/`cancel` 不钳位以保留事后对账恢复能力。

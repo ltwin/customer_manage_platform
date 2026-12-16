@@ -1,3 +1,4 @@
+import { acceptsCharacterReference } from './assetPlacement.ts'
 import type { components } from '../../api/schema'
 import type { Asset, Canvas, CanvasNode } from './api.ts'
 import { characterOf } from '../assets/character.ts'
@@ -179,15 +180,17 @@ export function assertGenerationSnapshot(
 
 // 这些参数有专用控件；其余参数仍走通用表单，接入其他模型时不会丢参数。
 export const generationParameterKeys = [
+  'generation_mode',
+  'aspect_ratio',
   'quality',
   'resolution',
   'duration',
   'background',
-  'aspect_ratio',
   'count',
 ] as const
 
 const optionLabels: Record<string, Record<string, string>> = {
+  generation_mode: { reference: '全能参考', frames: '首尾帧' },
   quality: {
     low: '低画质',
     medium: '标准画质',
@@ -213,17 +216,78 @@ export function selectedOption(
   return v === undefined || v === null ? (field.default ?? '') : String(v)
 }
 
-/** 底栏 chip 的摘要，例如「2:3 · 标准画质 · 2K · 1张」或「16:9 · 2K · 5秒」。 */
+/** 解析当前激活的 generation_mode；无模式参数的模型返回空串。 */
+export function activeGenerationMode(
+  fields: readonly GenerationParameter[],
+  values: Record<string, unknown>,
+): string {
+  const modeField = fields.find((f) => f.key === 'generation_mode')
+  return modeField ? selectedOption(modeField, values) : ''
+}
+
+/** 按当前 generation_mode 过滤出本模式下生效的参数（由目录 modes 元数据驱动，零前端硬编码）。 */
+export function visibleParameters(
+  fields: readonly GenerationParameter[],
+  values: Record<string, unknown>,
+): GenerationParameter[] {
+  const mode = activeGenerationMode(fields, values)
+  return fields.filter(
+    (f) => !f.modes?.length || (!!mode && f.modes.includes(mode)),
+  )
+}
+
+/**
+ * 切换 generation_mode：保留两模式共有的参数（如清晰度、时长），
+ * 仅清理在新模式下失效的专属参数（如 MiniMax H3 切首尾帧时移除 aspect_ratio）。
+ */
+export function applyGenerationMode(
+  fields: readonly GenerationParameter[],
+  values: Record<string, unknown>,
+  nextMode: string,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...values, generation_mode: nextMode }
+  const known = new Set(fields.map((f) => f.key))
+  const allowed = new Set(visibleParameters(fields, next).map((f) => f.key))
+  for (const key of Object.keys(next)) {
+    if (known.has(key) && !allowed.has(key)) delete next[key]
+  }
+  return next
+}
+
+/** 连续整数枚举（至少 4 档，如 5..15）适合渲染为滑块；否则回退分段按钮。 */
+export function consecutiveIntegerOptions(
+  options: readonly string[],
+): { min: number; max: number } | null {
+  if (options.length < 4) return null
+  const nums: number[] = []
+  for (const item of options) {
+    if (!/^-?\d+$/.test(item)) return null
+    nums.push(Number(item))
+  }
+  for (let i = 1; i < nums.length; i++) {
+    if (nums[i] !== nums[i - 1]! + 1) return null
+  }
+  return { min: nums[0]!, max: nums[nums.length - 1]! }
+}
+
+/** 底栏 chip 的摘要，例如「2:3 · 标准画质 · 2K · 1张」「全能参考 · 16:9 · 2K · 5秒」「首尾帧 · 2K · 5秒」。 */
 export function generationSummary(
   fields: GenerationParameter[],
   values: Record<string, unknown>,
 ) {
+  const active = visibleParameters(fields, values)
   const value = (key: string) => {
-    const field = fields.find((f) => f.key === key)
+    const field = active.find((f) => f.key === key)
     return field ? selectedOption(field, values) : ''
   }
+  const modeField = active.find((f) => f.key === 'generation_mode')
+  const modeLabel =
+    modeField && modeField.options.length > 1
+      ? optionLabel('generation_mode', selectedOption(modeField, values))
+      : ''
   const ratio = value('aspect_ratio')
   return [
+    modeLabel,
     ratio && optionLabel('aspect_ratio', ratio),
     value('quality') && optionLabel('quality', value('quality')),
     // 仅图片 auto 比例由模型决定尺寸；视频 adaptive 自适应画幅仍可选清晰度。
@@ -237,8 +301,8 @@ export function generationSummary(
 
 /**
  * 解析空媒体节点当前应展示的比例标识：
- * - 不暴露 aspect_ratio 参数的模型（如首尾帧图生视频）返回 'first_frame'；
- * - 其余模型优先本地/服务端草稿显式值，否则回落到目录默认值。
+ * - 当前模式下不暴露 aspect_ratio 参数时（如 MiniMax H3 首尾帧模式）返回 'first_frame'；
+ * - 其余优先本地/服务端草稿显式值，否则回落到目录默认值。
  */
 export function emptyNodeRatio(
   node: Pick<CanvasNode, 'prompt'>,
@@ -247,15 +311,17 @@ export function emptyNodeRatio(
 ): string {
   const active = draft ?? node.prompt
   if (!active) return ''
+  const params = active.parameters ?? {}
   const model = catalog?.models.find((m) => m.key === active.model_key)
   if (model) {
-    const ratioField = model.parameters.find((f) => f.key === 'aspect_ratio')
+    const visible = visibleParameters(model.parameters, params)
+    const ratioField = visible.find((f) => f.key === 'aspect_ratio')
     if (!ratioField) return 'first_frame'
-    const explicit = active.parameters?.aspect_ratio
+    const explicit = params.aspect_ratio
     if (typeof explicit === 'string' && explicit) return explicit
     return ratioField.default ?? ''
   }
-  const raw = active.parameters?.aspect_ratio
+  const raw = params.aspect_ratio
   return typeof raw === 'string' ? raw : ''
 }
 
@@ -288,28 +354,41 @@ export function fitEmptyNodeSize(
   return { width, height }
 }
 
+export type FramesReferenceAnalysis = {
+  badges: Map<string, string>
+  imageCount: number
+  hasNonImageMedia: boolean
+  uncertain: boolean
+}
+
 /**
- * 首尾帧模式下，按画布既定参考顺序为前两张类型确定的图片（含角色卡展开视角）标注「首帧 / 尾帧」角标。
+ * 首尾帧模式下，按画布既定参考顺序分析前两张图片（含角色卡展开视角）的槽位归属。
  * 遇到未加载且无法确认真实类型的直接修订引用，或视角数未知的角色卡时停止向后猜标，避免误导创作者。
  */
-export function framesReferenceBadges(
-  modelKey: string,
+export function framesReferenceAnalysis(
+  isFramesMode: boolean,
   references: Pick<
     PromptReference,
     'key' | 'kind' | 'sourceID' | 'revisionID' | 'content'
   >[],
   nodes: CanvasNode[],
   assets: Asset[] = [],
-): Map<string, string> {
+): FramesReferenceAnalysis {
   const badges = new Map<string, string>()
-  if (modelKey !== 'minimax-h3-frames') return badges
+  if (!isFramesMode)
+    return { badges, imageCount: 0, hasNonImageMedia: false, uncertain: false }
   let imgIdx = 0
+  let hasNonImageMedia = false
+  let uncertain = false
   for (const r of references) {
     const source = r.sourceID
       ? nodes.find((n) => n.id === r.sourceID)
       : undefined
     // 无源节点且未加载内容时，promptReferences 仅默认兜底为 image，无法确认真实类型（可能是文本或角色卡），停止猜标。
-    if (!source && !r.content) break
+    if (!source && !r.content) {
+      uncertain = true
+      break
+    }
     if (r.kind === 'image') {
       imgIdx += 1
       if (imgIdx === 1) badges.set(r.key, '首帧')
@@ -323,12 +402,88 @@ export function framesReferenceBadges(
         asset?.character?.view_count ??
         characterOf(r.content)?.views.length ??
         0
-      if (views <= 0) break
+      if (views <= 0) {
+        uncertain = true
+        break
+      }
       if (imgIdx === 0 && views === 1) badges.set(r.key, '首帧')
       else if (imgIdx === 0 && views === 2) badges.set(r.key, '首帧/尾帧')
       else if (imgIdx === 1 && views === 1) badges.set(r.key, '尾帧')
       imgIdx += views
+    } else if (r.kind === 'video' || r.kind === 'audio') {
+      hasNonImageMedia = true
     }
   }
-  return badges
+  return { badges, imageCount: imgIdx, hasNonImageMedia, uncertain }
+}
+
+export function framesReferenceBadges(
+  isFramesMode: boolean,
+  references: Pick<
+    PromptReference,
+    'key' | 'kind' | 'sourceID' | 'revisionID' | 'content'
+  >[],
+  nodes: CanvasNode[],
+  assets: Asset[] = [],
+): Map<string, string> {
+  return framesReferenceAnalysis(isFramesMode, references, nodes, assets).badges
+}
+
+const canvasReferenceTypes = new Set([
+  'core.image',
+  'core.video',
+  'core.audio',
+  'core.character',
+  'core.text',
+])
+
+/**
+ * 筛选画布上可作为参考连接到目标节点的候选节点：
+ * 排除自身、已连入源、会构成环路的下游节点、空节点，并按模式（首尾帧 vs 全能参考）过滤类型。
+ */
+export function eligibleCanvasReferenceNodes(
+  canvas: Pick<Canvas, 'nodes' | 'edges'>,
+  targetNode: Pick<CanvasNode, 'id' | 'metadata'>,
+  options: {
+    framesOnly: boolean
+    remainingFrames?: number
+    uploadingNodeIDs?: ReadonlySet<string>
+  },
+): CanvasNode[] {
+  const connected = new Set(
+    canvas.edges
+      .filter((e) => e.target_node_id === targetNode.id)
+      .map((e) => e.source_node_id),
+  )
+  // 下游可达集合：连回它们会造成环路。
+  const descendants = new Set<string>([targetNode.id])
+  const queue = [targetNode.id]
+  while (queue.length) {
+    const cur = queue.shift()!
+    for (const edge of canvas.edges) {
+      if (edge.source_node_id === cur && !descendants.has(edge.target_node_id)) {
+        descendants.add(edge.target_node_id)
+        queue.push(edge.target_node_id)
+      }
+    }
+  }
+  const allowCharacter = acceptsCharacterReference(targetNode.metadata.type_key)
+  const remaining = options.remainingFrames ?? 2
+  return canvas.nodes.filter((n) => {
+    if (connected.has(n.id) || descendants.has(n.id)) return false
+    if (!canvasReferenceTypes.has(n.metadata.type_key)) return false
+    if (n.metadata.type_key === 'core.character' && !allowCharacter)
+      return false
+    if (!n.content && !options.uploadingNodeIDs?.has(n.id)) return false
+    if (options.framesOnly) {
+      if (n.metadata.type_key === 'core.image') return remaining >= 1
+      if (n.metadata.type_key === 'core.character') {
+        const views =
+          n.character?.view_count ?? characterOf(n.content)?.views.length ?? 0
+        return views > 0 && views <= remaining
+      }
+      return false
+    }
+    return true
+  })
 }
