@@ -48,7 +48,7 @@ func sameAttributeFrame(a, b Layer) bool {
 		return false
 	}
 	a.Name, a.Color, a.Blend, a.Visible, a.Opacity, a.Fill, a.Adjustment = b.Name, b.Color, b.Blend, b.Visible, b.Opacity, b.Fill, b.Adjustment
-	a.Root, a.Bounds = b.Root, b.Bounds
+	a.Root, a.Bounds, a.Paint = b.Root, b.Bounds, b.Paint
 	a.Mask = layerAttributes(a).Mask
 	b.Mask = layerAttributes(b).Mask
 	return reflect.DeepEqual(a, b)
@@ -188,7 +188,7 @@ func actionDependencies(cmd *creativedocument.AppliedCommand, before, after Docu
 			for _, u := range cmd.CheckedUnits {
 				required[u] = true
 			}
-		case "set_layer_pixels", "set_mask_pixels", "set_layer_mask":
+		case "set_layer_pixels", "set_mask_pixels", "set_layer_mask", "paint_image", "repaint_layer":
 			required["canvas"] = true
 		}
 	}
@@ -351,7 +351,7 @@ func mergeSourceFields(source *creativedocument.Current, base creativedocument.C
 		}
 		// Preserve the original sources for other units of this same
 		// atomic action (e.g. an attribute and pixel write together).
-		merged.Root, merged.Bounds, merged.Source, merged.Mask = next.Root, next.Bounds, next.Source, next.Mask
+		merged.Root, merged.Bounds, merged.Source, merged.Mask, merged.Paint = next.Root, next.Bounds, next.Source, next.Mask, next.Paint
 		*next = merged
 	}
 	// This is a per-unit source, not a historical document to persist.

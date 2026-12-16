@@ -35,6 +35,7 @@ type pageOp struct {
 }
 
 var pageFields = map[string]string{
+	"repaint":        "id face mode params",
 	"select":         "shape mode points rect feather input_id",
 	"load_mask":      "id mode",
 	"set_context":    "ids face tool foreground background brush viewport",
@@ -57,7 +58,7 @@ var pageFields = map[string]string{
 
 func (o *pageOp) parse(raw json.RawMessage) error {
 	var m map[string]json.RawMessage
-	if creativeops.Decode(raw, &m) != nil || json.Unmarshal(raw, o) != nil || pageFields[o.Op] == "" {
+	if creativeops.Decode(raw, &m) != nil || json.Unmarshal(raw, o) != nil || pageFields[o.Op] == "" || o.Op == "repaint" {
 		return creativeops.ErrValidation
 	}
 	for k, v := range m {

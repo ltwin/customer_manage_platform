@@ -349,10 +349,10 @@ function Workspace({ account }: { account: string }) {
   const [mediaError, setMediaError] = useState('')
   const [mutationLoading, setLoading] = useState(false)
   // The assistant's scene jobs run on this page, scene editor open or not.
-  const sceneHost = useSceneHost(account)
+  const sceneHost = useSceneHost(account, canvasID)
   const { holding, resumed } = sceneHost.state
   const hostHolding = holding
-    ? `${resumed === holding.id ? '已继续助手的任务' : holding.kind === 'render_view' ? '助手正在用这个页面截图' : '助手正在用这个页面生成模型'}，关闭页面会中断`
+    ? `${resumed === holding.id ? '已继续助手的任务' : holding.image ? '助手正在用这个页面处理图像' : holding.kind === 'render_view' ? '助手正在用这个页面截图' : '助手正在用这个页面生成模型'}，关闭页面会中断`
     : null
   const agentLive = useAgentRuns((store) =>
     Object.values(store.runs).some((view) => !!view && isActiveRun(view.run)),
@@ -2983,6 +2983,7 @@ function Workspace({ account }: { account: string }) {
           }
         >
           <LayeredImageEditor
+            jobHost={sceneHost.launcher}
             imageRun={imageRun}
             composer={imageRunControl?.composer}
             key={`${account}:${maximized.id}`}

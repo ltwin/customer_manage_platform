@@ -42,6 +42,9 @@ export function reconcileFocus(focus: LayerFocus, layers: Layers, before: Layers
 
 function afterEdit(focus: LayerFocus, layers: Layers, { op, before }: LayerChange): LayerFocus {
   switch (op.op) {
+    case 'repaint_layer':
+      if (op.new_layer_id) return singleLayer(op.new_layer_id)
+      break
     case 'duplicate_layers':
     case 'add_layers':
       if (op.layers.length) return singleLayer(op.layers[0]!.id)

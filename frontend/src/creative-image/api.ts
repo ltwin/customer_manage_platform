@@ -1,5 +1,6 @@
 import { isAdjustment, type Adjustment } from './state/adjustment.ts'
 import type { components } from '../api/schema'
+import { isTransientImageError } from './host/transient.ts'
 import { ApiError, request } from '../api/transport.ts'
 import { authorizedFetch, getAuthSnapshot } from '../auth/session.ts'
 import { currentAccount, read } from '../creative-canvas/editor/api.ts'
@@ -37,10 +38,21 @@ export type PartAuthorization = components['schemas']['CreativeUploadPartAuthori
 
 const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
 
-export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1' | 'adjustments-v2'
+export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1' | 'adjustments-v2' | 'paint-v1'
 
-function imageRenderPath(path: string, capability: ImageReader = 'adjustments-v2') {
+function imageRenderPath(path: string, capability: ImageReader = 'paint-v1') {
   return path + (path.includes('?') ? '&' : '?') + 'image_render=' + capability
+}
+
+export type PaintSource = components['schemas']['CreativeImagePaintDetail'] & { layer_id: string }
+
+export async function readPaintSource(doc: string, revision: string, layerID: string, face: 'image' | 'mask',
+  signal: AbortSignal): Promise<PaintSource> {
+  const query = new URLSearchParams({ revision, layer_id: layerID, face })
+  const source = await read<components['schemas']['CreativeImagePaintDetail']>(
+    imageRenderPath(documentPath(doc) + '/paint-source?' + query), signal)
+  if (source.face !== face) throw new Error('绘画来源不匹配，请重新打开')
+  return { ...source, layer_id: layerID }
 }
 
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -77,7 +89,7 @@ export function decodeRunImage(image: components['schemas']['CreativeImageState'
   return { ...image, layers }
 }
 
-export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'adjustments-v2'): ImageReader {
+export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'paint-v1'): ImageReader {
   // Old outbox requests have frozen idempotency keys and no positioning
   // dependencies. Replaying them must not invent versions from a newer head.
   const legacyPixels = payload.operations.some((op) =>
@@ -380,11 +392,7 @@ export function exportImageDocument(
 
 // Network failures reject fetch with TypeError. Keep permission, quota,
 // invalid input and version conflicts out of both retry loops.
-export function isTransientImageError(error: unknown): boolean {
-  if (error instanceof ApiError) return [408, 429, 500, 502, 503, 504].includes(error.status)
-  return (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) ||
-    (error instanceof DOMException && (error.name === 'NetworkError' || error.name === 'TimeoutError'))
-}
+export { isTransientImageError }
 
 /** Direct PUT to presigned part URL without depending on response body or ETag. */
 export async function uploadTilePart(

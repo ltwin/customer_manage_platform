@@ -358,7 +358,14 @@ test('v7 guards sparse masks and adjustment settings from legacy readers and fut
   const restored = await pixelDraftStore('account', 'doc').read('tab')
   assert.deepEqual(restored!.commands, draft.commands)
   assert.equal(restored!.rasters.get('local-a')!.manifest.tiles[1]!.tile_id, 'server-only')
-  const future = new File([JSON.stringify({ ...index, version: 10 })], 'pending.json')
+  draft.commands[0]!.wireReader = 'paint-v1'
+  await store.write('tab', draft)
+  const paint = JSON.parse(await files.get('pending.json')!.text())
+  assert.equal(paint.version, 10)
+  assert.deepEqual((await store.read('tab'))!.commands, draft.commands)
+  files.set('pending.json', new File([JSON.stringify({ ...paint, version: 9 })], 'pending.json'))
+  await assert.rejects(store.read('tab'), /绘画图层/)
+  const future = new File([JSON.stringify({ ...index, version: 11 })], 'pending.json')
   files.set('pending.json', future)
   await assert.rejects(store.read('tab'), /版本/)
   assert.equal(files.get('pending.json'), future)
@@ -649,7 +656,7 @@ test('frozen pre-I4 requests use their original reader, then upgrade only after 
     assert.equal(requests[0]!.key, 'frozen')
     assert.equal(requests.length, changed ? 1 : 2)
     if (changed) assert.ok(session.snapshot().localSave?.conflict)
-    else assert.deepEqual(requests[1], { ...requests[0], url: url + 'adjustments-v2' })
+    else assert.deepEqual(requests[1], { ...requests[0], url: url + 'paint-v1' })
     session.dispose()
   }
   requests.length = 0
@@ -670,7 +677,7 @@ test('frozen pre-I4 requests use their original reader, then upgrade only after 
   await current.commitOps({ label: '新稿改名', ops })
   current.flushPending()
   await waitFor(() => !current.hasUnsaved)
-  assert.equal(requests[1]!.url, url + 'adjustments-v2')
+  assert.equal(requests[1]!.url, url + 'paint-v1')
   assert.ok(frozen.length)
   current.dispose()
   const resumed = sessionFor(command, { server: plain, read: async () => structuredClone(frozen[0]!) })

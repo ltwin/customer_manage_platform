@@ -1,14 +1,13 @@
 import type { components } from '../../api/schema'
-import { request, ApiError } from '../../api/transport.ts'
+import { request } from '../../api/transport.ts'
 import { getAuthSnapshot } from '../../auth/session.ts'
 import { currentAccount } from '../../creative-canvas/editor/api.ts'
 import { onCanvasInvalidate } from '../../creative-canvas/editor/canvasEvents.ts'
-import { invalidateReads } from '../../creative-canvas/editor/readCache.ts'
-import { isTransientImageError } from '../api.ts'
-import { onlineJobs } from './jobs.ts'
+import type { SceneJobLauncher } from '../../creative-scene/host/launcher.ts'
 
-export function watchEditorJobs(account: string, canvas: string, doc: string, drawing: () => boolean,
-  active: (ids: Set<string>) => void) {
+export function watchEditorJobs(host: SceneJobLauncher | undefined, account: string, doc: string,
+  drawing: () => boolean, active: (ids: Set<string>) => void) {
+  const release = host?.preferImage(doc, drawing)
   const lifetime = new AbortController()
   const { signal } = lifetime
   const epoch = getAuthSnapshot().sessionEpoch
@@ -16,25 +15,6 @@ export function watchEditorJobs(account: string, canvas: string, doc: string, dr
     if (currentAccount() !== account || epoch !== getAuthSnapshot().sessionEpoch) lifetime.abort()
     signal.throwIfAborted()
   }
-  function post<T>(route: string, body: unknown, signal: AbortSignal) {
-    valid()
-    return request<T>('/creative/image-jobs/' + route, { method: 'POST', body: JSON.stringify(body), signal })
-  }
-  const wake = onlineJobs({
-    claim: (body, signal) => post('claim', body, signal),
-    renew: (id, body, signal) => post(encodeURIComponent(id) + '/lease', body, signal),
-    complete: async (id, body, signal) => {
-      const result = await post<components['schemas']['ImageJobResult']>(encodeURIComponent(id) + '/complete', body, signal)
-      if (result.state === 'succeeded') invalidateReads()
-      return result
-    },
-    execute: async (job, signal) => {
-      const { executeJob } = await import('./execute.ts')
-      valid()
-      return executeJob(account, canvas, job, signal, drawing)
-    },
-    transient: isTransientImageError,
-  }, canvas, doc, crypto.randomUUID(), signal)
   let revision = 0
   let visible = new Set<string>()
   const refresh = async () => {
@@ -57,9 +37,6 @@ export function watchEditorJobs(account: string, canvas: string, doc: string, dr
       timer = 0
       last = Date.now()
       void refresh().catch(() => {})
-      void wake().catch(err => {
-        if (!signal.aborted && err instanceof ApiError && err.code === 'image_job_lease_lost') trigger()
-      })
     }, Math.max(150, Math.min(1000, last + 1000 - Date.now())))
   }
   const off = onCanvasInvalidate(trigger)
@@ -68,6 +45,7 @@ export function watchEditorJobs(account: string, canvas: string, doc: string, dr
   active(visible)
   trigger()
   return () => {
+    release?.()
     lifetime.abort()
     active(new Set())
     window.clearTimeout(timer)

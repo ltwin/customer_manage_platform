@@ -1,0 +1,65 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { isCompileRequest, readSandboxMessage } from '../src/creative-scene/sandbox/protocol.ts'
+import {
+  readPaintReply, validatePaintInput, validatePaintOutput, validatePaintRequest, PaintFailure,
+  type PaintRequest,
+} from '../src/creative-scene/sandbox/paintProtocol.ts'
+
+const request: PaintRequest = {
+  kind: 'paint', instance: 'a'.repeat(32), id: '0'.repeat(32), version: 1,
+  input: {
+    code: 'export default () => []', width: 1600, height: 1200, seed: 0xffffffff, rng_version: 1,
+    params_schema: { t: { min: -1, max: 1, step: 0.1 } }, params: { t: 0.2 },
+    brushes: [{ id: 'hard', version: 1, hardness: 100, spacing: 25 }, { id: 'soft', version: 1, hardness: 0, spacing: 25 }],
+  },
+}
+const fill = { op: 'fill', opacity: 0.5, color: 0xaaffee }
+const stroke = { op: 'stroke', opacity: 1, color: 0x303030, points: [[0, 0, 0.8]], radius: 1, brush: 'soft' }
+const layer = { key: 'glow', name: '逆光', blend: 'screen', opacity: 0.5, ops: [fill], mask: { default: 255, ops: [stroke] } }
+
+test('绘画与几何只消费各自的请求和回包，锁定版本、实例和请求身份', () => {
+  const geometry = { type: 'compile', id: 1, lib_version: 1, code: '', params: {} }
+  const result = { type: 'result', id: 1, ok: true, module: {}, glb: new ArrayBuffer(5) }
+  const { kind, version, instance, id } = request
+  const paint = { kind, version, instance, id, output: [fill] }
+  assert.ok(isCompileRequest(geometry))
+  assert.ok(readSandboxMessage(result))
+  assert.ok(!isCompileRequest({ ...geometry, kind }))
+  assert.equal(readSandboxMessage({ ...result, kind }), null)
+  assert.equal(readSandboxMessage({ ...result, output: [] }), null)
+  validatePaintRequest(request)
+  assert.deepEqual(readPaintReply(paint, request), [fill])
+  for (const extra of [{ kind: 'compile' }, { version: 2 }, { id: '9'.repeat(32) }, { instance: 'b'.repeat(32) },
+    { error: 'invalid' }, { glb: result.glb }, { output: result }, { stack: 'secret' }, result]) {
+    assert.throws(() => readPaintReply({ ...paint, ...extra }, request), PaintFailure)
+  }
+  assert.throws(() => readPaintReply({ kind, version, instance, id, error: 'secret' }, request), /无效/)
+})
+
+test('参数和冻结笔尖在创建沙箱前校验，拒绝原型键、非有限数和不对齐的值', () => {
+  const { input } = request
+  validatePaintInput(input)
+  for (const key of ['__proto__', 'constructor', 'prototype', 'q'.repeat(33), '1']) {
+    assert.throws(() => validatePaintInput({ ...input, params: { [key]: 1 }, params_schema: { [key]: input.params_schema.t } }))
+  }
+  for (const patch of [{ seed: -1 }, { seed: 2 ** 32 }, { rng_version: 2 }, { brushes: input.brushes.slice(1) },
+    { code: '色'.repeat(22000) }, { params: { t: Infinity } }, { params: { t: 0.21 } }, { params: {} },
+    { params: { t: 0, other: 1 } }, { params_schema: { t: { min: 0, max: 1, step: 0 } } },
+    { source: {} }, { width: 0 }, { width: 20000, height: 20000 }]) {
+    assert.throws(() => validatePaintInput({ ...input, ...patch }), PaintFailure)
+  }
+})
+
+test('所有面共同计费，最后一层超限、未知字段或蒙版混入彩色都会拒绝整组', () => {
+  const check = (value: unknown) => validatePaintOutput(value, request.input)
+  const many = (n: number, op: unknown) => ({ layers: Array.from({ length: n }, (_, i) => ({ ...layer, key: 'k' + i, ops: [op] })) })
+  check(many(8, fill))
+  check(many(16, stroke))
+  check({ layers: [{ ...layer, mask: { default: 0, ops: [] } }] })
+  for (const bad of [many(9, fill), many(17, stroke), many(2, { ...stroke, points: Array(32768).fill([0, 0, 1]) }),
+    { layers: [layer, layer] }, { layers: [layer], ops: [fill] }, { layers: [{ ...layer, mask: { default: 255, ops: [fill] } }] },
+    { layers: [{ ...layer, blend: 'pass_through' }] }, [fill, { ...stroke, samples: [] }], [undefined], Array(2),
+    [stroke, { ...fill, color: 2 ** 24 }], [{ ...stroke, points: [[0, 0, NaN]] }], Array(4097).fill(stroke),
+    [{ op: 'radial', opacity: 1, from: [0, 0], to: [0, 0], colors: [0, 1] }]]) assert.throws(() => check(bad), PaintFailure)
+})

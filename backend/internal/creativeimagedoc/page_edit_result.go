@@ -40,6 +40,9 @@ func adoptPageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest, 
 	if json.Unmarshal(plan.Input, &input) != nil {
 		return nil, creativeops.ErrValidation
 	}
+	if input.Repaint != nil {
+		return input.Repaint.adopt(ctx, tx, p, plan, result)
+	}
 	if p.Kind == "transform_image_layer" || input.Operations == nil {
 		return adoptPageTransform(ctx, tx, p, plan, result)
 	}

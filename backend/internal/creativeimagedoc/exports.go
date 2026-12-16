@@ -43,22 +43,30 @@ func Preview(ctx context.Context, scope store.AccountScope, c creativeops.Comman
 				return creativeops.Outcome{}, err
 			}
 		}
-		staged, err := creativestaging.LockImagePreview(ctx, tx, in.UploadID, creativestaging.ImagePreviewTarget{DocumentID: in.DocumentID, RenderedRevision: in.Revision})
+		existing, applied, err := publishPreview(ctx, tx, in)
 		if err != nil {
-			return creativeops.Outcome{}, err
-		}
-		if _, err := creativecontent.RequireUsable(ctx, tx, staged.ContentRevisionID, "display"); err != nil {
-			return creativeops.Outcome{}, err
-		}
-		existing, applied, err := tx.AdvanceImagePreview(ctx, in.DocumentID, int64(in.Revision), staged.ContentRevisionID)
-		if err != nil {
-			return creativeops.Outcome{}, err
-		}
-		if err := creativestaging.Consume(ctx, tx, staged, in.DocumentID, int64(in.Revision)); err != nil {
 			return creativeops.Outcome{}, err
 		}
 		return cmdOutcome(map[string]any{"applied": applied, "current_rendered_revision": creativeops.Revision(existing)})
 	})
+}
+
+func publishPreview(ctx context.Context, tx store.TxAccountScope, in PreviewInput) (int64, bool, error) {
+	staged, err := creativestaging.LockImagePreview(ctx, tx, in.UploadID, creativestaging.ImagePreviewTarget{DocumentID: in.DocumentID, RenderedRevision: in.Revision})
+	if err != nil {
+		return 0, false, err
+	}
+	if _, err := creativecontent.RequireUsable(ctx, tx, staged.ContentRevisionID, "display"); err != nil {
+		return 0, false, err
+	}
+	existing, applied, err := tx.AdvanceImagePreview(ctx, in.DocumentID, int64(in.Revision), staged.ContentRevisionID)
+	if err != nil {
+		return 0, false, err
+	}
+	if err := creativestaging.Consume(ctx, tx, staged, in.DocumentID, int64(in.Revision)); err != nil {
+		return 0, false, err
+	}
+	return existing, applied, nil
 }
 
 type ExportInput struct {
@@ -219,6 +227,13 @@ func fingerprint(d DocumentState, p creativecanvas.ImageExportParams) string {
 		}
 		if l.Source != nil && l.Source.Sampling == nil {
 			l.Source = nil // v5 renders the persisted display raster.
+		}
+		// Export identity depends on saved pixels, not redraw metadata.
+		l.Paint = nil
+		if l.Mask != nil && l.Mask.Paint != nil {
+			m := *l.Mask
+			m.Paint = nil
+			l.Mask = &m
 		}
 		l.Name = ""
 		l.Color = ""

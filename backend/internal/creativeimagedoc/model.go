@@ -29,11 +29,12 @@ type SourceOrigin struct {
 	RevisionID string `json:"initial_content_revision_id"`
 }
 type LayerMask struct {
-	Root    string  `json:"manifest_root_id,omitempty"`
-	Enabled bool    `json:"enabled"`
-	Density float64 `json:"density"`
-	Feather float64 `json:"feather"`
-	Default string  `json:"default_fill"`
+	Paint   *PaintSource `json:"paint_source,omitempty"`
+	Root    string       `json:"manifest_root_id,omitempty"`
+	Enabled bool         `json:"enabled"`
+	Density float64      `json:"density"`
+	Feather float64      `json:"feather"`
+	Default string       `json:"default_fill"`
 }
 
 // Complete masks have no implicit parameters. In particular, zero density and
@@ -41,6 +42,7 @@ type LayerMask struct {
 func (m *LayerMask) UnmarshalJSON(raw []byte) error {
 	var v struct {
 		Root    json.RawMessage `json:"manifest_root_id"`
+		Paint   *PaintSource    `json:"paint_source,omitempty"`
 		Enabled *bool           `json:"enabled"`
 		Density *float64        `json:"density"`
 		Feather *float64        `json:"feather"`
@@ -56,7 +58,7 @@ func (m *LayerMask) UnmarshalJSON(raw []byte) error {
 	if v.Root != nil && (json.Unmarshal(v.Root, &root) != nil || root == "") {
 		return creativeops.ErrValidation
 	}
-	*m = LayerMask{Root: root, Enabled: *v.Enabled, Density: *v.Density, Feather: *v.Feather, Default: v.Default}
+	*m = LayerMask{Paint: v.Paint, Root: root, Enabled: *v.Enabled, Density: *v.Density, Feather: *v.Feather, Default: v.Default}
 	return nil
 }
 
@@ -128,6 +130,7 @@ func (s *TransformSource) matchesDisplay(root string, bounds Bounds) bool {
 }
 
 type Layer struct {
+	Paint              *PaintSource     `json:"paint_source,omitempty"`
 	Adjustment         *Adjustment      `json:"adjustment,omitempty"`
 	ID                 string           `json:"id"`
 	Kind               string           `json:"kind"`

@@ -49,6 +49,9 @@ func recordRevisionAction(ctx context.Context, tx store.TxAccountScope, id strin
 		if sealed {
 			return ErrResolutionStale
 		}
+		if err := tx.RequestImagePreview(ctx, id, rev, "cipreview_"+uuid.NewString()); err != nil {
+			return err
+		}
 	}
 	return attachWriteEvidence(ctx, tx, id, rev, cmd)
 }

@@ -1,0 +1,89 @@
+import { useEffect, useState } from 'react'
+import { Layers, RefreshCw } from 'lucide-react'
+import type { CanvasNode } from './api.ts'
+import { notifyCanvasInvalidate } from './canvasEvents.ts'
+import { mediaTicket } from './media.ts'
+
+// 分层图像文档卡片：冷画布阶段不加载编辑器引擎，直接展示预览缩略图与尺寸/层数摘要。
+export function LayeredImageCard({ node }: { node: CanvasNode }) {
+  const summary = (
+    node.document_summary as
+      | {
+          image?: {
+            width?: number
+            height?: number
+            layer_count?: number
+            preview_content_revision_id?: string
+            preview_revision?: string
+            preview_target_revision?: string
+            preview_failed?: boolean
+          }
+        }
+      | null
+      | undefined
+  )?.image
+  const previewRevID = summary?.preview_content_revision_id ?? null
+  const pending = !node.document_trashed && summary?.preview_target_revision &&
+    BigInt(summary.preview_target_revision) > BigInt(summary.preview_revision ?? 0)
+  const [retrying, setRetrying] = useState(false)
+  useEffect(() => {
+    if (!retrying) return
+    if (!pending || !summary?.preview_failed) { setRetrying(false); return }
+    // The service backs off for five seconds after a failure. A manual
+    // retry also wakes the queue once after that window, never polls it.
+    const timer = window.setTimeout(() => {
+      setRetrying(false)
+      notifyCanvasInvalidate()
+    }, 5200)
+    return () => window.clearTimeout(timer)
+  }, [pending, retrying, summary?.preview_failed])
+  const [previewURL, setPreviewURL] = useState<string | null>(null)
+  useEffect(() => {
+    if (!previewRevID) {
+      setPreviewURL(null)
+      return
+    }
+    let live = true
+    void mediaTicket(previewRevID, 'display', 'display')
+      .catch(() => mediaTicket(previewRevID, 'original', 'display'))
+      .then((t) => {
+        if (live) setPreviewURL(t.url)
+      })
+      .catch(() => {
+        // Retain the previous thumbnail if the new ticket is unavailable.
+      })
+    return () => {
+      live = false
+    }
+  }, [previewRevID])
+  if (node.status.content_state === 'unavailable')
+    return <p>当前无法显示此图像文档</p>
+  const metaText =
+    typeof summary?.width === 'number' && typeof summary?.height === 'number'
+      ? `${summary.width} × ${summary.height} · ${summary.layer_count ?? 0} 层`
+      : '正在创建图像文档…'
+  return (
+    <div className="cc-layered-image-card" role="group" aria-label="图像文档">
+      {pending && (summary.preview_failed ?
+        <button type="button" className="cc-preview-wait nodrag nopan" title="预览未能更新，点击重试"
+          disabled={retrying} onDoubleClick={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); setRetrying(true); notifyCanvasInvalidate() }}>
+          <RefreshCw size={12}/>{retrying ? '正在重试…' : '重试更新预览'}
+        </button> :
+        <small className="cc-preview-wait" role="status">预览更新中</small>)}
+      {previewURL ? (
+        <>
+          <img src={previewURL} alt={node.metadata.title || '图像文档预览'} draggable={false} />
+          <span className="cc-layered-image-meta">{metaText}</span>
+        </>
+      ) : (
+        <>
+          <Layers size={36} />
+          <span>{metaText}</span>
+          {node.document_trashed && <small>图像文档在回收站</small>}
+          <small className="cc-empty-hint">双击打开编辑</small>
+        </>
+      )}
+    </div>
+  )
+}

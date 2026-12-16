@@ -23,14 +23,14 @@ export function pause(ms: number, signal: AbortSignal) {
 // A lease is never shared between claims. Losing it cancels the entire render,
 // including pending downloads and candidate uploads. Only completion can be replayed.
 export async function executeLease(job: ImageJob, session: string, io: JobIO, parent: AbortSignal,
-  heartbeat = 10_000) {
+  heartbeat = 10_000, wait: typeof pause = pause) {
   const lifetime = new AbortController()
   const signal = AbortSignal.any([parent, lifetime.signal])
   const lease = { session_id: session, generation: job.generation, lease_token: job.lease_token }
   let publishing = false
   const renew = async () => {
     while (!signal.aborted) {
-      await pause(heartbeat, signal)
+      await wait(heartbeat, signal)
       try {
         await io.renew(job.id, lease, AbortSignal.any([signal, AbortSignal.timeout(heartbeat)]))
       } catch {
@@ -65,30 +65,5 @@ export async function executeLease(job: ImageJob, session: string, io: JobIO, pa
     }
   } finally {
     lifetime.abort()
-  }
-}
-
-// One drain at a time. Wakes during a claim must survive an empty response;
-// an empty queue never launches another timer or network request on its own.
-export function onlineJobs(io: JobIO, canvas: string, doc: string, session: string, signal: AbortSignal) {
-  let again = false
-  let busy = false
-  return async function wake() {
-    again = true
-    if (busy) return
-    busy = true
-    try {
-      while (again && !signal.aborted) {
-        again = false
-        const { job } = await io.claim({ canvas_id: canvas, document_id: doc,
-          session_id: session, image_render: 'paint-v1',
-          kinds: ['transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image'] }, signal)
-        if (!job) continue
-        await executeLease(job, session, io, signal)
-        again = true
-      }
-    } finally {
-      busy = false
-    }
   }
 }

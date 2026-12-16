@@ -65,8 +65,9 @@ type PageAttempt struct {
 	verification error
 }
 
-func (a *PageAttempt) Step() RunStep { return a.job.RunStep }
-func (a *PageAttempt) Kind() string  { return a.job.Kind }
+func (a *PageAttempt) Step() RunStep    { return a.job.RunStep }
+func (a *PageAttempt) CanvasID() string { return a.job.CanvasID }
+func (a *PageAttempt) Kind() string     { return a.job.Kind }
 func (a *PageAttempt) replay() (*PageReceipt, error) {
 	if a.job.State == "running" || a.job.State == "queued" {
 		return nil, nil
@@ -123,14 +124,14 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 		if e = a.check(ctx, tx); e != nil {
 			return e
 		}
-		if j.Kind != "edit_image_doc" || c.Error != nil {
+		if (j.Kind != "edit_image_doc" && j.Kind != "paint_image") || c.Error != nil {
 			return nil
 		}
 		j.Base, e = creativedocument.ReadAtInTx(ctx, tx, j.DocumentID, TypeKey, j.Revision)
 		if e != nil {
 			return e
 		}
-		j.Selection, e = AgentSelectionInTx(ctx, tx, j.RunID)
+		e = j.readSelection(ctx, tx)
 		if e != nil {
 			return e
 		}
@@ -142,12 +143,20 @@ func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.Account
 	if j.Kind == "edit_image_doc" && c.Error == nil {
 		a.verification = u.VerifyPageEdit(ctx, scope, j.PageRequest, j.PagePlan, c.Result)
 	}
+	if j.Kind == "paint_image" && c.Error == nil {
+		a.verification = u.verifyPaint(ctx, scope, j.PageRequest, c.Result)
+	}
 	return a, nil, nil
 }
 
 func (j *pageJob) readArgs(ctx context.Context, tx store.TxAccountScope) error {
 	var input []byte
-	if err := tx.QueryRow(ctx, "creative_agent_steps", "input", "id=$2 AND run_id=$3 AND tool_key=$4 AND state='prepared'", j.StepID, j.RunID, j.Kind).Scan(&input); err != nil {
+	if err := tx.QueryRow(ctx, "creative_agent_steps", "input", `id=$2 AND run_id=$3 AND tool_key=$4 AND kind='tool' AND (state='prepared' OR EXISTS (
+ SELECT 1 FROM creative_agent_tool_tasks t WHERE t.account_id=$1 AND t.tool_step_id=$2 AND t.source_run_id=$3
+ AND t.tool_key=$4 AND t.source_id=$5 AND t.mode='background' AND t.state='running'))`, j.StepID, j.RunID, j.Kind, j.ID).Scan(&input); err != nil {
+		if errors.Is(err, store.ErrNoRows) {
+			return ErrPageLease
+		}
 		return err
 	}
 	var call struct{ Arguments json.RawMessage }
@@ -158,8 +167,8 @@ func (j *pageJob) readArgs(ctx context.Context, tx store.TxAccountScope) error {
 	if err != nil || d != j.Arguments {
 		return ErrResolutionStale
 	}
-	j.Raw = call.Arguments
-	return nil
+	j.Raw, err = renderingArgs(j.Kind, call.Arguments)
+	return err
 }
 
 // Recheck after waiting on the account barrier, including the case where
@@ -175,6 +184,10 @@ func (a *PageAttempt) ReplayedInTx(ctx context.Context, tx store.TxAccountScope)
 	}
 	return nil, a.check(ctx, tx)
 }
+
+// RefuseArchive settles the exact lease as failed without trying to write
+// to an archived project, just as a refused background scene job does.
+func (a *PageAttempt) RefuseArchive() { a.verification = creativecanvas.ErrArchived }
 
 func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope) (PageReceipt, error) {
 	j := &a.job
@@ -236,8 +249,10 @@ func pageFailure(err error) string {
 	switch {
 	case errors.As(err, &public):
 		return public.PublicMessage()
+	case errors.Is(err, creativecanvas.ErrArchived):
+		return "项目已归档，结果没有写入"
 	case errors.Is(err, errPageRender):
-		return "页面未完成渲染，请保持图像编辑器打开后重试"
+		return "页面未完成渲染，请保持画布页面打开后重试"
 	case errors.Is(err, creativeops.ErrValidation):
 		return "候选与请求不符，未写入"
 	case errors.Is(err, store.ErrCreativeAccessDenied):
@@ -277,6 +292,8 @@ func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result jso
 	}
 	var out any
 	switch j.Kind {
+	case "paint_image":
+		out, err = adoptPaint(ctx, tx, j.PageRequest, j.PagePlan, cur, result)
 	case "edit_image_doc", "transform_image_layer":
 		out, err = adoptPageEdit(ctx, tx, j.PageRequest, j.PagePlan, result)
 	case "inspect_image", "export_image":
@@ -311,6 +328,17 @@ func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state str
 	set := "state=$3,result=$4,completion_hash=$5"
 	if hash != nil {
 		set = "state=$6,result=$7,completion_hash=$8"
+	}
+	// Only a live edit context may be needed for another tool on this run.
+	// Replay uses the argument digest and completion hash, never the code or roots.
+	if state != "succeeded" || j.Kind != "edit_image_doc" {
+		set += ",input='{}'::jsonb"
+	}
+	set += ",expected=jsonb_build_object('Arguments',expected->'Arguments')"
+	if j.Kind == "inspect_image" || j.Kind == "export_image" {
+		if err := discardPageCandidates(ctx, tx, j.ID); err != nil {
+			return PageReceipt{}, err
+		}
 	}
 	n, err := tx.Update(ctx, imageJobs, set+",lease_hash=NULL,session_id=NULL,lease_until=NULL,updated_at=clock_timestamp(),finished_at=clock_timestamp()", cond, args...)
 	if err != nil {

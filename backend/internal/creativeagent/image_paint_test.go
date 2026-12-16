@@ -1,0 +1,277 @@
+package creativeagent
+
+import (
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
+)
+
+func TestImagePagePaint(t *testing.T) {
+	f, c, doc, _ := setupImageHint(t, false)
+	f.service.EnableImagePages()
+	ctx := t.Context()
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+	const code = "export default ({params}) => ({layers:[{key:'glow',name:'光',blend:'screen',opacity:0.5,ops:[{op:'fill',color:1,opacity:params.gain}],mask:{default:255,ops:[]}}]})"
+	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": doc, "based_on_revision": "2", "code": code, "params": map[string]any{"gain": 0.5}, "params_schema": map[string]any{"gain": map[string]any{"min": 0, "max": 1, "step": 0.1}}, "seed": 42})
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint)}}
+	run := imageRun(t, f, c, doc, s)
+	if run.State != RunWaitingClient {
+		t.Fatalf("park %s: %v", run.State, lastTool(s.request(len(s.seen))))
+	}
+	p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "a", Kinds: []string{"paint_image"}, Render: "paint-v1"})
+	if err != nil || p == nil {
+		t.Fatal(err, p)
+	}
+	box := creativeimagedoc.Bounds{Width: 64, Height: 64}
+	root, err := creativeimagedoc.CreateManifest(ctx, f.alice, creativeimagedoc.ManifestInput{DocumentID: doc, Format: "rgba8", Bounds: box})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := pageAnswer(p, "a", `{"layers":[{"key":"glow","name":"光","opacity":0.5,"blend":"screen","manifest_root_id":"`+root+`","pixel_bounds":{"x":0,"y":0,"width":64,"height":64},"mask":{"default":255,"manifest_root_id":""}}]}`)
+	var id string
+	for range 2 {
+		r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, p.ID, answer)
+		if err != nil || r.State != "succeeded" || imageRevision(t, f, doc) != 3 {
+			t.Fatal(err, r.State, string(r.Result))
+		}
+		var v struct {
+			Layer string `json:"layer_id"`
+		}
+		if json.Unmarshal(r.Result, &v) != nil || v.Layer == "" {
+			t.Fatal(string(r.Result))
+		}
+		id = v.Layer
+	}
+	if got := f.resume(run.ID); got.State != RunSucceeded {
+		t.Fatal(got.State, got.ErrorCode)
+	}
+	if _, err := creativedocument.Read(creativeimagedoc.WithReader(ctx, "adjustments-v2"), f.alice, doc); !errors.Is(err, creativeimagedoc.ErrReaderUpgrade) {
+		t.Fatal(err)
+	}
+	if _, err := creativeimagedoc.ReadPaintSource(ctx, f.bob, doc, 3, id, "image"); !errors.Is(err, creativedocument.ErrNotFound) {
+		t.Fatal(err)
+	}
+	image, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image")
+	if err != nil || image.Code != code || !image.Clean || image.Params["gain"] != .5 || image.Key != "glow" || image.Group == "" || len(image.Outputs) != 1 || image.Outputs[0].ID != id {
+		t.Fatal(err, image)
+	}
+	mask, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "mask")
+	if err != nil || mask.Group != image.Group || mask.Base.Default == nil || *mask.Base.Default != 255 {
+		t.Fatal(err, mask)
+	}
+	if f.count("creative_image_paint_sources", "document_id=$1", doc) != 2 {
+		t.Fatal("unexpected source count")
+	}
+	k := "layer:" + id
+	photo := creativedocument.Photographer
+	f.writeScene(photo, doc, []string{k}, map[string]any{"op": "update_layers", "layers": []any{map[string]any{"id": id, "name": "改名", "opacity": .7}}})
+	repaint := map[string]any{"op": "repaint_layer", "id": id, "params": map[string]any{"gain": .6}, "manifest_root_id": root, "pixel_bounds": box, "output_key": "glow", "output_group_id": image.Group}
+	maskOp := map[string]any{"op": "repaint_layer", "id": id, "face": "mask", "params": map[string]any{"gain": .6}, "manifest_root_id": "", "output_key": "glow", "output_group_id": image.Group}
+	units := []string{"canvas", "layers", k, k + ":pixels", k + ":mask"}
+	reject := func(ops ...map[string]any) {
+		t.Helper()
+		var raw []byte
+		if err := f.db.QueryRow("SELECT unit_revs FROM creative_documents WHERE id=$1", doc).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var revs map[string]int64
+		if err := json.Unmarshal(raw, &revs); err != nil {
+			t.Fatal(err)
+		}
+		expected := map[string]any{}
+		for _, u := range units {
+			expected[u] = strconv.FormatInt(revs[u], 10)
+		}
+		if _, err := creativedocument.CommandAs(ctx, f.alice, photo, command(t, map[string]any{"document_id": doc, "expected": expected, "operations": ops})); !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatalf("expected invalid group, got %v", err)
+		}
+	}
+	reject(repaint)
+	f.writeScene(photo, doc, units, repaint, maskOp)
+	newer, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 5, id, "image")
+	if err != nil || newer.Params["gain"] != .6 || newer.Initial["gain"] != .5 || newer.Group != image.Group {
+		t.Fatal(err, newer)
+	}
+	f.writeScene(photo, doc, []string{k + ":pixels"}, map[string]any{"op": "set_layer_pixels", "id": id, "manifest_root_id": "", "pixel_bounds": creativeimagedoc.Bounds{}})
+	dirty, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 6, id, "image")
+	if err != nil || dirty.Clean {
+		t.Fatal(err, dirty)
+	}
+	maskOp["params"] = map[string]any{"gain": .7} // A partial overwrite would also change the clean mask.
+	reject(repaint, maskOp)
+	unchanged, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 6, id, "mask")
+	if err != nil || !unchanged.Clean || unchanged.Params["gain"] != .6 || imageRevision(t, f, doc) != 6 {
+		t.Fatal(err, unchanged)
+	}
+	copyID := "lyr_" + strings.Repeat("y", 21)
+	repaint["new_layer_id"], maskOp["new_layer_id"] = copyID, copyID
+	f.writeScene(photo, doc, units, repaint, maskOp)
+	copyDetail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 7, copyID, "mask")
+	if err != nil || !copyDetail.Clean || copyDetail.Group == image.Group || copyDetail.Outputs[0].ID != copyID {
+		t.Fatal(err, copyDetail)
+	}
+	var view struct {
+		Image creativeimagedoc.DocumentState
+	}
+	raw, err := creativedocument.Read(creativeimagedoc.WithReader(ctx, "paint-v1"), f.alice, doc)
+	if err != nil || json.Unmarshal(raw, &view) != nil || len(view.Image.Layers) != 3 || strings.Contains(string(raw), "export default") {
+		t.Fatal(err, string(raw))
+	}
+	for _, l := range view.Image.Layers[1:] {
+		if l.Name != "改名" || l.Opacity != .7 || l.Blend != "screen" {
+			t.Fatal(l)
+		}
+	}
+	old, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 3, id, "image")
+	if err != nil || !old.Clean || old.Params["gain"] != .5 {
+		t.Fatal(err, old)
+	}
+	checkAgentRepaint(t, f, c, doc, copyID, root)
+}
+
+func checkAgentRepaint(t *testing.T, f *fixture, c Conversation, doc, id, root string) {
+	t.Helper()
+	ctx := t.Context()
+	run := func(mode, face string, gain float64, answers string) creativeimagedoc.PageReceipt {
+		t.Helper()
+		read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+		op := map[string]any{"op": "repaint", "id": id, "face": face, "params": map[string]any{"gain": gain}, "mode": mode}
+		s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(imageCall("redraw", doc, strconv.Itoa(imageRevision(t, f, doc)), op))}}
+		s.turns = append(make([]func(llmgateway.ProviderRequest) llmgateway.Result, f.vendor.calls()), s.turns...)
+		held := imageRun(t, f, c, doc, s)
+		if held.State != RunWaitingClient {
+			t.Fatalf("park %s: %v, read: %v", held.State, lastTool(s.request(len(s.seen))), lastTool(s.request(2)))
+		}
+		hint, _ := json.Marshal(lastTool(s.request(len(s.seen))))
+		if !strings.Contains(string(hint), "image_repaint") || !strings.Contains(string(hint), "params_schema") || strings.Contains(string(hint), "export default") || strings.Contains(string(hint), "source_id") || strings.Contains(string(hint), root) {
+			t.Fatal("unsafe or missing repaint hints", string(hint))
+		}
+		p := imageClaim(t, f, doc, "redraw")
+		if p == nil || strings.Contains(string(p.Input), root) || strings.Contains(string(p.Input), "source_id") || strings.Contains(string(p.Input), "export default") {
+			t.Fatal(p)
+		}
+		reply := pageAnswer(p, "redraw", `{"faces":[`+answers+`]}`)
+		r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, p.ID, reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.resume(held.ID); got.State != RunSucceeded {
+			t.Fatal(got.State, got.ErrorCode)
+		}
+		return r
+	}
+	image := `{"id":"` + id + `","face":"image","manifest_root_id":"` + root + `","pixel_bounds":{"x":0,"y":0,"width":64,"height":64}}`
+	mask := `{"id":"` + id + `","face":"mask","manifest_root_id":""}`
+	r := run("group", "image", .3, image)
+	if r.State != "failed" || imageRevision(t, f, doc) != 7 {
+		t.Fatal("partial group", r.State, string(r.Result))
+	}
+	r = run("group", "image", .3, image+","+mask)
+	if r.State != "succeeded" || imageRevision(t, f, doc) != 8 {
+		t.Fatal("group", r.State, string(r.Result))
+	}
+	r = run("single", "mask", .4, mask)
+	if r.State != "succeeded" || imageRevision(t, f, doc) != 9 {
+		t.Fatal("single", r.State, string(r.Result))
+	}
+	for face, want := range map[string]float64{"image": .3, "mask": .4} {
+		src, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 9, id, face)
+		if err != nil || src.Params["gain"] != want {
+			t.Fatal(err, src)
+		}
+	}
+	r = run("copy", "image", .8, image+","+mask)
+	if r.State != "succeeded" || imageRevision(t, f, doc) != 10 {
+		t.Fatal("copy", r.State, string(r.Result))
+	}
+	var result creativeimagedoc.AgentEditResult
+	if json.Unmarshal(r.Result, &result) != nil || len(result.Layers) != 1 || result.Layers[0] == id {
+		t.Fatal(string(r.Result))
+	}
+	newSource, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 10, result.Layers[0], "mask")
+	if err != nil || newSource.Params["gain"] != .8 || newSource.Initial["gain"] != .5 {
+		t.Fatal(err, newSource)
+	}
+}
+
+// Use sparse manifests here to isolate ownership from rendering. Pixel
+// interpolation is verified independently against the browser rasterizer.
+func TestImagePagePaintRetainsBase(t *testing.T) {
+	f, c, doc, node := setupImageHint(t, false)
+	f.service.EnableImagePages()
+	ctx := t.Context()
+	manifest := func(format string, w, h int) string {
+		t.Helper()
+		root, err := creativeimagedoc.CreateManifest(ctx, f.alice, creativeimagedoc.ManifestInput{DocumentID: doc, Format: format, Bounds: creativeimagedoc.Bounds{Width: w, Height: h}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	base, selection, next := manifest("rgba8", 24, 12), manifest("r8", 1920, 1080), manifest("rgba8", 32, 32)
+	k := "layer:" + imageHintLayer
+	f.writeScene(creativedocument.Photographer, doc, []string{k + ":pixels"}, map[string]any{"op": "set_layer_pixels", "id": imageHintLayer, "manifest_root_id": base, "pixel_bounds": creativeimagedoc.Bounds{Width: 24, Height: 12}})
+	rec, err := creativeimagedoc.CreateEditInput(ctx, f.alice, command(t, map[string]any{
+		"kind": "selection", "canvas_id": f.canvasID, "document_node_id": node, "document_id": doc, "revision": "3", "session_id": "painting",
+		"layer_id": imageHintLayer, "face": "image", "width": 1920, "height": 1080, "usage": "limited", "upload_id": selection}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var staged struct {
+		ID string `json:"input_id"`
+	}
+	if err = json.Unmarshal(rec.Outcome.Response, &staged); err != nil {
+		t.Fatal(err)
+	}
+	payload := imageHintPayload(c, doc)
+	hint, ok := payload["image_context"].(map[string]any)
+	if !ok {
+		t.Fatal(payload)
+	}
+	hint["revision"] = "3"
+	hint["selection_input_id"] = staged.ID
+	read := sceneCall("read", readImageDocTool, map[string]any{"document_id": doc})
+	paint := sceneCall("paint", paintImageTool, map[string]any{"document_id": doc, "based_on_revision": "3", "layer_id": imageHintLayer, "params": map[string]any{}, "params_schema": map[string]any{}, "seed": 0, "code": "export default () => [{op:'fill',opacity:1,color:1}]"})
+	s := &script{turns: []func(llmgateway.ProviderRequest) llmgateway.Result{imageTurn(read), imageTurn(paint)}}
+	f.vendor.script = s.answer
+	rec, err = f.service.CreateRun(ctx, f.alice, command(t, payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run Run
+	if err = json.Unmarshal(rec.Outcome.Response, &run); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resume(run.ID); got.State != RunWaitingClient {
+		t.Fatalf("park %s: %v", got.State, lastTool(s.request(len(s.seen))))
+	}
+	p, err := creativeimagedoc.ClaimPage(ctx, f.alice, creativeimagedoc.PageClaim{CanvasID: f.canvasID, DocumentID: doc, SessionID: "a", Kinds: []string{"paint_image"}, Render: "paint-v1"})
+	if err != nil || p == nil {
+		t.Fatal(err, p)
+	}
+	answer := pageAnswer(p, "a", `{"layers":[{"key":"default","name":"原图","opacity":1,"blend":"normal","manifest_root_id":"`+next+`","pixel_bounds":{"x":0,"y":0,"width":32,"height":32}}]}`)
+	r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, p.ID, answer)
+	if err != nil || r.State != "succeeded" {
+		t.Fatal(err, r.State, string(r.Result))
+	}
+	if got := f.resume(run.ID); got.State != RunSucceeded {
+		t.Fatal(got.State, got.ErrorCode)
+	}
+	if _, err = f.db.Exec("DELETE FROM creative_image_edit_inputs WHERE id=$1", staged.ID); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := creativeimagedoc.ReadPaintSource(ctx, f.alice, doc, 4, imageHintLayer, "image")
+	if err != nil || !detail.Clean || detail.Coverage != selection || detail.Base.Root != base || detail.Base.Bounds == nil || detail.Base.Bounds.Width != 24 {
+		t.Fatal(err, detail)
+	}
+	if f.count("creative_image_document_manifests", "document_id=$1 AND revision=4 AND manifest_id IN ($2,$3)", doc, base, selection) != 2 {
+		t.Fatal("missing frozen base or coverage")
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -366,7 +367,7 @@ func (s *Service) DetachToolTask(ctx context.Context, scope store.AccountScope, 
 			if task.State != taskRunning || task.Mode != modeForeground {
 				return toolTaskReceipt(ctx, tx, handle)
 			}
-			if task.ToolKey == renderViewTool || imageDocumentKey(task.ToolKey) || s.backgroundTasksDisabled {
+			if task.ToolKey == renderViewTool || (imageDocumentKey(task.ToolKey) && !imageBackgroundKey(task.ToolKey)) || s.backgroundTasksDisabled {
 				return creativeops.Outcome{}, ErrRunState
 			}
 			g, err := sceneWaiter{s: s}.admitRun(ctx, tx, task.SourceRunID)
@@ -473,6 +474,13 @@ func (s *Service) CancelToolTask(ctx context.Context, scope store.AccountScope, 
 // cancelSourceInTx cancels a background task's source in its domain and
 // reads where it ended: cancelled, or the result it reached first.
 func (s *Service) cancelSourceInTx(ctx context.Context, tx store.TxAccountScope, task toolTask) (toolTaskOutcome, error) {
+	if imageBackgroundKey(task.ToolKey) {
+		r, next, err := creativeimagedoc.SweepPageInTx(ctx, tx, task.SourceID, true)
+		if err != nil {
+			return toolTaskOutcome{}, err
+		}
+		return imageOutcome(r, next), nil
+	}
 	args, err := stepArgs(ctx, tx, task.ToolStepID)
 	if err != nil {
 		return toolTaskOutcome{}, err

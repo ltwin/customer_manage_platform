@@ -187,6 +187,8 @@ export async function paintFace(args: {
   // Online strokes supply the same per-tile brush shader and a conservative
   // work rectangle. The selection is still applied once inside the shader.
   footprint?: IntRect
+  // Only a new copy after a canvas change crops its frozen base to the view.
+  clipBase?: SelectSize
   yieldForDrawing?: () => Promise<void>
   signal: AbortSignal
 }): Promise<ImageOperation | null> {
@@ -320,13 +322,20 @@ export async function paintFace(args: {
         : { x: block.x, y: block.y, width: block.width, height: block.height }
     paintBounds = unionRect(paintBounds, args.footprint && region ? intersectRect(region, args.footprint) : region)
   }
-  if (!paintBounds || (!src && lockAlpha)) return null
+  const cropped = args.clipBase && src ? intersectRect({ ...args.clipBase, x: 0, y: 0 }, src) : src
+  const clipping = src && (cropped?.width !== src.width || cropped.height !== src.height)
+  if ((!paintBounds && !clipping) || (!src && lockAlpha)) return null
   const bounds = copy
-    ? src && intersectRect(src, paintBounds)
+    ? src && paintBounds && intersectRect(src, paintBounds)
     : lockAlpha
       ? src!
-      : unionRect(src, paintBounds)!
-  if (!bounds) return null
+      : unionRect(cropped, paintBounds)
+  if (!bounds) {
+    if (!clipping) return null
+    return mask
+      ? { op: 'set_mask_pixels', id: layer.id, manifest_root_id: '' }
+      : { op: 'set_layer_pixels', id: layer.id, manifest_root_id: '', pixel_bounds: { x: 0, y: 0, width: 0, height: 0 } }
+  }
   checkImageSize(bounds)
   // Keep the original grid for sparse edits. A moved grid or an affine bake
   // still needs reconstruction so clipped pixels outside the canvas survive.
@@ -342,7 +351,7 @@ export async function paintFace(args: {
     src.width === bounds.width &&
     src.height === bounds.height
   const removed: { tx: number; ty: number }[] = []
-  let changed = false
+  let changed = !!clipping
   const tiles: DecodedTileSlice[] = []
   for (const block of blocks(bounds)) {
     signal.throwIfAborted()

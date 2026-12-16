@@ -24,6 +24,7 @@ const (
 	maskReader
 	adjustmentReader
 	extendedAdjustmentReader
+	paintReader
 )
 
 var ErrReaderUpgrade = errors.New("image reader upgrade required")
@@ -37,6 +38,8 @@ func WithReader(ctx context.Context, render string) context.Context {
 		v = affineReader
 	case "masks-v1":
 		v = maskReader
+	case "paint-v1":
+		v = paintReader
 	case "adjustments-v2":
 		v = extendedAdjustmentReader
 	case "adjustments-v1":
@@ -47,16 +50,19 @@ func WithReader(ctx context.Context, render string) context.Context {
 
 func limitedReader(ctx context.Context) bool {
 	v, http := ctx.Value(readerKey{}).(readerVersion)
-	return http && v < extendedAdjustmentReader
+	return http && v < paintReader
 }
 
 func (d *DocumentState) checkReader(ctx context.Context) error {
 	v, http := ctx.Value(readerKey{}).(readerVersion)
-	if !http || v >= extendedAdjustmentReader {
+	if !http || v >= paintReader {
 		return nil
 	}
 	for _, l := range d.Layers {
-		if l.Kind == "adjustment" && (v < adjustmentReader || l.Adjustment == nil || l.Adjustment.extended) {
+		if l.Paint != nil || l.Mask != nil && l.Mask.Paint != nil {
+			return ErrReaderUpgrade
+		}
+		if v < extendedAdjustmentReader && l.Kind == "adjustment" && (v < adjustmentReader || l.Adjustment == nil || l.Adjustment.extended) {
 			return ErrReaderUpgrade
 		}
 		if v < maskReader && (l.Mask != nil || l.Clipped || l.PixelsLocked || l.TransparencyLocked) {
@@ -187,6 +193,9 @@ func (imageType) AfterPersist(ctx context.Context, tx store.TxAccountScope, id s
 			}
 		}
 	}
+	if err := holdPaint(ctx, tx, id, rev, d, hold); err != nil {
+		return err
+	}
 	if err := tx.InsertRows(ctx, "creative_image_document_manifests", []string{"document_id", "revision", "face", "manifest_id"}, rows); err != nil {
 		return err
 	}
@@ -199,14 +208,20 @@ func (imageType) Summary(ctx context.Context, tx store.ReadTxAccountScope, cur c
 		return nil, err
 	}
 	out := map[string]any{"width": d.Canvas.Width, "height": d.Canvas.Height, "layer_count": len(d.Layers)}
-	var preview string
-	var rev int64
-	err = tx.QueryRow(ctx, "creative_image_document_previews", "preview_content_revision_id,rendered_revision", "document_id=$2 AND rendered_revision<=$3", cur.Document.ID, cur.Revision).Scan(&preview, &rev)
-	if err == nil {
-		out["preview_content_revision_id"] = preview
-		out["preview_revision"] = creativeops.Revision(rev)
-	} else if !errors.Is(err, store.ErrNoRows) {
+	var preview *string
+	var rev, target *int64
+	var failures *int
+	err = tx.QueryRow(ctx, "creative_image_preview_status", "preview_content_revision_id,rendered_revision,target_revision,failures", "document_id=$2", cur.Document.ID).Scan(&preview, &rev, &target, &failures)
+	if err != nil && !errors.Is(err, store.ErrNoRows) {
 		return nil, err
+	}
+	if preview != nil && rev != nil && *rev <= cur.Revision {
+		out["preview_content_revision_id"] = *preview
+		out["preview_revision"] = creativeops.Revision(*rev)
+	}
+	if target != nil && *target <= cur.Revision {
+		out["preview_target_revision"] = creativeops.Revision(*target)
+		out["preview_failed"] = failures != nil && *failures >= 2
 	}
 	return json.Marshal(map[string]any{"image": out})
 }
@@ -248,12 +263,19 @@ func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creat
 				result[u] = propertyView(l)
 			case parts[2] == "pixels" && l.Kind == "pixel":
 				px := map[string]any{"pixel_bounds": l.Bounds, "manifest_root_id": l.Root}
+				if l.Paint != nil {
+					px["paint_source"] = l.Paint
+				}
 				if l.Source != nil {
 					px["transform_source"] = l.Source
 				}
 				result[u] = px
 			case parts[2] == "mask" && l.Mask != nil:
-				result[u] = map[string]any{"manifest_root_id": l.Mask.Root}
+				mask := map[string]any{"manifest_root_id": l.Mask.Root}
+				if l.Mask.Paint != nil {
+					mask["paint_source"] = l.Mask.Paint
+				}
+				result[u] = mask
 			}
 		}
 	}

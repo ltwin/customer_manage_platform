@@ -88,6 +88,7 @@ export function compileError(
 export function isCompileRequest(v: unknown): v is CompileRequest {
   return (
     isRecord(v) &&
+    Object.keys(v).length === 5 && !('kind' in v) &&
     v.type === 'compile' &&
     Number.isSafeInteger(v.id) &&
     typeof v.code === 'string' &&
@@ -106,7 +107,7 @@ function position(v: unknown): boolean {
  * still unchecked content: the host validates them separately.
  */
 export function readSandboxMessage(v: unknown): SandboxMessage | null {
-  if (!isRecord(v)) return null
+  if (!isRecord(v) || 'kind' in v || 'output' in v || 'instance' in v || 'layers' in v || 'ops' in v) return null
   if (v.type === 'ready') return { type: 'ready' }
   if (v.type !== 'result' || !Number.isSafeInteger(v.id)) return null
   const id = v.id as number

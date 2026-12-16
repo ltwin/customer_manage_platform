@@ -33,9 +33,10 @@ type PagePlan struct {
 
 type frozenPage struct {
 	PagePlan
-	Sequence   int64
-	Arguments  string
-	ApprovalID string
+	Sequence        int64
+	SelectionDigest string `json:",omitempty"`
+	Arguments       string
+	ApprovalID      string
 }
 type PageReceipt struct {
 	ID     string          `json:"id"`
@@ -58,6 +59,24 @@ func argumentsDigest(raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	return digest(args), nil
+}
+
+// Keep the wait mode in the step fingerprint but never pass transport
+// options to the renderer or operation decoders.
+func renderingArgs(kind string, raw json.RawMessage) (json.RawMessage, error) {
+	var args map[string]json.RawMessage
+	if creativeops.Decode(raw, &args) != nil {
+		return nil, creativeops.ErrValidation
+	}
+	mode, ok := args["run_in_background"]
+	if !ok {
+		return raw, nil
+	}
+	if (kind != "paint_image" && kind != "transform_image_layer" && kind != "export_image") || (string(mode) != "true" && string(mode) != "false") {
+		return nil, creativeops.ErrValidation
+	}
+	delete(args, "run_in_background")
+	return json.Marshal(args)
 }
 
 // A replay consults the immutable step before planning or generating new IDs.
@@ -84,6 +103,10 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 	if json.Unmarshal(raw, &args) != nil || args.Revision < 1 {
 		return PageReceipt{}, creativeops.ErrValidation
 	}
+	raw, err = renderingArgs(kind, raw)
+	if err != nil {
+		return PageReceipt{}, err
+	}
 	j.PageRequest = PageRequest{RunStep: s, Kind: kind, JobID: "cijob_" + uuid.NewString(), Raw: raw}
 	j.Arguments = fp
 	j.Revision = int64(args.Revision)
@@ -96,6 +119,7 @@ func EnqueuePageInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ki
 		return PageReceipt{}, err
 	}
 	until := now.Add(10 * time.Minute)
+	j.SelectionDigest = digest(j.Selection)
 	if j.Kind != "inspect_image" {
 		if err = StartRunStepInTx(ctx, tx, s, j.Touched); err != nil {
 			return PageReceipt{}, err
@@ -133,6 +157,8 @@ func (j *pageJob) prepare(ctx context.Context, tx store.TxAccountScope) (string,
 		return "", err
 	}
 	switch j.Kind {
+	case "paint_image":
+		j.PagePlan, err = preparePaint(j.PageRequest)
 	case "edit_image_doc", "transform_image_layer":
 		j.PagePlan, err = preparePageEdit(ctx, tx, j.PageRequest)
 	case "inspect_image", "export_image":
@@ -172,8 +198,20 @@ func (j *pageJob) load(ctx context.Context, tx store.TxAccountScope) (creativedo
 			return cur, err
 		}
 	}
-	j.Selection, err = AgentSelectionInTx(ctx, tx, j.RunID)
+	err = j.readSelection(ctx, tx)
 	return cur, err
+}
+
+func (j *pageJob) readSelection(ctx context.Context, tx store.TxAccountScope) error {
+	selection, err := AgentSelectionInTx(ctx, tx, j.RunID)
+	if err != nil {
+		return err
+	}
+	if j.SelectionDigest != "" && j.SelectionDigest != digest(selection) {
+		return ErrResolutionStale
+	}
+	j.Selection = selection
+	return nil
 }
 func (j *pageJob) conflicts(ctx context.Context, tx store.TxAccountScope, cur creativedocument.Current) ([]string, error) {
 	return (agentBatch{Touched: j.Touched}).conflicts(ctx, tx, j.Base, cur, j.Sequence)

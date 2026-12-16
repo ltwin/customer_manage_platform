@@ -1,0 +1,79 @@
+import { compilePainting } from '../../creative-scene/sandbox/paintHost.ts'
+import { validatePaintInput } from '../../creative-scene/sandbox/paintProtocol.ts'
+import type { ImageLayer } from '../api.ts'
+import { MAX_IMAGE_LAYERS } from '../state/apply.ts'
+import { requireLayer } from '../state/editPlan.ts'
+import { paintBlockReason } from '../state/fill.ts'
+import type { SelectSize } from '../state/selection.ts'
+import type { Render } from './execute.ts'
+import { check, object, str, type Input } from './input.ts'
+import { blankLayer, loadCoverage, outputs, paintRaster, type PaintSurface } from './paintRaster.ts'
+
+export function drawingInput(input: Input, { width, height }: SelectSize) {
+  const { version, code, seed, rng_version, params_schema, params, brushes } = input
+  if (version !== 1 || rng_version !== 1) throw new Error('此版本的绘画来源暂不支持重画')
+  const isolated = { width, height, code, seed, rng_version, params_schema, params, brushes }
+  validatePaintInput(isolated)
+  return isolated
+}
+
+async function renderOutput(r: PaintSurface, output: ReturnType<typeof outputs>[number], target?: ImageLayer) {
+  // The temporary surface has no parent or display mask. The original
+  // hierarchy was checked before compilation and is never sent back.
+  const layer = target ? { ...target, parent_id: null, mask: undefined } : {
+    ...blankLayer(output.key), name: output.name, opacity: output.opacity, blend_mode: output.blend,
+  }
+  const image = await paintRaster(r, layer, false, output.ops)
+  if (image?.op !== 'set_layer_pixels' || !image.manifest_root_id) {
+    throw new Error('绘画没有改变可编辑范围内的像素')
+  }
+  layer.manifest_root_id = image.manifest_root_id
+  layer.pixel_bounds = image.pixel_bounds
+  if (output.mask) {
+    layer.mask = { enabled: true, density: 1, feather: 0, default_fill: output.mask.default ? 'white' : 'black' }
+    const mask = await paintRaster(r, layer, true, output.mask.ops)
+    if (mask?.op === 'set_mask_pixels' && mask.manifest_root_id) layer.mask.manifest_root_id = mask.manifest_root_id
+  }
+  return layer
+}
+
+export async function paintImage(r: Render) {
+  const { input } = r.job
+  const { canvas } = r.state
+  const target = input.layer_id === undefined ? undefined : requireLayer(r.state.layers, str(input.layer_id))
+  if (target) {
+    const reason = paintBlockReason(r.state.layers, target, false, null)
+    if (reason) throw new Error(reason)
+    if (target.transform_source || target.locked_position || target.locked_transparency) {
+      throw new Error('请先解除锁定或固定变换后再绘制')
+    }
+  }
+  const request = drawingInput(input, canvas)
+  const result = await compilePainting(request, r.signal)
+  if (target && !Array.isArray(result)) throw new Error('在已有图层上绘制时只能返回单面指令')
+  const list = outputs(result)
+  if (!target && list.length + r.state.layers.length > MAX_IMAGE_LAYERS) throw new Error('绘画结果超出图层数量上限')
+  const selected = input.selection !== undefined ? object(input.selection) : undefined
+  if (selected && selected.usage !== 'reference') {
+    check(selected.usage === 'limited' && selected.face === 'image' && (!target || selected.layer_id === target.id))
+  }
+  const view = { ...r, canvas }
+  const selection = selected && selected.usage === 'limited'
+    ? await loadCoverage(view, r.session.manifests.get(str(selected.manifest_root_id))) : null
+  const surface = { ...view, selection, brushes: request.brushes }
+  const layers: ImageLayer[] = []
+  for (const output of list) {
+    await r.ready()
+    layers.push(await renderOutput(surface, output, target))
+  }
+  // No uploads until every face succeeded. IDs and immutable provenance are
+  // assigned by the server from the journal, never copied from the Worker.
+  const [published] = await r.session.publish([{ op: 'add_layers', layers }])
+  check(published.op === 'add_layers')
+  return { layers: published.layers.map((layer, index) => ({
+    key: list[index].key, name: layer.name, opacity: layer.opacity, blend: layer.blend_mode,
+    manifest_root_id: layer.manifest_root_id, pixel_bounds: layer.pixel_bounds,
+    ...(layer.mask && { mask: { default: layer.mask.default_fill === 'white' ? 255 : 0,
+      manifest_root_id: layer.mask.manifest_root_id ?? '' } }),
+  })) }
+}

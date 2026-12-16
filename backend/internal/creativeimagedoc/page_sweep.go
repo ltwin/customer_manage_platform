@@ -10,7 +10,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// Called by the existing foreground finisher after it has locked the run.
+// Called by the shared finisher or a cancellation after taking the run lock.
 // Lease renewal never touches the task. A stale wake simply re-arms it.
 func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop bool) (PageReceipt, time.Time, error) {
 	var j pageJob
@@ -39,7 +39,7 @@ func SweepPageInTx(ctx context.Context, tx store.TxAccountScope, id string, stop
 		msg := "图像操作已取消或授权已失效"
 		if !now.Before(deadline) {
 			state = "expired"
-			msg = "图像任务已超时，请保持编辑器打开后重试"
+			msg = "图像任务已超时，请保持画布页面打开后重试"
 		}
 		data, err := json.Marshal(map[string]string{"state": state, "message": msg})
 		if err != nil {

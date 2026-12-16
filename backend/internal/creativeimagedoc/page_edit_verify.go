@@ -15,6 +15,9 @@ func (u TileUploads) VerifyPageEdit(ctx context.Context, scope store.AccountScop
 	if json.Unmarshal(plan.Input, &input) != nil {
 		return creativeops.ErrValidation
 	}
+	if input.Repaint != nil {
+		return u.verifyPageRepaint(ctx, scope, p, *input.Repaint, result)
+	}
 	if input.Operations == nil {
 		return nil
 	}

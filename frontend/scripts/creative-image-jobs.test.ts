@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { executeLease, onlineJobs, pause, type ImageJob, type JobIO } from '../src/creative-image/host/jobs.ts'
+import { executeLease, pause, type ImageJob, type JobIO } from '../src/creative-image/host/jobs.ts'
 import { draftFromInput, selectionSummary } from '../src/creative-image/host/input.ts'
 import { applySelection } from '../src/creative-image/state/selection.ts'
 import { draftTransform } from '../src/creative-image/engine/renderEdits.ts'
@@ -46,22 +46,6 @@ test('应答丢失只重发原有回包，未重新渲染', async () => {
   assert.equal(renders, 1)
   assert.equal(bodies.length, 2)
   assert.deepEqual(bodies[0], bodies[1])
-})
-
-test('认领中多个失效合为一次，空队列停止，关页不再启动', async () => {
-  const controller = new AbortController()
-  let count = 0
-  const wake = onlineJobs(ports({ claim: async claim => {
-    count++
-    assert.equal(claim.document_id, 'doc')
-    assert.equal(claim.image_render, 'paint-v1')
-    return { job: count === 2 ? job : null }
-  } }), 'canvas', 'doc', 'session', controller.signal)
-  await Promise.all([wake(), wake(), wake()])
-  assert.equal(count, 3)
-  controller.abort()
-  await wake()
-  assert.equal(count, 3)
 })
 
 test('选区摘要保留零覆盖，并按实际像素跨块统计', () => {

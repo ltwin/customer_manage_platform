@@ -183,13 +183,15 @@ import {
   type ImageDrawerKind,
   type ImageLayout,
 } from './ui/layout.ts'
+import { RepaintDialog, type RepaintTarget } from './ui/RepaintDialog.tsx'
 import { NewLayerDialog, type NewLayerSubmit } from './ui/NewLayerDialog.tsx'
 import type { DraftCandidate } from './state/localPixels.ts'
 import { PerformanceSettingsDialog } from './ui/PerformanceSettingsDialog.tsx'
 import { PlaceImageDialog } from './ui/PlaceImageDialog.tsx'
 import { prepareUploadTiles } from './workers/tileTasks.ts'
 import type { TileWorkerPool } from './workers/pool.ts'
-import { decodeAndVerifyPng, StreamingPngEncoder } from './workers/pngCodec.ts'
+import { stagePreview } from './host/preview.ts'
+import { decodeAndVerifyPng } from './workers/pngCodec.ts'
 import { EXPORT_MAX_BYTES, type OpfsDirtyOpMeta } from './workers/protocol.ts'
 import { RunDrawer } from './ui/RunDrawer.tsx'
 import { comparisonImage, useImageRun } from './ui/useImageRun.ts'
@@ -203,6 +205,7 @@ import type { ImageRunNotice } from '../creative-canvas/editor/AgentImage.tsx'
 import './image.css'
 
 export type ImageEditorProps = {
+  jobHost?: import('../creative-scene/host/launcher.ts').SceneJobLauncher
   documentID: string
   canvasID: string
   nodeID: string
@@ -535,6 +538,7 @@ declare global {
 }
 
 export default function ImageEditor({
+  jobHost,
   documentID,
   canvasID,
   nodeID,
@@ -619,6 +623,7 @@ export default function ImageEditor({
   const [cropPan, setCropPan] = useState(ZERO)
   const [deleteCroppedPixels, setDeleteCroppedPixels] = useState(false)
 
+  const [repaintTarget, setRepaintTarget] = useState<RepaintTarget | null>(null)
   const [newLayerOpen, setNewLayerOpen] = useState(false)
   const [sourcePreview, setSourcePreview] = useState<string | null>(null)
   const [placementDraft, setPlacement] = useState<Placement | null>(null)
@@ -1116,7 +1121,7 @@ export default function ImageEditor({
   // Load cold-open coarse preview bitmap if document summary already has one.
   const summaryImage = (
     documentNode?.document_summary as
-      | { image?: { preview_content_revision_id?: string; preview_revision?: string } }
+      | { image?: { preview_content_revision_id?: string; preview_revision?: string; preview_target_revision?: string } }
       | null
       | undefined
   )?.image
@@ -1483,10 +1488,10 @@ export default function ImageEditor({
     gpuMode === 'webgpu' && !deviceLostInfo
   useEffect(() => {
     if (!jobsReady) return
-    return watchEditorJobs(account, canvasID, documentID, () =>
+    return watchEditorJobs(jobHost, account, documentID, () =>
       !!(sessionRef.current?.pendingStrokes || adjustmentView.current || dragRef.current ||
         pendingPick.current || sel.active.current || paint.drag.current), setJobLayers)
-  }, [account, canvasID, documentID, jobsReady, sel.active, paint.drag])
+  }, [account, jobHost, documentID, jobsReady, sel.active, paint.drag])
 
   // Idle monotonic preview upload (debounced after settled non-empty edits).
   useEffect(() => {
@@ -1510,6 +1515,7 @@ export default function ImageEditor({
     // The canvas summary survives a reload. The live receipt also covers a
     // quick remount before the parent has refreshed that summary.
     const targetRev = base.revision
+    if (jobHost && summaryImage?.preview_target_revision === targetRev) return
     if (savedPreviewRevision === targetRev || sessionSnap.lastPreviewRevision === targetRev) return
     let cancelled = false
     let timer = 0
@@ -1531,28 +1537,8 @@ export default function ImageEditor({
           session.snapshot().revisionEpoch,
           null,
         )
-        const rendered = await compositor.renderPreviewRGBA(scene, 1600, job.signal)
-        job.signal.throwIfAborted()
+        const uploaded = await stagePreview(compositor, scene, documentID, targetRev, job.signal)
         idlePreview.current = null
-        if (cancelled) return
-        const enc = new StreamingPngEncoder(rendered.width, rendered.height, 48 * 1024 * 1024, 1)
-        enc.pushStrip(rendered.rgba, rendered.height)
-        const pngBytes = enc.finish()
-        if (cancelled) return
-        const file = new File([pngBytes.buffer as ArrayBuffer], `preview-r${targetRev}.png`, {
-          type: 'image/png',
-        })
-        const uploaded = await uploadGenerated(
-          file,
-          { kind: 'image', mime: 'image/png' },
-          {
-            kind: 'staged',
-            image_preview: {
-              document_id: documentID,
-              rendered_revision: targetRev,
-            },
-          },
-        )
         if (cancelled) return
         const result = await session.publishMonotonicPreview(uploaded.id, targetRev)
         if (result) {
@@ -1580,6 +1566,8 @@ export default function ImageEditor({
       window.clearTimeout(timer)
     }
   }, [
+    jobHost,
+    summaryImage?.preview_target_revision,
     savedPreviewRevision,
     sessionSnap?.lastPreviewRevision,
     sessionSnap?.pendingStrokes,
@@ -2774,6 +2762,7 @@ export default function ImageEditor({
       pendingDraft ||
       conflictOpen ||
       paint.dialog ||
+      repaintTarget ||
       newLayerOpen ||
       placeOpen ||
       exportOpen ||
@@ -6090,6 +6079,11 @@ export default function ImageEditor({
               },
             }}
             onQuickAddLayer={handleQuickAddLayer}
+            onRepaint={reviewReady && sessionSnap?.base ? (id, face) => {
+              const doc = sessionRef.current?.snapshot().base
+              if (doc && doc.id === documentID && doc.revision === sessionSnap.base?.revision)
+                setRepaintTarget({ doc, id, face })
+            } : undefined}
             onOpenNewLayerDialog={() => setNewLayerOpen(true)}
             onAddGroup={handleAddGroup}
             onUngroup={ungroup}
@@ -6114,6 +6108,13 @@ export default function ImageEditor({
 
       {/* 弹窗集合 */}
       {paint.dialog&&<FillDialog settings={paint.settings} onClose={paint.close} onFill={paint.fill}/>}
+      {repaintTarget && repaintTarget.doc.id === documentID && sessionRef.current && compositorRef.current &&
+        gpuRef.current?.device && poolRef.current && (
+          <RepaintDialog {...repaintTarget} session={sessionRef.current} gpu={compositorRef.current}
+            pool={poolRef.current} device={gpuRef.current.device}
+            ready={reviewReady && sessionSnap?.base?.revision === repaintTarget.doc.revision}
+            close={() => setRepaintTarget(null)} />
+        )}
       {newLayerOpen && (
         <NewLayerDialog
           canClip={!!activeLayer}

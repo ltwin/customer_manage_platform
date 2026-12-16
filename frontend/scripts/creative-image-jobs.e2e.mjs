@@ -1,4 +1,5 @@
 // Local synthetic document, real editor, OPFS, compositor and foreground jobs with isolated mock HTTP.
+import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { StreamingPngEncoder, decodeAndVerifyPng } from '../src/creative-image/workers/pngCodec.ts'
 import assert from 'node:assert/strict'
@@ -78,6 +79,23 @@ try {
     usage:'limited',manifest_root_id:'mask'}, operations:[{op:'select',shape:'none'}, {op:'fill',id:'photo',color:'#f00822'}] })
   for (const op of ['brush','erase','dodge','burn']) edit(op,{op, id:'photo', settings:{size:19},
     points:[{x:473,y:23},{x:578,y:48}]})
+  const paint = { seed: 4711, rng_version: 1, version: 1, params: {gain: 1}, params_schema: {gain:{min:0,max:1,step:0.1}},
+    brushes: [{id:'soft',version:1,hardness:0,spacing:25},{id:'hard',version:1,hardness:100,spacing:25}],
+    code: `export default ({params})=>[{op:'fill',color:0xffff00,opacity:1},{op:'fill',color:0xf00822,opacity:params.gain}]`,
+    layer_id:'photo', selection:{usage:'limited',layer_id:'photo',face:'image',manifest_root_id:'mask'} }
+  add('paint','paint_image',paint)
+  add('repaint','edit_image_doc',{repaint:{id:'photo',face:'image',mode:'single',params:{gain:1},
+    targets:[{id:'photo',face:'image'}]}})
+  const glow = { ...paint, layer_id:undefined, selection:undefined,
+    code: `export default ({random,params})=>({layers:[
+      {key:'glow',name:'逆光',blend:'screen',opacity:0.65,ops:[
+        {op:'radial',from:[520,32],to:[590,32],colors:[0xffffaa,0],opacity:params.gain}],
+        mask:{default:0,ops:[{op:'linear',from:[0,0],to:[630,0],colors:[0,0xffffff],opacity:1}]}},
+      {key:'ray',name:'光束',blend:'overlay',opacity:1,ops:[
+        {op:'stroke',brush:'soft',color:0xfeab18,opacity:1,radius:6.5,points:[[401,32,0.1],[539,random()*64,1]]}]}
+    ]})` }
+  add('glow','paint_image',glow)
+  add('no-output','paint_image',{ ...glow,code:glow.code.replace("color:0xfeab18,opacity:1","color:0xfeab18,opacity:0") })
   const target = { canvas_id:'canvas', document_node_id:'node', format:'png', width:40, height:30 }
   for (const view of ['mask','layer','composite']) add('inspect-'+view,'inspect_image',{ ...target, view,
     ...(view !== 'composite' && {layer_id:'photo'}), rect:{x:500,y:5,width:40,height:30} })
@@ -85,9 +103,20 @@ try {
   add('webp','export_image',{...target,format:'webp',width:640,height:64,quality:92,mode:'new_node'})
   add('export','export_image',{...target,format:'jpeg',width:640,height:64,quality:92,matte_color:'#ffffff',mode:'new_node'})
   add('fallback','export_image',{...target,format:'webp',width:640,height:64,quality:91,mode:'new_node'})
+  add('cipreview_local','refresh_preview',{})
   const expected = jobs.map(j => j.id)
-  let upload, current, claims=0
+  let upload, current, claims=0, idle=true
+  const imports=[]
+  page.on('request',req=>{if(idle && /creative-image\/(engine|workers|host\/execute)|scene-sandbox/.test(req.url())) imports.push(req.url())})
   page.on('pageerror', e => { errors.push(e.message); console.log(e.message) })
+  const sandbox = new URL('../public/scene-sandbox/',import.meta.url)
+  await page.route('**/scene-sandbox/sandbox.*.js',route=>route.fulfill({
+    contentType:'text/javascript',body:readFileSync(new URL(route.request().url().split('/').pop(),sandbox))
+  }))
+  await page.route('**/scene-sandbox/sandbox.html',route=>route.fulfill({
+    contentType:'text/html',body:readFileSync(new URL('sandbox.html',sandbox)),
+    headers:{'Content-Security-Policy':readFileSync(new URL('csp.txt',sandbox),'utf8').trim().replaceAll('{origin}',new URL(base).origin)}
+  }))
   await page.route('**/fixture',route=>route.fulfill({contentType:'text/html',body:'<main class="cc-workspace"></main>'}))
   await page.route('**/tile/**',route=>route.fulfill({contentType:'application/octet-stream',body:wires[route.request().url().split('/').pop()]}))
   const png = new StreamingPngEncoder(48,32,1024*1024)
@@ -102,13 +131,22 @@ try {
     const req = route.request(), path = new URL(req.url()).pathname
     const send = json => route.fulfill({json})
     if (path.endsWith('/media-access-tickets')) return send({url:base+'original.png',expires_at:'2030-01-01T00:00:00Z'})
+    if (path.endsWith('/paint-source')) {
+      const q = new URL(req.url()).searchParams
+      if (q.get('revision')!=='4' || q.get('layer_id')!=='photo' || q.get('face')!=='image') errors.push('wrong source')
+      return send({...paint,face:'image',output_key:'default',output_group_id:'one',clean:true,
+        canvas:image.canvas,coverage_root_id:'mask',base:{x:0,y:0,manifest_root_id:'m',pixel_bounds:bounds}})
+    }
     if (path.endsWith('/documents/doc')) return send(doc)
     if (path.endsWith('/revisions/4')) return send({revision:'4',view:{image}})
     if (path.endsWith('/image-manifests/batch-get')) return send({manifests})
     if (path.endsWith('/image-tiles/read-tickets')) return send({items:Object.keys(wires).map(tile_id=>({
       tile_id,url:base+'tile/'+tile_id,expires_at:'2099-01-01T00:00:00Z'}))})
     if (path.endsWith('/image-jobs')) return send({jobs:[]})
+    if (path.endsWith('/scene-jobs/claim')) return route.fulfill({status:503,json:{error:{code:'unavailable',message:'测试场景不可用'}}})
     if (path.endsWith('/image-jobs/claim')) {
+      if (idle) return send({job:null})
+      if (!['refresh_preview','paint_image'].every(k=>req.postDataJSON().kinds.includes(k))) errors.push('missing paint')
       claims++
       const job = jobs.shift() ?? null
       current = job?.id
@@ -117,7 +155,7 @@ try {
     if (path.endsWith('/lease')) return send({lease_until:'2030-01-01T00:01:00Z'})
     if (path.includes('/image-jobs/') && path.endsWith('/complete')) {
       const body = req.postDataJSON()
-      if (body.error) errors.push([current,body.error])
+      if (body.error && current!=='no-output') errors.push([current,body.error])
       replies[current] = body
       return send({id:current,state:body.error?'failed':'succeeded',result:{}})
     }
@@ -144,6 +182,7 @@ try {
     if (path.endsWith('/commands')) errors.push('manual history changed')
     return send({items:[],next_cursor:null})
   })
+  const empty = page.waitForResponse(r=>r.url().endsWith('/image-jobs/claim'))
   await page.goto(base+'fixture')
   await page.evaluate(async()=>{
     // Force only the second WebP encoder to fail. Its PNG retry must
@@ -154,17 +193,32 @@ try {
         msg = { ...msg, simulateWorkerFailure: 'encode_failed' }
       return post.call(this, msg, ...args)
     }
-    const {React,createRoot}=await import('/run-entry.js')
     const {setAuthenticated} = await import('/src/auth/session.ts')
     setAuthenticated({access_token:'qa',expires_in:600,token_type:'Bearer'},{id:'local-image-jobs'})
+    const {pageLauncher}=await import('/src/creative-scene/host/launcher.ts')
+    const {currentAccount}=await import('/src/creative-canvas/editor/api.ts')
+    window.jobHost=pageLauncher(currentAccount(),'canvas')
+    window.stopHost=window.jobHost.start()
+  })
+  await empty
+  assert.deepEqual(imports,[])
+  idle=false
+  await page.evaluate(()=>window.jobHost.poke())
+  // Claim and finish the first job without an open image editor.
+  for(let i=0;i<100 && !Object.keys(replies).length;i++) await page.waitForTimeout(100)
+  assert.ok(Object.keys(replies).length,'canvas can execute without the editor')
+  await page.evaluate(async()=>{
+    const {React,createRoot}=await import('/run-entry.js')
     await import('/src/creative-canvas/editor/workspace.css')
     const {default:Editor}=await import('/src/creative-image/ImageEditor.tsx')
-    createRoot(document.querySelector('main')).render(React.createElement(Editor,{
-      documentID:'doc',canvasID:'canvas',nodeID:'node',canvasNodes:[],onClose(){},
+    window.editorRoot=createRoot(document.querySelector('main'))
+    window.editorRoot.render(React.createElement(Editor,{
+      jobHost:window.jobHost,documentID:'doc',canvasID:'canvas',nodeID:'node',canvasNodes:[],onClose(){},
       documentNode:{metadata:{title:'Main'},document_summary:{image:{preview_revision:'5',preview_content_revision_id:'preview'}}}}))
   })
   await page.locator('[data-gpu-mode="webgpu"]').first().waitFor()
   for(let i=0;i<400 && claims<=expected.length;i++) await page.waitForTimeout(100)
+  await page.evaluate(()=>window.stopHost())
   assert.deepEqual(errors,[])
   assert.deepEqual(Object.keys(replies),expected)
   assert.equal(replies.sample.result.sample,'#204080')
@@ -182,7 +236,13 @@ try {
   assert.equal(replies.place.result.operations[0].layers[0].pixel_bounds.width,48)
   assert.equal(replies.cropSafe.result.operations.length,1)
   for(const id of ['ellipse','lasso']) assert.equal(replies[id].result.selection.empty,false)
-  for(const id of ['fill','limited']) {
+  assert.match(replies['no-output'].error.message,/没有改变/)
+  assert.ok(!candidates.some(c=>c.id==='no-output'))
+  assert.equal(replies.paint.result.layers[0].name,'原图')
+  assert.deepEqual(replies.glow.result.layers.map(l=>[l.key,l.blend,l.opacity,l.mask?.default]),
+    [['glow','screen',0.65,0],['ray','overlay',1,undefined]])
+  assert.deepEqual(candidates.filter(c=>c.id==='glow').map(c=>c.pixel_format),['rgba8','r8','rgba8'])
+  for(const id of ['fill','limited','paint']) {
     const actual = candidates.find(c=>c.id===id).put.sort((a,b)=>a.tx-b.tx).map(t=>t.tile_id)
     const expected = [512,128].map((w,tx)=>{
       const pixels = Uint8Array.from({length:w*64*4}, (_,i) => {
@@ -195,6 +255,60 @@ try {
     })
     assert.deepEqual(actual,expected,id+' bytes')
   }
+  const beforePreview = candidates.length
+  const redraw = await page.evaluate(async ({paint,glow,image})=>{
+    const {repaint}=await import('/src/creative-image/host/repaint.ts')
+    const {openImageDocument}=await import('/src/creative-image/session.ts')
+    const {ImageCompositor}=await import('/src/creative-image/engine/compositor.ts')
+    const {acquireSharedImageGpuDevice,releaseSharedImageGpuDevice}=await import('/src/creative-image/engine/device.ts')
+    const {issueImageTileTickets}=await import('/src/creative-image/api.ts')
+    const {session,pool}=openImageDocument('doc')
+    const shared=acquireSharedImageGpuDevice()
+    const signal=new AbortController().signal
+    const gpu=new ImageCompositor({gpu:shared,pool,accountID:session.accountID,canvas:document.createElement('canvas'),
+      resolveTickets:async ids=>new Map((await issueImageTileTickets([...ids],signal)).map(t=>[t.tile_id,t.url]))})
+    const base={x:0,y:0}
+    const outputs=[{key:'glow',layer_id:'photo',mask:true},{key:'ray',layer_id:'other',mask:false}]
+    const single={...paint,face:'image',output_key:'default',output_group_id:'one',clean:true,
+      canvas:image.canvas,coverage_root_id:'mask',base:{...base,manifest_root_id:'m',pixel_bounds:image.layers[0].pixel_bounds}}
+    const group={...glow,output_group_id:'pair',outputs,clean:true,canvas:image.canvas,base}
+    const pair=[{...group,layer_id:'photo',face:'image',output_key:'glow'},
+      {...group,layer_id:'photo',face:'mask',output_key:'glow',base:{...base,default:0}},
+      {...group,layer_id:'other',face:'image',output_key:'ray'}]
+    const run=async(sources,gain,mode)=>{
+      const ops=await repaint({session,pool,gpu,signal,device:shared.device,sources,params:{gain},state:image,mode})
+      try {
+        const manifests=await session.pixelsForRead([],()=>{})
+        return {copies:ops.map(o=>o.new_layer_id),hashes:ops.map(o=>manifests.get(o.manifest_root_id).tiles
+          .map(t=>t.tile_id.split('/')[0].split('-').at(-1)))}
+      } finally {session.discardStaged(ops)}
+    }
+    try {
+      const changed=await run([single],0.4,'single')
+      const restored=await run([single],1,'single')
+      const layers=await run(pair,1,'group')
+      pair[1].clean=false
+      let protectedMask=false
+      try { await run(pair,1,'group') } catch { protectedMask=true }
+      return {changed,restored,layers,protectedMask,copy:await run(pair,1,'copy')}
+    } finally {gpu.dispose();releaseSharedImageGpuDevice(shared)}
+  },{paint,glow,image})
+  const published = id=>candidates.filter(c=>c.id===id).map(c=>c.put.map(t=>t.tile_id))
+  assert.deepEqual(published('repaint'),published('paint'))
+  assert.deepEqual(Object.keys(replies.repaint.result.faces[0]).sort(),['face','id','manifest_root_id','pixel_bounds'])
+  assert.notDeepEqual(redraw.changed.hashes,redraw.restored.hashes)
+  assert.deepEqual(redraw.restored.hashes,published('paint'))
+  assert.deepEqual(redraw.layers.hashes,published('glow'))
+  assert.deepEqual(redraw.copy.hashes,redraw.layers.hashes)
+  assert.ok(redraw.protectedMask)
+  assert.equal(redraw.copy.copies[0],redraw.copy.copies[1])
+  assert.notEqual(redraw.copy.copies[0],redraw.copy.copies[2])
+  assert.equal(candidates.length,beforePreview)
+  const preview = uploads.filter(u=>u.target.image_preview)
+  assert.equal(preview.length,1)
+  assert.deepEqual(preview[0].target.image_preview,{document_id:'doc',rendered_revision:'4'})
+  assert.equal(decodeAndVerifyPng(new Uint8Array(preview[0].bytes)).width,640)
+  assert.deepEqual(Object.keys(replies.cipreview_local.result),['upload_id'])
   const inspected = uploads.filter(u=>u.target.image_export?.job_kind==='inspect_image')
   assert.equal(inspected.length,4)
   const mask = decodeAndVerifyPng(new Uint8Array(inspected[0].bytes))
@@ -211,8 +325,53 @@ try {
   for(const body of Object.values(replies)) {
     assert.equal(body.generation,2)
     assert.equal(body.lease_token,'page-only')
-    assert.equal(JSON.stringify(body.result).includes('local-'),false)
+    assert.equal(JSON.stringify(body.result ?? {}).includes('local-'),false)
   }
+  await page.evaluate(async()=>{
+    window.editorRoot.unmount()
+    const {React,createRoot}=await import('/run-entry.js')
+    const {LayeredImageCard}=await import('/src/creative-canvas/editor/LayeredImageCard.tsx')
+    const {onCanvasInvalidate}=await import('/src/creative-canvas/editor/canvasEvents.ts')
+    window.notices=0
+    onCanvasInvalidate(()=>{window.notices++})
+    const card=createRoot(document.querySelector('main'))
+    window.drawCard=(revision,failed)=>card.render(React.createElement(LayeredImageCard,{node:{
+      metadata:{title:'旧预览'},status:{content_state:'available'},document_summary:{image:{
+        width:640,height:64,layer_count:2,preview_content_revision_id:'preview',
+        preview_revision:revision,preview_target_revision:'9007199254740993',preview_failed:failed}}}}))
+    window.drawCard('9007199254740992',false)
+  })
+  const card=page.getByRole('group',{name:'图像文档'})
+  await card.getByText('预览更新中').waitFor()
+  await card.locator('img').waitFor()
+  await page.evaluate(()=>window.drawCard('9007199254740992',true))
+  await card.getByRole('button',{name:'重试更新预览'}).click()
+  assert.ok(await page.evaluate(()=>window.notices>0))
+  await page.evaluate(()=>window.drawCard('9007199254740993',false))
+  await card.locator('.cc-preview-wait').waitFor({state:'detached'})
+  assert.equal(await card.locator('img').count(),1)
+
+  const lost = await page.evaluate(async()=>{
+    const {acquireSharedImageGpuDevice,releaseSharedImageGpuDevice}=await import('/src/creative-image/engine/device.ts')
+    const {pageImages}=await import('/src/creative-image/host/pageJobs.ts')
+    const {currentAccount}=await import('/src/creative-canvas/editor/api.ts')
+    const {backgroundTicker}=await import('/src/creative-scene/host/ticker.ts')
+    const gpu=acquireSharedImageGpuDevice()
+    const host=pageImages(currentAccount(),'canvas',backgroundTicker())
+    const job={id:'lost',kind:'refresh_preview',document_id:'doc',revision:'4',generation:1,input:{}}
+    let calls=0
+    const result=host.run(job,()=>++calls>3).then(()=>false,err=>err.name==='AbortError')
+    for(let i=0; i<100 && calls<5; i++) await new Promise(resolve=>setTimeout(resolve,20))
+    gpu.simulateDeviceLossForTest()
+    const aborted=await result
+    releaseSharedImageGpuDevice(gpu)
+    return {calls,aborted}
+  })
+  assert.ok(lost.calls>=5 && lost.aborted,JSON.stringify(lost))
+  assert.equal(Object.keys(replies).length,expected.length)
+  assert.equal(uploads.length,8)
+  assert.deepEqual(errors,[])
+  console.log('空闲无引擎请求、场景故障隔离、关窗预览、手绘让行与设备丢失释放通过',lost)
   console.log('WebGPU online jobs:',expected.length,'completed,',candidates.length,'candidate manifests,',uploads.length,'media uploads')
 } finally {
   await browser?.close()

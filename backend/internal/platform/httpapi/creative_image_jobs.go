@@ -65,6 +65,16 @@ func (h *handlers) CompleteCreativeImageJob(c *gin.Context, id string) {
 	if !readCreativeJSON(c, &in, 1<<20) {
 		return
 	}
+	if creativeimagedoc.IsPreviewJob(id) {
+		receipt, err := creativeimagedoc.CompletePreviewPage(c.Request.Context(), scope, id, in)
+		if err != nil {
+			imagePageError(c, err)
+			return
+		}
+		setNoStore(c)
+		c.JSON(200, receipt)
+		return
+	}
 	agent, ok := h.agentService(c)
 	if !ok {
 		return

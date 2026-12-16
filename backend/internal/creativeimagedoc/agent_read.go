@@ -11,6 +11,7 @@ import (
 )
 
 type AgentRead struct {
+	paint           map[paintAddress]PaintDetail
 	SourceNodeID    string                `json:"source_node_id,omitempty"`
 	DocumentID      string                `json:"document_id"`
 	Revision        creativeops.Revision  `json:"revision"`
@@ -69,6 +70,20 @@ func agentLayer(l Layer, detail bool) map[string]any {
 	return v
 }
 
+// The assistant sees editing controls, never code, source identities, base
+// manifests or frozen coverage. Directory rows carry no editing grants.
+func (out *AgentRead) layer(l Layer, detail bool) map[string]any {
+	v := agentLayer(l, detail)
+	if detail {
+		for _, face := range []string{"image", "mask"} {
+			if p, ok := out.paint[paintAddress{l.ID, face}]; ok {
+				v[face+"_repaint"] = map[string]any{"clean": p.Clean, "params": p.Params, "params_schema": p.Schema, "outputs": p.Outputs}
+			}
+		}
+	}
+	return v
+}
+
 func (out *AgentRead) project(d DocumentState, ids []string, limit int) error {
 	requested := map[string]bool{}
 	if ids != nil && len(ids) == 0 {
@@ -86,7 +101,7 @@ func (out *AgentRead) project(d DocumentState, ids []string, limit int) error {
 			out.DetailIDs = append(out.DetailIDs, l.ID)
 			delete(requested, l.ID)
 		}
-		out.Layers = append(out.Layers, agentLayer(l, detail))
+		out.Layers = append(out.Layers, out.layer(l, detail))
 	}
 	if len(requested) != 0 {
 		return creativeops.ErrValidation
@@ -102,7 +117,7 @@ func (out *AgentRead) project(d DocumentState, ids []string, limit int) error {
 	}
 	for _, l := range d.Layers {
 		if ids == nil || slices.Contains(ids, l.ID) {
-			out.Layers = append(out.Layers, agentLayer(l, ids != nil))
+			out.Layers = append(out.Layers, out.layer(l, ids != nil))
 		}
 	}
 	raw, err = json.Marshal(out)
@@ -202,6 +217,19 @@ func AgentReadInTx(ctx context.Context, tx store.TxAccountScope, s RunStep, ids 
 			out.PreviewBehind = &behind
 		}
 	}
+	var painted []string
+	for _, l := range d.Layers {
+		if (l.Paint != nil || l.Mask != nil && l.Mask.Paint != nil) && (ids == nil || slices.Contains(ids, l.ID)) {
+			painted = append(painted, l.ID)
+		}
+	}
+	if len(painted) > 0 {
+		out.paint, err = projectPaintDetails(ctx, tx, cur, d, painted, true)
+		if err != nil {
+			return out, err
+		}
+	}
 	err = out.project(d, ids, limit)
+	out.paint = nil
 	return out, err
 }

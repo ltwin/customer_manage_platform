@@ -29,6 +29,7 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.POST("/creative/image-jobs/claim", w.ClaimCreativeImageJob)
 	r.POST("/creative/image-jobs/:job_id/lease", w.LeaseCreativeImageJob)
 	r.POST("/creative/image-jobs/:job_id/complete", w.CompleteCreativeImageJob)
+	r.GET("/creative/documents/:id/paint-source", imageReaderCapability, w.GetCreativeImagePaintSource)
 	r.GET("/creative/documents/:id/image-jobs", w.ListCreativeImageJobs)
 	r.POST("/creative/image-tiles/lookup", w.LookupCreativeImageTiles)
 	r.POST("/creative/documents/:id/image-import", w.ImportCreativeImageSource)
@@ -64,6 +65,33 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 
 // Document writes go through creativeWrite, which puts the path id into the
 // payload so it is part of the idempotency hash.
+
+func (h *handlers) GetCreativeImagePaintSource(c *gin.Context, id string, p GetCreativeImagePaintSourceParams) {
+	scope, ok := h.creativeScope(c)
+	if !ok {
+		return
+	}
+	rev, err := parseRevision(p.Revision)
+	if err != nil {
+		creativeError(c, err)
+		return
+	}
+	face := "image"
+	if p.Face != nil {
+		face = string(*p.Face)
+	}
+	if face != "image" && face != "mask" || p.LayerId == "" {
+		creativeError(c, creativeops.ErrValidation)
+		return
+	}
+	setNoStore(c)
+	out, err := creativeimagedoc.ReadPaintSource(c.Request.Context(), scope, id, rev, p.LayerId, face)
+	if err != nil {
+		creativeError(c, err)
+		return
+	}
+	c.JSON(200, out)
+}
 
 func (h *handlers) GetCreativeDocument(c *gin.Context, id string, _ GetCreativeDocumentParams) {
 	scope, ok := h.creativeScope(c)

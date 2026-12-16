@@ -24,7 +24,7 @@ func imageBlock(ctx context.Context, tx store.TxAccountScope, run string, p *too
 		return err
 	}
 	p.DocumentID = stringArgument(string(call.Arguments), "document_id")
-	if prepared && (p.ToolKey == editImageDocTool || p.ToolKey == exportImageTool) {
+	if (prepared && p.ToolKey == editImageDocTool) || p.ToolKey == exportImageTool {
 		var summary []byte
 		var state string
 		err := tx.QueryRow(ctx, "creative_image_edit_plans", "summary,state", "step_id=$2 AND run_id=$3", p.StepID, run).Scan(&summary, &state)
@@ -173,6 +173,9 @@ func (s *Service) resumeImageWaiters(ctx context.Context, tx store.TxAccountScop
 }
 
 func cancelImagePlans(ctx context.Context, tx store.TxAccountScope, run string) error {
+	if _, err := tx.Update(ctx, "creative_image_jobs", "input='{}'::jsonb", "run_id=$2 AND state='succeeded' AND kind='edit_image_doc' AND input<>'{}'::jsonb", run); err != nil {
+		return err
+	}
 	if err := creativeimagedoc.CancelPagesInTx(ctx, tx, run); err != nil {
 		return err
 	}
@@ -197,7 +200,9 @@ func cancelImagePlans(ctx context.Context, tx store.TxAccountScope, run string) 
 	if len(steps) == 0 {
 		return nil
 	}
-	if _, err = tx.Update(ctx, "creative_image_edit_plans", "state='revoked'", "run_id=$2 AND state IN ('open','delegated')", run); err != nil {
+	if _, err = tx.Update(ctx, "creative_image_edit_plans", "state='revoked'", `run_id=$2 AND state IN ('open','delegated')
+ AND NOT EXISTS (SELECT 1 FROM creative_agent_tool_tasks t WHERE t.account_id=$1 AND t.source_run_id=$2
+ AND t.tool_step_id=creative_image_edit_plans.step_id AND t.mode='background' AND t.state='running')`, run); err != nil {
 		return err
 	}
 	for _, step := range steps {
@@ -214,11 +219,11 @@ func projectImagePlans(ctx context.Context, tx store.ReadTxAccountScope, blocks 
 	positions := map[string]int{}
 	var ids []string
 	for i, b := range blocks {
-		if b.Type != BlockTool || b.State != "running" {
+		if b.Type != BlockTool {
 			continue
 		}
 		var p toolPayload
-		if json.Unmarshal(b.Payload, &p) == nil && p.ImagePlan != nil {
+		if json.Unmarshal(b.Payload, &p) == nil && p.ImagePlan != nil && (b.State == "running" || p.Task != nil && p.Task.State == taskRunning) {
 			positions[p.ImagePlan.ID] = i
 			ids = append(ids, p.ImagePlan.ID)
 		}

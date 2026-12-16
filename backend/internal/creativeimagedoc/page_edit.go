@@ -15,6 +15,7 @@ import (
 // Only context operations survive a tool call. Replay them over a clean
 // editor so undo/redo stays private even if another browser takes the lease.
 type pageEditInput struct {
+	Repaint    *pageRepaint         `json:"repaint,omitempty"`
 	Context    string               `json:"context_id"`
 	Frame      int64                `json:"frame"`
 	History    []json.RawMessage    `json:"history"`
@@ -119,7 +120,13 @@ func preparePageEdit(ctx context.Context, tx store.TxAccountScope, p PageRequest
 		return PagePlan{}, creativeops.ErrValidation
 	}
 	var op map[string]any
-	if len(edit.Operations) == 1 && creativeops.Decode(edit.Operations[0], &op) == nil && op["op"] == "transform" {
+	if len(edit.Operations) == 1 && creativeops.Decode(edit.Operations[0], &op) != nil {
+		return PagePlan{}, creativeops.ErrValidation
+	}
+	if op["op"] == "repaint" {
+		return preparePageRepaint(ctx, tx, p, c, edit.Operations[0])
+	}
+	if op["op"] == "transform" {
 		if !validAgentFields(op, "transform") || op["layer_id"] != nil || op["document_id"] != nil || op["based_on_revision"] != nil {
 			return PagePlan{}, creativeops.ErrValidation
 		}

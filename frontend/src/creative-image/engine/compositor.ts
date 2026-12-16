@@ -5052,6 +5052,7 @@ export class ImageCompositor {
     scene: CompositorScene,
     maxEdge = 1600,
     signal?: AbortSignal,
+    beforeBand?: () => Promise<void>,
   ): Promise<{ width: number; height: number; rgba: Uint8Array }> {
     const scale = Math.min(1, maxEdge / Math.max(scene.canvasWidth, scene.canvasHeight))
     const width = Math.max(1, Math.round(scene.canvasWidth * scale))
@@ -5060,6 +5061,7 @@ export class ImageCompositor {
     for (let y = 0; y < height; y += 64) {
       const rows = Math.min(64, height - y)
       signal?.throwIfAborted()
+      if (beforeBand) await beforeBand()
       const band = await this.readbackCompositedBand(scene, y, rows, width, height, signal)
       rgba.set(band, y * width * 4)
     }

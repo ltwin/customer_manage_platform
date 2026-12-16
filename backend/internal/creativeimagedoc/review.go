@@ -230,8 +230,8 @@ func (p *reviewPlan) prepare(b, v, h Layer, e store.ImageEventRow) error {
 		if h.Kind != "pixel" || h.Source != nil || b.Source != nil || v.Source != nil {
 			return ErrResolutionStale
 		}
-		p.Base.Root, p.Base.Bounds = b.Root, b.Bounds
-		p.Proposal.Root, p.Proposal.Bounds = v.Root, v.Bounds
+		p.Base.Root, p.Base.Bounds, p.Base.Paint = b.Root, b.Bounds, b.Paint
+		p.Proposal.Root, p.Proposal.Bounds, p.Proposal.Paint = v.Root, v.Bounds, v.Paint
 		p.CopyOnly = h.PixelsLocked || h.TransparencyLocked
 	} else {
 		if b.Mask == nil || v.Mask == nil || h.Mask == nil {

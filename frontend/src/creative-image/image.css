@@ -3164,3 +3164,63 @@
 .cc-review-stage { position: relative; flex: 1; min-height: 120px; isolation: isolate; overflow: hidden; }
 .cc-review-image { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cc-review-image + .cc-review-image { mix-blend-mode: difference; }
+
+.cc-image-modal.cc-repaint {
+  width: min(820px, 94vw);
+  font-size: 12px;
+}
+.cc-repaint .cc-image-modal-head h3,
+.cc-repaint-param .cc-value-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cc-repaint .cc-image-modal-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 40%);
+  height: min(54vh, 480px);
+}
+.cc-repaint-preview {
+  background: var(--s0);
+  border: 1px solid var(--line);
+  display: grid;
+  min-height: 0;
+  place-items: center;
+  border-radius: var(--r);
+  padding: 8px;
+  text-align: center;
+  color: var(--fg-2);
+}
+.cc-repaint-preview canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.cc-repaint section {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.cc-repaint section > * { display: block; margin-bottom: 12px; }
+.cc-repaint section > .cc-repaint-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.cc-image-editor .cc-repaint-options .btn[aria-pressed="true"] {
+  background: var(--fg);
+  color: var(--s0);
+  border-color: var(--fg);
+}
+.cc-repaint-param input[type="range"] { accent-color: var(--fg); }
+.cc-repaint section > .cc-repaint-param {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.cc-repaint-param input[type="range"] { width: 100%; min-width: 0; }
+.cc-image-editor .cc-repaint-param .cc-value-box .cc-image-input.is-num { width: 62px; }
+.cc-repaint summary { cursor: pointer; color: var(--fg-2); }
+.cc-repaint pre { font: 11px/1.6 var(--img-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cc-repaint .cc-image-modal-foot .cc-image-hint { margin-right: auto; }
+@media (max-width: 640px) {
+  .cc-repaint .cc-image-modal-body { grid-template-columns: 1fr; grid-template-rows: 45% 1fr; height: 64vh; }
+}

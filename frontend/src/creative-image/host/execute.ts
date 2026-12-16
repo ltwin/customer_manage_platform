@@ -12,6 +12,8 @@ import { localRaster, patchRaster, mapPixelRoots, localRoots, tileBytes, type Lo
 import { TileWorkerPool } from '../workers/pool.ts'
 import { check, object, str } from './input.ts'
 import { pause, type ImageJob } from './jobs.ts'
+import { stagePreview } from './preview.ts'
+import { toCompositorScene } from '../engine/renderEdits.ts'
 import { deliver } from './delivery.ts'
 import { edit, transform } from './edit.ts'
 
@@ -88,7 +90,7 @@ function isImage(image: unknown): image is components['schemas']['CreativeImageS
 // The immutable revision is the only source. No access to viewport drafts,
 // selection, OPFS outbox, private history or the user's unsaved layers.
 export async function executeJob(account: string, canvas: string, job: ImageJob, parent: AbortSignal,
-  drawing: () => boolean) {
+  drawing: () => boolean, deviceLost?: () => void) {
   const lost = new AbortController()
   const signal = AbortSignal.any([parent, lost.signal])
   const ready = async () => {
@@ -107,7 +109,7 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
   for (const id of roots) check(manifests.has(id))
   await ready()
   const shared = acquireSharedImageGpuDevice()
-  const off = shared.subscribe(e => { if (e.type === 'lost') lost.abort() })
+  const off = shared.subscribe(e => { if (e.type === 'lost') { lost.abort(); deviceLost?.() } })
   let gpu: ImageCompositor | undefined
   let pool: TileWorkerPool | undefined
   try {
@@ -138,7 +140,14 @@ export async function executeJob(account: string, canvas: string, job: ImageJob,
 function run(render: Render): Promise<Record<string, unknown>> {
   const { kind, input } = render.job
   if (kind === 'transform_image_layer' || (kind === 'edit_image_doc' && input.layer_id)) return transform(render)
+  if (kind === 'edit_image_doc' && input.repaint) return import('./repaint.ts').then(({ repaintJob }) => repaintJob(render))
   if (kind === 'edit_image_doc') return edit(render)
+  if (kind === 'refresh_preview') {
+    const scene = toCompositorScene(render.state, render.session.manifests, 1, null)
+    return stagePreview(render.gpu, scene, render.job.document_id, render.job.revision,
+      render.signal, render.ready).then(upload => ({ upload_id: upload.id }))
+  }
+  if (kind === 'paint_image') return import('./codePainting.ts').then(({ paintImage }) => paintImage(render))
   if (kind === 'inspect_image' || kind === 'export_image') return deliver(render, kind)
   throw new Error('当前浏览器不支持此类任务')
 }

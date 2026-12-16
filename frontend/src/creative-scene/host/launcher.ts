@@ -1,3 +1,5 @@
+import { pageImages, type ImageJobs } from '../../creative-image/host/pageJobs.ts'
+import type { ImageJob } from '../../creative-image/host/jobs.ts'
 import { useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
 import { createStore, type StoreApi } from 'zustand/vanilla'
@@ -23,6 +25,7 @@ export type DeviceCapability = 'full' | 'cpu' | 'none'
 
 export type LauncherDeps = {
   api: JobApi
+  images?: ImageJobs
   ticker: Ticker
   /** Whether this device can run GPU jobs (`true`/`'full'`), CPU-only (`false`/`'cpu'`), or none (`'none'`); asked once, before the first claim. */
   probe(): Promise<boolean | DeviceCapability>
@@ -35,7 +38,7 @@ export type LauncherDeps = {
 
 export type HostState = {
   /** The job this page works on now. */
-  holding: { id: string; documentID: string; kind: SceneJob['kind'] } | null
+  holding: { id: string; documentID: string; kind: SceneJob['kind'] | ImageJob['kind']; image?: true } | null
   /** The first job this page took over after another page let it go, for 「已继续助手的任务」. */
   resumed: string | null
   /** False when the GPU device probe failed or the executor would not load (pure-CPU solve_pose may still run unless probe returned 'none' or chunk load failed). */
@@ -50,6 +53,8 @@ export class SceneJobLauncher {
   readonly store: StoreApi<HostState> = createStore<HostState>(() => ({ holding: null, resumed: null, capable: true }))
   private readonly deps: LauncherDeps
   private readonly preferred: string[] = []
+  private readonly editors: { id: string; drawing: () => boolean }[] = []
+  private imageFirst = false
   private probing: Promise<void> | null = null
   private capability: DeviceCapability | null = null
   private loadFailed = false
@@ -79,6 +84,16 @@ export class SceneJobLauncher {
     return () => {
       const i = this.preferred.lastIndexOf(documentID)
       if (i >= 0) this.preferred.splice(i, 1)
+    }
+  }
+
+  preferImage(id: string, drawing: () => boolean): () => void {
+    const editor = { id, drawing }
+    this.editors.push(editor)
+    this.poke()
+    return () => {
+      const i = this.editors.indexOf(editor)
+      if (i >= 0) this.editors.splice(i, 1)
     }
   }
 
@@ -120,8 +135,6 @@ export class SceneJobLauncher {
 
   private async loop() {
     if (this.stopped) return
-    await this.probeOnce()
-    if (this.stopped || this.loadFailed || this.capability === 'none') return
     if (this.busy) {
       this.again = true
       return
@@ -129,22 +142,57 @@ export class SceneJobLauncher {
     this.busy = true
     try {
       while (!this.stopped) {
-        const kinds = await this.claimableKinds()
-        if (!kinds.length) break
         this.again = false
-        let job: SceneJob | null
-        try {
-          job = await this.claim(kinds)
-        } catch {
-          // Offline or refused: the next notification, focus or reconnect tries again.
-          break
-        }
-        if (job) await this.execute(job)
-        else if (!this.again) break
+        const first = this.imageFirst
+        if (await this.tryOne(first)) continue
+        if (!this.stopped && await this.tryOne(!first)) continue
+        if (!this.again) break
       }
     } finally {
       this.busy = false
       if (this.stopped) this.release()
+    }
+  }
+
+  // A failed claim or loader only affects its own kind. Rotate after each
+  // acquired lease, including failures, so a long queue cannot starve peers.
+  private async tryOne(image: boolean): Promise<boolean> {
+    try {
+      if (image) {
+        const images = this.deps.images
+        if (!images) return false
+        const job = await images.claim(this.editors.at(-1)?.id)
+        if (!job) return false
+        this.imageFirst = false
+        await this.executeImage(images, job)
+      } else {
+        const kinds = await this.claimableKinds()
+        if (!kinds.length || this.stopped) return false
+        const job = await this.claim(kinds)
+        if (!job) return false
+        this.imageFirst = true
+        await this.execute(job)
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private async executeImage(images: ImageJobs, job: ImageJob) {
+    // Derived previews have neither an assistant activity nor a leave prompt.
+    if (job.kind === 'refresh_preview') {
+      await images.run(job, () => this.editors.some(editor => editor.drawing()))
+      return
+    }
+    const first = job.generation > 1 && !this.tookOver
+    if (first) this.tookOver = true
+    this.store.setState({ holding: { id: job.id, documentID: job.document_id, kind: job.kind, image: true },
+      ...(first ? { resumed: job.id } : {}) })
+    try {
+      await images.run(job, () => this.editors.some(editor => editor.drawing()))
+    } finally {
+      this.store.setState({ holding: null })
     }
   }
 
@@ -254,11 +302,12 @@ export async function probeDevice(): Promise<DeviceCapability> {
   }
 }
 
-export function pageLauncher(account: string): SceneJobLauncher {
+export function pageLauncher(account: string, canvas?: string): SceneJobLauncher {
   const api = jobApi(account, newEditorSessionID())
   const launcher: SceneJobLauncher = new SceneJobLauncher({
     api,
     ticker: backgroundTicker(),
+    images: canvas ? pageImages(account, canvas, backgroundTicker()) : undefined,
     probe: probeDevice,
     load: () => import('./pageExecutor.ts').then((m) => m.createPageExecutor(api, () => launcher.deviceLost())),
     recover: recoverDevice,
@@ -271,8 +320,8 @@ export function pageLauncher(account: string): SceneJobLauncher {
  * canvas notifications, focus and reconnects, and the close guard while it
  * holds a job.
  */
-export function useSceneHost(account: string): { launcher: SceneJobLauncher; state: HostState } {
-  const launcher = useMemo(() => pageLauncher(account), [account])
+export function useSceneHost(account: string, canvas?: string): { launcher: SceneJobLauncher; state: HostState } {
+  const launcher = useMemo(() => pageLauncher(account, canvas), [account, canvas])
   const guard = useMemo(() => new LeaveGuard(), [])
   useEffect(() => {
     const stop = launcher.start()
@@ -283,10 +332,12 @@ export function useSceneHost(account: string): { launcher: SceneJobLauncher; sta
     const unsubscribe = onCanvasInvalidate(() => launcher.invalidated())
     document.addEventListener('visibilitychange', visible)
     window.addEventListener('online', poke)
+    window.addEventListener('focus', poke)
     return () => {
       unsubscribe()
       document.removeEventListener('visibilitychange', visible)
       window.removeEventListener('online', poke)
+      window.removeEventListener('focus', poke)
       stop()
     }
   }, [launcher])

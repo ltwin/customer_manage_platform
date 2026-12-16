@@ -59,6 +59,10 @@ func imageDefinitions() []agentToolDefinition {
 	return defs
 }
 
+func imageBackgroundKey(k string) bool {
+	return k == paintImageTool || k == transformImageTool || k == exportImageTool
+}
+
 func imageDocumentKey(k string) bool {
 	switch k {
 	case readImageDocTool, editImageDocTool, paintImageTool, transformImageTool, inspectImageTool, exportImageTool:
@@ -82,10 +86,11 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 		p["include_preview"] = &schema.ParameterInfo{Type: schema.Boolean, Desc: "视觉模型可请求预览，默认仅结构"}
 	case editImageDocTool:
 		desc = "在已读取图像中按顺序原子编辑 1 至 64 项。每项含 op。支持 rename(title)、update_layers(layers，每项含 id 和修改属性)、add_layers(layers，每项含 kind、name，可给 key 并用 $key 引用)、translate(ids,dx,dy)、duplicate_layers(id)、reparent_layers(ids,destination)、group(ids,name)、ungroup(id)、remove_layers(ids)、mask(id,mask)、resize_canvas(canvas,shift_x,shift_y)。opacity 和 fill_opacity 取 0 到 1。调整层示例 add_layers 的 layers 填 [{\"kind\":\"adjustment\",\"name\":\"提亮\",\"adjustment\":{\"type\":\"brightness_contrast\",\"version\":1,\"settings\":{\"brightness\":12,\"contrast\":0}}}]。仅限选区时单独新增一个顶层调整层，系统自动附加选区蒙版。删除操作分开提交，等待创作者确认。冲突后重新读取。"
-		desc += " 打开图像编辑器后可在 add_layers 新建的像素层设置 fill_neutral:true 填充混合模式中性色，或在同批操作中对 $key 画画。还可执行 select(shape:rect/ellipse/lasso/all/none/invert/undo/redo/shared,rect/points/mode/feather/input_id), set_context(ids,face,tool,brush,foreground,background,viewport), sample(id?,face?,x,y,size), fill/bucket/gradient/invert/brush/erase/burn/dodge(id,face?,color?,seed?,line?,samples?,settings?), mask(id,from_selection:true,invert?), load_mask/apply_mask/copy_selection(id), merge(ids?省略合并可见), crop(rect,discard_pixels?), place(content_revision_id来自本画布节点,title?), transform(id,dx,dy,rotation_deg,scale_x,scale_y)。"
+		desc += " 保持画布页面打开即可在 add_layers 新建的像素层设置 fill_neutral:true 填充混合模式中性色，或在同批操作中对 $key 画画。还可执行 select(shape:rect/ellipse/lasso/all/none/invert/undo/redo/shared,rect/points/mode/feather/input_id), set_context(ids,face,tool,brush,foreground,background,viewport), sample(id?,face?,x,y,size), fill/bucket/gradient/invert/brush/erase/burn/dodge(id,face?,color?,seed?,line?,samples?,settings?), mask(id,from_selection:true,invert?), load_mask/apply_mask/copy_selection(id), merge(ids?省略合并可见), crop(rect,discard_pixels?), place(content_revision_id来自本画布节点,title?), transform(id,dx,dy,rotation_deg,scale_x,scale_y)。"
+		desc += " 代码绘画可单独执行 repaint(id,face,params,mode)，mode 取 single 单面、group 完整组或 copy 另建组。先读取全组详情，需无临时选区，不能突破限定。"
 		p["operations"] = &schema.ParameterInfo{Type: schema.Array, Required: true, ElemInfo: &schema.ParameterInfo{Type: schema.Object}}
 	case paintImageTool:
-		desc = "以代码生成独立绘画图层。"
+		desc = "使用最多 64KiB 的 JS 模块，export default ({width,height,params,random})=>ops。params_schema 为数值参数名到 {min,max,step} 的映射，params 同键，seed 为 uint32。ops 可为 [{op:fill,color:16777215,opacity:1}]（op 字符串），或 {layers:[{key,name,blend,opacity,ops,mask?:{default:255,ops}}]} 最多16个新图层。支持 fill、linear/radial(from,to,colors)、stroke(brush 取 hard/soft，radius,color,points 为 [x,y,pressure] 数组)，每项须带 opacity，蒙版只用灰色。禁止访问网络、时间和其他随机源。指定 layer_id 仅接受单面数组。"
 		p["code"] = &schema.ParameterInfo{Type: schema.String, Required: true}
 		p["params"] = &schema.ParameterInfo{Type: schema.Object, Required: true}
 		p["params_schema"] = &schema.ParameterInfo{Type: schema.Object, Required: true}
@@ -113,6 +118,9 @@ func (t *imageDocumentTool) Info(context.Context) (*schema.ToolInfo, error) {
 		p["title"] = &schema.ParameterInfo{Type: schema.String}
 		p["matte_color"] = &schema.ParameterInfo{Type: schema.String}
 	}
+	if imageBackgroundKey(t.name) {
+		desc = t.h.offerBackground(desc, p)
+	}
 	return &schema.ToolInfo{Name: t.name, Desc: desc, ParamsOneOf: schema.NewParamsOneOfByParams(p)}, nil
 }
 
@@ -123,6 +131,9 @@ func (t *imageDocumentTool) InvokableRun(ctx context.Context, raw string, _ ...t
 	}
 	var fields map[string]json.RawMessage
 	if creativeops.Decode([]byte(raw), &fields) != nil {
+		return "", errToolArguments
+	}
+	if _, present := fields["run_in_background"]; present && !imageBackgroundKey(t.name) {
 		return "", errToolArguments
 	}
 	for k, v := range fields {

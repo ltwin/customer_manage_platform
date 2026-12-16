@@ -522,6 +522,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/documents/{id}/paint-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取指定修订持有的只读绘画来源 */
+        get: operations["getCreativeImagePaintSource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/scene-jobs/claim": {
         parameters: {
             query?: never;
@@ -8256,7 +8273,65 @@ export interface components {
             node_id: string;
             initial_content_revision_id: string;
         };
+        CreativeImagePaintSource: {
+            source_id: string;
+            params: {
+                [key: string]: number;
+            };
+            clean: boolean;
+        };
+        CreativeImagePaintDetail: {
+            version: number;
+            rng_version: number;
+            code: string;
+            /** Format: int64 */
+            seed: number;
+            params: {
+                [key: string]: number;
+            };
+            initial_params: {
+                [key: string]: number;
+            };
+            params_schema: {
+                [key: string]: {
+                    /** Format: double */
+                    min: number;
+                    /** Format: double */
+                    max: number;
+                    /** Format: double */
+                    step: number;
+                };
+            };
+            brushes: {
+                /** @enum {string} */
+                id: "hard" | "soft";
+                version: number;
+                hardness: number;
+                spacing: number;
+            }[];
+            canvas: components["schemas"]["CreativeImageCanvas"];
+            base: {
+                x: number;
+                y: number;
+                default?: number;
+                manifest_root_id?: string;
+                pixel_bounds?: components["schemas"]["CreativeImageBounds"];
+            };
+            /** @description 原始画幅坐标中的 R8 覆盖度，原点为左上角 */
+            coverage_root_id?: string;
+            clean: boolean;
+            /** @enum {string} */
+            face: "image" | "mask";
+            output_group_id: string;
+            output_key: string;
+            outputs: {
+                key: string;
+                layer_id: string;
+                mask: boolean;
+            }[];
+        };
         CreativeImageMask: {
+            paint_source?: components["schemas"]["CreativeImagePaintSource"];
             /** @description 账号内的 r8 根，省略时整面采用默认色 */
             manifest_root_id?: string;
             enabled: boolean;
@@ -8491,6 +8566,7 @@ export interface components {
         };
         /** @description 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。 */
         CreativeImageLayer: {
+            paint_source?: components["schemas"]["CreativeImagePaintSource"];
             id: string;
             /** @enum {string} */
             kind: "pixel" | "group" | "adjustment";
@@ -8550,7 +8626,7 @@ export interface components {
             rendered_revision: components["schemas"]["CreativeRevision"];
         };
         /** @enum {string} */
-        ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "export_image" | "paint_image";
+        ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "export_image" | "paint_image" | "refresh_preview";
         ImageJobClaim: {
             canvas_id: string;
             document_id?: string;
@@ -10533,7 +10609,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
         ImageRenderCapability: string;
         /** @description 当前 avatar_revision 的 quoted token，例如 "ar-3" */
         AvatarIfMatch: string;
@@ -11299,7 +11375,7 @@ export interface operations {
     createCreativeImageInput: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11339,7 +11415,7 @@ export interface operations {
     createCreativeImageResolutionStart: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11379,7 +11455,7 @@ export interface operations {
     getCreativeImageResolution: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -11414,7 +11490,7 @@ export interface operations {
     createCreativeImageResolutionDecision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11455,7 +11531,7 @@ export interface operations {
     createCreativeImageRunDecision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11495,7 +11571,7 @@ export interface operations {
     createCreativeImageProtection: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11535,7 +11611,7 @@ export interface operations {
     setCreativeImagePreview: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11575,7 +11651,7 @@ export interface operations {
     exportCreativeImageDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11736,6 +11812,42 @@ export interface operations {
                 };
             };
             /** @description 请求失败，租约失效时返回 409 image_job_lease_lost */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeImagePaintSource: {
+        parameters: {
+            query: {
+                revision: string;
+                layer_id: string;
+                image_render: "paint-v1";
+                face?: "image" | "mask";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 只读来源与首次绘画的基底 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImagePaintDetail"];
+                };
+            };
+            /** @description 无权读取或持有关系不匹配返回 404 */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -11933,7 +12045,7 @@ export interface operations {
                 cursor?: string;
                 preview_key?: string;
                 plan_id?: string;
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -12002,7 +12114,7 @@ export interface operations {
     getCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -12036,7 +12148,7 @@ export interface operations {
     commandCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -12223,7 +12335,7 @@ export interface operations {
     getCreativeDocumentRevision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
                 units?: string;
             };

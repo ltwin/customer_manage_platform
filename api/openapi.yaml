@@ -1216,6 +1216,28 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorEnvelope'}
+  /creative/documents/{id}/paint-source:
+    get:
+      tags: [creative-foundation]
+      operationId: getCreativeImagePaintSource
+      summary: 读取指定修订持有的只读绘画来源
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: query, name: revision, required: true, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
+      - {in: query, name: layer_id, required: true, schema: {type: string}}
+      - {in: query, name: image_render, required: true, schema: {type: string, enum: [paint-v1]}}
+      - {in: query, name: face, schema: {type: string, enum: [image, mask]}}
+      responses:
+        '200':
+          description: 只读来源与首次绘画的基底
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreativeImagePaintDetail'}
+        default:
+          description: 无权读取或持有关系不匹配返回 404
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorEnvelope'}
   /creative/scene-jobs/claim:
     post:
       tags: [creative-foundation]
@@ -7640,7 +7662,7 @@ components:
     ImageRenderCapability:
       in: query
       name: image_render
-      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
       schema:
         type: string
     AvatarIfMatch:
@@ -16791,6 +16813,68 @@ components:
           type: string
         initial_content_revision_id:
           type: string
+    CreativeImagePaintSource:
+      type: object
+      additionalProperties: false
+      required: [source_id, params, clean]
+      properties:
+        source_id: {type: string}
+        params: {type: object, additionalProperties: {type: number, format: double}}
+        clean: {type: boolean}
+    CreativeImagePaintDetail:
+      type: object
+      additionalProperties: false
+      required: [version, rng_version, code, seed, params, params_schema, initial_params, brushes, canvas, base, clean, face, output_group_id, output_key, outputs]
+      properties:
+        version: {type: integer}
+        rng_version: {type: integer}
+        code: {type: string}
+        seed: {type: integer, format: int64}
+        params: {type: object, additionalProperties: {type: number, format: double}}
+        initial_params: {type: object, additionalProperties: {type: number, format: double}}
+        params_schema:
+          type: object
+          additionalProperties:
+            type: object
+            required: [min, max, step]
+            properties:
+              min: {type: number, format: double}
+              max: {type: number, format: double}
+              step: {type: number, format: double}
+        brushes:
+          type: array
+          items:
+            type: object
+            required: [id, version, hardness, spacing]
+            properties:
+              id: {type: string, enum: [hard, soft]}
+              version: {type: integer}
+              hardness: {type: integer}
+              spacing: {type: integer}
+        canvas: {$ref: '#/components/schemas/CreativeImageCanvas'}
+        base:
+          type: object
+          required: [x, y]
+          properties:
+            x: {type: integer}
+            y: {type: integer}
+            default: {type: integer}
+            manifest_root_id: {type: string}
+            pixel_bounds: {$ref: '#/components/schemas/CreativeImageBounds'}
+        coverage_root_id: {type: string, description: 原始画幅坐标中的 R8 覆盖度，原点为左上角}
+        clean: {type: boolean}
+        face: {type: string, enum: [image, mask]}
+        output_group_id: {type: string}
+        output_key: {type: string}
+        outputs:
+          type: array
+          items:
+            type: object
+            required: [key, layer_id, mask]
+            properties:
+              key: {type: string}
+              layer_id: {type: string}
+              mask: {type: boolean}
     CreativeImageMask:
       type: object
       additionalProperties: false
@@ -16800,6 +16884,7 @@ components:
       - feather
       - default_fill
       properties:
+        paint_source: {$ref: '#/components/schemas/CreativeImagePaintSource'}
         manifest_root_id:
           type: string
           pattern: '^m2_[0-9a-f]{64}$'
@@ -17218,6 +17303,7 @@ components:
       - offset_y
       - pixel_bounds
       properties:
+        paint_source: {$ref: '#/components/schemas/CreativeImagePaintSource'}
         id:
           type: string
         kind:
@@ -17353,7 +17439,7 @@ components:
           $ref: '#/components/schemas/CreativeRevision'
     ImageJobKind:
       type: string
-      enum: [edit_image_doc, transform_image_layer, inspect_image, export_image, paint_image]
+      enum: [edit_image_doc, transform_image_layer, inspect_image, export_image, paint_image, refresh_preview]
     ImageJobClaim:
       type: object
       additionalProperties: false

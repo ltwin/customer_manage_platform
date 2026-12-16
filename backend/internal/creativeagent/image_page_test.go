@@ -223,23 +223,15 @@ func TestImagePageInspection(t *testing.T) {
 	if p == nil {
 		t.Fatalf("missing inspection %s %s", run.State, run.ErrorCode)
 	}
-	image := f.mediaRevision(f.alice, "image", "image/png")
-	target := creativestaging.ImageExportTarget{CanvasID: f.canvasID, DocumentID: doc, DocumentNodeID: node, JobID: p.ID, JobKind: p.Kind, Generation: p.Generation, RenderedRevision: 2, OutputWidth: 800, OutputHeight: 600, ExpectedMime: "image/png"}
-	raw, err := json.Marshal(map[string]any{"kind": "staged", "image_export": target})
-	if err != nil {
-		t.Fatal(err)
-	}
-	upload := "ccup_" + uuid.NewString()
-	_, err = f.db.Exec(`INSERT INTO creative_upload_candidates(id,account_id,upload_id,content_id,content_revision_id,state,reason,target_snapshot,original_name,declared_kind,expires_at)
- SELECT $1,account_id,$2,content_id,id,'pending','staged',$3,'crop.png','image',now()+interval '1 hour'
- FROM creative_content_revisions WHERE account_id=$4 AND id=$5`, "ccuc_"+uuid.NewString(), upload, raw, f.alice.AccountID(), image)
-	if err != nil {
-		t.Fatal(err)
-	}
+	image, upload := stageInspection(t, f, doc, node, p)
+	_, unused := stageInspection(t, f, doc, node, p)
 	in := pageAnswer(p, "a", `{"upload_id":"`+upload+`"}`)
 	r, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, p.ID, in)
 	if err != nil || r.State != taskSucceeded {
 		t.Fatal(err, string(r.Result))
+	}
+	if f.count("creative_upload_candidates", "upload_id=$1 AND state='discarded' AND content_revision_id IS NULL", unused) != 1 || f.count("creative_image_jobs", "id=$1 AND input='{}'::jsonb AND completion_hash IS NOT NULL", p.ID) != 1 {
+		t.Fatal("orphan candidate or retained input")
 	}
 	if f.count("creative_message_content_refs", "content_revision_id=$1 AND role='result'", image) != 1 || f.count("creative_image_document_previews", "document_id=$1", doc) != 0 {
 		t.Fatal("inspection retain/preview")
@@ -299,5 +291,49 @@ func TestImagePageBatchReads(t *testing.T) {
 	t.Logf("read_image_doc SQL executions including probe: 1 layer %d, 64 layers %d", small, large)
 	if small < 5 || large != small {
 		t.Fatal(small, large)
+	}
+}
+
+func stageInspection(t *testing.T, f *fixture, doc, node string, p *creativeimagedoc.ClaimedPage) (string, string) {
+	t.Helper()
+	image := f.mediaRevision(f.alice, "image", "image/png")
+	target := creativestaging.ImageExportTarget{CanvasID: f.canvasID, DocumentID: doc, DocumentNodeID: node, JobID: p.ID, JobKind: p.Kind, Generation: p.Generation, RenderedRevision: 2, OutputWidth: 800, OutputHeight: 600, ExpectedMime: "image/png"}
+	raw, err := json.Marshal(map[string]any{"kind": "staged", "image_export": target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upload := "ccup_" + uuid.NewString()
+	_, err = f.db.Exec(`INSERT INTO creative_upload_candidates(id,account_id,upload_id,content_id,content_revision_id,state,reason,target_snapshot,original_name,declared_kind,expires_at)
+ SELECT $1,account_id,$2,content_id,id,'pending','staged',$3,'crop.png','image',now()+interval '1 hour'
+ FROM creative_content_revisions WHERE account_id=$4 AND id=$5`, "ccuc_"+uuid.NewString(), upload, raw, f.alice.AccountID(), image)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return image, upload
+}
+
+func TestImageJobPurge(t *testing.T) {
+	ctx := t.Context()
+	f, doc, run, _ := pageFixture(t, cropOp(false))
+	job := imageClaim(t, f, doc, "lost")
+	if job == nil {
+		t.Fatal("claim")
+	}
+	target := map[string]string{"document_id": doc}
+	if _, err := creativedocument.Trash(ctx, f.alice, command(t, target)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creativedocument.Purge(ctx, f.alice, command(t, target)); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("creative_image_jobs", "document_id=$1", doc) != 0 || f.count("creative_image_run_steps", "document_id=$1", doc) != 0 {
+		t.Fatal("dangling job")
+	}
+	if _, err := f.service.CompleteImagePage(ctx, f.alice, creativeimagedoc.TileUploads{}, job.ID, pageAnswer(job, "lost", cropAnswer)); !errors.Is(err, creativedocument.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if f.count("creative_agent_tool_tasks", "source_run_id=$1 AND next_check_at<=clock_timestamp()", run.ID) != 1 {
+		t.Fatal("finisher not woken")
 	}
 }

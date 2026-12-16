@@ -76,11 +76,12 @@ import {
   useLocalMediaVersion,
   type LocalMedia,
 } from './localMedia.ts'
+import { LayeredImageCard } from './LayeredImageCard.tsx'
 import { KindIcon } from './KindIcon.tsx'
 import { kindLabel, nodeKind, untitled } from './nodeKind.ts'
 import type { Asset, Canvas, CanvasNode, GraphAction } from './api.ts'
 import { MediaFigure } from './MediaView.tsx'
-import { isMediaKind, mediaTicket, type MediaKind } from './media.ts'
+import { isMediaKind, type MediaKind } from './media.ts'
 import { parentFirst, selectionRoots, worldPoint } from './graph.ts'
 import { CharacterImage } from '../assets/CharacterFields.tsx'
 import { characterOf } from '../assets/character.ts'
@@ -229,66 +230,6 @@ function SceneCard({ node }: { node: CanvasNode }) {
       </span>
       {node.document_trashed && <small>场景在回收站</small>}
       <small className="cc-empty-hint">双击打开编辑</small>
-    </div>
-  )
-}
-
-// 分层图像文档卡片：冷画布阶段不加载编辑器引擎，直接展示预览缩略图与尺寸/层数摘要。
-function LayeredImageCard({ node }: { node: CanvasNode }) {
-  const summary = (
-    node.document_summary as
-      | {
-          image?: {
-            width?: number
-            height?: number
-            layer_count?: number
-            preview_content_revision_id?: string
-          }
-        }
-      | null
-      | undefined
-  )?.image
-  const previewRevID = summary?.preview_content_revision_id ?? null
-  const [previewURL, setPreviewURL] = useState<string | null>(null)
-  useEffect(() => {
-    if (!previewRevID) {
-      setPreviewURL(null)
-      return
-    }
-    let live = true
-    void mediaTicket(previewRevID, 'display', 'display')
-      .catch(() => mediaTicket(previewRevID, 'original', 'display'))
-      .then((t) => {
-        if (live) setPreviewURL(t.url)
-      })
-      .catch(() => {
-        if (live) setPreviewURL(null)
-      })
-    return () => {
-      live = false
-    }
-  }, [previewRevID])
-  if (node.status.content_state === 'unavailable')
-    return <p>当前无法显示此图像文档</p>
-  const metaText =
-    typeof summary?.width === 'number' && typeof summary?.height === 'number'
-      ? `${summary.width} × ${summary.height} · ${summary.layer_count ?? 0} 层`
-      : '正在创建图像文档…'
-  return (
-    <div className="cc-layered-image-card" role="group" aria-label="图像文档">
-      {previewURL ? (
-        <>
-          <img src={previewURL} alt={node.metadata.title || '图像文档预览'} draggable={false} />
-          <span className="cc-layered-image-meta">{metaText}</span>
-        </>
-      ) : (
-        <>
-          <Layers size={36} />
-          <span>{metaText}</span>
-          {node.document_trashed && <small>图像文档在回收站</small>}
-          <small className="cc-empty-hint">双击打开编辑</small>
-        </>
-      )}
     </div>
   )
 }
@@ -580,7 +521,7 @@ const Card = memo(function Card({ data, selected }: NodeProps<FlowNode>) {
           ) : n.metadata.type_key === 'core.scene' ? (
             <SceneCard node={n} />
           ) : n.metadata.type_key === 'core.layered_image' ? (
-            <LayeredImageCard node={n} />
+            <LayeredImageCard key={n.data.document_id} node={n} />
           ) : data.inlineContent ? (
             data.inlineContent.draft ? (
               <InlineNodeText

@@ -1,3 +1,4 @@
+import { servePaint } from './paintBridge.ts'
 import {
   compileError,
   isCompileRequest,
@@ -24,7 +25,12 @@ function reshape(data: unknown, id: number): CompileResultMessage {
 }
 
 window.addEventListener('message', (event) => {
-  if (event.source !== window.parent || !isCompileRequest(event.data)) return
+  if (event.source !== window.parent) return
+  if (event.ports.length) {
+    if (event.ports.length === 1) servePaint(event.data, event.ports[0])
+    return
+  }
+  if (!isCompileRequest(event.data)) return
   const request = event.data
   const origin = event.origin
   running?.terminate()

@@ -1,3 +1,4 @@
+import { copyAnchor } from './repaint.ts'
 import { cloneAdjustment } from './adjustment.ts'
 import type { ImageState } from '../api.ts'
 import type { StrokeEvidence } from './strokeCoverage.ts'
@@ -27,6 +28,7 @@ export type UndoEntry = {
   localOnly?: boolean
   /** Revision before a confirmed merge. Later undo/redo relinking can change unit heads. */
   mergeFrom?: string
+  restoreUnits?: string[]
   /** Inverse operations to undo (for pixel changes, swaps directly back to previous immutable manifest_root_id with zero reupload!). */
   inverseOps: ImageOperation[]
   /** Forward operations to redo. */
@@ -388,6 +390,24 @@ export function buildInverseOps(
   before: ImageState,
   ops: readonly ImageOperation[],
 ): { inverseOps: ImageOperation[]; isPixelUndo: boolean } | null {
+  if (ops[0]?.op === 'repaint_layer') {
+    const anchor = copyAnchor(before, ops)
+    if (anchor) {
+      const ids = [...new Set(ops.flatMap(o => o.op === 'repaint_layer' && o.new_layer_id ? [o.new_layer_id] : []))]
+      const placements = anchor.shifted.map(({ id, parent_id, order }) => ({ id, parent_id, order }))
+      return { inverseOps: [{ op: 'remove_layers', ids, placements }], isPixelUndo: true }
+    }
+    const inverseOps: ImageOperation[] = []
+    for (const op of ops) {
+      if (op.op !== 'repaint_layer') return null
+      const layer = before.layers.find(l => l.id === op.id)
+      const face = op.face === 'mask' ? layer?.mask : layer
+      if (!layer || !face?.paint_source) return null
+      inverseOps.push({ ...op, params: { ...face.paint_source.params }, manifest_root_id: face.manifest_root_id ?? '',
+        ...(op.face !== 'mask' && { pixel_bounds: { ...layer.pixel_bounds } }) })
+    }
+    return { inverseOps, isPixelUndo: true }
+  }
   const inverse: ImageOperation[] = []
   let isPixelUndo = false
 

@@ -38,7 +38,12 @@ async function bundle(entry, name, define = {}) {
 
 const worker = await bundle('worker.ts', 'sceneSandboxWorker')
 if (!worker.includes('import(')) throw new Error('worker.ts: the module import() was rewritten by the bundler')
-const page = await bundle('harness.ts', 'sceneSandbox', { __SCENE_SANDBOX_WORKER__: JSON.stringify(worker) })
+const paint = await bundle('paintWorker.ts', 'paintSandboxWorker')
+if (!paint.includes('import(')) throw new Error('paintWorker.ts: module import() was rewritten')
+const page = await bundle('harness.ts', 'sceneSandbox', {
+  __SCENE_SANDBOX_WORKER__: JSON.stringify(worker),
+  __PAINT_SANDBOX_WORKER__: JSON.stringify(paint),
+})
 const script = `sandbox.${createHash('sha256').update(page).digest('hex').slice(0, 12)}.js`
 
 await rm(out, { recursive: true, force: true })

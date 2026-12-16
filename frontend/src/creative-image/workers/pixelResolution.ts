@@ -60,7 +60,7 @@ export function accumulateChanges(input: PixelDifference) {
 // For a reversal B is the recorded after-image and P is the before-image.
 // Apply the reviewed coverage exactly once. The endpoints, including the RGB
 // of transparent pixels, must be byte-identical to the corresponding face.
-function mix(output: Uint8Array, proposal: Uint8Array, i: number, stride: number, r: number) {
+export function mixPixelCoverage(output: Uint8Array, proposal: Uint8Array, i: number, stride: number, r: number) {
   if (!r) return
   if (r === 255) {
     for (let c = 0; c < stride; c++) output[i + c] = proposal[i + c]!
@@ -89,7 +89,7 @@ export function resolvePixels(input: PixelMerge, consumeRegion = false): PixelMe
     conflicts[pixel] = 0
     if (equal(base, proposal, i, stride) || equal(head, proposal, i, stride)) continue
     if (protectedMask?.[pixel] || !equal(head, base, i, stride)) {
-      mix(pixels, proposal, i, stride, r)
+      mixPixelCoverage(pixels, proposal, i, stride, r)
       conflicts[pixel] = 255
       conflictPixels++
       continue

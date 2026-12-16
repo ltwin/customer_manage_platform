@@ -1,0 +1,81 @@
+import type { components } from '../../api/schema'
+import { request } from '../../api/transport.ts'
+import { getAuthSnapshot } from '../../auth/session.ts'
+import { currentAccount } from '../../creative-canvas/editor/api.ts'
+import { invalidateReads } from '../../creative-canvas/editor/readCache.ts'
+import type { Ticker } from '../../creative-scene/host/ticker.ts'
+import { executeLease, type ImageJob, type JobIO } from './jobs.ts'
+import { isTransientImageError } from './transient.ts'
+
+export type ImageJobs = {
+  claim(documentID?: string): Promise<ImageJob | null>
+  run(job: ImageJob, drawing: () => boolean): Promise<unknown>
+}
+
+// This port stays in the workspace chunk. It has no runtime dependency on
+// the editor, pixel workers or GPU engine until a page has won a lease.
+export function pageImages(account: string, canvas: string, ticker: Ticker): ImageJobs {
+  const epoch = getAuthSnapshot().sessionEpoch
+  const session = crypto.randomUUID()
+  const valid = () => currentAccount() === account && epoch === getAuthSnapshot().sessionEpoch
+  let capability: Promise<boolean> | undefined
+  let failed = false
+  let retryAt = 0
+  const probe = async () => {
+    if (typeof Worker === 'undefined' || !window.matchMedia('(pointer: fine)').matches ||
+        window.innerWidth < 1024 || !navigator.gpu) return false
+    return !!(await navigator.gpu.requestAdapter())
+  }
+  function post<T>(path: string, body: unknown, signal: AbortSignal) {
+    if (!valid()) throw new Error('登录账号已变化')
+    return request<T>('/creative/image-jobs/' + path, { method: 'POST', body: JSON.stringify(body), signal })
+  }
+  const io: Omit<JobIO, 'execute'> = {
+    claim: (body, signal) => post('claim', body, signal),
+    renew: (id, body, signal) => post(encodeURIComponent(id) + '/lease', body, signal),
+    complete: async (id, body, signal) => {
+      const result = await post<components['schemas']['ImageJobResult']>(encodeURIComponent(id) + '/complete', body, signal)
+      if (result.state === 'succeeded') invalidateReads()
+      return result
+    },
+    transient: isTransientImageError,
+  }
+  return {
+    async claim(documentID) {
+      if (!valid() || !navigator.onLine || failed || performance.now() < retryAt) return null
+      capability ??= probe().catch(() => false)
+      if (!await capability) {
+        capability = undefined
+        retryAt = performance.now() + 10_000
+        return null
+      }
+      const { job } = await io.claim({
+        canvas_id: canvas, document_id: documentID, session_id: session, image_render: 'paint-v1',
+        kinds: ['paint_image', 'transform_image_layer', 'edit_image_doc', 'inspect_image', 'export_image', 'refresh_preview'],
+      }, AbortSignal.timeout(15_000))
+      return job
+    },
+    run(job, drawing) {
+      const device = new AbortController()
+      const lost = () => {
+        retryAt = performance.now() + 10_000
+        capability = undefined
+        // No terminal failure for a transient device loss. A healthy page
+        // can reclaim the job when this lease expires.
+        device.abort()
+      }
+      return executeLease(job, session, {
+        ...io,
+        execute: async (j, signal) => {
+          const { executeJob } = await import('./execute.ts').catch(() => {
+            failed = true
+            throw new Error('页面没能加载图像处理模块，请刷新后重试')
+          })
+          if (!valid()) device.abort()
+          signal.throwIfAborted()
+          return executeJob(account, canvas, j, signal, drawing, lost)
+        },
+      }, device.signal, 10_000, (ms, signal) => ticker.wait(ms, signal))
+    },
+  }
+}

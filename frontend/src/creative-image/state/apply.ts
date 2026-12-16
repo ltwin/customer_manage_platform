@@ -1,4 +1,5 @@
 import { cloneAdjustment, isAdjustment, type Adjustment } from './adjustment.ts'
+import { applyRepaint, copyAnchor, type RepaintOp } from './repaint.ts'
 import { assertClipBases } from './layerStack.ts'
 import type {
   ImageBounds,
@@ -66,6 +67,7 @@ export type LayerDuplicateSpec = LayerPlacement & {
 }
 
 export type ImageOperation =
+  | RepaintOp
   | { op: 'add_layers'; layers: ImageLayer[]; placements?: LayerPlacement[] }
   | { op: 'update_layers'; layers: LayerPatch[] }
   | { op: 'reparent_layers'; layers: LayerPlacement[] }
@@ -107,7 +109,7 @@ export function cloneImageState(state: ImageState): ImageState {
 }
 
 /** Applies a single image operation onto a cloned ImageState (mirrors backend ops.go). */
-export function applyImageOp(state: ImageState, op: ImageOperation): ImageState {
+export function applyImageOp(state: ImageState, op: ImageOperation, copyOrder?: number): ImageState {
   const next = cloneImageState(state)
   const find = (id: string) => next.layers.find((l) => l.id === id)
 
@@ -119,6 +121,10 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
     target.order = p.order
   }
   switch (op.op) {
+    case 'repaint_layer':
+      applyRepaint(next, op, copyOrder)
+      return next
+
     case 'add_layers':
       next.layers.push(...op.layers.map(cloneLayer))
       return next
@@ -181,6 +187,7 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
     case 'set_layer_pixels': {
       const target = find(op.id)
       if (target && target.kind === 'pixel' && !target.locked_all && !target.locked_pixels) {
+        if (target.paint_source) target.paint_source = { ...target.paint_source, clean: false }
         target.manifest_root_id = op.manifest_root_id || undefined
         target.pixel_bounds = { ...op.pixel_bounds }
         if (op.transform_source) target.transform_source = cloneSource(op.transform_source)
@@ -192,6 +199,7 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
     case 'set_mask_pixels': {
       const target = find(op.id)
       if (target?.mask && !target.locked_all) {
+        if (target.mask.paint_source) target.mask.paint_source = { ...target.mask.paint_source, clean: false }
         target.mask.manifest_root_id = op.manifest_root_id || undefined
       }
       return next
@@ -200,7 +208,9 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
     case 'set_layer_mask': {
       const target = find(op.id)
       if (target && !target.locked_all) {
+        const source = target.mask?.paint_source
         target.mask = op.mask ? { ...op.mask } : undefined
+        if (target.mask && source) target.mask.paint_source = { ...source, clean: false }
       }
       return next
     }
@@ -225,6 +235,7 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
 
 export function applyImageOps(state: ImageState, ops: readonly ImageOperation[]): ImageState {
   let cur = state
+  const anchor = copyAnchor(state, ops)
   for (const [index, op] of ops.entries()) {
     if (op.op === 'duplicate_layers' && index > 0) {
       const written = new Set(writtenUnitsForOps(state, ops.slice(0, index)))
@@ -235,7 +246,8 @@ export function applyImageOps(state: ImageState, ops: readonly ImageOperation[])
           throw new Error('请先保存调整参数或蒙版，再复制图层')
       }
     }
-    const next = applyImageOp(cur, op)
+    const next = applyImageOp(cur, op, anchor?.order)
+    if (anchor && op.op === 'repaint_layer' && op.face !== 'mask') anchor.order++
     if (op.op !== 'set_layer_pixels' && op.op !== 'set_mask_pixels' && op.op !== 'set_layer_mask' &&
         op.op !== 'resize_canvas' && (op.op !== 'update_layers' || op.layers.some((p) => p.clipped !== undefined))) {
       assertClipBases(cur.layers, next.layers)
@@ -278,6 +290,11 @@ function mergeGroupReads(state: ImageState, op: Extract<ImageOperation, { op: 'm
 export function adjustmentReads(state: ImageState, ops: readonly ImageOperation[]): string[] {
   const reads = new Set<string>()
   for (const op of ops) {
+    if (op.op === 'repaint_layer') {
+      reads.add('canvas')
+      reads.add('layer:' + op.id)
+      if (op.new_layer_id) reads.add('layer:' + op.id + (op.face === 'mask' ? ':mask' : ':pixels'))
+    }
     if (op.op === 'duplicate_layers') {
       for (const spec of op.layers) {
         const layer = state.layers.find((l) => l.id === spec.source_id)
@@ -341,6 +358,15 @@ function existingUnits(state: ImageState, ops: readonly ImageOperation[], includ
           }
         }
         break
+      case 'repaint_layer':
+        if (includeReads) {
+          addIfExisting('canvas')
+          addIfExisting('layers')
+          addIfExisting('layer:' + op.id)
+        }
+        if (!op.new_layer_id || includeReads) addIfExisting('layer:' + op.id + (op.face === 'mask' ? ':mask' : ':pixels'))
+        if (op.new_layer_id) addIfExisting('layers')
+        break
       case 'set_layer_pixels':
       case 'set_mask_pixels':
         if (includeReads) {
@@ -396,7 +422,7 @@ export function expectedMapForUnits(
 export function isPixelOperation(ops: readonly ImageOperation[]): boolean {
   // An imported layer carries a real pixel root. Replaying it as a simple
   // attribute change after a 409 could resize a canvas another tab just filled.
-  return ops.some((o) => o.op === 'set_layer_pixels' || o.op === 'set_layer_mask' || o.op === 'set_mask_pixels' ||
+  return ops.some((o) => o.op === 'repaint_layer' || o.op === 'set_layer_pixels' || o.op === 'set_layer_mask' || o.op === 'set_mask_pixels' ||
     (o.op === 'add_layers' && o.layers.some((layer) => Boolean(layer.manifest_root_id || layer.mask))))
 }
 
@@ -436,6 +462,7 @@ export function applyUnitViewPatch(
       const target = byID.get(id)
       if (target) {
         target.manifest_root_id = undefined
+        delete target.paint_source
         delete target.transform_source
         target.pixel_bounds = { x: 0, y: 0, width: 0, height: 0 }
       }
@@ -489,7 +516,7 @@ export function applyUnitViewPatch(
 
   // Properties create the mask container. A face may precede its properties
   // in a batched revision response, so apply the roots in a second pass.
-  const maskRoots = new Map<ImageLayer, string | undefined>()
+  const maskRoots = new Map<ImageLayer, Pick<ImageMask, 'manifest_root_id' | 'paint_source'>>()
   for (const [unit, raw] of Object.entries(imageUnits)) {
     if (!unit.startsWith('layer:') || !raw || typeof raw !== 'object') continue
     const parts = unit.split(':')
@@ -520,6 +547,7 @@ export function applyUnitViewPatch(
         if (props.mask) {
           target.mask = {
             ...props.mask,
+            ...(target.mask?.paint_source && { paint_source: target.mask.paint_source }),
             manifest_root_id: target.mask?.manifest_root_id ?? props.mask.manifest_root_id,
           }
         } else {
@@ -527,19 +555,23 @@ export function applyUnitViewPatch(
         }
       }
     } else if (parts[2] === 'pixels') {
-      const px = raw as Pick<ImageLayer, 'pixel_bounds' | 'manifest_root_id' | 'transform_source'>
+      const px = raw as Pick<ImageLayer, 'pixel_bounds' | 'manifest_root_id' | 'transform_source' | 'paint_source'>
       if (px.pixel_bounds) target.pixel_bounds = { ...px.pixel_bounds }
       target.manifest_root_id = px.manifest_root_id || undefined
+      if (px.paint_source) target.paint_source = px.paint_source
+      else delete target.paint_source
       if (px.transform_source) target.transform_source = cloneSource(px.transform_source)
       else delete target.transform_source
     } else if (parts[2] === 'mask') {
-      const mk = raw as { manifest_root_id?: string }
-      maskRoots.set(target, mk.manifest_root_id || undefined)
+      maskRoots.set(target, raw)
     }
   }
 
-  for (const [target, root] of maskRoots) {
-    if (target.mask) target.mask.manifest_root_id = root
+  for (const [target, mask] of maskRoots) {
+    if (!target.mask) continue
+    target.mask.manifest_root_id = mask.manifest_root_id || undefined
+    if (mask.paint_source) target.mask.paint_source = mask.paint_source
+    else delete target.mask.paint_source
   }
   next.layers = [...byID.values()]
   if (next.layers.some((layer) => (layer.kind === 'adjustment') !== !!layer.adjustment))

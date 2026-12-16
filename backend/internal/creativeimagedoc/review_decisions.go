@@ -339,9 +339,11 @@ func (w *reviewedWrite) replace(ctx context.Context, tx store.TxAccountScope, d 
 		bounds = m.Bounds
 	}
 	if r.Face == "image" {
+		target.Paint = target.Paint.dirty()
 		target.Root, target.Bounds = w.Root, bounds
 	} else {
 		mask := *target.Mask
+		mask.Paint = mask.Paint.dirty()
 		mask.Root = w.Root
 		target.Mask = &mask
 	}

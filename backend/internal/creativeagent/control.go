@@ -529,7 +529,11 @@ func (s *Service) SweepAllAccounts(ctx context.Context, db *store.Store, after s
 			return attempted, errors.Join(append(errs, ctx.Err())...)
 		}
 		attempted = id
-		if _, err = s.SweepRuns(ctx, db.ScopeFor(auth.AccountContext{AccountID: id}), batch); err != nil {
+		scope := db.ScopeFor(auth.AccountContext{AccountID: id})
+		if err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error { return tx.SweepImagePreviews(ctx) }); err != nil {
+			errs = append(errs, fmt.Errorf("account %s preview requests: %w", id, err))
+		}
+		if _, err = s.SweepRuns(ctx, scope, batch); err != nil {
 			errs = append(errs, fmt.Errorf("account %s: %w", id, err))
 		}
 	}

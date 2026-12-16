@@ -2,25 +2,38 @@ package creativeagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// EnableImagePages installs foreground-only sources. A service that does
+// EnableImagePages installs the image task sources. A service that does
 // not have a page executor must not advertise rendering tools.
 func (s *Service) EnableImagePages() {
 	s.imagePages = dispatchPage
-	for _, k := range []string{editImageDocTool, transformImageTool, inspectImageTool, exportImageTool} {
+	for _, k := range []string{editImageDocTool, paintImageTool, transformImageTool, inspectImageTool, exportImageTool} {
 		s.toolSources[k] = imagePageSource{}
 	}
 }
 func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step creativeimagedoc.RunStep, raw string) (string, error) {
+	_, background, err := h.backgroundArgument(ctx, raw)
+	if err != nil {
+		return "", err
+	}
+	mode := modeForeground
+	if background {
+		if !imageBackgroundKey(kind) {
+			return "", errToolArguments
+		}
+		mode = modeBackground
+	}
 	var r creativeimagedoc.PageReceipt
-	err := h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+	err = h.scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		consent, err := h.service.admitRunConsentInTx(ctx, tx, h.held)
 		if err != nil {
 			return err
@@ -32,13 +45,17 @@ func dispatchPage(ctx context.Context, h *runtimeHandler, kind string, step crea
 		if err != nil || r.Result != nil {
 			return err
 		}
-		if err = h.registerToolTaskInTx(ctx, tx, newToolTask{StepID: step.StepID, ToolKey: kind, SourceID: r.ID, Mode: modeForeground, Due: true}); err != nil {
+		if err = h.registerToolTaskInTx(ctx, tx, newToolTask{StepID: step.StepID, ToolKey: kind, SourceID: r.ID, Mode: mode, Due: true}); err != nil {
 			return err
 		}
 		return h.service.writeToolBlockInTx(ctx, tx, step.RunID, step.StepID)
 	})
 	if err != nil {
 		return "", err
+	}
+	if background {
+		data, err := json.Marshal(acceptedInBackground(step.StepID))
+		return string(data), err
 	}
 	if r.Result == nil {
 		return "", errParked{jobID: toolTaskID(step.StepID)}
@@ -75,6 +92,12 @@ func (s *Service) CompleteImagePage(ctx context.Context, scope store.AccountScop
 		if err := tx.RequireCreativeCapability(ctx, "agent_start"); err != nil {
 			return err
 		}
+		// Detach/cancel take the same project lock. Recheck replay after
+		// waiting for it so two concurrent completions see the same receipt.
+		projectErr := creativecanvas.LockProjectForWorkInTx(ctx, tx, a.CanvasID())
+		if projectErr != nil && !errors.Is(projectErr, creativecanvas.ErrArchived) {
+			return projectErr
+		}
 		old, err := a.ReplayedInTx(ctx, tx)
 		if err != nil {
 			return err
@@ -84,28 +107,37 @@ func (s *Service) CompleteImagePage(ctx context.Context, scope store.AccountScop
 			return nil
 		}
 		step := a.Step()
-		g, err := (sceneWaiter{s: s}).admitRun(ctx, tx, step.RunID)
-		if errors.Is(err, creativescene.ErrRunGate) {
+		handle := toolTaskID(step.StepID)
+		// Keep the task row last: the terminal trigger takes it after the job.
+		peek, err := peekToolTask(ctx, tx, handle)
+		if err != nil {
+			return err
+		}
+		if !matchesImagePage(peek, a, id) {
 			return creativeimagedoc.ErrPageLease
 		}
-		if err != nil {
+		if peek.Mode == modeBackground {
+			if err = lockToolTaskRunInTx(ctx, tx, step.RunID); err != nil {
+				return err
+			}
+			if projectErr != nil {
+				a.RefuseArchive()
+			}
+			r, err = a.CompleteInTx(ctx, tx)
 			return err
 		}
-		consent, err := effectiveConsentInTx(ctx, tx, g.held.ConsentID)
-		if err != nil {
-			return err
+		if projectErr != nil {
+			return projectErr
 		}
-		if err = s.admitPageInTx(ctx, tx, g.held, consent, a.Kind()); err != nil {
+		g, err := s.admitForegroundPageInTx(ctx, tx, step.RunID, a.Kind())
+		if err != nil {
 			return err
 		}
 		r, err = a.CompleteInTx(ctx, tx)
 		if err != nil {
 			return err
 		}
-		task, err := scanToolTask(tx.QueryRowForUpdate(ctx, "creative_agent_tool_tasks", toolTaskColumns, "source_id=$2 AND tool_key=$3 AND tool_step_id=$4 AND source_run_id=$5", id, a.Kind(), step.StepID, step.RunID))
-		if errors.Is(err, store.ErrNoRows) {
-			return creativeimagedoc.ErrPageLease
-		}
+		task, err := scanToolTask(tx.QueryRowForUpdate(ctx, "creative_agent_tool_tasks", toolTaskColumns, "id=$2", handle))
 		if err != nil {
 			return err
 		}
@@ -119,6 +151,29 @@ func (s *Service) CompleteImagePage(ctx context.Context, scope store.AccountScop
 		return s.publishForegroundInTx(ctx, tx, g, task, outcome)
 	})
 	return r, err
+}
+
+// A background adoption has no model dispatch or slot. Its execution
+// right is the exact accepted task, even after its source run has stopped.
+func matchesImagePage(t toolTask, a *creativeimagedoc.PageAttempt, id string) bool {
+	step := a.Step()
+	return t.State == taskRunning && t.ToolKey == a.Kind() && t.SourceID == id && t.SourceRunID == step.RunID && t.ToolStepID == step.StepID && t.CanvasID == a.CanvasID() &&
+		(t.Mode == modeForeground || (t.Mode == modeBackground && imageBackgroundKey(t.ToolKey)))
+}
+
+func (s *Service) admitForegroundPageInTx(ctx context.Context, tx store.TxAccountScope, run, kind string) (*sceneGate, error) {
+	g, err := (sceneWaiter{s: s}).admitRun(ctx, tx, run)
+	if errors.Is(err, creativescene.ErrRunGate) {
+		return nil, creativeimagedoc.ErrPageLease
+	}
+	if err != nil {
+		return nil, err
+	}
+	consent, err := effectiveConsentInTx(ctx, tx, g.held.ConsentID)
+	if err != nil {
+		return nil, err
+	}
+	return g, s.admitPageInTx(ctx, tx, g.held, consent, kind)
 }
 
 func (s *Service) admitPageInTx(ctx context.Context, tx store.TxAccountScope, held claim, consent Consent, kind string) error {

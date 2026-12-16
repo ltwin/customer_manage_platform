@@ -2375,6 +2375,42 @@ func (e CreativeImageMaskDefaultFill) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImagePaintDetailBrushesId.
+const (
+	Hard CreativeImagePaintDetailBrushesId = "hard"
+	Soft CreativeImagePaintDetailBrushesId = "soft"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImagePaintDetailBrushesId enum.
+func (e CreativeImagePaintDetailBrushesId) Valid() bool {
+	switch e {
+	case Hard:
+		return true
+	case Soft:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImagePaintDetailFace.
+const (
+	CreativeImagePaintDetailFaceImage CreativeImagePaintDetailFace = "image"
+	CreativeImagePaintDetailFaceMask  CreativeImagePaintDetailFace = "mask"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImagePaintDetailFace enum.
+func (e CreativeImagePaintDetailFace) Valid() bool {
+	switch e {
+	case CreativeImagePaintDetailFaceImage:
+		return true
+	case CreativeImagePaintDetailFaceMask:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageProtectionPayloadFace.
 const (
 	CreativeImageProtectionPayloadFaceImage CreativeImageProtectionPayloadFace = "image"
@@ -4786,13 +4822,13 @@ func (e FeedbackCreateResultV1TargetKind) Valid() bool {
 
 // Defines values for ImageJobClaimImageRender.
 const (
-	PaintV1 ImageJobClaimImageRender = "paint-v1"
+	ImageJobClaimImageRenderPaintV1 ImageJobClaimImageRender = "paint-v1"
 )
 
 // Valid indicates whether the value is a known member of the ImageJobClaimImageRender enum.
 func (e ImageJobClaimImageRender) Valid() bool {
 	switch e {
-	case PaintV1:
+	case ImageJobClaimImageRenderPaintV1:
 		return true
 	default:
 		return false
@@ -4805,6 +4841,7 @@ const (
 	ExportImage         ImageJobKind = "export_image"
 	InspectImage        ImageJobKind = "inspect_image"
 	PaintImage          ImageJobKind = "paint_image"
+	RefreshPreview      ImageJobKind = "refresh_preview"
 	TransformImageLayer ImageJobKind = "transform_image_layer"
 )
 
@@ -4818,6 +4855,8 @@ func (e ImageJobKind) Valid() bool {
 	case InspectImage:
 		return true
 	case PaintImage:
+		return true
+	case RefreshPreview:
 		return true
 	case TransformImageLayer:
 		return true
@@ -5827,40 +5866,40 @@ func (e ListCreativeAssetsParamsView) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsKind.
 const (
-	Audio     ListCreativeAssetsParamsKind = "audio"
-	Character ListCreativeAssetsParamsKind = "character"
-	Hdri      ListCreativeAssetsParamsKind = "hdri"
-	Image     ListCreativeAssetsParamsKind = "image"
-	Link      ListCreativeAssetsParamsKind = "link"
-	Material  ListCreativeAssetsParamsKind = "material"
-	Model     ListCreativeAssetsParamsKind = "model"
-	Pose      ListCreativeAssetsParamsKind = "pose"
-	Text      ListCreativeAssetsParamsKind = "text"
-	Video     ListCreativeAssetsParamsKind = "video"
+	ListCreativeAssetsParamsKindAudio     ListCreativeAssetsParamsKind = "audio"
+	ListCreativeAssetsParamsKindCharacter ListCreativeAssetsParamsKind = "character"
+	ListCreativeAssetsParamsKindHdri      ListCreativeAssetsParamsKind = "hdri"
+	ListCreativeAssetsParamsKindImage     ListCreativeAssetsParamsKind = "image"
+	ListCreativeAssetsParamsKindLink      ListCreativeAssetsParamsKind = "link"
+	ListCreativeAssetsParamsKindMaterial  ListCreativeAssetsParamsKind = "material"
+	ListCreativeAssetsParamsKindModel     ListCreativeAssetsParamsKind = "model"
+	ListCreativeAssetsParamsKindPose      ListCreativeAssetsParamsKind = "pose"
+	ListCreativeAssetsParamsKindText      ListCreativeAssetsParamsKind = "text"
+	ListCreativeAssetsParamsKindVideo     ListCreativeAssetsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsKind enum.
 func (e ListCreativeAssetsParamsKind) Valid() bool {
 	switch e {
-	case Audio:
+	case ListCreativeAssetsParamsKindAudio:
 		return true
-	case Character:
+	case ListCreativeAssetsParamsKindCharacter:
 		return true
-	case Hdri:
+	case ListCreativeAssetsParamsKindHdri:
 		return true
-	case Image:
+	case ListCreativeAssetsParamsKindImage:
 		return true
-	case Link:
+	case ListCreativeAssetsParamsKindLink:
 		return true
-	case Material:
+	case ListCreativeAssetsParamsKindMaterial:
 		return true
-	case Model:
+	case ListCreativeAssetsParamsKindModel:
 		return true
-	case Pose:
+	case ListCreativeAssetsParamsKindPose:
 		return true
-	case Text:
+	case ListCreativeAssetsParamsKindText:
 		return true
-	case Video:
+	case ListCreativeAssetsParamsKindVideo:
 		return true
 	default:
 		return false
@@ -5924,6 +5963,39 @@ func (e ListCreativeAssetsParamsShape) Valid() bool {
 	case Portrait:
 		return true
 	case Square:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetCreativeImagePaintSourceParamsImageRender.
+const (
+	GetCreativeImagePaintSourceParamsImageRenderPaintV1 GetCreativeImagePaintSourceParamsImageRender = "paint-v1"
+)
+
+// Valid indicates whether the value is a known member of the GetCreativeImagePaintSourceParamsImageRender enum.
+func (e GetCreativeImagePaintSourceParamsImageRender) Valid() bool {
+	switch e {
+	case GetCreativeImagePaintSourceParamsImageRenderPaintV1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetCreativeImagePaintSourceParamsFace.
+const (
+	Image GetCreativeImagePaintSourceParamsFace = "image"
+	Mask  GetCreativeImagePaintSourceParamsFace = "mask"
+)
+
+// Valid indicates whether the value is a known member of the GetCreativeImagePaintSourceParamsFace enum.
+func (e GetCreativeImagePaintSourceParamsFace) Valid() bool {
+	switch e {
+	case Image:
+		return true
+	case Mask:
 		return true
 	default:
 		return false
@@ -8997,6 +9069,7 @@ type CreativeImageLayer struct {
 	OffsetY            int                           `json:"offset_y"`
 	Opacity            float32                       `json:"opacity"`
 	Order              int                           `json:"order"`
+	PaintSource        *CreativeImagePaintSource     `json:"paint_source,omitempty"`
 	ParentId           nullable.Nullable[string]     `json:"parent_id"`
 	PixelBounds        CreativeImageBounds           `json:"pixel_bounds"`
 	TransformSource    *CreativeImageTransformSource `json:"transform_source,omitempty"`
@@ -9072,7 +9145,8 @@ type CreativeImageMask struct {
 	Feather     float32                      `json:"feather"`
 
 	// ManifestRootId 账号内的 r8 根，省略时整面采用默认色
-	ManifestRootId *string `json:"manifest_root_id,omitempty"`
+	ManifestRootId *string                   `json:"manifest_root_id,omitempty"`
+	PaintSource    *CreativeImagePaintSource `json:"paint_source,omitempty"`
 }
 
 // CreativeImageMaskDefaultFill defines model for CreativeImageMask.DefaultFill.
@@ -9083,6 +9157,60 @@ type CreativeImageOrigin struct {
 	CanvasId                 string `json:"canvas_id"`
 	InitialContentRevisionId string `json:"initial_content_revision_id"`
 	NodeId                   string `json:"node_id"`
+}
+
+// CreativeImagePaintDetail defines model for CreativeImagePaintDetail.
+type CreativeImagePaintDetail struct {
+	Base struct {
+		Default        *int                 `json:"default,omitempty"`
+		ManifestRootId *string              `json:"manifest_root_id,omitempty"`
+		PixelBounds    *CreativeImageBounds `json:"pixel_bounds,omitempty"`
+		X              int                  `json:"x"`
+		Y              int                  `json:"y"`
+	} `json:"base"`
+	Brushes []struct {
+		Hardness int                               `json:"hardness"`
+		Id       CreativeImagePaintDetailBrushesId `json:"id"`
+		Spacing  int                               `json:"spacing"`
+		Version  int                               `json:"version"`
+	} `json:"brushes"`
+	Canvas CreativeImageCanvas `json:"canvas"`
+	Clean  bool                `json:"clean"`
+	Code   string              `json:"code"`
+
+	// CoverageRootId 原始画幅坐标中的 R8 覆盖度，原点为左上角
+	CoverageRootId *string                      `json:"coverage_root_id,omitempty"`
+	Face           CreativeImagePaintDetailFace `json:"face"`
+	InitialParams  map[string]float64           `json:"initial_params"`
+	OutputGroupId  string                       `json:"output_group_id"`
+	OutputKey      string                       `json:"output_key"`
+	Outputs        []struct {
+		Key     string `json:"key"`
+		LayerId string `json:"layer_id"`
+		Mask    bool   `json:"mask"`
+	} `json:"outputs"`
+	Params       map[string]float64 `json:"params"`
+	ParamsSchema map[string]struct {
+		Max  float64 `json:"max"`
+		Min  float64 `json:"min"`
+		Step float64 `json:"step"`
+	} `json:"params_schema"`
+	RngVersion int   `json:"rng_version"`
+	Seed       int64 `json:"seed"`
+	Version    int   `json:"version"`
+}
+
+// CreativeImagePaintDetailBrushesId defines model for CreativeImagePaintDetail.Brushes.Id.
+type CreativeImagePaintDetailBrushesId string
+
+// CreativeImagePaintDetailFace defines model for CreativeImagePaintDetail.Face.
+type CreativeImagePaintDetailFace string
+
+// CreativeImagePaintSource defines model for CreativeImagePaintSource.
+type CreativeImagePaintSource struct {
+	Clean    bool               `json:"clean"`
+	Params   map[string]float64 `json:"params"`
+	SourceId string             `json:"source_id"`
 }
 
 // CreativeImagePreviewPayload defines model for CreativeImagePreviewPayload.
@@ -13622,13 +13750,13 @@ type ListCreativeDocumentsParams struct {
 
 // GetCreativeDocumentParams defines parameters for GetCreativeDocument.
 type GetCreativeDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 }
 
 // CommandCreativeDocumentParams defines parameters for CommandCreativeDocument.
 type CommandCreativeDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -13640,7 +13768,7 @@ type GetCreativeDocumentConversationParams struct {
 
 // ExportCreativeImageDocumentParams defines parameters for ExportCreativeImageDocument.
 type ExportCreativeImageDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -13656,51 +13784,65 @@ type ImportCreativeImageSourceParams struct {
 
 // CreateCreativeImageInputParams defines parameters for CreateCreativeImageInput.
 type CreateCreativeImageInputParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
 type SetCreativeImagePreviewParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // CreateCreativeImageProtectionParams defines parameters for CreateCreativeImageProtection.
 type CreateCreativeImageProtectionParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // CreateCreativeImageResolutionStartParams defines parameters for CreateCreativeImageResolutionStart.
 type CreateCreativeImageResolutionStartParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // GetCreativeImageResolutionParams defines parameters for GetCreativeImageResolution.
 type GetCreativeImageResolutionParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 }
 
 // CreateCreativeImageResolutionDecisionParams defines parameters for CreateCreativeImageResolutionDecision.
 type CreateCreativeImageResolutionDecisionParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
 // CreateCreativeImageRunDecisionParams defines parameters for CreateCreativeImageRunDecision.
 type CreateCreativeImageRunDecisionParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
+
+// GetCreativeImagePaintSourceParams defines parameters for GetCreativeImagePaintSource.
+type GetCreativeImagePaintSourceParams struct {
+	Revision    string                                       `form:"revision" json:"revision"`
+	LayerId     string                                       `form:"layer_id" json:"layer_id"`
+	ImageRender GetCreativeImagePaintSourceParamsImageRender `form:"image_render" json:"image_render"`
+	Face        *GetCreativeImagePaintSourceParamsFace       `form:"face,omitempty" json:"face,omitempty"`
+}
+
+// GetCreativeImagePaintSourceParamsImageRender defines parameters for GetCreativeImagePaintSource.
+type GetCreativeImagePaintSourceParamsImageRender string
+
+// GetCreativeImagePaintSourceParamsFace defines parameters for GetCreativeImagePaintSource.
+type GetCreativeImagePaintSourceParamsFace string
 
 // PurgeCreativeDocumentParams defines parameters for PurgeCreativeDocument.
 type PurgeCreativeDocumentParams struct {
@@ -13717,7 +13859,7 @@ type ListCreativeDocumentRevisionsParams struct {
 
 // GetCreativeDocumentRevisionParams defines parameters for GetCreativeDocumentRevision.
 type GetCreativeDocumentRevisionParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	Units       *string                `form:"units,omitempty" json:"units,omitempty"`
 }
@@ -13729,7 +13871,7 @@ type GetCreativeSceneRunChangesParams struct {
 	PreviewKey *string `form:"preview_key,omitempty" json:"preview_key,omitempty"`
 	PlanId     *string `form:"plan_id,omitempty" json:"plan_id,omitempty"`
 
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2，支持代码绘画来源传 paint-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 }
 
@@ -18149,6 +18291,9 @@ type ServerInterface interface {
 	// 处理本轮图像改动并核对清单版本
 	// (POST /creative/documents/{id}/image-run-decisions)
 	CreateCreativeImageRunDecision(c *gin.Context, id string, params CreateCreativeImageRunDecisionParams)
+	// 读取指定修订持有的只读绘画来源
+	// (GET /creative/documents/{id}/paint-source)
+	GetCreativeImagePaintSource(c *gin.Context, id string, params GetCreativeImagePaintSourceParams)
 
 	// (POST /creative/documents/{id}/purge)
 	PurgeCreativeDocument(c *gin.Context, id string, params PurgeCreativeDocumentParams)
@@ -22466,6 +22611,68 @@ func (siw *ServerInterfaceWrapper) CreateCreativeImageRunDecision(c *gin.Context
 	siw.Handler.CreateCreativeImageRunDecision(c, id, params)
 }
 
+// GetCreativeImagePaintSource operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeImagePaintSource(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeImagePaintSourceParams
+
+	// ------------- Required query parameter "revision" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "revision", c.Request.URL.Query(), &params.Revision, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter revision: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Required query parameter "layer_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "layer_id", c.Request.URL.Query(), &params.LayerId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter layer_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Required query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "face" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "face", c.Request.URL.Query(), &params.Face, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter face: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeImagePaintSource(c, id, params)
+}
+
 // PurgeCreativeDocument operation middleware
 func (siw *ServerInterfaceWrapper) PurgeCreativeDocument(c *gin.Context) {
 
@@ -26656,6 +26863,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/creative/documents/:id/image-resolutions/:resolution_id", wrapper.GetCreativeImageResolution)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-resolutions/:resolution_id/decisions", wrapper.CreateCreativeImageResolutionDecision)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-run-decisions", wrapper.CreateCreativeImageRunDecision)
+	router.GET(options.BaseURL+"/creative/documents/:id/paint-source", wrapper.GetCreativeImagePaintSource)
 	router.POST(options.BaseURL+"/creative/documents/:id/purge", wrapper.PurgeCreativeDocument)
 	router.GET(options.BaseURL+"/creative/documents/:id/revisions", wrapper.ListCreativeDocumentRevisions)
 	router.GET(options.BaseURL+"/creative/documents/:id/revisions/:revision", wrapper.GetCreativeDocumentRevision)

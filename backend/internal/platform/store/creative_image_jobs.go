@@ -20,8 +20,10 @@ func (sc TxAccountScope) ClaimImageJob(ctx context.Context, canvas, doc string, 
  WHERE j.account_id=$1 AND j.canvas_id=$2 AND j.kind=ANY($4::text[])
  AND (j.state='queued' OR (j.state='running' AND j.lease_until<=clock_timestamp()))
  AND j.deadline_at>clock_timestamp() AND p.archived_at IS NULL AND d.trashed_at IS NULL
- AND t.state='running' AND t.mode='foreground' AND r.cancel_requested_at IS NULL
- AND r.state IN ('running','waiting_client','queued') AND r.deadline_at>clock_timestamp()
+ AND t.state='running' AND t.source_run_id=j.run_id AND t.tool_key=j.kind AND t.canvas_id=j.canvas_id
+ AND ((t.mode='foreground' AND r.cancel_requested_at IS NULL
+       AND r.state IN ('running','waiting_client','queued') AND r.deadline_at>clock_timestamp())
+   OR (t.mode='background' AND j.kind IN ('paint_image','transform_image_layer','export_image')))
  AND (COALESCE(j.expected->>'ApprovalID','')='' OR
   (a.id=j.expected->>'ApprovalID' AND a.state='delegated' AND a.expires_at>clock_timestamp() AND a.revision=d.revision))
  AND (j.kind='inspect_image' OR EXISTS(SELECT 1 FROM creative_image_run_steps s

@@ -174,7 +174,11 @@ func decideEditPlan(ctx context.Context, tx store.TxAccountScope, in reviewInput
 	n, err := tx.Update(ctx, "creative_image_edit_plans", "state=$3", `id=$2 AND (state='open' OR (state='delegated' AND $3='revoked')) AND expires_at>clock_timestamp()
  AND ($3='revoked' OR event_seq=$4)
  AND EXISTS (SELECT 1 FROM creative_image_run_steps WHERE account_id=$1 AND document_id=$5 AND run_id=$6 AND step_id=$7 AND state='pending')
- AND EXISTS (SELECT 1 FROM creative_agent_runs WHERE account_id=$1 AND id=$6 AND state IN ('running','waiting_client','queued') AND cancel_requested_at IS NULL AND deadline_at>clock_timestamp())`,
+ AND (EXISTS (SELECT 1 FROM creative_agent_runs WHERE account_id=$1 AND id=$6 AND state IN ('running','waiting_client','queued') AND cancel_requested_at IS NULL AND deadline_at>clock_timestamp())
+  OR EXISTS (SELECT 1 FROM creative_agent_tool_tasks t JOIN creative_image_jobs j
+    ON (j.account_id,j.id,j.run_id,j.tool_step_id,j.kind)=(t.account_id,t.source_id,t.source_run_id,t.tool_step_id,t.tool_key)
+    WHERE t.account_id=$1 AND t.source_run_id=$6 AND t.tool_step_id=$7 AND t.mode='background' AND t.state='running'
+    AND j.kind='export_image' AND j.document_id=$5 AND j.state IN ('queued','running') AND j.deadline_at>clock_timestamp()))`,
 		in.ID, next, seq, in.Doc, run, step)
 	if err != nil {
 		return zero, err

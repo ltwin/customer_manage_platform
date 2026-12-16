@@ -77,6 +77,13 @@ test('图像授权只接受同一运行的活动写入计划，不能从旧卡�
   }
   assert.deepEqual(imageDecisionPlan(block, 'r'), { documentID: 'd', plan })
   assert.equal(imageDecisionPlan(block, 'wrong'), undefined)
+  const task = { run_id: 'r', tool_key: 'export_image', mode: 'background', handle: 'cctask_test', revision: '3', state: 'running' }
+  const late = { ...block, state: 'succeeded', payload: { ...block.payload, tool_key: task.tool_key, task } }
+  assert.deepEqual(imageDecisionPlan(late, 'r', true), { documentID: 'd', plan })
+  for (const state of ['failed', 'cancelled', 'succeeded', 'expired']) {
+    assert.equal(imageDecisionPlan({ ...late, payload: { ...late.payload, task: { ...task, state } } }, 'r', true), undefined)
+  }
+  assert.equal(imageDecisionPlan(block, 'r', true), undefined)
   for (const other of [
     { ...block, hidden: true }, { ...block, payload_version: 99 }, { ...block, state: 'succeeded' },
     ...[{ tool_key: 'read_image_doc' }, { document_id: '' }, { image_plan: { ...plan, targets: [] } },

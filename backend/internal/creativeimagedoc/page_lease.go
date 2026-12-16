@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,7 +65,7 @@ func (c PageClaim) valid() bool {
 			return false
 		}
 		switch k {
-		case "inspect_image", "export_image", "edit_image_doc", "transform_image_layer", "paint_image":
+		case "inspect_image", "export_image", "edit_image_doc", "transform_image_layer", "paint_image", previewKind:
 			seen[k] = true
 		default:
 			return false
@@ -94,6 +95,10 @@ func ClaimPage(ctx context.Context, scope store.AccountScope, c PageClaim) (*Cla
 			return creativedocument.ErrNotFound
 		}
 		err = tx.ClaimImageJob(ctx, c.CanvasID, c.DocumentID, c.Kinds, c.SessionID, sum[:]).Scan(&p.ID, &p.DocumentID, &p.Kind, &p.Revision, &p.Input, &p.Generation, &p.Until, &p.Deadline)
+		if errors.Is(err, store.ErrNoRows) && slices.Contains(c.Kinds, previewKind) {
+			p.Kind, p.Input = previewKind, json.RawMessage("{}")
+			return tx.ClaimImagePreview(ctx, c.CanvasID, c.DocumentID, c.SessionID, sum[:]).Scan(&p.ID, &p.DocumentID, &p.Revision, &p.Generation, &p.Until, &p.Deadline)
+		}
 		if err != nil {
 			return err
 		}
@@ -128,12 +133,16 @@ func RenewPage(ctx context.Context, scope store.AccountScope, id string, l PageL
 		if err := tx.RequireCreativeMediaRead(ctx); err != nil {
 			return err
 		}
-		n, err := tx.Update(ctx, imageJobs, `lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds'),updated_at=clock_timestamp()`, ownsLease, l.args(id)...)
+		table, where, updates := imageJobs, ownsLease, "lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds'),updated_at=clock_timestamp()"
+		if IsPreviewJob(id) {
+			table, where, updates = previewRequests, ownsPreview, "lease_until=LEAST(deadline_at,clock_timestamp()+interval '30 seconds')"
+		}
+		n, err := tx.Update(ctx, table, updates, where, l.args(id)...)
 		if err != nil {
 			return err
 		}
 		var renewed *time.Time
-		if err = tx.QueryRow(ctx, imageJobs, "lease_until", "id=$2", id).Scan(&renewed); err != nil {
+		if err = tx.QueryRow(ctx, table, "lease_until", "id=$2", id).Scan(&renewed); err != nil {
 			if errors.Is(err, store.ErrNoRows) {
 				return creativedocument.ErrNotFound
 			}

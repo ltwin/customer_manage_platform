@@ -323,7 +323,7 @@ export function mapPixelRoots(ops: readonly ImageOperation[], resolve: (id: stri
       if (op.transform_source) op.transform_source.manifest_root_id = resolve(op.transform_source.manifest_root_id)
       op.manifest_root_id = resolve(op.manifest_root_id)
     }
-    if (op.op === 'set_mask_pixels' && op.manifest_root_id) op.manifest_root_id = resolve(op.manifest_root_id)
+    if ((op.op === 'set_mask_pixels' || op.op === 'repaint_layer') && op.manifest_root_id) op.manifest_root_id = resolve(op.manifest_root_id)
     if (op.op === 'set_layer_mask' && op.mask?.manifest_root_id) {
       op.mask.manifest_root_id = resolve(op.mask.manifest_root_id)
     }
