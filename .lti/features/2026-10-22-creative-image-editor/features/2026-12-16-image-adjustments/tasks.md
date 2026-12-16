@@ -136,3 +136,10 @@ HueSaturation 965647937f6d0ae0cf24b63440720242bcf509ee7ae2fa9a95c07bc2b988f5cd
 - 按用户补充，在清晰度/去雾下增加锐度和锐化蒙版。两者均为 0 到 100 的可选整数，缺省为 0，归零时移除对应字段。同步更新前后端校验、OpenAPI 与两份生成物。
 - 参考 [Photoshop USM](https://helpx.adobe.com/nz/photoshop/desktop/effects-filters/smart-filters/sharpen-images-with-unsharp-mask.html) 与 [Camera Raw 锐化](https://helpx.adobe.com/au/camera-raw/desktop/using/sharpening-noise-reduction-camera-raw.html)。锐度按小半径亮度差增强细节，蒙版按局部反差限制锐化范围。按住 Alt 或 Option 拖动锐化蒙版显示黑白预览，白色参与锐化。预览只进入视口，不写入历史。
 - 254 项图像测试、oxlint、生产构建、WebGPU、两轮 I4_EXTENDED（各 77 版，含按键切换、取消和重开）、I4_ADJUSTMENTS、I4_MERGE、make generate-check、make check-go PKG=./internal/creativeimagedoc/... 和 TestImageAdjustmentHTTP 通过。山景六组整图和分条结果一致，详见 var/qa/i4-review/sharpness/report.md。未标定 Adobe 样张误差。
+
+### 2026-12-16 · I4 交付复核
+
+- 负责人要求收尾并合入 develop。按试用期间追加的功能同步 Epic v11 和子项设计，交付图像文档模块、图像文档、图像文档命令及三组行为规格。仅涉及 I4，I5 助手范围不变。保障原五种基础参数对 v1 兼容，新增类型及扩展字段要求 v2。
+- A1 至 A4 和 A7 在本机覆盖范围内通过。Neon 两轮审查及修复记录见 var/qa/i4-review。上文各变更记录包含计划外挂载点，新增扩展控件、共用手势、颜色表、清晰度着色器与测试由追加调整范围引入。合入工作树的 develop 规划中 MCP 文档为独立变更，不属 I4 交付。
+- 重新使用实现 1b816b61 的 Chrome 生产包，在 60MP、67MP 两张 I0 照片及三档预算上回放原五种调整。共 30 组、1800 帧，59.994 至 60.006 FPS。输入至提交 P95 为 0.7 至 2.0 ms，GPU 完成 P95 为 2.1 至 5.5 ms，帧间隔 P95 为 16.7 至 16.8 ms。拖动窗口合计 9 次分块读取，零命令、零上传。冷开 365.4 至 397.0 ms，热重开 13.5 至 17.9 ms。高清收敛 P95 为 51.0 和 85.5 ms。原始结果见 var/qa/i4-review/close/perf.json。
+- A5 外部样张和独立哨兵复录、A6 输入至物理可见帧 P95 仍待补测。帧间隔和 GPU 完成时间不能代替可见帧延迟。未将五种基础调整的大图结果外推到其余调整。负责人同意本子项收尾，以上未测项继续跟进。未接入真实 OSS，原生 Windows 和 Safari 未测。
