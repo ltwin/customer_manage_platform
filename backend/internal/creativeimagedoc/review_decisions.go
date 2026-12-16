@@ -117,6 +117,11 @@ func (s TileUploads) decideReview(ctx context.Context, scope store.AccountScope,
 	if err := creativeops.Decode(c.Payload, &w.reviewInput); err != nil {
 		return creativeops.Receipt{}, err
 	}
+	if isEditPlan(w.ID) && agent == "" {
+		return prepareCommand(ctx, scope, c, "image_document.resolve", "manual_write", func(tx store.TxAccountScope, in reviewInput) (creativeops.Outcome, error) {
+			return decideEditPlan(ctx, tx, in)
+		})
+	}
 	if err := w.validate(); err != nil {
 		return creativeops.Receipt{}, err
 	}

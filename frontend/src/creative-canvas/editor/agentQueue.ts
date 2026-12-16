@@ -17,6 +17,7 @@ export type QueuedMessage = {
     model: string
     reasoningEffort?: string
     segments: Segment[]
+    image?: components['schemas']['CreativeAgentRunPayload']['image_context']
     scene: SceneContext | null
   }
   // 插队用的片段；选了 Skill 的消息只能排队（一轮的 Skill 在开始时已定）。
@@ -169,6 +170,7 @@ export function steerBlocked(
   item: QueuedMessage,
   imageInput: boolean,
 ): string {
+  if (item.send.image) return '图像文档指令需在新一轮使用已同步版本'
   if (item.send.segments.some((segment) => segment.type === 'scene_ref'))
     return '含场景引用的消息只能排队'
   if (!item.steer) return '选了 Skill 的消息只能排队'

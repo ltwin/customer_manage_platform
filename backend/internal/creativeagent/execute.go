@@ -490,7 +490,11 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 			}
 			return ref, err
 		}
-		rows, err := tx.QueryPage(ctx, "creative_run_inputs", "input_role,body,content_revision_id,source_revision_snapshot", "run_id=$2 AND batch_ordinal=$3", []store.OrderBy{{Column: "ordinal"}}, s.limits.InstructionSegments+s.limits.HistoryMessages*(maxBlocks+1)+1, 0, held.RunID, initialInputBatch)
+		// In addition to the submission and history, reserve the canvas line,
+		// the editor hint, changes for up to five scene refs and recent
+		// scenes, and the skill index and two compaction lines.
+		const extraInputs = 1 + 1 + 5 + maxRecentScenes + 3
+		rows, err := tx.QueryPage(ctx, "creative_run_inputs", "input_role,body,content_revision_id,source_revision_snapshot", "run_id=$2 AND batch_ordinal=$3", []store.OrderBy{{Column: "ordinal"}}, s.limits.InstructionSegments+s.limits.HistoryMessages*(maxBlocks+1)+extraInputs, 0, held.RunID, initialInputBatch)
 		if err != nil {
 			return err
 		}
@@ -584,7 +588,9 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 				}
 				// Historical read results contain content bytes, not just locators.
 				// Recheck them just like ordinary content references.
-				if meta.Role == "tool" && contentReadTool(meta.Body.ToolName) {
+				if meta.Role == "tool" && imageReadResult(meta.Body.ToolName) {
+					m.Content = imageReadHistory
+				} else if meta.Role == "tool" && contentReadTool(meta.Body.ToolName) {
 					hasSource := false
 					for _, block := range meta.Body.Blocks {
 						if block.Type != "content_ref" {
@@ -636,7 +642,7 @@ func (s *Service) assemble(ctx context.Context, scope store.AccountScope, held c
 				continue
 			}
 			if item.role == "selection" && item.body != nil {
-				// Scene lines carry a snapshot and are frozen as worded; the
+				// Editor lines carry a snapshot and are frozen as worded; the
 				// canvas line has none.
 				if len(item.snapshot) > 0 {
 					var snap struct {
@@ -735,8 +741,11 @@ func (s *Service) admitDispatchConsentInTx(ctx context.Context, tx store.TxAccou
 	if err != nil {
 		return Consent{}, err
 	}
+	if err := s.admitImageDispatchInTx(ctx, tx, held, scope); err != nil {
+		return Consent{}, err
+	}
 	// Include content read by tools in this run, including restored checkpoints.
-	rows, err := tx.Query(ctx, "creative_message_content_refs", "content_revision_id", "role='result' AND message_id IN (SELECT id FROM creative_agent_messages WHERE account_id=$1 AND run_id=$2 AND body->>'tool_name' IN ('read_asset','read_canvas','read_run_result','render_view'))", held.RunID)
+	rows, err := tx.Query(ctx, "creative_message_content_refs", "content_revision_id", "role='result' AND message_id IN (SELECT id FROM creative_agent_messages WHERE account_id=$1 AND run_id=$2 AND body->>'tool_name' IN ('read_asset','read_canvas','read_run_result','render_view','read_image_doc','inspect_image'))", held.RunID)
 	if err != nil {
 		return Consent{}, err
 	}

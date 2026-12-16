@@ -1,0 +1,323 @@
+package creativeimagedoc
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"unicode/utf8"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+type PageFailure struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+type PageCompletion struct {
+	PageLease
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *PageFailure    `json:"error,omitempty"`
+}
+
+func (c *PageCompletion) UnmarshalJSON(raw []byte) error {
+	type fields PageCompletion
+	return decodeFields(raw, (*fields)(c))
+}
+func (c PageCompletion) fingerprint(id string) ([]byte, error) {
+	if !c.valid() || (c.Error == nil) == (c.Result == nil) {
+		return nil, creativeops.ErrValidation
+	}
+	var candidate map[string]json.RawMessage
+	if c.Error != nil {
+		if c.Error.Code == "" || len(c.Error.Code) > 100 || c.Error.Message == "" || utf8.RuneCountInString(c.Error.Message) > 2000 {
+			return nil, creativeops.ErrValidation
+		}
+	} else {
+		if creativeops.Decode(c.Result, &candidate) != nil {
+			return nil, creativeops.ErrValidation
+		}
+	}
+	// Keep numeric precision in the fingerprint. Display rounding must
+	// never equate distinct revision IDs or pixel coordinates.
+	var normalized any
+	if c.Result != nil {
+		dec := json.NewDecoder(bytes.NewReader(c.Result))
+		dec.UseNumber()
+		if err := dec.Decode(&normalized); err != nil {
+			return nil, creativeops.ErrValidation
+		}
+	}
+	sum := sha256.Sum256([]byte(digest(id, c.PageLease, normalized, c.Error)))
+	return sum[:], nil
+}
+
+// PageAttempt can only be obtained after checking the current lease. Neither
+// the browser nor its candidate can supply the author, document or step.
+type PageAttempt struct {
+	job          pageJob
+	input        PageCompletion
+	hash         []byte
+	verification error
+}
+
+func (a *PageAttempt) Step() RunStep { return a.job.RunStep }
+func (a *PageAttempt) Kind() string  { return a.job.Kind }
+func (a *PageAttempt) replay() (*PageReceipt, error) {
+	if a.job.State == "running" || a.job.State == "queued" {
+		return nil, nil
+	}
+	if !bytes.Equal(a.job.Hash, a.hash) {
+		return nil, ErrPageLease
+	}
+	return &a.job.PageReceipt, nil
+}
+
+const pageColumns = "id,state,result,completion_hash,run_id,tool_step_id,kind,canvas_id,node_id,document_id,revision,expected,input,lease_generation"
+
+func (j *pageJob) read(row store.Row) error {
+	var expected []byte
+	err := row.Scan(&j.ID, &j.State, &j.Result, &j.Hash, &j.RunID, &j.StepID, &j.Kind, &j.CanvasID, &j.NodeID, &j.DocumentID, &j.Revision, &expected, &j.Input, &j.Generation)
+	if errors.Is(err, store.ErrNoRows) {
+		return creativedocument.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	j.JobID = j.ID
+	return json.Unmarshal(expected, &j.frozenPage)
+}
+func (a *PageAttempt) check(ctx context.Context, tx store.TxAccountScope) error {
+	ok, err := tx.Exists(ctx, imageJobs, ownsLease, a.input.args(a.job.ID)...)
+	if err == nil && !ok {
+		return ErrPageLease
+	}
+	return err
+}
+
+// Verify immutable tile data outside the adoption transaction. The final
+// lease, revision and protected unit checks are done again under lock.
+func (u TileUploads) InspectPageAttempt(ctx context.Context, scope store.AccountScope, id string, c PageCompletion) (*PageAttempt, *PageReceipt, error) {
+	hash, err := c.fingerprint(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	a := &PageAttempt{input: c, hash: hash}
+	j := &a.job
+	var prior *PageReceipt
+	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		if e := tx.RequireCreativeMediaRead(ctx); e != nil {
+			return e
+		}
+		if e := j.read(tx.QueryRow(ctx, imageJobs, pageColumns, "id=$2", id)); e != nil {
+			return e
+		}
+		var e error
+		if prior, e = a.replay(); e != nil || prior != nil {
+			return e
+		}
+		if e = a.check(ctx, tx); e != nil {
+			return e
+		}
+		if j.Kind != "edit_image_doc" || c.Error != nil {
+			return nil
+		}
+		j.Base, e = creativedocument.ReadAtInTx(ctx, tx, j.DocumentID, TypeKey, j.Revision)
+		if e != nil {
+			return e
+		}
+		j.Selection, e = AgentSelectionInTx(ctx, tx, j.RunID)
+		if e != nil {
+			return e
+		}
+		return j.readArgs(ctx, tx)
+	})
+	if err != nil || prior != nil {
+		return nil, prior, err
+	}
+	if j.Kind == "edit_image_doc" && c.Error == nil {
+		a.verification = u.VerifyPageEdit(ctx, scope, j.PageRequest, j.PagePlan, c.Result)
+	}
+	return a, nil, nil
+}
+
+func (j *pageJob) readArgs(ctx context.Context, tx store.TxAccountScope) error {
+	var input []byte
+	if err := tx.QueryRow(ctx, "creative_agent_steps", "input", "id=$2 AND run_id=$3 AND tool_key=$4 AND state='prepared'", j.StepID, j.RunID, j.Kind).Scan(&input); err != nil {
+		return err
+	}
+	var call struct{ Arguments json.RawMessage }
+	if err := json.Unmarshal(input, &call); err != nil {
+		return err
+	}
+	d, err := argumentsDigest(call.Arguments)
+	if err != nil || d != j.Arguments {
+		return ErrResolutionStale
+	}
+	j.Raw = call.Arguments
+	return nil
+}
+
+// Recheck after waiting on the account barrier, including the case where
+// another response already resumed (or finished) this run.
+func (a *PageAttempt) ReplayedInTx(ctx context.Context, tx store.TxAccountScope) (*PageReceipt, error) {
+	var j pageJob
+	if err := j.read(tx.QueryRow(ctx, imageJobs, pageColumns, "id=$2", a.job.ID)); err != nil {
+		return nil, err
+	}
+	a.job = j
+	if r, err := a.replay(); r != nil || err != nil {
+		return r, err
+	}
+	return nil, a.check(ctx, tx)
+}
+
+func (a *PageAttempt) CompleteInTx(ctx context.Context, tx store.TxAccountScope) (PageReceipt, error) {
+	j := &a.job
+	if err := j.read(tx.QueryRowForUpdate(ctx, imageJobs, pageColumns, "id=$2", j.ID)); err != nil {
+		return PageReceipt{}, err
+	}
+	if err := a.check(ctx, tx); err != nil {
+		return PageReceipt{}, err
+	}
+	var result any
+	var units []string
+	err := tx.Savepoint(ctx, "image_candidate", func() error {
+		if a.input.Error != nil {
+			return errPageRender
+		}
+		if a.verification != nil {
+			return a.verification
+		}
+		var err error
+		result, units, err = j.adopt(ctx, tx, a.input.Result)
+		return err
+	})
+	state := "succeeded"
+	if err != nil {
+		message := pageFailure(err)
+		if message == "" {
+			return PageReceipt{}, err
+		}
+		state = "failed"
+		result = map[string]any{"message": message}
+		if len(units) > 0 {
+			result = map[string]any{"status": "conflict", "units": units, "message": message}
+		}
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return PageReceipt{}, err
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(data, &obj) != nil || obj == nil {
+		return PageReceipt{}, creativeops.ErrValidation
+	}
+	obj["state"], err = json.Marshal(state)
+	if err != nil {
+		return PageReceipt{}, err
+	}
+	data, err = json.Marshal(obj)
+	if err != nil {
+		return PageReceipt{}, err
+	}
+	return j.finish(ctx, tx, state, data, a.hash, a.input.PageLease)
+}
+
+var errPageRender = errors.New("page failed to render")
+
+func pageFailure(err error) string {
+	var public creativeops.Public
+	var conflict *creativedocument.ConflictError
+	switch {
+	case errors.As(err, &public):
+		return public.PublicMessage()
+	case errors.Is(err, errPageRender):
+		return "页面未完成渲染，请保持图像编辑器打开后重试"
+	case errors.Is(err, creativeops.ErrValidation):
+		return "候选与请求不符，未写入"
+	case errors.Is(err, store.ErrCreativeAccessDenied):
+		return "操作超出授权范围，未写入"
+	case errors.Is(err, ErrResolutionStale), errors.Is(err, creativeops.ErrConflict), errors.As(err, &conflict),
+		errors.Is(err, creativedocument.ErrNotFound), errors.Is(err, creativedocument.ErrTrashed), errors.Is(err, creativecanvas.ErrTargetChanged):
+		return "图像、来源或授权已变更，请重新读取"
+	}
+	return ""
+}
+
+func (j *pageJob) adopt(ctx context.Context, tx store.TxAccountScope, result json.RawMessage) (any, []string, error) {
+	if err := j.readArgs(ctx, tx); err != nil {
+		return nil, nil, err
+	}
+	if _, err := creativecanvas.LockImageDocumentNodeInTx(ctx, tx, j.CanvasID, j.NodeID, j.DocumentID, j.Revision); err != nil {
+		return nil, nil, err
+	}
+	cur, err := j.load(ctx, tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if j.Kind != "inspect_image" {
+		units, err := j.conflicts(ctx, tx, cur)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(units) > 0 {
+			return nil, units, ErrResolutionStale
+		}
+		if err = j.consume(ctx, tx); err != nil {
+			return nil, nil, err
+		}
+		if _, err = FinishRunStepInTx(ctx, tx, j.RunStep, nil); err != nil {
+			return nil, nil, err
+		}
+	}
+	var out any
+	switch j.Kind {
+	case "edit_image_doc", "transform_image_layer":
+		out, err = adoptPageEdit(ctx, tx, j.PageRequest, j.PagePlan, result)
+	case "inspect_image", "export_image":
+		out, err = adoptPageDelivery(ctx, tx, j.PageRequest, j.PagePlan, result)
+	default:
+		err = creativeops.ErrValidation
+	}
+	if err == nil && j.Kind == "inspect_image" {
+		// Record display rights on this run, with zero editing grants.
+		// A crop must not advance the baseline maintained by read_image_doc.
+		result, ok := out.(map[string]any)
+		if !ok || result["content_revision_id"] == nil {
+			return nil, nil, creativeops.ErrValidation
+		}
+		err = tx.Insert(ctx, "creative_image_agent_reads", []string{"run_id", "step_id", "document_id", "revision", "event_seq", "layer_ids", "preview_content_revision_id"}, j.RunID, j.StepID, j.DocumentID, j.Revision, j.Sequence, []string{}, result["content_revision_id"])
+	}
+	return out, nil, err
+}
+
+func (j *pageJob) finish(ctx context.Context, tx store.TxAccountScope, state string, result, hash []byte, l PageLease) (PageReceipt, error) {
+	if state != "succeeded" {
+		if err := DiscardEditPlanInTx(ctx, tx, j.RunStep, j.ApprovalID); err != nil {
+			return PageReceipt{}, err
+		}
+	}
+	cond := "id=$2 AND state IN ('queued','running')"
+	args := []any{j.ID, state, result, hash}
+	if hash != nil {
+		cond = ownsLease
+		args = append(l.args(j.ID), state, result, hash)
+	}
+	set := "state=$3,result=$4,completion_hash=$5"
+	if hash != nil {
+		set = "state=$6,result=$7,completion_hash=$8"
+	}
+	n, err := tx.Update(ctx, imageJobs, set+",lease_hash=NULL,session_id=NULL,lease_until=NULL,updated_at=clock_timestamp(),finished_at=clock_timestamp()", cond, args...)
+	if err != nil {
+		return PageReceipt{}, err
+	}
+	if n != 1 {
+		return PageReceipt{}, ErrPageLease
+	}
+	return PageReceipt{ID: j.ID, State: state, Result: result}, tx.NotifyImageChange(ctx, j.DocumentID)
+}

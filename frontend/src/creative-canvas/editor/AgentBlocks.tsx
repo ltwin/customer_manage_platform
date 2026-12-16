@@ -1,4 +1,4 @@
-import { ImageRunLink, type ImageRunControl } from './AgentImage.tsx'
+import { ImagePlanCard, ImageRunLink, type ImageRunControl } from './AgentImage.tsx'
 import { memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -14,6 +14,7 @@ import type { components } from '../../api/schema'
 import * as api from './api.ts'
 import {
   blockTask,
+  imageDecisionPlan,
   imageWriteBlock,
   layout,
   newerTask,
@@ -219,9 +220,10 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
     (control.action !== 'detach' || !background)
   const detaching = (sending || unknown) && control?.action === 'detach'
   const scene = settled.tool_key === 'write_model' || settled.tool_key === 'export_shots'
+  const image = ['edit_image_doc', 'paint_image', 'transform_image_layer', 'inspect_image', 'export_image'].includes(settled.tool_key)
   const action = unknown ? control?.action : background ? 'cancel' : 'detach'
   const showAction = !ended && !taskReadOnly && !!account &&
-    (background || (!stopped && settled.tool_key !== 'render_view'))
+    (background || (!stopped && !image && settled.tool_key !== 'render_view'))
   const status = ended ? taskLabels[settled.state]
     : unknown ? '等待确认'
     : sending ? (detaching ? '正在转到后台' : '正在取消')
@@ -241,6 +243,9 @@ function ToolTaskStatus({ task, stopped }: { task: ToolTask; stopped: boolean })
           </button>
         )}
       </div>
+      {!ended && image && <p>请保持图像编辑器打开，您可以继续编辑。</p>}
+      {ended && image && settled.state !== 'succeeded' && text(settled.result?.message) &&
+        <p role="status" className="cc-agent-task-error">{text(settled.result?.message)}</p>}
       {!ended && (background || detaching) && scene &&
         <p>请保持创意空间页面打开。</p>}
       {!ended && background && settled.tool_key === 'generate_node' && showAction &&
@@ -528,6 +533,7 @@ function Segment({
 
 // The blocks of one run, in the order they happened.
 export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunControl?: ImageRunControl }) {
+  const { account, taskReadOnly, canvas } = useContext(AgentTurnContext)
   const view = useAgentRuns((state) => shownRun(state, runID))
   if (!view) return <TurnLoading />
   const items = layout(view.blocks)
@@ -553,6 +559,12 @@ export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunCon
       {view.outdated && (
         <p className="cc-agent-note">助手有新的内容形式，刷新页面后查看。</p>
       )}
+      {!finished && !view.outdated && account && !taskReadOnly && view.blocks.map(block => {
+        const target = imageDecisionPlan(block, runID)
+        if (!target) return null
+        const title = canvas?.nodes.find(node => node.data.document_id === target.documentID)?.metadata.title
+        return <ImagePlanCard key={target.plan.resolution_id} account={account} title={title} {...target} />
+      })}
       {imageRunControl && imageWrites.length > 0 &&
         <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}
           onRun={imageRunControl.onRun} />}

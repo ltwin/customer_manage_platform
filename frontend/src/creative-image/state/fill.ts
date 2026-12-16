@@ -184,6 +184,10 @@ export async function paintFace(args: {
   selection: Selection | null
   settings: FillSettings
   request: PaintRequest
+  // Online strokes supply the same per-tile brush shader and a conservative
+  // work rectangle. The selection is still applied once inside the shader.
+  footprint?: IntRect
+  yieldForDrawing?: () => Promise<void>
   signal: AbortSignal
 }): Promise<ImageOperation | null> {
   const { session, gpu, pool, layer, mask, canvas, selection, settings, request, signal } = args
@@ -314,7 +318,7 @@ export async function paintFace(args: {
       extendsGrid && !copy && !lockAlpha && typeof tile !== 'number'
         ? coverageRect(block, tile, bucket ? block.width : EDGE)
         : { x: block.x, y: block.y, width: block.width, height: block.height }
-    paintBounds = unionRect(paintBounds, region)
+    paintBounds = unionRect(paintBounds, args.footprint && region ? intersectRect(region, args.footprint) : region)
   }
   if (!paintBounds || (!src && lockAlpha)) return null
   const bounds = copy
@@ -343,8 +347,10 @@ export async function paintFace(args: {
   for (const block of blocks(bounds)) {
     signal.throwIfAborted()
     const { tx, ty, width, height, x, y } = block
-    const coverage = visibleCoverage(selection, block, canvas, bucket)
+    const coverage = args.footprint && !intersectRect(args.footprint, block)
+      ? undefined : visibleCoverage(selection, block, canvas, bucket)
     if (!coverage && (patch || copy)) continue
+    if (args.yieldForDrawing) await args.yieldForDrawing()
     const before = await read(block)
     signal.throwIfAborted()
     let pixels: Uint8Array = before

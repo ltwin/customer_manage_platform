@@ -1,0 +1,173 @@
+package creativeimagedoc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativecanvas"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+// AgentContext is a hint from a synchronized editor, never proof of a tool read.
+type AgentContext struct {
+	DocumentID       string               `json:"document_id"`
+	Revision         creativeops.Revision `json:"revision"`
+	LayerIDs         []string             `json:"layer_ids"`
+	Target           string               `json:"target"`
+	SelectionInputID string               `json:"selection_input_id,omitempty"`
+}
+
+func (in *AgentContext) UnmarshalJSON(raw []byte) error {
+	type fields AgentContext
+	if err := decodeFields(raw, (*fields)(in)); err != nil {
+		return err
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return err
+	}
+	for key := range members {
+		switch key {
+		case "document_id", "revision", "layer_ids", "target":
+		case "selection_input_id":
+			if in.SelectionInputID == "" {
+				return creativeops.ErrValidation
+			}
+		default:
+			return creativeops.ErrValidation
+		}
+	}
+	if in.DocumentID == "" || in.Revision < 1 || in.LayerIDs == nil || len(in.LayerIDs) > 512 ||
+		(in.Target != "image" && in.Target != "mask") || ((in.Target == "mask" || in.SelectionInputID != "") && len(in.LayerIDs) != 1) {
+		return creativeops.ErrValidation
+	}
+	seen := map[string]bool{}
+	for _, id := range in.LayerIDs {
+		if !layerID.MatchString(id) || seen[id] {
+			return creativeops.ErrValidation
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+// AgentSelection is server-only. In particular, never serialize the manifest into a model message.
+type AgentSelection struct {
+	DocumentID, Usage, LayerID, Face, ID, ManifestID string
+	Revision                                         int64
+}
+
+// PrepareAgentContextInTx checks the document in the conversation's canvas and
+// locks any draft until the run exists. Failure to bind rolls the run back.
+func PrepareAgentContextInTx(ctx context.Context, tx store.TxAccountScope, canvas string, in AgentContext) (*AgentSelection, error) {
+	present, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND document_id=$3 AND type_key=$4", canvas, in.DocumentID, NodeTypeKey)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
+		return nil, creativedocument.ErrNotFound
+	}
+	cur, err := creativedocument.ReadCurrentInTx(ctx, tx, in.DocumentID, TypeKey)
+	if err != nil {
+		return nil, err
+	}
+	if cur.Document.TrashedAt != nil {
+		return nil, creativedocument.ErrNotFound
+	}
+	if cur.Revision != int64(in.Revision) {
+		return nil, creativecanvas.ErrVersionConflict
+	}
+	state, err := decodeState(cur.Content.Payload)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range in.LayerIDs {
+		layer, err := state.find(id)
+		if err != nil || (in.Target == "mask" && layer.Mask == nil) {
+			return nil, creativeops.ErrValidation
+		}
+	}
+	if in.SelectionInputID == "" {
+		return nil, nil
+	}
+	if len(in.LayerIDs) != 1 {
+		return nil, creativeops.ErrValidation
+	}
+	sel := AgentSelection{DocumentID: in.DocumentID, LayerID: in.LayerIDs[0], Face: in.Target, ID: in.SelectionInputID, Revision: cur.Revision}
+	err = tx.QueryRowForUpdate(ctx, "creative_image_edit_inputs", "manifest_id,usage", `
+ id=$2 AND document_id=$3 AND canvas_id=$4 AND revision=$5 AND layer_id=$6 AND face=$7
+ AND width=$8 AND height=$9 AND run_id IS NULL AND expires_at>clock_timestamp() AND kind='selection'
+ AND EXISTS (SELECT 1 FROM creative_nodes n JOIN creative_canvases v ON (v.account_id,v.id)=(n.account_id,n.canvas_id)
+ WHERE n.account_id=$1 AND n.id=creative_image_edit_inputs.node_id AND n.document_id=$3 AND n.type_key='core.layered_image'
+ AND n.canvas_id=$4 AND v.project_id=creative_image_edit_inputs.project_id)`,
+		sel.ID, sel.DocumentID, canvas, sel.Revision, sel.LayerID, sel.Face, state.Canvas.Width, state.Canvas.Height).Scan(&sel.ManifestID, &sel.Usage)
+	if errors.Is(err, store.ErrNoRows) {
+		return nil, creativedocument.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sel, nil
+}
+
+// BindAgentSelectionInTx consumes a single-use draft after the run row exists.
+// Tile GC observes the same deadline as the input, including any final job lease.
+func BindAgentSelectionInTx(ctx context.Context, tx store.TxAccountScope, runID string, deadline time.Time, s *AgentSelection) error {
+	until := deadline.Add(15 * time.Minute)
+	n, err := tx.Update(ctx, "creative_image_edit_inputs", "run_id=$3,expires_at=GREATEST(expires_at,$4)", "id=$2 AND run_id IS NULL AND expires_at>clock_timestamp() AND manifest_id=$5", s.ID, runID, until, s.ManifestID)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return creativedocument.ErrNotFound
+	}
+	_, err = tx.Update(ctx, "creative_image_tiles", "staged_expires_at=$3", `staged_expires_at<$3 AND id IN
+ (SELECT tile_id FROM creative_image_manifest_tiles WHERE account_id=$1 AND manifest_id=$2)`, s.ManifestID, until)
+	return err
+}
+
+// AgentSelectionInTx consults the immutable submission first. A missing,
+// expired or detached draft cannot turn a limited request into a full edit.
+func AgentSelectionInTx(ctx context.Context, tx store.TxAccountScope, runID string) (*AgentSelection, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, "creative_run_inputs", "source_revision_snapshot",
+		`run_id=$2 AND input_role='selection' AND batch_ordinal=0 AND source_revision_snapshot->>'kind'='image_context'`, runID).Scan(&raw)
+	if errors.Is(err, store.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var snapshot struct {
+		DocumentID string               `json:"document_id"`
+		Usage      string               `json:"selection_usage"`
+		ID         string               `json:"selection_input_id"`
+		Revision   creativeops.Revision `json:"revision"`
+		Target     string               `json:"target"`
+		Layers     []string             `json:"layer_ids"`
+	}
+	if err = json.Unmarshal(raw, &snapshot); err != nil {
+		return nil, err
+	}
+	if snapshot.ID == "" && snapshot.Usage == "" {
+		return nil, nil
+	}
+	if len(snapshot.Layers) != 1 {
+		return nil, store.ErrCreativeAccessDenied
+	}
+	s := AgentSelection{DocumentID: snapshot.DocumentID, Usage: snapshot.Usage, ID: snapshot.ID, Face: snapshot.Target, LayerID: snapshot.Layers[0], Revision: int64(snapshot.Revision)}
+	err = tx.QueryRow(ctx, "creative_image_edit_inputs", "manifest_id", `
+ id=$2 AND run_id=$3 AND document_id=$4 AND revision=$5 AND layer_id=$6 AND face=$7 AND usage=$8
+ AND expires_at>clock_timestamp() AND kind='selection'`, s.ID, runID, s.DocumentID, s.Revision, s.LayerID, s.Face, s.Usage).Scan(&s.ManifestID)
+	if errors.Is(err, store.ErrNoRows) {
+		return nil, store.ErrCreativeAccessDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}

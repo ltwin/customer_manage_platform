@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ApiError } from '../../api/transport.ts'
 import type { ImageRunTarget } from './agentBlocks.ts'
 import type { RegionPreview, SharedSelection } from '../../creative-image/state/editRegion.ts'
 
@@ -38,7 +39,7 @@ export function ImageSelectionAttachment({ draft, thumbnail, disabled, onRemove,
   }, () => draft.usage) === 'limited'
   return (
     <fieldset style={{ margin: 0, minWidth: 0, padding: 8, border: 0 }}>
-      <legend>共享选区</legend>
+      <legend>共享选区{draft.binding.layerName && ' · ' + draft.binding.layerName}{draft.binding.face === 'mask' && ' · 蒙版'}</legend>
       <canvas ref={canvas} aria-label={mode === 'red' ? '红色表示选区外' : '白色表示选区内'}
         style={{ display: 'block', width: '100%', maxHeight: 136, objectFit: 'contain' }} />
       <div role="group" aria-label="选区预览" style={{ display: 'flex', gap: 4, marginBlock: 6 }}>
@@ -65,7 +66,7 @@ export function ImageSelectionAttachment({ draft, thumbnail, disabled, onRemove,
 }
 
 export type ImageRunNotice = { documentID: string; runID: string; open: boolean }
-export type ImageRunControl = ImageRunTarget & { onRun: (runID: string, open: boolean) => void }
+export type ImageRunControl = ImageRunTarget & { composer?: import('./imageComposer.ts').ImageComposer; onRun: (runID: string, open: boolean) => void }
 
 // An activity notification may decorate a layer but never opens a panel.
 // Read the real document projection only for an active or explicitly opened run.
@@ -75,4 +76,71 @@ export function ImageRunLink({ runID, active, onRun }: {
   return <button type="button" className="btn is-compact" onClick={() => onRun(runID, true)}>
     {active ? '查看图像处理进度' : '查看本轮图像改动'}
   </button>
+}
+
+type Plan = NonNullable<import('../../api/schema').components['schemas']['CreativeAgentToolPayload']['image_plan']>
+type Request = import('../../creative-image/api.ts').ImageResolutionRequest
+
+export function ImagePlanCard({ account, documentID, title, plan }: {
+  account: string; documentID: string; title?: string; plan: Plan
+}) {
+  const [response, setResponse] = useState<'delegated' | 'revoked' | 'stale'>()
+  const [busy, setBusy] = useState(false)
+  const [retry, setRetry] = useState<Request>()
+  const [error, setError] = useState('')
+  const state = plan.state === 'revoked' ? 'revoked' : response ?? plan.state ?? 'open'
+  function decision(action: 'delegate' | 'revoke'): Request {
+    return {
+      operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString(),
+      payload: {
+        action, at_revision: plan.at_revision,
+        ...(action === 'delegate' ? { run_id: plan.run_id, strategy: 'apply_destructive' as const } : {}),
+      },
+    }
+  }
+  async function decide(request: Request) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const { decideResolution } = await import('../../creative-image/api.ts')
+      const receipt = await decideResolution(account, documentID, plan.resolution_id, request)
+      setResponse(receipt.state === 'delegated' ? 'delegated' : 'revoked')
+      setRetry(undefined)
+    } catch (error) {
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+        setRetry(undefined)
+        if (error.status === 409 || error.status === 404) setResponse('stale')
+        else setError(error.message)
+      } else {
+        setRetry(request)
+        setError('未收到回执，请重试确认')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="cc-agent-task cc-agent-image-plan" aria-label="确认图像操作">
+      <strong>{title || '图像文档'} · v{plan.at_revision}</strong>
+      <p>{plan.operations.join('、')}</p>
+      <div className="cc-agent-image-targets" aria-label="影响范围">
+        {plan.targets.map((target, index) => <p key={index}>{target}</p>)}
+      </div>
+      <p>确认仅对这次操作有效。请保持编辑器打开，完成前可撤销授权。</p>
+      <div className="cc-agent-task-line" role="status">
+        {state === 'stale' ? '计划已失效，请让助手重新读取图像' :
+          state === 'revoked' ? '已拒绝本次操作' :
+          retry ? <button type="button" disabled={busy} className="cc-agent-link" onClick={() => void decide(retry)}>重试确认</button> : (
+            <>
+              {state === 'open' && <button type="button" disabled={busy} className="btn is-compact"
+                onClick={() => void decide(decision('delegate'))}>允许本次操作</button>}
+              <button type="button" disabled={busy} className="cc-agent-link"
+                onClick={() => void decide(decision('revoke'))}>{state === 'delegated' ? '撤销授权' : '拒绝'}</button>
+            </>
+          )}
+      </div>
+      {error && <p className="cc-agent-task-error" role="alert">{error}</p>}
+    </section>
+  )
 }

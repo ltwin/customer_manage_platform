@@ -50,6 +50,24 @@ func (e AccessTokenResponseTokenType) Valid() bool {
 	}
 }
 
+// Defines values for ActiveImageJobsJobsState.
+const (
+	ActiveImageJobsJobsStateQueued  ActiveImageJobsJobsState = "queued"
+	ActiveImageJobsJobsStateRunning ActiveImageJobsJobsState = "running"
+)
+
+// Valid indicates whether the value is a known member of the ActiveImageJobsJobsState enum.
+func (e ActiveImageJobsJobsState) Valid() bool {
+	switch e {
+	case ActiveImageJobsJobsStateQueued:
+		return true
+	case ActiveImageJobsJobsStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AssetBindingHolderKind.
 const (
 	AssetBindingHolderKindPlan AssetBindingHolderKind = "plan"
@@ -1013,6 +1031,24 @@ func (e CreativeAgentRunTriggerKind) Valid() bool {
 	}
 }
 
+// Defines values for CreativeAgentRunPayloadImageContextTarget.
+const (
+	CreativeAgentRunPayloadImageContextTargetImage CreativeAgentRunPayloadImageContextTarget = "image"
+	CreativeAgentRunPayloadImageContextTargetMask  CreativeAgentRunPayloadImageContextTarget = "mask"
+)
+
+// Valid indicates whether the value is a known member of the CreativeAgentRunPayloadImageContextTarget enum.
+func (e CreativeAgentRunPayloadImageContextTarget) Valid() bool {
+	switch e {
+	case CreativeAgentRunPayloadImageContextTargetImage:
+		return true
+	case CreativeAgentRunPayloadImageContextTargetMask:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeAgentSkillOrigin.
 const (
 	CreativeAgentSkillOriginAccount  CreativeAgentSkillOrigin = "account"
@@ -1216,12 +1252,17 @@ func (e CreativeAgentToolTaskState) Valid() bool {
 
 // Defines values for CreativeAgentToolTaskToolKey.
 const (
-	CreativeAgentToolTaskToolKeyCompressImage CreativeAgentToolTaskToolKey = "compress_image"
-	CreativeAgentToolTaskToolKeyExportShots   CreativeAgentToolTaskToolKey = "export_shots"
-	CreativeAgentToolTaskToolKeyGenerateNode  CreativeAgentToolTaskToolKey = "generate_node"
-	CreativeAgentToolTaskToolKeyPoseCharacter CreativeAgentToolTaskToolKey = "pose_character"
-	CreativeAgentToolTaskToolKeyRenderView    CreativeAgentToolTaskToolKey = "render_view"
-	CreativeAgentToolTaskToolKeyWriteModel    CreativeAgentToolTaskToolKey = "write_model"
+	CreativeAgentToolTaskToolKeyCompressImage       CreativeAgentToolTaskToolKey = "compress_image"
+	CreativeAgentToolTaskToolKeyEditImageDoc        CreativeAgentToolTaskToolKey = "edit_image_doc"
+	CreativeAgentToolTaskToolKeyExportImage         CreativeAgentToolTaskToolKey = "export_image"
+	CreativeAgentToolTaskToolKeyExportShots         CreativeAgentToolTaskToolKey = "export_shots"
+	CreativeAgentToolTaskToolKeyGenerateNode        CreativeAgentToolTaskToolKey = "generate_node"
+	CreativeAgentToolTaskToolKeyInspectImage        CreativeAgentToolTaskToolKey = "inspect_image"
+	CreativeAgentToolTaskToolKeyPaintImage          CreativeAgentToolTaskToolKey = "paint_image"
+	CreativeAgentToolTaskToolKeyPoseCharacter       CreativeAgentToolTaskToolKey = "pose_character"
+	CreativeAgentToolTaskToolKeyRenderView          CreativeAgentToolTaskToolKey = "render_view"
+	CreativeAgentToolTaskToolKeyTransformImageLayer CreativeAgentToolTaskToolKey = "transform_image_layer"
+	CreativeAgentToolTaskToolKeyWriteModel          CreativeAgentToolTaskToolKey = "write_model"
 )
 
 // Valid indicates whether the value is a known member of the CreativeAgentToolTaskToolKey enum.
@@ -1229,13 +1270,23 @@ func (e CreativeAgentToolTaskToolKey) Valid() bool {
 	switch e {
 	case CreativeAgentToolTaskToolKeyCompressImage:
 		return true
+	case CreativeAgentToolTaskToolKeyEditImageDoc:
+		return true
+	case CreativeAgentToolTaskToolKeyExportImage:
+		return true
 	case CreativeAgentToolTaskToolKeyExportShots:
 		return true
 	case CreativeAgentToolTaskToolKeyGenerateNode:
 		return true
+	case CreativeAgentToolTaskToolKeyInspectImage:
+		return true
+	case CreativeAgentToolTaskToolKeyPaintImage:
+		return true
 	case CreativeAgentToolTaskToolKeyPoseCharacter:
 		return true
 	case CreativeAgentToolTaskToolKeyRenderView:
+		return true
+	case CreativeAgentToolTaskToolKeyTransformImageLayer:
 		return true
 	case CreativeAgentToolTaskToolKeyWriteModel:
 		return true
@@ -2144,6 +2195,24 @@ func (e CreativeImageExportTargetExpectedMime) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImageExportTargetJobKind.
+const (
+	CreativeImageExportTargetJobKindExportImage  CreativeImageExportTargetJobKind = "export_image"
+	CreativeImageExportTargetJobKindInspectImage CreativeImageExportTargetJobKind = "inspect_image"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageExportTargetJobKind enum.
+func (e CreativeImageExportTargetJobKind) Valid() bool {
+	switch e {
+	case CreativeImageExportTargetJobKindExportImage:
+		return true
+	case CreativeImageExportTargetJobKindInspectImage:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageImportResultStatus.
 const (
 	CreativeImageImportResultStatusFallback CreativeImageImportResultStatus = "fallback"
@@ -2416,13 +2485,16 @@ func (e CreativeImageResolutionDecisionPayloadAction) Valid() bool {
 
 // Defines values for CreativeImageResolutionDecisionPayloadStrategy.
 const (
-	ApplyProposal CreativeImageResolutionDecisionPayloadStrategy = "apply_proposal"
-	KeepCurrent   CreativeImageResolutionDecisionPayloadStrategy = "keep_current"
+	ApplyDestructive CreativeImageResolutionDecisionPayloadStrategy = "apply_destructive"
+	ApplyProposal    CreativeImageResolutionDecisionPayloadStrategy = "apply_proposal"
+	KeepCurrent      CreativeImageResolutionDecisionPayloadStrategy = "keep_current"
 )
 
 // Valid indicates whether the value is a known member of the CreativeImageResolutionDecisionPayloadStrategy enum.
 func (e CreativeImageResolutionDecisionPayloadStrategy) Valid() bool {
 	switch e {
+	case ApplyDestructive:
+		return true
 	case ApplyProposal:
 		return true
 	case KeepCurrent:
@@ -3853,22 +3925,22 @@ func (e CreativeSceneJobCompletionState) Valid() bool {
 
 // Defines values for CreativeSceneJobKind.
 const (
-	CreativeSceneJobKindBakeModel   CreativeSceneJobKind = "bake_model"
-	CreativeSceneJobKindExportShots CreativeSceneJobKind = "export_shots"
-	CreativeSceneJobKindRenderView  CreativeSceneJobKind = "render_view"
-	CreativeSceneJobKindSolvePose   CreativeSceneJobKind = "solve_pose"
+	BakeModel   CreativeSceneJobKind = "bake_model"
+	ExportShots CreativeSceneJobKind = "export_shots"
+	RenderView  CreativeSceneJobKind = "render_view"
+	SolvePose   CreativeSceneJobKind = "solve_pose"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneJobKind enum.
 func (e CreativeSceneJobKind) Valid() bool {
 	switch e {
-	case CreativeSceneJobKindBakeModel:
+	case BakeModel:
 		return true
-	case CreativeSceneJobKindExportShots:
+	case ExportShots:
 		return true
-	case CreativeSceneJobKindRenderView:
+	case RenderView:
 		return true
-	case CreativeSceneJobKindSolvePose:
+	case SolvePose:
 		return true
 	default:
 		return false
@@ -4156,34 +4228,34 @@ func (e CreativeSceneRenderCapabilityBackend) Valid() bool {
 
 // Defines values for CreativeSceneRenderCapabilityWorldTraceState.
 const (
-	Failed           CreativeSceneRenderCapabilityWorldTraceState = "failed"
-	OffCompatibility CreativeSceneRenderCapabilityWorldTraceState = "off_compatibility"
-	OffDevice        CreativeSceneRenderCapabilityWorldTraceState = "off_device"
-	OffDisabled      CreativeSceneRenderCapabilityWorldTraceState = "off_disabled"
-	Preparing        CreativeSceneRenderCapabilityWorldTraceState = "preparing"
-	ReadyFull        CreativeSceneRenderCapabilityWorldTraceState = "ready_full"
-	ReadyProxy       CreativeSceneRenderCapabilityWorldTraceState = "ready_proxy"
-	TooLarge         CreativeSceneRenderCapabilityWorldTraceState = "too_large"
+	CreativeSceneRenderCapabilityWorldTraceStateFailed           CreativeSceneRenderCapabilityWorldTraceState = "failed"
+	CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility CreativeSceneRenderCapabilityWorldTraceState = "off_compatibility"
+	CreativeSceneRenderCapabilityWorldTraceStateOffDevice        CreativeSceneRenderCapabilityWorldTraceState = "off_device"
+	CreativeSceneRenderCapabilityWorldTraceStateOffDisabled      CreativeSceneRenderCapabilityWorldTraceState = "off_disabled"
+	CreativeSceneRenderCapabilityWorldTraceStatePreparing        CreativeSceneRenderCapabilityWorldTraceState = "preparing"
+	CreativeSceneRenderCapabilityWorldTraceStateReadyFull        CreativeSceneRenderCapabilityWorldTraceState = "ready_full"
+	CreativeSceneRenderCapabilityWorldTraceStateReadyProxy       CreativeSceneRenderCapabilityWorldTraceState = "ready_proxy"
+	CreativeSceneRenderCapabilityWorldTraceStateTooLarge         CreativeSceneRenderCapabilityWorldTraceState = "too_large"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneRenderCapabilityWorldTraceState enum.
 func (e CreativeSceneRenderCapabilityWorldTraceState) Valid() bool {
 	switch e {
-	case Failed:
+	case CreativeSceneRenderCapabilityWorldTraceStateFailed:
 		return true
-	case OffCompatibility:
+	case CreativeSceneRenderCapabilityWorldTraceStateOffCompatibility:
 		return true
-	case OffDevice:
+	case CreativeSceneRenderCapabilityWorldTraceStateOffDevice:
 		return true
-	case OffDisabled:
+	case CreativeSceneRenderCapabilityWorldTraceStateOffDisabled:
 		return true
-	case Preparing:
+	case CreativeSceneRenderCapabilityWorldTraceStatePreparing:
 		return true
-	case ReadyFull:
+	case CreativeSceneRenderCapabilityWorldTraceStateReadyFull:
 		return true
-	case ReadyProxy:
+	case CreativeSceneRenderCapabilityWorldTraceStateReadyProxy:
 		return true
-	case TooLarge:
+	case CreativeSceneRenderCapabilityWorldTraceStateTooLarge:
 		return true
 	default:
 		return false
@@ -4706,6 +4778,72 @@ func (e FeedbackCreateResultV1TargetKind) Valid() bool {
 	case FeedbackCreateResultV1TargetKindPlan:
 		return true
 	case FeedbackCreateResultV1TargetKindShot:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageJobClaimImageRender.
+const (
+	PaintV1 ImageJobClaimImageRender = "paint-v1"
+)
+
+// Valid indicates whether the value is a known member of the ImageJobClaimImageRender enum.
+func (e ImageJobClaimImageRender) Valid() bool {
+	switch e {
+	case PaintV1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageJobKind.
+const (
+	EditImageDoc        ImageJobKind = "edit_image_doc"
+	ExportImage         ImageJobKind = "export_image"
+	InspectImage        ImageJobKind = "inspect_image"
+	PaintImage          ImageJobKind = "paint_image"
+	TransformImageLayer ImageJobKind = "transform_image_layer"
+)
+
+// Valid indicates whether the value is a known member of the ImageJobKind enum.
+func (e ImageJobKind) Valid() bool {
+	switch e {
+	case EditImageDoc:
+		return true
+	case ExportImage:
+		return true
+	case InspectImage:
+		return true
+	case PaintImage:
+		return true
+	case TransformImageLayer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ImageJobResultState.
+const (
+	ImageJobResultStateCancelled ImageJobResultState = "cancelled"
+	ImageJobResultStateExpired   ImageJobResultState = "expired"
+	ImageJobResultStateFailed    ImageJobResultState = "failed"
+	ImageJobResultStateSucceeded ImageJobResultState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the ImageJobResultState enum.
+func (e ImageJobResultState) Valid() bool {
+	switch e {
+	case ImageJobResultStateCancelled:
+		return true
+	case ImageJobResultStateExpired:
+		return true
+	case ImageJobResultStateFailed:
+		return true
+	case ImageJobResultStateSucceeded:
 		return true
 	default:
 		return false
@@ -5245,28 +5383,28 @@ func (e ReminderType) Valid() bool {
 
 // Defines values for ScheduleBusinessDraftUnavailableReason.
 const (
-	ScheduleBusinessDraftUnavailableReasonDurationNotPositive     ScheduleBusinessDraftUnavailableReason = "duration_not_positive"
-	ScheduleBusinessDraftUnavailableReasonDurationOutOfRange      ScheduleBusinessDraftUnavailableReason = "duration_out_of_range"
-	ScheduleBusinessDraftUnavailableReasonDurationUnknown         ScheduleBusinessDraftUnavailableReason = "duration_unknown"
-	ScheduleBusinessDraftUnavailableReasonOrderRequired           ScheduleBusinessDraftUnavailableReason = "order_required"
-	ScheduleBusinessDraftUnavailableReasonScheduleSlotNotFuture   ScheduleBusinessDraftUnavailableReason = "schedule_slot_not_future"
-	ScheduleBusinessDraftUnavailableReasonScheduleStageIneligible ScheduleBusinessDraftUnavailableReason = "schedule_stage_ineligible"
+	DurationNotPositive     ScheduleBusinessDraftUnavailableReason = "duration_not_positive"
+	DurationOutOfRange      ScheduleBusinessDraftUnavailableReason = "duration_out_of_range"
+	DurationUnknown         ScheduleBusinessDraftUnavailableReason = "duration_unknown"
+	OrderRequired           ScheduleBusinessDraftUnavailableReason = "order_required"
+	ScheduleSlotNotFuture   ScheduleBusinessDraftUnavailableReason = "schedule_slot_not_future"
+	ScheduleStageIneligible ScheduleBusinessDraftUnavailableReason = "schedule_stage_ineligible"
 )
 
 // Valid indicates whether the value is a known member of the ScheduleBusinessDraftUnavailableReason enum.
 func (e ScheduleBusinessDraftUnavailableReason) Valid() bool {
 	switch e {
-	case ScheduleBusinessDraftUnavailableReasonDurationNotPositive:
+	case DurationNotPositive:
 		return true
-	case ScheduleBusinessDraftUnavailableReasonDurationOutOfRange:
+	case DurationOutOfRange:
 		return true
-	case ScheduleBusinessDraftUnavailableReasonDurationUnknown:
+	case DurationUnknown:
 		return true
-	case ScheduleBusinessDraftUnavailableReasonOrderRequired:
+	case OrderRequired:
 		return true
-	case ScheduleBusinessDraftUnavailableReasonScheduleSlotNotFuture:
+	case ScheduleSlotNotFuture:
 		return true
-	case ScheduleBusinessDraftUnavailableReasonScheduleStageIneligible:
+	case ScheduleStageIneligible:
 		return true
 	default:
 		return false
@@ -5689,40 +5827,40 @@ func (e ListCreativeAssetsParamsView) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsKind.
 const (
-	ListCreativeAssetsParamsKindAudio     ListCreativeAssetsParamsKind = "audio"
-	ListCreativeAssetsParamsKindCharacter ListCreativeAssetsParamsKind = "character"
-	ListCreativeAssetsParamsKindHdri      ListCreativeAssetsParamsKind = "hdri"
-	ListCreativeAssetsParamsKindImage     ListCreativeAssetsParamsKind = "image"
-	ListCreativeAssetsParamsKindLink      ListCreativeAssetsParamsKind = "link"
-	ListCreativeAssetsParamsKindMaterial  ListCreativeAssetsParamsKind = "material"
-	ListCreativeAssetsParamsKindModel     ListCreativeAssetsParamsKind = "model"
-	ListCreativeAssetsParamsKindPose      ListCreativeAssetsParamsKind = "pose"
-	ListCreativeAssetsParamsKindText      ListCreativeAssetsParamsKind = "text"
-	ListCreativeAssetsParamsKindVideo     ListCreativeAssetsParamsKind = "video"
+	Audio     ListCreativeAssetsParamsKind = "audio"
+	Character ListCreativeAssetsParamsKind = "character"
+	Hdri      ListCreativeAssetsParamsKind = "hdri"
+	Image     ListCreativeAssetsParamsKind = "image"
+	Link      ListCreativeAssetsParamsKind = "link"
+	Material  ListCreativeAssetsParamsKind = "material"
+	Model     ListCreativeAssetsParamsKind = "model"
+	Pose      ListCreativeAssetsParamsKind = "pose"
+	Text      ListCreativeAssetsParamsKind = "text"
+	Video     ListCreativeAssetsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsKind enum.
 func (e ListCreativeAssetsParamsKind) Valid() bool {
 	switch e {
-	case ListCreativeAssetsParamsKindAudio:
+	case Audio:
 		return true
-	case ListCreativeAssetsParamsKindCharacter:
+	case Character:
 		return true
-	case ListCreativeAssetsParamsKindHdri:
+	case Hdri:
 		return true
-	case ListCreativeAssetsParamsKindImage:
+	case Image:
 		return true
-	case ListCreativeAssetsParamsKindLink:
+	case Link:
 		return true
-	case ListCreativeAssetsParamsKindMaterial:
+	case Material:
 		return true
-	case ListCreativeAssetsParamsKindModel:
+	case Model:
 		return true
-	case ListCreativeAssetsParamsKindPose:
+	case Pose:
 		return true
-	case ListCreativeAssetsParamsKindText:
+	case Text:
 		return true
-	case ListCreativeAssetsParamsKindVideo:
+	case Video:
 		return true
 	default:
 		return false
@@ -5923,6 +6061,23 @@ type AccountProfile struct {
 	ProfileRevision string                    `json:"profile_revision"`
 	UpdatedAt       *time.Time                `json:"updated_at,omitempty"`
 }
+
+// ActiveImageJobs defines model for ActiveImageJobs.
+type ActiveImageJobs struct {
+	Jobs []struct {
+		Id      string       `json:"id"`
+		Kind    ImageJobKind `json:"kind"`
+		LayerId *string      `json:"layer_id,omitempty"`
+
+		// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+		Revision CreativeRevision         `json:"revision"`
+		RunId    string                   `json:"run_id"`
+		State    ActiveImageJobsJobsState `json:"state"`
+	} `json:"jobs"`
+}
+
+// ActiveImageJobsJobsState defines model for ActiveImageJobs.Jobs.State.
+type ActiveImageJobsJobsState string
 
 // ApplyCreativeImageEditRequest defines model for ApplyCreativeImageEditRequest.
 type ApplyCreativeImageEditRequest struct {
@@ -6960,6 +7115,17 @@ type CreativeAgentRunPage struct {
 
 // CreativeAgentRunPayload 一次运行的创建输入。conversation_id 由服务端从路径注入，客户端不传； 指令本身原样引用上面冻结的提交协议，不把它的字段抄第二遍。 外发按账号当前有效的同意核对，客户端不传授权；没有有效同意时返回 403 creative_egress_required 或 409 creative_egress_revoked。
 type CreativeAgentRunPayload struct {
+	// ImageContext 与 scene_context 互斥。仅提示已同步的编辑位置，写入前仍须读取。选区仅由摄影师主动分享。
+	ImageContext *struct {
+		DocumentId string   `json:"document_id"`
+		LayerIds   []string `json:"layer_ids"`
+
+		// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+		Revision         CreativeRevision                          `json:"revision"`
+		SelectionInputId *string                                   `json:"selection_input_id,omitempty"`
+		Target           CreativeAgentRunPayloadImageContextTarget `json:"target"`
+	} `json:"image_context,omitempty"`
+
 	// Instruction 提交协议。它与消息正文的 schema_version 是两份不同文档的版本号。 名称、版本号、digest 与作者都由服务端读出，客户端只给 ID。
 	Instruction CreativeAgentInstruction `json:"instruction"`
 
@@ -6981,6 +7147,9 @@ type CreativeAgentRunPayload struct {
 		SelectedObjectIds []string `json:"selected_object_ids"`
 	} `json:"scene_context,omitempty"`
 }
+
+// CreativeAgentRunPayloadImageContextTarget defines model for CreativeAgentRunPayload.ImageContext.Target.
+type CreativeAgentRunPayloadImageContextTarget string
 
 // CreativeAgentSkill defines model for CreativeAgentSkill.
 type CreativeAgentSkill struct {
@@ -8756,6 +8925,9 @@ type CreativeImageExportTarget struct {
 	DocumentId     string                                `json:"document_id"`
 	DocumentNodeId string                                `json:"document_node_id"`
 	ExpectedMime   CreativeImageExportTargetExpectedMime `json:"expected_mime"`
+	Generation     *int64                                `json:"generation,omitempty"`
+	JobId          *string                               `json:"job_id,omitempty"`
+	JobKind        *CreativeImageExportTargetJobKind     `json:"job_kind,omitempty"`
 	OutputHeight   int                                   `json:"output_height"`
 	OutputWidth    int                                   `json:"output_width"`
 
@@ -8765,6 +8937,9 @@ type CreativeImageExportTarget struct {
 
 // CreativeImageExportTargetExpectedMime defines model for CreativeImageExportTarget.ExpectedMime.
 type CreativeImageExportTargetExpectedMime string
+
+// CreativeImageExportTargetJobKind defines model for CreativeImageExportTarget.JobKind.
+type CreativeImageExportTargetJobKind string
 
 // CreativeImageHueRange 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
 type CreativeImageHueRange = []int
@@ -11934,6 +12109,75 @@ type HealthTiers struct {
 	SleepingRatio float32 `json:"sleeping_ratio"`
 }
 
+// ImageJob defines model for ImageJob.
+type ImageJob struct {
+	DeadlineAt time.Time              `json:"deadline_at"`
+	DocumentId string                 `json:"document_id"`
+	Generation int64                  `json:"generation"`
+	Id         string                 `json:"id"`
+	Input      map[string]interface{} `json:"input"`
+	Kind       ImageJobKind           `json:"kind"`
+	LeaseToken string                 `json:"lease_token"`
+	LeaseUntil time.Time              `json:"lease_until"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision CreativeRevision `json:"revision"`
+}
+
+// ImageJobClaim defines model for ImageJobClaim.
+type ImageJobClaim struct {
+	CanvasId    string                   `json:"canvas_id"`
+	DocumentId  *string                  `json:"document_id,omitempty"`
+	ImageRender ImageJobClaimImageRender `json:"image_render"`
+	Kinds       []ImageJobKind           `json:"kinds"`
+	SessionId   string                   `json:"session_id"`
+}
+
+// ImageJobClaimImageRender defines model for ImageJobClaim.ImageRender.
+type ImageJobClaimImageRender string
+
+// ImageJobClaimResult defines model for ImageJobClaimResult.
+type ImageJobClaimResult struct {
+	Job nullable.Nullable[ImageJob] `json:"job"`
+}
+
+// ImageJobComplete 仅提供 result 或 error 其一，重试须使用同一代次和相同内容
+type ImageJobComplete struct {
+	Error *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error,omitempty"`
+	Generation int64                   `json:"generation"`
+	LeaseToken string                  `json:"lease_token"`
+	Result     *map[string]interface{} `json:"result,omitempty"`
+	SessionId  string                  `json:"session_id"`
+}
+
+// ImageJobKind defines model for ImageJobKind.
+type ImageJobKind string
+
+// ImageJobLease defines model for ImageJobLease.
+type ImageJobLease struct {
+	Generation int64  `json:"generation"`
+	LeaseToken string `json:"lease_token"`
+	SessionId  string `json:"session_id"`
+}
+
+// ImageJobLeaseResult defines model for ImageJobLeaseResult.
+type ImageJobLeaseResult struct {
+	LeaseUntil time.Time `json:"lease_until"`
+}
+
+// ImageJobResult defines model for ImageJobResult.
+type ImageJobResult struct {
+	Id     string                 `json:"id"`
+	Result map[string]interface{} `json:"result"`
+	State  ImageJobResultState    `json:"state"`
+}
+
+// ImageJobResultState defines model for ImageJobResult.State.
+type ImageJobResultState string
+
 // MoveCreativeGroupRequest defines model for MoveCreativeGroupRequest.
 type MoveCreativeGroupRequest struct {
 	ClientCreatedAt time.Time                `json:"client_created_at"`
@@ -14196,6 +14440,15 @@ type RevokeCreativeEgressConsentJSONRequestBody = RevokeCreativeEgressConsentReq
 
 // CreateCreativeImageEditRenderJSONRequestBody defines body for CreateCreativeImageEditRender for application/json ContentType.
 type CreateCreativeImageEditRenderJSONRequestBody = CreateCreativeImageEditRenderRequest
+
+// ClaimCreativeImageJobJSONRequestBody defines body for ClaimCreativeImageJob for application/json ContentType.
+type ClaimCreativeImageJobJSONRequestBody = ImageJobClaim
+
+// CompleteCreativeImageJobJSONRequestBody defines body for CompleteCreativeImageJob for application/json ContentType.
+type CompleteCreativeImageJobJSONRequestBody = ImageJobComplete
+
+// LeaseCreativeImageJobJSONRequestBody defines body for LeaseCreativeImageJob for application/json ContentType.
+type LeaseCreativeImageJobJSONRequestBody = ImageJobLease
 
 // CreateCreativeImageManifestJSONRequestBody defines body for CreateCreativeImageManifest for application/json ContentType.
 type CreateCreativeImageManifestJSONRequestBody = CreativeImageManifestRequest
@@ -17875,6 +18128,9 @@ type ServerInterface interface {
 	// 冻结明确共享的选区或暂存笔迹覆盖证据
 	// (POST /creative/documents/{id}/image-inputs)
 	CreateCreativeImageInput(c *gin.Context, id string, params CreateCreativeImageInputParams)
+	// 列出文档进行中的图像任务
+	// (GET /creative/documents/{id}/image-jobs)
+	ListCreativeImageJobs(c *gin.Context, id string)
 	// 发布单调递增的预览
 	// (POST /creative/documents/{id}/image-preview)
 	SetCreativeImagePreview(c *gin.Context, id string, params SetCreativeImagePreviewParams)
@@ -17941,6 +18197,15 @@ type ServerInterface interface {
 	// 幂等丢弃尚未采用的候选；已终结候选保持原状态
 	// (POST /creative/image-edit-renders/{id}/discard)
 	DiscardCreativeImageEditRender(c *gin.Context, id string)
+	// 认领图像编辑任务
+	// (POST /creative/image-jobs/claim)
+	ClaimCreativeImageJob(c *gin.Context)
+	// 提交图像候选并采用
+	// (POST /creative/image-jobs/{job_id}/complete)
+	CompleteCreativeImageJob(c *gin.Context, jobId string)
+	// 续租图像编辑任务
+	// (POST /creative/image-jobs/{job_id}/lease)
+	LeaseCreativeImageJob(c *gin.Context, jobId string)
 	// 创建或复用不可变清单
 	// (POST /creative/image-manifests)
 	CreateCreativeImageManifest(c *gin.Context)
@@ -21808,6 +22073,33 @@ func (siw *ServerInterfaceWrapper) CreateCreativeImageInput(c *gin.Context) {
 	siw.Handler.CreateCreativeImageInput(c, id, params)
 }
 
+// ListCreativeImageJobs operation middleware
+func (siw *ServerInterfaceWrapper) ListCreativeImageJobs(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListCreativeImageJobs(c, id)
+}
+
 // SetCreativeImagePreview operation middleware
 func (siw *ServerInterfaceWrapper) SetCreativeImagePreview(c *gin.Context) {
 
@@ -22836,6 +23128,75 @@ func (siw *ServerInterfaceWrapper) DiscardCreativeImageEditRender(c *gin.Context
 	}
 
 	siw.Handler.DiscardCreativeImageEditRender(c, id)
+}
+
+// ClaimCreativeImageJob operation middleware
+func (siw *ServerInterfaceWrapper) ClaimCreativeImageJob(c *gin.Context) {
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ClaimCreativeImageJob(c)
+}
+
+// CompleteCreativeImageJob operation middleware
+func (siw *ServerInterfaceWrapper) CompleteCreativeImageJob(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "job_id" -------------
+	var jobId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job_id", c.Param("job_id"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter job_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CompleteCreativeImageJob(c, jobId)
+}
+
+// LeaseCreativeImageJob operation middleware
+func (siw *ServerInterfaceWrapper) LeaseCreativeImageJob(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "job_id" -------------
+	var jobId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job_id", c.Param("job_id"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter job_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.LeaseCreativeImageJob(c, jobId)
 }
 
 // CreateCreativeImageManifest operation middleware
@@ -26288,6 +26649,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/creative/documents/:id/image-exports", wrapper.ExportCreativeImageDocument)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-import", wrapper.ImportCreativeImageSource)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-inputs", wrapper.CreateCreativeImageInput)
+	router.GET(options.BaseURL+"/creative/documents/:id/image-jobs", wrapper.ListCreativeImageJobs)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-preview", wrapper.SetCreativeImagePreview)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-protections", wrapper.CreateCreativeImageProtection)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-resolutions", wrapper.CreateCreativeImageResolutionStart)
@@ -26310,6 +26672,9 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/creative/image-edit-renders", wrapper.CreateCreativeImageEditRender)
 	router.GET(options.BaseURL+"/creative/image-edit-renders/:id", wrapper.GetCreativeImageEditRender)
 	router.POST(options.BaseURL+"/creative/image-edit-renders/:id/discard", wrapper.DiscardCreativeImageEditRender)
+	router.POST(options.BaseURL+"/creative/image-jobs/claim", wrapper.ClaimCreativeImageJob)
+	router.POST(options.BaseURL+"/creative/image-jobs/:job_id/complete", wrapper.CompleteCreativeImageJob)
+	router.POST(options.BaseURL+"/creative/image-jobs/:job_id/lease", wrapper.LeaseCreativeImageJob)
 	router.POST(options.BaseURL+"/creative/image-manifests", wrapper.CreateCreativeImageManifest)
 	router.POST(options.BaseURL+"/creative/image-manifests/batch-get", wrapper.ReadCreativeImageManifests)
 	router.POST(options.BaseURL+"/creative/image-tiles/lookup", wrapper.LookupCreativeImageTiles)

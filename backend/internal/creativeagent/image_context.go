@@ -1,0 +1,129 @@
+package creativeagent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativedocument"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
+	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
+)
+
+// Only Text reaches the model. The frozen snapshot carries the original
+// selection grant even after compaction or recovery of a parked tool call.
+func imageInputInTx(ctx context.Context, tx store.TxAccountScope, canvas string, consent Consent, in creativeimagedoc.AgentContext) (sceneInput, *creativeimagedoc.AgentSelection, error) {
+	if !consentHas(consent, "canvas_metadata") {
+		return sceneInput{}, nil, ErrEgressRequired
+	}
+	if err := tx.RequireCreativeMediaRead(ctx); err != nil {
+		return sceneInput{}, nil, err
+	}
+	sel, err := creativeimagedoc.PrepareAgentContextInTx(ctx, tx, canvas, in)
+	if errors.Is(err, creativedocument.ErrNotFound) {
+		return sceneInput{}, nil, ErrNotFound
+	}
+	if err != nil {
+		return sceneInput{}, nil, translateContent(err)
+	}
+	line := sceneInput{
+		Text:     fmt.Sprintf("创作者正在编辑图像文档 %s，发送时已同步到第 %d 版。目标为 %s，选中的图层 ID 为 [%s]。编辑前请用 read_image_doc 核对最新内容。", in.DocumentID, in.Revision, in.Target, strings.Join(in.LayerIDs, ", ")),
+		Snapshot: map[string]any{"kind": "image_context", "document_id": in.DocumentID, "revision": in.Revision, "layer_ids": in.LayerIDs, "target": in.Target},
+	}
+	if sel != nil {
+		line.Snapshot["selection_input_id"] = sel.ID
+		line.Snapshot["selection_usage"] = sel.Usage
+		if sel.Usage == "limited" {
+			line.Text += "创作者已分享选区，仅允许在该选区内编辑。"
+		} else {
+			line.Text += "创作者已分享选区供参考。"
+		}
+	}
+	return line, sel, nil
+}
+
+const imageReadHistory = "已在先前的运行中查看过图像，如需当前内容请重新调用 read_image_doc。"
+
+func imageReadResult(name string) bool { return name == readImageDocTool || name == inspectImageTool }
+
+// Check the original inputs and successful reads under the gateway's account
+// and consent locks. A purged document also removes its read evidence, so
+// anchor the check in the journal rather than trusting surviving reads alone.
+func (s *Service) admitImageDispatchInTx(ctx context.Context, tx store.TxAccountScope, held claim, consent Consent) error {
+	canPreview := held.Model.Capability.ImageInput && s.images != nil && consentHas(consent, "image_preview")
+	denied, err := tx.Exists(ctx, "creative_agent_runs", `id=$2 AND EXISTS (
+  SELECT 1 FROM (
+    SELECT source_revision_snapshot->>'document_id' AS doc, source_revision_snapshot->>'selection_input_id' AS selection,
+      NULL::text AS step FROM creative_run_inputs
+    WHERE account_id=$1 AND run_id=$2 AND input_role='selection' AND source_revision_snapshot->>'kind'='image_context'
+    UNION ALL
+    SELECT input->'Arguments'->>'document_id',NULL,id FROM creative_agent_steps
+    WHERE account_id=$1 AND run_id=$2 AND tool_key IN ('read_image_doc','inspect_image') AND state='succeeded'
+  ) requested
+  LEFT JOIN creative_image_agent_reads r ON r.account_id=$1 AND r.run_id=$2 AND r.step_id=requested.step AND r.document_id=requested.doc
+  WHERE NOT $3::boolean OR (requested.step IS NOT NULL AND r.step_id IS NULL)
+    OR (r.preview_content_revision_id IS NOT NULL AND NOT $4::boolean)
+    OR (requested.selection IS NOT NULL AND NOT EXISTS (
+     SELECT 1 FROM creative_image_edit_inputs i WHERE i.account_id=$1 AND i.run_id=$2 AND i.id=requested.selection
+       AND i.document_id=requested.doc AND i.expires_at>clock_timestamp()))
+    OR NOT EXISTS (
+     SELECT 1 FROM creative_nodes n JOIN creative_documents d ON (d.account_id,d.id)=(n.account_id,n.document_id)
+     JOIN creative_canvases v ON (v.account_id,v.id)=(n.account_id,n.canvas_id)
+     JOIN creative_projects p ON (p.account_id,p.id)=(v.account_id,v.project_id)
+     WHERE n.account_id=$1 AND n.canvas_id=creative_agent_runs.canvas_id AND n.document_id=requested.doc
+     AND p.archived_at IS NULL AND n.type_key='core.layered_image' AND d.type_key='layered_image' AND d.trashed_at IS NULL)
+ )`, held.RunID, consentHas(consent, "canvas_metadata"), canPreview)
+	if err != nil {
+		return err
+	}
+	if denied {
+		return ErrEgressRequired
+	}
+	// A node can remain in the canvas after its frozen revision loses
+	// display rights. Collapse repeated reads before taking content locks.
+	rows, err := tx.Query(ctx, "creative_document_revisions", "content_revision_id", `
+ (document_id,revision) IN (
+ SELECT document_id,revision FROM creative_image_agent_reads WHERE account_id=$1 AND run_id=$2
+ UNION SELECT source_revision_snapshot->>'document_id',(source_revision_snapshot->>'revision')::bigint
+ FROM creative_run_inputs WHERE account_id=$1 AND run_id=$2 AND input_role='selection'
+ AND source_revision_snapshot->>'kind'='image_context')`, held.RunID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		if err = tx.RequireCreativeMediaRead(ctx); err != nil {
+			return err
+		}
+	}
+	for _, id := range ids {
+		if _, err = creativecontent.RequireUsableShared(ctx, tx, id, "display"); err != nil {
+			return translateContent(err)
+		}
+	}
+	return nil
+}
+
+// A preview held by a read is scoped to the current run. A preview attached
+// by another run or another canvas cannot make an unrelated revision readable.
+func imagePreviewReadableInTx(ctx context.Context, tx store.TxAccountScope, runID, canvas, id string) (bool, error) {
+	return tx.Exists(ctx, "creative_image_agent_reads", `run_id=$2 AND preview_content_revision_id=$3 AND EXISTS(
+ SELECT 1 FROM creative_nodes n JOIN creative_documents d ON (d.account_id,d.id)=(n.account_id,n.document_id)
+ WHERE n.account_id=$1 AND n.canvas_id=$4 AND n.document_id=creative_image_agent_reads.document_id
+ AND n.type_key='core.layered_image' AND d.type_key='layered_image' AND d.trashed_at IS NULL)`, runID, id, canvas)
+}

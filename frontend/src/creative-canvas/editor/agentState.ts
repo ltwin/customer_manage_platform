@@ -115,6 +115,8 @@ export type AgentDraft = {
   materials?: AgentMaterial[]
   // 来自队列的发送：链落盘后队列移出这一条，被拒时放回队首而不是回填输入框。
   queueItem?: string
+  // 恢复草稿时不会静默丢掉原有的选区限制。像素本身不写 sessionStorage。
+  selectionRequired?: true
   // 正文里用到的场景引用，按本机键存；恢复草稿时放回引用表。
   scenes?: Record<string, SceneRefDraft>
 }
@@ -155,6 +157,7 @@ export function messageSteps(
     segments: Segment[]
     // Sent from the scene editor: the run works on its scene. Selected
     // objects travel as scene_ref segments in the text now.
+    image?: components['schemas']['CreativeAgentRunPayload']['image_context']
     scene?: SceneContext | null
   },
 ): AgentStep[] {
@@ -170,7 +173,8 @@ export function messageSteps(
           schema_version: 1,
           instruction_segments: message.segments,
         },
-        ...(message.scene
+        ...(message.image ? { image_context: message.image } : {}),
+        ...(!message.image && message.scene
           ? {
               scene_context: {
                 document_id: message.scene.documentID,

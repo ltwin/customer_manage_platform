@@ -62,6 +62,9 @@ func (s *Service) ReadRunSnapshot(ctx context.Context, scope store.AccountScope,
 			return err
 		}
 		rows.Close()
+		if err := projectImagePlans(ctx, tx, snapshot.Blocks); err != nil {
+			return err
+		}
 		return projectBlockTasks(ctx, tx, snapshot.Blocks)
 	})
 	return snapshot, err
@@ -86,7 +89,7 @@ func projectBlockTasks(ctx context.Context, tx store.ReadTxAccountScope, blocks 
 			continue
 		}
 		switch payload.ToolKey {
-		case generateNodeTool, compressImageTool, writeModelTool, renderViewTool, exportShotsTool, poseCharacterTool:
+		case generateNodeTool, compressImageTool, writeModelTool, renderViewTool, exportShotsTool, poseCharacterTool, editImageDocTool, transformImageTool, inspectImageTool, exportImageTool:
 			steps = append(steps, payload.StepID)
 			at[payload.StepID] = i
 		}

@@ -9,7 +9,7 @@ import (
 
 func rollbackImageCollaboration(t *testing.T, url string) {
 	t.Helper()
-	for _, label := range []string{"creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
+	for _, label := range []string{"creative-image-jobs", "creative-image-agent-reads", "creative-image-resolutions", "creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatalf("rollback %s: %v", label, err)
 		}

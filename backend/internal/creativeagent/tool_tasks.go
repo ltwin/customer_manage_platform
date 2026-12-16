@@ -366,7 +366,7 @@ func (s *Service) DetachToolTask(ctx context.Context, scope store.AccountScope, 
 			if task.State != taskRunning || task.Mode != modeForeground {
 				return toolTaskReceipt(ctx, tx, handle)
 			}
-			if task.ToolKey == renderViewTool || s.backgroundTasksDisabled {
+			if task.ToolKey == renderViewTool || imageDocumentKey(task.ToolKey) || s.backgroundTasksDisabled {
 				return creativeops.Outcome{}, ErrRunState
 			}
 			g, err := sceneWaiter{s: s}.admitRun(ctx, tx, task.SourceRunID)

@@ -454,6 +454,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/image-jobs/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 认领图像编辑任务 */
+        post: operations["claimCreativeImageJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-jobs/{job_id}/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 续租图像编辑任务 */
+        post: operations["leaseCreativeImageJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/image-jobs/{job_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交图像候选并采用 */
+        post: operations["completeCreativeImageJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出文档进行中的图像任务 */
+        get: operations["listCreativeImageJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/scene-jobs/claim": {
         parameters: {
             query?: never;
@@ -4866,6 +4934,15 @@ export interface components {
             /** @description 必须来自目录。能力与可用性由部署决定，客户端不能据此推定模型支持图片。 */
             model_key: string;
             reasoning_effort?: components["schemas"]["CreativeAgentReasoningEffort"];
+            /** @description 与 scene_context 互斥。仅提示已同步的编辑位置，写入前仍须读取。选区仅由摄影师主动分享。 */
+            image_context?: {
+                document_id: string;
+                revision: components["schemas"]["CreativeRevision"];
+                layer_ids: string[];
+                /** @enum {string} */
+                target: "image" | "mask";
+                selection_input_id?: string;
+            };
             /** @description 在场景编辑视图里发起时带上：document_id 是正在编辑的场景（不计入 scene_ref 的 5 个场景上限）。 画布视图里发起时不带。 */
             scene_context?: {
                 document_id: string;
@@ -5055,7 +5132,7 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
             /** @enum {string} */
-            tool_key: "generate_node" | "compress_image" | "write_model" | "render_view" | "export_shots" | "pose_character";
+            tool_key: "generate_node" | "compress_image" | "write_model" | "render_view" | "export_shots" | "pose_character" | "edit_image_doc" | "transform_image_layer" | "inspect_image" | "export_image" | "paint_image";
             run_id: string;
             tool_step_id: string;
         };
@@ -5073,6 +5150,16 @@ export interface components {
             node_refs: components["schemas"]["CreativeAgentNodeRef"][];
             error_code?: string;
             task?: components["schemas"]["CreativeAgentToolTask"];
+            document_id?: string;
+            image_plan?: {
+                resolution_id: string;
+                at_revision: components["schemas"]["CreativeRevision"];
+                run_id: string;
+                /** @enum {string} */
+                state?: "open" | "delegated" | "revoked";
+                targets: string[];
+                operations: string[];
+            };
         };
         CreativeAgentNodeRef: {
             node_id: string;
@@ -8462,7 +8549,84 @@ export interface components {
             document_id: string;
             rendered_revision: components["schemas"]["CreativeRevision"];
         };
+        /** @enum {string} */
+        ImageJobKind: "edit_image_doc" | "transform_image_layer" | "inspect_image" | "export_image" | "paint_image";
+        ImageJobClaim: {
+            canvas_id: string;
+            document_id?: string;
+            session_id: string;
+            kinds: components["schemas"]["ImageJobKind"][];
+            /** @enum {string} */
+            image_render: "paint-v1";
+        };
+        ImageJob: {
+            id: string;
+            kind: components["schemas"]["ImageJobKind"];
+            document_id: string;
+            revision: components["schemas"]["CreativeRevision"];
+            input: {
+                [key: string]: unknown;
+            };
+            /** Format: int64 */
+            generation: number;
+            lease_token: string;
+            /** Format: date-time */
+            lease_until: string;
+            /** Format: date-time */
+            deadline_at: string;
+        };
+        ImageJobClaimResult: {
+            job: components["schemas"]["ImageJob"] | null;
+        };
+        ImageJobLease: {
+            session_id: string;
+            /** Format: int64 */
+            generation: number;
+            lease_token: string;
+        };
+        ImageJobLeaseResult: {
+            /** Format: date-time */
+            lease_until: string;
+        };
+        /** @description 仅提供 result 或 error 其一，重试须使用同一代次和相同内容 */
+        ImageJobComplete: {
+            session_id: string;
+            /** Format: int64 */
+            generation: number;
+            lease_token: string;
+            result?: {
+                [key: string]: unknown;
+            };
+            error?: {
+                code: string;
+                message: string;
+            };
+        };
+        ImageJobResult: {
+            id: string;
+            /** @enum {string} */
+            state: "succeeded" | "failed" | "expired" | "cancelled";
+            result: {
+                [key: string]: unknown;
+            };
+        };
+        ActiveImageJobs: {
+            jobs: {
+                id: string;
+                run_id: string;
+                kind: components["schemas"]["ImageJobKind"];
+                /** @enum {string} */
+                state: "queued" | "running";
+                revision: components["schemas"]["CreativeRevision"];
+                layer_id?: string;
+            }[];
+        };
         CreativeImageExportTarget: {
+            job_id?: string;
+            /** @enum {string} */
+            job_kind?: "inspect_image" | "export_image";
+            /** Format: int64 */
+            generation?: number;
             document_id: string;
             rendered_revision: components["schemas"]["CreativeRevision"];
             canvas_id: string;
@@ -8663,7 +8827,7 @@ export interface components {
             run_id?: string;
             region_input_id?: string;
             /** @enum {string} */
-            strategy?: "apply_proposal" | "keep_current";
+            strategy?: "apply_proposal" | "keep_current" | "apply_destructive";
             candidate_root_id?: string | null;
         };
         CreativeImageResolutionResult: {
@@ -11438,6 +11602,140 @@ export interface operations {
                 };
             };
             /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    claimCreativeImageJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageJobClaim"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageJobClaimResult"];
+                };
+            };
+            /** @description 请求失败，租约失效时返回 409 image_job_lease_lost */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    leaseCreativeImageJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageJobLease"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageJobLeaseResult"];
+                };
+            };
+            /** @description 请求失败，租约失效时返回 409 image_job_lease_lost */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    completeCreativeImageJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageJobComplete"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageJobResult"];
+                };
+            };
+            /** @description 请求失败，租约失效时返回 409 image_job_lease_lost */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listCreativeImageJobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveImageJobs"];
+                };
+            };
+            /** @description 请求失败，租约失效时返回 409 image_job_lease_lost */
             default: {
                 headers: {
                     [name: string]: unknown;

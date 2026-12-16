@@ -82,6 +82,9 @@ func (p *parkedRun) Unwrap() error { return errRunInterrupted }
 func (s *Service) parkOnClient(ctx context.Context, tx store.TxAccountScope, c controlledRun, jobIDs []string, now time.Time) error {
 	var sceneJobs, tasks []string
 	for _, id := range jobIDs {
+		if strings.HasPrefix(id, "res_edit_") {
+			continue
+		}
 		if strings.HasPrefix(id, "cctask_") {
 			tasks = append(tasks, id)
 		} else {

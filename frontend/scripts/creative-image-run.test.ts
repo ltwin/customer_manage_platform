@@ -66,3 +66,20 @@ test('运行只跟踪当前图像的写入块，不把其他图片或未知目�
     write({ document_id: 'a', tool_key: 'read_image_doc' }), { ...a, payload_version: 99 }])
     assert.equal(imageWriteBlock(block, target), false)
 })
+
+test('图像授权只接受同一运行的活动写入计划，不能从旧卡片重放', async () => {
+  const { imageDecisionPlan } = await import('../src/creative-canvas/editor/agentBlocks.ts')
+  const plan = { resolution_id: 'plan', at_revision: '8', run_id: 'r', targets: ['背景'], operations: ['删除图层'] }
+  const block: AgentBlock = {
+    run_id: 'r', id: 'b', type: 'tool', state: 'running', hidden: false,
+    payload_version: 1, started_at: '', ordinal: '1', revision: '1',
+    payload: { document_id: 'd', tool_key: 'edit_image_doc', image_plan: plan },
+  }
+  assert.deepEqual(imageDecisionPlan(block, 'r'), { documentID: 'd', plan })
+  assert.equal(imageDecisionPlan(block, 'wrong'), undefined)
+  for (const other of [
+    { ...block, hidden: true }, { ...block, payload_version: 99 }, { ...block, state: 'succeeded' },
+    ...[{ tool_key: 'read_image_doc' }, { document_id: '' }, { image_plan: { ...plan, targets: [] } },
+      { image_plan: { ...plan, run_id: 'other' } }].map(fields => ({ ...block, payload: { ...block.payload, ...fields } })),
+  ]) assert.equal(imageDecisionPlan(other, 'r'), undefined)
+})

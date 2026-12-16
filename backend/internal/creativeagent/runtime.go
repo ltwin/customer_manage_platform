@@ -21,6 +21,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/llmgateway"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -54,6 +55,7 @@ type runtimeHandler struct {
 	// before the long-running tools offered run_in_background: it keeps the
 	// tool definitions that checkpoint was saved with (agent-tool-background).
 	legacyToolSchemas bool
+	preImageTools     bool
 	*adk.BaseChatModelAgentMiddleware
 	service   *Service
 	scope     store.AccountScope
@@ -545,7 +547,12 @@ func (h *runtimeHandler) publishResultInTx(ctx context.Context, tx store.TxAccou
 		return "", err
 	}
 	projection := r.Result
-	if len(r.Result) > inlineResultBytes && r.Name != loadSkillTool && r.Name != readResultTool && !libraryWriteTool(r.Name) && r.Name != searchAssetsTool && r.Name != readLibraryTool && r.Name != readLibraryResultTool && r.Name != importWebImagesTool && h.allowed(readResultTool) {
+	if r.Name == readImageDocTool && !r.Failed {
+		if err := creativeimagedoc.RecordAgentReadInTx(ctx, tx, h.held.RunID, r.StepID, r.Result); err != nil {
+			return "", err
+		}
+	}
+	if len(r.Result) > inlineResultBytes && r.Name != readImageDocTool && r.Name != loadSkillTool && r.Name != readResultTool && !libraryWriteTool(r.Name) && r.Name != searchAssetsTool && r.Name != readLibraryTool && r.Name != readLibraryResultTool && r.Name != importWebImagesTool && h.allowed(readResultTool) {
 		raw, err := json.Marshal(map[string]any{"success": true, "item_id": item, "byte_size": len(r.Result), "read_tool": readResultTool, "preview": utf8Prefix(r.Result, 512), "contains_library": containsLib})
 		if err != nil {
 			return "", err
@@ -642,6 +649,8 @@ func (h *runtimeHandler) unexpected(ctx context.Context, name, stepID string, er
 		message += "这次调用没有改动任何内容。"
 	case libraryWriteTool(name):
 		message += "请用 read_library_result 或资产库查询核对后再继续。"
+	case imageDocumentKey(name):
+		message += "请先用 read_image_doc 核对图层与最新修订，再决定是否继续。"
 	case sceneWriteTool(name):
 		message += "改动可能已生效也可能没有，继续之前请先用 read_scene 核对。"
 	default:

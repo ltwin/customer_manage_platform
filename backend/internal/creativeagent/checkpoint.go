@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -78,6 +79,28 @@ func newRunCheckpoint(h *runtimeHandler) (*runCheckpoint, error) {
 	return &runCheckpoint{runtime: h, registryDigest: registry, legacyDigest: old, skillDigest: digestBytes(skill)}, nil
 }
 
+// Preserve both exact pre-image registries. Never accept an arbitrary
+// digest, nor grant an older checkpoint a newly deployed capability.
+func (c *runCheckpoint) matchPreImageRegistry(want string) error {
+	h := c.runtime
+	before, legacy := h.preImageTools, h.legacyToolSchemas
+	h.preImageTools = true
+	for _, old := range []bool{false, true} {
+		h.legacyToolSchemas = old
+		got, err := registryDigest(h)
+		if err != nil {
+			h.preImageTools, h.legacyToolSchemas = before, legacy
+			return err
+		}
+		if got == want {
+			c.registryDigest = got
+			return nil
+		}
+	}
+	h.preImageTools, h.legacyToolSchemas = before, legacy
+	return errCheckpointVersion
+}
+
 // registryDigest is the identity of the tools, limits and model a
 // checkpoint is saved against.
 func registryDigest(h *runtimeHandler) (string, error) {
@@ -95,6 +118,10 @@ func registryDigest(h *runtimeHandler) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	entries := h.service.registeredTools()
+	if h.preImageTools {
+		entries = slices.DeleteFunc(entries, func(t ToolEntry) bool { return imageDocumentKey(t.Key) })
+	}
 	registry, err := json.Marshal(struct {
 		Version string                      `json:"version"`
 		Tools   []ToolEntry                 `json:"tools"`
@@ -103,7 +130,7 @@ func registryDigest(h *runtimeHandler) (string, error) {
 		Model   any                         `json:"model"`
 	}{
 		Version: checkpointRegistry,
-		Tools:   h.service.registeredTools(),
+		Tools:   entries,
 		Schemas: schemas,
 		Limits:  h.service.limits,
 		Model:   h.service.models.Snapshot(h.held.Model),
@@ -220,6 +247,11 @@ func (c *runCheckpoint) Get(ctx context.Context, key string) ([]byte, bool, erro
 		now, err := tx.CreativeNow(ctx)
 		if err != nil {
 			return err
+		}
+		if registry != c.registryDigest && registry != c.legacyDigest {
+			if err := c.matchPreImageRegistry(registry); err != nil {
+				return err
+			}
 		}
 		if registry == c.legacyDigest && registry != c.registryDigest {
 			// Saved before run_in_background: the run keeps the tool

@@ -40,6 +40,11 @@ type SceneExportTarget struct {
 
 // ImageExportTarget binds a rendered upload to its document version and output.
 type ImageExportTarget struct {
+	// Exact target comparison keeps job renders out of manual exports,
+	// previews, other jobs and attempts superseded by a new lease.
+	JobID            string               `json:"job_id,omitempty"`
+	JobKind          string               `json:"job_kind,omitempty"`
+	Generation       int64                `json:"generation,omitempty"`
 	CanvasID         string               `json:"canvas_id"`
 	DocumentID       string               `json:"document_id"`
 	DocumentNodeID   string               `json:"document_node_id"`
@@ -47,6 +52,32 @@ type ImageExportTarget struct {
 	OutputWidth      int                  `json:"output_width"`
 	OutputHeight     int                  `json:"output_height"`
 	ExpectedMime     string               `json:"expected_mime"`
+}
+
+// A partially populated scope must not silently become a manual export.
+func (t *ImageExportTarget) UnmarshalJSON(raw []byte) error {
+	type fields ImageExportTarget
+	var parsed fields
+	if err := creativeops.Decode(raw, &parsed); err != nil {
+		return err
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return err
+	}
+	for name, value := range members {
+		if name != strings.ToLower(name) || string(value) == "null" {
+			return creativeops.ErrValidation
+		}
+		switch name {
+		case "job_id", "job_kind", "generation":
+			if parsed.JobID == "" || parsed.JobKind == "" || parsed.Generation < 1 {
+				return creativeops.ErrValidation
+			}
+		}
+	}
+	*t = ImageExportTarget(parsed)
+	return nil
 }
 
 type ImagePreviewTarget struct {

@@ -291,3 +291,19 @@ export function imageWriteBlock(block: AgentBlock, target: ImageRunTarget) {
   const refs = nodeRefs(block)
   return refs.length === 1 && refs[0] === target.nodeID
 }
+
+// Destructive edits are actionable only on the original live tool call.
+// A later step cannot reuse the same card to ask for a different document.
+export function imageDecisionPlan(block: AgentBlock, runID: string) {
+  if (block.type !== 'tool' || block.hidden || !renderable(block) ||
+      block.state !== 'running' || block.run_id !== runID) return
+  const payload = block.payload as ToolPayload
+  const plan = payload.image_plan
+  if (!plan || plan.run_id !== runID || !text(payload.document_id) ||
+      !['edit_image_doc', 'export_image', 'transform_image_layer', 'paint_image'].includes(payload.tool_key) ||
+      !text(plan.resolution_id) || !/^[1-9]\d*$/.test(text(plan.at_revision))) return
+  for (const items of [plan.targets, plan.operations]) {
+    if (!Array.isArray(items) || !items.length || !items.every(item => text(item).trim())) return
+  }
+  return { documentID: text(payload.document_id), plan }
+}

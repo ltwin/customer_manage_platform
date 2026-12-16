@@ -146,6 +146,7 @@ import LibraryDrawer, {
 import NodeOutline from './NodeOutline.tsx'
 import { narrowLayout } from './viewport.ts'
 import AgentPanel from './AgentPanel.tsx'
+import { imageComposer } from './imageComposer.ts'
 import { emptyCatalog, groupOptions } from './libraryState.ts'
 import Picker from './Picker.tsx'
 import { useUploads, type UploadItem } from './uploads.ts'
@@ -281,7 +282,7 @@ function Workspace({ account }: { account: string }) {
   const imageDoc = editingImage ? maximized.id : null
   const imageNode = editingImage ? maximized.nodeID : null
   const imageRunControl = useMemo(() => imageDoc && imageNode ? {
-    documentID: imageDoc, nodeID: imageNode,
+    documentID: imageDoc, nodeID: imageNode, composer: imageComposer(),
     onRun: (runID: string, open: boolean) => setImageRun({ documentID: imageDoc, runID, open }),
   } : undefined, [imageDoc, imageNode])
   useEffect(() => {
@@ -2983,6 +2984,7 @@ function Workspace({ account }: { account: string }) {
         >
           <LayeredImageEditor
             imageRun={imageRun}
+            composer={imageRunControl?.composer}
             key={`${account}:${maximized.id}`}
             documentID={maximized.id}
             canvasID={canvasID}

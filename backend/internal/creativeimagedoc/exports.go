@@ -78,7 +78,14 @@ type ExportInput struct {
 var mattePattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func (in ExportInput) validate() error {
-	if in.CanvasID == "" || in.NodeID == "" || in.UploadID == "" || in.Revision < 1 || !validDimensions(in.Width, in.Height) || utf8.RuneCountInString(in.Title) > 200 {
+	if in.UploadID == "" {
+		return creativeops.ErrValidation
+	}
+	return in.validateRecipe()
+}
+
+func (in ExportInput) validateRecipe() error {
+	if in.CanvasID == "" || in.NodeID == "" || in.Revision < 1 || !validDimensions(in.Width, in.Height) || utf8.RuneCountInString(in.Title) > 200 {
 		return creativeops.ErrValidation
 	}
 	if in.Mode != "new_node" && in.Mode != "writeback_source" {
@@ -98,15 +105,14 @@ func (in ExportInput) validate() error {
 
 func Export(ctx context.Context, scope store.AccountScope, c creativeops.Command) (creativeops.Receipt, error) {
 	return prepareCommand(ctx, scope, c, "image_document.export", "manual_write", func(tx store.TxAccountScope, in ExportInput) (creativeops.Outcome, error) {
-		return exportInTx(ctx, tx, in, c.OperationID)
+		return exportInTx(ctx, tx, in, c.OperationID, in.target())
 	})
 }
 
-func exportInTx(ctx context.Context, tx store.TxAccountScope, in ExportInput, operation string) (creativeops.Outcome, error) {
+func exportInTx(ctx context.Context, tx store.TxAccountScope, in ExportInput, operation string, target creativestaging.ImageExportTarget) (creativeops.Outcome, error) {
 	if err := in.validate(); err != nil {
 		return creativeops.Outcome{}, err
 	}
-	target := creativestaging.ImageExportTarget{CanvasID: in.CanvasID, DocumentID: in.DocumentID, DocumentNodeID: in.NodeID, RenderedRevision: in.Revision, OutputWidth: in.Width, OutputHeight: in.Height, ExpectedMime: "image/" + in.Format}
 	if err := creativecanvas.ValidateImageExportTargetInTx(ctx, tx, target); err != nil {
 		return creativeops.Outcome{}, err
 	}
@@ -134,18 +140,9 @@ func exportInTx(ctx context.Context, tx store.TxAccountScope, in ExportInput, op
 			return creativeops.Outcome{}, err
 		}
 	}
-	staged, err := creativestaging.LockImageExport(ctx, tx, in.UploadID, target)
+	staged, media, err := lockRender(ctx, tx, in.UploadID, target)
 	if err != nil {
 		return creativeops.Outcome{}, err
-	}
-	media, err := creativecontent.RequireUsable(ctx, tx, staged.ContentRevisionID, "display")
-	if err != nil {
-		return creativeops.Outcome{}, err
-	}
-	if !slices.ContainsFunc(media.Media, func(m creativecontent.MediaObject) bool {
-		return m.Role == "original" && m.Width != nil && m.Height != nil && *m.Width == in.Width && *m.Height == in.Height && m.Mime == target.ExpectedMime
-	}) {
-		return creativeops.Outcome{}, creativeops.ErrValidation
 	}
 	b := creativecanvas.ImageExportBasedOn{SourceType: TypeKey, DocumentID: in.DocumentID, Revision: in.Revision, ContentID: media.ID, Params: in.ImageExportParams, Fingerprint: fingerprint(d, in.ImageExportParams)}
 	var out creativecanvas.ImageExportPlaced
@@ -158,6 +155,29 @@ func exportInTx(ctx context.Context, tx store.TxAccountScope, in ExportInput, op
 		return creativeops.Outcome{}, err
 	}
 	return cmdOutcome(out)
+}
+
+func (in ExportInput) target() creativestaging.ImageExportTarget {
+	return creativestaging.ImageExportTarget{CanvasID: in.CanvasID, DocumentID: in.DocumentID, DocumentNodeID: in.NodeID, RenderedRevision: in.Revision, OutputWidth: in.Width, OutputHeight: in.Height, ExpectedMime: "image/" + in.Format}
+}
+
+// Candidate scope and verified dimensions must both match. Client filenames,
+// requested encodings and tool result metadata are not evidence of the codec.
+func lockRender(ctx context.Context, tx store.TxAccountScope, uploadID string, target creativestaging.ImageExportTarget) (creativestaging.Staged, creativecontent.Revision, error) {
+	staged, err := creativestaging.LockImageExport(ctx, tx, uploadID, target)
+	if err != nil {
+		return staged, creativecontent.Revision{}, err
+	}
+	media, err := creativecontent.RequireUsable(ctx, tx, staged.ContentRevisionID, "display")
+	if err != nil {
+		return staged, creativecontent.Revision{}, err
+	}
+	if !slices.ContainsFunc(media.Media, func(m creativecontent.MediaObject) bool {
+		return m.Role == "original" && m.Width != nil && m.Height != nil && *m.Width == target.OutputWidth && *m.Height == target.OutputHeight && m.Mime == target.ExpectedMime
+	}) {
+		return staged, creativecontent.Revision{}, creativeops.ErrValidation
+	}
+	return staged, media, nil
 }
 
 // Resolve clipping against siblings before filtering hidden layers. Removing

@@ -9,6 +9,8 @@ export type ShareBinding = Readonly<{
   canvasID: string
   nodeID: string
   revision: string
+  canvasRevision?: string
+  layerName?: string
   sessionID: string
   layerID: string
   face: Face

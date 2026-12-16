@@ -117,7 +117,7 @@ func agentToolDefinitions() []agentToolDefinition {
 		}},
 		{entry: ToolEntry{Key: importWebImagesTool, Version: 1, DisplayName: "导入网页图片", EffectClass: "write", MaxImpact: 8}, bind: func(h *runtimeHandler) tool.InvokableTool { return &importWebImagesToolImpl{handler: h} }, deployed: webImagesEnabled, resources: fixed(resource{keyCanvas, true})},
 	}
-	return definitions
+	return append(definitions, imageDefinitions()...)
 }
 
 func wholeRun() []resource { return []resource{{keyRun, true}} }
@@ -154,6 +154,9 @@ func deployedToolEntries(s *Service) []ToolEntry {
 	return out
 }
 func (h *runtimeHandler) allowed(name string) bool {
+	if h.preImageTools && imageDocumentKey(name) {
+		return false
+	}
 	for _, d := range agentToolDefinitions() {
 		if d.entry.Key == name {
 			return (d.deployed == nil || d.deployed(h.service)) && (d.allowed == nil || d.allowed(h))

@@ -47,6 +47,8 @@ try {
   await page.route('**/api/v1/**',route=>{
     const req = route.request(), url = new URL(req.url()), path = url.pathname
     const send = json => route.fulfill({json})
+    if (path.endsWith('/image-jobs')) return send({ jobs: [] })
+    if (path.endsWith('/image-jobs/claim')) return send({ job: null })
     if(path.endsWith('/image-resolutions')) {
       starts.push(req.postDataJSON().payload)
       return send({resolution_id:'res_5',at_revision:'5',state:'open'})

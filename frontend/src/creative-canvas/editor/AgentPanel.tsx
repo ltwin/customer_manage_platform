@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useStore } from 'zustand'
+import { noImage } from './imageComposer.ts'
+import { ImageSelectionAttachment } from './AgentImage.tsx'
+import type { SharedSelection } from '../../creative-image/state/editRegion.ts'
 import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowRight,
@@ -560,7 +563,41 @@ function AgentConversation({
   const ring = ringView(usage, chosenModel, compactPercent)
   const command = waiting ? null : parseCommand(draft)
   const scene = useStore(sceneContext, (value) => value?.documentID === editingSceneID ? value : null)
-  const locked = busy || !!pending || storageBroken
+  const composer = imageRunControl?.composer ?? noImage
+  const imageLabel = useStore(composer, s => s.editor?.label)
+  const canShare = useStore(composer, s => !!s.editor?.share)
+  const prefill = useStore(composer, s => s.prefill)
+  const [shared, setShared] = useState<SharedSelection | null>(null)
+  const [needsSelection, setNeedsSelection] = useState(false)
+  const [preparing, setPreparing] = useState<AbortController | null>(null)
+  const imageWait = useRef<AbortController | null>(null)
+  const locked = busy || !!pending || storageBroken || !!preparing
+  useEffect(() => () => imageWait.current?.abort(), [composer])
+  useEffect(() => {
+    if (!prefill || locked || listRead === 'loading') return
+    composer.setState({ prefill: false })
+    if (waiting || archivedView) {
+      setError('请先切换到可以发新消息的对话')
+      return
+    }
+    setDraft(old => old.trim() ? old : '请在当前图像文档中起草一张分层、可编辑的底图。画面内容是')
+    requestAnimationFrame(() => editor.current?.focus())
+  }, [prefill, locked, composer, listRead, waiting, archivedView])
+  function shareSelection() {
+    try {
+      const draft = composer.getState().editor?.share?.()
+      if (!draft) return
+      setShared(draft)
+      setNeedsSelection(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '请重新选择区域')
+    }
+  }
+  function removeSelection() {
+    shared?.remove()
+    setShared(null)
+    setNeedsSelection(false)
+  }
   const [dismissedSelectionSig, setDismissedSelectionSig] = useState<
     string | null
   >(null)
@@ -578,7 +615,7 @@ function AgentConversation({
     dismissed:
       dismissedSelectionSig !== null && dismissedSelectionSig === selSig,
     suppressed:
-      !!editingSceneID ||
+      !!editingSceneID || !!imageRunControl ||
       archivedView ||
       !!canvas?.archived ||
       !!waiting ||
@@ -732,6 +769,7 @@ function AgentConversation({
 
   function restoreDraft(value?: AgentDraft) {
     if (!value) return
+    if (value.selectionRequired) setNeedsSelection(true)
     if (value.conversation) recalled.current = value.conversation
     setConversation(value.conversation)
     setModel(value.model)
@@ -1135,6 +1173,7 @@ function AgentConversation({
           if (!input) setOutgoing((old) => old && acceptOutgoing(old, reply))
           setConversation(reply.conversation_id)
           if (!keepDraft && !queued) {
+            if (command.draft?.selectionRequired) removeSelection()
             setDraft('')
             setMaterials([])
             attachments.clear()
@@ -1301,6 +1340,11 @@ function AgentConversation({
     message: string
   } | null>(null)
   function sendDraft() {
+    if (imageWait.current) return
+    if ((shared || needsSelection) && (waiting || command || !shared || !imageRunControl)) {
+      setError('请先重新共享选区，或移除选区限制后再发送')
+      return
+    }
     // 只敲了命令的开头时，回车补全命令，不当文字发出去。
     const completed = waiting ? null : completeCommand(draft)
     if (completed) {
@@ -1377,8 +1421,26 @@ function AgentConversation({
     if (!chosenModel?.available) return
     // 新消息才会带出新内容，先过首次外发说明；取消时草稿原样留在输入框，
     // 要刷新看新版说明时先存下。
-    void notice.confirm(() => keepForReload(frozen.saved)).then((ok) => {
-      if (!ok || !mounted.current) return
+    const source = composer.getState().editor
+    if (imageRunControl && !source) {
+      setError('请等待图像文档就绪，并完成当前编辑后再发送')
+      return
+    }
+    if (shared) frozen.saved.selectionRequired = true
+    const controller = new AbortController()
+    if (source) {
+      imageWait.current = controller
+      setPreparing(controller)
+    }
+    void notice.confirm(() => keepForReload(frozen.saved)).then(async (ok) => {
+      if (!ok || !mounted.current || controller.signal.aborted) return
+      if (source) {
+        frozen.send.image = await source.prepare(shared, controller.signal)
+        if (!mounted.current || controller.signal.aborted) return
+        frozen.steer = null
+        imageWait.current = null
+        setPreparing(null)
+      }
       if (activeRef.current && queueKeyRef.current) {
         // 运行中写下的一条先排队：输入框同帧清空，本轮成功结束后自动发出。
         updateQueue(queueKeyRef.current, (q) =>
@@ -1391,11 +1453,19 @@ function AgentConversation({
             hasImage: frozen.hasImage,
           }),
         )
+        removeSelection()
         clearComposer()
         return
       }
       showOutgoing(frozen.parts)
-      void sendMessage(frozen.send, frozen.saved)
+      await sendMessage(frozen.send, frozen.saved)
+    }).catch((error: unknown) => {
+      if (mounted.current && !controller.signal.aborted)
+        setError(error instanceof Error ? error.message : '图像尚未同步，指令未发送')
+    }).finally(() => {
+      if (imageWait.current !== controller) return
+      imageWait.current = null
+      if (mounted.current) setPreparing(null)
     })
   }
   // 输入框和队列共用这一段：队列发出的请求与当时直接发送的完全一致。第一条
@@ -1434,6 +1504,7 @@ function AgentConversation({
         kind: item.kind,
       })),
       ...(Object.keys(scenesUsed).length ? { scenes: scenesUsed } : {}),
+      ...((shared || needsSelection) ? { selectionRequired: true as const } : {}),
     }
   }
   const composerDraftRef = useRef<AgentDraft | undefined>(undefined)
@@ -1749,7 +1820,7 @@ function AgentConversation({
   // 最新一轮成功结束就发出队首；停止、失败、中途出错则暂停（见 nextQueueAction）。
   // 只看正在看的这个对话。
   const newest = live.at(0)
-  const queueReady = !busy && !pending && !storageBroken && !archivedView
+  const queueReady = !locked && !archivedView
   useEffect(() => {
     if (!queueKey || queueRef.current.key !== queueKey) return
     const { queue: next, send } = nextQueueAction(
@@ -2466,6 +2537,28 @@ function AgentConversation({
             </div>
           )}
           <div className="cc-agent-box">
+            {preparing && !busy && (
+              <div className="cc-agent-sel-bar" role="status">
+                <span>正在等待图像同步，您可以继续编辑</span>
+                <button type="button" className="cc-agent-link" onClick={() => preparing.abort()}>取消发送</button>
+              </div>
+            )}
+            {!waiting && imageRunControl && !preparing && !shared && (
+              <div className="cc-agent-sel-bar">
+                <span className="cc-agent-image-label" title={imageLabel}>{imageLabel ?? '等待图像编辑就绪'}</span>
+                {canShare && (
+                  <button type="button" className="cc-agent-link" disabled={locked} onClick={shareSelection}>共享选区</button>
+                )}
+              </div>
+            )}
+            {shared ? (
+              <ImageSelectionAttachment draft={shared} disabled={locked} onRemove={removeSelection} />
+            ) : needsSelection && (
+              <div className="cc-agent-sel-bar" role="status">
+                <span>请重新共享选区</span>
+                <button type="button" className="cc-agent-link" disabled={locked} onClick={removeSelection}>移除限制</button>
+              </div>
+            )}
             <SlashMenu
               items={slash.items}
               active={slash.active}

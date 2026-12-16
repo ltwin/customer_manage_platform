@@ -149,7 +149,13 @@ export async function sampleBrushColor(session: ImageSession, gpu: ImageComposit
   signal.throwIfAborted()
   const snap = session.snapshot(), state = snap.projected
   if (!state || !snap.base) return null
-  const revision = snap.base.revision
+  return sampleFrozenColor(session, gpu, toScene, state, snap.revisionEpoch, snap.base.revision,
+    id, mask, point, scope, size, signal)
+}
+
+export async function sampleFrozenColor(session: Pick<ImageSession, 'pixelsForRead'>, gpu: ImageCompositor,
+  toScene: Parameters<typeof sampleBrushColor>[2], state: ImageState, epoch: number, revision: string,
+  id: string | undefined, mask: boolean, point: BrushPoint, scope: 'current' | 'all', size: SampleSize, signal: AbortSignal) {
   const area = sampleBounds(point.x, point.y, size, state.canvas)
   if (!area) return null
   const selected = state.layers.find(l => l.id === id)
@@ -171,7 +177,7 @@ export async function sampleBrushColor(session: ImageSession, gpu: ImageComposit
     return { color, revision }
   }
   if (scope === 'current' && selected?.kind !== 'pixel') return null
-  const scene = toScene({ ...state, layers }, manifests, snap.revisionEpoch, null)
+  const scene = toScene({ ...state, layers }, manifests, epoch, null)
   if (scope === 'current') scene.layers = scene.layers.map(l => ({
     ...l, visible: true, opacity: 1, fill_opacity: 1, blend_mode: 'normal', parent_id: null,
     mask: undefined, clipped: false,

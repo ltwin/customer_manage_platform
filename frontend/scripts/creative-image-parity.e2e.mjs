@@ -121,6 +121,62 @@ try {
       const reference = await render(manual.layers)
       await render([base])
       same(await render(fixed.after.layers), reference, '曲线')
+      // Run each setting through the shared agent preflight and the raw
+      // manual command. Read back both frames, including clipped alpha and
+      // an R8 ramp spanning the tile seam. Alternate with a distinct frame
+      // so a stale compositor cache cannot make both paths look equal.
+      const { PIXEL_BLEND_MODES } = await import('/src/creative-image/engine/blendModes.ts')
+      const { colorCube } = await import('/src/creative-image/state/colorLookup.ts')
+      const presets = {
+        brightness_contrast: { brightness: 150, contrast: -50, temperature: 100, tint: -100, saturation: 100 },
+        curves: { red: [[0,255],[255,0]] }, levels: { rgb: [30,150,220,5,249] },
+        exposure: { exposure: 2000, offset: -5000, gamma: 999 },
+        vibrance: { vibrance: -100, tint: 100 }, grain: { amount: 100 },
+        clarity_dehaze: { clarity: 100, dehaze: -100, sharpness: 100, masking: 100 },
+        color_balance: { midtones: [-100,100,0] }, hue_saturation: { master: [180,100,-50] },
+        black_white: { weights: [-200,300,0,0,0,0] }, channel_mixer: { red: [200,0,-200,0] },
+        photo_filter: { density: 100, color: 0x57ff33 },
+        color_lookup: { cube: colorCube((r,g,b) => [g,b,r]) },
+        selective_color: { reds: [100,-100,0,100], absolute: true },
+        invert: {}, threshold: { level: 1 }, posterize: { levels: 2 },
+        gradient_map: { stops: [[10,0xc44148],[50,0x000000],[84,0x21f329]], reverse: true },
+      }
+      const seed = (root, format, pixel) => {
+        const seeded = []
+        for (let tx = 0; tx < 2; tx++) {
+          const tile_id = root + tx
+          const tile = Uint8Array.from({ length: edge * height * (format === 'r8' ? 1 : 4) }, pixel)
+          view.putLocalTilePixels(tile_id, tile, edge, height, format)
+          seeded.push({ tx, ty: 0, tile_id })
+        }
+        manifests.set(root, { bounds, tile_edge: edge, pixel_format: format, tiles: seeded })
+      }
+      seed('alpha', 'rgba8', (_,i) => i % 4 === 3 ? (i >> 2) % 256 : i * 37 % 256)
+      seed('ramp', 'r8', (_,i) => i % 256)
+      const masked = { ...effect, clipped: true, mask: { enabled: true, density: 1, feather: 2,
+        default_fill: 'black', manifest_root_id: 'ramp' } }
+      const comparePlan = async (before, patch, label) => {
+        const update = { op: 'update_layers', layers: [{ id: 'tone', ...patch }] }
+        const human = applyImageOps(before, [update])
+        const agent = ctx.plan(initial, before, structuredClone(update)).after
+        if (JSON.stringify(agent) !== JSON.stringify(human)) throw new Error('参数不一致 ' + label)
+        const expected = await render(human.layers)
+        await render([base])
+        const actual = await render(agent.layers)
+        if (expected.length !== actual.length || actual.some((b,i) => b !== expected[i])) throw new Error('像素不一致 ' + label)
+      }
+      for (const [type, patch] of Object.entries(presets)) {
+        const before = { ...state, layers: [{ ...base, manifest_root_id: 'alpha' }, { ...masked, adjustment: defaultAdjustment(type) }] }
+        const adjustment = defaultAdjustment(type)
+        await comparePlan(before, { adjustment }, type + ' 默认')
+        Object.assign(adjustment.settings, patch)
+        await comparePlan(before, { adjustment }, type + ' 极值')
+      }
+      for (const mode of PIXEL_BLEND_MODES) {
+        const upper = { ...base, id: 'tone', order: 1, opacity: 0.78, manifest_root_id: 'alpha' }
+        await comparePlan({ ...state, layers: [base, upper] }, { blend_mode: mode.id }, mode.id)
+      }
+      if (Object.keys(presets).length !== 18 || PIXEL_BLEND_MODES.length !== 27) throw new Error('工具目录数量发生变化')
       const settings = { ...defaultBrush('brush'), size: 24, hardness: 0, flow: 57, smoothing: 12, pressureSize: true }
       const samples = [
         { x: 486, y: 6, time: 0, pressure: 0.61 },
@@ -265,7 +321,7 @@ try {
         controller.detach(() => {})
         session.dispose()
       }
-      return { journal: 'OPFS', messages, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
+      return { journal: 'OPFS', messages, adjustments: 18, blends: 27, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
     } finally {
       ctx.close()
       view.dispose()

@@ -1026,6 +1026,35 @@ export class ImageSession {
     return ticket
   }
 
+  // Observe saves without draining the pen queue or acquiring its edit barrier.
+  // Structural edits and changes to an ancestor can affect every selected face.
+  pendingAgentInputs(ids: readonly string[]): boolean {
+    if (!this.pendingStrokes && !this.queue.length) return false
+    if (!ids.length) return true
+    const layers = this.projected?.layers ?? []
+    const requested = new Set(ids)
+    const selected = new Set(requested)
+    const parents = new Map(layers.map(layer => [layer.id, layer.parent_id]))
+    for (const id of selected) {
+      const parent = parents.get(id)
+      if (parent) selected.add(parent)
+    }
+    for (const layer of layers) {
+      let parent = layer.parent_id
+      while (parent) {
+        if (requested.has(parent)) {
+          selected.add(layer.id)
+          break
+        }
+        parent = parents.get(parent) ?? null
+      }
+    }
+    if (this.strokes.targets.some(target => selected.has(target.layerID))) return true
+    return this.queue.some(cmd => (cmd.evidence && selected.has(cmd.evidence.layerID)) ||
+      writtenUnitsForOps(cmd.beforeState, cmd.ops).some(unit =>
+        unit === 'layers' || unit === 'canvas' || selected.has(unit.split(':')[1]!)))
+  }
+
   flushStrokes(): Promise<void> {
     return this.strokes.flush()
   }

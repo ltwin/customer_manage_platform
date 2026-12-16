@@ -97,7 +97,19 @@ func directlyReadableInTx(ctx context.Context, tx store.TxAccountScope, runID st
 	if present, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND content_revision_id=$3", canvasID, id); present || err != nil {
 		return present, err
 	}
-	present, err := tx.Exists(ctx, "creative_message_content_refs", "content_revision_id=$2 AND message_id IN (SELECT id FROM creative_agent_messages WHERE account_id=$1 AND conversation_id=$3 AND status='complete' AND (ordinal < (SELECT ordinal FROM creative_agent_messages WHERE account_id=$1 AND id=(SELECT trigger_message_id FROM creative_agent_runs WHERE account_id=$1 AND id=$4)) OR run_id=$4 OR (role='system' AND id IN (SELECT notification_message_id FROM creative_agent_tool_tasks WHERE account_id=$1 AND conversation_id=$3 AND notification_message_id IS NOT NULL))))", id, conversationID, runID)
+	if present, err := imagePreviewReadableInTx(ctx, tx, runID, canvasID, id); present || err != nil {
+		return present, err
+	}
+	// Reading a private document preview does not grant later runs general
+	// access to the image via the tool's retained message.
+	present, err := tx.Exists(ctx, "creative_message_content_refs", `content_revision_id=$2 AND message_id IN (
+        SELECT id FROM creative_agent_messages WHERE account_id=$1 AND conversation_id=$3 AND status='complete'
+        AND COALESCE(body->>'tool_name','') <> 'read_image_doc'
+        AND (COALESCE(body->>'tool_name','') <> 'inspect_image' OR run_id=$4)
+        AND (ordinal < (SELECT ordinal FROM creative_agent_messages WHERE account_id=$1 AND id=(
+            SELECT trigger_message_id FROM creative_agent_runs WHERE account_id=$1 AND id=$4)) OR run_id=$4
+        OR (role='system' AND id IN (SELECT notification_message_id FROM creative_agent_tool_tasks
+            WHERE account_id=$1 AND conversation_id=$3 AND notification_message_id IS NOT NULL))))`, id, conversationID, runID)
 	if err != nil || present || !libraryOpen(consent, library) {
 		return present, err
 	}
@@ -219,7 +231,7 @@ func withoutThumbnail(content, reason string) (string, bool) {
 		label, body = "", content
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(body), &fields) != nil || fields["model"] == nil && fields["material"] == nil && fields["pose"] == nil && fields["hdri"] == nil {
+	if json.Unmarshal([]byte(body), &fields) != nil || fields["preview_content_revision_id"] == nil && fields["model"] == nil && fields["material"] == nil && fields["pose"] == nil && fields["hdri"] == nil {
 		return content, false
 	}
 	why, err := json.Marshal(reason)
@@ -227,6 +239,7 @@ func withoutThumbnail(content, reason string) (string, bool) {
 		return content, false
 	}
 	delete(fields, "image_revision_id")
+	delete(fields, "preview_content_revision_id")
 	fields["thumbnail_omitted"] = why
 	raw, err := json.Marshal(fields)
 	if err != nil {
@@ -489,7 +502,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 	seen := map[string]bool{}
 	var total int64
 	var delayed []llmgateway.Message
-	var webBound []string
+	var boundImages []string
 	for _, i := range imageMessageOrder(source) {
 		message := source[i]
 		if items, ok := webImports[i]; ok {
@@ -497,7 +510,7 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			if err != nil {
 				return nil, err
 			}
-			webBound = append(webBound, boundIDs...)
+			boundImages = append(boundImages, boundIDs...)
 			if caption != "" {
 				label := llmgateway.Block{Kind: llmgateway.BlockText, Text: "import_web_images 导入的网页参考图（" + caption + "；每张图上方标明对应 node_id 与修订，请逐张核对后再选用）"}
 				delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: append([]llmgateway.Block{label}, blocks...)})
@@ -520,13 +533,9 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 			continue
 		}
 		id, _ := message.Extra[imageRefsKey].(string)
-		if message.Role == schema.Tool && (toolNames[message.ToolCallID] == readAssetTool || toolNames[message.ToolCallID] == renderViewTool) {
-			var result struct {
-				ImageID string `json:"image_revision_id"`
-			}
-			if json.Unmarshal([]byte(message.Content), &result) == nil {
-				id = result.ImageID
-			}
+		toolName := messageToolName(message, toolNames)
+		if message.Role == schema.Tool && (toolName == readAssetTool || toolName == renderViewTool || imageReadResult(toolName)) {
+			id = messageImageID(message)
 		}
 		if id == "" || seen[id] {
 			continue
@@ -601,15 +610,23 @@ func (h *runtimeHandler) bindMessages(ctx context.Context, source []*schema.Mess
 		block := llmgateway.Block{Kind: llmgateway.BlockImageInput, Image: handle}
 		if message.Role == schema.Tool {
 			label := "（read_asset 读取结果）"
-			if toolNames[message.ToolCallID] == renderViewTool {
+			switch toolName {
+			case renderViewTool:
 				label = "（render_view 截图）"
+			case readImageDocTool:
+				label = "（read_image_doc 图像预览，请按 preview_revision 判断版本）"
+			case inspectImageTool:
+				label = "（inspect_image 指定范围回看）"
+			}
+			if imageReadResult(toolName) {
+				boundImages = append(boundImages, id)
 			}
 			delayed = append(delayed, llmgateway.Message{Role: llmgateway.RoleUser, Blocks: []llmgateway.Block{{Kind: llmgateway.BlockText, Text: referenceLabel(id) + label}, block}})
 		} else {
 			messages[i].Blocks = append(messages[i].Blocks, block)
 		}
 	}
-	h.setBoundRevisions(webBound)
+	h.setBoundRevisions(boundImages)
 	keptSource := source
 	if len(invalidatedCompactions) > 0 {
 		keptSource = make([]*schema.Message, 0, len(source)-len(invalidatedCompactions))
@@ -642,15 +659,16 @@ type promptContext struct {
 }
 
 type canvasNodeContext struct {
-	ID       string  `json:"id"`
-	Title    string  `json:"title"`
-	Type     string  `json:"type"`
-	Parent   *string `json:"parent_id,omitempty"`
-	X        float64 `json:"x"`
-	Y        float64 `json:"y"`
-	Width    float64 `json:"width"`
-	Height   float64 `json:"height"`
-	Revision *string `json:"content_revision_id,omitempty"`
+	ID         string  `json:"id"`
+	Title      string  `json:"title"`
+	Type       string  `json:"type"`
+	Parent     *string `json:"parent_id,omitempty"`
+	X          float64 `json:"x"`
+	Y          float64 `json:"y"`
+	Width      float64 `json:"width"`
+	Height     float64 `json:"height"`
+	Revision   *string `json:"content_revision_id,omitempty"`
+	DocumentID *string `json:"document_id,omitempty"`
 	// CreatedAt is when the node first appeared; undoing its removal keeps it.
 	CreatedAt time.Time `json:"created_at"`
 	// Text is the start of a text node's body; read_asset reads all of it.
@@ -725,6 +743,9 @@ func canvasView(c creativecanvas.Canvas, offset, limit int) canvasContext {
 		on[n.ID] = true
 		node := canvasNodeContext{ID: n.ID, Title: n.Title, Type: strings.TrimPrefix(n.TypeKey, "core."), Parent: n.ParentID, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height,
 			Revision: n.ContentRevisionID, CreatedAt: n.CreatedAt.UTC(), Generation: n.Status.GenerationState, Error: n.Status.Error}
+		if n.TypeKey == "core.layered_image" && !n.Unavailable && n.DocumentTrashed != nil && !*n.DocumentTrashed {
+			node.DocumentID = n.DocumentID
+		}
 		if n.Content != nil && n.Content.Payload.Body != nil && n.TypeKey == "core.text" {
 			node.Text = utf8Prefix(*n.Content.Payload.Body, textPreviewBytes)
 		}
@@ -795,6 +816,9 @@ func readCanvasView(ctx context.Context, scope store.AccountScope, access readAc
 	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
 		for i := range view.Nodes {
 			node := &view.Nodes[i]
+			if _, internal := access.(runReadAccess); !internal {
+				node.DocumentID = nil
+			}
 			if node.Text == "" || node.Revision == nil {
 				continue
 			}
@@ -1041,9 +1065,13 @@ func (h *runtimeHandler) readHistory(ctx context.Context, raw string) (string, e
 		if skillHistoryTool(b.ToolName) {
 			text = skillHistoryUnloaded
 		}
-		if contentReadTool(b.ToolName) {
+		switch {
+		case imageReadResult(b.ToolName):
+			text = imageReadHistory
+			refs = nil
+		case contentReadTool(b.ToolName):
 			text = "曾读取内容；正文请用 read_asset 重新读取"
-		} else if role == "tool" && payloadContainsLibrary(b.ToolName, "", text) {
+		case role == "tool" && payloadContainsLibrary(b.ToolName, "", text):
 			if !libraryAllowed {
 				text = libraryWithheld
 			} else {
@@ -1260,9 +1288,13 @@ func messageImageID(m *schema.Message) string {
 	}
 	if m.Role == schema.Tool {
 		var result struct {
-			ID string `json:"image_revision_id"`
+			ID      string `json:"image_revision_id"`
+			Preview string `json:"preview_content_revision_id"`
 		}
 		if json.Unmarshal([]byte(m.Content), &result) == nil {
+			if result.Preview != "" {
+				return result.Preview
+			}
 			return result.ID
 		}
 	}

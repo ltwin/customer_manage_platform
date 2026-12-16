@@ -500,6 +500,10 @@ func transcriptLine(role string, body Body, library, withSceneRefs bool) string 
 			b.WriteString("曾加载 Skill 方法或资源；正文不纳入摘要，需要时按原固定版本重新加载")
 			return b.String()
 		}
+		if imageReadResult(body.ToolName) {
+			b.WriteString(imageReadHistory)
+			return b.String()
+		}
 		if contentReadTool(body.ToolName) {
 			b.WriteString("曾读取内容；正文请用 read_asset 重新读取")
 			return b.String()
@@ -711,6 +715,9 @@ func (s *Service) admitCompactionDispatchInTx(ctx context.Context, tx store.TxAc
 	}
 	if rev != built.ConsentRevision || libraryOpen(consent, true) != built.LibraryOpen {
 		return errCompactionConsentChanged
+	}
+	if err := s.admitImageDispatchInTx(ctx, tx, held, consent); err != nil {
+		return err
 	}
 	if built.UsedPreviousID != "" {
 		active, err := tx.Exists(ctx, "creative_agent_compactions", "id=$2 AND invalidated_at IS NULL", built.UsedPreviousID)

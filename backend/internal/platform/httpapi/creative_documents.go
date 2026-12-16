@@ -26,6 +26,10 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 		abortError(c, status, CodeValidationFailed, "请求参数不合法")
 	}}
 
+	r.POST("/creative/image-jobs/claim", w.ClaimCreativeImageJob)
+	r.POST("/creative/image-jobs/:job_id/lease", w.LeaseCreativeImageJob)
+	r.POST("/creative/image-jobs/:job_id/complete", w.CompleteCreativeImageJob)
+	r.GET("/creative/documents/:id/image-jobs", w.ListCreativeImageJobs)
 	r.POST("/creative/image-tiles/lookup", w.LookupCreativeImageTiles)
 	r.POST("/creative/documents/:id/image-import", w.ImportCreativeImageSource)
 	r.POST("/creative/image-tiles/read-tickets", w.IssueCreativeImageTileTickets)

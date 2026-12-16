@@ -41,7 +41,7 @@ const browserClock: SessionClock = {
   online: () => navigator.onLine,
 }
 
-function rasterPublisher(account: string, documentID: string, pool: TileWorkerPool): LocalPublisher {
+export function rasterPublisher(account: string, documentID: string, pool: TileWorkerPool): LocalPublisher {
   return async (raster, signal, status) => {
     const check = () => {
       signal.throwIfAborted()
@@ -74,6 +74,7 @@ function rasterPublisher(account: string, documentID: string, pool: TileWorkerPo
 // 发送前按独立快照上传。不会排入摄影师的命令队列或改变本地历史。
 export async function stageSharedSelection(
   draft: SharedSelection, pool: TileWorkerPool, operationID: string, createdAt: string, signal: AbortSignal,
+  revision = draft.binding.revision,
 ) {
   const b = draft.binding
   const active = AbortSignal.any([signal, draft.signal])
@@ -85,7 +86,7 @@ export async function stageSharedSelection(
   active.throwIfAborted()
   const result = await createImageInput(b.account, b.document, {
     operation_id: operationID, client_created_at: createdAt,
-    payload: { kind: 'selection', revision: b.revision, upload_id: id, width, height,
+    payload: { kind: 'selection', revision, upload_id: id, width, height,
       canvas_id: b.canvasID, document_node_id: b.nodeID, session_id: b.sessionID,
       layer_id: b.layerID, face: b.face, usage: draft.usage },
   }, active)

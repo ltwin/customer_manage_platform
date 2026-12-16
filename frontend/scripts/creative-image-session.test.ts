@@ -3175,3 +3175,52 @@ test('局部合并与另存分别恢复原像素、移除副本，不回退其�
   assert.deepEqual(copy.inverseOps, [{ op: 'remove_layers', ids: [other.id] }])
   assert.deepEqual(Object.keys(copy.unitRevsAfter).sort(), ['layer:' + other.id, 'layer:' + other.id + ':pixels', 'layers'])
 })
+
+test('助手等待目标保存回执，独立图层可先发，等待能取消且不影响保存', async () => {
+  const { confirmedImageContext } = await import('../src/creative-canvas/editor/imageComposer.ts')
+  const { messageSteps } = await import('../src/creative-canvas/editor/agentState.ts')
+  const a = generateLayerID(), b = generateLayerID()
+  const doc = makeDoc('2', [makeLayer(a, 0), makeLayer(b, 1)])
+  let acknowledge!: () => void
+  const receipt = new Promise<void>(ok => { acknowledge = ok })
+  const transport: ImageSessionTransport = {
+    async readDocument() { return doc },
+    async readRevisions() { return { items: [], next_cursor: null } },
+    async readRevision() { throw new Error('unused') },
+    async batchGetManifests(ids) { return Object.fromEntries(ids.map(id => [id, sampleManifest(id)])) },
+    async command() {
+      await receipt
+      return { revision: '3', changed_units: ['layer:' + a], removed_units: [], annotated_units: [], reset_required: false }
+    },
+  }
+  const session = new ImageSession({ accountID: 'acc_1', documentID: doc.id, transport, clock: makeClock().clock })
+  await session.start()
+  const update = session.commitOps({ label: '描光', ops: [{ op: 'update_layers', layers: [{ id: a, opacity: 0.5 }] }] })
+  const signal = new AbortController().signal
+  const targets = [a, a]
+  let ready = false
+  const pending = confirmedImageContext(session, targets, 'image', signal).then(context => {
+    ready = true
+    return context
+  })
+  targets.splice(0, 2, b)
+  const early = await confirmedImageContext(session, [b], 'image', signal)
+  assert.deepEqual(early, { document_id: doc.id, revision: '2', layer_ids: [b], target: 'image' })
+  const cancelled = new AbortController()
+  const aborted = confirmedImageContext(session, [a], 'image', cancelled.signal)
+  cancelled.abort()
+  await assert.rejects(aborted, { name: 'AbortError' })
+  assert.equal(ready, false)
+  acknowledge()
+  await update
+  const image = await pending
+  assert.deepEqual(image, { document_id: doc.id, revision: '3', layer_ids: [a], target: 'image' })
+  await assert.rejects(confirmedImageContext(session, [a], 'mask', signal))
+  await assert.rejects(confirmedImageContext(session, ['gone'], 'image', signal))
+  const send = { model: 'text', segments: [], scene: null, image: { ...image, selection_input_id: 'input_id' } }
+  const request = messageSteps('c', send)[0]!
+  assert.deepEqual(request.payload, {
+    model_key: 'text', instruction: { schema_version: 1, instruction_segments: [] }, image_context: send.image,
+  })
+  session.dispose()
+})
