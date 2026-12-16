@@ -131,8 +131,11 @@ export function useSelection(
     const result = await doc.stepHistory(redo)
     if (doc === session.current && result.applied && result.selection !== undefined) assign(result.selection)
   }
-  const execute = async (command: SelectionCommand | null) => {
-    if (!command) {
+  const execute = async (
+    input: SelectionCommand | null | ((signal: AbortSignal) => Promise<SelectionCommand>),
+    validate?: () => void,
+  ) => {
+    if (!input) {
       cancel()
       record(null)
       return
@@ -147,8 +150,9 @@ export function useSelection(
       if (job.current === controller) setPhase('slow')
     }, SELECTION_PROGRESS_DELAY_MS)
     try {
+      const command = typeof input === 'function' ? await input(controller.signal) : input
       const old =
-        command.type === 'all' || (command.type === 'draw' && command.op === 'replace')
+        command.type === 'all' || ((command.type === 'draw' || command.type === 'mask') && command.op === 'replace')
           ? null
           : current.current
       const s = await worker.select(
@@ -157,7 +161,10 @@ export function useSelection(
         command,
         controller.signal,
       )
-      if (!controller.signal.aborted) record(s)
+      if (!controller.signal.aborted) {
+        validate?.()
+        record(s)
+      }
     } catch (e) {
       if (!controller.signal.aborted) report(e instanceof Error ? e.message : '选区计算失败')
     } finally {

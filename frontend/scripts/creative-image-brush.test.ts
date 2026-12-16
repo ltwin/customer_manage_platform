@@ -149,6 +149,11 @@ test('快捷键遵守工具上下文、平台组合键、输入法与变换状�
   assert.equal(key('}', { metaKey: true, shiftKey: true }), 'layer:top')
   assert.equal(key('E', { shiftKey: true }), 'layer:merge')
   assert.equal(key('e', { ctrlKey: true }), 'layer:merge')
+  for (const mod of [{ ctrlKey:true }, { metaKey:true }]) {
+    assert.equal(key('E', { ...mod, shiftKey:true }), 'layer:merge-visible')
+    assert.equal(key('E', { ...mod, shiftKey:true }, true), null)
+    assert.equal(key('E', { ...mod, shiftKey:true, altKey:true }), null)
+  }
   assert.equal(key('I', { shiftKey: true }), 'paint:invert')
   assert.equal(key('i', { metaKey: true }), 'paint:invert')
   assert.equal(key('@', { code: 'Digit2', shiftKey: true }), 'layer:image')

@@ -1,6 +1,7 @@
 package creativeimagedoc
 
 import (
+	"cmp"
 	"encoding/json"
 	"math"
 	"regexp"
@@ -127,6 +128,7 @@ func (s *TransformSource) matchesDisplay(root string, bounds Bounds) bool {
 }
 
 type Layer struct {
+	Adjustment         *Adjustment      `json:"adjustment,omitempty"`
 	ID                 string           `json:"id"`
 	Kind               string           `json:"kind"`
 	Name               string           `json:"name"`
@@ -164,7 +166,19 @@ var colors = strings.Fields("none red orange yellow green blue gray")
 func between(n, lo, hi float64) bool { return !math.IsNaN(n) && n >= lo && n <= hi }
 
 func (l Layer) valid() bool {
-	if !layerID.MatchString(l.ID) || l.Kind != "pixel" && l.Kind != "group" || l.Order < 0 || strings.TrimSpace(l.Name) == "" || utf8.RuneCountInString(l.Name) > 200 {
+	if !layerID.MatchString(l.ID) || l.Order < 0 || strings.TrimSpace(l.Name) == "" || utf8.RuneCountInString(l.Name) > 200 {
+		return false
+	}
+	switch l.Kind {
+	case "pixel", "group":
+		if l.Adjustment != nil {
+			return false
+		}
+	case "adjustment":
+		if l.Adjustment == nil || l.Adjustment.canonical == "" || l.Bounds != (Bounds{}) {
+			return false
+		}
+	default:
 		return false
 	}
 	if l.Kind != "pixel" && (l.TransparencyLocked || l.PixelsLocked) {
@@ -193,7 +207,40 @@ func (l Layer) valid() bool {
 	return m == nil || (m.Root == "" || rootID.MatchString(m.Root)) && between(m.Density, 0, 1) && between(m.Feather, 0, 250) && (m.Default == "white" || m.Default == "black")
 }
 
+// Resolve chains before filtering hidden layers. A non-clipped adjustment
+// ends the previous chain and cannot itself serve as the next base.
+func adjustmentBases(layers []Layer) (map[string]string, error) {
+	if !slices.ContainsFunc(layers, func(l Layer) bool { return l.Clipped }) {
+		return nil, nil
+	}
+	ordered := slices.Clone(layers)
+	slices.SortFunc(ordered, func(a, b Layer) int { return cmp.Compare(a.Order, b.Order) })
+	bases := map[string]string{}
+	targets := map[string]string{}
+	for _, l := range ordered {
+		parent := ""
+		if l.Parent != nil {
+			parent = *l.Parent
+		}
+		switch {
+		case !l.Clipped && l.Kind == "adjustment":
+			delete(bases, parent)
+		case !l.Clipped:
+			bases[parent] = l.ID
+		case bases[parent] == "":
+			return nil, creativeops.ErrValidation
+		case l.Kind == "adjustment":
+			targets[l.ID] = bases[parent]
+		}
+	}
+	return targets, nil
+}
+
 func (d *DocumentState) validate() error {
+	return d.validateTransition(nil)
+}
+
+func (d *DocumentState) validateTransition(previous map[string]string) error {
 	c := d.Canvas
 	if d.Version != 1 || !validDimensions(c.Width, c.Height) || c.PPI < 1 || c.PPI > 2400 || c.ColorSpace != "srgb8" || d.Layers == nil {
 		return creativeops.ErrValidation
@@ -207,7 +254,7 @@ func (d *DocumentState) validate() error {
 		order  int
 	}
 	places := map[position]bool{}
-	bottoms := map[string]Layer{}
+
 	for _, l := range d.Layers {
 		if !l.valid() {
 			return creativeops.ErrValidation
@@ -223,15 +270,14 @@ func (d *DocumentState) validate() error {
 			return creativeops.ErrValidation
 		}
 		places[key] = true
-		if first, ok := bottoms[key.parent]; !ok || l.Order < first.Order {
-			bottoms[key.parent] = l
-		}
 		nodes[l.ID] = l
 	}
-	// Exactly one sibling can be bottom-most. All higher clipped siblings
-	// then necessarily have a base, even when it is hidden.
-	for _, l := range bottoms {
-		if l.Clipped {
+	current, err := adjustmentBases(d.Layers)
+	if err != nil {
+		return err
+	}
+	for id, base := range previous {
+		if next, clipped := current[id]; clipped && next != base {
 			return creativeops.ErrValidation
 		}
 	}

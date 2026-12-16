@@ -218,12 +218,8 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 	if err != nil {
 		return CommandResult{}, err
 	}
-	if guard, ok := t.(interface {
-		CheckReader(context.Context, creativecontent.Payload) error
-	}); ok {
-		if err := guard.CheckReader(ctx, cur.Content.Payload); err != nil {
-			return CommandResult{}, err
-		}
+	if err := checkReader(ctx, t, cur); err != nil {
+		return CommandResult{}, err
 	}
 	next := head.Revision + 1
 	pre := map[string]bool{}
@@ -356,7 +352,7 @@ func planRestore(ctx context.Context, tx store.TxAccountScope, t Type, cur Curre
 	if k < 1 || k >= cur.Revision {
 		return write{}, creativeops.Explain(creativeops.ErrValidation, "只能恢复到第 1 到第 %d 版", cur.Revision-1)
 	}
-	old, err := loadRestoreSource(ctx, tx, cur.Document, k)
+	old, err := loadRestoreSource(ctx, tx, t, cur.Document, k)
 	if err != nil {
 		return write{}, err
 	}
@@ -399,7 +395,7 @@ func planRestoreUnits(ctx context.Context, tx store.TxAccountScope, t Type, cur 
 			typeUnits = append(typeUnits, u)
 		}
 	}
-	old, err := loadRestoreSource(ctx, tx, cur.Document, k)
+	old, err := loadRestoreSource(ctx, tx, t, cur.Document, k)
 	if err != nil {
 		return write{}, err
 	}
@@ -430,13 +426,26 @@ func planRestoreUnits(ctx context.Context, tx store.TxAccountScope, t Type, cur 
 	return w, checkChanges(cur.Document, touched, w.changes)
 }
 
+func checkReader(ctx context.Context, t Type, cur Current) error {
+	if guard, ok := t.(interface {
+		CheckReader(context.Context, creativecontent.Payload) error
+	}); ok {
+		return guard.CheckReader(ctx, cur.Content.Payload)
+	}
+	return nil
+}
+
 // loadRestoreSource reads revision k for a restore. Documents created before
 // history existed only have their current revision on record, so a missing
 // older one is a bad request rather than a missing document.
-func loadRestoreSource(ctx context.Context, tx store.TxAccountScope, head Document, k int64) (Current, error) {
+func loadRestoreSource(ctx context.Context, tx store.TxAccountScope, t Type, head Document, k int64) (Current, error) {
 	old, err := loadInTx(ctx, tx, head, k)
 	if errors.Is(err, ErrRevisionNotFound) {
 		return Current{}, creativeops.Explain(creativeops.ErrValidation, "第 %d 版没有保存历史，不能恢复", k)
+	}
+	// Even a metadata-only restore must be able to read its source.
+	if err == nil {
+		err = checkReader(ctx, t, old)
 	}
 	return old, err
 }

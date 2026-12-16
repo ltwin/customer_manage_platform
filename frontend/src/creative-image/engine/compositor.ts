@@ -1,7 +1,11 @@
+import type { Adjustment } from '../state/adjustment.ts'
+import histogramWgsl from './shaders/histogram.wgsl?raw'
+import { adjustmentKey, encodeAdjustment, type AdjustmentHistogram } from './adjustment.ts'
 import { ThumbnailTiles, type ThumbnailReader } from '../state/layerThumbnail.ts'
 import { downsampleR8ToMip, downsampleRgbaToMip } from '../workers/mip.ts'
 import { readBlock, type LocalTile, type LocalRaster, type DeferredTransform } from '../state/localPixels.ts'
 import compositeWgsl from './shaders/composite.wgsl?raw'
+import clarityWgsl from './shaders/clarity.wgsl?raw'
 import coverageWgsl from './shaders/coverage.wgsl?raw'
 import fillWgsl from './shaders/fill.wgsl?raw'
 import downsampleWgsl from './shaders/downsample.wgsl?raw'
@@ -39,7 +43,10 @@ import { TILE_EDGE_DEFAULT } from '../workers/protocol.ts'
 
 export type CompositorLayer = {
   id: string
-  kind: 'pixel' | 'group'
+  kind: 'pixel' | 'group' | 'adjustment'
+  adjustment?: Adjustment
+  /** Transient viewport diagnostic. Never part of the document adjustment. */
+  previewSharpeningMask?: boolean
   parent_id: string | null
   order: number
   visible: boolean
@@ -301,6 +308,21 @@ function usesBackdrop(l: CompositorLayer) {
   return l.kind === 'group' && l.blend_mode === 'pass_through' && !l.clipped
 }
 
+// The coarse guide needs six cells of blur, one for interpolation and
+// one for alignment. Stacked adjustments require the sum of their support.
+function adjustmentHalo(scene: CompositorScene, step: number) {
+  let pad = 0
+  for (const l of scene.layers) {
+    if (!l.visible || l.adjustment?.type !== 'clarity_dehaze') continue
+    const { clarity, dehaze, sharpness } = l.adjustment.settings
+    if (l.previewSharpeningMask) pad += Math.ceil(2 / step)
+    else if (clarity) pad += Math.ceil(64 / step)
+    else if (dehaze) pad += Math.max(1, Math.floor(4 / step))
+    else if (sharpness) pad += Math.ceil(2 / step)
+  }
+  return pad
+}
+
 function maskHalo(layer: CompositorLayer, step: number) {
   return layer.mask?.enabled && layer.mask.density > 0 && layer.mask.manifest_root_id
     ? maskFeatherRadius(layer.mask.feather, step) : 0
@@ -312,6 +334,8 @@ function maskRegion(layer: CompositorLayer, rect: IntRect, step: number) {
 }
 
 type MaskScratch = {
+  guide?: TrackedScratchTexture
+  blur?: TrackedScratchTexture
   raw?: TrackedScratchTexture
   horizontal?: TrackedScratchTexture
   result?: TrackedScratchTexture
@@ -467,8 +491,14 @@ function getManifestSlotMap(manifest: CompositorManifest): Pick<ReadonlyMap<stri
 
 function buildLayerTree(layers: readonly CompositorLayer[]): LayerTreeNode[] {
   const byID = new Map<string, LayerTreeNode>()
+  let preview: LayerTreeNode | undefined
   for (const l of layers) {
-    byID.set(l.id, { layer: l, children: [] })
+    const node: LayerTreeNode = { layer: l, children: [] }
+    if (l.previewSharpeningMask && l.adjustment?.type === 'clarity_dehaze') {
+      node.layer = { ...l, visible: true, opacity: 1, fill_opacity: 1, blend_mode: 'normal', mask: undefined }
+      preview = node
+    }
+    byID.set(l.id, node)
   }
   const roots: LayerTreeNode[] = []
   for (const node of byID.values()) {
@@ -510,7 +540,77 @@ function buildLayerTree(layers: readonly CompositorLayer[]): LayerTreeNode[] {
     }
     return result
   }
-  return arrange(roots)
+  const tree = arrange(roots)
+  // Show the mask of the actual input, even for clipped adjustments.
+  // Upper layers, group blending and the layer mask must not tint it.
+  if (preview) return [...(adjustmentInput(tree,preview.layer.id) ?? []), preview]
+  return tree
+}
+
+// Stop at the target in the real compositing tree. A pass-through group
+// inherits the accumulated backdrop even if it applies a mask on exit.
+// An isolated group (including the synthetic clip group) starts transparent.
+function adjustmentInput(tree: LayerTreeNode[], target: string) {
+  const result: LayerTreeNode[] = []
+  const visit = (nodes: LayerTreeNode[]): boolean => {
+    for (const node of nodes) {
+      const l = node.layer
+      if (l.id === target) return l.kind === 'adjustment'
+      if (!nodeContainsLayer(node, target)) {
+        if (l.visible) result.push(node)
+        continue
+      }
+      if (!l.visible) {
+        result.length = 0
+        return true
+      }
+      if (!usesBackdrop(l)) result.length = 0
+      return visit(node.children)
+    }
+    return false
+  }
+  return visit(tree) ? result : null
+}
+
+function histogramPrefix(scene: CompositorScene, target: string) {
+  const layers = scene.layers.map(l => l.id === target ? { ...l, visible: true, opacity: 1 } : l)
+  const result = adjustmentInput(buildLayerTree(layers), target)
+  if (!result) return null
+  const edge = Math.max(scene.canvasWidth, scene.canvasHeight)
+  const scale = edge <= 1024 ? 1 : edge <= 2048 ? 2 : 4
+  // Compositor instances belong to one document. Root identities are
+  // immutable, so neither revision numbers nor UI-only state enter the key.
+  const key = JSON.stringify([target, scene.canvasWidth, scene.canvasHeight, scale, result],
+    (name, v) => name === 'adjustment' ? adjustmentKey(v) : v)
+  return { key, nodes: result, scale }
+}
+
+// Stratify the full document, independent of camera position. For big photos
+// take one 256px patch per stratum, aligned inside a 512px tile where possible.
+// 8192² × 20 visits 9 × 20 ordinary source tiles rather than 256 × 20.
+// Retain dense sampling for small documents and narrow panoramas' short side.
+function* histogramRegions(scene: CompositorScene): Generator<IntRect> {
+  const { canvasWidth, canvasHeight } = scene
+  const dense = Math.max(canvasWidth, canvasHeight) <= 2048
+  const spans = (size: number) => {
+    if (dense) return size <= 1024 ? [[0, size]] : [[0, 1024], [1024, size - 1024]]
+    const count = Math.min(3, Math.ceil(size / 512))
+    const length = Math.min(size, 256)
+    return Array.from({ length: count }, (_, i) => {
+      const cell = Math.floor((i + 0.5) * Math.ceil(size / 512) / count)
+      const start = Math.min(size - length, cell * 512 + 128)
+      return [start, length]
+    })
+  }
+  for (const [y, height] of spans(canvasHeight)) {
+    for (const [x, width] of spans(canvasWidth)) yield { x, y, width, height }
+  }
+}
+
+type HistogramRequest = {
+  key: string
+  controller: AbortController
+  promise: Promise<AdjustmentHistogram | null>
 }
 
 function layerWorldRect(l: CompositorLayer): IntRect | null {
@@ -569,6 +669,7 @@ export class ImageCompositor {
 
   private ctx: GPUCanvasContext | null = null
   private compositePipeline: GPUComputePipeline | null = null
+  private clarityPipeline: GPUComputePipeline | null = null
   private coveragePipeline: GPUComputePipeline | null = null
   private fillPipeline: GPUComputePipeline | null = null
   private resamplePipeline: GPUComputePipeline | null = null
@@ -578,6 +679,7 @@ export class ImageCompositor {
   private nearestSampler: GPUSampler | null = null
   private transparent1x1: GPUTexture | null = null
   private white1x1: GPUTexture | null = null
+  private readonly adjustmentTables = new Map<string, { operation: number; texture: GPUTexture }>()
   private identityLut: GPUTexture | null = null
   private presentUniformBuf: GPUBuffer | null = null
 
@@ -739,7 +841,7 @@ export class ImageCompositor {
     this.transparent1x1 = this.createSolidTexture(device, new Uint8Array([0, 0, 0, 0]), 'rgba8unorm')
     this.white1x1 = this.createSolidTexture(device, new Uint8Array([255, 255, 255, 255]), 'rgba8unorm')
 
-    // Identity 256x1 LUT for binding 5 (forward-compatible 4-sampled-texture compute contract).
+    // Default binding 5 for ordinary layers without an adjustment table.
     const lutData = new Uint8Array(256 * 4)
     for (let i = 0; i < 256; i++) {
       lutData[i * 4] = i
@@ -802,13 +904,14 @@ export class ImageCompositor {
     width: number,
     height: number,
     strict = false,
+    format: 'rgba8unorm' | 'rgba16float' = 'rgba8unorm',
   ): TrackedScratchTexture {
     const key = `scratch:${this.scratchSeq++}:${label}`
-    const bytes = width * height * 4
+    const bytes = width * height * (format === 'rgba16float' ? 8 : 4)
     const tex = device.createTexture({
       label,
       size: [width, height],
-      format: 'rgba8unorm',
+      format,
       usage:
         GPUTextureUsage.TEXTURE_BINDING |
         GPUTextureUsage.STORAGE_BINDING |
@@ -861,6 +964,8 @@ export class ImageCompositor {
   }
 
   private releaseGpuObjects(): void {
+    this.cancelAdjustmentHistogram()
+    this.histogramPipeline = undefined
     this.inCommandEncoding = false
     this.flushPendingDestroy()
     for (const entry of this.brushHandoffs.values()) entry.release(false)
@@ -892,6 +997,7 @@ export class ImageCompositor {
     this.presentUniformBuf = null
     this.compositePipeline = null
     this.coveragePipeline = null
+    this.clarityPipeline = null
     this.fillPipeline = null
     this.resamplePipeline = null
     this.downsamplePipeline = null
@@ -920,6 +1026,7 @@ export class ImageCompositor {
   private readonly imported = new Map<string, LocalTile>()
   private readonly thumbnailTiles = new ThumbnailTiles()
   private thumbnailQueue: Promise<void> = Promise.resolve()
+  private postponeThumbnailUntil = 0
   private readonly thumbnailRequests = new Set<ReadonlySet<string>>()
 
   // Let the normal viewport pipeline populate the small cache first. At most
@@ -947,6 +1054,14 @@ export class ImageCompositor {
       if (hit) return hit
     }
     const job = this.thumbnailQueue.then(async () => {
+      // A small dock can expose previously hidden rows when switching to
+      // Curves. A cache miss there must not start a full cold thumbnail scan
+      // during a drag. Time-based expiry also handles lost capture / Escape.
+      while (!signal.aborted && !this.disposed && !this.thumbnailTiles.get(id)) {
+        const delay = this.postponeThumbnailUntil - performance.now()
+        if (delay <= 0) break
+        await new Promise(resolve => setTimeout(resolve, delay))
+      }
       signal.throwIfAborted()
       if (this.disposed) throw new Error('图像会话已关闭')
       const hit = this.thumbnailTiles.get(id)
@@ -1375,6 +1490,9 @@ export class ImageCompositor {
         const oldRect = this.prevLayerRects.get(l.id) ?? null
         const changed =
           !old ||
+          old.kind !== l.kind ||
+          old.previewSharpeningMask !== l.previewSharpeningMask ||
+          (old.adjustment !== l.adjustment && adjustmentKey(old.adjustment) !== adjustmentKey(l.adjustment)) ||
           old.visible !== l.visible ||
           old.clipped !== l.clipped ||
           old.blend_mode !== l.blend_mode ||
@@ -1533,7 +1651,9 @@ export class ImageCompositor {
   // Submit that first batch now. Waiting for another rAF adds an entire
   // display interval. Further samples share a single scheduled pass.
   scheduleBrushRender(): void {
-    if (this.disposed || !this.beforePresent) return
+    if (this.disposed) return
+    if (this.scene && this.adjustmentActive(this.scene)) this.postponeThumbnailUntil = performance.now() + 120
+    if (!this.beforePresent) return
     if (this.brushFrame !== null) return this.scheduleRender()
     this.brushFrame = requestAnimationFrame(() => { this.brushFrame = null })
     queueMicrotask(() => {
@@ -1595,7 +1715,12 @@ export class ImageCompositor {
     const budget = this.gpu.effectiveBudget
     const maxMip = budget?.maxPyramidMip ?? 3
     const mip = selectMipLevel(this.camera.zoom, maxMip)
-    const visRect = this.visibleDocRect(cssW, cssH)
+    const visible = this.visibleDocRect(cssW, cssH)
+    // Include the filter footprint in cache coverage, streaming priority,
+    // compact backdrops and HD readiness, even during pan or brush input.
+    const support = scene ? adjustmentHalo(scene, 1 << mip) << mip : 0
+    const visRect = scene && support
+      ? intersectRect(expandRect(visible, support), viewportBounds(scene)) ?? visible : visible
 
     if (scene && scene.layers.length > 0) {
       const cameraMoving = this.cameraMovedSinceLastFrame
@@ -1890,7 +2015,8 @@ export class ImageCompositor {
     // mark the entire original as visible.
     const pad = this.transformPreview
       ? TRANSFORM_HALO << targetMip
-      : targetMip >= 2 ? 0 : Math.min(PAN_MARGIN << targetMip, prefetchRings * TILE_EDGE_DEFAULT)
+      : targetMip >= 2 || this.adjustmentActive(scene) ? 0
+        : Math.min(PAN_MARGIN << targetMip, prefetchRings * TILE_EDGE_DEFAULT)
     const expanded = intersectRect(expandRect(visRect, pad), viewportBounds(scene)) ?? visRect
 
     type TileNeed = {
@@ -2464,9 +2590,15 @@ export class ImageCompositor {
     return cols * rows * faces * TILE_EDGE_DEFAULT ** 2 * 4 > this.tracker.limitBytes * 0.8
   }
 
+  private adjustmentActive(scene: CompositorScene): boolean {
+    return !!this.activeLayerID && scene.layers.some(l => l.id === this.activeLayerID && l.kind === 'adjustment')
+  }
+
   private viewportNodes(scene: CompositorScene, rect: IntRect, mip: number): LayerTreeNode[] {
     const entry = this.belowCache.get(`below:${mip}`)
-    if (entry?.prefix && rectsEqual(rect, entry.region) && this.compactViewport(scene, rect, mip)) {
+    const matches = entry && entry.region.x === rect.x && entry.region.y === rect.y &&
+      entry.width === Math.ceil(rect.width / (1 << mip)) && entry.height === Math.ceil(rect.height / (1 << mip))
+    if (matches && ((entry.prefix && this.compactViewport(scene, rect, mip)) || this.adjustmentActive(scene))) {
       const split = this.splitNodesForBelowCache(scene, rect, mip)
       if (entry.depsHash === split.belowSig) {
         this.tracker.touch(`below:${mip}`)
@@ -2563,7 +2695,10 @@ export class ImageCompositor {
     visibleResident: boolean,
   ): boolean {
     const scale = 1 << mip
-    const expanded = expandRect(dirtyDocRect, 2 * scale)
+    // A changed source pixel affects nearby output pixels. Their own
+    // neighborhoods require a second margin that must not be written back.
+    const radius = adjustmentHalo(scene, scale)
+    const expanded = expandRect(dirtyDocRect, (2 + radius) * scale)
     const clipped = intersectRect(cached.region, expanded)
     if (!clipped) {
       this.tracker.touch(`vppyr:${mip}`)
@@ -2588,11 +2723,14 @@ export class ImageCompositor {
       return false
     }
 
+    const srcX = Math.max(0, pxX0 - radius), srcY = Math.max(0, pxY0 - radius)
+    const srcW = Math.min(cached.width, pxX1 + radius) - srcX
+    const srcH = Math.min(cached.height, pxY1 + radius) - srcY
     const subDocRect: IntRect = {
-      x: cached.region.x + pxX0 * scale,
-      y: cached.region.y + pxY0 * scale,
-      width: subW * scale,
-      height: subH * scale,
+      x: cached.region.x + srcX * scale,
+      y: cached.region.y + srcY * scale,
+      width: srcW * scale,
+      height: srcH * scale,
     }
 
     const { allNodes, belowNodes, aboveNodes, belowSig } = this.splitNodesForBelowCache(scene, cached.region, mip)
@@ -2630,11 +2768,11 @@ export class ImageCompositor {
             scene,
             aboveNodes,
             subDocRect,
-            subW,
-            subH,
+            srcW,
+            srcH,
             scale,
             false,
-            { texture: cachedBelow.texture, srcOriginX: pxX0, srcOriginY: pxY0 },
+            { texture: cachedBelow.texture, srcOriginX: srcX, srcOriginY: srcY },
           )
         } else {
           subRes = this.compositeNodeList(
@@ -2643,14 +2781,14 @@ export class ImageCompositor {
             scene,
             allNodes,
             subDocRect,
-            subW,
-            subH,
+            srcW,
+            srcH,
             scale,
             false,
           )
         }
         encoder.copyTextureToTexture(
-          { texture: subRes.texture },
+          { texture: subRes.texture, origin: [pxX0 - srcX, pxY0 - srcY, 0] },
           { texture: cached.texture, origin: [pxX0, pxY0, 0] },
           [subW, subH],
         )
@@ -2685,7 +2823,9 @@ export class ImageCompositor {
     // sampling halo, not the speculative pan margin, for this short-lived target.
     // A brush backdrop needs only visible tiles. A partly loaded pan margin
     // must not prevent it from being cached for the rest of the stroke.
-    const compact = this.brushPreviews.size > 0 || this.compactViewport(scene, visRect, mip)
+    // No prefetch ring at low tier or coarse mips. A speculative margin
+    // would prevent a complete backdrop and cause source reloads on drag.
+    const compact = this.brushPreviews.size > 0 || this.adjustmentActive(scene) || this.compactViewport(scene, visRect, mip)
     const padDoc = (this.transformPreview ? TRANSFORM_HALO : compact ? 0 : PAN_MARGIN) * scale
     const maxEdge = 2560
     const maxSpanDoc = maxEdge * scale
@@ -2947,6 +3087,14 @@ export class ImageCompositor {
             continue
           }
           const bottom = cur?.texture ?? initialBottom!.texture
+          if (l.kind === 'adjustment') {
+            // The adjustment reads the current backdrop, including previous clips.
+            const dst = nextTarget()
+            this.blendLayer(device, encoder, scene, l, docRect, mipScale, strictTiles, bottom, bottom,
+              dst.texture, maskScratch)
+            cur = dst
+            continue
+          }
           let patch: TrackedScratchTexture | null
           if (l.kind === 'group') {
             patch = this.compositeNodeList(device, encoder, scene, node.children, docRect,
@@ -3399,8 +3547,16 @@ export class ImageCompositor {
         patch = result
       }
     }
+    if (layer.kind === 'adjustment' && !layer.adjustment) throw new Error('缺少调整图层参数')
+    // Adjustment layers don't use a pixel face. Reuse its binding for
+    // the guide without changing the pipeline's sampled texture budget.
+    if (!layer.previewSharpeningMask && layer.adjustment?.type === 'clarity_dehaze' && layer.adjustment.settings.clarity) {
+      top = this.clarityGuide(device, encoder, bottom, docRect, mipScale, scratch, strictTiles)
+    }
+    const table = layer.adjustment && this.adjustmentTable(device, layer.adjustment)
     this.dispatchCompositePass(device, encoder, {
-      bottom, top, output,
+      bottom, top, output, table: table?.texture,
+      lookupStrength: layer.adjustment?.type === 'color_lookup' ? layer.adjustment.settings.strength / 100 : 0,
       mask: patch?.texture ?? this.white1x1!,
       mode: blendModeCode(layer.blend_mode === 'pass_through' ? 'normal' : layer.blend_mode),
       docOriginX: docRect.x,
@@ -3411,9 +3567,54 @@ export class ImageCompositor {
       hasMask: Boolean(patch),
       maskDefault: background,
       maskDensity: mask?.density ?? 1,
-      operation: pickClip ? 2 : layer.clipped ? 1 : usesBackdrop(layer) ? 3 : 0,
+      operation: layer.previewSharpeningMask ? 18 : table?.operation ?? (pickClip ? 2 : layer.clipped ? 1 : usesBackdrop(layer) ? 3 : 0),
       mipScale,
     })
+  }
+
+  private clarityGuide(
+    device: GPUDevice, encoder: GPUCommandEncoder, source: GPUTexture, rect: IntRect,
+    scale: number, scratch: MaskScratch, strict: boolean,
+  ) {
+    const pipeline = this.clarityPipeline ??= device.createComputePipeline({
+      layout: 'auto', label: 'image-clarity',
+      compute: { module: device.createShaderModule({ label: 'image-clarity', code: clarityWgsl }), entryPoint: 'main' },
+    })
+    const cell = Math.max(1, 8 / scale)
+    const x = Math.floor((rect.x & 7) / scale), y = Math.floor((rect.y & 7) / scale)
+    const w = Math.ceil((source.width + x) / cell), h = Math.ceil((source.height + y) / cell)
+    const reserve = (key: 'guide' | 'blur') => {
+      const prev = scratch[key]
+      if (prev && prev.texture.width === w && prev.texture.height === h) return prev.texture
+      const next = this.allocateTrackedScratchTexture(device, 'clarity-' + key, w, h, strict, 'rgba16float')
+      this.pendingDestroyTrackedKeys.push(next.key)
+      scratch[key] = next
+      return next.texture
+    }
+    const guide = reserve('guide'), blur = reserve('blur')
+    const pass = (src: GPUTexture, dst: GPUTexture, axis: number) => {
+      const params = this.allocateTrackedBuffer(device, 'clarity-grid', 16,
+        GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, true)
+      this.pendingDestroyTrackedKeys.push(params.key)
+      device.queue.writeBuffer(params.buffer, 0, Int32Array.of(x,y,cell,axis))
+      const group = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: src.createView() },
+          { binding: 1, resource: dst.createView() },
+          { binding: 2, resource: { buffer: params.buffer } },
+        ],
+      })
+      const compute = encoder.beginComputePass()
+      compute.setPipeline(pipeline)
+      compute.setBindGroup(0,group)
+      compute.dispatchWorkgroups(Math.ceil(w/8), Math.ceil(h/8))
+      compute.end()
+    }
+    pass(source,guide,0)
+    pass(guide,blur,1)
+    pass(blur,guide,2)
+    return guide
   }
 
   private filterMask(
@@ -3466,6 +3667,42 @@ export class ImageCompositor {
     run(horizontal, result, true)
   }
 
+  private adjustmentTable(device: GPUDevice, adjustment: Adjustment) {
+    // Never overwrite an earlier layer's bindings before the encoder submits.
+    // Keep a bounded working set for repeated strips and interactive edits.
+    const key = 'adjustment:' + adjustmentKey(adjustment, true)
+    const cached = this.adjustmentTables.get(key)
+    if (cached) {
+      this.tracker.touch(key)
+      this.adjustmentTables.delete(key)
+      this.adjustmentTables.set(key, cached)
+      return cached
+    }
+    if (this.adjustmentTables.size >= 64) this.tracker.release(this.adjustmentTables.keys().next().value!)
+    const { operation, data } = encodeAdjustment(adjustment)
+    const width = data.length / 4
+    const texture = device.createTexture({
+      label: 'adjustment-table',
+      size: [width, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    })
+    if (!this.tracker.allocate({
+      key, category: 'tiles', bytes: data.byteLength, pinned: false,
+      dispose: () => {
+        this.adjustmentTables.delete(key)
+        this.destroyTextureSafe(texture)
+      },
+    })) {
+      texture.destroy()
+      throw new Error('GPU 显存池预算不足，无法分配调整参数')
+    }
+    device.queue.writeTexture({ texture }, data, {}, [width, 1])
+    const result = { operation, texture }
+    this.adjustmentTables.set(key, result)
+    return result
+  }
+
   private dispatchCompositePass(
     device: GPUDevice,
     encoder: GPUCommandEncoder,
@@ -3484,6 +3721,8 @@ export class ImageCompositor {
       maskDefault: number
       maskDensity: number
       operation: number
+      table?: GPUTexture
+      lookupStrength: number
       mipScale: number
     },
   ): void {
@@ -3503,7 +3742,7 @@ export class ImageCompositor {
     f32[8] = args.maskDensity
     u32[9] = args.mipScale
     u32[10] = args.operation
-    u32[11] = 0
+    f32[11] = args.lookupStrength
 
     const uBuf = this.allocateTrackedBuffer(
       device,
@@ -3523,7 +3762,7 @@ export class ImageCompositor {
         { binding: 2, resource: args.mask.createView() },
         { binding: 3, resource: args.output.createView() },
         { binding: 4, resource: { buffer: uBuf.buffer } },
-        { binding: 5, resource: this.identityLut.createView() },
+        { binding: 5, resource: (args.table ?? this.identityLut).createView() },
       ],
     })
     const pass = encoder.beginComputePass()
@@ -3647,6 +3886,7 @@ export class ImageCompositor {
     strict = true,
     sourceTiles?: ReadonlyMap<string, LocalTile>,
     signal = this.bandSignal,
+    sampleMip = 0,
   ): Promise<string[]> {
     signal?.throwIfAborted()
     const device = this.gpu.device
@@ -3675,7 +3915,8 @@ export class ImageCompositor {
       }
       for (const tileID of unique) {
         if (this.displayTiles?.has(tileID)) continue
-        const key = `${tileID}:m0`
+        const sampledKey = `${tileID}:m${sampleMip}`
+        const key = this.tileTextures.has(sampledKey) ? sampledKey : `${tileID}:m0`
         if (this.tileTextures.has(key)) {
           this.tracker.touch(key)
           this.tracker.setPinned(key, true)
@@ -3722,6 +3963,7 @@ export class ImageCompositor {
               try {
                 const decoded = await read(tileID, {
                   priority: this.bandSignal ? 1 : 0,
+                  downsampleMip: sampleMip,
                   // Export/transform reads immutable content-addressed tiles for an explicit frozen
                   // scene snapshot; bind only deviceEpoch so concurrent revision bumps don't abort it.
                   epoch: { deviceEpoch: epoch },
@@ -3739,6 +3981,8 @@ export class ImageCompositor {
                   decoded.height,
                   decoded.format,
                   true,
+                  sampleMip,
+                  sampleMip > 0,
                 )
                 if (!ok) {
                   if (strict) {
@@ -3746,7 +3990,7 @@ export class ImageCompositor {
                     throw new Error(`导出所需分块超出显存池预算：${tileID}`)
                   }
                 } else {
-                  pinnedKeys.push(`${tileID}:m0`)
+                  pinnedKeys.push(`${tileID}:m${sampleMip}`)
                 }
               } catch (taskErr) {
                 aborted = true
@@ -3765,7 +4009,7 @@ export class ImageCompositor {
 
       if (strict) {
         for (const tileID of unique) {
-          if (!this.tileTextures.has(`${tileID}:m0`)) {
+          if (!this.tileTextures.has(`${tileID}:m0`) && !this.tileTextures.has(`${tileID}:m${sampleMip}`)) {
             throw new Error(`导出所需分块未能驻留：${tileID}`)
           }
         }
@@ -3775,6 +4019,13 @@ export class ImageCompositor {
       unpinAll()
       throw err
     }
+  }
+
+  private pinPatchTiles(ids: readonly string[], strict: boolean, scale: number) {
+    // Only the sampled histogram can borrow compact OPFS / worker mips.
+    // Exact export, picking and deferred-source resampling still require m0.
+    const mip = this.bandSignal && this.histogram?.controller.signal === this.bandSignal ? Math.log2(scale) : 0
+    return this.ensureTilesResidentPinned(ids, strict, undefined, this.bandSignal, mip)
   }
 
   private readonly exactScenes = new WeakMap<CompositorScene, ReturnType<typeof exactScene>>()
@@ -4139,7 +4390,7 @@ export class ImageCompositor {
           chunkTileIDs.add(item.tileID)
           idx += 1
         }
-        const pinned = await this.ensureTilesResidentPinned([...chunkTileIDs], strictTiles)
+        const pinned = await this.pinPatchTiles([...chunkTileIDs], strictTiles, mipScale)
         try {
           const encoder = device.createCommandEncoder({ label: `manifest-chunk-${chunk.length}` })
           this.inCommandEncoding = true
@@ -4252,7 +4503,7 @@ export class ImageCompositor {
 
       const flushPixelBatch = async (batchLayers: readonly CompositorLayer[], batchTileIDs: readonly string[]) => {
         if (batchLayers.length === 0) return
-        const pinnedKeys = await this.ensureTilesResidentPinned(batchTileIDs, strictTiles)
+        const pinnedKeys = await this.pinPatchTiles(batchTileIDs, strictTiles, mipScale)
         const batchOwned = new Set<string>()
         try {
           const encoder = device.createCommandEncoder({ label: `export-batch-${batchLayers.length}` })
@@ -4306,7 +4557,7 @@ export class ImageCompositor {
 
       // A large mask is itself a streamed manifest. Its expanded support
       // includes the filter halo even if the output strip has no local tiles.
-      const blendSingle = async (l: CompositorLayer, patch: TrackedScratchTexture) => {
+      const blendSingle = async (l: CompositorLayer, patch?: TrackedScratchTexture) => {
         let maskPatch: TrackedScratchTexture | null = null
         try {
           if (l.mask?.enabled && l.mask.manifest_root_id && l.mask.density > 0) {
@@ -4322,7 +4573,7 @@ export class ImageCompositor {
           try {
             const dst = cur === ping ? pong : ping
             this.blendLayer(device, encoder, scene, l, docRect, mipScale, strictTiles,
-              cur.texture, patch.texture, dst.texture, {}, maskPatch)
+              cur.texture, patch?.texture ?? cur.texture, dst.texture, {}, maskPatch)
             device.queue.submit([encoder.finish()])
             cur = dst
           } finally {
@@ -4331,7 +4582,7 @@ export class ImageCompositor {
           }
         } finally {
           if (maskPatch) this.tracker.release(maskPatch.key)
-          this.tracker.release(patch.key)
+          if (patch) this.tracker.release(patch.key)
         }
       }
 
@@ -4351,12 +4602,17 @@ export class ImageCompositor {
       for (const node of flat) {
         const l = node.layer
         if (!l.visible) continue
-        if (l.kind === 'group') {
-          // Flush preceding sibling pixel layers before descending into isolated group.
+        if (l.kind !== 'pixel') {
+          // Flush before descending into a group or adjusting the accumulated backdrop.
           if (pendingBatch.length > 0) {
             await flushPixelBatch(pendingBatch, [...pendingTiles])
             pendingBatch = []
             pendingTiles = new Set<string>()
+          }
+          if (l.kind === 'adjustment') {
+            await blendSingle(l)
+            batchMaxTiles = computeBatchMaxTiles()
+            continue
           }
           const iso = await this.compositeNodeListBudgeted(device, scene, node.children, docRect, outW,
             outH, mipScale, strictTiles, usesBackdrop(l) ? cur.texture : undefined)
@@ -4425,7 +4681,13 @@ export class ImageCompositor {
    * - strictTiles=true: any missing/evicted tile throws immediately and aborts export.
    */
   sampleArea(scene: CompositorScene, area: IntRect, signal: AbortSignal) {
-    return this.readbackCompositedBand(scene, area.y, area.height, scene.canvasWidth, scene.canvasHeight, signal, area)
+    // An eyedropper sample inside the viewport must see the same edge
+    // treatment as a full canvas render, even with retained crop pixels.
+    const bounds = viewportBounds(scene)
+    const within = area.x >= bounds.x && area.y >= bounds.y &&
+      area.x + area.width <= bounds.x + bounds.width && area.y + area.height <= bounds.y + bounds.height
+    const source = within && !scene.cropExtent && adjustmentHalo(scene, 1) ? { ...scene, cropExtent: bounds } : scene
+    return this.readbackCompositedBand(source, area.y, area.height, scene.canvasWidth, scene.canvasHeight, signal, area)
   }
 
   readbackCompositedBand(scene: CompositorScene, docY: number, bandHeight: number, outWidth: number,
@@ -4472,7 +4734,8 @@ export class ImageCompositor {
     const isConstrainedPool = this.tracker.limitBytes <= 256 * 1024 * 1024
     // Reserve headroom for the expanded raw mask, the horizontal pass,
     // and nested clip stacks. The halo is sampled from adjacent tiles.
-    const expanded = scene.layers.some((l) => l.clipped || maskHalo(l, pow2) > 0)
+    const halo = adjustmentHalo(scene, pow2) * pow2
+    const expanded = halo > 0 || scene.layers.some((l) => l.clipped || maskHalo(l, pow2) > 0)
     const maxSrcDocSpan = expanded ? (isConstrainedPool ? 1024 : 2048) : (isConstrainedPool ? 2048 : 4096)
     // Allow sub-strip width down to 1px on extreme downscales (e.g. 20000x5000 -> 32x8) so
     // srcDocRect does not inflate across full canvas width; intra-layer chunking in
@@ -4490,6 +4753,11 @@ export class ImageCompositor {
       : Math.max(1, Math.min(bandHeight, Math.floor((maxSrcDocSpan - 2 * pow2) / Math.max(1, scaleY))))
 
     const tree = buildLayerTree(scene.layers)
+    // A merge reads short bands of the full layer, including pixels outside
+    // the canvas. Keep the same sampling domain for every band.
+    const bounds = halo && area && !scene.cropExtent
+      ? cropPreviewExtent({ width: scene.canvasWidth, height: scene.canvasHeight }, scene.layers)
+      : viewportBounds(scene)
     const readWidth = area?.width ?? outWidth
     const band = new Uint8Array(readWidth * bandHeight * 4)
 
@@ -4500,7 +4768,7 @@ export class ImageCompositor {
       for (let x = 0; x < readWidth; x += maxStripW) {
         this.bandSignal?.throwIfAborted()
         const subW = Math.min(maxStripW, readWidth - x)
-        const srcDocRect: IntRect =
+        const core: IntRect =
           isOneToOne || !this.resamplePipeline
             ? { x: (area?.x ?? 0) + x, y: curOutY, width: subW, height: subH }
             : (() => {
@@ -4520,12 +4788,16 @@ export class ImageCompositor {
                 }
               })()
 
-        const compW = isOneToOne || !this.resamplePipeline
-          ? subW
-          : Math.min(4096, Math.max(1, Math.ceil(srcDocRect.width / pow2)))
-        const compH = isOneToOne || !this.resamplePipeline
-          ? subH
-          : Math.min(4096, Math.max(1, Math.ceil(srcDocRect.height / pow2)))
+        // Render the overlap but return only the requested core. Preserve
+        // negative coordinates for off-canvas layer merges and samples.
+        const x0 = Math.min(core.x, bounds.x), y0 = Math.min(core.y, bounds.y)
+        const x1 = Math.max(core.x + core.width, bounds.x + bounds.width)
+        const y1 = Math.max(core.y + core.height, bounds.y + bounds.height)
+        const srcDocRect = halo ? intersectRect(expandRect(core, halo),
+          { x: x0, y: y0, width: x1-x0, height: y1-y0 }) ?? core : core
+        const compW = Math.ceil(srcDocRect.width / pow2)
+        const compH = Math.ceil(srcDocRect.height / pow2)
+        if (compW > 4096 || compH > 4096) throw new Error('清晰度图层叠加过多，无法在显存限制内合成')
 
         const compTex = await this.compositeNodeListBudgeted(
           device,
@@ -4575,7 +4847,8 @@ export class ImageCompositor {
             readbackKey = rb.key
             readbackBuf = rb.buffer
             encoder.copyTextureToBuffer(
-              { texture: readTex.texture },
+              { texture: readTex.texture, origin: readTex === compTex
+                ? [core.x - srcDocRect.x, core.y - srcDocRect.y] : [0,0] },
               { buffer: rb.buffer, bytesPerRow: rowBytes },
               [subW, subH],
             )
@@ -4643,6 +4916,130 @@ export class ImageCompositor {
     }
   }
 
+  // At most one job reads tiles. While it drains, replace (don't enqueue)
+  // the pending target. Repeated updates to the active layer share a promise.
+  private histogramPipeline?: GPUComputePipeline
+  private histogram?: HistogramRequest
+  private histogramBusy = false
+  private histogramNext?: () => void
+
+  cancelAdjustmentHistogram() {
+    this.histogram?.controller.abort()
+    this.histogram = undefined
+    this.histogramNext = undefined
+  }
+
+  readAdjustmentHistogram(layerID: string): Promise<AdjustmentHistogram | null> {
+    const scene = this.scene
+    if (!scene || !this.gpu.device || this.disposed) return Promise.resolve(null)
+    const input = histogramPrefix(scene, layerID)
+    if (!input) {
+      this.cancelAdjustmentHistogram()
+      return Promise.resolve(null)
+    }
+    if (this.histogram?.key === input.key) return this.histogram.promise
+    this.histogram?.controller.abort()
+    const controller = new AbortController()
+    const { signal } = controller
+    const promise = new Promise<AdjustmentHistogram | null>((resolve, reject) => {
+      const cancel = () => resolve(null)
+      signal.addEventListener('abort', cancel, { once: true })
+      const start = async () => {
+        this.histogramBusy = true
+        try {
+          const result = await this.sampleHistogram(scene, layerID, signal)
+          const current = this.scene && histogramPrefix(this.scene, layerID)
+          if (!signal.aborted && current?.key === input.key) resolve(result)
+          else {
+            if (this.histogram?.controller === controller) this.histogram = undefined
+            resolve(null)
+          }
+        } catch (error) {
+          if (this.histogram?.controller === controller) this.histogram = undefined
+          if (!signal.aborted) reject(error)
+        } finally {
+          signal.removeEventListener('abort', cancel)
+          this.histogramBusy = false
+          const next = this.histogramNext
+          this.histogramNext = undefined
+          next?.()
+        }
+      }
+      const run = () => { if (!signal.aborted) void start() }
+      if (this.histogramBusy) this.histogramNext = run
+      else run()
+    })
+    this.histogram = { key: input.key, controller, promise }
+    return promise
+  }
+
+  private async sampleHistogram(original: CompositorScene, layerID: string, signal: AbortSignal) {
+    const device = this.gpu.device!
+    const exact = original.layers.some(layer => layer.recipe) ? exactScene(original) : null
+    const scene = exact?.scene ?? original
+    const { nodes, scale } = histogramPrefix(scene, layerID)!
+    const pipeline = this.histogramPipeline ??= device.createComputePipeline({
+      label: 'image-histogram', layout: 'auto',
+      compute: { module: device.createShaderModule({ label: 'image-histogram', code: histogramWgsl }), entryPoint: 'main' },
+    })
+    const size = 3 * 256 * 4
+    const counts = this.allocateTrackedBuffer(device, 'histogram-bins', size, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC)
+    try {
+      // Release the serialized strict readback queue between regions.
+      for (const rect of histogramRegions(scene)) {
+        signal.throwIfAborted()
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        signal.throwIfAborted()
+        await this.queueReadback(async () => {
+          signal.throwIfAborted()
+          const width = Math.ceil(rect.width / scale), height = Math.ceil(rect.height / scale)
+          this.displayTiles = exact?.tiles
+          this.bandSignal = signal
+          let patch: TrackedScratchTexture | undefined
+          try {
+            patch = await this.compositeNodeListBudgeted(device, scene, nodes, rect, width, height, scale, true)
+            signal.throwIfAborted()
+            const encoder = device.createCommandEncoder({ label: 'histogram-sample' })
+            const pass = encoder.beginComputePass()
+            pass.setPipeline(pipeline)
+            pass.setBindGroup(0, device.createBindGroup({
+              layout: pipeline.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: patch.texture.createView() },
+                { binding: 1, resource: { buffer: counts.buffer } },
+              ],
+            }))
+            pass.dispatchWorkgroups(Math.ceil(width / 16), Math.ceil(height / 16))
+            pass.end()
+            device.queue.submit([encoder.finish()])
+          } finally {
+            if (patch) this.tracker.release(patch.key)
+            this.displayTiles = undefined
+            this.bandSignal = undefined
+          }
+        })
+      }
+      signal.throwIfAborted()
+      const rb = this.allocateTrackedBuffer(device, 'histogram-read', size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ)
+      try {
+        const encoder = device.createCommandEncoder({ label: 'histogram-read' })
+        encoder.copyBufferToBuffer(counts.buffer, 0, rb.buffer, 0, size)
+        device.queue.submit([encoder.finish()])
+        await rb.buffer.mapAsync(GPUMapMode.READ)
+        signal.throwIfAborted()
+        const data = new Uint32Array(rb.buffer.getMappedRange()).slice()
+        rb.buffer.unmap()
+        const red = data.subarray(0, 256), green = data.subarray(256, 512), blue = data.subarray(512)
+        const rgb = red.map((v, i) => v + green[i] + blue[i])
+        return { red, green, blue, rgb }
+      } finally {
+        this.tracker.release(rb.key)
+      }
+    } finally {
+      this.tracker.release(counts.key)
+    }
+  }
+
   /** Renders a scaled preview RGBA8 image (max 1600px edge) via the same WGSL compositor. */
   async renderPreviewRGBA(
     scene: CompositorScene,
@@ -4703,7 +5100,7 @@ export class ImageCompositor {
         .filter((l) => l.visible)
         .map(
           (l) =>
-            `${l.id}:${l.parent_id}:${l.order}:${l.kind}:${!!l.clipped}:${l.blend_mode}:${l.opacity}:${l.fill_opacity}:${l.offset_x},${l.offset_y}:${l.pixel_bounds.x},${l.pixel_bounds.y},${l.pixel_bounds.width},${l.pixel_bounds.height}:${l.deferred?.root ?? l.manifest_root_id ?? ''}:${l.mask?.enabled ? `${l.mask.manifest_root_id ?? ''}:${l.mask.density}:${l.mask.feather}:${l.mask.default_fill}` : ''}`,
+            `${l.id}:${l.parent_id}:${l.order}:${l.kind}:${adjustmentKey(l.adjustment)}:${!!l.clipped}:${l.blend_mode}:${l.opacity}:${l.fill_opacity}:${l.offset_x},${l.offset_y}:${l.pixel_bounds.x},${l.pixel_bounds.y},${l.pixel_bounds.width},${l.pixel_bounds.height}:${l.deferred?.root ?? l.manifest_root_id ?? ''}:${l.mask?.enabled ? `${l.mask.manifest_root_id ?? ''}:${l.mask.density}:${l.mask.feather}:${l.mask.default_fill}` : ''}`,
         )
         .join('|'),
     )
@@ -4713,6 +5110,7 @@ export class ImageCompositor {
   detachViewport(): void {
     if (this.viewportDetached) return
     this.viewportDetached = true
+    this.cancelAdjustmentHistogram()
     window.removeEventListener('online', this.resumeSourceReads)
     this.beforePresent = null
     if (this.brushFrame !== null) cancelAnimationFrame(this.brushFrame)

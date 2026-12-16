@@ -22,6 +22,8 @@ const (
 	legacyReader readerVersion = iota
 	affineReader
 	maskReader
+	adjustmentReader
+	extendedAdjustmentReader
 )
 
 var ErrReaderUpgrade = errors.New("image reader upgrade required")
@@ -35,22 +37,29 @@ func WithReader(ctx context.Context, render string) context.Context {
 		v = affineReader
 	case "masks-v1":
 		v = maskReader
+	case "adjustments-v2":
+		v = extendedAdjustmentReader
+	case "adjustments-v1":
+		v = adjustmentReader
 	}
 	return context.WithValue(ctx, readerKey{}, v)
 }
 
 func limitedReader(ctx context.Context) bool {
 	v, http := ctx.Value(readerKey{}).(readerVersion)
-	return http && v < maskReader
+	return http && v < extendedAdjustmentReader
 }
 
 func (d *DocumentState) checkReader(ctx context.Context) error {
 	v, http := ctx.Value(readerKey{}).(readerVersion)
-	if !http || v == maskReader {
+	if !http || v >= extendedAdjustmentReader {
 		return nil
 	}
 	for _, l := range d.Layers {
-		if l.Mask != nil || l.Clipped || l.PixelsLocked || l.TransparencyLocked {
+		if l.Kind == "adjustment" && (v < adjustmentReader || l.Adjustment == nil || l.Adjustment.extended) {
+			return ErrReaderUpgrade
+		}
+		if v < maskReader && (l.Mask != nil || l.Clipped || l.PixelsLocked || l.TransparencyLocked) {
 			return ErrReaderUpgrade
 		}
 		if v == legacyReader && l.Source != nil && l.Source.Sampling != nil {
@@ -234,7 +243,7 @@ func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creat
 			switch {
 			case len(parts) == 2:
 				result[u] = propertyView(l)
-			case parts[2] == "pixels":
+			case parts[2] == "pixels" && l.Kind == "pixel":
 				px := map[string]any{"pixel_bounds": l.Bounds, "manifest_root_id": l.Root}
 				if l.Source != nil {
 					px["transform_source"] = l.Source
@@ -250,11 +259,15 @@ func (imageType) View(ctx context.Context, _ store.ReadTxAccountScope, cur creat
 
 func propertyView(l Layer) map[string]any {
 	attr := layerAttributes(l)
-	return map[string]any{
+	view := map[string]any{
 		"id": attr.ID, "name": attr.Name, "visible": attr.Visible, "color_tag": attr.Color,
 		"blend_mode": attr.Blend, "opacity": attr.Opacity, "fill_opacity": attr.Fill,
 		"locked_position": attr.PositionLocked, "locked_all": attr.Locked,
 		"locked_pixels": attr.PixelsLocked, "locked_transparency": attr.TransparencyLocked,
 		"clipped": attr.Clipped, "offset_x": attr.X, "offset_y": attr.Y, "mask": attr.Mask,
 	}
+	if attr.Adjustment != nil {
+		view["adjustment"] = attr.Adjustment
+	}
+	return view
 }
