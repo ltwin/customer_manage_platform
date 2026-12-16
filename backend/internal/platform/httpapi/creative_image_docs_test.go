@@ -635,4 +635,15 @@ func TestImageAdjustmentHTTP(t *testing.T) {
 	if restored := read(modern, 200); !strings.Contains(restored, resp.ID) || !strings.Contains(restored, `"brightness":-65`) {
 		t.Fatal(restored)
 	}
+	const extended = "?image_render=adjustments-v2"
+	extra := dict{"type": "brightness_contrast", "version": 1, "settings": dict{"brightness": 0, "contrast": 0, "temperature": 32, "tint": -10, "saturation": 20}}
+	update := request(dict{k: "9"}, dict{"op": "update_layers", "layers": []dict{{"id": id, "adjustment": extra}}})
+	post(cmd, update, 426)
+	post("/commands"+extended, update, 200)
+	read(modern, 426)
+	read("/revisions/9"+modern, 200)
+	read("/revisions/10"+modern+"&units=canvas", 426)
+	if after := read(extended, 200); !strings.Contains(after, `"temperature":32`) || !strings.Contains(after, resp.ID) {
+		t.Fatal(after)
+	}
 }

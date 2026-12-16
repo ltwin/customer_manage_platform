@@ -358,7 +358,7 @@ test('v7 guards sparse masks and adjustment settings from legacy readers and fut
   const restored = await pixelDraftStore('account', 'doc').read('tab')
   assert.deepEqual(restored!.commands, draft.commands)
   assert.equal(restored!.rasters.get('local-a')!.manifest.tiles[1]!.tile_id, 'server-only')
-  const future = new File([JSON.stringify({ ...index, version: 8 })], 'pending.json')
+  const future = new File([JSON.stringify({ ...index, version: 9 })], 'pending.json')
   files.set('pending.json', future)
   await assert.rejects(store.read('tab'), /版本/)
   assert.equal(files.get('pending.json'), future)
@@ -648,7 +648,7 @@ test('frozen pre-I4 requests use their original reader, then upgrade only after 
     assert.equal(requests[0]!.key, 'frozen')
     assert.equal(requests.length, changed ? 1 : 2)
     if (changed) assert.ok(session.snapshot().localSave?.conflict)
-    else assert.deepEqual(requests[1], { ...requests[0], url: url + 'adjustments-v1' })
+    else assert.deepEqual(requests[1], { ...requests[0], url: url + 'adjustments-v2' })
     session.dispose()
   }
   requests.length = 0
@@ -669,7 +669,7 @@ test('frozen pre-I4 requests use their original reader, then upgrade only after 
   await current.commitOps({ label: '新稿改名', ops })
   current.flushPending()
   await waitFor(() => !current.hasUnsaved)
-  assert.equal(requests[1]!.url, url + 'adjustments-v1')
+  assert.equal(requests[1]!.url, url + 'adjustments-v2')
   assert.ok(frozen.length)
   current.dispose()
   const resumed = sessionFor(command, { server: plain, read: async () => structuredClone(frozen[0]!) })
@@ -911,4 +911,105 @@ test('合并按实际历史项恢复多选，手动改选和蒙版目标不被�
   assert.equal(plain.ids, mask.ids)
   assert.deepEqual(history.project(plain, before, { ...removal, before: stripped, direction: 'undo' }), mask)
   assert.equal(history.project(manual, before, { ...removal, before: stripped, direction: 'undo' }), manual)
+})
+
+test('extended settings require a v8 journal, including when a later patch removes them', async t => {
+  const files = mockDraftFiles(t)
+  const store = pixelDraftStore('account','doc')
+  const effect = defaultAdjustment('gradient_map')
+  effect.settings.stops.splice(1,0,[65,0xff0000])
+  const draft: PixelDraft = {
+    commands: [{
+      operationID: 'extended', createdAt: 't', label: '渐变映射', state: 'pending', local: true, isPixel:false,
+      beforeState: { ...image, layers: [photo,{ ...tune,adjustment:effect }] },
+      ops: [{ op:'remove_layers', ids:['c'] }], expected: { layers:'1' },
+    }],
+    rasters: new Map(),
+  }
+  await store.write('tab',draft)
+  const index = JSON.parse(await files.get('pending.json')!.text())
+  assert.equal(index.version,8)
+  assert.deepEqual((await store.read('tab'))!.commands,draft.commands)
+  files.set('pending.json',new File([JSON.stringify({ ...index,version:7 })],'pending.json'))
+  await assert.rejects(store.read('tab'),/版本/)
+})
+
+function lookupLayer(order: number): ImageLayer {
+  const adjustment = defaultAdjustment('color_lookup')
+  adjustment.settings.cube = Array(4913).fill(0xffffff)
+  return { ...photo, id: 'lut' + order, order, kind: 'adjustment', adjustment }
+}
+
+test('large LUTs hit the byte limit before enqueue, duplicate or conflict copy, even under 128 layers', async () => {
+  const server = plainDocument()
+  server.image.layers.push(...Array.from({ length: 11 }, (_,i) => lookupLayer(i+1)))
+  const session = sessionFor(async () => assert.fail('unexpected request'), { server })
+  await session.start()
+  const layers = server.image.layers
+  for (const op of [
+    insertLayer(layers, layers.at(-1)!,lookupLayer(12),true),
+    insertLayer(layers, layers.at(-1)!,lookupLayer(12)),
+  ]) {
+    await assert.rejects(session.commitOps({ label: '颜色查找',ops: [op] }), /512 KiB/)
+    assert.equal(session.snapshot().pendingCount,0)
+    assert.equal(session.historyCursor(),null)
+  }
+  session.dispose()
+  server.image.layers.length = 8
+  const conflict: PixelDraft = { rasters: new Map(), commands: [{
+    operationID:'conflict', label:'改名', state:'pending', local:true, isPixel:false, versionConflict:true,
+    createdAt:'t', beforeState:server.image, expected:{'layer:a':'1'}, copyCanvas:'1', ops:[rename],
+  }] }
+  const copy = sessionFor(async () => assert.fail('must not send'), {
+    server, read: async () => structuredClone(conflict), write: async () => assert.fail('must not overwrite'),
+  })
+  await copy.start()
+  await assert.rejects(copy.resolveLocalConflict('copy'),/512 KiB/)
+  assert.equal(copy.snapshot().pendingCount,1)
+  assert.ok(copy.snapshot().localSave?.conflict)
+  copy.dispose()
+})
+
+test('413 recovery retires only rejected edits or a matching inverse, preserving unrelated work and refusing dependencies', async () => {
+  for (const mode of ['independent','inverse','dependent','disk']) {
+    const server = plainDocument()
+    const first: ImageOperation = { op:'add_layers',layers:[lookupLayer(1)] }
+    const second: ImageOperation = mode === 'inverse' ? { op:'remove_layers',ids:['lut1'] } :
+      mode === 'dependent' ? { op:'update_layers',layers:[{ id:'lut1',name:'我的查找表' }] } : rename
+    const pending = { createdAt:'t', state:'pending' as const, local:true, isPixel:false }
+    let draft: PixelDraft = { rasters:new Map(),commands:[
+      { ...pending,operationID:'big',label:'颜色查找',wireOps:[first],wireReader:'adjustments-v2',ops:[first],
+        beforeState:server.image,expected:{layers:'1',canvas:'1'} },
+      { ...pending,operationID:'next',label:'后续编辑',ops:[second],
+        beforeState:applyImageOps(server.image,[first]),expected:{'layer:a':'1'} },
+    ] }
+    const requests: string[] = []
+    let diskError = false
+    const session = sessionFor(async (_,id) => {
+      requests.push(id)
+      if (id === 'big') throw new ApiError(413,'creative_size_limit','文档超过大小上限')
+      return receipt(2,['layer:a'])
+    },{ server,read:async () => structuredClone(draft),write:async next => {
+      if (diskError) throw new Error('磁盘已满')
+      draft = structuredClone(next)
+    } })
+    await session.start()
+    await waitFor(() => !!session.snapshot().localSave?.sizeRejected && !!draft.commands[0]?.sizeRejected)
+    session.retryLocal()
+    assert.deepEqual(requests,['big'])
+    diskError = mode === 'disk'
+    if (mode === 'dependent' || diskError) {
+      await assert.rejects(session.resolveLocalConflict('undo-size'), /依赖|磁盘/)
+      assert.equal(session.snapshot().pendingCount,2)
+      assert.equal(draft.commands.length,2)
+      assert.deepEqual(requests,['big'])
+    } else {
+      await session.resolveLocalConflict('undo-size')
+      await waitFor(() => !session.hasUnsaved)
+      assert.deepEqual(requests,mode === 'inverse' ? ['big'] : ['big','next'])
+      assert.equal(session.snapshot().projected!.layers.length,1)
+      if (mode === 'independent') assert.equal(session.snapshot().projected!.layers[0]!.name,'本机')
+    }
+    session.dispose()
+  }
 })

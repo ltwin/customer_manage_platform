@@ -345,3 +345,98 @@ func TestMergeVisibleAdjustmentLayers(t *testing.T) {
 	group.Visible = false
 	run(false, []Layer{exampleLayer(0), group, base, hidden, adj}, exampleLayer(0).ID, base.ID, adj.ID)
 }
+
+func TestAdjustmentExtendedReaders(t *testing.T) {
+	legacy := WithReader(t.Context(), "adjustments-v1")
+	current := WithReader(t.Context(), "adjustments-v2")
+	d := testState()
+	d.Layers = append(d.Layers, adjustedLayer(t, 1, brightnessJSON))
+	if err := d.checkReader(legacy); err != nil {
+		t.Fatal(err)
+	}
+	for typ, settings := range map[string]string{
+		"brightness_contrast": `{"brightness":1,"contrast":2,"temperature":100,"tint":-100,"saturation":30}`,
+		"hue_saturation":      strings.TrimSuffix(strings.Split(hueJSON, `"settings":`)[1], "}}") + `,"colorize":[270,50,0]}`,
+		"exposure":            `{"exposure":100,"offset":-25,"gamma":100}`,
+		"vibrance":            `{"temperature":-40,"tint":4,"vibrance":30,"saturation":0}`,
+		"clarity_dehaze":      `{"clarity":20,"dehaze":-20,"sharpness":100,"masking":88}`,
+		"grain":               `{"amount":33,"size":25,"roughness":100}`,
+		"channel_mixer":       `{"red":[100,0,0,0],"green":[0,100,0,0],"blue":[0,0,100,0],"monochrome":false}`,
+		"photo_filter":        `{"color":16777215,"density":20,"preserve_luminosity":true}`,
+		"black_white":         `{"weights":[20,30,-200,50,60,300],"tint":false,"color":0}`,
+		"color_lookup":        `{"cube":[` + strings.Repeat("16777215,", 4912) + `0],"strength":100}`,
+		"selective_color":     `{"reds":[10,20,0,0],"yellows":[0,0,0,0],"greens":[0,0,0,0],"cyans":[0,0,0,0],"blues":[0,0,0,0],"magentas":[0,0,0,0],"whites":[0,0,0,0],"neutrals":[0,0,0,0],"blacks":[0,0,0,0],"absolute":true}`,
+		"threshold":           `{"level":1}`, "posterize": `{"levels":255}`, "invert": "{}",
+		"gradient_map": `{"stops":[[0,0],[50,255],[100,16777215]],"reverse":true,"dither":false}`,
+	} {
+		raw := `{"type":"` + typ + `","version":1,"settings":` + settings + `}`
+		l := adjustedLayer(t, 1, raw)
+		l.Visible = false
+		d.Layers[1] = l
+		if !errors.Is(d.checkReader(legacy), ErrReaderUpgrade) || d.checkReader(current) != nil {
+			t.Fatal(typ)
+		}
+		snap, err := d.snapshot()
+		if err != nil {
+			t.Fatal(typ, err)
+		}
+		loaded, err := decodeState(snap.Payload)
+		if err != nil || *loaded.Layers[1].Adjustment != *l.Adjustment {
+			t.Fatal(typ, err)
+		}
+	}
+}
+
+func TestAdjustmentSharpness(t *testing.T) {
+	for extra, valid := range map[string]bool{
+		"": true, `,"sharpness":0`: true, `,"sharpness":50`: true,
+		`,"sharpness":-1`: false, `,"sharpness":101`: false, `,"sharpness":0.5`: false,
+		`,"sharpness":null`: false, `,"unrecognized":0`: false,
+		`,"masking":100`: true, `,"masking":0`: true, `,"masking":-1`: false,
+		`,"masking":null`: false, `,"masking":1.5`: false, `,"sharpness":40,"masking":101`: false,
+	} {
+		var a Adjustment
+		err := json.Unmarshal([]byte(`{"type":"clarity_dehaze","version":1,"settings":{"clarity":-100,"dehaze":100`+extra+`}}`), &a)
+		if valid != (err == nil) {
+			t.Fatal(extra, err)
+		}
+	}
+}
+
+func TestGradientStopExtent(t *testing.T) {
+	for _, stops := range []string{"[[15,0],[85,255]]", "[[-1,0],[80,255]]", "[[20,0],[101,255]]", "[[60,0],[40,255]]"} {
+		var a Adjustment
+		err := json.Unmarshal([]byte(`{"type":"gradient_map","version":1,"settings":{"stops":`+stops+`,"reverse":true,"dither":false}}`), &a)
+		if (stops == "[[15,0],[85,255]]") != (err == nil) {
+			t.Fatal(stops, err)
+		}
+	}
+}
+
+func TestMixerGray(t *testing.T) {
+	for _, gray := range []string{"[40,40,20,0]", "[201,0,0,0]", "[30,70,0]", "null"} {
+		raw := `{"type":"channel_mixer","version":1,"settings":{"red":[100,0,0,0],"green":[0,100,0,0],"blue":[0,0,100,0],"monochrome":true,"gray":` + gray + `}}`
+		var a Adjustment
+		err := json.Unmarshal([]byte(raw), &a)
+		if (gray == "[40,40,20,0]") != (err == nil) {
+			t.Fatal(gray, err)
+		}
+	}
+}
+
+func TestAdjustmentExtendedReject(t *testing.T) {
+	for typ, settings := range map[string]string{
+		"brightness_contrast": `{"brightness":0,"contrast":0,"temperature":101}`,
+		"vibrance":            `{"temperature":0,"tint":0,"saturation":100}`,
+		"color_lookup":        `{"cube":[0],"strength":1}`,
+		"gradient_map":        `{"stops":[[0,0],[0,32],[100,255]],"reverse":false,"dither":false}`,
+		"posterize":           `{"levels":1}`, "invert": "null", "threshold": `{"level":1.2}`,
+		"clarity_dehaze": `{"clarity":0,"dehaze":-101}`,
+		"channel_mixer":  `{"red":[101,0,0],"green":[0,100,0,0],"blue":[0,0,100,0],"monochrome":false}`,
+	} {
+		var a Adjustment
+		if err := json.Unmarshal([]byte(`{"type":"`+typ+`","version":1,"settings":`+settings+`}`), &a); err == nil {
+			t.Fatal(typ)
+		}
+	}
+}

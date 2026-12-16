@@ -7288,7 +7288,7 @@ components:
     ImageRenderCapability:
       in: query
       name: image_render
-      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
       schema:
         type: string
     AvatarIfMatch:
@@ -16557,6 +16557,12 @@ components:
               cyans: { $ref: '#/components/schemas/CreativeImageHueRange' }
               blues: { $ref: '#/components/schemas/CreativeImageHueRange' }
               magentas: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              colorize:
+                description: 启用着色时额外存储色相 0 到 359、饱和度 0 到 100、明度 -100 到 100，保留全图和分色调整。
+                type: array
+                minItems: 3
+                maxItems: 3
+                items: { type: integer, minimum: -100, maximum: 359 }
       - type: object
         additionalProperties: false
         required: [type, version, settings]
@@ -16570,6 +16576,9 @@ components:
             properties:
               brightness: { type: integer, minimum: -150, maximum: 150 }
               contrast: { type: integer, minimum: -50, maximum: 100 }
+              temperature: { type: integer, minimum: -100, maximum: 100 }
+              tint: { type: integer, minimum: -100, maximum: 100 }
+              saturation: { type: integer, minimum: -100, maximum: 100 }
       - type: object
         additionalProperties: false
         required: [type, version, settings]
@@ -16585,6 +16594,202 @@ components:
               midtones: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
               highlights: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
               preserve_luminosity: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [exposure], x-enum-varnames: [CreativeImageAdjustmentExposure] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 曝光度、位移和灰度系数分别按 100、10000、100 倍整数存储。
+            type: object
+            additionalProperties: false
+            required: [exposure, offset, gamma]
+            properties:
+              exposure: { type: integer, minimum: -2000, maximum: 2000 }
+              offset: { type: integer, minimum: -5000, maximum: 5000 }
+              gamma: { type: integer, minimum: 1, maximum: 999 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [vibrance], x-enum-varnames: [CreativeImageAdjustmentVibrance] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 色温、色调、自然饱和度与饱和度。
+            type: object
+            additionalProperties: false
+            required: [temperature, tint, vibrance, saturation]
+            properties:
+              temperature: { type: integer, minimum: -100, maximum: 100 }
+              tint: { type: integer, minimum: -100, maximum: 100 }
+              vibrance: { type: integer, minimum: -100, maximum: 100 }
+              saturation: { type: integer, minimum: -100, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [clarity_dehaze], x-enum-varnames: [CreativeImageAdjustmentClarityDehaze] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 中间调局部对比度、去雾与 USM 锐化。锐度与锐化蒙版缺省均为 0。
+            type: object
+            additionalProperties: false
+            required: [clarity, dehaze]
+            properties:
+              clarity: { type: integer, minimum: -100, maximum: 100 }
+              dehaze: { type: integer, minimum: -100, maximum: 100 }
+              sharpness: { type: integer, minimum: 0, maximum: 100 }
+              masking: { type: integer, minimum: 0, maximum: 100, description: 仅限制锐化范围。0 为全图，100 只保留强边缘。 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [grain], x-enum-varnames: [CreativeImageAdjustmentGrain] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 颗粒数量、大小和粗糙度。
+            type: object
+            additionalProperties: false
+            required: [amount, size, roughness]
+            properties:
+              amount: { type: integer, minimum: 0, maximum: 100 }
+              size: { type: integer, minimum: 0, maximum: 100 }
+              roughness: { type: integer, minimum: 0, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [black_white], x-enum-varnames: [CreativeImageAdjustmentBlackWhite] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 红黄绿青蓝洋红六色明度和可选的 RGB 着色。
+            type: object
+            additionalProperties: false
+            required: [weights, tint, color]
+            properties:
+              weights: { type: array, minItems: 6, maxItems: 6, items: { type: integer, minimum: -200, maximum: 300 } }
+              tint: { type: boolean }
+              color: { type: integer, minimum: 0, maximum: 16777215 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [photo_filter], x-enum-varnames: [CreativeImageAdjustmentPhotoFilter] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 24 位 RGB 滤镜颜色、浓度及保持明度。
+            type: object
+            additionalProperties: false
+            required: [color, density, preserve_luminosity]
+            properties:
+              color: { type: integer, minimum: 0, maximum: 16777215 }
+              density: { type: integer, minimum: 0, maximum: 100 }
+              preserve_luminosity: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [channel_mixer], x-enum-varnames: [CreativeImageAdjustmentChannelMixer] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 彩色和单色输出分别存储 RGB 百分比和常数，旧文档未指定 gray 时沿用红色输出。
+            type: object
+            additionalProperties: false
+            required: [red, green, blue, monochrome]
+            properties:
+              red: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              green: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              blue: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              gray: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -200, maximum: 200 } }
+              monochrome: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [color_lookup], x-enum-varnames: [CreativeImageAdjustmentColorLookup] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 红轴最快的 17³ 个 24 位 RGB 值，空数组表示原色。
+            type: object
+            additionalProperties: false
+            required: [cube, strength]
+            properties:
+              cube: { type: array, minItems: 0, maxItems: 4913, items: { type: integer, minimum: 0, maximum: 16777215 } }
+              strength: { type: integer, minimum: 0, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [selective_color], x-enum-varnames: [CreativeImageAdjustmentSelectiveColor] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 按九个色域分别存储青、洋红、黄、黑调整量。
+            type: object
+            additionalProperties: false
+            required: [reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks, absolute]
+            properties:
+              reds: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              yellows: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              greens: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              cyans: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              blues: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              magentas: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              whites: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              neutrals: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              blacks: { type: array, minItems: 4, maxItems: 4, items: { type: integer, minimum: -100, maximum: 100 } }
+              absolute: { type: boolean }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [invert], x-enum-varnames: [CreativeImageAdjustmentInvert] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 反相，无参数。
+            type: object
+            additionalProperties: false
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [posterize], x-enum-varnames: [CreativeImageAdjustmentPosterize] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 每通道色阶数。
+            type: object
+            additionalProperties: false
+            required: [levels]
+            properties:
+              levels: { type: integer, minimum: 2, maximum: 255 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [threshold], x-enum-varnames: [CreativeImageAdjustmentThreshold] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 明度阈值。
+            type: object
+            additionalProperties: false
+            required: [level]
+            properties:
+              level: { type: integer, minimum: 1, maximum: 255 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [gradient_map], x-enum-varnames: [CreativeImageAdjustmentGradientMap] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            description: 每个色标为位置和 24 位 RGB。位置在 0 到 100 内严格递增，首尾之外延用最近色标的颜色。
+            type: object
+            additionalProperties: false
+            required: [stops, reverse, dither]
+            properties:
+              stops: { type: array, minItems: 2, maxItems: 16, items: { type: array, minItems: 2, maxItems: 2, items: { type: integer, minimum: 0, maximum: 16777215 } } }
+              reverse: { type: boolean }
+              dither: { type: boolean }
     CreativeImageLayer:
       description: 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。
       type: object
@@ -18739,7 +18944,7 @@ components:
         nullable: true
     CreativeDocumentOperation:
       type: object
-      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
+      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
       required:
       - op
       properties:

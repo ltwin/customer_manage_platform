@@ -109,3 +109,30 @@ HueSaturation 965647937f6d0ae0cf24b63440720242bcf509ee7ae2fa9a95c07bc2b988f5cd
 - 复制中间层后撤销原先会跳到顶层。现在按本机历史项记录结构编辑前后的图层、多选和蒙版目标。中途手动切到仍存在的图层时保留手动选择。移除目标且无可恢复选择时，同组优先下邻、上邻，再退到父组附近。图层列表只在选中目标变化或展开到目标时定位，属性和像素刷新不强制滚动。
 - 新增 state/layerFocus.ts。定位信息仅保留在当前编辑界面内，不写入文档、出站队列和本机草稿。state/session.ts 在本地投影时标明实际操作的历史项，网络回执不重复触发定位。
 - I4_FOCUS 在 Chrome 生产包、模拟文档接口和 18 层文档上复现旧版跳顶。最终回放到第 37 版，验证 Ctrl/Command 撤销与重做、复制、删除、新建、编组、多选、蒙版和主动切换，复制撤销后列表保持在 180px，手动滚至 435px 后撤销与重做可见性修改均保持原位。245 项图像测试、前端构建、改动文件 lint 和 I4_MENUS 通过。另回归 I4_MERGE、I4_ADJUSTMENTS 和 I2_SHORTCUTS。证据在 var/qa/i4-review/layer-focus。
+
+### 2026-12-16 负责人追加 · 扩充调整图层
+
+- 在 507968e3 之后按负责人要求扩充到 18 种。参考 [Adobe 调整图层清单](https://helpx.adobe.com/photoshop/desktop/create-manage-layers/color-adjustment-fill-layers/work-with-adjustment-and-fill-layers.html)、[颜色与自然饱和度](https://helpx.adobe.com/photoshop/desktop/create-manage-layers/color-adjustment-fill-layers/correct-color-balance-with-color-and-vibrance.html)、[清晰度与去雾](https://helpx.adobe.com/photoshop/desktop/create-manage-layers/color-adjustment-fill-layers/adjust-contrast-with-clarity-and-dehaze.html)、[颗粒](https://helpx.adobe.com/photoshop/desktop/create-manage-layers/color-adjustment-fill-layers/enhance-texture-with-grain.html)和[可选颜色](https://helpx.adobe.com/photoshop/desktop/adjust-color/selective-color-adjustments/make-selective-color-adjustments.html)。色温、色调、饱和度在亮度/对比度和独立自然饱和度面板均可操作。色相/饱和度新增独立着色参数，关闭可回到之前的全图及分色设置。
+- 新增曝光度、颜色与自然饱和度、清晰度/去雾、颗粒、可选颜色、渐变映射、黑白、照片滤镜、通道混合器、颜色查找、反相、阈值、色调分离。ui/ExtendedAdjustments.tsx 复用单次预览和提交机制。渐变映射支持 2 至 16 个色标、预设、反向和仿色。state/colorLookup.ts 在本机解析 2 至 65 阶、至多 16 MB 的三维 .cube 文件，三线性采样为 17³ 个 sRGB8 值后随图层存储。高阶表存在精度损失。
+- 保持原图像文档和调整版本。OpenAPI 增补设置，新增 adjustments-v2 渲染能力及 v8 草稿，保留旧五类设置读取和原冻结报文的幂等重试。旧页面遇到扩展设置时返回 426，隐藏层同样检查。颜色运算沿用合成器纹理绑定和蒙版链。按文档坐标生成颗粒与仿色。清晰度/去雾采用局部明度与暗通道近似，叠加采样半径用于视口、笔迹刷新和分条读回。原 5 类及新增效果均未完成外部 Photoshop 样张误差标定，本次没有重跑高分辨率全性能矩阵。
+- creative-image-extended.test.ts 及相关图像单测共 249 项通过。前端生产构建、修改文件 oxlint、make generate-check、make check-go PKG=./internal/creativeimagedoc/...、TestImageAdjustmentHTTP 通过。Chrome 模拟文档接口回放 I4_EXTENDED、I4_ADJUSTMENTS、I4_MERGE 通过。WebGPU 实测覆盖通道、渐变、阈值、查找表、透明度和分条一致性。新增画笔跨块局部更新对照在修复前出现差异，修复后与全量重绘一致。日志与截图在 var/qa/i4-review/extended。
+
+### 2026-12-16 · Neon xhigh 扩展调整评审修复
+
+- 修复评审的七组问题。入队前按 24 位查找表条目数估算快照上界，接近 512 KiB 时精确计量。新建、复制与冲突另存均在写入前拦截。旧草稿仅在收到明确的 413 creative_size_limit 后提供撤回超限操作，先写替换草稿，再恢复同步。普通撤回保留历史，涉及已排队的逆操作或撤销重做时重置历史。存在依赖或磁盘失败时保留原稿。
+- 取色仅预览，原生 change 确认一次。渐变色标与曲线、色阶共用 ui/useAdjustmentDrag.ts，支持 Esc 和拖动时屏蔽全局快捷键。亮度/对比度的可选项归零时删除该键。通道混合器增加可选 gray 参数保留单色输出，旧单色文档继续读取 red，OpenAPI、Go 与前端生成物同步。
+- 合并统一按完整区域外扩采样，支持跨画布条带。清晰度在低分辨率下按原采样位置分配权重。颜色查找表按内容复用纹理，强度通过单独参数传入。WebGPU 棋盘图四倍缩小时平均通道误差 10.13 降到 0.25，画布外合并对照 1932 个差异像素降到 0，五种强度只上传一次纹理。
+- 253 项图像单测、oxlint、生产构建、Chrome WebGPU、I4_EXTENDED（52 版，含模拟 413、撤回后继续撤销和保存）、I4_ADJUSTMENTS、I4_MERGE、I4_FOCUS、make generate-check、make check-go PKG=./internal/creativeimagedoc/... 和 TestImageAdjustmentHTTP 通过。复测记录位于 var/qa/i4-review/neon-extended/fixed。本轮未做外部 PS 样张标定、跨系统原生拾色面板手测和全尺寸性能矩阵。
+
+### 2026-12-16 · 调整面板快捷键、渐变色标和清晰度
+
+- 保留超过 20 层的提醒，改成低干扰单行文字。调整面板滑杆和未编辑的数字框允许直接 Ctrl/Command+Z 与加 Shift 重做。拖动中和正在输入的内容仍由控件处理。
+- 渐变映射允许首尾色标移动。位置在 0 至 100 范围内严格递增，两端之外沿用最近颜色。同步更新 Go、OpenAPI 和生成物，曲线端点规则保持不变。
+- 依据 [Adobe Photoshop](https://helpx.adobe.com/photoshop/desktop/create-manage-layers/color-adjustment-fill-layers/adjust-contrast-with-clarity-and-dehaze.html) 和 [Camera Raw](https://helpx.adobe.com/camera-raw/desktop/using/make-color-tonal-adjustments-camera.html) 的公开行为调整清晰度。新增 engine/shaders/clarity.wgsl 计算大范围亮度均值和方差，突出中间调局部反差，抑制细碎噪声。去雾继续沿用原暗通道。保留裁切像素跨条带合并、负坐标、画布取色与笔迹局部重绘已回归。
+- 253 项图像测试、生产构建、oxlint、WebGPU、I4_EXTENDED（71 版）、I4_ADJUSTMENTS、I4_MERGE、I4_FOCUS、make generate-check、make check-go PKG=./internal/creativeimagedoc/... 及 TestImageAdjustmentHTTP 通过。山景照片 −80、0、+80 整图与分条对照逐字节一致。证据在 var/qa/i4-review/clarity。未标定与外部 Photoshop 样张的误差，未重跑完整大图性能矩阵。
+
+### 2026-12-16 · 锐度和锐化蒙版
+
+- 按用户补充，在清晰度/去雾下增加锐度和锐化蒙版。两者均为 0 到 100 的可选整数，缺省为 0，归零时移除对应字段。同步更新前后端校验、OpenAPI 与两份生成物。
+- 参考 [Photoshop USM](https://helpx.adobe.com/nz/photoshop/desktop/effects-filters/smart-filters/sharpen-images-with-unsharp-mask.html) 与 [Camera Raw 锐化](https://helpx.adobe.com/au/camera-raw/desktop/using/sharpening-noise-reduction-camera-raw.html)。锐度按小半径亮度差增强细节，蒙版按局部反差限制锐化范围。按住 Alt 或 Option 拖动锐化蒙版显示黑白预览，白色参与锐化。预览只进入视口，不写入历史。
+- 254 项图像测试、oxlint、生产构建、WebGPU、两轮 I4_EXTENDED（各 77 版，含按键切换、取消和重开）、I4_ADJUSTMENTS、I4_MERGE、make generate-check、make check-go PKG=./internal/creativeimagedoc/... 和 TestImageAdjustmentHTTP 通过。山景六组整图和分条结果一致，详见 var/qa/i4-review/sharpness/report.md。未标定 Adobe 样张误差。

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChevronDown } from 'lucide-react'
 
 type Props = {
@@ -19,14 +19,15 @@ type Props = {
   onClear?: () => void
   onChange: (value: number) => void
   // Document properties preview locally and commit once per gesture.
-  onPreview?: (value: number | null) => void
+  onPreview?: (value: number | null, alt?: boolean) => void
+  altPreviewHint?: string
 }
 
-type Drag = { id: number; from: number; start: number; last: number; owner: HTMLElement }
+type Drag = { id: number; from: number; start: number; last: number; alt: boolean; owner: HTMLElement }
 
 export function ValueControl({
   children, label, caption = label, className = 'cc-image-opt-field', unit, value, min, max, step = 1,
-  disabled, layout = 'popup', sliderLabel, sliderLimit, onStart, onClear, onChange, onPreview,
+  disabled, layout = 'popup', sliderLabel, sliderLimit, onStart, onClear, onChange, onPreview, altPreviewHint,
 }: Props) {
   const [text, setText] = useState<string | null>(null)
   const [temporary, setTemporary] = useState<number | null>(null)
@@ -77,7 +78,7 @@ export function ValueControl({
     d.last = n
     if (onPreview) {
       setTemporary(n)
-      onPreview(n)
+      onPreview(n, d.alt)
     } else onChange(n)
   }
   const start = (e: ReactPointerEvent<HTMLElement>) => {
@@ -98,7 +99,8 @@ export function ValueControl({
     }
     owner.dataset.valueAdjusting = ''
     setAdjusting(true)
-    drag.current = { id: e.pointerId, owner, start: e.clientX, from, last: from }
+    drag.current = { id: e.pointerId, owner, start: e.clientX, from, last: from, alt: !!altPreviewHint && e.altKey }
+    if (drag.current.alt) onPreview?.(from, true)
   }
   const events = {
     onPointerDown: start,
@@ -106,6 +108,9 @@ export function ValueControl({
     onPointerCancel: (e: ReactPointerEvent) => { if (e.pointerId === drag.current?.id) finish(false) },
     onLostPointerCapture: (e: ReactPointerEvent) => { if (e.pointerId === drag.current?.id) finish(false) },
   }
+  // Keep the window listener attached through synchronous modifier-key
+  // renders in the layer dock, but preview with the latest slider callback.
+  const previewModifier = useEffectEvent((d: Drag) => onPreview?.(d.last, d.alt))
   const cancel = useRef(() => {})
   useLayoutEffect(() => {
     cancel.current = () => {
@@ -127,18 +132,29 @@ export function ValueControl({
       setOpen(false)
     }
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || (!open && !drag.current)) return
+      const d = drag.current
+      if (d && altPreviewHint && e.key === 'Alt' && !e.isComposing) {
+        e.preventDefault()
+        if (d.alt !== e.altKey) {
+          d.alt = e.altKey
+          previewModifier(d)
+        }
+        return
+      }
+      if (e.type !== 'keydown' || e.key !== 'Escape' || (!open && !d)) return
       e.preventDefault()
       e.stopPropagation()
       close()
     }
     window.addEventListener('blur', close)
     window.addEventListener('keydown', key, true)
+    if (altPreviewHint) window.addEventListener('keyup', key, true)
     return () => {
       window.removeEventListener('blur', close)
       window.removeEventListener('keydown', key, true)
+      window.removeEventListener('keyup', key, true)
     }
-  }, [open, adjusting])
+  }, [open, adjusting, altPreviewHint])
 
   // Use the top layer so the narrow, scrollable options bar never clips the slider.
   useLayoutEffect(() => {
@@ -168,7 +184,7 @@ export function ValueControl({
   }, [open])
 
   const name = (
-    <span className="cc-value-name" title={disabled ? undefined : '左右拖动调整，按住 Shift 加速'}
+    <span className="cc-value-name" title={disabled ? undefined : altPreviewHint ?? '左右拖动调整，按住 Shift 加速'}
       {...events} onPointerMove={e => {
         const d = drag.current
         if (!d || d.id !== e.pointerId) return
@@ -181,7 +197,7 @@ export function ValueControl({
   const current = Number.isFinite(active) ? active : min ?? 0
   const limit = sliderLimit ?? max ?? 20000
   const slider = (
-    <input type="range" aria-label={sliderLabel ?? (layout === 'range' ? label : label + '滑条')}
+    <input type="range" title={altPreviewHint} aria-label={sliderLabel ?? (layout === 'range' ? label : label + '滑条')}
       min={min ?? Math.min(-limit, current)} max={Math.max(limit, current)} step={step}
       value={current} disabled={disabled}
       {...events}
@@ -198,6 +214,7 @@ export function ValueControl({
     <span className="cc-value-box">
       <input type="number" aria-label={label} className="cc-image-input is-num"
         min={min} max={max} step={step} disabled={disabled}
+        data-editing-value={text !== null ? '' : undefined}
         value={text ?? (Number.isFinite(active) ? active : '')}
         onFocus={e => { original.current = value; onStart?.(); e.currentTarget.select() }}
         onChange={e => {

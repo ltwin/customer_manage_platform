@@ -505,6 +505,7 @@ export type PendingImageCommand = {
   local?: boolean
   recordUndo?: boolean
   versionConflict?: boolean
+  sizeRejected?: boolean
   conflictCopy?: boolean
   // Frozen independently from the command's wire expectations. A parameter
   // edit requires only attributes, but saving its complete tree needs canvas.
@@ -604,7 +605,7 @@ export type ImageSessionSnapshot = {
   pendingStrokes: number
   draftCandidates: readonly DraftCandidate[]
   pixelUsage: ReturnType<typeof trimPixelCache> & { bytes: number; lowSpace: boolean }
-  localSave?: { drawing: boolean; syncing: boolean; conflict: boolean; retryIn: number; offline: boolean; durable: boolean; error: string | null; progress: string; diskFailed: boolean }
+  localSave?: { drawing: boolean; syncing: boolean; conflict: boolean; sizeRejected?: string; retryIn: number; offline: boolean; durable: boolean; error: string | null; progress: string; diskFailed: boolean }
   firstImportState: 'idle' | 'importing' | 'error'
   firstImportError: string | null
   lastPreviewRevision: string | null
@@ -613,6 +614,7 @@ export type ImageSessionSnapshot = {
 
 type SessionListener = (snapshot: ImageSessionSnapshot, change?: LayerChange) => void
 
+const SIZE_MESSAGE = '文档或操作超过保存上限，已暂停同步。可撤回超限操作。'
 const CONFLICT_MESSAGE = '其他位置已修改文档，本机编辑已暂停同步'
 const RETRY_DELAYS = [1000, 3000, 10000]
 const DETACH_GRACE_MS = 1200
@@ -671,6 +673,13 @@ function conflictGroup(image: ImageState): ImageLayer[] {
     if (!layer.parent_id) throw new Error('本机图层组不完整，无法另存')
   }
   return [group, ...copies]
+}
+
+// Reopened snapshots may have the server's object key order. Preserve the
+// order of arrays, in particular the layer stack and LUT entries.
+function recoveryKey(value: ImageState | ImageLayer | undefined) {
+  return JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v)
 }
 
 function errorText(err: unknown): string {
@@ -1143,6 +1152,7 @@ export class ImageSession {
           drawing: this.drawing, syncing: this.pumping,
           // Restore a failed readback before offering the conflict copy.
           conflict: !!this.queue[0]?.versionConflict && !this.strokes.error,
+          sizeRejected: this.queue[0]?.sizeRejected ? this.queue[0].label || '本机编辑' : undefined,
           retryIn: this.retryTimer === null ? 0 : RETRY_DELAYS[this.retryCount - 1]! / 1000,
           offline: !this.clock.online(), durable: !this.pendingStrokes && this.savedVersion === this.draftVersion,
           error: this.strokes.error?.message ?? this.localError, progress: this.localProgress, diskFailed: this.diskFailed,
@@ -1329,7 +1339,7 @@ export class ImageSession {
     }
     this.queue = saved.commands.map((cmd) => ({ ...cmd, state: 'pending', recordUndo: false }))
     this.savedVersion = this.draftVersion
-    if (first.versionConflict) this.localError = CONFLICT_MESSAGE
+    if (first.versionConflict) this.localError = first.sizeRejected ? SIZE_MESSAGE : CONFLICT_MESSAGE
     this.notice = '已恢复本机未同步的编辑'
     this.trimPixels()
   }
@@ -2061,7 +2071,7 @@ export class ImageSession {
   // frozen envelope first. Only an explicit upgrade rejection permits this
   // comparison. Never fill missing pre-mask dependencies from a newer read.
   private async retryWithCurrentReader(cmd: PendingImageCommand): Promise<boolean> {
-    if (!cmd.wireOps || cmd.wireReader !== 'masks-v1' || cmd.receipt || cmd.undoMerge) return false
+    if (!cmd.wireOps || (cmd.wireReader !== 'masks-v1' && cmd.wireReader !== 'adjustments-v1') || cmd.receipt || cmd.undoMerge) return false
     const fresh = await this.transport.readDocument(this.documentID)
     if (fresh.trashed_at || this.disposed || this.queue[0] !== cmd) return false
     const required = touchedUnitsForOps(cmd.beforeState, cmd.wireOps)
@@ -2069,7 +2079,7 @@ export class ImageSession {
         Object.entries(cmd.expected).some(([unit, rev]) => fresh.unit_revs[unit] !== rev)) return false
     const current = touchedUnitsForOps(fresh.image, cmd.wireOps)
     if (current.length !== required.length || current.some((unit, i) => unit !== required[i])) return false
-    cmd.wireReader = 'adjustments-v1'
+    cmd.wireReader = 'adjustments-v2'
     cmd.state = 'pending'
     await this.checkpoint()
     return true
@@ -2077,7 +2087,7 @@ export class ImageSession {
 
   // A conflict is a definitive rejection. Only then is it safe to replace
   // the frozen request with a new operation against a freshly read head.
-  async resolveLocalConflict(action: 'copy' | 'discard'): Promise<void> {
+  async resolveLocalConflict(action: 'copy' | 'discard' | 'undo-size'): Promise<void> {
     if (this.pendingStrokes) return this.afterStrokes(() => this.resolveLocalConflict(action))
     const first = this.queue[0]
     if (this.resolvingConflict || !first?.versionConflict || !this.projected || this.disposed) return
@@ -2088,6 +2098,11 @@ export class ImageSession {
       if (fresh.trashed_at) throw new Error('云端文档已在回收站，本机草稿仍保留')
       await this.syncMissingManifests(fresh.image)
       if (this.disposed || first !== this.queue[0]) return
+      if (action === 'undo-size') {
+        if (!first.sizeRejected || !first.wireOps || first.receipt) throw new Error('无法确认超限操作')
+        await this.undoSizeRejection(fresh, first)
+        return
+      }
       if (action === 'copy') {
         const op = first.ops[0]
         // Another tab may have inserted a layer while the copy was uploading.
@@ -2129,7 +2144,74 @@ export class ImageSession {
       }
     } finally {
       this.resolvingConflict = false
+      if (action === 'undo-size' && !this.disposed) this.emit()
     }
+  }
+
+  // A definitive 413 is safe to withdraw. Never silently lose a follower:
+  // accept an already queued inverse, otherwise replay only independent
+  // edits on existing layers with their original revision preconditions.
+  private async undoSizeRejection(fresh: ImageDocument, first: PendingImageCommand) {
+    const original = first.beforeState
+    const following = this.queue.slice(1)
+    const rejected = applyImageOps(original, first.ops)
+    const previous = new Map(original.layers.map(l => [l.id, l]))
+    const changed = new Set(rejected.layers.filter(layer =>
+      recoveryKey(layer) !== recoveryKey(previous.get(layer.id))).map(l => l.id))
+    const queue: PendingImageCommand[] = []
+    let state = original
+    for (const cmd of following) {
+      if (cmd.wireOps || cmd.receipt || !cmd.local || cmd.versionConflict || cmd.undoMerge) {
+        throw new Error('后续操作的同步状态无法确认，已保留完整草稿')
+      }
+      if (cmd === following[0] && recoveryKey(applyImageOps(rejected, cmd.ops)) === recoveryKey(original)) {
+        continue
+      }
+      const independent = (id: string) => !changed.has(id) && state.layers.some(l => l.id === id) &&
+        cmd.beforeState.layers.some(l => l.id === id)
+      if (first.ops.some(o => o.op === 'resize_canvas') || !cmd.ops.every(o =>
+        o.op === 'update_layers' ? o.layers.every(l => independent(l.id) && l.clipped === undefined)
+          : (o.op === 'set_layer_pixels' || o.op === 'set_layer_mask' || o.op === 'set_mask_pixels') && independent(o.id))) {
+        throw new Error('后续操作可能依赖超限内容，已保留完整草稿。可精简图层后另存为图层组。')
+      }
+      queue.push({ ...cmd, beforeState: state, recordUndo: false })
+      state = applyImageOps(state, cmd.ops)
+      assertImageCapacity(state)
+    }
+    if (queue.length && recoveryKey(fresh.image) !== recoveryKey(original)) {
+      throw new Error('云端版本已变化，已保留完整草稿')
+    }
+    // Install the replacement journal first, just as for a conflict copy.
+    await this.writing
+    if (this.disposed) return
+    if (this.draftReadFailed || !this.draftStore) throw new Error('无法更新本机草稿')
+    await this.draftStore.write(this.tabSessionID, this.snapshotDraft(queue))
+    if (this.disposed) return
+    this.clearDebounce()
+    // A regular rejected gesture never changed the server's unit heads.
+    // Keep its predecessors and independent followers undoable. Inverses
+    // have already relinked those heads and need a fresh history baseline.
+    if (following.length !== queue.length || this.queue.some(cmd => cmd.undoOrRedo)) {
+      this.undoStack.clear()
+    } else {
+      const rejectedBatch = this.batches.get(first)
+      if (rejectedBatch) this.undoStack.discardBatch(rejectedBatch.marker)
+      queue.forEach((cmd, i) => {
+        const batch = this.batches.get(following[i]!)
+        if (batch) this.batches.set(cmd, batch)
+      })
+    }
+    this.base = fresh
+    this.queue = queue
+    this.replayBase = null
+    this.localError = null
+    this.localProgress = ''
+    this.revisionEpoch++
+    this.recomputeProjected()
+    this.trimPixels()
+    this.updateStatus()
+    this.setNotice(queue.length ? '已撤回超限操作，继续同步其余编辑' : '已撤回超限操作')
+    void this.pump()
   }
 
   private releaseConflictRoots(layers: ImageLayer[]): void {
@@ -2745,12 +2827,15 @@ export class ImageSession {
         const upgrade = !next.receipt && err instanceof ApiError && err.status === 426 &&
           err.code === 'image_reader_upgrade'
         if (upgrade && await this.retryWithCurrentReader(next).catch(() => false)) return
-        const needsRecovery = upgrade || rejected || await this.targetChanged(next, err).catch(() => false)
+        const size = !next.receipt && !!next.wireOps && err instanceof ApiError &&
+          err.status === 413 && err.code === 'creative_size_limit'
+        const needsRecovery = size || upgrade || rejected || await this.targetChanged(next, err).catch(() => false)
         if (!this.disposed && this.queue.includes(next)) {
           next.state = 'pending'
           if (needsRecovery) {
             next.versionConflict = true
-            this.localError = upgrade ? '旧稿的图层或画布版本无法确认，已保留本机草稿' : CONFLICT_MESSAGE
+            if (size) next.sizeRejected = true
+            this.localError = size ? SIZE_MESSAGE : upgrade ? '旧稿的图层或画布版本无法确认，已保留本机草稿' : CONFLICT_MESSAGE
             void this.checkpoint()
           } else {
             if (next.receipt) void this.checkpoint()

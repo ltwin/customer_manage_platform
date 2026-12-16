@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent as Pointer } from 'react'
+import { useState, type PointerEvent as Pointer } from 'react'
+import { useAdjustmentDrag } from './useAdjustmentDrag'
 import { curveSampler } from '../engine/adjustment'
 import type { AdjustmentChannel, CurvePoint, Levels } from '../state/adjustment'
 import { ValueControl } from './ValueControl'
@@ -20,66 +21,10 @@ function Histogram({ bins }: Pick<Plot, 'bins'>) {
   return <path d={path} className="cc-adjust-hist" strokeWidth="1.1" />
 }
 
-// Hold the starting values across re-renders. Losing capture, blur or Esc
-// must cancel even if the last preview was still queued for the next frame.
-function useDrag<T>(edit: Edit<T>) {
-  const drag = useRef<{ id: number; owner: Element; update: (e: Pointer) => T; last: T } | null>(null)
-  const cancel = useRef(() => {})
-  function finish(commit: boolean) {
-    const d = drag.current
-    if (!d) return
-    drag.current = null
-    d.owner.removeAttribute('data-adjustment-drag')
-    if (d.owner.hasPointerCapture(d.id)) d.owner.releasePointerCapture(d.id)
-    if (commit && !edit.disabled) edit.commit(d.last)
-    else edit.preview(null)
-  }
-  useLayoutEffect(() => { cancel.current = () => finish(false) })
-  useLayoutEffect(() => {
-    const reset = () => cancel.current()
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !drag.current) return
-      e.preventDefault()
-      e.stopPropagation()
-      reset()
-    }
-    if (edit.disabled) reset()
-    window.addEventListener('blur', reset)
-    window.addEventListener('keydown', key, true)
-    return () => {
-      window.removeEventListener('blur', reset)
-      window.removeEventListener('keydown', key, true)
-      reset()
-    }
-  }, [edit.disabled])
-  return {
-    active: () => drag.current !== null,
-    begin(e: Pointer, update: (e: Pointer) => T, initial: T) {
-      if (edit.disabled || drag.current || !e.isPrimary || e.button !== 0) return
-      e.currentTarget.setPointerCapture(e.pointerId)
-      e.currentTarget.setAttribute('data-adjustment-drag', '')
-      edit.start()
-      drag.current = { id: e.pointerId, owner: e.currentTarget, update, last: initial }
-      edit.preview(initial)
-    },
-    events: {
-      onPointerMove(e: Pointer) {
-        const d = drag.current
-        if (!d || d.id !== e.pointerId) return
-        d.last = d.update(e)
-        edit.preview(d.last)
-      },
-      onPointerUp(e: Pointer) { if (drag.current?.id === e.pointerId) finish(true) },
-      onPointerCancel(e: Pointer) { if (drag.current?.id === e.pointerId) finish(false) },
-      onLostPointerCapture(e: Pointer) { if (drag.current?.id === e.pointerId) finish(false) },
-    },
-  }
-}
-
 export function CurveEditor(edit: Edit<CurvePoint[]> & Plot) {
   const { value: points, disabled, bins, channel } = edit
   const [index, setIndex] = useState(0)
-  const drag = useDrag(edit)
+  const drag = useAdjustmentDrag(edit)
   const selected = Math.min(index, points.length - 1)
   const [x, y] = points[selected]
   const sample = curveSampler(points)
@@ -166,7 +111,7 @@ const handles = ['输入黑点', '输入灰点', '输入白点', '输出黑点',
 // Map a log decade on each side of 1.00 to half the input interval.
 export function LevelsEditor(edit: Edit<Levels> & Plot) {
   const { value, bins, channel, disabled } = edit
-  const drag = useDrag(edit)
+  const drag = useAdjustmentDrag(edit)
   const [black, gamma, white, low, high] = value
   const gray = black + (white - black) * (1 - Math.log10(gamma / 100)) / 2
   const positions = [black, gray, white, low, high]

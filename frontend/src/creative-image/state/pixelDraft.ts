@@ -1,4 +1,4 @@
-import { isAdjustment } from './adjustment.ts'
+import { extendedAdjustment, isAdjustment } from './adjustment.ts'
 import { imageCommandReader, type ImageLayer } from '../api.ts'
 import { iterDirEntries, sanitizeSegment } from '../workers/opfs.ts'
 import { StreamingPngEncoder } from '../workers/pngCodec.ts'
@@ -9,7 +9,7 @@ import { localRaster, localRoots, localTileID, readBlock, tileBytes, TAB_SESSION
 type Rect = Omit<LocalTile, 'block'>
 type Asset<T> = { manifest: LocalRaster['manifest']; tiles: T[] }
 type Legacy = { version: 1; commands: PixelDraft['commands']; assets: Record<string, Asset<Rect>> }
-type Index = { version: 2 | 3 | 4 | 5 | 6 | 7; commands: PixelDraft['commands']; assets: Record<string,
+type Index = { version: 2 | 3 | 4 | 5 | 6 | 7 | 8; commands: PixelDraft['commands']; assets: Record<string,
   Asset<Rect & { hash: string }> & { deferred?: LocalRaster['deferred'] }>
   token: string; bytes: number; preview?: string }
 type Dir = FileSystemDirectoryHandle
@@ -63,12 +63,12 @@ function hasMaskEditing(command: PixelDraft['commands'][number]) {
 
 // Older readers must not replay a settings patch as ordinary attributes,
 // even when the final operation removes the last adjustment from the tree.
-function hasAdjustment(command: PixelDraft['commands'][number]): boolean {
-  let found = false
+function adjustmentVersion(command: PixelDraft['commands'][number]): number {
+  let version = command.wireReader === 'adjustments-v2' ? 8 : 0
   const check = (layer: ImageLayer) => {
     if (layer.kind === 'adjustment') {
       if (!isAdjustment(layer.adjustment)) throw new Error('本地草稿的调整图层参数无效')
-      found = true
+      version = Math.max(version, extendedAdjustment(layer.adjustment) ? 8 : 7)
     } else if (layer.adjustment !== undefined) throw new Error('本地草稿的图层类型无效')
   }
   command.beforeState?.layers.forEach(check)
@@ -78,10 +78,10 @@ function hasAdjustment(command: PixelDraft['commands'][number]): boolean {
     if (op.op === 'update_layers') for (const patch of op.layers) {
       if (patch.adjustment === undefined) continue
       if (!isAdjustment(patch.adjustment)) throw new Error('本地草稿的调整参数无效')
-      found = true
+      version = Math.max(version, extendedAdjustment(patch.adjustment) ? 8 : 7)
     }
   }
-  return found
+  return version
 }
 
 async function indexOf(dir: Dir) {
@@ -94,7 +94,7 @@ async function indexOf(dir: Dir) {
   }
   if (!file.size) return null
   const index: Legacy | Index = JSON.parse(await file.text())
-  if (![1, 2, 3, 4, 5, 6, 7].includes(index.version)) throw new Error('不支持的本地草稿版本')
+  if (![1, 2, 3, 4, 5, 6, 7, 8].includes(index.version)) throw new Error('不支持的本地草稿版本')
   const token = index.version !== 1 ? index.token : file.lastModified + '-' + file.size
   return { index, updated: file.lastModified, token }
 }
@@ -212,8 +212,8 @@ async function decode(dir: Dir, index: Legacy | Index): Promise<PixelDraft> {
     }
   }
   for (const cmd of index.commands) {
-    if (hasAdjustment(cmd) && index.version < 7) throw new Error('调整图层的草稿版本无效')
-    if (cmd.wireReader !== undefined && !['affine-v1', 'masks-v1', 'adjustments-v1'].includes(cmd.wireReader))
+    if (index.version < adjustmentVersion(cmd)) throw new Error('调整图层的草稿版本无效')
+    if (cmd.wireReader !== undefined && !['affine-v1', 'masks-v1', 'adjustments-v1', 'adjustments-v2'].includes(cmd.wireReader))
       throw new Error('本地草稿的读取版本无效')
     // The file version covers the whole queue. An offline append can put
     // an older frozen request next to a new adjustment before its first retry.
@@ -351,8 +351,8 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
         .filter((name) => /^(block-((rgba8|r8)-\d+x\d+-)?[a-f0-9]{64}|local-[a-f0-9-]+)$/.test(name)))
       // Once a journal uses v5 names, keep them stable through later edits.
       const patched = [...rasters.values()].some(raster => raster.tiles.length !== raster.manifest.tiles.length)
-      const adjustments = commands.some(hasAdjustment)
-      typed ||= adjustments || patched || commands.some(hasMaskEditing) || [...rasters.values(), ...(retained ?? [])]
+      const adjustments = commands.reduce((v, cmd) => Math.max(v, adjustmentVersion(cmd)), 0)
+      typed ||= adjustments > 0 || patched || commands.some(hasMaskEditing) || [...rasters.values(), ...(retained ?? [])]
         .some((raster) => raster.manifest.pixel_format === 'r8')
       const keyOf = (tile: LocalTile) => blockKey(tile, typed)
       const assets: Index['assets'] = {}
@@ -380,7 +380,7 @@ export function pixelDraftStore(account: string, documentID: string): PixelDraft
         known.set(key, file)
       }
       await runTileTasks(fresh, 4, writeBlock)
-      const version = adjustments ? 7 : patched ? 6 : typed ? 5 : commands.some(hasSampledLayer) ? 4 : Object.values(assets).some((asset) => asset.deferred) ? 3 : 2
+      const version = adjustments === 8 ? 8 : adjustments ? 7 : patched ? 6 : typed ? 5 : commands.some(hasSampledLayer) ? 4 : Object.values(assets).some((asset) => asset.deferred) ? 3 : 2
       const index: Index = { version, token: crypto.randomUUID(), commands, assets, bytes: size, preview }
       await replace(dir, indexName, JSON.stringify(index))
       bytes = size

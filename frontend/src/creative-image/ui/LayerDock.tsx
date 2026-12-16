@@ -798,7 +798,7 @@ export function LayerDock({
 
         {layers.length > 20 && (
           <div className="cc-image-capacity-note" role="status">
-            当前已有 {layers.length} 个图层（首期性能基线面向 20 层；过多图层可能增加显存池换出）。
+            图层较多，编辑时可能会变慢。
           </div>
         )}
 

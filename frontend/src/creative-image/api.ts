@@ -35,9 +35,9 @@ export type PartAuthorization = components['schemas']['CreativeUploadPartAuthori
 
 const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
 
-export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1'
+export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1' | 'adjustments-v2'
 
-function imageRenderPath(path: string, capability: ImageReader = 'adjustments-v1') {
+function imageRenderPath(path: string, capability: ImageReader = 'adjustments-v2') {
   return path + (path.includes('?') ? '&' : '?') + 'image_render=' + capability
 }
 
@@ -71,7 +71,7 @@ export async function readImageDocument(
   return { ...doc, image: { ...doc.image, layers } }
 }
 
-export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'adjustments-v1'): ImageReader {
+export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'adjustments-v2'): ImageReader {
   // Old outbox requests have frozen idempotency keys and no positioning
   // dependencies. Replaying them must not invent versions from a newer head.
   const legacyPixels = payload.operations.some((op) =>

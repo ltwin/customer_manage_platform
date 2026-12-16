@@ -23,6 +23,7 @@ const (
 	affineReader
 	maskReader
 	adjustmentReader
+	extendedAdjustmentReader
 )
 
 var ErrReaderUpgrade = errors.New("image reader upgrade required")
@@ -36,6 +37,8 @@ func WithReader(ctx context.Context, render string) context.Context {
 		v = affineReader
 	case "masks-v1":
 		v = maskReader
+	case "adjustments-v2":
+		v = extendedAdjustmentReader
 	case "adjustments-v1":
 		v = adjustmentReader
 	}
@@ -44,16 +47,19 @@ func WithReader(ctx context.Context, render string) context.Context {
 
 func limitedReader(ctx context.Context) bool {
 	v, http := ctx.Value(readerKey{}).(readerVersion)
-	return http && v < adjustmentReader
+	return http && v < extendedAdjustmentReader
 }
 
 func (d *DocumentState) checkReader(ctx context.Context) error {
 	v, http := ctx.Value(readerKey{}).(readerVersion)
-	if !http || v >= adjustmentReader {
+	if !http || v >= extendedAdjustmentReader {
 		return nil
 	}
 	for _, l := range d.Layers {
-		if l.Kind == "adjustment" || v < maskReader && (l.Mask != nil || l.Clipped || l.PixelsLocked || l.TransparencyLocked) {
+		if l.Kind == "adjustment" && (v < adjustmentReader || l.Adjustment == nil || l.Adjustment.extended) {
+			return ErrReaderUpgrade
+		}
+		if v < maskReader && (l.Mask != nil || l.Clipped || l.PixelsLocked || l.TransparencyLocked) {
 			return ErrReaderUpgrade
 		}
 		if v == legacyReader && l.Source != nil && l.Source.Sampling != nil {

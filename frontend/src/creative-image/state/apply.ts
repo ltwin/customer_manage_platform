@@ -13,12 +13,16 @@ import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
 
 export const MAX_IMAGE_LAYERS = 512
 
-// A valid layer has at most 200 name characters, 64 curve points and
-// fixed-size identifiers. Keep ordinary paint and mask gestures off the
-// serialization path. Even 4 KiB per layer fits below this early threshold.
+// Reserve 4 KiB per ordinary layer and for the wrapper. A 24-bit LUT
+// entry adds up to eight ASCII digits plus a comma. Only serialize near
+// the limit, keeping ordinary pen and mask gestures on the cheap path.
 export function assertImageCapacity(state: ImageState): void {
   if (state.layers.length > MAX_IMAGE_LAYERS) throw new Error('文档最多支持 512 层，请先精简图层')
-  if (state.layers.length < 128) return
+  let bound = (state.layers.length + 1) * 4096
+  for (const { adjustment } of state.layers) {
+    if (adjustment?.type === 'color_lookup') bound += adjustment.settings.cube.length * 9
+  }
+  if (bound <= 512 * 1024) return
   // Match the server's payload wrapper, omitted false flags, HTML escaping
   // and 67-byte published roots in place of the shorter local raster IDs.
   const raw = JSON.stringify({ layered_image: state }, (key, value: unknown) => {

@@ -1682,6 +1682,201 @@ func (e CreativeImageAdjustment4Type) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImageAdjustment5Type.
+const (
+	CreativeImageAdjustmentExposure CreativeImageAdjustment5Type = "exposure"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment5Type enum.
+func (e CreativeImageAdjustment5Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentExposure:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment6Type.
+const (
+	CreativeImageAdjustmentVibrance CreativeImageAdjustment6Type = "vibrance"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment6Type enum.
+func (e CreativeImageAdjustment6Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentVibrance:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment7Type.
+const (
+	CreativeImageAdjustmentClarityDehaze CreativeImageAdjustment7Type = "clarity_dehaze"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment7Type enum.
+func (e CreativeImageAdjustment7Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentClarityDehaze:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment8Type.
+const (
+	CreativeImageAdjustmentGrain CreativeImageAdjustment8Type = "grain"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment8Type enum.
+func (e CreativeImageAdjustment8Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentGrain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment9Type.
+const (
+	CreativeImageAdjustmentBlackWhite CreativeImageAdjustment9Type = "black_white"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment9Type enum.
+func (e CreativeImageAdjustment9Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentBlackWhite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment10Type.
+const (
+	CreativeImageAdjustmentPhotoFilter CreativeImageAdjustment10Type = "photo_filter"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment10Type enum.
+func (e CreativeImageAdjustment10Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentPhotoFilter:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment11Type.
+const (
+	CreativeImageAdjustmentChannelMixer CreativeImageAdjustment11Type = "channel_mixer"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment11Type enum.
+func (e CreativeImageAdjustment11Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentChannelMixer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment12Type.
+const (
+	CreativeImageAdjustmentColorLookup CreativeImageAdjustment12Type = "color_lookup"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment12Type enum.
+func (e CreativeImageAdjustment12Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentColorLookup:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment13Type.
+const (
+	CreativeImageAdjustmentSelectiveColor CreativeImageAdjustment13Type = "selective_color"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment13Type enum.
+func (e CreativeImageAdjustment13Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentSelectiveColor:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment14Type.
+const (
+	CreativeImageAdjustmentInvert CreativeImageAdjustment14Type = "invert"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment14Type enum.
+func (e CreativeImageAdjustment14Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentInvert:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment15Type.
+const (
+	CreativeImageAdjustmentPosterize CreativeImageAdjustment15Type = "posterize"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment15Type enum.
+func (e CreativeImageAdjustment15Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentPosterize:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment16Type.
+const (
+	CreativeImageAdjustmentThreshold CreativeImageAdjustment16Type = "threshold"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment16Type enum.
+func (e CreativeImageAdjustment16Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentThreshold:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment17Type.
+const (
+	CreativeImageAdjustmentGradientMap CreativeImageAdjustment17Type = "gradient_map"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment17Type enum.
+func (e CreativeImageAdjustment17Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentGradientMap:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageAdjustmentVersion.
 const (
 	CreativeImageAdjustmentVersionV1 CreativeImageAdjustmentVersion = 1
@@ -7085,7 +7280,7 @@ type CreativeDocumentListItem struct {
 	UpdatedAt time.Time                                  `json:"updated_at"`
 }
 
-// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
+// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
 type CreativeDocumentOperation struct {
 	Op                   string                 `json:"op"`
 	AdditionalProperties map[string]interface{} `json:"-"`
@@ -7454,6 +7649,9 @@ type CreativeImageAdjustment2 struct {
 		// Blues 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
 		Blues CreativeImageHueRange `json:"blues"`
 
+		// Colorize 启用着色时额外存储色相 0 到 359、饱和度 0 到 100、明度 -100 到 100，保留全图和分色调整。
+		Colorize *[]int `json:"colorize,omitempty"`
+
 		// Cyans 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
 		Cyans CreativeImageHueRange `json:"cyans"`
 
@@ -7482,8 +7680,11 @@ type CreativeImageAdjustment2Type string
 // CreativeImageAdjustment3 defines model for .
 type CreativeImageAdjustment3 struct {
 	Settings struct {
-		Brightness int `json:"brightness"`
-		Contrast   int `json:"contrast"`
+		Brightness  int  `json:"brightness"`
+		Contrast    int  `json:"contrast"`
+		Saturation  *int `json:"saturation,omitempty"`
+		Temperature *int `json:"temperature,omitempty"`
+		Tint        *int `json:"tint,omitempty"`
 	} `json:"settings"`
 	Type    CreativeImageAdjustment3Type   `json:"type"`
 	Version CreativeImageAdjustmentVersion `json:"version"`
@@ -7511,6 +7712,205 @@ type CreativeImageAdjustment4 struct {
 
 // CreativeImageAdjustment4Type defines model for CreativeImageAdjustment.4.Type.
 type CreativeImageAdjustment4Type string
+
+// CreativeImageAdjustment5 defines model for .
+type CreativeImageAdjustment5 struct {
+	// Settings 曝光度、位移和灰度系数分别按 100、10000、100 倍整数存储。
+	Settings struct {
+		Exposure int `json:"exposure"`
+		Gamma    int `json:"gamma"`
+		Offset   int `json:"offset"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment5Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment5Type defines model for CreativeImageAdjustment.5.Type.
+type CreativeImageAdjustment5Type string
+
+// CreativeImageAdjustment6 defines model for .
+type CreativeImageAdjustment6 struct {
+	// Settings 色温、色调、自然饱和度与饱和度。
+	Settings struct {
+		Saturation  int `json:"saturation"`
+		Temperature int `json:"temperature"`
+		Tint        int `json:"tint"`
+		Vibrance    int `json:"vibrance"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment6Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment6Type defines model for CreativeImageAdjustment.6.Type.
+type CreativeImageAdjustment6Type string
+
+// CreativeImageAdjustment7 defines model for .
+type CreativeImageAdjustment7 struct {
+	// Settings 中间调局部对比度、去雾与 USM 锐化。锐度与锐化蒙版缺省均为 0。
+	Settings struct {
+		Clarity int `json:"clarity"`
+		Dehaze  int `json:"dehaze"`
+
+		// Masking 仅限制锐化范围。0 为全图，100 只保留强边缘。
+		Masking   *int `json:"masking,omitempty"`
+		Sharpness *int `json:"sharpness,omitempty"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment7Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment7Type defines model for CreativeImageAdjustment.7.Type.
+type CreativeImageAdjustment7Type string
+
+// CreativeImageAdjustment8 defines model for .
+type CreativeImageAdjustment8 struct {
+	// Settings 颗粒数量、大小和粗糙度。
+	Settings struct {
+		Amount    int `json:"amount"`
+		Roughness int `json:"roughness"`
+		Size      int `json:"size"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment8Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment8Type defines model for CreativeImageAdjustment.8.Type.
+type CreativeImageAdjustment8Type string
+
+// CreativeImageAdjustment9 defines model for .
+type CreativeImageAdjustment9 struct {
+	// Settings 红黄绿青蓝洋红六色明度和可选的 RGB 着色。
+	Settings struct {
+		Color   int   `json:"color"`
+		Tint    bool  `json:"tint"`
+		Weights []int `json:"weights"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment9Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment9Type defines model for CreativeImageAdjustment.9.Type.
+type CreativeImageAdjustment9Type string
+
+// CreativeImageAdjustment10 defines model for .
+type CreativeImageAdjustment10 struct {
+	// Settings 24 位 RGB 滤镜颜色、浓度及保持明度。
+	Settings struct {
+		Color              int  `json:"color"`
+		Density            int  `json:"density"`
+		PreserveLuminosity bool `json:"preserve_luminosity"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment10Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment10Type defines model for CreativeImageAdjustment.10.Type.
+type CreativeImageAdjustment10Type string
+
+// CreativeImageAdjustment11 defines model for .
+type CreativeImageAdjustment11 struct {
+	// Settings 彩色和单色输出分别存储 RGB 百分比和常数，旧文档未指定 gray 时沿用红色输出。
+	Settings struct {
+		Blue       []int  `json:"blue"`
+		Gray       *[]int `json:"gray,omitempty"`
+		Green      []int  `json:"green"`
+		Monochrome bool   `json:"monochrome"`
+		Red        []int  `json:"red"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment11Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment11Type defines model for CreativeImageAdjustment.11.Type.
+type CreativeImageAdjustment11Type string
+
+// CreativeImageAdjustment12 defines model for .
+type CreativeImageAdjustment12 struct {
+	// Settings 红轴最快的 17³ 个 24 位 RGB 值，空数组表示原色。
+	Settings struct {
+		Cube     []int `json:"cube"`
+		Strength int   `json:"strength"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment12Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment12Type defines model for CreativeImageAdjustment.12.Type.
+type CreativeImageAdjustment12Type string
+
+// CreativeImageAdjustment13 defines model for .
+type CreativeImageAdjustment13 struct {
+	// Settings 按九个色域分别存储青、洋红、黄、黑调整量。
+	Settings struct {
+		Absolute bool  `json:"absolute"`
+		Blacks   []int `json:"blacks"`
+		Blues    []int `json:"blues"`
+		Cyans    []int `json:"cyans"`
+		Greens   []int `json:"greens"`
+		Magentas []int `json:"magentas"`
+		Neutrals []int `json:"neutrals"`
+		Reds     []int `json:"reds"`
+		Whites   []int `json:"whites"`
+		Yellows  []int `json:"yellows"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment13Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment13Type defines model for CreativeImageAdjustment.13.Type.
+type CreativeImageAdjustment13Type string
+
+// CreativeImageAdjustment14 defines model for .
+type CreativeImageAdjustment14 struct {
+	// Settings 反相，无参数。
+	Settings map[string]interface{}         `json:"settings"`
+	Type     CreativeImageAdjustment14Type  `json:"type"`
+	Version  CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment14Type defines model for CreativeImageAdjustment.14.Type.
+type CreativeImageAdjustment14Type string
+
+// CreativeImageAdjustment15 defines model for .
+type CreativeImageAdjustment15 struct {
+	// Settings 每通道色阶数。
+	Settings struct {
+		Levels int `json:"levels"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment15Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment15Type defines model for CreativeImageAdjustment.15.Type.
+type CreativeImageAdjustment15Type string
+
+// CreativeImageAdjustment16 defines model for .
+type CreativeImageAdjustment16 struct {
+	// Settings 明度阈值。
+	Settings struct {
+		Level int `json:"level"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment16Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment16Type defines model for CreativeImageAdjustment.16.Type.
+type CreativeImageAdjustment16Type string
+
+// CreativeImageAdjustment17 defines model for .
+type CreativeImageAdjustment17 struct {
+	// Settings 每个色标为位置和 24 位 RGB。位置在 0 到 100 内严格递增，首尾之外延用最近色标的颜色。
+	Settings struct {
+		Dither  bool    `json:"dither"`
+		Reverse bool    `json:"reverse"`
+		Stops   [][]int `json:"stops"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment17Type  `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment17Type defines model for CreativeImageAdjustment.17.Type.
+type CreativeImageAdjustment17Type string
 
 // CreativeImageAdjustmentVersion defines model for CreativeImageAdjustmentVersion.
 type CreativeImageAdjustmentVersion int
@@ -12010,13 +12410,13 @@ type ListCreativeDocumentsParams struct {
 
 // GetCreativeDocumentParams defines parameters for GetCreativeDocument.
 type GetCreativeDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 }
 
 // CommandCreativeDocumentParams defines parameters for CommandCreativeDocument.
 type CommandCreativeDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -12028,7 +12428,7 @@ type GetCreativeDocumentConversationParams struct {
 
 // ExportCreativeImageDocumentParams defines parameters for ExportCreativeImageDocument.
 type ExportCreativeImageDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -12044,7 +12444,7 @@ type ImportCreativeImageSourceParams struct {
 
 // SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
 type SetCreativeImagePreviewParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -12064,7 +12464,7 @@ type ListCreativeDocumentRevisionsParams struct {
 
 // GetCreativeDocumentRevisionParams defines parameters for GetCreativeDocumentRevision.
 type GetCreativeDocumentRevisionParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	Units       *string                `form:"units,omitempty" json:"units,omitempty"`
 }
@@ -14567,6 +14967,344 @@ func (t *CreativeImageAdjustment) FromCreativeImageAdjustment4(v CreativeImageAd
 
 // MergeCreativeImageAdjustment4 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment4
 func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment4(v CreativeImageAdjustment4) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment5 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment5
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment5() (CreativeImageAdjustment5, error) {
+	var body CreativeImageAdjustment5
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment5 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment5
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment5(v CreativeImageAdjustment5) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment5 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment5
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment5(v CreativeImageAdjustment5) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment6 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment6
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment6() (CreativeImageAdjustment6, error) {
+	var body CreativeImageAdjustment6
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment6 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment6
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment6(v CreativeImageAdjustment6) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment6 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment6
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment6(v CreativeImageAdjustment6) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment7 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment7
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment7() (CreativeImageAdjustment7, error) {
+	var body CreativeImageAdjustment7
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment7 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment7
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment7(v CreativeImageAdjustment7) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment7 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment7
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment7(v CreativeImageAdjustment7) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment8 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment8
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment8() (CreativeImageAdjustment8, error) {
+	var body CreativeImageAdjustment8
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment8 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment8
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment8(v CreativeImageAdjustment8) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment8 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment8
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment8(v CreativeImageAdjustment8) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment9 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment9
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment9() (CreativeImageAdjustment9, error) {
+	var body CreativeImageAdjustment9
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment9 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment9
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment9(v CreativeImageAdjustment9) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment9 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment9
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment9(v CreativeImageAdjustment9) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment10 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment10
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment10() (CreativeImageAdjustment10, error) {
+	var body CreativeImageAdjustment10
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment10 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment10
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment10(v CreativeImageAdjustment10) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment10 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment10
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment10(v CreativeImageAdjustment10) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment11 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment11
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment11() (CreativeImageAdjustment11, error) {
+	var body CreativeImageAdjustment11
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment11 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment11
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment11(v CreativeImageAdjustment11) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment11 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment11
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment11(v CreativeImageAdjustment11) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment12 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment12
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment12() (CreativeImageAdjustment12, error) {
+	var body CreativeImageAdjustment12
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment12 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment12
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment12(v CreativeImageAdjustment12) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment12 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment12
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment12(v CreativeImageAdjustment12) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment13 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment13
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment13() (CreativeImageAdjustment13, error) {
+	var body CreativeImageAdjustment13
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment13 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment13
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment13(v CreativeImageAdjustment13) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment13 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment13
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment13(v CreativeImageAdjustment13) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment14 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment14
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment14() (CreativeImageAdjustment14, error) {
+	var body CreativeImageAdjustment14
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment14 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment14
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment14(v CreativeImageAdjustment14) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment14 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment14
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment14(v CreativeImageAdjustment14) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment15 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment15
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment15() (CreativeImageAdjustment15, error) {
+	var body CreativeImageAdjustment15
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment15 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment15
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment15(v CreativeImageAdjustment15) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment15 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment15
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment15(v CreativeImageAdjustment15) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment16 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment16
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment16() (CreativeImageAdjustment16, error) {
+	var body CreativeImageAdjustment16
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment16 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment16
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment16(v CreativeImageAdjustment16) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment16 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment16
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment16(v CreativeImageAdjustment16) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment17 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment17
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment17() (CreativeImageAdjustment17, error) {
+	var body CreativeImageAdjustment17
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment17 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment17
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment17(v CreativeImageAdjustment17) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment17 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment17
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment17(v CreativeImageAdjustment17) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

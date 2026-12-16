@@ -15,7 +15,7 @@ struct CompositeParams {
   maskDensity: f32,
   mipScale: u32,
   operation: u32,
-  pad1: u32,
+  lookupStrength: f32,
 };
 
 @group(0) @binding(0) var bottomTex: texture_2d<f32>;
@@ -211,14 +211,249 @@ fn shiftHsl(rgb: vec3f) -> vec3f {
   return l + (unit - 0.5) * (s * (1.0 - abs(2.0 * l - 1.0)));
 }
 
-fn adjusted(rgb: vec3f) -> vec3f {
-  if (p.operation == 4u) {
-    let slot = vec3i(round(rgb * 255.0));
-    return vec3f(textureLoad(curveLut, vec2i(slot.r, 0), 0).r,
-                 textureLoad(curveLut, vec2i(slot.g, 0), 0).g,
-                 textureLoad(curveLut, vec2i(slot.b, 0), 0).b);
+fn params(i: i32) -> vec4f {
+  return round(textureLoad(curveLut, vec2i(i, 0), 0) * 255.0);
+}
+
+fn tonal(rgb: vec3f) -> vec3f {
+  let slot = vec3i(round(rgb * 255.0));
+  return vec3f(textureLoad(curveLut, vec2i(slot.r, 0), 0).r,
+               textureLoad(curveLut, vec2i(slot.g, 0), 0).g,
+               textureLoad(curveLut, vec2i(slot.b, 0), 0).b);
+}
+
+fn whiteBalance(rgb: vec3f) -> vec3f {
+  let v = (vec4f(params(0).a, params(1).a, params(2).a, params(3).a) - 100.0) / 100.0;
+  let gains = vec3f(v.x, 0.0, -v.x) + v.y * vec3f(0.5, -0.65, 0.5);
+  let c = saturate(rgb + 0.75 * gains * rgb * (1.0 - rgb));
+  // Prefer muted colors, with reduced boost around warm skin tones.
+  let skin = smoothstep(0.0, 0.15, c.r - c.b) * smoothstep(-0.04, 0.04, min(c.r-c.g,c.g-c.b));
+  let boost = v.w * (1.0 - sat(c)) * (1.0 - 0.65 * skin);
+  return saturate(mix(vec3f(lum(c)), c, (1.0 + v.z) * (1.0 + boost)));
+}
+
+// The first six weights are chroma wedges. White and black reach only
+// their respective halves, with neutrals excluding the two endpoints.
+fn selective(rgb: vec3f) -> vec3f {
+  let high = hi(rgb);
+  let low = lo(rgb);
+  let mid = rgb.r + rgb.g + rgb.b - low - high;
+  let first = max(rgb - mid, vec3f(0.0));
+  let second = max(mid - rgb, vec3f(0.0));
+  let w = array<f32,9>(first.r, second.b, first.g, second.r, first.b, second.g,
+    max(0.0, 2.0*low-1.0), 1.0 - abs(high+low-1.0), max(0.0, 1.0-2.0*high));
+  let absolute = params(9).r > 0.0;
+  var result = rgb;
+  for (var i=0; i<9; i++) {
+    if (w[i] <= 0.0) { continue; }
+    let ink = (params(i)-100.0)/100.0;
+    let change = -(ink.rgb + ink.a * (1.0 - ink.rgb));
+    let relative = 1.0-rgb;
+    result += w[i] * clamp(change * select(relative, vec3f(1.0), absolute), -rgb, 1.0-rgb);
   }
-  if (p.operation == 5u) { return shiftHsl(rgb); }
+  return saturate(result);
+}
+
+fn unpackPair(i: i32) -> vec2f {
+  let v = params(i);
+  return (v.rb + 256.0 * v.ga - 200.0) / 100.0;
+}
+
+fn monochrome(rgb: vec3f) -> vec3f {
+  let a = unpackPair(0);
+  let b = unpackPair(1);
+  let c = unpackPair(2);
+  let mid = rgb.r + rgb.g + rgb.b - hi(rgb) - lo(rgb);
+  let y = saturate(lo(rgb) + dot(max(rgb-mid,vec3f(0.0)),vec3f(a.x,b.x,c.x)) +
+    dot(max(mid-rgb,vec3f(0.0)),vec3f(b.y,c.y,a.y)));
+  let tint = params(3);
+  if (tint.a == 0.0) { return vec3f(y); }
+  return setLum(tint.rgb/255.0, y);
+}
+
+fn mixChannels(rgb: vec3f) -> vec3f {
+  let c = vec4f(rgb,1.0);
+  let red = dot(c,vec4f(unpackPair(0),unpackPair(1)));
+  if (params(6).r > 0.0) { return vec3f(saturate(red)); }
+  return saturate(vec3f(red,dot(c,vec4f(unpackPair(2),unpackPair(3))),dot(c,vec4f(unpackPair(4),unpackPair(5)))));
+}
+
+fn noiseAt(xy: vec2i) -> f32 {
+  var h = bitcast<u32>(xy.x) * 747796405u + bitcast<u32>(xy.y) * 2891336453u + p.seed;
+  h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+  return f32((h >> 22u) ^ h) / 4294967296.0 - 0.5;
+}
+
+fn filmGrain(rgb: vec3f, xy: vec2i) -> vec3f {
+  let v = params(0).rgb / 100.0;
+  let pos = vec2f(xy) / (1.0 + 7.0 * v.y * v.y);
+  let cell = vec2i(floor(pos));
+  let f = smoothstep(vec2f(0.0),vec2f(1.0),fract(pos));
+  let coarse = mix(mix(noiseAt(cell),noiseAt(cell+vec2i(1,0)),f.x),
+                   mix(noiseAt(cell+vec2i(0,1)),noiseAt(cell+vec2i(1,1)),f.x),f.y);
+  let n = mix(coarse, noiseAt(xy+vec2i(121,73)), v.z);
+  return saturate(rgb + n * v.x * (0.22 + 0.35 * (1.0 - abs(2.0*lum(rgb)-1.0))));
+}
+
+// Interpolate alpha-weighted moments, not straight colors. One grid cell
+// spans eight document pixels even when the viewport changes mip levels.
+fn localMoments(xy: vec2i) -> vec3f {
+  let scale = i32(p.mipScale);
+  let cell = max(1, 8 / scale);
+  let offset = (vec2i(p.docOriginX,p.docOriginY) & vec2i(7)) / scale;
+  let q = (vec2f(xy + offset) + 0.5) / f32(cell) - 0.5;
+  let f = fract(q);
+  let edge = vec2i(textureDimensions(topTex)) - 1;
+  let a = clamp(vec2i(floor(q)),vec2i(0),edge);
+  let b = clamp(vec2i(floor(q))+1,vec2i(0),edge);
+  let row0 = mix(textureLoad(topTex,a,0),textureLoad(topTex,vec2i(b.x,a.y),0),f.x);
+  let row1 = mix(textureLoad(topTex,vec2i(a.x,b.y),0),textureLoad(topTex,b,0),f.x);
+  return mix(row0,row1,f.y).rgb;
+}
+
+fn clarityLight(y: f32, xy: vec2i, amount: f32) -> f32 {
+  let m = localMoments(xy);
+  if (m.z < 0.0001) { return y; }
+  let mean = m.x / m.z;
+  let variance = max(0.0,m.y / m.z - mean*mean);
+  // Suppress sensor noise with a small range-weighted tent before forming
+  // the mid-frequency band. Preserve real edges and ignore transparent RGB.
+  var local = y;
+  if (p.mipScale <= 2u) {
+    var sum = 0.0;
+    var weight = 0.0;
+    let limit = vec2i(textureDimensions(bottomTex))-1;
+    for (var j=-1; j<=1; j++) {
+      for (var i=-1; i<=1; i++) {
+        let c = textureLoad(bottomTex,clamp(xy+vec2i(i,j),vec2i(0),limit),0);
+        let l = lum(c.rgb);
+        let w = c.a * f32((2-abs(i))*(2-abs(j))) * (1.0-smoothstep(0.04,0.22,abs(y-l)));
+        sum += l*w;
+        weight += w;
+      }
+    }
+    local = mix(y, sum/max(weight,0.000001),1.0/f32(p.mipScale));
+  }
+  let band = sign(y-mean) * clamp(sign(y-mean)*(local-mean),0.0,abs(y-mean));
+  let mid = 4.0*y*(1.0-y);
+  // Roll off at silhouettes, highlights and deep shadows. A negative
+  // setting reduces local separation without blurring the RGB image.
+  let gain = mid*mid / (1.0 + 12.0*variance + 2.0*abs(band));
+  return saturate(y + amount * gain * band);
+}
+
+// Luminance USM. [1,4,6,4,1]/16 approximates a Gaussian with sigma 1 px.
+// At lower resolutions use three taps with the same document-space variance.
+fn unsharpDetail(y: f32, xy: vec2i, masking: f32) -> vec2f {
+  let scale = f32(p.mipScale);
+  let side = 0.5 / (scale * scale);
+  let weights = select(vec3f(1.0-2.0*side,side,0.0),vec3f(6,4,1),p.mipScale == 1u);
+  let radius = select(1,2,p.mipScale == 1u);
+  let limit = vec2i(textureDimensions(bottomTex)) - 1;
+  var sum = 0.0;
+  var squares = 0.0;
+  var weight = 0.0;
+  for (var j=-radius; j<=radius; j++) {
+    for (var i=-radius; i<=radius; i++) {
+      let c = textureLoad(bottomTex,clamp(xy+vec2i(i,j),vec2i(0),limit),0);
+      let w = weights[abs(i)] * weights[abs(j)] * c.a;
+      let delta = y - lum(c.rgb);
+      sum += delta * w;
+      squares += delta * delta * w;
+      weight += w;
+    }
+  }
+  let detail = sum / max(weight,0.000001);
+  // Contrast across the entire footprint keeps both sides of an edge.
+  // Measure around the center pixel to avoid cancellation on flat fields.
+  var mask = 1.0;
+  if (masking > 0.0) {
+    let variance = max(0.0, squares / max(weight,0.000001) - detail*detail);
+    let threshold = masking * (0.01 + 0.19 * masking);
+    mask = smoothstep(0.65*threshold,1.25*threshold,sqrt(variance)*scale);
+  }
+  // Fade in over two levels to avoid a hard noise threshold.
+  return vec2f(detail * smoothstep(2.0/255.0,4.0/255.0,abs(detail)),mask);
+}
+
+fn localContrast(rgb: vec3f, xy: vec2i) -> vec3f {
+  let v = (params(0) - vec4f(100,100,0,0)) / 100.0;
+  var crisp = rgb;
+  if (v.x != 0.0 || v.z != 0.0) {
+    let y = lum(rgb);
+    var light = y;
+    if (v.x != 0.0) { light = clarityLight(y,xy,v.x); }
+    if (v.z != 0.0) {
+      let usm = unsharpDetail(y,xy,v.w);
+      light += v.z * usm.x * usm.y;
+    }
+    crisp = setLum(rgb,saturate(light));
+  }
+  if (v.y == 0.0) { return crisp; }
+  // Keep the dark-channel footprint independent from clarity.
+  var dark = lo(rgb);
+  let limit = vec2i(textureDimensions(bottomTex)) - 1;
+  let taps = select(2, 1, p.mipScale >= 4u);
+  let stepSize = max(1, 2 / i32(p.mipScale));
+  let reach = min(1.0, 4.0/f32(p.mipScale));
+  for (var j=-taps; j<=taps; j++) {
+    for (var i=-taps; i<=taps; i++) {
+      let c = textureLoad(bottomTex,clamp(xy+vec2i(i,j)*stepSize,vec2i(0),limit),0);
+      dark = min(dark, mix(lo(rgb),lo(c.rgb),c.a * reach));
+    }
+  }
+  let haze = max(v.y,0.0) * min(0.65,0.75*dark);
+  let clear = (crisp - haze * vec3f(0.92,0.95,1.0)) / (1.0 - haze);
+  return saturate(mix(clear,vec3f(0.92,0.95,1.0),max(-v.y,0.0)*0.55));
+}
+
+fn cubeAt(v: vec3i) -> vec3f {
+  return textureLoad(curveLut, vec2i(v.x+17*(v.y+17*v.z),0),0).rgb;
+}
+
+fn cubeSlice(a: vec3i, f: vec2f) -> vec3f {
+  return mix(mix(cubeAt(a),cubeAt(a+vec3i(1,0,0)),f.x),
+             mix(cubeAt(a+vec3i(0,1,0)),cubeAt(a+vec3i(1,1,0)),f.x),f.y);
+}
+
+fn lookupColor(rgb: vec3f) -> vec3f {
+  let pos = rgb*16.0;
+  let a = min(vec3i(pos),vec3i(15));
+  let f = pos - vec3f(a);
+  return mix(rgb, mix(cubeSlice(a,f.xy),cubeSlice(a+vec3i(0,0,1),f.xy),f.z), p.lookupStrength);
+}
+
+fn adjusted(rgb: vec3f, xy: vec2i) -> vec3f {
+  let doc = vec2i(p.docOriginX,p.docOriginY) + xy * i32(p.mipScale);
+  switch p.operation {
+    case 4u: { return tonal(rgb); }
+    case 5u: { return shiftHsl(rgb); }
+    case 7u: { return whiteBalance(tonal(rgb)); }
+    case 8u: { return selective(rgb); }
+    case 9u: {
+      let jitter = noiseAt(doc)*params(0).a;
+      return textureLoad(curveLut,vec2i(i32(clamp(round(lum(rgb)*255.0+jitter),0.0,255.0)),0),0).rgb;
+    }
+    case 10u: { return vec3f(step(params(0).r,round(lum(rgb)*255.0))); }
+    case 11u: {
+      let v = params(0);
+      let c = mix(rgb, rgb*v.rgb/255.0, v.a/100.0);
+      return select(c,setLum(c,lum(rgb)),params(1).r>0.0);
+    }
+    case 12u: { return monochrome(rgb); }
+    case 13u: { return mixChannels(rgb); }
+    case 14u: { return filmGrain(rgb,doc); }
+    case 15u: { return localContrast(rgb,xy); }
+    case 18u: { return vec3f(unsharpDetail(lum(rgb),xy,params(0).a/100.0).y); }
+    case 16u: { return lookupColor(rgb); }
+    case 17u: {
+      let v = hueRange(0);
+      let l = shiftUnit(0.5*(hi(rgb)+lo(rgb)),v.z);
+      let h = fract(v.x/360.0 + vec3f(0.0, 2.0/3.0, 1.0/3.0));
+      return l + (saturate(abs(6.0*h-3.0)-1.0)-0.5) * (max(0.0,v.y)/100.0 * (1.0-abs(2.0*l-1.0)));
+    }
+    default: {}
+  }
   // v1 balance uses triangular weights at 0, 0.5 and 1. Each axis has
   // half-scale reach. Preserve luminosity using the blend engine's gamut map.
   let shadow = textureLoad(curveLut, vec2i(0, 0), 0);
@@ -240,13 +475,15 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
   }
   let xy = vec2i(pos.xy);
   let b = textureLoad(bottomTex, xy, 0);
-  var s = textureLoad(topTex, xy, 0);
+  var s: vec4f;
   if (p.operation >= 4u) {
     if (b.a == 0.0 || p.fillOpacity == 0.0 || p.opacity == 0.0) {
       textureStore(outTex, xy, b);
       return;
     }
-    s = vec4f(adjusted(b.rgb), 1.0);
+    s = vec4f(adjusted(b.rgb, xy), 1.0);
+  } else {
+    s = textureLoad(topTex, xy, 0);
   }
 
   var coverage = p.maskDefault;

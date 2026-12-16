@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ChartNoAxesColumnIncreasing, ChartSpline, Contrast, CornerDownRight, Eye, RotateCcw, Scale, Sun, SwatchBook } from 'lucide-react'
+import { ChartNoAxesColumnIncreasing, ChartSpline, Contrast, CornerDownRight, Eye, RotateCcw, Scale, Sun, SwatchBook,
+  Aperture, CircleDashed, CloudFog, Dices, Droplet, FlipHorizontal, Grid3x3, Layers, Palette,
+  PaintBucket, Pipette, SlidersHorizontal, SunMoon } from 'lucide-react'
 import { DarkroomSelect } from '../../creative-canvas/components/DarkroomSelect'
 import type { AdjustmentHistogram } from '../engine/adjustment'
 import {
@@ -7,11 +9,16 @@ import {
   type AdjustmentType, type BalanceTone, type HueRange,
 } from '../state/adjustment'
 import { CurveEditor, LevelsEditor } from './CurveEditor'
+import { ExtendedAdjustments, type Numeric } from './ExtendedAdjustments'
 import { ValueControl } from './ValueControl'
 
 const icons = {
-  curves: ChartSpline, levels: ChartNoAxesColumnIncreasing, hue_saturation: SwatchBook,
-  brightness_contrast: Sun, color_balance: Scale,
+  brightness_contrast: Sun, levels: ChartNoAxesColumnIncreasing, curves: ChartSpline, exposure: Aperture,
+  vibrance: Palette, hue_saturation: SwatchBook, color_balance: Scale, black_white: SunMoon,
+  photo_filter: Droplet, channel_mixer: SlidersHorizontal, color_lookup: Grid3x3,
+  clarity_dehaze: CloudFog, grain: Dices,
+  invert: FlipHorizontal, posterize: Layers, threshold: CircleDashed, gradient_map: PaintBucket,
+  selective_color: Pipette,
 }
 export function AdjustmentIcon({ type }: { type: AdjustmentType }) {
   const Icon = icons[type]
@@ -27,6 +34,7 @@ export function AdjustmentMenu({ disabled, create }: { disabled: boolean; create
     const el = menu.current!
     const place = () => {
       const r = button.current!.getBoundingClientRect()
+      el.style.maxHeight = Math.max(80, r.top - 12) + 'px'
       el.style.left = Math.max(6, Math.min(innerWidth - el.offsetWidth - 6, r.left - 12)) + 'px'
       el.style.top = Math.max(6, r.top - el.offsetHeight - 4) + 'px'
     }
@@ -65,7 +73,7 @@ export function AdjustmentMenu({ disabled, create }: { disabled: boolean; create
         }
       }}>
       {(Object.keys(icons) as AdjustmentType[]).map(type =>
-        <button key={type} type="button" role="menuitem" onClick={() => {
+        <button key={type} type="button" role="menuitem" data-adjustment-type={type} onClick={() => {
           setOpen(false)
           button.current?.focus()
           create(type)
@@ -78,7 +86,7 @@ export type AdjustmentControls = {
   settling: boolean
   histogram?: AdjustmentHistogram | null
   start: () => void
-  preview: (patch: { adjustment: Adjustment } | { visible: false } | null) => void
+  preview: (patch: { adjustment: Adjustment; previewSharpeningMask?: boolean } | { visible: false } | null) => void
   commit: (next: Adjustment) => Promise<void>
 }
 
@@ -131,7 +139,7 @@ export function AdjustmentProperties({ value, controls, disabled, clipped, clipE
 
   const current = draft ?? value
   const { histogram, start } = controls
-  function preview(next: Adjustment | null) {
+  function preview(next: Adjustment | null, previewSharpeningMask?: boolean) {
     sequence.current++
     cancelAnimationFrame(frame.current)
     if (!next) {
@@ -139,7 +147,7 @@ export function AdjustmentProperties({ value, controls, disabled, clipped, clipE
       controls.preview(null)
       return
     }
-    controls.preview({ adjustment: next })
+    controls.preview({ adjustment: next, previewSharpeningMask })
     frame.current = requestAnimationFrame(() => setDraft(next))
   }
   function commit(next: Adjustment) {
@@ -154,14 +162,15 @@ export function AdjustmentProperties({ value, controls, disabled, clipped, clipE
     start()
     commit(next)
   }
-  function numeric(label: string, n: number, set: (n: number) => Adjustment, min = -100, max = 100, balanceAxis?: string) {
+  const numeric: Numeric = (label, n, set, min = -100, max = 100, balanceAxis, reset = 0, scale = 1, altPreviewHint) => {
     return <div key={label} className="cc-adjust-row" data-balance-axis={balanceAxis}>
-      <ValueControl label={label} className="cc-adjust-number" layout="inline" min={min} max={max}
-        value={n} disabled={disabled} onStart={start}
-        onPreview={v => preview(v === null ? null : set(Math.round(v)))}
-        onChange={v => commit(set(Math.round(v)))} />
+      <ValueControl label={label} className="cc-adjust-number" layout="inline" min={min/scale} max={max/scale}
+        step={1/scale} value={n/scale} disabled={disabled} onStart={start}
+        altPreviewHint={altPreviewHint}
+        onPreview={(v, alt) => preview(v === null ? null : set(Math.round(v * scale)), alt || undefined)}
+        onChange={v => commit(set(Math.round(v * scale)))} />
       <button className="btn is-icon" type="button" title={'重置' + label} aria-label={'重置' + label}
-        disabled={disabled || n === 0} onClick={() => apply(set(0))}><RotateCcw size={12} /></button>
+        disabled={disabled || n === reset} onClick={() => apply(set(reset))}><RotateCcw size={12} /></button>
     </div>
   }
   function resetChannel() {
@@ -173,7 +182,7 @@ export function AdjustmentProperties({ value, controls, disabled, clipped, clipE
         apply({ ...current, settings: { ...current.settings, [channel]: defaultAdjustment(current.type).settings[channel] } })
         break
       case 'hue_saturation':
-        apply({ ...current, settings: { ...current.settings, [range]: [0,0,0] } })
+        apply({ ...current, settings: { ...current.settings, [current.settings.colorize ? 'colorize' : range]: [0,0,0] } })
         break
       case 'color_balance':
         apply({ ...current, settings: { ...current.settings, [tone]: [0,0,0] } })
@@ -193,14 +202,25 @@ export function AdjustmentProperties({ value, controls, disabled, clipped, clipE
         points => ({ ...a, settings: { ...a.settings, [channel]: points } }))} />
       case 'levels': return <LevelsEditor key={channel} {...plot(a.settings[channel],
         levels => ({ ...a, settings: { ...a.settings, [channel]: levels } }))} />
-      case 'brightness_contrast': return <>
-        {numeric('亮度', a.settings.brightness, brightness => ({ ...a, settings: { ...a.settings, brightness } }), -150, 150)}
-        {numeric('对比度', a.settings.contrast, contrast => ({ ...a, settings: { ...a.settings, contrast } }), -50)}
-      </>
-      case 'hue_saturation': return ['色相', '饱和度', '明度'].map((name,i) =>
-        numeric(name, a.settings[range][i], n => ({ ...a, settings: {
-          ...a.settings, [range]: a.settings[range].with(i,n),
-        } }), i ? -100 : -180, i ? 100 : 180))
+      case 'hue_saturation': {
+        const colorize = !!a.settings.colorize
+        const values = a.settings.colorize ?? a.settings[range]
+        return <>
+          {['色相', '饱和度', '明度'].map((name,i) => {
+            const v = values[i]
+            return numeric(name, v, n => ({ ...a, settings: {
+              ...a.settings, [colorize ? 'colorize' : range]: values.with(i,n),
+            } }), colorize && i < 2 ? 0 : i ? -100 : -180, i ? 100 : colorize ? 359 : 180,
+            ['hue','saturation','luminosity'][i])
+          })}
+          <label><input type="checkbox" disabled={disabled} checked={colorize} onChange={e => {
+            const settings = { ...a.settings }
+            if (e.target.checked) settings.colorize = [0,25,0]
+            else delete settings.colorize
+            apply({ ...a, settings })
+          }} />着色</label>
+        </>
+      }
       case 'color_balance': return <>
         {[
           ['青色 / 红色', 'cyan-red'], ['洋红 / 绿色', 'magenta-green'], ['黄色 / 蓝色', 'yellow-blue'],
@@ -211,6 +231,7 @@ export function AdjustmentProperties({ value, controls, disabled, clipped, clipE
         <label><input type="checkbox" disabled={disabled} checked={a.settings.preserve_luminosity}
           onChange={e => apply({ ...a, settings: { ...a.settings, preserve_luminosity: e.target.checked } })} />保持明度</label>
       </>
+      default: return <ExtendedAdjustments value={a} {...{ numeric, apply, start, preview, commit, disabled }} />
     }
   }
   const show = current.type === 'levels' || current.type === 'curves'
@@ -223,9 +244,10 @@ export function AdjustmentProperties({ value, controls, disabled, clipped, clipE
   return <div className="cc-adjustment">
     <div className="cc-adjust-tools">
       {show && <DarkroomSelect size="sm" ariaLabel="调整通道" options={channels} value={channel} onChange={setChannel} />}
-      {current.type === 'hue_saturation' && <DarkroomSelect size="sm" ariaLabel="色域" options={ranges} value={range} onChange={setRange} />}
+      {current.type === 'hue_saturation' && <DarkroomSelect size="sm" ariaLabel="色域" options={ranges} disabled={!!current.settings.colorize}
+        value={current.settings.colorize ? 'master' : range} onChange={setRange} />}
       {current.type === 'color_balance' && <DarkroomSelect size="sm" ariaLabel="色调" options={tones} value={tone} onChange={setTone} />}
-      {current.type !== 'brightness_contrast' && <button type="button" className="btn is-icon"
+      {(show || current.type === 'color_balance' || current.type === 'hue_saturation') && <button type="button" className="btn is-icon"
         disabled={disabled} aria-label="重置当前通道" title="重置当前通道" onClick={resetChannel}><RotateCcw size={13} /></button>}
       {show && <span className="cc-image-hint" data-histogram={histogram ? 'ready' : 'pending'}>
         {histogram ? '采样直方图' : histogram === null ? '暂无采样' : '采样中…'}

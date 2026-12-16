@@ -8098,6 +8098,8 @@ export interface components {
                 cyans: components["schemas"]["CreativeImageHueRange"];
                 blues: components["schemas"]["CreativeImageHueRange"];
                 magentas: components["schemas"]["CreativeImageHueRange"];
+                /** @description 启用着色时额外存储色相 0 到 359、饱和度 0 到 100、明度 -100 到 100，保留全图和分色调整。 */
+                colorize?: number[];
             };
         } | {
             /** @enum {string} */
@@ -8106,6 +8108,9 @@ export interface components {
             settings: {
                 brightness: number;
                 contrast: number;
+                temperature?: number;
+                tint?: number;
+                saturation?: number;
             };
         } | {
             /** @enum {string} */
@@ -8116,6 +8121,139 @@ export interface components {
                 midtones: components["schemas"]["CreativeImageBalanceRange"];
                 highlights: components["schemas"]["CreativeImageBalanceRange"];
                 preserve_luminosity: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "exposure";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 曝光度、位移和灰度系数分别按 100、10000、100 倍整数存储。 */
+            settings: {
+                exposure: number;
+                offset: number;
+                gamma: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "vibrance";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 色温、色调、自然饱和度与饱和度。 */
+            settings: {
+                temperature: number;
+                tint: number;
+                vibrance: number;
+                saturation: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "clarity_dehaze";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 中间调局部对比度、去雾与 USM 锐化。锐度与锐化蒙版缺省均为 0。 */
+            settings: {
+                clarity: number;
+                dehaze: number;
+                sharpness?: number;
+                /** @description 仅限制锐化范围。0 为全图，100 只保留强边缘。 */
+                masking?: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "grain";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 颗粒数量、大小和粗糙度。 */
+            settings: {
+                amount: number;
+                size: number;
+                roughness: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "black_white";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 红黄绿青蓝洋红六色明度和可选的 RGB 着色。 */
+            settings: {
+                weights: number[];
+                tint: boolean;
+                color: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "photo_filter";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 24 位 RGB 滤镜颜色、浓度及保持明度。 */
+            settings: {
+                color: number;
+                density: number;
+                preserve_luminosity: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "channel_mixer";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 彩色和单色输出分别存储 RGB 百分比和常数，旧文档未指定 gray 时沿用红色输出。 */
+            settings: {
+                red: number[];
+                green: number[];
+                blue: number[];
+                gray?: number[];
+                monochrome: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "color_lookup";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 红轴最快的 17³ 个 24 位 RGB 值，空数组表示原色。 */
+            settings: {
+                cube: number[];
+                strength: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "selective_color";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 按九个色域分别存储青、洋红、黄、黑调整量。 */
+            settings: {
+                reds: number[];
+                yellows: number[];
+                greens: number[];
+                cyans: number[];
+                blues: number[];
+                magentas: number[];
+                whites: number[];
+                neutrals: number[];
+                blacks: number[];
+                absolute: boolean;
+            };
+        } | {
+            /** @enum {string} */
+            type: "invert";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 反相，无参数。 */
+            settings: Record<string, never>;
+        } | {
+            /** @enum {string} */
+            type: "posterize";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 每通道色阶数。 */
+            settings: {
+                levels: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "threshold";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 明度阈值。 */
+            settings: {
+                level: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "gradient_map";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            /** @description 每个色标为位置和 24 位 RGB。位置在 0 到 100 内严格递增，首尾之外延用最近色标的颜色。 */
+            settings: {
+                stops: number[][];
+                reverse: boolean;
+                dither: boolean;
             };
         };
         /** @description 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。 */
@@ -9000,7 +9138,7 @@ export interface components {
         CreativeDocumentExpectedUnits: {
             [key: string]: components["schemas"]["CreativeRevision"] | null;
         };
-        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
+        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
         CreativeDocumentOperation: {
             op: string;
         } & {
@@ -9832,7 +9970,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
         ImageRenderCapability: string;
         /** @description 当前 avatar_revision 的 quoted token，例如 "ar-3" */
         AvatarIfMatch: string;
@@ -10598,7 +10736,7 @@ export interface operations {
     setCreativeImagePreview: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -10638,7 +10776,7 @@ export interface operations {
     exportCreativeImageDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -10926,7 +11064,7 @@ export interface operations {
     getCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -10960,7 +11098,7 @@ export interface operations {
     commandCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11147,7 +11285,7 @@ export interface operations {
     getCreativeDocumentRevision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
                 units?: string;
             };

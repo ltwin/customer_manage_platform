@@ -2439,6 +2439,11 @@ export default function ImageEditor({
           session.snapshot().revisionEpoch,
           null,
         )
+        // Use one sampling boundary for the entire merge, including bands
+        // starting exactly on the crop edge. Eyedropper reads stay on canvas.
+        subScene.cropExtent = unionRect(mergedRect, {
+          x: 0, y: 0, width: subScene.canvasWidth, height: subScene.canvasHeight,
+        })!
         const tiles = await readCompositeTiles(compositor, subScene, mergedRect, guard)
         if (tiles.length > 0) {
           bounds = { x: 0, y: 0, width: mergedRect.width, height: mergedRect.height }
@@ -3180,10 +3185,16 @@ export default function ImageEditor({
 
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
   const dispatchShortcut = useEffectEvent((e: KeyboardEvent) => {
+    // Sliders keep focus after pointer-up. Route only history commands
+    // back to the document, preserving native keys in an active text edit.
+    const adjustmentHistory = e.target instanceof HTMLInputElement &&
+      !!e.target.closest('.cc-adjustment') && (e.target.type === 'range' ||
+        (e.target.type === 'number' && !e.target.hasAttribute('data-editing-value'))) &&
+      (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z'
     if (
       e.defaultPrevented ||
       e.isComposing ||
-      (e.target instanceof HTMLInputElement && e.target.type === 'range' && e.target.closest('.cc-value-control')) ||
+      (!adjustmentHistory && e.target instanceof HTMLInputElement && e.target.type === 'range' && e.target.closest('.cc-value-control')) ||
       (e.target instanceof Element && e.target.closest('[data-adjustment-keys]') && !e.ctrlKey && !e.metaKey &&
         (e.key === '[' || e.key === ']' || /^(Arrow|Delete|Backspace|Escape|Enter|Home|End| )/.test(e.key))) ||
       e.keyCode === 229 ||
@@ -3240,7 +3251,7 @@ export default function ImageEditor({
       return
     }
     if (
-      isEditableEventTarget(e.target) &&
+      !adjustmentHistory && isEditableEventTarget(e.target) &&
       !(
         (transformDraft || cropDraft) &&
         e.target instanceof HTMLInputElement &&
@@ -3315,6 +3326,7 @@ export default function ImageEditor({
     )
       return
     if ((cropDraft || transformDraft) && writing) return
+    if (adjustmentHistory && e.target instanceof HTMLInputElement && e.target.type === 'number') e.target.blur()
     if (
       sel.active.current ||
       (sel.pending && !action.startsWith('view:') && action !== 'selection:none' &&
@@ -5465,7 +5477,7 @@ export default function ImageEditor({
   const saveStatus = sessionSnap?.status ?? { kind: 'loading' as const }
   const docTitle = documentNode?.metadata.title || sessionSnap?.base?.title || '未命名图像文档'
   const localStatus = localSave
-    ? localSave.conflict ? '版本冲突' : localSave.error ? '保存失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
+    ? localSave.sizeRejected ? '保存超限' : localSave.conflict ? '版本冲突' : localSave.error ? '保存失败' : localSave.diskFailed ? '仅在内存中 · 待同步'
       : localSave.drawing ? '绘制中' : localSave.offline ? '离线编辑'
         : !localSave.durable ? '保存中…' : localSave.syncing ? '同步中…' : '已存本机'
     : null
@@ -6041,7 +6053,7 @@ export default function ImageEditor({
                   onClick={() => sessionRef.current?.retryLocal()}>重试写入本机</button>}
                 <button className="btn btn-primary is-compact" type="button"
                   disabled={interactionLocked || !!transformDraft || !!cropDraft || !!previewRevision}
-                  onClick={() => setConflictOpen(true)}>处理冲突</button>
+                  onClick={() => setConflictOpen(true)}>{localSave.sizeRejected ? '处理超限' : '处理冲突'}</button>
               </div>
             </div>
           )}
@@ -6488,7 +6500,7 @@ export default function ImageEditor({
       )}
 
       {conflictOpen && localSave?.conflict && (
-        <ConflictDialog count={sessionSnap?.pendingCount ?? 0} layers={activeLayers.length}
+        <ConflictDialog sizeRejected={localSave.sizeRejected} count={sessionSnap?.pendingCount ?? 0} layers={activeLayers.length}
           close={() => setConflictOpen(false)}
           resolve={(action) => sessionRef.current!.resolveLocalConflict(action)} />
       )}
@@ -6518,11 +6530,12 @@ export default function ImageEditor({
   )
 }
 
-function ConflictDialog({ count, layers, close, resolve }: {
+function ConflictDialog({ count, layers, close, resolve, sizeRejected }: {
+  sizeRejected?: string
   count: number
   layers: number
   close: () => void
-  resolve: (action: 'copy' | 'discard') => Promise<void>
+  resolve: (action: 'copy' | 'discard' | 'undo-size') => Promise<void>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [discarding, setDiscarding] = useState(false)
@@ -6533,7 +6546,7 @@ function ConflictDialog({ count, layers, close, resolve }: {
     el.showModal()
     return () => el.close()
   }, [])
-  const run = async (action: 'copy' | 'discard') => {
+  const run = async (action: 'copy' | 'discard' | 'undo-size') => {
     setBusy(true)
     setError('')
     try {
@@ -6545,14 +6558,16 @@ function ConflictDialog({ count, layers, close, resolve }: {
     }
   }
   return (
-    <dialog className="cc-image-modal cc-image-conflict" ref={dialog} aria-labelledby="image-conflict-title"
+    <dialog className={'cc-image-modal cc-image-conflict' + (sizeRejected ? ' cc-image-modal-wide' : '')}
+      ref={dialog} aria-labelledby="image-conflict-title"
       onCancel={(event) => { event.preventDefault(); if (!busy) close() }}>
       <header className="cc-image-modal-head">
-        <h3 id="image-conflict-title">{discarding ? '放弃本机未同步的编辑？' : '处理版本冲突'}</h3>
+        <h3 id="image-conflict-title">{discarding ? '放弃本机未同步的编辑？' : sizeRejected ? '处理保存超限' : '处理版本冲突'}</h3>
       </header>
       <div className="cc-image-modal-body">
         {discarding ? <span>将删除本机待同步的 {count} 项编辑并载入云端版本。此操作无法撤销。</span> : <>
-          <span>另一处已保存了新版本。本机还有 {count} 项编辑未同步。</span>
+          {sizeRejected ? <span>「{sizeRejected}」超过保存上限。撤回后会继续同步独立的后续编辑。若涉及撤销或重做，撤销历史会重置。无法安全撤回时将保留完整草稿。</span>
+            : <span>另一处已保存了新版本。本机还有 {count} 项编辑未同步。</span>}
           {layers ? <span>另存会沿用云端画幅和图层，将本机当前的全部 {layers} 个图层和组放入隐藏的「未合并的改动」组。可在图层面板中打开比较，超出画幅的部分仍会保留。</span>
             : <span>本机没有可另存的图层。可以返回编辑，或放弃本机改动。</span>}
         </>}
@@ -6565,8 +6580,10 @@ function ConflictDialog({ count, layers, close, resolve }: {
         </> : <>
           <button className="btn" disabled={busy} onClick={close}>返回编辑</button>
           <button className="btn" disabled={busy} onClick={() => setDiscarding(true)}>放弃本机改动</button>
-          <button className="btn btn-primary" disabled={busy || !layers}
+          <button className={sizeRejected ? 'btn' : 'btn btn-primary'} disabled={busy || !layers}
             onClick={() => void run('copy')}>另存为图层组</button>
+          {sizeRejected && <button className="btn btn-primary" disabled={busy}
+            onClick={() => void run('undo-size')}>撤回超限操作</button>}
         </>}
       </footer>
     </dialog>

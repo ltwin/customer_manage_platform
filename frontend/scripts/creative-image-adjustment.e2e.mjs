@@ -132,6 +132,152 @@ try {
       await compare(tonal, mapRgb(x => Math.round(255 * Math.pow(Math.min(1, Math.max(0, (x - 15) / 220)), 1/1.2))))
       await compare(layer('levels', { ...levels, green: [0, 10, 255, 255, 0] }),
         ([r,g,b]) => [r, Math.round(255 - 255 * Math.pow(g / 255, 10)), b])
+      const preset = (type,patch={},order=1) => layer(type,{ ...defaultAdjustment(type).settings,...patch },order)
+      for (const type of ['exposure','vibrance','clarity_dehaze','selective_color','channel_mixer','color_lookup','grain']) {
+        await compare(preset(type),p => p.slice(0,3))
+      }
+      await compare(preset('invert'),mapRgb(x => 255-x))
+      await compare(preset('posterize',{ levels:4 }),mapRgb(x => 85*Math.round(x/85)))
+      await compare(preset('channel_mixer',{ red:[0,0,100,0],blue:[100,0,0,0] }),([r,g,b]) => [b,g,r])
+      await compare(preset('channel_mixer',{ monochrome:true,gray:[0,0,100,0] }),([,,b]) => [b,b,b])
+      await compare(preset('channel_mixer',{ monochrome:true }),([r]) => [r,r,r])
+      await compare(preset('photo_filter',{ color:0xff0000,density:100,preserve_luminosity:false }),([r]) => [r,0,0])
+      await compare(preset('black_white',{ weights:[0,0,0,0,0,0] }),([r,g,b]) => Array(3).fill(Math.min(r,g,b)),1)
+      const gray = ([r,g,b]) => Math.round((30*r+59*g+11*b)/100)
+      await compare(preset('gradient_map',{ reverse:true }),p => Array(3).fill(255-gray(p)),1)
+      await compare(preset('gradient_map',{stops:[[20,0],[80,0xffffff]]}),
+        p => Array(3).fill(Math.max(0,Math.min(255,Math.round((gray(p)-51)*255/153)))),2)
+      await compare(preset('brightness_contrast',{ saturation:-100 }),p => Array(3).fill(gray(p)),1)
+      await compare(preset('threshold'),p => Array(3).fill(gray(p)>=128 ? 255 : 0))
+      const { colorCube } = await import('/src/creative-image/state/colorLookup.ts')
+      await compare(preset('color_lookup',{ cube:colorCube((r,g,b) => [b,r,g]) }),([r,g,b]) => [b,r,g],1)
+      const swapCube = colorCube((r,g,b) => [b,g,r])
+      const write = device.queue.writeTexture.bind(device.queue)
+      let cubeUploads = 0
+      device.queue.writeTexture = (...args) => {
+        if (args[0].texture.width === 4913) cubeUploads++
+        return write(...args)
+      }
+      try {
+        for (const strength of [100,50,25,0]) {
+          const t = strength/100
+          await compare(preset('color_lookup',{ cube:swapCube,strength }),
+            ([r,g,b]) => [Math.round(r+(b-r)*t),g,Math.round(b+(r-b)*t)],1)
+        }
+        check(cubeUploads===1,'strength-only changes re-uploaded LUT: '+cubeUploads)
+      } finally { device.queue.writeTexture = write }
+      const local = preset('clarity_dehaze',{ clarity:83,dehaze:42 })
+      const grain = preset('grain',{ amount:40 },2)
+      const sourcePixels = await render([base])
+      for (const a of [local,grain,preset('selective_color',{ reds:[100,0,0,0] }),
+        preset('hue_saturation',{ colorize:[120,50,0] }),preset('exposure',{ exposure:100 }),
+        preset('vibrance',{ vibrance:70 }),preset('brightness_contrast',{ temperature:50,tint:20 })]) {
+        const out = await render([base,a])
+        check(out.some((v,i) => v!==sourcePixels[i]), a.adjustment.type+' no effect')
+        check(out.every((v,i) => i%4!==3 || v===sourcePixels[i]),a.adjustment.type+' alpha changed')
+      }
+      // A 64-level step at a tile boundary has a 20-level USM residual
+      // next to the edge and a 4-level residual one pixel farther away.
+      seed('step',512,(x) => {
+        const c = x < 512 ? 96 : 160
+        if (x >= 768) return [255,0,0,0]
+        if (x < 256) return [96+x%2,96+x%2,96+x%2,255]
+        return [c,c,c,255]
+      })
+      const edgeLayer = { ...base, manifest_root_id:'step' }
+      for (const sharpness of [0,50,100]) {
+        const usm = preset('clarity_dehaze',{ sharpness })
+        const out = await render([edgeLayer,usm])
+        const amount = sharpness/100
+        same([509,510,511,512,513,514].map(x=>out[x*4]),
+          [96,96-4*amount,96-20*amount,160+20*amount,160+4*amount,160],'USM edge '+sharpness)
+        same(out.slice(766*4,768*4),[160,160,160,255,160,160,160,255],'USM transparent edge')
+        same(out.slice(16,24),[96,96,96,255,97,97,97,255],'USM noise threshold')
+        const strip = await engine.sampleArea(scene([edgeLayer,usm]),{x:511,y:3,width:2,height:1},new AbortController().signal)
+        same(strip,out.slice(511*4,513*4),'USM sample halo')
+      }
+      // Masking at 100 excludes moderate contrast while retaining strong
+      // edges. The diagnostic ignores other effects, masks and upper layers.
+      const maskedUSM = preset('clarity_dehaze',{ sharpness:100,masking:100 })
+      same(await render([edgeLayer,maskedUSM]),await render([edgeLayer]),'USM masked weak edge')
+      seed('strong',512,x => Array(3).fill(x < 512 ? 32 : 224).concat(255))
+      const strong = { ...base,manifest_root_id:'strong' }
+      const sharpened = await render([strong,maskedUSM])
+      check(sharpened[511*4] < 32 && sharpened[512*4] > 224,'USM masked strong edge')
+      const diagnostic = { ...maskedUSM,previewSharpeningMask:true,opacity:0.4,clipped:true,
+        mask:{ enabled:true,density:1,default_fill:'black',feather:0 } }
+      const preview = await render([strong,diagnostic,preset('invert',{},2)])
+      same(preview.slice(511*4,513*4),[255,255,255,255,255,255,255,255],'USM white edge')
+      same(preview.slice(505*4,506*4),[0,0,0,255],'USM black flat area')
+      const all = await render([strong,{ ...preset('clarity_dehaze'),previewSharpeningMask:true }])
+      check(all.every(v=>v===255),'USM mask zero should be white')
+      const effects = scene([base,local,grain,preset('clarity_dehaze',{ clarity:-80,sharpness:75,masking:33 },3),
+        preset('gradient_map',{ dither:true },4)])
+      const whole = await engine.readbackCompositedBand(effects,0,8,1024,8)
+      for (let row=0;row<8;row++) {
+        const strip = await engine.sampleArea(effects,{ x:498,y:row,width:35,height:1 },new AbortController().signal)
+        const start = (row*1024+498)*4
+        same(strip,whole.slice(start,start+strip.length),'local contrast / grain seam row '+row)
+      }
+      // A retained crop must match a full composite even across strip edges
+      // entirely outside the canvas. Test two stacked neighborhood passes.
+      const gridBounds = { x:0,y:0,width:512,height:192 }
+      const grid = new Uint8Array(512*192*4)
+      for (let y=0;y<192;y++) for (let x=0;x<512;x++) {
+        const c = 96+64*((Math.floor(x/8)+Math.floor(y/8))%2)
+        grid.set([c,c,c,255],(y*512+x)*4)
+      }
+      engine.putLocalTilePixels('grid',grid,512,192,'rgba8')
+      manifests.set('grid',{ bounds:gridBounds,tile_edge:512,pixel_format:'rgba8',tiles:[{tx:0,ty:0,tile_id:'grid'}] })
+      const gridLayer = { ...base,pixel_bounds:gridBounds,manifest_root_id:'grid' }
+      const clarity = preset('clarity_dehaze',{ clarity:100 })
+      for (const y0 of [-97,-96,0]) {
+        const s = { ...scene([{ ...gridLayer,offset_y:y0 },clarity,preset('clarity_dehaze',{dehaze:40},2)]),
+          canvasWidth:512,canvasHeight:96,
+          cropExtent:{x:0,y:Math.min(y0,0),width:512,height:Math.max(96,y0+192)-Math.min(y0,0)} }
+        const read = (y,h) => engine.readbackCompositedBand(s,y,h,512,96,undefined,{x:0,y,width:512,height:h})
+        const full = await read(y0,192)
+        for (let y=0;y<192;y+=64) same(await read(y0+y,64),full.slice(y*2048,(y+64)*2048),'crop seam '+[y0,y])
+      }
+      const checker = { ...scene([gridLayer,clarity]),canvasWidth:512,canvasHeight:192 }
+      const fullGrid = await engine.readbackCompositedBand(checker,0,192,512,192)
+      for (const scale of [2,4,8]) {
+        const w = 512/scale,h = 192/scale
+        const low = await engine.readbackCompositedBand(checker,0,h,w,h)
+        let error = 0
+        for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+          let avg = 0
+          for (let j=0;j<scale;j++) for (let i=0;i<scale;i++)
+            avg += fullGrid[((y*scale+j)*512+x*scale+i)*4]/(scale*scale)
+          error += Math.abs(avg-low[(y*w+x)*4])
+        }
+        check(error/(w*h)<1,'clarity mip error '+[scale,error/(w*h)])
+      }
+      // Clarity should separate broad midtone transitions, not amplify
+      // fine sensor texture or flatten local highlights and shadows equally.
+      const contrast = async (tone,period,amount,sharpness=0) => {
+        const id = 'wave-'+tone+'-'+period
+        if (!manifests.has(id)) {
+          const wave = new Uint8Array(grid.length)
+          for (let i=0;i<wave.length/4;i++) {
+            const c = tone+Math.round(16*Math.cos(2*Math.PI*(i%512)/period))
+            wave.set([c,c,c,255],i*4)
+          }
+          engine.putLocalTilePixels(id,wave,512,192,'rgba8')
+          manifests.set(id,{ bounds:gridBounds,tile_edge:512,pixel_format:'rgba8',tiles:[{tx:0,ty:0,tile_id:id}] })
+        }
+        const s = { ...scene([{ ...gridLayer,manifest_root_id:id },preset('clarity_dehaze',{ clarity:amount,sharpness })]),
+          canvasWidth:512,canvasHeight:192 }
+        const out = await engine.readbackCompositedBand(s,96,1,512,192)
+        const samples = Array.from({length:256},(_,i)=>out[(128+i)*4])
+        return Math.max(...samples)-Math.min(...samples)
+      }
+      const broad = await contrast(128,64,100)
+      check(broad >= 44 && broad > await contrast(128,3,100),'clarity should favor broad structures')
+      check(await contrast(128,64,-100) < 24,'negative clarity should soften local contrast')
+      for (const tone of [40,216]) check(await contrast(tone,64,100) < broad-6,'clarity tone protection')
+      check(await contrast(128,3,0,100) > 40,'USM fine detail')
+      check(await contrast(128,64,0,100) === 32,'USM broad tone protection')
       const bc = layer('brightness_contrast', { brightness: 12, contrast: 21 })
       await compare(bc, mapRgb(x => {
         const t = Math.pow(x / 255, Math.pow(2, -12 / 75))
@@ -261,6 +407,18 @@ try {
       const liveBrush = (await engine.readbackViewportPyramidRgba(0)).rgba
       check(liveBrush[511*4] === 0 && liveBrush[512*4] === 0, 'brush crossed boundary')
       engine.clearBrushPreview('stroke')
+      // Local contrast must see neighbors outside a dirty scissor, including
+      // when the edited patch crosses the source tile boundary.
+      engine.setScene(scene([base,brush,{ ...local,order:2 }]))
+      await frame()
+      engine.updateBrushPreview('detail','brush',false,[{x:508,y:0,texture:ink}], {x:508,y:0,width:8,height:8})
+      await frame()
+      const partial = await engine.readbackViewportPyramidRgba(0)
+      engine.invalidateAll()
+      engine.scheduleRender()
+      await frame()
+      same(partial.rgba,(await engine.readbackViewportPyramidRgba(0)).rgba,'local contrast scissor')
+      engine.clearBrushPreview('detail')
       ink.destroy()
       engine.setActiveLayer('fold')
       for (const zoom of [1, 0.5, 0.25]) {
