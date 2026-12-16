@@ -10,13 +10,13 @@
 - I5：具名补齐 `patterns: MODIFY 客户端代码沙箱`（独立 `paint` 协议）、`data: ADD 图像文档客户端任务`（独立 `creative_image_jobs`）、`data: MODIFY 助手耗时工具任务与完成通知`、`api: MODIFY 耗时工具的等待参数与结果`、图像助手工具契约与通用文档 `run-changes` 扩展。
 -->
 
-## architecture: ADD 图像文档模块
+## architecture: MODIFY 图像文档模块
 
 ### 职责与边界
 - **依赖通用文档底座**：图像文档以 `patterns: 文档类型端口`（`backend/internal/creativedocument/registry.go`）注册为 `type_key = "layered_image"`、画布节点类型 `core.layered_image`、内容类型 `layered_image`。服务端主进程（`backend/cmd/server`）与后台 worker（`backend/cmd/creative-worker`）均导入注册该包；读取、命令、修订历史、回收站与彻底删除一律走通用文档入口。
 - **内容写入口隔离**：`layered_image` 在 `backend/internal/creativecontent/content.go` 列入 `restrictedKinds`，仅允许通用文档层经 `WriteDocumentAndRetain` 写入，拒绝经资产创建或画布 `replace_content` 直接提交未校验快照。
 - **后端 `backend/internal/creativeimagedoc`（新包）**：
-  - 图像文档快照的 schema 校验（PSD 对齐图层树、单元边界、27 种混合模式、图层/剪贴蒙版、5 种 Phase 1 调整图层参数）、单元版本与命令应用、整份与按单元恢复。
+  - 图像文档快照的 schema 校验（PSD 对齐图层树、单元边界、27 种混合模式、图层/剪贴蒙版、18 种 Phase 1 调整图层参数）、单元版本与命令应用、整份与按单元恢复。
   - A2 像素分块清单校验与每版持有管理：确认 A2 专用不可变清单根引用的每个分块均存在、属于当前账号（ADR-001）、已通过结构校验；**显式分离画布可见矩形（受 I8 约束）与图层像素逻辑边界及资源上限（允许关闭「删除裁剪的像素」时保留负偏移与跨裁切边像素，但受每层最大像素包围盒与单文档分块总数上限保护）**。
   - 可选原图解码切块。编辑器负责像素基线，服务端只能发布与之完全一致的独立分块，之后仍由编辑器创建清单并提交文档命令。
   - 导出编排：支持落成画布新 `core.image` 节点，或写回来源图片节点作为可撤销新版本；计算合成指纹用于过时判断；处理文档预览图写入（不推进单元修订号）。
@@ -33,7 +33,7 @@
   - 客户端任务到达终态通知助手运行时，沿用单向回调端口与 `creative_agent_tool_tasks` 终态触发器，不形成 `creativeimagedoc` ↔ `creativeagent` 循环依赖。
   - `creativeimagedoc` 与既有 `creativeimageedit`（单图节点裁切/压缩，服务端 libvips）互不依赖；前端仅在图片节点「图片编辑」菜单下并列挂接入口。
 - **前端 `frontend/src/creative-image/`（新目录）**：
-  - 组成：全屏暗房编辑器外壳（React，锁定主定稿布局 `01`，遵循 `DESIGN.md` v6 `.cc-workspace` token、与 `WorkspacePage.tsx` 共享右侧 `AgentPanel` 三档宽度让位机制，内置本地「性能与显存档位：自动/省内存/高性能」设置）、文档状态层（快照 + outbox + 本人撤销栈 + 同修订引用保稳 + OPFS 脏砖保护）、与 UI 解耦的原生 WebGPU WGSL 光栅引擎（硬件自适应动态显存/Worker 预算器、非阻塞视口合成金字塔与 `belowCache`、跨 mip 精准失效、选区/蒙版/GPU Compute 笔触与加深减淡/5 种调整图层）、1–8 并行 Web Worker 池（无损直通 `deflate` 分块编解码与 8K 分条导出编码）、按需加载渲染端与沙箱绘画宿主（I5）。
+  - 组成：全屏暗房编辑器外壳（React，锁定主定稿布局 `01`，遵循 `DESIGN.md` v6 `.cc-workspace` token、与 `WorkspacePage.tsx` 共享右侧 `AgentPanel` 三档宽度让位机制，内置本地「性能与显存档位：自动/省内存/高性能」设置）、文档状态层（快照 + outbox + 本人撤销栈 + 同修订引用保稳 + OPFS 脏砖保护）、与 UI 解耦的原生 WebGPU WGSL 光栅引擎（硬件自适应动态显存/Worker 预算器、非阻塞视口合成金字塔与 `belowCache`、跨 mip 精准失效、选区/蒙版/GPU Compute 笔触与加深减淡/18 种调整图层）、1–8 并行 Web Worker 池（无损直通 `deflate` 分块编解码与 8K 分条导出编码）、按需加载渲染端与沙箱绘画宿主（I5）。
   - 光栅引擎不依赖 React 编辑器外壳，界面仅通过命令与只读视图状态驱动引擎，确保画布页无 UI 渲染端可独立复用。
   - 画布页默认不加载光栅引擎；仅在打开全屏图像编辑器或认领到图像客户端任务（I5）时动态加载。
 - **确定性合成不变量**：视口显示、画布预览图、助手回看与最终导出走同一条浏览器端原生 WebGPU WGSL Compute 合成管线；非阻塞粗 mip 兜底、合成金字塔、`belowCache` 与动态性能档位仅加速收敛，绝不改变最终合成像素；同一快照与参数下两次导出**解码后的像素逐像素一致**，随机量（如溶解混合模式）按文档像素坐标确定性哈希，不依赖时间或帧号。
@@ -46,7 +46,7 @@
   1. 工具（自由变换重采样、填充/渐变、GPU Compute 内置画笔/橡皮擦/加深减淡、蒙版涂抹）仅更新脏分块并本地落盘 OPFS，同步触发脏区与受影响上级 mip/上层依赖缓存失效。
   2. 多 Worker 池后台异步无损编码脏分块并计算哈希，先上传服务端缺失的分块，再由 outbox 提交带新 A2 不可变清单根引用的文档命令产生新修订（保证文档快照远低于 `512 KiB` 上限），同事务完成每版 GC 持有交接，全程不阻塞下一笔输入。
   3. 数据库 `creative_documents` 触发器经 `api: 画布实时失效通知流`（空闲心跳静默，空载荷 `invalidate`）唤醒其他标签页；接收端依据本机已知修订，通过分页 `since_revision`、`GET /revisions/{rev}?units=...` 及清单根哈希差集增量收敛（正确处理 `removed`、`annotated`、整份恢复 `*` 与同修订引用保稳）。
-- **参数编辑（图层属性、混合模式、锁定、5 种调整图层参数、蒙版参数、图层纯平移）**：outbox 直接提交轻量 JSON 命令，不上传像素分块；GPU 合成器基于 `belowCache` 无阻塞实时刷新视口。
+- **参数编辑（图层属性、混合模式、锁定、18 种调整图层参数、蒙版参数、图层纯平移）**：outbox 直接提交轻量 JSON 命令，不上传像素分块；GPU 合成器基于 `belowCache` 无阻塞实时刷新视口。
 - **预览图**：保存后空闲时渲染缩小图（长边约 2048），附带实际渲染修订/指纹经暂存上传写入文档，不推进单元修订号；服务端拒绝落后修订晚到覆盖，预览写回不循环触发新的预览生成；画布 `core.layered_image` 节点展示该预览图。
 - **导出与过时检测**：
   1. 编辑器按最大 `4096×64` 条带通过同一合成管线离线渲染 8K 整图并 256 B 对齐回读，Worker 拼接编码（PNG / 显式铺底 JPEG / 魔数核验 WebP），经全链路推广后的图像大导出暂存通道上传（覆盖 capabilities、创建、worker 校验、带作用域暂存锁与采用，`320 MiB` 上限；超限或编码器 OOM 时销毁临时资源、保留修订与脏块并提供降分辨率/JPEG/WebP 重试）。
@@ -88,7 +88,7 @@
 
 这是修订中的主数据。沿用 `schema_version: 1`，以读取能力区分新增语义。一个调整层仍是同一棵树上的一个 `CreativeImageLayer`，`kind` 为 `adjustment`，必传且仅此种类允许 `adjustment`。保留有序同级关系及图层通用必填字段。只允许组拥有子层。新层的 `pixel_bounds` 四项为 0，整个生命周期保持为 0。禁止图像根、变换源、透明度锁和像素锁。偏移初始为 0，只定位可选蒙版，沿用裁切时的原点迁移。全锁保护参数和蒙版，位置锁不妨碍调色。允许 27 种图层混合模式，不允许穿透模式。
 
-`adjustment` 是闭合对象，必填 `type`、`version`（整数 1）及 `settings`（下表对应完整对象）。键区分大小写，所有嵌套字段必传，禁止 null、额外字段、未知类型和未知版本。下列数值均为整数，缺省值指编辑器新建和重置时显式写出的值。版本固定参数解释、运算顺序和曲线插值规则，改变已存图像解释须保留旧实现并升级版本和读取能力。
+`adjustment` 是闭合对象，必填 `type`、`version`（整数 1）及 `settings`（下表对应完整对象）。键区分大小写，除明确可选的扩展项外，所有嵌套字段必传，禁止 null、额外字段、未知类型和未知版本。下列数值均为整数，缺省值指编辑器新建和重置时显式写出的值。版本固定参数解释、运算顺序和曲线插值规则，改变已存图像解释须保留旧实现并升级版本和读取能力。
 
 | type | settings 与范围 | 初始值 |
 |---|---|---|
@@ -97,6 +97,12 @@
 | `hue_saturation` | `master`、`reds`、`yellows`、`greens`、`cyans`、`blues`、`magentas` 各为 `[色相角度,饱和度,明度]`，分别为 −180 至 180、−100 至 100、−100 至 100。六个色域固定 | 每组 `[0,0,0]` |
 | `brightness_contrast` | `brightness` 为 −150 至 150，`contrast` 为 −50 至 100，采用非旧版算法 | 两项均为 0 |
 | `color_balance` | `shadows`、`midtones`、`highlights` 各为 `[青至红,洋红至绿,黄至蓝]`，每项 −100 至 100。另含布尔 `preserve_luminosity` | 每组 `[0,0,0]`，保持明度为 true |
+
+扩展参数沿用版本 1，读取和写入需具备 `adjustments-v2`。具体字段约束见 `api/openapi.yaml` 的 `CreativeImageAdjustment`。颜色值为 24 位 sRGB 整数。
+
+- `brightness_contrast` 可增加 `temperature`、`tint`、`saturation`，各 −100 至 100，缺省为 0。`hue_saturation` 可增加 `colorize` 三元组，色相 0 至 359、饱和度 0 至 100、明度 −100 至 100。省略时保留原分色行为。
+- 新增曝光度 `exposure`、颜色与自然饱和度 `vibrance`、清晰度与去雾 `clarity_dehaze`、颗粒 `grain`、黑白 `black_white`、照片滤镜 `photo_filter`、可选颜色 `selective_color`、通道混合器 `channel_mixer`、颜色查找 `color_lookup`、渐变映射 `gradient_map`、反相 `invert`、色调分离 `posterize` 和阈值 `threshold`。
+- `clarity_dehaze` 的锐度 `sharpness`、锐化蒙版 `masking` 均可省略，取值 0 至 100，缺省为 0。蒙版仅约束锐化，预览不进文档。通道混合器可选 `gray` 单独保存单色输出，缺省时沿用红色通道。渐变映射含 2 至 16 个位置严格递增的色标，位置 0 至 100，两端外延用最近色。颜色查找只存空表或按红色优先排列的 17³ 个颜色值及强度，不存本机文件路径。
 
 仅使用 `layer:<id>` 保存上述参数。没有 `:pixels` 单元。至多一个 I2 蒙版，根仍只归 `:mask` 单元。新增、删除、复制、改变剪贴或蒙版存在性按 I2 推进集合。普通调整读取本层所在合成上下文的下方结果。剪贴调整读取同级基底及在它与本层之间已合成的剪贴内容，保留基底覆盖度。调整层可以被剪贴，但自身不提供基底，禁止把剪贴链挂在未剪贴的调整层上，不可静默跳过它寻找更低的基底。空背景合法且保持透明。
 
@@ -163,7 +169,7 @@ Content-Type: application/json
 
 ### I4 调整层读写
 
-沿用上文的文档命令入口、身份校验、权限、操作信封、账号隔离和幂等键。新增 `image_render=adjustments-v1`，继承 `masks-v1` 的全部读取与写面依赖。按「图像文档」的调整参数表严格校验每层及其最终关系。旧页面仍能读写原先支持的文档。即使调整层隐藏，读取含它的当前修订、历史或局部单元，或以它为命令当前版本、恢复来源、操作结果、预览和导出的实际渲染版本，均要求新能力。能力不足按原规则返回 426 `image_reader_upgrade`，刷新前保留草稿。旧命令不得靠删层绕过检查。
+沿用上文的文档命令入口、身份校验、权限、操作信封、账号隔离和幂等键。新增 `image_render=adjustments-v1`，继承 `masks-v1` 的全部读取与写面依赖。`image_render=adjustments-v2` 继承 v1，13 种扩展调整以及携带扩展参数的原有类型要求 v2。原有五种的基础对象仍允许 v1。按「图像文档」的调整参数表和扩展约束严格校验每层及其最终关系。旧页面仍能读写原先支持的文档。即使调整层隐藏，读取含它的当前修订、历史或局部单元，或以它为命令当前版本、恢复来源、操作结果、预览和导出的实际渲染版本，均要求新能力。能力不足按原规则返回 426 `image_reader_upgrade`，刷新前保留草稿。旧命令不得靠删层绕过检查。
 
 | 操作 | 请求 | 校验和结果 |
 |---|---|---|
