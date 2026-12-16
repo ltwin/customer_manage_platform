@@ -81,6 +81,7 @@ func (sc TxAccountScope) ImageEventHead(ctx context.Context, doc string) (int64,
 // ImageEventRow joins the two types of evidence to the single document
 // timeline. The reader never loads tile payloads or stroke coverage bytes.
 type ImageEventRow struct {
+	ResolutionID                                   string
 	FieldWrites                                    map[string][]string
 	HardReads                                      []string
 	Seq, Revision                                  int64
@@ -105,7 +106,7 @@ func (sc AccountScope) imageEvents(ctx context.Context, doc string, first int64,
  SELECT e.seq,e.revision,e.kind,COALESCE(e.action_id,''),COALESCE(a.actor_kind,'photographer'),
         COALESCE(a.run_id,''),COALESCE(e.decision_run_id,''),COALESCE(e.decision_scope,''),
         a.checked_units,a.changed_units,a.removed_units,e.target_action_ids,a.operations,
-        COALESCE(p.layer_id,''),COALESCE(p.face,''),p.sample_revision IS NOT NULL,a.field_writes,a.hard_reads
+        COALESCE(p.layer_id,''),COALESCE(p.face,''),p.sample_revision IS NOT NULL,a.field_writes,a.hard_reads,COALESCE(e.resolution_id,'')
  FROM creative_image_collaboration_events e
  LEFT JOIN creative_image_actions a USING(account_id,document_id,action_id)
  LEFT JOIN creative_image_evidence p ON (e.account_id,e.document_id,e.seq)=(p.account_id,p.document_id,p.event_seq)
@@ -118,7 +119,7 @@ func (sc AccountScope) imageEvents(ctx context.Context, doc string, first int64,
 	var out []ImageEventRow
 	for rows.Next() {
 		var r ImageEventRow
-		if err := rows.Scan(&r.Seq, &r.Revision, &r.Kind, &r.ID, &r.Actor, &r.Run, &r.DecisionRun, &r.Scope, &r.Checked, &r.Changed, &r.Removed, &r.Targets, &r.Operations, &r.Layer, &r.Face, &r.Sampled, &r.FieldWrites, &r.HardReads); err != nil {
+		if err := rows.Scan(&r.Seq, &r.Revision, &r.Kind, &r.ID, &r.Actor, &r.Run, &r.DecisionRun, &r.Scope, &r.Checked, &r.Changed, &r.Removed, &r.Targets, &r.Operations, &r.Layer, &r.Face, &r.Sampled, &r.FieldWrites, &r.HardReads, &r.ResolutionID); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

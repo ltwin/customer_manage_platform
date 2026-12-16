@@ -23,13 +23,13 @@ try {
   })
   const page = await browser.newPage({ viewport: {width: 1440, height: 850} })
   page.setDefaultTimeout(12000)
-  const errors = [], writes = [], previews = []
+  const errors = [], writes = [], previews = [], starts = [], decisions = []
   page.on('pageerror', e => { errors.push(e.message); console.log(e.message) })
   const base = server.resolvedUrls.local[0]
   const bounds = { x:0, y:0, width:256, height:192 }
   const pixels = Uint8Array.from({ length:256*192*4 }, (_,i) => [Math.floor(i/4)%256, 60, 90, 255][i%4])
   const wire = encodeLti1Sync(pixels,256,192,'rgba8')
-  const layer = { id:'tone', name:'暖色', kind:'pixel', parent_id:null, order:0, blend_mode:'normal', opacity:.35,
+  const layer = { id:'tone', name:'暖色', kind:'pixel', parent_id:null, order:0, blend_mode:'normal', opacity:.8,
     fill_opacity:1, offset_x:0, offset_y:0, visible:true, color_tag:'none', locked_all:false, locked_position:false,
     pixel_bounds:bounds, manifest_root_id:'m' }
   const image = { schema_version:1, canvas:{width:256,height:192,ppi:72,color_space:'srgb8'},
@@ -47,6 +47,29 @@ try {
   await page.route('**/api/v1/**',route=>{
     const req = route.request(), url = new URL(req.url()), path = url.pathname
     const send = json => route.fulfill({json})
+    if(path.endsWith('/image-resolutions')) {
+      starts.push(req.postDataJSON().payload)
+      return send({resolution_id:'res_5',at_revision:'5',state:'open'})
+    }
+    if(path.endsWith('/image-resolutions/res_5')) {
+      const withTone = opacity => ({...image,layers:[{...image.layers[0],opacity},image.layers[1]]})
+      return send({resolution_id:'res_5',at_revision:'5',state:'open',event_seq:'7',layer_id:'tone',face:'attributes',
+        reason:'不透明度已变化。',alignment_risk:true,dependencies:['layer:tone'],
+        strategies:['keep_current','apply_proposal','save_copy'],
+        base:withTone(.6),current:withTone(.8),proposal:withTone(1)})
+    }
+    if(path.endsWith('/image-resolutions/res_5/decisions')) {
+      decisions.push(req.postDataJSON().payload)
+      image.layers[0].opacity=1
+      doc.revision='6'
+      doc.unit_revs['layer:tone']='6'
+      return send({resolution_id:'res_5',state:'applied',at_revision:'5',previous_revision:'5',written_revision:'6',layer_id:'tone'})
+    }
+    if(path.endsWith('/commands')&&doc.revision==='6') {
+      const payload = req.postDataJSON().payload
+      writes.push(payload)
+      return send({revision:'7',changed_units:['layer:tone'],annotated_units:[],removed_units:[],reset_required:false})
+    }
     if(path.endsWith('/documents/doc')) return send(doc)
     if(path.endsWith('/run-changes')) {
       const key = url.searchParams.get('preview_key')
@@ -182,6 +205,37 @@ try {
   await page.waitForFunction(()=>!document.querySelector('.cc-image-layer-list'))
   assert.ok(await drawer.isVisible())
   assert.equal(await drawer.locator('ol').evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+  plan.plan_id='conflict'
+  plan.entries[1]={...plan.entries[1],status:'conflict',restore:null,
+    blocked:{reason:'changed_by_others',revision:'5',actor_kind:'photographer'}}
+  plan.undo_all=null
+  await drawer.getByRole('button',{name:'刷新改动'}).click()
+  const review = page.getByRole('dialog',{name:'处理冲突'})
+  for (const cancel of [true,false]) {
+    await second.getByText('处理冲突').click()
+    await review.getByText('共同基线 · 60%').waitFor()
+    assert.equal(await review.getByText('当前 · 80%').getAttribute('aria-pressed'),'true')
+    assert.equal(await review.getByText('应用候选').isDisabled(),true)
+    assert.match(await review.getByRole('status').innerText(), /对齐/)
+    await review.getByText('共同基线 · 60%').click()
+    await review.getByText('候选 · 100%').click()
+    await review.getByText('差异',{exact:true}).click()
+    assert.equal(await review.locator('.cc-review-image').count(),2)
+    await page.keyboard.press('Control+z')
+    assert.equal(writes.length,1)
+    if (process.env.SCREENSHOT_DIR && cancel)
+      await page.screenshot({path:process.env.SCREENSHOT_DIR+'/image-review.png'})
+    await review.getByText(cancel?'取消':'应用候选',{exact:true}).click()
+    await review.waitFor({state:'detached'})
+    assert.equal(decisions.length,cancel?0:1)
+  }
+  assert.deepEqual(starts.at(-1),{at_revision:'5',plan_id:'conflict',run_id:'run',key:'act5',direction:'undo'})
+  assert.deepEqual(decisions,[{at_revision:'5',action:'apply_proposal'}])
+  await vp.focus()
+  const undo = page.waitForRequest(r=>r.url().includes('/commands'))
+  await page.keyboard.press('Control+z')
+  const rollback=(await undo).postDataJSON().payload
+  assert.deepEqual(rollback.operations,[{op:'update_layers',layers:[{id:'tone',opacity:.8}]}])
   assert.deepEqual(errors,[])
   console.log({selectedBefore,previews,split:left.width,restored:rect.width,writes})
 } finally {

@@ -19,6 +19,9 @@ func (s *Service) expireImageTileUploads(ctx context.Context, scope store.Accoun
 		}
 		// The input is only a short-lived authority. Tiles still follow the
 		// existing staging deadline and document/revision ownership rules.
+		if _, err := tx.Delete(ctx, "creative_image_resolutions", "expires_at<=clock_timestamp()"); err != nil {
+			return err
+		}
 		if _, err := tx.Delete(ctx, "creative_image_edit_inputs", "expires_at<=clock_timestamp()"); err != nil {
 			return err
 		}

@@ -3137,3 +3137,30 @@
 .cc-run-controls { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .cc-run-labels { position: absolute; inset: 12px 0 auto; pointer-events: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; justify-items: center; }
 .cc-run-labels span { max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cc-review {
+  color: var(--fg);
+  background: var(--s1);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--img-r-sm);
+  width: min(96vw, 1440px);
+  height: 90vh;
+  font-size: 12px;
+}
+.cc-review[open] { display: flex; flex-direction: column; }
+.cc-review::backdrop { background: color-mix(in srgb, var(--s1) 72%, transparent); }
+.cc-review header { gap: 10px; }
+.cc-review header strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-review header span, .cc-review footer span { color: var(--muted); }
+.cc-review-tools, .cc-review footer, .cc-review-tools > div {
+  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+}
+.cc-review-tools, .cc-review footer { padding: 8px 10px; }
+.cc-review-tools > div, .cc-review footer span { flex: 1; min-width: 0; }
+.cc-review-tools .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.cc-review p { padding: 6px 10px; margin: 0; color: var(--warning); }
+.cc-review p button { margin-left: 10px; }
+.cc-review-stage { position: relative; flex: 1; min-height: 120px; isolation: isolate; overflow: hidden; }
+.cc-review-image { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cc-review-image + .cc-review-image { mix-blend-mode: difference; }

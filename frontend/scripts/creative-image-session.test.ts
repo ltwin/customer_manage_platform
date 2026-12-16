@@ -31,7 +31,8 @@ import {
   type TabLockManagerLike,
   type TabWindowScope,
 } from '../src/creative-image/state/session.ts'
-import { buildInverseOps } from '../src/creative-image/state/undo.ts'
+import { reviewHistoryEntry } from '../src/creative-image/state/reviewHistory.ts'
+import { buildInverseOps, OwnUndoStack } from '../src/creative-image/state/undo.ts'
 import { createMemoryOpfsBackend } from '../src/creative-image/workers/opfs.ts'
 
 function makeClock(): { clock: SessionClock; advance(ms: number): void; flushTimers(): void } {
@@ -367,6 +368,7 @@ test('Own-undo stops on units advanced by another tab/actor and swaps pixel mani
     if (!i) session.clearNotice()
   }
   const conflict = session.snapshot().blockedHistory!
+  assert.equal(conflict.sourceRevision, '3')
   assert.equal(session.keepHistoryStep('undo', 'wrong'), false)
   assert.equal(session.keepHistoryStep('undo', conflict.id), true)
   assert.equal(session.keepHistoryStep('undo', conflict.id), false)
@@ -3099,4 +3101,77 @@ test('rejected local mask undo/redo restores its selection or anchors a newer se
     stop()
     session.dispose()
   }
+})
+
+test('手动合并以真实相邻版本为准，回执重放不重复入栈，个人撤销仅还原合并前的 80%', async () => {
+  const id = generateLayerID()
+  const action = makeDoc('2', [makeLayer(id, 0, { opacity: .6 })])
+  const before = makeDoc('3', [makeLayer(id, 0, { opacity: .8 })])
+  const merged = makeDoc('4', [makeLayer(id, 0)])
+  const ops: ImageOperation[][] = []
+  let doc = action
+  const transport: ImageSessionTransport = {
+    async readDocument() { return doc },
+    async readRevisions() { return { items: [], next_cursor: null } },
+    async readRevision(_, revision) {
+      assert.equal(revision, '3')
+      return { ...before, view: { image: before.image }, changed_units: ['layer:' + id], annotated_units: [],
+        removed_units: [], restored_from: null, actor_kind: 'photographer', run_id: null }
+    },
+    async batchGetManifests(ids) { return Object.fromEntries(ids.map(key => [key, sampleManifest(key)])) },
+    async command(_id, _key, _date, payload) {
+      ops.push(payload.operations as unknown as ImageOperation[])
+      return { revision: String(4 + ops.length), changed_units: ['layer:' + id],
+        annotated_units: [], removed_units: [], reset_required: false }
+    },
+  }
+  const session = new ImageSession({ documentID: doc.id, accountID: 'acc_1', transport, clock: makeClock().clock })
+  await session.start()
+  doc = merged
+  const receipt = { resolution_id: 'res', state: 'applied', at_revision: '2',
+    previous_revision: '3', written_revision: '4', layer_id: id }
+  await session.finishResolution(receipt)
+  await session.finishResolution(receipt)
+  assert.equal(session.snapshot().base?.image.layers[0]?.opacity, 1)
+  assert.equal((await session.undo()).applied, true)
+  assert.deepEqual(ops[0], [{ op: 'update_layers', layers: [{ id, opacity: .8 }] }])
+  assert.equal((await session.undo()).applied, false)
+  assert.equal((await session.redo()).applied, true)
+  assert.deepEqual(ops[1], [{ op: 'update_layers', layers: [{ id, opacity: 1 }] }])
+  session.dispose()
+})
+
+test('个人历史的重做指向原动作；合批内单手势不得指向整次修订', () => {
+  const id = generateLayerID(), key = 'layer:' + id
+  const entry = reviewHistoryEntry({ resolution_id: 'r', state: 'applied', at_revision: '1',
+    layer_id: id, previous_revision: '1', written_revision: '2' },
+  makeDoc('1', [makeLayer(id, 0, { opacity: .6 })]), makeDoc('2', [makeLayer(id, 0)]))
+  const steps = new OwnUndoStack()
+  steps.push(entry)
+  steps.recordUndone(entry, 3, { [key]: '3' })
+  const blocked = steps.plan('redo', { [key]: '4' })
+  assert.ok(blocked.kind === 'blocked' && blocked.block.sourceRevision === '2')
+  steps.clear()
+  for (const gesture of ['a', 'b']) steps.push({ ...entry, id: gesture, sourceRevision: undefined,
+    confirmedRevision: 0, localOnly: true, unitRevsAfter: { [key]: 'pending:a' } })
+  steps.markSharedBatch('pending:a')
+  steps.settleBatch('pending:a', { [key]: '5' }, '5')
+  const batch = steps.plan('undo', { [key]: '6' })
+  assert.ok(batch.kind === 'blocked' && batch.block.sourceRevision === undefined)
+})
+
+test('局部合并与另存分别恢复原像素、移除副本，不回退其他手绘', () => {
+  const id = generateLayerID()
+  const a = makeLayer(id, 0), b = makeLayer(id, 0, { manifest_root_id: 'replacement' })
+  const result = { resolution_id: 'r', state: 'applied', at_revision: '1', layer_id: id,
+    previous_revision: '1', written_revision: '2' }
+  const pixel = reviewHistoryEntry(result, makeDoc('1', [a]), makeDoc('2', [b]))
+  assert.deepEqual(pixel.unitRevsAfter, { ['layer:' + id + ':pixels']: '2' })
+  const undo = pixel.inverseOps[0]!
+  assert.ok(undo.op === 'set_layer_pixels' && undo.manifest_root_id === a.manifest_root_id)
+  const other = makeLayer(generateLayerID(), 1, { visible: false })
+  const copy = reviewHistoryEntry({ ...result, layer_id: other.id, state: 'copied' },
+    makeDoc('1', [a]), makeDoc('2', [a, other]))
+  assert.deepEqual(copy.inverseOps, [{ op: 'remove_layers', ids: [other.id] }])
+  assert.deepEqual(Object.keys(copy.unitRevsAfter).sort(), ['layer:' + other.id, 'layer:' + other.id + ':pixels', 'layers'])
 })

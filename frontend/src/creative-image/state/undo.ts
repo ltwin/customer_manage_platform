@@ -14,6 +14,8 @@ export type UndoEntry = {
   label: string
   /** Zero while this gesture belongs to an unacknowledged local batch. */
   confirmedRevision: number
+  // Original single-gesture revision, preserved across undo/redo.
+  sourceRevision?: string | null
   /** Exact per-unit head, either a server revision or a session-private batch marker. */
   unitRevsAfter: Record<string, string>
   // Exact predecessor, including the shared revision of steps in one save.
@@ -33,7 +35,7 @@ export type UndoEntry = {
 }
 
 export type HistoryDirection = 'undo' | 'redo'
-export type HistoryBlock = { direction: HistoryDirection; id: string; label: string; reason: string }
+export type HistoryBlock = { sourceRevision?: string; direction: HistoryDirection; id: string; label: string; reason: string }
 export type UndoDecision =
   | { kind: 'empty' }
   | { kind: 'apply'; entry: UndoEntry; expected: Record<string, string> }
@@ -157,10 +159,23 @@ export class OwnUndoStack {
 
   push(entry: UndoEntry): void {
     if (!entry.localOnly) this.recordOwnRevision(entry.confirmedRevision)
+    if (entry.confirmedRevision > 0 && entry.sourceRevision === undefined)
+      entry.sourceRevision = String(entry.confirmedRevision)
     this.branch()
     this.undoStack.push(entry)
     if (this.undoStack.length > this.maxDepth) {
       this.forgetSelections(this.undoStack.shift()!.id)
+    }
+  }
+
+  // A shared revision cannot undo just one gesture. Remember this at
+  // coalescing time, even if a later edit branches or trims this stack.
+  markSharedBatch(marker: string): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (const entry of stack) {
+        if (entry.sourceRevision === undefined && Object.values(entry.unitRevsAfter).includes(marker))
+          entry.sourceRevision = null
+      }
     }
   }
 
@@ -169,6 +184,10 @@ export class OwnUndoStack {
   settleBatch(marker: string, revisions: Record<string, string>, confirmed?: string): void {
     for (const stack of [this.undoStack, this.redoStack]) {
       for (const entry of stack) {
+        // The first command can still be in flight when the user undoes
+        // it. Its receipt belongs to that edit, never to the reversal.
+        if (entry.sourceRevision === undefined && marker === 'pending:' + entry.id)
+          entry.sourceRevision = confirmed ?? null
         for (const refs of [entry.unitRevsBefore, entry.unitRevsAfter, entry.readRevs ?? {}]) {
           for (const [unit, rev] of Object.entries(refs)) {
             if (rev !== marker || !revisions[unit]) continue
@@ -300,8 +319,12 @@ export class OwnUndoStack {
     actor?: (unit: string, rev: string) => string): UndoDecision {
     const entry = this.steps(direction).at(-1)
     if (!entry) return { kind: 'empty' }
+    const [unit = '', extra] = Object.keys(entry.unitRevsAfter)
+    const single = !extra && unit.startsWith('layer:') && entry.forwardOps.length === 1 &&
+      ['update_layers', 'set_mask_pixels', 'set_layer_pixels'].includes(entry.forwardOps[0]!.op)
     const blocked = (reason: string): UndoDecision => ({
-      kind: 'blocked', block: { direction, id: entry.id, label: entry.label, reason },
+      kind: 'blocked', block: { direction, id: entry.id, label: entry.label, reason,
+        ...(single && head[unit] && entry.sourceRevision && { sourceRevision: entry.sourceRevision }) },
     })
     const expected: Record<string, string> = {}
     for (const [unit, revision] of Object.entries(entry.unitRevsAfter)) {

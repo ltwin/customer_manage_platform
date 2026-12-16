@@ -34,6 +34,9 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.POST("/creative/image-manifests", w.CreateCreativeImageManifest)
 	r.POST("/creative/image-manifests/batch-get", w.ReadCreativeImageManifests)
 	r.POST("/creative/documents/:id/image-inputs", imageReaderCapability, w.CreateCreativeImageInput)
+	r.POST("/creative/documents/:id/image-resolutions", imageReaderCapability, w.CreateCreativeImageResolutionStart)
+	r.GET("/creative/documents/:id/image-resolutions/:resolution_id", imageReaderCapability, w.GetCreativeImageResolution)
+	r.POST("/creative/documents/:id/image-resolutions/:resolution_id/decisions", imageReaderCapability, w.CreateCreativeImageResolutionDecision)
 	r.POST("/creative/documents/:id/image-run-decisions", imageReaderCapability, w.CreateCreativeImageRunDecision)
 	r.POST("/creative/documents/:id/image-protections", imageReaderCapability, w.CreateCreativeImageProtection)
 	r.POST("/creative/documents/:id/image-preview", imageReaderCapability, w.SetCreativeImagePreview)
@@ -225,7 +228,7 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 		}
 		abortErrorWithTypedDetails(c, 409, "image_resolution_stale", "笔迹暂存已过期，请重新暂存", details)
 	case errors.Is(err, creativeimagedoc.ErrResolutionStale):
-		abortError(c, 409, "image_resolution_stale", "图层或笔迹记录已变化，请重新核对本机草稿")
+		abortError(c, 409, "image_resolution_stale", "图层、笔迹或授权已变化，请保留草稿并重新核对")
 	case errors.Is(err, creativeimagedoc.ErrReaderUpgrade):
 		abortError(c, 426, "image_reader_upgrade", "此修订包含新版图层功能，请保留本地草稿并刷新编辑器")
 	case errors.As(err, &poses):

@@ -12,7 +12,7 @@ const reasons = {
   history_gap: '历史不完整',
 }
 
-export function RunDrawer({ width, account, plan, error, refresh, ready, layers, onLocate, onCompare, onSync, onClose }: {
+export function RunDrawer({ width, account, plan, error, refresh, ready, layers, onLocate, onCompare, onReview, onSync, onClose }: {
   width: number
   account: string
   plan?: ImageRunPage
@@ -22,6 +22,7 @@ export function RunDrawer({ width, account, plan, error, refresh, ready, layers,
   layers: ReadonlySet<string>
   onLocate: (layer: string, mask: boolean) => void
   onCompare: (plan: ImageRunPage, key: string, label: string) => void
+  onReview: (plan: ImageRunPage, entry: ImageRunEntry) => void
   onSync: () => void
   onClose: () => void
 }) {
@@ -61,6 +62,7 @@ export function RunDrawer({ width, account, plan, error, refresh, ready, layers,
     {plan && summary && <>
       <div className="cc-run-summary">
         <strong>{summary.applied} 项生效 · {summary.conflicts} 项冲突 · {plan.pending_count} 项处理中</strong>
+        {!plan.truncated && !plan.undo_all && summary.conflicts > 0 && <span>整轮撤回已暂停，请逐项核对冲突。</span>}
         {plan.sealed && <span>本轮已停止写入</span>}
         {plan.truncated && <span>历史不完整，已暂停撤回和重新应用。</span>}
         {!ready && <span>请先完成当前编辑，待文档同步后再对比或处理。</span>}
@@ -88,6 +90,9 @@ export function RunDrawer({ width, account, plan, error, refresh, ready, layers,
             <span className="cc-image-hint">{e.revision && '第 ' + e.revision + ' 版 · '}{label}</span>
             {e.blocked && <p>第 {e.blocked.revision} 版 · {reasons[e.blocked.reason]}</p>}
             {e.status !== 'pending' && <div className="cc-run-buttons">
+              {e.blocked?.reason === 'changed_by_others' && !plan.truncated && e.units.length === 1 && id && layers.has(id) &&
+                <button className="btn is-compact" disabled={blocked}
+                  onClick={() => onReview(plan, e)}>处理冲突</button>}
               {e.status === 'reverted' ? <button className="btn is-compact" disabled={!canApply}
                 onClick={() => decide('reapply', e)}>重新应用</button> : <>
                 <button className="btn is-compact" disabled={!canApply}

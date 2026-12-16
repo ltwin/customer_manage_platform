@@ -2324,6 +2324,132 @@ func (e CreativeImageProtectionPayloadFace) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImageResolutionFace.
+const (
+	CreativeImageResolutionFaceAttributes CreativeImageResolutionFace = "attributes"
+	CreativeImageResolutionFaceImage      CreativeImageResolutionFace = "image"
+	CreativeImageResolutionFaceMask       CreativeImageResolutionFace = "mask"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageResolutionFace enum.
+func (e CreativeImageResolutionFace) Valid() bool {
+	switch e {
+	case CreativeImageResolutionFaceAttributes:
+		return true
+	case CreativeImageResolutionFaceImage:
+		return true
+	case CreativeImageResolutionFaceMask:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageResolutionPixelDefault.
+const (
+	N0   CreativeImageResolutionPixelDefault = 0
+	N255 CreativeImageResolutionPixelDefault = 255
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageResolutionPixelDefault enum.
+func (e CreativeImageResolutionPixelDefault) Valid() bool {
+	switch e {
+	case N0:
+		return true
+	case N255:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageResolutionPixelFormat.
+const (
+	CreativeImageResolutionPixelFormatR8    CreativeImageResolutionPixelFormat = "r8"
+	CreativeImageResolutionPixelFormatRgba8 CreativeImageResolutionPixelFormat = "rgba8"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageResolutionPixelFormat enum.
+func (e CreativeImageResolutionPixelFormat) Valid() bool {
+	switch e {
+	case CreativeImageResolutionPixelFormatR8:
+		return true
+	case CreativeImageResolutionPixelFormatRgba8:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageResolutionDecisionPayloadAction.
+const (
+	CreativeImageResolutionDecisionPayloadActionApplyProposal CreativeImageResolutionDecisionPayloadAction = "apply_proposal"
+	CreativeImageResolutionDecisionPayloadActionDelegate      CreativeImageResolutionDecisionPayloadAction = "delegate"
+	CreativeImageResolutionDecisionPayloadActionKeepCurrent   CreativeImageResolutionDecisionPayloadAction = "keep_current"
+	CreativeImageResolutionDecisionPayloadActionManual        CreativeImageResolutionDecisionPayloadAction = "manual"
+	CreativeImageResolutionDecisionPayloadActionPropose       CreativeImageResolutionDecisionPayloadAction = "propose"
+	CreativeImageResolutionDecisionPayloadActionRevoke        CreativeImageResolutionDecisionPayloadAction = "revoke"
+	CreativeImageResolutionDecisionPayloadActionSaveCopy      CreativeImageResolutionDecisionPayloadAction = "save_copy"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageResolutionDecisionPayloadAction enum.
+func (e CreativeImageResolutionDecisionPayloadAction) Valid() bool {
+	switch e {
+	case CreativeImageResolutionDecisionPayloadActionApplyProposal:
+		return true
+	case CreativeImageResolutionDecisionPayloadActionDelegate:
+		return true
+	case CreativeImageResolutionDecisionPayloadActionKeepCurrent:
+		return true
+	case CreativeImageResolutionDecisionPayloadActionManual:
+		return true
+	case CreativeImageResolutionDecisionPayloadActionPropose:
+		return true
+	case CreativeImageResolutionDecisionPayloadActionRevoke:
+		return true
+	case CreativeImageResolutionDecisionPayloadActionSaveCopy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageResolutionDecisionPayloadStrategy.
+const (
+	ApplyProposal CreativeImageResolutionDecisionPayloadStrategy = "apply_proposal"
+	KeepCurrent   CreativeImageResolutionDecisionPayloadStrategy = "keep_current"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageResolutionDecisionPayloadStrategy enum.
+func (e CreativeImageResolutionDecisionPayloadStrategy) Valid() bool {
+	switch e {
+	case ApplyProposal:
+		return true
+	case KeepCurrent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageResolutionStartPayloadDirection.
+const (
+	CreativeImageResolutionStartPayloadDirectionRedo CreativeImageResolutionStartPayloadDirection = "redo"
+	CreativeImageResolutionStartPayloadDirectionUndo CreativeImageResolutionStartPayloadDirection = "undo"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageResolutionStartPayloadDirection enum.
+func (e CreativeImageResolutionStartPayloadDirection) Valid() bool {
+	switch e {
+	case CreativeImageResolutionStartPayloadDirectionRedo:
+		return true
+	case CreativeImageResolutionStartPayloadDirectionUndo:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageRunChangesTypeKey.
 const (
 	LayeredImage CreativeImageRunChangesTypeKey = "layered_image"
@@ -2632,16 +2758,16 @@ func (e CreativeImageTileResultStatus) Valid() bool {
 
 // Defines values for CreativeImageTileUploadItemPixelFormat.
 const (
-	CreativeImageTileUploadItemPixelFormatR8    CreativeImageTileUploadItemPixelFormat = "r8"
-	CreativeImageTileUploadItemPixelFormatRgba8 CreativeImageTileUploadItemPixelFormat = "rgba8"
+	R8    CreativeImageTileUploadItemPixelFormat = "r8"
+	Rgba8 CreativeImageTileUploadItemPixelFormat = "rgba8"
 )
 
 // Valid indicates whether the value is a known member of the CreativeImageTileUploadItemPixelFormat enum.
 func (e CreativeImageTileUploadItemPixelFormat) Valid() bool {
 	switch e {
-	case CreativeImageTileUploadItemPixelFormatR8:
+	case R8:
 		return true
-	case CreativeImageTileUploadItemPixelFormatRgba8:
+	case Rgba8:
 		return true
 	default:
 		return false
@@ -4165,16 +4291,16 @@ func (e CreativeSceneVolumeShape) Valid() bool {
 
 // Defines values for CreativeUndoPayloadType.
 const (
-	Redo CreativeUndoPayloadType = "redo"
-	Undo CreativeUndoPayloadType = "undo"
+	CreativeUndoPayloadTypeRedo CreativeUndoPayloadType = "redo"
+	CreativeUndoPayloadTypeUndo CreativeUndoPayloadType = "undo"
 )
 
 // Valid indicates whether the value is a known member of the CreativeUndoPayloadType enum.
 func (e CreativeUndoPayloadType) Valid() bool {
 	switch e {
-	case Redo:
+	case CreativeUndoPayloadTypeRedo:
 		return true
-	case Undo:
+	case CreativeUndoPayloadTypeUndo:
 		return true
 	default:
 		return false
@@ -5563,40 +5689,40 @@ func (e ListCreativeAssetsParamsView) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsKind.
 const (
-	Audio     ListCreativeAssetsParamsKind = "audio"
-	Character ListCreativeAssetsParamsKind = "character"
-	Hdri      ListCreativeAssetsParamsKind = "hdri"
-	Image     ListCreativeAssetsParamsKind = "image"
-	Link      ListCreativeAssetsParamsKind = "link"
-	Material  ListCreativeAssetsParamsKind = "material"
-	Model     ListCreativeAssetsParamsKind = "model"
-	Pose      ListCreativeAssetsParamsKind = "pose"
-	Text      ListCreativeAssetsParamsKind = "text"
-	Video     ListCreativeAssetsParamsKind = "video"
+	ListCreativeAssetsParamsKindAudio     ListCreativeAssetsParamsKind = "audio"
+	ListCreativeAssetsParamsKindCharacter ListCreativeAssetsParamsKind = "character"
+	ListCreativeAssetsParamsKindHdri      ListCreativeAssetsParamsKind = "hdri"
+	ListCreativeAssetsParamsKindImage     ListCreativeAssetsParamsKind = "image"
+	ListCreativeAssetsParamsKindLink      ListCreativeAssetsParamsKind = "link"
+	ListCreativeAssetsParamsKindMaterial  ListCreativeAssetsParamsKind = "material"
+	ListCreativeAssetsParamsKindModel     ListCreativeAssetsParamsKind = "model"
+	ListCreativeAssetsParamsKindPose      ListCreativeAssetsParamsKind = "pose"
+	ListCreativeAssetsParamsKindText      ListCreativeAssetsParamsKind = "text"
+	ListCreativeAssetsParamsKindVideo     ListCreativeAssetsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsKind enum.
 func (e ListCreativeAssetsParamsKind) Valid() bool {
 	switch e {
-	case Audio:
+	case ListCreativeAssetsParamsKindAudio:
 		return true
-	case Character:
+	case ListCreativeAssetsParamsKindCharacter:
 		return true
-	case Hdri:
+	case ListCreativeAssetsParamsKindHdri:
 		return true
-	case Image:
+	case ListCreativeAssetsParamsKindImage:
 		return true
-	case Link:
+	case ListCreativeAssetsParamsKindLink:
 		return true
-	case Material:
+	case ListCreativeAssetsParamsKindMaterial:
 		return true
-	case Model:
+	case ListCreativeAssetsParamsKindModel:
 		return true
-	case Pose:
+	case ListCreativeAssetsParamsKindPose:
 		return true
-	case Text:
+	case ListCreativeAssetsParamsKindText:
 		return true
-	case Video:
+	case ListCreativeAssetsParamsKindVideo:
 		return true
 	default:
 		return false
@@ -8841,6 +8967,111 @@ type CreativeImageProtectionResult struct {
 
 	// Seq 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 	Seq CreativeRevision `json:"seq"`
+}
+
+// CreativeImageResolution defines model for CreativeImageResolution.
+type CreativeImageResolution struct {
+	AlignmentRisk bool `json:"alignment_risk"`
+
+	// AtRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	AtRevision   CreativeRevision            `json:"at_revision"`
+	Base         CreativeImageState          `json:"base"`
+	Current      CreativeImageState          `json:"current"`
+	Dependencies []string                    `json:"dependencies"`
+	EventSeq     string                      `json:"event_seq"`
+	Face         CreativeImageResolutionFace `json:"face"`
+	LayerId      string                      `json:"layer_id"`
+	Pixel        *struct {
+		Base            nullable.Nullable[string]           `json:"base"`
+		Default         CreativeImageResolutionPixelDefault `json:"default"`
+		Format          CreativeImageResolutionPixelFormat  `json:"format"`
+		Head            nullable.Nullable[string]           `json:"head"`
+		HistoryComplete bool                                `json:"historyComplete"`
+		Intermediate    []nullable.Nullable[string]         `json:"intermediate"`
+		OffsetX         int                                 `json:"offset_x"`
+		OffsetY         int                                 `json:"offset_y"`
+		Proposal        nullable.Nullable[string]           `json:"proposal"`
+		Protections     []string                            `json:"protections"`
+	} `json:"pixel,omitempty"`
+	Proposal     CreativeImageState `json:"proposal"`
+	Reason       string             `json:"reason"`
+	ResolutionId string             `json:"resolution_id"`
+	State        string             `json:"state"`
+	Strategies   []string           `json:"strategies"`
+}
+
+// CreativeImageResolutionFace defines model for CreativeImageResolution.Face.
+type CreativeImageResolutionFace string
+
+// CreativeImageResolutionPixelDefault defines model for CreativeImageResolution.Pixel.Default.
+type CreativeImageResolutionPixelDefault int
+
+// CreativeImageResolutionPixelFormat defines model for CreativeImageResolution.Pixel.Format.
+type CreativeImageResolutionPixelFormat string
+
+// CreativeImageResolutionDecisionPayload defines model for CreativeImageResolutionDecisionPayload.
+type CreativeImageResolutionDecisionPayload struct {
+	Action CreativeImageResolutionDecisionPayloadAction `json:"action"`
+
+	// AtRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	AtRevision      CreativeRevision                                `json:"at_revision"`
+	CandidateRootId nullable.Nullable[string]                       `json:"candidate_root_id,omitempty"`
+	RegionInputId   *string                                         `json:"region_input_id,omitempty"`
+	RunId           *string                                         `json:"run_id,omitempty"`
+	Strategy        *CreativeImageResolutionDecisionPayloadStrategy `json:"strategy,omitempty"`
+}
+
+// CreativeImageResolutionDecisionPayloadAction defines model for CreativeImageResolutionDecisionPayload.Action.
+type CreativeImageResolutionDecisionPayloadAction string
+
+// CreativeImageResolutionDecisionPayloadStrategy defines model for CreativeImageResolutionDecisionPayload.Strategy.
+type CreativeImageResolutionDecisionPayloadStrategy string
+
+// CreativeImageResolutionDecisionRequest defines model for CreativeImageResolutionDecisionRequest.
+type CreativeImageResolutionDecisionRequest struct {
+	ClientCreatedAt time.Time                              `json:"client_created_at"`
+	OperationId     openapi_types.UUID                     `json:"operation_id"`
+	Payload         CreativeImageResolutionDecisionPayload `json:"payload"`
+}
+
+// CreativeImageResolutionResult defines model for CreativeImageResolutionResult.
+type CreativeImageResolutionResult struct {
+	ActionIds *[]string `json:"action_ids,omitempty"`
+
+	// AtRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	AtRevision CreativeRevision `json:"at_revision"`
+	LayerId    *string          `json:"layer_id,omitempty"`
+
+	// PreviousRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	PreviousRevision *CreativeRevision `json:"previous_revision,omitempty"`
+	ResolutionId     string            `json:"resolution_id"`
+	State            string            `json:"state"`
+
+	// WrittenRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	WrittenRevision *CreativeRevision `json:"written_revision,omitempty"`
+}
+
+// CreativeImageResolutionStartPayload defines model for CreativeImageResolutionStartPayload.
+type CreativeImageResolutionStartPayload struct {
+	// AtRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	AtRevision CreativeRevision                             `json:"at_revision"`
+	Direction  CreativeImageResolutionStartPayloadDirection `json:"direction"`
+	Key        *string                                      `json:"key,omitempty"`
+	PlanId     *string                                      `json:"plan_id,omitempty"`
+	RunId      *string                                      `json:"run_id,omitempty"`
+
+	// SourceRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	SourceRevision *CreativeRevision `json:"source_revision,omitempty"`
+}
+
+// CreativeImageResolutionStartPayloadDirection defines model for CreativeImageResolutionStartPayload.Direction.
+type CreativeImageResolutionStartPayloadDirection string
+
+// CreativeImageResolutionStartRequest defines model for CreativeImageResolutionStartRequest.
+type CreativeImageResolutionStartRequest struct {
+	ClientCreatedAt time.Time                           `json:"client_created_at"`
+	OperationId     openapi_types.UUID                  `json:"operation_id"`
+	Payload         CreativeImageResolutionStartPayload `json:"payload"`
 }
 
 // CreativeImageRunChanges defines model for CreativeImageRunChanges.
@@ -13200,6 +13431,26 @@ type CreateCreativeImageProtectionParams struct {
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
 
+// CreateCreativeImageResolutionStartParams defines parameters for CreateCreativeImageResolutionStart.
+type CreateCreativeImageResolutionStartParams struct {
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
+}
+
+// GetCreativeImageResolutionParams defines parameters for GetCreativeImageResolution.
+type GetCreativeImageResolutionParams struct {
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+}
+
+// CreateCreativeImageResolutionDecisionParams defines parameters for CreateCreativeImageResolutionDecision.
+type CreateCreativeImageResolutionDecisionParams struct {
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
+}
+
 // CreateCreativeImageRunDecisionParams defines parameters for CreateCreativeImageRunDecision.
 type CreateCreativeImageRunDecisionParams struct {
 	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
@@ -13915,6 +14166,12 @@ type SetCreativeImagePreviewJSONRequestBody = CreativeImagePreviewRequest
 
 // CreateCreativeImageProtectionJSONRequestBody defines body for CreateCreativeImageProtection for application/json ContentType.
 type CreateCreativeImageProtectionJSONRequestBody = CreativeImageProtectionRequest
+
+// CreateCreativeImageResolutionStartJSONRequestBody defines body for CreateCreativeImageResolutionStart for application/json ContentType.
+type CreateCreativeImageResolutionStartJSONRequestBody = CreativeImageResolutionStartRequest
+
+// CreateCreativeImageResolutionDecisionJSONRequestBody defines body for CreateCreativeImageResolutionDecision for application/json ContentType.
+type CreateCreativeImageResolutionDecisionJSONRequestBody = CreativeImageResolutionDecisionRequest
 
 // CreateCreativeImageRunDecisionJSONRequestBody defines body for CreateCreativeImageRunDecision for application/json ContentType.
 type CreateCreativeImageRunDecisionJSONRequestBody = CreativeImageRunDecisionRequest
@@ -17624,6 +17881,15 @@ type ServerInterface interface {
 	// 记录同色笔迹的有效覆盖，不生成空修订
 	// (POST /creative/documents/{id}/image-protections)
 	CreateCreativeImageProtection(c *gin.Context, id string, params CreateCreativeImageProtectionParams)
+	// 为已记录动作生成冲突对比方案
+	// (POST /creative/documents/{id}/image-resolutions)
+	CreateCreativeImageResolutionStart(c *gin.Context, id string, params CreateCreativeImageResolutionStartParams)
+	// 读取三方对比和允许的操作
+	// (GET /creative/documents/{id}/image-resolutions/{resolution_id})
+	GetCreativeImageResolution(c *gin.Context, id string, resolutionId string, params GetCreativeImageResolutionParams)
+	// 确认、授权或撤销冲突处理
+	// (POST /creative/documents/{id}/image-resolutions/{resolution_id}/decisions)
+	CreateCreativeImageResolutionDecision(c *gin.Context, id string, resolutionId string, params CreateCreativeImageResolutionDecisionParams)
 	// 处理本轮图像改动并核对清单版本
 	// (POST /creative/documents/{id}/image-run-decisions)
 	CreateCreativeImageRunDecision(c *gin.Context, id string, params CreateCreativeImageRunDecisionParams)
@@ -21664,6 +21930,186 @@ func (siw *ServerInterfaceWrapper) CreateCreativeImageProtection(c *gin.Context)
 	}
 
 	siw.Handler.CreateCreativeImageProtection(c, id, params)
+}
+
+// CreateCreativeImageResolutionStart operation middleware
+func (siw *ServerInterfaceWrapper) CreateCreativeImageResolutionStart(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateCreativeImageResolutionStartParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateCreativeImageResolutionStart(c, id, params)
+}
+
+// GetCreativeImageResolution operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeImageResolution(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "resolution_id" -------------
+	var resolutionId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resolution_id", c.Param("resolution_id"), &resolutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter resolution_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeImageResolutionParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeImageResolution(c, id, resolutionId, params)
+}
+
+// CreateCreativeImageResolutionDecision operation middleware
+func (siw *ServerInterfaceWrapper) CreateCreativeImageResolutionDecision(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "resolution_id" -------------
+	var resolutionId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resolution_id", c.Param("resolution_id"), &resolutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter resolution_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateCreativeImageResolutionDecisionParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateCreativeImageResolutionDecision(c, id, resolutionId, params)
 }
 
 // CreateCreativeImageRunDecision operation middleware
@@ -25844,6 +26290,9 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/creative/documents/:id/image-inputs", wrapper.CreateCreativeImageInput)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-preview", wrapper.SetCreativeImagePreview)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-protections", wrapper.CreateCreativeImageProtection)
+	router.POST(options.BaseURL+"/creative/documents/:id/image-resolutions", wrapper.CreateCreativeImageResolutionStart)
+	router.GET(options.BaseURL+"/creative/documents/:id/image-resolutions/:resolution_id", wrapper.GetCreativeImageResolution)
+	router.POST(options.BaseURL+"/creative/documents/:id/image-resolutions/:resolution_id/decisions", wrapper.CreateCreativeImageResolutionDecision)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-run-decisions", wrapper.CreateCreativeImageRunDecision)
 	router.POST(options.BaseURL+"/creative/documents/:id/purge", wrapper.PurgeCreativeDocument)
 	router.GET(options.BaseURL+"/creative/documents/:id/revisions", wrapper.ListCreativeDocumentRevisions)

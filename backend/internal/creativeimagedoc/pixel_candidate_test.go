@@ -94,6 +94,33 @@ func TestPixelCandidateVerifiedStorage(t *testing.T) {
 			if err := r.service.VerifyPixelCandidate(ctx, r.scope, merge, expected, protect); !errors.Is(err, ErrResolutionStale) {
 				t.Fatal("lost protected pixel", err)
 			}
+			// The first corner is protected, but the reviewer explicitly
+			// accepted it at half strength. A different candidate, region
+			// translation or non-conflict corner must fail verification.
+			region, err := CreateManifest(ctx, r.scope, ManifestInput{
+				DocumentID: doc, Edge: 256, Bounds: Bounds{Width: 8192, Height: 8192}, Format: "r8",
+				Put: []Slot{{TileID: r.upload(t, doc, "r8", 256, 128)}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			corners.OffsetX, corners.OffsetY = 33, -8
+			half := root(makeTile(21, 47), a)
+			if err = r.service.VerifyReviewedPixels(ctx, r.scope, corners, half, region, protect); err != nil {
+				t.Fatal("reviewed candidate rejected", err)
+			}
+			for _, wrong := range []string{corners.Head, combined, root(makeTile(21, 48), a)} {
+				if err = r.service.VerifyReviewedPixels(ctx, r.scope, corners, wrong, region, protect); !errors.Is(err, ErrResolutionStale) {
+					t.Fatal("wrong reviewed candidate accepted", err)
+				}
+			}
+			corners.OffsetX--
+			if err = r.service.VerifyReviewedPixels(ctx, r.scope, corners, half, region, protect); !errors.Is(err, ErrResolutionStale) {
+				t.Fatal("accepted painted pixel outside the canvas", err)
+			}
+			if err = r.service.VerifyReviewedPixels(ctx, r.scope, corners, corners.Head, region, protect); err != nil {
+				t.Fatal("out-of-bounds conflict did not preserve H", err)
+			}
 			stopped, cancel := context.WithCancel(ctx)
 			cancel()
 			if err := r.service.VerifyPixelCandidate(stopped, r.scope, merge, expected, nil); !errors.Is(err, context.Canceled) {

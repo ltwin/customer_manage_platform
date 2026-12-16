@@ -28,7 +28,7 @@ type candidateTile struct {
 	size         int
 }
 
-func (r *candidateReader) tile(ctx context.Context, id string, box Bounds) (candidateTile, error) {
+func (r *candidateReader) tile(ctx context.Context, id string, box Bounds, format string) (candidateTile, error) {
 	var tile candidateTile
 	err := r.scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
 		if err := tx.RequireCreativeRead(ctx); err != nil {
@@ -38,7 +38,7 @@ func (r *candidateReader) tile(ctx context.Context, id string, box Bounds) (cand
 		if err := tx.QueryRow(ctx, "creative_image_tiles", "tile_hash,pixel_format,width,height,blob_id", "id=$2 AND "+liveTile, id).Scan(&tile.Hash, &tile.Format, &tile.Width, &tile.Height, &blob); err != nil {
 			return err
 		}
-		if tile.Format != r.format || tile.Width != box.Width || tile.Height != box.Height {
+		if tile.Format != format || tile.Width != box.Width || tile.Height != box.Height {
 			return ErrResolutionStale
 		}
 		storage := r.service.Media.TileStorage()
@@ -51,11 +51,15 @@ func (r *candidateReader) tile(ctx context.Context, id string, box Bounds) (cand
 }
 
 func (r *candidateReader) read(ctx context.Context, id string, box Bounds, dst []byte) (int, error) {
+	return r.readFormat(ctx, id, box, dst, r.format)
+}
+
+func (r *candidateReader) readFormat(ctx context.Context, id string, box Bounds, dst []byte, format string) (int, error) {
 	if r.reads >= 8*maxManifestSlots {
 		return 0, creativedocument.ErrSizeLimit
 	}
 	r.reads++
-	tile, err := r.tile(ctx, id, box)
+	tile, err := r.tile(ctx, id, box, format)
 	if err != nil {
 		return 0, err
 	}
@@ -86,6 +90,13 @@ var candidateSlot = make(chan struct{}, 1)
 // Missing candidate slots must equal the exact default at every byte.
 // The final manifest check covers even untouched slots and edge bounds.
 func (s TileUploads) VerifyPixelCandidate(ctx context.Context, scope store.AccountScope, m PixelMerge, candidate string, protect func(context.Context, Bounds, []byte) error) error {
+	return s.VerifyReviewedPixels(ctx, scope, m, candidate, "", protect)
+}
+
+// VerifyReviewedPixels requires a trusted, frozen region root to resolve
+// contested pixels. The caller binds that root to the authorized canvas,
+// face and decision. An absent region cannot resolve any conflict.
+func (s TileUploads) VerifyReviewedPixels(ctx context.Context, scope store.AccountScope, m PixelMerge, candidate, region string, protect func(context.Context, Bounds, []byte) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -102,6 +113,15 @@ func (s TileUploads) VerifyPixelCandidate(ctx context.Context, scope store.Accou
 	if err != nil {
 		return err
 	}
+	if region != "" {
+		selection := PixelAccess{Manifest: reader.manifest, ReadTile: func(ctx context.Context, id string, box Bounds, dst []byte) (int, error) {
+			return reader.readFormat(ctx, id, box, dst, "r8")
+		}}
+		access.review, err = selection.reviewRegion(ctx, region, m.OffsetX, m.OffsetY)
+		if err != nil {
+			return err
+		}
+	}
 	access.Compare = func(ctx context.Context, box Bounds, raw, conflicts []byte) (string, error) {
 		if slices.Contains(conflicts, 255) {
 			return "", ErrResolutionStale
@@ -117,7 +137,7 @@ func (s TileUploads) VerifyPixelCandidate(ctx context.Context, scope store.Accou
 		if id == "" {
 			return "", nil
 		}
-		tile, err := reader.tile(ctx, id, box)
+		tile, err := reader.tile(ctx, id, box, m.Format)
 		if err != nil {
 			return "", err
 		}

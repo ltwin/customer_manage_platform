@@ -301,7 +301,8 @@ export class TileWorkerPool {
         protectedMask: input.protectedMask && copy(input.protectedMask) }
       const id = this.nextID
       const request: WorkerRequestBody = 'proposal' in input
-        ? { op: 'resolvePixels', input: { ...source, proposal: copy(input.proposal), head: copy(input.head) } }
+        ? { op: 'resolvePixels', input: { ...source, proposal: copy(input.proposal), head: copy(input.head),
+          region: input.region && copy(input.region) } }
         : { op: 'accumulateChanges', input: { ...source, intermediate: copy(input.intermediate) } }
       const result = this.enqueue<Extract<TileWorkerResponse, { op: 'resolvePixels' | 'accumulateChanges' }>>(
         request, { priority: 1, transfer },

@@ -1,0 +1,15 @@
+.cc-pixel-review { position: absolute; inset: 0; overflow: hidden; }
+.cc-pixel-review canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.cc-pixel-review canvas[data-ready=true] { cursor: crosshair; }
+.cc-pixel-ring {
+  position: absolute; display: none; pointer-events: none; transform: translate(-50%, -50%); border-radius: 50%;
+  border: 1px solid var(--fg); box-shadow: 0 0 0 1px var(--s1);
+}
+.cc-pixel-controls {
+  position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: grid; gap: 6px;
+  width: max-content; max-width: calc(100% - 12px); font-size: 12px; color: var(--fg);
+  background: var(--s1); border: 1px solid var(--line); border-radius: var(--img-r-sm); padding: 6px;
+}
+.cc-pixel-controls > div { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: center; }
+.cc-pixel-controls > span { text-align: center; }
+.cc-pixel-controls button[aria-pressed=true] { color: var(--s1); background: var(--fg); }

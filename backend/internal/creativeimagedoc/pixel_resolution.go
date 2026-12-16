@@ -18,6 +18,7 @@ type PixelMerge struct {
 	HistoryComplete      bool
 	Format               string
 	Default              byte
+	OffsetX, OffsetY     int // face-to-document translation for the reviewed region
 }
 
 // PixelAccess is scoped to frozen, authorized inputs. Bounds are layer-local.
@@ -31,6 +32,7 @@ type PixelAccess struct {
 	ReadTile func(ctx context.Context, tileID string, box Bounds, dst []byte) (int, error)
 	Protect  func(ctx context.Context, box Bounds, dst []byte) error
 	Compare  func(ctx context.Context, box Bounds, merged, conflicts []byte) (string, error)
+	review   func(ctx context.Context, box Bounds, coverage []byte) error
 }
 
 type pixelSlots map[Coordinate]string
@@ -280,23 +282,20 @@ func (c pixelChange) resolve(ctx context.Context, io PixelAccess, box Bounds, sc
 	} else if err := io.load(ctx, c.head, box, head, fill); err != nil {
 		return "", 0, err
 	}
-	for id := range c.history {
-		if err := ctx.Err(); err != nil {
-			return "", 0, err
-		}
-		if id == c.proposed {
-			copy(temp, proposed)
-		} else if err := io.load(ctx, id, box, temp, fill); err != nil {
-			return "", 0, err
-		}
-		for i := range mask {
-			j := i * channels
-			if !bytes.Equal(base[j:j+channels], temp[j:j+channels]) {
-				mask[i] = 255
-			}
-		}
+	if err := c.markHistory(ctx, io, box, base, proposed, temp, mask, channels, fill); err != nil {
+		return "", 0, err
 	}
 	n := mergePixels(base, proposed, head, mask, channels)
+	if n > 0 && io.review != nil {
+		// Intermediate scratch is free now. Reuse it for one R8 coverage plane.
+		coverage := temp[:len(mask)]
+		if err := io.review(ctx, box, coverage); err != nil {
+			return "", 0, err
+		}
+		applyReview(head, proposed, mask, coverage, channels)
+		clear(mask)
+		n = 0
+	}
 	if err := ctx.Err(); err != nil {
 		return "", 0, err
 	}
@@ -311,6 +310,26 @@ func (c pixelChange) resolve(ctx context.Context, io PixelAccess, box Bounds, sc
 		return "", 0, ErrResolutionStale
 	}
 	return id, n, nil
+}
+
+func (c pixelChange) markHistory(ctx context.Context, io PixelAccess, box Bounds, base, proposed, temp, mask []byte, channels int, fill byte) error {
+	for id := range c.history {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if id == c.proposed {
+			copy(temp, proposed)
+		} else if err := io.load(ctx, id, box, temp, fill); err != nil {
+			return err
+		}
+		for i := range mask {
+			j := i * channels
+			if !bytes.Equal(base[j:j+channels], temp[j:j+channels]) {
+				mask[i] = 255
+			}
+		}
+	}
+	return nil
 }
 
 // Never merge individual colour channels. The head and mask buffers become

@@ -196,7 +196,9 @@ import { RunDrawer } from './ui/RunDrawer.tsx'
 import { comparisonImage, useImageRun } from './ui/useImageRun.ts'
 import { RunComparison } from './ui/RunComparison.tsx'
 import { runSummary } from './state/runChanges.ts'
-import type { ImageRunPage } from './api.ts'
+import { ConflictReview } from './ui/ConflictReview.tsx'
+import type { HistoryBlock } from './state/undo.ts'
+import type { ImageRunPage, ImageResolutionStart } from './api.ts'
 import type { ImageRunNotice } from '../creative-canvas/editor/AgentImage.tsx'
 import './image.css'
 
@@ -842,6 +844,7 @@ export default function ImageEditor({
 
   const [viewRun, setViewRun] = useState<string | null>(null)
   const [tracking, setTracking] = useState<string | null>(null)
+  const [review, setReview] = useState<{ start: ImageResolutionStart; blocked?: HistoryBlock }>()
   const [comparison, setComparison] = useState<{
     scene: CompositorScene; label: string; original: ViewportCamera; plan: string
   } | null>(null)
@@ -1114,6 +1117,7 @@ export default function ImageEditor({
     const flush = () => session.flushPending()
     window.addEventListener('pagehide', flush)
     setUnsavedAdjustment(null)
+    setReview(undefined)
     setSessionSnap(session.snapshot())
     const bookmarks = new LayerFocusHistory(UNDO_DEPTH)
     const unsubSession = session.subscribe((next, change) => {
@@ -3150,7 +3154,7 @@ export default function ImageEditor({
 
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
   const dispatchShortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (comparison) return
+    if (comparison || review) return
     // Sliders keep focus after pointer-up. Route only history commands
     // back to the document, preserving native keys in an active text edit.
     const adjustmentHistory = e.target instanceof HTMLInputElement &&
@@ -5443,10 +5447,10 @@ export default function ImageEditor({
     Boolean(deviceLostInfo) ||
     previewRevision !== null
 
-  const runReady = !interactionLocked && !editing && !pendingSave && !localSave && !previewRevision &&
+  const reviewReady = !isReadOnly && !interactionLocked && !editing && !pendingSave && !localSave && !previewRevision &&
     !loadingRevision && !unsavedAdjustment && !movePreview && !layerPreview && !maskPreview &&
-    !gesture && !sel.pending && saveStatus.kind === 'idle' && gpuMode === 'webgpu' &&
-    !!run.plan && run.plan.current_revision === sessionSnap?.base?.revision
+    !gesture && !sel.pending && saveStatus.kind === 'idle' && gpuMode === 'webgpu'
+  const runReady = reviewReady && !!run.plan && run.plan.current_revision === sessionSnap?.base?.revision
   useEffect(() => {
     if (comparison && (!runReady || comparison.plan !== run.plan?.plan_id || run.error)) {
       setComparison(null)
@@ -6077,6 +6081,14 @@ export default function ImageEditor({
           {!unsavedAdjustment && !placement?.first && (actionError || sessionSnap?.notice) && (
             <div className="cc-image-banner" role="status">
               <span className="cc-image-banner-text">{actionError ?? sessionSnap?.notice}</span>
+              {!actionError && sessionSnap?.blockedHistory?.sourceRevision && sessionSnap.base && (
+                <button type="button" className="btn is-compact" disabled={!reviewReady}
+                  onClick={() => {
+                    const blocked = sessionSnap.blockedHistory!
+                    setReview({ blocked, start: { direction: blocked.direction, source_revision: blocked.sourceRevision,
+                      at_revision: sessionSnap.base!.revision } })
+                  }}>处理冲突</button>
+              )}
               {!actionError && sessionSnap?.blockedHistory && (
                 <button type="button" className="btn is-compact"
                   disabled={!!sessionSnap.pendingStrokes || isReadOnly}
@@ -6270,6 +6282,18 @@ export default function ImageEditor({
             )}
           </div>
 
+          {review && sessionSnap && sessionRef.current && gpuRef.current && poolRef.current && (
+            <ConflictReview {...review} account={account} doc={documentID} canvasID={canvasID} nodeID={nodeID}
+              pool={poolRef.current} gpu={gpuRef.current} session={sessionRef.current}
+              build={toCompositorScene} original={cameraRef.current} epoch={sessionSnap.revisionEpoch}
+              ready={reviewReady && sessionSnap.base?.revision === review.start.at_revision}
+              onClose={() => {
+                setReview(undefined)
+                run.refresh()
+                sessionRef.current?.invalidate()
+                requestAnimationFrame(() => viewportRef.current?.focus({ preventScroll: true }))
+              }} />
+          )}
           {comparison && runReady && comparison.plan === run.plan?.plan_id && viewportRef.current &&
             compositorRef.current && poolRef.current && gpuRef.current && (
               <RunComparison {...comparison} account={account} viewport={viewportRef.current}
@@ -6365,6 +6389,10 @@ export default function ImageEditor({
               setDockWant(true)
               setPanelOrder(order => promoteImagePanel(order, 'dock'))
             }}
+            onReview={(plan, entry) => setReview({ start: {
+              direction: entry.status === 'reverted' ? 'redo' : 'undo', run_id: plan.run_id,
+              plan_id: plan.plan_id, at_revision: plan.current_revision, key: entry.key,
+            } })}
             onCompare={(plan, key, label) => void startComparison(plan, key, label)}
             onSync={() => sessionRef.current?.invalidate()}
             onClose={() => setDrawerKind(null)} />

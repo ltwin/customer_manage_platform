@@ -180,7 +180,7 @@ func selectionPosterKey(t *testing.T, router http.Handler, token, fixed string) 
 			return reply
 		}
 		reply := request()
-		if command && (strings.Contains(path, "/image-inputs") || strings.Contains(path, "/image-protections") || strings.Contains(path, "/image-run-decisions")) && status == 200 && !reflect.DeepEqual(reply, request()) {
+		if command && (strings.Contains(path, "/image-inputs") || strings.Contains(path, "/image-protections") || strings.Contains(path, "/image-run-decisions") || strings.Contains(path, "/image-resolutions")) && status == 200 && !reflect.DeepEqual(reply, request()) {
 			t.Fatal("replay mismatch", path)
 		}
 		return reply

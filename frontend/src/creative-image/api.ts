@@ -298,8 +298,10 @@ export async function batchGetImageManifests(
 }
 
 async function imageDecision<T>(
-  account: string, documentID: string, route: 'image-inputs' | 'image-protections' | 'image-run-decisions',
-  body: components['schemas']['CreativeImageRunDecisionRequest'] | components['schemas']['CreativeImageInputRequest'] | components['schemas']['CreativeImageProtectionRequest'],
+  account: string, documentID: string,
+  route: 'image-resolutions' | `image-resolutions/${string}/decisions` | 'image-inputs' | 'image-protections' | 'image-run-decisions',
+  body: ImageResolutionRequest | ImageResolutionStartRequest | components['schemas']['CreativeImageRunDecisionRequest'] |
+    components['schemas']['CreativeImageInputRequest'] | components['schemas']['CreativeImageProtectionRequest'],
   signal?: AbortSignal,
 ): Promise<T> {
   if (currentAccount() !== account) throw new Error('账号已变化，请重新登录原账号')
@@ -600,5 +602,29 @@ export async function decideImageRun(account: string, id: string, payload: Image
   const result = await imageDecision<components['schemas']['CreativeImageRunDecisionResult']>(
     account, id, 'image-run-decisions', { payload, operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString() })
   invalidateReads()
+  return result
+}
+
+export type ImageResolutionStartRequest = components['schemas']['CreativeImageResolutionStartRequest']
+export type ImageResolutionStart = components['schemas']['CreativeImageResolutionStartPayload']
+export type ImageResolutionResult = components['schemas']['CreativeImageResolutionResult']
+export type ImageResolution = components['schemas']['CreativeImageResolution']
+export type ImageResolutionRequest = components['schemas']['CreativeImageResolutionDecisionRequest']
+
+export async function startResolution(account: string, doc: string, body: ImageResolutionStartRequest, signal: AbortSignal) {
+  const receipt = await imageDecision<ImageResolutionResult>(account, doc, 'image-resolutions', body, signal)
+  const path = documentPath(doc) + '/image-resolutions/' + encodeURIComponent(receipt.resolution_id)
+  const review = await read<ImageResolution>(imageRenderPath(path), signal)
+  if (review.resolution_id !== receipt.resolution_id || review.at_revision !== body.payload.at_revision ||
+      currentAccount() !== account) throw new Error('对比版本已变化，请重新查看')
+  return review
+}
+
+export async function decideResolution(account: string, doc: string, id: string, body: ImageResolutionRequest) {
+  const result = await imageDecision<ImageResolutionResult>(account, doc,
+    `image-resolutions/${encodeURIComponent(id)}/decisions`, body)
+  invalidateReads()
+  if (result.resolution_id !== id || result.at_revision !== body.payload.at_revision)
+    throw new Error('回执不匹配，请刷新核对')
   return result
 }

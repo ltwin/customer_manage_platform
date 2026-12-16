@@ -14,6 +14,7 @@ import (
 // Walk the full intervening timeline. Restores, unknown writes, reads
 // and same-value strokes matter even if the final bytes equal the baseline.
 func (p *runPlan) checkDependencies(head DocumentState) {
+	var paint *RunBlock
 	foreign, later := newDependencyIndex(), newDependencyIndex()
 	reads := map[string]*RunBlock{}
 	entries := map[string]*RunEntry{}
@@ -36,8 +37,14 @@ func (p *runPlan) checkDependencies(head DocumentState) {
 		if ev.Run == p.RunID && ev.Actor == "agent" {
 			if e := entries[ev.ID]; e != nil {
 				e.checkDependencies(head, foreign, later, reads)
+				if e.Blocked == nil && paint != nil && len(e.Units) == 1 && len(e.event.FieldWrites) == 0 && slices.Contains(e.event.Operations, "update_layers") {
+					e.Blocked = paint
+				}
 			}
 			continue
+		}
+		if paints(ev.Changed) || ev.Layer != "" {
+			paint = b
 		}
 		foreign.includeEvent(ev, reads, b)
 	}

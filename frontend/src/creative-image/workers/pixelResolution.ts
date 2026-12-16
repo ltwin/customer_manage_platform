@@ -5,7 +5,7 @@ type Manifest = components['schemas']['CreativeImageManifest']
 type Shape = { width: number; height: number; format: PixelFormat }
 type Baseline = Shape & { base: Uint8Array; protectedMask?: Uint8Array }
 export type PixelDifference = Baseline & { intermediate: Uint8Array }
-export type PixelMerge = Baseline & { proposal: Uint8Array; head: Uint8Array }
+export type PixelMerge = Baseline & { proposal: Uint8Array; head: Uint8Array; region?: Uint8Array }
 export type PixelMergeResult = { pixels: Uint8Array; conflicts: Uint8Array; conflictPixels: number }
 export const comparisonBudget = 8 * 1024 * 1024
 const maxSlots = 4096
@@ -26,7 +26,11 @@ export function comparisonBytes(input: PixelDifference | PixelMerge) {
   const count = width * height
   const size = count * channels(format)
   const merging = 'proposal' in input
-  const total = 2 * ((merging ? 3 : 2) * size + (protectedMask ? count : 0)) + (merging ? size : 0) + count
+  // The worker consumes the transferred review plane as its conflict output.
+  const region = merging ? input.region : undefined
+  if (region !== undefined && (!(region instanceof Uint8Array) || region.byteLength !== count))
+    throw new Error('局部范围尺寸不匹配')
+  const total = 2 * ((merging ? 3 : 2) * size + (protectedMask ? count : 0)) + (merging ? size : 0) + (region ? 2 : 1) * count
   if (total > comparisonBudget || width > 512 || height > 512) throw new Error('超出分块比较预算')
   const inputs = merging ? [base, input.proposal, input.head] : [base, input.intermediate]
   if (inputs.some(buf => !(buf instanceof Uint8Array) || buf.byteLength !== size))
@@ -54,18 +58,38 @@ export function accumulateChanges(input: PixelDifference) {
 }
 
 // For a reversal B is the recorded after-image and P is the before-image.
-// Conflicts retain H until a separate decision; never merge channels or blend.
-export function resolvePixels(input: PixelMerge): PixelMergeResult {
+// Apply the reviewed coverage exactly once. The endpoints, including the RGB
+// of transparent pixels, must be byte-identical to the corresponding face.
+function mix(output: Uint8Array, proposal: Uint8Array, i: number, stride: number, r: number) {
+  if (!r) return
+  if (r === 255) {
+    for (let c = 0; c < stride; c++) output[i + c] = proposal[i + c]!
+  } else if (stride === 1) {
+    output[i] = Math.round((output[i]! * (255 - r) + proposal[i]! * r) / 255)
+  } else {
+    const h = output[i + 3]! * (255 - r), p = proposal[i + 3]! * r
+    if (h + p === 0) return
+    for (let c = 0; c < 3; c++)
+      output[i + c] = Math.round((output[i + c]! * h + proposal[i + c]! * p) / (h + p))
+    output[i + 3] = Math.round((h + p) / 255)
+  }
+}
+
+// Conflicts retain H unless an explicit, separately authorized region is supplied.
+export function resolvePixels(input: PixelMerge, consumeRegion = false): PixelMergeResult {
   comparisonBytes(input)
   const { base, proposal, head, protectedMask } = input
   const stride = channels(input.format)
   const pixels = new Uint8Array(head)
-  const conflicts = new Uint8Array(input.width * input.height)
+  const conflicts = consumeRegion && input.region ? input.region : new Uint8Array(input.width * input.height)
   let conflictPixels = 0
   for (let pixel = 0; pixel < conflicts.length; pixel++) {
     const i = pixel * stride
+    const r = input.region?.[pixel] ?? 0
+    conflicts[pixel] = 0
     if (equal(base, proposal, i, stride) || equal(head, proposal, i, stride)) continue
     if (protectedMask?.[pixel] || !equal(head, base, i, stride)) {
+      mix(pixels, proposal, i, stride, r)
       conflicts[pixel] = 255
       conflictPixels++
       continue
@@ -96,6 +120,10 @@ export type PixelFaceIO = {
     accumulateChanges(input: PixelDifference, signal?: AbortSignal): Promise<Uint8Array>
   }
   signal?: AbortSignal
+  // Derive these planes one slot at a time. They have different semantics:
+  // protection contributes to conflict detection, region only to its resolution.
+  protection?(cell: ResolutionCell): Uint8Array | 'all' | undefined
+  region?(cell: ResolutionCell): Uint8Array | undefined
   load(id: string, cell: ResolutionCell, signal?: AbortSignal): Promise<Uint8Array>
   // Staging owns conflict storage. It must not publish anything until the
   // entire face and its server-side checks have succeeded.
@@ -153,7 +181,7 @@ async function compareTile(change: Difference, protection: Uint8Array | 'all' | 
     }
   }
   const head = change.head === change.base ? base : await load(change.head)
-  const merged = await pool.resolvePixels({ width, height, format, base, proposal, head, protectedMask: mask }, signal)
+  const merged = await pool.resolvePixels({ width, height, format, base, proposal, head, protectedMask: mask, region: io.region?.(cell) }, signal)
   signal?.throwIfAborted()
   const tileID = await io.stage(cell, merged, signal)
   signal?.throwIfAborted()
@@ -193,6 +221,7 @@ export async function resolvePixelFace(plan: PixelFacePlan, io: PixelFaceIO) {
   const base = old === current ? head : indexTiles(grid, old), proposal = indexTiles(grid, next)
   // Reject a malformed protection key before the first staged tile. Silently
   // ignoring it could turn a conflicting pixel into an automatic overwrite.
+  if (protectedTiles && io.protection) throw new Error('保护范围来源重复')
   if (protectedTiles) for (const [key, mask] of protectedTiles) {
     if (!/^(0|[1-9]\d*),(0|[1-9]\d*)$/.test(key)) throw new Error('保护范围坐标无效')
     const [tx, ty] = key.split(',').map(Number)
@@ -227,7 +256,7 @@ export async function resolvePixelFace(plan: PixelFacePlan, io: PixelFaceIO) {
   const ordered = [...changes].sort(([, a], [, b]) => a.cell.ty - b.cell.ty || a.cell.tx - b.cell.tx)
   for (const [key, change] of ordered) {
     io.signal?.throwIfAborted()
-    const protection = protectedTiles?.get(key)
+    const protection = protectedTiles?.get(key) ?? io.protection?.(change.cell)
     let id = change.proposal
     if (change.head !== change.base || change.sources.size || protection === 'all' || protection?.some(Boolean)) {
       const result = await compareTile(change, protection, defaultFill, io)
@@ -241,7 +270,7 @@ export async function resolvePixelFace(plan: PixelFacePlan, io: PixelFaceIO) {
   if (head.size > maxSlots) throw new Error('合并清单超出预算')
   // An explicit empty manifest carries bounds. Only drop it when the side
   // whose default pixels won really used an implicit, unbounded empty face.
-  if (!head.size && (plan.proposal === null && !conflictPixels || plan.head === null))
+  if (!head.size && (plan.proposal === null && (!conflictPixels || io.region) || plan.head === null))
     return { manifest: null, conflictPixels, comparedTiles }
   const tiles = Array.from(head, ([key, tile_id]) => {
     const [tx, ty] = key.split(',').map(Number)

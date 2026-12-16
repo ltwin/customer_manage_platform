@@ -106,6 +106,11 @@ func mergeAttributes(base, proposal, head Layer, recorded []string) (Layer, erro
 	if err != nil {
 		return Layer{}, err
 	}
+	return materializeAttributes(head, merged)
+}
+
+func materializeAttributes(head Layer, merged fieldSet) (Layer, error) {
+	var err error
 	out := head
 	out.Name, out.Color, out.Blend = merged["name"], merged["tag"], merged["blend"]
 	for name, dst := range map[string]any{"visible": &out.Visible, "opacity": &out.Opacity, "fill": &out.Fill} {
@@ -406,7 +411,7 @@ func (d strokeDependencies) intersects(e store.ImageEventRow) bool {
 			face = "mask"
 		}
 		return d.units["layer:"+e.Layer+":"+face]
-	case "keep", "seal":
+	case "keep", "seal", "conflict", "delegate", "revoke", "propose", "keep_current", "manual", "apply_proposal":
 		return false
 	case "edit", "rename", "restore_units", "revert", "reapply":
 	default:

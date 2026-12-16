@@ -14,13 +14,16 @@ import type {
   ImageDocument,
   ImageLayer,
   ImageManifest,
+  ImageResolution,
+  ImageResolutionResult,
   ImagePreviewResult,
   ImageState,
   RevisionItem,
   RevisionPage,
   RevisionView,
 } from '../api.ts'
-import { generateLayerID, imageCommandReader, isTransientImageError, type ImageReader } from '../api.ts'
+import { reviewHistoryEntry } from './reviewHistory.ts'
+import { decodeRunImage, generateLayerID, imageCommandReader, isTransientImageError, type ImageReader } from '../api.ts'
 import {
   MAX_IMAGE_LAYERS,
   adjustmentReads,
@@ -2683,6 +2686,7 @@ export class ImageSession {
       })
     }
     for (const root of localRoots(cmd.ops)) this.intermediateRoots.add(root)
+    if (merge) this.undoStack.markSharedBatch(batch.marker)
     if (patch) batch.fields.set(patch.id, { ...batch.fields.get(patch.id), ...patch })
     let insertAt = this.queue.length
     if (tail && (merge || cancel)) {
@@ -3364,6 +3368,36 @@ export class ImageSession {
     this.trimPixels()
     this.setNotice('已保留当前结果。可在历史版本中查看本次选择。')
     return true
+  }
+
+  private async resolutionVersion(revision: string) {
+    if (this.base?.revision === revision) return this.base
+    const v = await this.transport.readRevision(this.documentID, revision)
+    const image = (v.view as { image?: ImageResolution['current'] }).image
+    if (v.revision !== revision || !image) throw new Error('未能读取合并的图像版本')
+    return { revision, unit_revs: v.unit_revs, image: decodeRunImage(image) }
+  }
+
+  // Only photographer decisions create an undo step here. Receipt retries
+  // must never pop the next older gesture or append the same merge twice.
+  async finishResolution(result: ImageResolutionResult, blocked?: HistoryBlock): Promise<void> {
+    if (this.disposed || !this.base) return
+    const revision = result.written_revision
+    if (!revision) {
+      if (blocked) this.keepHistoryStep(blocked.direction, blocked.id)
+      return
+    }
+    if (this.ownRevisions.has(Number(revision))) return
+    if (!result.previous_revision) throw new Error('回执缺少合并前版本')
+    const before = await this.resolutionVersion(result.previous_revision)
+    await this.convergeAuthoritative(Number(revision), true)
+    const after = await this.resolutionVersion(revision)
+    if (this.disposed || this.ownRevisions.has(Number(revision))) return
+    if (Number(this.base.revision) < Number(revision)) throw new Error('正在等候合并版本同步')
+    const entry = reviewHistoryEntry(result, before, after)
+    if (blocked) this.undoStack.keep(blocked.direction, blocked.id)
+    this.undoStack.push(entry)
+    this.setNotice(result.state === 'copied' ? '已另存为隐藏图层，可在图层面板中显示' : '已合并，可单独撤销本次修改')
   }
 
   private async applyHistory(direction: 'undo' | 'redo'): Promise<{

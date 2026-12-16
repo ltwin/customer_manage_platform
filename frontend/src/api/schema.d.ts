@@ -335,6 +335,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/documents/{id}/image-resolutions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 为已记录动作生成冲突对比方案 */
+        post: operations["createCreativeImageResolutionStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-resolutions/{resolution_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取三方对比和允许的操作 */
+        get: operations["getCreativeImageResolution"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-resolutions/{resolution_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认、授权或撤销冲突处理 */
+        post: operations["createCreativeImageResolutionDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/documents/{id}/image-run-decisions": {
         parameters: {
             query?: never;
@@ -8582,6 +8633,78 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
         };
+        CreativeImageResolutionStartRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageResolutionStartPayload"];
+        };
+        CreativeImageResolutionDecisionRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageResolutionDecisionPayload"];
+        };
+        CreativeImageResolutionStartPayload: {
+            at_revision: components["schemas"]["CreativeRevision"];
+            /** @enum {string} */
+            direction: "undo" | "redo";
+            run_id?: string;
+            key?: string;
+            plan_id?: string;
+            source_revision?: components["schemas"]["CreativeRevision"];
+        };
+        CreativeImageResolutionDecisionPayload: {
+            at_revision: components["schemas"]["CreativeRevision"];
+            /** @enum {string} */
+            action: "propose" | "delegate" | "revoke" | "keep_current" | "apply_proposal" | "manual" | "save_copy";
+            run_id?: string;
+            region_input_id?: string;
+            /** @enum {string} */
+            strategy?: "apply_proposal" | "keep_current";
+            candidate_root_id?: string | null;
+        };
+        CreativeImageResolutionResult: {
+            resolution_id: string;
+            state: string;
+            at_revision: components["schemas"]["CreativeRevision"];
+            written_revision?: components["schemas"]["CreativeRevision"];
+            previous_revision?: components["schemas"]["CreativeRevision"];
+            action_ids?: string[];
+            layer_id?: string;
+        };
+        CreativeImageResolution: {
+            resolution_id: string;
+            state: string;
+            at_revision: components["schemas"]["CreativeRevision"];
+            event_seq: string;
+            layer_id: string;
+            /** @enum {string} */
+            face: "attributes" | "image" | "mask";
+            reason: string;
+            alignment_risk: boolean;
+            strategies: string[];
+            dependencies: string[];
+            base: components["schemas"]["CreativeImageState"];
+            current: components["schemas"]["CreativeImageState"];
+            proposal: components["schemas"]["CreativeImageState"];
+            pixel?: {
+                base: string | null;
+                proposal: string | null;
+                head: string | null;
+                intermediate: (string | null)[];
+                historyComplete: boolean;
+                /** @enum {string} */
+                format: "rgba8" | "r8";
+                /** @enum {integer} */
+                default: 0 | 255;
+                offset_x: number;
+                offset_y: number;
+                protections: string[];
+            };
+        };
         CreativeImageRunDecisionRequest: {
             /** Format: uuid */
             operation_id: string;
@@ -11036,6 +11159,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreativeImageInputResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageResolutionStart: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageResolutionStartRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageResolutionResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeImageResolution: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header?: never;
+            path: {
+                id: string;
+                resolution_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageResolution"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageResolutionDecision: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                resolution_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageResolutionDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageResolutionResult"];
                 };
             };
             /** @description 请求失败 */

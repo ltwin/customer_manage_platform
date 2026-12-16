@@ -20,7 +20,7 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
   try {
     switch (req.op) {
       case 'resolvePixels': {
-        const result = resolvePixels(req.input)
+        const result = resolvePixels(req.input, true)
         respond({ id: req.id, ok: true, op: req.op, result }, [result.pixels.buffer, result.conflicts.buffer])
         return
       }
