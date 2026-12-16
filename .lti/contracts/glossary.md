@@ -100,3 +100,12 @@
 - 定义：3D 场景采用单一无环变换树（Maya / C4D 单树风格）。**父子关联**指任意场景物件（基础体、模型实例、灯光、摄像机、体积、编组）通过 `parent_id` 建立的空间从属关系，父级变换与隐藏状态级联作用于整棵子树；**编组（`group`）**是带统一变换枢轴的轻量容器物件（无子物件时呈现为空物体十字标记），通过 `Ctrl+G` 快捷创建以包裹一组分散零件。
 - 不是：不是 Blender 式无 3D 变换的纯逻辑文件夹（Collection）；不是独立于变换树的显示层（Display Layer）；不是只有 `group` 才能作为父节点的受限树。
 - 拼写：编组类型 `group`（界面「编组」/无子项时「空物体」）；父级引用 `parent_id`；操作「编组（`Ctrl+G`）」「取消编组（`Ctrl+Alt+G`）」「设置父级（`Ctrl+P`）」「清除父级（`Alt+P`）」。
+
+## HDRI 环境贴图
+
+- **定义**：用于 3D 场景全景照明与镜面反射的高动态范围等距圆柱环境图（Equirectangular `.hdr` 或 `.exr`），支持平台内置 CC0 精选目录（`hdris.json`）与账号上传归档的不可变内容修订（`creative_contents.kind = 'hdri'`，同时可作为 `creative_assets.kind = 'hdri'` 在个人资产库复用），驱动 `scene.environment.sky.kind = "hdri"`。
+- **不是**：不是普通 8-bit SDR 图片（`image`）；不自动生成平行太阳光；不启用物理天空（`physical`）的 EV100 相机测光体系。
+- **边界场景**：
+  - 像素亮度在卷积 PMREM 与渲染采样前钳制到 `[0, 60000]` 线性安全范围，防止高动态太阳像素导致 FP16 溢出或 NaN；
+  - 开启 `transparent_background = true` 时，空天空背景输出精确 `alpha = 0`，但物体仍完整保留来自该 HDRI 的环境光照与镜面反射。
+- **拼写**：天空模式 `"hdri"`，内置清单 ID `^[a-z0-9_]+@[1-9][0-9]*$`（如 `studio_softbox@1`），内容/资产种类 `'hdri'`。
