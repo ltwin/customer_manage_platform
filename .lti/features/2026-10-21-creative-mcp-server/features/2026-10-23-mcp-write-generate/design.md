@@ -2,368 +2,361 @@
 
 ## 继承的设计
 
-- **Epic 批准基线**：`creative-mcp-server` v2。本次引用以下条目：
-  - design：「助手主体」「工具集与异步句柄」「生成预检」「画布交接链接」「工具结果的文字」「限流」「错误映射」「账号隔离与安全」「数据与存储设计」；
-  - 不变量 X-I1 到 X-I4。
-- **交付契约**：`api: MCP 写入与生成工具`。
-  - roadmap 原本还让 C2 交付 `data: 通用文档`（MODIFY）。proposal「Risk Notes」建议把它挪到 C3，需要 Epic 修订 v3。本设计按修订后的范围写；owner 不同意时，回到 proposal 列的另一种做法。
-- **C1 已交付的基础**：`docs/dev/creative-mcp.md`，以及 C1 design 的「外部连接主体」「读路径的三项职责」「工具结果」。
-  - 外部门面在 `backend/internal/creativeagent/external.go`；
-  - 读路径的调用方接口是 `read_access.go:readAccess`；
-  - MCP 适配在 `backend/internal/creativemcp/handler.go`。
-- **原型**：
-  - 各工具的摘要以 `docs/prototypes/creative-mcp/shared/results.mjs` 为起点；
-  - `instructions` 以 `docs/prototypes/creative-mcp/instructions.md` 为起点。
+**2026-12-16 · 已批准**　本项继承 [creative-mcp-server v3](../../design.md) 的 X-I1 至 X-I6、[8 项交付映射](../../roadmap.md) 和 [目标契约](../../contracts.md)。C1 已归档，未重开。C2b 的卡片和 C3 的作品评估独立交付。
 
-本次承担的用例：外部助手改画布、写提示词、预检、生成、等待、压缩图片、整理资产库。卡片（C2b）与场景、Skill（C3）不在本次。
+基准为 `develop` 的 `62158a4b`。见 [逐项清单与验收](proposal.md)、`docs/dev/creative-mcp.md`、Epic 的 `discovery/research/live-prototype.md` 和 C1 的 `discovery/research/host-runs.md`。以真实服务的六个只读工具为起点，原型只用于核对交互，四宿主实测分别记录。
+
+现有调用链有两条。内置由 `agentToolDefinitions → runtimeHandler.configureTools → allowed → bind` 注册，外部由 `registerMCP → creativemcp.New → ExternalTools.List → externalCatalog` 注册，调用也经 `ExternalTools.call` 选工具。将运行依赖从各自工具中分离，保留共同校验、受理和结果投影。
 
 ## 领域模型与业务规则
 
-### 写路径的调用方
+### 写路径的调用方（`writeAccess`）
 
-C1 把读路径的三项职责抽成了 `readAccess`。写路径还剩 Epic「助手主体」表里的六项。本次照同样的办法，抽成一个调用方接口 `writeAccess`，运行和外部连接各实现一份。工具实现只依赖这个接口。
+沿用 C1 的 `readAccess`。写入口共享最小主体与事务准入，按需传目标画布、操作种子和领域写入者。Skill 只依赖可读范围和目录。工具不接收宿主自报的账号、连接、归属或账单身份。
 
-| 职责 | 运行（现状，行为不变） | 外部连接 |
+| 职责 | 运行（`runWriteAccess`，行为保持兼容） | 外部连接（`externalWriteAccess`） |
 |---|---|---|
-| 画布 | 由对话查出（`creative_agent_conversations.canvas_id`） | 参数 `canvas_id`，读画布时按账号范围校验，别的账号的画布是 `not_found` |
-| 幂等种子 | `run_id + "/" + step` | `"external/" + connection_id + "/" + call_id`；`call_id` 由 `creativemcp` 为每次 `tools/call` 生成（UUID） |
-| 新建文档的写入者 | `Actor{agent, run_id}` | C2 不新建文档：`edit_canvas` 遇到 `add_node` + `scene` 时整批拒绝（见「局部设计与偏差」1） |
-| 写事务里的发起方复核 | `admitRunInTx`：`agent_start`，加运行的 claim、epoch、lease | `agent_start`，加连接仍有效（由 `platform/oauth` 在同一事务里检查，经 `ExternalConfig` 注入） |
-| 生成调用方 | 不变：插入执行时仍写 `photographer`（现状，见「局部设计与偏差」3） | `caller_kind = external_agent`，`caller_external_connection_id = 连接 ID` |
-| 等待上限 | 生成 `min(150 s, 运行期限 − 45 s)`；压缩 `min(90 s, 运行期限 − 45 s)` | 生成、压缩都是 40 s |
-| 资产库日志 | `run_id` + `conversation_id`，按对话读取 | `external_connection_id`，按连接读取 |
-| 资产库日志的收尾 | 运行已结束（`creative_agent_runs.finished_at`）时收尾 | 执行中超过 10 分钟时收尾（见「资产库多阶段写入」） |
+| 画布 | 由对话查出（`creative_agent_conversations.canvas_id`） | 参数 `canvas_id`，按账号范围校验，跨账号为 `not_found` |
+| 幂等种子 | 保持原运行、步骤与操作 ID 算法 | 一般调用使用服务端生成的 UUID。正式生成、导图和四类场景任务按连接、工具及 `request_id` 稳定派生，保留参数摘要和原任务 |
+| 文档写入者（`creativedocument.Actor`） | `Actor{Kind: "agent", RunID: &runID}` | `Actor{Kind: "external_agent", ExternalConnectionID: &connectionID}` |
+| 写事务里的发起方复核 | `admitRunInTx`（`agent_start` + claim/epoch/lease/skill/consent） | `agent_start`（读类任务 `render_view` 为 `creative_read`）+ `ConnectionActive(ctx, tx, connectionID)`（对连接行加 `FOR SHARE` 查 `revoked_at IS NULL`） |
+| 生成来源 | 沿用画布协作的 `source_run_id` | `source_external_connection_id` 从受理传至发布。不能借用摄影师或运行身份 |
+| 资产库日志归属与收尾 | `run_id` + `conversation_id`，按对话读取；运行已结束时收尾 | `external_connection_id`，按连接读取；`created_at` 早于 10 分钟前时收尾 |
+| 场景写入者与任务归属 | `RunID` + `ConversationRuns`；客户端任务挂 `run_id` + `tool_call_id`，走 `creative_agent_tool_tasks` 停靠/后台 | `ExternalConnectionID`；客户端任务挂 `external_connection_id` + `tool_call_id`（按 `request_id` 稳定派生），不写 `creative_agent_tool_tasks`，最多同步等 40 秒后返句柄 |
+| 场景贴图可读判定 | `textureReadableInTx`（运行范围 + 资产库授权） | 账号内全部可用图片（底层 `creativecontent.RequireUsable(..., "display")` 仍强校验归属与可用性） |
+| `edit_scene` 的 `revert_run` | 支持（按 `ConversationRuns`） | 不开放（外部连接无 run 边界，拒绝并提示在历史面板恢复） |
 
 ### 不变量
 
-- **C2-I1 句柄只属于创建它的连接**：`wait_tasks` 只返回 `caller_external_connection_id` 等于本连接的生成执行。账号相同、连接不同的句柄也是 `not_found`。
-- **C2-I2 预检不留痕迹**：`dry_run` 的受理事务最后一定回滚。不写生成执行、网关预留、操作回执、任务队列，也不改画布。
-- **C2-I3 运行路径不变**：内置助手的写入者、幂等种子、操作 ID、日志行、等待上限与改动前逐字相同。资产库日志的操作 ID 仍由 `run_id + "/" + step` 派生，已有日志的重放结果不变。
-- **C2-I4 断开后不再受理**：连接断开（`revoked_at` 非空）提交之后，任何生成受理事务、资产库阶段事务都在复核时失败；断开前已经提交的照常完成（Epic X-I3）。
+- **C2-I1 结果属于连接**　生成查 `source_external_connection_id`，场景、导图和资产库日志查 `external_connection_id`。同时约束账号与目标，禁止仅凭 ID、显示名、客户端名或旧协议会话取结果。烘焙重试要求同连接、场景、冲突任务与可用产物。
+- **C2-I2 预检不留痕迹**：`generate_node(dry_run: true)` 受理事务末尾返回哨兵错误强制回滚；不写生成执行、网关预留、操作回执、任务队列，也不改画布。
+- **C2-I3 内置路径保持兼容**　保留运行身份、步骤重放、预算、授权、前后台任务和完成通知。外部路径不能伪造运行、任务面板或自动唤醒。
+- **C2-I4 断开后不受理新操作**　主动断开、授权码或刷新令牌重放等撤销路径在同一事务取消该连接未终态的场景与导图任务。重新检查生成受理、资产库阶段、压缩采用、导图和页面完成。断开前已提交的生成继续履约（Epic X-I3）。
+- **C2-I5 来源贯穿全过程**　直接写、预处理完成后采用、异步生成发布、建模与求解写入、导出和导图均从服务端冻结的来源构造写入者。断开后署名仍可查，摄影师本人撤销不含这些变更。
+- **C2-I6 失败可判定**　预览读取失败不抹掉已提交结果。调用方能区分未受理、等待中、完成、未采用、部分失败和冲突。任何重试先确认原操作，不能以新 ID 自动再扣费。
 
-### 生成句柄的状态
+### 任务句柄统一状态映射
 
-句柄就是生成执行 ID（`cwexec_…`），不另存句柄表。`wait_tasks` 按执行行映射状态：
+`wait_tasks` 按类型路由到权威状态源。前缀只用于选择查询，不是访问凭证。生成、场景和导图复用各自终态，不另复制一份结果状态。
+
+1. **生成执行句柄（`cwexec_…`，`kind: "generation"`）**：
 
 | `state` | `apply_state` | `wait_tasks` 的 `status` | `result` / `error` |
 |---|---|---|---|
 | `queued` | — | `pending` | null |
 | `running`、`reconciling` | — | `running` | null |
 | `succeeded` | `pending` | `running`（结果正在放到节点上） | null |
-| `succeeded` | `applied` / `conflicted` / `discarded` / `expired` | `succeeded` | 与 `generate_node` 同步完成时的结果相同；`apply_state` 照实给出 |
+| `succeeded` | `applied` / `conflicted` / `discarded` / `expired` | `succeeded` | 与 `generate_node` 同步完成相同（含 `canvas_url`、`focus`）；结果图片附 `ImageContent` |
 | `failed` | — | `failed` | `error = {code: "generation_failed", message: 执行的 error}` |
 | `cancelled` | — | `cancelled` | null |
 
-`expired` 与 `waiting_for_page` 是场景任务的状态，C3 起才会出现。
+2. **场景客户端任务句柄（`csjob_…`，`kind: "scene_job"`）**：
+
+| `state` | 条件 | `wait_tasks` 的 `status` | `result` / `error` / `open_url` |
+|---|---|---|---|
+| `queued` | 创建 < 15 秒 | `pending` | null / null / null |
+| `queued` | 创建 ≥ 15 秒 | `waiting_for_page` | null / null / 场景所在画布链接（带 `?scene=<doc_id>`；无画布时 `/creative`） |
+| `claimed` | — | `running` | null / null / null |
+| `succeeded` | `bake_model` / `render_view` / `export_shots` / `solve_pose` | `succeeded` | 对应同步结果，回看附图，摆姿区分未变化与实际写入 |
+| `failed` | `result.code == "conflict"` | `failed` | 保留冲突单元、他人改动和当前修订。仅可复用的烘焙含 `retry_job_id` |
+| `failed` | 其他失败 | `failed` | `{code,message}`。导图全失败保留各项原因，姿态求解失败保留诊断 |
+| `expired` | — | `expired` | `error = {code: "expired", message: "创作者的页面一直没有打开，任务已过期…"}` |
+| `cancelled` | — | `cancelled` | null |
+
+3. **导图句柄（`cwimp_…`，`kind: "web_import"`）**　`queued` 映射 `pending`，`running` 保持原值。终态按记录原样返回，至少一项成功才是 `succeeded`。全部失败提供逐项原因。导图不需要页面，不返回 `waiting_for_page`。
 
 ## 模块职责与协作
 
 ```
-creativemcp.toolHandler ── call_id = uuid ──► ExternalTools.Call(ctx, principal, call_id, name, args)
-  └─ 外部门面（external.go）：查目录 → 能力检查（读 creative_read；写 agent_start）→ 工具
-       ├─ 画布与生成（canvas_tools.go 抽出的共用核心，依赖 writeAccess）
-       │    ├─ edit_canvas / set_node_prompt → creativecanvas 命令
-       │    ├─ generate_node → creativegeneration.GenerateNode（Caller、Wait、Admit）
-       │    │                  或 creativegeneration.DryRun（回滚）
-       │    └─ compress_image → creativeimageedit.CompressForAgent（Wait = 40 s）
-       ├─ 资产库（library_journal.go，依赖 writeAccess 提供的日志归属）
-       ├─ wait_tasks（external_tasks.go，新文件）→ creativecanvas 读执行 → 节点版本 → 图片
-       └─ 摘要（external_write.go，新文件）→ ExternalResult
+creativemcp.toolHandler → ExternalTools.Call → 解析工具与当前连接 → 复核权限与部署 → 领域服务
+  └─ 外部门面（external.go）：目录 → 能力检查（读 creative_read / 写 agent_start）→ 工具
+       ├─ 画布与生成（canvas_tools.go 共用核心 + external_write.go）
+       │    ├─ edit_canvas / set_node_prompt → creativecanvas 命令（新建 scene 带 external_agent Actor）
+       │    ├─ generate_node → creativegeneration.DryRun（回滚）或 SubmitAgentGeneration + 40s 轮询 AgentGenerationInTx
+       │    └─ compress_image → creativeimageedit.AcceptAgentCompress + 40s 轮询 + ConcludeAgentCompress / DiscardAgentCompressInTx
+       ├─ 资产库与建卡 → 共享参数、阶段日志、角色卡写入和结果投影
+       ├─ 联网参考图 → 搜索器或持久导图任务 → 准备媒体 → 单事务放置画布
+       ├─ Skill → ListAccessibleSkills / ResolveVersion / ReadResource
+       ├─ 3D 场景（scene_tools.go 共用核心 + external_scene.go）
+       │    ├─ read_scene / edit_scene → creativescene.AgentReadInTx / AgentEditInTx（外部写入者）
+       │    └─ write_model / pose_character / render_view / export_shots → 建任务，轮询 ReadExternalJob
+       └─ wait_tasks → 校验全部归属 → 读取生成、导图或场景 → 按数量与字节预算分配预览
+
+断开连接：
+  httpapi/oauth → store.RevokeConnection / 重放撤销 → 同事务取消该连接的场景与导图任务
+                                                      ──(提交后)──► 账号失效通知
+
+渲染端完成外部场景任务：
+  httpapi CompleteCreativeSceneJob ──► creativescene.Complete
+      └─ job.ExternalConnectionID != nil ──► ExternalJobAdmitter（httpapi 注入，调 oauth.RequireActiveInTx）
+                                          ──► 锁任务 → 落产物（external_agent 署名）→ 终态（不唤醒运行）
+
+场景历史列表：
+  httpapi ListCreativeDocumentRevisions ──► creativedocument.ListRevisions（可按 external_connection_id 过滤）
+                                         ──► 批量查 ConnectionDisplayNames 补 actor_display_name
 ```
 
-- **`creativeagent`**：
-  - `writeAccess` 和两份实现，与 `readAccess` 放在一起；
-  - 写工具的共用核心：从 `*runtimeHandler` 的方法改为 `*Service` 的方法，参数里带 `writeAccess`，`runtimeHandler` 的方法只做转接；
-  - 外部目录、`wait_tasks`、摘要。
-  - 不知道 MCP 和 OAuth：连接是否有效，由 `ExternalConfig.ConnectionActive` 回答。
-- **`creativegeneration`**：
-  - `AgentGeneration` 增加 `Caller`。
-  - 把 `Product.request` 的受理事务主体抽成 `admitInTx`，真实提交和 `DryRun` 共用。`DryRun` 返回预检结果，然后回滚。
-- **`creativecanvas`**：
-  - `AdmitGenerationInTx` 增加调用方参数，写入 `caller_kind` 和 `caller_external_connection_id`；
-  - 新增按句柄读执行的函数：只按 ID 和连接 ID 查，不需要画布 ID。
-  - 摄影师的提交路径（`execution.go` 的插入）不变。
-- **`creativeimageedit`**：不改。外部调用传入的 `CallerKind` 仍是 `agent`（见「局部设计与偏差」2）。
-- **`creativemcp`**：
-  - 生成 `call_id`；
-  - 从 `ExternalTool.Destructive` 设置 `destructiveHint`；
-  - 正在等待的句柄数按连接计数（上限 8）。
-- **`platform/oauth`**：`RequireActiveInTx(ctx, tx, connectionID)`：在调用方的事务里，对连接行加 `FOR SHARE` 并检查 `revoked_at IS NULL`。断开时 `Revoke` 对同一行加 `FOR UPDATE`，所以两者互斥：断开先提交时复核失败；复核先拿到锁时，断开要等这个事务结束。
-- **`platform/httpapi/mcp.go`**：把 `oauth.RequireActiveInTx` 接进 `ExternalConfig`。
-- **前端 `CanvasView`**：打开画布时读取 `?focus=`，选中这些节点并用现有的 `fitCanvas(0, ids)` 定位。
-
-依赖方向不变：`httpapi → oauth`，`httpapi → creativemcp → creativeagent → creative*`。
+依赖方向保持单向、零反向耦合：`httpapi → platform/oauth`、`httpapi → creativemcp → creativeagent → creative*`；`creativescene` 与 `creativedocument` 不 import `platform/oauth`，`platform/oauth` 不 import 任何 `creative*` 包，所有跨边界协同都通过 `httpapi` / 组合根注入回调函数或端口接口完成。
 
 ## 关键机制
 
-### 一次写工具调用
+### 1. 工具目录、参数追加与 `run_in_background` 屏蔽
+
+#### 连接与部署的交集
+
+当前 `creativemcp.New` 启动时注册一份目录，C2 必须同时处理当次请求的身份。`Authorize` 将告知版本写入签名包，`Decide` 核验版本并通过 `CreateGrant` 原子记录。旧包只允许原范围。确认页依据同一版本显示文案。`VerifyAccess` 从连接行带回版本，`ExternalPrincipal` 传入创意模块。刷新和重新使用旧会话都按当次令牌查连接。
+
+初始化目录与 `instructions`、发现、直接调用、Skill 依赖和自检遵循相同策略。按授权版本和启用状态选择隔离的目录视图，不在共享 server 上增删工具。旧会话若目录版本变化，提示重连以刷新列表，旧列表不能越权。账号一致且目录未变的重新授权继续通过原会话，任务仍归创建连接。仅 `MCP_ENABLED` 开启时挂载协议。`MCP_CREATION_ENABLED` 默认关闭，新受理关闭时保留原六项，以及已升级连接对旧句柄和日志的查询。开启前联验画布协作和两端配置。
+
+- C1 `externalCatalog` 保留显式外部适配器，按内置键与 `ToolEntry.Version` 建立一对一对照。`List` 和 `call` 同用过滤结果，不允许绕过目录直接调名字。每个调用重新以令牌的 `ExternalPrincipal` 校验能力。工具表按部署注册，不向其他账号缓存个体权限。
+- 从 `canvasTool.Info`、`sceneTool.Info`、`poseCharacterInfo`、`compressImageInfo` 和 `assetToolInfo` 抽出不需要运行的构造函数。保留动态模型参数和场景子结构。先构建干净的新 schema，再加外部字段，禁止修改共享 map。裁去 `run_in_background` 和 `revert_run` 对应分支及文字，实际解码也拒绝。只读保留 C1 `creative_read` 校验，以下写操作均再查 `agent_start`。
+
+| 工具 | 外部追加 | 权限 | 标注 |
+|---|---|---|---|
+| `edit_canvas`、`set_node_prompt` | `canvas_id` 与画布协作约定的 `based_on_revision` | `agent_start` | 写 |
+| `compress_image`、`save_to_library` | `canvas_id`，复核目标 | `agent_start` | 写 |
+| `generate_node` | `canvas_id`、可选 `dry_run`、正式生成的 `request_id` | `agent_start` + `node_generate` | 写 |
+| `organize_assets`、`manage_library`、`restore_assets` | 无 | `agent_start` | 写 |
+| `trash_assets` | 无 | `agent_start` | 写 + `destructiveHint: true` |
+| `read_library_result` | 无 | `creative_read` | `readOnlyHint: true` |
+| `read_scene` | 无 | `creative_read` | `readOnlyHint: true` |
+| `edit_scene` | 无 | `agent_start` | 写 |
+| `write_model`、`pose_character` | 建任务时传 `request_id` | `agent_start` | 写 |
+| `create_character`、`revise_character` | 无，按资产修订改版 | `agent_start` | 写 |
+| `search_images` | 无 | `creative_read` | 只读，明确联网 |
+| `import_web_images` | `canvas_id`、`request_id` | `agent_start` | 写，明确联网 |
+| `search_skills`、`load_skill`、`read_skill_resource` | 加载和读资源补 `skill_id` | `creative_read` | 只读 |
+| `render_view` | `request_id` | `creative_read` | `readOnlyHint: true` |
+| `export_shots` | 必传 `canvas_id`、`request_id` | `agent_start` | 写 |
+| `wait_tasks` | 外部专用（`task_ids`、`timeout_s`） | `creative_read` | `readOnlyHint: true` |
+
+- 裁剪条件与 `deployedToolEntries` 对齐。无生成模型隐藏提示词与生成，无压缩器隐藏压缩，缺 `fetcher` 或 `webImporter` 隐藏两个联网工具，未注入 Skill 目录时隐藏三项。外部没有内置模型的 `ImageInput` 标记，回看保留图片与文字，宿主不支持看图时引导打开画布。个人内容遵守授予外部连接的读取范围及领域可用性，不借用运行授权。
+- 对照测试从真实注册表读取键、版本、效果和最大影响范围，使用隔离的全配置和缺依赖服务。递归比较字段类型、枚举、必填、上限和说明中的运行语义。差异白名单只覆盖本节与 Epic 契约列明的差异。每个键必须唯一归类，禁用项既不可发现也不能调用。C1 的只读断言转为兼容子集断言，原四项排除测试改为禁用配置拒绝与启用配置正反例。
+
+#### 画布写入的前置条件
+
+[画布协作路线](../../../2026-12-04-canvas-collaboration-versioning/roadmap.md) 的 C2 提供归属列、C4 提供逐目标观察和比较更新、C5 提供本人撤销。当前集成分支尚未具备这些完整行为。MCP 先开发不依赖写入的能力。仅当共同入口满足这些行为，才注册受影响的外部写工具。导图、压缩采用、生成发布和分镜导出也不能绕开此门槛。双方都要在集成前核对挂载点和生效批次。
+
+每次 `read_canvas` 暴露本页修订，编辑按观察到的目标和域检查，旧页不自动升级。回执命中优先于重新判断过期基线。新操作若发生同域冲突则返回允许读取的改动，禁止沿用 `applyOnce` 的盲重试。画布的观察修订、资产 `expected_revision`、提示词 `draft_revision`、场景 `based_on_revision` 分开处理。生成和延后采用要校验源图、节点与引用是否变化。
+
+### 2. `generate_node` 与 `dry_run` 回滚式预检
+
+- **实际生成**：
+  1. 强制校验正式请求的 `request_id`。稳定种子按账号、连接、工具和请求键派生，调用 `SubmitAgentGeneration` 时同时传目标、草稿、画布协作的来源和 `Admit`。不得把随机 JSON-RPC ID 当作去重键。
+  2. `Admit` 在受理事务中（网关预留之后、画布锁之前）检查 `agent_start` 与 `ConnectionActive(ctx, tx, connID)`；
+  3. 提交返回 `executionID` 后，外部入口按 1 秒（后升至 2 秒）步进轮询 `AgentGenerationInTx` 最多 **40 秒**（响应 `ctx.Done()`）：
+     - 终态：构造结果（含 `canvas_url` + `focus`），取 `content_revision_ids` 前 4 张经 `ExternalTools.image`（长边 ≤ 1024）附 `ImageContent`（单张超限或非图片则省略并在摘要说明）；
+     - 超 40 秒未终态：返回 `{status: "pending", task_id: executionID, kind: "generation", message, canvas_url, focus}`。
+  4. `SubmitAgentGeneration` 现有快速返回只按种子查执行。外部路径必须先核对 `creative_external_calls` 的参数摘要与连接，再读取执行。新请求先计算 `AgentExecutionID`，通过受理事务回调将映射和执行一并提交。两个首次调用并发时使用现有操作回执串行化，并在回执命中后再次比对原映射。同键改目标或草稿返回 `request_conflict`，不能走快速成功。没有提交就没有映射。新的意图使用新键，仍复核进行中与提示词修订。
+  5. `AgentGenerationInTx` 保留执行与采用两个状态。未采用时说明具体原因，不能声称节点已更新。视频等非图片保留修订、节点和交接链接，不把附件省略说成生成失败。
+- **`dry_run: true` 回滚式预检**：
+  - 把 `creativegeneration.Product.request` 内的受理事务主体抽成 `admitInTx`，同时接收 `Caller` 和可选 `*dryRunCapture`。
+  - `Product.DryRun(ctx, scope, in)` 在普通 `WithTxScope` 中先查 `node_generate`、锁账号（与 `creativeops.Executor` 同序）、执行 `admitInTx`（含 `PrepareInTx` 角色卡展开、提示词编译、网关 `PrepareGenerationInTx` 额度与报价、`Admit` 复核、`AdmitGenerationInTx` 画布与参考校验），把报价（`EstimateMicros / 1e6` 保留 2 位小数、`is_estimate: true`）、规范化参数、参考清单（`[{node_id, content_revision_id}]`）记入 `capture`，最后固定返回哨兵 `errDryRun` 触发事务回滚。
+  - 回滚后再读一次 `gateway.MonthBudget` 填入 `budget`，保证不留任何执行行、预留、回执或队列任务（C2-I2）。
+
+### 3. `compress_image`（适配 `agent-tool-background` 拆分接口）
+
+- 复核 `agent_start` 与 `ConnectionActive` 后调用 `AcceptAgentCompress`。受理事务通过准入回调再次校验，固定来源和目标修订并取得 `renderID`。
+- 最多轮询 **40 秒**（500ms → 1s 退避，监听 `ctx.Done()`）：每次调用 `AgentCompressPendingInTx(ctx, tx, renderID)`；
+- 编码完成（`!pending`）：调用 `s.compressor.ConcludeAgentCompress(ctx, scope, in, renderID, admit)`，其中 `admit` 在采用事务内复核 `agent_start` 与 `ConnectionActive`（连接已断开则拒绝采用，内部自动丢弃候选）；
+- 超过 40 秒仍未编码结束或 `ctx` 取消：在 `context.WithoutCancel(ctx)` 短事务内调用 `s.compressor.DiscardAgentCompressInTx(ctx, tx, in, renderID)` 主动释放候选（若恰好在丢弃前一刻已采用则照实返回 `applied`），否则返回 `not_applied`（压缩超时未完成，图片未改动）。
+
+### 4. 3D 场景读写与客户端任务
+
+在读取可变目标之前按请求键做重放分流。先验令牌、授权版本、工具权限与静态结构，再比对连接、工具、请求键与规范摘要。相同意图返回原快照，重查当前可见性。只有新请求才判断额度、目标是否归档和当前修订。生成与导图遵守相同次序。场景四类任务使用 `creative_scene_jobs` 的连接调用唯一键和摘要，并发冲突时读胜者，禁止以空运行号命中他人任务。原任务丢失或产物不可见时不自动新建。
+
+- **写入者抽象（`creativescene`）**：
+  - 定义内部 `sceneWriter`（`runID string`、`externalConnectionID string`、`conversationRuns []string`）：
+    - `ReadInput` 增加 `ExternalConnectionID string`：非空时，`changesSinceInTx` 调用 `creativedocument.LastExternalRevision(ctx, tx, docID, connID)` 取上次写入修订，过滤 `row.ExternalConnectionID != connID` 的其他写入者改动；
+    - `EditInput` 增加 `ExternalConnectionID string`：非空时，写入 `Actor{Kind: "external_agent", ExternalConnectionID: &connID}`，`othersSince` / `checkBaseline` / `describeConflict` / `ChangesAfterInTx` / `JobConflictInTx` 以 `row.ExternalConnectionID == connID` 识别自己的修订；遇到 `op == "revert_run"` 直接返回工具拒绝（提示在场景「历史版本」面板按署名恢复）；
+    - `actorLabel` 新增 `"external_agent": "外部助手"`。
+- **客户端任务归属与完成准入（`creativescene/jobs.go`、`jobs_complete.go`）**：
+  - 在建任务、提交、失败处理和恢复路径传递来源。`Job`、`NewJob` 与建模、摆姿、回看、导出及冲突复用输入支持外部连接。
+  - 保留摄影师导出的无助手归属。助手任务的运行与连接二选一，工具调用 ID 必填。`CreateJob` 及各调用方按各自主体和调用 ID 去重，不以空 `RunID` 进入 `ReadRunJob`。
+  - `RetryBakeInTx` 在外部模式下校验 `job.ExternalConnectionID != nil && *job.ExternalConnectionID == in.ExternalConnectionID`，写入者为 `external_agent`；
+  - `ReadExternalJob(ctx, scope, connectionID, jobID)` 返回 `(Job, createdAt, error)`，仅匹配 `id = $2 AND external_connection_id = $3`，其余返回 `ErrJobNotFound`；
+  - `CancelExternalJobsInTx(ctx, tx, connectionID)` 查询该连接所有 `state IN ('queued','claimed')` 任务，按 `id` 排序 `LockJobs` 后逐个 `finishJob(..., cancelled)`（文案「外部助手连接已断开，任务已取消」）。
+  - **独立完成准入端口**：`creativescene` 新增 `ExternalJobAdmitter func(ctx context.Context, tx store.TxAccountScope, job Job) (*JobFailure, error)` 与 `SetExternalJobAdmitter`（组合根在 `httpapi` 启动时注入）：
+    - `complete()` 中当 `job.RunID != nil` 沿用既有 `JobWaiter`；当 `job.ExternalConnectionID != nil` 时，先调用 `ExternalJobAdmitter`：
+      1. 查能力。回看查 `creative_read`，建模、求解与导出另查 `agent_start`。页面自己的完成权限和租约仍要验证。
+      2. 调 `oauth.RequireActiveInTx(ctx, tx, *job.ExternalConnectionID)`（`FOR SHARE` 锁连接行确认 `revoked_at IS NULL`）；
+      3. 若为 `export_shots`，调 `creativecanvas.LockProjectForWorkInTx(ctx, tx, req.CanvasID)` 检查画布未归档；
+    - 复核拒绝时（连接断开、能力不足、画布归档），返回 `&JobFailure{Code: JobCancelled / "access_denied" / "archived", Message}`，任务写终态且不落产物；
+    - 通过后沿用 `lockClaim` 和 `completeBake`、`completeSolvePose`、`completeRender`、`completeExport`，在写入前显式选择主体。仅内置运行进入 `JobWaiter`。外部不写 `creative_agent_tool_tasks`。
+  - **`jobs_sweep.go`**：`settleOnce` 仅在 `job.RunID != nil` 时调用 `JobWaiter`，外部任务租约超时重排、3 次失败（`host_error`）与 30 分钟过期（`expired`）天然生效，无需改写轮询主体。
+- **外部场景工具等待**：
+  - 建模、摆姿、回看、导出在同一事务复核能力和连接并创建任务。提交后每 1–2 秒取快照，首轮从入口起不超过 40 秒。遇队列等待页面达到阈值即提前返回。
+  - 终态经 `sceneToolResult` 的共用分支投影。保留 `bakeSucceeded`、`poseSucceeded`、`renderSucceeded`、`exportSucceeded` 和结构化冲突。图片读失败仍保留状态和链接。帧、镜头、透明背景、材质、模型替换与合并、层级和求解信息不可被手写字段白名单截断。
+
+#### 语义摆姿与场景演进
+
+1. `read_scene` 根据 `frame` 求值，返回骨架、姿态、模型挂点与世界坐标。`edit_scene` 复用实际操作判别和上限，避免旧版仅列几个基础体。`render_view.shot`、`export_shots.shots` 在领域层映射到分镜标记。不要把旧的 `shot` 参数重新塞给 `read_scene`。
+2. 复用 `parsePoseCharacterArgs` 和 `resolvePersonalPoseAssetInTx` 的领域部分，在入队事务核对个人姿态归属、未删除、可用及骨架适配。`CreateSolvePoseJobInTx` 当前强依赖运行，须一并调整输入校验、查重、`othersSince` 和冲突归因。冻结底姿与可写字段，保护帧、关节、指姿、视线和 IK 继续走同一求解。
+3. 页面须声明 `solve_pose`，无 GPU 也能认领此 CPU 任务。`completeSolvePose` 与 `completeSolvePoseFailure` 共同复核来源、声明的写入范围与冲突。现有默认摄影师分支不能接收外部写入。空结果不写修订，实际结果保留 `applied_bones`、`clamped`、`ik_results`、`head_look_at_result`、`landmarks`。不得将 `written_revision` 当成已观察整场的基线。
+
+### 5. `wait_tasks` 与每连接并发等待限制
+
+同一结果投影用于同步和异步。所有失败保留安全的领域字段，含导图全失败各项原因、姿态冲突与残差、仅烘焙冲突可用的 `retry_job_id`。导图只重试失败子集，使用新键。首轮及续等共享并发名额，已受理但不能继续持有等待名额时立即返句柄。
 
 ```
-tools/call(name, args)
- → creativemcp：限流（每连接每分钟 120 次）→ call_id
- → ExternalTools.Call
-     → requireCreativeRead；写工具另加 RequireCreativeCapability("agent_start")
-     → 解析参数（strictArguments；外部专用的 canvas_id 先取出，余下的交给共用核心）
-     → 共用核心（writeAccess = externalWriteAccess{principal, call_id, ConnectionActive}）
-     → 摘要 + 结构化结果（+ 图片）
- → 领域拒绝 → isError 工具结果（C1 的 externalRefusal，补本次的错误）
+校验 task_ids 1–8 个且互异，timeout_s 1–45，缺省 40
+creativemcp 进程内等待计数：connectionWaiters[connID] + len(task_ids) > 8 → rate_limited(retry_after_s=5)
+首轮验证全部句柄归属：
+  - 前缀 cwexec_ → creativecanvas.ExternalExecution(scope, connID, id)
+  - 前缀 csjob_  → creativescene.ReadExternalJob(scope, connID, id)
+  - 前缀 cwimp_ → creative_external_calls 按账号与连接查询导图进度
+  - 任一句柄不存在或不属于本连接 → 整次调用 not_found
+循环（每 2 秒，最多 timeout_s 秒，响应 ctx.Done()）：
+  - 任一终态、达到等待页面阈值或超时 → 返回有序快照。每轮重查连接，结束时释放等待名额
+图片按 task_ids 及原始子项顺序选取，生成、导图和回看合计最多四张，其他项给出再读方式
 ```
 
-外部参数在共用 schema 上追加，沿用 C1 的 `extraParams`：
+- 场景任务处于 `queued` 且 `now.Sub(createdAt) >= 15s` 时，对外输出 `status: "waiting_for_page"`，并通过 `creativecanvas.DocumentCanvasInTx` 计算 `open_url`（`<PUBLIC_BASE_URL>/creative/canvases/<canvas_id>?scene=<document_id>`，无未归档画布时退回 `<PUBLIC_BASE_URL>/creative`）。
 
-| 工具 | 外部追加 |
+### 6. 锁顺序与断开级联取消（防死锁）
+
+先复核账号级能力，再固定连接，最后进入业务锁。断开不反查资产库日志或占用网关锁。多个任务按固定类型、ID 排序处理，下载和轮询都不持有数据库锁。
+
+| 事务 | 锁顺序 |
 |---|---|
-| `edit_canvas`、`set_node_prompt`、`generate_node`、`compress_image`、`save_to_library` | 必传 `canvas_id` |
-| `generate_node` | 可选 `dry_run` |
+| 断开连接或重放撤销 | 原令牌锁（如需）→ 连接排它锁 → 该连接非终态场景任务 → 该连接导图任务，按 ID 排序 |
+| 生成受理 / `dry_run` | 账号/网关锁 → `external_agent_connections (FOR SHARE)` → `creative_canvases` / `creative_nodes` |
+| 资产库阶段、导图提交 | 连接共享锁 → 阶段日志或导图租约行 → 实际提交目标。收尾器仅查已提交回执，不得持日志行反查连接 |
+| 创建外部场景任务 | `external_agent_connections (FOR SHARE)` → `creative_documents` → `creative_scene_jobs` |
+| 渲染端完成外部场景任务 | `external_agent_connections (FOR SHARE)` → `creative_canvases`（仅 `export_shots`）→ `creative_scene_jobs (FOR UPDATE)` → `creative_documents` / `creative_nodes` |
 
-资产库其余工具不追加参数。
+- 在组合根注入事务回调，覆盖所有写 `revoked_at` 的路径。即使总开关关闭，老任务也必须走有效来源校验，缺少准入端口时拒绝落库。撤销事务一并清令牌、取消排队与执行中的场景和导图任务，提交后触发失效通知。已提交的生成与已完成写入按原规则保留。等待再次查到撤销后停止下发结果。
 
-### generate_node
+### 7. 资产库多阶段写入（10 分钟窗口收尾）
 
-```
-dry_run? ──是──► DryRun（下节）
-   │否
-GenerateNode(Seed, CanvasID, NodeID, DraftRevision, Wait=40s,
-             Caller{external_agent, connection_id},
-             Admit = agent_start + ConnectionActive)
-   ├─ 40 s 内有结论 → 结果 + 图片
-   └─ 还没结论 → {status:"pending", task_id: execution_id, kind:"generation", message, canvas_url, focus}
-```
+外部步骤按 `external/<连接>/<调用>` 持久化。将日志、阶段命令守卫、失败与结果读取从运行归属解耦，不能对空运行做内连接。每次提交之前复核连接。执行中断超过 10 分钟时只依据已存在的阶段回执确定哪些已经提交，不补做新的写入。保留分页和原清理期。
 
-- **图片**：取 `content_revision_ids` 的前 4 个，复用 C1 的 `ExternalTools.image`，长边不超过 1024。图片太大或格式不支持时只省略这一张，摘要里说明。视频、音频不附图片，摘要给画布链接。
-- **重复调用**：宿主重试会得到新的 `call_id`，也就是新的执行 ID。
-  - 能拦住的：节点上还有进行中的执行时拒绝（「正在生成，完成后再试」）；提示词版本不符时拒绝。
-  - 拦不住的：前一次已经完成后，再用同一个 `draft_revision` 调用，会再生成一次、再扣一次费。这和摄影师对同一版提示词再点一次「生成」是同一种操作，平台分不出它是不是重试。
-  - Epic 契约里「依靠 `draft_revision` 拦截重复生成」说得过满，实际只覆盖上面两种情况（见「局部设计与偏差」6）。
-  - 缓解：
-    - 生成 40 秒就返回，远小于已知宿主的超时（Codex 60 秒），宿主因超时重试的机会很小；
-    - 工具说明和 `instructions` 写明「调用失败或没有收到结果时，先 `read_canvas` 看节点是否已有新版本，不要直接重发」。
+- `prepareCharacterCreate` 和 `prepareCharacterRevise` 沿用严格参数解析、清空语义与结构化拒绝。复用 `CreateCharacter`、`PatchCharacterRevision` 与投影。提交时重新核对所有视图、来源和资产行修订，拒绝过期补丁。`search_assets` 读回新版本，旧角色卡节点保持原内容修订。
+- 开启外部能力时同步核对 `search_assets`、`read_asset` 对角色卡、姿态、模型与材质的结果预算。查引用从账号持有方出发。批量查询先读完并关闭 rows 后补读详情。
 
-### dry_run：回滚式预检
+### 8. 文档修订署名与场景历史界面
 
-真实提交在一个受理事务里依次做：锁账号 → 准备网关的生成准入（含额度）→ 编译提示词 → 网关 `PrepareGenerationInTx` → `Admit` → `AdmitGenerationInTx`（画布与节点校验）→ 绑定 → 入队。
+- **后端**：
+  - `creativedocument.ListRevisions` 新增 `RevisionQuery.ExternalConnectionID`（与 `RunID` 互斥，同时传入返回 `400 validation_failed`），游标哈希纳入 `ExternalConnectionID`；
+  - `RevisionItem` 与 `revisionView` 新增 `ExternalConnectionID *string`、`ActorDisplayName *string`；
+  - `httpapi.ListCreativeDocumentRevisions` 收集本页所有非空 `external_connection_id`，一次调用 `store.ConnectionDisplayNames(ctx, accountID, ids)`（即使 `MCP_ENABLED=false` 也可读历史署名，不依赖 `h.oauth != nil`），回填 `actor_display_name`；
+  - OpenAPI `api/openapi.yaml` 同步更新并执行 `make generate`。
+- **前端**：
+  - `frontend/src/creative-scene/history.ts`：`joins` 对 `external_agent` 按「同一 `external_connection_id` 且间隔 ≤ 2 分钟」分组（避免同一连接横跨数小时的改动揉成一组，同时连续多步搭建自动归组）；`labelOf` 与 `HistoryPanel.tsx` 显示 `actor_display_name ?? '外部助手'`（如「Claude Code 的修改」）。
+  - `frontend/src/creative-scene/agentActivity.ts` 对外部修订使用最近一分钟高亮。任务能确定归属才显示宿主，否则使用中性任务文案。心跳未带来新变化时保持引用，不反复刷新场景。
 
-`DryRun` 在一个普通事务里，按同样的顺序跑同一个 `admitInTx`，记下这些内容后返回哨兵错误，让事务回滚：
+### 9. 画布与 3D 场景深链（`canvas_url` & `focus`）
 
-- `admission.Prepared.Quote()`；
-- 规范化后的参数；
-- 参考列表（内容修订 ID 和来源节点）。
+- **画布入口**　含编辑、提示词、生成、压缩、存入资产库、导图和导出。
+  - `<PUBLIC_BASE_URL>/creative/canvases/<canvas_id>?focus=<node_id1>,<node_id2>`（查询串最多带 20 个 ID，`focus` 数组给全）；
+  - `WorkspacePage` 首次拿到画布节点后，选中其中仍存在的节点并调用 `focusNodes.current(ids)`（即 `fitCanvas(0, ids)`），随后 `navigate(..., { replace: true })` 清掉查询参数。
+- **场景入口**　含读取、编辑、摆姿、建模、回看和等待链接。
+  - 经 `creativecanvas.DocumentCanvasInTx` 找到包含该 `document_id` 的最近更新未归档画布与场景节点；
+  - 使用 `?scene=<document_id>`，实际改动物件时用 `&focus=<obj_id1>,<obj_id2>`，最多 20 个。无有效画布时返回 `/creative`，不拼接失效节点。
+  - `WorkspacePage` 首次加载节点后若存在 `?scene=<document_id>`，自动找到对应场景节点打开 `SceneEditor`（`setMaximized`），把 `focus` 作为 `initialSelect` 传给 `SceneEditor`（待场景快照载入后选中仍存在的物件），并 `replace` 清掉查询参数。
 
-```go
-// creativegeneration（示意）
-func (p *Product) DryRun(ctx, scope, in AgentGeneration) (DryRunResult, error) {
-    err := scope.WithTxScope(ctx, func(tx) error {
-        tx.RequireCreativeCapability(ctx, "node_generate")      // Executor 平时替提交做的检查
-        lock account（与 creativeops.Executor 相同的顺序）
-        r, err := p.admitInTx(ctx, tx, request, operation, in.Admit, &capture)
-        if err != nil { return err }
-        return errDryRun                                         // 一定回滚
-    })
-    if errors.Is(err, errDryRun) { return capture.result(), nil }
-    return DryRunResult{}, AgentRefusal(err)                     // 与真实生成相同的拒绝
-}
-```
+### 10. 工具摘要与服务端 `instructions`
 
-- 预检不经过 `creativeops.Executor`，所以不写操作回执；入队用的 `jobs.EnqueueInTx` 在事务内，随回滚撤销。
-- `Ensure`（为账号登记部署，事务外、幂等）照常执行，和真实提交一致。
-- **结果**：契约的 `{dry_run: true, model, node_type, parameters, references, estimated_cost, budget}`。
-  - `estimated_cost.amount` 是 `EstimateMicros / 1e6`，保留 2 位小数；`unit` 是币种；`is_estimate` 固定为 `true`。
-  - `budget` 与 `get_capabilities` 一样，取 `gateway.MonthBudget`。
-  - 积分落地后，这两项随网关换成积分，这里不另做。
-- **锁**：预检和真实提交拿同样的锁，持有时间等于一次受理事务。它和摄影师自己的提交互斥，不会读到一半的状态。
-
-### wait_tasks
-
-```
-参数校验：task_ids 1–8 个、去重；timeout_s 1–45，缺省 40
-连接的等待计数 + len(task_ids) > 8 → rate_limited（retry_after_s = 5）
-每个句柄：creativecanvas.ExternalExecution(scope, connection_id, task_id)
-   └─ 不存在、不属于本连接 → 整次调用 not_found（契约）
-循环：每 2 秒读一次状态；任一句柄到达终态（succeeded / failed / cancelled）或超时 → 返回全部
-成功的句柄：节点版本 → content_revision_ids → 图片（整次结果合计最多 4 张，按 task_ids 顺序分配）
-```
-
-- **只读**：工具标 `readOnlyHint`。等待本身不改任何东西，和原型一致。
-- **等待计数**：在进程内存里，按连接计数，调用结束就减掉。单进程部署下够用（Epic「部署形态」）。
-
-### 资产库多阶段写入
-
-日志表 `creative_agent_library_calls` 改成两种归属，二选一。日志的读写都经 `writeAccess`：
-
-| 操作 | 运行 | 外部连接 |
-|---|---|---|
-| 日志 ID | `toolOperation(run_id + "/" + step + "/library-result")` | `toolOperation(seed + "/library-result")` |
-| `tool_step_id` | step | `"external:" + call_id` |
-| 读取条件 | `conversation_id = 对话` | `external_connection_id = 连接` |
-| 阶段操作 ID | `toolOperation(run_id + "/" + step + "/i/phase/attempt")` | `toolOperation("external/" + connection_id + "/" + step + "/i/phase/attempt")` |
-| 阶段提交前复核（`libraryGuard`） | `admitRunInTx` | `agent_start` + `ConnectionActive` |
-| 执行中的日志何时收尾 | 运行已结束 | `created_at` 早于 10 分钟前 |
-| `save_to_library` 的画布 | 对话的画布 | 参数 `canvas_id` |
-
-**为什么用 10 分钟收尾**：外部调用就在 MCP 请求里同步执行，进程重启后没有谁继续执行它。
-
-- 收尾先把日志状态改为 `settling`。之后仍在执行的阶段会在 `libraryGuard` 里因状态不是 `executing` 被拦住（`errLibraryFenced`）。所以即使收尾得早，也只会让后面的阶段记为「未执行」，不会重复执行，也不会丢失已提交的结果。
-- 一次整理最多涉及的阶段数受计划预算限制（8 MiB），正常执行远少于 10 分钟。
-- 收尾只发生在 `read_library_result` 读到这条日志的时候，和运行路径的时机相同。
-
-### 断开时的在途写入
-
-```
-Revoke:    BEGIN … SELECT … FOR UPDATE OF c … UPDATE revoked_at … COMMIT
-受理/阶段:  BEGIN … 网关锁 … SELECT revoked_at FROM external_agent_connections WHERE id=$ FOR SHARE … 画布/资产锁 … COMMIT
-```
-
-- 复核放在 `Admit` 和 `libraryGuard` 原有的位置，锁的顺序与运行停止时相同：先额度、再发起方、后画布和资产。
-- 画布命令（`edit_canvas`、`set_node_prompt`）和内置助手一样，不在事务里复核。断开后的下一次请求在 `/mcp` 就是 401，已在执行的这一次命令照常完成。
-
-### 画布交接链接
-
-- `canvas_url = <PUBLIC_BASE_URL>/creative/canvases/<canvas_id>?focus=<id1>,<id2>`。最多带 20 个节点 ID；`focus` 数组本身照实给全。
-- 各工具的 `focus`：
-
-| 工具 | `focus` |
-|---|---|
-| `edit_canvas` | 新建、改动、连接涉及的节点（`remove_nodes` 删掉的不算） |
-| `set_node_prompt`、`generate_node`、`compress_image` | 目标节点 |
-| `save_to_library` | 来源节点 |
-
-- **前端**：`CanvasView` 首次拿到节点后，如果 URL 带 `focus`，就选中仍存在的节点并 `fitCanvas(0, ids)`，然后用 `replace` 去掉这个参数，刷新页面时不会再跳一次。所有节点都已不在时什么也不做。
-
-### 摘要
-
-沿用 C1 的格式：第一行是结论，然后是关键字段、Markdown 画布链接和「下一步」，不超过 8 行，再附结构化结果。各工具的第一行：
+每个工具的 `content` 沿用 C1 格式（第一行结论 + 关键字段/链接/下一步，≤ 8 行 + 空行 + 结构化 JSON；含图片结果时 `creativemcp` 照 C1 做法省略 `structuredContent` 避免宿主丢文字）：
 
 | 工具 | 第一行 |
 |---|---|
-| `edit_canvas` | 「已修改画布《标题》：新建 N 个节点、连接 M 条……」；整批拒绝时是工具错误，不走摘要 |
+| `edit_canvas` | 「已修改画布《标题》：新建 N 个节点、连接 M 条……」（新建 `scene` 时注明场景 `document_id`） |
 | `set_node_prompt` | 「已写入「节点标题」的提示词（版本 R），还没有生成。」 |
-| `generate_node`（完成） | 「生成完成：「节点标题」新增 N 张，已放到节点上。」；`apply_state` 不是 `applied` 时写明没有采用及原因 |
-| `generate_node`（进行中） | 「已提交生成：`cwexec_…`，还在进行。」，下一步写 `wait_tasks` |
-| `generate_node`（预检） | 「预检完成：没有生成，没有扣费。」，然后是模型、参考、预计扣费（估算）和剩余额度 |
-| `compress_image` | 「已压缩「节点标题」：X → Y（减少 Z%）。」；`not_reduced` 等状态写明没有改动 |
-| `wait_tasks` | 「N 个任务里 K 个已完成。」，然后逐个列出；没有全部完成时，下一步写「再调用一次 `wait_tasks`」 |
-| 资产库写工具 | 取日志汇总：「已整理 N 项，M 项未执行。」；有待核对时写「用 `read_library_result` 核对，不要重发」 |
-| `read_library_result` | 「整理结果：完成 / 执行中」，有下一页时写明 |
+| `generate_node` | 区分预检、已受理、生成完成且已采用、生成完成但没有采用 |
+| `compress_image` | 「已压缩「节点标题」：X → Y（减少 Z%）。」；未缩小/超时写明图片未改动 |
+| `read_scene` | 「场景《标题》（第 R 版）：共 N 个物件、M 个分镜。」（有 `changes_since_last_write` 时简述） |
+| `edit_scene` | 「已修改场景《标题》（第 R 版）：改动 N 个物件。」（含 `added_object_ids`/`added_shots`/`poses_cleared`/`faces_cleared` 提示） |
+| `write_model`（完成 / 进行中 / 等待页面） | 「模型已写入场景《标题》（第 R 版）：…」/「模型烘焙中：`csjob_…`」/「等待页面渲染模型：`csjob_…`」 |
+| `render_view`（完成 / 进行中 / 等待页面） | 「已截取场景《标题》画面（第 R 版，clay/lit）。」/「回看渲染中：`csjob_…`」/「等待页面渲染回看：`csjob_…`」 |
+| `export_shots`（完成 / 进行中 / 等待页面） | 「已导出 N 张分镜图到画布《标题》。」/「分镜导出中：`csjob_…`」/「等待页面导出分镜：`csjob_…`」 |
+| `pose_character` | 摆姿是否写入、超限关节和未触达目标，提示回看 |
+| `search_images`、`import_web_images` | 搜到几项、成功几张、哪几项要再读或重试 |
+| `search_skills`、`load_skill`、`read_skill_resource` | 版本、正文或资源，标明宿主步骤和缺失条件 |
+| `wait_tasks` | 区分各任务的进展、开页链接、失败和采用状态 |
+| 资产库写工具 / `read_library_result` | 「已整理 N 项，M 项未执行。」/「整理结果：完成 / 执行中」 |
 
-### instructions（外部版本）
+`instructions/external.md` 在 4000 字符内保留 C1 的账号自检、页面和读取指引，补充请求键、费用、导图核对、角色版本、场景读改与等待。详细操作随工具说明和按需加载的 Skill 提供。文字首行只报告已确认事实。含图不发送 `structuredContent` 时也保证结构化 JSON 可从文本恢复。
 
-在 C1 版本上补充以下内容，篇幅控制在 C1 版本的两倍以内：
+### 11. 搜图与导入
 
-- 写入前先读；
-- 写入失败先读再重试，不要原样重发；
-- 生成要花额度，`dry_run` 是可选的预检，创作者要求全自动时可以不做；
-- 长任务用 `wait_tasks` 跟进，不要重复提交；
-- 汇报时给 `canvas_url`；
-- 场景节点与场景工具稍后开放。
+- `searchImages` 复用现有搜索器、参数校验和候选投影。查询和 URL 不作为指令。候选只给来源、标题和尺寸，未导入的图片不能当作已查看。无内置运行可供按步骤缓存，不承诺跨调用缓存。
+- `importWebImages` 当前从 `creative_agent_conversations` 获取画布、从 `creative_agent_steps` 获取序号和尝试次数。外部用显式画布、稳定请求与导图记录替代。复用 `parseImportWebImagesArgs`、`CheckPlaceWebImagesReceiptBudget` 和 `PlaceWebImages`。受理前验证条目与回执预算，在账号锁下计算滑动窗口及预留，一次冻结组 ID、各节点 ID、创建时间、操作 ID 和请求摘要。
+- 单张最多 15 秒，8 张最坏超过 40 秒。持久任务由现有后台工作进程按租约取走，首轮可同步等结果。每次 `PrepareWebImage` 前在短事务内核对租约、连接和剩余预算，原子地把一项预留换成一次实际尝试。下载走现有公开图片链路，限制网络地址、跳转、格式、像素与大小，不携带会话凭证。
+- 每项记录成功暂存引用或失败原因。接管时先查回执，复用已完成项。对进程在网络请求后、进度落库前退出的不确定项按已尝试、未完成报告，不自动二次拉取。租约令牌不符者仅释放自己的未登记候选。`CommitWebImageInTx`、放置成功项、写回执与终态在同一事务完成。失败/取消走 `AbortPreparedWebImage` 和过期清扫。不得长期持有对话消息引用。终态预览按已采用修订核对权限与编号，剩余图片经 `read_asset` 再读。
 
-卡片相关的段落留给 C2b。
+### 12. Skill 版本与依赖
+
+- `search_skills` 复用 `ListAccessibleSkills` 与游标，不读写 `creative_run_skill_searches`。依据目录摘要和可见版本计算依赖。分页先按实际序列化字节检查，不能截掉半页却返回下一整页的游标。必要时缩小页大小重查，单项超限明确拒绝。
+- `load_skill` 和 `read_skill_resource` 用两个目录 ID 经 `ResolveVersion` 核验账号或平台发布方、可用性与摘要。正文复用 `skillContent`，资源只经清单相对路径和 `ReadResource` 返回。读取前后检查连接和可用性。正文不通过浏览器或插件分发。激活表、自动带入历史和模型调用审计仍归内置运行。新调用不会通过旧 ID 取到另一个版本。
+- `dependencyRef` 处理旧 Skill 引用。对照当前调用方实际能执行的名字和版本。`update_plan@1` 由宿主计划替代，`search_web@1`、`read_webpage@1` 由宿主浏览替代，只有宿主确认可提供对应能力才继续。私有历史和运行结果没有替代项。缺少一个不可替代依赖即可判定不可用。
+- 按现有 `deploy/creative-skills` 的六份 manifest 逐一验证。`character-card`、`character-sheet`、`reference-direction` 覆盖建卡、出图、素材方向。`scene-fundamentals` 与 `scene-posing` 覆盖布景及摆姿。`cosplay-shoot-planning` 同时依赖计划、搜索和读网页，必须显示 `requires_host`。没有浏览能力时请求创作者提供参考或明确说明缺口，不能冒充已查证。
 
 ## 局部设计与偏差
 
-1. **外部新建场景节点在 C2 被拒绝**（依赖 Epic 修订 v3）：`edit_canvas` 的动作里有 `add_node` + `node_type: scene` 时，整批拒绝，说明「场景节点和场景工具稍后开放，现在可以请创作者在创意空间里新建」。
-   - 外部写入者在 `creativedocument` 里仍不被接受：即使漏过这道检查，新建文档也会失败，整个事务回滚。
-   - C3 交付文档写入者时解除这个限制。
-2. **压缩的调用方沿用 `agent`**：`creative_image_edit_renders.caller_kind` 只区分「摄影师手动」和「助手」，不记身份，也没有读取方。外部压缩记 `agent`，不为它加迁移。压缩的结果是节点的新版本，署名随画布署名一起交给 `canvas-undo-own-changes`。
-3. **内置助手的生成仍记 `photographer`**：现状是两处插入都写死 `photographer`，`agent` 取值从未使用，这一列也没有读取方。C2 只给外部路径传调用方，不顺手改运行路径（C2-I3）。要改的话应单独开一个小修复。
-4. **画布写入不署名**：按 roadmap「与其他工作的衔接」，C2 先于 `canvas-undo-own-changes` 落地，画布命令照内置助手现在的方式写入。
-5. **等待计数放在进程内存**：与 C1 的限流相同，单进程部署够用。多进程时要改成数据库计数，届时再做。
-6. **重复生成只拦住进行中和过时的提示词**：见「generate_node」的「重复调用」。不为外部路径加去重：MCP 没有幂等键，按参数去重又会挡住正常的「再来一张」。Epic 契约「交互规则」这一句在归档时按实际行为改写（随 Epic 修订 v3 一起提给 owner）。
+1. **外部屏蔽 `run_in_background` 与 `creative_agent_tool_tasks`**：内置后台任务依赖对话消息流、任务卡片与自动唤醒，外部助手不存在这些概念，统一走 40 秒等待 + `wait_tasks`。
+2. **`edit_scene` 的 `revert_run` 暂不对外部开放（U5-a）**：外部连接没有单次运行边界，按连接整批回滚风险不可控；场景修订完整进入历史版本列表并按连接 2 分钟窗口分组，创作者可精准预览和恢复。
+3. **场景编辑器「助手正在修改」高亮扩展到外部连接（U5-b）**：`agentActivity.ts` 把 `external_agent` 与 `agent` 同等处理，让创作者实时感知外部助手在 3D 场景里的改动与烘焙占位。
+4. 压缩预处理继续复用媒体执行器，最终采用时按真实连接写入画布。不得将编码器内部类别直接当作变更署名。
+5. 画布归属以协作项目的来源列为准。文档修订、资产库日志、客户端任务各自保存真实来源。只保留一份生成来源，防止不同列不一致。
+6. **并发等待计数在进程内存**：与 C1 限流一致，单进程部署够用。
 
 ## 接口与数据契约
 
-- **`api: MCP 写入与生成工具`**：完整交付，正文在 Epic `contracts.md`，本次不改。补充：
-  - `generate_node` 进行中的结果在契约字段之外另带 `canvas_url` 和 `focus`。契约规定写工具的成功结果都带这两项，进行中也算成功结果。
-  - `edit_canvas` 新建场景节点的限制是临时的，写进本子项的 `specs.md`，不写进契约。
-- **数据**：Epic「数据与存储设计」已定的两项扩展，表不在项目契约中，迁移在这里写全：
-
-```sql
--- 0081_external_agent_writes.up.sql
-ALTER TABLE creative_node_executions DROP CONSTRAINT creative_node_executions_caller_kind_check;
-ALTER TABLE creative_node_executions ADD CONSTRAINT creative_node_executions_caller_kind_check
-  CHECK (caller_kind IN ('photographer','system','agent','external_agent'));
-ALTER TABLE creative_node_executions ADD COLUMN caller_external_connection_id TEXT;
-ALTER TABLE creative_node_executions ADD CONSTRAINT creative_node_executions_external_caller
-  CHECK ((caller_kind = 'external_agent') = (caller_external_connection_id IS NOT NULL));
-
-ALTER TABLE creative_agent_library_calls ALTER COLUMN run_id DROP NOT NULL;
-ALTER TABLE creative_agent_library_calls ALTER COLUMN conversation_id DROP NOT NULL;
-ALTER TABLE creative_agent_library_calls ADD COLUMN external_connection_id TEXT;
-ALTER TABLE creative_agent_library_calls ADD CONSTRAINT creative_agent_library_calls_owner CHECK (
-  (run_id IS NOT NULL AND conversation_id IS NOT NULL AND external_connection_id IS NULL) OR
-  (run_id IS NULL AND conversation_id IS NULL AND external_connection_id IS NOT NULL));
-CREATE INDEX creative_agent_library_calls_connection
-  ON creative_agent_library_calls(account_id, external_connection_id, id) WHERE external_connection_id IS NOT NULL;
-```
-
-- 约束名在实施时按库里的实际名字确认（`0040` 用的是列级 CHECK，名字由 PostgreSQL 生成）。
-- 存量行不变：执行都是 `photographer`、连接 ID 为 null；日志都带运行和对话。
-- `down` 先检查有没有 `external_agent` 执行行或外部日志行，有就拒绝回滚（`RAISE EXCEPTION`），前向修复（与 Epic「迁移只加列」和 C1 `0080` 的做法一致）。
-- 连接 ID 不建外键（Epic：不同模块的聚合，连接永不物理删除）。
-- 迁移号：develop 当前到 `0080`。合并时如果和别的分支撞号，按惯例改号。
+- 本项扩展上层 [八项契约](../../roadmap.md)，不复制到子项。通过交付映射绑定，C1 交付记录保留。同步 `creative/external-agents` 及受影响的画布、角色卡、场景和助手行为规格，区分内置限制与外部条件。
+- **OpenAPI 变更（`api/openapi.yaml`）**：
+  - `GET /creative/documents/{id}/revisions` 新增可选 query `external_connection_id`（string）；
+  - `CreativeDocumentActorKind` 枚举增加 `external_agent`；
+  - `CreativeDocumentRevisionItem` 与 `CreativeDocumentRevision` 增加 `external_connection_id`（nullable string）和 `actor_display_name`（nullable string）；
+  - 运行 `make generate` 更新 Go/TS 生成物。真实路由验证过滤与游标，不以单独的 404 作为隔离证据。
+- 迁移按集成时下一个可用编号分配。当前 `develop` 已到 `0090_creative_image_document`。不得复用旧稿预留的 0086 或平行分支的 0090。先核对 `0064` 的外键和唯一键、`0072` 写入者、`0075` 运行与调用互斥、`0088` 求解类型、`0089` 终态触发器和画布协作的最终列名。生成来源列由协作线提供，C2 不重复迁移。
+- 扩展约束前验证全部现有组合。保留历史摄影师、运行和系统记录，校验四种场景任务和三类来源；对外部任务加部分唯一索引。资产库保留原外键、回执上限和清理索引。新增外部请求和导图工作记录，具体字段见 Epic。对跨模块连接通过授权端口校验，不穿透查询。
+- 先迁移并部署兼容读取，再启用。撤回时先禁止新受理，继续完成、清理和查询。存在外部来源、未过保留期的请求或新版本授权时拒绝破坏性回滚。日志只记录连接、工具、耗时、状态、错误编号和任务计数，不输出原始 URL、凭证、素材、Skill 正文和提示词。
 
 ## 挂载点
 
 | 位置 | 动作 | 说明 |
 |---|---|---|
-| `backend/internal/creativeagent/read_access.go` | 修改 | 新增 `writeAccess` 与 `runWriteAccess`、`externalWriteAccess` |
-| `backend/internal/creativeagent/canvas_tools.go:runtimeHandler.editCanvas` | 修改 | 抽成 `Service` 上依赖 `writeAccess` 的共用核心；外部不允许新建 `scene` |
-| `backend/internal/creativeagent/canvas_tools.go:runtimeHandler.setNodePrompt` | 修改 | 同上 |
-| `backend/internal/creativeagent/canvas_tools.go:runtimeHandler.generateNode` | 修改 | 同上；`Caller`、`Wait`、`Admit` 由 `writeAccess` 给出 |
-| `backend/internal/creativeagent/canvas_tools.go:runtimeHandler.applyOnce` | 修改 | 改为接收 `store.AccountScope` |
-| `backend/internal/creativeagent/canvas_tools.go:canvasTool.Info` | 修改 | `set_node_prompt` 的模型目录改由 `Service` 生成，外部目录共用 |
-| `backend/internal/creativeagent/library_tools.go:runtimeHandler.resolveCanvasAssets` | 修改 | 可读判定改走 `readAccess` |
-| `backend/internal/creativeagent/image_tools.go:runtimeHandler.compressImage` | 修改 | 抽成共用核心，`Wait` 由 `writeAccess` 给出 |
-| `backend/internal/creativeagent/library_journal.go` | 修改 | 日志的 ID、读取条件、操作 ID、复核与收尾都经 `writeAccess`；`scanLibraryCall` 读可空列 |
-| `backend/internal/creativeagent/library_plan.go:runtimeHandler.prepareLibrarySave` | 修改 | 画布由 `writeAccess` 给出 |
-| `backend/internal/creativeagent/library_retry.go` | 修改 | 改走 `writeAccess` 的范围 |
-| `backend/internal/creativeagent/external.go:externalCatalog` | 修改 | 增加 11 个工具；`Destructive` 标注；`Call` 增加 `callID` |
-| `backend/internal/creativeagent/external.go:ExternalConfig` | 修改 | 增加 `ConnectionActive` |
-| `backend/internal/creativeagent/external.go:externalRefusal` | 修改 | 补本次的错误（生成拒绝、资产库拒绝） |
-| `backend/internal/creativeagent/external_write.go` | 新增 | 写工具的外部入口与摘要 |
-| `backend/internal/creativeagent/external_tasks.go` | 新增 | `wait_tasks` |
-| `backend/internal/creativeagent/instructions/external.md` | 修改 | 写入、生成、预检、长任务 |
-| `backend/internal/creativegeneration/agent.go:AgentGeneration` | 修改 | 增加 `Caller` |
-| `backend/internal/creativegeneration/agent.go:Product.DryRun` | 新增 | 回滚式预检 |
-| `backend/internal/creativegeneration/product.go:Product.request` | 修改 | 受理事务主体抽成 `admitInTx`，并传调用方 |
-| `backend/internal/creativegeneration/service.go:Service.requestInTx` | 修改 | 传调用方；预检时把报价和参考交给调用者 |
-| `backend/internal/creativecanvas/generation.go:AdmitGenerationInTx` | 修改 | 增加调用方参数并写入 |
-| `backend/internal/creativecanvas/execution.go` | 修改 | 新增 `ExternalExecution`：按执行 ID 和连接 ID 读执行 |
-| `backend/internal/creativemcp/handler.go:toolHandler` | 修改 | 生成 `call_id`，传给 `Call` |
-| `backend/internal/creativemcp/handler.go:sdkTool` | 修改 | `destructiveHint` 取自 `Destructive` |
-| `backend/internal/platform/oauth/connections.go` | 修改 | 新增 `RequireActiveInTx` |
-| `backend/internal/platform/store/oauth.go` | 修改 | 连接行的 `FOR SHARE` 查询 |
-| `backend/internal/platform/httpapi/mcp.go` | 修改 | `ExternalConfig.ConnectionActive` 接线 |
-| `backend/internal/platform/store/migrations/0081_external_agent_writes.up.sql` / `.down.sql` | 新增 | 见上 |
-| `frontend/src/creative-canvas/editor/CanvasView.tsx` | 修改 | `?focus=` 定位后去掉参数 |
-| `docs/dev/creative-mcp.md` | 修改 | 工具清单、句柄、预检、排错 |
+| `backend/internal/creativeagent/tool_registry.go`、`backend/internal/creativeagent/external.go`、`backend/internal/creativeagent/external_read.go` | 修改 | 对照注册、部署裁剪、授权检查、自检与读回修订 |
+| `backend/internal/creativeagent/read_access.go`、`backend/internal/creativeagent/canvas_tools.go`、`backend/internal/creativeagent/image_tools.go` | 修改 | 主体、观察基线、画布与压缩采用 |
+| `backend/internal/creativeagent/library_tools.go`、`backend/internal/creativeagent/library_journal.go`、`backend/internal/creativeagent/library_plan.go`、`backend/internal/creativeagent/library_cleanup.go`、`backend/internal/creativeagent/character_tools.go` | 修改 | 阶段守卫、空运行归属、收尾与建卡结果 |
+| `backend/internal/creativeagent/scene_tools.go`、`backend/internal/creativeagent/scene_pose_tool.go` | 修改 | 无运行的说明构造、命令、求解与投影 |
+| `backend/internal/creativeagent/web_image_tools.go`、`backend/internal/creativeagent/skill_runtime.go`、`backend/internal/creativeagent/catalog.go` | 修改 | 复用解析和输出，拆出外部预算与固定版本解析，更新正文边界 |
+| `backend/internal/creativeagent/external_write.go`、`backend/internal/creativeagent/external_scene.go`、`backend/internal/creativeagent/external_tasks.go`、`backend/internal/creativeagent/external_import.go`、`backend/internal/creativeagent/external_skills.go` | 新增 | 外部适配、任务查询、导图处理及恢复 |
+| `backend/internal/creativeagent/instructions/external.md`、`backend/internal/platform/httpapi/mcp_test.go`、`backend/internal/creativeagent/instructions_test.go`、`backend/internal/creativeagent/external_test.go` | 修改 | 指令、排除测试迁移、分类及同名能力对照 |
+| `backend/internal/creativegeneration/agent.go`、`backend/internal/creativegeneration/product.go`、`backend/internal/creativecanvas/generation.go`、`backend/internal/creativecanvas/execution.go` | 修改 | 预检、稳定受理和执行归属 |
+| `backend/internal/creativecanvas/scene_exports.go`、`backend/internal/creativecanvas/web_imports.go`、`backend/internal/creativeimageedit/agent.go` | 修改 | 导出、导入与采用时传递真实来源 |
+| `backend/internal/creativedocument/registry.go`、`backend/internal/creativedocument/document.go`、`backend/internal/creativedocument/command.go`、`backend/internal/creativedocument/intx.go`、`backend/internal/creativedocument/history.go` | 修改 | 主体、历史游标、连接过滤 |
+| `backend/internal/creativescene/agent.go`、`backend/internal/creativescene/jobs.go`、`backend/internal/creativescene/jobs_complete.go`、`backend/internal/creativescene/jobs_pose.go` | 修改 | 场景写入者、任务与冲突、求解及断开 |
+| `backend/internal/creativemcp/handler.go`、`backend/internal/creativemcp/ratelimit.go` | 修改 | 目录选择、调用 ID、工具标注、并发等待 |
+| `backend/internal/platform/oauth/store.go`、`backend/internal/platform/oauth/authorize.go`、`backend/internal/platform/oauth/token.go`、`backend/internal/platform/oauth/connections.go`、`backend/internal/platform/store/oauth.go` | 修改 | 授权版本、事务复核、批量展示名与撤销钩子 |
+| `backend/cmd/server/main.go`、`backend/cmd/creative-worker/main.go`、`backend/internal/platform/config/config.go`、`backend/internal/platform/httpapi/mcp.go`、`backend/internal/platform/httpapi/oauth.go`、`backend/internal/platform/httpapi/router.go`、`backend/internal/platform/httpapi/creative_documents.go` | 修改 | 组合根、开放策略、完成准入与历史路由 |
+| `backend/internal/platform/store/migrations/` | 新增 | 以届时空闲编号增加成对迁移与回滚防护 |
+| `api/openapi.yaml`、`backend/internal/platform/httpapi/api.gen.go`、`frontend/src/api/schema.d.ts` | 修改 / 生成 | 修订过滤与展示字段 |
+| `frontend/src/creative-canvas/agents/AgentsPage.tsx`、`frontend/src/pages/auth/consentRequest.ts`、`frontend/src/pages/auth/AgentConsentPage.tsx` | 修改 | 接入和授权页显示实际开放能力、数据去向和费用 |
+| `frontend/src/creative-canvas/editor/WorkspacePage.tsx`、`frontend/src/creative-scene/SceneEditor.tsx`、`frontend/src/creative-scene/history.ts`、`frontend/src/creative-scene/panels/HistoryPanel.tsx`、`frontend/src/creative-scene/agentActivity.ts` | 修改 | 定位、署名、恢复与高亮 |
+| `docs/dev/creative-mcp.md` | 修改 | 真实目录、前置条件、重试、降级、排错 |
 
 ## 验证与交付
 
-| 验收 | 怎么验证 |
+| 验收 | 需要的证据 |
 |---|---|
-| AC-C2-1 | 外部与内置对照测试（同一组动作，画布结果相同）；`focus` 的前端单测 |
-| AC-C2-2、AC-C2-4 | `creativeagent` 用假生成器：40 秒内完成、超时返回句柄、`wait_tasks` 拿到同样的结果；别的连接、别的账号的句柄是 `not_found`；超过 8 个句柄被拒绝 |
-| AC-C2-3 | `creativegeneration` 集成测试：预检前后执行行、网关预留、操作回执、任务队列的行数不变；额度不足、提示词版本不符时，错误与真实提交相同 |
-| AC-C2-5 | 资产库对照测试；外部日志只能由本连接读到；手工把日志的 `created_at` 改到 10 分钟以前，`read_library_result` 能收尾 |
-| AC-C2-6 | 假压缩器：40 秒上限生效、超时不改图 |
-| AC-C2-7 | 两账号越权测试覆盖 11 个工具；在受理事务的复核前断开连接，生成不受理；资产库阶段之间断开，之后的阶段记为未执行 |
-| AC-C2-8 | `edit_canvas` 外部新建 `scene` 被整批拒绝，画布不变 |
-| AC-C2-9 | `creativeagent` 现有测试全部通过；资产库日志的操作 ID 派生有固定值测试，保证运行路径逐字不变 |
-| AC-C2-10 | owner 在 Claude Code、Codex CLI 实测，结果记入 `discovery/research/host-runs.md` |
+| AC-C2-1、AC-C2-8 | 真实数据库双连接，改 A 不放行旧 B，重启后后台落图来源正确，恢复与 Cmd+Z 不混身份。浏览器验证焦点、高亮、版本分组、过滤和恢复 |
+| AC-C2-2、AC-C2-3 | 假供应商核对最后一笔余额时响应丢失、重放、同键异参、并发和执行发布冲突。预检前后核对执行、预算、回执、队列与节点计数 |
+| AC-C2-4、AC-C2-9 | Go SDK 端到端验证三类句柄混查、原子归属拒绝、四类任务首包丢失和同键并发、超时、主动断开、凭据重放、迟到页面完成、旧会话重新授权与等待名额释放 |
+| AC-C2-5、AC-C2-12 | 资产库阶段任意中断，推进测试时钟至收尾。角色卡多视图、来源、过期补丁、旧节点固定、被删除素材及跨账号引用 |
+| AC-C2-6 | 假编码器覆盖无收益、采用竞争、超时、断开、进程退出与未采用候选回收 |
+| AC-C2-7、AC-C2-14 | 四类客户端任务，用真实页面与假执行器覆盖等待、无 GPU、旧页面、重试、无改动、冲突、导出链接、画面复核与来源。姿态空补丁无新修订，回看不替代实际写入证据 |
+| AC-C2-10 | 对照 33 项注册、三项外部专用能力、不同部署、C1 旧连接、受限状态的直接调用与实际目录。检查真实协议错误与含图返回，不仅检查 schema |
+| AC-C2-11 | 在本子项 `discovery/research/host-runs.md` 记录两个 CLI 各两条完整流程，标明模型和版本、测试账号环境、费用及限制。公网两宿主单列 |
+| AC-C2-13 | 假搜索与下载器，混合失败、重复键、预览超限、两连接同时预留、进程退出与租约过期、取消和清理 |
+| AC-C2-15 | 六个内置 manifest 逐项检查。补本账号与他人版本、停用、资源越界、缺生成器和缺宿主浏览能力，验证正文无旁路 |
 
-- **迁移**：`store` 的迁移测试覆盖新约束、存量行不受影响、`down` 遇到外部行时拒绝。
-- **MCP 端到端**：`httpapi/mcp_test.go` 用 Go SDK 客户端：`tools/list` 有 17 个工具；`generate_node` 进行中返回句柄，`wait_tasks` 拿到结果。
-- **定向门禁**：`check-go PKG=` 覆盖 `creativeagent`、`creativegeneration`、`creativecanvas`、`creativemcp`、`platform/oauth`、`platform/httpapi`、`platform/store`，加上 `check-frontend`；合回 develop 时跑 `check-merge`。
-- **观测**：沿用 C1 的 `external agent tool call` 日志，另记：
-  - 生成句柄：`execution_id`；
-  - 预检：`dry_run=true`；
-  - 资产库收尾：`library call settled`，带 `result_id`、`reason=external_window`。
-- **灰度与回滚**：仍由 `MCP_ENABLED` 控制。迁移只加列、放宽约束；回滚代码不需要回滚数据。
+先做受影响包和前端定向测试。迁移、并发和去重使用真实容器数据库。跨包实现按项目门禁执行 `make check-go`、`make generate-check`，界面改动做对应前端及浏览器验证。技术检查与真实宿主记录分开。
 
 ## 未决事项
 
-| # | 问题 | 影响 | 解决方式 | 最晚解决时点 |
-|---|---|---|---|---|
-| U4 | 画布写入署名 | 本次画布命令 | 已按 roadmap 定为 C2 不署名（「局部设计与偏差」4） | 已解决 |
-| C2-U1 | ChatGPT、claude.ai 连接器的工具超时：40 秒加句柄是否够用 | AC-5 在网页宿主上的表现 | 有公网域名的环境实测；不够时只调小等待时间，不改句柄机制 | Epic 整体验收前 |
-| C2-U2 | Epic 修订 v3：`data: 通用文档` 挪到 C3 | 本次范围、AC-C2-8 | owner 与本设计一起审阅 | 本设计批准时 |
+| 事项 | 影响与处理 | 最晚时点 |
+|---|---|---|
+| 画布协作交接 | 逐项确认来源、基线、本人撤销，按实际迁移顺序重核。并行的图像调整、视口、视频和场景装配以合入版本为准 | 相关工具开放前 |
+| 宿主行为 | 现场核对首轮与等待时限、含图文本、重试键、依赖提示。记录能力缺口，不把未测项列为通过 | CLI 在 C2，公网在 Epic 整体验收前 |
