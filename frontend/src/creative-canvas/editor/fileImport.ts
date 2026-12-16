@@ -1,5 +1,7 @@
 import {
   classifyFile,
+  classifyUpload,
+  type UploadKind,
   readableFileName,
   type MediaCapabilities,
   type MediaKind,
@@ -8,22 +10,24 @@ import { defaultNodeSize } from './outbox.ts'
 
 // 拖入画布或资产库的一批文件：可导入的按顺序建节点或资产，其余逐项说明原因。
 // GLB 模型（VRM 也是 GLB）要先换算（导入模型对话框），只有资产库收：models 为 true 时单列出来。
-export type ImportPlan = {
-  accepted: { file: File; kind: MediaKind }[]
+export type ImportPlan<K extends UploadKind = MediaKind> = {
+  accepted: { file: File; kind: K }[]
   rejected: { file: File; message: string }[]
   models: File[]
 }
 
 export const isModelFile = (file: File) => /\.(glb|vrm)$/i.test(file.name)
 
+export function importPlan(files: File[], capabilities: MediaCapabilities): ImportPlan
+export function importPlan(files: File[], capabilities: MediaCapabilities, options: { models?: boolean }): ImportPlan<UploadKind>
 export function importPlan(
   files: File[],
   capabilities: MediaCapabilities,
   { models = false }: { models?: boolean } = {},
-): ImportPlan {
-  const plan: ImportPlan = { accepted: [], rejected: [], models: [] }
+): ImportPlan<UploadKind> {
+  const plan: ImportPlan<UploadKind> = { accepted: [], rejected: [], models: [] }
   for (const file of files) {
-    const classified = classifyFile(file, capabilities)
+    const classified = models ? classifyUpload(file, capabilities) : classifyFile(file, capabilities)
     if (isModelFile(file)) {
       if (models) plan.models.push(file)
       else plan.rejected.push({ file, message: '模型只能导入到资产库' })

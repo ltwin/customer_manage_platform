@@ -15,16 +15,16 @@ import (
 // every model and image revision it references, read in the same snapshot
 // with a fixed number of queries.
 func view(ctx context.Context, tx store.ReadTxAccountScope, cur creativedocument.Current) (json.RawMessage, error) {
-	scene, objects, err := completedScene(cur.Content.Payload)
+	scene, objects, hdris, err := completedScene(cur.Content.Payload)
 	if err != nil {
 		return nil, err
 	}
-	return referencedView(ctx, tx, scene, objects)
+	return referencedView(ctx, tx, scene, objects, hdris)
 }
 
 // referencedView is a read's scene with the models and images objects
-// reference.
-func referencedView(ctx context.Context, tx store.ReadTxAccountScope, scene any, objects []Object) (json.RawMessage, error) {
+// reference, and the account HDRIs listed (hdris, the environment's).
+func referencedView(ctx context.Context, tx store.ReadTxAccountScope, scene any, objects []Object, hdris []string) (json.RawMessage, error) {
 	models, err := readModels(ctx, tx, modelRefs(objects))
 	if err != nil {
 		return nil, err
@@ -33,7 +33,11 @@ func referencedView(ctx context.Context, tx store.ReadTxAccountScope, scene any,
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]any{"scene": scene, "models": models, "images": images})
+	hdriViews, err := readHDRIs(ctx, tx, hdris)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"scene": scene, "models": models, "images": images, "hdris": hdriViews})
 }
 
 // completedScene is the stored snapshot as is, unless a camera, a light, the
@@ -41,8 +45,10 @@ func referencedView(ctx context.Context, tx store.ReadTxAccountScope, scene any,
 // the snapshot is decoded, which completes it, so the response always
 // carries every field.
 // A physical sky's night (W3) and aerial perspective (W4) are each checked
-// as a whole: completeSky fills them in one go.
-func completedScene(p creativecontent.Payload) (any, []Object, error) {
+// as a whole: completeSky fills them in one go. An HDRI sky is always
+// decoded: the snapshot leaves its defaults out and the read fills them in.
+// hdris is the account HDRI the environment references, if any.
+func completedScene(p creativecontent.Payload) (any, []Object, []string, error) {
 	var stored struct {
 		Render      storedRender `json:"render"`
 		Environment struct {
@@ -57,10 +63,10 @@ func completedScene(p creativecontent.Payload) (any, []Object, error) {
 		Objects   []Object           `json:"objects"`
 	}
 	if err := json.Unmarshal(p.Scene, &stored); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sky := stored.Environment.Sky
-	complete := stored.Objects != nil && stored.Timeline != nil && stored.Render.complete() && (sky.Kind != SkyPhysical ||
+	complete := stored.Objects != nil && stored.Timeline != nil && stored.Render.complete() && sky.Kind != "hdri" && (sky.Kind != SkyPhysical ||
 		sky.Night != nil && nightComplete(*sky.Night) && sky.AerialPerspective != nil && aerialComplete(*sky.AerialPerspective))
 	for _, o := range stored.Objects {
 		complete = complete && (o.Camera == nil || cameraComplete(*o.Camera)) && (o.Light == nil || lightComplete(*o.Light))
@@ -70,33 +76,35 @@ func completedScene(p creativecontent.Payload) (any, []Object, error) {
 	}
 	if complete {
 		if stored.Render.TransparentBackground != nil {
-			return p.Scene, stored.Objects, nil
+			return p.Scene, stored.Objects, nil, nil
 		}
 		// A current snapshot intentionally omits false. Complete just render
 		// and pass the already decoded objects to the reference readers.
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(p.Scene, &fields); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		var render Render
 		if err := json.Unmarshal(fields["render"], &render); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		raw, err := json.Marshal(render)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		fields["render"] = raw
-		return fields, stored.Objects, nil
+		return fields, stored.Objects, nil, nil
 	}
 	s, err := decodeScene(p)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if s.Objects == nil {
 		s.Objects = []Object{}
 	}
-	return s, s.Objects, nil
+	hdris := hdriRefs(s.Environment)
+	s.Environment.Sky = s.Environment.Sky.withHDRIDefaults()
+	return s, s.Objects, hdris, nil
 }
 
 // storedRender tells which render fields a stored snapshot holds.
@@ -121,6 +129,7 @@ func (r storedRender) complete() bool {
 // whose content units are listed.
 func unitView(ctx context.Context, tx store.ReadTxAccountScope, s Scene, units []string) (json.RawMessage, error) {
 	var listed []Object
+	var hdris []string
 	out := map[string]any{}
 	sceneAnim := map[string]Channel{}
 	hierarchy := false
@@ -137,7 +146,10 @@ func unitView(ctx context.Context, tx store.ReadTxAccountScope, s Scene, units [
 	for _, u := range units {
 		switch u {
 		case unitEnvironment:
-			out[unitEnvironment] = s.Environment
+			e := s.Environment
+			hdris = hdriRefs(e)
+			e.Sky = e.Sky.withHDRIDefaults()
+			out[unitEnvironment] = e
 			maps.Copy(sceneAnim, sceneUnitChannels(s, u))
 			continue
 		case unitRender:
@@ -189,7 +201,7 @@ func unitView(ctx context.Context, tx store.ReadTxAccountScope, s Scene, units [
 		}
 		out[unitObjects] = objects
 	}
-	return referencedView(ctx, tx, out, listed)
+	return referencedView(ctx, tx, out, listed, hdris)
 }
 
 // summary is what a canvas card shows: object counts, the ground included.

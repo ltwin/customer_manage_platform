@@ -9,6 +9,7 @@ import (
 
 func TestImageDocumentMigrationRollback(t *testing.T) {
 	url, db := openMaterialTextures(t)
+	rollbackCreativeHDRI(t, url)
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +31,7 @@ func TestImageDocumentMigrationRollback(t *testing.T) {
 			if _, err := seeded.Exec(tc.seed); err != nil {
 				t.Fatal(err)
 			}
+			rollbackCreativeHDRI(t, u)
 			if err := store.MigrateDownOneForTest(u); err == nil || !strings.Contains(err.Error(), "while image data exists") {
 				t.Fatalf("lossy rollback: %v", err)
 			}

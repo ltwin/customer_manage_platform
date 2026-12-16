@@ -3,6 +3,7 @@ import { read } from './api.ts'
 import {
   cancelUpload,
   classifyFile,
+  classifyUpload,
   discardCandidate,
   readableFileName,
   settledUpload,
@@ -157,12 +158,13 @@ export function useUploads(
       const items: UploadItem[] = files
         .slice(0, capabilities.batch_limit)
         .map((file, i) => {
-          const classified = classifyFile(file, capabilities)
+          const destination = target(file, i)
+          const classified = destination.kind === 'asset' ? classifyUpload(file, capabilities) : classifyFile(file, capabilities)
           return {
             id: crypto.randomUUID(),
             name: readableFileName(file.name),
             size: file.size,
-            target: target(file, i),
+            target: destination,
             file,
             stage: 'error' in classified ? 'rejected' : 'queued',
             sent: 0,

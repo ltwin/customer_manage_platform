@@ -208,7 +208,11 @@ func (f *fixture) drain(t *testing.T, scope store.AccountScope) {
 // uploadFile drives the client protocol: create → poll → sign parts → PUT → complete.
 func (f *fixture) uploadFile(t *testing.T, scope store.AccountScope, name, mime, kind string, body []byte, target creativemedia.Target) creativemedia.UploadView {
 	t.Helper()
-	accepted := must[creativemedia.UploadView](t)(f.svc.CreateUpload(t.Context(), scope, command(t, creativemedia.CreateUploadInput{FileName: name, Kind: kind, Mime: mime, Size: int64(len(body)), Rights: rights(), Target: target})))
+	return f.uploadInput(t, scope, creativemedia.CreateUploadInput{FileName: name, Kind: kind, Mime: mime, Size: int64(len(body)), Rights: rights(), Target: target}, body)
+}
+func (f *fixture) uploadInput(t *testing.T, scope store.AccountScope, input creativemedia.CreateUploadInput, body []byte) creativemedia.UploadView {
+	t.Helper()
+	accepted := must[creativemedia.UploadView](t)(f.svc.CreateUpload(t.Context(), scope, command(t, input)))
 	if accepted.State != "created" {
 		t.Fatalf("accepted %+v", accepted)
 	}

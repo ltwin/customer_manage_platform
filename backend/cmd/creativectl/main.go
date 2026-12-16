@@ -32,7 +32,7 @@ const (
 	// deploy script has to be able to tell the two apart without parsing text.
 	exitConflict = 4
 
-	usage = "使用 skill import、skill reclaim、textures import、textures check、models import 或 models check"
+	usage = "使用 skill import、skill reclaim、textures import、textures check、hdris import、hdris check、models import 或 models check"
 )
 
 // application is the slice of the skill service this command drives. Narrowing
@@ -47,6 +47,7 @@ type commandDeps struct {
 	stderr       io.Writer
 	loadConfig   func() (config.Config, error)
 	open         func(context.Context, config.Config, string) (application, store.AccountScope, func(), error)
+	openHDRIs    func(config.Config) (textureStore, error)
 	openTextures func(config.Config) (textureStore, error)
 	fetchTexture creativescene.FetchBuiltinTexture
 	openModels   func(config.Config) (modelStore, error)
@@ -112,8 +113,8 @@ func run(ctx context.Context, args []string, deps commandDeps) int {
 	if deps.openModels == nil {
 		deps.openModels = openModels
 	}
-	if len(args) >= 2 && args[0] == "textures" && (args[1] == "import" || args[1] == "check") {
-		return runTextures(ctx, args[1], args[2:], deps)
+	if len(args) >= 2 && (args[0] == "textures" || args[0] == "hdris") && (args[1] == "import" || args[1] == "check") {
+		return runTextures(ctx, args[0], args[1], args[2:], deps)
 	}
 	if len(args) >= 2 && args[0] == "models" && (args[1] == "import" || args[1] == "check") {
 		return runModels(ctx, args[1], args[2:], deps)

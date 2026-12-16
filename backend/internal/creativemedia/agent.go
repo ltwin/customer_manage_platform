@@ -49,13 +49,13 @@ func (s *Service) AgentImage(ctx context.Context, scope store.AccountScope, revi
 			return err
 		}
 		switch rev.Kind {
-		case "image":
+		case "image", creativecontent.HDRIKind:
 			for _, candidate := range rev.Media {
 				if candidate.Role == "display" {
 					media = candidate
 					break
 				}
-				if candidate.Role == "original" {
+				if candidate.Role == "original" && rev.Kind == "image" {
 					media = candidate
 				}
 			}

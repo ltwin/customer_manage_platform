@@ -5,10 +5,10 @@ export const posePlacementNotice = '姿态只能用到 3D 场景里的带骨骼�
 export const hasPoseAsset = (assets: readonly Asset[]) => assets.some((asset) => asset.kind === 'pose')
 /** 能放到画布上的素材；模型只能放进 3D 场景，材质只能用到场景物件的槽位上。 */
 export type CanvasAsset = Asset & {
-  kind: Exclude<Asset['kind'], 'model' | 'material' | 'pose'>
+  kind: Exclude<Asset['kind'], 'model' | 'material' | 'pose' | 'hdri'>
 }
 export const isCanvasAsset = (a: Asset): a is CanvasAsset =>
-  a.kind !== 'model' && a.kind !== 'material' && a.kind !== 'pose'
+  a.kind !== 'model' && a.kind !== 'material' && a.kind !== 'pose' && a.kind !== 'hdri'
 export const acceptsCharacterReference = (typeKey: string) =>
   typeKey === 'core.image'
 

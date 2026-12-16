@@ -70,7 +70,11 @@ func TestMCPPoseReadsOverOAuth(t *testing.T) {
 	}
 	all := search(map[string]any{"source": "builtin", "limit": 1})
 	materials, models, poses := creativescene.BuiltinMaterials(""), creativescene.BuiltinModelIDs(), creativescene.BuiltinPoseIDs()
-	if len(all) != len(materials)+len(models)+len(poses) || all[len(materials)-1]["builtin_id"] != materials[len(materials)-1].ID ||
+	hdris := creativescene.BuiltinHDRIs("")
+	if items := search(map[string]any{"source": "builtin", "kind": "hdri", "query": "softbox", "limit": 1}); len(items) != 1 || items[0]["builtin_id"] != "studio_softbox@1" {
+		t.Fatal(items)
+	}
+	if len(all) != len(materials)+len(models)+len(poses)+len(hdris) || all[len(all)-len(hdris)]["builtin_id"] != hdris[0].ID || all[len(materials)-1]["builtin_id"] != materials[len(materials)-1].ID ||
 		all[len(materials)]["builtin_id"] != models[0] || all[len(materials)+len(models)-1]["builtin_id"] != models[len(models)-1] ||
 		all[len(materials)+len(models)]["builtin_id"] != poses[0] {
 		t.Fatalf("builtin search ordering: %v", all)
@@ -88,6 +92,10 @@ func TestMCPPoseReadsOverOAuth(t *testing.T) {
 			t.Fatalf("MCP pose thumbnail: %T, %v", result.Content[1], ok)
 		}
 		return body, img.Data
+	}
+	hdri, preview := read(map[string]any{"builtin_id": "studio_softbox@1"}, "image/webp")
+	if cfg, err := webp.DecodeConfig(bytes.NewReader(preview)); err != nil || cfg.Width != 512 || cfg.Height != 256 || !strings.Contains(hdri, `"hdri":"studio_softbox@1"`) {
+		t.Fatal(hdri)
 	}
 	body, data := read(map[string]any{"content_revision_id": mine, "offset": 0, "limit": 1}, "image/png")
 	var account struct {

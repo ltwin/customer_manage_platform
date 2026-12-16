@@ -91,7 +91,7 @@ func TestBuiltinSourceRefusals(t *testing.T) {
 		t.Fatalf("built-in models: %s %v", out, err)
 	}
 	// The bodies' own textured materials (listed: false) are not offered.
-	if out, err := h.searchAssets(t.Context(), `{"source":"builtin","limit":1}`); err != nil || strings.Contains(out, "ubc_") || strings.Count(out, `"builtin_id"`) != len(creativescene.BuiltinMaterials(""))+len(creativescene.BuiltinModelIDs())+len(creativescene.BuiltinPoseIDs()) {
+	if out, err := h.searchAssets(t.Context(), `{"source":"builtin","limit":1}`); err != nil || strings.Contains(out, "ubc_") || strings.Count(out, `"builtin_id"`) != len(creativescene.BuiltinMaterials(""))+len(creativescene.BuiltinModelIDs())+len(creativescene.BuiltinPoseIDs())+len(creativescene.BuiltinHDRIs("")) {
 		t.Fatalf("all built-ins come at once, whatever the limit: %s %v", out, err)
 	}
 	if _, err := h.readAsset(t.Context(), `{"builtin_id":"glass@1","offset":0,"limit":1}`); !errors.As(err, &refusal) || !strings.Contains(refusal.message, "wood_floor@1") {
@@ -205,4 +205,31 @@ func TestAssistantPlacesABuiltinModel(t *testing.T) {
 		}
 	}
 	t.Fatal("the body was not placed")
+}
+
+func TestAssistantHDRI(t *testing.T) {
+	f := setup(t)
+	useModel(t, f, func(m *llmgateway.ModelConfig) { m.Capability.ImageInput = true })
+	f.queue()
+	c := f.conversation(f.alice, f.canvasID)
+	consent := contextConsent(t, f, c.ID)
+	h := lookupHandler(t, f, c.ID, consent)
+	f.poseConsentClasses(consent, "text", "image_preview")
+	out, err := h.searchAssets(t.Context(), `{"source":"builtin","kind":"hdri","query":"softbox","limit":1}`)
+	if err != nil || !strings.Contains(out, `"sky":{"kind":"hdri","hdri":"studio_softbox@1"}`) {
+		t.Fatal(out, err)
+	}
+	read, err := h.readAsset(t.Context(), `{"builtin_id":"studio_softbox@1"}`)
+	if err != nil || !strings.Contains(read, `"image_revision_id":"builtin-hdri:studio_softbox@1"`) {
+		t.Fatal(read, err)
+	}
+	img, err := f.service.agentImage(t.Context(), f.alice, "builtin-hdri:studio_softbox@1", 1<<20)
+	if err != nil || img.MIME != "image/webp" {
+		t.Fatal(img, err)
+	}
+	h.held.Model.Capability.ImageInput = false
+	read, err = h.readAsset(t.Context(), `{"builtin_id":"studio_softbox@1"}`)
+	if err != nil || !strings.Contains(read, "model_cannot_see_images") || strings.Contains(read, "image_revision_id") {
+		t.Fatal(read, err)
+	}
 }

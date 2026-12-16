@@ -595,7 +595,7 @@ export function AssetPanel({
               <small>拖到视图里的物件或属性栏的材质槽上使用</small>
             </>
           ) : (
-            <small>{readOnly ? '当前不能编辑场景' : '平台提供的真实照片贴图材质，拖到视图里的物件或属性栏的材质槽上'}</small>
+            <small>{readOnly ? '当前不能编辑场景' : '内置贴图材质，拖到视图里的物件或属性栏的材质槽上'}</small>
           )
         ) : single ? (
           <>

@@ -1425,6 +1425,7 @@ func (e CreativeContentDraftKind) Valid() bool {
 const (
 	CreativeContentRevisionKindAudio     CreativeContentRevisionKind = "audio"
 	CreativeContentRevisionKindCharacter CreativeContentRevisionKind = "character"
+	CreativeContentRevisionKindHdri      CreativeContentRevisionKind = "hdri"
 	CreativeContentRevisionKindImage     CreativeContentRevisionKind = "image"
 	CreativeContentRevisionKindLink      CreativeContentRevisionKind = "link"
 	CreativeContentRevisionKindMaterial  CreativeContentRevisionKind = "material"
@@ -1440,6 +1441,8 @@ func (e CreativeContentRevisionKind) Valid() bool {
 	case CreativeContentRevisionKindAudio:
 		return true
 	case CreativeContentRevisionKindCharacter:
+		return true
+	case CreativeContentRevisionKindHdri:
 		return true
 	case CreativeContentRevisionKindImage:
 		return true
@@ -1601,6 +1604,60 @@ func (e CreativeGraphReadKind) Valid() bool {
 	case CreativeGraphReadKindNode:
 		return true
 	case CreativeGraphReadKindVersion:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeHDRIContentPayloadHdriFormat.
+const (
+	CreativeHDRIContentPayloadHdriFormatExr CreativeHDRIContentPayloadHdriFormat = "exr"
+	CreativeHDRIContentPayloadHdriFormatHdr CreativeHDRIContentPayloadHdriFormat = "hdr"
+)
+
+// Valid indicates whether the value is a known member of the CreativeHDRIContentPayloadHdriFormat enum.
+func (e CreativeHDRIContentPayloadHdriFormat) Valid() bool {
+	switch e {
+	case CreativeHDRIContentPayloadHdriFormatExr:
+		return true
+	case CreativeHDRIContentPayloadHdriFormatHdr:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeHDRIContentPayloadHdriInputSpace.
+const (
+	CreativeHDRIContentPayloadHdriInputSpaceLinearSrgb CreativeHDRIContentPayloadHdriInputSpace = "linear_srgb"
+)
+
+// Valid indicates whether the value is a known member of the CreativeHDRIContentPayloadHdriInputSpace enum.
+func (e CreativeHDRIContentPayloadHdriInputSpace) Valid() bool {
+	switch e {
+	case CreativeHDRIContentPayloadHdriInputSpaceLinearSrgb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeHDRIContentPayloadHdriSpaceSource.
+const (
+	CreativeHDRIContentPayloadHdriSpaceSourceAssumed  CreativeHDRIContentPayloadHdriSpaceSource = "assumed"
+	CreativeHDRIContentPayloadHdriSpaceSourceDeclared CreativeHDRIContentPayloadHdriSpaceSource = "declared"
+	CreativeHDRIContentPayloadHdriSpaceSourceMetadata CreativeHDRIContentPayloadHdriSpaceSource = "metadata"
+)
+
+// Valid indicates whether the value is a known member of the CreativeHDRIContentPayloadHdriSpaceSource enum.
+func (e CreativeHDRIContentPayloadHdriSpaceSource) Valid() bool {
+	switch e {
+	case CreativeHDRIContentPayloadHdriSpaceSourceAssumed:
+		return true
+	case CreativeHDRIContentPayloadHdriSpaceSourceDeclared:
+		return true
+	case CreativeHDRIContentPayloadHdriSpaceSourceMetadata:
 		return true
 	default:
 		return false
@@ -2052,6 +2109,7 @@ func (e CreativeInternalDocumentTypeKey) Valid() bool {
 const (
 	CreativeLibraryAssetKindAudio     CreativeLibraryAssetKind = "audio"
 	CreativeLibraryAssetKindCharacter CreativeLibraryAssetKind = "character"
+	CreativeLibraryAssetKindHdri      CreativeLibraryAssetKind = "hdri"
 	CreativeLibraryAssetKindImage     CreativeLibraryAssetKind = "image"
 	CreativeLibraryAssetKindLink      CreativeLibraryAssetKind = "link"
 	CreativeLibraryAssetKindMaterial  CreativeLibraryAssetKind = "material"
@@ -2067,6 +2125,8 @@ func (e CreativeLibraryAssetKind) Valid() bool {
 	case CreativeLibraryAssetKindAudio:
 		return true
 	case CreativeLibraryAssetKindCharacter:
+		return true
+	case CreativeLibraryAssetKindHdri:
 		return true
 	case CreativeLibraryAssetKindImage:
 		return true
@@ -2147,6 +2207,7 @@ func (e CreativeMediaCapabilitiesSchemaVersion) Valid() bool {
 // Defines values for CreativeMediaFormatKind.
 const (
 	CreativeMediaFormatKindAudio CreativeMediaFormatKind = "audio"
+	CreativeMediaFormatKindHdri  CreativeMediaFormatKind = "hdri"
 	CreativeMediaFormatKindImage CreativeMediaFormatKind = "image"
 	CreativeMediaFormatKindVideo CreativeMediaFormatKind = "video"
 )
@@ -2155,6 +2216,8 @@ const (
 func (e CreativeMediaFormatKind) Valid() bool {
 	switch e {
 	case CreativeMediaFormatKindAudio:
+		return true
+	case CreativeMediaFormatKindHdri:
 		return true
 	case CreativeMediaFormatKindImage:
 		return true
@@ -2954,6 +3017,60 @@ func (e CreativeSceneDocumentTypeKey) Valid() bool {
 	}
 }
 
+// Defines values for CreativeSceneHDRISummaryFormat.
+const (
+	CreativeSceneHDRISummaryFormatExr CreativeSceneHDRISummaryFormat = "exr"
+	CreativeSceneHDRISummaryFormatHdr CreativeSceneHDRISummaryFormat = "hdr"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneHDRISummaryFormat enum.
+func (e CreativeSceneHDRISummaryFormat) Valid() bool {
+	switch e {
+	case CreativeSceneHDRISummaryFormatExr:
+		return true
+	case CreativeSceneHDRISummaryFormatHdr:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneHDRISummaryInputSpace.
+const (
+	CreativeSceneHDRISummaryInputSpaceLinearSrgb CreativeSceneHDRISummaryInputSpace = "linear_srgb"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneHDRISummaryInputSpace enum.
+func (e CreativeSceneHDRISummaryInputSpace) Valid() bool {
+	switch e {
+	case CreativeSceneHDRISummaryInputSpaceLinearSrgb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeSceneHDRISummarySpaceSource.
+const (
+	CreativeSceneHDRISummarySpaceSourceAssumed  CreativeSceneHDRISummarySpaceSource = "assumed"
+	CreativeSceneHDRISummarySpaceSourceDeclared CreativeSceneHDRISummarySpaceSource = "declared"
+	CreativeSceneHDRISummarySpaceSourceMetadata CreativeSceneHDRISummarySpaceSource = "metadata"
+)
+
+// Valid indicates whether the value is a known member of the CreativeSceneHDRISummarySpaceSource enum.
+func (e CreativeSceneHDRISummarySpaceSource) Valid() bool {
+	switch e {
+	case CreativeSceneHDRISummarySpaceSourceAssumed:
+		return true
+	case CreativeSceneHDRISummarySpaceSourceDeclared:
+		return true
+	case CreativeSceneHDRISummarySpaceSourceMetadata:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeSceneJobCompletePayloadErrorCode.
 const (
 	CompileError   CreativeSceneJobCompletePayloadErrorCode = "compile_error"
@@ -3382,22 +3499,22 @@ func (e CreativeSceneRunChangeChange) Valid() bool {
 
 // Defines values for CreativeSceneSkyKind.
 const (
-	Color      CreativeSceneSkyKind = "color"
-	Hdri       CreativeSceneSkyKind = "hdri"
-	Physical   CreativeSceneSkyKind = "physical"
-	Procedural CreativeSceneSkyKind = "procedural"
+	CreativeSceneSkyKindColor      CreativeSceneSkyKind = "color"
+	CreativeSceneSkyKindHdri       CreativeSceneSkyKind = "hdri"
+	CreativeSceneSkyKindPhysical   CreativeSceneSkyKind = "physical"
+	CreativeSceneSkyKindProcedural CreativeSceneSkyKind = "procedural"
 )
 
 // Valid indicates whether the value is a known member of the CreativeSceneSkyKind enum.
 func (e CreativeSceneSkyKind) Valid() bool {
 	switch e {
-	case Color:
+	case CreativeSceneSkyKindColor:
 		return true
-	case Hdri:
+	case CreativeSceneSkyKindHdri:
 		return true
-	case Physical:
+	case CreativeSceneSkyKindPhysical:
 		return true
-	case Procedural:
+	case CreativeSceneSkyKindProcedural:
 		return true
 	default:
 		return false
@@ -3503,6 +3620,7 @@ func (e CreativeUploadIoPhase) Valid() bool {
 // Defines values for CreativeUploadKind.
 const (
 	CreativeUploadKindAudio CreativeUploadKind = "audio"
+	CreativeUploadKindHdri  CreativeUploadKind = "hdri"
 	CreativeUploadKindImage CreativeUploadKind = "image"
 	CreativeUploadKindModel CreativeUploadKind = "model"
 	CreativeUploadKindVideo CreativeUploadKind = "video"
@@ -3512,6 +3630,8 @@ const (
 func (e CreativeUploadKind) Valid() bool {
 	switch e {
 	case CreativeUploadKindAudio:
+		return true
+	case CreativeUploadKindHdri:
 		return true
 	case CreativeUploadKindImage:
 		return true
@@ -3608,6 +3728,7 @@ func (e CreativeUploadBindingStatus) Valid() bool {
 // Defines values for CreativeUploadCandidateKind.
 const (
 	CreativeUploadCandidateKindAudio CreativeUploadCandidateKind = "audio"
+	CreativeUploadCandidateKindHdri  CreativeUploadCandidateKind = "hdri"
 	CreativeUploadCandidateKindImage CreativeUploadCandidateKind = "image"
 	CreativeUploadCandidateKindModel CreativeUploadCandidateKind = "model"
 	CreativeUploadCandidateKindVideo CreativeUploadCandidateKind = "video"
@@ -3617,6 +3738,8 @@ const (
 func (e CreativeUploadCandidateKind) Valid() bool {
 	switch e {
 	case CreativeUploadCandidateKindAudio:
+		return true
+	case CreativeUploadCandidateKindHdri:
 		return true
 	case CreativeUploadCandidateKindImage:
 		return true
@@ -3653,9 +3776,25 @@ func (e CreativeUploadCandidateState) Valid() bool {
 	}
 }
 
+// Defines values for CreativeUploadCreatePayloadInputSpace.
+const (
+	LinearSrgb CreativeUploadCreatePayloadInputSpace = "linear_srgb"
+)
+
+// Valid indicates whether the value is a known member of the CreativeUploadCreatePayloadInputSpace enum.
+func (e CreativeUploadCreatePayloadInputSpace) Valid() bool {
+	switch e {
+	case LinearSrgb:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeUploadCreatePayloadKind.
 const (
 	CreativeUploadCreatePayloadKindAudio CreativeUploadCreatePayloadKind = "audio"
+	CreativeUploadCreatePayloadKindHdri  CreativeUploadCreatePayloadKind = "hdri"
 	CreativeUploadCreatePayloadKindImage CreativeUploadCreatePayloadKind = "image"
 	CreativeUploadCreatePayloadKindModel CreativeUploadCreatePayloadKind = "model"
 	CreativeUploadCreatePayloadKindVideo CreativeUploadCreatePayloadKind = "video"
@@ -3665,6 +3804,8 @@ const (
 func (e CreativeUploadCreatePayloadKind) Valid() bool {
 	switch e {
 	case CreativeUploadCreatePayloadKindAudio:
+		return true
+	case CreativeUploadCreatePayloadKindHdri:
 		return true
 	case CreativeUploadCreatePayloadKindImage:
 		return true
@@ -4834,37 +4975,40 @@ func (e ListCreativeAssetsParamsView) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsKind.
 const (
-	Audio     ListCreativeAssetsParamsKind = "audio"
-	Character ListCreativeAssetsParamsKind = "character"
-	Image     ListCreativeAssetsParamsKind = "image"
-	Link      ListCreativeAssetsParamsKind = "link"
-	Material  ListCreativeAssetsParamsKind = "material"
-	Model     ListCreativeAssetsParamsKind = "model"
-	Pose      ListCreativeAssetsParamsKind = "pose"
-	Text      ListCreativeAssetsParamsKind = "text"
-	Video     ListCreativeAssetsParamsKind = "video"
+	ListCreativeAssetsParamsKindAudio     ListCreativeAssetsParamsKind = "audio"
+	ListCreativeAssetsParamsKindCharacter ListCreativeAssetsParamsKind = "character"
+	ListCreativeAssetsParamsKindHdri      ListCreativeAssetsParamsKind = "hdri"
+	ListCreativeAssetsParamsKindImage     ListCreativeAssetsParamsKind = "image"
+	ListCreativeAssetsParamsKindLink      ListCreativeAssetsParamsKind = "link"
+	ListCreativeAssetsParamsKindMaterial  ListCreativeAssetsParamsKind = "material"
+	ListCreativeAssetsParamsKindModel     ListCreativeAssetsParamsKind = "model"
+	ListCreativeAssetsParamsKindPose      ListCreativeAssetsParamsKind = "pose"
+	ListCreativeAssetsParamsKindText      ListCreativeAssetsParamsKind = "text"
+	ListCreativeAssetsParamsKindVideo     ListCreativeAssetsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsKind enum.
 func (e ListCreativeAssetsParamsKind) Valid() bool {
 	switch e {
-	case Audio:
+	case ListCreativeAssetsParamsKindAudio:
 		return true
-	case Character:
+	case ListCreativeAssetsParamsKindCharacter:
 		return true
-	case Image:
+	case ListCreativeAssetsParamsKindHdri:
 		return true
-	case Link:
+	case ListCreativeAssetsParamsKindImage:
 		return true
-	case Material:
+	case ListCreativeAssetsParamsKindLink:
 		return true
-	case Model:
+	case ListCreativeAssetsParamsKindMaterial:
 		return true
-	case Pose:
+	case ListCreativeAssetsParamsKindModel:
 		return true
-	case Text:
+	case ListCreativeAssetsParamsKindPose:
 		return true
-	case Video:
+	case ListCreativeAssetsParamsKindText:
+		return true
+	case ListCreativeAssetsParamsKindVideo:
 		return true
 	default:
 		return false
@@ -6387,6 +6531,7 @@ type CreativeAssetFacets struct {
 	Kinds struct {
 		Audio     int64 `json:"audio"`
 		Character int64 `json:"character"`
+		Hdri      int64 `json:"hdri"`
 		Image     int64 `json:"image"`
 		Link      int64 `json:"link"`
 		Material  int64 `json:"material"`
@@ -7305,6 +7450,30 @@ type CreativeGroupRenamePayload struct {
 	HierarchyRevision CreativeRevision `json:"hierarchy_revision"`
 	Name              string           `json:"name"`
 }
+
+// CreativeHDRIContentPayload defines model for CreativeHDRIContentPayload.
+type CreativeHDRIContentPayload struct {
+	Hdri struct {
+		ByteSize     int64                                     `json:"byte_size"`
+		Clamped      bool                                      `json:"clamped"`
+		Format       CreativeHDRIContentPayloadHdriFormat      `json:"format"`
+		Height       int                                       `json:"height"`
+		InputSpace   CreativeHDRIContentPayloadHdriInputSpace  `json:"input_space"`
+		MaxLuminance float64                                   `json:"max_luminance"`
+		Sha256       string                                    `json:"sha256"`
+		SpaceSource  CreativeHDRIContentPayloadHdriSpaceSource `json:"space_source"`
+		Width        int                                       `json:"width"`
+	} `json:"hdri"`
+}
+
+// CreativeHDRIContentPayloadHdriFormat defines model for CreativeHDRIContentPayload.Hdri.Format.
+type CreativeHDRIContentPayloadHdriFormat string
+
+// CreativeHDRIContentPayloadHdriInputSpace defines model for CreativeHDRIContentPayload.Hdri.InputSpace.
+type CreativeHDRIContentPayloadHdriInputSpace string
+
+// CreativeHDRIContentPayloadHdriSpaceSource defines model for CreativeHDRIContentPayload.Hdri.SpaceSource.
+type CreativeHDRIContentPayloadHdriSpaceSource string
 
 // CreativeImageBounds defines model for CreativeImageBounds.
 type CreativeImageBounds struct {
@@ -8905,7 +9074,10 @@ type CreativeSceneColor = string
 type CreativeSceneDocument struct {
 	ContentRevisionId string    `json:"content_revision_id"`
 	CreatedAt         time.Time `json:"created_at"`
-	Id                string    `json:"id"`
+
+	// Hdris 按账号 HDRI 修订 ID 索引，未引用时为空对象。不可用时除 usable 外的字段均为空。
+	Hdris map[string]CreativeSceneHDRISummary `json:"hdris"`
+	Id    string                              `json:"id"`
 
 	// Images 以图片 content_revision_id 为键，覆盖快照引用的全部图片（目前只有 material_slots.*.maps.*）；没有贴图时为空对象。 像素不在这里，编辑器按修订调用 POST /creative/media-access-tickets（role 为 original）取原图。
 	Images map[string]CreativeSceneImage `json:"images"`
@@ -8935,7 +9107,7 @@ type CreativeSceneEnvironment struct {
 	Ambient CreativeSceneAmbient                `json:"ambient"`
 	Fog     nullable.Nullable[CreativeSceneFog] `json:"fog"`
 
-	// Sky 只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 带 hdri；color 带 color； physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。 physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。
+	// Sky 只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 在内置 hdri 和账号 content_revision_id 中二选一（修订不可用返回 400 creative_hdri_unavailable）；color 带 color； physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。 physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。
 	Sky CreativeSceneSky `json:"sky"`
 }
 
@@ -9024,6 +9196,27 @@ type CreativeSceneFrameRange struct {
 	End   int `json:"end"`
 	Start int `json:"start"`
 }
+
+// CreativeSceneHDRISummary defines model for CreativeSceneHDRISummary.
+type CreativeSceneHDRISummary struct {
+	ByteSize    nullable.Nullable[int64]                               `json:"byte_size"`
+	Clamped     nullable.Nullable[bool]                                `json:"clamped"`
+	Format      nullable.Nullable[CreativeSceneHDRISummaryFormat]      `json:"format"`
+	Height      nullable.Nullable[int]                                 `json:"height"`
+	InputSpace  nullable.Nullable[CreativeSceneHDRISummaryInputSpace]  `json:"input_space"`
+	SpaceSource nullable.Nullable[CreativeSceneHDRISummarySpaceSource] `json:"space_source"`
+	Usable      bool                                                   `json:"usable"`
+	Width       nullable.Nullable[int]                                 `json:"width"`
+}
+
+// CreativeSceneHDRISummaryFormat defines model for CreativeSceneHDRISummary.Format.
+type CreativeSceneHDRISummaryFormat string
+
+// CreativeSceneHDRISummaryInputSpace defines model for CreativeSceneHDRISummary.InputSpace.
+type CreativeSceneHDRISummaryInputSpace string
+
+// CreativeSceneHDRISummarySpaceSource defines model for CreativeSceneHDRISummary.SpaceSource.
+type CreativeSceneHDRISummarySpaceSource string
 
 // CreativeSceneHeadLookAtResult defines model for CreativeSceneHeadLookAtResult.
 type CreativeSceneHeadLookAtResult struct {
@@ -9524,7 +9717,7 @@ type CreativeSceneRunChanges struct {
 	UndoAll []CreativeSceneRestoreBatch `json:"undo_all"`
 }
 
-// CreativeSceneSky 只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 带 hdri；color 带 color； physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。 physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。
+// CreativeSceneSky 只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 在内置 hdri 和账号 content_revision_id 中二选一（修订不可用返回 400 creative_hdri_unavailable）；color 带 color； physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。 physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。
 type CreativeSceneSky struct {
 	// AerialPerspective 物理天空的空气透视（只在 kind = physical 时允许，其他天空写它返回 400）：摄像机与表面之间的大气让远处景物变蓝变淡， 颜色来自同一套大气模型；天空背景不受影响。地点和手动两种太阳模式下都生效。读取时补齐缺省值，只写一部分时逐项补齐。
 	AerialPerspective *CreativeSceneAerialPerspective `json:"aerial_perspective,omitempty"`
@@ -9533,16 +9726,27 @@ type CreativeSceneSky struct {
 	AirDensity *float32 `json:"air_density,omitempty"`
 
 	// AltitudeM 场景 Y = 0 处的海拔（米）。缺省 0。
-	AltitudeM *float32            `json:"altitude_m,omitempty"`
-	Color     *CreativeSceneColor `json:"color,omitempty"`
+	AltitudeM *float32 `json:"altitude_m,omitempty"`
+
+	// BackgroundBlur 缺省 0。
+	BackgroundBlur  *float32            `json:"background_blur,omitempty"`
+	BackgroundColor *CreativeSceneColor `json:"background_color,omitempty"`
+
+	// BackgroundVisible 缺省 true。
+	BackgroundVisible *bool               `json:"background_visible,omitempty"`
+	Color             *CreativeSceneColor `json:"color,omitempty"`
+	ContentRevisionId *string             `json:"content_revision_id,omitempty"`
 
 	// Date 当地日期 YYYY-MM-DD，1900-01-01…2100-12-31 之间存在的日期。physical 必填，没有缺省值。
 	Date *string `json:"date,omitempty"`
 
 	// DustDensity 尘埃与气溶胶（米氏散射）密度倍率，同 Blender 的 Dust。缺省 1。
-	DustDensity *float32             `json:"dust_density,omitempty"`
-	Hdri        *string              `json:"hdri,omitempty"`
-	Kind        CreativeSceneSkyKind `json:"kind"`
+	DustDensity *float32 `json:"dust_density,omitempty"`
+	Hdri        *string  `json:"hdri,omitempty"`
+
+	// Intensity 缺省 1。
+	Intensity *float32             `json:"intensity,omitempty"`
+	Kind      CreativeSceneSkyKind `json:"kind"`
 
 	// LatitudeDeg 北纬为正。与 longitude_deg、timezone 要么都写，要么都省略（都省略时为上海 31.2304, 121.4737, Asia/Shanghai）。
 	LatitudeDeg *float32 `json:"latitude_deg,omitempty"`
@@ -9564,6 +9768,9 @@ type CreativeSceneSky struct {
 
 	// Place 地点的显示名，不参与计算。缺省空串。
 	Place *string `json:"place,omitempty"`
+
+	// RotationDeg 缺省 0。
+	RotationDeg *float32 `json:"rotation_deg,omitempty"`
 
 	// SunAzimuthDeg physical 缺省 135。
 	SunAzimuthDeg *float32 `json:"sun_azimuth_deg,omitempty"`
@@ -9621,7 +9828,7 @@ type CreativeSceneTexture struct {
 	ContentRevisionId string `json:"content_revision_id"`
 }
 
-// CreativeSceneTextureDetails 读不到的内置贴图或内置模型文件名（creative_texture_unavailable、creative_model_file_unavailable）。
+// CreativeSceneTextureDetails 读不到的内置贴图、HDRI 或模型文件名（creative_texture_unavailable、creative_hdri_unavailable、creative_model_file_unavailable）。
 type CreativeSceneTextureDetails struct {
 	File string `json:"file"`
 }
@@ -9897,7 +10104,10 @@ type CreativeUploadCompletePayload struct {
 type CreativeUploadCreatePayload struct {
 	FileName string `json:"file_name"`
 
-	// Kind model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表
+	// InputSpace 仅 hdri 允许，指定时覆盖文件原色标记。
+	InputSpace *CreativeUploadCreatePayloadInputSpace `json:"input_space,omitempty"`
+
+	// Kind hdri 仅允许 asset 目标，限 64 MiB 的 image/vnd.radiance 或 image/x-exr。model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表
 	Kind CreativeUploadCreatePayloadKind `json:"kind"`
 	Mime string                          `json:"mime"`
 
@@ -9907,7 +10117,10 @@ type CreativeUploadCreatePayload struct {
 	Target CreativeUploadTarget   `json:"target"`
 }
 
-// CreativeUploadCreatePayloadKind model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表
+// CreativeUploadCreatePayloadInputSpace 仅 hdri 允许，指定时覆盖文件原色标记。
+type CreativeUploadCreatePayloadInputSpace string
+
+// CreativeUploadCreatePayloadKind hdri 仅允许 asset 目标，限 64 MiB 的 image/vnd.radiance 或 image/x-exr。model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表
 type CreativeUploadCreatePayloadKind string
 
 // CreativeUploadDetails creative_upload_unavailable 指出不可用的那个暂存上传。
@@ -11955,6 +12168,11 @@ type RestoreCreativeProjectParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
 }
 
+// GetCreativeSceneHDRIParams defines parameters for GetCreativeSceneHDRI.
+type GetCreativeSceneHDRIParams struct {
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}
+
 // CompleteCreativeSceneJobParams defines parameters for CompleteCreativeSceneJob.
 type CompleteCreativeSceneJobParams struct {
 	IdempotencyKey openapi_types.UUID `json:"Idempotency-Key"`
@@ -13555,6 +13773,32 @@ func (t *CreativeContentRevisionPayload) FromCreativePoseContentPayload(v Creati
 
 // MergeCreativePoseContentPayload performs a merge with any union data inside the CreativeContentRevisionPayload, using the provided CreativePoseContentPayload
 func (t *CreativeContentRevisionPayload) MergeCreativePoseContentPayload(v CreativePoseContentPayload) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeHDRIContentPayload returns the union data inside the CreativeContentRevisionPayload as a CreativeHDRIContentPayload
+func (t CreativeContentRevisionPayload) AsCreativeHDRIContentPayload() (CreativeHDRIContentPayload, error) {
+	var body CreativeHDRIContentPayload
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeHDRIContentPayload overwrites any union data inside the CreativeContentRevisionPayload as the provided CreativeHDRIContentPayload
+func (t *CreativeContentRevisionPayload) FromCreativeHDRIContentPayload(v CreativeHDRIContentPayload) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeHDRIContentPayload performs a merge with any union data inside the CreativeContentRevisionPayload, using the provided CreativeHDRIContentPayload
+func (t *CreativeContentRevisionPayload) MergeCreativeHDRIContentPayload(v CreativeHDRIContentPayload) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -15669,6 +15913,9 @@ type ServerInterface interface {
 
 	// (POST /creative/projects/{id}/restore)
 	RestoreCreativeProject(c *gin.Context, id string, params RestoreCreativeProjectParams)
+	// 读取内置 HDRI 全景；支持 HEAD
+	// (GET /creative/scene-hdris/{file})
+	GetCreativeSceneHDRI(c *gin.Context, file string, params GetCreativeSceneHDRIParams)
 	// 渲染端认领一个待执行的场景客户端任务
 	// (POST /creative/scene-jobs/claim)
 	ClaimCreativeSceneJob(c *gin.Context)
@@ -20809,6 +21056,57 @@ func (siw *ServerInterfaceWrapper) RestoreCreativeProject(c *gin.Context) {
 	siw.Handler.RestoreCreativeProject(c, id, params)
 }
 
+// GetCreativeSceneHDRI operation middleware
+func (siw *ServerInterfaceWrapper) GetCreativeSceneHDRI(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "file" -------------
+	var file string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "file", c.Param("file"), &file, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter file: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetCreativeSceneHDRIParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "If-None-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-None-Match")]; found {
+		var IfNoneMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for If-None-Match, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-None-Match", valueList[0], &IfNoneMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter If-None-Match: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IfNoneMatch = &IfNoneMatch
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetCreativeSceneHDRI(c, file, params)
+}
+
 // ClaimCreativeSceneJob operation middleware
 func (siw *ServerInterfaceWrapper) ClaimCreativeSceneJob(c *gin.Context) {
 
@@ -23538,6 +23836,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/creative/projects/:id/archive", wrapper.ArchiveCreativeProject)
 	router.POST(options.BaseURL+"/creative/projects/:id/rename", wrapper.RenameCreativeProject)
 	router.POST(options.BaseURL+"/creative/projects/:id/restore", wrapper.RestoreCreativeProject)
+	router.GET(options.BaseURL+"/creative/scene-hdris/:file", wrapper.GetCreativeSceneHDRI)
 	router.POST(options.BaseURL+"/creative/scene-jobs/claim", wrapper.ClaimCreativeSceneJob)
 	router.POST(options.BaseURL+"/creative/scene-jobs/:job_id/complete", wrapper.CompleteCreativeSceneJob)
 	router.POST(options.BaseURL+"/creative/scene-jobs/:job_id/lease", wrapper.LeaseCreativeSceneJob)

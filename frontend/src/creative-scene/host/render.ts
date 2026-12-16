@@ -8,6 +8,7 @@ import { frameExposure } from '../render/litLook.ts'
 import { applyExposure, preExposure, sceneLowSun, sceneLux } from '../world/exposure.ts'
 import { runExportCaptureLoop, SceneRenderer } from '../render/sceneRenderer.ts'
 import { createRenderer, DeviceLostError, gpuOf, gpuTestHooks, type SceneGPU } from '../render/gpu.ts'
+import { waitForPanorama } from '../render/panorama.ts'
 import { LineRenderer } from '../render/lineArt.ts'
 import { TraceNotReady, traceBase } from '../render/trace/base.ts'
 import { offscreenRenderCapability, type RenderCapability } from '../render/capability.ts'
@@ -189,7 +190,12 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
   }
   try {
     await root.configure({
-      gl: ({ canvas }) => createRenderer({ canvas: canvas as HTMLCanvasElement, alpha: true, output: 'pipeline', role: 'offscreen' }).then((g) => g.renderer),
+      gl: ({ canvas }) => createRenderer({ canvas: canvas as HTMLCanvasElement, alpha: true, output: 'pipeline', role: 'offscreen' }).then((g) => {
+        // Initial panorama loading can reject before the first mount finishes.
+        // Keep ownership here so close() also releases that device on failure.
+        gpu = g
+        return g.renderer
+      }),
       // Tone mapping and sRGB happen in the pipeline's output node; R3F would set them back on the renderer.
       linear: true,
       flat: true,
@@ -200,14 +206,15 @@ export async function openShooter(first: EvaluatedScene, models: Readonly<Record
       camera,
     })
     let store: ReturnType<typeof root.render> | undefined
-    const mount = (next: Look) =>
-      new Promise<void>((resolve, reject) => {
+    const mount = async (next: Look) => {
+      await new Promise<void>((resolve, reject) => {
         store = root.render(createElement(ShotScene, { scene, models, look: next, onCommit: resolve, onError: reject }))
       })
+      if (next === 'lit' && scene.environment.sky.kind === 'hdri') await waitForPanorama(store!.getState().scene)
+    }
     await mount(look)
     const state = store!.getState()
     const g = gpuOf(state.gl)
-    gpu = g
     const three = state.scene
     // The real-time GI's lit pictures draw the world-space layer: the device's base packed before the first (D7).
     const traced = (on: Look) => on === 'lit' && effectiveEngine(engineOf(scene.render), 'lit', true) === 'realtime_gi'

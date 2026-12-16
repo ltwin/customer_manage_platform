@@ -143,6 +143,7 @@ export type ViewportHandle = {
 export type DragModel = { assetID: string; revision: string; summary: SceneModel; mount: Mount; bounds: Bounds }
 
 export type ViewportProps = {
+  inspecting?: boolean
   scene: EvaluatedScene
   /** Unevaluated document/preview scene snapshot, used to distinguish playback evaluation from real scene edits. */
   sourceScene?: Scene
@@ -223,7 +224,8 @@ export function Viewport(props: ViewportProps) {
   const wrap = useRef<HTMLDivElement>(null)
   const r = box && wrap.current ? wrap.current.getBoundingClientRect() : null
   const cameraView = useStore(props.ui, (s) => s.cameraView)
-  const display = displayOf({ display: useStore(props.ui, (s) => s.display) }, props.scene.render)
+  const selectedDisplay = useStore(props.ui, (s) => s.display)
+  const display = props.inspecting ? 'rendered' : displayOf({display:selectedDisplay},props.scene.render)
   const grid = useRef<Mesh>(null)
   // A lost device remounts the Canvas on a new one; edits, selection and the view live outside it.
   const [canvasEpoch, setCanvasEpoch] = useState(0)
@@ -336,7 +338,7 @@ export function Viewport(props: ViewportProps) {
           dpr={[1, 2]}
           camera={{ position: positionToView([10, 8, 12]), up: [0, 0, 1], fov: 45, near: 0.05, far: 5000 }}
         >
-          <Lighting environment={props.scene.environment} display={display} engine={effectiveEngine(engineOf(props.scene.render), display, !ortho)} />
+          <Lighting onError={props.onToolHint} environment={props.scene.environment} display={display} engine={effectiveEngine(engineOf(props.scene.render), display, !ortho)} />
           {showOverlays && <InfiniteGrid ref={grid} position={[0, 0, 0.002]} rotation={[Math.PI / 2, 0, 0]} cellSize={1} sectionSize={5} cellColor="#9a968e" sectionColor="#77736c" fadeDistance={80} />}
           {/* Face edit draws its own lines and tint instead of the object's outline. */}
           <SceneObjects

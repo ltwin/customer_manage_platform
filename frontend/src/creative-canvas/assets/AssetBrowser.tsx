@@ -125,7 +125,7 @@ export default function AssetBrowser({
       ...query,
       kind,
       ...(kind !== 'character' && { characterIP: '', characterWork: '' }),
-      ...((kind === 'character' || kind === 'pose') && { color: '', shape: '' }),
+      ...((kind === 'character' || kind === 'pose' || kind === 'hdri') && { color: '', shape: '' }),
     })
   const children =
     group && !query.q ? groups.filter((g) => g.parent_id === group.id) : []
@@ -289,7 +289,7 @@ export default function AssetBrowser({
             全部{total !== null && <small>{total}</small>}
           </button>
           {KINDS.filter(
-            (k) => query.kind === k.key || (kinds?.[k.key] ?? 0) > 0 || (!drawer && (k.key === 'character' || k.key === 'pose')),
+            (k) => query.kind === k.key || (kinds?.[k.key] ?? 0) > 0 || (!drawer && (k.key === 'character' || k.key === 'pose' || k.key === 'hdri')),
           ).map((k) => (
             <button
               key={k.key}
@@ -305,7 +305,7 @@ export default function AssetBrowser({
         {query.kind === 'pose' && onBuiltinPoses && (
           <PoseSourceSwitch builtin={false} onChange={onBuiltinPoses} />
         )}
-        {query.kind !== 'character' && query.kind !== 'pose' && (
+        {query.kind !== 'character' && query.kind !== 'pose' && query.kind !== 'hdri' && (
           <>
         <button
           type="button"
@@ -952,7 +952,7 @@ function AssetCard({
   selection: string[]
 }) {
   const visual =
-    a.kind === 'image' || a.kind === 'video' || a.kind === 'model' || a.kind === 'material' || a.kind === 'character' || a.kind === 'pose'
+    a.kind === 'image' || a.kind === 'video' || a.kind === 'model' || a.kind === 'material' || a.kind === 'character' || a.kind === 'pose' || a.kind === 'hdri'
   const identity = a.character ? characterIdentity(a.character) : ''
   return (
     <div

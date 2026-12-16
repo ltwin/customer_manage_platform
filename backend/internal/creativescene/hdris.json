@@ -1,0 +1,177 @@
+{
+  "categories": [
+    {
+      "id": "studio",
+      "label": "棚拍"
+    },
+    {
+      "id": "indoor",
+      "label": "室内"
+    },
+    {
+      "id": "outdoor",
+      "label": "外景"
+    },
+    {
+      "id": "night",
+      "label": "夜景"
+    },
+    {
+      "id": "industrial",
+      "label": "工业"
+    }
+  ],
+  "hdris": [
+    {
+      "id": "studio_softbox@1",
+      "label": "柔光箱摄影棚",
+      "category": "studio",
+      "file": {
+        "name": "762731ef23f7584707881a47711dca613e11cf515966685b538dfedfd694784e.hdr",
+        "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/studio_small_08_4k.hdr",
+        "bytes": 23545064,
+        "width": 4096,
+        "height": 2048,
+        "format": "hdr"
+      },
+      "ev_offset": 0.2546,
+      "input_space": "linear_srgb",
+      "tags": [
+        "softbox",
+        "柔光",
+        "金属"
+      ],
+      "source": {
+        "site": "Poly Haven",
+        "asset": "studio_small_08",
+        "author": "Sergej Majboroda",
+        "license": "CC0"
+      }
+    },
+    {
+      "id": "studio_umbrella@1",
+      "label": "反光伞摄影棚",
+      "category": "studio",
+      "file": {
+        "name": "b3a6ae365559247a45ce667a6c3806bb6d2c8f7b6af3a89cc2c38ddc47806d9c.hdr",
+        "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/studio_small_03_4k.hdr",
+        "bytes": 26056941,
+        "width": 4096,
+        "height": 2048,
+        "format": "hdr"
+      },
+      "ev_offset": -1.1537,
+      "input_space": "linear_srgb",
+      "tags": [
+        "umbrella",
+        "棚灯"
+      ],
+      "source": {
+        "site": "Poly Haven",
+        "asset": "studio_small_03",
+        "author": "Greg Zaal",
+        "license": "CC0"
+      }
+    },
+    {
+      "id": "office_day@1",
+      "label": "日光工作室",
+      "category": "indoor",
+      "file": {
+        "name": "ec35529dc7691f2ce6662c5f135a22050543225056b85a21e4b541a7204cb938.hdr",
+        "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/poly_haven_studio_4k.hdr",
+        "bytes": 25873476,
+        "width": 4096,
+        "height": 2048,
+        "format": "hdr"
+      },
+      "ev_offset": 0.3697,
+      "input_space": "linear_srgb",
+      "tags": [
+        "office",
+        "窗光"
+      ],
+      "source": {
+        "site": "Poly Haven",
+        "asset": "poly_haven_studio",
+        "author": "Greg Zaal",
+        "license": "CC0"
+      }
+    },
+    {
+      "id": "spruit_sunrise@1",
+      "label": "晨雾林地",
+      "category": "outdoor",
+      "file": {
+        "name": "b5654f184ffa7f6e4f08d6ac5c59b46556f384dfdc2c9e8f3b982c8f4aff5b46.hdr",
+        "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/spruit_sunrise_4k.hdr",
+        "bytes": 23830974,
+        "width": 4096,
+        "height": 2048,
+        "format": "hdr"
+      },
+      "ev_offset": 0.5803,
+      "input_space": "linear_srgb",
+      "tags": [
+        "sunrise",
+        "日出"
+      ],
+      "source": {
+        "site": "Poly Haven",
+        "asset": "spruit_sunrise",
+        "author": "Greg Zaal",
+        "license": "CC0"
+      }
+    },
+    {
+      "id": "dresden_station_night@1",
+      "label": "德累斯顿夜间车站",
+      "category": "night",
+      "file": {
+        "name": "c44f204816d8e51701216be11ba911b2e451094fadde4565c6fedfac8c5e6eeb.hdr",
+        "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/dresden_station_night_4k.hdr",
+        "bytes": 26397775,
+        "width": 4096,
+        "height": 2048,
+        "format": "hdr"
+      },
+      "ev_offset": -0.413,
+      "input_space": "linear_srgb",
+      "tags": [
+        "station",
+        "荧光灯"
+      ],
+      "source": {
+        "site": "Poly Haven",
+        "asset": "dresden_station_night",
+        "author": "Greg Zaal",
+        "license": "CC0"
+      }
+    },
+    {
+      "id": "abandoned_workshop@1",
+      "label": "旧工业厂房",
+      "category": "industrial",
+      "file": {
+        "name": "85ca08fe9358afe7ced2db630482cbd9e3ae1aac6a6429971a10c0b5fe3bcac7.hdr",
+        "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/abandoned_workshop_4k.hdr",
+        "bytes": 26528900,
+        "width": 4096,
+        "height": 2048,
+        "format": "hdr"
+      },
+      "ev_offset": -0.0599,
+      "input_space": "linear_srgb",
+      "tags": [
+        "warehouse",
+        "车间"
+      ],
+      "source": {
+        "site": "Poly Haven",
+        "asset": "abandoned_workshop",
+        "author": "Sergej Majboroda",
+        "license": "CC0"
+      }
+    }
+  ]
+}

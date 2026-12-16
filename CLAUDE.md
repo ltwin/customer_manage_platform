@@ -47,6 +47,7 @@
 | Skill 受信导入与回收 CLI | `docs/dev/creative-skill-import.md` |
 | 外部助手（MCP 端点、OAuth、本机接入与排错） | `docs/dev/creative-mcp.md` |
 | 3D 场景渲染管线（视口、出图、后处理、缓存与失效） | [开发指南](docs/dev/scene-render-pipeline.md) |
+| 内置 HDRI 全景（导入、标定、缩略图） | [开发指南](docs/dev/scene-hdri-library.md) |
 | 内置贴图库（导入、检查、新增条目、缩略图） | `docs/dev/scene-texture-library.md` |
 | 内置模型库（素体的导入、检查、新增条目） | `docs/dev/builtin-models.md` |
 | 头像 generation 模式沉淀 | `.codestable/compound/2026-07-13-avatar-immutable-generation-pattern.md` |

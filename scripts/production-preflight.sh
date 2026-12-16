@@ -774,7 +774,7 @@ services = model.get("services") or {}
 volumes = model.get("volumes") or {}
 if set(services) != {"app", "postgres"}:
     raise SystemExit(10)
-if set(volumes) != {"avatar_data", "planning_media_data", "scene_texture_data", "scene_model_data", "pgdata"}:
+if set(volumes) != {"avatar_data", "planning_media_data", "scene_texture_data", "scene_hdri_data", "scene_model_data", "pgdata"}:
     raise SystemExit(20)
 if not services["app"].get("image") or not services["postgres"].get("image"):
     raise SystemExit(30)
@@ -864,6 +864,8 @@ case "$object_storage_driver" in
       fail "$EXIT_CONFIG" "config-matrix" "PLANNING_MEDIA_LOCAL_ROOT" "use-fixed-compose-planning-media-mount"
     render_has_mount "app" "scene_texture_data" "/var/lib/crm/scene-textures" || \
       fail "$EXIT_CONFIG" "config-matrix" "SCENE_TEXTURE_LOCAL_ROOT" "use-fixed-compose-scene-texture-mount"
+    render_has_mount "app" "scene_hdri_data" "/var/lib/crm/scene-hdris" || \
+      fail "$EXIT_CONFIG" "config-matrix" "SCENE_HDRI_LOCAL_ROOT" "use-fixed-compose-scene-hdri-mount"
     render_has_mount "app" "scene_model_data" "/var/lib/crm/scene-models" || \
       fail "$EXIT_CONFIG" "config-matrix" "SCENE_MODEL_LOCAL_ROOT" "use-fixed-compose-scene-model-mount"
     ;;
@@ -962,7 +964,22 @@ check_scene_textures() {
     *) fail "$EXIT_CONFIG" "scene-textures" "SCENE_TEXTURES" "fix-scene-texture-storage" ;;
   esac
 }
+check_scene_hdris() {
+  if [[ "$MODE" == "binary" ]]; then
+    status "scene-hdris" "check" "run-creativectl-hdris-check-attention"
+    return
+  fi
+  local hdris_exit=0
+  (umask 077; compose_pinned run --rm --no-deps \
+    --entrypoint /usr/local/bin/creativectl app hdris check >/dev/null) 2>/dev/null || hdris_exit=$?
+  case "$hdris_exit" in
+    0) status "scene-hdris" "check" "ready" ;;
+    3) fail "$EXIT_CONFIG" "scene-hdris" "SCENE_HDRIS" "run-creativectl-hdris-import" ;;
+    *) fail "$EXIT_CONFIG" "scene-hdris" "SCENE_HDRIS" "fix-scene-hdri-storage" ;;
+  esac
+}
 check_scene_textures
+check_scene_hdris
 
 # 内置模型库（scene-pose-system）：对象存储里要有清单列出的全部 GLB，缺了编辑器里素体加载失败。
 # 只读检查；二进制部署由运维自己跑 creativectl models check。

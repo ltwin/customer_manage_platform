@@ -1517,3 +1517,23 @@ test('same-revision heartbeat while an edit is in flight keeps view.scene identi
 
   unsub()
 })
+
+test('placing a light from an account HDRI is one ordinary undo step and preserves the environment', async () => {
+  const { panoramaLight } = await import('../src/creative-scene/editing.ts')
+  const { session, transport } = await started([box(1)])
+  const undo = new UndoStack(session)
+  const environment = {
+    sky: { kind: 'hdri' as const, content_revision_id: 'ccrv_sample', rotation_deg: 60, intensity: 1.2 },
+    ambient: { color: '#ffffff', intensity: 0 },
+    fog: null,
+  }
+  session.edit([{ op: 'set_environment', environment }], '选用账号全景')
+  await confirmLast(transport, 4, ['environment'])
+  const light = panoramaLight([box(1)], environment, [0, 0, 0], { direction: [0, 0, 1], luminance: 5 }, 1.2, () => id(2))
+  session.edit([{ op: 'add_objects', objects: [light] }], '按全景放置平行光')
+  await confirmLast(transport, 5, ['objects', `object:${id(2)}`, `object:${id(2)}:content`])
+  assert.equal(session.state.view!.scene.objects.length, 2)
+  assert.equal(undo.undo(), 'sent')
+  assert.deepEqual(session.state.view!.scene.objects.map((o) => o.id), [id(1)])
+  assert.deepEqual(session.state.view!.scene.environment, environment)
+})

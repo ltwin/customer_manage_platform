@@ -274,6 +274,8 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 		abortError(c, 400, "creative_model_unavailable", "引用的模型不可用，请重新读取场景")
 	case errors.Is(err, creativescene.ErrImageUnavailable):
 		abortFieldError(c, 400, "creative_image_unavailable", "引用的图片不可用", err)
+	case errors.Is(err, creativescene.ErrHDRIUnavailable):
+		abortFieldError(c, 400, "creative_hdri_unavailable", "引用的 HDRI 不可用", err)
 	case errors.As(err, &empty):
 		var details ErrorDetails
 		if e := details.FromCreativeMaterialSlotDetails(CreativeMaterialSlotDetails{ObjectId: empty.ObjectID, SlotId: empty.SlotID}); e != nil {

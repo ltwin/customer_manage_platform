@@ -1,6 +1,6 @@
 {
   "uid": "851989f6-291b-45cf-a59a-d4149120312a",
-  "revision": 3,
+  "revision": 4,
   "id": "scene-hdri-and-industrial-pbr",
   "kind": "feature",
   "assurance": "governed",
@@ -29,9 +29,9 @@
       "api:读取内置 HDRI 与环境上传"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-15T13:21:36.470Z",
-  "updatedAt": "2026-12-15T13:30:17.983Z",
+  "updatedAt": "2026-12-15T13:31:14.040Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -54,8 +54,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "5f3b046bc47f637a9ca330135417cdf08ac68d64",
+    "at": "2026-12-15T13:31:12.578Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "246de27ef7a1007dfc135b5c1d6c8bc508ae5b81bbc325c722bfed0a44646b40"
+    },
+    "preExisting": [
+      ".lti/snapshots/246de27ef7a1007dfc135b5c1d6c8bc508ae5b81bbc325c722bfed0a44646b40.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

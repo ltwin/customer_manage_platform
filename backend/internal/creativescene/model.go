@@ -108,24 +108,33 @@ type Sky struct {
 	SunAzimuthDeg   *float64 `json:"sun_azimuth_deg,omitempty"`
 	Turbidity       *float64 `json:"turbidity,omitempty"`
 	HDRI            *string  `json:"hdri,omitempty"`
-	Color           *string  `json:"color,omitempty"`
-	SunMode         *string  `json:"sun_mode,omitempty"`
-	LatitudeDeg     *float64 `json:"latitude_deg,omitempty"`
-	LongitudeDeg    *float64 `json:"longitude_deg,omitempty"`
-	Timezone        *string  `json:"timezone,omitempty"`
-	Place           *string  `json:"place,omitempty"`
-	Date            *string  `json:"date,omitempty"`
-	LocalTime       *string  `json:"local_time,omitempty"`
-	NorthAzimuthDeg *float64 `json:"north_azimuth_deg,omitempty"`
-	AltitudeM       *float64 `json:"altitude_m,omitempty"`
-	AirDensity      *float64 `json:"air_density,omitempty"`
-	DustDensity     *float64 `json:"dust_density,omitempty"`
-	OzoneDensity    *float64 `json:"ozone_density,omitempty"`
-	SunDisc         *bool    `json:"sun_disc,omitempty"`
-	SunSizeDeg      *float64 `json:"sun_size_deg,omitempty"`
-	SunStrength     *float64 `json:"sun_strength,omitempty"`
-	SunTemperatureK *float64 `json:"sun_temperature_k,omitempty"`
-	Night           *Night   `json:"night,omitempty"`
+	// ContentRevisionID and the background fields below are an HDRI sky's
+	// (L1, data: HDRI 环境配置与内置库). Defaults are stored as nil
+	// (normalizeHDRISky), so they never reach the snapshot or the fingerprint.
+	ContentRevisionID *string  `json:"content_revision_id,omitempty"`
+	RotationDeg       *float64 `json:"rotation_deg,omitempty"`
+	Intensity         *float64 `json:"intensity,omitempty"`
+	BackgroundVisible *bool    `json:"background_visible,omitempty"`
+	BackgroundBlur    *float64 `json:"background_blur,omitempty"`
+	BackgroundColor   *string  `json:"background_color,omitempty"`
+	Color             *string  `json:"color,omitempty"`
+	SunMode           *string  `json:"sun_mode,omitempty"`
+	LatitudeDeg       *float64 `json:"latitude_deg,omitempty"`
+	LongitudeDeg      *float64 `json:"longitude_deg,omitempty"`
+	Timezone          *string  `json:"timezone,omitempty"`
+	Place             *string  `json:"place,omitempty"`
+	Date              *string  `json:"date,omitempty"`
+	LocalTime         *string  `json:"local_time,omitempty"`
+	NorthAzimuthDeg   *float64 `json:"north_azimuth_deg,omitempty"`
+	AltitudeM         *float64 `json:"altitude_m,omitempty"`
+	AirDensity        *float64 `json:"air_density,omitempty"`
+	DustDensity       *float64 `json:"dust_density,omitempty"`
+	OzoneDensity      *float64 `json:"ozone_density,omitempty"`
+	SunDisc           *bool    `json:"sun_disc,omitempty"`
+	SunSizeDeg        *float64 `json:"sun_size_deg,omitempty"`
+	SunStrength       *float64 `json:"sun_strength,omitempty"`
+	SunTemperatureK   *float64 `json:"sun_temperature_k,omitempty"`
+	Night             *Night   `json:"night,omitempty"`
 	// AerialPerspective is W4's (data: 空气透视).
 	AerialPerspective *AerialPerspective `json:"aerial_perspective,omitempty"`
 }
@@ -548,7 +557,7 @@ func encodeScene(s Scene) (creativedocument.Snapshot, error) {
 	if err != nil {
 		return creativedocument.Snapshot{}, err
 	}
-	refs := slices.Concat(modelRefs(s.Objects), imageRefs(s.Objects))
+	refs := slices.Concat(modelRefs(s.Objects), imageRefs(s.Objects), hdriRefs(s.Environment))
 	slices.Sort(refs)
 	return creativedocument.Snapshot{Payload: creativecontent.Payload{Scene: raw}, Refs: refs}, nil
 }
@@ -844,14 +853,19 @@ func validateEnvironment(e Environment) error {
 	if names := sky.physicalOnly(); sky.Kind != SkyPhysical && len(names) > 0 {
 		return invalid("%s 是物理天空（physical）的字段，%s 天空不带", strings.Join(names, "、"), sky.Kind)
 	}
+	if sky.Kind != "hdri" {
+		if names := sky.hdriOnly(); len(names) > 0 {
+			return invalidAt("environment.sky."+names[0], "%s 是 HDRI 天空的字段，%s 天空不带", strings.Join(names, "、"), sky.Kind)
+		}
+	}
 	switch sky.Kind {
 	case "procedural":
 		if sky.HDRI != nil || sky.Color != nil || !between(sky.SunElevationDeg, -10, 90) || !between(sky.SunAzimuthDeg, 0, 360) || !between(sky.Turbidity, 1, 20) {
 			return invalid("程序化天空须有太阳高度（-10…90）、方位（0…360）和浑浊度（1…20），且不带其他字段")
 		}
 	case "hdri":
-		if sky.HDRI == nil || !versionedID.MatchString(*sky.HDRI) || sky.Color != nil || sky.SunElevationDeg != nil || sky.SunAzimuthDeg != nil || sky.Turbidity != nil {
-			return invalid("HDRI 天空须有合法的 hdri，且不带其他字段")
+		if err := validateHDRISky(sky); err != nil {
+			return err
 		}
 	case "color":
 		if sky.Color == nil || !colorPattern.MatchString(*sky.Color) || sky.HDRI != nil || sky.SunElevationDeg != nil || sky.SunAzimuthDeg != nil || sky.Turbidity != nil {

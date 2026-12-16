@@ -1575,7 +1575,7 @@ func failedSolvePoseWrite(err error) (JobResult, error) {
 			Conflicts: conflicts,
 		}}, nil
 	}
-	for _, refused := range []error{creativeops.ErrValidation, creativedocument.ErrSizeLimit, ErrModelUnavailable, ErrImageUnavailable, creativedocument.ErrTrashed, creativedocument.ErrNotFound} {
+	for _, refused := range []error{creativeops.ErrValidation, creativedocument.ErrSizeLimit, ErrModelUnavailable, ErrImageUnavailable, ErrHDRIUnavailable, creativedocument.ErrTrashed, creativedocument.ErrNotFound} {
 		if errors.Is(err, refused) {
 			return JobResult{Failure: &JobFailure{Code: "invalid_result", Message: reasonOf(err)}}, nil
 		}

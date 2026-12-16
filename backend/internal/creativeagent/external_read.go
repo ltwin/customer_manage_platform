@@ -373,6 +373,8 @@ func (e *ExternalTools) readAsset(ctx context.Context, p ExternalPrincipal, raw 
 		} else {
 			summary = append([]string{"材质的完整槽位（slot）和贴图尺寸见结构化结果。"}, summary...)
 		}
+	case result["hdri"] != nil:
+		summary = append([]string{"HDRI 输入空间和环境信息见结构化结果。"}, summary...)
 	case result["pose"] != nil:
 		line := "完整姿态与骨骼覆盖摘要见结构化结果。"
 		if len(out.Images) > 0 {
@@ -410,8 +412,8 @@ func (e *ExternalTools) image(ctx context.Context, scope store.AccountScope, id 
 	if err != nil {
 		return ExternalImage{}, err
 	}
-	if strings.HasPrefix(id, builtinPoseImagePrefix) && int64(len(data)) <= externalImageBytes {
-		// The embedded catalog already verified this WebP's 256 × 256 dimensions.
+	if (strings.HasPrefix(id, builtinPoseImagePrefix) || strings.HasPrefix(id, builtinHDRIImagePrefix)) && int64(len(data)) <= externalImageBytes {
+		// The embedded catalog verifies 256×256 pose and 512×256 HDRI WebPs.
 		return ExternalImage{MIME: handle.MIME, Data: data}, nil
 	}
 	fitted, mime, err := creativemedia.FitPreview(data, handle.MIME, externalImageSide, externalImageBytes)
@@ -428,7 +430,7 @@ func (e *ExternalTools) searchAssets(ctx context.Context, p ExternalPrincipal, r
 	}
 	next := "下一步：要看图片或完整信息，用 read_asset(content_revision_id) 逐项读取。"
 	if stringArgument(raw, "source") == sourceBuiltin {
-		next = "要看缩略图和完整信息，用 read_asset(builtin_id)。材质的 slot 可直接写入场景材质槽，模型用 edit_scene 的 model{builtin:builtin_id} 放进场景。"
+		next = "要看缩略图和完整信息，用 read_asset(builtin_id)。HDRI 的 sky 可写入场景环境，材质的 slot 可直接写入场景材质槽，模型用 edit_scene 的 model{builtin:builtin_id} 放进场景。"
 	}
 	return externalPageSummary(page, "素材", next)
 }

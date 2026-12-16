@@ -66,12 +66,13 @@ func (t Target) scoped() bool {
 }
 
 type CreateUploadInput struct {
-	FileName string                                 `json:"file_name"`
-	Kind     string                                 `json:"kind"`
-	Mime     string                                 `json:"mime"`
-	Size     int64                                  `json:"size"`
-	Rights   creativecontent.RightsDeclarationInput `json:"rights"`
-	Target   Target                                 `json:"target"`
+	InputSpace *string                                `json:"input_space,omitempty"`
+	FileName   string                                 `json:"file_name"`
+	Kind       string                                 `json:"kind"`
+	Mime       string                                 `json:"mime"`
+	Size       int64                                  `json:"size"`
+	Rights     creativecontent.RightsDeclarationInput `json:"rights"`
+	Target     Target                                 `json:"target"`
 }
 type CompleteUploadInput struct {
 	UploadID         string               `json:"upload_id"`
@@ -179,6 +180,7 @@ type Ticket struct {
 
 // upload is the persisted session row.
 type upload struct {
+	InputSpace                                                                                               *string
 	ID, DeclarationID, PublishOperation, State, IOPhase, Kind, Mime, Name, StagingKey, TargetKind, ErrorCode string
 	StagingVersion, MultipartID, BlobID, PublishedBlob, ResultKind, ResultID                                 *string
 	Epoch, Revision, Size, Reserved                                                                          int64
@@ -188,4 +190,4 @@ type upload struct {
 	Target                                                                                                   json.RawMessage
 }
 
-const uploadColumns = "id,rights_declaration_id,publish_operation_id,state,io_phase,execution_epoch,lease_until,revision,declared_kind,declared_mime,declared_size,reserved_bytes,quota_settled_at,original_name,staging_key,staging_version,multipart_id,expires_at,target_kind,target_snapshot,blob_id,handed_off_at,published_blob_id_snapshot,publication_result_kind,publication_result_id,publication_result_revision,error_code,created_at"
+const uploadColumns = "id,rights_declaration_id,publish_operation_id,state,io_phase,execution_epoch,lease_until,revision,declared_kind,declared_mime,declared_input_space,declared_size,reserved_bytes,quota_settled_at,original_name,staging_key,staging_version,multipart_id,expires_at,target_kind,target_snapshot,blob_id,handed_off_at,published_blob_id_snapshot,publication_result_kind,publication_result_id,publication_result_revision,error_code,created_at"

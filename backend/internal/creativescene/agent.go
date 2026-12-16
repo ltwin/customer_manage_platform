@@ -1197,9 +1197,7 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 		var head struct {
 			Op          string `json:"op"`
 			Environment *struct {
-				Sky struct {
-					Kind string `json:"kind"`
-				} `json:"sky"`
+				Sky Sky `json:"sky"`
 			} `json:"environment"`
 		}
 		if json.Unmarshal(raw, &head) != nil || head.Op == "" {
@@ -1218,7 +1216,9 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 			}
 		}
 		if in.Frame == nil && head.Op == "set_environment" && head.Environment != nil && head.Environment.Sky.Kind == "hdri" {
-			return nil, invalid("第 %d 个操作：暂无内置 HDRI，请用程序化天空（procedural）、物理天空（physical）或纯色（color）", i+1)
+			if err := checkHDRISelection(head.Environment.Sky); err != nil {
+				return nil, err
+			}
 		}
 		if slices.Contains(opsOnTheObjectList, head.Op) {
 			onTheList++

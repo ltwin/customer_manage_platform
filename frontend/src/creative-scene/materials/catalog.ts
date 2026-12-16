@@ -19,6 +19,7 @@ export type MaterialEntry = {
   kind: 'principled' | 'pattern' | 'textured'
   label: string
   params: Record<string, ParamSpec>
+  tags?: string[]
   category?: string
   size_m?: number
   maps?: BuiltinMaps

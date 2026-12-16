@@ -46,11 +46,17 @@ func TestBuiltinPoseSearchOrderAndImage(t *testing.T) {
 		}
 		firstPose := len(want)
 		want = append(want, "natural_stand@1", "hand_on_hip@1", "look_back@1", "walk_stride@1", "seated_relaxed@1", "fist_right@1")
+		lastPose := len(want)
+		if kind == "" {
+			for _, e := range creativescene.BuiltinHDRIs("") {
+				want = append(want, e.ID)
+			}
+		}
 		if page.Total != len(want) || len(page.Items) != len(want) {
 			t.Fatalf("builtin %s: %v", kind, page)
 		}
 		for i, item := range page.Items {
-			if item.ID != want[i] || i >= firstPose && (item.Kind != "pose" || item.Label == "") {
+			if item.ID != want[i] || i >= firstPose && i < lastPose && (item.Kind != "pose" || item.Label == "") {
 				t.Fatalf("item %d = %+v, want %s", i, item, want[i])
 			}
 		}

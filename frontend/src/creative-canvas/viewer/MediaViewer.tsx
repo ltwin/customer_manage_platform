@@ -440,12 +440,12 @@ function MediaStage({
   mediaRef: (el: HTMLMediaElement | null) => void
   images: ViewerImageCache
 }) {
-  const isMedia = ['image', 'video', 'audio'].includes(item.kind)
+  const isMedia = ['image', 'video', 'audio', 'hdri'].includes(item.kind)
   // 浮窗用于看清细节，图片也取原图；列表与画布仍用展示图。
   const ticket = useMediaURL(
     item.content?.id,
     item.content?.media,
-    'original',
+    item.kind === 'hdri' ? 'display' : 'original',
     isMedia,
   )
   const [failed, setFailed] = useState(false)
@@ -471,7 +471,7 @@ function MediaStage({
       item.kind === 'image' && item.content?.id
         ? cachedMediaTicket(item.content.id, 'display')?.url
         : undefined
-    if (item.kind === 'image' && (ticket.url || preview))
+    if ((item.kind === 'image' || item.kind === 'hdri') && (ticket.url || preview))
       return (
         <ImageStage
           url={ticket.url}

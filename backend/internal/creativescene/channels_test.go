@@ -164,7 +164,7 @@ func TestTimelineDecodeSceneAndLightAnimation(t *testing.T) {
 	if string(got.Value) != `"#AABBCC"` || got.Interp != interpEaseIn {
 		t.Errorf("light key changed in storage: %+v", got)
 	}
-	repaired, _, err := completedScene(old.Payload)
+	repaired, _, _, err := completedScene(old.Payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestTimelineDecodeSceneAndLightAnimation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view, _, err := completedScene(current.Payload)
+	view, _, _, err := completedScene(current.Payload)
 	if err != nil {
 		t.Fatal(err)
 	}

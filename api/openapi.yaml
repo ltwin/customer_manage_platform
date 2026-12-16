@@ -110,6 +110,7 @@ paths:
           - material
           - character
           - pose
+          - hdri
       - name: character_ip
         in: query
         schema: {type: string, maxLength: 60}
@@ -2517,6 +2518,41 @@ paths:
             image/jpeg:
               schema: {type: string, format: binary}
             image/png:
+              schema: {type: string, format: binary}
+        "304":
+          description: 与 If-None-Match 相同，未修改
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ErrorEnvelope"}
+  /creative/scene-hdris/{file}:
+    get:
+      tags: [creative-foundation]
+      operationId: getCreativeSceneHDRI
+      summary: 读取内置 HDRI 全景；支持 HEAD
+      description: >-
+        file 是材质目录里 hdrid 条目 files[].name 的值（内容的 sha256 加 .hdr 或 .exr）。不按账号区分内容，
+        需要 Bearer 认证与创意空间读取权限。成功时原样返回文件，ETag 为 sha256，
+        Cache-Control 为 private, max-age=31536000, immutable；If-None-Match 相同时返回 304。
+        file 格式不对或不在目录里返回 404 not_found；在目录里但对象存储里没有（未导入）或读取失败返回
+        503 creative_hdri_unavailable。
+      parameters:
+      - in: path
+        name: file
+        required: true
+        schema: {type: string, pattern: '^[0-9a-f]{64}\.(hdr|exr)$'}
+      - in: header
+        name: If-None-Match
+        required: false
+        schema: {type: string}
+      responses:
+        "200":
+          description: 全景文件，媒体类型随扩展名
+          content:
+            image/vnd.radiance:
+              schema: {type: string, format: binary}
+            image/x-exr:
               schema: {type: string, format: binary}
         "304":
           description: 与 If-None-Match 相同，未修改
@@ -8321,6 +8357,26 @@ components:
       - $ref: '#/components/schemas/CreativeMaterialPayload'
       - $ref: '#/components/schemas/CreativeCharacterContentPayload'
       - $ref: '#/components/schemas/CreativePoseContentPayload'
+      - $ref: '#/components/schemas/CreativeHDRIContentPayload'
+    CreativeHDRIContentPayload:
+      type: object
+      additionalProperties: false
+      required: [hdri]
+      properties:
+        hdri:
+          type: object
+          additionalProperties: false
+          required: [format, width, height, byte_size, max_luminance, clamped, input_space, space_source, sha256]
+          properties:
+            format: {type: string, enum: [hdr, exr]}
+            width: {type: integer, minimum: 1, maximum: 8192}
+            height: {type: integer, minimum: 1, maximum: 4096}
+            byte_size: {type: integer, format: int64, minimum: 1, maximum: 67108864}
+            max_luminance: {type: number, format: double, minimum: 0}
+            clamped: {type: boolean}
+            input_space: {type: string, enum: [linear_srgb]}
+            space_source: {type: string, enum: [metadata, declared, assumed]}
+            sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
     CreativePoseContentPayload:
       type: object
       additionalProperties: false
@@ -8903,6 +8959,7 @@ components:
           - material
           - character
           - pose
+          - hdri
         sequence:
           $ref: '#/components/schemas/CreativeRevision'
         payload:
@@ -8969,6 +9026,7 @@ components:
           - material
           - character
           - pose
+          - hdri
         revision:
           $ref: '#/components/schemas/CreativeRevision'
         content_id:
@@ -9222,6 +9280,7 @@ components:
           - material
           - character
           - pose
+          - hdri
           properties:
             text:
               type: integer
@@ -9247,6 +9306,7 @@ components:
             character:
               type: integer
               format: int64
+            hdri: {type: integer, format: int64}
             pose:
               type: integer
               format: int64
@@ -11373,7 +11433,7 @@ components:
       type: object
       additionalProperties: false
       required: [file]
-      description: 读不到的内置贴图或内置模型文件名（creative_texture_unavailable、creative_model_file_unavailable）。
+      description: 读不到的内置贴图、HDRI 或模型文件名（creative_texture_unavailable、creative_hdri_unavailable、creative_model_file_unavailable）。
       properties:
         file: {type: string}
 
@@ -17160,6 +17220,7 @@ components:
       - scene
       - models
       - images
+      - hdris
       properties:
         id:
           type: string
@@ -17199,6 +17260,24 @@ components:
             像素不在这里，编辑器按修订调用 POST /creative/media-access-tickets（role 为 original）取原图。
           additionalProperties:
             $ref: '#/components/schemas/CreativeSceneImage'
+        hdris:
+          type: object
+          description: 按账号 HDRI 修订 ID 索引，未引用时为空对象。不可用时除 usable 外的字段均为空。
+          additionalProperties:
+            $ref: '#/components/schemas/CreativeSceneHDRISummary'
+    CreativeSceneHDRISummary:
+      type: object
+      additionalProperties: false
+      required: [usable, format, width, height, byte_size, clamped, input_space, space_source]
+      properties:
+        usable: {type: boolean}
+        format: {type: string, enum: [hdr, exr], nullable: true}
+        width: {type: integer, nullable: true}
+        height: {type: integer, nullable: true}
+        byte_size: {type: integer, format: int64, nullable: true}
+        clamped: {type: boolean, nullable: true}
+        input_space: {type: string, enum: [linear_srgb], nullable: true}
+        space_source: {type: string, enum: [metadata, declared, assumed], nullable: true}
     CreativeSceneImage:
       type: object
       additionalProperties: false
@@ -17408,7 +17487,7 @@ components:
       type: object
       additionalProperties: false
       description: >-
-        只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 带 hdri；color 带 color；
+        只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 在内置 hdri 和账号 content_revision_id 中二选一（修订不可用返回 400 creative_hdri_unavailable）；color 带 color；
         physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。
         physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。
       required:
@@ -17438,6 +17517,12 @@ components:
         hdri:
           type: string
           pattern: ^[a-z0-9_]+@[1-9][0-9]*$
+        content_revision_id: {type: string, pattern: '^ccrv_'}
+        rotation_deg: {type: number, minimum: 0, maximum: 360, description: 缺省 0。}
+        intensity: {type: number, minimum: 0, maximum: 20, description: 缺省 1。}
+        background_visible: {type: boolean, description: 缺省 true。}
+        background_blur: {type: number, minimum: 0, maximum: 1, description: 缺省 0。}
+        background_color: {$ref: '#/components/schemas/CreativeSceneColor'}
         color:
           $ref: '#/components/schemas/CreativeSceneColor'
         sun_mode:
@@ -19437,7 +19522,7 @@ components:
       additionalProperties: false
       required: [kind, mime, extensions]
       properties:
-        kind: {type: string, enum: [image, video, audio]}
+        kind: {type: string, enum: [image, video, audio, hdri]}
         mime: {type: string}
         extensions: {type: array, items: {type: string}}
         codecs: {type: array, items: {type: string}}
@@ -19500,11 +19585,12 @@ components:
       required: [file_name, kind, mime, size, target]
       properties:
         file_name: {type: string, minLength: 1, maxLength: 255}
-        kind: {type: string, enum: [image, video, audio, model], description: "model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表"}
+        kind: {type: string, enum: [image, video, audio, model, hdri], description: "hdri 仅允许 asset 目标，限 64 MiB 的 image/vnd.radiance 或 image/x-exr。model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表"}
         mime: {type: string}
         size: {type: integer, format: int64, minimum: 1}
         rights: {$ref: "#/components/schemas/CreativeContentRights"}
         target: {$ref: "#/components/schemas/CreativeUploadTarget"}
+        input_space: {type: string, enum: [linear_srgb], description: 仅 hdri 允许，指定时覆盖文件原色标记。}
     CreateCreativeUploadRequest:
       type: object
       additionalProperties: false
@@ -19599,7 +19685,7 @@ components:
         state: {type: string, enum: [created, uploading, verifying, ready, failed, expired, cancelled]}
         io_phase: {type: string, enum: [none, initializing, completing, promoting]}
         revision: {$ref: "#/components/schemas/CreativeRevision"}
-        kind: {type: string, enum: [image, video, audio, model]}
+        kind: {type: string, enum: [image, video, audio, model, hdri]}
         mime: {type: string}
         size: {type: integer, format: int64}
         file_name: {type: string}
@@ -19627,7 +19713,7 @@ components:
         state: {type: string, enum: [pending, applied, discarded, expired]}
         revision: {$ref: "#/components/schemas/CreativeRevision"}
         reason: {type: string}
-        kind: {type: string, enum: [image, video, audio, model]}
+        kind: {type: string, enum: [image, video, audio, model, hdri]}
         file_name: {type: string}
         content_revision_id: {type: string, nullable: true}
         target: {$ref: "#/components/schemas/CreativeUploadTarget"}

@@ -1,6 +1,6 @@
 # 内置贴图库（scene-texture-library）
 
-平台自带的一批 CC0 真实照片贴图材质（C5c2）：木地板、红砖、大理石、草地等 24 套，10 个品类，2K 分辨率。它们是材质目录里 `kind = textured` 的条目，场景槽位只写 `{preset: "red_brick@1", params: {}}`，编辑器、渲染和助手都按 ID 取用，不依赖账号里的图片。
+平台提供 44 套 2K 内置材质，覆盖 14 个已上架品类。首批 24 套为木地板、红砖、大理石、草地等 CC0 实拍材质。工业系列有 4 套基准和 16 套使用 CC0 粗糙度数据的本地合成材质。它们是材质目录里 `kind = textured` 的条目，场景槽位只写 `{preset: "red_brick@1", params: {}}`，编辑器、渲染和助手都按 ID 取用，不依赖账号里的图片。
 
 契约以 Epic `scene-editor-3d` 的 `data: 内置贴图库` 和 `api: 读取内置贴图` 为准；本文只讲怎么运维和扩充。
 
@@ -36,7 +36,7 @@ docker compose run --rm --no-deps --entrypoint /usr/local/bin/creativectl app te
 - `import`：逐个看清单里的文件，对象已在就跳过；不在就从来源站下载（四路并发、每个文件重试三次），核对大小和 sha256 一致才写入。可以反复运行，只补缺的。输出一行 JSON：`imported`、`skipped` 和 `failed`（每项给文件、条目和原因）；有失败时退出码 1，按原因处理后重跑即可。
 - `import --dir <目录>`：清单里没有 `url` 的文件（来源站没有直链，比如内置模型自带的贴图，见 [builtin-models.md](builtin-models.md)）从这个目录读 `<sha256>.jpg` 或 `.png`，同样核对大小和 sha256；有 `url` 的照常下载。不带 `--dir` 时这些文件记为失败，原因里会提示加 `--dir`。
 - `check`：只检查不下载。全部就绪时退出码 0，`status: "ready"`；有缺失时退出码 3，`missing` 列出文件和条目。
-- 首次导入约 177 MB、72 个文件。来源站单连接较慢，本机实测顺序下载要 19 分钟，四路并发后明显缩短。
+- 原始 24 套约 177 MB、72 个文件。工业系列另有 60 张贴图，共 198,182,210 字节。含未上架的 5 种素体材质时，完整目录共 144 个不同的文件。来源站单连接较慢，本机实测顺序下载要 19 分钟，四路并发后明显缩短。
 
 上线前 `scripts/production-preflight.sh` 会在 compose 模式下跑一次 `textures check`：缺文件时报 `stage=scene-textures key=SCENE_TEXTURES remediation=run-creativectl-textures-import`，存储读不了时 `remediation=fix-scene-texture-storage`。`local` 驱动还要求挂了 `scene_texture_data` 卷。二进制部署（`--mode binary`）预检只提示 `scene-textures/check=run-creativectl-textures-check-attention`，由运维自己运行 `check`。
 
@@ -80,3 +80,44 @@ node scripts/render-texture-thumbnails.mjs --files <目录> --only red_brick@1
 所有贴图都是 CC0（公有领域），来自 [Poly Haven](https://polyhaven.com) 和 [ambientCG](https://ambientcg.com)。CC0 不要求署名，我们仍在条目的 `source` 里记下站点、资产名和作者，资产库的查看浮窗也会显示，作为致谢。来源站撤下某个文件不影响已导入的对象；重建环境时下载失败的文件按「没导入」处理，`import` 的输出和启动日志里都能看到。
 
 对象存储里不再被任何条目引用的文件不会自动清理，数量很少，需要时手工删除。
+
+## L1 工业基准材质
+
+目录新登记 paint、plastic、rubber、composite，未上架的品类不在筛选器中显示。每项可写最多 12 个 tags，每项最多 24 个字符。下表为首批标定板盲评通过的参数，前三项来源未标宽度，需实物复核。三平面映射旋转默认 0°。
+
+| 预设 | ambientCG CC0 数据包 | 宽度 | 使用说明 |
+|---|---|---|---|
+| brushed_aluminium@1 | [Metal050B](https://ambientcg.com/view?id=Metal050B) | 0.50 m（试用） | 铝底色与 OpenGL 法线，粗糙度叠加沿 U 的拉丝，沿零件加工方向对齐 |
+| powder_coated_steel@1 | [Metal028](https://ambientcg.com/view?id=Metal028) | 0.50 m（试用） | 漆层按非金属处理，加薄清漆，无固定方向 |
+| black_engineering_plastic@1 | [Plastic012A](https://ambientcg.com/view?id=Plastic012A) | 0.30 m（试用） | 细纹外壳，无固定方向 |
+| black_grip_rubber@1 | [Rubber004](https://ambientcg.com/view?id=Rubber004) | 0.75 m | 颗粒防滑表面，无固定方向 |
+
+下载各自的 2K-JPG.zip，保留来源文件名。仓库根目录执行 `go run scripts/prepare-industrial-materials.go <ZIP目录> <原件目录>`，得到 12 张内容寻址贴图。使用 Go 的标准库离线准备，无需运行时图像处理依赖。将输出和既有无直链贴图放入同一个目录，用 `creativectl textures import --dir <原件目录>` 导入。缩略图命令支持 `--only` 后接逗号分隔的 ID 列表。
+
+在 frontend 运行 `node scripts/render-industrial-review.mjs`，用本地默认目录的原件和 HDRI 生成标定板预评图。文件写到 backend/var/lookdev-review，固定机位和尺度，比较白模、三档棚光角度、侧逆光及厂房全景。该图组使用独立材质球与倒角面板场景。器材箱和正式编辑器验收单独记录。
+
+
+## 重建工业材质
+
+从仓库根目录执行。输入目录保留上表四个原始压缩包，文件名为资产名加 `_2K-JPG.zip`。两条命令写入同一个目录，修改输入或加工算法可能会改变文件摘要。已发布的条目应另开版本。
+
+```sh
+go run scripts/prepare-industrial-materials.go backend/var/industrial-sources backend/var/industrial-maps
+go run scripts/industrial-finishes/main.go backend/var/industrial-sources backend/var/industrial-maps
+cd backend
+ids=$(node -p "require('./internal/creativescene/materials.json').materials.filter(m => m.tags?.length).map(m => m.id).join(',')")
+go run ./cmd/creativectl textures import --dir "$PWD/var/industrial-maps" --only "$ids"
+```
+
+`--only` 先校验全部 ID，再按所选条目引用的文件去重。未知 ID、空 ID 或非贴图材质会报错。局部导入不会自动补齐其他材质，部署前仍须执行完整的 `textures check`。全量导入时将同一输出目录与无直链的素体贴图合并后交给 `textures import --dir`。
+
+新增的 16 套使用原档粗糙度中的细节，加上局部高度函数、色调和粗糙度分布生成三个独立通道。高度按周期接边后求差分生成 OpenGL 法线。来源字段注明本地合成及原始纹理作者，尺寸是设计的平铺宽度。默认三平面映射旋转 0°，有方向的纹理依零件局部轴对齐。
+
+| 原始数据 | 加工结果 | 单块宽度 |
+|---|---|---|
+| Metal050B | 银色、蓝色阳极氧化铝，喷砂枪铁，镀锌钢，缎面铜，抛光黄铜 | 0.32、0.32、0.25、0.48、0.40、0.24 m |
+| Metal028 | 砂型铸铁，菱形防滑钢板，亮面及哑光烤漆 | 0.40、0.64、0.35、0.35 m |
+| Plastic012A | 压纹 ABS、本色尼龙、2/2 斜纹碳纤维、平纹凯夫拉 | 0.16、0.18、0.192、0.128 m |
+| Rubber004 | 细纹橡胶，沿 U 的沟槽橡胶 | 0.16、0.192 m |
+
+镀锌钢用周期 Voronoi 分区表示锌花。碳纤维和凯夫拉的经纬节距分别为 3 mm 和 2 mm，沟槽橡胶节距 6 mm。工业系列的材质球可用上文的缩略图脚本一次重拍，传入同一组 `--only "$ids"`。

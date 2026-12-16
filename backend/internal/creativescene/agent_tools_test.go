@@ -650,7 +650,7 @@ func TestBuiltinCatalogStatesRanges(t *testing.T) {
 }
 
 // The assistant's material slots merge by slot, null clearing one, and are
-// checked against the object and the catalog; the sky cannot be an HDRI
+// checked against the object and the catalog; the sky must reference a known HDRI
 // (design「助手：材质、灯光与环境」).
 func TestAgentMaterialSlots(t *testing.T) {
 	f := setup(t)
@@ -719,7 +719,7 @@ func TestAgentMaterialSlots(t *testing.T) {
 			o["material_slots"] = map[string]any{"top": slot("paint@1", nil)}
 			return o
 		}()}}, "可用：main"},
-		"hdri sky": {op{"op": "set_environment", "environment": map[string]any{"sky": map[string]any{"kind": "hdri", "hdri": "studio@1"}, "ambient": map[string]any{"color": "#ffffff", "intensity": 0.4}, "fog": nil}}, "暂无内置 HDRI"},
+		"hdri sky": {op{"op": "set_environment", "environment": map[string]any{"sky": map[string]any{"kind": "hdri", "hdri": "studio@1"}, "ambient": map[string]any{"color": "#ffffff", "intensity": 0.4}, "fog": nil}}, "studio_softbox@1"},
 	} {
 		err := edit(tc.op)
 		if !errors.Is(err, creativeops.ErrValidation) || !strings.Contains(err.Error(), tc.says) {

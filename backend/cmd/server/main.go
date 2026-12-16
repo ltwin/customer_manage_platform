@@ -286,6 +286,18 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return newStartupFailure("scene-textures-init", "SCENE_TEXTURE_LOCAL_ROOT", "object-storage", err)
 	}
 	go checkSceneTextures(ctx, sceneTextures, logger)
+	sceneHDRIs, err := creativescene.ComposeBuiltinHDRIs(cfg)
+	if err != nil {
+		return newStartupFailure("scene-hdris-init", "SCENE_HDRI_LOCAL_ROOT", "object-storage", err)
+	}
+	go func() {
+		missing, err := sceneHDRIs.Missing(ctx)
+		if err != nil {
+			logger.Error("built-in HDRI check failed", slog.String("error", err.Error()))
+		} else if len(missing) > 0 {
+			logger.Error("built-in HDRIs missing: run creativectl hdris import", slog.Int("files", len(missing)))
+		}
+	}()
 	sceneModels, err := creativescene.ComposeBuiltinModels(cfg)
 	if err != nil {
 		return newStartupFailure("scene-models-init", "SCENE_MODEL_LOCAL_ROOT", "object-storage", err)
@@ -544,6 +556,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		PlanningIngestion:  planningIngestionApp,
 		CreativeMedia:      creativeMedia,
 		SceneTextures:      sceneTextures,
+		SceneHDRIs:         sceneHDRIs,
 		SceneModels:        sceneModels,
 		CreativeImageEdit:  imageEdit,
 		CreativeAgent:      creativeAgent,

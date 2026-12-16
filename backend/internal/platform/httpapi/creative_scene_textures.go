@@ -26,11 +26,21 @@ func registerSceneTextures(r *gin.RouterGroup, h *handlers) {
 	w := ServerInterfaceWrapper{Handler: h, ErrorHandler: func(c *gin.Context, _ error, status int) {
 		abortError(c, status, CodeValidationFailed, "请求参数不合法")
 	}}
+	r.GET("/creative/scene-hdris/:file", w.GetCreativeSceneHDRI)
+	r.HEAD("/creative/scene-hdris/:file", w.GetCreativeSceneHDRI)
 	r.GET("/creative/scene-textures/:file", w.GetCreativeSceneTexture)
 	r.HEAD("/creative/scene-textures/:file", w.GetCreativeSceneTexture)
 }
 
 func (h *handlers) GetCreativeSceneTexture(c *gin.Context, file string, params GetCreativeSceneTextureParams) {
+	h.serveTexture(c, file, params.IfNoneMatch, h.sceneTextures, sceneTextureName.MatchString, "creative_texture_unavailable", "内置贴图")
+}
+
+func (h *handlers) GetCreativeSceneHDRI(c *gin.Context, file string, params GetCreativeSceneHDRIParams) {
+	h.serveTexture(c, file, params.IfNoneMatch, h.sceneHDRIs, creativescene.KnownHDRIFile, "creative_hdri_unavailable", "内置 HDRI")
+}
+
+func (h *handlers) serveTexture(c *gin.Context, file string, etagHeader *string, files *creativescene.BuiltinTextures, known func(string) bool, code, label string) {
 	scope, ok := h.creativeScope(c)
 	if !ok {
 		return
@@ -41,24 +51,24 @@ func (h *handlers) GetCreativeSceneTexture(c *gin.Context, file string, params G
 		creativeError(c, err)
 		return
 	}
-	if !sceneTextureName.MatchString(file) {
-		abortError(c, 404, CodeNotFound, "没有这张内置贴图")
+	if !known(file) {
+		abortError(c, 404, CodeNotFound, "没有这张"+label)
 		return
 	}
 	etag := strconv.Quote(strings.TrimSuffix(file, path.Ext(file)))
-	if params.IfNoneMatch != nil && *params.IfNoneMatch == etag {
+	if etagHeader != nil && *etagHeader == etag {
 		setSceneTextureCache(c, etag)
 		c.Status(http.StatusNotModified)
 		return
 	}
-	if h.sceneTextures == nil {
-		abortError(c, 503, "creative_texture_unavailable", "内置贴图暂时无法读取")
+	if files == nil {
+		abortError(c, 503, code, label+"暂时无法读取")
 		return
 	}
-	body, size, err := h.sceneTextures.Open(c.Request.Context(), file)
+	body, size, err := files.Open(c.Request.Context(), file)
 	switch {
 	case errors.Is(err, creativescene.ErrBuiltinTextureUnknown):
-		abortError(c, 404, CodeNotFound, "没有这张内置贴图")
+		abortError(c, 404, CodeNotFound, "没有这张"+label)
 		return
 	case err != nil:
 		if h.logger != nil {
@@ -66,10 +76,10 @@ func (h *handlers) GetCreativeSceneTexture(c *gin.Context, file string, params G
 		}
 		var details ErrorDetails
 		if e := details.FromCreativeSceneTextureDetails(CreativeSceneTextureDetails{File: file}); e != nil {
-			abortError(c, 503, "creative_texture_unavailable", "内置贴图暂时无法读取")
+			abortError(c, 503, code, label+"暂时无法读取")
 			return
 		}
-		abortErrorWithTypedDetails(c, 503, "creative_texture_unavailable", "内置贴图暂时无法读取", details)
+		abortErrorWithTypedDetails(c, 503, code, label+"暂时无法读取", details)
 		return
 	}
 	defer func() { _ = body.Close() }()

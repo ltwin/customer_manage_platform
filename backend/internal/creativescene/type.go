@@ -157,6 +157,11 @@ func (sceneType) Apply(ctx context.Context, tx store.TxAccountScope, cur creativ
 	if err := verifyImages(ctx, tx, opImageUses(ops), func(id string) bool { return env.held[id] }); err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
+	if u, ok := opHDRIUse(ops); ok {
+		if err := verifyHDRI(ctx, tx, u, env.held[u.image]); err != nil {
+			return creativedocument.Snapshot{}, creativedocument.Changes{}, err
+		}
+	}
 	snap, err := encodeScene(s)
 	changes := c.result()
 	changes.Response = response
@@ -196,11 +201,16 @@ func (sceneType) RestoreUnits(ctx context.Context, tx store.TxAccountScope, old,
 	if err := verifyImages(ctx, tx, sceneImageUses(next, changed), func(string) bool { return true }); err != nil {
 		return creativedocument.Snapshot{}, creativedocument.Changes{}, err
 	}
+	if changed[unitEnvironment] {
+		if err := verifySceneHDRI(ctx, tx, next.Environment); err != nil {
+			return creativedocument.Snapshot{}, creativedocument.Changes{}, err
+		}
+	}
 	snap, err := encodeScene(next)
 	return snap, changes, err
 }
 
-// AfterRestore checks the images of a whole restore as RestoreUnits does:
+// AfterRestore checks the images and the HDRI of a whole restore as RestoreUnits does:
 // the old revision's reference rows hold them, but one may no longer be
 // displayable.
 func (sceneType) AfterRestore(ctx context.Context, tx store.TxAccountScope, _ creativedocument.Current, restored creativedocument.Snapshot, _ int64) (creativedocument.Snapshot, error) {
@@ -209,6 +219,9 @@ func (sceneType) AfterRestore(ctx context.Context, tx store.TxAccountScope, _ cr
 		return creativedocument.Snapshot{}, err
 	}
 	if err := verifyImages(ctx, tx, sceneImageUses(s, nil), func(string) bool { return true }); err != nil {
+		return creativedocument.Snapshot{}, err
+	}
+	if err := verifySceneHDRI(ctx, tx, s.Environment); err != nil {
 		return creativedocument.Snapshot{}, err
 	}
 	return restored, nil

@@ -58,6 +58,20 @@ export function classifyFile(
   capabilities: MediaCapabilities,
   expectedKind?: MediaKind,
 ): { kind: MediaKind; mime: string } | { error: string } {
+  const result = classifyUpload(file, capabilities, expectedKind)
+  if ('error' in result) return result
+  if (result.kind === 'hdri') return { error: 'HDRI 只能导入到资产库' }
+  return { kind: result.kind, mime: result.mime }
+}
+
+export type InputSpace = components['schemas']['CreativeUploadCreatePayload']['input_space']
+export type UploadKind = MediaCapabilities['formats'][number]['kind']
+
+export function classifyUpload(
+  file: File,
+  capabilities: MediaCapabilities,
+  expectedKind?: MediaKind,
+): { kind: UploadKind; mime: string } | { error: string } {
   const extension = /\.[^.]+$/.exec(file.name)?.[0].toLowerCase() ?? ''
   const rawMime = file.type.split(';')[0].trim().toLowerCase()
   const declared = mimeAliases[rawMime] ?? rawMime
@@ -74,13 +88,14 @@ export function classifyFile(
     return { error: `请选择${label}文件（${extensions}）` }
   }
   if (
+    format.kind !== 'hdri' &&
     declared &&
     declared !== 'application/octet-stream' &&
     declared !== format.mime
   )
     return { error: '文件类型与扩展名不一致，请选择正确的媒体文件' }
   const limit =
-    format.kind === 'image'
+    format.kind === 'hdri' ? 64 * 1024 * 1024 : format.kind === 'image'
       ? capabilities.image_max_bytes
       : capabilities.av_max_bytes
   if (file.size > limit)
@@ -108,10 +123,11 @@ export async function uploadFile(
   capabilities: MediaCapabilities,
   onProgress: (p: UploadProgress) => void,
   signal?: AbortSignal,
+  inputSpace?: InputSpace,
 ): Promise<Upload> {
-  const classified = classifyFile(file, capabilities)
+  const classified = target.kind === 'asset' ? classifyUpload(file, capabilities) : classifyFile(file, capabilities)
   if ('error' in classified) throw new Error(classified.error)
-  return uploadAs(file, classified, target, onProgress, signal, wait)
+  return uploadAs(file, classified, target, onProgress, signal, wait, inputSpace)
 }
 
 /** What the editor produces itself: baked models, their thumbnails, screenshots, and an imported model's images. */
@@ -161,11 +177,12 @@ function dropStaged(upload: Upload) {
 
 async function uploadAs(
   file: File,
-  classified: { kind: MediaKind | 'model'; mime: string },
+  classified: { kind: UploadKind | 'model'; mime: string },
   target: UploadTarget,
   onProgress: (p: UploadProgress) => void,
   signal: AbortSignal | undefined,
   pause: Wait,
+  inputSpace?: InputSpace,
 ): Promise<Upload> {
   onProgress({ stage: 'creating', sent: 0, total: file.size })
   const operation = crypto.randomUUID()
@@ -181,6 +198,7 @@ async function uploadAs(
         file_name: readableFileName(file.name),
         kind: classified.kind,
         mime: classified.mime,
+        ...(classified.kind === 'hdri' && inputSpace ? { input_space: inputSpace } : {}),
         size: file.size,
         target,
       },
@@ -345,6 +363,11 @@ export function describeFailure(upload: Upload): string | null {
   if (upload.state === 'ready') return null
   const code = upload.error_code
   const messages: Record<string, string> = {
+    hdri_format: '请检查文件内容，重新导出 RGBE 或单部件扫描线 EXR',
+    hdri_compression: '请将 EXR 改存为 NONE、RLE、ZIPS 或 ZIP 压缩',
+    hdri_dimensions: '请导出宽高比 1.5 至 2.5、尺寸不超过 8192×4096 的全景',
+    hdri_space: '请将全景转换为线性 sRGB 后重新上传',
+    hdri_nonfinite: '全景含 NaN 或无穷值，请清理后重新导出',
     media_unsupported: '文件内容不是支持的媒体格式',
     size_limit: '文件超过大小上限',
     size_mismatch: '文件大小与声明不一致，请重新选择',

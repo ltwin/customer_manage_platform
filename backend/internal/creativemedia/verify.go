@@ -21,7 +21,9 @@ import (
 
 	"github.com/disintegration/imaging"
 	"github.com/gabriel-vasile/mimetype"
+	"github.com/samson/customer-manage-platform/backend/internal/creativecontent"
 	"github.com/samson/customer-manage-platform/backend/internal/creativeglb"
+	"github.com/samson/customer-manage-platform/backend/internal/creativemedia/hdr"
 	"github.com/samson/customer-manage-platform/backend/internal/creativepalette"
 	_ "golang.org/x/image/webp" // register WebP decoder for image.DecodeConfig
 )
@@ -42,6 +44,14 @@ func imageFormats() []Format {
 		{Kind: "image", Mime: "image/webp", Extensions: []string{".webp"}},
 	}
 }
+
+func hdriFormats() []Format {
+	return []Format{
+		{Kind: creativecontent.HDRIKind, Mime: "image/vnd.radiance", Extensions: []string{".hdr"}},
+		{Kind: creativecontent.HDRIKind, Mime: "image/x-exr", Extensions: []string{".exr"}},
+	}
+}
+
 func avFormats() []Format {
 	return []Format{
 		{Kind: "video", Mime: "video/mp4", Extensions: []string{".mp4", ".m4v"}, Codecs: []string{"h264", "hevc", "av1", "aac", "mp3"}},
@@ -68,7 +78,8 @@ type Verified struct {
 	Height     *int
 	DurationMs *int64
 	Codecs     json.RawMessage
-	// Display is an optional derived rendition (images only).
+	HDRI       *creativecontent.HDRIPayload
+	// Display is an optional derived rendition for images or HDRIs.
 	Display *Rendition
 	// Manifest is computed from the GLB's vertex data (models only).
 	Manifest *creativeglb.Manifest
@@ -103,12 +114,13 @@ func NewVerifier(cfg Config) *Verifier {
 
 // Formats lists what this process can actually verify right now.
 func (v *Verifier) Formats() []Format {
-	result := imageFormats()
+	result := append(imageFormats(), hdriFormats()...)
 	if v.avEnable {
 		result = append(result, avFormats()...)
 	}
 	return result
 }
+
 func (v *Verifier) format(mime string) (Format, bool) {
 	for _, f := range append(v.Formats(), modelFormats()...) {
 		if f.Mime == mime {
@@ -117,10 +129,13 @@ func (v *Verifier) format(mime string) (Format, bool) {
 	}
 	return Format{}, false
 }
+
 func (v *Verifier) MaxBytes(kind string) int64 {
 	switch kind {
 	case "image":
 		return v.cfg.ImageMaxBytes
+	case creativecontent.HDRIKind:
+		return creativecontent.MaxHDRIBytes
 	case "model":
 		return int64(creativeglb.DefaultLimits().MaxBytes)
 	}
@@ -164,6 +179,9 @@ func detectStoredMime(path string) (string, error) {
 	}
 	n, _ := io.ReadFull(f, head)
 	_ = f.Close()
+	if mime := hdr.Mime(head[:n]); mime != "" {
+		return mime, nil
+	}
 	detected := mimetype.Detect(head[:n])
 	mime := detected.String()
 	if i := strings.Index(mime, ";"); i >= 0 {
@@ -182,6 +200,22 @@ func detectStoredMime(path string) (string, error) {
 // computes the real hash/size, sniffs the container and probes the media.
 // The caller removes the returned temporary files after publication.
 func (v *Verifier) Verify(ctx context.Context, body io.Reader, declaredKind, declaredMime string, limit int64) (Verified, string, error) {
+	return v.verify(ctx, body, declaredKind, declaredMime, limit, nil)
+}
+
+func (v *Verifier) verifyUpload(ctx context.Context, body io.Reader, u upload, limit int64) (Verified, string, error) {
+	// Other uploads can carry MIME aliases. HDRI declarations are exact.
+	mime := ""
+	if u.Kind == creativecontent.HDRIKind {
+		mime = u.Mime
+	}
+	return v.verify(ctx, body, u.Kind, mime, limit, u.InputSpace)
+}
+
+func (v *Verifier) verify(ctx context.Context, body io.Reader, declaredKind, declaredMime string, limit int64, space *string) (Verified, string, error) {
+	if declaredKind == creativecontent.HDRIKind {
+		limit = min(limit, creativecontent.MaxHDRIBytes)
+	}
 	path, size, sha, err := stageBody(body, limit)
 	if err != nil {
 		return Verified{}, "", err
@@ -199,21 +233,17 @@ func (v *Verifier) Verify(ctx context.Context, body io.Reader, declaredKind, dec
 	}
 	result.Mime = mime
 	result.Kind = f2.Kind
-	if f2.Kind == "model" {
-		if err := verifyModel(path, &result); err != nil {
-			_ = os.Remove(path)
-			return Verified{}, "", err
-		}
-		return result, path, nil
+	switch f2.Kind {
+	case creativecontent.HDRIKind:
+		err = verifyHDRI(ctx, path, space, &result)
+	case "model":
+		err = verifyModel(path, &result)
+	case "image":
+		err = v.verifyImage(path, &result)
+	default:
+		err = v.probe(ctx, path, f2, &result)
 	}
-	if f2.Kind == "image" {
-		if err := v.verifyImage(path, &result); err != nil {
-			_ = os.Remove(path)
-			return Verified{}, "", err
-		}
-		return result, path, nil
-	}
-	if err := v.probe(ctx, path, f2, &result); err != nil {
+	if err != nil {
 		_ = os.Remove(path)
 		return Verified{}, "", err
 	}
@@ -295,11 +325,38 @@ func (v *Verifier) verifyImage(path string, out *Verified) error {
 	} else if err := jpeg.Encode(&buf, decoded, &jpeg.Options{Quality: 86}); err != nil {
 		return err
 	}
+	return writeDisplay(out, buf.Bytes(), displayMime, decoded.Bounds().Dx(), decoded.Bounds().Dy())
+}
+
+func verifyHDRI(ctx context.Context, path string, space *string, out *Verified) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	declared := ""
+	if space != nil {
+		declared = *space
+	}
+	result, err := hdr.Inspect(ctx, f, declared)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: %w", ErrUnsupported, err)
+	}
+	out.Codecs = json.RawMessage(`{"format":"` + result.Format + `"}`)
+	out.Width, out.Height = &result.Width, &result.Height
+	out.HDRI = &creativecontent.HDRIPayload{Format: result.Format, Width: result.Width, Height: result.Height, ByteSize: out.Size, MaxLuminance: result.MaxLuminance, Clamped: result.Clamped, InputSpace: "linear_srgb", SpaceSource: result.SpaceSource, SHA256: strings.TrimPrefix(out.SHA256, "sha256-")}
+	return writeDisplay(out, result.Preview, "image/png", 512, 256)
+}
+
+func writeDisplay(out *Verified, data []byte, displayMime string, width, height int) error {
 	display, err := os.CreateTemp("", "creative-media-display-*")
 	if err != nil {
 		return err
 	}
-	_, err = display.Write(buf.Bytes())
+	_, err = display.Write(data)
 	if closeErr := display.Close(); err == nil {
 		err = closeErr
 	}
@@ -307,8 +364,8 @@ func (v *Verifier) verifyImage(path string, out *Verified) error {
 		_ = os.Remove(display.Name())
 		return err
 	}
-	sum := sha256.Sum256(buf.Bytes())
-	out.Display = &Rendition{Path: display.Name(), Mime: displayMime, SHA256: "sha256-" + hex.EncodeToString(sum[:]), Size: int64(buf.Len()), Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy()}
+	sum := sha256.Sum256(data)
+	out.Display = &Rendition{Path: display.Name(), Mime: displayMime, SHA256: "sha256-" + hex.EncodeToString(sum[:]), Size: int64(len(data)), Width: width, Height: height}
 	return nil
 }
 
@@ -328,9 +385,11 @@ func imageOpaque(img image.Image) bool {
 	}
 	return true
 }
+
 func (v *Verifier) validDimensions(w, h int) bool {
 	return w > 0 && h > 0 && w <= v.cfg.MaxImageEdge && h <= v.cfg.MaxImageEdge && int64(w)*int64(h) <= v.cfg.MaxImagePixels
 }
+
 func isAnimatedWebP(file io.ReaderAt, size int64) bool {
 	var header [12]byte
 	if _, err := file.ReadAt(header[:], 0); err != nil || string(header[:4]) != "RIFF" || string(header[8:]) != "WEBP" {
@@ -454,6 +513,9 @@ func (v *Verifier) Probe(ctx context.Context, body io.Reader, limit int64) (Prob
 		if err := v.probeImage(path, &result); err != nil {
 			return ProbedFacts{}, err
 		}
+		return result, nil
+	}
+	if f.Kind == creativecontent.HDRIKind {
 		return result, nil
 	}
 	if f.Kind == "audio" {
@@ -614,4 +676,19 @@ func (v *Verifier) probe(ctx context.Context, path string, f Format, out *Verifi
 	encoded, _ := json.Marshal(codecs)
 	out.Codecs = encoded
 	return nil
+}
+
+func hdriFailure(err error) string {
+	switch {
+	case errors.Is(err, hdr.ErrDimensions):
+		return "hdri_dimensions"
+	case errors.Is(err, hdr.ErrNonfinite):
+		return "hdri_nonfinite"
+	case errors.Is(err, hdr.ErrSpace):
+		return "hdri_space"
+	case errors.Is(err, hdr.ErrCompression):
+		return "hdri_compression"
+	default:
+		return "hdri_format"
+	}
 }

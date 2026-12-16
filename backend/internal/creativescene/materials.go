@@ -40,6 +40,7 @@ const (
 // the fields after Params instead of its own parameters, and takes
 // principled's table with its defaults once loaded.
 type materialSpec struct {
+	Tags     []string              `json:"tags,omitempty"`
 	ID       string                `json:"id"`
 	Kind     string                `json:"kind"`
 	Label    string                `json:"label"`

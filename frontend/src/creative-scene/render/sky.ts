@@ -185,3 +185,19 @@ export function roomEnvironment(renderer: WebGPURenderer): { texture: Texture; d
   pmrem.dispose()
   return { texture: target.texture, dispose: () => target.dispose() }
 }
+
+// Use the original panorama for the sharp background. PMREM has a much
+// smaller top mip and is only used for lighting and intentional blur.
+export function panoramaSky(map: Texture) {
+  const angle = uniform(0)
+  const gain = uniform(1)
+  const color = Fn(() => {
+    const v = normalize(positionLocal)
+    const c = cos(angle)
+    const s = (tsl.sin as unknown as Op)(angle)
+    const doc = vec3(v.x.mul(c).add(v.y.mul(s)), v.z, v.x.mul(s).sub(v.y.mul(c)))
+    const uv = (tsl.equirectUV as unknown as Op)(doc)
+    return vec4((tsl.texture as unknown as Op)(map, uv).rgb.mul(gain), 1)
+  })()
+  return { mesh: skyMesh(color), angle: angle as Uniform<number>, gain: gain as Uniform<number> }
+}

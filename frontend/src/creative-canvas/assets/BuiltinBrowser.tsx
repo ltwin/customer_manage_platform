@@ -81,7 +81,7 @@ export default function BuiltinBrowser({
       </div>
       <div className="al-scroll">
         <p className="al-builtin-note">
-          平台提供的 CC0 真实照片贴图，可在 3D 场景里拖到物件或材质槽上使用；不能评分、整理或删除。
+          内置材质包含 CC0 照片贴图和加工合成贴图。可拖到 3D 物件或材质槽上使用。
         </p>
         {groups.map((g) => (
           <section
