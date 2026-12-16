@@ -124,12 +124,12 @@ func TestBuiltinCatalog(t *testing.T) {
 			textured++
 		}
 	}
-	// 44 listed, and the 5 the built-in bodies draw with (listed: false).
-	if textured != 49 {
+	// 46 listed, and the 5 the built-in bodies draw with (listed: false).
+	if textured != 51 {
 		t.Fatalf("%d textured materials", textured)
 	}
-	// Each file once, every one of the 144 a different image (the bodies' eyes share theirs).
-	if files := BuiltinTextureFiles(); len(files) != 144 {
+	// Each file once, every one of the 150 a different image (the bodies' eyes share theirs).
+	if files := BuiltinTextureFiles(); len(files) != 150 {
 		t.Fatalf("%d files", len(files))
 	}
 	if err := checkMaterial(MaterialSlot{Preset: "wood_floor@1", Params: map[string]any{"color": "#eeeeee", "ior": 1.4}}); err != nil {
@@ -243,7 +243,7 @@ func TestBuiltinMaterials(t *testing.T) {
 		"BRICK":         "red_brick@1 brick_wall_001@1 medieval_blocks_03@1",
 		"砖墙":            "red_brick@1 brick_wall_001@1 medieval_blocks_03@1",
 		"木地板":           "wood_floor@1",
-		"阳极氧化 anodized": "anodized_silver@1 anodized_blue@1",
+		"阳极氧化 anodized": "anodized_silver@1 anodized_blue@1 anodized_black@1",
 		"复合材料":          "carbon_twill@1 kevlar_weave@1",
 		"metal rust":    "rusty_metal_02@1",
 		"玻璃":            "",
@@ -252,7 +252,7 @@ func TestBuiltinMaterials(t *testing.T) {
 			t.Errorf("%q: %q, want %q", q, got, want)
 		}
 	}
-	if n := len(BuiltinMaterials("")); n != 44 {
+	if n := len(BuiltinMaterials("")); n != 46 {
 		t.Fatalf("%d with no query", n)
 	}
 	m := BuiltinMaterials("木地板")[0]
@@ -271,7 +271,7 @@ func TestBuiltinMaterialFacts(t *testing.T) {
 			t.Errorf("%q is not a built-in material", id)
 		}
 	}
-	if ids := BuiltinMaterialIDs(); len(ids) != 49 || ids[0] != "wood_floor@1" {
+	if ids := BuiltinMaterialIDs(); len(ids) != 51 || ids[0] != "wood_floor@1" {
 		t.Fatalf("%v", ids)
 	}
 }

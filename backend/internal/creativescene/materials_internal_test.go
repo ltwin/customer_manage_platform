@@ -63,6 +63,8 @@ func texturedLook(m materialSpec) string {
 // publishedTextured locks every built-in textured material's look (size,
 // files with channels, defaults): a different look is a new @2.
 var publishedTextured = map[string]string{
+	"anodized_black@1":            "0.32m base_color=07f2c27bb96e normal=e9eb56b13b48 roughness=8ea83aefa75br clearcoat=0.16 clearcoat_roughness=0.32 color=#ffffff metalness=1 roughness=1",
+	"brushed_stainless@1":         "0.24m base_color=bcfee4f8a09e normal=3ca088e94190 roughness=e57fda0172b4r anisotropy=0.54 anisotropy_rotation=0 color=#ffffff metalness=1 roughness=1",
 	"anodized_silver@1":           "0.32m base_color=ebbd6b696076 normal=0aa882e1444e roughness=95fde53747c6r clearcoat=0.18 clearcoat_roughness=0.28 color=#ffffff metalness=1 roughness=1",
 	"anodized_blue@1":             "0.32m base_color=dc5357af202e normal=481ae396f3cd roughness=027a3e752164r anisotropy=0.32 anisotropy_rotation=0 clearcoat=0.22 clearcoat_roughness=0.29 color=#ffffff metalness=1 roughness=1",
 	"blasted_gunmetal@1":          "0.25m base_color=f1a0524f3d68 normal=17f7733b289c roughness=d7f8d523d19fr color=#ffffff metalness=1 roughness=1",
@@ -206,10 +208,10 @@ func TestMalformedMaterialCatalogPanics(t *testing.T) {
 }
 
 func TestIndustrialTags(t *testing.T) {
-	if len(publishedMaterials)+len(publishedTextured) != 44+20 {
+	if len(publishedMaterials)+len(publishedTextured) != 44+22 {
 		t.Fatal("L1 baseline changed")
 	}
-	if matches := BuiltinMaterials("BRUSHED 拉丝"); len(matches) != 1 || matches[0].ID != "brushed_aluminium@1" {
+	if matches := BuiltinMaterials("BRUSHED 拉丝"); len(matches) != 2 || matches[0].ID != "brushed_aluminium@1" || matches[1].ID != "brushed_stainless@1" {
 		t.Fatal(matches)
 	}
 	m := materials.byID["metal_plate@1"]

@@ -1,6 +1,7 @@
 package creativescene_test
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -158,6 +159,41 @@ func TestAgentHDRISelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := skyOf(t, f.a, doc); got["hdri"] != items[0].ID || got["intensity"] != 1.0 {
+		t.Fatal(got)
+	}
+}
+
+func TestAgentAccountHDRIScope(t *testing.T) {
+	f := setup(t)
+	doc := createScene(t, f.a)
+	id := hdriRevision(t, f, f.a)
+	edit := func(angle int) creativescene.EditInput {
+		env := hdriEnv(map[string]any{"kind": "hdri", "content_revision_id": id, "rotation_deg": angle})
+		return creativescene.EditInput{DocumentID: doc, RunID: "ccrn_agent", BasedOn: int64(readScene(t, f.a, doc).Revision), Operations: raws(t, op{"op": "set_environment", "environment": env})}
+	}
+	in := edit(10)
+	_, err := agentEdit(t, f.a, in)
+	if named := wantField(t, err, creativescene.ErrHDRIUnavailable, "operations[0].environment.sky.content_revision_id"); named != id {
+		t.Fatalf("got %s, want %s", named, id)
+	}
+	if skyOf(t, f.a, doc)["kind"] != "procedural" || int64(readScene(t, f.a, doc).Revision) != in.BasedOn {
+		t.Fatal("denied edit changed the scene")
+	}
+	var allowed bool
+	in.ReadableHDRI = func(_ context.Context, _ store.TxAccountScope, got string) (bool, error) {
+		return allowed && got == id, nil
+	}
+	_, err = agentEdit(t, f.a, in)
+	wantField(t, err, creativescene.ErrHDRIUnavailable, "operations[0].environment.sky.content_revision_id")
+	allowed = true
+	if _, err = agentEdit(t, f.a, in); err != nil {
+		t.Fatal(err)
+	}
+	// A rotation of an existing reference introduces no new revision.
+	if _, err = agentEdit(t, f.a, edit(45)); err != nil {
+		t.Fatal(err)
+	}
+	if got := skyOf(t, f.a, doc); got["content_revision_id"] != id || got["rotation_deg"] != 45.0 {
 		t.Fatal(got)
 	}
 }

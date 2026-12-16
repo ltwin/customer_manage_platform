@@ -162,3 +162,16 @@ func TestBoundedDeflate(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectMixedEXRChannels(t *testing.T) {
+	// A valid chlist with FLOAT blue and HALF green/red. The browser
+	// decoder uses one sample type for all three.
+	data := fixture(t, "half0.exr")
+	at := bytes.Index(data, []byte("channels\x00chlist\x00")) + len("channels\x00chlist\x00")
+	list := bytes.Clone(data[at+4 : at+4+int(le.Uint32(data[at:]))])
+	le.PutUint32(list[2:], 2)
+	var h header
+	if err := h.parseChannels(list); err == nil {
+		t.Fatal("accepted mixed channel precision")
+	}
+}

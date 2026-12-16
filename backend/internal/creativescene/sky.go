@@ -330,7 +330,11 @@ func normalizeHDRISky(s *Sky) {
 	if s.BackgroundBlur != nil && *s.BackgroundBlur == 0 {
 		s.BackgroundBlur = nil
 	}
-	if c := s.BackgroundColor; c != nil && strings.EqualFold(*c, defaultHDRIBackgroundColor) {
-		s.BackgroundColor = nil
+	if c := s.BackgroundColor; c != nil {
+		color := strings.ToLower(*c)
+		s.BackgroundColor = &color
+		if color == defaultHDRIBackgroundColor {
+			s.BackgroundColor = nil
+		}
 	}
 }

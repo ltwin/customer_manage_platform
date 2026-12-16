@@ -1,6 +1,6 @@
 # 内置贴图库（scene-texture-library）
 
-平台提供 44 套 2K 内置材质，覆盖 14 个已上架品类。首批 24 套为木地板、红砖、大理石、草地等 CC0 实拍材质。工业系列有 4 套基准和 16 套使用 CC0 粗糙度数据的本地合成材质。它们是材质目录里 `kind = textured` 的条目，场景槽位只写 `{preset: "red_brick@1", params: {}}`，编辑器、渲染和助手都按 ID 取用，不依赖账号里的图片。
+平台提供 46 套 2K 内置材质，覆盖 14 个已上架品类。首批 24 套为木地板、红砖、大理石、草地等 CC0 实拍材质。工业系列有 4 套基准和 18 套使用 CC0 粗糙度数据的本地合成材质。它们是材质目录里 `kind = textured` 的条目，场景槽位只写 `{preset: "red_brick@1", params: {}}`，编辑器、渲染和助手都按 ID 取用，不依赖账号里的图片。
 
 契约以 Epic `scene-editor-3d` 的 `data: 内置贴图库` 和 `api: 读取内置贴图` 为准；本文只讲怎么运维和扩充。
 
@@ -36,7 +36,7 @@ docker compose run --rm --no-deps --entrypoint /usr/local/bin/creativectl app te
 - `import`：逐个看清单里的文件，对象已在就跳过；不在就从来源站下载（四路并发、每个文件重试三次），核对大小和 sha256 一致才写入。可以反复运行，只补缺的。输出一行 JSON：`imported`、`skipped` 和 `failed`（每项给文件、条目和原因）；有失败时退出码 1，按原因处理后重跑即可。
 - `import --dir <目录>`：清单里没有 `url` 的文件（来源站没有直链，比如内置模型自带的贴图，见 [builtin-models.md](builtin-models.md)）从这个目录读 `<sha256>.jpg` 或 `.png`，同样核对大小和 sha256；有 `url` 的照常下载。不带 `--dir` 时这些文件记为失败，原因里会提示加 `--dir`。
 - `check`：只检查不下载。全部就绪时退出码 0，`status: "ready"`；有缺失时退出码 3，`missing` 列出文件和条目。
-- 原始 24 套约 177 MB、72 个文件。工业系列另有 60 张贴图，共 198,182,210 字节。含未上架的 5 种素体材质时，完整目录共 144 个不同的文件。来源站单连接较慢，本机实测顺序下载要 19 分钟，四路并发后明显缩短。
+- 原始 24 套约 177 MB、72 个文件。工业系列另有 66 张贴图，共 210,774,980 字节。含未上架的 5 种素体材质时，完整目录共 150 个不同的文件。来源站单连接较慢，本机实测顺序下载要 19 分钟，四路并发后明显缩短。
 
 上线前 `scripts/production-preflight.sh` 会在 compose 模式下跑一次 `textures check`：缺文件时报 `stage=scene-textures key=SCENE_TEXTURES remediation=run-creativectl-textures-import`，存储读不了时 `remediation=fix-scene-texture-storage`。`local` 驱动还要求挂了 `scene_texture_data` 卷。二进制部署（`--mode binary`）预检只提示 `scene-textures/check=run-creativectl-textures-check-attention`，由运维自己运行 `check`。
 
@@ -111,11 +111,11 @@ go run ./cmd/creativectl textures import --dir "$PWD/var/industrial-maps" --only
 
 `--only` 先校验全部 ID，再按所选条目引用的文件去重。未知 ID、空 ID 或非贴图材质会报错。局部导入不会自动补齐其他材质，部署前仍须执行完整的 `textures check`。全量导入时将同一输出目录与无直链的素体贴图合并后交给 `textures import --dir`。
 
-新增的 16 套使用原档粗糙度中的细节，加上局部高度函数、色调和粗糙度分布生成三个独立通道。高度按周期接边后求差分生成 OpenGL 法线。来源字段注明本地合成及原始纹理作者，尺寸是设计的平铺宽度。默认三平面映射旋转 0°，有方向的纹理依零件局部轴对齐。
+新增的 18 套使用原档粗糙度中的细节，加上局部高度函数、色调和粗糙度分布生成三个独立通道。高度按周期接边后求差分生成 OpenGL 法线。来源字段注明本地合成及原始纹理作者，尺寸是设计的平铺宽度。默认三平面映射旋转 0°，有方向的纹理依零件局部轴对齐。
 
 | 原始数据 | 加工结果 | 单块宽度 |
 |---|---|---|
-| Metal050B | 银色、蓝色阳极氧化铝，喷砂枪铁，镀锌钢，缎面铜，抛光黄铜 | 0.32、0.32、0.25、0.48、0.40、0.24 m |
+| Metal050B | 黑色、银色、蓝色阳极氧化铝，直纹拉丝不锈钢（沿 U），喷砂枪铁，镀锌钢，缎面铜，抛光黄铜 | 0.32、0.32、0.32、0.24、0.25、0.48、0.40、0.24 m |
 | Metal028 | 砂型铸铁，菱形防滑钢板，亮面及哑光烤漆 | 0.40、0.64、0.35、0.35 m |
 | Plastic012A | 压纹 ABS、本色尼龙、2/2 斜纹碳纤维、平纹凯夫拉 | 0.16、0.18、0.192、0.128 m |
 | Rubber004 | 细纹橡胶，沿 U 的沟槽橡胶 | 0.16、0.192 m |

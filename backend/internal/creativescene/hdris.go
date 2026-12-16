@@ -47,6 +47,17 @@ func opHDRIUse(ops []sceneOp) (u imageUse, ok bool) {
 	return imageUse{}, false
 }
 
+func requireAgentHDRI(ctx context.Context, tx store.TxAccountScope, in EditInput, u imageUse) error {
+	if in.ReadableHDRI != nil {
+		ok, err := in.ReadableHDRI(ctx, tx, u.image)
+		if err != nil || ok {
+			return err
+		}
+	}
+	return &creativeops.FieldError{Err: ErrHDRIUnavailable, Op: u.op, Path: u.path, ContentRevisionID: u.image,
+		Message: "这一轮无法读取该全景，请检查资产库授权或改用内置全景"}
+}
+
 // verifyHDRI checks that u's revision is an HDRI this account can display.
 // One the snapshot already holds (held) is read without locking, as
 // verifyImages does; a new one is locked by RequireUsable.

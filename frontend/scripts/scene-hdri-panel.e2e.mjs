@@ -29,6 +29,8 @@ const server = await createServer({
         import '/src/creative-scene/scene.css'
         import {useInspection} from '/src/creative-scene/state/inspectLighting.ts'
         import {EnvironmentPanel} from '/src/creative-scene/panels/EnvironmentPanel.tsx'
+        window.h=h
+        window.loadRoot=async()=>{const mod=await import('@react-three/fiber');mod.extend(await import('three'));return mod}
         function App(){
           const [environment,set]=useState({sky:{kind:'hdri',hdri:'studio_softbox@1'},ambient:{color:'#ffffff',intensity:0},fog:null})
           const [doc,switchDoc]=useState('one')
@@ -48,7 +50,7 @@ const server = await createServer({
     },
   ],
 })
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-gpu'] })
 try {
   await server.listen()
   const page = await browser.newPage({ viewport: { width: 960, height: 1000 } })
@@ -138,6 +140,32 @@ try {
   await page.evaluate(() => window.chooseRevision('ccrv_missing'))
   await page.getByText('HDRI 全景不可用，请检查素材或重新选择').waitFor()
   assert.ok(await page.getByText('按最亮方向放置平行光', { exact: true }).isDisabled())
+  // Keep the same scene and revision. Only the document summary changes.
+  let tickets = 0
+  page.on('request', (req) => {
+    if (req.url().endsWith('/media-access-tickets') && req.postDataJSON().role === 'original') tickets++
+  })
+  await page.evaluate(async () => {
+    const { createRoot } = await window.loadRoot()
+    const { Lighting } = await import('/src/creative-scene/objects/Lighting.tsx')
+    const { createRenderer } = await import('/src/creative-scene/render/gpu.ts')
+    const canvas = document.body.appendChild(document.createElement('canvas'))
+    const root = createRoot(canvas)
+    const gpu = await createRenderer({ canvas, output: 'pipeline', role: 'viewport', alpha: true })
+    await root.configure({ gl: gpu.renderer, size: { width: 64, height: 64, top: 0, left: 0 }, frameloop: 'never' })
+    const environment = { ...window.env, sky: { kind: 'hdri', content_revision_id: 'ccrv_sample' } }
+    window.setUsable = (usable) => {
+      const props = { environment, display: 'rendered', hdris: { ccrv_sample: { usable } } }
+      window.scene = root.render(window.h(Lighting, props)).getState().scene
+    }
+    window.setUsable(true)
+  })
+  await page.waitForFunction(() => !!window.scene.environment)
+  await page.evaluate(() => window.setUsable(false))
+  await page.waitForFunction(() => !window.scene.environment && window.scene.background?.getHexString?.() === '1a1a1a')
+  await page.evaluate(() => window.setUsable(true))
+  await page.waitForFunction(() => !!window.scene.environment)
+  assert.equal(tickets, 2)
   assert.deepEqual(errors, [])
   console.log('HDRI panel fixture passed')
 } finally {

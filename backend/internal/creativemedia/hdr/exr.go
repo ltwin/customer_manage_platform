@@ -37,6 +37,10 @@ func (h *header) parseChannels(b []byte) error {
 		if seen[name] || (kind != 1 && kind != 2) || le.Uint32(b[8:]) != 1 || le.Uint32(b[12:]) != 1 {
 			return errFormat
 		}
+		// The browser decoder selects a single sample type for the scanline.
+		if len(h.channels) > 0 && h.channels[0].size != int(kind)*2 {
+			return errors.New("请将 EXR 的所有通道统一为 HALF 或统一为 FLOAT 后重新导出")
+		}
 		seen[name] = true
 		size := int(kind) * 2
 		c := -1

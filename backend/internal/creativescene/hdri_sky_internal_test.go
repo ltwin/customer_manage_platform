@@ -134,3 +134,12 @@ func TestLegacyExportAfterHDRIUpgrade(t *testing.T) {
 		}
 	}
 }
+
+func TestHDRIBackgroundColorCase(t *testing.T) {
+	upper := "#ABCDEF"
+	s := Sky{Kind: "hdri", BackgroundColor: &upper}
+	normalizeHDRISky(&s)
+	if s.BackgroundColor == nil || *s.BackgroundColor != "#abcdef" || upper != "#ABCDEF" {
+		t.Fatal("expected a normalized copy")
+	}
+}

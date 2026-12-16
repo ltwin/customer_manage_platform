@@ -911,6 +911,7 @@ func (s *Service) readAssetResult(ctx context.Context, scope store.AccountScope,
 		}
 		if ref.hdri != nil {
 			result["hdri"] = ref.hdri
+			result["sky"] = map[string]string{"kind": "hdri", "content_revision_id": revisionID}
 			return nil
 		}
 		if ref.pose != nil {

@@ -10,7 +10,7 @@ import {
 } from 'three'
 import { PMREMGenerator, type WebGPURenderer } from 'three/webgpu'
 import { authorizedFetch } from '../../auth/session.ts'
-import { mediaTicket } from '../../creative-canvas/editor/media.ts'
+import { invalidateMediaTicket, mediaTicket } from '../../creative-canvas/editor/media.ts'
 import catalog from '../hdris.gen.json' with { type: 'json' }
 import type { SceneEnvironment } from '../api.ts'
 import type { SceneGPU } from '../render/gpu.ts'
@@ -92,6 +92,7 @@ async function fetchMap(id: string, signal: AbortSignal) {
     if (!file) throw Error(hdriFailure)
     return authorizedFetch('/api/v1/creative/scene-hdris/' + file.name, { signal })
   }
+  invalidateMediaTicket(id.slice(4), 'original')
   const ticket = await mediaTicket(id.slice(4), 'original', 'display')
   return fetch(ticket.url, { credentials: 'same-origin', signal })
 }
@@ -122,6 +123,7 @@ export async function decodePanorama(buffer: ArrayBuffer): Promise<Raster> {
 const peaks = new Map<string, Brightest>()
 function rememberPeak(id: string, peak: Brightest) {
   if (!id.startsWith('builtin:')) return
+  if (id.startsWith('rev:')) return
   peaks.delete(id)
   peaks.set(id, peak)
   if (peaks.size > 2) peaks.delete(peaks.keys().next().value!)
@@ -198,7 +200,8 @@ class Pool {
       ready: held.ready,
       release: () => {
         held.users--
-        if (!held.users && !held.value && this.entries.get(key) === held) this.drop(key, held)
+        // A personal panorama needs fresh authority on remount after revocation.
+        if (!held.users && (!held.value || id.startsWith('rev:')) && this.entries.get(key) === held) this.drop(key, held)
         this.trim()
       },
     }

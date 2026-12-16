@@ -40,11 +40,18 @@ import { isPhysical, type PhysicalSky } from '../world/physicalSky.ts'
 export const previewBackground = '#5b5d61'
 
 /** engine: the renderer the picture is drawn with (render/engines.ts effectiveEngine); the lit fill follows it. */
-export function Lighting({ environment, display, engine = 'workbench', full = false, onError }: { environment: SceneEnvironment; display: DisplayMode; engine?: Engine; full?: boolean; onError?: (message:string)=>void }) {
+export function Lighting({ environment, display, engine = 'workbench', full = false, onError, hdris }: {
+  environment: SceneEnvironment
+  display: DisplayMode
+  engine?: Engine
+  full?: boolean
+  onError?: (message: string) => void
+  hdris?: Readonly<Record<string, { usable: boolean }>>
+}) {
   if (display === 'wireframe') return <color attach="background" args={[wireBackground]} />
   if (display === 'preview') return <RoomLighting />
   if (display === 'rendered' && environment.sky.kind === 'hdri') return (
-    <PanoramaLighting environment={environment} engine={engine} full={full} onError={onError} />
+    <PanoramaLighting unavailable={hdris?.[environment.sky.content_revision_id ?? '']?.usable === false} environment={environment} engine={engine} full={full} onError={onError} />
   )
   if (display === 'rendered') return isPhysical(environment.sky) ? <PhysicalLighting sky={environment.sky} fog={environment.fog} /> : <LitLighting environment={environment} engine={engine} />
   return <StudioLighting />
@@ -128,10 +135,16 @@ function useVolumesDrawn() {
  * The lit look: the sky as background and as light (without its sun disc,
  * which the sun light counts), the sun, the ambient as a little fill, and fog.
  */
-function PanoramaLighting({environment,engine,full,onError}:{environment:SceneEnvironment;engine:Engine;full:boolean;onError?:(message:string)=>void}) {
+function PanoramaLighting({ environment, engine, full, onError, unavailable }: {
+  environment: SceneEnvironment
+  engine: Engine
+  full: boolean
+  onError?: (message: string) => void
+  unavailable: boolean
+}) {
   useVolumesDrawn()
   return <>
-    <HdriLighting sky={environment.sky} full={full} onError={onError} />
+    {unavailable ? <color attach="background" args={['#1a1a1a']} /> : <HdriLighting sky={environment.sky} full={full} onError={onError} />}
     {environment.fog && <fog attach="fog" args={[environment.fog.color, environment.fog.near, environment.fog.far]} />}
     <ambientLight color={environment.ambient.color} intensity={environment.ambient.intensity * ambientFill(engine)} />
   </>

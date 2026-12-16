@@ -24,7 +24,7 @@ go build -o ./var/creativectl ./cmd/creativectl
 
 ## 上传与渲染
 
-账号上传只允许 asset 目标，原始文件最多 64 MiB、8192×4096，宽高比 1.5 至 2.5。支持 Radiance RGBE 和单部件递增扫描线 EXR，后者接受 HALF、FLOAT，压缩为 NONE、RLE、ZIPS 或 ZIP。输入空间由声明、文件原色或缺省值决定。线性 sRGB 之外的原色需要先转换。缩略图走 display 票据，渲染用 original。媒体 worker 不修改原件。
+账号上传只允许 asset 目标，原始文件最多 64 MiB、8192×4096，宽高比 1.5 至 2.5。支持 Radiance RGBE 和单部件递增扫描线 EXR，后者各通道须统一为 HALF 或统一为 FLOAT，压缩为 NONE、RLE、ZIPS 或 ZIP。输入空间由声明、文件原色或缺省值决定。线性 sRGB 之外的原色需要先转换。缩略图走 display 票据，渲染用 original。媒体 worker 不修改原件。
 
 视口超过 4096 像素宽时先降采样。清晰背景按原全景方向取样，模糊背景和反射用 PMREM。离屏 lit 导出在编译前等待原分辨率资源，失败时停止出图。透明输出排除天空层并保留照明。
 

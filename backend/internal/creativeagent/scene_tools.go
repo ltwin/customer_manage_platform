@@ -427,6 +427,13 @@ func (h *runtimeHandler) editScene(ctx context.Context, step, raw string) (any, 
 		return creativescene.AgentEditInTx(ctx, tx, creativescene.EditInput{DocumentID: args.DocumentID, RunID: h.held.RunID,
 			Frame: args.Frame, PreserveFrames: preserveFrames,
 			BasedOn: int64(args.BasedOn), Operations: args.Operations, ConversationRuns: runs,
+			ReadableHDRI: func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error) {
+				scope, err := readScopeInTx(ctx, tx)
+				if err != nil {
+					return false, err
+				}
+				return readableInTx(ctx, tx, h.held.RunID, scope, id)
+			},
 			// A texture is one the run may read, or one a readable material holds.
 			ReadableImage: func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error) {
 				scope, err := readScopeInTx(ctx, tx)

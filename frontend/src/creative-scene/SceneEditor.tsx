@@ -3750,6 +3750,7 @@ export default function SceneEditor({
                 <Viewport
                   capture={capture}
                   inspecting={inspection !== null}
+                  hdris={s.base?.hdris}
                   scene={inspectedView ?? shown}
                   sourceScene={stored}
                   models={models}

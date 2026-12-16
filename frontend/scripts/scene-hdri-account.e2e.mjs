@@ -171,7 +171,7 @@ try {
   assert.deepEqual(errors, [])
   console.log('undo passed', undo.revision)
   const maps = materials.materials.filter((m) => m.tags?.length).flatMap((m) => m.files)
-  assert.equal(maps.length, 60)
+  assert.equal(maps.length, 66)
   for (const { name, bytes } of maps) {
     const actual = await page.evaluate((key) => window.verifyFile(key), 'scene-textures/' + name)
     assert.deepEqual(actual, [bytes, name.split('.')[0]])

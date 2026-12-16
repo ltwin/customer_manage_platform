@@ -9,7 +9,7 @@ import { builtinCategories, builtinMaterial, builtinMaterials, builtinSlot, filt
 const ids = (items: readonly { id: string }[]) => items.map((m) => m.id)
 
 test('every built-in material is listed with its category, size and thumbnail', () => {
-  assert.equal(builtinMaterials.length, 44)
+  assert.equal(builtinMaterials.length, 46)
   const brick = builtinMaterial('red_brick@1')!
   assert.equal(brick.label, '红砖')
   assert.equal(brick.category, 'brick')
@@ -31,7 +31,7 @@ test('the filter matches name, category and source asset, case aside, every word
   assert.deepEqual(ids(filterBuiltin('木地板')), ['wood_floor@1'])
   assert.deepEqual(ids(filterBuiltin('  metal   rust ')), ['rusty_metal_02@1'])
   assert.deepEqual(filterBuiltin('玻璃'), [])
-  assert.equal(filterBuiltin('').length, 44)
+  assert.equal(filterBuiltin('').length, 46)
 })
 
 test('groups follow the catalog’s category order and skip empty ones', () => {
@@ -61,8 +61,8 @@ test('built-in poses group in category order and resolve all six static thumbnai
 
 test('industrial categories are registered and mixed Chinese and English tags are searchable', () => {
   assert.deepEqual(materialCatalog.categories.slice(-4).map((c) => c.id), ['paint','plastic','rubber','composite'])
-  assert.deepEqual(ids(filterBuiltin('brushed 拉丝')), ['brushed_aluminium@1'])
-  assert.deepEqual(ids(filterBuiltin('阳极氧化 anodized')), ['anodized_silver@1', 'anodized_blue@1'])
+  assert.deepEqual(ids(filterBuiltin('brushed 拉丝')), ['brushed_aluminium@1', 'brushed_stainless@1'])
+  assert.deepEqual(ids(filterBuiltin('阳极氧化 anodized')), ['anodized_silver@1', 'anodized_blue@1', 'anodized_black@1'])
   assert.deepEqual(ids(filterBuiltin('复合材料')), ['carbon_twill@1', 'kevlar_weave@1'])
   for (const category of ['paint', 'plastic', 'rubber', 'composite']) {
     assert.ok(builtinMaterials.filter((m) => m.category === category).length >= 2)

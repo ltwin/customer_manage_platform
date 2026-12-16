@@ -26,6 +26,8 @@ type finish struct {
 }
 
 var finishes = []finish{
+	{"anodized_black", "Metal050B", 0x373a3f, 104, 4},
+	{"brushed_stainless", "Metal050B", 0xbec1c1, 76, 2},
 	{"anodized_silver", "Metal050B", 0xd9dbde, 85, 3},
 	{"anodized_blue", "Metal050B", 0x346797, 98, 5},
 	{"blasted_gunmetal", "Metal050B", 0x656d77, 142, 13},
@@ -143,6 +145,10 @@ func profile(id string, x, y int) (height, shade, rough int) {
 		arch := (961 - edge*edge) / 24
 		bend := (961 - (2*v-31)*(2*v-31)) / 64
 		return arch + bend - strand, shade + arch/3 - strand*2 - 12, rough + strand*3 - arch/4
+	case "brushed_stainless":
+		// Straight U-direction grooves with a finer continuous grain.
+		line := hash(0, y)%21 - 10 + hash(x/256, y)%7 - 3
+		return line, line / 3, 2 * line
 	case "satin_copper", "anodized_blue":
 		line := hash(x/128, y)%13 - 6
 		return line, line / 2, line

@@ -1097,6 +1097,8 @@ type EditInput struct {
 	// ReadableImage says whether the run may use an image as a texture; it is
 	// asked of images the scene does not reference yet.
 	ReadableImage func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error)
+	// A new personal panorama requires direct access, never borrowed texture rights.
+	ReadableHDRI func(ctx context.Context, tx store.TxAccountScope, id string) (bool, error)
 }
 
 // EditResult is a written edit. WrittenRevision only reports what was
@@ -1334,17 +1336,14 @@ func AgentEditInTx(ctx context.Context, tx store.TxAccountScope, in EditInput) (
 // read. An image the scene already references needs no asking: copying a
 // texture from one slot to another uses nothing new.
 func readableImages(ctx context.Context, tx store.TxAccountScope, in EditInput, refs []string) error {
-	if in.ReadableImage == nil {
-		return nil
-	}
-	// Only the operations that write slots, at their places in the request;
+	// Only operations writing slots or the sky, at their places in the request;
 	// one that does not decode is the scene command's to report.
 	ops := make([]sceneOp, len(in.Operations))
 	for i, raw := range in.Operations {
 		var head struct {
 			Op string `json:"op"`
 		}
-		if json.Unmarshal(raw, &head) != nil || head.Op != "add_objects" && head.Op != "update_objects" {
+		if json.Unmarshal(raw, &head) != nil || head.Op != "add_objects" && head.Op != "update_objects" && head.Op != "set_environment" {
 			continue
 		}
 		op, err := decodeOp(raw)
@@ -1352,6 +1351,14 @@ func readableImages(ctx context.Context, tx store.TxAccountScope, in EditInput, 
 			return nil
 		}
 		ops[i] = op
+	}
+	if u, ok := opHDRIUse(ops); ok && !slices.Contains(refs, u.image) {
+		if err := requireAgentHDRI(ctx, tx, in, u); err != nil {
+			return err
+		}
+	}
+	if in.ReadableImage == nil {
+		return nil
 	}
 	asked := map[string]bool{}
 	for _, u := range opImageUses(ops) {

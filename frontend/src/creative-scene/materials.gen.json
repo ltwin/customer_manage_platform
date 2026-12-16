@@ -1019,6 +1019,30 @@
       "defaults": {"color": "#ffffff", "metalness": 0, "roughness": 1, "clearcoat": 0.35, "clearcoat_roughness": 0.3},
       "files": [{"name": "4a7f8824978db1dd37e7edf2466b36e80edee4d9e01f183483d2e1fbb6aa28e0.png", "bytes": 1279370}, {"name": "84f412141086d25bfa0f96ed9187cce1d64ac7b08cb5f6b9befcd15cee66ecd2.png", "bytes": 4958712}, {"name": "5b1df3c1b29a40ca10cebd62c651e7bb4d64c3b46be27121a924e893df81cfda.png", "bytes": 2730753}],
       "source": {"site": "ambientcg", "asset": "Plastic012A · 本地合成", "author": "Lennart Demes（原始纹理）", "license": "CC0"}
+    },
+    {
+      "id": "anodized_black@1",
+      "kind": "textured",
+      "label": "黑色阳极氧化铝",
+      "category": "metal",
+      "tags": ["anodized", "black", "aluminum", "阳极氧化", "无方向", "本地合成"],
+      "size_m": 0.32,
+      "maps": {"base_color": {"file": "07f2c27bb96e4b92fca1a02280970d369e170d6a99a2c4e0db5e785635bf3ffb.png"}, "normal": {"file": "e9eb56b13b48b27243af44f21f0226ca33df674283c95bae005f19dac7b5eb5c.png"}, "roughness": {"file": "8ea83aefa75b22e58395593656b595743672adac98de1dfdd6072ad89c27747c.png", "channel": "r"}},
+      "defaults": {"color": "#ffffff", "metalness": 1, "roughness": 1, "clearcoat": 0.16, "clearcoat_roughness": 0.32},
+      "files": [{"name": "07f2c27bb96e4b92fca1a02280970d369e170d6a99a2c4e0db5e785635bf3ffb.png", "bytes": 660146}, {"name": "e9eb56b13b48b27243af44f21f0226ca33df674283c95bae005f19dac7b5eb5c.png", "bytes": 3992504}, {"name": "8ea83aefa75b22e58395593656b595743672adac98de1dfdd6072ad89c27747c.png", "bytes": 2609458}],
+      "source": {"site": "ambientcg", "asset": "Metal050B · 本地合成", "author": "Lennart Demes（原始纹理）", "license": "CC0"}
+    },
+    {
+      "id": "brushed_stainless@1",
+      "kind": "textured",
+      "label": "直纹拉丝不锈钢 · 沿 U",
+      "category": "metal",
+      "tags": ["brushed", "stainless", "steel", "不锈钢", "拉丝", "沿U方向", "本地合成"],
+      "size_m": 0.24,
+      "maps": {"base_color": {"file": "bcfee4f8a09e7361d67ee47e9428f1f698e42100aea1890fdbdd6c7314d5f448.png"}, "normal": {"file": "3ca088e941903d371381411b26b586cb97137479dc84b4d4c60c23e0a2fe36f9.png"}, "roughness": {"file": "e57fda0172b4b3f366ea3feb17759d364e9f9c14acfb5e654888d0ccce2a20ca.png", "channel": "r"}},
+      "defaults": {"color": "#ffffff", "metalness": 1, "roughness": 1, "anisotropy": 0.54, "anisotropy_rotation": 0},
+      "files": [{"name": "bcfee4f8a09e7361d67ee47e9428f1f698e42100aea1890fdbdd6c7314d5f448.png", "bytes": 57170}, {"name": "3ca088e941903d371381411b26b586cb97137479dc84b4d4c60c23e0a2fe36f9.png", "bytes": 2574725}, {"name": "e57fda0172b4b3f366ea3feb17759d364e9f9c14acfb5e654888d0ccce2a20ca.png", "bytes": 2698767}],
+      "source": {"site": "ambientcg", "asset": "Metal050B · 本地合成", "author": "Lennart Demes（原始纹理）", "license": "CC0"}
     }
   ],
   "categories": [
