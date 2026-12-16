@@ -134,3 +134,26 @@ RunningHub 结果域名增加精确的 `rh-hk-images-1252422369.cos.ap-hongkong.
     - `gpt-image-2.5-sunburst` 文生图：21.76s，1024×1024 PNG（832,910 字节）
     - `gpt-image-2.5-flare` 参考图编辑：25.11s，1024×1024 PNG（1,073,998 字节）
     - 4 项结果域名均为 `rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com`，命中既有 `RunningHubImageHosts()` 白名单并完成 PNG 解码。 API 与 `creative-worker` 同步重启后生效。
+
+## 2026-12-04：首次接入视频生成（RunningHub MiniMax H3）与共享多供应商路由
+
+- **单一逻辑模型、参数模式元数据与共享路由内核**：
+  - `llmgateway` 泛化 `GenerationPolicy`（保留 `ImagePolicy` 兼容别名），`creativegeneration` 提炼图像与视频共享的 `policy_route.go`（`policyRegistrations` / `policyParameters` / `prepareGenerationRoute`）：单次读取画布草稿、参考与事实，注册期按 `(ModelKey, DeploymentID)` 去重，仅在首个通过 `CheckDeploymentInTx` 的可用候选上冻结参数，并过滤不满足 `PrepareRouteInTx` 一致性不变量（超过 8 候选、重复部署、异币种、预留上界缺失/溢出、序列化 `Input` 不一致）的次候选，防止不兼容备选毒化主候选。
+  - `policyParameters` 跨候选与跨模式自动推导各参数的 `Modes`（仅在部分 `generation_mode` 下生效时返回，映射到 OpenAPI `CreativeGenerationParameter.modes` 可选字段），避免前端或助手硬编码不同视频模型的首尾帧参数差异。
+  - `Product.request` 收敛为先查幂等回执（命中直接返回，免触发 `Ensure`），未命中再只读查询目标草稿 `model_key` 并仅 `Ensure` 对应模型部署，避免无关模型阻塞既有生图或幂等重放。
+  - `Compose` 泛化 `mergePoliciesByPriority`：只要配齐 `RUNNINGHUB_API_KEY` 即始终装配恢复用 `RunningHubVideos` 与 `cfg.Fetchers`，仅在 `creativemedia.Service.Capabilities().Formats` 包含 `video/mp4`（`ffprobe` 可用）时才向目录暴露视频模型（策略版本 `runninghub-videos-2026-12-04`，适配器 `runninghub-videos-1`，`billing=disabled`、`ProvidesUsageEvidence() = false`）：
+    - `minimax-h3`（**MiniMax H3**）：单一逻辑模型内置 3 个严格互斥模式，由参数 `generation_mode`（默认 `reference`）区分：
+      - `generation_mode = "reference"`（**全能参考**，默认）：未连媒体参考走 `POST /openapi/v2/minimax/hailuo-h3/text-to-video`（6 种固定比例、`768P`/`2K`、`5`–`15` 秒）；连上图片（≤9 张，JPEG/PNG/WebP，单张 ≤30,000,000 B）、视频（≤3 段，MP4，单段 ≤50,000,000 B）或音频（≤3 段，MP3/WAV，单段 ≤15,000,000 B）参考走 `POST /openapi/v2/minimax/hailuo-h3/multimodal-to-video`（另支持 `ratio="adaptive"`）。
+      - `generation_mode = "frames"`（**首尾帧**）：`POST /openapi/v2/minimax/hailuo-h3/image-to-video`，按画布既定参考顺序取第 1 张图映射 `firstFrameUrl`、存在第 2 张时映射 `lastFrameUrl`（1–2 张 JPEG/PNG/WebP ≤30,000,000 B，不暴露也不发送 `ratio`，`aspect_ratio` 由目录标注 `modes: ["reference"]`）。
+  - 后续接入第二家视频供应商需配齐策略、适配器、按部署注册的取件 fetcher、凭证回调与（若计费）报价规则并排入 `mergePoliciesByPriority` 优先级切片；单供应商首期已强制走 `llm_generation_routes`。
+- **分层时限、截止钳位与流式验真并发上传**：
+  - 视频总截止设为 **25 分钟**；`llmgateway` 为视频 `submit` 阶段配置独立调用时限 **3 分钟**（配 `Compose` 3 分钟视频 HTTP 客户端）与租约 **4 分钟**（严格短于 Worker 的 5 分钟步长租约）；`advanceGeneration` 仅对 `submit` 阶段按 `request.deadline` 相对剩余时长钳位 `callCtx`，`observe`/`cancel` 不钳位以保留事后对账恢复能力。
+  - `RunningHubVideos.Submit` 先对全部参考做全量内存元数据/格式/十进制 MB 上限预检，再以 ≤3 路有界并发逐文件流式落私有临时文件并同步核对冻结 SHA-256 与字节数，验真通过后经共享 `doReader` 以精确 `Content-Length` 流式上传至 `/openapi/v2/media/upload/binary`（校验 `code == 0`、`data.type == string(ref.Kind)` 与上传域名白名单）；任一失败取消兄弟任务并等待全部源流与临时文件关闭清理。永久本地拒绝（格式/大小/摘要篡改）返回明确 `GenerationRejected`（`routeStop`），瞬时传输/读取失败或上传后余量不足 15 秒返回 `ErrNotDispatched`（`routeRetry`/切备选）。无 `taskId` 提交响应沿用既有安全边界：仅明确未受理拒收（含限流 `415/421/1003/1011`）走切换/重试，无 ID 的 `1005/1010/1012`、`1006/1504`、5xx 或未知错误一律保留 `submission_outcome_unknown` 不重发。
+  - 在 `RunningHubVideos` 线协议层将画布自动生成的扁平「参考编号说明」确定性改写为按媒体类型内编号或首帧/尾帧说明，不破坏 `creativecanvas` 供应商无关契约。
+  - `RunningHubResultHosts()` 统一作为 RunningHub 图像与视频结果取件主机白名单的单一真源（`RunningHubImageHosts()` 委托复用），输出固定 `mp4`、上限 `250 MiB`（`SizeIsLimit: true`），沿用既有 `creativemedia.Verifier`（`mimetype` + `ffprobe` 校验标准 `isom` MP4、`h264/hevc/av1 + aac/mp3` 与 10 分钟平台上限）。
+- **两轮真实协议探测基线（2026-12-04，`768P / 5秒`）**：
+  - `/openapi/v2/media/upload/binary` 对 PNG / WebP / MP4 / MP3 / WAV 与 11.71 MB PNG 均返回 HTTP 200、`code: 0`、`https://rh-hk-images-switch.xiaoyaoyou.com`（`has_query=false`）且 `data.type` 精确匹配 `image`/`video`/`audio`；11.71 MB 上传耗时 4.65s（~2.5 MB/s）。
+  - `text-to-video`（108.86s，1.49 MB，1344×768）、`image-to-video` 双帧 PNG（102.78s，165 KB，768×768）、单首帧 WebP（109.54s）、单首帧 11.71 MB PNG（127.69s）与 `multimodal-to-video`（`ratio="adaptive"` + WebP 图 + MP4 + MP3，236.21s，1.01 MB，1344×768）全部一次 `SUCCESS`，产物均为标准 `ftyp=isom` MP4（`h264` 24fps + `aac`）、同 COS 主机 `rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com`（`has_query=false`）。
+- **验证入口与回滚注意**：
+  - 低成本真机协议抽验：`RUNNINGHUB_VIDEO_LIVE=1 go test -v ./internal/platform/llmgateway -run '^TestLiveRunningHubVideos$' -timeout 30m -count=1`（覆盖三端点 + 单首帧 WebP + `creativemedia.Verifier`，仅验证 `768P/5s` 协议互通，不替代 `2K/15s` 容量压测）。
+  - 发布需 API 与 `creative-worker` 同步重启（无 DB 迁移、无 OpenAPI 破坏）。若仅需下线视频模型，从 `Compose` 目录注册中移除视频模型时须保留在途部署的凭证、适配器注册与 `cfg.Fetchers[deploymentID]`，待在途任务入库收尾后再清理。

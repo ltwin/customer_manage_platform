@@ -25,26 +25,50 @@ const (
 	runningHubWebPPreferredBytes = 10 << 20
 )
 
-// RunningHubImages 只翻译标准Model API，不接工作流，不自行重试或轮询。
-type RunningHubImages struct {
+// runningHubClient 封装 RunningHub 标准 Model API 的共享无重定向 HTTPS 传输与协议解析。
+type runningHubClient struct {
 	client     *http.Client
 	baseURL    string
 	credential func() (string, bool)
 }
 
-var _ GenerationAdapter = (*RunningHubImages)(nil)
-
-func NewRunningHubImages(client *http.Client, baseURL string, credential func() (string, bool)) (*RunningHubImages, error) {
+func newRunningHubClient(client *http.Client, baseURL string, credential func() (string, bool)) (runningHubClient, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || client == nil || credential == nil {
-		return nil, ErrValidation
+		return runningHubClient{}, ErrValidation
 	}
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &RunningHubImages{client: &c, baseURL: strings.TrimRight(baseURL, "/"), credential: credential}, nil
+	return runningHubClient{client: &c, baseURL: strings.TrimRight(baseURL, "/"), credential: credential}, nil
 }
-func RunningHubImageHosts() []string {
+
+// RunningHubImages 只翻译标准Model API，不接工作流，不自行重试或轮询。
+type RunningHubImages struct {
+	runningHubClient
+}
+
+var _ GenerationAdapter = (*RunningHubImages)(nil)
+
+func NewRunningHubImages(client *http.Client, baseURL string, credential func() (string, bool)) (*RunningHubImages, error) {
+	rc, err := newRunningHubClient(client, baseURL, credential)
+	if err != nil {
+		return nil, err
+	}
+	return &RunningHubImages{runningHubClient: rc}, nil
+}
+
+// RunningHubResultHosts 是 RunningHub 生成结果（图像与视频）精确 HTTPS 取件主机的单一真源。
+func RunningHubResultHosts() []string {
 	return []string{"rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com", "rh-images-1252422369.cos.ap-beijing.myqcloud.com", "rh-images-switch-1252422369.cos.ap-guangzhou.myqcloud.com", "rh-images.xiaoyaoyou.com"}
+}
+
+func RunningHubImageHosts() []string {
+	return RunningHubResultHosts()
+}
+
+func runningHubUploadHosts() []string {
+	// 香港区上传地址已实测；不据此扩展生成结果的取件白名单。
+	return append(RunningHubResultHosts(), "rh-hk-images-switch.xiaoyaoyou.com")
 }
 func runningHubURL(raw string, hosts []string) bool {
 	u, err := url.Parse(raw)
@@ -82,50 +106,95 @@ func (a *RunningHubImages) Submit(ctx context.Context, call GenerationCall) (Gen
 	if err != nil {
 		return GenerationEvent{}, fmt.Errorf("runninghub submit: %w", err)
 	}
-	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusPaymentRequired {
+	t, rejected, err := parseRunningHubSubmitResponse(status, raw)
+	if err != nil {
+		return GenerationEvent{}, err
+	}
+	if rejected != nil {
+		return *rejected, nil
+	}
+	return a.event(t)
+}
+func (a *RunningHubImages) Observe(ctx context.Context, call GenerationCall) (GenerationEvent, error) {
+	t, err := a.queryTask(ctx, call.TaskID)
+	if err != nil {
+		return GenerationEvent{}, err
+	}
+	return a.event(t)
+}
+
+func plainRunningHubRejection(raw []byte) bool {
+	switch strings.ToLower(strings.TrimSpace(string(raw))) {
+	case "", "unauthorized", "forbidden", "payment", "payment required":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseRunningHubSubmitResponse(status int, raw []byte) (runningHubTask, *GenerationEvent, error) {
+	var t runningHubTask
+	// 仅明确拒收允许重试或切备。非结构化鉴权响应只兼容已知纯文本，
+	// 避免部分反序列化、任务号类型漂移或截断 JSON 被 HTTP 状态掩盖。
+	authFailure := status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusPaymentRequired
+	if json.Unmarshal(raw, &t) != nil {
+		if !authFailure || !plainRunningHubRejection(raw) {
+			return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit answer status=%d not decodable", ErrProtocol, status)
+		}
+	}
+	if t.TaskID == "" && (len(t.Results) != 0 || (t.Status != "" && t.Status != "FAILED")) {
+		return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit status=%d missing task id", ErrProtocol, status)
+	}
+	if authFailure {
 		code := "credential_refused"
 		if status == http.StatusPaymentRequired {
 			code = "insufficient_balance"
 		}
-		return GenerationEvent{EventKey: "submit", Observation: GenerationObservation{State: GenerationRejected, ErrorCode: code}, Diagnostic: fmt.Sprintf("http_status=%d", status)}, nil
-	}
-	var t runningHubTask
-	if err = json.Unmarshal(raw, &t); err != nil {
-		return GenerationEvent{}, fmt.Errorf("%w: runninghub submit answer status=%d not decodable", ErrProtocol, status)
+		if t.TaskID != "" || (t.ErrorCode != "" && runningHubError(t.ErrorCode) != code) {
+			return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit conflicting http_status=%d", ErrProtocol, status)
+		}
+		ev := GenerationEvent{EventKey: "submit", Observation: GenerationObservation{State: GenerationRejected, ErrorCode: code}, Diagnostic: fmt.Sprintf("http_status=%d", status)}
+		return runningHubTask{}, &ev, nil
 	}
 	diagnostic := fmt.Sprintf("http_status=%d provider_error=%s", status, providerToken(t.ErrorCode))
+	// 5xx 及非 200/4xx 状态绝不按未受理拒收处理，保留受理未知以杜绝重复建单。
+	if status >= 500 || (status != http.StatusOK && status < 400) {
+		return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit %s", ErrProtocol, diagnostic)
+	}
 	// 只有明确的未受理错误才归零；5xx、空任务和未知错误保留受理未知。
 	// 限流类（415实例占满、421共享并发、1003频率、1011繁忙）官方要求客户端排队
 	// 重试，且没有任务ID；已受理的排队/运行中是813/804，不在此列。
 	if t.TaskID == "" {
 		code := runningHubError(t.ErrorCode)
 		if code == "credential_refused" || code == "insufficient_balance" || code == "invalid_parameter" || code == "content_rejected" || code == "rate_limited" {
-			return GenerationEvent{EventKey: "submit", Observation: GenerationObservation{State: GenerationRejected, ErrorCode: code}, Diagnostic: diagnostic}, nil
+			ev := GenerationEvent{EventKey: "submit", Observation: GenerationObservation{State: GenerationRejected, ErrorCode: code}, Diagnostic: diagnostic}
+			return runningHubTask{}, &ev, nil
 		}
-		return GenerationEvent{}, fmt.Errorf("%w: runninghub submission outcome %s", ErrProtocol, diagnostic)
+		return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submission outcome %s", ErrProtocol, diagnostic)
 	}
 	if status != http.StatusOK {
-		return GenerationEvent{}, fmt.Errorf("%w: runninghub submit %s", ErrProtocol, diagnostic)
+		return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit %s", ErrProtocol, diagnostic)
 	}
-	return a.event(t)
+	return t, nil, nil
 }
-func (a *RunningHubImages) Observe(ctx context.Context, call GenerationCall) (GenerationEvent, error) {
-	if call.TaskID == "" {
-		return GenerationEvent{}, ErrValidation
+
+func (c *runningHubClient) queryTask(ctx context.Context, taskID string) (runningHubTask, error) {
+	if taskID == "" {
+		return runningHubTask{}, ErrValidation
 	}
-	raw, err := json.Marshal(map[string]string{"taskId": call.TaskID})
+	raw, err := json.Marshal(map[string]string{"taskId": taskID})
 	if err != nil {
-		return GenerationEvent{}, err
+		return runningHubTask{}, err
 	}
-	status, raw, err := a.do(ctx, "/openapi/v2/query", "application/json", raw)
+	status, raw, err := c.do(ctx, "/openapi/v2/query", "application/json", raw)
 	if err != nil {
-		return GenerationEvent{}, fmt.Errorf("runninghub query: %w", err)
+		return runningHubTask{}, fmt.Errorf("runninghub query: %w", err)
 	}
 	var t runningHubTask
-	if status != http.StatusOK || json.Unmarshal(raw, &t) != nil || t.TaskID != call.TaskID {
-		return GenerationEvent{}, fmt.Errorf("%w: runninghub query answer status=%d task_matches=%t", ErrProtocol, status, t.TaskID == call.TaskID)
+	if status != http.StatusOK || json.Unmarshal(raw, &t) != nil || t.TaskID != taskID {
+		return runningHubTask{}, fmt.Errorf("%w: runninghub query answer status=%d task_matches=%t", ErrProtocol, status, t.TaskID == taskID)
 	}
-	return a.event(t)
+	return t, nil
 }
 
 // 标准模型的取消能力未经确认；查询同一任务，不宣称远端已取消。
@@ -429,6 +498,10 @@ func (a *RunningHubImages) upload(ctx context.Context, data []byte, mime string,
 	if err != nil {
 		return "", fmt.Errorf("runninghub upload: %w", err)
 	}
+	return parseRunningHubUploadResponse(status, raw, "image")
+}
+
+func parseRunningHubUploadResponse(status int, raw []byte, expectedType string) (string, error) {
 	var out struct {
 		Code *int `json:"code"`
 		Data struct {
@@ -436,8 +509,7 @@ func (a *RunningHubImages) upload(ctx context.Context, data []byte, mime string,
 			URL  string `json:"download_url"`
 		} `json:"data"`
 	}
-	// 香港区上传地址已实测；不据此扩展生成结果的取件白名单。
-	uploadHosts := append(RunningHubImageHosts(), "rh-hk-images-switch.xiaoyaoyou.com")
+	uploadHosts := runningHubUploadHosts()
 	if status != http.StatusOK || json.Unmarshal(raw, &out) != nil {
 		return "", fmt.Errorf("%w: runninghub upload answer status=%d", ErrProtocol, status)
 	}
@@ -448,23 +520,31 @@ func (a *RunningHubImages) upload(ctx context.Context, data []byte, mime string,
 		}
 		return "", fmt.Errorf("%w: runninghub upload answer code=%s", ErrProtocol, code)
 	}
-	if out.Data.Type != "image" || !runningHubURL(out.Data.URL, uploadHosts) {
+	if out.Data.Type != expectedType || !runningHubURL(out.Data.URL, uploadHosts) {
 		return "", fmt.Errorf("%w: runninghub upload answer type=%s location=%s", ErrProtocol, providerToken(out.Data.Type), locationOrigin(out.Data.URL))
 	}
 	return out.Data.URL, nil
 }
-func (a *RunningHubImages) do(ctx context.Context, path, contentType string, body []byte) (int, []byte, error) {
-	key, ok := a.credential()
+
+func (c *runningHubClient) do(ctx context.Context, path, contentType string, body []byte) (int, []byte, error) {
+	return c.doReader(ctx, path, contentType, bytes.NewReader(body), int64(len(body)))
+}
+
+func (c *runningHubClient) doReader(ctx context.Context, path, contentType string, body io.Reader, contentLength int64) (int, []byte, error) {
+	key, ok := c.credential()
 	if !ok || key == "" {
 		return 0, nil, fmt.Errorf("%w: runninghub credential unavailable", ErrNotDispatched)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, body)
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: runninghub request", ErrNotDispatched)
 	}
+	if contentLength >= 0 {
+		req.ContentLength = contentLength
+	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", contentType)
-	resp, err := generationHTTPDo(a.client, req)
+	resp, err := generationHTTPDo(c.client, req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: runninghub transport", err)
 	}

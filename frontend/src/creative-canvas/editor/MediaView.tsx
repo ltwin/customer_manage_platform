@@ -151,6 +151,7 @@ export function MediaFigure({
   controls = false,
   prefer = 'display',
   hoverPlay = false,
+  interactiveRetry = true,
   onReady,
 }: {
   content: Content | undefined
@@ -160,6 +161,8 @@ export function MediaFigure({
   controls?: boolean
   prefer?: 'display' | 'original'
   hoverPlay?: boolean
+  /** 缩略图位于选择按钮内时，加载失败仅展示占位图。 */
+  interactiveRetry?: boolean
   /** 媒体真正可以显示时回调（图片解码完成、视频拿到首帧）。 */
   onReady?: () => void
 }) {
@@ -189,7 +192,11 @@ export function MediaFigure({
       }
       onMouseLeave={hover ? () => video.current?.pause() : undefined}
     >
-      {problem ? (
+      {problem && !interactiveRetry ? (
+        <span className="cc-media-placeholder" title={problem}>
+          <ImageOff size={16} />
+        </span>
+      ) : problem ? (
         <button
           type="button"
           className="cc-media-retry nodrag"

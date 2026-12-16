@@ -43,10 +43,11 @@ type GenerationClaim struct {
 	Epoch     int64
 }
 type generationAction struct {
-	claim   GenerationClaim
-	kind    string
-	call    GenerationCall
-	adapter GenerationAdapter
+	claim    GenerationClaim
+	kind     string
+	call     GenerationCall
+	adapter  GenerationAdapter
+	deadline time.Time
 }
 
 // AdvanceGeneration 每次至多调用一个Submit/Observe/Cancel/Lookup；恢复只从数据库
@@ -68,26 +69,42 @@ func (r *GenerationRuntime) advanceGeneration(ctx context.Context, scope store.A
 		if action.kind == "submit" && r.refs != nil {
 			action.call.References = r.refs(scope)
 		}
-		callCtx, cancel := context.WithTimeout(ctx, generationCallLifetime)
+		lifetime := generationCallLifetime
+		if action.kind == "submit" && action.call.Prepared.Generation().Snapshot().Request.Kind == GenerationVideo {
+			lifetime = videoSubmitCallLifetime
+		}
+		remaining := lifetime
+		// 仅提交阶段按业务总截止钳位，避免临近截止仍继续上传并越界建单；
+		// 观察/取消/查询保留原调用窗口以支持事后对账与恢复。
+		if action.kind == "submit" && !action.deadline.IsZero() {
+			if untilDeadline := action.deadline.Sub(r.gateway.now().UTC()); untilDeadline < remaining {
+				remaining = untilDeadline
+			}
+		}
 		started := time.Now()
 		var event GenerationEvent
 		var callErr error
-		switch action.kind {
-		case "submit":
-			event, callErr = action.adapter.Submit(callCtx, action.call)
-		case "observe":
-			event, callErr = action.adapter.Observe(callCtx, action.call)
-		case "cancel":
-			event, callErr = action.adapter.Cancel(callCtx, action.call)
-		case "lookup":
-			lookup, ok := action.adapter.(GenerationSubmissionLookup)
-			if !ok {
-				callErr = ErrUnavailable
-			} else {
-				event, callErr = lookup.LookupSubmission(callCtx, action.call)
+		if action.kind == "submit" && remaining <= 0 {
+			callErr = fmt.Errorf("%w: generation deadline reached before submit", ErrNotDispatched)
+		} else {
+			callCtx, cancel := context.WithTimeout(ctx, remaining)
+			switch action.kind {
+			case "submit":
+				event, callErr = action.adapter.Submit(callCtx, action.call)
+			case "observe":
+				event, callErr = action.adapter.Observe(callCtx, action.call)
+			case "cancel":
+				event, callErr = action.adapter.Cancel(callCtx, action.call)
+			case "lookup":
+				lookup, ok := action.adapter.(GenerationSubmissionLookup)
+				if !ok {
+					callErr = ErrUnavailable
+				} else {
+					event, callErr = lookup.LookupSubmission(callCtx, action.call)
+				}
 			}
+			cancel()
 		}
-		cancel()
 		elapsed := time.Since(started)
 		// 确定没有发出的提交与明确拒绝等价：释放预留，按拒绝规则重试。
 		// 未派发原因不入证据，只在这里留一条日志，否则读图/上传/凭证故障无从区分。
@@ -314,7 +331,7 @@ func (r *GenerationRuntime) claimGeneration(ctx context.Context, tx store.TxAcco
 	if _, err := tx.Update(ctx, "llm_generation_requests", "next_advance_at=$3", "request_id=$2", requestID, until); err != nil {
 		return nil, err
 	}
-	return &generationAction{claim: GenerationClaim{RequestID: requestID, AttemptID: task.attemptID, Epoch: epoch}, kind: action, call: GenerationCall{RequestID: requestID, AttemptID: task.attemptID, TaskID: taskID, Prepared: prepared}, adapter: reg.Adapter}, nil
+	return &generationAction{claim: GenerationClaim{RequestID: requestID, AttemptID: task.attemptID, Epoch: epoch}, kind: action, call: GenerationCall{RequestID: requestID, AttemptID: task.attemptID, TaskID: taskID, Prepared: prepared}, adapter: reg.Adapter, deadline: request.deadline}, nil
 }
 
 func (r *GenerationRuntime) beginGeneration(ctx context.Context, tx store.TxAccountScope, request requestRow, p PreparedPolicyGeneration, reg GenerationAdapterRegistration, control int64, now time.Time) (*generationAction, error) {
@@ -378,7 +395,11 @@ func (r *GenerationRuntime) beginGeneration(ctx context.Context, tx store.TxAcco
 		return nil, err
 	}
 	attempt := newID("llma")
-	until := now.Add(generationLease)
+	lease := generationLease
+	if p.Generation().Snapshot().Request.Kind == GenerationVideo {
+		lease = videoSubmitLease
+	}
+	until := now.Add(lease)
 	if err := tx.Insert(ctx, "llm_attempts", []string{"id", "request_id", "attempt_number", "reservation_id", "reservation_generation", "dispatch_state", "dispatch_epoch", "permit_digest", "limit_key", "dispatched_at", "permit_claimed_at"}, attempt, request.id, request.attemptsUsed+1, reservation.id, reservation.generation, "dispatching", reservation.generation, digest([]byte(token)), "", now, now); err != nil {
 		return nil, err
 	}
@@ -391,7 +412,7 @@ func (r *GenerationRuntime) beginGeneration(ctx context.Context, tx store.TxAcco
 	if _, err := tx.Update(ctx, "llm_generation_requests", "next_advance_at=$3", "request_id=$2", request.id, until); err != nil {
 		return nil, err
 	}
-	return &generationAction{claim: GenerationClaim{RequestID: request.id, AttemptID: attempt, Epoch: 1}, kind: "submit", call: GenerationCall{RequestID: request.id, AttemptID: attempt, Prepared: p}, adapter: reg.Adapter}, nil
+	return &generationAction{claim: GenerationClaim{RequestID: request.id, AttemptID: attempt, Epoch: 1}, kind: "submit", call: GenerationCall{RequestID: request.id, AttemptID: attempt, Prepared: p}, adapter: reg.Adapter, deadline: request.deadline}, nil
 }
 
 // lockObservation 延续旧名额（仅历史task）→部署门→预算→请求→task，核验attempt归属之后才写任何费用。

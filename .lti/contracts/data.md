@@ -1397,15 +1397,9 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 ## 角色卡节点
 
 ### 用途与存储角色
-- **用途**：画布上的角色卡。作为生成节点的参考，生成时展开（`patterns: 角色卡展开为生成参考`）。
-- **存储**：沿用 `creative_nodes`。节点类型 `core.character` 在 `backend/internal/creativecanvas/definitions.go` 注册（`creative_nodes.type_key` 没有数据库约束），不需要迁移。
-- **角色**：节点的 `content_revision_id` 是它使用的角色卡版本，是 GC 持有方（节点已在 `LiveOwnerCondition` 里）。
-- **所有权**：画布命令层。
-
-### 结构与身份
-- 定义：`{TypeKey: "core.character", SchemaVersion: 1, CreationSupported: false, EditableFields: ["title", "intent", "placement"], Ports: ["output"], Actions: ["move", "resize", "rename", "duplicate", "remove", "reference", "maximize", "update_character"], PromptMode: "unavailable", Maximize: true}`。不能生成、不能在节点上直接改内容、不能「存入资产库」（它本来就来自资产库），支持通过双击节点主体、悬浮工具条展开按钮、右键「查看角色卡」或 `Space` / `Enter` 打开只读快照查看浮窗（展示节点当前固定版本的全部参考图、原始素材、外貌描述与身份信息；资产未删且非只读时可跳转编辑角色卡，存在新版本时可就地更新节点版本）。
-- 内容：一个 `kind = character` 的内容修订。
-- 节点视图附加只读字段 `character`：
+- **用途**：画布上的角色卡。作为图片或视频生成节点的参考，生成时展开（`patterns: 角色卡展开为生成参考`）。
+- **存储**：不新开表。仍是 `creative_nodes` 里的一行，节点类型 `core.character`，`content_id` / `content_revision_id` 指向角色卡的内容修订；每次「更新到新版本」和其它媒体节点一样记一条 `creative_node_versions`。
+- **读模型**：画布读接口返回节点时，对 `core.character` 附上 `character` 字段（`openapi.yaml` `CreativeNodeCharacterSummary`）：
 
 | 字段 | 类型 | 出现条件 | 说明 |
 |---|---|---|---|
@@ -1417,10 +1411,10 @@ ID、`name`、`parent_id`、`order`、`transform`、`visible`、`locked` 与其�
 
 ### 访问模式与保证
 - **建节点**：
-  - 从资产库放入、拖入、「选参考」：`add_node` 带角色卡资产，内容为资产的当前版本。「选参考」时照常连到目标生成节点的 `reference` 端口。前端乐观投影（`outbox.ts`）与服务端保持同一 `prompt_mode = "unavailable"` 与 `maximize` 能力，拖入瞬间不弹出生成提示词面板。
+  - 从资产库放入、拖入、「选参考」：`add_node` 带角色卡资产，内容为资产的当前版本。「选参考」时照常连到目标图片或视频生成节点的 `reference` 端口。前端乐观投影（`outbox.ts`）与服务端保持同一 `prompt_mode = "unavailable"` 与 `maximize` 能力，拖入瞬间不弹出生成提示词面板。
   - 助手：`edit_canvas` 的 `add_node` 接受角色卡资产（`api: 助手读取与使用角色卡`）。
   - 画布的「放入」「填充」不接受角色卡（填充是替换媒体内容，不适用）。
-- **连线**：只能作为参考连到生成节点（`target_port = reference`）。连到非生成节点、作为 `data` 输入时，画布命令以现有的连线校验错误拒绝。
+- **连线**：只能作为参考连到图片或视频生成节点（`core.image`、`core.video`，`target_port = reference`）。连到非生成节点（如 `core.text`、`core.link`、`core.character`）或作为 `data` 输入时，画布命令以现有的连线校验错误拒绝。
 - **更新到新版本**：动作 `update_character` 把节点内容换成 `latest_revision_id`，产生节点版本，可撤销；与当前相同时不产生版本。
 - **新版本提示**：读画布时按节点内容所属的 `content_id` 查资产，规则见上表；查询按画布里的角色卡节点批量进行，不逐个查。
 

@@ -95,7 +95,7 @@ func acceptsCharacterReference(character bool, target string) bool {
 	if target == characterNodeType {
 		return false
 	}
-	return !character || target == "core.image"
+	return !character || target == "core.image" || target == "core.video"
 }
 
 func characterReferenceError() error {

@@ -32,7 +32,16 @@ export type LibraryTask =
       mediaKind: 'image' | 'video' | 'audio'
       title: string
     }
-  | { kind: 'pick'; nodeID: string; title: string; allowCharacter: boolean }
+  | {
+      kind: 'pick'
+      nodeID: string
+      title: string
+      allowCharacter: boolean
+      mediaKind?: 'image' | 'video' | 'audio'
+      maxSelect?: number
+      insertMention?: boolean
+      slotLabel?: string
+    }
 type Menu = { at: Point; items: CanvasMenuItem[]; label: string }
 /** 左侧面板的两个标签：画布节点树与资产库。 */
 export type PanelTab = 'canvas' | 'assets'
@@ -104,7 +113,7 @@ export default function LibraryDrawer({
     initialID: string
   } | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
-  // 填充只接受节点同类的素材，也不从回收站里挑。
+  // 填充或限定类型的选参考只接受对应媒体，也不从回收站里挑。
   const effective: LibraryQuery =
     task?.kind === 'fill'
       ? {
@@ -112,7 +121,13 @@ export default function LibraryDrawer({
           kind: task.mediaKind,
           view: query.view === 'trash' ? 'all' : query.view,
         }
-      : query
+      : task?.kind === 'pick' && task.mediaKind
+        ? {
+            ...query,
+            kind: task.mediaKind,
+            view: query.view === 'trash' ? 'all' : query.view,
+          }
+        : query
   const { catalog, error: catalogError } = useCatalog(refresh)
   const rawList = useAssetList(effective, refresh)
   const actions = useActions(account, reload)
@@ -159,7 +174,8 @@ export default function LibraryDrawer({
     list.filter((a) => !a.unavailable && !a.deleted_at)
   const canPickReference = (a: api.Asset) =>
     isCanvasAsset(a) &&
-    (a.kind !== 'character' || (task?.kind === 'pick' && task.allowCharacter))
+    (a.kind !== 'character' || (task?.kind === 'pick' && task.allowCharacter)) &&
+    (!task || task.kind !== 'pick' || !task.mediaKind || a.kind === task.mediaKind)
   const clear = () => setSelection({ ids: [], anchor: null })
   const organization = useOrganization({
     account,
@@ -221,7 +237,9 @@ export default function LibraryDrawer({
       })
   }, [catalog, onCatalog])
   // 换了任务就从全部素材开始找，不停在上次的条件里。
-  const taskKey = task ? `${task.kind}:${task.nodeID}` : ''
+  const taskKey = task
+    ? `${task.kind}:${task.nodeID}:${task.kind === 'pick' ? `${task.mediaKind ?? ''}:${task.slotLabel ?? ''}` : task.mediaKind}`
+    : ''
   useEffect(() => {
     setQuery(blank())
     setSelection({ ids: [], anchor: null })
@@ -234,8 +252,16 @@ export default function LibraryDrawer({
       if (a && usable([a]).length) onFill(actual(a))
       return
     }
-    // 参考接到画布节点上，模型不能当参考。
+    // 参考接到画布节点上，模型不能当参考；单槽位（如首帧/尾帧）选满即替换。
     if (task?.kind === 'pick' && a && !canPickReference(a)) return
+    if (task?.kind === 'pick' && task.maxSelect === 1) {
+      setSelection((s) =>
+        s.ids.length === 1 && s.ids[0] === id
+          ? { ids: [], anchor: null }
+          : { ids: [id], anchor: id },
+      )
+      return
+    }
     setSelection((s) =>
       clickSelection(
         s,
@@ -302,7 +328,9 @@ export default function LibraryDrawer({
     task?.kind === 'fill'
       ? `选择${kindLabel[task.mediaKind]}`
       : task?.kind === 'pick'
-        ? '选择参考素材'
+        ? task.slotLabel
+          ? `选择${task.slotLabel}图片`
+          : '选择参考素材'
         : '资产库'
   const blocked = actions.blocked || selected.length > 100
   return (
@@ -508,7 +536,7 @@ export default function LibraryDrawer({
           ) : task?.kind === 'pick' ? (
             <footer className="cl-foot is-task">
               <span>
-                为「{task.title}」选参考
+                为「{task.title}」选{task.slotLabel ?? '参考'}
                 {selected.length ? ` · 已选 ${selected.length}` : ''}
               </span>
               <span className="cl-grow" />

@@ -119,6 +119,7 @@ import {
   zoomLimits,
   type Insets,
 } from './viewport.ts'
+import { emptyNodeRatio } from './generation.ts'
 import { useGenerationCatalog } from './generationCatalog.ts'
 import {
   InlineNodeTitle,
@@ -208,6 +209,8 @@ const connectableTypes = [
 // 空媒体节点显示草稿里的比例；未选时与默认画幅一致。
 function emptyRatio(ratio: string) {
   if (ratio === 'auto') return '自动'
+  if (ratio === 'adaptive') return '自适应'
+  if (ratio === 'first_frame') return '随首帧'
   return ratio || '1:1'
 }
 
@@ -1445,10 +1448,9 @@ export default function CanvasView({
               : null,
           kind = nodeKind(n.metadata.type_key),
           meta = nodeLabelMeta(n, modelLabels),
-          savedRatio = n.prompt?.parameters?.aspect_ratio,
           ratio =
             draftRatios?.[n.id] ??
-            (typeof savedRatio === 'string' ? savedRatio : ''),
+            emptyNodeRatio(n, undefined, generationCatalog),
           local = n.content ? null : localMedia.get(n.id),
           localSize = local?.width ? `${local.width}x${local.height}` : '',
           mediaHeight =
@@ -1568,6 +1570,7 @@ export default function CanvasView({
     retry,
     cardPreviews,
     previewVersion,
+    generationCatalog,
     modelLabels,
     localVersion,
     draftRatios,

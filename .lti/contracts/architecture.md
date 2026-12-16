@@ -143,3 +143,33 @@
   1. 读取与轻量参数编辑（图层属性/结构、蒙版参数、5 种调整图层、图层纯平移）在派发事务内复核 `data: 账号外发同意` 与读取基线，直接走 `creativeimagedoc` 领域入口。
   2. 需要像素合成、重采样或执行绘画代码的操作（`paint_image`、`transform_image_layer`[缩放/旋转]、`inspect_image`、`export_image`）经独立 `creative_image_jobs` 与 `creative_agent_tool_tasks` 派发至渲染端（与场景共用前端单调度循环按类型动态加载光栅引擎；打开的编辑器优先，否则画布页按需加载）；绘画代码在隔离沙箱经独立 `paint` 协议产出结构化绘制指令，经宿主专用 schema 校验后由画笔引擎渲染并保留代码/参数/`initial_params` 供重画；重采样变换完成事务校验 `layer:<id>:pixels` 单元版本防止覆盖并发手绘笔触。
   3. 终态结果原子回写并驱动前台同事务续跑或后台完成通知；摄影师通过扩展后的 `GET /api/v1/creative/documents/{id}/run-changes` 查看本轮改动清单并执行逐项恢复、同视口「对比改前」或整轮撤回。
+
+## 视频生成与多供应商路由
+
+### 职责与边界
+- 视频生成沿用既有图像生成底座（`llmgateway` 策略引擎 + `llm_generation_routes` 故障切换路由 + `creativegeneration` 共享编排 + `creativemedia` 校验入库 + `creativecanvas` 版本发布），不新增独立任务表、数据库迁移或公开 OpenAPI 破坏性字段。
+- `backend/internal/platform/llmgateway`：
+  - 统一生成部署策略绑定 `GenerationPolicy`（保留 `ImagePolicy` 兼容别名），支持单一逻辑模型 `minimax-h3` 下三模式互斥（以参数 `generation_mode = "reference" | "frames"` 区分全能参考与首尾帧，全能参考内部再按媒体参考数自动路由文生 vs 多模态）。
+  - `RunningHubVideos`（`runninghub-videos-1`）负责 RunningHub 视频标准模型 API 翻译（`minimax/hailuo-h3/text-to-video`、`multimodal-to-video`、`image-to-video`）、不扩长的线协议参考编号对齐与 `/openapi/v2/query` 观察；声明 `ProvidesUsageEvidence() = false`（不接入供应商计费，实际预留语义由冻结策略的 `Billing` 决定）。
+  - 参考外发守住可验收不变量：上传前全量核对参考元数据/格式/大小，逐文件流式核对冻结 SHA-256 与字节数后再以精确 `Content-Length` 有界并发（≤3 路）保序上传并及时关闭源流与临时资源，提交前保留 ≥15 秒余量；区分永久本地拒绝（含 `creativemedia/generation_reference.go` 边界翻译的撤权/缺失/大小不符）与瞬时未派发，HTTP 5xx 与矛盾携带 `taskId` 等不确定提交错误一律判 `ErrProtocol` 绝不重试。
+  - `GenerationRuntime.advanceGeneration` 对 `submit` 阶段以业务截止时间钳位调用上下文，并为视频提交提供独立的调用时限（3 分钟）与租约（4 分钟），仍严格短于 Worker 步长租约（5 分钟）。
+  - `RunningHubResultHosts()` 作为 RunningHub 结果取件精确 HTTPS 主机白名单的单一真源（`RunningHubImageHosts()` 委托复用），与上传回传域名隔离，禁止通配符与重定向。
+- `backend/internal/creativegeneration`：
+  - 图像与视频共用同一套策略注册、跨候选跨模式参数聚合（含按策略自动推导参数 `Modes`）与路由准备内核；注册期按部署 ID 去重，候选循环外仅读取一次画布草稿、参考与事实；仅在首个通过可用性检查的候选上冻结统一参数，并对后续备选过滤不满足路由一致性与预留上界的候选（不毒化主候选）。
+  - `Compose` 以 `mergePoliciesByPriority` 按配置的供应商优先级顺序合并同名逻辑模型候选（接入新视频供应商时须配齐策略、适配器、取件 fetcher、凭证与计费声明）；配齐凭证时始终装配恢复用视频适配器与 fetcher，仅在核验 `creativemedia` 具备 `video/mp4` 校验能力（`ffprobe` 可用）后才向目录暴露视频模型；API（`cmd/server`）与 Worker（`cmd/creative-worker`）共用同一装配入口。
+  - `Product.request` 先查幂等回执再按目标节点草稿的 `model_key` 精确 `Ensure` 对应模型部署，避免无关模型登记影响既有生图与幂等重放。
+- `backend/internal/creativecanvas` 与前端 `frontend/src/creative-canvas/editor`：
+  - `core.video` 节点继续复用既有草稿提示词、连线端口（`output` / `reference`）、版本管理、发布规则（`applied` / 固定主版本 / `conflicted` / `discarded` / `expired`）与视频播放器；`creativecanvas` 保持供应商无关，不修改扁平附件提示词契约。
+  - `core.character` 节点开放连接到 `core.video` 的 `reference` 端口，沿用 `patterns: 角色卡展开为生成参考` 的统一展开、提示词追加、超限诊断与版本溯源/GC 持有规则。
+  - 前端生成面板采用 TapNow 范式：`GenerationParameters` 顶部提供 `generation_mode` 分段 Tab（由目录 `modes` 自动显隐参数，切换保留公共参数），连续 `duration` 以滑块呈现，仅图片 `auto` 比例禁用 `resolution`，视频 `adaptive` 保持 `resolution` 可选；参考区在首尾帧模式下提供首帧/尾帧视觉槽位（传完首帧出可选尾帧），在全能参考模式下提供 `+`/`×` 三选一浮层（从画布添加、从本机上传自动建节点连线、从资产库选择）。
+- 不职责：不新增画布 `first_frame` / `last_frame` 连线端口角色；不接入 RunningHub 供应商费用核算；不在服务端为助手 `read_asset` 做视频抽帧；不改变外部 MCP `get_capabilities` 只读投影结构。
+- 依赖方向（无循环依赖）：`httpapi` / `creativeagent` → `creativegeneration` → `creativecanvas` / `creativemedia` / `platform/llmgateway`；`creativecanvas` 仍禁止导入 `creativemedia` 或 `llmgateway`；`creativemcp` 经 `creativeagent.ExternalTools` 自动暴露模型摘要，不硬编码模型清单。
+
+### 关键数据流
+- 目录发现：前端经 `GET /api/v1/creative/generation/catalog`（按账号能力过滤）、内置助手经 `set_node_prompt`（含完整选项、默认值与模式描述）、外部助手经 `get_capabilities`（部署级模型键、显示名、节点类型与参数键摘要）发现视频模型。
+- 受理与路由冻结：提交 `POST /api/v1/creative/canvases/{id}/executions` → `Product.request` 按目标草稿 `model_key` 精确登记部署 → 共享路由准备核读取一次 `creativecanvas.GenerationDraftInTx`（含角色卡展开与提示词编译）、媒体参考与事实 → 按供应商优先级筛选兼容且可用候选，冻结统一参数与有序 `GenerationRouteCandidate` → `AdmitGenerationInTx` 与 `PrepareRouteInTx` 同事务落库并入队。
+- 执行、故障切换与入库：`creative-worker` 推进 `AdvanceGeneration` → `RunningHubVideos.Submit` 预检并逐文件流式验真并发上传参考素材、对齐提示词编号后提交对应 H3 端点 → 轮询 `/openapi/v2/query`（明确未受理拒收或已知任务终态可恢复失败由 `llm_generation_routes` 自动重试或切往下一优先级供应商，共享约 25 分钟截止；无 `taskId` 的不确定错误停在待核实不重发）→ `SUCCESS` 后由受控 `GenerationHTTPFetcher(RunningHubResultHosts())` 流式下载并经 `creativemedia.Verifier`（`mimetype` + `ffprobe` 校验标准 MP4、`h264/hevc/av1 + aac/mp3` 及 10 分钟平台上限）入库 → `PublishGenerationExecution` 按发布资格登记节点新版本，符合条件时切换主版本并按视频真实宽高 `fitMediaSize`。
+
+### 长期约束
+- 无论当前接入 1 家还是多家视频供应商，视频模型生成一律走 `llm_generation_routes` 冻结路由，保持同候选可恢复重试、多供应商按优先级故障切换与单次发布的语义不变。
+- 参考字节在外发前必须逐文件完成冻结 SHA-256 与字节数核对；被篡改或未授权文件绝不外发，严禁把签名 URL、提示词或凭证写入日志。

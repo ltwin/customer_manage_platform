@@ -457,3 +457,220 @@ func TestCharacterNodeDefinitionMaximize(t *testing.T) {
 		t.Fatalf("marshaled core.character capabilities.actions missing maximize: %v", view.Capabilities.Actions)
 	}
 }
+
+func TestCharacterConnectToVideoNodeAndGCRetention(t *testing.T) {
+	db, scope, _ := setup(t)
+	ctx := t.Context()
+	if _, err := db.Exec(`INSERT INTO creative_blobs(id,account_id,storage_driver,object_key,object_version,sha256,byte_size,mime,state,verified_at)
+		VALUES
+		('char-vid-png','canvas-a','local','test-char-vid-png','v1','sha256-'||repeat('2',64),50,'image/png','ready',clock_timestamp()),
+		('char-vid-mp4','canvas-a','local','test-char-vid-mp4','v1','sha256-'||repeat('3',64),120,'video/mp4','ready',clock_timestamp())`); err != nil {
+		t.Fatal(err)
+	}
+	var images []string
+	var viewAssets []creativelibrary.AssetResult
+	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		for range 2 {
+			r, err := creativecontent.WriteMediaAndRetain(ctx, tx, creativecontent.Draft{Kind: "image"},
+				[]creativecontent.ObjectBinding{{Role: "original", BlobID: "char-vid-png"}}, func(r creativecontent.Revision) error {
+					savedView, err := creativelibrary.SaveRevisionInTx(ctx, tx, r, creativelibrary.ImportTarget{Title: "角色视角"})
+					if err != nil {
+						return err
+					}
+					viewAssets = append(viewAssets, savedView)
+					return nil
+				})
+			if err != nil {
+				return err
+			}
+			images = append(images, r.ID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	asset, err := creativelibrary.CreateCharacter(ctx, scope, command(t, creativelibrary.CreateCharacterInput{
+		Character: creativecontent.CharacterPayload{
+			Name:       "芙宁娜",
+			Appearance: "蓝白礼服，银蓝长发",
+			Aliases:    []string{"秘密外号绝不写入"},
+			Sources:    []creativecontent.CharacterSource{},
+			Views: []creativecontent.CharacterView{
+				{ContentRevisionID: images[0], View: "front"},
+				{ContentRevisionID: images[1], View: "side"},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved creativelibrary.AssetResult
+	if err := json.Unmarshal(asset.Outcome.Response, &saved); err != nil {
+		t.Fatal(err)
+	}
+	p := project(t, scope)
+	cardID := "cwnode_" + uuid.NewString()
+	videoID := "cwnode_" + uuid.NewString()
+	textID := "cwnode_" + uuid.NewString()
+	linkID := "cwnode_" + uuid.NewString()
+	graph(t, scope, p.CanvasID,
+		creativecanvas.Action{Type: "add_node", NodeID: cardID, TypeKey: "core.character", Asset: &creativelibrary.AssetReference{ID: saved.ID, Revision: saved.Revision, ContentRevisionID: saved.ContentRevisionID}},
+		creativecanvas.Action{Type: "add_node", NodeID: videoID, TypeKey: "core.video", X: 400},
+		creativecanvas.Action{Type: "add_node", NodeID: textID, TypeKey: "core.text", X: 800},
+		creativecanvas.Action{Type: "add_node", NodeID: linkID, TypeKey: "core.link", X: 1200},
+	)
+	read := func() creativecanvas.Canvas {
+		t.Helper()
+		c, err := creativecanvas.GetCanvas(ctx, scope, p.CanvasID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	// 角色卡连非生成节点（text / link）或连到视频节点的非参考端口仍被拒绝。
+	for _, bad := range []creativecanvas.Action{
+		{Type: "connect_reference", SourceNodeID: cardID, TargetNodeID: textID, SourcePort: "output", TargetPort: "reference", Role: "reference"},
+		{Type: "connect_reference", SourceNodeID: cardID, TargetNodeID: linkID, SourcePort: "output", TargetPort: "reference", Role: "reference"},
+		{Type: "connect_reference", SourceNodeID: cardID, TargetNodeID: videoID, SourcePort: "output", TargetPort: "data", Role: "data"},
+	} {
+		c := read()
+		_, err := creativecanvas.ApplyCommands(ctx, scope, command(t, creativecanvas.BatchInput{
+			CanvasID: p.CanvasID, ExpectedTopologyRevision: c.TopologyRevision, ReadSet: creativecanvas.ReadSetFor(c),
+			Actions: []creativecanvas.Action{bad},
+		}))
+		if !errors.Is(err, creativeops.ErrValidation) {
+			t.Fatalf("invalid character edge %+v should fail validation, got %v", bad, err)
+		}
+	}
+
+	// 角色卡连接到 core.video 的 reference 端口成功。
+	graph(t, scope, p.CanvasID, creativecanvas.Action{
+		Type: "connect_reference", SourceNodeID: cardID, TargetNodeID: videoID,
+		SourcePort: "output", TargetPort: "reference", Role: "reference",
+	})
+	c := read()
+	if _, err := creativecanvas.SaveNodePrompt(ctx, scope, command(t, creativecanvas.SavePromptInput{
+		CanvasID: p.CanvasID, NodeID: videoID, ExpectedTopologyRevision: c.TopologyRevision,
+		ReadSet: creativecanvas.ReadSetFor(c), ActionKey: creativecanvas.GenerationAction,
+		Text: "@[" + cardID + "] 迎着海风回头微笑", ModelKey: "minimax-h3", Parameters: json.RawMessage(`{}`),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	c = read()
+	var target creativecanvas.Node
+	for _, n := range c.Nodes {
+		if n.ID == videoID {
+			target = n
+		}
+	}
+	input := creativecanvas.RequestExecutionInput{
+		CanvasID: p.CanvasID, NodeID: videoID, ActionKey: creativecanvas.GenerationAction,
+		DraftRevision: target.Prompt.Revision, ExpectedDataRevision: target.DataRevision,
+		ReadSet: creativecanvas.ReadSetFor(c),
+	}
+	execution := creativecanvas.ExecutionTarget{CanvasID: p.CanvasID, ExecutionID: "cwexec_" + uuid.NewString()}
+	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		draft, err := creativecanvas.GenerationDraftInTx(ctx, tx, input)
+		if err != nil {
+			return err
+		}
+		if len(draft.References) != 2 || draft.References[0].RevisionID != images[0] || draft.References[1].RevisionID != images[1] ||
+			!strings.Contains(draft.Prompt, "蓝白礼服，银蓝长发") || strings.Contains(draft.Prompt, "秘密外号绝不写入") {
+			t.Fatalf("unexpected video character draft: %+v", draft)
+		}
+		now, err := tx.CreativeNow(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := creativecanvas.AdmitGenerationInTx(ctx, tx, input, creativecanvas.GenerationSpec{
+			Kind: "video", Prompt: draft.Prompt, ModelKey: "minimax-h3",
+			Parameters: draft.Parameters, References: draft.References,
+		}, execution.ExecutionID, uuid.NewString(), "req-video", now.Add(time.Hour)); err != nil {
+			return err
+		}
+		if err := creativecanvas.GuardGenerationInTx(ctx, tx, execution); err != nil {
+			return err
+		}
+		if _, err := creativecontent.WriteMediaAndRetain(ctx, tx, creativecontent.Draft{Kind: "video"},
+			[]creativecontent.ObjectBinding{{Role: "original", BlobID: "char-vid-mp4"}}, func(r creativecontent.Revision) error {
+				return creativecanvas.RetainGenerationOutputInTx(ctx, tx, execution, 0, r)
+			}); err != nil {
+			return err
+		}
+		return creativecanvas.CompleteGenerationInTx(ctx, tx, execution, false, "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creativecanvas.PublishGenerationExecution(ctx, scope, execution, func(context.Context, store.TxAccountScope) (bool, error) { return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	versions, err := creativecanvas.ListNodeVersions(ctx, scope, p.CanvasID, videoID)
+	if err != nil || len(versions.Items) != 1 {
+		t.Fatalf("published video versions: %+v %v", versions, err)
+	}
+	v := versions.Items[0]
+	if len(v.Inputs) != 3 || v.Inputs[2].Role != "character" || v.Inputs[2].RevisionID != saved.ContentRevisionID ||
+		!strings.Contains(string(v.Provenance), saved.ContentRevisionID) {
+		t.Fatalf("video version missing character provenance/holder: %+v", v)
+	}
+
+	// 删除角色卡节点与资产（含原视角资产）并使执行保留过期后，执行真实删除型 GC，
+	// 验证视频结果版本仍持有角色卡与两张视角图，GC 后可完整读回。
+	for _, va := range viewAssets {
+		if _, err := creativelibrary.Trash(ctx, scope, command(t, creativelibrary.AssetVersion{ID: va.ID, Revision: va.Revision})); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := creativelibrary.Purge(ctx, scope, command(t, creativelibrary.AssetVersion{ID: va.ID, Revision: va.Revision + 1})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := creativelibrary.Trash(ctx, scope, command(t, creativelibrary.AssetVersion{ID: saved.ID, Revision: saved.Revision})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creativelibrary.Purge(ctx, scope, command(t, creativelibrary.AssetVersion{ID: saved.ID, Revision: saved.Revision + 1})); err != nil {
+		t.Fatal(err)
+	}
+	graph(t, scope, p.CanvasID, creativecanvas.Action{Type: "remove_nodes", NodeIDs: []string{cardID}, GroupMode: "subtree"})
+	if _, err := db.Exec("UPDATE creative_node_executions SET retained_until=clock_timestamp()-interval '1 hour' WHERE id=$1", execution.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE creative_change_content_refs SET expires_at=clock_timestamp()-interval '1 hour' WHERE account_id='canvas-a'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := scope.WithReadSnapshot(ctx, func(tx store.ReadTxAccountScope) error {
+		owners, err := creativereference.Live(ctx, tx, []string{saved.ContentRevisionID, images[0], images[1]})
+		if err == nil && (!owners[saved.ContentRevisionID] || !owners[images[0]] || !owners[images[1]]) {
+			t.Fatalf("video result must retain character card and views against GC: %+v", owners)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	key := make([]byte, 32)
+	signer, err := creativemedia.NewPartSigner(key, "http://localhost/part")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter, err := versionedfs.NewLocal(t.TempDir(), signer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := creativemedia.Config{}
+	media, err := creativemedia.NewService(cfg, adapter, creativemedia.NewVerifier(cfg), key, "/media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := media.CollectGarbage(ctx, scope, creativemedia.GCDelete); err != nil {
+		t.Fatalf("CollectGarbage(GCDelete) failed: %v", err)
+	}
+	if card, err := creativecontent.Read(ctx, scope, saved.ContentRevisionID); err != nil || card.Payload.Character == nil ||
+		card.Payload.Character.Appearance != "蓝白礼服，银蓝长发" {
+		t.Fatalf("published video character card unreadable after GC: %+v %v", card, err)
+	}
+	for i, imgRev := range images {
+		if view, err := creativecontent.Read(ctx, scope, imgRev); err != nil || view.Kind != "image" {
+			t.Fatalf("published video character view %d unreadable after GC: %+v %v", i, view, err)
+		}
+	}
+}

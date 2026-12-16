@@ -161,7 +161,7 @@ func (t *canvasTool) Info(context.Context) (*schema.ToolInfo, error) {
 		}
 		return &schema.ToolInfo{
 			Name: editCanvasTool,
-			Desc: "按顺序执行一组画布修改，全部成功或全部不生效：新建节点、改标题、移动、缩放、改写文字节点正文、连接或断开参考、删除节点。连接参考表示 target 生成时把 source 的内容作为参考。新建 scene 节点会同时新建一个空场景，结果 documents 给出它的 document_id，之后用场景工具搭建。角色卡节点用 node_type:character 和资产库返回的 asset_id、content_revision_id 放入。将它连到图片生成节点，参考图会自动展开，不要再逐张连它的参考图；同框角色展开后的参考图总数不要超过模型的参考上限。修改会进入画布历史，创作者可以撤销。改动前先用 read_canvas 了解现状。",
+			Desc: "按顺序执行一组画布修改，全部成功或全部不生效：新建节点、改标题、移动、缩放、改写文字节点正文、连接或断开参考、删除节点。连接参考表示 target 生成时把 source 的内容作为参考。新建 scene 节点会同时新建一个空场景，结果 documents 给出它的 document_id，之后用场景工具搭建。角色卡节点用 node_type:character 和资产库返回的 asset_id、content_revision_id 放入。将它连到图片或视频生成节点，参考图会自动展开，不要再逐张连它的参考图；同框角色展开后的参考图总数不要超过模型的参考上限。修改会进入画布历史，创作者可以撤销。改动前先用 read_canvas 了解现状。",
 			ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 				"actions": {Type: schema.Array, Required: true, Desc: "1 到 100 个动作", ElemInfo: &schema.ParameterInfo{Type: schema.Object, SubParams: action}},
 			}),
@@ -172,12 +172,19 @@ func (t *canvasTool) Info(context.Context) (*schema.ToolInfo, error) {
 		var catalog strings.Builder
 		for _, m := range models {
 			keys = append(keys, m.Key)
-			fmt.Fprintf(&catalog, "\n- %s（%s，生成%s）：", m.Key, m.Label, m.Kind)
+			if m.Description != "" {
+				fmt.Fprintf(&catalog, "\n- %s（%s，生成%s；%s）：", m.Key, m.Label, m.Kind, m.Description)
+			} else {
+				fmt.Fprintf(&catalog, "\n- %s（%s，生成%s）：", m.Key, m.Label, m.Kind)
+			}
 			for i, p := range m.Parameters {
 				if i > 0 {
 					catalog.WriteString("；")
 				}
 				fmt.Fprintf(&catalog, "%s（%s）可取 %s，默认 %s", p.Key, p.Label, strings.Join(p.Options, "/"), p.Default)
+				if len(p.Modes) > 0 {
+					fmt.Fprintf(&catalog, "（仅 generation_mode=%s 时可用）", strings.Join(p.Modes, "/"))
+				}
 			}
 		}
 		return &schema.ToolInfo{
@@ -199,7 +206,7 @@ func (t *canvasTool) Info(context.Context) (*schema.ToolInfo, error) {
 		}
 		return &schema.ToolInfo{
 			Name:        generateNodeTool,
-			Desc:        t.handler.offerBackground("按节点上已写好的提示词、模型和参数生成，结果作为该节点的新版本并切换显示，原有内容保留在版本列表里。生成不参考节点自己当前的内容：要修改或优化一张已有的图，用 edit_canvas 新建节点并把原节点连为参考，在新节点上生成，不要在原节点上直接生成。会消耗创作者的生成额度，只在对方明确要生成时调用。调用会等待结果：state 说生成本身，apply_state 说结果是否放到了节点上。只有 apply_state 为 applied 才表示节点已切换到新版本，此时返回新版本的内容修订 ID，可用 read_asset 查看；conflicted、discarded、expired 表示生成完成但没有采用（期间节点被改动、清空或删除），如实告诉创作者；state 为 running 或 apply_state 为 pending 表示仍在进行，结果稍后出现在画布上，不要重复调用。多个节点要生成时，在同一次回复里一起调用：互不相连的节点会同时生成，连在一起的按先后顺序生成。", params),
+			Desc:        t.handler.offerBackground("按节点上已写好的提示词、模型和参数生成，结果保存为该节点的新版本，固定主版本时不切换显示，原有内容保留在版本列表里。生成不参考节点自己当前的内容：要修改或优化一张已有的图，用 edit_canvas 新建节点并把原节点连为参考，在新节点上生成，不要在原节点上直接生成。会消耗创作者的生成额度，只在对方明确要生成时调用。调用会等待结果：state 说生成本身，apply_state 为 applied 表示已登记新版本。仅在 applied 时，根据 currently_displayed 告知创作者节点正在显示本次结果（true）或新版本已保存但未显示（false）。可用 read_asset 查看返回的内容修订 ID；conflicted、discarded、expired 表示生成完成但没有采用（期间节点被改动、清空或删除），如实告诉创作者；state 为 running 或 apply_state 为 pending 表示仍在进行，结果稍后出现在画布上，不要重复调用。多个节点要生成时，在同一次回复里一起调用：互不相连的节点会同时生成，连在一起的按先后顺序生成。", params),
 			ParamsOneOf: schema.NewParamsOneOfByParams(params),
 		}, nil
 	}

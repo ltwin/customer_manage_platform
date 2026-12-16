@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -449,8 +450,12 @@ func TestRunningHubKeyOnlyRestartRetainsRecovery(t *testing.T) {
 	queue, err := f.database.NewJobRuntime(composed.Service.Handlers(), nil)
 	must(t, err)
 	composed.Service.SetRuntime(queue)
-	if len(composed.Product.Models()) != 8 {
-		t.Fatal("key-only composition must enable models and retain recovery")
+	wantModels := 8
+	if slices.ContainsFunc(f.media.Capabilities().Formats, func(format creativemedia.Format) bool { return format.Mime == "video/mp4" }) {
+		wantModels = 9
+	}
+	if len(composed.Product.Models()) != wantModels {
+		t.Fatalf("key-only composition must enable %d models and retain recovery, got %d", wantModels, len(composed.Product.Models()))
 	}
 	_, err = f.db.Exec("UPDATE llm_generation_requests SET next_advance_at=clock_timestamp()-interval '1 second' WHERE request_id=$1", current)
 	must(t, err)

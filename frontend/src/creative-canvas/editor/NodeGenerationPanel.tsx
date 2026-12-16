@@ -18,22 +18,29 @@ import {
   type CanvasRefreshResult,
 } from './snapshotRefresh.ts'
 import {
+  activeGenerationMode,
+  applyGenerationMode,
   assertGenerationSnapshot,
+  eligibleCanvasReferenceNodes,
   effectiveNodePrompt,
   emptyNodePreviewSize,
   evaluatePromptDraft,
   executionLabel,
+  framesReferenceAnalysis,
+  generationParameterKeys,
   generationReadSet,
-  imageParameterKeys,
-  imageSummary,
+  generationSummary,
   parameterValue,
   selectedOption,
   promptFromNode,
+  visibleParameters,
   type Execution,
   type Prompt,
   type Versions,
 } from './generation.ts'
 import { MediaFigure, useThumbnails } from './MediaView.tsx'
+import { localMedia, useLocalMedia, useLocalMediaVersion } from './localMedia.ts'
+import { characterOf } from '../assets/character.ts'
 import {
   generationUnavailable,
   modelsForNode,
@@ -44,16 +51,23 @@ import {
   ArrowUp,
   AudioLines,
   ChevronDown,
+  ChevronLeft,
   Clapperboard,
+  Contact,
+  FileText,
   History,
   Image as ImageIcon,
+  LayoutGrid,
   LoaderCircle,
+  MousePointerClick,
+  Plus,
   SlidersHorizontal,
   Type,
+  Upload,
   X,
 } from 'lucide-react'
 import Picker, { type PickerOption } from './Picker.tsx'
-import ImageParameters, { RatioGlyph } from './ImageParameters.tsx'
+import GenerationParameters, { RatioGlyph } from './GenerationParameters.tsx'
 import GenerationReference from './GenerationReference.tsx'
 import CharacterProvenance from './CharacterProvenance.tsx'
 import PromptEditor, { type PromptEditorHandle } from './PromptEditor.tsx'
@@ -63,6 +77,14 @@ import {
 } from './promptReferences.ts'
 import { generationFailure, generationFailureText } from './labelMeta.ts'
 import './generation.css'
+
+export type ReferenceLibraryOptions = {
+  mediaKind?: 'image' | 'video' | 'audio'
+  maxSelect?: number
+  allowCharacter?: boolean
+  insertMention?: boolean
+  slotLabel?: string
+}
 
 type Props = {
   leftInset: number
@@ -75,7 +97,13 @@ type Props = {
   assets: api.Asset[]
   refresh: (options?: CanvasRefreshOptions) => Promise<CanvasRefreshResult>
   onPromptSaved?: (canvasID: string) => void
-  onPickReferences: () => void
+  onPickReferences: (options?: ReferenceLibraryOptions) => void
+  onUploadReferences?: (options: { framesOnly: boolean; multiple: boolean }) => void
+  onUploadReferenceFiles?: (
+    files: File[],
+    options: { framesOnly: boolean },
+  ) => void
+  onConnectNode?: (sourceNodeID: string) => void
   onDisconnect: (edgeID: string) => void
   onResizeNode: (nodeID: string, width: number, height: number) => void
   referenceRequest: { seq: number; targetID: string; ids: string[] } | null
@@ -92,6 +120,113 @@ const kindIcons = {
   video: Clapperboard,
   audio: AudioLines,
 } as const
+
+const canvasKindLabels: Record<string, string> = {
+  'core.image': '图片',
+  'core.video': '视频',
+  'core.audio': '音频',
+  'core.character': '角色卡',
+  'core.text': '文本',
+}
+
+/** 首尾帧模式下的视觉槽位卡片（类似 TapNow 节点内首/尾帧缩略图卡）。 */
+function FrameSlotCard({
+  badge,
+  sourceID,
+  title,
+  content,
+  disabled,
+  onMention,
+  onRemove,
+}: {
+  badge: string
+  sourceID?: string | null
+  title: string
+  content?: api.Content
+  disabled: boolean
+  onMention?: () => void
+  onRemove?: () => void
+}) {
+  const local = useLocalMedia(sourceID ?? '')
+  const card = characterOf(content)
+  const isImage = content?.kind === 'image'
+  return (
+    <span className="cc-frame-card">
+      <em className="cc-ref-frame-badge">{badge}</em>
+      <button
+        type="button"
+        className="cc-frame-card-body"
+        disabled={disabled && !!onMention}
+        title={`${badge}：${title}`}
+        aria-label={`${badge}：${title}`}
+        onMouseDown={(e) => {
+          if (onMention) e.preventDefault()
+        }}
+        onClick={onMention}
+      >
+        {isImage ? (
+          <MediaFigure content={content} kind="image" title={title} interactiveRetry={false} />
+        ) : !content && local?.kind === 'image' ? (
+          <img src={local.url} alt={title} className="cc-frame-local-img" />
+        ) : card ? (
+          <Contact size={18} />
+        ) : (
+          <ImageIcon size={18} />
+        )}
+      </button>
+      {onRemove && (
+        <button
+          type="button"
+          className="cc-frame-card-remove"
+          aria-label={`移除${badge}：${title}`}
+          disabled={disabled}
+          onClick={onRemove}
+        >
+          <X size={10} />
+        </button>
+      )}
+    </span>
+  )
+}
+
+function CanvasPickerItem({
+  candidate,
+  onSelect,
+}: {
+  candidate: api.CanvasNode
+  onSelect: () => void
+}) {
+  const local = useLocalMedia(candidate.id)
+  const kind = candidate.metadata.type_key
+  const title = candidate.metadata.title || canvasKindLabels[kind] || '节点'
+  return (
+    <button type="button" className="cc-ref-canvas-item" onClick={onSelect}>
+      <span className="cc-ref-canvas-thumb">
+        {candidate.content &&
+        ['image', 'video'].includes(candidate.content.kind) ? (
+          <MediaFigure
+            interactiveRetry={false}
+            content={candidate.content}
+            kind={candidate.content.kind}
+            title={title}
+          />
+        ) : !candidate.content && local?.kind === 'image' ? (
+          <img src={local.url} alt={title} />
+        ) : kind === 'core.character' ? (
+          <Contact size={14} />
+        ) : kind === 'core.audio' ? (
+          <AudioLines size={14} />
+        ) : kind === 'core.video' ? (
+          <Clapperboard size={14} />
+        ) : (
+          <FileText size={14} />
+        )}
+      </span>
+      <span className="cc-ref-canvas-title">{title}</span>
+      <small>{canvasKindLabels[kind] ?? '节点'}</small>
+    </button>
+  )
+}
 
 // 本容器拥有读取与队列接线；展示表单只接收数据和回调。
 // 版本从哪里来：人工放进节点的素材也是版本，生成不会让它从列表消失。
@@ -114,6 +249,9 @@ export default function NodeGenerationPanel({
   refresh,
   onPromptSaved,
   onPickReferences,
+  onUploadReferences,
+  onUploadReferenceFiles,
+  onConnectNode,
   onDisconnect,
   onResizeNode,
   referenceRequest,
@@ -175,6 +313,17 @@ export default function NodeGenerationPanel({
   const options = useRef<HTMLDivElement>(null)
   const optionsButton = useRef<HTMLButtonElement>(null)
   const [optionsPlace, setOptionsPlace] = useState<CSSProperties>()
+  const [addRefMenu, setAddRefMenu] = useState<{
+    slot: 'general' | 'first_frame' | 'last_frame'
+    style: CSSProperties
+    view: 'actions' | 'canvas'
+  } | null>(null)
+  const addRefMenuEl = useRef<HTMLDivElement>(null)
+  const addRefAnchorEl = useRef<HTMLElement | null>(null)
+  const [slotDragOver, setSlotDragOver] = useState<
+    'first_frame' | 'last_frame' | null
+  >(null)
+  const localMediaVersion = useLocalMediaVersion()
   const mounted = useRef(true)
   const busyRef = useRef(false)
   const autoSaveFlight = useRef<
@@ -299,10 +448,23 @@ export default function NodeGenerationPanel({
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
   }, [optionsOpen])
-  useEffect(
-    () => setOptionsOpen(false),
-    [viewport.x, viewport.y, viewport.zoom],
-  )
+  useEffect(() => {
+    if (!addRefMenu) return
+    const close = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        !addRefMenuEl.current?.contains(event.target) &&
+        !addRefAnchorEl.current?.contains(event.target)
+      )
+        setAddRefMenu(null)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [addRefMenu])
+  useEffect(() => {
+    setOptionsOpen(false)
+    setAddRefMenu(null)
+  }, [viewport.x, viewport.y, viewport.zoom])
 
   // 基于队列里最新的实时草稿或本机已确认基线做字段级更新，
   // 杜绝旧渲染闭包里的 prompt 覆盖刚刚被回执推进的 expected_draft_revision。
@@ -332,6 +494,7 @@ export default function NodeGenerationPanel({
       .catch((e: unknown) => {
         if (mounted.current) setError(errorMessage(e))
       })
+    return stored
   }
   const { dirty, conflict, equivalentToSaved, needsCleanupOnGenerate } =
     draftState
@@ -846,14 +1009,31 @@ export default function NodeGenerationPanel({
     if (canGenerate && !node.status.active_execution_id) void act(generate)
     else editor.current?.focus()
   })
-  const imageFields =
-    model?.parameters.filter(
-      (f) =>
-        (imageParameterKeys as readonly string[]).includes(f.key) &&
-        f.options.length > 0,
-    ) ?? []
-  const otherFields =
-    model?.parameters.filter((f) => !imageFields.includes(f)) ?? []
+  const allGenerationFields = useMemo(
+    () =>
+      model?.parameters.filter(
+        (f) =>
+          (generationParameterKeys as readonly string[]).includes(f.key) &&
+          f.options.length > 0,
+      ) ?? [],
+    [model],
+  )
+  const activeGenerationFields = useMemo(
+    () => visibleParameters(allGenerationFields, prompt.parameters),
+    [allGenerationFields, prompt.parameters],
+  )
+  const otherFields = useMemo(
+    () =>
+      visibleParameters(model?.parameters ?? [], prompt.parameters).filter(
+        (f) => !allGenerationFields.includes(f),
+      ),
+    [model, allGenerationFields, prompt.parameters],
+  )
+  const activeMode = activeGenerationMode(
+    allGenerationFields,
+    prompt.parameters,
+  )
+  const isFramesMode = activeMode === 'frames'
   const modelOptions: PickerOption[] = [
     ...(prompt.model_key && !model
       ? [{ value: prompt.model_key, label: `${prompt.model_key}（不可用）`, disabled: true }]
@@ -881,11 +1061,11 @@ export default function NodeGenerationPanel({
       setError(errorMessage(e))
     }
   }
-  const ratioField = imageFields.find((f) => f.key === 'aspect_ratio')
+  const ratioField = activeGenerationFields.find((f) => f.key === 'aspect_ratio')
   const ratio = ratioField ? selectedOption(ratioField, prompt.parameters) : ''
   const parametersLabel =
     [
-      imageSummary(imageFields, prompt.parameters),
+      generationSummary(allGenerationFields, prompt.parameters),
       ...otherFields.map((f) => {
         const value = prompt.parameters[f.key]
         return value === undefined ? '' : String(value)
@@ -893,6 +1073,61 @@ export default function NodeGenerationPanel({
     ]
       .filter(Boolean)
       .join(' · ') || '参数'
+  // 首尾帧模式下，按画布既定参考顺序分析前两张类型确定的图片归属「首帧 / 尾帧」槽位。
+  const frameState = useMemo(
+    () =>
+      framesReferenceAnalysis(isFramesMode, references, canvas.nodes, assets),
+    [isFramesMode, references, canvas.nodes, assets],
+  )
+  const frameBadges = frameState.badges
+  const uploadingNodeIDs = useMemo(() => {
+    void localMediaVersion
+    const ids = new Set<string>()
+    for (const n of canvas.nodes) {
+      if (localMedia.get(n.id)) ids.add(n.id)
+    }
+    return ids
+  }, [canvas.nodes, localMediaVersion])
+  const canvasRefCandidates = useMemo(() => {
+    if (!addRefMenu) return []
+    const framesOnly = addRefMenu.slot !== 'general'
+    const remainingFrames = framesOnly
+      ? Math.max(0, 2 - frameState.imageCount)
+      : undefined
+    return eligibleCanvasReferenceNodes(canvas, node, {
+      framesOnly,
+      remainingFrames,
+      uploadingNodeIDs,
+    })
+  }, [addRefMenu, canvas, node, frameState.imageCount, uploadingNodeIDs])
+  function openAddRefMenu(
+    slot: 'general' | 'first_frame' | 'last_frame',
+    anchor: HTMLElement,
+  ) {
+    if (addRefMenu?.slot === slot) {
+      setAddRefMenu(null)
+      return
+    }
+    addRefAnchorEl.current = anchor
+    const rect = anchor.getBoundingClientRect()
+    const menuWidth = Math.min(216, window.innerWidth - 16)
+    const left = Math.max(
+      8,
+      Math.min(rect.left, window.innerWidth - menuWidth - 8),
+    )
+    // 为候选列表和返回键共同留出空间；靠近顶部时向下打开。
+    const above = rect.top - 16
+    const below = window.innerHeight - rect.bottom - 16
+    const placement =
+      above >= 270 || above >= below
+        ? { bottom: window.innerHeight - rect.top + 8, maxHeight: above }
+        : { top: rect.bottom + 8, maxHeight: below }
+    setAddRefMenu({
+      slot,
+      view: 'actions',
+      style: { left, ...placement, width: menuWidth },
+    })
+  }
   // 空图片/视频节点随比例调整预览高度，复用 outbox.nodeSizeLimits 钳位合法高度（>= 100），
   // 经 onResizeNode 走工作区 outbox 合并发送；模型参数保持原比例（如 4:1）。
   function fitEmptyNode(next: string) {
@@ -914,10 +1149,18 @@ export default function NodeGenerationPanel({
       }}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (e.key === 'Escape' && optionsOpen) {
-          e.preventDefault()
-          setOptionsOpen(false)
-          optionsButton.current?.focus()
+        if (e.key === 'Escape') {
+          if (addRefMenu) {
+            e.preventDefault()
+            setAddRefMenu(null)
+            addRefAnchorEl.current?.focus()
+            return
+          }
+          if (optionsOpen) {
+            e.preventDefault()
+            setOptionsOpen(false)
+            optionsButton.current?.focus()
+          }
         }
       }}
       onPointerDown={(e) => e.stopPropagation()}
@@ -931,6 +1174,7 @@ export default function NodeGenerationPanel({
           onClick={() => {
             setTab(tab === 'versions' ? 'prompt' : 'versions')
             setOptionsOpen(false)
+            setAddRefMenu(null)
           }}
         >
           <History size={13} />
@@ -959,54 +1203,128 @@ export default function NodeGenerationPanel({
             <p>此类型暂未开放生成，当前可保存提示词。</p>
           )}
           <div
-            className="cc-generation-refs"
+            className={`cc-generation-refs${isFramesMode ? ' is-frames-mode' : ''}`}
             role="group"
             aria-label="参考素材"
           >
-            {references.map((r) => (
-              <GenerationReference
-                key={r.key}
-                title={r.title}
-                label={r.label}
-                content={r.content}
-                updated={
-                  !!r.sourceID &&
-                  !!versions?.items[0]?.generation_provenance
-                    ?.reference_sources &&
-                  typeof versions.items[0].generation_provenance
-                    .reference_sources === 'object' &&
-                  Object.entries(
-                    versions.items[0].generation_provenance.reference_sources,
-                  ).some(
-                    ([source, revision]) =>
-                      source === r.sourceID &&
-                      typeof revision === 'string' &&
-                      revision !== r.revisionID,
-                  )
-                }
+            {!isFramesMode && (
+              <button
+                type="button"
+                className={`cc-ref-add-trigger${addRefMenu?.slot === 'general' ? ' is-open' : ''}`}
                 disabled={editDisabled}
-                onMention={
-                  (r.connected || r.draftIndex !== undefined) && r.sourceID
-                    ? () => editor.current?.insertReferences([r.sourceID!])
+                aria-label="添加参考"
+                aria-expanded={addRefMenu?.slot === 'general'}
+                aria-haspopup="menu"
+                title="添加参考素材（画布 / 本机上传 / 资产库）"
+                onClick={(e) => openAddRefMenu('general', e.currentTarget)}
+              >
+                {addRefMenu?.slot === 'general' ? (
+                  <X size={14} />
+                ) : (
+                  <Plus size={14} />
+                )}
+              </button>
+            )}
+            {references.map((r) => {
+              const badge = frameBadges.get(r.key)
+              const mentionAction =
+                (r.connected || r.draftIndex !== undefined) && r.sourceID
+                  ? () => editor.current?.insertReferences([r.sourceID!])
+                  : undefined
+              const removeAction =
+                r.draftIndex !== undefined
+                  ? () =>
+                      patchPrompt((base) => ({
+                        ...base,
+                        references: base.references.filter(
+                          (_, i) => i !== r.draftIndex,
+                        ),
+                      }))
+                  : r.edgeID && !r.edgeID.startsWith('pending:')
+                    ? () => onDisconnect(r.edgeID!)
                     : undefined
-                }
-                onRemove={
-                  r.draftIndex !== undefined
-                    ? () => {
-                        const removeIndex = r.draftIndex!
-                        patchPrompt((base) => ({
-                          ...base,
-                          references: base.references.filter(
-                            (_, i) => i !== removeIndex,
-                          ),
-                        }))
+              if (isFramesMode && badge) {
+                return (
+                  <FrameSlotCard
+                    key={r.key}
+                    badge={badge}
+                    sourceID={r.sourceID}
+                    title={r.title}
+                    content={r.content}
+                    disabled={editDisabled}
+                    onMention={mentionAction}
+                    onRemove={removeAction}
+                  />
+                )
+              }
+              return (
+                <GenerationReference
+                  key={r.key}
+                  sourceID={r.sourceID}
+                  title={r.title}
+                  label={r.label}
+                  content={r.content}
+                  updated={
+                    !!r.sourceID &&
+                    !!versions?.items[0]?.generation_provenance
+                      ?.reference_sources &&
+                    typeof versions.items[0].generation_provenance
+                      .reference_sources === 'object' &&
+                    Object.entries(
+                      versions.items[0].generation_provenance.reference_sources,
+                    ).some(
+                      ([source, revision]) =>
+                        source === r.sourceID &&
+                        typeof revision === 'string' &&
+                        revision !== r.revisionID,
+                    )
+                  }
+                  disabled={editDisabled}
+                  onMention={mentionAction}
+                  onRemove={removeAction}
+                />
+              )
+            })}
+            {isFramesMode &&
+              !frameState.uncertain &&
+              frameState.imageCount < 2 &&
+              (() => {
+                const slot =
+                  frameState.imageCount === 0 ? 'first_frame' : 'last_frame'
+                const slotLabel = slot === 'first_frame' ? '首帧' : '尾帧'
+                return (
+                  <button
+                    type="button"
+                    className={`cc-frame-add-slot${addRefMenu?.slot === slot ? ' is-open' : ''}${slotDragOver === slot ? ' is-drag-over' : ''}`}
+                    disabled={editDisabled}
+                    aria-label={`添加${slotLabel}`}
+                    aria-expanded={addRefMenu?.slot === slot}
+                    aria-haspopup="menu"
+                    title={`点击选择或拖入${slotLabel}图片`}
+                    onClick={(e) => openAddRefMenu(slot, e.currentTarget)}
+                    onDragOver={(e) => {
+                      if (editDisabled || !onUploadReferenceFiles) return
+                      if (e.dataTransfer.types.includes('Files')) {
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'copy'
+                        setSlotDragOver(slot)
                       }
-                    : r.edgeID && !r.edgeID.startsWith('pending:')
-                      ? () => onDisconnect(r.edgeID!)
-                      : undefined
-                }
-              />
-            ))}
+                    }}
+                    onDragLeave={() => setSlotDragOver(null)}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      setSlotDragOver(null)
+                      if (editDisabled || !onUploadReferenceFiles) return
+                      const files = Array.from(e.dataTransfer.files ?? [])
+                      if (files.length)
+                        onUploadReferenceFiles(files, { framesOnly: true })
+                    }}
+                  >
+                    <em className="cc-ref-frame-badge">{slotLabel}</em>
+                    <Plus size={16} />
+                  </button>
+                )
+              })()}
             <button
               type="button"
               className="cc-generation-ref-add"
@@ -1019,6 +1337,136 @@ export default function NodeGenerationPanel({
               @
             </button>
           </div>
+          {isFramesMode &&
+            (frameState.hasNonImageMedia || frameState.imageCount > 2) && (
+              <p className="cc-generation-frame-warn" role="status">
+                首尾帧模式仅支持 1–2 张图片，请移除多余或非图片参考
+              </p>
+            )}
+          {addRefMenu &&
+            createPortal(
+              <div
+                ref={addRefMenuEl}
+                className="cc-ref-add-menu"
+                style={addRefMenu.style}
+                role={addRefMenu.view === 'actions' ? 'menu' : 'dialog'}
+                aria-label={
+                  addRefMenu.slot === 'first_frame'
+                    ? '添加首帧图片'
+                    : addRefMenu.slot === 'last_frame'
+                      ? '添加尾帧图片'
+                      : '添加参考素材'
+                }
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation()
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setAddRefMenu(null)
+                    addRefAnchorEl.current?.focus()
+                  }
+                }}
+              >
+                {addRefMenu.view === 'actions' ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() =>
+                        setAddRefMenu((prev) =>
+                          prev ? { ...prev, view: 'canvas' } : null,
+                        )
+                      }
+                    >
+                      <MousePointerClick size={14} />
+                      <span>从画布添加</span>
+                      {canvasRefCandidates.length > 0 && (
+                        <small>{canvasRefCandidates.length}</small>
+                      )}
+                    </button>
+                    {onUploadReferences && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          const framesOnly = addRefMenu.slot !== 'general'
+                          setAddRefMenu(null)
+                          onUploadReferences({
+                            framesOnly,
+                            multiple: !framesOnly,
+                          })
+                        }}
+                      >
+                        <Upload size={14} />
+                        <span>从本机上传</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const slot = addRefMenu.slot
+                        setAddRefMenu(null)
+                        if (slot === 'general') {
+                          onPickReferences()
+                        } else {
+                          onPickReferences({
+                            mediaKind: 'image',
+                            maxSelect: 1,
+                            allowCharacter: false,
+                            insertMention: false,
+                            slotLabel: slot === 'first_frame' ? '首帧' : '尾帧',
+                          })
+                        }
+                      }}
+                    >
+                      <LayoutGrid size={14} />
+                      <span>从资产库选择</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="cc-ref-canvas-picker">
+                    <div className="cc-ref-canvas-head">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAddRefMenu((prev) =>
+                            prev ? { ...prev, view: 'actions' } : null,
+                          )
+                        }
+                      >
+                        <ChevronLeft size={13} />
+                        返回
+                      </button>
+                      <span>
+                        {addRefMenu.slot === 'general'
+                          ? '选择画布节点'
+                          : '选择画布图片'}
+                      </span>
+                    </div>
+                    <div className="cc-ref-canvas-list">
+                      {canvasRefCandidates.length > 0 ? (
+                        canvasRefCandidates.map((candidate) => (
+                          <CanvasPickerItem
+                            key={candidate.id}
+                            candidate={candidate}
+                            onSelect={() => {
+                              setAddRefMenu(null)
+                              onConnectNode?.(candidate.id)
+                            }}
+                          />
+                        ))
+                      ) : (
+                        <p className="cc-ref-canvas-empty">
+                          画布上暂无可添加的参考节点
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>,
+              document.querySelector('.cc-workspace') ?? document.body,
+            )}
           <PromptEditor
             ref={editor}
             text={prompt.text}
@@ -1030,7 +1478,7 @@ export default function NodeGenerationPanel({
               if (canGenerate && !node.status.active_execution_id)
                 void act(generate)
             }}
-            onLibrary={onPickReferences}
+            onLibrary={() => onPickReferences()}
           />
           {conflict && (
             <p role="alert">
@@ -1068,13 +1516,17 @@ export default function NodeGenerationPanel({
               minWidth={300}
               empty={catalog ? '暂无可用模型' : '正在读取模型目录…'}
               disabled={editDisabled || unsupported}
-              onChange={(modelKey) =>
-                patchPrompt((base) => ({
-                  ...base,
-                  model_key: modelKey,
-                  parameters: {},
-                }))
-              }
+              onChange={(key) => {
+                setAddRefMenu(null)
+                patchPrompt((base) => ({ ...base, model_key: key, parameters: {} }))
+                const nextModel = catalog?.models.find((m) => m.key === key)
+                const nextDefault = nextModel
+                  ? visibleParameters(nextModel.parameters, {}).find(
+                      (f) => f.key === 'aspect_ratio',
+                    )?.default
+                  : undefined
+                if (nextDefault) fitEmptyNode(nextDefault)
+              }}
             />
             {!!model?.parameters.length && (
               <div className="cc-generation-options" ref={options}>
@@ -1120,12 +1572,28 @@ export default function NodeGenerationPanel({
                         <X size={14} />
                       </button>
                     </div>
-                    {imageFields.length > 0 && (
-                      <ImageParameters
-                        fields={imageFields}
+                    {allGenerationFields.length > 0 && (
+                      <GenerationParameters
+                        fields={allGenerationFields}
                         values={prompt.parameters}
                         disabled={editDisabled}
                         onError={setError}
+                        onModeChange={(nextMode) => {
+                          const next = patchPrompt((base) => ({
+                            ...base,
+                            parameters: applyGenerationMode(
+                              model.parameters,
+                              base.parameters,
+                              nextMode,
+                            ),
+                          }))
+                          setAddRefMenu(null)
+                          const field = visibleParameters(
+                            model.parameters,
+                            next.parameters,
+                          ).find((f) => f.key === 'aspect_ratio')
+                          if (field) fitEmptyNode(selectedOption(field, next.parameters))
+                        }}
                         onChange={(paramKey, value) => {
                           patchPrompt((base) => ({
                             ...base,
@@ -1335,6 +1803,13 @@ export default function NodeGenerationPanel({
         ) : (
           failure && <p role="status">{generationFailureText(failure)}</p>
         ))}
+      {execution?.execution_id === executionID &&
+        execution?.apply_state === 'applied' &&
+        node.data.config.main_version_mode === 'pinned' &&
+        versions?.items.some((v) => v.execution_id_snapshot === executionID) &&
+        !versions.items.some(
+          (v) => v.id === node.data.selected_version_id && v.execution_id_snapshot === executionID,
+        ) && <p role="status">新版本已保存，当前仍显示固定的主版本。</p>}
       {execution?.apply_state === 'conflicted' && (
         <p>生成期间这个节点被改过，结果已保留为未采用版本。</p>
       )}

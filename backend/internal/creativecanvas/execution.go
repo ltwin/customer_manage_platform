@@ -302,24 +302,35 @@ func NodeExecutionInTx(ctx context.Context, tx store.TxAccountScope, target Exec
 	return readExecution(ctx, tx, target)
 }
 
-// ExecutionOutputRevisionsInTx lists the content revisions an execution put
-// on its node as versions, oldest first.
-func ExecutionOutputRevisionsInTx(ctx context.Context, tx store.TxAccountScope, canvasID, executionID string) ([]string, error) {
-	rows, err := tx.QueryPage(ctx, "creative_node_versions", "content_revision_id", "canvas_id=$2 AND execution_id_snapshot=$3 AND deleted_at IS NULL",
-		[]store.OrderBy{{Column: "version_no"}, {Column: "id"}}, 1000, 0, canvasID, executionID)
+// ExecutionOutputsInTx 返回按版本顺序排列的输出修订及当前是否展示本次结果。
+// applied 可能只登记版本，显示状态以节点实际选中的版本为准。
+func ExecutionOutputsInTx(ctx context.Context, tx store.TxAccountScope, canvasID string, execution NodeExecution) ([]string, bool, error) {
+	var selected *string
+	if execution.ApplyState == "applied" {
+		err := tx.QueryRow(ctx, "creative_nodes", "selected_version_id", "canvas_id=$2 AND id=$3", canvasID, execution.NodeID).Scan(&selected)
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
+			return nil, false, err
+		}
+	}
+	rows, err := tx.QueryPage(ctx, "creative_node_versions", "id,content_revision_id", "canvas_id=$2 AND execution_id_snapshot=$3 AND deleted_at IS NULL",
+		[]store.OrderBy{{Column: "version_no"}, {Column: "id"}}, 1000, 0, canvasID, execution.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	var ids []string
+	displayed := false
 	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return nil, err
+		var versionID, id string
+		if err = rows.Scan(&versionID, &id); err != nil {
+			return nil, false, err
 		}
 		ids = append(ids, id)
+		if selected != nil && *selected == versionID {
+			displayed = true
+		}
 	}
-	return ids, rows.Err()
+	return ids, displayed, rows.Err()
 }
 
 func executionRefs(ctx context.Context, tx store.TxAccountScope, id, direction string) ([]creativecontent.Revision, error) {

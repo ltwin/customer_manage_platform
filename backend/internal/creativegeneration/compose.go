@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
@@ -17,6 +18,8 @@ const (
 	aicodewithFilesHost = "api.aicodewith.com"
 	// 生图提交要上传最多9张参考图，查询很快；单次HTTP给足时间，仍受运行时期限约束。
 	aicodewithHTTPTimeout = 2 * time.Minute
+	// 视频提交含大体积音视频参考上传，与 llmgateway.videoSubmitCallLifetime（3m）对齐。
+	videoHTTPTimeout = 3 * time.Minute
 )
 
 // Composed 是组合根需要的生成能力；Service为nil表示生成未启用，Product是空目录。
@@ -27,7 +30,7 @@ type Composed struct {
 	Disabled string
 }
 
-// Compose 按环境装配内置生图模型。缺少凭证或保护密钥时只关闭生成，不影响对话与画布。
+// Compose 按环境装配内置图像与视频生成模型。缺少凭证或保护密钥时只关闭生成，不影响对话与画布。
 // API进程与worker进程必须用同一份配置调用，保证两边看到同一套部署与规则。
 func Compose(gateway *gw.Service, currency string, media *creativemedia.Service, credential func(string) (string, bool)) (Composed, error) {
 	empty, err := NewProduct(nil, nil)
@@ -55,7 +58,11 @@ func Compose(gateway *gw.Service, currency string, media *creativemedia.Service,
 	cfg := Config{Gateway: gateway, Media: media, ProtectionKey: protection, Fetchers: map[string]creativemedia.GenerationFetcher{}, References: func(scope store.AccountScope) gw.GenerationReferenceOpener {
 		return media.GenerationReferenceOpenerFor(scope)
 	}}
-	var rhPolicies, krillPolicies, aiPolicies []gw.ImagePolicy
+	supportsVideo := media == nil || slices.ContainsFunc(media.Capabilities().Formats, func(f creativemedia.Format) bool {
+		return f.Mime == "video/mp4"
+	})
+	var rhPolicies, krillPolicies, aiPolicies []gw.GenerationPolicy
+	var rhVideoPolicies []gw.GenerationPolicy
 	if rhKey != "" {
 		list, err := gw.RunningHubImagePolicies(currency)
 		if err != nil {
@@ -65,18 +72,37 @@ func Compose(gateway *gw.Service, currency string, media *creativemedia.Service,
 		if err != nil {
 			return Composed{}, err
 		}
-		fetcher, err := creativemedia.NewGenerationHTTPFetcher(gw.RunningHubImageHosts())
+		fetcher, err := creativemedia.NewGenerationHTTPFetcher(gw.RunningHubResultHosts())
 		if err != nil {
 			return Composed{}, err
 		}
+		rhAvailable := func() bool {
+			k, ok := credential("RUNNINGHUB_API_KEY")
+			return ok && k != ""
+		}
 		for _, p := range list {
-			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: adapter, Available: func() bool {
-				k, ok := credential("RUNNINGHUB_API_KEY")
-				return ok && k != ""
-			}})
+			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: adapter, Available: rhAvailable})
 			cfg.Fetchers[p.Definition.DeploymentID] = fetcher
 		}
 		rhPolicies = list
+
+		// 只要配置了 RunningHub 凭证就始终装配视频恢复适配器与取件器，避免缺少 ffprobe
+		// 重启 Worker 时将已在途 taskId 误标为 needs_reconciliation；仅对目录暴露与新准入施加 video/mp4 门禁。
+		vlist, err := gw.RunningHubVideoPolicies(currency)
+		if err != nil {
+			return Composed{}, err
+		}
+		vadapter, err := gw.NewRunningHubVideos(gw.NewHTTPClient(videoHTTPTimeout), "https://www.runninghub.ai", func() (string, bool) { return credential("RUNNINGHUB_API_KEY") })
+		if err != nil {
+			return Composed{}, err
+		}
+		for _, p := range vlist {
+			cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: vadapter, Available: rhAvailable})
+			cfg.Fetchers[p.Definition.DeploymentID] = fetcher
+		}
+		if supportsVideo {
+			rhVideoPolicies = vlist
+		}
 	}
 	if krillKey != "" {
 		list, err := gw.KrillImagePolicies(currency)
@@ -112,13 +138,15 @@ func Compose(gateway *gw.Service, currency string, media *creativemedia.Service,
 		}
 		aiPolicies = list
 	}
-	// 所有图像模型按 RunningHub → Krill → AiCodeWith 优先级冻结候选，并保持逻辑模型目录顺序。
-	policies := mergeImagePoliciesByPriority(rhPolicies, krillPolicies, aiPolicies)
+	// 所有逻辑模型按配置的供应商优先级冻结候选，并保持各自规范目录顺序。
+	imagePolicies := mergePoliciesByPriority(canonicalImageModels, rhPolicies, krillPolicies, aiPolicies)
+	videoPolicies := mergePoliciesByPriority(canonicalVideoModels, rhVideoPolicies)
 	svc, err := New(cfg)
 	if err != nil {
 		return Composed{}, err
 	}
-	product, err := NewProduct(svc, ImageRegistrations(svc, policies))
+	registrations := append(ImageRegistrations(svc, imagePolicies), VideoRegistrations(svc, videoPolicies)...)
+	product, err := NewProduct(svc, registrations)
 	if err != nil {
 		return Composed{}, err
 	}
@@ -136,10 +164,14 @@ var canonicalImageModels = []string{
 	"nano-banana-2.1",
 }
 
-func mergeImagePoliciesByPriority(suppliers ...[]gw.ImagePolicy) []gw.ImagePolicy {
-	var out []gw.ImagePolicy
+var canonicalVideoModels = []string{
+	"minimax-h3",
+}
+
+func mergePoliciesByPriority(canonical []string, suppliers ...[]gw.GenerationPolicy) []gw.GenerationPolicy {
+	var out []gw.GenerationPolicy
 	covered := map[string]bool{}
-	for _, model := range canonicalImageModels {
+	for _, model := range canonical {
 		for _, list := range suppliers {
 			for _, p := range list {
 				if p.Target.ModelKey == model {

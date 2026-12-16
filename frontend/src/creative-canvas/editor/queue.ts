@@ -292,6 +292,10 @@ export class SaveQueue {
   getConfirmedPrompt(key: string): ConfirmedPrompt | undefined {
     return this.confirmedPrompts.get(key)
   }
+  // 仅遍历尚未被快照吸收的回执，避免每次输入都遍历整个画布。
+  confirmedPromptValues() {
+    return this.confirmedPrompts.values()
+  }
   hasPendingPromptSave(draftKey: string): boolean {
     if ((this.queuedPromptKeys.get(draftKey) ?? 0) > 0) return true
     return (

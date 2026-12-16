@@ -16,3 +16,4 @@ func (r *GenerationRuntime) externalGenerationBilling(task generationTask) bool 
 }
 
 func (*RunningHubImages) ProvidesUsageEvidence() bool { return false }
+func (*RunningHubVideos) ProvidesUsageEvidence() bool { return false }

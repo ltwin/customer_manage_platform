@@ -17,6 +17,8 @@ import {
 import {
   effectiveNodePrompt,
   emptyNodePreviewSize,
+  framesReferenceAnalysis,
+  pendingNodeRatios,
   evaluatePromptDraft,
   promptFromNode,
   type Prompt,
@@ -1973,4 +1975,67 @@ test('P1 · 20 次连续按键合并落盘、不破坏 outbox 引用、回执落
     'offline',
   )
   await q.close()
+})
+
+test('H3 首尾帧回执先于快照时不回闪，新草稿覆盖回执，快照追平后释放', async () => {
+  const q = new SaveQueue(memoryStorage(), {
+    send: async () => ({ draft_id: 'd1', draft_revision: '2', change: { result_revision: '5' } }),
+    lookup: async () => ({}),
+  }, () => {}, { draftPersistDelayMs: 0 })
+  const key = 'prompt:c1:n1'
+  const prompt = {
+    ...makePrompt('n1', '海边', '1'),
+    model_key: 'minimax-h3',
+    parameters: { generation_mode: 'frames' },
+  }
+  const node = makeNode({
+    metadata: { ...makeNode().metadata, type_key: 'core.video' },
+    prompt: { ...prompt, draft_id: 'd1', draft_revision: '1', parameters: { aspect_ratio: '16:9' }, references: [] },
+  })
+  const canvas = makeCanvas({ nodes: [node], revision: '4' })
+  const catalog = {
+    disabled_reason: '',
+    models: [{
+      key: 'minimax-h3', kind: 'video' as const, configuration_revision: '1', label: 'MiniMax H3',
+      parameters: [
+        { key: 'generation_mode', type: 'string' as const, label: '模式', options: ['reference', 'frames'], required: false, default: 'reference' },
+        { key: 'aspect_ratio', type: 'string' as const, label: '比例', options: ['16:9', '9:16'], required: false, default: '16:9', modes: ['reference'] },
+      ],
+    }],
+  }
+  await q.updateDraft(key, makeDraft(prompt))
+  await q.enqueue('/canvases/c1/commands', prompt, key, undefined, makeDraft(prompt))
+  assert.equal(q.value.drafts[key], undefined)
+  assert.deepEqual(pendingNodeRatios(canvas, q.value.drafts, q.confirmedPromptValues(), catalog), { n1: 'first_frame' })
+  assert.deepEqual(pendingNodeRatios({ ...canvas, id: 'other' }, q.value.drafts, q.confirmedPromptValues(), catalog), {})
+  await q.updateDraft(key, makeDraft({ ...prompt, parameters: { aspect_ratio: '9:16' } }))
+  assert.deepEqual(pendingNodeRatios(canvas, q.value.drafts, q.confirmedPromptValues(), catalog), { n1: '9:16' })
+  await q.updateDraft(key, undefined)
+  const synced = { ...node, prompt: effectiveNodePrompt(node, q.getConfirmedPrompt(key)) }
+  assert.deepEqual(pendingNodeRatios({ ...canvas, nodes: [synced] }, q.value.drafts, q.confirmedPromptValues(), catalog), {})
+})
+
+test('H3 删除首帧后追加尾帧，待确认连线按目标节点最大序号追加，不按临时 ID 排序', () => {
+  const target = makeNode({ id: 'video', metadata: { ...makeNode().metadata, type_key: 'core.video' } })
+  const source = (id: string) => makeNode({ id })
+  const connect = (id: string) => ({
+    source_node_id: id, target_node_id: target.id,
+    source_port: 'output' as const, target_port: 'reference' as const, role: 'reference' as const,
+  })
+  const canvas = makeCanvas({
+    nodes: [source('B'), source('C'), target],
+    edges: [{ ...connect('B'), id: 'saved', ordinal: 1, revision: '1' }],
+  })
+  const intent = (id: string, src: string): Intent => ({
+    id, canvasID: canvas.id, kind: 'actions', state: 'confirmed', receipt: makeReceipt('2'),
+    actions: [{ type: 'connect_reference', ...connect(src) }],
+  })
+  for (const view of [
+    projectCanvas(canvas, [intent('a', 'C')]),
+    projectCanvas({ ...canvas, edges: [] }, [intent('z', 'B'), intent('a', 'C')]),
+  ]) {
+    const refs = promptReferences(view, target, promptFromNode(view, target))
+    const { badges } = framesReferenceAnalysis(true, refs, view.nodes)
+    assert.deepEqual(refs.map((r) => [r.sourceID, badges.get(r.key)]), [['B', '首帧'], ['C', '尾帧']])
+  }
 })

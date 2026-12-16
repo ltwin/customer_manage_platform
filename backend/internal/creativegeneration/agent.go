@@ -38,11 +38,11 @@ type AgentGenerationResult struct {
 	ExecutionID string `json:"execution_id"`
 	// State 取 succeeded / failed / cancelled / running，只说生成本身。
 	State string `json:"state"`
-	// ApplyState 说结果有没有放到节点上：pending 还没放；applied 已切换显示；
-	// conflicted / discarded / expired 没有采用（期间节点被改动、清空或删除）。
-	// 只有 applied 能说节点已更新；之后摄影师切回别的版本不在这里反映。
+	// applied 包括固定主版本时仅登记新版本的情况。
 	ApplyState string `json:"apply_state"`
-	Error      string `json:"error,omitempty"`
+	// CurrentlyDisplayed 表示读取结果时，主版本是否属于本次生成。
+	CurrentlyDisplayed bool   `json:"currently_displayed"`
+	Error              string `json:"error,omitempty"`
 	// ContentRevisionIDs 是本次登记的作品版本，可用 read_asset 查看。
 	ContentRevisionIDs []string `json:"content_revision_ids,omitempty"`
 }
@@ -143,6 +143,23 @@ func (p *Product) DraftParameters(modelKey, nodeType string, given map[string]an
 			out[key] = text
 		}
 	}
+	activeMode, _ := out["generation_mode"].(string)
+	if activeMode == "" {
+		for _, param := range m.Parameters {
+			if param.Key == "generation_mode" {
+				activeMode = param.Default
+				break
+			}
+		}
+	}
+	for _, param := range m.Parameters {
+		if _, ok := out[param.Key]; !ok || activeMode == "" || len(param.Modes) == 0 {
+			continue
+		}
+		if !slices.Contains(param.Modes, activeMode) {
+			return nil, refuse("参数 %s 仅在 generation_mode=%s 时可用，当前 %s 模式不支持", param.Key, strings.Join(param.Modes, "/"), activeMode)
+		}
+	}
 	return json.Marshal(out)
 }
 
@@ -179,7 +196,7 @@ func AgentGenerationInTx(ctx context.Context, tx store.TxAccountScope, canvasID,
 		return result, false, nil
 	}
 	result.State, result.ApplyState, result.Error = e.State, e.ApplyState, e.Error
-	if result.ContentRevisionIDs, err = creativecanvas.ExecutionOutputRevisionsInTx(ctx, tx, canvasID, executionID); err != nil {
+	if result.ContentRevisionIDs, result.CurrentlyDisplayed, err = creativecanvas.ExecutionOutputsInTx(ctx, tx, canvasID, e); err != nil {
 		return result, false, err
 	}
 	return result, true, nil
@@ -235,15 +252,71 @@ func (p *Product) submitNode(ctx context.Context, scope store.AccountScope, in A
 		return err
 	}
 	_, err = p.request(ctx, scope, creativeops.Command{OperationID: operation, CreatedAt: time.Now().UTC(), Payload: raw}, in.Admit)
+	if err != nil && m.Kind == "video" {
+		var refusal *Refusal
+		var charErr *creativecanvas.CharacterGenerationError
+		var public creativeops.Public
+		if !errors.As(err, &refusal) && !errors.As(err, &charErr) && !errors.As(err, &public) &&
+			(errors.Is(err, creativeops.ErrValidation) || errors.Is(err, gw.ErrValidation)) {
+			return videoValidationRefusal(m.Key, draftGenerationMode(node.Prompt.Parameters))
+		}
+	}
 	return err
+}
+
+func draftGenerationMode(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var params struct {
+		GenerationMode string `json:"generation_mode"`
+	}
+	if json.Unmarshal(raw, &params) != nil {
+		return ""
+	}
+	return params.GenerationMode
+}
+
+func videoValidationRefusal(modelKey, mode string) error {
+	if mode == "frames" {
+		return refuse("模型 %s 的首尾帧模式（generation_mode=frames）需要 1–2 张参考图（JPEG/PNG/WebP，单张不超过 30MB），不支持视频或音频参考，也不支持设置比例（aspect_ratio）参数；提示词需为 1–16000 字", modelKey)
+	}
+	return refuse("提示词、参数或参考不符合视频模型 %s 的要求（未连媒体参考时不支持 adaptive 自适应比例；多模态参考最多 9 张图≤30MB、3 段 MP4 视频≤50MB、3 段 MP3/WAV 音频≤15MB；提示词需为 1–16000 字）", modelKey)
+}
+
+func formatCharacterAgentRefusal(err *creativecanvas.CharacterGenerationError) error {
+	if err.ImageIndex > 0 && len(err.Characters) > 0 {
+		return refuse("角色卡「%s」的第 %d 张参考图不符合该模型要求或不可用，请检查格式、大小与素材状态", err.Characters[0].Name, err.ImageIndex)
+	}
+	if err.Limit > 0 {
+		parts := make([]string, 0, len(err.Characters))
+		for _, c := range err.Characters {
+			count := c.ViewCount
+			if count <= 0 && c.Images[1] >= c.Images[0] && c.Images[0] > 0 {
+				count = c.Images[1] - c.Images[0] + 1
+			}
+			parts = append(parts, fmt.Sprintf("「%s」%d 张", c.Name, count))
+		}
+		if len(parts) > 0 {
+			return refuse("参考图展开后共 %d 张，超出当前模型上限 %d 张（角色卡：%s）", err.Total, err.Limit, strings.Join(parts, "、"))
+		}
+		return refuse("参考图展开后共 %d 张，超出当前模型上限 %d 张", err.Total, err.Limit)
+	}
+	return refuse("%s", err.Error())
 }
 
 // AgentRefusal 把模型可以理解并转述的业务失败翻成拒绝原因；其余错误原样上抛。
 func AgentRefusal(err error) error {
 	var refusal *Refusal
+	var charErr *creativecanvas.CharacterGenerationError
+	var public creativeops.Public
 	switch {
 	case errors.As(err, &refusal):
 		return err
+	case errors.As(err, &charErr):
+		return formatCharacterAgentRefusal(charErr)
+	case errors.As(err, &public):
+		return refuse("%s", public.PublicMessage())
 	case errors.Is(err, creativecanvas.ErrVersionConflict), errors.Is(err, gw.ErrConflict), errors.Is(err, creativeops.ErrConflict):
 		return refuse("画布刚被改动，请重新读取画布后再试")
 	case errors.Is(err, creativeops.ErrValidation), errors.Is(err, gw.ErrValidation):
