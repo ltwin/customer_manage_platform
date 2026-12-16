@@ -1,6 +1,6 @@
 {
   "uid": "f5f64a5a-3921-4600-a43d-78537fc97153",
-  "revision": 3,
+  "revision": 4,
   "id": "image-agent-integration",
   "kind": "feature",
   "assurance": "governed",
@@ -48,9 +48,9 @@
       "api:读取运行的场景改动"
     ]
   },
-  "state": "approved",
+  "state": "in-progress",
   "createdAt": "2026-12-16T10:00:45.193Z",
-  "updatedAt": "2026-12-16T10:59:51.584Z",
+  "updatedAt": "2026-12-16T11:03:35.087Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -74,8 +74,19 @@
   },
   "approvalHistory": [],
   "revisions": [],
+  "baseline": {
+    "commit": "1ed172ed5c577f1646cc2f8ef1ebfd18a36f3988",
+    "at": "2026-12-16T11:03:34.560Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "e7d19affe2dac5c15fffd5023c13026f7b4a2434f24df68ffe8b276c7e786f79"
+    },
+    "preExisting": [
+      ".lti/snapshots/e7d19affe2dac5c15fffd5023c13026f7b4a2434f24df68ffe8b276c7e786f79.json"
+    ]
+  },
   "verify": [],
   "checkRuns": [],
   "type": "feature",
-  "stage": "define"
+  "stage": "develop"
 }

@@ -33,6 +33,7 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.POST("/creative/image-tiles/uploads/complete", w.CompleteCreativeImageTileUploads)
 	r.POST("/creative/image-manifests", w.CreateCreativeImageManifest)
 	r.POST("/creative/image-manifests/batch-get", w.ReadCreativeImageManifests)
+	r.POST("/creative/documents/:id/image-inputs", imageReaderCapability, w.CreateCreativeImageInput)
 	r.POST("/creative/documents/:id/image-preview", imageReaderCapability, w.SetCreativeImagePreview)
 	r.POST("/creative/documents/:id/image-exports", imageReaderCapability, w.ExportCreativeImageDocument)
 	r.GET("/creative/documents", w.ListCreativeDocuments)

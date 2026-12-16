@@ -1,0 +1,249 @@
+// 从 frontend 运行 node scripts/creative-image-parity.e2e.mjs。仅使用合成像素和本地 Worker。
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+import { createServer } from 'vite'
+
+const server = await createServer({
+  configFile: false,
+  cacheDir: 'node_modules/.vite-image-parity',
+  server: { host: '127.0.0.1', port: 0, hmr: false },
+  optimizeDeps: { noDiscovery: true, include: ['fflate', 'react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'] },
+  plugins: [{
+    name: 'selection-fixture',
+    resolveId(id) { if (id === '/selection-mount.js') return id },
+    load(id) {
+      if (id === '/selection-mount.js') return `
+        import React from 'react'
+        import { createRoot } from 'react-dom/client'
+        import { ImageSelectionAttachment } from '/src/creative-canvas/editor/AgentImage.tsx'
+        export function mount(draft) {
+          const host = document.createElement('div')
+          host.style.width = '282px'
+          document.body.append(host)
+          const root = createRoot(host)
+          root.render(React.createElement(ImageSelectionAttachment, {
+            draft, onRemove() { root.unmount(); host.remove() },
+            onUsageChange(usage) { host.dataset.usage = usage }
+          }))
+        }
+      `
+    },
+  }],
+})
+let browser
+try {
+  await server.listen()
+  browser = await chromium.launch({
+    ...(process.env.CHROME_EXECUTABLE_PATH ? { executablePath: process.env.CHROME_EXECUTABLE_PATH } : { channel: 'chrome' }),
+    args: ['--enable-unsafe-webgpu', '--use-angle=metal'],
+  })
+  const page = await browser.newPage()
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  await page.route('**/image-parity', route => route.fulfill({
+    contentType: 'text/html', body: '<canvas width="1024" height="32"></canvas>',
+  }))
+  await page.goto(new URL('image-parity', server.resolvedUrls.local[0]).href)
+  const report = await page.evaluate(async () => {
+    const { ImageGpuDevice } = await import('/src/creative-image/engine/device.ts')
+    const { ImageCompositor } = await import('/src/creative-image/engine/compositor.ts')
+    const { BrushEngine } = await import('/src/creative-image/engine/brush.ts')
+    const { BrushInput, defaultBrush } = await import('/src/creative-image/state/brush.ts')
+    const { applyImageOps } = await import('/src/creative-image/state/apply.ts')
+    const { defaultAdjustment } = await import('/src/creative-image/state/adjustment.ts')
+    const { RunEditContext } = await import('/src/creative-image/state/editContext.ts')
+    const { selectionCommandForShape } = await import('/src/creative-image/state/editOperations.ts')
+    const { coverageAt } = await import('/src/creative-image/state/selection.ts')
+    const { TileWorkerPool } = await import('/src/creative-image/workers/pool.ts')
+    const gpu = new ImageGpuDevice()
+    const { device } = await gpu.initialize('low')
+    const messages = []
+    device.addEventListener('uncapturederror', e => messages.push(e.error.message))
+    const engine = new BrushEngine(device)
+    const pool = new TileWorkerPool(1)
+    const view = new ImageCompositor({
+      canvas: document.querySelector('canvas'), pool, gpu, accountID: 'image-parity',
+      resolveTickets() { throw new Error('测试不应请求外部像素') },
+    })
+    const ctx = new RunEditContext({ account: 'local', document: 'doc', run: 'assistant' }, { writable: true })
+    const width = 1024, height = 32, edge = 512
+    const bounds = { x: 0, y: 0, width, height }
+    const pixels = Uint8Array.from({ length: width * height * 4 }, (_, i) =>
+      i % 4 === 3 ? 255 : (i * 17 + Math.floor(i / 4)) % 256)
+    const base = {
+      id: 'photo', kind: 'pixel', order: 0, offset_x: 0, offset_y: 0, parent_id: null, name: '底图',
+      visible: true, opacity: 1, fill_opacity: 1, blend_mode: 'normal', locked_all: false,
+      locked_position: false, color_tag: 'none', manifest_root_id: 'base', pixel_bounds: bounds,
+    }
+    const effect = { ...base, id: 'tone', order: 1, kind: 'adjustment', manifest_root_id: undefined,
+      adjustment: defaultAdjustment('curves'), pixel_bounds: { x: 0, y: 0, width: 0, height: 0 } }
+    const state = { schema_version: 1, canvas: { width, height, color_space: 'srgb8', ppi: 72 }, layers: [base, effect] }
+    const same = (a, b, label) => {
+      const pos = a.findIndex((v, i) => b[i] !== v)
+      if (a.length !== b.length || pos !== -1) throw new Error(label + ' 字节差异 ' + pos)
+      if (!a.some((v, i) => v !== pixels[i])) throw new Error(label + ' 未生效')
+    }
+    try {
+      const tiles = []
+      const inputs = []
+      for (let tx = 0; tx < 2; tx++) {
+        const tile_id = 'local-' + tx
+        const tile = new Uint8Array(edge * height * 4)
+        for (let y = 0; y < height; y++) {
+          const start = (y * width + tx * edge) * 4
+          tile.set(pixels.subarray(start, start + edge * 4), y * edge * 4)
+        }
+        inputs.push(tile)
+        view.putLocalTilePixels(tile_id, tile, edge, height, 'rgba8')
+        tiles.push({ tx, ty: 0, tile_id })
+      }
+      const manifests = new Map([['base', { bounds, tile_edge: edge, pixel_format: 'rgba8', tiles }]])
+      let revisionEpoch = 0
+      const render = layers => view.readbackCompositedBand({
+        revisionEpoch: ++revisionEpoch, canvasWidth: width, canvasHeight: height, layers, manifests,
+      }, 0, height, width, height)
+      const curve = defaultAdjustment('curves')
+      curve.settings.rgb = [[0, 0], [64, 42], [144, 187], [255, 255]]
+      const manual = applyImageOps(state, [{ op: 'update_layers', layers: [{ id: 'tone', adjustment: curve }] }])
+      const initial = ctx.update(ctx.token, state, { ids: ['tone'] })
+      const fixed = ctx.adjust(initial, state, structuredClone(curve))
+      const reference = await render(manual.layers)
+      await render([base])
+      same(await render(fixed.after.layers), reference, '曲线')
+      const settings = { ...defaultBrush('brush'), size: 24, hardness: 0, flow: 57, smoothing: 12, pressureSize: true }
+      const samples = [
+        { x: 486, y: 6, time: 0, pressure: 0.61 },
+        { x: 512, y: 16, time: 15, pressure: 1 },
+        { x: 538, y: 22, time: 30, pressure: 0.75 },
+      ]
+      const brush = ctx.update(initial, state, { ids: ['photo'], tool: 'brush', brush: settings, foreground: '#ff5700' })
+      const shape = { op: 'select', shape: 'rect', rect: { x: 490, y: 3, width: 44, height: 24 }, mode: 'replace', feather: 3 }
+      const token = await ctx.select(brush, state, selectionCommandForShape(shape), pool)
+      const candidate = ctx.stroke(token, state, samples)
+      const selection = await pool.select(null, state.canvas, { type: 'draw', op: 'replace', feather: 3,
+        shape: { kind: 'rect', points: [{ x: 490, y: 3 }, { x: 534, y: 27 }] } })
+      const draw = async (options, coverage, batches) => {
+        const stroke = engine.start(options)
+        try {
+          for (const [tx, tile] of inputs.entries()) {
+            stroke.addTile(String(tx), {
+              x: tx * edge, y: 0, width: edge, height, pixels: tile,
+              coverage: Uint8Array.from({ length: edge * height }, (_, i) =>
+                coverageAt(coverage, tx * edge + i % edge, Math.floor(i / edge))),
+            })
+          }
+          batches.forEach((batch, i) => stroke.draw(batch, i === batches.length - 1))
+          const out = new Uint8Array(pixels.length)
+          for (const tx of [0, 1]) {
+            const tile = await stroke.read(String(tx))
+            for (let y = 0; y < height; y++) {
+              out.set(tile.subarray(y * edge * 4, (y + 1) * edge * 4), (y * width + tx * edge) * 4)
+            }
+          }
+          return out
+        } finally {
+          stroke.dispose()
+        }
+      }
+      const pen = new BrushInput(samples[0], 'pen', settings)
+      const hand = await draw({ tool: 'brush', color: '#ff5700', settings, mask: false, lockAlpha: false }, selection,
+        [[pen.start], pen.read(samples.slice(1, 2)), pen.read(samples.slice(2), true)])
+      const result = await draw(candidate.options, candidate.selection, [candidate.points])
+      same(result, hand, '跨块软笔')
+      for (const x of [511, 512]) {
+        const i = (16 * width + x) * 4
+        if (result[i] === pixels[i]) throw new Error('软笔未跨过分界')
+      }
+      // 原图和画笔同色，即使 RGBA 不变，也能分辨真实覆盖、预测点和选区外。
+      const footprint = async ({ settings: patch, options, mask, coverage, predict = false } = {}) => {
+        const opts = { tool: 'brush', color: '#ffffff', mask: !!mask, lockAlpha: false, ...options,
+          settings: { ...defaultBrush('brush'), size: 1, hardness: 100, ...patch } }
+        const stroke = engine.start(opts)
+        const pixels = new Uint8Array(35 * (mask ? 1 : 4)).fill(255)
+        try {
+          stroke.addTile('edge', { x: 0, y: 0, width: 35, height: 1, pixels, coverage })
+          const tap = x => ({ x: x + 0.5, y: 0.5, pressure: 1 })
+          stroke.draw([tap(31)], !predict, predict ? [tap(34)] : [])
+          const { pixels: result, footprint } = await stroke.readWithCoverage('edge')
+          if (pixels.some((v, i) => result[i] !== v)) throw new Error('同色重画改变原始样本')
+          return Array.from(footprint)
+        } finally {
+          stroke.dispose()
+        }
+      }
+      const checkBits = async (config, expected) => {
+        const actual = await footprint(config)
+        if (actual.length !== 2 || actual[0] !== expected[0] || actual[1] !== expected[1])
+          throw new Error('笔迹覆盖有误 ' + JSON.stringify({ config, actual, expected }))
+      }
+      await checkBits({}, [2 ** 31, 0])
+      await checkBits({ predict: true }, [2 ** 31, 0])
+      await checkBits({ mask: true }, [2 ** 31, 0])
+      await checkBits({ settings: { flow: 0 } }, [0, 0])
+      await checkBits({ settings: { opacity: 0 } }, [0, 0])
+      await checkBits({ coverage: new Uint8Array(35) }, [0, 0])
+      const softEdge = new Uint8Array(35)
+      softEdge[32] = 1
+      softEdge[34] = 255
+      await checkBits({ coverage: softEdge, settings: { size: 10, hardness: 0 } }, [0, 5])
+      const big = engine.start({ tool: 'brush', mask: false, lockAlpha: false, color: '#ffffff',
+        settings: { ...defaultBrush('brush'), size: 1, hardness: 100 } })
+      try {
+        big.addTile('last', { x: -512, y: -512, width: 512, height: 512, pixels: new Uint8Array(512 * 512 * 4).fill(255) })
+        big.draw([{ x: -0.5, y: -0.5, pressure: 1 }], true)
+        const cost = big.bytes
+        const pending = big.readWithCoverage('last')
+        if (big.bytes !== cost + 512 * 512 * 4 + 2 * 32768) throw new Error('未计算覆盖缓冲区占用')
+        const { footprint } = await pending
+        if (big.bytes !== cost || footprint.byteLength !== 32768 || footprint.at(-1) !== 2 ** 31 ||
+            footprint.subarray(0, -1).some(Boolean)) throw new Error('负偏移分块末位或释放错误')
+      } finally {
+        big.dispose()
+      }
+      return { messages, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
+    } finally {
+      ctx.close()
+      view.dispose()
+      pool.dispose()
+      gpu.dispose()
+    }
+  })
+  await page.evaluate(async () => {
+    const { mount } = await import('/selection-mount.js')
+    const { applySelection } = await import('/src/creative-image/state/selection.ts')
+    const { SharedSelection } = await import('/src/creative-image/state/editRegion.ts')
+    const canvas = { width: 80, height: 40 }
+    const selection = applySelection(null, canvas, { type: 'draw', op: 'replace', feather: 2,
+      shape: { kind: 'ellipse', points: [{ x: 20, y: 5 }, { x: 60, y: 35 }] } })
+    const draft = new SharedSelection({ account: 'local', document: 'doc', layerID: 'photo', face: 'image',
+      canvasID: 'c', nodeID: 'node', sessionID: 'draft', revision: '1' }, { canvas, layers: [{ id: 'photo' }] }, selection)
+    draft.signal.addEventListener('abort', () => { document.body.dataset.obsolete = 'true' })
+    mount(draft)
+  })
+  const scope = page.getByRole('group', { name: '共享选区' })
+  await scope.waitFor()
+  const toggle = scope.getByRole('checkbox')
+  assert.equal(await toggle.isChecked(), true)
+  const sample = () => scope.locator('canvas').evaluate(c => {
+    const rgba = x => Array.from(c.getContext('2d').getImageData(x, 20, 1, 1).data)
+    return [rgba(0), rgba(40), c.getBoundingClientRect().width, c.offsetWidth <= c.parentNode.clientWidth]
+  })
+  const [red, middle, width, fits] = await sample()
+  assert.ok(red[0] > red[1] && middle[0] === middle[1] && width > 0 && fits)
+  await scope.getByRole('button', { name: '灰度' }).click()
+  const [black, white] = await sample()
+  assert.deepEqual(black, [0, 0, 0, 255])
+  assert.deepEqual(white, [255, 255, 255, 255])
+  await toggle.uncheck()
+  assert.equal(await page.locator('body').getAttribute('data-obsolete'), 'true')
+  assert.equal(await page.locator('[data-usage="reference"]').count(), 1)
+  await toggle.check()
+  assert.equal(await page.locator('[data-usage="limited"]').count(), 1)
+  await scope.getByRole('button', { name: '移除' }).click()
+  await scope.waitFor({ state: 'detached' })
+  assert.deepEqual([...errors, ...report.messages], [])
+  console.log(report)
+} finally {
+  await browser?.close()
+  await server.close()
+}

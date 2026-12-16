@@ -6,6 +6,7 @@ export type SelectShape = { kind: 'rect' | 'ellipse' | 'lasso'; points: SelectPo
 export type SelectOp = 'replace' | 'add' | 'subtract' | 'intersect'
 export type MaskSelectionTile = SelectPoint & SelectSize & { pixels: Uint8Array }
 export type SelectionCommand =
+  | { type: 'limit'; ceiling: Selection }
   | { type: 'mask'; op: SelectOp; background: number; tiles: MaskSelectionTile[] }
   | { type: 'draw'; shape: SelectShape; op: SelectOp; feather: number }
   | { type: 'move'; dx: number; dy: number }
@@ -385,6 +386,32 @@ function marquee(s: Selection, shape: SelectShape) {
 export function applySelection(old: Selection | null, size: SelectSize, cmd: SelectionCommand): Selection {
   const { width, height } = size
   const s: Selection = { width, height, background: 0, tiles: new Map(), max: 0, outline: '' }
+  // 授权上限与工具选区按覆盖度取小值。两者共享同一羽化边缘时不能再次相乘。
+  if (cmd.type === 'limit') {
+    const cap = cmd.ceiling
+    if (!old || old.width !== width || old.height !== height || cap.width !== width || cap.height !== height)
+      throw new Error('选区与授权画幅不一致')
+    s.background = Math.min(old.background, cap.background)
+    for (const id of new Set([...old.tiles.keys(), ...cap.tiles.keys()])) {
+      const a = old.tiles.get(id) ?? old.background
+      const b = cap.tiles.get(id) ?? cap.background
+      if (a === 0 || b === 0) {
+        if (s.background) s.tiles.set(id, 0)
+        continue
+      }
+      if (typeof a === 'number' && typeof b === 'number') {
+        const v = Math.min(a, b)
+        if (v !== s.background) s.tiles.set(id, v)
+        continue
+      }
+      const tile = new Uint8Array(EDGE * EDGE)
+      for (let i = 0; i < tile.length; i++) {
+        tile[i] = Math.min(typeof a === 'number' ? a : a[i]!, typeof b === 'number' ? b : b[i]!)
+      }
+      s.tiles.set(id, tile)
+    }
+    return finish(s)
+  }
   if (cmd.type === 'mask') {
     // Mask tiles can use a different edge and origin from the selection.
     // Copy only the intersection, leaving sparse slots at the mask default.

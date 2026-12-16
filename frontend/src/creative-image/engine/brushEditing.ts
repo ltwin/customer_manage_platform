@@ -1,7 +1,7 @@
 import type { ImageLayer, ImageManifest, ImageState } from '../api'
 import type { BrushPoint, BrushSettings, BrushTool } from '../state/brush'
 import { averageColor, averageMask, sampleBounds, type SampleSize } from '../state/brushSample'
-import { paintBlockReason, visibleCoverage } from '../state/fill'
+import { brushBlockReason, visibleCoverage } from '../state/fill'
 import type { DecodedTileSlice } from '../state/imageDecode'
 import { samplingPlan } from '../state/placement'
 import type { Selection } from '../state/selection'
@@ -104,21 +104,6 @@ function crosses(a: BrushPoint, b: BrushPoint, tile: IntRect, radius: number) {
     }
   }
   return from <= to
-}
-
-export function brushBlockReason(state: ImageState, layer: ImageLayer | null,
-  mask: boolean, selection: Selection | null, tool: BrushTool) {
-  const reason = paintBlockReason(layer, mask, selection)
-  if (reason || !layer) return reason
-  if (!mask && tool === 'eraser' && layer.locked_transparency) return '擦除图像前请解除透明像素锁定'
-  if (mask && !layer.mask?.enabled) return '请先启用图层蒙版'
-  let current: ImageLayer | undefined = layer
-  while (current) {
-    if (!current.visible) return '请先显示图层和所在的组'
-    const parent: string | null = current.parent_id
-    current = parent ? state.layers.find(l => l.id === parent) : undefined
-  }
-  return null
 }
 
 // On the first stroke over a parametrically transformed image only its

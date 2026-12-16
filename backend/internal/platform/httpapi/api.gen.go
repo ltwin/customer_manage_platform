@@ -2129,6 +2129,57 @@ func (e CreativeImageImportResultStatus) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImageInputPayloadFace.
+const (
+	CreativeImageInputPayloadFaceImage CreativeImageInputPayloadFace = "image"
+	CreativeImageInputPayloadFaceMask  CreativeImageInputPayloadFace = "mask"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageInputPayloadFace enum.
+func (e CreativeImageInputPayloadFace) Valid() bool {
+	switch e {
+	case CreativeImageInputPayloadFaceImage:
+		return true
+	case CreativeImageInputPayloadFaceMask:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageInputPayloadKind.
+const (
+	Selection CreativeImageInputPayloadKind = "selection"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageInputPayloadKind enum.
+func (e CreativeImageInputPayloadKind) Valid() bool {
+	switch e {
+	case Selection:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageInputPayloadUsage.
+const (
+	CreativeImageInputPayloadUsageLimited   CreativeImageInputPayloadUsage = "limited"
+	CreativeImageInputPayloadUsageReference CreativeImageInputPayloadUsage = "reference"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageInputPayloadUsage enum.
+func (e CreativeImageInputPayloadUsage) Valid() bool {
+	switch e {
+	case CreativeImageInputPayloadUsageLimited:
+		return true
+	case CreativeImageInputPayloadUsageReference:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageLayerColorTag.
 const (
 	CreativeImageLayerColorTagBlue   CreativeImageLayerColorTag = "blue"
@@ -2365,13 +2416,13 @@ func (e CreativeInputSourceRole) Valid() bool {
 
 // Defines values for CreativeInputSourceSlot.
 const (
-	CreativeInputSourceSlotReference CreativeInputSourceSlot = "reference"
+	Reference CreativeInputSourceSlot = "reference"
 )
 
 // Valid indicates whether the value is a known member of the CreativeInputSourceSlot enum.
 func (e CreativeInputSourceSlot) Valid() bool {
 	switch e {
-	case CreativeInputSourceSlotReference:
+	case Reference:
 		return true
 	default:
 		return false
@@ -5263,40 +5314,40 @@ func (e ListCreativeAssetsParamsView) Valid() bool {
 
 // Defines values for ListCreativeAssetsParamsKind.
 const (
-	ListCreativeAssetsParamsKindAudio     ListCreativeAssetsParamsKind = "audio"
-	ListCreativeAssetsParamsKindCharacter ListCreativeAssetsParamsKind = "character"
-	ListCreativeAssetsParamsKindHdri      ListCreativeAssetsParamsKind = "hdri"
-	ListCreativeAssetsParamsKindImage     ListCreativeAssetsParamsKind = "image"
-	ListCreativeAssetsParamsKindLink      ListCreativeAssetsParamsKind = "link"
-	ListCreativeAssetsParamsKindMaterial  ListCreativeAssetsParamsKind = "material"
-	ListCreativeAssetsParamsKindModel     ListCreativeAssetsParamsKind = "model"
-	ListCreativeAssetsParamsKindPose      ListCreativeAssetsParamsKind = "pose"
-	ListCreativeAssetsParamsKindText      ListCreativeAssetsParamsKind = "text"
-	ListCreativeAssetsParamsKindVideo     ListCreativeAssetsParamsKind = "video"
+	Audio     ListCreativeAssetsParamsKind = "audio"
+	Character ListCreativeAssetsParamsKind = "character"
+	Hdri      ListCreativeAssetsParamsKind = "hdri"
+	Image     ListCreativeAssetsParamsKind = "image"
+	Link      ListCreativeAssetsParamsKind = "link"
+	Material  ListCreativeAssetsParamsKind = "material"
+	Model     ListCreativeAssetsParamsKind = "model"
+	Pose      ListCreativeAssetsParamsKind = "pose"
+	Text      ListCreativeAssetsParamsKind = "text"
+	Video     ListCreativeAssetsParamsKind = "video"
 )
 
 // Valid indicates whether the value is a known member of the ListCreativeAssetsParamsKind enum.
 func (e ListCreativeAssetsParamsKind) Valid() bool {
 	switch e {
-	case ListCreativeAssetsParamsKindAudio:
+	case Audio:
 		return true
-	case ListCreativeAssetsParamsKindCharacter:
+	case Character:
 		return true
-	case ListCreativeAssetsParamsKindHdri:
+	case Hdri:
 		return true
-	case ListCreativeAssetsParamsKindImage:
+	case Image:
 		return true
-	case ListCreativeAssetsParamsKindLink:
+	case Link:
 		return true
-	case ListCreativeAssetsParamsKindMaterial:
+	case Material:
 		return true
-	case ListCreativeAssetsParamsKindModel:
+	case Model:
 		return true
-	case ListCreativeAssetsParamsKindPose:
+	case Pose:
 		return true
-	case ListCreativeAssetsParamsKindText:
+	case Text:
 		return true
-	case ListCreativeAssetsParamsKindVideo:
+	case Video:
 		return true
 	default:
 		return false
@@ -8316,6 +8367,49 @@ type CreativeImageImportResult struct {
 
 // CreativeImageImportResultStatus defines model for CreativeImageImportResult.Status.
 type CreativeImageImportResultStatus string
+
+// CreativeImageInputPayload defines model for CreativeImageInputPayload.
+type CreativeImageInputPayload struct {
+	CanvasId       string                        `json:"canvas_id"`
+	DocumentNodeId string                        `json:"document_node_id"`
+	Face           CreativeImageInputPayloadFace `json:"face"`
+	Height         int                           `json:"height"`
+	Kind           CreativeImageInputPayloadKind `json:"kind"`
+	LayerId        string                        `json:"layer_id"`
+
+	// Revision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
+	Revision  CreativeRevision `json:"revision"`
+	SessionId string           `json:"session_id"`
+
+	// UploadId 已上传并校验的 R8 暂存清单 ID，原点为画幅左上角，未覆盖处分块缺省值为零
+	UploadId string `json:"upload_id"`
+
+	// Usage 默认仅限选区。只有摄影师主动选择时才可指定为参考用途
+	Usage CreativeImageInputPayloadUsage `json:"usage"`
+	Width int                            `json:"width"`
+}
+
+// CreativeImageInputPayloadFace defines model for CreativeImageInputPayload.Face.
+type CreativeImageInputPayloadFace string
+
+// CreativeImageInputPayloadKind defines model for CreativeImageInputPayload.Kind.
+type CreativeImageInputPayloadKind string
+
+// CreativeImageInputPayloadUsage 默认仅限选区。只有摄影师主动选择时才可指定为参考用途
+type CreativeImageInputPayloadUsage string
+
+// CreativeImageInputRequest defines model for CreativeImageInputRequest.
+type CreativeImageInputRequest struct {
+	ClientCreatedAt time.Time                 `json:"client_created_at"`
+	OperationId     openapi_types.UUID        `json:"operation_id"`
+	Payload         CreativeImageInputPayload `json:"payload"`
+}
+
+// CreativeImageInputResult defines model for CreativeImageInputResult.
+type CreativeImageInputResult struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	InputId   string    `json:"input_id"`
+}
 
 // CreativeImageLayer 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。
 type CreativeImageLayer struct {
@@ -12655,6 +12749,13 @@ type ImportCreativeImageSourceParams struct {
 	RevisionId *string `form:"revision_id,omitempty" json:"revision_id,omitempty"`
 }
 
+// CreateCreativeImageInputParams defines parameters for CreateCreativeImageInput.
+type CreateCreativeImageInputParams struct {
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
+	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
+}
+
 // SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
 type SetCreativeImagePreviewParams struct {
 	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
@@ -13350,6 +13451,9 @@ type CommandCreativeDocumentJSONRequestBody = CreativeDocumentCommandRequest
 
 // ExportCreativeImageDocumentJSONRequestBody defines body for ExportCreativeImageDocument for application/json ContentType.
 type ExportCreativeImageDocumentJSONRequestBody = CreativeImageExportRequest
+
+// CreateCreativeImageInputJSONRequestBody defines body for CreateCreativeImageInput for application/json ContentType.
+type CreateCreativeImageInputJSONRequestBody = CreativeImageInputRequest
 
 // SetCreativeImagePreviewJSONRequestBody defines body for SetCreativeImagePreview for application/json ContentType.
 type SetCreativeImagePreviewJSONRequestBody = CreativeImagePreviewRequest
@@ -16900,6 +17004,9 @@ type ServerInterface interface {
 	// 校验原图像素并暂存可复用的独立分块，不创建文档修订
 	// (POST /creative/documents/{id}/image-import)
 	ImportCreativeImageSource(c *gin.Context, id string, params ImportCreativeImageSourceParams)
+	// 冻结本次明确共享的图像选区
+	// (POST /creative/documents/{id}/image-inputs)
+	CreateCreativeImageInput(c *gin.Context, id string, params CreateCreativeImageInputParams)
 	// 发布单调递增的预览
 	// (POST /creative/documents/{id}/image-preview)
 	SetCreativeImagePreview(c *gin.Context, id string, params SetCreativeImagePreviewParams)
@@ -20754,6 +20861,68 @@ func (siw *ServerInterfaceWrapper) ImportCreativeImageSource(c *gin.Context) {
 	}
 
 	siw.Handler.ImportCreativeImageSource(c, id, params)
+}
+
+// CreateCreativeImageInput operation middleware
+func (siw *ServerInterfaceWrapper) CreateCreativeImageInput(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", c.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	c.Set(string(BearerAuthScopes), []string{})
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateCreativeImageInputParams
+
+	// ------------- Optional query parameter "image_render" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image_render", c.Request.URL.Query(), &params.ImageRender, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter image_render: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey openapi_types.UUID
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter Idempotency-Key is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateCreativeImageInput(c, id, params)
 }
 
 // SetCreativeImagePreview operation middleware
@@ -24899,6 +25068,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/creative/documents/:id/conversation", wrapper.GetCreativeDocumentConversation)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-exports", wrapper.ExportCreativeImageDocument)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-import", wrapper.ImportCreativeImageSource)
+	router.POST(options.BaseURL+"/creative/documents/:id/image-inputs", wrapper.CreateCreativeImageInput)
 	router.POST(options.BaseURL+"/creative/documents/:id/image-preview", wrapper.SetCreativeImagePreview)
 	router.POST(options.BaseURL+"/creative/documents/:id/purge", wrapper.PurgeCreativeDocument)
 	router.GET(options.BaseURL+"/creative/documents/:id/revisions", wrapper.ListCreativeDocumentRevisions)

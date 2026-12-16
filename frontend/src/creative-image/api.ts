@@ -22,6 +22,8 @@ export type ImageTileDescriptor = components['schemas']['CreativeImageTileDescri
 export type ImageTileUploadItem = components['schemas']['CreativeImageTileUploadItem']
 export type ImageTileResult = components['schemas']['CreativeImageTileResult']
 export type ImageTileTicket = components['schemas']['CreativeImageTicket']
+export type ImageInputPayload = components['schemas']['CreativeImageInputPayload']
+export type ImageInputResult = components['schemas']['CreativeImageInputResult']
 export type ImagePreviewPayload = components['schemas']['CreativeImagePreviewPayload']
 export type ImagePreviewResult = components['schemas']['CreativeImagePreviewResult']
 export type ImageExportPayload = components['schemas']['CreativeImageExportPayload']
@@ -289,6 +291,15 @@ export async function batchGetImageManifests(
     Object.assign(out, res.manifests)
   }
   return out
+}
+
+export function createImageInput(
+  account: string, documentID: string, body: components['schemas']['CreativeImageInputRequest'], signal: AbortSignal,
+): Promise<ImageInputResult> {
+  if (currentAccount() !== account) return Promise.reject(new Error('账号已变化，请重新登录原账号'))
+  return request<ImageInputResult>(imageRenderPath(`/creative${documentPath(documentID)}/image-inputs`), {
+    method: 'POST', signal, headers: { 'Idempotency-Key': body.operation_id }, body: JSON.stringify(body),
+  })
 }
 
 export function publishImagePreview(

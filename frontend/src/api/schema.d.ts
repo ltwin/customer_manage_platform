@@ -318,6 +318,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/documents/{id}/image-inputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 冻结本次明确共享的图像选区 */
+        post: operations["createCreativeImageInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/documents/{id}/image-preview": {
         parameters: {
             query?: never;
@@ -8473,6 +8490,38 @@ export interface components {
                 [key: string]: components["schemas"]["CreativeImageManifest"];
             };
         };
+        CreativeImageInputPayload: {
+            /** @enum {string} */
+            kind: "selection";
+            revision: components["schemas"]["CreativeRevision"];
+            canvas_id: string;
+            document_node_id: string;
+            /** @description 已上传并校验的 R8 暂存清单 ID，原点为画幅左上角，未覆盖处分块缺省值为零 */
+            upload_id: string;
+            width: number;
+            height: number;
+            layer_id: string;
+            /** @enum {string} */
+            face: "image" | "mask";
+            session_id: string;
+            /**
+             * @description 默认仅限选区。只有摄影师主动选择时才可指定为参考用途
+             * @enum {string}
+             */
+            usage: "limited" | "reference";
+        };
+        CreativeImageInputRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageInputPayload"];
+        };
+        CreativeImageInputResult: {
+            input_id: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         CreativeImagePreviewPayload: {
             upload_id: string;
             rendered_revision: components["schemas"]["CreativeRevision"];
@@ -10793,6 +10842,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CreativeImageManifests"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageInput: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageInputRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageInputResult"];
                 };
             };
             /** @description 请求失败 */

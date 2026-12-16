@@ -41,7 +41,8 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { BrushEditing, brushBlockReason, sampleBrushColor } from './engine/brushEditing'
+import { brushBlockReason } from './state/fill.ts'
+import { BrushEditing, sampleBrushColor } from './engine/brushEditing'
 import { BrushOptions } from './ui/BrushOptions'
 import { BrushCursor } from './ui/BrushCursor'
 import { toolCursors } from './ui/toolCursors'
@@ -150,11 +151,13 @@ import { ValueControl } from './ui/ValueControl'
 import { TransformOptions } from './ui/GeometryOptions.tsx'
 import { SelectionOptions, ToolGroup } from './ui/SelectionOptions.tsx'
 import {
-  planLayerMerge, clipToggleError, groupLayers, insertLayer, neighbor, planDrop, siblings, stepDrop, ungroupLayers,
+  planLayerMerge, clipToggleError, neighbor,
   type LayerDirection, type LayerDrop,
 } from './state/layerStack.ts'
+import { layerCommand, type LayerEdit } from './state/editPlan.ts'
 import { LayerFocusHistory, reconcileFocus, singleLayer, type LayerFocus } from './state/layerFocus.ts'
 import { isMarquee, useSelection } from './ui/useSelection.ts'
+import { resolveToolShortcut } from './state/editOperations.ts'
 import { useFill } from './ui/useFill.ts'
 import { ColorSwatches, FillDialog, FillOptions } from './ui/FillOptions.tsx'
 import { coverageAt, maskTiles, type SelectOp, type MaskSelectionTile } from './state/selection.ts'
@@ -1732,8 +1735,15 @@ export default function ImageEditor({
     try {
       if (session.pendingStrokes) await session.flushStrokes()
       if (sessionRef.current !== session) return
-      const source = session.snapshot().projected?.layers.find(l => l.id === id)
-      if (!source || source.locked_all || !!source.mask !== remove) throw new Error('图层已更新，请重新操作')
+      const state = session.snapshot().projected
+      const source = state?.layers.find(l => l.id === id)
+      if (!state || !source) throw new Error('图层已更新，请重新操作')
+      const black = selection ? !invert : invert
+      const op = layerCommand(state.layers, {
+        op: 'mask', id,
+        mask: remove ? null : { enabled: true, density: 1, feather: 0, default_fill: black ? 'black' : 'white' },
+      }, generateLayerID)
+      ops.push(op)
       const guard = session.guardRender([id], 'mask')
       const pixels = selection && !remove ? maskTiles(selection, invert) : []
       const root =
@@ -1748,20 +1758,7 @@ export default function ImageEditor({
               pixels,
             )
           : undefined
-      const black = selection ? !invert : invert
-      ops.push({
-        op: 'set_layer_mask',
-        id,
-        mask: remove
-          ? null
-          : {
-              enabled: true,
-              density: 1,
-              feather: 0,
-              default_fill: black ? 'black' : 'white',
-              ...(root ? { manifest_root_id: root } : {}),
-            },
-      })
+      if (root && op.op === 'set_layer_mask' && op.mask) op.mask.manifest_root_id = root
       const now = session.snapshot().projected
       const layer = now?.layers.find((item) => item.id === id)
       if (
@@ -1865,12 +1862,7 @@ export default function ImageEditor({
       Object.entries(patch).every(([key, v]) => layer.mask?.[key as keyof ImageMaskProperties] === v)
     )
       return
-    void sessionRef.current
-      ?.commitOps({
-        label: '调整图层蒙版',
-        ops: [{ op: 'update_layers', layers: [{ id: layer.id, mask_properties: patch }] }],
-      })
-      .catch((e: unknown) => setActionError(e instanceof Error ? e.message : '调整蒙版失败'))
+    handleUpdateLayer(layer.id, { mask_properties: patch })
   }
 
   const transformUnavailable = !activeLayer?.manifest_root_id || activeLayer.kind !== 'pixel' ||
@@ -1899,27 +1891,19 @@ export default function ImageEditor({
   }
 
   const handleUpdateLayer = useCallback(
-    (id: string, patch: Partial<ImageLayer>) => {
+    (id: string, patch: Omit<LayerPatch, 'id'>) => {
       const session = sessionRef.current
-      if (!session || isReadOnly) return
-      const clean: LayerPatch = { id }
-      if(patch.locked_pixels!==undefined) clean.locked_pixels=patch.locked_pixels
-      if(patch.locked_transparency!==undefined) clean.locked_transparency=patch.locked_transparency
-      if(patch.clipped!==undefined) clean.clipped=patch.clipped
-      if (patch.name !== undefined) clean.name = patch.name
-      if (patch.visible !== undefined) clean.visible = patch.visible
-      if (patch.color_tag !== undefined) clean.color_tag = patch.color_tag
-      if (patch.blend_mode !== undefined) clean.blend_mode = patch.blend_mode
-      if (patch.opacity !== undefined) clean.opacity = patch.opacity
-      if (patch.fill_opacity !== undefined) clean.fill_opacity = patch.fill_opacity
-      if (patch.locked_position !== undefined) clean.locked_position = patch.locked_position
-      if (patch.locked_all !== undefined) clean.locked_all = patch.locked_all
-      if (patch.offset_x !== undefined) clean.offset_x = patch.offset_x
-      if (patch.offset_y !== undefined) clean.offset_y = patch.offset_y
-      void session.commitOps({
-        label: patch.clipped === undefined ? '调整图层属性' : patch.clipped ? '创建剪贴蒙版' : '释放剪贴蒙版',
-        ops: [{ op: 'update_layers', layers: [clean] }],
-      }).catch((err: unknown) => setActionError(err instanceof Error ? err.message : '操作失败'))
+      const state = session?.snapshot().projected
+      if (!session || !state || isReadOnly) return
+      const label = patch.mask_properties ? '调整图层蒙版'
+        : patch.clipped === undefined ? '调整图层属性' : patch.clipped ? '创建剪贴蒙版' : '释放剪贴蒙版'
+      const fail = (err: unknown) => setActionError(err instanceof Error ? err.message : '操作失败')
+      try {
+        const op = layerCommand(state.layers, { op: 'update_layers', layers: [{ ...patch, id }] }, generateLayerID)
+        void session.commitOps({ label, ops: [op] }).catch(fail)
+      } catch (err) {
+        fail(err)
+      }
     },
     [isReadOnly],
   )
@@ -1969,12 +1953,12 @@ export default function ImageEditor({
     handleUpdateLayer(layer.id, { clipped: !layer.clipped })
   }
 
-  const editStack = (label: string, plan: () => ImageOperation | null, movedID?: string) => {
+  const editStack = (label: string, edit: LayerEdit, movedID?: string) => {
     const session = sessionRef.current
     if (!session || isReadOnly || interactionLocked || transformDraft || cropDraft || paint.line) return
     const fail = (e: unknown) => setActionError(e instanceof Error ? e.message : label + '失败')
     try {
-      const op = plan()
+      const op = layerCommand(activeLayers, edit, generateLayerID)
       if (!op) return
       setActionError(null)
       void session.commitOps({ label, ops: [op] }).catch(fail)
@@ -2013,7 +1997,7 @@ export default function ImageEditor({
         offset_x: 0, offset_y: 0, pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
         mask: { enabled: true, density: 1, feather: 0, default_fill: selection ? 'black' : 'white' },
       }
-      const op = insertLayer(state.layers, anchor ?? null, layer)
+      const op = layerCommand(state.layers, { op: 'add_layers', anchor: anchor?.id ?? null, layer }, generateLayerID)
       if (op.op !== 'add_layers') return
       ops.push(op)
       if (selection) {
@@ -2063,8 +2047,10 @@ export default function ImageEditor({
           (rev !== start.rev && !session.ownRevisions.has(Number(rev)))) {
         throw new Error('调整图层已变化，请确认后重试')
       }
-      await session.commitOps({ label: '调整' + adjustmentLabel(adjustment.type), localEdit: true,
-        ops: [{ op: 'update_layers', layers: [{ id: start.id, adjustment }] }] })
+      const op = layerCommand(snapshot.projected!.layers, {
+        op: 'update_layers', layers: [{ id: start.id, adjustment }],
+      }, generateLayerID)
+      await session.commitOps({ label: '调整' + adjustmentLabel(adjustment.type), localEdit: true, ops: [op] })
       setActionError(null)
     } catch (err) {
       setUnsavedAdjustment(adjustment)
@@ -2108,7 +2094,7 @@ export default function ImageEditor({
     }
     let op: ImageOperation | undefined
     try {
-      op = insertLayer(activeLayers, activeLayer, layer)
+      op = layerCommand(activeLayers, { op: 'add_layers', anchor: activeLayer?.id ?? null, layer }, generateLayerID)
       if (neutral && op.op === 'add_layers') {
         setBusyAction(`正在填充${neutral.label}…`)
         if (session.pendingStrokes) await session.flushStrokes()
@@ -2159,13 +2145,9 @@ export default function ImageEditor({
       offset_y: 0,
       pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
     }
-    editStack(
-      '新建图层组',
-      () =>
-        wrap && selectedIDs.length
-          ? groupLayers(activeLayers, selectedIDs, group)
-          : insertLayer(activeLayers, activeLayer, group),
-    )
+    editStack('新建图层组', wrap && selectedIDs.length
+      ? { op: 'group', ids: selectedIDs, group }
+      : { op: 'add_layers', anchor: activeLayer?.id ?? null, layer: group })
   }
 
   const savePlacement = useCallback(async (draft: Placement, transform: AffineTransform, blob = draft.blob) => {
@@ -2302,82 +2284,15 @@ export default function ImageEditor({
     }
   }
 
-  const handleDuplicateLayer = (sourceID: string) => {
-    const id = generateLayerID()
-    editStack(
-      '复制图层',
-      () => {
-        const source = activeLayers.find((l) => l.id === sourceID)
-        if (!source) return null
-        const op = insertLayer(
-          activeLayers,
-          source,
-          { ...source, id, locked_position: false, locked_all: false },
-          true,
-        )
-        if (op.op !== 'duplicate_layers') return null
-        // Include group descendants in the same command, with new parent IDs.
-        for (const spec of op.layers) {
-          const original = activeLayers.find((l) => l.id === spec.source_id)
-          if (original?.locked_all) throw new Error('请先解除图层的全部锁定')
-          for (const child of siblings(activeLayers, spec.source_id)) {
-            op.layers.push({
-              source_id: child.id,
-              id: generateLayerID(),
-              parent_id: spec.id,
-              order: child.order,
-            })
-          }
-        }
-        return op
-      },
-    )
-  }
+  const handleDuplicateLayer = (id: string) => editStack('复制图层', { op: 'duplicate_layers', id })
 
-  const handleRemoveLayer = useCallback(
-    (selected: readonly string[]) => {
-      const session = sessionRef.current
-      if (!session || !activeState || isReadOnly || !selected.length) return
-      const removed = new Set(selected)
-      for (const id of removed) {
-        for (const child of siblings(activeState.layers, id)) removed.add(child.id)
-      }
-      for (const layer of activeState.layers) {
-        if (!removed.has(layer.id)) continue
-        if (layer.locked_all) {
-          setActionError('所选范围有锁定图层，请先解锁')
-          return
-        }
-      }
-      const removedBase = new Set<string | null>()
-      for (const layer of [...activeState.layers].sort((a, b) => a.order - b.order)) {
-        if (!layer.clipped) {
-          if (removed.has(layer.id)) removedBase.add(layer.parent_id)
-          else removedBase.delete(layer.parent_id)
-        } else if (!removed.has(layer.id) && removedBase.has(layer.parent_id)) {
-          setActionError('请先释放上方的剪贴蒙版')
-          return
-        }
-      }
-      void session
-        .commitOps({ label: '删除图层', ops: [{ op: 'remove_layers', ids: [...removed] }] })
-        .catch((err: unknown) => setActionError(err instanceof Error ? err.message : '删除图层失败'))
-    },
-    [activeState, isReadOnly],
-  )
+  const handleRemoveLayer = (ids: readonly string[]) => {
+    if (ids.length) editStack('删除图层', { op: 'remove_layers', ids })
+  }
 
   const handleReorderLayer = (id: string, destination: LayerDirection | LayerDrop) => {
     const ids = selectedIDs.includes(id) ? selectedIDs : [id]
-    editStack(
-      '移动图层',
-      () => {
-        const drop = typeof destination === 'string' ? stepDrop(activeLayers, ids, destination) : destination
-        if (!drop) return null
-        const layers = planDrop(activeLayers, ids, drop)
-        return layers.length ? { op: 'reparent_layers', layers } : null
-      },
-      ids.length === 1 ? id : undefined,
-    )
+    editStack('移动图层', { op: 'reparent_layers', ids, destination }, ids.length === 1 ? id : undefined)
   }
 
   const mergeLayers = useCallback(async (visible = false) => {
@@ -2482,7 +2397,7 @@ export default function ImageEditor({
   }, [isReadOnly, interactionLocked, selectedIDs])
 
   const ungroup = () => {
-    if (activeLayer) editStack('取消编组', () => ungroupLayers(activeLayers, activeLayer))
+    if (activeLayer) editStack('取消编组', { op: 'ungroup', id: activeLayer.id })
   }
   const copyLayer = () => {
     if (selection && !editingMask && activeLayer?.kind === 'pixel') {
@@ -3335,13 +3250,15 @@ export default function ImageEditor({
     )
       return
     if (!isReadOnly && brush.shortcut(action, e)) return
+    const nextTool = resolveToolShortcut(action, {
+      marquee: sel.marquee, paint: paint.lastTool, tone: brush.lastTone,
+    })
+    if (nextTool) {
+      if (isReadOnly && (isBrushTool(nextTool) || nextTool === 'eyedropper')) return
+      if (action !== 'tool:next-tone' || !e.repeat) selectTool(nextTool)
+      return
+    }
     switch (action) {
-      case 'tool:paint':
-        selectTool(paint.lastTool)
-        break
-      case 'tool:next-paint':
-        selectTool(paint.lastTool === 'gradient' ? 'bucket' : 'gradient')
-        break
       case 'paint:fill':
         paint.open()
         break
@@ -3351,15 +3268,6 @@ export default function ImageEditor({
       case 'paint:swap':
         paint.swap()
         break
-      case 'tool:marquee':
-        selectTool(sel.marquee)
-        break
-      case 'tool:next-marquee':
-        selectTool(sel.next)
-        break
-      case 'tool:lasso':
-        selectTool('lasso')
-        break
       case 'selection:all':
         void sel.execute({ type: 'all' })
         break
@@ -3368,21 +3276,6 @@ export default function ImageEditor({
         break
       case 'selection:invert':
         if (selection) void sel.execute({ type: 'invert' })
-        break
-      case 'tool:move':
-        selectTool('move')
-        break
-      case 'tool:transform':
-        selectTool('transform')
-        break
-      case 'tool:crop':
-        selectTool('crop')
-        break
-      case 'tool:hand':
-        selectTool('hand')
-        break
-      case 'tool:zoom':
-        selectTool('zoom')
         break
       case 'edit:undo':
         stepHistory(false)

@@ -416,11 +416,6 @@ export function useBrush(args: Args) {
   const shortcut = (action: ImageShortcutAction, e: KeyboardEvent) => {
     if (action !== 'brush:percent') digits.current = null
     switch (action) {
-      case 'tool:brush': args.selectTool('brush'); break
-      case 'tool:eraser': args.selectTool('eraser'); break
-      case 'tool:eyedropper': args.selectTool('eyedropper'); break
-      case 'tool:tone': args.selectTool(lastTone); break
-      case 'tool:next-tone': if (!e.repeat) args.selectTool(lastTone === 'burn' ? 'dodge' : 'burn'); break
       case 'brush:smaller':
       case 'brush:larger':
         change({ size: stepBrushSize(tip.size, action === 'brush:smaller' ? -1 : 1) })

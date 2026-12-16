@@ -17,6 +17,11 @@ func (s *Service) expireImageTileUploads(ctx context.Context, scope store.Accoun
 		if err := tx.LockCreativeWrite(ctx); err != nil {
 			return err
 		}
+		// The input is only a short-lived authority. Tiles still follow the
+		// existing staging deadline and document/revision ownership rules.
+		if _, err := tx.Delete(ctx, "creative_image_edit_inputs", "expires_at<=clock_timestamp()"); err != nil {
+			return err
+		}
 		const due = "state IN ('created','uploading','verifying') AND expires_at<=clock_timestamp()"
 		ids, err := scanIDs(ctx, tx, "creative_image_tile_uploads", due)
 		if err != nil {

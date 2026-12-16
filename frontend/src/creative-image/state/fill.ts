@@ -1,4 +1,5 @@
-import type { ImageLayer } from '../api.ts'
+import type { ImageLayer, ImageState } from '../api.ts'
+import type { BrushTool } from './brush.ts'
 import type { ImageCompositor, TileColoring } from '../engine/compositor.ts'
 import { intersectRect, unionRect, type IntRect } from '../engine/geometry.ts'
 import type { ImageOperation } from './apply.ts'
@@ -58,6 +59,23 @@ export function paintBlockReason(
   if (layer.kind !== 'pixel') return '请先选中像素图层或组蒙版'
   return !copying && layer.locked_pixels ? '图像像素已锁定' : null
 }
+
+export function brushBlockReason(state: ImageState, layer: ImageLayer | null,
+  mask: boolean, selection: Selection | null, tool: BrushTool) {
+  const reason = paintBlockReason(layer, mask, selection)
+  if (reason || !layer) return reason
+  if (!mask && tool === 'eraser' && layer.locked_transparency) return '擦除图像前请解除透明像素锁定'
+  if (mask && !layer.mask?.enabled) return '请先启用图层蒙版'
+  let current: ImageLayer | undefined = layer
+  while (current) {
+    if (current.locked_all) return '请先解除图层或所在组的全部锁定'
+    if (!current.visible) return '请先显示图层和所在的组'
+    const parent: string | null = current.parent_id
+    current = parent ? state.layers.find(l => l.id === parent) : undefined
+  }
+  return null
+}
+
 export function gradientEnd(a: SelectPoint, b: SelectPoint, constrain: boolean) {
   if (!constrain) return b
   const dx = b.x - a.x,

@@ -55,10 +55,20 @@ type RestoreHook interface {
 	AfterRestore(ctx context.Context, tx store.TxAccountScope, old Current, restored Snapshot, revision int64) (Snapshot, error)
 }
 
+// AppliedCommand is request-local metadata supplied to the persistence hook.
+// Internal transactions can have an outer receipt, with no command ID here.
+// Only checked unit names are included, never client-supplied version claims.
+type AppliedCommand struct {
+	OperationID  string
+	Kinds        []string
+	CheckedUnits []string
+}
+
 // Snapshot is a full payload plus every content revision it references.
 type Snapshot struct {
 	Payload creativecontent.Payload
 	Refs    []string
+	Applied *AppliedCommand `json:"-"` // Only set for AfterPersist.
 }
 
 // Changes says which units a write advanced, only annotated, or removed.

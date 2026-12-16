@@ -369,12 +369,20 @@ func DocumentNodeInTx(ctx context.Context, tx store.TxAccountScope, canvasID, do
 }
 
 func ValidateImageExportTargetInTx(ctx context.Context, tx store.TxAccountScope, t creativestaging.ImageExportTarget) error {
-	if _, err := lockCanvas(ctx, tx, t.CanvasID, true); err != nil {
-		return err
-	}
-	ok, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND id=$3 AND type_key='core.layered_image' AND document_id=$4 AND EXISTS (SELECT 1 FROM creative_documents d WHERE d.account_id=creative_nodes.account_id AND d.id=creative_nodes.document_id AND d.type_key='layered_image' AND d.trashed_at IS NULL AND d.revision >= $5)", t.CanvasID, t.DocumentNodeID, t.DocumentID, int64(t.RenderedRevision))
-	if err == nil && !ok {
-		return ErrTargetChanged
-	}
+	_, err := LockImageDocumentNodeInTx(ctx, tx, t.CanvasID, t.DocumentNodeID, t.DocumentID, int64(t.RenderedRevision))
 	return err
+}
+
+// LockImageDocumentNodeInTx verifies the live canvas attachment under the project
+// and canvas locks. The caller locks the document next for an exact head check.
+func LockImageDocumentNodeInTx(ctx context.Context, tx store.TxAccountScope, canvasID, nodeID, documentID string, minRevision int64) (string, error) {
+	canvas, err := lockCanvas(ctx, tx, canvasID, true)
+	if err != nil {
+		return "", err
+	}
+	ok, err := tx.Exists(ctx, "creative_nodes", "canvas_id=$2 AND id=$3 AND type_key='core.layered_image' AND document_id=$4 AND EXISTS (SELECT 1 FROM creative_documents d WHERE d.account_id=creative_nodes.account_id AND d.id=creative_nodes.document_id AND d.type_key='layered_image' AND d.trashed_at IS NULL AND d.revision >= $5)", canvasID, nodeID, documentID, minRevision)
+	if err == nil && !ok {
+		return "", ErrTargetChanged
+	}
+	return canvas.ProjectID, err
 }

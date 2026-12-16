@@ -7,9 +7,26 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+func rollbackImageCollaboration(t *testing.T, url string) {
+	t.Helper()
+	for _, label := range []string{"creative-image-actions", "creative-image-edit-inputs"} {
+		if err := store.MigrateDownOneForTest(url); err != nil {
+			t.Fatalf("rollback %s: %v", label, err)
+		}
+	}
+}
+
 func TestImageDocumentMigrationRollback(t *testing.T) {
 	url, db := openMaterialTextures(t)
+	rollbackImageCollaboration(t, url)
 	rollbackCreativeHDRI(t, url)
+	var clean bool
+	if err := db.QueryRow(`SELECT to_regclass('creative_image_actions') IS NULL
+	    AND to_regclass('creative_image_collaboration_events') IS NULL
+	    AND to_regclass('creative_image_edit_inputs') IS NULL
+	    AND to_regclass('creative_image_document_manifests') IS NOT NULL`).Scan(&clean); err != nil || !clean {
+		t.Fatalf("incorrect image rollback boundary: %v", err)
+	}
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal(err)
 	}
@@ -28,10 +45,11 @@ func TestImageDocumentMigrationRollback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u, seeded := openMaterialTextures(t)
+			rollbackImageCollaboration(t, u)
+			rollbackCreativeHDRI(t, u)
 			if _, err := seeded.Exec(tc.seed); err != nil {
 				t.Fatal(err)
 			}
-			rollbackCreativeHDRI(t, u)
 			if err := store.MigrateDownOneForTest(u); err == nil || !strings.Contains(err.Error(), "while image data exists") {
 				t.Fatalf("lossy rollback: %v", err)
 			}

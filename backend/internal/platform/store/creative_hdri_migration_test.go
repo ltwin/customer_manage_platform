@@ -8,7 +8,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
-// rollbackCreativeHDRI undoes 0091, the head; helpers for older migrations
+// rollbackCreativeHDRI undoes 0091; helpers for older migrations
 // call it first.
 func rollbackCreativeHDRI(t *testing.T, url string) {
 	t.Helper()
@@ -44,6 +44,7 @@ func hdriSchema(t *testing.T, db *sql.DB) (checks map[string]bool, column bool) 
 
 func TestCreativeHDRIMigration(t *testing.T) {
 	url, db := openMaterialTextures(t)
+	rollbackImageCollaboration(t, url)
 	checks, column := hdriSchema(t, db)
 	for name, ok := range checks {
 		if !ok {

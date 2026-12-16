@@ -831,6 +831,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-inputs:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageInput
+      summary: 冻结本次明确共享的图像选区
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageInputRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageInputResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /creative/documents/{id}/image-preview:
     post:
       tags:
@@ -17357,6 +17395,71 @@ components:
           type: object
           additionalProperties:
             $ref: '#/components/schemas/CreativeImageManifest'
+    CreativeImageInputPayload:
+      type: object
+      additionalProperties: false
+      required: [kind, revision, canvas_id, document_node_id, upload_id, width, height, layer_id, face, session_id, usage]
+      properties:
+        kind:
+          type: string
+          enum: [selection]
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        canvas_id:
+          type: string
+        document_node_id:
+          type: string
+        upload_id:
+          type: string
+          description: 已上传并校验的 R8 暂存清单 ID，原点为画幅左上角，未覆盖处分块缺省值为零
+          pattern: '^m2_[a-f0-9]{64}$'
+        width:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        height:
+          type: integer
+          minimum: 1
+          maximum: 20000
+        layer_id:
+          type: string
+        face:
+          type: string
+          enum: [image, mask]
+        session_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        usage:
+          type: string
+          description: 默认仅限选区。只有摄影师主动选择时才可指定为参考用途
+          enum: [limited, reference]
+    CreativeImageInputRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageInputPayload'
+    CreativeImageInputResult:
+      type: object
+      additionalProperties: false
+      required: [input_id, expires_at]
+      properties:
+        input_id:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
     CreativeImagePreviewPayload:
       type: object
       additionalProperties: false
