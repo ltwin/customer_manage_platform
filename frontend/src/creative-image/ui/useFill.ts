@@ -130,7 +130,7 @@ export function useFill({
   }, [cancel])
   const blockedNow = (copying = false) => {
     if (blocked || painting.current) return true
-    const message = paintBlockReason(layer, mask, selection, copying)
+    const message = paintBlockReason(state?.layers ?? [], layer, mask, selection, copying)
     if (message) error(message)
     return !!message
   }
@@ -177,7 +177,7 @@ export function useFill({
     if (session !== sessionRef.current || gpu !== compositorRef.current) return
     const source = session.snapshot().projected
     const targetLayer = source?.layers.find(item => item.id === layer.id)
-    const reason = paintBlockReason(targetLayer ?? null, mask, selection, !!copied)
+    const reason = paintBlockReason(source?.layers ?? [], targetLayer ?? null, mask, selection, !!copied)
     if (!source || !targetLayer || reason) {
       error(reason ?? '编辑目标已变化，请重新操作')
       return
@@ -225,6 +225,7 @@ export function useFill({
             session,
             gpu,
             pool,
+            layers: source.layers,
             layer: targetLayer,
             mask,
             settings,
@@ -244,13 +245,12 @@ export function useFill({
         !latest ||
         latest.offset_x !== targetLayer.offset_x ||
         latest.offset_y !== targetLayer.offset_y ||
-        latest.locked_all ||
+        paintBlockReason(now.layers, latest, mask, selection, !!copied) ||
         (mask
           ? !latest.mask ||
             latest.mask.manifest_root_id !== targetLayer.mask?.manifest_root_id ||
             latest.mask.default_fill !== targetLayer.mask?.default_fill
           : latest.manifest_root_id !== targetLayer.manifest_root_id ||
-            (!copied && latest.locked_pixels) ||
             !!latest.locked_transparency !== !!targetLayer.locked_transparency ||
             JSON.stringify(latest.transform_source) !== JSON.stringify(targetLayer.transform_source))
       ) {
@@ -327,6 +327,7 @@ export function useFill({
               session,
               gpu,
               pool,
+              layers: state.layers,
               layer,
               mask,
               settings,

@@ -211,7 +211,7 @@ test('合并保留的组蒙版在另一标签页变化后不能重做旧像素',
   const session = sessionFor(async (_, _id, _date, body) => {
     server.revision = server.unit_revs.layers = String(++count + 1)
     if (count === 1) {
-      assert.equal(body.expected['layer:g:mask'], '1')
+      assert.equal(body.expected?.['layer:g:mask'], '1')
       return receipt(2, ['layers', ...added], removed)
     }
     for (const u of removed) server.unit_revs[u] = '3'
@@ -358,7 +358,7 @@ test('v7 guards sparse masks and adjustment settings from legacy readers and fut
   const restored = await pixelDraftStore('account', 'doc').read('tab')
   assert.deepEqual(restored!.commands, draft.commands)
   assert.equal(restored!.rasters.get('local-a')!.manifest.tiles[1]!.tile_id, 'server-only')
-  const future = new File([JSON.stringify({ ...index, version: 9 })], 'pending.json')
+  const future = new File([JSON.stringify({ ...index, version: 10 })], 'pending.json')
   files.set('pending.json', future)
   await assert.rejects(store.read('tab'), /版本/)
   assert.equal(files.get('pending.json'), future)
@@ -466,6 +466,7 @@ test('a missing adjustment unit triggers a full read instead of moving the revis
   }
   const session = new ImageSession({
     documentID: 'doc', accountID: 'a', tabSessionID: 'tab',
+    clock: { now: Date.now, setTimeout: () => 0, clearTimeout() {}, online: () => true },
     transport: {
       readDocument: async () => structuredClone(reads++ ? server : doc),
       command: async () => assert.fail('read-only'),
@@ -842,7 +843,7 @@ test('offline append and v7 reopen preserve each frozen request reader, includin
   const files = mockDraftFiles(t)
   for (const legacy of [false, true]) {
     const server = plainDocument()
-    const ops = legacy ? [{ op: 'set_layer_pixels', id: 'a', pixel_bounds: photo.pixel_bounds, manifest_root_id: 'old' }] : [rename]
+    const ops: ImageOperation[] = legacy ? [{ op: 'set_layer_pixels', id: 'a', pixel_bounds: photo.pixel_bounds, manifest_root_id: 'old' }] : [rename]
     const frozen = { operationID: 'old', createdAt: 't', label: '旧稿', ops, wireOps: ops,
       expected: { [legacy ? 'layer:a:pixels' : 'layer:a']: '1' }, local: true, state: 'pending',
       beforeState: server.image, isPixel: legacy }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RotateCcw, X } from 'lucide-react'
 import { readImageRevisions, type RevisionItem } from '../api.ts'
+import type { HistoryBlock } from '../state/undo.ts'
 import { groupImageRevisions } from '../state/history.ts'
 
 const formatTime = (iso: string) =>
@@ -18,6 +19,8 @@ const ACTOR_LABELS: Record<string, string> = {
 }
 
 export function HistoryDrawer({
+  kept = [],
+  onOpenRun,
   documentID,
   currentRevision,
   previewRevision,
@@ -29,6 +32,8 @@ export function HistoryDrawer({
   onRestoreRevision,
   onClose,
 }: {
+  kept?: readonly HistoryBlock[]
+  onOpenRun?: (runID: string) => void
   documentID: string
   currentRevision: string
   previewRevision: string | null
@@ -104,6 +109,21 @@ export function HistoryDrawer({
       )}
 
       <ol className="cc-image-history-list">
+        {!!kept.length && (
+          <li>
+            <details>
+              <summary className="cc-image-hint">本次已保留现状（{kept.length}）</summary>
+              {kept.map(item => (
+                <div key={item.id} className="cc-image-history-item">
+                  <div className="cc-image-history-main">
+                    <strong>{item.direction === 'undo' ? '未撤销' : '未重做'}「{item.label}」</strong>
+                    <span className="cc-image-hint">{item.reason}</span>
+                  </div>
+                </div>
+              ))}
+            </details>
+          </li>
+        )}
         {groups.map((g) => {
           const isCurrent = g.latest === currentRevision
           const isPreview = g.latest === previewRevision
@@ -128,6 +148,9 @@ export function HistoryDrawer({
                     {g.layerCount > 0 ? ` · ${g.layerCount} 层` : ''}
                   </span>
                 </button>
+                {onOpenRun && g.runID && (
+                  <button type="button" className="btn is-compact" onClick={() => onOpenRun(g.runID!)}>本轮改动</button>
+                )}
                 {!isCurrent && (
                   <button
                     type="button"

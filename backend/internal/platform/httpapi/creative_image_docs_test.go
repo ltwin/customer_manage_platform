@@ -482,7 +482,9 @@ func TestImageAdjustmentHTTP(t *testing.T) {
 	node := "cwnode_" + uuid.NewString()
 	var doc string
 	var stage func(dict) string
+	var account store.AccountScope
 	router, _, token := newImageHTTP(t, func(scope store.AccountScope, svc *creativemedia.Service) {
+		account = scope
 		stage = func(target dict) string { return stageAdjustmentPNG(t, scope, svc, target) }
 		receipt, err := creativecanvas.CreateProject(ctx, scope, creativeCommand(t, creativecanvas.CreateProjectInput{Name: "调整层"}))
 		if err != nil {
@@ -645,5 +647,61 @@ func TestImageAdjustmentHTTP(t *testing.T) {
 	read("/revisions/10"+modern+"&units=canvas", 426)
 	if after := read(extended, 200); !strings.Contains(after, `"temperature":32`) || !strings.Contains(after, resp.ID) {
 		t.Fatal(after)
+	}
+
+	// Export a real staged PNG from the assistant's revision. A run decision
+	// changes the document, never the independently placed canvas node.
+	run := seedImageRun(t, account, project)
+	if _, err := creativedocument.CommandAs(ctx, account, creativedocument.Actor{Kind: "agent", RunID: &run},
+		creativeCommand(t, dict{"document_id": doc, "expected": dict{k: "10"}, "operations": []dict{tune(15)}})); err != nil {
+		t.Fatal(err)
+	}
+	// Interleave a manual mask write on that very adjustment.
+	hand, err := creativeimagedoc.CreateManifest(ctx, account, creativeimagedoc.ManifestInput{DocumentID: doc, Format: "r8", Bounds: creativeimagedoc.Bounds{Width: 3, Height: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post("/commands"+extended, request(dict{"canvas": "9", k: "11", k + ":mask": "9"}, dict{"op": "set_mask_pixels", "id": id, "manifest_root_id": hand}), 200)
+	if _, err := creativedocument.CommandAs(ctx, account, creativedocument.Actor{Kind: "agent", RunID: &run},
+		creativeCommand(t, dict{"document_id": doc, "expected": dict{k: "11"}, "operations": []dict{tune(55)}})); err != nil {
+		t.Fatal(err)
+	}
+	target.RenderedRevision = 13
+	export["document_revision"] = "13"
+	export["upload_id"] = stage(dict{"kind": "staged", "image_export": target})
+	var placed creativecanvas.ImageExportPlaced
+	if err := json.Unmarshal([]byte(post("/image-exports"+extended, export, 200)), &placed); err != nil || placed.NodeID == "" {
+		t.Fatal(placed, err)
+	}
+	// Rev 13 needs v1, but the whole-run inverse restores rev 10's v2 adjustment.
+	changes := "/run-changes?run_id=" + run
+	read(changes, 426)
+	read(changes+"&image_render=masks-v1", 426)
+	var plan creativeimagedoc.RunChangesPage
+	if err := json.Unmarshal([]byte(read(changes+"&image_render=adjustments-v1", 200)), &plan); err != nil || plan.UndoAll == nil {
+		t.Fatal(plan, err)
+	}
+	if plan.Before == nil || *plan.Before != "10" || len(plan.Entries) != 2 || plan.Entries[1].Revision != "13" {
+		t.Fatal(plan)
+	}
+	previewQuery := changes + "&plan_id=" + plan.PlanID + "&preview_key="
+	read(previewQuery+plan.Entries[1].Key+"&image_render=adjustments-v1", 200)
+	read(previewQuery+"all&image_render=adjustments-v1", 426)
+	for key, expected := range map[string]string{plan.Entries[1].Key: `"brightness":15`, "all": `"temperature":32`} {
+		view := read(previewQuery+key+"&image_render=adjustments-v2", 200)
+		if !strings.Contains(view, expected) || !strings.Contains(view, hand) {
+			t.Fatal(view)
+		}
+	}
+	revert := dict{"action": "revert", "run_id": run, "plan_id": plan.PlanID, "at_revision": plan.Current, "event_seq": plan.Seq, "scope": "run", "keys": plan.UndoAll.Keys}
+	post("/image-run-decisions"+modern, revert, 426)
+	post("/image-run-decisions"+extended, revert, 200)
+	read(changes+"&image_render=adjustments-v1", 426)
+	read(changes+"&image_render=adjustments-v2", 200)
+	if state := read(extended, 200); !strings.Contains(state, `"temperature":32`) || !strings.Contains(state, hand) {
+		t.Fatal(state)
+	}
+	if ok, err := account.Exists(ctx, "creative_nodes", "canvas_id=$2 AND id=$3 AND content_revision_id=$4", project.CanvasID, placed.NodeID, placed.RevisionID); err != nil || !ok {
+		t.Fatal("export changed", err)
 	}
 }

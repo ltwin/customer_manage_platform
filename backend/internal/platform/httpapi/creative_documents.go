@@ -34,6 +34,8 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.POST("/creative/image-manifests", w.CreateCreativeImageManifest)
 	r.POST("/creative/image-manifests/batch-get", w.ReadCreativeImageManifests)
 	r.POST("/creative/documents/:id/image-inputs", imageReaderCapability, w.CreateCreativeImageInput)
+	r.POST("/creative/documents/:id/image-run-decisions", imageReaderCapability, w.CreateCreativeImageRunDecision)
+	r.POST("/creative/documents/:id/image-protections", imageReaderCapability, w.CreateCreativeImageProtection)
 	r.POST("/creative/documents/:id/image-preview", imageReaderCapability, w.SetCreativeImagePreview)
 	r.POST("/creative/documents/:id/image-exports", imageReaderCapability, w.ExportCreativeImageDocument)
 	r.GET("/creative/documents", w.ListCreativeDocuments)
@@ -46,7 +48,7 @@ func registerCreativeDocuments(r *gin.RouterGroup, h *handlers) {
 	r.GET("/creative/documents/:id/revisions/:revision", imageReaderCapability, w.GetCreativeDocumentRevision)
 	r.GET("/creative/documents/:id/conversation", w.GetCreativeDocumentConversation)
 	r.GET("/creative/documents/:id/scene-jobs", w.ListCreativeSceneJobs)
-	r.GET("/creative/documents/:id/run-changes", w.GetCreativeSceneRunChanges)
+	r.GET("/creative/documents/:id/run-changes", imageReaderCapability, w.GetCreativeSceneRunChanges)
 	r.POST("/creative/documents/:id/scene-exports", w.ExportCreativeSceneShots)
 	r.POST("/creative/scene-jobs/claim", w.ClaimCreativeSceneJob)
 	r.POST("/creative/scene-jobs/:job_id/lease", w.LeaseCreativeSceneJob)
@@ -215,6 +217,15 @@ func creativeDocumentError(c *gin.Context, err error) bool {
 	var poses *creativescene.PoseIncompatibleError
 	var upload *creativescene.UploadUnavailableError
 	switch {
+	case errors.Is(err, creativeimagedoc.ErrEvidenceExpired):
+		var details ErrorDetails
+		if e := details.FromCreativeImageEvidenceExpiredDetails(CreativeImageEvidenceExpiredDetails{EvidenceExpired: true}); e != nil {
+			abortError(c, 500, CodeInternal, "内部错误")
+			return true
+		}
+		abortErrorWithTypedDetails(c, 409, "image_resolution_stale", "笔迹暂存已过期，请重新暂存", details)
+	case errors.Is(err, creativeimagedoc.ErrResolutionStale):
+		abortError(c, 409, "image_resolution_stale", "图层或笔迹记录已变化，请重新核对本机草稿")
 	case errors.Is(err, creativeimagedoc.ErrReaderUpgrade):
 		abortError(c, 426, "image_reader_upgrade", "此修订包含新版图层功能，请保留本地草稿并刷新编辑器")
 	case errors.As(err, &poses):

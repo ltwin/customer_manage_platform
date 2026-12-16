@@ -22,7 +22,7 @@ export type ImageTileDescriptor = components['schemas']['CreativeImageTileDescri
 export type ImageTileUploadItem = components['schemas']['CreativeImageTileUploadItem']
 export type ImageTileResult = components['schemas']['CreativeImageTileResult']
 export type ImageTileTicket = components['schemas']['CreativeImageTicket']
-export type ImageInputPayload = components['schemas']['CreativeImageInputPayload']
+export type ImageInputPayload = components['schemas']['CreativeImageSelectionPayload']
 export type ImageInputResult = components['schemas']['CreativeImageInputResult']
 export type ImagePreviewPayload = components['schemas']['CreativeImagePreviewPayload']
 export type ImagePreviewResult = components['schemas']['CreativeImagePreviewResult']
@@ -64,13 +64,17 @@ export async function readImageDocument(
   if (doc.type_key !== 'layered_image') {
     throw new Error('这不是分层图像文档')
   }
-  const layers = doc.image.layers.map((layer): ImageLayer => {
+  return { ...doc, image: decodeRunImage(doc.image) }
+}
+
+export function decodeRunImage(image: components['schemas']['CreativeImageState']): ImageState {
+  const layers = image.layers.map((layer): ImageLayer => {
     const { adjustment, ...rest } = layer
     if (layer.kind === 'adjustment' && isAdjustment(adjustment)) return { ...rest, adjustment }
     if (layer.kind === 'adjustment' || adjustment !== undefined) throw new Error('调整图层参数不完整，请刷新文档')
     return rest
   })
-  return { ...doc, image: { ...doc.image, layers } }
+  return { ...image, layers }
 }
 
 export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'adjustments-v2'): ImageReader {
@@ -293,13 +297,31 @@ export async function batchGetImageManifests(
   return out
 }
 
-export function createImageInput(
-  account: string, documentID: string, body: components['schemas']['CreativeImageInputRequest'], signal: AbortSignal,
-): Promise<ImageInputResult> {
-  if (currentAccount() !== account) return Promise.reject(new Error('账号已变化，请重新登录原账号'))
-  return request<ImageInputResult>(imageRenderPath(`/creative${documentPath(documentID)}/image-inputs`), {
+async function imageDecision<T>(
+  account: string, documentID: string, route: 'image-inputs' | 'image-protections' | 'image-run-decisions',
+  body: components['schemas']['CreativeImageRunDecisionRequest'] | components['schemas']['CreativeImageInputRequest'] | components['schemas']['CreativeImageProtectionRequest'],
+  signal?: AbortSignal,
+): Promise<T> {
+  if (currentAccount() !== account) throw new Error('账号已变化，请重新登录原账号')
+  const epoch = getAuthSnapshot().sessionEpoch
+  const result = await request<T>(imageRenderPath(`/creative${documentPath(documentID)}/${route}`), {
     method: 'POST', signal, headers: { 'Idempotency-Key': body.operation_id }, body: JSON.stringify(body),
   })
+  if (currentAccount() !== account || getAuthSnapshot().sessionEpoch !== epoch)
+    throw new Error('登录会话已变化，请切回原账号核对修改')
+  return result
+}
+
+export function createImageInput(
+  account: string, documentID: string, body: components['schemas']['CreativeImageInputRequest'], signal: AbortSignal,
+) {
+  return imageDecision<ImageInputResult>(account, documentID, 'image-inputs', body, signal)
+}
+
+export function protectImageStroke(
+  account: string, documentID: string, body: components['schemas']['CreativeImageProtectionRequest'],
+) {
+  return imageDecision<components['schemas']['CreativeImageProtectionResult']>(account, documentID, 'image-protections', body)
 }
 
 export function publishImagePreview(
@@ -559,4 +581,24 @@ export async function uploadTilesAndCreateManifest(args: {
     },
     tileIDByCoord,
   }
+}
+
+export type ImageRunPage = components['schemas']['CreativeImageRunChanges']
+export type ImageRunEntry = components['schemas']['CreativeImageRunEntry']
+export type ImageRunDecision = components['schemas']['CreativeImageRunDecisionPayload']
+
+export async function readRunPage(doc: string, run: string, signal: AbortSignal,
+  params: { cursor: string } | { preview_key: string; plan_id: string } | null = null) {
+  const query = new URLSearchParams({ run_id: run, ...params })
+  const plan = await read<ImageRunPage>(imageRenderPath(documentPath(doc) + '/run-changes?' + query), signal)
+  if (plan.type_key !== 'layered_image' || plan.document_id !== doc || plan.run_id !== run)
+    throw new Error('文档或运行已变化，请刷新')
+  return plan
+}
+
+export async function decideImageRun(account: string, id: string, payload: ImageRunDecision) {
+  const result = await imageDecision<components['schemas']['CreativeImageRunDecisionResult']>(
+    account, id, 'image-run-decisions', { payload, operation_id: crypto.randomUUID(), client_created_at: new Date().toISOString() })
+  invalidateReads()
+  return result
 }

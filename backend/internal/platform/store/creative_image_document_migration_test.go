@@ -9,7 +9,7 @@ import (
 
 func rollbackImageCollaboration(t *testing.T, url string) {
 	t.Helper()
-	for _, label := range []string{"creative-image-actions", "creative-image-edit-inputs"} {
+	for _, label := range []string{"creative-image-action-dependencies", "creative-image-run-decisions", "creative-image-evidence", "creative-image-actions", "creative-image-edit-inputs"} {
 		if err := store.MigrateDownOneForTest(url); err != nil {
 			t.Fatalf("rollback %s: %v", label, err)
 		}
@@ -21,7 +21,8 @@ func TestImageDocumentMigrationRollback(t *testing.T) {
 	rollbackImageCollaboration(t, url)
 	rollbackCreativeHDRI(t, url)
 	var clean bool
-	if err := db.QueryRow(`SELECT to_regclass('creative_image_actions') IS NULL
+	if err := db.QueryRow(`SELECT to_regclass('creative_image_evidence') IS NULL
+        AND to_regclass('creative_image_actions') IS NULL
 	    AND to_regclass('creative_image_collaboration_events') IS NULL
 	    AND to_regclass('creative_image_edit_inputs') IS NULL
 	    AND to_regclass('creative_image_document_manifests') IS NOT NULL`).Scan(&clean); err != nil || !clean {

@@ -6,6 +6,7 @@ import {
   commandImageDocument,
   createImageManifest,
   createImageInput,
+  protectImageStroke,
   lookupImageTiles,
   importImageSource,
   uploadMissingImageTiles,
@@ -26,6 +27,8 @@ import { acquireSharedImageGpuDevice, releaseSharedImageGpuDevice } from './engi
 import { readPerformanceMode } from './engine/profile.ts'
 import type { SharedSelection } from './state/editRegion.ts'
 import { localRaster, type LocalPublisher, type TransformRenderer } from './state/localPixels.ts'
+import { sha256Hex } from './workers/lti1.ts'
+import { coverageBytes } from './state/strokeCoverage.ts'
 import { pixelDraftStore } from './state/pixelDraft.ts'
 import { TileWorkerPool } from './workers/pool.ts'
 
@@ -134,6 +137,25 @@ function browserTransport(account: string): ImageSessionTransport {
     batchGetManifests: (ids, signal) => batchGetImageManifests(ids, signal),
     command: (id, opID, createdAt, payload, keepalive, reader) =>
       commandImageDocument(account, id, opID, createdAt, payload, keepalive, reader),
+    stageEvidence: async (id, key, created, target, e, signal) => {
+      const hash = await sha256Hex(coverageBytes(e.encoded))
+      signal.throwIfAborted()
+      const { input_id } = await createImageInput(account, id, {
+        operation_id: key, client_created_at: created, payload: {
+          kind: 'evidence', upload_id: 'cov_' + hash, coverage: e.encoded,
+          target_operation_id: target, revision: e.revision, read_revision: e.readRevision, sample_revision: e.sampleRevision,
+          face: e.face, layer_id: e.layerID, session_id: e.sessionID,
+        },
+      }, signal)
+      return input_id
+    },
+    protectStroke: async (id, key, created, e) => {
+      const result = await protectImageStroke(account, id, {
+        operation_id: key, client_created_at: created,
+        payload: { layer_id: e.layerID, face: e.face, revision: e.revision, evidence_id: e.inputID! },
+      })
+      if (BigInt(result.revision) < BigInt(e.revision) || !result.seq) throw new Error('笔迹回执无效')
+    },
     publishPreview: (id, opID, createdAt, uploadID, renderedRevision) =>
       publishImagePreview(account, id, opID, createdAt, {
         upload_id: uploadID,

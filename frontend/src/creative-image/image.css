@@ -3102,3 +3102,38 @@
     background-image: linear-gradient(to right,#888,#cb8686,#ff3434);
   }
 }
+
+/* 本轮改动采用历史抽屉的尺寸约束。层活动标记不参与布局和选中状态。 */
+.cc-image-layer-list [data-run-active] { box-shadow: inset 3px 0 var(--run); }
+.cc-image-run .cc-image-drawer-head h3 { flex: 1; }
+.cc-image-run ol { flex: 1; overflow: auto; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.cc-image-run li, .cc-run-summary { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.cc-image-run p { margin: 5px 0; color: var(--warning); font-size: 12px; overflow-wrap: anywhere; }
+.cc-image-run > p { padding-inline: 12px; }
+.cc-run-summary { display: grid; gap: 4px; background: var(--s2); font-size: 12px; }
+.cc-run-summary span { color: var(--muted); }
+.cc-run-buttons, .cc-run-label { display: flex; gap: 5px; align-items: center; }
+.cc-run-label { min-height: 26px; }
+.cc-run-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.cc-run-label span { font-size: 11px; color: var(--muted); }
+.cc-run-label [data-state=pending] { color: var(--run); }
+.cc-run-label [data-state=conflict] { color: var(--warning); }
+.cc-run-buttons { flex-wrap: wrap; margin-top: 5px; }
+.cc-image-viewport[data-comparing] > :not(.cc-image-canvas) { visibility: hidden; }
+.cc-image-viewport[data-comparing=split] .cc-image-canvas { width: 50%; }
+.cc-run-comparison {
+  position: fixed; border: none; padding: 0; margin: 0; max-width: none; max-height: none;
+  background: transparent; color: var(--fg); overflow: hidden; outline: none;
+}
+.cc-run-comparison::backdrop { background: transparent; }
+.cc-run-comparison canvas { position: absolute; inset: 0 0 0 auto; width: 100%; height: 100%; }
+.cc-run-comparison[data-split=true] canvas { width: 50%; outline: 1px solid var(--line); }
+.cc-run-comparison[data-current=true] canvas { visibility: hidden; }
+.cc-run-pan { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.cc-run-pan:active { cursor: grabbing; }
+.cc-run-controls, .cc-run-labels span {
+  background: var(--s1); border: 1px solid var(--line); border-radius: var(--img-r-sm); padding: 4px 8px; font-size: 12px;
+}
+.cc-run-controls { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.cc-run-labels { position: absolute; inset: 12px 0 auto; pointer-events: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; justify-items: center; }
+.cc-run-labels span { max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

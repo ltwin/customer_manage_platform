@@ -1,3 +1,4 @@
+import { ImageRunLink, type ImageRunControl } from './AgentImage.tsx'
 import { memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import {
   Check,
@@ -13,6 +14,7 @@ import type { components } from '../../api/schema'
 import * as api from './api.ts'
 import {
   blockTask,
+  imageWriteBlock,
   layout,
   newerTask,
   nodeRefs,
@@ -525,11 +527,12 @@ function Segment({
 }
 
 // The blocks of one run, in the order they happened.
-export function RunTurn({ runID }: { runID: string }) {
+export function RunTurn({ runID, imageRunControl }: { runID: string; imageRunControl?: ImageRunControl }) {
   const view = useAgentRuns((state) => shownRun(state, runID))
   if (!view) return <TurnLoading />
   const items = layout(view.blocks)
   const finished = isFinished(view.run)
+  const imageWrites = imageRunControl ? view.blocks.filter(b => imageWriteBlock(b, imageRunControl)) : []
   const { run } = view
   return (
     <div className="cc-agent-turn" data-run={runID} data-state={run.state}>
@@ -550,6 +553,9 @@ export function RunTurn({ runID }: { runID: string }) {
       {view.outdated && (
         <p className="cc-agent-note">助手有新的内容形式，刷新页面后查看。</p>
       )}
+      {imageRunControl && imageWrites.length > 0 &&
+        <ImageRunLink runID={runID} active={imageWrites.some(b => b.state === 'running' || blockTask(b)?.state === 'running')}
+          onRun={imageRunControl.onRun} />}
       {finished && <SceneRunChanges runID={runID} blocks={view.blocks} />}
       {finished && run.state !== 'succeeded' && (
         <p className="cc-agent-note">

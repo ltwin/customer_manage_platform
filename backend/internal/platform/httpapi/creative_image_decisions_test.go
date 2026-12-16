@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"maps"
@@ -111,15 +112,31 @@ func TestImageSelectionInputHTTP(t *testing.T) {
 	if otherInput == input {
 		t.Fatal("reference and limited inputs must differ")
 	}
+	testStrokeProtection(t, router, token, doc, id, account)
 	post(prefix+"/commands"+reader, selectionJSON{"expected": selectionJSON{"layer:" + id: "3"}, "operations": []selectionJSON{
 		{"op": "update_layers", "layers": []selectionJSON{{"id": id, "offset_x": 1}}},
 	}}, true, 200)
 	post(path, payload, true, 409)
+	post(prefix+"/commands"+reader, selectionJSON{"expected": selectionJSON{"layer:" + id: "4", "canvas": "2", "layers": "3"}, "operations": []selectionJSON{{"op": "set_layer_mask", "id": id, "mask": creativeimagedoc.LayerMask{Default: "white", Enabled: true, Density: 1}}}}, true, 200)
+	key := uuid.NewString()
+	spans := []byte{1, 0, 0, 0, 1, 0}
+	digest := sha256.Sum256(spans)
+	proof := post(path, selectionJSON{"kind": "evidence", "revision": "5", "read_revision": "4", "sample_revision": "2", "layer_id": id, "face": "mask", "session_id": "tab1", "target_operation_id": key, "coverage": spans, "upload_id": "cov_" + hex.EncodeToString(digest[:])}, true, 200)["input_id"]
+	write := selectionJSON{"expected": selectionJSON{"layer:" + id: "5", "canvas": "2", "layer:" + id + ":mask": "5"}, "operations": []selectionJSON{{"op": "set_mask_pixels", "id": id, "manifest_root_id": root, "evidence_id": proof}}}
+	post(prefix+"/commands"+reader, write, true, 409)
+	saved := selectionPosterKey(t, router, token, key)(prefix+"/commands"+reader, write, true, 200)
+	if saved["revision"] != "6" {
+		t.Fatal(saved)
+	}
 	if _, err = account.Update(ctx, "creative_image_edit_inputs", "expires_at=clock_timestamp()-interval '1 second'", "id=$2", input); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = media.CollectGarbage(ctx, account, creativemedia.GCDelete); err != nil {
 		t.Fatal(err)
+	}
+	var seq int64
+	if err := account.QueryRow(ctx, "creative_image_evidence", "event_seq", "id=$2 AND expires_at IS NULL AND read_revision=4 AND sample_revision=2", proof).Scan(&seq); err != nil || seq != 7 {
+		t.Fatal(err, seq)
 	}
 	for key, want := range map[any]bool{input: false, otherInput: true} {
 		found, err := account.Exists(ctx, "creative_image_edit_inputs", "id=$2", key)
@@ -133,11 +150,17 @@ func TestImageSelectionInputHTTP(t *testing.T) {
 type selectionPost func(string, selectionJSON, bool, int) selectionJSON
 
 func selectionPoster(t *testing.T, router http.Handler, token string) selectionPost {
+	return selectionPosterKey(t, router, token, "")
+}
+func selectionPosterKey(t *testing.T, router http.Handler, token, fixed string) selectionPost {
 	return func(path string, payload selectionJSON, command bool, status int) selectionJSON {
 		t.Helper()
 		key := ""
 		if command {
-			key = uuid.NewString()
+			key = fixed
+			if key == "" {
+				key = uuid.NewString()
+			}
 			payload = selectionJSON{"operation_id": key, "client_created_at": time.Now().UTC(), "payload": payload}
 		}
 		body, err := json.Marshal(payload)
@@ -157,7 +180,7 @@ func selectionPoster(t *testing.T, router http.Handler, token string) selectionP
 			return reply
 		}
 		reply := request()
-		if command && strings.Contains(path, "/image-inputs") && status == 200 && !reflect.DeepEqual(reply, request()) {
+		if command && (strings.Contains(path, "/image-inputs") || strings.Contains(path, "/image-protections") || strings.Contains(path, "/image-run-decisions")) && status == 200 && !reflect.DeepEqual(reply, request()) {
 			t.Fatal("replay mismatch", path)
 		}
 		return reply
@@ -190,4 +213,63 @@ func selectionTile(t *testing.T, router http.Handler, doc string, post selection
 		t.Fatal(res.Code, res.Body)
 	}
 	return first(post("image-tiles/uploads/complete", selectionJSON{"upload_ids": []any{upload["upload_id"]}}, true, 200))["tile_id"]
+}
+
+func testStrokeProtection(t *testing.T, router http.Handler, token, doc, layer string, account store.AccountScope) {
+	t.Helper()
+	ctx := t.Context()
+	prefix := "documents/" + doc + "/"
+	const reader = "?image_render=adjustments-v2"
+	post := selectionPoster(t, router, token)
+	stage := func(key string, spans []byte, status int) any {
+		hash := sha256.Sum256(spans)
+		return post(prefix+"image-inputs"+reader, selectionJSON{"kind": "evidence", "revision": "3", "read_revision": "3",
+			"layer_id": layer, "face": "image", "session_id": "tab1", "target_operation_id": key, "coverage": spans,
+			"upload_id": "cov_" + hex.EncodeToString(hash[:])}, true, status)["input_id"]
+	}
+	valid := []byte{0, 0, 0, 0, 1, 0}
+	key := uuid.NewString()
+	for _, invalid := range [][]byte{{}, {0, 0, 0, 0, 0, 0}, {1, 0, 0, 0, 2, 0}, append(append([]byte{}, valid...), valid...)} {
+		stage(key, invalid, 400)
+	}
+	ref := stage(key, valid, 200)
+	protect := prefix + "image-protections" + reader
+	body := selectionJSON{"layer_id": layer, "face": "image", "revision": "3", "evidence_id": ref}
+	post(protect, body, true, 409)
+	fixed := selectionPosterKey(t, router, token, key)
+	mismatch := maps.Clone(body)
+	mismatch["face"] = "mask"
+	fixed(protect, mismatch, true, 409)
+	expired := stage(key, valid, 200)
+	if _, err := account.Update(ctx, "creative_image_evidence", "expires_at=clock_timestamp()-interval '1 second'", "id=$2", expired); err != nil {
+		t.Fatal(err)
+	}
+	mismatch = maps.Clone(body)
+	mismatch["evidence_id"] = expired
+	for _, collected := range []bool{false, true} {
+		if collected {
+			if _, err := account.Delete(ctx, "creative_image_evidence", "id=$2", expired); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reply := fixed(protect, mismatch, true, 409)
+		problem, _ := reply["error"].(selectionJSON)
+		details, _ := problem["details"].(selectionJSON)
+		if problem["code"] != "image_resolution_stale" || details["evidence_expired"] != true {
+			t.Errorf("expired proof after GC=%v: %v", collected, reply)
+		}
+	}
+	nextKey := uuid.NewString()
+	stale := stage(nextKey, valid, 200)
+	result := fixed(protect, body, true, 200)
+	if result["seq"] != "4" || result["revision"] != "3" {
+		t.Fatal(result)
+	}
+	mismatch["evidence_id"] = stale
+	selectionPosterKey(t, router, token, nextKey)(protect, mismatch, true, 409)
+	fixed(prefix+"commands"+reader, selectionJSON{"expected": selectionJSON{"layer:" + layer: "3"}, "operations": []selectionJSON{{"op": "update_layers", "layers": []selectionJSON{{"id": layer, "name": "错误写入"}}}}}, true, 409)
+	var seq int64
+	if err := account.QueryRow(ctx, "creative_image_evidence", "event_seq", "id=$2 AND expires_at IS NULL", ref).Scan(&seq); err != nil || seq != 4 {
+		t.Fatal(err, seq)
+	}
 }

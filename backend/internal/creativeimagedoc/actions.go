@@ -11,7 +11,7 @@ import (
 
 // Keep a compound gesture indivisible until independent inverses can be
 // proven. Events without usable operation details form a conservative boundary.
-func recordRevisionAction(ctx context.Context, tx store.TxAccountScope, id string, rev int64, cmd *creativedocument.AppliedCommand) error {
+func recordRevisionAction(ctx context.Context, tx store.TxAccountScope, id string, rev int64, cmd *creativedocument.AppliedCommand, after DocumentState) error {
 	a := store.ImageAction{DocumentID: id, Revision: rev, ID: "act_" + uuid.NewString(), Kind: "unknown",
 		Operations: []string{}, CheckedUnits: []string{"*"}}
 	switch {
@@ -22,6 +22,11 @@ func recordRevisionAction(ctx context.Context, tx store.TxAccountScope, id strin
 		a.OperationID = cmd.OperationID
 		a.Operations = cmd.Kinds
 		a.CheckedUnits = cmd.CheckedUnits
+		before, err := decodeState(cmd.Before)
+		if err != nil {
+			return err
+		}
+		a.FieldWrites, a.HardReads = actionDependencies(cmd, before, after)
 		if len(cmd.Kinds) == 1 {
 			switch cmd.Kinds[0] {
 			case "rename", "restore", "restore_units":
@@ -29,5 +34,21 @@ func recordRevisionAction(ctx context.Context, tx store.TxAccountScope, id strin
 			}
 		}
 	}
-	return tx.AppendImageAction(ctx, a)
+	if err := tx.AppendImageAction(ctx, a); err != nil {
+		return err
+	}
+	// Cover synchronous commands too. A late writer that bypasses the job
+	// path still rolls back its entire transaction under the same head lock.
+	if cmd == nil || !cmd.Photographer {
+		sealed, err := tx.Exists(ctx, "creative_image_actions", `document_id=$2 AND revision=$3 AND actor_kind='agent' AND EXISTS (
+    SELECT 1 FROM creative_image_collaboration_events e WHERE e.account_id=$1 AND e.document_id=$2
+    AND e.decision_run_id=creative_image_actions.run_id AND e.decision_scope='run' AND e.kind IN ('revert','seal'))`, id, rev)
+		if err != nil {
+			return err
+		}
+		if sealed {
+			return ErrResolutionStale
+		}
+	}
+	return attachWriteEvidence(ctx, tx, id, rev, cmd)
 }

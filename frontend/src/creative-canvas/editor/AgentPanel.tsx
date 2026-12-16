@@ -106,7 +106,7 @@ import {
   type PageReader,
   type ThreadWindow,
 } from './agentThread.ts'
-import { currentStep, inputMessageIDs, isFinished } from './agentBlocks.ts'
+import { blockTask, currentStep, imageWriteBlock, inputMessageIDs, isFinished } from './agentBlocks.ts'
 import {
   AgentTurnContext,
   agentQuickIntentPendingKey,
@@ -248,6 +248,7 @@ export default function AgentPanel({
   canvasFocus = null,
   selection,
   editingSceneID = null,
+  imageRunControl,
   catalog,
   onReloadCatalog,
   quickIntent = null,
@@ -272,6 +273,7 @@ export default function AgentPanel({
   selection?: string[]
   // 3D 编辑器开着：选中目标改看编辑器里的物件。
   editingSceneID?: string | null
+  imageRunControl?: import('./AgentImage.tsx').ImageRunControl
   // 由 WorkspacePage 提升加载的助手目录；未传时由面板自行读取。
   catalog?: Catalog | null
   onReloadCatalog?: () => void
@@ -296,6 +298,19 @@ export default function AgentPanel({
     effectiveSelection.length === 1 ? effectiveSelection[0]! : null
   // Runs are followed for as long as this canvas is open, panel or no panel.
   useEffect(() => forgetRuns, [account, canvasID])
+  // A parked or closed conversation still has an authoritative run store.
+  // Publish only the active run identity, never a stream of token updates.
+  const activeImageRun = useAgentRuns(store => {
+    if (!imageRunControl) return
+    return Object.keys(store.runs).find(id => {
+      const view = shownRun(store, id)
+      return view?.blocks.some(b => imageWriteBlock(b, imageRunControl) &&
+        (b.state === 'running' || blockTask(b)?.state === 'running'))
+    })
+  })
+  useEffect(() => {
+    if (activeImageRun) imageRunControl?.onRun(activeImageRun, false)
+  }, [activeImageRun, imageRunControl])
   const state = useAgentRuns((store) => {
     const runs = Object.keys(store.runs).map((id) => shownRun(store, id))
     if (runs.some((view) => view && isActiveRun(view.run))) return 'run'
@@ -325,6 +340,7 @@ export default function AgentPanel({
           canvas={canvas}
           canvasFocus={effectiveFocus}
           selection={effectiveSelection}
+          imageRunControl={imageRunControl}
           editingSceneID={editingSceneID}
           catalogProp={catalog}
           onReloadCatalog={onReloadCatalog}
@@ -347,6 +363,7 @@ function AgentConversation({
   canvasFocus,
   selection,
   editingSceneID,
+  imageRunControl,
   catalogProp,
   onReloadCatalog,
   quickIntent,
@@ -363,6 +380,7 @@ function AgentConversation({
   canvasFocus: string | null
   selection: string[]
   editingSceneID: string | null
+  imageRunControl?: import('./AgentImage.tsx').ImageRunControl
   catalogProp?: Catalog | null
   onReloadCatalog?: () => void
   quickIntent: AgentQuickIntent | null
@@ -2336,7 +2354,7 @@ function AgentConversation({
                 return (
                   <div className="cc-agent-exchange" key={message.id}>
                     <UserMessage parts={messageParts(message.body.blocks, titleOf)} />
-                    {runID && <RunTurn runID={runID} />}
+                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} />}
                     {runID && steering?.run === runID && (
                       <UserMessage parts={steering.parts} sending />
                     )}
@@ -2349,7 +2367,7 @@ function AgentConversation({
                       <span aria-hidden="true" />
                       {message.body.blocks.map((block) => block.text ?? '').join('')}
                     </p>
-                    {runID && <RunTurn runID={runID} />}
+                    {runID && <RunTurn imageRunControl={imageRunControl} runID={runID} />}
                   </div>
                 )
               // Runs from before blocks existed have only their messages.
@@ -2365,7 +2383,7 @@ function AgentConversation({
               <div className="cc-agent-exchange is-sending">
                 <UserMessage parts={sending.parts} sending />
                 {sending.run ? (
-                  <RunTurn runID={sending.run} />
+                  <RunTurn imageRunControl={imageRunControl} runID={sending.run} />
                 ) : startStopped ? (
                   <p className="cc-agent-note">已停止</p>
                 ) : (

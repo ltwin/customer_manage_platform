@@ -836,7 +836,7 @@ paths:
       tags:
       - creative-foundation
       operationId: createCreativeImageInput
-      summary: 冻结本次明确共享的图像选区
+      summary: 冻结明确共享的选区或暂存笔迹覆盖证据
       parameters:
       - $ref: '#/components/parameters/ImageRenderCapability'
       - in: path
@@ -863,6 +863,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreativeImageInputResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-run-decisions:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageRunDecision
+      summary: 处理本轮图像改动并核对清单版本
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageRunDecisionRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageRunDecisionResult'
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /creative/documents/{id}/image-protections:
+    post:
+      tags:
+      - creative-foundation
+      operationId: createCreativeImageProtection
+      summary: 记录同色笔迹的有效覆盖，不生成空修订
+      parameters:
+      - $ref: '#/components/parameters/ImageRenderCapability'
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreativeImageProtectionRequest'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreativeImageProtectionResult'
         default:
           description: 请求失败
           content:
@@ -1084,19 +1160,26 @@ paths:
     get:
       tags: [creative-foundation]
       operationId: getCreativeSceneRunChanges
-      summary: 读取一次助手运行对场景的改动，以及恢复每一处所需的命令内容
-      description: 只读。某一处的旧值取它在本次运行第一次被写之前那一版；运行之后被别人改过或整份恢复过的条目不可恢复。expected 是读取时的当前版本，提交后若有人刚好又改了照常冲突。
+      summary: 读取一次助手运行对场景或图像的改动
+      description: 场景沿用按物件恢复的清单。图像按动作分页，每页最多 100 项。指定 preview_key 为单项键或 all，连同 plan_id 试算撤回的净影响。过期计划返回 409。
       parameters:
       - {in: path, name: id, required: true, schema: {type: string}}
       - {in: query, name: run_id, required: true, schema: {type: string, minLength: 1, maxLength: 64}}
+      - {in: query, name: cursor, schema: {type: string, maxLength: 128}}
+      - {in: query, name: preview_key, schema: {type: string, maxLength: 128}}
+      - {in: query, name: plan_id, schema: {type: string, maxLength: 128}}
+      - $ref: '#/components/parameters/ImageRenderCapability'
       responses:
         '200':
           description: 成功
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/CreativeSceneRunChanges'}
+              schema:
+                oneOf:
+                - {$ref: '#/components/schemas/CreativeSceneRunChanges'}
+                - {$ref: '#/components/schemas/CreativeImageRunChanges'}
         default:
-          description: 请求失败；400 validation_failed 表示缺少 run_id 或运行写出的修订超过 500 个（改用历史版本列表），404 表示文档或运行不存在、不属于本账号，或文档不是场景
+          description: 请求失败；400 validation_failed 表示缺少 run_id 或运行写出的修订超过 500 个（改用历史版本列表），404 表示文档或运行不存在、不属于本账号，或文档类型不支持本轮改动
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorEnvelope'}
@@ -11445,6 +11528,15 @@ components:
         - $ref: "#/components/schemas/CreativeSceneTextureDetails"
         - $ref: "#/components/schemas/CreativePoseIncompatibleDetails"
         - $ref: "#/components/schemas/CreativeUploadDetails"
+        - $ref: "#/components/schemas/CreativeImageEvidenceExpiredDetails"
+
+    CreativeImageEvidenceExpiredDetails:
+      type: object
+      additionalProperties: false
+      required: [evidence_expired]
+      description: image_resolution_stale 的可恢复子情形。原请求未提交，暂存已过期且基准未变，可按原操作键重新暂存后补送。
+      properties:
+        evidence_expired: {type: boolean}
 
     CreativePoseIncompatibleDetails:
       type: object
@@ -17396,6 +17488,46 @@ components:
           additionalProperties:
             $ref: '#/components/schemas/CreativeImageManifest'
     CreativeImageInputPayload:
+      oneOf:
+      - $ref: '#/components/schemas/CreativeImageSelectionPayload'
+      - $ref: '#/components/schemas/CreativeImageEvidencePayload'
+    CreativeImageEvidencePayload:
+      type: object
+      additionalProperties: false
+      required: [kind, revision, read_revision, upload_id, coverage, target_operation_id, layer_id, face, session_id]
+      properties:
+        kind:
+          type: string
+          enum: [evidence]
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        sample_revision:
+          description: 显式取色时的文档版本，合并取色按该版完整画面保守记录
+          $ref: '#/components/schemas/CreativeRevision'
+        read_revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        upload_id:
+          type: string
+          description: cov_ 后接同请求上传的覆盖字节的 SHA-256。服务端校验后才能生成输入凭据。
+          pattern: '^cov_[a-f0-9]{64}$'
+        coverage:
+          type: string
+          format: byte
+          maxLength: 262144
+          description: 画幅内行优先递增的不重叠游程，每段小端 uint32 起点及 uint16 长度，不跨行。最多 32768 段，超限保守保护整面（单字节 ff）。
+        target_operation_id:
+          type: string
+          format: uuid
+        layer_id:
+          type: string
+        face:
+          type: string
+          enum: [image, mask]
+        session_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+    CreativeImageSelectionPayload:
       type: object
       additionalProperties: false
       required: [kind, revision, canvas_id, document_node_id, upload_id, width, height, layer_id, face, session_id, usage]
@@ -17460,6 +17592,136 @@ components:
         expires_at:
           type: string
           format: date-time
+    CreativeImageRunDecisionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageRunDecisionPayload'
+    CreativeImageRunDecisionPayload:
+      type: object
+      additionalProperties: false
+      required: [run_id, plan_id, at_revision, event_seq, scope, action, keys]
+      properties:
+        run_id: {type: string}
+        plan_id: {type: string}
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        event_seq: {type: string, pattern: '^(0|[1-9][0-9]*)$'}
+        action: {type: string, enum: [revert, reapply, keep, seal]}
+        scope: {type: string, enum: [run, entries]}
+        keys: {type: array, uniqueItems: true, maxItems: 5000, items: {type: string}}
+    CreativeImageRunDecisionResult:
+      type: object
+      required: [state, revision, event_seq, pending_count]
+      properties:
+        state: {type: string, enum: [sealed, kept, reverted, reapplied]}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        event_seq: {type: string}
+        pending_count: {type: integer}
+    CreativeImageRunPlan:
+      type: object
+      nullable: true
+      required: [keys, at_revision, expected]
+      properties:
+        keys: {type: array, items: {type: string}}
+        at_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        expected: {type: object, additionalProperties: {type: string, nullable: true}}
+    CreativeImageRunEntry:
+      type: object
+      required: [key, target, name, change, status, blocked, restore, units]
+      properties:
+        key: {type: string}
+        target:
+          type: object
+          required: [kind]
+          properties:
+            kind: {type: string, enum: [layer, unit]}
+            layer_id: {type: string}
+            unit: {type: string, enum: [layers, canvas, meta]}
+        name: {type: string}
+        change: {type: string, enum: [added, removed, modified]}
+        status: {type: string, enum: [applied, kept, conflict, reverted, reapplied, pending]}
+        revision: {$ref: '#/components/schemas/CreativeRevision'}
+        decision_seq: {type: string}
+        action_ids: {type: array, items: {type: string}}
+        units: {type: array, items: {type: string}}
+        restore: {$ref: '#/components/schemas/CreativeImageRunPlan'}
+        blocked:
+          nullable: true
+          type: object
+          required: [reason, revision, actor_kind]
+          properties:
+            reason: {type: string, enum: [changed_by_others, restored_whole, hierarchy_not_restorable, later_action, history_gap]}
+            revision: {$ref: '#/components/schemas/CreativeRevision'}
+            actor_kind: {type: string}
+    CreativeImageRunChanges:
+      type: object
+      required: [type_key, document_id, run_id, current_revision, before_revision, revisions, entries, undo_all, event_seq, plan_id, pending_count, sealed, truncated]
+      properties:
+        type_key: {type: string, enum: [layered_image]}
+        document_id: {type: string}
+        run_id: {type: string}
+        current_revision: {$ref: '#/components/schemas/CreativeRevision'}
+        before_revision: {type: string, nullable: true}
+        revisions: {type: array, items: {type: string}}
+        entries: {type: array, items: {$ref: '#/components/schemas/CreativeImageRunEntry'}}
+        undo_all: {$ref: '#/components/schemas/CreativeImageRunPlan'}
+        event_seq: {type: string}
+        plan_id: {type: string}
+        pending_count: {type: integer}
+        sealed: {type: boolean}
+        truncated: {type: boolean}
+        next_cursor: {type: string}
+        preview: {$ref: '#/components/schemas/CreativeImageState'}
+    CreativeImageProtectionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - operation_id
+      - client_created_at
+      - payload
+      properties:
+        operation_id:
+          type: string
+          format: uuid
+        client_created_at:
+          type: string
+          format: date-time
+        payload:
+          $ref: '#/components/schemas/CreativeImageProtectionPayload'
+    CreativeImageProtectionPayload:
+      type: object
+      additionalProperties: false
+      required: [revision, layer_id, face, evidence_id]
+      properties:
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
+        layer_id:
+          type: string
+        face:
+          type: string
+          enum: [image, mask]
+        evidence_id:
+          type: string
+    CreativeImageProtectionResult:
+      type: object
+      additionalProperties: false
+      required: [seq, revision]
+      properties:
+        seq:
+          $ref: '#/components/schemas/CreativeRevision'
+        revision:
+          $ref: '#/components/schemas/CreativeRevision'
     CreativeImagePreviewPayload:
       type: object
       additionalProperties: false
@@ -19132,7 +19394,7 @@ components:
         nullable: true
     CreativeDocumentOperation:
       type: object
-      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
+      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。单操作 set_layer_pixels 或 set_mask_pixels 可附同操作、同面、同修订暂存的 evidence_id，过期返回 409 image_resolution_stale。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
       required:
       - op
       properties:

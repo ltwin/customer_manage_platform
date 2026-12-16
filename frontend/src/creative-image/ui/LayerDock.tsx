@@ -285,6 +285,7 @@ function MaskProperties({
 }
 
 export function LayerDock({
+  runningLayers,
   maskControls,
   adjustmentControls,
   onCreateAdjustment,
@@ -331,6 +332,7 @@ export function LayerDock({
   onCommitTransform,
   onCancelTransform,
 }: {
+  runningLayers?: ReadonlySet<string>
   maskControls: MaskControls
   adjustmentControls: AdjustmentControls
   onCreateAdjustment: (type: AdjustmentType) => void
@@ -839,6 +841,8 @@ export function LayerDock({
                   role="option"
                   aria-selected={isSelected}
                   data-layer-id={layer.id}
+                  data-run-active={runningLayers?.has(layer.id) || undefined}
+                  aria-description={runningLayers?.has(layer.id) ? '助手正在处理' : undefined}
                   tabIndex={layer.id === selectedID ? 0 : -1}
                   aria-haspopup="menu"
                   onContextMenu={e => {

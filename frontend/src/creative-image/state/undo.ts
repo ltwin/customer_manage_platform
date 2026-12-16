@@ -1,11 +1,15 @@
 import { cloneAdjustment } from './adjustment.ts'
 import type { ImageState } from '../api.ts'
+import type { StrokeEvidence } from './strokeCoverage.ts'
 import type { Selection } from './selection.ts'
 import { replacementUnit, type ImageOperation } from './apply.ts'
 
-type SelectionStep = { before: Selection | null; after: Selection | null; at: string | null }
+type SelectionPair = { before: Selection | null; after: Selection | null; at: string | null }
+type SelectionStep = SelectionPair & { sequence: number }
 
 export type UndoEntry = {
+  // One gesture's source, never a previous request's staged authority.
+  stroke?: Omit<StrokeEvidence, 'inputID' | 'stageID'>
   id: string
   label: string
   /** Zero while this gesture belongs to an unacknowledged local batch. */
@@ -28,18 +32,15 @@ export type UndoEntry = {
   isPixelUndo: boolean
 }
 
+export type HistoryDirection = 'undo' | 'redo'
+export type HistoryBlock = { direction: HistoryDirection; id: string; label: string; reason: string }
 export type UndoDecision =
   | { kind: 'empty' }
-  | { kind: 'apply'; entry: UndoEntry; expected: Record<string, string>; skipped: number; skippedReason?: string }
-  | { kind: 'blocked_all'; skipped: number; reason: string }
+  | { kind: 'apply'; entry: UndoEntry; expected: Record<string, string> }
+  | { kind: 'blocked'; block: HistoryBlock }
 
-/**
- * Own-only undo stack for a single tab session (design §4 R8):
- * Tracks confirmed revisions in `ownRevisions: Set<number>`. Any unit advanced
- * by another actor OR another tab of the same account is absent from `ownRevisions`
- * (or differs from the step's expected post-commit revision), so Cmd+Z skips it
- * cleanly and notifies who advanced that unit.
- */
+// Preflight is read-only. Only a successful reversal or an explicit decision
+// to keep the current result can move past an external write.
 export class OwnUndoStack {
   private readonly ownRevisions = new Set<number>()
   private readonly undoStack: UndoEntry[] = []
@@ -48,7 +49,9 @@ export class OwnUndoStack {
   // document cursor but never serialized into a command, draft or revision.
   private selectionPast: SelectionStep[] = []
   private selectionFuture: SelectionStep[] = []
-  private readonly selectionPairs = new Map<string, SelectionStep>()
+  private readonly selectionPairs = new Map<string, SelectionPair>()
+  private selectionSequence = 0
+  private selectionGeneration = 0
   private readonly maxDepth: number
 
   constructor(maxDepth = 100) {
@@ -103,6 +106,7 @@ export class OwnUndoStack {
   }
 
   resetSelections(): void {
+    this.selectionGeneration++
     this.selectionPast.length = 0
     this.selectionFuture.length = 0
     this.selectionPairs.clear()
@@ -112,7 +116,7 @@ export class OwnUndoStack {
     if (before === after) return
     this.branch()
     const past = this.selectionPast
-    past.push({ before, after, at: this.cursor })
+    past.push({ before, after, at: this.cursor, sequence: ++this.selectionSequence })
     let bytes = 0
     for (let i = past.length - 1; i >= 0; i--) {
       const item = past[i]!.before
@@ -238,60 +242,82 @@ export class OwnUndoStack {
     this.ownRevisions.clear()
   }
 
-  /**
-   * Resolves the next undoable own-step against current authoritative unit_revs.
-   * Skips any entry whose touched units were advanced externally (another actor or tab).
-   */
-  popUndoable(
-    currentUnitRevs: Readonly<Record<string, string>>,
-    actorLabelForUnit?: (unit: string, rev: string) => string,
-  ): UndoDecision {
-    if (this.undoStack.length === 0) return { kind: 'empty' }
+  // Local history can be projected before the receipt. Retain just the
+  // version maps and cursor positions, never copy image data or selections.
+  checkpoint(gesture: string) {
+    const copy = (entry: UndoEntry) => ({
+      ...entry, unitRevsBefore: { ...entry.unitRevsBefore }, unitRevsAfter: { ...entry.unitRevsAfter },
+      readRevs: entry.readRevs && { ...entry.readRevs },
+    })
+    const history = new OwnUndoStack(this.maxDepth)
+    history.undoStack.push(...this.undoStack.map(copy))
+    history.redoStack.push(...this.redoStack.map(copy))
+    history.selectionSequence = this.selectionSequence
+    history.selectionGeneration = this.selectionGeneration
+    const pair = this.selectionPairs.get(gesture)
+    if (pair) history.selectionPairs.set(gesture, pair)
+    return history
+  }
 
-    let skipped = 0
-    let lastReason = ''
-    while (this.undoStack.length > 0) {
-      const entry = this.undoStack.pop()!
-      let externalConflict: string | null = null
-      const expected: Record<string, string> = {}
-
-      for (const [unit, revAfter] of Object.entries(entry.unitRevsAfter)) {
-        const curRev = currentUnitRevs[unit]
-        if (curRev === undefined) {
-          externalConflict = '该图层已被外部删除'
-          break
-        }
-        if (curRev !== revAfter || !this.owns(entry, curRev)) {
-          const who = actorLabelForUnit ? actorLabelForUnit(unit, curRev) : '其他写入者或另一标签页'
-          externalConflict = `已被${who}更新（第 ${curRev} 版）`
-          break
-        }
-        expected[unit] = curRev
-      }
-
-      if (entry.readRevs?.canvas && currentUnitRevs.canvas !== entry.readRevs.canvas)
-        externalConflict = '画布定位已变化'
-      if (externalConflict) {
-        this.forgetSelections(entry.id)
-        skipped++
-        lastReason = `已跳过「${entry.label}」（${externalConflict}）`
-        continue
-      }
-
-      return {
-        kind: 'apply',
-        entry,
-        expected,
-        skipped,
-        skippedReason: skipped > 0 ? lastReason : undefined,
+  restorePositions(saved: OwnUndoStack, direction: HistoryDirection): Selection | null | undefined {
+    this.undoStack.splice(0, this.undoStack.length, ...saved.undoStack)
+    this.redoStack.splice(0, this.redoStack.length, ...saved.redoStack)
+    if (this.selectionGeneration !== saved.selectionGeneration) return
+    // The optimistic step may have consumed a paired selection or moved
+    // the cursor underneath new selection edits. Keep those edits and bind
+    // their first undo to the actual state preceding the refused command.
+    const gesture = saved.steps(direction).at(-1)?.id
+    const pair = gesture && saved.selectionPairs.get(gesture)
+    if (gesture && pair) this.selectionPairs.set(gesture, pair)
+    const restore = pair ? direction === 'undo' ? pair.after : pair.before : undefined
+    let first: SelectionStep | undefined
+    let changed = false
+    for (const stack of [this.selectionPast, this.selectionFuture]) {
+      for (const step of stack) {
+        if (step.sequence <= saved.selectionSequence) continue
+        step.at = this.cursor
+        if (stack === this.selectionPast) changed = true
+        if (!first || first.sequence > step.sequence) first = step
       }
     }
+    if (first && restore !== undefined) first.before = restore
+    return changed ? undefined : restore
+  }
 
-    return {
-      kind: 'blocked_all',
-      skipped,
-      reason: lastReason || '没有可撤销的本人操作',
+  private steps(direction: HistoryDirection) {
+    return direction === 'undo' ? this.undoStack : this.redoStack
+  }
+
+  keep(direction: HistoryDirection, id: string) {
+    const stack = this.steps(direction)
+    if (stack.at(-1)?.id !== id) return false
+    stack.pop()
+    this.forgetSelections(id)
+    return true
+  }
+
+  plan(direction: HistoryDirection, head: Readonly<Record<string, string>>,
+    actor?: (unit: string, rev: string) => string): UndoDecision {
+    const entry = this.steps(direction).at(-1)
+    if (!entry) return { kind: 'empty' }
+    const blocked = (reason: string): UndoDecision => ({
+      kind: 'blocked', block: { direction, id: entry.id, label: entry.label, reason },
+    })
+    const expected: Record<string, string> = {}
+    for (const [unit, revision] of Object.entries(entry.unitRevsAfter)) {
+      const current = head[unit]
+      if (!current) return blocked('图层或蒙版已移除')
+      if (current !== revision || !this.owns(entry, current)) {
+        const who = actor?.(unit, current) ?? '其他写入者或另一标签页'
+        return blocked(`${who}已更新该内容（第 ${current} 版）`)
+      }
+      expected[unit] = current
     }
+    for (const [unit, revision] of Object.entries(entry.readRevs ?? {})) {
+      if (head[unit] !== revision && (direction === 'redo' || unit === 'canvas'))
+        return blocked(unit === 'canvas' ? '画布定位已变化' : '读取的来源已变化')
+    }
+    return { kind: 'apply', entry, expected }
   }
 
   // Undo/redo itself changes the revision. Relink only the adjacent step on
@@ -312,6 +338,8 @@ export class OwnUndoStack {
     entry: UndoEntry, revision: number, after: Record<string, string>,
     remaining: UndoEntry[], target: UndoEntry[],
   ): void {
+    if (remaining.at(-1) !== entry) return
+    remaining.pop()
     this.recordOwnRevision(revision)
     // Structural inverses can remove or recreate units. Use the post-edit
     // units, then bind their temporary markers when the receipt arrives.
@@ -325,32 +353,6 @@ export class OwnUndoStack {
 
   recordUndone(entry: UndoEntry, revision: number, after: Record<string, string>): void {
     this.reverse(entry, revision, after, this.undoStack, this.redoStack)
-  }
-
-  popRedoable(currentUnitRevs: Readonly<Record<string, string>>): UndoDecision {
-    if (this.redoStack.length === 0) return { kind: 'empty' }
-    let skipped = 0
-    while (this.redoStack.length > 0) {
-      const entry = this.redoStack.pop()!
-      const expected: Record<string, string> = {}
-      let valid = Object.entries(entry.readRevs ?? {}).every(([unit, rev]) => currentUnitRevs[unit] === rev)
-      for (const [unit, revAfterUndo] of Object.entries(entry.unitRevsAfter)) {
-        const curRev = currentUnitRevs[unit]
-        if (!curRev || curRev !== revAfterUndo || !this.owns(entry, curRev)) {
-          valid = false
-          break
-        }
-        expected[unit] = curRev
-      }
-      if (!valid) {
-        this.forgetSelections(entry.id)
-        skipped++
-        continue
-      }
-      return { kind: 'apply', entry, expected, skipped,
-        skippedReason: skipped ? '已跳过画布、来源或内容有变化的重做操作' : undefined }
-    }
-    return { kind: 'blocked_all', skipped, reason: '画布、来源或后续改动已变化，无法重做' }
   }
 
   recordRedone(entry: UndoEntry, revision: number, after: Record<string, string>): void {

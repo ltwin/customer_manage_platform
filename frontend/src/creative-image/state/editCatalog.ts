@@ -218,7 +218,7 @@ export function preflightEdit(state: ImageState, edit: EditRequest, options: Opt
       if (!mask && edit.face !== 'image') throw new Error('编辑面无效')
       const tool = brushTools[edit.op]
       const copy = edit.op === 'copy_selection'
-      const error = tool ? brushBlockReason(state, l, mask, selection, tool) : paintBlockReason(l, mask, selection, copy)
+      const error = tool ? brushBlockReason(state, l, mask, selection, tool) : paintBlockReason(state.layers, l, mask, selection, copy)
       if (error) throw new Error(error)
       const key = 'layer:' + l.id + (mask ? ':mask' : ':pixels')
       reads.add(key)

@@ -192,6 +192,12 @@ import { prepareUploadTiles } from './workers/tileTasks.ts'
 import type { TileWorkerPool } from './workers/pool.ts'
 import { decodeAndVerifyPng, StreamingPngEncoder } from './workers/pngCodec.ts'
 import { EXPORT_MAX_BYTES, TILE_EDGE_DEFAULT, type OpfsDirtyOpMeta } from './workers/protocol.ts'
+import { RunDrawer } from './ui/RunDrawer.tsx'
+import { comparisonImage, useImageRun } from './ui/useImageRun.ts'
+import { RunComparison } from './ui/RunComparison.tsx'
+import { runSummary } from './state/runChanges.ts'
+import type { ImageRunPage } from './api.ts'
+import type { ImageRunNotice } from '../creative-canvas/editor/AgentImage.tsx'
 import './image.css'
 
 export type ImageEditorProps = {
@@ -200,6 +206,7 @@ export type ImageEditorProps = {
   nodeID: string
   canvasNodes: readonly CanvasNode[]
   documentNode?: CanvasNode
+  imageRun?: ImageRunNotice | null
   agentOpen?: boolean
   onToggleAgent?: (next?: boolean) => void
   onAgentParkedChange?: (parked: boolean) => void
@@ -712,6 +719,7 @@ export default function ImageEditor({
   nodeID,
   canvasNodes,
   documentNode,
+  imageRun,
   agentOpen = false,
   onToggleAgent,
   onAgentParkedChange,
@@ -831,6 +839,30 @@ export default function ImageEditor({
     contentRevisionID: string
     dataRevision: string
   } | null>(null)
+
+  const [viewRun, setViewRun] = useState<string | null>(null)
+  const [tracking, setTracking] = useState<string | null>(null)
+  const [comparison, setComparison] = useState<{
+    scene: CompositorScene; label: string; original: ViewportCamera; plan: string
+  } | null>(null)
+  const comparing = useRef<AbortController | null>(null)
+  const runID = drawerKind === 'run' ? viewRun : tracking
+  const run = useImageRun(documentID, runID, drawerKind === 'run' ? sessionSnap?.base?.revision : undefined)
+  useEffect(() => {
+    if (tracking && run.plan?.run_id === tracking && !run.plan.pending_count && !agentState) setTracking(null)
+  }, [tracking, run.plan, agentState])
+  const runningLayers = useMemo(() => run.plan && runSummary(run.plan).active, [run.plan])
+  const openRun = useCallback((id: string) => {
+    setViewRun(id)
+    setDrawerKind('run')
+    setPanelOrder(order => promoteImagePanel(order, 'drawer'))
+  }, [])
+  useEffect(() => {
+    if (imageRun?.documentID !== documentID) return
+    if (imageRun.open) openRun(imageRun.runID)
+    else setTracking(imageRun.runID)
+  }, [imageRun, documentID, openRun])
+  useEffect(() => () => comparing.current?.abort(), [runID, drawerKind, documentID])
 
   const [previewRevision, setPreviewRevision] = useState<string | null>(null)
   const [previewState, setPreviewState] = useState<ImageState | null>(null)
@@ -1026,6 +1058,20 @@ export default function ImageEditor({
     setBusy: setBusyAction,
     error: setActionError,
   })
+  const changePaint = (next: typeof paint.settings, changed?: 'foreground' | 'background') => {
+    for (const channel of ['foreground', 'background'] as const) {
+      if (channel === changed || next[channel] !== paint.settings[channel]) sessionRef.current?.clearSamples(channel)
+    }
+    paint.change(next)
+  }
+  const resetPaint = () => {
+    sessionRef.current?.clearSamples()
+    paint.reset()
+  }
+  const swapPaint = () => {
+    sessionRef.current?.swapSamples()
+    paint.swap()
+  }
   const isPainting = tool === 'bucket' || tool === 'gradient'
   const paintPreview = paint.preview
   // The GPU read may finish after pointer-up. A different document, selected
@@ -1449,6 +1495,8 @@ export default function ImageEditor({
   }, [selectedID, showHistogram, activeState, activeManifests, documentID, gpuMode])
 
   useEffect(() => {
+    // The comparison view keeps both compositors on the same temporary camera.
+    if (comparison) return
     const compositor = compositorRef.current
     if (compositor) {
       compositor.setCamera(displayCamera)
@@ -1463,7 +1511,7 @@ export default function ImageEditor({
         canvasHeight: activeCanvas.height,
       })
     }
-  }, [camera, displayCamera, viewportSize, gpuMode, activeCanvas.width, activeCanvas.height])
+  }, [comparison, camera, displayCamera, viewportSize, gpuMode, activeCanvas.width, activeCanvas.height])
 
   // Mount a fresh WebGL2ReadOnlyPreview whenever gpuMode enters 'unavailable' (fresh <canvas> key).
   useEffect(() => {
@@ -3031,7 +3079,10 @@ export default function ImageEditor({
     targetKey: JSON.stringify([account, documentID, selectedID, editingMask, activeCanvas.width, activeCanvas.height]),
     blocked: isReadOnly || interactionLocked || pendingSize || sel.pending || !!deviceLostInfo || gpuMode !== 'webgpu',
     colors: paint.settings,
-    setColor: (target, color) => paint.change({ ...paint.settings, [target]: color }),
+    setColor: (target, color, revision) => {
+      brushRef.current?.session.recordSample(target, color, revision)
+      paint.change({ ...paint.settings, [target]: color })
+    },
     error: setActionError,
     begin(mode, settings, point) {
       const controller = brushRef.current
@@ -3073,10 +3124,9 @@ export default function ImageEditor({
         return Promise.resolve(null)
       }
       const editing = brushRef.current
-      return editing
-        ? sampleBrushColor(editing.session, editing.gpu, toCompositorScene, selectedID ?? undefined,
-          editingMask, point, scope, size, signal)
-        : Promise.resolve(null)
+      if (!editing) return Promise.resolve(null)
+      return sampleBrushColor(editing.session, editing.gpu, toCompositorScene, selectedID ?? undefined,
+        editingMask, point, scope, size, signal)
     },
   })
   const stepHistory = (redo: boolean) => {
@@ -3100,6 +3150,7 @@ export default function ImageEditor({
 
   // Keyboard shortcuts (strictly isolated from canvas & paused during selects/dialogs/inputs).
   const dispatchShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (comparison) return
     // Sliders keep focus after pointer-up. Route only history commands
     // back to the document, preserving native keys in an active text edit.
     const adjustmentHistory = e.target instanceof HTMLInputElement &&
@@ -3263,10 +3314,10 @@ export default function ImageEditor({
         paint.open()
         break
       case 'paint:reset':
-        paint.reset()
+        resetPaint()
         break
       case 'paint:swap':
-        paint.swap()
+        swapPaint()
         break
       case 'selection:all':
         void sel.execute({ type: 'all' })
@@ -5392,6 +5443,39 @@ export default function ImageEditor({
     Boolean(deviceLostInfo) ||
     previewRevision !== null
 
+  const runReady = !interactionLocked && !editing && !pendingSave && !localSave && !previewRevision &&
+    !loadingRevision && !unsavedAdjustment && !movePreview && !layerPreview && !maskPreview &&
+    !gesture && !sel.pending && saveStatus.kind === 'idle' && gpuMode === 'webgpu' &&
+    !!run.plan && run.plan.current_revision === sessionSnap?.base?.revision
+  useEffect(() => {
+    if (comparison && (!runReady || comparison.plan !== run.plan?.plan_id || run.error)) {
+      setComparison(null)
+      setActionError('文档或本轮改动已变化，已退出对比')
+    }
+  }, [comparison, runReady, run.plan, run.error])
+
+  const startComparison = async (plan: ImageRunPage, key: string, label: string) => {
+    const session = sessionRef.current
+    if (!session || !runReady || session.drawing || adjustmentView.current) return
+    comparing.current?.abort()
+    const controller = new AbortController()
+    comparing.current = controller
+    setActionError(null)
+    try {
+      const { image, manifests } = await comparisonImage(plan, key, session.snapshot().manifests, controller.signal)
+      if (controller.signal.aborted || session !== sessionRef.current) return
+      const snap = session.snapshot()
+      if (snap.pendingCount || snap.pendingStrokes || session.drawing || adjustmentView.current ||
+        snap.base?.revision !== plan.current_revision) throw new Error('画面已变化，请重新对比')
+      setComparison({ scene: toCompositorScene(image, manifests, snap.revisionEpoch, null),
+        original: cameraRef.current, label, plan: plan.plan_id })
+    } catch (e) {
+      if (controller.signal.aborted) return
+      setActionError(e instanceof Error ? e.message : '无法单独预演这些改动')
+      run.refresh()
+    }
+  }
+
   const placedRect = placement && placementRect(placement, transformDraft ?? placementTransform(placement, placement.canvas))
   const zoomPercent = Number((camera.zoom * 100).toFixed(camera.zoom < 0.05 ? 1 : 0))
   const cursorKind =
@@ -5679,7 +5763,7 @@ export default function ImageEditor({
           <SelectionOptions s={sel} />
           <button type="button" className="btn is-compact" disabled={sel.pending || !activeLayer || parameterTarget} onClick={paint.open}>填充…</button>
         </>}
-        {isPainting&&<FillOptions tool={tool} settings={paint.settings} onChange={paint.change} target={paint.target}
+        {isPainting&&<FillOptions tool={tool} settings={paint.settings} onChange={changePaint} target={paint.target}
             onFill={paint.open} editing={!!paint.line} confirm={paint.confirm} cancel={paint.cancel}/>}
         {tool === 'move' && (
           <>
@@ -5851,7 +5935,7 @@ export default function ImageEditor({
                 </button>
               )
             })}
-            <ColorSwatches settings={paint.settings} onChange={paint.change}/>
+            <ColorSwatches settings={paint.settings} onChange={changePaint} swap={swapPaint} reset={resetPaint}/>
           </nav>
         )}
 
@@ -5992,7 +6076,16 @@ export default function ImageEditor({
           )}
           {!unsavedAdjustment && !placement?.first && (actionError || sessionSnap?.notice) && (
             <div className="cc-image-banner" role="status">
-              <span>{actionError ?? sessionSnap?.notice}</span>
+              <span className="cc-image-banner-text">{actionError ?? sessionSnap?.notice}</span>
+              {!actionError && sessionSnap?.blockedHistory && (
+                <button type="button" className="btn is-compact"
+                  disabled={!!sessionSnap.pendingStrokes || isReadOnly}
+                  title="保留当前画面，将这一步移出本次撤销或重做队列"
+                  onClick={() => {
+                    const step = sessionSnap.blockedHistory!
+                    sessionRef.current?.keepHistoryStep(step.direction, step.id)
+                  }}>保留现状</button>
+              )}
               <button
                 type="button"
                 className="btn is-icon"
@@ -6177,6 +6270,12 @@ export default function ImageEditor({
             )}
           </div>
 
+          {comparison && runReady && comparison.plan === run.plan?.plan_id && viewportRef.current &&
+            compositorRef.current && poolRef.current && gpuRef.current && (
+              <RunComparison {...comparison} account={account} viewport={viewportRef.current}
+                live={compositorRef.current} pool={poolRef.current} gpu={gpuRef.current}
+                onClose={() => setComparison(null)} />
+            )}
           {/* 28px 视口底部状态条 */}
           <footer className="cc-image-vp-bar">
             <div className="cc-image-vp-bar-group">
@@ -6242,6 +6341,8 @@ export default function ImageEditor({
         {/* 历史版本抽屉 */}
         {drawerKind === 'history' && layout.drawerWidth > 0 && sessionSnap?.base && (
           <HistoryDrawer
+            onOpenRun={openRun}
+            kept={sessionSnap.keptHistory}
             documentID={documentID}
             currentRevision={sessionSnap.base.revision}
             previewRevision={previewRevision}
@@ -6255,9 +6356,24 @@ export default function ImageEditor({
           />
         )}
 
+        {drawerKind === 'run' && layout.drawerWidth > 0 && (
+          <RunDrawer key={viewRun} {...run} width={layout.drawerWidth} account={account} ready={runReady}
+            layers={new Set(activeLayers.map(l => l.id))}
+            onLocate={(id, mask) => {
+              if (editing || interactionLocked || sessionRef.current?.drawing) return
+              selectLayer(id, false, mask && !!activeLayers.find(l => l.id === id)?.mask)
+              setDockWant(true)
+              setPanelOrder(order => promoteImagePanel(order, 'dock'))
+            }}
+            onCompare={(plan, key, label) => void startComparison(plan, key, label)}
+            onSync={() => sessionRef.current?.invalidate()}
+            onClose={() => setDrawerKind(null)} />
+        )}
+
         {/* 右侧属性 + 图层坞 */}
         {layout.dockWidth > 0 && (
           <LayerDock
+            runningLayers={runningLayers}
             width={layout.dockWidth}
             propsRatio={propsRatio}
             canvas={activeCanvas}

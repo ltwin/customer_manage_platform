@@ -578,3 +578,374 @@ test('queued undo survives readback recovery and a stale pixel guard cannot pass
   assert.equal((await local()).tiles[0]!.block.pixels![0], 87)
   session.dispose()
 })
+
+test('same colour pen persists without history or raster publication, then replays the frozen protection only', async () => {
+  const { session, journal } = await fixture()
+  const patch: StrokePatch = { ...mark(0), tiles: [], coverage: { encoded: 'AAAAAAEA', unchanged: true } }
+  await session.beginStroke('photo', false).seal(Promise.resolve(patch))
+  session.beginStroke('photo', false).cancel()
+  await session.beginStroke('photo', false).seal(Promise.resolve(null))
+  assert.equal(session.historyCursor(), null)
+  await waitFor(() => !!journal.at(-1)?.commands.length)
+  const saved = journal.at(-1)!
+  assert.equal(saved.commands.length, 1)
+  assert.equal(saved.rasters.size, 0)
+  const cmd = saved.commands[0]!
+  assert.deepEqual(cmd.ops, [])
+  const sent: string[] = []
+  const restored = await fixture({ saved, online: true, transport: {
+    stageEvidence: async (doc, key, created, target, evidence) => {
+      assert.equal(doc, 'doc')
+      assert.equal(target, cmd.operationID)
+      assert.equal(key, cmd.evidence?.stageID)
+      assert.equal(created, cmd.createdAt)
+      assert.equal(evidence.sessionID, 'tab')
+      assert.equal(evidence.readRevision, '1')
+      assert.equal(evidence.face, 'image')
+      assert.equal(evidence.encoded, 'AAAAAAEA')
+      sent.push('stage')
+      return 'proof'
+    },
+    protectStroke: async (_, key, created, evidence) => {
+      assert.equal(key, cmd.operationID)
+      assert.equal(created, cmd.createdAt)
+      assert.equal(evidence.inputID, 'proof')
+      sent.push('protect')
+    },
+  } })
+  await waitFor(() => restored.journal.at(-1)?.commands.length === 0)
+  assert.deepEqual(sent, ['stage', 'protect'])
+  assert.equal(restored.session.historyCursor(), null)
+  assert.equal(restored.session.snapshot().base?.revision, '1')
+  const lost = restored.journal.find(d => d.commands[0]?.evidence?.inputID === 'proof')!
+  assert.ok(lost)
+  const replay = await fixture({ saved: lost, online: true, transport: {
+    protectStroke: async (_, key, created, evidence) => {
+      assert.equal(key, cmd.operationID)
+      assert.equal(created, cmd.createdAt)
+      assert.equal(evidence.inputID, 'proof')
+    },
+  } })
+  await waitFor(() => replay.journal.at(-1)?.commands.length === 0)
+})
+
+test('a mixed stroke carries additive coverage only on its wire operation, with no extra protection event', async () => {
+  const sent: string[] = []
+  const { session, tick } = await fixture({ online: true, transport: {
+    stageEvidence: async (_id, _key, _time, target, e) => {
+      assert.equal(e.layerID, 'photo')
+      sent.push(target)
+      return 'proof'
+    },
+    command: async (_, key, _created, payload) => {
+      assert.deepEqual(sent, [key])
+      assert.equal(payload.operations[0]!.evidence_id, 'proof')
+      sent.push('write')
+      return receipt('2', 'layer:photo:pixels')
+    },
+  } })
+  await session.beginStroke('photo', false).seal(Promise.resolve({ ...mark(2), coverage: { encoded: 'AAAAAAIA', unchanged: true } }))
+  tick()
+  await waitFor(() => sent.length === 2)
+  assert.equal(session.historyCursor(), sent[0])
+})
+
+test('out of order clipped and overlapping coverage keeps document coordinates, sign bit and same-colour pixels', async () => {
+  const { CoverageRecorder, coverageBytes, combineCoverage } = await import('../src/creative-image/state/strokeCoverage.ts')
+  const c = new CoverageRecorder({ width: 34, height: 2 })
+  const blank = new Uint8Array(32)
+  c.add({ x: 30, y: 0, width: 32, height: 1 }, Uint32Array.of(0xff), blank, blank, 1)
+  c.add({ x: -1, y: 0, width: 32, height: 1 }, Uint32Array.of(0xc0000001), blank, blank, 1)
+  const changed = new Uint8Array(32)
+  changed[0] = 17
+  const d = new CoverageRecorder({ width: 34, height: 2 })
+  d.add({ x: 0, y: 1, width: 32, height: 1 }, Uint32Array.of(1), changed, blank, 1)
+  assert.equal(d.finish()?.unchanged, false)
+  assert.equal(c.finish()?.unchanged, true)
+  const joined = combineCoverage(c.finish()!.encoded, d.finish()!.encoded, 34)
+  assert.deepEqual([...coverageBytes(joined)], [29, 0, 0, 0, 5, 0, 34, 0, 0, 0, 1, 0])
+  assert.equal(combineCoverage(joined, joined, 34), joined)
+  const none = new CoverageRecorder({ width: 34, height: 2 })
+  none.add({ x: -32, y: 0, width: 32, height: 1 }, Uint32Array.of(0xffffffff), blank, blank, 1)
+  assert.equal(none.finish(), undefined)
+})
+
+test('a late protection stays recoverable, never converts to a pixel write or reports success', async () => {
+  const { ApiError } = await import('../src/api/transport.ts')
+  let sent = 0
+  const { session, journal } = await fixture({ online: true, transport: {
+    stageEvidence: async () => 'proof',
+    protectStroke: async () => {
+      sent++
+      throw new ApiError(409, 'image_resolution_stale', '记录已过期')
+    },
+  } })
+  await session.beginStroke('photo', true).seal(Promise.resolve({
+    ...mark(0), tiles: [], coverage: { encoded: 'AAAAAAEA', unchanged: true },
+  }))
+  await waitFor(() => !!journal.at(-1)?.commands[0]?.versionConflict)
+  assert.equal(journal.at(-1)?.commands[0]?.evidence?.face, 'mask')
+  assert.equal(sent, 1)
+  assert.equal(session.snapshot().base?.revision, '1')
+  assert.match(session.snapshot().localSave!.error!, /未能同步/)
+  assert.equal(session.snapshot().canUndo, false)
+})
+
+test('ten coalesced pens retain the exact earlier coverage when undoing unsent work and redoing it', async () => {
+  const { session, journal } = await fixture()
+  const gestures: string[] = []
+  session.recordSample('foreground', '#778899', '1')
+  const span = (x: number, size: number) => btoa(String.fromCharCode(x, 0, 0, 0, size, 0))
+  for (let i = 0; i < 10; i++) {
+    const ticket = session.beginStroke('photo', false, '#778899')
+    await ticket.seal(Promise.resolve({ ...mark(i + 1), coverage: { encoded: span(i, 1), unchanged: true } }))
+    gestures.push(session.historyCursor()!)
+  }
+  const check = async (expected: number) => {
+    await waitFor(() => !!session.snapshot().localSave?.durable || !session.snapshot().pendingCount)
+    await setImmediate()
+    assert.equal(session.historyCursor(), gestures[expected - 1] ?? null)
+    const pending = journal.at(-1)!.commands
+    assert.equal(pending.length, expected ? 1 : 0)
+    if (expected) {
+      assert.equal(pending[0]!.evidence?.sampleRevision, '1')
+      assert.equal(pending[0]!.evidence?.encoded, span(0, expected))
+    }
+  }
+  await check(10)
+  for (let i = 9; i >= 0; i--) {
+    assert.ok((await session.undo()).applied)
+    await check(i)
+  }
+  for (let i = 1; i <= 10; i++) {
+    assert.ok((await session.redo()).applied)
+    await check(i)
+  }
+})
+
+test('late tenth ACK never flashes the withdrawn pixels, one compensation, assistant revision stays outside the cursor', async () => {
+  const ack = Promise.withResolvers<CommandReceipt>()
+  const writes: string[] = []
+  const unit = 'layer:photo:pixels'
+  const agent = {
+    revision: '4', title: '文档', actor_kind: 'agent' as const, run_id: 'run', restored_from: null,
+    changed_units: [unit], annotated_units: [], removed_units: [], created_at: '',
+  }
+  const { session, layer } = await fixture({
+    online: true,
+    publish: async raster => ({ id: 'paint-' + raster.tiles[0]!.block.pixels![0], manifest: raster.manifest }),
+    transport: {
+      stageEvidence: async () => 'proof',
+      command: async (_, key) => {
+        writes.push(key)
+        if (writes.length === 1) return ack.promise
+        return receipt('3', unit)
+      },
+      readRevisions: async () => ({ items: [agent], next_cursor: null }),
+      readRevision: async () => ({ ...agent, unit_revs: { ...base.unit_revs, [unit]: '4' }, view: {
+        image_units: { [unit]: { manifest_root_id: 'assistant', pixel_bounds: { x: 0, y: 0, width: 1, height: 1 } } },
+      } }),
+      batchGetManifests: async () => ({ assistant: { pixel_format: 'rgba8', tile_edge: 256, tiles: [],
+        bounds: { x: 0, y: 0, width: 1, height: 1 } } }),
+    },
+  })
+  const ids = []
+  for (let i = 1; i <= 10; i++) {
+    await session.beginStroke('photo', false).seal(Promise.resolve({
+      ...mark(i), coverage: { encoded: 'AAAAAAEA', unchanged: false },
+    }))
+    ids.push(session.historyCursor())
+  }
+  session.flushPending()
+  await waitFor(() => writes.length === 1)
+  assert.equal(writes[0], ids[9])
+  assert.ok((await session.undo()).applied)
+  const candidate = layer().manifest_root_id
+  const projected: (string | undefined)[] = []
+  const stop = session.subscribe(() => projected.push(layer().manifest_root_id))
+  session.flushPending()
+  assert.equal(writes.length, 1)
+  ack.resolve(receipt('2', unit))
+  await waitFor(() => !session.hasUnsaved)
+  stop()
+  assert.equal(new Set(writes).size, 2)
+  assert.equal(writes.length, 2)
+  assert.ok(projected.every(id => id === candidate || id === 'paint-9'))
+  assert.equal(layer().manifest_root_id, 'paint-9')
+  assert.equal(session.historyCursor(), ids[8])
+  await session.syncFromServer()
+  assert.equal(layer().manifest_root_id, 'assistant')
+  assert.equal(session.historyCursor(), ids[8])
+  assert.equal((await session.undo()).applied, false)
+  assert.equal(session.snapshot().blockedHistory?.id, ids[8])
+  session.clearNotice()
+  assert.equal((await session.redo()).applied, false)
+  assert.equal(session.snapshot().blockedHistory?.id, ids[9])
+  assert.equal(writes.length, 2)
+  session.dispose()
+})
+
+test('undo removes an unsent pen even when followed by a protection-only gesture', async () => {
+  const { session, journal } = await fixture()
+  await session.beginStroke('photo', false).seal(Promise.resolve({
+    ...mark(1), coverage: { encoded: 'AAAAAAEA', unchanged: false },
+  }))
+  await session.beginStroke('photo', false).seal(Promise.resolve({
+    ...mark(0), tiles: [], coverage: { encoded: 'AQAAAAEA', unchanged: true },
+  }))
+  await setImmediate()
+  const protection = journal.at(-1)!.commands[1]!
+  assert.ok((await session.undo()).applied)
+  await setImmediate()
+  const saved = journal.at(-1)!
+  assert.deepEqual(saved.commands.map(c => c.operationID), [protection.operationID])
+  assert.equal(saved.commands[0]!.beforeState.layers[0]!.manifest_root_id, undefined)
+  assert.equal(saved.rasters.size, 0)
+  const calls: string[] = []
+  const replay = await fixture({ online: true, saved, transport: {
+    stageEvidence: async () => 'proof',
+    protectStroke: async (_, id) => { calls.push(id) },
+  } })
+  await waitFor(() => !replay.session.hasUnsaved)
+  assert.deepEqual(calls, [protection.operationID])
+  replay.session.dispose()
+  session.dispose()
+})
+
+test('redo keeps sampled and untracked brushes in separate commands in either order', async () => {
+  for (const colors of [['#778899', '#000000'], ['#000000', '#778899']]) {
+    const { session, journal } = await fixture()
+    session.recordSample('foreground', '#778899', '1')
+    for (const [i, color] of colors.entries()) {
+      await session.beginStroke('photo', false, color).seal(Promise.resolve({
+        ...mark(i + 1), coverage: { encoded: 'AAAAAAEA', unchanged: false },
+      }))
+    }
+    assert.ok((await session.undo()).applied)
+    assert.ok((await session.redo()).applied)
+    await setImmediate()
+    assert.deepEqual(journal.at(-1)!.commands.map(c => c.evidence?.sampleRevision),
+      colors.map(c => c === '#778899' ? '1' : undefined))
+    session.dispose()
+  }
+})
+
+test('an acknowledged pen undone and redone before debounce does not repaint or protect', async () => {
+  const calls: string[] = []
+  const { session } = await fixture({ online: true, transport: {
+    command: async () => { calls.push('command'); return receipt('2', 'layer:photo:pixels') },
+    stageEvidence: async () => { calls.push('stage'); return 'proof' },
+    protectStroke: async () => { calls.push('protect') },
+  } })
+  await session.beginStroke('photo', false).seal(Promise.resolve({
+    ...mark(1), coverage: { encoded: 'AAAAAAEA', unchanged: false },
+  }))
+  session.flushPending()
+  await waitFor(() => !session.hasUnsaved)
+  assert.ok((await session.undo()).applied)
+  assert.ok((await session.redo()).applied)
+  await waitFor(() => !session.hasUnsaved)
+  assert.deepEqual(calls, ['command'])
+  session.dispose()
+})
+
+test('expired evidence renews only after a definitive refusal of the frozen request', async () => {
+  const { ApiError } = await import('../src/api/transport.ts')
+  for (const same of [true, false]) {
+    const { session, journal } = await fixture({ online: true, transport: {
+      stageEvidence: async () => 'old-proof',
+      protectStroke: async () => { throw new Error('connection dropped') },
+      command: async () => { throw new Error('connection dropped') },
+    } })
+    await session.beginStroke('photo', false).seal(Promise.resolve({
+      ...mark(1), ...(same && { tiles: [] }), coverage: { encoded: 'AAAAAAEA', unchanged: true },
+    }))
+    session.flushPending()
+    await waitFor(() => !!session.snapshot().localSave?.error)
+    const saved = journal.at(-1)!
+    const original = saved.commands[0]!
+    assert.equal(original.evidence!.inputID, 'old-proof')
+    session.dispose()
+    const calls: string[] = []
+    const verify = (key: string, created: string, input: unknown) => {
+      assert.equal(key, original.operationID)
+      assert.equal(created, original.createdAt)
+      calls.push(String(input))
+      if (input === 'old-proof')
+        throw new ApiError(409, 'image_resolution_stale', '过期', { evidence_expired: true })
+    }
+    const replay = await fixture({ saved, online: true, transport: {
+      stageEvidence: async (_, key, created, target) => {
+        assert.notEqual(key, original.evidence!.stageID)
+        assert.equal(created, original.createdAt)
+        assert.equal(target, original.operationID)
+        calls.push('renew')
+        return 'fresh-proof'
+      },
+      protectStroke: async (_, key, created, e) => verify(key, created, e.inputID),
+      command: async (_, key, created, payload) => {
+        verify(key, created, payload.operations[0]!.evidence_id)
+        return receipt('2', 'layer:photo:pixels')
+      },
+    } })
+    await waitFor(() => !replay.session.hasUnsaved || !!replay.session.snapshot().localSave?.error)
+    assert.deepEqual(calls, ['old-proof', 'renew', 'fresh-proof'])
+    assert.equal(replay.session.snapshot().base?.revision, same ? '1' : '2')
+    replay.session.dispose()
+  }
+})
+
+test('a cancelled offline layer insertion drops only the protections for the disappearing face', async () => {
+  const { session, journal } = await fixture()
+  await session.commitOps({ label: '新增', ops: [{ op: 'add_layers', layers: [{ ...photo, id: 'other', order: 1 }] }] })
+  for (const id of ['photo', 'other']) {
+    await session.beginStroke(id, false).seal(Promise.resolve({
+      ...mark(0), tiles: [], coverage: { encoded: 'AAAAAAEA', unchanged: true },
+    }))
+  }
+  assert.ok((await session.undo()).applied)
+  await setImmediate()
+  assert.deepEqual(journal.at(-1)!.commands.map(c => c.evidence?.layerID), ['photo'])
+  session.dispose()
+})
+
+test('colour sample provenance follows the channel across swap, manual choice and reset', async () => {
+  const { session, journal } = await fixture()
+  const stamp = async (channel: 'foreground' | 'background') => {
+    await session.beginStroke('photo', channel === 'background', '#ffffff', channel).seal(Promise.resolve({
+      ...mark(0), tiles: [], coverage: { encoded: 'AAAAAAEA', unchanged: true },
+    }))
+    await setImmediate()
+    return journal.at(-1)!.commands.at(-1)!.evidence!.sampleRevision
+  }
+  session.recordSample('background', '#ffffff', '1')
+  assert.equal(await stamp('foreground'), undefined)
+  assert.equal(await stamp('background'), '1')
+  session.swapSamples()
+  assert.equal(await stamp('background'), undefined)
+  assert.equal(await stamp('foreground'), '1')
+  session.clearSamples('foreground')
+  assert.equal(await stamp('foreground'), undefined)
+  session.recordSample('foreground', '#ffffff', '1')
+  session.clearSamples()
+  assert.equal(await stamp('foreground'), undefined)
+  session.dispose()
+})
+
+test('expiration retries at most once for a continuous replay, preserving a rejected draft', async () => {
+  const { ApiError } = await import('../src/api/transport.ts')
+  let attempts = 0
+  const { session, journal } = await fixture({ online: true, transport: {
+    stageEvidence: async () => 'proof-' + ++attempts,
+    protectStroke: async () => {
+      throw new ApiError(409, 'image_resolution_stale', '过期', { evidence_expired: true })
+    },
+  } })
+  await session.beginStroke('photo', false).seal(Promise.resolve({
+    ...mark(0), tiles: [], coverage: { encoded: 'AAAAAAEA', unchanged: true },
+  }))
+  await waitFor(() => !!journal.at(-1)?.commands[0]?.versionConflict)
+  assert.equal(attempts, 2)
+  assert.equal(journal.at(-1)?.commands[0]?.evidence?.inputID, 'proof-2')
+  session.dispose()
+})

@@ -251,7 +251,7 @@ func commandInTx(ctx context.Context, tx store.TxAccountScope, actor Actor, in c
 		if w.wholeRestore {
 			checked = []string{"*"}
 		}
-		w.snapshot.Applied = &AppliedCommand{OperationID: in.operationID, Kinds: kinds, CheckedUnits: orEmpty(checked)}
+		w.snapshot.Applied = &AppliedCommand{Before: cur.Content.Payload, Changed: w.changes.Changed, Photographer: actor.Kind == "photographer", Operations: in.Operations, OperationID: in.operationID, Kinds: kinds, CheckedUnits: orEmpty(checked)}
 	}
 	return persist(ctx, tx, t, cur, actor, w, next, pre)
 }

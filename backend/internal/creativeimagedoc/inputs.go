@@ -2,6 +2,7 @@ package creativeimagedoc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -50,10 +51,27 @@ func (in selectionInput) matches(state DocumentState) bool {
 	return false
 }
 
-// CreateEditInput freezes an explicitly shared selection without advancing the
+// CreateEditInput stages a shared selection or stroke evidence without advancing the
 // document. An input id identifies a draft, it is not itself an editing grant.
 func CreateEditInput(ctx context.Context, scope store.AccountScope, c creativeops.Command) (creativeops.Receipt, error) {
-	return prepareCommand(ctx, scope, c, "image_document.input", "manual_write", func(tx store.TxAccountScope, in selectionInput) (creativeops.Outcome, error) {
+	return prepareCommand(ctx, scope, c, "image_document.input", "manual_write", func(tx store.TxAccountScope, raw json.RawMessage) (creativeops.Outcome, error) {
+		var tag struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(raw, &tag); err != nil {
+			return creativeops.Outcome{}, creativeops.ErrValidation
+		}
+		if tag.Kind == "evidence" {
+			var in evidenceInput
+			if err := creativeops.Decode(raw, &in); err != nil {
+				return creativeops.Outcome{}, err
+			}
+			return in.stage(ctx, tx, c.OperationID)
+		}
+		var in selectionInput
+		if err := creativeops.Decode(raw, &in); err != nil {
+			return creativeops.Outcome{}, err
+		}
 		if !in.valid() {
 			return creativeops.Outcome{}, creativeops.ErrValidation
 		}

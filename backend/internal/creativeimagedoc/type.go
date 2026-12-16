@@ -190,7 +190,7 @@ func (imageType) AfterPersist(ctx context.Context, tx store.TxAccountScope, id s
 	if err := tx.InsertRows(ctx, "creative_image_document_manifests", []string{"document_id", "revision", "face", "manifest_id"}, rows); err != nil {
 		return err
 	}
-	return recordRevisionAction(ctx, tx, id, rev, snapshot.Applied)
+	return recordRevisionAction(ctx, tx, id, rev, snapshot.Applied, d)
 }
 
 func (imageType) Summary(ctx context.Context, tx store.ReadTxAccountScope, cur creativedocument.Current) (json.RawMessage, error) {

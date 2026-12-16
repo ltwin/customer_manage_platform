@@ -4,10 +4,9 @@ import type { FillSettings } from '../state/fill.ts'
 import { ValueControl } from './ValueControl'
 import { ColorField, FillModal, GradientEditor, GradientStrip, OpacityField } from './GradientEditor.tsx'
 
-type Controls = { settings: FillSettings; onChange: (next: FillSettings) => void }
+type Controls = { settings: FillSettings; onChange: (next: FillSettings, channel?: 'foreground' | 'background') => void }
 
-export function ColorSwatches({ settings, onChange }: Controls) {
-  const { foreground, background } = settings
+export function ColorSwatches({ settings, onChange, swap, reset }: Controls & { swap: () => void; reset: () => void }) {
   const color = (key: 'background' | 'foreground', label: string) => (
     <label
       className={`cc-fill-swatch is-${key}`}
@@ -18,7 +17,7 @@ export function ColorSwatches({ settings, onChange }: Controls) {
         type="color"
         aria-label={label}
         value={settings[key]}
-        onChange={(e) => onChange({ ...settings, [key]: e.target.value })}
+        onChange={(e) => onChange({ ...settings, [key]: e.target.value }, key)}
       />
     </label>
   )
@@ -31,7 +30,7 @@ export function ColorSwatches({ settings, onChange }: Controls) {
         className="cc-fill-swap"
         title="交换前景色和背景色 (X)"
         aria-label="交换前景色和背景色"
-        onClick={() => onChange({ ...settings, foreground: background, background: foreground })}
+        onClick={swap}
       >
         <ArrowLeftRight size={13} />
       </button>
@@ -40,7 +39,7 @@ export function ColorSwatches({ settings, onChange }: Controls) {
         className="cc-fill-reset"
         aria-label="恢复默认黑白色"
         title="恢复默认黑白色 (D)"
-        onClick={() => onChange({ ...settings, foreground: '#000000', background: '#ffffff' })}
+        onClick={reset}
       />
     </div>
   )
@@ -76,7 +75,7 @@ export function FillOptions({
                   type="color"
                   aria-label="油漆桶颜色"
                   value={settings.foreground}
-                  onChange={(e) => update({ foreground: e.target.value })}
+                  onChange={(e) => onChange({ ...settings, foreground: e.target.value }, 'foreground')}
                 />
               </span>
               前景色

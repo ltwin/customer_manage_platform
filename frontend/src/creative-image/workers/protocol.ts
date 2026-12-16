@@ -1,3 +1,4 @@
+import type { PixelDifference, PixelMerge, PixelMergeResult } from './pixelResolution.ts'
 import type { BucketInput } from './bucket.ts'
 import type { Selection, SelectionCommand, SelectSize } from '../state/selection.ts'
 
@@ -50,6 +51,8 @@ export type OpfsDirtyOpMeta = {
 }
 
 export type TileWorkerRequest =
+  | { id: number; op: 'resolvePixels'; input: PixelMerge }
+  | { id: number; op: 'accumulateChanges'; input: PixelDifference }
   | { id: number; op: 'cancelFetch' }
   | {
       id: number
@@ -141,6 +144,8 @@ export type OpfsDirtyEntry = {
 }
 
 export type TileWorkerResponse =
+  | { id: number; ok: true; op: 'resolvePixels'; result: PixelMergeResult }
+  | { id: number; ok: true; op: 'accumulateChanges'; result: Uint8Array }
   | { id: number; ok: true; op: 'bucket'; result: Map<number, Uint8Array> }
   | {id:number; ok:true; op:'select'; result:Selection}
   | { id: number; ok: true; op: 'compressTile'; wire: Uint8Array }

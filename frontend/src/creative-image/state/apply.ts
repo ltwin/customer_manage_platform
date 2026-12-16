@@ -72,8 +72,8 @@ export type ImageOperation =
   | { op: 'duplicate_layers'; layers: LayerDuplicateSpec[]; placements?: LayerPlacement[] }
   | { op: 'remove_layers'; ids: string[]; placements?: LayerPlacement[] }
   | { op: 'merge_layers'; ids: string[]; layer: ImageLayer }
-  | { op: 'set_layer_pixels'; id: string; manifest_root_id: string; pixel_bounds: ImageBounds; transform_source?: ImageLayer['transform_source'] }
-  | { op: 'set_mask_pixels'; id: string; manifest_root_id: string }
+  | { op: 'set_layer_pixels'; evidence_id?: string; id: string; manifest_root_id: string; pixel_bounds: ImageBounds; transform_source?: ImageLayer['transform_source'] }
+  | { op: 'set_mask_pixels'; evidence_id?: string; id: string; manifest_root_id: string }
   | { op: 'set_layer_mask'; id: string; mask: ImageMask | null }
   | { op: 'resize_canvas'; canvas: ImageCanvas; shift_x?: number; shift_y?: number }
 

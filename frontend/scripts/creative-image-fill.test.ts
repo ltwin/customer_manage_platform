@@ -225,9 +225,10 @@ function face(mask: boolean, width = 2048, height = 1024, edge: 256 | 512 = 512)
       return bucketCoverage(sent)
     },
   }
+  const layers = [layer]
   const run = (request: PaintRequest, selection: ReturnType<typeof rectangle> | null) =>
     paintFace({
-      layer,
+      layers, layer,
       mask,
       canvas,
       selection,
@@ -238,7 +239,7 @@ function face(mask: boolean, width = 2048, height = 1024, edge: 256 | 512 = 512)
       gpu,
       pool,
     })
-  return { run, layer, stats, src, canvas }
+  return { run, layer, layers, stats, src, canvas }
 }
 
 test('小选区只读取并暂存命中的图像或蒙版块，跨块、负偏移与清空都保留坐标', async () => {
@@ -394,4 +395,22 @@ test('稀疏补丁不会丢失旧网格或修改未变化的瓦片', async () =>
     unchanged.stats.staged.map((t) => t.tx),
     [0],
   )
+})
+
+test('选区复制及锁组子层预检在读取像素前阻止不允许的操作', async () => {
+  const selected = rectangle(64, 64, 12, 12)
+  for (const mask of [false, true]) {
+    const { layer, layers, run, stats } = face(mask, 64, 64)
+    await assert.rejects(run({ copy: true }, null), /选区/)
+    if (mask) await assert.rejects(run({ copy: true }, selected), /选区/)
+    layers.push({ ...layer, id: 'g', kind: 'group', locked_all: true })
+    layer.parent_id = 'g'
+    const requests: PaintRequest[] = [
+      { color: '#ffffff', opacity: 1 }, { invert: true }, { color: '#ffffff', opacity: 1, seed: { x: 12, y: 12 } },
+      { line: { start: { x: 12, y: 12 }, end: { x: 32, y: 32 } } },
+    ]
+    if (!mask) requests.push({ copy: true })
+    for (const request of requests) await assert.rejects(run(request, selected), /锁定/)
+    assert.equal(stats.loaded, 0)
+  }
 })

@@ -57,8 +57,14 @@ type RestoreHook interface {
 
 // AppliedCommand is request-local metadata supplied to the persistence hook.
 // Internal transactions can have an outer receipt, with no command ID here.
-// Only checked unit names are included, never client-supplied version claims.
+// Raw operations are only for reading type-specific details after validation.
 type AppliedCommand struct {
+	// Before is transaction-local. Types can record exact changed fields
+	// without persisting command payloads or reading the previous row again.
+	Before       creativecontent.Payload
+	Changed      []string
+	Photographer bool
+	Operations   []json.RawMessage
 	OperationID  string
 	Kinds        []string
 	CheckedUnits []string

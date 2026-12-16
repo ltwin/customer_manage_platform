@@ -22,6 +22,9 @@ func (s *Service) expireImageTileUploads(ctx context.Context, scope store.Accoun
 		if _, err := tx.Delete(ctx, "creative_image_edit_inputs", "expires_at<=clock_timestamp()"); err != nil {
 			return err
 		}
+		if _, err := tx.Delete(ctx, "creative_image_evidence", "expires_at<=clock_timestamp()"); err != nil {
+			return err
+		}
 		const due = "state IN ('created','uploading','verifying') AND expires_at<=clock_timestamp()"
 		ids, err := scanIDs(ctx, tx, "creative_image_tile_uploads", due)
 		if err != nil {

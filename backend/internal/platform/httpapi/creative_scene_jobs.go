@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/samson/customer-manage-platform/backend/internal/creativeagent"
+	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativescene"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/creativeops"
 )
@@ -77,19 +78,26 @@ func (h *handlers) ListCreativeSceneJobs(c *gin.Context, id string) {
 	})
 }
 
-// GetCreativeSceneRunChanges lists one run's changes to a scene. The run is
+// GetCreativeSceneRunChanges lists one run's changes by document type. The run is
 // checked first so another account's run, or a missing one, is a 404.
 func (h *handlers) GetCreativeSceneRunChanges(c *gin.Context, id string, params GetCreativeSceneRunChangesParams) {
 	scope, ok := h.creativeScope(c)
 	if !ok {
 		return
 	}
-	creativeRead(c, func() (creativescene.RunChangeSet, error) {
+	creativeRead(c, func() (any, error) {
 		if params.RunId == "" {
-			return creativescene.RunChangeSet{}, creativeops.Explain(creativeops.ErrValidation, "缺少 run_id")
+			return nil, creativeops.Explain(creativeops.ErrValidation, "缺少 run_id")
 		}
 		if err := creativeagent.RequireRun(c.Request.Context(), scope, params.RunId); err != nil {
-			return creativescene.RunChangeSet{}, err
+			return nil, err
+		}
+		image, err := scope.Exists(c.Request.Context(), "creative_documents", "id=$2 AND type_key=$3", id, creativeimagedoc.TypeKey)
+		if err != nil {
+			return nil, err
+		}
+		if image {
+			return creativeimagedoc.RunChanges(c.Request.Context(), scope, id, params.RunId, c.Query("cursor"), c.Query("preview_key"), c.Query("plan_id"))
 		}
 		return creativescene.RunChanges(c.Request.Context(), scope, id, params.RunId)
 	})

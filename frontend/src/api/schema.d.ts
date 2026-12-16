@@ -327,8 +327,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 冻结本次明确共享的图像选区 */
+        /** 冻结明确共享的选区或暂存笔迹覆盖证据 */
         post: operations["createCreativeImageInput"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-run-decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 处理本轮图像改动并核对清单版本 */
+        post: operations["createCreativeImageRunDecision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/creative/documents/{id}/image-protections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 记录同色笔迹的有效覆盖，不生成空修订 */
+        post: operations["createCreativeImageProtection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -477,8 +511,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 读取一次助手运行对场景的改动，以及恢复每一处所需的命令内容
-         * @description 只读。某一处的旧值取它在本次运行第一次被写之前那一版；运行之后被别人改过或整份恢复过的条目不可恢复。expected 是读取时的当前版本，提交后若有人刚好又改了照常冲突。
+         * 读取一次助手运行对场景或图像的改动
+         * @description 场景沿用按物件恢复的清单。图像按动作分页，每页最多 100 项。指定 preview_key 为单项键或 all，连同 plan_id 试算撤回的净影响。过期计划返回 409。
          */
         get: operations["getCreativeSceneRunChanges"];
         put?: never;
@@ -5519,7 +5553,11 @@ export interface components {
             image_index?: number;
             content_revision_id?: string;
         };
-        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"];
+        ErrorDetails: components["schemas"]["CreativeCharacterFieldDetails"] | components["schemas"]["CreativeCharacterImageDetails"] | components["schemas"]["CreativeCharacterWorkDetails"] | components["schemas"]["CreativeCharacterGenerationDetails"] | components["schemas"]["CreativeImageEditBusyDetails"] | components["schemas"]["CreativeAgentBusyDetails"] | components["schemas"]["ScheduleConflictDetails"] | components["schemas"]["ArchiveAcknowledgementRequiredDetails"] | components["schemas"]["ExpiryQuoteExpiredDetails"] | components["schemas"]["BusinessDraftUnavailableDetails"] | components["schemas"]["StaleBusinessDraftDetails"] | components["schemas"]["CreativeDocumentConflictDetails"] | components["schemas"]["CreativeFieldDetails"] | components["schemas"]["CreativeLimitDetails"] | components["schemas"]["CreativeMaterialSlotDetails"] | components["schemas"]["CreativeSceneTextureDetails"] | components["schemas"]["CreativePoseIncompatibleDetails"] | components["schemas"]["CreativeUploadDetails"] | components["schemas"]["CreativeImageEvidenceExpiredDetails"];
+        /** @description image_resolution_stale 的可恢复子情形。原请求未提交，暂存已过期且基准未变，可按原操作键重新暂存后补送。 */
+        CreativeImageEvidenceExpiredDetails: {
+            evidence_expired: boolean;
+        };
         /** @description 本批之后，这些模型实例的姿态或骨骼通道与实例当时的模型不兼容（scene-pose-system 子项 4）：标准骨骼名要求模型有人形映射， node:<下标> 要求下标是关节，换到骨架指纹不同的模型后 node 键失效。key 是 pose 的键，或骨骼通道的路径。 换模型时给 set_instance_model 带上 drop_incompatible_pose: true 由服务端在同一操作里去掉不兼容内容，并从回执的 poses_cleared 读取被清除项；直接写姿态或骨骼通道时请修正不兼容的键。最多 50 项；field 指向第一处的来源。 */
         CreativePoseIncompatibleDetails: {
             field: string;
@@ -8490,7 +8528,29 @@ export interface components {
                 [key: string]: components["schemas"]["CreativeImageManifest"];
             };
         };
-        CreativeImageInputPayload: {
+        CreativeImageInputPayload: components["schemas"]["CreativeImageSelectionPayload"] | components["schemas"]["CreativeImageEvidencePayload"];
+        CreativeImageEvidencePayload: {
+            /** @enum {string} */
+            kind: "evidence";
+            revision: components["schemas"]["CreativeRevision"];
+            /** @description 显式取色时的文档版本，合并取色按该版完整画面保守记录 */
+            sample_revision?: components["schemas"]["CreativeRevision"];
+            read_revision: components["schemas"]["CreativeRevision"];
+            /** @description cov_ 后接同请求上传的覆盖字节的 SHA-256。服务端校验后才能生成输入凭据。 */
+            upload_id: string;
+            /**
+             * Format: byte
+             * @description 画幅内行优先递增的不重叠游程，每段小端 uint32 起点及 uint16 长度，不跨行。最多 32768 段，超限保守保护整面（单字节 ff）。
+             */
+            coverage: string;
+            /** Format: uuid */
+            target_operation_id: string;
+            layer_id: string;
+            /** @enum {string} */
+            face: "image" | "mask";
+            session_id: string;
+        };
+        CreativeImageSelectionPayload: {
             /** @enum {string} */
             kind: "selection";
             revision: components["schemas"]["CreativeRevision"];
@@ -8521,6 +8581,100 @@ export interface components {
             input_id: string;
             /** Format: date-time */
             expires_at: string;
+        };
+        CreativeImageRunDecisionRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageRunDecisionPayload"];
+        };
+        CreativeImageRunDecisionPayload: {
+            run_id: string;
+            plan_id: string;
+            at_revision: components["schemas"]["CreativeRevision"];
+            event_seq: string;
+            /** @enum {string} */
+            action: "revert" | "reapply" | "keep" | "seal";
+            /** @enum {string} */
+            scope: "run" | "entries";
+            keys: string[];
+        };
+        CreativeImageRunDecisionResult: {
+            /** @enum {string} */
+            state: "sealed" | "kept" | "reverted" | "reapplied";
+            revision: components["schemas"]["CreativeRevision"];
+            event_seq: string;
+            pending_count: number;
+        };
+        CreativeImageRunPlan: {
+            keys: string[];
+            at_revision: components["schemas"]["CreativeRevision"];
+            expected: {
+                [key: string]: string | null;
+            };
+        } | null;
+        CreativeImageRunEntry: {
+            key: string;
+            target: {
+                /** @enum {string} */
+                kind: "layer" | "unit";
+                layer_id?: string;
+                /** @enum {string} */
+                unit?: "layers" | "canvas" | "meta";
+            };
+            name: string;
+            /** @enum {string} */
+            change: "added" | "removed" | "modified";
+            /** @enum {string} */
+            status: "applied" | "kept" | "conflict" | "reverted" | "reapplied" | "pending";
+            revision?: components["schemas"]["CreativeRevision"];
+            decision_seq?: string;
+            action_ids?: string[];
+            units: string[];
+            restore: components["schemas"]["CreativeImageRunPlan"];
+            blocked: {
+                /** @enum {string} */
+                reason: "changed_by_others" | "restored_whole" | "hierarchy_not_restorable" | "later_action" | "history_gap";
+                revision: components["schemas"]["CreativeRevision"];
+                actor_kind: string;
+            } | null;
+        };
+        CreativeImageRunChanges: {
+            /** @enum {string} */
+            type_key: "layered_image";
+            document_id: string;
+            run_id: string;
+            current_revision: components["schemas"]["CreativeRevision"];
+            before_revision: string | null;
+            revisions: string[];
+            entries: components["schemas"]["CreativeImageRunEntry"][];
+            undo_all: components["schemas"]["CreativeImageRunPlan"];
+            event_seq: string;
+            plan_id: string;
+            pending_count: number;
+            sealed: boolean;
+            truncated: boolean;
+            next_cursor?: string;
+            preview?: components["schemas"]["CreativeImageState"];
+        };
+        CreativeImageProtectionRequest: {
+            /** Format: uuid */
+            operation_id: string;
+            /** Format: date-time */
+            client_created_at: string;
+            payload: components["schemas"]["CreativeImageProtectionPayload"];
+        };
+        CreativeImageProtectionPayload: {
+            revision: components["schemas"]["CreativeRevision"];
+            layer_id: string;
+            /** @enum {string} */
+            face: "image" | "mask";
+            evidence_id: string;
+        };
+        CreativeImageProtectionResult: {
+            seq: components["schemas"]["CreativeRevision"];
+            revision: components["schemas"]["CreativeRevision"];
         };
         CreativeImagePreviewPayload: {
             upload_id: string;
@@ -9255,7 +9409,7 @@ export interface components {
         CreativeDocumentExpectedUnits: {
             [key: string]: components["schemas"]["CreativeRevision"] | null;
         };
-        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
+        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。单操作 set_layer_pixels 或 set_mask_pixels 可附同操作、同面、同修订暂存的 evidence_id，过期返回 409 image_resolution_stale。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 及以上在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
         CreativeDocumentOperation: {
             op: string;
         } & {
@@ -10895,6 +11049,86 @@ export interface operations {
             };
         };
     };
+    createCreativeImageRunDecision: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageRunDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageRunDecisionResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createCreativeImageProtection: {
+        parameters: {
+            query?: {
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
+            };
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreativeImageProtectionRequest"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreativeImageProtectionResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     setCreativeImagePreview: {
         parameters: {
             query?: {
@@ -11159,6 +11393,11 @@ export interface operations {
         parameters: {
             query: {
                 run_id: string;
+                cursor?: string;
+                preview_key?: string;
+                plan_id?: string;
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，支持原五种调整传 adjustments-v1，支持扩展调整和着色、色温等新增参数传 adjustments-v2。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
             path: {
@@ -11174,10 +11413,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CreativeSceneRunChanges"];
+                    "application/json": components["schemas"]["CreativeSceneRunChanges"] | components["schemas"]["CreativeImageRunChanges"];
                 };
             };
-            /** @description 请求失败；400 validation_failed 表示缺少 run_id 或运行写出的修订超过 500 个（改用历史版本列表），404 表示文档或运行不存在、不属于本账号，或文档不是场景 */
+            /** @description 请求失败；400 validation_failed 表示缺少 run_id 或运行写出的修订超过 500 个（改用历史版本列表），404 表示文档或运行不存在、不属于本账号，或文档类型不支持本轮改动 */
             default: {
                 headers: {
                     [name: string]: unknown;

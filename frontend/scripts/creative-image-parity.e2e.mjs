@@ -7,7 +7,7 @@ const server = await createServer({
   configFile: false,
   cacheDir: 'node_modules/.vite-image-parity',
   server: { host: '127.0.0.1', port: 0, hmr: false },
-  optimizeDeps: { noDiscovery: true, include: ['fflate', 'react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'] },
+  optimizeDeps: { noDiscovery: true, include: ['lucide-react', 'fflate', 'react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime'] },
   plugins: [{
     name: 'selection-fixture',
     resolveId(id) { if (id === '/selection-mount.js') return id },
@@ -16,6 +16,17 @@ const server = await createServer({
         import React from 'react'
         import { createRoot } from 'react-dom/client'
         import { ImageSelectionAttachment } from '/src/creative-canvas/editor/AgentImage.tsx'
+        import { HistoryDrawer } from '/src/creative-image/ui/HistoryDrawer.tsx'
+        export function history() {
+          const host = document.createElement('div')
+          document.body.append(host)
+          const root = createRoot(host)
+          root.render(React.createElement(HistoryDrawer, {
+            currentRevision: '9', documentID: 'i5-test', width: 264,
+            kept: [{ id: 'test', direction: 'undo', label: '蒙版笔迹', reason: '助手已更新该内容（第 9 版）' }],
+            onClose() { root.unmount(); host.remove() },
+          }))
+        }
         export function mount(draft) {
           const host = document.createElement('div')
           host.style.width = '282px'
@@ -200,7 +211,61 @@ try {
       } finally {
         big.dispose()
       }
-      return { messages, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
+      // Use the real editor path and OPFS, with no network or colour change.
+      const { ImageSession } = await import('/src/creative-image/state/session.ts')
+      const { BrushEditing } = await import('/src/creative-image/engine/brushEditing.ts')
+      const { pixelDraftStore } = await import('/src/creative-image/state/pixelDraft.ts')
+      const layer = { ...base, manifest_root_id: undefined, pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
+        mask: { enabled: true, density: 1, feather: 0, default_fill: 'white' } }
+      const doc = { id: 'doc', revision: '1', image: { ...state, layers: [layer] },
+        unit_revs: { canvas: '1', layers: '1', 'layer:photo': '1', 'layer:photo:mask': '1' } }
+      const store = () => pixelDraftStore('image-parity', 'doc')
+      const session = new ImageSession({
+        accountID: 'image-parity', documentID: 'doc', tabSessionID: 'test', draftStore: store(),
+        clock: { now: Date.now, online: () => false, setTimeout: (f, t) => setTimeout(f, t), clearTimeout: id => clearTimeout(id) },
+        transport: { readDocument: async () => doc }, publishRaster: async () => { throw new Error('空笔不应上传分块') },
+      })
+      await session.start()
+      session.attach()
+      const controller = new BrushEditing(session, view, gpu, msg => messages.push(msg))
+      const input = { layer, canvas: state.canvas, mask: true, selection: null, tool: 'brush', color: '#ffffff', settings }
+      try {
+        controller.begin(input, samples[0])
+        controller.cancel()
+        controller.begin(input, samples[0])
+        for (const point of samples.slice(1)) controller.append([point], [])
+        if (await controller.end('up')) throw new Error('同色笔迹不应改变像素版本')
+        for (let i = 0; i < 150 && !session.snapshot().localSave?.durable; i++) await new Promise(r => setTimeout(r, 10))
+        const draft = await store().read('test')
+        if (draft?.commands.length !== 1 || draft.rasters.size || draft.commands[0].ops.length ||
+            draft.commands[0].evidence?.face !== 'mask' || session.historyCursor() !== null)
+          throw new Error('同色保护没有保存到 OPFS ' + JSON.stringify(session.snapshot().localSave))
+        const raw = atob(draft.commands[0].evidence.encoded)
+        if (!raw.length || raw.length % 6) throw new Error('游程无效')
+        const spans = new DataView(Uint8Array.from(raw, c => c.charCodeAt(0)).buffer)
+        let crossed = false
+        for (let i = 0; i < raw.length; i += 6) {
+          const x = spans.getUint32(i, true) % width
+          if (x < edge && x + spans.getUint16(i + 4, true) > edge) crossed = true
+        }
+        if (!crossed) throw new Error('跨块笔迹的覆盖出现断点')
+        session.recordSample('foreground', '#ffffff', '1')
+        session.swapSamples()
+        for (const sampled of [true, false]) {
+          if (!sampled) session.clearSamples('background')
+          controller.begin({ ...input, tool: 'eraser' }, samples[0])
+          await controller.end('up')
+          for (let i = 0; i < 150 && !session.snapshot().localSave?.durable; i++) await new Promise(r => setTimeout(r, 10))
+          const next = await store().read('test')
+          if (next?.commands.length !== (sampled ? 2 : 3) ||
+              next.commands.at(-1)?.evidence?.sampleRevision !== (sampled ? '1' : undefined))
+            throw new Error('蒙版橡皮擦没有保留正确的背景色来源')
+        }
+      } finally {
+        controller.detach(() => {})
+        session.dispose()
+      }
+      return { journal: 'OPFS', messages, footprintCases: 8, curveBytes: reference.length, brushBytes: result.length }
     } finally {
       ctx.close()
       view.dispose()
@@ -241,6 +306,20 @@ try {
   assert.equal(await page.locator('[data-usage="limited"]').count(), 1)
   await scope.getByRole('button', { name: '移除' }).click()
   await scope.waitFor({ state: 'detached' })
+  await page.route('**/documents/i5-test/revisions?*', route => route.fulfill({ json: { items: [], next_cursor: null } }))
+  await page.evaluate(async () => {
+    await import('/src/creative-image/image.css')
+    const { history } = await import('/selection-mount.js')
+    history()
+  })
+  const drawer = page.getByRole('complementary', { name: '历史版本' })
+  await drawer.getByText('本次已保留现状（1）').click()
+  await drawer.getByText('未撤销「蒙版笔迹」').waitFor()
+  assert.ok(await drawer.getByText('助手已更新该内容（第 9 版）').isVisible())
+  assert.ok(await drawer.locator('ol').evaluate(el => el.scrollWidth <= el.clientWidth &&
+    getComputedStyle(el).overflowY === 'auto' && el.getBoundingClientRect().height > 0))
+  await drawer.getByRole('button', { name: '关闭历史版本' }).click()
+  await drawer.waitFor({ state: 'detached' })
   assert.deepEqual([...errors, ...report.messages], [])
   console.log(report)
 } finally {

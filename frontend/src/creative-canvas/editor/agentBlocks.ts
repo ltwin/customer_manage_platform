@@ -279,3 +279,15 @@ export function currentStep(view: RunView): string {
   if (open?.type === 'compaction') return '正在整理上下文'
   return view.run.state === 'running' ? '正在思考' : runLabels[view.run.state]
 }
+
+export type ImageRunTarget = { documentID: string; nodeID: string }
+
+export function imageWriteBlock(block: AgentBlock, target: ImageRunTarget) {
+  if (block.type !== 'tool' || !renderable(block) ||
+      !['edit_image_doc', 'transform_image_layer', 'paint_image'].includes(text(block.payload.tool_key))) return false
+  // A run can write several documents. Only use a node reference if there
+  // is no explicit document and the tool has a single, unambiguous target.
+  if (block.payload.document_id !== undefined) return block.payload.document_id === target.documentID
+  const refs = nodeRefs(block)
+  return refs.length === 1 && refs[0] === target.nodeID
+}

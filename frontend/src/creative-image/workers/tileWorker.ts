@@ -1,3 +1,4 @@
+import { accumulateChanges, resolvePixels } from './pixelResolution.ts'
 import { bucketCoverage } from './bucket.ts'
 import { applySelection } from '../state/selection.ts'
 /// <reference lib="webworker" />
@@ -18,6 +19,16 @@ self.onmessage = async (event: MessageEvent<TileWorkerRequest>) => {
   const req = event.data
   try {
     switch (req.op) {
+      case 'resolvePixels': {
+        const result = resolvePixels(req.input)
+        respond({ id: req.id, ok: true, op: req.op, result }, [result.pixels.buffer, result.conflicts.buffer])
+        return
+      }
+      case 'accumulateChanges': {
+        const result = accumulateChanges(req.input)
+        respond({ id: req.id, ok: true, op: req.op, result }, [result.buffer])
+        return
+      }
       case 'bucket': {
         const result = bucketCoverage(req.input)
         respond({ id: req.id, ok: true, op: 'bucket', result }, Array.from(result.values(), (tile) => tile.buffer))

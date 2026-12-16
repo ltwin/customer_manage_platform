@@ -47,6 +47,7 @@ export type PaintRequest =
   | { color: string; opacity: number; seed?: SelectPoint }
   | { line: GradientLine }
 export function paintBlockReason(
+  layers: readonly ImageLayer[],
   layer: ImageLayer | null,
   mask: boolean,
   selection: Selection | null,
@@ -55,6 +56,14 @@ export function paintBlockReason(
   if (!layer) return '请先选择图层'
   if (layer.locked_all) return '请先解除图层的全部锁定'
   if (selection?.max === 0) return '选区为空，取消选区后可编辑整个画布'
+  if (copying && (mask || !selection)) return '请先在图像图层上建立选区'
+  let parent = layer.parent_id
+  for (let depth = 0; parent; depth++) {
+    const group = layers.find(l => l.id === parent)
+    if (!group || group.kind !== 'group' || depth >= layers.length) return '图层组已变化，请重新选择'
+    if (group.locked_all) return '请先解除图层或所在组的全部锁定'
+    parent = group.parent_id
+  }
   if (mask) return layer.mask ? null : '图层蒙版已移除'
   if (layer.kind !== 'pixel') return '请先选中像素图层或组蒙版'
   return !copying && layer.locked_pixels ? '图像像素已锁定' : null
@@ -62,13 +71,12 @@ export function paintBlockReason(
 
 export function brushBlockReason(state: ImageState, layer: ImageLayer | null,
   mask: boolean, selection: Selection | null, tool: BrushTool) {
-  const reason = paintBlockReason(layer, mask, selection)
+  const reason = paintBlockReason(state.layers, layer, mask, selection)
   if (reason || !layer) return reason
   if (!mask && tool === 'eraser' && layer.locked_transparency) return '擦除图像前请解除透明像素锁定'
   if (mask && !layer.mask?.enabled) return '请先启用图层蒙版'
   let current: ImageLayer | undefined = layer
   while (current) {
-    if (current.locked_all) return '请先解除图层或所在组的全部锁定'
     if (!current.visible) return '请先显示图层和所在的组'
     const parent: string | null = current.parent_id
     current = parent ? state.layers.find(l => l.id === parent) : undefined
@@ -169,6 +177,7 @@ export async function paintFace(args: {
   session: Pick<ImageSession, 'pixelsForRead' | 'stagePatch' | 'stagePixels' | 'stageMask'>
   gpu: Pick<ImageCompositor, 'adoptImportedTile' | 'readRawTile' | 'renderDeferred' | 'colorTile'>
   pool: Pick<TileWorkerPool, 'bucket'>
+  layers: readonly ImageLayer[]
   layer: ImageLayer
   mask: boolean
   canvas: SelectSize
@@ -180,9 +189,8 @@ export async function paintFace(args: {
   const { session, gpu, pool, layer, mask, canvas, selection, settings, request, signal } = args
   signal.throwIfAborted()
   const copy = 'copy' in request
-  const blocked = paintBlockReason(layer, mask, selection, copy)
+  const blocked = paintBlockReason(args.layers, layer, mask, selection, copy)
   if (blocked) throw new Error(blocked)
-  if (copy && (mask || !selection)) throw new Error('请先在图像图层上建立选区')
   const seed = 'seed' in request ? request.seed : undefined
   if (seed) {
     const x = Math.floor(seed.x),

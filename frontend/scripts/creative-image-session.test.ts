@@ -240,7 +240,7 @@ test('Multi-tab sync handles incremental removed_units + root-hash diff, whole r
   ]
   const res1 = await session.syncFromServer()
   assert.equal(res1, 'incremental')
-  assert.equal(session.snapshot().base?.layers?.length ?? session.snapshot().base?.image.layers.length, 1)
+  assert.equal(session.snapshot().base?.image.layers.length, 1)
   assert.equal(session.snapshot().base?.image.layers[0]?.name, '新名称')
   assert.equal(session.snapshot().base?.image.layers[0]?.manifest_root_id, rootNew)
   // Manifest fetch only requested the NEW root hash (rootNew), not rootOld!
@@ -290,7 +290,7 @@ test('Multi-tab sync handles incremental removed_units + root-hash diff, whole r
   session.dispose()
 })
 
-test('Own-undo skips units advanced by another tab/actor and swaps pixel manifest root with zero reupload', async () => {
+test('Own-undo stops on units advanced by another tab/actor and swaps pixel manifest root with zero reupload', async () => {
   const idA = generateLayerID()
   const root1 = `m2_${'1'.repeat(64)}`
   const root2 = `m2_${'2'.repeat(64)}`
@@ -356,10 +356,22 @@ test('Own-undo skips units advanced by another tab/actor and swaps pixel manifes
   const curBase = session.snapshot().base!
   curBase.unit_revs[`layer:${idA}`] = '4'
 
-  // Pressing Cmd+Z must SKIP step 2 (advanced by other tab) and undo step 1 directly back to root1 with zero upload!
-  const undoResult = await session.undo()
-  assert.equal(undoResult.applied, true)
-  assert.match(undoResult.notice ?? '', /已跳过/)
+  const cursor = session.historyCursor()
+  for (let i = 0; i < 2; i++) {
+    const blocked = await session.undo()
+    assert.equal(blocked.applied, false)
+    assert.match(blocked.notice ?? '', /不透明度/)
+    assert.equal(session.historyCursor(), cursor)
+    assert.equal(sentOps.length, 2)
+    assert.equal(session.snapshot().canRedo, false)
+    if (!i) session.clearNotice()
+  }
+  const conflict = session.snapshot().blockedHistory!
+  assert.equal(session.keepHistoryStep('undo', 'wrong'), false)
+  assert.equal(session.keepHistoryStep('undo', conflict.id), true)
+  assert.equal(session.keepHistoryStep('undo', conflict.id), false)
+  assert.equal(session.snapshot().keptHistory[0]?.label, '修改不透明度')
+  assert.equal((await session.undo()).applied, true)
   assert.equal(session.snapshot().base?.image.layers[0]?.manifest_root_id, root1)
   const lastSent = sentOps.at(-1) as { operations: ImageOperation[] }
   assert.equal(lastSent.operations[0]?.op, 'set_layer_pixels')
@@ -601,21 +613,23 @@ test('B3: own-undo 409 before SSE skips without overwriting Tab B rename, and do
   })
   assert.equal(session.snapshot().base?.revision, '2')
 
-  // A selection anchored to a rejected edit must not obscure earlier entries.
+  // A selection anchored to a rejected edit must stay at that step.
   session.recordSelection(originalSelection, null)
   // Tab B advances layer to rev 3 on server BEFORE SSE reaches Tab A!
   serverDoc = makeDoc('3', [makeLayer(idA, 0, { name: 'Tab B 新命名' })])
   mode = 'undo_conflict'
 
-  // Tab A presses Cmd+Z -> gets 409 -> MUST skip without replaying, keep Tab B's name, and notify!
+  // 409 keeps the local cursor and the remote name, without replaying.
   const beforeCalls = sentPayloads.length
   const undoRes = await session.undo()
   assert.equal(undoRes.applied, false)
   assert.equal(undoRes.skipped, true)
-  assert.match(undoRes.notice ?? '', /已跳过.*避免覆盖新改动/)
+  assert.match(undoRes.notice ?? '', /未能撤销/)
+  assert.equal(session.snapshot().canUndo, true)
+  assert.equal(session.snapshot().canRedo, false)
   assert.equal(session.canStepSelection(false), true)
-  assert.equal(session.stepSelection(false), null)
-  assert.equal(session.stepSelection(true), originalSelection)
+  assert.equal(session.stepSelection(false), originalSelection)
+  assert.equal(session.stepSelection(true), null)
   // Exactly ONE command attempt (the rejected undo), ZERO replay command!
   assert.equal(sentPayloads.length, beforeCalls + 1)
   assert.equal(session.snapshot().base?.image.layers[0]?.name, 'Tab B 新命名')
@@ -859,7 +873,7 @@ test('R2-1: OPFS writes tiles strictly before metadata, rejects half-written ops
   }
 
   let serverDoc = docV1
-  const seenCommands: { opID: string; expected: Record<string, string> | undefined; ops: ImageOperation[] }[] = []
+  const seenCommands: { opID: string; expected: Record<string, string | null> | undefined; ops: ImageOperation[] }[] = []
   let failAddLayers = false
 
   const transport: ImageSessionTransport = {
@@ -1430,7 +1444,7 @@ test('R2-3: skipped-revision ACK pulls intermediate revisions before advancing c
     async readRevision(_id, rev, units): Promise<RevisionView> {
       revisionReads += 1
       const image_units: Record<string, unknown> = {}
-      for (const u of units) {
+      for (const u of units ?? []) {
         if (u === `layer:${idA}:pixels`) {
           image_units[u] = {
             manifest_root_id: rootV2,
@@ -1441,6 +1455,7 @@ test('R2-3: skipped-revision ACK pulls intermediate revisions before advancing c
         }
       }
       return {
+        ...revisions.find(item => item.revision === rev)!,
         revision: rev,
         title: docV3.title,
         unit_revs: docV3.unit_revs,
@@ -1569,7 +1584,7 @@ test('undo while PUT is blocked aborts the local upload, ignores late results an
     transport: localTransport(doc, async (_, __, ___, body) => {
       sends++
       assert.doesNotMatch(JSON.stringify(body), /local-/)
-      return { revision: '2', changed_units: ['layers'], removed_units: [], annotated_units: [] }
+      return { revision: '2', changed_units: ['layers'], removed_units: [], annotated_units: [], reset_required: false }
     }),
   })
   await session.start()
@@ -1620,7 +1635,7 @@ test('a lost command receipt reloads once and retries the frozen request without
     transport: localTransport(confirmed, async (...args) => {
       commands.push(args.slice(0, 4))
       await gate.promise
-      return { revision: '2', changed_units: ['layers'], removed_units: [], annotated_units: [] }
+      return { revision: '2', changed_units: ['layers'], removed_units: [], annotated_units: [], reset_required: false }
     }),
   })
   await second.start()
@@ -1648,7 +1663,7 @@ test('undo after sending preserves the inverse projection until compensation is 
         assert.deepEqual(body.operations, [{ op: 'remove_layers', ids: ['photo'] }])
         assert.equal(body.expected?.layers, '2')
       }
-      return { revision: String(count + 1), changed_units: ['layers'], removed_units: [], annotated_units: [] }
+      return { revision: String(count + 1), changed_units: ['layers'], removed_units: [], annotated_units: [], reset_required: false }
     }),
   })
   await session.start()
@@ -1705,7 +1720,7 @@ test('a lone local transform conflicting with another tab is published separatel
         if (++sends === 1) throw { code: 'creative_document_conflict' }
         assert.equal(payload.expected?.layers, '2')
         assert.equal(payload.operations[0]?.op, 'add_layers')
-        return { revision: '3', changed_units: ['layers'], removed_units: [], annotated_units: [] }
+        return { revision: '3', changed_units: ['layers'], removed_units: [], annotated_units: [], reset_required: false }
       }),
       readDocument: async () => ++reads === 1 ? initial : other,
     },
@@ -1736,7 +1751,7 @@ test('branching from an unacknowledged transform retains the shared original and
     },
     transport: localTransport(doc, async (_, __, ___, body) => {
       sent.push(body.operations as ImageOperation[])
-      return { revision: String(sent.length + 1), changed_units: ['layer:photo:pixels'], removed_units: [], annotated_units: [] }
+      return { revision: String(sent.length + 1), changed_units: ['layer:photo:pixels'], removed_units: [], annotated_units: [], reset_required: false }
     }),
   })
   await session.start()
@@ -1777,7 +1792,7 @@ test('branching from an unacknowledged transform retains the shared original and
 })
 
 const ack = (n: number, ...units: string[]): CommandReceipt =>
-  ({ revision: String(n), changed_units: units, removed_units: [], annotated_units: [] })
+  ({ revision: String(n), changed_units: units, removed_units: [], annotated_units: [], reset_required: false })
 
 test('a lost layer ACK is journaled, backoff blocks followers and retries only the exact frozen request', async () => {
   const doc = makeDoc('1', [makeLayer('photo', 1)])
@@ -2787,7 +2802,7 @@ test('cold pixel history can undo and redo through a blocked receipt, then branc
   session.dispose()
 })
 
-test('a rejected optimistic undo skips the conflicting unit and preserves independent history', async () => {
+test('a rejected optimistic undo restores the blocked step before independent history', async () => {
   const doc = makeDoc('1', [makeLayer('photo', 1), makeLayer('other', 2)])
   let server = doc, sends = 0
   const session = new ImageSession({
@@ -2819,7 +2834,11 @@ test('a rejected optimistic undo skips the conflicting unit and preserves indepe
   assert.ok((await session.undo()).applied)
   assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 0)
   await flushSave(session)
-  assert.match(session.snapshot().notice!, /已跳过.*避免覆盖/)
+  assert.match(session.snapshot().notice!, /未能撤销/)
+  assert.equal(session.snapshot().canUndo, true)
+  assert.deepEqual((await session.undo()).applied, false)
+  assert.equal(sends, 3)
+  assert.equal(session.keepHistoryStep('undo', session.snapshot().blockedHistory!.id), true)
   assert.equal(session.snapshot().canRedo, false)
   assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 41)
   assert.ok((await session.undo()).applied)
@@ -2992,4 +3011,92 @@ test('idle detach keeps the document through remount grace, then releases it wit
   session.detach()
   advance(1201)
   assert.equal(session.isDisposed, true)
+})
+
+test('a confirmed edit retains its history position while the inverse is being saved, even after a lost response', async () => {
+  const doc = makeDoc('1', [makeLayer('photo', 1)])
+  const { clock, flushTimers } = makeClock()
+  const commands: string[] = []
+  const session = new ImageSession({
+    documentID: doc.id, accountID: 'a', clock,
+    draftStore: { read: async () => null, write: async () => {} },
+    transport: localTransport(doc, async (...args) => {
+      commands.push(JSON.stringify(args.slice(0, 4)))
+      if (commands.length === 2) throw new TypeError('Failed to fetch')
+      return ack(commands.length === 1 ? 2 : 3, 'layer:photo')
+    }),
+  })
+  await session.start()
+  await movePhoto(session, 25)
+  await flushSave(session)
+  const cursor = session.historyCursor()
+  assert.ok(cursor)
+  assert.ok((await session.undo()).applied)
+  assert.equal(session.snapshot().projected!.layers[0]!.offset_x, 0)
+  assert.equal(session.historyCursor(), cursor)
+  session.flushPending()
+  await untilSession(session, () => !!session.snapshot().localSave?.retryIn)
+  assert.equal(session.historyCursor(), cursor)
+  flushTimers()
+  await untilSession(session, () => !session.hasUnsaved)
+  assert.equal(commands.length, 3)
+  assert.equal(commands[1], commands[2])
+  assert.equal(session.historyCursor(), null)
+  assert.equal(session.snapshot().canRedo, true)
+  session.dispose()
+})
+
+test('rejected local mask undo/redo restores its selection or anchors a newer selection above the rejected step', async () => {
+  for (const redo of [false, true]) for (const newer of [false, true]) {
+    const doc = makeDoc('1', [makeLayer('photo', 1)])
+    const mask = { enabled: true, density: 1, feather: 0, default_fill: 'white' as const }
+    let server = doc, calls = 0
+    const gate = Promise.withResolvers<void>()
+    const session = new ImageSession({
+      documentID: doc.id, accountID: 'a', clock: makeClock().clock,
+      draftStore: { read: async () => null, write: async () => {} },
+      transport: {
+        ...localTransport(doc, async () => {
+          if (++calls === 1) return ack(2, 'layers', 'layer:photo', 'layer:photo:mask')
+          if (redo && calls === 2) return { ...ack(3, 'layers', 'layer:photo'), removed_units: ['layer:photo:mask'] }
+          await gate.promise
+          throw new ApiError(409, 'creative_document_conflict', '另一标签页已更新')
+        }),
+        readDocument: async () => server,
+      },
+    })
+    await session.start()
+    const sel = { width: 1024, height: 1024, tiles: new Map(), max: 255, background: 255, outline: '' }
+    const rollbacks: unknown[] = []
+    const stop = session.onSelectionRollback(s => rollbacks.push(s))
+    session.recordSelection(null, sel)
+    await session.commitOps({ label: '添加图层蒙版', ops: [{ op: 'set_layer_mask', id: 'photo', mask }], localEdit: true })
+    session.pairSelection(sel, null)
+    await flushSave(session)
+    server = makeDoc('3', [makeLayer('photo', 1, { mask: { ...mask, density: 0.5 } })],
+      { 'layer:photo:mask': '2', layers: '2', 'layer:photo:pixels': '1' })
+    assert.equal((await session.stepHistory(false)).selection, sel)
+    if (redo) {
+      await flushSave(session)
+      server = makeDoc('4', [makeLayer('photo', 1, { name: '用户改名' })], { layers: '3', 'layer:photo:pixels': '1' })
+      assert.equal((await session.stepHistory(true)).selection, null)
+    }
+    const actual = redo ? sel : null
+    const next = { ...sel, outline: 'new' }
+    if (newer) session.recordSelection(redo ? null : sel, next)
+    gate.resolve()
+    await flushSave(session)
+    assert.deepEqual(rollbacks, newer ? [] : [actual])
+    assert.equal(session.canStepSelection(false), newer || redo)
+    if (newer) {
+      assert.equal((await session.stepHistory(false)).selection, actual)
+      assert.equal((await session.stepHistory(true)).selection, next)
+      assert.equal((await session.stepHistory(false)).selection, actual)
+    }
+    if (redo && newer) assert.equal((await session.stepHistory(true)).selection, next)
+    assert.equal((await session.stepHistory(redo)).applied, false)
+    assert.equal(calls, redo ? 3 : 2)
+    stop()
+    session.dispose()
+  }
 })

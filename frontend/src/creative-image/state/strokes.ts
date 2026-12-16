@@ -1,3 +1,4 @@
+import type { StrokeCoverage } from './strokeCoverage.ts'
 import type { Selection } from './selection.ts'
 import type { DecodedTileSlice } from './imageDecode.ts'
 
@@ -6,6 +7,7 @@ export type StrokeEnd = 'up' | 'window-blur' | 'pointer-cancel' | 'capture-timeo
 // Coordinates stay relative to the pen-down grid. An earlier pen-up can move
 // the manifest origin by whole cells before this readback reaches the head.
 export type StrokePatch = {
+  coverage?: StrokeCoverage
   x: number
   y: number
   edge: 256 | 512
@@ -32,6 +34,8 @@ export type StrokeTicket = {
 }
 
 export type StrokeTarget = {
+  sampleRevision?: string
+  readRevision?: string
   layerID: string
   mask: boolean
   roots: string[]
@@ -191,7 +195,7 @@ export class StrokeQueue {
             this.receive(entry, Promise.resolve().then(entry.retry))
             return
           }
-          if (result.patch?.tiles.length) await this.apply(entry.target, result.patch)
+          if (result.patch?.tiles.length || result.patch?.coverage) await this.apply(entry.target, result.patch)
         } catch (error) {
           if (this.pending[0] !== entry) return
           this.error = error instanceof Error ? error : new Error(String(error))

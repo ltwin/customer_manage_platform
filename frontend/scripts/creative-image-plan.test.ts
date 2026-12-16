@@ -137,7 +137,8 @@ test('助手入口逐项核对操作、作用面、背景运行和只读限制',
   assert.deepEqual(new Set(Object.keys(editCatalog)), covered)
   for (const op of Object.values(toolOperations)) assert.ok(covered.has(op))
   for (const req of examples) {
-    const check = (opts = allowed) => preflightEdit(source, req, opts, () => 'fresh-id')
+    const check = (opts = allowed) => preflightEdit(source, req,
+      req.op === 'copy_selection' ? { ...opts, selection: applySelection(null, canvas, { type: 'all' }) } : opts, () => 'fresh-id')
     const result = check()
     const rule = editCatalog[req.op]
     assert.ok(rule.input && rule.target && rule.output && rule.lock && rule.executor)
@@ -166,6 +167,15 @@ test('像素、蒙版分开检查，软笔只写目标面，隐藏和被锁定�
     assert.throws(() => run({ ...req, id: 'b', face: 'mask' }), /蒙版/)
     assert.deepEqual(run({ ...req, face: 'mask' }, locked).writes, ['layer:a:mask'])
   }
+  const copy = { op: 'copy_selection', id: 'a', face: 'image' } as const
+  const all = applySelection(null, canvas, { type: 'all' })
+  assert.throws(() => run(copy), /选区/)
+  assert.throws(() => run(copy, source, empty), /选区/)
+  assert.throws(() => run({ ...copy, face: 'mask' }, source, all), /选区/)
+  assert.deepEqual(run(copy, locked, all).writes, ['layers'])
+  const lockedGroup = { ...doc, layers: doc.layers.map(l => l.id === 'g' ? { ...l, locked_all: true } : l) }
+  for (const op of ['fill', 'bucket', 'gradient', 'invert', 'copy_selection'] as const)
+    assert.throws(() => run({ op, id: 'c', face: 'image' }, lockedGroup, all), /锁定/)
   const stroke = { op: 'brush', id: 'c', face: 'image' } as const
   assert.ok(run(stroke).reads.includes('layer:g'))
   for (const patch of [{ locked_all: true }, { visible: false }]) {

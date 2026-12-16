@@ -509,7 +509,8 @@ func (d *DocumentState) mergeLayers(raw json.RawMessage, b *unitBatch) error {
 
 func (d *DocumentState) setLayerPixels(raw json.RawMessage) error {
 	var v struct {
-		Op string
+		Evidence string `json:"evidence_id,omitempty"`
+		Op       string
 		pixels
 	}
 	if err := creativeops.Decode(raw, &v); err != nil {
@@ -556,9 +557,10 @@ func (d *DocumentState) setLayerMask(raw json.RawMessage) error {
 
 func (d *DocumentState) setMaskPixels(raw json.RawMessage) error {
 	var v struct {
-		Op   string
-		ID   string
-		Root *string `json:"manifest_root_id"`
+		Evidence string `json:"evidence_id,omitempty"`
+		Op       string
+		ID       string
+		Root     *string `json:"manifest_root_id"`
 	}
 	if err := creativeops.Decode(raw, &v); err != nil {
 		return err
@@ -770,6 +772,11 @@ func checkLocked(before []Layer, after DocumentState, resize bool) error {
 }
 
 func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMessage) (DocumentState, []string, creativedocument.Changes, error) {
+	// A client cannot supply this context. The precomputed, locked image is
+	// used by both Touched and Apply only for this one internal command.
+	if r, ok := ctx.Value(decisionKey{}).(decisionImage); ok && r.doc == cur.Document.ID && r.at == cur.Revision && len(ops) == 1 && string(ops[0]) == `{"op":"apply_run_decision"}` {
+		return r.image, r.touched, r.changes, nil
+	}
 	d, err := decodeState(cur.Content.Payload)
 	b := unitBatch{checks: map[string]bool{}, written: map[string]bool{}}
 	if err != nil {
@@ -905,6 +912,38 @@ func checkMaskPairs(src, cur DocumentState, units []string) error {
 }
 
 func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentState, []string, creativedocument.Changes, error) {
+	return restoreImageUnits(old, cur, units, false)
+}
+
+// Only a recorded resize can translate position-locked members. Do not grant
+// that exception to arbitrary restore_units requests containing "canvas".
+func originTranslation(start []Layer, end DocumentState) (int, int, bool) {
+	var dx, dy int
+	found := false
+	if len(start) != len(end.Layers) {
+		return 0, 0, false
+	}
+	for _, old := range start {
+		next, err := end.find(old.ID)
+		if err != nil || next.Kind != old.Kind {
+			return 0, 0, false
+		}
+		x, y := next.X-old.X, next.Y-old.Y
+		if old.Kind != "pixel" && old.Mask == nil {
+			if x != 0 || y != 0 {
+				return 0, 0, false
+			}
+			continue
+		}
+		if found && (x != dx || y != dy) {
+			return 0, 0, false
+		}
+		dx, dy, found = x, y, true
+	}
+	return dx, dy, true
+}
+
+func restoreImageUnits(old, cur creativedocument.Current, units []string, resize bool) (DocumentState, []string, creativedocument.Changes, error) {
 	before, err := decodeState(cur.Content.Payload)
 	var c creativedocument.Changes
 	if err != nil {
@@ -938,7 +977,7 @@ func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentSt
 			}
 		}
 	}
-	if err := checkLocked(start, before, false); err != nil {
+	if err := checkLocked(start, before, resize); err != nil {
 		return before, nil, c, err
 	}
 	previous, err := adjustmentBases(start)

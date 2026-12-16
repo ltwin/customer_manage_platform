@@ -1,3 +1,4 @@
+import { comparisonBudget, comparisonBytes, type PixelDifference, type PixelMerge, type PixelMergeResult } from './pixelResolution.ts'
 import type { BucketInput } from './bucket.ts'
 import type { Selection, SelectionCommand, SelectSize } from '../state/selection.ts'
 import type {
@@ -271,11 +272,56 @@ export class TileWorkerPool {
       if (slot?.busy?.request.op === 'fetchAndDecodeTile') {
         slot.worker.postMessage({ op: 'cancelFetch', id } satisfies TileWorkerRequest)
       } else if (slot) {
-        this.onError(slot, slot.busy?.request.op === 'bucket' ? '油漆桶计算已中止' : '选区计算已中止')
+        const op = slot.busy?.request.op
+        this.onError(slot, op === 'bucket' ? '油漆桶计算已中止' : op === 'select' ? '选区计算已中止' : '分块比较已中止')
       }
     }
     signal.addEventListener('abort', abort, { once: true })
     return result.finally(() => signal.removeEventListener('abort', abort))
+  }
+
+  // Reserve the result and source copies before queueing so multiple previews
+  // cannot fan out across the pool and exceed the comparison memory limit.
+  private pendingComparisonBytes = 0
+
+  private async compare(input: PixelMerge | PixelDifference, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    const bytes = comparisonBytes(input)
+    if (this.pendingComparisonBytes + bytes > comparisonBudget) throw new Error('超出分块比较预算')
+    this.pendingComparisonBytes += bytes
+    try {
+      const transfer: ArrayBuffer[] = []
+      const copy = (src: Uint8Array) => {
+        const bytes = new Uint8Array(src)
+        transfer.push(bytes.buffer)
+        return bytes
+      }
+      const { width, height, format } = input
+      const source = { width, height, format, base: copy(input.base),
+        protectedMask: input.protectedMask && copy(input.protectedMask) }
+      const id = this.nextID
+      const request: WorkerRequestBody = 'proposal' in input
+        ? { op: 'resolvePixels', input: { ...source, proposal: copy(input.proposal), head: copy(input.head) } }
+        : { op: 'accumulateChanges', input: { ...source, intermediate: copy(input.intermediate) } }
+      const result = this.enqueue<Extract<TileWorkerResponse, { op: 'resolvePixels' | 'accumulateChanges' }>>(
+        request, { priority: 1, transfer },
+      )
+      return await this.abortTask(id, result, signal)
+    } finally {
+      this.pendingComparisonBytes -= bytes
+    }
+  }
+
+  async resolvePixels(input: PixelMerge, signal?: AbortSignal): Promise<PixelMergeResult> {
+    const result = await this.compare(input, signal)
+    if (result.op !== 'resolvePixels') throw new Error('分块比较响应无效')
+    return result.result
+  }
+
+  async accumulateChanges(input: PixelDifference, signal?: AbortSignal): Promise<Uint8Array> {
+    const result = await this.compare(input, signal)
+    if (result.op !== 'accumulateChanges') throw new Error('分块比较响应无效')
+    return result.result
   }
 
   /** Consumes the caller's source copies. Selection buffers remain live in the editor. */

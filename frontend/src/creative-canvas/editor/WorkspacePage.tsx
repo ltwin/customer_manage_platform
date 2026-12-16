@@ -277,6 +277,16 @@ function Workspace({ account }: { account: string }) {
   const [agentState, setAgentState] = useState<'run' | 'wait' | undefined>(undefined)
   const editingScene = maximized?.typeKey === 'core.scene'
   const editingImage = maximized?.typeKey === 'core.layered_image'
+  const [imageRun, setImageRun] = useState<import('./AgentImage.tsx').ImageRunNotice | null>(null)
+  const imageDoc = editingImage ? maximized.id : null
+  const imageNode = editingImage ? maximized.nodeID : null
+  const imageRunControl = useMemo(() => imageDoc && imageNode ? {
+    documentID: imageDoc, nodeID: imageNode,
+    onRun: (runID: string, open: boolean) => setImageRun({ documentID: imageDoc, runID, open }),
+  } : undefined, [imageDoc, imageNode])
+  useEffect(() => {
+    setImageRun(previous => previous?.documentID === imageDoc ? previous : null)
+  }, [imageDoc])
   const editingFullscreen = editingScene || editingImage
   const pendingOpenLayeredImage = useRef<string | null>(null)
   useEffect(() => {
@@ -2184,6 +2194,7 @@ function Workspace({ account }: { account: string }) {
           onStateChange={setAgentState}
           selection={maximized ? [] : selection}
           canvasFocus={maximized ? null : selection.length === 1 ? selection[0] : null}
+          imageRunControl={imageRunControl}
           editingSceneID={maximized?.typeKey === 'core.scene' ? maximized.id : null}
           catalog={agentCatalog}
           onReloadCatalog={reloadAgentCatalog}
@@ -2971,6 +2982,7 @@ function Workspace({ account }: { account: string }) {
           }
         >
           <LayeredImageEditor
+            imageRun={imageRun}
             key={`${account}:${maximized.id}`}
             documentID={maximized.id}
             canvasID={canvasID}

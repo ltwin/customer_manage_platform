@@ -82,8 +82,12 @@ export function useSelection(
   }, [assign, cancel, session])
   useEffect(() => {
     reset()
-    return cancel
-  }, [id, reset, cancel])
+    const stop = session.current?.onSelectionRollback(assign)
+    return () => {
+      stop?.()
+      cancel()
+    }
+  }, [id, reset, cancel, session, assign])
   useEffect(() => {
     const prev = liveSize.current
     liveSize.current = size

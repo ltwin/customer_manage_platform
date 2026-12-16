@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { ImageRunTarget } from './agentBlocks.ts'
 import type { RegionPreview, SharedSelection } from '../../creative-image/state/editRegion.ts'
 
 type SelectionProps = {
@@ -61,4 +62,17 @@ export function ImageSelectionAttachment({ draft, thumbnail, disabled, onRemove,
       </div>
     </fieldset>
   )
+}
+
+export type ImageRunNotice = { documentID: string; runID: string; open: boolean }
+export type ImageRunControl = ImageRunTarget & { onRun: (runID: string, open: boolean) => void }
+
+// An activity notification may decorate a layer but never opens a panel.
+// Read the real document projection only for an active or explicitly opened run.
+export function ImageRunLink({ runID, active, onRun }: {
+  runID: string; active: boolean; onRun: ImageRunControl['onRun']
+}) {
+  return <button type="button" className="btn is-compact" onClick={() => onRun(runID, true)}>
+    {active ? '查看图像处理进度' : '查看本轮图像改动'}
+  </button>
 }
