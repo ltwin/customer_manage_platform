@@ -112,6 +112,7 @@
 | `references`（节点入边与草稿参考，含角色卡展开结果） | 画布图 | array | 视模式 | 否 | 空数组表示无参考 | 顺序为草稿参考 → 节点输入 → 入边（同组按 `slot`/`ordinal`/`ID`，角色卡原地按 `views` 展开，`@` 不重排；角色卡 ≤8 张，展开后总输入 ≤50 项）。`generation_mode = "reference"`：无媒体参考走文生；有媒体参考走多模态（最多 9 图 JPEG/PNG/WebP ≤30MB、3 视频 MP4 ≤50MB、3 音频 MP3/WAV ≤15MB，可混文本参考）；`generation_mode = "frames"`：仅允许 1–2 张图（JPEG/PNG/WebP ≤30MB，可含文本参考），第 1 张为首帧、第 2 张为尾帧 |
 
 ### 成功响应
+- 内置助手工具 `generate_node` 的 `apply_state = applied` 表示已登记新版本。仅当 `currently_displayed = true` 时，读取结果时选中的主版本才属于本次生成。固定主版本时需说明新版本已保存、当前画面未切换。此字段仅用于内置助手的工具结果。
 - `GET /api/v1/creative/generation/catalog`：200，当配置 `RUNNINGHUB_API_KEY`、`CREATIVE_GENERATION_PROTECTION_KEY` 且运行环境具备 `video/mp4` 校验能力（`ffprobe` 可用）时，`models[]` 在既有图像模型之后包含单一 `kind = "video"` 条目：
   - `key = "minimax-h3"`，`label = "MiniMax H3"`，`configuration_revision` 为首候选策略版本号（首期 `"runninghub-videos-2026-12-04"`），`parameters` 含 `generation_mode`（`["reference", "frames"]`，默认 `"reference"`）、`aspect_ratio`（`adaptive` 及 6 种比例，默认 `"16:9"`，`modes: ["reference"]`）、`resolution`（`768P` / `2K`，默认 `"2K"`）与 `duration`（`"5"`–`"15"`，默认 `"5"`）。
   - 未配置 `RUNNINGHUB_API_KEY` 或缺少 `ffprobe` 时不包含该视频模型。

@@ -38,11 +38,11 @@ type AgentGenerationResult struct {
 	ExecutionID string `json:"execution_id"`
 	// State 取 succeeded / failed / cancelled / running，只说生成本身。
 	State string `json:"state"`
-	// ApplyState 说结果有没有放到节点上：pending 还没放；applied 已切换显示；
-	// conflicted / discarded / expired 没有采用（期间节点被改动、清空或删除）。
-	// 只有 applied 能说节点已更新；之后摄影师切回别的版本不在这里反映。
+	// applied 包括固定主版本时仅登记新版本的情况。
 	ApplyState string `json:"apply_state"`
-	Error      string `json:"error,omitempty"`
+	// CurrentlyDisplayed 表示读取结果时，主版本是否属于本次生成。
+	CurrentlyDisplayed bool   `json:"currently_displayed"`
+	Error              string `json:"error,omitempty"`
 	// ContentRevisionIDs 是本次登记的作品版本，可用 read_asset 查看。
 	ContentRevisionIDs []string `json:"content_revision_ids,omitempty"`
 }
@@ -196,7 +196,7 @@ func AgentGenerationInTx(ctx context.Context, tx store.TxAccountScope, canvasID,
 		return result, false, nil
 	}
 	result.State, result.ApplyState, result.Error = e.State, e.ApplyState, e.Error
-	if result.ContentRevisionIDs, err = creativecanvas.ExecutionOutputRevisionsInTx(ctx, tx, canvasID, executionID); err != nil {
+	if result.ContentRevisionIDs, result.CurrentlyDisplayed, err = creativecanvas.ExecutionOutputsInTx(ctx, tx, canvasID, e); err != nil {
 		return result, false, err
 	}
 	return result, true, nil

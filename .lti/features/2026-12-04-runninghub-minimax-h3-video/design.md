@@ -187,7 +187,7 @@ flowchart LR
 ### 6. 前端参数面板重构与空节点画幅兜底
 
 - **命名去「Image」化与控件扩展**：
-  - `frontend/src/creative-canvas/editor/generation.ts`：重命名 `generationParameterKeys = ['generation_mode', 'quality', 'resolution', 'duration', 'background', 'aspect_ratio', 'count']` 与 `generationSummary`；`optionLabels.aspect_ratio` 补充 `adaptive: '自适应'`；`optionLabel` 对 `duration` 返回 `` `${value}秒` ``；`generationSummary` 在 `resolution` 后拼接 `duration`，仅 `ratio === 'auto'` 时省略 `resolution`（`adaptive` 保留 `resolution`）。新增纯函数 `emptyNodeRatio(node, draft, catalog)` 统一计算空节点比例显示值（无 `aspect_ratio` 字段的模型返回 `'first_frame'`，其余优先草稿显式值 → 目录默认值 → `''`）。
+  - `frontend/src/creative-canvas/editor/generation.ts`：重命名 `generationParameterKeys = ['generation_mode', 'aspect_ratio', 'quality', 'resolution', 'duration', 'background', 'count']` 与 `generationSummary`；`optionLabels.aspect_ratio` 补充 `adaptive: '自适应'`；`optionLabel` 对 `duration` 返回 `` `${value}秒` ``；`generationSummary` 在 `resolution` 后拼接 `duration`，仅 `ratio === 'auto'` 时省略 `resolution`（`adaptive` 保留 `resolution`）。新增纯函数 `emptyNodeRatio(node, draft, catalog)` 统一计算空节点比例显示值（无 `aspect_ratio` 字段的模型返回 `'first_frame'`，其余优先草稿显式值 → 目录默认值 → `''`）。
   - `frontend/src/creative-canvas/editor/GenerationParameters.tsx`（由 `ImageParameters.tsx` 重命名）与 `generation.css`：`RatioGlyph` 对 `auto` 与 `adaptive` 渲染虚线方框图标；`autoRatio` 保持 `=== 'auto'`（选 `adaptive` 不禁用 `resolution`）；连续时长使用 `.cc-range-input` 滑块。
 - **空节点尺寸与参考角标修复**：
   - `NodeGenerationPanel.tsx`：`fitEmptyNode` 通过 `emptyNodePreviewSize` 和画布 outbox 调整尺寸，空视频节点等比缩放并兜底 `minNodeHeight = 100`（若按当前宽度算出的高度 `< 100`，则以高度 `100` 反算宽度并钳位在 `[160, 1200]`），消除宽 160 选 `21:9` 触发服务端 400 的问题；选中 `generation_mode=frames` 时在参考槽位上展示「首帧」/「尾帧」角标（按既有 `promptReferences` 顺序，不做拖拽重排）。
@@ -207,6 +207,12 @@ flowchart LR
 
 | 位置 | 动作 | 说明 |
 |---|---|---|
+| `backend/internal/creativecanvas/execution.go` | 修改 | 按版本 ID 核对本次执行的结果是否仍在显示，避免固定主版本时误报切换 |
+| `backend/internal/platform/llmgateway/generation_runninghub_test.go` | 修改 | 覆盖图片与视频共用的矛盾受理响应 |
+| `frontend/src/creative-canvas/editor/queue.ts` | 修改 | 提供尚未被快照吸收的保存回执，保持空节点比例稳定 |
+| `frontend/src/creative-canvas/editor/outbox.ts` | 修改 | 按目标节点已有最大序号追加参考边，避免首尾帧预览颠倒 |
+| `frontend/src/creative-canvas/editor/MediaView.tsx` | 修改 | 在引用选择按钮内显示非交互失败占位 |
+| `frontend/scripts/creative-canvas-sync-stabilize.test.ts` | 修改 | 回归首尾帧待确认顺序与延迟快照下的比例显示 |
 | `api/openapi.yaml` | 修改 | 为 `CreativeGenerationParameter` 新增向后兼容可选属性 `modes?: string[]` |
 | `backend/internal/platform/httpapi/api.gen.go` | 修改 | `make generate` 同步生成 `CreativeGenerationParameter.Modes` |
 | `frontend/src/api/schema.d.ts` | 修改 | `make generate` 同步生成 `CreativeGenerationParameter.modes` |

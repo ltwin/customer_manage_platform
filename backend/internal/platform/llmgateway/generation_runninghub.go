@@ -123,24 +123,38 @@ func (a *RunningHubImages) Observe(ctx context.Context, call GenerationCall) (Ge
 	return a.event(t)
 }
 
+func plainRunningHubRejection(raw []byte) bool {
+	switch strings.ToLower(strings.TrimSpace(string(raw))) {
+	case "", "unauthorized", "forbidden", "payment", "payment required":
+		return true
+	default:
+		return false
+	}
+}
+
 func parseRunningHubSubmitResponse(status int, raw []byte) (runningHubTask, *GenerationEvent, error) {
 	var t runningHubTask
-	decoded := json.Unmarshal(raw, &t) == nil
-	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusPaymentRequired {
-		// 鉴权/余额错误若矛盾携带 taskId，则无法证明未建单，必须严守受理未知。
-		if decoded && t.TaskID != "" {
-			diagnostic := fmt.Sprintf("http_status=%d provider_error=%s", status, providerToken(t.ErrorCode))
-			return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit conflicting %s", ErrProtocol, diagnostic)
+	// 仅明确拒收允许重试或切备。非结构化鉴权响应只兼容已知纯文本，
+	// 避免部分反序列化、任务号类型漂移或截断 JSON 被 HTTP 状态掩盖。
+	authFailure := status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusPaymentRequired
+	if json.Unmarshal(raw, &t) != nil {
+		if !authFailure || !plainRunningHubRejection(raw) {
+			return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit answer status=%d not decodable", ErrProtocol, status)
 		}
+	}
+	if t.TaskID == "" && (len(t.Results) != 0 || (t.Status != "" && t.Status != "FAILED")) {
+		return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit status=%d missing task id", ErrProtocol, status)
+	}
+	if authFailure {
 		code := "credential_refused"
 		if status == http.StatusPaymentRequired {
 			code = "insufficient_balance"
 		}
+		if t.TaskID != "" || (t.ErrorCode != "" && runningHubError(t.ErrorCode) != code) {
+			return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit conflicting http_status=%d", ErrProtocol, status)
+		}
 		ev := GenerationEvent{EventKey: "submit", Observation: GenerationObservation{State: GenerationRejected, ErrorCode: code}, Diagnostic: fmt.Sprintf("http_status=%d", status)}
 		return runningHubTask{}, &ev, nil
-	}
-	if !decoded {
-		return runningHubTask{}, nil, fmt.Errorf("%w: runninghub submit answer status=%d not decodable", ErrProtocol, status)
 	}
 	diagnostic := fmt.Sprintf("http_status=%d provider_error=%s", status, providerToken(t.ErrorCode))
 	// 5xx 及非 200/4xx 状态绝不按未受理拒收处理，保留受理未知以杜绝重复建单。

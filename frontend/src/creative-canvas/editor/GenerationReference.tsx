@@ -55,7 +55,7 @@ export default function GenerationReference({
         aria-label={`参考：${title}`}
       >
         {media ? (
-          <MediaFigure content={content} kind={content.kind} title={title} />
+          <MediaFigure content={content} kind={content.kind} title={title} interactiveRetry={false} />
         ) : !content && local ? (
           local.kind === 'image' ? (
             <span className="cc-media">

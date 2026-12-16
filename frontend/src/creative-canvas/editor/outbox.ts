@@ -528,6 +528,14 @@ export function projectCanvas(canvas: Canvas, intents: Intent[]): Canvas {
             )
           )
             break
+          // 与服务端 editGraph.connect 一致。删除首帧后余下的边可能从 1 开始。
+          const ordinal = edges.reduce(
+            (next, edge) =>
+              edge.target_node_id === action.target_node_id
+                ? Math.max(next, edge.ordinal + 1)
+                : next,
+            0,
+          )
           edges = [
             ...edges,
             {
@@ -537,7 +545,7 @@ export function projectCanvas(canvas: Canvas, intents: Intent[]): Canvas {
               source_port: 'output',
               target_port: 'reference',
               role: 'reference',
-              ordinal: 0,
+              ordinal,
               revision: '1',
             },
           ]

@@ -3,6 +3,7 @@ import type { components } from '../../api/schema'
 import type { Asset, Canvas, CanvasNode } from './api.ts'
 import { characterOf } from '../assets/character.ts'
 import type { ConfirmedPrompt } from './queue.ts'
+import type { Journal } from './journal.ts'
 import { nodeSizeLimits } from './outbox.ts'
 import { cleanMentions, type PromptReference } from './promptReferences.ts'
 
@@ -478,6 +479,30 @@ export function emptyNodeRatio(
   }
   const raw = params.aspect_ratio
   return typeof raw === 'string' ? raw : ''
+}
+
+// 本机草稿优先，其次为新于快照的回执。其余节点由 CanvasView 直接读取快照。
+export function pendingNodeRatios(
+  canvas: Pick<Canvas, 'id' | 'nodes'>,
+  drafts: Journal['drafts'],
+  confirmed: Iterable<ConfirmedPrompt>,
+  catalog: GenerationCatalog | null,
+): Record<string, string> {
+  const next: Record<string, string> = {}
+  const prefix = `prompt:${canvas.id}:`
+  for (const saved of confirmed) {
+    if (saved.canvasID !== canvas.id) continue
+    const node = canvas.nodes.find((n) => n.id === saved.nodeID)
+    if (!node) continue
+    const prompt = effectiveNodePrompt(node, saved)
+    if (prompt !== node.prompt)
+      next[node.id] = emptyNodeRatio({ prompt }, undefined, catalog)
+  }
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!key.startsWith(prefix) || !draft.prompt) continue
+    next[key.slice(prefix.length)] = emptyNodeRatio({ prompt: null }, draft.prompt, catalog)
+  }
+  return next
 }
 
 export type FramesReferenceAnalysis = {

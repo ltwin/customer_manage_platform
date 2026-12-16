@@ -157,7 +157,7 @@ import { ViewerImageCache } from '../viewer/imageCache.ts'
 import { getAuthSnapshot, subscribeAuth } from '../../auth/session.ts'
 import {
   effectiveNodePrompt,
-  emptyNodeRatio,
+  pendingNodeRatios,
   evaluatePromptDraft,
   promptFromNode,
   supportsPromptPanel,
@@ -460,13 +460,14 @@ function Workspace({ account }: { account: string }) {
   // 值未变时复用旧引用，避免普通提示词打字每键唤醒 CanvasView 遍历全图节点。
   const prevDraftRatiosRef = useRef<Record<string, string>>({})
   const draftRatios = useMemo(() => {
-    const prefix = `prompt:${view?.id ?? ''}:`
-    const next: Record<string, string> = {}
-    for (const [key, draft] of Object.entries(queue?.value.drafts ?? {})) {
-      if (!key.startsWith(prefix) || !draft.prompt) continue
-      const ratio = emptyNodeRatio({ prompt: null }, draft.prompt, generationCatalog)
-      next[key.slice(prefix.length)] = ratio
-    }
+    const next = queue && view
+      ? pendingNodeRatios(
+          view,
+          queue.value.drafts,
+          queue.confirmedPromptValues(),
+          generationCatalog,
+        )
+      : {}
     const prev = prevDraftRatiosRef.current
     const prevKeys = Object.keys(prev)
     const nextKeys = Object.keys(next)
@@ -478,7 +479,7 @@ function Workspace({ account }: { account: string }) {
     }
     prevDraftRatiosRef.current = next
     return next
-  }, [queue?.value.drafts, view?.id, generationCatalog])
+  }, [queue, queue?.value.drafts, view, generationCatalog])
   useEffect(() => {
     if (!view) return
     const live = new Set(view.nodes.map((n) => n.id))

@@ -315,6 +315,34 @@ func TestVideoGenerationDualModeAndFramesFlow(t *testing.T) {
 		}
 	}
 
+	// 固定主版本后再次生成仍为 applied，助手须区分登记成功和当前显示。
+	checkDisplay := func(executionID string, want bool) {
+		t.Helper()
+		must(t, e.scope.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
+			result, settled, err := product.AgentGenerationInTx(t.Context(), tx, proj.CanvasID, vidNode, executionID)
+			if err != nil {
+				return err
+			}
+			if !settled || result.ApplyState != "applied" || result.CurrentlyDisplayed != want || len(result.ContentRevisionIDs) != 1 {
+				t.Errorf("want displayed=%t, got %+v", want, result)
+			}
+			return nil
+		}))
+	}
+	checkDisplay(exec.ID, true)
+	_, err = creativecanvas.ApplyCommands(t.Context(), e.scope, cmd(creativecanvas.BatchInput{
+		CanvasID: proj.CanvasID, ExpectedTopologyRevision: afterCanvas.TopologyRevision, ReadSet: creativecanvas.ReadSetFor(afterCanvas),
+		Actions: []creativecanvas.Action{{Type: "select_version", NodeID: vidNode, VersionID: versions.Items[0].ID}},
+	}))
+	must(t, err)
+	pinned, err := submitDraft(vidNode, "minimax-h3", "保留固定版本", `{}`)
+	must(t, err)
+	var pinnedExec creativecanvas.NodeExecution
+	must(t, json.Unmarshal(pinned.Outcome.Response, &pinnedExec))
+	runVideoToDone(t, e, svc, creativecanvas.ExecutionTarget{CanvasID: proj.CanvasID, ExecutionID: pinnedExec.ID})
+	checkDisplay(pinnedExec.ID, false)
+	checkDisplay(exec.ID, true)
+
 	// 5. 连接 WebP 图片 + MP4 视频 + MP3 音频，多模态 adaptive 成功；并在新视频节点测双帧首尾帧。
 	webpRev := e.storeMediaRevision(t, "image", "image/webp", e.webp)
 	pngRev := e.storeMediaRevision(t, "image", "image/png", e.png)
@@ -372,16 +400,17 @@ func TestVideoGenerationDualModeAndFramesFlow(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(submittedPaths, []string{
 		"/openapi/v2/minimax/hailuo-h3/text-to-video",
+		"/openapi/v2/minimax/hailuo-h3/text-to-video",
 		"/openapi/v2/minimax/hailuo-h3/multimodal-to-video",
 		"/openapi/v2/minimax/hailuo-h3/image-to-video",
 	}) {
 		t.Fatalf("unexpected submitted paths: %v", submittedPaths)
 	}
-	if submittedBodies[1]["ratio"] != "adaptive" || !strings.Contains(submittedBodies[1]["prompt"].(string), "对应参考图 1") {
-		t.Fatalf("multimodal wire payload mismatch: %+v", submittedBodies[1])
+	if submittedBodies[2]["ratio"] != "adaptive" || !strings.Contains(submittedBodies[2]["prompt"].(string), "对应参考图 1") {
+		t.Fatalf("multimodal wire payload mismatch: %+v", submittedBodies[2])
 	}
-	if submittedBodies[2]["ratio"] != nil || submittedBodies[2]["firstFrameUrl"] == nil || submittedBodies[2]["lastFrameUrl"] == nil || !strings.Contains(submittedBodies[2]["prompt"].(string), "对应首帧图") {
-		t.Fatalf("frames wire payload mismatch: %+v", submittedBodies[2])
+	if submittedBodies[3]["ratio"] != nil || submittedBodies[3]["firstFrameUrl"] == nil || submittedBodies[3]["lastFrameUrl"] == nil || !strings.Contains(submittedBodies[3]["prompt"].(string), "对应首帧图") {
+		t.Fatalf("frames wire payload mismatch: %+v", submittedBodies[3])
 	}
 }
 

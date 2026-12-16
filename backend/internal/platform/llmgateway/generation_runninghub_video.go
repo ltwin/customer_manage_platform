@@ -393,10 +393,10 @@ func (a *RunningHubVideos) verifyAndUploadReference(ctx context.Context, opener 
 		}
 		return "", fmt.Errorf("open: %w", err)
 	}
-	defer func() { _ = rc.Close() }()
 
 	tmp, err := os.CreateTemp("", "runninghub-video-ref-*")
 	if err != nil {
+		_ = rc.Close() // 临时文件创建失败，保留原错误。
 		return "", fmt.Errorf("create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
@@ -407,7 +407,7 @@ func (a *RunningHubVideos) verifyAndUploadReference(ctx context.Context, opener 
 
 	hasher := sha256.New()
 	written, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(rc, ref.ByteSize+1))
-	_ = rc.Close()
+	_ = rc.Close() // 上传前释放只读流，完整性由下方长度和摘要校验。
 	if err != nil {
 		return "", fmt.Errorf("read after %d bytes: %w", written, err)
 	}

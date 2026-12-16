@@ -334,6 +334,8 @@ func TestRunningHubFailureAndOutputValidation(t *testing.T) {
 		{"invalid", `{"errorCode":"1007"}`, 400, gw.GenerationRejected, "invalid_parameter", false},
 		{"shared_concurrency", `{"errorCode":"421"}`, 200, gw.GenerationRejected, "rate_limited", false},
 		{"instance_busy", `{"errorCode":"415"}`, 429, gw.GenerationRejected, "rate_limited", false},
+		{"conflicting_numeric_error", `{"taskId":"t","errorCode":416}`, 402, "", "", true},
+		{"conflicting_running", `{"status":"RUNNING","errorCode":"421"}`, 200, "", "", true},
 		{"queued_is_accepted", `{"errorCode":"813"}`, 200, "", "", true},
 		{"ambiguous", `{"errorCode":"1005"}`, 503, "", "", true},
 		{"terminated", `{"taskId":"t","status":"FAILED","errorCode":"1006"}`, 200, gw.GenerationFailed, "execution_timeout", false},

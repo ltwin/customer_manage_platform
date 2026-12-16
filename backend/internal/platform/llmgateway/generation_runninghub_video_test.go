@@ -40,12 +40,12 @@ func runningHubVideoPolicy(t *testing.T, model string) gw.GenerationPolicy {
 
 type trackedReadCloser struct {
 	r      io.Reader
-	closed atomic.Bool
+	closes atomic.Int32
 }
 
 func (c *trackedReadCloser) Read(p []byte) (int, error) { return c.r.Read(p) }
 func (c *trackedReadCloser) Close() error {
-	c.closed.Store(true)
+	c.closes.Add(1)
 	return nil
 }
 
@@ -128,8 +128,8 @@ func (r *videoTestReferences) assertAllClosed(t *testing.T) {
 	defer r.mu.Unlock()
 	for id, list := range r.opened {
 		for i, rc := range list {
-			if !rc.closed.Load() {
-				t.Errorf("reference %s reader #%d was not closed", id, i)
+			if count := rc.closes.Load(); count != 1 {
+				t.Errorf("reference %s reader #%d closed %d times", id, i, count)
 			}
 		}
 	}
@@ -955,11 +955,27 @@ func TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly(t *testing.T) {
 	}{
 		{"503_with_421", http.StatusServiceUnavailable, `{"errorCode":"421"}`},
 		{"502_with_412", http.StatusBadGateway, `{"errorCode":"412"}`},
+		{"402_numeric_error", http.StatusPaymentRequired, `{"taskId":"t1","errorCode":416}`},
+		{"401_numeric_task", http.StatusUnauthorized, `{"taskId":123}`},
+		{"403_truncated", http.StatusForbidden, `{"taskId":"t1",`},
+		{"running_without_id", http.StatusOK, `{"status":"RUNNING","errorCode":"421"}`},
+		{"results_without_id", http.StatusOK, `{"results":[{"outputType":"mp4"}],"errorCode":"421"}`},
 		{"402_with_task_id", http.StatusPaymentRequired, `{"taskId":"ambiguous-1"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setupGateway(t, defaultBudget())
 			policy := runningHubVideoPolicy(t, "minimax-h3")
+			backup := policy
+			backup.Definition.DeploymentID = "backup-h3"
+			backup.Target.DeploymentID = backup.Definition.DeploymentID
+			raw, err := json.Marshal(backup.Definition)
+			if err != nil {
+				t.Fatal(err)
+			}
+			backup.Policy, err = gw.CompileGenerationPolicy(raw, backup.Target)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var submits atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				submits.Add(1)
@@ -975,7 +991,7 @@ func TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly(t *testing.T) {
 			r, err := gw.NewGenerationRuntime(gw.GenerationRuntimeConfig{
 				Gateway:       f.gateway,
 				ProtectionKey: []byte(strings.Repeat("u", 32)),
-				Adapters:      []gw.GenerationAdapterRegistration{{DeploymentID: policy.Definition.DeploymentID, Version: policy.Definition.AdapterVersion, Adapter: adapter}},
+				Adapters:      []gw.GenerationAdapterRegistration{{DeploymentID: policy.Definition.DeploymentID, Version: policy.Definition.AdapterVersion, Adapter: adapter}, {DeploymentID: backup.Definition.DeploymentID, Version: backup.Definition.AdapterVersion, Adapter: adapter}},
 				Guard: func(context.Context, store.TxAccountScope, gw.GenerationGuardRequest, gw.PreparedPolicyGeneration) error {
 					return nil
 				},
@@ -992,7 +1008,10 @@ func TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly(t *testing.T) {
 			}
 			r.SetRuntime(queue)
 			if err := f.a.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
-				_, err := r.ConfigureDeploymentInTx(t.Context(), tx, policy.Definition, true, f.now.Add(24*time.Hour), 0)
+				if _, err := r.ConfigureDeploymentInTx(t.Context(), tx, policy.Definition, true, f.now.Add(24*time.Hour), 0); err != nil {
+					return err
+				}
+				_, err := r.ConfigureDeploymentInTx(t.Context(), tx, backup.Definition, true, f.now.Add(24*time.Hour), 0)
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -1012,6 +1031,10 @@ func TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly(t *testing.T) {
 			if err != nil || res.Verdict != gw.GenerationAllow {
 				t.Fatalf("prepare: %v %+v", err, res)
 			}
+			alt, err := backup.Policy.Prepare(req, facts)
+			if err != nil || alt.Verdict != gw.GenerationAllow {
+				t.Fatalf("prepare backup: %v %+v", err, alt)
+			}
 			var view gw.RequestView
 			if err := f.a.WithTxScope(t.Context(), func(tx store.TxAccountScope) error {
 				var err error
@@ -1020,7 +1043,7 @@ func TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly(t *testing.T) {
 					GroupLimitMicros: 5000000, GroupTokenLimit: 1000, GroupDeadline: f.now.Add(25 * time.Minute),
 					ConsumerKey: "canvas:g-" + tc.name, Deadline: f.now.Add(25 * time.Minute),
 					Prepared: res.Prepared,
-					Route:    []gw.GenerationRouteCandidate{{Prepared: res.Prepared, ControlRevision: 1}},
+					Route:    []gw.GenerationRouteCandidate{{Prepared: res.Prepared, ControlRevision: 1}, {Prepared: alt.Prepared, ControlRevision: 1}},
 				}, 1)
 				return err
 			}); err != nil {

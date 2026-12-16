@@ -165,7 +165,7 @@ function FrameSlotCard({
         onClick={onMention}
       >
         {isImage ? (
-          <MediaFigure content={content} kind="image" title={title} />
+          <MediaFigure content={content} kind="image" title={title} interactiveRetry={false} />
         ) : !content && local?.kind === 'image' ? (
           <img src={local.url} alt={title} className="cc-frame-local-img" />
         ) : card ? (
@@ -205,6 +205,7 @@ function CanvasPickerItem({
         {candidate.content &&
         ['image', 'video'].includes(candidate.content.kind) ? (
           <MediaFigure
+            interactiveRetry={false}
             content={candidate.content}
             kind={candidate.content.kind}
             title={title}
@@ -1109,16 +1110,22 @@ export default function NodeGenerationPanel({
     }
     addRefAnchorEl.current = anchor
     const rect = anchor.getBoundingClientRect()
-    const menuWidth = 216
+    const menuWidth = Math.min(216, window.innerWidth - 16)
     const left = Math.max(
       8,
       Math.min(rect.left, window.innerWidth - menuWidth - 8),
     )
-    const bottom = Math.max(8, window.innerHeight - rect.top + 8)
+    // 为候选列表和返回键共同留出空间；靠近顶部时向下打开。
+    const above = rect.top - 16
+    const below = window.innerHeight - rect.bottom - 16
+    const placement =
+      above >= 270 || above >= below
+        ? { bottom: window.innerHeight - rect.top + 8, maxHeight: above }
+        : { top: rect.bottom + 8, maxHeight: below }
     setAddRefMenu({
       slot,
       view: 'actions',
-      style: { left, bottom, width: menuWidth },
+      style: { left, ...placement, width: menuWidth },
     })
   }
   // 空图片/视频节点随比例调整预览高度，复用 outbox.nodeSizeLimits 钳位合法高度（>= 100），
@@ -1796,6 +1803,13 @@ export default function NodeGenerationPanel({
         ) : (
           failure && <p role="status">{generationFailureText(failure)}</p>
         ))}
+      {execution?.execution_id === executionID &&
+        execution?.apply_state === 'applied' &&
+        node.data.config.main_version_mode === 'pinned' &&
+        versions?.items.some((v) => v.execution_id_snapshot === executionID) &&
+        !versions.items.some(
+          (v) => v.id === node.data.selected_version_id && v.execution_id_snapshot === executionID,
+        ) && <p role="status">新版本已保存，当前仍显示固定的主版本。</p>}
       {execution?.apply_state === 'conflicted' && (
         <p>生成期间这个节点被改过，结果已保留为未采用版本。</p>
       )}
