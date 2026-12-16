@@ -4,7 +4,9 @@ export type SelectPoint = { x: number; y: number }
 export type SelectSize = { width: number; height: number }
 export type SelectShape = { kind: 'rect' | 'ellipse' | 'lasso'; points: SelectPoint[] }
 export type SelectOp = 'replace' | 'add' | 'subtract' | 'intersect'
+export type MaskSelectionTile = SelectPoint & SelectSize & { pixels: Uint8Array }
 export type SelectionCommand =
+  | { type: 'mask'; op: SelectOp; background: number; tiles: MaskSelectionTile[] }
   | { type: 'draw'; shape: SelectShape; op: SelectOp; feather: number }
   | { type: 'move'; dx: number; dy: number }
   | { type: 'all' | 'invert' }
@@ -383,6 +385,44 @@ function marquee(s: Selection, shape: SelectShape) {
 export function applySelection(old: Selection | null, size: SelectSize, cmd: SelectionCommand): Selection {
   const { width, height } = size
   const s: Selection = { width, height, background: 0, tiles: new Map(), max: 0, outline: '' }
+  if (cmd.type === 'mask') {
+    // Mask tiles can use a different edge and origin from the selection.
+    // Copy only the intersection, leaving sparse slots at the mask default.
+    s.background = cmd.background
+    for (const tile of cmd.tiles) {
+      const right = Math.min(width, tile.x + tile.width)
+      const bottom = Math.min(height, tile.y + tile.height)
+      for (let y = Math.max(0, tile.y); y < bottom; y++) {
+        for (let x = Math.max(0, tile.x); x < right;) {
+          const id = key(x, y)
+          let dest = s.tiles.get(id)
+          if (!(dest instanceof Uint8Array)) {
+            dest = new Uint8Array(EDGE * EDGE).fill(s.background)
+            s.tiles.set(id, dest)
+          }
+          const start = (y - tile.y) * tile.width + x - tile.x
+          const n = Math.min(right - x, EDGE - (x % EDGE))
+          dest.set(tile.pixels.subarray(start, start + n), offset(x, y))
+          x += n
+        }
+      }
+    }
+    if (!old || cmd.op === 'replace') return finish(s)
+    for (const id of new Set([...s.tiles.keys(), ...old.tiles.keys()])) {
+      const a = old.tiles.get(id) ?? old.background
+      const b = s.tiles.get(id) ?? s.background
+      if (typeof a === 'number' && typeof b === 'number') {
+        s.tiles.set(id, combineCoverage(a, b, cmd.op))
+        continue
+      }
+      const dest = new Uint8Array(EDGE * EDGE)
+      for (let i = 0; i < dest.length; i++) dest[i] = combineCoverage(
+        typeof a === 'number' ? a : a[i]!, typeof b === 'number' ? b : b[i]!, cmd.op)
+      s.tiles.set(id, dest)
+    }
+    s.background = combineCoverage(old.background, s.background, cmd.op)
+    return finish(s)
+  }
   if (cmd.type === 'all' || (cmd.type === 'invert' && !old)) {
     s.background = 255
     return finish(s)

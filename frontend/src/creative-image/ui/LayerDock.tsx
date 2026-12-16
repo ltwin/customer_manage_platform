@@ -1,27 +1,24 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type DragEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type DragEvent } from 'react'
 import {
-  ArrowDown,
   CornerDownRight,
   Grid2x2,
   Images,
   RectangleCircle,
-  ArrowUp,
   ChevronDown,
   ChevronRight,
-  Copy,
   Eye,
   EyeOff,
   Ellipsis,
   Folder,
   FolderPlus,
-  ImagePlus,
   Lock,
-  Merge,
   Move,
   Plus,
   Trash2,
 } from 'lucide-react'
 import { DarkroomSelect, type SelectOption } from '../../creative-canvas/components/DarkroomSelect.tsx'
+import { LayerMenu, type LayerCommand, type MenuAnchor } from './LayerMenu'
+import { operationForKeys, type SelectOp } from '../state/selection.ts'
 import { ValueControl } from './ValueControl'
 import { SplitHandle } from '../../creative-canvas/components/SplitHandle.tsx'
 import type { ImageCanvas, ImageLayer, ImageManifest, ImageMaskProperties } from '../api.ts'
@@ -36,8 +33,10 @@ import type { AffineTransform, IntRect } from '../engine/geometry.ts'
 import { rasterThumbnail, type ThumbnailReader } from '../state/layerThumbnail.ts'
 import { thumbnailPlan, type LayerThumbnailCache } from '../state/thumbnailCache.ts'
 import { layerPath } from '../state/layerPick.ts'
-import { shortcutLabel, type ImageToolID } from '../state/keymap.ts'
-import { canClip, neighbor, planDrop, type LayerDrop } from '../state/layerStack.ts'
+import { mac, shortcutLabel, type ImageToolID } from '../state/keymap.ts'
+import { AdjustmentIcon, AdjustmentMenu, AdjustmentProperties, type AdjustmentControls } from './AdjustmentProperties'
+import { adjustmentLabel, type AdjustmentType } from '../state/adjustment'
+import { planLayerMerge, clipToggleError, planDrop, type LayerDrop } from '../state/layerStack.ts'
 import {
   IMAGE_DOCK_WIDTH_MAX,
   IMAGE_DOCK_WIDTH_MIN,
@@ -96,6 +95,9 @@ function buildDisplayRows(
 type MaskControls = {
   editing: boolean
   allowCreate: boolean
+  hasSelection: boolean
+  load: (id: string, op: SelectOp) => void
+  apply: () => void
   select: (id: string) => void
   create: (invert: boolean) => void
   remove: () => void
@@ -284,6 +286,8 @@ function MaskProperties({
 
 export function LayerDock({
   maskControls,
+  adjustmentControls,
+  onCreateAdjustment,
   manifests,
   readThumbnail,
   getThumbnailCache,
@@ -319,6 +323,7 @@ export function LayerDock({
   onOpenPlaceImage,
   onDuplicateLayer,
   onMergeSelected,
+  onMergeVisible,
   onRemoveLayer,
   onReorderLayer,
   onToggleClip,
@@ -327,6 +332,8 @@ export function LayerDock({
   onCancelTransform,
 }: {
   maskControls: MaskControls
+  adjustmentControls: AdjustmentControls
+  onCreateAdjustment: (type: AdjustmentType) => void
   manifests: ThumbnailSource['manifests']
   readThumbnail: ThumbnailReader | null
   getThumbnailCache: ThumbnailSource['cache']
@@ -362,7 +369,8 @@ export function LayerDock({
   onOpenPlaceImage: () => void
   onDuplicateLayer: () => void
   onMergeSelected: () => void
-  onRemoveLayer: (id: string) => void
+  onMergeVisible: () => void
+  onRemoveLayer: (ids: readonly string[]) => void
   onReorderLayer: (id: string, direction: 'up' | 'down' | LayerDrop) => void
   onToggleClip: (layer: ImageLayer) => void
   onChangeTransform: (next: AffineTransform) => void
@@ -385,6 +393,18 @@ export function LayerDock({
     () => layers.find((l) => l.id === selectedID) ?? null,
     [layers, selectedID],
   )
+  // SplitHandle works in pixels. Only convert to a ratio at the layout boundary.
+  const dockRef = useRef<HTMLElement>(null)
+  const [dockHeight, setDockHeight] = useState(0)
+  useLayoutEffect(() => {
+    const dock = dockRef.current!
+    const measure = () => setDockHeight(dock.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(dock)
+    return () => observer.disconnect()
+  }, [])
+
   const listRef = useRef<HTMLDivElement>(null)
   // A canvas click can select a layer inside a collapsed or off-screen group.
   useLayoutEffect(() => {
@@ -397,33 +417,32 @@ export function LayerDock({
       return next
     })
   }, [active, layers, selectedIDs])
+  // A property or pixel receipt also rebuilds rows. Only reveal the target
+  // on a selection change or once its previously collapsed path is visible.
+  const selectedVisible = rows.some(row => row.layer.id === selectedID)
   useLayoutEffect(() => {
     const list = listRef.current
-    if (!list || !selectedID) return
+    if (!list || !selectedID || !selectedVisible) return
     const row = Array.from(list.querySelectorAll<HTMLElement>('[data-layer-id]'))
       .find((el) => el.dataset.layerId === selectedID)
     row?.scrollIntoView({ block: 'nearest' })
-  }, [rows, selectedID])
+  }, [selectedVisible, selectedID, selectedIDs])
 
   const selectedSet = useMemo(() => new Set(selectedIDs), [selectedIDs])
-  const below = active && neighbor(layers, active, false)
-  const mergeIDs = selectedIDs.length === 1 && active && below ? [below.id, active.id] : selectedIDs
-  const canMerge =
-    !readOnly &&
-    mergeIDs.length >= 2 &&
-    mergeIDs.every((id) => {
-      const l = layers.find((x) => x.id === id)
-      return l && l.kind === 'pixel' && !l.locked_all && !l.locked_pixels
-    })
+  const mergeError = useMemo(() => planLayerMerge(layers, selectedIDs).error, [layers, selectedIDs])
+  const visibleError = useMemo(() => planLayerMerge(layers, null).error, [layers])
+  const mergeLabel = selectedIDs.length > 1 ? '合并所选图层' : active?.kind === 'group' ? '合并组' : '向下合并'
+  const canMerge = !readOnly && !mergeError
 
   const blendOptions = active?.kind === 'group' ? GROUP_BLEND_OPTIONS : PIXEL_BLEND_OPTIONS
   const editingMask=maskControls.editing&&active?.mask&&!cropDraft&&!transformDraft
-  const hasBase = active && canClip(layers, active)
+  const adjustment = !cropDraft && !transformDraft && active?.adjustment
+  const clipError = active ? clipToggleError(layers, active) : '请先选中图层'
   const activeLocked = Boolean(active?.locked_all || readOnly)
   const activePosLocked = Boolean(active?.locked_position || activeLocked)
 
-  const [menu, setMenu] = useState(false)
-  const menuButton = useRef<HTMLButtonElement>(null)
+  const [menu, setMenu] = useState<MenuAnchor | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
   const [alt, setAlt] = useState(false)
   const [dragID, setDragID] = useState<string | null>(null)
   const [drop, setDrop] = useState<LayerDrop | null>(null)
@@ -489,29 +508,93 @@ export function LayerDock({
     while ((rows[marker + 1]?.depth ?? -1) > depth) marker++
   }
 
-  const commands: [string, string, () => void, boolean?][] = [
-    ['新建透明图层', 'N', onQuickAddLayer],
-    ['新建图层…', 'Shift+N', onOpenNewLayerDialog],
-    [
-      editingMask ? '反相蒙版' : '图像反相',
-      'Ctrl+I',
-      onInvert,
-      activeLocked || !active || (!editingMask && (active.kind !== 'pixel' || active.locked_pixels)),
-    ],
-    [
-      active?.clipped ? '释放剪贴蒙版' : '创建剪贴蒙版',
-      'Ctrl+Alt+G',
-      () => active && onToggleClip(active),
-      !hasBase,
-    ],
-    [hasSelection ? '通过拷贝的图层' : '复制图层', 'Ctrl+J', onDuplicateLayer, !active || activeLocked || emptySelection],
-    [selectedIDs.length > 1 ? '合并所选图层' : '向下合并', 'Ctrl+E', onMergeSelected, !canMerge],
-    ['将所选图层编组', 'Ctrl+G', () => onAddGroup(true), !active || activePosLocked],
-    ['取消编组', 'Ctrl+Shift+G', onUngroup, active?.kind !== 'group' || activePosLocked],
-  ]
+  const multi = selectedIDs.length > 1
+  const deleteLabel = multi ? '删除所选图层' : active?.kind === 'group' ? '删除组' : '删除图层'
+  const deleteDisabled = readOnly || !active || layers.some(l => selectedSet.has(l.id) && l.locked_all)
+  const remove = () => onRemoveLayer(selectedIDs)
+  const menuActive = menu && !readOnly && !busy && !placing && !transformDraft && !cropDraft &&
+    (menu.kind === 'panel' || (menu.kind === 'mask' ? editingMask && selectedID === menu.id :
+      !editingMask && !!menu.id && selectedSet.has(menu.id)))
+  useLayoutEffect(() => {
+    if (menu && !menuActive) closeMenu()
+  }, [menu, menuActive, closeMenu])
+
+  function openRowMenu(layer: ImageLayer, target: HTMLElement, x: number, y: number) {
+    if (readOnly || busy || dragID) return
+    const mask = !!target.closest('.cc-image-mask-thumb')
+    const trigger = target.closest<HTMLElement>('button, [data-layer-id]')
+    if (!trigger) return
+    if (mask) maskControls.select(layer.id)
+    else if (!multi || !selectedSet.has(layer.id)) onSelectLayer(layer.id, false)
+    setMenu({ kind: mask ? 'mask' : 'layer', id: layer.id, x, y, trigger })
+  }
+
+  function menuItems(): LayerCommand[][] {
+    const invert = {
+      label: editingMask ? '反相蒙版' : '图像反相', shortcut: 'Ctrl+I', run: onInvert,
+      disabled: activeLocked || !active || (!editingMask && (active.kind !== 'pixel' || active.locked_pixels)),
+    }
+    if (menu?.kind === 'mask' && active?.mask) {
+      const enabled = active.mask.enabled
+      return [
+        [
+          { label: enabled ? '停用图层蒙版' : '启用图层蒙版', disabled: activeLocked,
+            run: () => maskControls.patch(active, { enabled: !enabled }, false) },
+          { label: '删除图层蒙版', disabled: activeLocked, run: maskControls.remove },
+          { label: '应用图层蒙版', disabled: activeLocked || active.kind !== 'pixel' || !enabled ||
+              active.locked_pixels || active.locked_transparency, run: maskControls.apply,
+            reason: '将已启用的蒙版应用到未锁定的像素图层' },
+        ],
+        [
+          { label: '将蒙版载入选区', run: () => maskControls.load(active.id, 'replace') },
+          { label: '将蒙版添加到选区', run: () => maskControls.load(active.id, 'add'), disabled: !maskControls.hasSelection },
+          { label: '从选区减去蒙版', run: () => maskControls.load(active.id, 'subtract'), disabled: !maskControls.hasSelection },
+          { label: '蒙版与选区相交', run: () => maskControls.load(active.id, 'intersect'), disabled: !maskControls.hasSelection },
+        ],
+        [invert, { label: '蒙版属性', run: () => dockRef.current?.querySelector<HTMLInputElement>(
+          '.cc-image-mask-param input')?.focus() }],
+      ]
+    }
+    const edit: LayerCommand[] = []
+    const structure: LayerCommand[] = []
+    if (active && !multi) {
+      edit.push({ label: '重命名图层', disabled: activeLocked, run: () => {
+        setEditingNameID(active.id)
+        setDraftName(active.name)
+      } })
+      edit.push({ label: hasSelection ? '通过拷贝的图层' : '复制图层', shortcut: 'Ctrl+J',
+        run: onDuplicateLayer, disabled: activeLocked || emptySelection })
+      if (active.kind === 'pixel' || editingMask) edit.push(invert)
+      if (active.adjustment) edit.push({ label: '编辑调整', run: () => onSelectLayer(active.id, false) })
+      if (active.mask) structure.push({ label: '蒙版属性', run: () => maskControls.select(active.id) })
+      else structure.push({ label: '添加图层蒙版', run: () => maskControls.create(false),
+        disabled: activeLocked || !maskControls.allowCreate })
+      structure.push({ label: active.clipped ? '释放剪贴蒙版' : '创建剪贴蒙版', shortcut: 'Ctrl+Alt+G',
+        run: () => onToggleClip(active), disabled: !!clipError, reason: clipError ?? undefined })
+      if (active.kind === 'group') structure.push({ label: '取消编组', shortcut: 'Ctrl+Shift+G',
+        run: onUngroup, disabled: activePosLocked })
+    }
+    if (active) {
+      edit.push({ label: deleteLabel, run: remove, disabled: deleteDisabled })
+      structure.push({ label: '将所选图层编组', shortcut: 'Ctrl+G', run: () => onAddGroup(true), disabled: activePosLocked })
+    }
+    return [
+      [
+        { label: '新建图层…', shortcut: 'Ctrl+Shift+N', run: onOpenNewLayerDialog },
+        { label: '置入图片…', run: onOpenPlaceImage },
+      ],
+      edit, structure,
+      [
+        { label: mergeLabel, shortcut: 'Ctrl+E', run: onMergeSelected, disabled: !canMerge, reason: mergeError ?? undefined },
+        { label: '合并可见图层', shortcut: 'Ctrl+Shift+E', run: onMergeVisible, disabled: !!visibleError,
+          reason: visibleError ?? '保留隐藏图层' },
+      ],
+    ]
+  }
 
   return (
     <aside
+      ref={dockRef}
       className="cc-image-dock"
       style={{ width }}
       aria-label="属性与图层坞"
@@ -531,7 +614,7 @@ export function LayerDock({
       <section
         className="cc-image-props"
         inert={busy}
-        style={{ flexBasis: `${Math.round(propsRatio * 100)}%` }}
+        style={{ flexBasis: `${propsRatio * 100}%` }}
         aria-label="属性"
       >
         <header className="cc-image-section-head">
@@ -540,17 +623,33 @@ export function LayerDock({
               ? '裁切框'
               : tool === 'transform' && transformDraft
                 ? '自由变换'
-                : editingMask?'图层蒙版':'属性'}
+                : editingMask ? '图层蒙版' : adjustment ? adjustmentLabel(adjustment.type) : '属性'}
           </h3>
-          <span className="cc-image-hint">
+          {adjustment && active.mask ? (
+            <div className="cc-adjust-tabs">
+              <button className="btn is-icon" type="button" title="调整属性" aria-label="调整属性"
+                aria-pressed={!editingMask} onClick={() => onSelectLayer(active.id, false)}>
+                <AdjustmentIcon type={adjustment.type} />
+              </button>
+              <button className="btn is-icon" type="button" title="蒙版属性" aria-label="蒙版属性"
+                aria-pressed={!!editingMask} onClick={() => maskControls.select(active.id)}>
+                <RectangleCircle size={15} />
+              </button>
+            </div>
+          ) : <span className="cc-image-hint">
             {cropDraft ? `${cropDraft.width} × ${cropDraft.height} px`
               : pendingSize ? '尺寸待定' : `${canvas.width} × ${canvas.height}`}
-          </span>
+          </span>}
         </header>
 
-        <div className="cc-image-props-body">
+        <div className="cc-image-props-body"
+          key={cropDraft ? 'crop' : transformDraft ? 'transform' : (editingMask ? 'mask:' : 'layer:') + selectedID}>
           {editingMask && active ? (
             <MaskProperties key={active.id} controls={maskControls} layer={active} disabled={activeLocked}/>
+          ) : adjustment && active ? (
+            <AdjustmentProperties key={active.id} value={adjustment} controls={adjustmentControls}
+              disabled={activeLocked || busy || adjustmentControls.settling} clipped={!!active.clipped} clipError={clipError}
+              toggleClip={() => onToggleClip(active)} />
           ) : tool === 'crop' && cropDraft ? (
             cropProperties
           ) : tool === 'transform' && transformDraft ? (
@@ -617,43 +716,33 @@ export function LayerDock({
 
       <SplitHandle
         orientation="horizontal"
-        value={Math.round(propsRatio * 100)}
-        min={Math.round(IMAGE_PROPS_RATIO_MIN * 100)}
-        max={Math.round(IMAGE_PROPS_RATIO_MAX * 100)}
+        className="cc-image-props-split"
+        value={Math.round(propsRatio * dockHeight)}
+        min={Math.ceil(IMAGE_PROPS_RATIO_MIN * dockHeight)}
+        max={Math.floor(IMAGE_PROPS_RATIO_MAX * dockHeight)}
         ariaLabel="调整属性与图层上下比例"
-        onChange={(v) => onResizePropsRatio(v / 100)}
-        onCommit={(v) => onCommitPropsRatio(v / 100)}
+        onChange={(v) => dockHeight > 0 && onResizePropsRatio(v / dockHeight)}
+        onCommit={(v) => dockHeight > 0 && onCommitPropsRatio(v / dockHeight)}
       />
 
       <section inert={placing || busy || !!transformDraft || !!cropDraft} className="cc-image-layers" aria-label="图层">
         <header className="cc-image-section-head">
           <h3>图层</h3>
-          <div className="cc-image-layer-menu" onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false)
-          }}>
+          <div className="cc-image-layer-menu">
             <span className="cc-image-hint">{layers.length} 个图层</span>
-            <button
-              type="button" ref={menuButton} className="btn is-icon" aria-label="图层操作"
-              title="图层操作与快捷键" aria-expanded={menu} disabled={readOnly}
-              onClick={(e) => { e.currentTarget.focus(); setMenu(!menu) }}
-              onKeyDown={(e) => { if (e.key === 'Escape') setMenu(false) }}
-            >
+            <button type="button" className="btn is-icon" aria-label="图层操作" aria-haspopup="menu"
+              title="图层操作与快捷键" aria-expanded={menu?.kind === 'panel'} disabled={readOnly}
+              onClick={e => {
+                const trigger = e.currentTarget
+                const rect = trigger.getBoundingClientRect()
+                setMenu(menu?.kind === 'panel' ? null :
+                  { kind: 'panel', id: null, x: rect.right, y: rect.bottom + 3, trigger })
+              }}>
               <Ellipsis size={16} />
             </button>
-            {menu && !readOnly && (
-              <div data-layer-menu="" role="group" aria-label="图层操作与快捷键" onKeyDown={(e) => {
-                if (e.key === 'Escape') { setMenu(false); menuButton.current?.focus() }
-              }}>
-                {commands.map(([label, key, run, disabled]) => (
-                  <button key={key} type="button" disabled={disabled} onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => { setMenu(false); run() }}>
-                    <span>{label}</span><kbd>{shortcutLabel(key)}</kbd>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </header>
+        {menu && menuActive && <LayerMenu anchor={menu} sections={menuItems()} close={closeMenu} />}
 
         <div className="cc-image-layer-controls">
           <div className="cc-image-layer-ctrl-row">
@@ -750,6 +839,23 @@ export function LayerDock({
                   role="option"
                   aria-selected={isSelected}
                   data-layer-id={layer.id}
+                  tabIndex={layer.id === selectedID ? 0 : -1}
+                  aria-haspopup="menu"
+                  onContextMenu={e => {
+                    const target = e.target as HTMLElement
+                    if (target.closest('input')) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    openRowMenu(layer, target, e.clientX, e.clientY)
+                  }}
+                  onKeyDown={e => {
+                    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    const target = e.target as HTMLElement
+                    const rect = target.getBoundingClientRect()
+                    openRowMenu(layer, target, rect.left + 10, rect.bottom)
+                  }}
                   data-color-tag={layer.color_tag}
                   className={`cc-image-layer-row ${isSelected ? 'is-selected' : ''} ${!layer.visible ? 'is-hidden-layer' : ''}`}
                   style={{ paddingLeft: 6 + depth * 14 }}
@@ -779,7 +885,7 @@ export function LayerDock({
                       tabIndex={-1}
                       className="cc-image-clip-edge"
                       aria-label={`${above.clipped ? '释放' : '创建'}「${above.name}」的剪贴蒙版`}
-                      title={shortcutLabel(`Alt+点击${above.clipped ? '释放' : '创建'}剪贴蒙版`)}
+                      title={clipToggleError(layers, above) ?? shortcutLabel(`Alt+点击${above.clipped ? '释放' : '创建'}剪贴蒙版`)}
                       onClick={(e) => {
                         e.stopPropagation()
                         if (e.altKey) onToggleClip(above)
@@ -831,9 +937,11 @@ export function LayerDock({
                   )}
                   <button
                     type="button"
-                    className={`cc-image-layer-thumb ${layer.kind === 'group' ? 'is-folder' : 'is-pixels'}`}
-                    aria-label={layer.kind === 'group' ? '图层组缩略图' : '图像缩略图'}
+                    className={`cc-image-layer-thumb ${layer.kind === 'pixel' ? 'is-pixels' : 'is-folder'}`}
+                    aria-label={layer.adjustment ? adjustmentLabel(layer.adjustment.type) + '属性'
+                      : layer.kind === 'group' ? '图层组缩略图' : '图像缩略图'}
                     title={
+                      layer.adjustment ? '编辑' + adjustmentLabel(layer.adjustment.type) :
                       layer.kind === 'pixel' ? shortcutLabel('编辑图像 · Ctrl+I 或 Shift+I 反相') : '图层组'
                     }
                     aria-pressed={layer.id === selectedID && !editingMask}
@@ -844,6 +952,8 @@ export function LayerDock({
                   >
                     {layer.kind === 'group' ? (
                       <Folder size={15} />
+                    ) : layer.adjustment ? (
+                      <AdjustmentIcon type={layer.adjustment.type} />
                     ) : (
                       <LayerThumb layer={layer} canvas={canvas} controls={thumbnails} />
                     )}
@@ -853,11 +963,13 @@ export function LayerDock({
                       type="button"
                       className={`cc-image-layer-thumb cc-image-mask-thumb ${layer.mask.enabled ? '' : 'is-off'}`}
                       aria-label="图层蒙版缩略图"
-                      title={shortcutLabel('编辑蒙版 · Ctrl+I 反相 · Shift 点击启用或停用')}
+                      title={shortcutLabel('编辑蒙版 · Ctrl+点击载入选区 · Shift+点击启用或停用 · 右键查看更多操作')}
                       aria-pressed={layer.id === selectedID && maskControls.editing}
                       onClick={(e) => {
                         e.stopPropagation()
-                        if (e.shiftKey) {
+                        if (mac ? e.metaKey : e.ctrlKey) {
+                          maskControls.load(layer.id, operationForKeys('replace', e.shiftKey, e.altKey))
+                        } else if (e.shiftKey) {
                           if (!layer.locked_all && !readOnly)
                             maskControls.patch(layer, { enabled: !layer.mask!.enabled }, false)
                         } else maskControls.select(layer.id)
@@ -933,112 +1045,30 @@ export function LayerDock({
         </div>
 
         <footer className="cc-image-layer-foot">
-          <div className="cc-image-layer-foot-left">
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label={shortcutLabel('新建图层（按住 Alt 打开中性色参数弹窗）')}
-              title={shortcutLabel('新建透明图层（Ctrl+N 或 N） · Alt+点击设置参数（Shift+N）')}
-              disabled={readOnly}
-              onClick={(e) => {
-                if (e.altKey) onOpenNewLayerDialog()
-                else onQuickAddLayer()
-              }}
-            >
-              <Plus size={14} />
-            </button>
-            <button
-              type="button"
-              className="btn is-compact"
-              disabled={readOnly}
-              title={shortcutLabel('新建图层并设置中性色（Ctrl+Shift+N 或 Shift+N）')}
-              onClick={onOpenNewLayerDialog}
-            >
-              中性灰
-            </button>
-          </div>
-          <div className="cc-image-layer-foot-right">
-            <button type="button" className="btn is-icon" aria-label="添加图层蒙版"
-              title={active?.mask?'此图层已有蒙版':shortcutLabel('添加图层蒙版 · Alt 创建黑色或反向蒙版')}
-              disabled={!active||activeLocked||!!active.mask||!maskControls.allowCreate} onClick={e=>maskControls.create(e.altKey)}>
-              <RectangleCircle size={14}/>
-            </button>
-            <button type="button" className="btn is-icon" aria-label={active?.clipped?'释放剪贴蒙版':'创建剪贴蒙版'}
-              title={!hasBase ? '下方没有可用的同组基底' : shortcutLabel('Alt+点击图层分界线 · Ctrl+Alt+G 或 Shift+K')}
-              disabled={!hasBase||activeLocked} aria-pressed={!!active?.clipped} onClick={() => active && onToggleClip(active)}>
-              <CornerDownRight size={14}/>
-            </button>
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label="置入图片"
-              title="置入图片（本机 / 资产库 / 画布）"
-              disabled={readOnly}
-              onClick={onOpenPlaceImage}
-            >
-              <ImagePlus size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label="新建图层组"
-              title={shortcutLabel('新建空组 · Ctrl+G 将所选图层编组')}
-              disabled={readOnly}
-              onClick={() => onAddGroup()}
-            >
-              <FolderPlus size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label="复制图层"
-              title={shortcutLabel(hasSelection ? '通过拷贝的图层（Ctrl+J）' : '复制当前图层（Ctrl+J 或 Shift+J）')}
-              disabled={!active || activeLocked || emptySelection}
-              onClick={onDuplicateLayer}
-            >
-              <Copy size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label="上移一层"
-              title={shortcutLabel('上移一层（Ctrl+]）')}
-              disabled={!active || activePosLocked}
-              onClick={() => active && onReorderLayer(active.id, 'up')}
-            >
-              <ArrowUp size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label="下移一层"
-              title={shortcutLabel('下移一层（Ctrl+[）')}
-              disabled={!active || activePosLocked}
-              onClick={() => active && onReorderLayer(active.id, 'down')}
-            >
-              <ArrowDown size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label={selectedIDs.length > 1 ? '合并选中图层' : '向下合并'}
-              title={shortcutLabel('合并所选（Ctrl+E 或 Shift+E） · Ctrl 或 Shift 多选')}
-              disabled={!canMerge}
-              onClick={onMergeSelected}
-            >
-              <Merge size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn is-icon"
-              aria-label="删除图层"
-              title="删除当前图层"
-              disabled={!active || activeLocked}
-              onClick={() => active && onRemoveLayer(active.id)}
-            >
-              <Trash2 size={13} />
-            </button>
-          </div>
+          <button type="button" className="btn is-icon" aria-label="添加图层蒙版"
+            title={active?.mask ? '此图层已有蒙版' : shortcutLabel('添加图层蒙版 · Alt 创建黑色或反向蒙版')}
+            disabled={!active || activeLocked || !!active.mask || !maskControls.allowCreate}
+            onClick={e => maskControls.create(e.altKey)}>
+            <RectangleCircle size={16} />
+          </button>
+          <AdjustmentMenu disabled={readOnly || busy} create={onCreateAdjustment} />
+          <button type="button" className="btn is-icon" aria-label="新建图层组"
+            title={shortcutLabel('新建空组 · Ctrl+G 将所选图层编组')}
+            disabled={readOnly} onClick={() => onAddGroup()}>
+            <FolderPlus size={16} />
+          </button>
+          <button type="button" className="btn is-icon"
+            aria-label={shortcutLabel('新建图层（按住 Alt 打开中性色参数弹窗）')}
+            title={shortcutLabel('新建透明图层（Ctrl+N 或 N） · Alt+点击设置参数（Shift+N）')}
+            disabled={readOnly} onClick={e => e.altKey ? onOpenNewLayerDialog() : onQuickAddLayer()}>
+            <Plus size={16} />
+          </button>
+          <button type="button" className="btn is-icon"
+            aria-label={editingMask ? '删除图层蒙版' : deleteLabel}
+            title={editingMask ? '删除图层蒙版' : deleteLabel}
+            disabled={editingMask ? activeLocked : deleteDisabled} onClick={editingMask ? maskControls.remove : remove}>
+            <Trash2 size={15} />
+          </button>
         </footer>
       </section>
     </aside>

@@ -1607,6 +1607,96 @@ func (e CreativeGraphReadKind) Valid() bool {
 	}
 }
 
+// Defines values for CreativeImageAdjustment0Type.
+const (
+	CreativeImageAdjustmentCurves CreativeImageAdjustment0Type = "curves"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment0Type enum.
+func (e CreativeImageAdjustment0Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentCurves:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment1Type.
+const (
+	CreativeImageAdjustmentLevels CreativeImageAdjustment1Type = "levels"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment1Type enum.
+func (e CreativeImageAdjustment1Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentLevels:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment2Type.
+const (
+	CreativeImageAdjustmentHueSaturation CreativeImageAdjustment2Type = "hue_saturation"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment2Type enum.
+func (e CreativeImageAdjustment2Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentHueSaturation:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment3Type.
+const (
+	CreativeImageAdjustmentBrightnessContrast CreativeImageAdjustment3Type = "brightness_contrast"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment3Type enum.
+func (e CreativeImageAdjustment3Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentBrightnessContrast:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustment4Type.
+const (
+	CreativeImageAdjustmentColorBalance CreativeImageAdjustment4Type = "color_balance"
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustment4Type enum.
+func (e CreativeImageAdjustment4Type) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentColorBalance:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreativeImageAdjustmentVersion.
+const (
+	CreativeImageAdjustmentVersionV1 CreativeImageAdjustmentVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the CreativeImageAdjustmentVersion enum.
+func (e CreativeImageAdjustmentVersion) Valid() bool {
+	switch e {
+	case CreativeImageAdjustmentVersionV1:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreativeImageCanvasColorSpace.
 const (
 	Srgb8 CreativeImageCanvasColorSpace = "srgb8"
@@ -1822,13 +1912,16 @@ func (e CreativeImageLayerColorTag) Valid() bool {
 
 // Defines values for CreativeImageLayerKind.
 const (
-	CreativeImageLayerKindGroup CreativeImageLayerKind = "group"
-	CreativeImageLayerKindPixel CreativeImageLayerKind = "pixel"
+	CreativeImageLayerKindAdjustment CreativeImageLayerKind = "adjustment"
+	CreativeImageLayerKindGroup      CreativeImageLayerKind = "group"
+	CreativeImageLayerKindPixel      CreativeImageLayerKind = "pixel"
 )
 
 // Valid indicates whether the value is a known member of the CreativeImageLayerKind enum.
 func (e CreativeImageLayerKind) Valid() bool {
 	switch e {
+	case CreativeImageLayerKindAdjustment:
+		return true
 	case CreativeImageLayerKindGroup:
 		return true
 	case CreativeImageLayerKindPixel:
@@ -6992,7 +7085,7 @@ type CreativeDocumentListItem struct {
 	UpdatedAt time.Time                                  `json:"updated_at"`
 }
 
-// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。
+// CreativeDocumentOperation 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
 type CreativeDocumentOperation struct {
 	Op                   string                 `json:"op"`
 	AdditionalProperties map[string]interface{} `json:"-"`
@@ -7306,6 +7399,125 @@ type CreativeGroupRenamePayload struct {
 	Name              string           `json:"name"`
 }
 
+// CreativeImageAdjustment 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。
+type CreativeImageAdjustment struct {
+	union json.RawMessage
+}
+
+// CreativeImageAdjustment0 defines model for .
+type CreativeImageAdjustment0 struct {
+	Settings struct {
+		// Blue 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Blue CreativeImageCurve `json:"blue"`
+
+		// Green 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Green CreativeImageCurve `json:"green"`
+
+		// Red 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Red CreativeImageCurve `json:"red"`
+
+		// Rgb 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+		Rgb CreativeImageCurve `json:"rgb"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment0Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment0Type defines model for CreativeImageAdjustment.0.Type.
+type CreativeImageAdjustment0Type string
+
+// CreativeImageAdjustment1 defines model for .
+type CreativeImageAdjustment1 struct {
+	Settings struct {
+		// Blue 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Blue CreativeImageLevel `json:"blue"`
+
+		// Green 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Green CreativeImageLevel `json:"green"`
+
+		// Red 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Red CreativeImageLevel `json:"red"`
+
+		// Rgb 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+		Rgb CreativeImageLevel `json:"rgb"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment1Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment1Type defines model for CreativeImageAdjustment.1.Type.
+type CreativeImageAdjustment1Type string
+
+// CreativeImageAdjustment2 defines model for .
+type CreativeImageAdjustment2 struct {
+	Settings struct {
+		// Blues 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Blues CreativeImageHueRange `json:"blues"`
+
+		// Cyans 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Cyans CreativeImageHueRange `json:"cyans"`
+
+		// Greens 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Greens CreativeImageHueRange `json:"greens"`
+
+		// Magentas 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Magentas CreativeImageHueRange `json:"magentas"`
+
+		// Master 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Master CreativeImageHueRange `json:"master"`
+
+		// Reds 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Reds CreativeImageHueRange `json:"reds"`
+
+		// Yellows 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+		Yellows CreativeImageHueRange `json:"yellows"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment2Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment2Type defines model for CreativeImageAdjustment.2.Type.
+type CreativeImageAdjustment2Type string
+
+// CreativeImageAdjustment3 defines model for .
+type CreativeImageAdjustment3 struct {
+	Settings struct {
+		Brightness int `json:"brightness"`
+		Contrast   int `json:"contrast"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment3Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment3Type defines model for CreativeImageAdjustment.3.Type.
+type CreativeImageAdjustment3Type string
+
+// CreativeImageAdjustment4 defines model for .
+type CreativeImageAdjustment4 struct {
+	Settings struct {
+		// Highlights 依次为青红、洋红绿、黄蓝三个色轴。
+		Highlights CreativeImageBalanceRange `json:"highlights"`
+
+		// Midtones 依次为青红、洋红绿、黄蓝三个色轴。
+		Midtones           CreativeImageBalanceRange `json:"midtones"`
+		PreserveLuminosity bool                      `json:"preserve_luminosity"`
+
+		// Shadows 依次为青红、洋红绿、黄蓝三个色轴。
+		Shadows CreativeImageBalanceRange `json:"shadows"`
+	} `json:"settings"`
+	Type    CreativeImageAdjustment4Type   `json:"type"`
+	Version CreativeImageAdjustmentVersion `json:"version"`
+}
+
+// CreativeImageAdjustment4Type defines model for CreativeImageAdjustment.4.Type.
+type CreativeImageAdjustment4Type string
+
+// CreativeImageAdjustmentVersion defines model for CreativeImageAdjustmentVersion.
+type CreativeImageAdjustmentVersion int
+
+// CreativeImageBalanceRange 依次为青红、洋红绿、黄蓝三个色轴。
+type CreativeImageBalanceRange = []int
+
 // CreativeImageBounds defines model for CreativeImageBounds.
 type CreativeImageBounds struct {
 	Height int `json:"height"`
@@ -7342,6 +7554,9 @@ type CreativeImageCoordinate struct {
 	Tx int `json:"tx"`
 	Ty int `json:"ty"`
 }
+
+// CreativeImageCurve 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+type CreativeImageCurve = [][]int
 
 // CreativeImageDocument defines model for CreativeImageDocument.
 type CreativeImageDocument struct {
@@ -7522,6 +7737,9 @@ type CreativeImageExportTarget struct {
 // CreativeImageExportTargetExpectedMime defines model for CreativeImageExportTarget.ExpectedMime.
 type CreativeImageExportTargetExpectedMime string
 
+// CreativeImageHueRange 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+type CreativeImageHueRange = []int
+
 // CreativeImageImportResult defines model for CreativeImageImportResult.
 type CreativeImageImportResult struct {
 	Status CreativeImageImportResultStatus `json:"status"`
@@ -7530,9 +7748,11 @@ type CreativeImageImportResult struct {
 // CreativeImageImportResultStatus defines model for CreativeImageImportResult.Status.
 type CreativeImageImportResultStatus string
 
-// CreativeImageLayer defines model for CreativeImageLayer.
+// CreativeImageLayer 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。
 type CreativeImageLayer struct {
-	BlendMode string `json:"blend_mode"`
+	// Adjustment 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。
+	Adjustment *CreativeImageAdjustment `json:"adjustment,omitempty"`
+	BlendMode  string                   `json:"blend_mode"`
 
 	// Clipped 剪贴至同父级下方最近的非剪贴层。缺省为 false。
 	Clipped     *bool                      `json:"clipped,omitempty"`
@@ -7566,6 +7786,9 @@ type CreativeImageLayerColorTag string
 
 // CreativeImageLayerKind defines model for CreativeImageLayer.Kind.
 type CreativeImageLayerKind string
+
+// CreativeImageLevel 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+type CreativeImageLevel = []int
 
 // CreativeImageLookupRequest defines model for CreativeImageLookupRequest.
 type CreativeImageLookupRequest struct {
@@ -11787,13 +12010,13 @@ type ListCreativeDocumentsParams struct {
 
 // GetCreativeDocumentParams defines parameters for GetCreativeDocument.
 type GetCreativeDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 }
 
 // CommandCreativeDocumentParams defines parameters for CommandCreativeDocument.
 type CommandCreativeDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -11805,7 +12028,7 @@ type GetCreativeDocumentConversationParams struct {
 
 // ExportCreativeImageDocumentParams defines parameters for ExportCreativeImageDocument.
 type ExportCreativeImageDocumentParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -11821,7 +12044,7 @@ type ImportCreativeImageSourceParams struct {
 
 // SetCreativeImagePreviewParams defines parameters for SetCreativeImagePreview.
 type SetCreativeImagePreviewParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender    *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	IdempotencyKey openapi_types.UUID     `json:"Idempotency-Key"`
 }
@@ -11841,7 +12064,7 @@ type ListCreativeDocumentRevisionsParams struct {
 
 // GetCreativeDocumentRevisionParams defines parameters for GetCreativeDocumentRevision.
 type GetCreativeDocumentRevisionParams struct {
-	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+	// ImageRender 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
 	ImageRender *ImageRenderCapability `form:"image_render,omitempty" json:"image_render,omitempty"`
 	Units       *string                `form:"units,omitempty" json:"units,omitempty"`
 }
@@ -14220,6 +14443,146 @@ func (t CreativeGraphAction) MarshalJSON() ([]byte, error) {
 }
 
 func (t *CreativeGraphAction) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsCreativeImageAdjustment0 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment0
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment0() (CreativeImageAdjustment0, error) {
+	var body CreativeImageAdjustment0
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment0 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment0
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment0(v CreativeImageAdjustment0) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment0 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment0
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment0(v CreativeImageAdjustment0) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment1 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment1
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment1() (CreativeImageAdjustment1, error) {
+	var body CreativeImageAdjustment1
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment1 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment1
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment1(v CreativeImageAdjustment1) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment1 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment1
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment1(v CreativeImageAdjustment1) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment2 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment2
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment2() (CreativeImageAdjustment2, error) {
+	var body CreativeImageAdjustment2
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment2 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment2
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment2(v CreativeImageAdjustment2) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment2 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment2
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment2(v CreativeImageAdjustment2) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment3 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment3
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment3() (CreativeImageAdjustment3, error) {
+	var body CreativeImageAdjustment3
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment3 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment3
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment3(v CreativeImageAdjustment3) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment3 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment3
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment3(v CreativeImageAdjustment3) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsCreativeImageAdjustment4 returns the union data inside the CreativeImageAdjustment as a CreativeImageAdjustment4
+func (t CreativeImageAdjustment) AsCreativeImageAdjustment4() (CreativeImageAdjustment4, error) {
+	var body CreativeImageAdjustment4
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromCreativeImageAdjustment4 overwrites any union data inside the CreativeImageAdjustment as the provided CreativeImageAdjustment4
+func (t *CreativeImageAdjustment) FromCreativeImageAdjustment4(v CreativeImageAdjustment4) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeCreativeImageAdjustment4 performs a merge with any union data inside the CreativeImageAdjustment, using the provided CreativeImageAdjustment4
+func (t *CreativeImageAdjustment) MergeCreativeImageAdjustment4(v CreativeImageAdjustment4) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t CreativeImageAdjustment) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *CreativeImageAdjustment) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }

@@ -30,6 +30,7 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/creativeimagedoc"
 	"github.com/samson/customer-manage-platform/backend/internal/creativelibrary"
 	"github.com/samson/customer-manage-platform/backend/internal/creativemedia"
+	"github.com/samson/customer-manage-platform/backend/internal/creativestaging"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/auth"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/httpapi"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
@@ -433,4 +434,205 @@ func seedPlacementSources(t *testing.T, scope store.AccountScope, svc *creativem
 		}
 	}
 	return project.CanvasID
+}
+
+// Use real local PNG revisions, scoped to the tested document and render.
+// The upload transport is exercised separately by creativemedia.
+func stageAdjustmentPNG(t *testing.T, scope store.AccountScope, svc *creativemedia.Service, target any) string {
+	t.Helper()
+	ctx := t.Context()
+	var pngBytes bytes.Buffer
+	if err := png.Encode(&pngBytes, image.NewNRGBA(image.Rect(0, 0, 24, 12))); err != nil {
+		t.Fatal(err)
+	}
+	upload := "ccup_" + uuid.NewString()
+	prepared, err := svc.PrepareGeneratedMedia(ctx, scope, upload, "image", "image/png", int64(pngBytes.Len()), true, func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(pngBytes.Bytes())), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {
+		if err := tx.LockCreativeWrite(ctx); err != nil {
+			return err
+		}
+		if _, err := creativelibrary.LockLibraryInTx(ctx, tx); err != nil {
+			return err
+		}
+		_, err := svc.CommitGeneratedMediaInTx(ctx, tx, prepared, func(r creativecontent.Revision) error {
+			return tx.Insert(ctx, "creative_upload_candidates", []string{"id", "upload_id", "content_id", "content_revision_id", "state", "reason", "target_snapshot", "original_name", "declared_kind", "expires_at"},
+				"ccuc_"+uuid.NewString(), upload, r.ContentID, r.ID, "pending", "staged", json.RawMessage(raw), "sample.png", "image", time.Now().Add(time.Hour))
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return upload
+}
+
+func TestImageAdjustmentHTTP(t *testing.T) {
+	type dict = map[string]any
+	ctx := t.Context()
+	var project creativecanvas.ProjectResult
+	node := "cwnode_" + uuid.NewString()
+	var doc string
+	var stage func(dict) string
+	router, _, token := newImageHTTP(t, func(scope store.AccountScope, svc *creativemedia.Service) {
+		stage = func(target dict) string { return stageAdjustmentPNG(t, scope, svc, target) }
+		receipt, err := creativecanvas.CreateProject(ctx, scope, creativeCommand(t, creativecanvas.CreateProjectInput{Name: "调整层"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = json.Unmarshal(receipt.Outcome.Response, &project); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = creativecanvas.AddNode(ctx, scope, creativeCommand(t, creativecanvas.AddNodeInput{CanvasID: project.CanvasID, NodeID: node, TypeKey: creativeimagedoc.NodeTypeKey, Title: "修图", ExpectedTopologyRevision: 1})); err != nil {
+			t.Fatal(err)
+		}
+		canvas, err := creativecanvas.GetCanvas(ctx, scope, project.CanvasID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range canvas.Nodes {
+			if n.ID == node && n.DocumentID != nil {
+				doc = *n.DocumentID
+			}
+		}
+		if doc == "" {
+			t.Fatal("missing image document")
+		}
+	})
+	path := "/api/v1/creative/documents/" + doc
+	const modern = "?image_render=adjustments-v1"
+	const old = "?image_render=masks-v1"
+	const cmd = "/commands" + modern
+	const legacy = "/commands" + old
+	read := func(suffix string, want int) string {
+		t.Helper()
+		res := shootPlanningRequest(t, router, "GET", path+suffix, token, "", "")
+		if res.Code != want {
+			t.Fatalf("GET %s: %d %s", suffix, res.Code, res.Body)
+		}
+		return res.Body.String()
+	}
+	var retryResize func() string
+	post := func(suffix string, payload dict, want int) string {
+		t.Helper()
+		op := uuid.NewString()
+		raw, err := json.Marshal(dict{"operation_id": op, "client_created_at": time.Now().UTC(), "payload": payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		send := func() string {
+			t.Helper()
+			res := shootPlanningRequest(t, router, "POST", path+suffix, token, op, string(raw))
+			if res.Code != want || want == 426 && !strings.Contains(res.Body.String(), "image_reader_upgrade") {
+				t.Fatalf("POST %s %s: %d %s", suffix, raw, res.Code, res.Body)
+			}
+			return res.Body.String()
+		}
+		if suffix == legacy && want == 200 {
+			retryResize = send
+		}
+		response := send()
+		if want == 200 {
+			replay := send()
+			var a, b dict
+			if json.Unmarshal([]byte(response), &a) != nil || json.Unmarshal([]byte(replay), &b) != nil || !reflect.DeepEqual(a, b) {
+				t.Fatalf("idempotent retry changed receipt %s to %s", response, replay)
+			}
+		}
+		return response
+	}
+	request := func(expected dict, ops ...dict) dict { return dict{"expected": expected, "operations": ops} }
+	id := "lyr_0123456789ABCDEFGHIJK"
+	k := "layer:" + id
+	settings := func(brightness int) dict {
+		return dict{"type": "brightness_contrast", "version": 1, "settings": dict{"brightness": brightness, "contrast": 0}}
+	}
+	layer := dict{
+		"id": id, "kind": "adjustment", "name": "亮度", "order": 0, "parent_id": nil, "visible": false,
+		"color_tag": "none", "blend_mode": "normal", "opacity": 1, "fill_opacity": 1,
+		"locked_all": false, "locked_position": false, "offset_x": 0, "offset_y": 0,
+		"pixel_bounds": creativeimagedoc.Bounds{}, "adjustment": settings(0),
+		"mask": dict{"default_fill": "white", "enabled": true, "density": 1, "feather": 0},
+	}
+	add := dict{"op": "add_layers", "layers": []dict{layer}}
+	initial := request(dict{"layers": "1", "canvas": "1"}, add)
+	post(legacy, initial, 426)
+	post(cmd, request(dict{"layers": "1"}, add), 400)
+	post(legacy, request(dict{"canvas": "1"}, dict{"op": "resize_canvas", "canvas": dict{"width": 1024, "height": 768, "color_space": "srgb8", "ppi": 72}}), 200)
+	post(cmd, initial, 409)
+	post(cmd, request(dict{"layers": "1", "canvas": "2"}, add), 200)
+	// An old request whose response was lost must still be able to
+	// recover its receipt after another tab introduces a new adjustment.
+	var recovered dict
+	if replay := retryResize(); json.Unmarshal([]byte(replay), &recovered) != nil || recovered["revision"] != "2" {
+		t.Fatal(replay)
+	}
+	read(old, 426)
+	read("/revisions/2"+old, 200)
+	read("/revisions/3"+old+"&units=canvas", 426)
+	post(legacy, request(dict{"layers": "3", k: "3", k + ":mask": "3"}, dict{"op": "remove_layers", "ids": []string{id}}), 426)
+	preview := dict{"document_id": doc, "rendered_revision": "3"}
+	staged := stage(dict{"kind": "staged", "image_preview": preview})
+	previewInput := dict{"upload_id": staged, "rendered_revision": "3"}
+	post("/image-preview"+old, previewInput, 426)
+	post("/image-preview"+modern, previewInput, 200)
+	target := creativestaging.ImageExportTarget{CanvasID: project.CanvasID, DocumentID: doc, DocumentNodeID: node, RenderedRevision: 3, OutputWidth: 24, OutputHeight: 12, ExpectedMime: "image/png"}
+	export := dict{"canvas_id": project.CanvasID, "document_node_id": node, "document_revision": "3", "mode": "new_node", "output_width": 24, "output_height": 12, "format": "png", "upload_id": stage(dict{"kind": "staged", "image_export": target})}
+	post("/image-exports"+old, export, 426)
+	post("/image-exports"+modern, export, 200)
+
+	root := shootPlanningRequest(t, router, "POST", "/api/v1/creative/image-manifests", token, "", `{"document_id":"`+doc+`","pixel_format":"r8","bounds":{"x":0,"y":0,"width":2,"height":1}}`)
+	var resp struct {
+		ID string `json:"manifest_id"`
+	}
+	if root.Code != 200 || json.Unmarshal(root.Body.Bytes(), &resp) != nil || resp.ID == "" {
+		t.Fatalf("mask: %d %s", root.Code, root.Body)
+	}
+	mask := dict{"op": "set_mask_pixels", "id": id, "manifest_root_id": resp.ID}
+	post(cmd, request(dict{k: "3", k + ":mask": "3"}, mask), 400)
+	post(cmd, request(dict{"canvas": "2", k: "3", k + ":mask": "3"}, mask), 200)
+	tune := func(value int) dict {
+		return dict{"op": "update_layers", "layers": []dict{{"id": id, "adjustment": settings(value)}}}
+	}
+	// Reject the entire batch, including the valid mask write.
+	clear := dict{"op": "set_mask_pixels", "id": id, "manifest_root_id": ""}
+	post(cmd, request(dict{"canvas": "2", k: "3", k + ":mask": "4"}, clear, tune(151)), 400)
+	if after := read(modern, 200); !strings.Contains(after, resp.ID) {
+		t.Fatal("partial write", after)
+	}
+	receipt := post(cmd, request(dict{k: "3"}, tune(-65)), 200)
+	var result dict
+	if json.Unmarshal([]byte(receipt), &result) != nil || !reflect.DeepEqual(result["changed_units"], []any{k}) {
+		t.Fatal(receipt)
+	}
+	post(cmd, request(dict{k: "3"}, tune(5)), 409)
+	view := read("/revisions/5"+modern+"&units="+k+","+k+":mask", 200)
+	if !strings.Contains(view, `"brightness":-65`) || !strings.Contains(view, resp.ID) {
+		t.Fatal(view)
+	}
+	duplicate := dict{"op": "duplicate_layers", "layers": []dict{{"source_id": id, "id": "lyr_0123456789ABCDEFGHIJL", "parent_id": nil, "order": 1}}}
+	post(cmd, request(dict{"layers": "3", k: "3", "canvas": "2", k + ":mask": "4"}, duplicate), 409)
+	post(cmd, request(dict{"layers": "3", k: "5", "canvas": "2", k + ":mask": "3"}, duplicate), 409)
+	post(cmd, request(dict{"layers": "3", k: "5", "canvas": "2", k + ":mask": "4"}, duplicate), 200)
+	post(cmd, request(dict{k: "5"}, dict{"op": "restore_units", "units": []string{k}, "from_revision": "3"}), 200)
+	view = read("/revisions/7"+modern+"&units="+k+","+k+":mask", 200)
+	if !strings.Contains(view, `"brightness":0`) || !strings.Contains(view, resp.ID) {
+		t.Fatal(view)
+	}
+	post(cmd, dict{"expected_revision": "7", "operations": []dict{{"op": "restore", "revision": "2"}}}, 200)
+	read(old, 200)
+	post(legacy, request(dict{"meta": "8"}, dict{"op": "restore_units", "from_revision": "7", "units": []string{"meta"}}), 426)
+	post(legacy, dict{"expected_revision": "8", "operations": []dict{{"op": "restore", "revision": "3"}}}, 426)
+	post(cmd, dict{"expected_revision": "8", "operations": []dict{{"op": "restore", "revision": "7"}}}, 200)
+	if restored := read(modern, 200); !strings.Contains(restored, resp.ID) || !strings.Contains(restored, `"brightness":-65`) {
+		t.Fatal(restored)
+	}
 }

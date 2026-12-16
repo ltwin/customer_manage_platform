@@ -107,8 +107,8 @@ function browserTransport(account: string): ImageSessionTransport {
     readRevisions: (id, cursor, signal, filter) => readImageRevisions(id, cursor, signal, filter),
     readRevision: (id, rev, units, signal) => readImageRevision(id, rev, units, signal),
     batchGetManifests: (ids, signal) => batchGetImageManifests(ids, signal),
-    command: (id, opID, createdAt, payload, keepalive) =>
-      commandImageDocument(account, id, opID, createdAt, payload, keepalive),
+    command: (id, opID, createdAt, payload, keepalive, reader) =>
+      commandImageDocument(account, id, opID, createdAt, payload, keepalive, reader),
     publishPreview: (id, opID, createdAt, uploadID, renderedRevision) =>
       publishImagePreview(account, id, opID, createdAt, {
         upload_id: uploadID,

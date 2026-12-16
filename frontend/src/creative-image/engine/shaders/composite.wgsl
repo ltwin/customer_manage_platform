@@ -175,6 +175,63 @@ fn isSpecialFillMode(m: u32) -> bool {
   return m == 4u || m == 5u || m == 9u || m == 10u || m == 15u || m == 16u || m == 18u || m == 19u;
 }
 
+fn hueRange(i: i32) -> vec3f {
+  let v = round(textureLoad(curveLut, vec2i(i, 0), 0) * 255.0);
+  return vec3f(v.r + 256.0 * v.g - 180.0, v.b - 100.0, v.a - 100.0);
+}
+
+fn shiftUnit(v: f32, change: f32) -> f32 {
+  return mix(v, select(0.0, 1.0, change > 0.0), min(1.0, abs(change) / 100.0));
+}
+
+fn shiftHsl(rgb: vec3f) -> vec3f {
+  let light = 0.5 * (lo(rgb) + hi(rgb));
+  let delta = sat(rgb);
+  let master = hueRange(0);
+  if (delta <= 0.000001) {
+    return vec3f(shiftUnit(light, master.z));
+  }
+  // Hue in sectors. Range weights are always measured on the input color.
+  var h = 0.0;
+  if (hi(rgb) == rgb.r) {
+    h = (rgb.g - rgb.b) / delta;
+    if (h < 0.0) { h += 6.0; }
+  } else if (hi(rgb) == rgb.g) {
+    h = 2.0 + (rgb.b - rgb.r) / delta;
+  } else {
+    h = 4.0 + (rgb.r - rgb.g) / delta;
+  }
+  let sector = i32(floor(h)) % 6;
+  let adjustment = master + mix(hueRange(1 + sector), hueRange(1 + (sector + 1) % 6), fract(h));
+  if (all(adjustment == vec3f(0.0))) { return rgb; }
+  let s = shiftUnit(delta / max(0.000001, 1.0 - abs(2.0 * light - 1.0)), adjustment.y);
+  let l = shiftUnit(light, adjustment.z);
+  let hue = fract((h + adjustment.x / 60.0) / 6.0 + vec3f(0.0, 2.0/3.0, 1.0/3.0));
+  let unit = clamp(abs(6.0 * hue - 3.0) - 1.0, vec3f(0.0), vec3f(1.0));
+  return l + (unit - 0.5) * (s * (1.0 - abs(2.0 * l - 1.0)));
+}
+
+fn adjusted(rgb: vec3f) -> vec3f {
+  if (p.operation == 4u) {
+    let slot = vec3i(round(rgb * 255.0));
+    return vec3f(textureLoad(curveLut, vec2i(slot.r, 0), 0).r,
+                 textureLoad(curveLut, vec2i(slot.g, 0), 0).g,
+                 textureLoad(curveLut, vec2i(slot.b, 0), 0).b);
+  }
+  if (p.operation == 5u) { return shiftHsl(rgb); }
+  // v1 balance uses triangular weights at 0, 0.5 and 1. Each axis has
+  // half-scale reach. Preserve luminosity using the blend engine's gamut map.
+  let shadow = textureLoad(curveLut, vec2i(0, 0), 0);
+  let middle = textureLoad(curveLut, vec2i(1, 0), 0);
+  let high = textureLoad(curveLut, vec2i(2, 0), 0);
+  let t = lo(rgb) + hi(rgb) - 1.0;
+  let side = select(shadow, high, t > 0.0);
+  let axes = mix(round(middle.rgb * 255.0), round(side.rgb * 255.0), abs(t)) - 100.0;
+  let result = rgb + axes / 200.0;
+  if (middle.a > 0.5) { return setLum(result, lum(rgb)); }
+  return clamp(result, vec3f(0.0), vec3f(1.0));
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) pos: vec3u) {
   let dims = textureDimensions(outTex);
@@ -182,10 +239,15 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
     return;
   }
   let xy = vec2i(pos.xy);
-  // Keep binding 5 statically referenced for I4 forward compatibility (4 sampled textures ceiling).
-  let _lutUnused = textureLoad(curveLut, vec2i(0, 0), 0).r;
   let b = textureLoad(bottomTex, xy, 0);
-  let s = textureLoad(topTex, xy, 0);
+  var s = textureLoad(topTex, xy, 0);
+  if (p.operation >= 4u) {
+    if (b.a == 0.0 || p.fillOpacity == 0.0 || p.opacity == 0.0) {
+      textureStore(outTex, xy, b);
+      return;
+    }
+    s = vec4f(adjusted(b.rgb), 1.0);
+  }
 
   var coverage = p.maskDefault;
   if (p.hasMask != 0u) {
@@ -207,8 +269,7 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
   let specialFill = isSpecialFillMode(p.mode);
   let fillFactor = clamp(p.fillOpacity, 0.0, 1.0);
   var a = s.a * maskVal * clamp(p.opacity, 0.0, 1.0) * select(fillFactor, 1.0, specialFill);
-  // Zero-op touch on _lutUnused so shader compiler keeps binding 5 live.
-  a = clamp(a + (_lutUnused * 0.0), 0.0, 1.0);
+  a = clamp(a, 0.0, 1.0);
 
   if (p.mode == 1u) {
     let absX = bitcast<u32>(p.docOriginX + i32(pos.x * p.mipScale));
@@ -220,7 +281,7 @@ fn main(@builtin(global_invocation_id) pos: vec3u) {
   }
 
   let blended = blendRgb(b.rgb, s.rgb, p.mode, fillFactor);
-  if (p.operation == 1u || p.operation == 2u) {
+  if (p.operation == 1u || p.operation == 2u || p.operation >= 4u) {
     // A clip recolors its base without filling holes or accumulating alpha.
     // Picking needs only the intersection of candidate and base coverage.
     let rgb = select(b.rgb, mix(b.rgb, blended, a), b.a > 0.0);

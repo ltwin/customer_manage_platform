@@ -17,7 +17,7 @@ export type ImageShortcutAction =
   | 'edit:undo'
   | 'edit:redo'
   | 'layer:nudge' | 'layer:opacity'
-  | 'layer:new' | 'layer:new-dialog' | 'layer:clip' | 'layer:duplicate' | 'layer:merge'
+  | 'layer:new' | 'layer:new-dialog' | 'layer:clip' | 'layer:duplicate' | 'layer:merge' | 'layer:merge-visible'
   | 'layer:group' | 'layer:ungroup' | 'layer:up' | 'layer:down' | 'layer:top' | 'layer:bottom'
   | 'layer:previous' | 'layer:next' | 'layer:mask' | 'layer:image'
   | 'paint:invert' | 'paint:foreground' | 'paint:background'
@@ -70,8 +70,9 @@ export const IMAGE_SHORTCUTS: readonly ShortcutSpec[] = [
   { action: 'layer:new-dialog', label: '新建图层并设置参数', psKey: 'Ctrl+Shift+N', altKey: 'Shift+N', clickableEntry: 'Alt+点击「+」' },
   { action: 'layer:clip', label: '创建 / 释放剪贴蒙版', psKey: 'Ctrl+Alt+G', altKey: 'Shift+K', clickableEntry: 'Alt+点击两层分界线' },
   { action: 'paint:invert', label: '反相图像或蒙版', psKey: 'Ctrl+I', altKey: 'Shift+I', clickableEntry: '图层菜单「反相」' },
-  { action: 'layer:duplicate', label: '拷贝选区或图层', psKey: 'Ctrl+J', altKey: 'Shift+J', clickableEntry: '图层底栏「复制」' },
-  { action: 'layer:merge', label: '向下合并 / 合并所选', psKey: 'Ctrl+E', altKey: 'Shift+E', clickableEntry: '图层底栏「合并」' },
+  { action: 'layer:duplicate', label: '拷贝选区或图层', psKey: 'Ctrl+J', altKey: 'Shift+J', clickableEntry: '图层右键菜单「复制图层」' },
+  { action: 'layer:merge-visible', label: '合并可见图层', psKey: 'Ctrl+Shift+E', clickableEntry: '图层操作「合并可见图层」' },
+  { action: 'layer:merge', label: '向下合并 / 合并所选', psKey: 'Ctrl+E', altKey: 'Shift+E', clickableEntry: '图层右键菜单「合并」' },
   { action: 'layer:group', label: '编组 / 取消编组', psKey: 'Ctrl+G / Ctrl+Shift+G', clickableEntry: '图层菜单「编组」' },
   { action: 'layer:up', label: '下移 / 上移一层', psKey: 'Ctrl+[ / Ctrl+]', clickableEntry: '拖到两层之间' },
   { action: 'layer:top', label: '置底 / 置顶', psKey: 'Ctrl+Shift+[ / Ctrl+Shift+]', clickableEntry: '拖到栈底或栈顶' },
@@ -145,6 +146,7 @@ export function resolveImageShortcut(
         if (e.shiftKey) return left ? 'layer:bottom' : 'layer:top'
         return left ? 'layer:down' : 'layer:up'
       }
+      if (lower === 'e' && e.shiftKey) return 'layer:merge-visible'
       if (lower === 'g') return e.shiftKey ? 'layer:ungroup' : 'layer:group'
       if (!e.shiftKey && e.key === 'Backspace') return 'paint:background'
     }

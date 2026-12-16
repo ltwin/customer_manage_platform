@@ -25,6 +25,9 @@ func decodeFields(raw []byte, dst any, nullable ...string) error {
 		return creativeops.ErrValidation
 	}
 	for key, v := range fields {
+		if key != "adjustment" && strings.EqualFold(key, "adjustment") {
+			return creativeops.ErrValidation
+		}
 		if string(v) == "null" && !slices.Contains(nullable, key) {
 			return creativeops.ErrValidation
 		}
@@ -35,7 +38,13 @@ func decodeFields(raw []byte, dst any, nullable ...string) error {
 type layerInput Layer
 
 func (l *layerInput) UnmarshalJSON(raw []byte) error {
-	return decodeFields(raw, (*Layer)(l), "parent_id")
+	if err := decodeFields(raw, (*Layer)(l), "parent_id"); err != nil {
+		return err
+	}
+	if l.Kind == "adjustment" {
+		return checkAdjustmentInput(raw)
+	}
+	return nil
 }
 
 type maskProperties struct {
@@ -58,6 +67,7 @@ func (m *maskProperties) UnmarshalJSON(raw []byte) error {
 // The collection owns identity, ordering and parentage. Property patches
 // cannot write a manifest reference or silently move a layer between groups.
 type LayerPatch struct {
+	Adjustment         *Adjustment     `json:"adjustment,omitempty"`
 	ID                 string          `json:"id"`
 	Name               *string         `json:"name,omitempty"`
 	Visible            *bool           `json:"visible,omitempty"`
@@ -94,6 +104,12 @@ func (p LayerPatch) apply(l *Layer) error {
 	}
 	if l.Kind != "pixel" && (p.PixelsLocked != nil || p.TransparencyLocked != nil) {
 		return creativeops.ErrValidation
+	}
+	if p.Adjustment != nil {
+		if l.Adjustment == nil || p.Adjustment.kind != l.Adjustment.kind {
+			return creativeops.ErrValidation
+		}
+		l.Adjustment = p.Adjustment
 	}
 	if p.Mask != nil {
 		if l.Mask == nil {
@@ -205,6 +221,10 @@ func (d *DocumentState) drop(ids []string) error {
 }
 
 func (d *DocumentState) applyOne(op string, raw json.RawMessage) error {
+	return d.applyInBatch(op, raw, &unitBatch{checks: map[string]bool{}})
+}
+
+func (d *DocumentState) applyInBatch(op string, raw json.RawMessage, b *unitBatch) error {
 	switch op {
 	case "add_layers":
 		return d.addLayers(raw)
@@ -213,11 +233,11 @@ func (d *DocumentState) applyOne(op string, raw json.RawMessage) error {
 	case "reparent_layers":
 		return d.reparentLayers(raw)
 	case "duplicate_layers":
-		return d.duplicateLayers(raw)
+		return d.duplicateLayers(raw, b)
 	case "remove_layers":
 		return d.removeLayers(raw)
 	case "merge_layers":
-		return d.mergeLayers(raw)
+		return d.mergeLayers(raw, b)
 	case "set_layer_pixels":
 		return d.setLayerPixels(raw)
 	case "set_mask_pixels":
@@ -306,7 +326,7 @@ func (d *DocumentState) placeLayers(placements []placement) error {
 	return nil
 }
 
-func (d *DocumentState) duplicateLayers(raw json.RawMessage) error {
+func (d *DocumentState) duplicateLayers(raw json.RawMessage, b *unitBatch) error {
 	var v struct {
 		Placements []placement `json:"placements,omitempty"`
 		Op         string
@@ -321,10 +341,19 @@ func (d *DocumentState) duplicateLayers(raw json.RawMessage) error {
 	if err := d.placeLayers(v.Placements); err != nil {
 		return err
 	}
+	original := len(d.Layers)
 	for _, p := range v.Layers {
 		l, err := d.find(p.Source)
 		if err != nil {
 			return err
+		}
+		if l.Kind == "adjustment" {
+			if !slices.ContainsFunc(d.Layers[:original], func(source Layer) bool { return source.ID == p.Source }) {
+				return creativeops.ErrValidation
+			}
+			if err := b.checkAdjustmentSource(*l); err != nil {
+				return err
+			}
 		}
 		duplicate := *l
 		duplicate.ID, duplicate.Parent, duplicate.Order = p.ID, p.Parent, p.Order
@@ -348,7 +377,115 @@ func (d *DocumentState) removeLayers(raw json.RawMessage) error {
 	return d.placeLayers(v.Placements)
 }
 
-func (d *DocumentState) mergeLayers(raw json.RawMessage) error {
+func mergeParent(parent *string) string {
+	if parent == nil {
+		return ""
+	}
+	return *parent
+}
+
+// A merge renders just its chosen subtree on a transparent backdrop. Group
+// nodes with hidden children remain in the document, so read their attributes
+// and masks without adding them to the operation's removal list.
+func (d *DocumentState) mergeScope(ids []string, output layerInput, b *unitBatch) (map[string]bool, error) {
+	included := make(map[string]bool)
+	nodes := make(map[string]Layer)
+	for _, l := range d.Layers {
+		nodes[l.ID] = l
+	}
+	parent := mergeParent(output.Parent)
+	for _, id := range ids {
+		l, ok := nodes[id]
+		if !ok || !l.Visible || l.Locked || l.PixelsLocked || l.PositionLocked || l.TransparencyLocked {
+			return nil, creativeops.ErrValidation
+		}
+		included[id] = true
+	}
+	for _, id := range ids {
+		for p := mergeParent(nodes[id].Parent); p != parent; {
+			if included[p] {
+				break
+			}
+			group, ok := nodes[p]
+			if !ok || !group.Visible || group.Locked || group.PositionLocked {
+				return nil, creativeops.ErrValidation
+			}
+			included[p] = true
+			k := "layer:" + p
+			b.checks[k] = true
+			if group.Mask != nil {
+				b.checks[k+":mask"] = true
+			}
+			p = mergeParent(group.Parent)
+		}
+	}
+	for p := parent; p != ""; p = mergeParent(nodes[p].Parent) {
+		if !nodes[p].Visible || nodes[p].Locked {
+			return nil, creativeops.ErrValidation
+		}
+	}
+	return included, nil
+}
+
+// Visit bottom-to-top in the same order as the compositor. A clipped layer
+// cannot be lifted out of its stack or silently attached to a different base.
+func validMergeStack(children map[string][]Layer, parent string, included, removed map[string]bool, leaves *[]Layer) bool {
+	var base Layer
+	for _, l := range children[parent] {
+		if !l.Clipped {
+			base = l
+		} else if included[l.ID] && !included[base.ID] || removed[base.ID] && !removed[l.ID] {
+			return false
+		}
+		if !included[l.ID] {
+			continue
+		}
+		if l.Kind != "group" {
+			*leaves = append(*leaves, l)
+		} else if !validMergeStack(children, l.ID, included, removed, leaves) {
+			return false
+		}
+	}
+	return true
+}
+
+// Reuse a consumed slot or append above the stack (e.g. when every group
+// has hidden contents). Never insert a new base inside an unrelated clip chain.
+func validMergePosition(siblings []Layer, removed map[string]bool, order int) bool {
+	for _, l := range siblings {
+		if l.Order >= order {
+			return l.Order == order && removed[l.ID]
+		}
+	}
+	return true
+}
+
+func (d *DocumentState) validMerge(ids []string, output layerInput, b *unitBatch) bool {
+	included, err := d.mergeScope(ids, output, b)
+	if err != nil || output.Clipped || !output.Visible {
+		return false
+	}
+	removed := map[string]bool{}
+	for _, id := range ids {
+		removed[id] = true
+	}
+	children := map[string][]Layer{}
+	ordered := slices.Clone(d.Layers)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Order < ordered[j].Order })
+	for _, l := range ordered {
+		parent := mergeParent(l.Parent)
+		children[parent] = append(children[parent], l)
+	}
+	parent := mergeParent(output.Parent)
+	if !validMergePosition(children[parent], removed, output.Order) {
+		return false
+	}
+	var leaves []Layer
+	return validMergeStack(children, parent, included, removed, &leaves) &&
+		len(leaves) >= 2 && leaves[0].Kind == "pixel"
+}
+
+func (d *DocumentState) mergeLayers(raw json.RawMessage, b *unitBatch) error {
 	var v struct {
 		Op    string
 		IDs   []string   `json:"ids"`
@@ -360,10 +497,8 @@ func (d *DocumentState) mergeLayers(raw json.RawMessage) error {
 	if len(v.IDs) < 2 || v.Layer.Kind != "pixel" {
 		return creativeops.ErrValidation
 	}
-	for _, id := range v.IDs {
-		if l, err := d.find(id); err != nil || l.PixelsLocked {
-			return creativeops.ErrValidation
-		}
+	if !d.validMerge(v.IDs, v.Layer, b) {
+		return creativeops.ErrValidation
 	}
 	if err := d.drop(v.IDs); err != nil {
 		return err
@@ -550,7 +685,34 @@ func (b *unitBatch) checkFaces(op, id string, before unitMap, masks bool) {
 	}
 }
 
+// A copy reads the original adjustment and its independent mask. Only
+// checks are added: a later edit must still see the original versions.
+func (b *unitBatch) checkAdjustmentSource(l Layer) error {
+	k := "layer:" + l.ID
+	if b.written[k] || b.written[k+":mask"] {
+		return creativeops.ErrValidation
+	}
+	b.checks[k] = true
+	if l.Mask != nil {
+		b.checks[k+":mask"] = true
+		b.checks["canvas"] = true
+	}
+	return nil
+}
+
+func addsMaskedAdjustment(before, after unitMap) bool {
+	for k, v := range after {
+		if l, ok := v.(Layer); ok && l.Kind == "adjustment" && l.Mask != nil && before[k] == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *unitBatch) record(op string, before, after unitMap) error {
+	if op == "add_layers" && addsMaskedAdjustment(before, after) {
+		b.checks["canvas"] = true
+	}
 	touched, c := unitDiff(before, after)
 	if len(c.Changed)+len(c.Removed) == 0 {
 		return creativeops.ErrValidation
@@ -613,7 +775,11 @@ func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMes
 	if err != nil {
 		return d, nil, b.changes, err
 	}
+	if err := d.checkReader(ctx); err != nil {
+		return d, nil, b.changes, err
+	}
 	start := slices.Clone(d.Layers)
+	reader, _ := ctx.Value(readerKey{}).(readerVersion)
 	for _, raw := range ops {
 		var tag struct {
 			Op string `json:"op"`
@@ -623,16 +789,20 @@ func runOps(ctx context.Context, cur creativedocument.Current, ops []json.RawMes
 			return d, nil, b.changes, creativeops.ErrValidation
 		}
 		before := d.units()
-		if err := d.applyOne(tag.Op, raw); err != nil {
+		previous, err := adjustmentBases(d.Layers)
+		if err != nil {
 			return d, nil, b.changes, err
 		}
-		if err := d.validate(); err != nil {
+		if err := d.applyInBatch(tag.Op, raw, &b); err != nil {
+			return d, nil, b.changes, err
+		}
+		if err := d.validateTransition(previous); err != nil {
 			return d, nil, b.changes, err
 		}
 		if err := d.checkReader(ctx); err != nil {
 			return d, nil, b.changes, err
 		}
-		b.checkFaces(tag.Op, tag.ID, before, ctx.Value(readerKey{}) == maskReader)
+		b.checkFaces(tag.Op, tag.ID, before, reader >= maskReader)
 		if err := b.record(tag.Op, before, d.units()); err != nil {
 			return d, nil, b.changes, err
 		}
@@ -687,6 +857,9 @@ func restoreOne(old DocumentState, cur *DocumentState, u string) error {
 	}
 	switch {
 	case len(parts) == 2:
+		if from.Kind != dest.Kind || from.Adjustment != nil && (dest.Adjustment == nil || from.Adjustment.kind != dest.Adjustment.kind) {
+			return creativeops.ErrValidation
+		}
 		l := *from
 		l.Source = dest.Source
 		l.Parent, l.Order, l.Root, l.Bounds = dest.Parent, dest.Order, dest.Root, dest.Bounds
@@ -768,13 +941,21 @@ func restoreUnits(old, cur creativedocument.Current, units []string) (DocumentSt
 	if err := checkLocked(start, before, false); err != nil {
 		return before, nil, c, err
 	}
-	touched, c := unitDiff(initial, before.units())
+	previous, err := adjustmentBases(start)
+	if err != nil {
+		return before, nil, c, err
+	}
+	final := before.units()
+	touched, c := unitDiff(initial, final)
+	if addsMaskedAdjustment(initial, final) && !slices.Contains(touched, "canvas") {
+		touched = append(touched, "canvas")
+	}
 	for _, u := range units {
 		if !slices.Contains(touched, u) {
 			touched = append(touched, u)
 		}
 	}
-	return before, touched, c, before.validate()
+	return before, touched, c, before.validateTransition(previous)
 }
 func (imageType) RestoreTouched(_ context.Context, _ store.TxAccountScope, old, cur creativedocument.Current, units []string) ([]string, error) {
 	_, u, _, err := restoreUnits(old, cur, units)

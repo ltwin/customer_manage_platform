@@ -1,3 +1,4 @@
+import { isAdjustment, type Adjustment } from './state/adjustment.ts'
 import type { components } from '../api/schema'
 import { ApiError, request } from '../api/transport.ts'
 import { authorizedFetch, getAuthSnapshot } from '../auth/session.ts'
@@ -6,11 +7,11 @@ import { invalidateReads } from '../creative-canvas/editor/readCache.ts'
 import { runTileTasks } from './workers/tileTasks.ts'
 import { TILE_EDGE_DEFAULT, type PixelFormat } from './workers/protocol.ts'
 
-export type ImageDocument = components['schemas']['CreativeImageDocument']
-export type ImageState = components['schemas']['CreativeImageState']
+export type ImageDocument = Omit<components['schemas']['CreativeImageDocument'], 'image'> & { image: ImageState }
+export type ImageState = Omit<components['schemas']['CreativeImageState'], 'layers'> & { layers: ImageLayer[] }
 export type ImageCanvas = components['schemas']['CreativeImageCanvas']
 export type ImageOrigin = components['schemas']['CreativeImageOrigin']
-export type ImageLayer = components['schemas']['CreativeImageLayer']
+export type ImageLayer = Omit<components['schemas']['CreativeImageLayer'], 'adjustment'> & { adjustment?: Adjustment }
 export type ImageMask = components['schemas']['CreativeImageMask']
 export type ImageMaskProperties = components['schemas']['CreativeImageMaskProperties']
 export type ImageBounds = components['schemas']['CreativeImageBounds']
@@ -34,8 +35,9 @@ export type PartAuthorization = components['schemas']['CreativeUploadPartAuthori
 
 const documentPath = (id: string) => `/documents/${encodeURIComponent(id)}`
 
-function imageRenderPath(path: string, legacyPixels = false) {
-  const capability = legacyPixels ? 'affine-v1' : 'masks-v1'
+export type ImageReader = 'affine-v1' | 'masks-v1' | 'adjustments-v1'
+
+function imageRenderPath(path: string, capability: ImageReader = 'adjustments-v1') {
   return path + (path.includes('?') ? '&' : '?') + 'image_render=' + capability
 }
 
@@ -60,7 +62,22 @@ export async function readImageDocument(
   if (doc.type_key !== 'layered_image') {
     throw new Error('这不是分层图像文档')
   }
-  return doc
+  const layers = doc.image.layers.map((layer): ImageLayer => {
+    const { adjustment, ...rest } = layer
+    if (layer.kind === 'adjustment' && isAdjustment(adjustment)) return { ...rest, adjustment }
+    if (layer.kind === 'adjustment' || adjustment !== undefined) throw new Error('调整图层参数不完整，请刷新文档')
+    return rest
+  })
+  return { ...doc, image: { ...doc.image, layers } }
+}
+
+export function imageCommandReader(payload: DocumentCommandPayload, reader: ImageReader = 'adjustments-v1'): ImageReader {
+  // Old outbox requests have frozen idempotency keys and no positioning
+  // dependencies. Replaying them must not invent versions from a newer head.
+  const legacyPixels = payload.operations.some((op) =>
+    op.op === 'set_layer_pixels' && typeof op.id === 'string' &&
+    (!payload.expected?.canvas || !payload.expected['layer:' + op.id]))
+  return legacyPixels ? 'affine-v1' : reader
 }
 
 export function commandImageDocument(
@@ -70,6 +87,7 @@ export function commandImageDocument(
   createdAt: string,
   payload: DocumentCommandPayload,
   keepalive = false,
+  reader?: ImageReader,
 ): Promise<CommandReceipt> {
   if (currentAccount() !== account) {
     return Promise.reject(new Error('账号已变化，请重新登录原账号'))
@@ -80,12 +98,7 @@ export function commandImageDocument(
     payload,
   })
   const before = getAuthSnapshot()
-  // Old outbox requests have frozen idempotency keys and no positioning
-  // dependencies. Replaying them must not invent versions from a newer head.
-  const legacyPixels = payload.operations.some((op) =>
-    op.op === 'set_layer_pixels' && typeof op.id === 'string' &&
-    (!payload.expected?.canvas || !payload.expected['layer:' + op.id]))
-  return request<CommandReceipt>(imageRenderPath(`/creative${documentPath(id)}/commands`, legacyPixels), {
+  return request<CommandReceipt>(imageRenderPath(`/creative${documentPath(id)}/commands`, imageCommandReader(payload, reader)), {
     method: 'POST',
     headers: { 'Idempotency-Key': operationID },
     body,

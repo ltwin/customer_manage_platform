@@ -338,3 +338,25 @@ test('选区和文档任一方的新编辑都截断双方重做分支，保留�
   assert.equal(stack.pairedSelection('remote-conflict', false), undefined)
   assert.equal(stack.stepSelection(false), null, 'an unreachable entry must not hide an earlier selection')
 })
+
+test('载入蒙版使用文档坐标，保留灰度、缺省填充与跨块的短行', () => {
+  const size = { width: 515, height: 2 }
+  const tiles = [
+    { x: -1, y: -1, width: 2, height: 2, pixels: Uint8Array.of(44, 55, 66, 77) },
+    { x: 511, y: 1, width: 5, height: 1, pixels: Uint8Array.of(0, 128, 200, 32, 255) },
+  ]
+  const source = applySelection(null, size, { type:'mask', op:'replace', background:255, tiles })
+  assert.equal(coverageAt(source, 0, 0), 77)
+  assert.equal(coverageAt(source, 1, 0), 255)
+  assert.equal(coverageAt(source, 511, 1), 0)
+  assert.equal(coverageAt(source, 512, 1), 128)
+  assert.equal(coverageAt(source, 514, 1), 32)
+  for (const op of ['add', 'subtract', 'intersect'] as const) {
+    const result = applySelection(source, size, { type:'mask', op, background:0, tiles })
+    assert.equal(coverageAt(result, 512, 1), combineCoverage(128,128,op))
+    assert.equal(coverageAt(result, 1, 0), combineCoverage(255,0,op))
+  }
+  assert.equal(coverageAt(source, 512, 1), 128)
+  assert.equal(applySelection(null, size, { type:'mask', op:'replace', background:0, tiles:[] }).max, 0)
+  assert.equal(applySelection(null, size, { type:'mask', op:'replace', background:255, tiles:[] }).max, 255)
+})

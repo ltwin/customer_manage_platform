@@ -8055,10 +8055,75 @@ export interface components {
                 top: number;
             };
         };
+        /** @description 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。 */
+        CreativeImageCurve: number[][];
+        /** @description 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。 */
+        CreativeImageLevel: number[];
+        /** @description 色相角度 −180 至 180、饱和度与明度各 −100 至 100。 */
+        CreativeImageHueRange: number[];
+        /** @description 依次为青红、洋红绿、黄蓝三个色轴。 */
+        CreativeImageBalanceRange: number[];
+        /** @enum {integer} */
+        CreativeImageAdjustmentVersion: 1;
+        /** @description 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。 */
+        CreativeImageAdjustment: {
+            /** @enum {string} */
+            type: "curves";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                rgb: components["schemas"]["CreativeImageCurve"];
+                red: components["schemas"]["CreativeImageCurve"];
+                green: components["schemas"]["CreativeImageCurve"];
+                blue: components["schemas"]["CreativeImageCurve"];
+            };
+        } | {
+            /** @enum {string} */
+            type: "levels";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                rgb: components["schemas"]["CreativeImageLevel"];
+                red: components["schemas"]["CreativeImageLevel"];
+                green: components["schemas"]["CreativeImageLevel"];
+                blue: components["schemas"]["CreativeImageLevel"];
+            };
+        } | {
+            /** @enum {string} */
+            type: "hue_saturation";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                master: components["schemas"]["CreativeImageHueRange"];
+                reds: components["schemas"]["CreativeImageHueRange"];
+                yellows: components["schemas"]["CreativeImageHueRange"];
+                greens: components["schemas"]["CreativeImageHueRange"];
+                cyans: components["schemas"]["CreativeImageHueRange"];
+                blues: components["schemas"]["CreativeImageHueRange"];
+                magentas: components["schemas"]["CreativeImageHueRange"];
+            };
+        } | {
+            /** @enum {string} */
+            type: "brightness_contrast";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                brightness: number;
+                contrast: number;
+            };
+        } | {
+            /** @enum {string} */
+            type: "color_balance";
+            version: components["schemas"]["CreativeImageAdjustmentVersion"];
+            settings: {
+                shadows: components["schemas"]["CreativeImageBalanceRange"];
+                midtones: components["schemas"]["CreativeImageBalanceRange"];
+                highlights: components["schemas"]["CreativeImageBalanceRange"];
+                preserve_luminosity: boolean;
+            };
+        };
+        /** @description 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。 */
         CreativeImageLayer: {
             id: string;
             /** @enum {string} */
-            kind: "pixel" | "group";
+            kind: "pixel" | "group" | "adjustment";
+            adjustment?: components["schemas"]["CreativeImageAdjustment"];
             name: string;
             parent_id: string | null;
             order: number;
@@ -8935,7 +9000,7 @@ export interface components {
         CreativeDocumentExpectedUnits: {
             [key: string]: components["schemas"]["CreativeRevision"] | null;
         };
-        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。 */
+        /** @description 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。 */
         CreativeDocumentOperation: {
             op: string;
         } & {
@@ -9767,7 +9832,7 @@ export interface components {
         };
     };
     parameters: {
-        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+        /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
         ImageRenderCapability: string;
         /** @description 当前 avatar_revision 的 quoted token，例如 "ar-3" */
         AvatarIfMatch: string;
@@ -10533,7 +10598,7 @@ export interface operations {
     setCreativeImagePreview: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -10573,7 +10638,7 @@ export interface operations {
     exportCreativeImageDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -10861,7 +10926,7 @@ export interface operations {
     getCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header?: never;
@@ -10895,7 +10960,7 @@ export interface operations {
     commandCreativeDocument: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
             };
             header: {
@@ -11082,7 +11147,7 @@ export interface operations {
     getCreativeDocumentRevision: {
         parameters: {
             query?: {
-                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
+                /** @description 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。 */
                 image_render?: components["parameters"]["ImageRenderCapability"];
                 units?: string;
             };

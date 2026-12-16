@@ -16,17 +16,143 @@ export function neighbor(layers: Layers, layer: ImageLayer, up: boolean) {
   return list[list.findIndex((l) => l.id === layer.id) + (up ? 1 : -1)]
 }
 
-export function canClip(layers: Layers, layer: ImageLayer) {
-  return (
-    !layer.locked_all &&
-    layers.some((l) => l.parent_id === layer.parent_id && l.order < layer.order && !l.clipped)
-  )
+export function canClip(layers: Layers, layer: ImageLayer): boolean {
+  return clipToggleError(layers, layer) === null
+}
+
+export function clipToggleError(layers: Layers, layer: ImageLayer): string | null {
+  if (layer.locked_all) return '请先解除图层锁定'
+  // Called for each row. Find the nearest base and the upper clip chain
+  // without sorting or constructing a candidate tree for each button.
+  let base: ImageLayer | undefined
+  let nextBase = Infinity, nextClipped = Infinity, nextAdjustment = Infinity
+  for (const other of layers) {
+    if (other.parent_id !== layer.parent_id) continue
+    if (other.order < layer.order && !other.clipped && (!base || other.order > base.order)) base = other
+    if (other.order <= layer.order) continue
+    if (!other.clipped) nextBase = Math.min(nextBase, other.order)
+    else {
+      nextClipped = Math.min(nextClipped, other.order)
+      if (other.kind === 'adjustment') nextAdjustment = Math.min(nextAdjustment, other.order)
+    }
+  }
+  if (nextAdjustment < nextBase) return '这会改变上方调整图层的剪贴基底，请先释放它的剪贴蒙版'
+  if (layer.clipped) {
+    return layer.kind === 'adjustment' && nextClipped < nextBase
+      ? '调整图层不能作为剪贴基底，请先释放上方的剪贴蒙版' : null
+  }
+  if (!base) return '下方没有可用的同组基底'
+  return base.kind === 'adjustment' ? '调整图层不能作为剪贴基底' : null
 }
 
 const locked = (layer: ImageLayer) => layer.locked_all || layer.locked_position
-const missingBase = '剪贴图层下方需要同组基底，请先释放剪贴蒙版'
+const missingBase = '剪贴基底须为同组像素层或组，请先释放剪贴蒙版'
 function checkBottom(list: Layers) {
-  if (list[0]?.clipped) throw new Error(missingBase)
+  let base: ImageLayer | undefined
+  for (const layer of list) {
+    if (!layer.clipped) base = layer
+    else if (!base || base.kind === 'adjustment') throw new Error(missingBase)
+  }
+}
+
+function clipBases(layers: Layers): Map<string, string> {
+  const bases = new Map<Parent, ImageLayer>()
+  const result = new Map<string, string>()
+  for (const layer of [...layers].sort((a, b) => a.order - b.order)) {
+    if (!layer.clipped) {
+      bases.set(layer.parent_id, layer)
+      continue
+    }
+    const base = bases.get(layer.parent_id)
+    if (!base || base.kind === 'adjustment') throw new Error(missingBase)
+    if (layer.kind === 'adjustment') result.set(layer.id, base.id)
+  }
+  return result
+}
+
+export function assertClipBases(before: Layers, after: Layers): void {
+  const original = clipBases(before)
+  for (const [id, base] of clipBases(after)) {
+    if (original.has(id) && original.get(id) !== base)
+      throw new Error('调整图层的剪贴基底将改变，请先释放剪贴蒙版')
+  }
+}
+
+type MergePlan =
+  | { error: string }
+  | { error: null; render: ImageLayer[]; ids: string[]; parent: Parent; order: number; top: ImageLayer }
+
+// null = Merge Visible. A single selection means Merge Down (or Merge Group).
+// Keep the render tree separate from the removal list: a group containing a
+// hidden child still supplies its mask and blend mode, but must survive.
+export function planLayerMerge(layers: Layers, selection: readonly string[] | null): MergePlan {
+  const byID = new Map(layers.map(l => [l.id, l]))
+  const children = new Map<Parent, ImageLayer[]>()
+  const bases = new Map<Parent, ImageLayer>()
+  const clips = new Map<ImageLayer, ImageLayer>()
+  for (const l of [...layers].sort((a,b) => a.order - b.order)) {
+    const list = children.get(l.parent_id) ?? []
+    list.push(l)
+    children.set(l.parent_id, list)
+    const base = bases.get(l.parent_id)
+    if (!l.clipped) bases.set(l.parent_id, l)
+    else if (base) clips.set(l, base)
+  }
+  const shown = (l: ImageLayer) => l.visible && (!l.clipped || !!clips.get(l)?.visible)
+  const insufficient = { error: '请至少选择两个可见图层，底层须为像素图层' }
+  const wanted = selection && new Set(selection)
+  let parent: Parent = null
+  if (selection && wanted) {
+    if (!selection.length || selection.some(id => !byID.has(id))) return insufficient
+    const active = byID.get(selection[0]!)!
+    if (selection.length === 1 && active.kind !== 'group') {
+      const list = children.get(active.parent_id)!
+      const below = list[list.indexOf(active) - 1]
+      if (!shown(active) || !below || !shown(below)) return { error: '向下合并需要相邻的两个可见图层' }
+      if (below.kind !== 'pixel') return { error: '向下合并的目标须为像素图层' }
+      wanted.add(below.id)
+    }
+    const selected = layers.filter(l => wanted.has(l.id) && shown(l))
+    parent = selected[0]?.parent_id ?? null
+    if (selected.some(l => l.parent_id !== parent)) return { error: '请选择同组图层，或使用合并可见图层' }
+    for (let group = parent; group;) {
+      const node = byID.get(group)
+      if (!node || !shown(node)) return insufficient
+      if (node.locked_all) return { error: '请先解除图层组锁定' }
+      group = node.parent_id
+    }
+  }
+
+  const render: ImageLayer[] = []
+  const remove = new Set<string>()
+  function include(l: ImageLayer): boolean {
+    if (!shown(l)) return false
+    if (l.kind === 'group') {
+      const start = render.length
+      render.push(l)
+      let complete = true
+      for (const child of children.get(l.id) ?? []) if (!include(child)) complete = false
+      if (render.length === start + 1) render.pop()
+      if (!complete || render.length === start) return false
+    } else render.push(l)
+    remove.add(l.id)
+    return true
+  }
+  const list = children.get(parent) ?? []
+  for (const l of list) if (!wanted || wanted.has(l.id)) include(l)
+  const inputs = render.filter(l => l.kind !== 'group')
+  if (inputs.length < 2) return insufficient
+  if (inputs[0]!.kind !== 'pixel') return { error: '合并范围最下方的可见图层须为像素图层' }
+  if (render.some(l => locked(l) || l.locked_pixels || l.locked_transparency))
+    return { error: '请先解除图层锁定' }
+  const included = new Set(render)
+  for (const [clip, base] of clips) {
+    if ((included.has(clip) && !included.has(base)) || (remove.has(base.id) && !remove.has(clip.id)))
+      return { error: '请选择完整的剪贴关系，或先释放剪贴蒙版' }
+  }
+  const roots = list.filter(l => included.has(l))
+  const order = roots.find(l => remove.has(l.id))?.order ?? list.at(-1)!.order + 1
+  return { error: null, render, ids: [...remove], parent, order, top: roots.at(-1)! }
 }
 
 function checkParent(layers: Layers, parent: Parent, moving: Layers) {
@@ -94,10 +220,13 @@ export function planDrop(layers: Layers, ids: readonly string[], drop: LayerDrop
   list.splice(index, 0, ...moving)
   const original = siblings(layers, parent)
   if (source === parent && list.every((l, i) => l === original[i])) return []
-  return arrange(list, parent, moving).filter((p) => {
+  const placements = arrange(list, parent, moving).filter((p) => {
     const old = layers.find((l) => l.id === p.id)!
     return old.order !== p.order || old.parent_id !== p.parent_id
   })
+  const byId = new Map(placements.map((p) => [p.id, p]))
+  assertClipBases(layers, layers.map((l) => ({ ...l, ...byId.get(l.id) })))
+  return placements
 }
 
 export function stepDrop(
@@ -129,7 +258,14 @@ export function insertLayer(
   const parent = inside ? active.id : (active?.parent_id ?? null)
   checkParent(layers, parent, [])
   const list = siblings(layers, parent)
-  const index = inside || !active ? list.length : list.findIndex((l) => l.id === active.id) + 1
+  let index = inside || !active ? list.length : list.findIndex((l) => l.id === active.id) + 1
+  // Start a new adjustment above the whole stack. An ordinary insertion
+  // must not silently become the base of an existing clipped adjustment either.
+  if (!layer.clipped) {
+    let top = index
+    while (list[top]?.clipped) top++
+    if (layer.kind === 'adjustment' || list.slice(index, top).some((l) => l.kind === 'adjustment')) index = top
+  }
   list.splice(index, 0, layer)
   const positions = arrange(list, parent, [layer])
   const at = positions.find((p) => p.id === layer.id)!

@@ -12,7 +12,7 @@ const names = {
   opacity: '不透明度', flow: '流量', exposure: '曝光度',
 }
 
-type Props = { brush: BrushController }
+type Props = { brush: BrushController; parameterTarget?: boolean }
 type Field = keyof typeof names
 
 function NumberField({ brush, field, slider }: Props & { field: Field; slider?: boolean }) {
@@ -167,7 +167,7 @@ function TipPanel({ brush, panel }: Props & { panel: NonNullable<BrushController
   )
 }
 
-function EyedropperOptions({ brush }: Props) {
+function EyedropperOptions({ brush, parameterTarget }: Props) {
   const target = brush.sample?.target ?? brush.target
   const original = brush.sample?.original ?? brush.colors[target]
   const candidate = brush.sample?.candidate ?? original
@@ -183,7 +183,7 @@ function EyedropperOptions({ brush }: Props) {
       <span className="cc-image-opt-field">
         取样
         <DarkroomSelect ariaLabel="取样来源" size="sm" value={brush.scope} onChange={brush.setScope}
-          options={[{ value: 'current', label: '当前编辑面' }, { value: 'all', label: '全部图层' }]} />
+          options={[{ value: 'current', label: parameterTarget ? '调整参数不可取样' : '当前编辑面', disabled: parameterTarget }, { value: 'all', label: '全部图层' }]} />
       </span>
       <span className="cc-image-opt-field">
         目标
@@ -201,11 +201,11 @@ function EyedropperOptions({ brush }: Props) {
   )
 }
 
-export function BrushOptions({ brush }: Props) {
+export function BrushOptions({ brush, parameterTarget }: Props) {
   const { tool, tip, change, panel } = brush
   const tone = tool === 'burn' || tool === 'dodge'
   if (!brush.enabled) return null
-  if (tool === 'eyedropper') return <div className="cc-brush-options"><EyedropperOptions brush={brush} /></div>
+  if (tool === 'eyedropper') return <div className="cc-brush-options"><EyedropperOptions brush={brush} parameterTarget={parameterTarget} /></div>
   return (
     <div className="cc-brush-options">
       {tone ? (

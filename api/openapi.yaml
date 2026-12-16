@@ -7288,7 +7288,7 @@ components:
     ImageRenderCapability:
       in: query
       name: image_render
-      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
+      description: 支持参数化像素层传 affine-v1，支持该表示及蒙版、剪贴和像素锁传 masks-v1，继续支持五种调整传 adjustments-v1。即使调整隐藏也须声明新能力。能力不足返回 426 image_reader_upgrade，保留本地草稿并刷新。
       schema:
         type: string
     AvatarIfMatch:
@@ -16474,7 +16474,119 @@ components:
               type: integer
               minimum: -300000
               maximum: 300000
+    CreativeImageCurve:
+      type: array
+      description: 节点为输入、输出对。输入从 0 严格递增到 255，输出可反向。
+      minItems: 2
+      maxItems: 16
+      items:
+        type: array
+        minItems: 2
+        maxItems: 2
+        items: { type: integer, minimum: 0, maximum: 255 }
+    CreativeImageLevel:
+      type: array
+      description: 依次为输入黑点、伽马百分值、输入白点、输出黑白点。伽马百分值 10–999，其他为 0–255。输入黑点小于输入白点。
+      minItems: 5
+      maxItems: 5
+      items: { type: integer, minimum: 0, maximum: 999 }
+    CreativeImageHueRange:
+      type: array
+      description: 色相角度 −180 至 180、饱和度与明度各 −100 至 100。
+      minItems: 3
+      maxItems: 3
+      items: { type: integer, minimum: -180, maximum: 180 }
+    CreativeImageBalanceRange:
+      type: array
+      description: 依次为青红、洋红绿、黄蓝三个色轴。
+      minItems: 3
+      maxItems: 3
+      items: { type: integer, minimum: -100, maximum: 100 }
+    CreativeImageAdjustmentVersion:
+      type: integer
+      enum: [1]
+      x-enum-varnames: [CreativeImageAdjustmentVersionV1]
+    CreativeImageAdjustment:
+      description: 仅 adjustment 层必填。版本 1 的完整参数集，键区分大小写，各项均不接受 null。
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [curves], x-enum-varnames: [CreativeImageAdjustmentCurves] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [rgb, red, green, blue]
+            properties:
+              rgb: { $ref: '#/components/schemas/CreativeImageCurve' }
+              red: { $ref: '#/components/schemas/CreativeImageCurve' }
+              green: { $ref: '#/components/schemas/CreativeImageCurve' }
+              blue: { $ref: '#/components/schemas/CreativeImageCurve' }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [levels], x-enum-varnames: [CreativeImageAdjustmentLevels] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [rgb, red, green, blue]
+            properties:
+              rgb: { $ref: '#/components/schemas/CreativeImageLevel' }
+              red: { $ref: '#/components/schemas/CreativeImageLevel' }
+              green: { $ref: '#/components/schemas/CreativeImageLevel' }
+              blue: { $ref: '#/components/schemas/CreativeImageLevel' }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [hue_saturation], x-enum-varnames: [CreativeImageAdjustmentHueSaturation] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [master, reds, yellows, greens, cyans, blues, magentas]
+            properties:
+              master: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              reds: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              yellows: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              greens: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              cyans: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              blues: { $ref: '#/components/schemas/CreativeImageHueRange' }
+              magentas: { $ref: '#/components/schemas/CreativeImageHueRange' }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [brightness_contrast], x-enum-varnames: [CreativeImageAdjustmentBrightnessContrast] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [brightness, contrast]
+            properties:
+              brightness: { type: integer, minimum: -150, maximum: 150 }
+              contrast: { type: integer, minimum: -50, maximum: 100 }
+      - type: object
+        additionalProperties: false
+        required: [type, version, settings]
+        properties:
+          type: { type: string, enum: [color_balance], x-enum-varnames: [CreativeImageAdjustmentColorBalance] }
+          version: { $ref: '#/components/schemas/CreativeImageAdjustmentVersion' }
+          settings:
+            type: object
+            additionalProperties: false
+            required: [shadows, midtones, highlights, preserve_luminosity]
+            properties:
+              shadows: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
+              midtones: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
+              highlights: { $ref: '#/components/schemas/CreativeImageBalanceRange' }
+              preserve_luminosity: { type: boolean }
     CreativeImageLayer:
+      description: 调整层只含参数和可选蒙版。pixel_bounds 各项为 0，无图像根、变换源、像素锁或透明锁，不能用作剪贴基底。
       type: object
       additionalProperties: false
       required:
@@ -16501,6 +16613,9 @@ components:
           enum:
           - pixel
           - group
+          - adjustment
+        adjustment:
+          $ref: '#/components/schemas/CreativeImageAdjustment'
         name:
           type: string
         parent_id:
@@ -18624,7 +18739,7 @@ components:
         nullable: true
     CreativeDocumentOperation:
       type: object
-      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。
+      description: 通用操作为 rename、restore、restore_units；其余由文档类型定义。restore 与 restore_units 必须单独成批。图像文档在 update_layers 中通过 mask_properties 调整蒙版参数。set_layer_mask 必传 id 与完整 mask，显式 null 表示移除。set_mask_pixels 必传 id 和 manifest_root_id，空串表示清回默认色。masks-v1 及以上写图像面、蒙版面或创建蒙版时须检查 canvas 和对应图层属性的版本。add_layers、duplicate_layers、remove_layers 可附 placements 数组原子调整存续成员位置。每项和 reparent_layers.layers、duplicate_layers.layers 的定位字段均须显式包含 id、parent_id（根级用 null）与非负整数 order。复制还须提供 source_id。adjustments-v1 在 add_layers 中新增带蒙版的调整须检查 canvas，复制调整须检查源属性及已有的源蒙版与画布，禁止同批先改源再复制。update_layers 可传完整 adjustment 替换同类型设置，不接受 null。只调参数仅写图层属性。结构修改不得改变仍被剪贴的调整层基底。
       required:
       - op
       properties:

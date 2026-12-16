@@ -1,3 +1,5 @@
+import { cloneAdjustment, isAdjustment, type Adjustment } from './adjustment.ts'
+import { assertClipBases } from './layerStack.ts'
 import type {
   ImageBounds,
   ImageCanvas,
@@ -9,8 +11,30 @@ import type {
 } from '../api.ts'
 import type { CanvasNode } from '../../creative-canvas/editor/api.ts'
 
+export const MAX_IMAGE_LAYERS = 512
+
+// A valid layer has at most 200 name characters, 64 curve points and
+// fixed-size identifiers. Keep ordinary paint and mask gestures off the
+// serialization path. Even 4 KiB per layer fits below this early threshold.
+export function assertImageCapacity(state: ImageState): void {
+  if (state.layers.length > MAX_IMAGE_LAYERS) throw new Error('文档最多支持 512 层，请先精简图层')
+  if (state.layers.length < 128) return
+  // Match the server's payload wrapper, omitted false flags, HTML escaping
+  // and 67-byte published roots in place of the shorter local raster IDs.
+  const raw = JSON.stringify({ layered_image: state }, (key, value: unknown) => {
+    if (value === false && (key === 'locked_transparency' || key === 'locked_pixels' || key === 'clipped'))
+      return undefined
+    if (key === 'manifest_root_id' && typeof value === 'string' && value.startsWith('local-'))
+      return 'm2_' + '0'.repeat(64)
+    return value
+  })
+  const bytes = new TextEncoder().encode(raw.replace(/[<>&\u2028\u2029]/g, '\\u0000')).length
+  if (bytes > 512 * 1024) throw new Error('图像文档快照超过 512 KiB，请先精简图层')
+}
+
 export type LayerPatch = {
   id: string
+  adjustment?: Adjustment
   name?: string
   visible?: boolean
   color_tag?: ImageLayer['color_tag']
@@ -63,6 +87,7 @@ function cloneLayer(l: ImageLayer): ImageLayer {
   return {
     ...l,
     pixel_bounds: { ...l.pixel_bounds },
+    ...(l.adjustment && { adjustment: cloneAdjustment(l.adjustment) }),
     ...(l.transform_source && { transform_source: cloneSource(l.transform_source) }),
     mask: l.mask ? { ...l.mask } : undefined,
   }
@@ -100,6 +125,8 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
         if (!target) continue
         if (target.locked_all && (patch.locked_all === undefined || patch.locked_all)) continue
         if (target.locked_position && (patch.offset_x !== undefined || patch.offset_y !== undefined)) continue
+        if (patch.adjustment && target.adjustment?.type === patch.adjustment.type)
+          target.adjustment = cloneAdjustment(patch.adjustment)
         if (patch.name !== undefined) target.name = patch.name
         if (patch.visible !== undefined) target.visible = patch.visible
         if (patch.color_tag !== undefined) target.color_tag = patch.color_tag
@@ -194,8 +221,22 @@ export function applyImageOp(state: ImageState, op: ImageOperation): ImageState 
 
 export function applyImageOps(state: ImageState, ops: readonly ImageOperation[]): ImageState {
   let cur = state
-  for (const op of ops) {
-    cur = applyImageOp(cur, op)
+  for (const [index, op] of ops.entries()) {
+    if (op.op === 'duplicate_layers' && index > 0) {
+      const written = new Set(writtenUnitsForOps(state, ops.slice(0, index)))
+      for (const { source_id } of op.layers) {
+        const source = cur.layers.find((layer) => layer.id === source_id)
+        const unit = 'layer:' + source_id
+        if (source?.kind === 'adjustment' && (written.has(unit) || written.has(unit + ':mask')))
+          throw new Error('请先保存调整参数或蒙版，再复制图层')
+      }
+    }
+    const next = applyImageOp(cur, op)
+    if (op.op !== 'set_layer_pixels' && op.op !== 'set_mask_pixels' && op.op !== 'set_layer_mask' &&
+        op.op !== 'resize_canvas' && (op.op !== 'update_layers' || op.layers.some((p) => p.clipped !== undefined))) {
+      assertClipBases(cur.layers, next.layers)
+    }
+    cur = next
   }
   return cur
 }
@@ -207,6 +248,51 @@ export function touchedUnitsForOps(state: ImageState, ops: readonly ImageOperati
 
 export function writtenUnitsForOps(state: ImageState, ops: readonly ImageOperation[]): string[] {
   return existingUnits(state, ops, false)
+}
+
+// A group containing hidden children keeps its own revision even when its
+// mask and blend mode contribute to the baked pixels. Guard these on redo too.
+function mergeGroupReads(state: ImageState, op: Extract<ImageOperation, { op: 'merge_layers' }>) {
+  const nodes = new Map(state.layers.map(l => [l.id, l]))
+  const visited = new Set(op.ids)
+  const reads: string[] = []
+  for (const id of op.ids) {
+    let parent = nodes.get(id)?.parent_id
+    while (parent && parent !== op.layer.parent_id && !visited.has(parent)) {
+      visited.add(parent)
+      const group = nodes.get(parent)
+      reads.push('layer:' + parent)
+      if (group?.mask) reads.push('layer:' + parent + ':mask')
+      parent = group?.parent_id
+    }
+  }
+  return reads
+}
+
+// Read-only versions matter even for the *inverse*: restoring a removed
+// adjustment recreates its mask in the original canvas coordinate space.
+export function adjustmentReads(state: ImageState, ops: readonly ImageOperation[]): string[] {
+  const reads = new Set<string>()
+  for (const op of ops) {
+    if (op.op === 'duplicate_layers') {
+      for (const spec of op.layers) {
+        const layer = state.layers.find((l) => l.id === spec.source_id)
+        if (layer?.kind !== 'adjustment') continue
+        reads.add('layer:' + layer.id)
+        if (layer.mask) {
+          reads.add('layer:' + layer.id + ':mask')
+          reads.add('canvas')
+        }
+      }
+    }
+    if (op.op === 'merge_layers') for (const unit of mergeGroupReads(state, op)) reads.add(unit)
+    if (op.op === 'add_layers' && op.layers.some((l) => l.kind === 'adjustment' && l.mask)) reads.add('canvas')
+    if ((op.op === 'remove_layers' || op.op === 'merge_layers') &&
+        state.layers.some((l) => l.kind === 'adjustment' && l.mask && op.ids.includes(l.id))) reads.add('canvas')
+    if ((op.op === 'set_mask_pixels' || op.op === 'set_layer_mask') &&
+        state.layers.some((l) => l.id === op.id && l.kind === 'adjustment')) reads.add('canvas')
+  }
+  return [...reads]
 }
 
 function existingUnits(state: ImageState, ops: readonly ImageOperation[], includeReads: boolean): string[] {
@@ -225,20 +311,17 @@ function existingUnits(state: ImageState, ops: readonly ImageOperation[], includ
       case 'add_layers':
       case 'duplicate_layers':
         addIfExisting('layers')
+        if (includeReads) for (const unit of adjustmentReads(state, [op])) addIfExisting(unit)
         break
       case 'reparent_layers':
         addIfExisting('layers')
         break
       case 'remove_layers':
-        addIfExisting('layers')
-        for (const id of op.ids) {
-          addIfExisting(`layer:${id}`)
-          addIfExisting(`layer:${id}:pixels`)
-          addIfExisting(`layer:${id}:mask`)
-        }
-        break
       case 'merge_layers':
         addIfExisting('layers')
+        if (includeReads && op.op === 'merge_layers') {
+          for (const unit of mergeGroupReads(state, op)) addIfExisting(unit)
+        }
         for (const id of op.ids) {
           addIfExisting(`layer:${id}`)
           addIfExisting(`layer:${id}:pixels`)
@@ -364,7 +447,7 @@ export function applyUnitViewPatch(
   if (Array.isArray(imageUnits.layers)) {
     const entries = imageUnits.layers as {
       id: string
-      kind: 'pixel' | 'group'
+      kind: ImageLayer['kind']
       order: number
       parent_id: string | null
     }[]
@@ -411,6 +494,10 @@ export function applyUnitViewPatch(
     if (!target) continue
     if (parts.length === 2) {
       const props = raw as Partial<ImageLayer>
+      if (target.kind === 'adjustment') {
+        if (!isAdjustment(props.adjustment)) throw new Error('缺少调整图层参数')
+        target.adjustment = cloneAdjustment(props.adjustment)
+      }
       if (props.name !== undefined) target.name = props.name
       if (props.visible !== undefined) target.visible = props.visible
       if (props.color_tag !== undefined) target.color_tag = props.color_tag
@@ -451,6 +538,8 @@ export function applyUnitViewPatch(
     if (target.mask) target.mask.manifest_root_id = root
   }
   next.layers = [...byID.values()]
+  if (next.layers.some((layer) => (layer.kind === 'adjustment') !== !!layer.adjustment))
+    throw new Error('调整图层更新不完整')
   return next
 }
 

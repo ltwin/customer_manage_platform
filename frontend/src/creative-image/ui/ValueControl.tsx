@@ -48,7 +48,7 @@ export function ValueControl({
     if (!onPreview || n === null) return
     onPreview(null)
     setTemporary(null)
-    if (commit && !disabled && n !== value) onChange(n)
+    if (commit && !disabled && n !== original.current) onChange(n)
   }
 
   const finish = (commit: boolean) => {
@@ -72,7 +72,7 @@ export function ValueControl({
   }
   const change = (n: number) => {
     const d = drag.current
-    if (!d) return onChange(n)
+    if (!d) { onStart?.(); return onChange(n) }
     if (d.last === n || disabled) return
     d.last = n
     if (onPreview) {
@@ -82,10 +82,12 @@ export function ValueControl({
   }
   const start = (e: ReactPointerEvent<HTMLElement>) => {
     if (disabled || drag.current || e.button !== 0 || !e.isPrimary) return
-    if (e.currentTarget.tagName !== 'INPUT') {
-      e.preventDefault()
-      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
-    }
+    if (e.currentTarget.tagName !== 'INPUT') e.preventDefault()
+    // Blur commits and clears typed.current synchronously, while the preview
+    // prop can still be one frame behind. Keep the same control's new value.
+    const from = typed.current ?? value
+    if (document.activeElement instanceof HTMLInputElement && document.activeElement !== e.currentTarget)
+      document.activeElement.blur()
     cancelledRange.current = false
     onStart?.()
     setText(null)
@@ -96,7 +98,7 @@ export function ValueControl({
     }
     owner.dataset.valueAdjusting = ''
     setAdjusting(true)
-    drag.current = { id: e.pointerId, owner, start: e.clientX, from: value, last: value }
+    drag.current = { id: e.pointerId, owner, start: e.clientX, from, last: from }
   }
   const events = {
     onPointerDown: start,

@@ -1,3 +1,4 @@
+import { cloneAdjustment } from './adjustment.ts'
 import type { ImageState } from '../api.ts'
 import type { Selection } from './selection.ts'
 import { replacementUnit, type ImageOperation } from './apply.ts'
@@ -13,6 +14,9 @@ export type UndoEntry = {
   unitRevsAfter: Record<string, string>
   // Exact predecessor, including the shared revision of steps in one save.
   unitRevsBefore: Record<string, string>
+  // Read-only guards never grant ownership. A duplicate can be removed
+  // without reading its source again, but its redo must see that exact source.
+  readRevs?: Record<string, string>
   // A local gesture can cancel another one without writing this unit at all.
   localOnly?: boolean
   /** Revision before a confirmed merge. Later undo/redo relinking can change unit heads. */
@@ -161,7 +165,7 @@ export class OwnUndoStack {
   settleBatch(marker: string, revisions: Record<string, string>, confirmed?: string): void {
     for (const stack of [this.undoStack, this.redoStack]) {
       for (const entry of stack) {
-        for (const refs of [entry.unitRevsBefore, entry.unitRevsAfter]) {
+        for (const refs of [entry.unitRevsBefore, entry.unitRevsAfter, entry.readRevs ?? {}]) {
           for (const [unit, rev] of Object.entries(refs)) {
             if (rev !== marker || !revisions[unit]) continue
             refs[unit] = revisions[unit]!
@@ -265,6 +269,8 @@ export class OwnUndoStack {
         expected[unit] = curRev
       }
 
+      if (entry.readRevs?.canvas && currentUnitRevs.canvas !== entry.readRevs.canvas)
+        externalConflict = '画布定位已变化'
       if (externalConflict) {
         this.forgetSelections(entry.id)
         skipped++
@@ -292,6 +298,11 @@ export class OwnUndoStack {
   // this unit, and never cross an intervening external edit or skipped step.
   private relink(stack: UndoEntry[], previous: Record<string, string>, next: Record<string, string>): void {
     for (const [unit, rev] of Object.entries(next)) {
+      // An exact reversal of our own crop/parameter edit also restores
+      // earlier read-only guards, but never rebase through an external write.
+      for (const step of stack) {
+        if (step.readRevs?.[unit] && step.readRevs[unit] === previous[unit]) step.readRevs[unit] = rev
+      }
       const prior = stack.findLast((step) => step.unitRevsAfter[unit] !== undefined)
       if (prior && prior.unitRevsAfter[unit] === previous[unit]) prior.unitRevsAfter[unit] = rev
     }
@@ -322,7 +333,7 @@ export class OwnUndoStack {
     while (this.redoStack.length > 0) {
       const entry = this.redoStack.pop()!
       const expected: Record<string, string> = {}
-      let valid = true
+      let valid = Object.entries(entry.readRevs ?? {}).every(([unit, rev]) => currentUnitRevs[unit] === rev)
       for (const [unit, revAfterUndo] of Object.entries(entry.unitRevsAfter)) {
         const curRev = currentUnitRevs[unit]
         if (!curRev || curRev !== revAfterUndo || !this.owns(entry, curRev)) {
@@ -336,9 +347,10 @@ export class OwnUndoStack {
         skipped++
         continue
       }
-      return { kind: 'apply', entry, expected, skipped }
+      return { kind: 'apply', entry, expected, skipped,
+        skippedReason: skipped ? '已跳过画布、来源或内容有变化的重做操作' : undefined }
     }
-    return { kind: 'blocked_all', skipped, reason: '后续改动已被覆盖，无法重做' }
+    return { kind: 'blocked_all', skipped, reason: '画布、来源或后续改动已变化，无法重做' }
   }
 
   recordRedone(entry: UndoEntry, revision: number, after: Record<string, string>): void {
@@ -371,7 +383,7 @@ export function buildInverseOps(
         const gone = new Set(op.ids)
         const restored = before.layers.filter((l) => gone.has(l.id))
         if (restored.length !== op.ids.length) return null
-        inverse.push({ op: 'add_layers', layers: restored, ...restore })
+        inverse.push({ op: 'add_layers', layers: structuredClone(restored), ...restore })
         break
       }
       case 'update_layers': {
@@ -381,6 +393,7 @@ export function buildInverseOps(
           return [
             {
               id: old.id,
+              ...(p.adjustment && old.adjustment ? { adjustment: cloneAdjustment(old.adjustment) } : {}),
               ...(p.name !== undefined ? { name: old.name } : {}),
               ...(p.visible !== undefined ? { visible: old.visible } : {}),
               ...(p.color_tag !== undefined ? { color_tag: old.color_tag } : {}),
@@ -455,7 +468,7 @@ export function buildInverseOps(
         if (restored.length !== op.ids.length) return null
         isPixelUndo = true
         inverse.push({ op: 'remove_layers', ids: [op.layer.id] })
-        inverse.push({ op: 'add_layers', layers: restored })
+        inverse.push({ op: 'add_layers', layers: structuredClone(restored) })
         break
       }
     }

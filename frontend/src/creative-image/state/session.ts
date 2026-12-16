@@ -19,8 +19,11 @@ import type {
   RevisionPage,
   RevisionView,
 } from '../api.ts'
-import { generateLayerID, isTransientImageError } from '../api.ts'
+import { generateLayerID, imageCommandReader, isTransientImageError, type ImageReader } from '../api.ts'
 import {
+  MAX_IMAGE_LAYERS,
+  adjustmentReads,
+  assertImageCapacity,
   applyImageOps,
   applyUnitViewPatch,
   cloneImageState,
@@ -34,8 +37,10 @@ import {
   type ImageOperation,
   type LayerPatch,
 } from './apply.ts'
+import { isAdjustment, sameAdjustment } from './adjustment.ts'
 import { buildInverseOps, OwnUndoStack, type UndoEntry } from './undo.ts'
 import type { Selection } from './selection.ts'
+import type { LayerChange } from './layerFocus.ts'
 import { sanitizeSegment } from '../workers/opfs.ts'
 import type { OpfsDirtyEntry, OpfsDirtyKey, OpfsDirtyOpMeta } from '../workers/protocol.ts'
 
@@ -501,6 +506,9 @@ export type PendingImageCommand = {
   recordUndo?: boolean
   versionConflict?: boolean
   conflictCopy?: boolean
+  // Frozen independently from the command's wire expectations. A parameter
+  // edit requires only attributes, but saving its complete tree needs canvas.
+  copyCanvas?: string
   rebased?: boolean
   // The write succeeded but fetching intervening revisions failed.
   receipt?: CommandReceipt
@@ -509,6 +517,7 @@ export type PendingImageCommand = {
   undoMerge?: { from?: string; predecessor?: string }
   // Once sent, retries must keep the exact wire ops and idempotency key.
   wireOps?: ImageOperation[]
+  wireReader?: ImageReader
   publishedRoots?: Record<string, { id: string; manifest: ImageManifest }>
   beforeState: ImageState
   isPixel: boolean
@@ -547,6 +556,7 @@ export type ImageSessionTransport = {
     createdAt: string,
     payload: DocumentCommandPayload,
     keepalive?: boolean,
+    reader?: ImageReader,
   ): Promise<CommandReceipt>
   publishPreview?(
     id: string,
@@ -601,7 +611,7 @@ export type ImageSessionSnapshot = {
   recoveredOpfsOps: readonly RecoveredOpfsOperation[]
 }
 
-type SessionListener = (snapshot: ImageSessionSnapshot) => void
+type SessionListener = (snapshot: ImageSessionSnapshot, change?: LayerChange) => void
 
 const CONFLICT_MESSAGE = '其他位置已修改文档，本机编辑已暂停同步'
 const RETRY_DELAYS = [1000, 3000, 10000]
@@ -648,7 +658,8 @@ function conflictGroup(image: ImageState): ImageLayer[] {
   if (!image.layers.length) throw new Error('本机没有可另存的图层')
   const group: ImageLayer = {
     id: generateLayerID(), name: '未合并的改动', kind: 'group', parent_id: null, order: 0,
-    visible: false, color_tag: 'orange', blend_mode: 'pass_through', opacity: 1, fill_opacity: 1,
+    visible: false, color_tag: 'orange',
+    blend_mode: image.layers.some((l) => l.kind === 'adjustment') ? 'normal' : 'pass_through', opacity: 1, fill_opacity: 1,
     locked_all: false, locked_position: false, offset_x: 0, offset_y: 0,
     pixel_bounds: { x: 0, y: 0, width: 0, height: 0 },
   }
@@ -683,7 +694,7 @@ function applyReceiptUnitRevs(
   return next
 }
 
-const UNDO_DEPTH = 100
+export const UNDO_DEPTH = 100
 const SAVE_IDLE_MS = 800
 const SAVE_MAX_MS = 10_000
 
@@ -718,7 +729,7 @@ function compactPatch(cmd: PendingImageCommand): LayerPatch | null {
   const patch = op.layers[0]!
   const old = cmd.beforeState.layers.find((layer) => layer.id === patch.id)
   if (!old || old.locked_all || patch.locked_all !== undefined || patch.locked_position !== undefined ||
-      patch.mask_properties || patch.clipped !== undefined || patch.locked_pixels !== undefined ||
+      patch.adjustment || patch.mask_properties || patch.clipped !== undefined || patch.locked_pixels !== undefined ||
       patch.locked_transparency !== undefined ||
       (old.locked_position && (patch.offset_x !== undefined || patch.offset_y !== undefined))) return null
   const forward = { ...patch }
@@ -1152,11 +1163,11 @@ export class ImageSession {
     return () => this.listeners.delete(listener)
   }
 
-  private emit(): void {
+  private emit(change?: LayerChange): void {
     this.snapshotCache = null
     const snap = this.snapshot()
     for (const listener of this.listeners) {
-      listener(snap)
+      listener(snap, change)
     }
   }
 
@@ -1784,8 +1795,8 @@ export class ImageSession {
     return this.writing
   }
 
-  private snapshotDraft(): PixelDraft {
-    const commands = structuredClone(this.queue.filter((cmd) => cmd.local && cmd.ops.length))
+  private snapshotDraft(queue = this.queue): PixelDraft {
+    const commands = structuredClone(queue.filter((cmd) => cmd.local && cmd.ops.length))
     for (const cmd of commands) delete cmd.recordUndo
     const rasters = new Map<string, LocalRaster>()
     for (const cmd of commands) {
@@ -1864,6 +1875,9 @@ export class ImageSession {
   private async prepareLocal(cmd: PendingImageCommand): Promise<void> {
     if (cmd.wireOps) {
       if (localRoots(cmd.wireOps).size) throw new Error('本地草稿的清单未准备好')
+      // Only pre-I4 frozen journals lack a reader. Their version alone
+      // cannot distinguish mask-aware clients from pre-mask pixel writes.
+      cmd.wireReader ??= imageCommandReader({ operations: cmd.wireOps, expected: cmd.expected }, 'masks-v1')
       return
     }
     const controller = new AbortController()
@@ -1919,6 +1933,7 @@ export class ImageSession {
     }
     cmd.wireOps = omitted.size ? resolved.filter((op) => !omitted.has(replacementUnit(op) ?? '')) : resolved
     if (localRoots(cmd.wireOps).size) throw new Error('分块尚未完成同步')
+    cmd.wireReader = imageCommandReader({ operations: cmd.wireOps, expected: cmd.expected })
     // The recovery journal must identify exactly the request that could have
     // reached the server, including when its response is lost.
     await this.checkpoint()
@@ -1937,7 +1952,7 @@ export class ImageSession {
       const old = cmd.beforeState.layers.find((l) => l.id === patch.id)
       const current = fresh.image.layers.find((l) => l.id === patch.id)
       if (!old || !current || current.locked_all !== old.locked_all || current.locked_position !== old.locked_position ||
-          patch.clipped !== undefined || patch.mask_properties !== undefined ||
+          patch.adjustment || patch.clipped !== undefined || patch.mask_properties !== undefined ||
           (Object.keys(patch) as (keyof typeof patch)[]).some((key) =>
             key !== 'mask_properties' && old[key] !== current[key])) return false
     }
@@ -1948,7 +1963,7 @@ export class ImageSession {
     this.queue = [{
       ...cmd, operationID: crypto.randomUUID(), createdAt: new Date(this.clock.now()).toISOString(),
       expected: expectedMapForUnits(fresh.unit_revs, Object.keys(cmd.expected)),
-      state: 'pending', beforeState: cloneImageState(fresh.image), rebased: true, wireOps: undefined,
+      state: 'pending', beforeState: cloneImageState(fresh.image), rebased: true, wireOps: undefined, wireReader: undefined,
     }]
     if (batch) {
       this.undoStack.rebaseBatch(batch.marker, fresh.unit_revs)
@@ -2001,19 +2016,19 @@ export class ImageSession {
     if (fresh.trashed_at) return false
     await this.syncMissingManifests(fresh.image)
     if (this.disposed || this.pendingStrokes || this.queue.length !== 1 || this.queue[0] !== cmd) return false
-    if (fresh.image.layers.length >= 512) return false
+    if (fresh.image.layers.length >= MAX_IMAGE_LAYERS) return false
     if (op.op !== 'set_layer_pixels') {
       // A mask belongs to its original image, never the newer remote pixels.
       // A group or clipped layer needs its entire dependency tree to compare.
       const local = applyImageOps(cmd.beforeState, cmd.ops)
       const target = local.layers.find((layer) => layer.id === op.id)!
-      const copies = target.kind === 'group' || target.clipped
+      const copies = target.kind === 'group' || target.kind === 'adjustment' || target.clipped
         ? conflictGroup(local)
         : [{ ...target, id: generateLayerID(), name: '未合并的改动', color_tag: 'orange' as const,
           visible: false, parent_id: null }]
-      if (fresh.image.layers.length + copies.length > 512) return false
+      if (fresh.image.layers.length + copies.length > MAX_IMAGE_LAYERS) return false
       copies[0]!.order = nextOrderInParent(fresh.image.layers, null)
-      this.enqueueConflictCopy(fresh, copies)
+      await this.enqueueConflictCopy(fresh, copies)
       this.setNotice('蒙版或图层定位已在其他位置修改，本机图像和蒙版已另存为隐藏的「未合并的改动」')
       return true
     }
@@ -2025,7 +2040,7 @@ export class ImageSession {
       manifest_root_id: op.manifest_root_id,
       transform_source: op.transform_source,
     }
-    this.enqueueConflictCopy(fresh, [layer])
+    await this.enqueueConflictCopy(fresh, [layer])
     this.setNotice('原图层已在其他位置修改，本机像素将单独保存为「未合并的改动」')
     return true
   }
@@ -2035,11 +2050,29 @@ export class ImageSession {
   // recovery. A 400 must never auto-replay or silently create a copy.
   private async targetChanged(cmd: PendingImageCommand, error: unknown): Promise<boolean> {
     if (!(error instanceof ApiError) || error.status !== 400 || error.code !== 'validation_failed' ||
-        cmd.receipt || !cmd.wireOps || !cmd.ops.some((op) =>
-          op.op === 'set_mask_pixels' || op.op === 'set_layer_mask' || op.op === 'set_layer_pixels' ||
-          (op.op === 'update_layers' && op.layers.some((p) => p.clipped !== undefined || p.mask_properties)))) return false
+        cmd.receipt || !cmd.wireOps || !Object.keys(cmd.expected).length) return false
+    // A structural check (e.g. merging only visible layers) can precede the
+    // revision check for any command. Only a proven dependency change counts.
     const fresh = await this.transport.readDocument(this.documentID)
     return !fresh.trashed_at && Object.entries(cmd.expected).some(([unit, rev]) => fresh.unit_revs[unit] !== rev)
+  }
+
+  // An old journal can have an unknown command outcome. Always send its
+  // frozen envelope first. Only an explicit upgrade rejection permits this
+  // comparison. Never fill missing pre-mask dependencies from a newer read.
+  private async retryWithCurrentReader(cmd: PendingImageCommand): Promise<boolean> {
+    if (!cmd.wireOps || cmd.wireReader !== 'masks-v1' || cmd.receipt || cmd.undoMerge) return false
+    const fresh = await this.transport.readDocument(this.documentID)
+    if (fresh.trashed_at || this.disposed || this.queue[0] !== cmd) return false
+    const required = touchedUnitsForOps(cmd.beforeState, cmd.wireOps)
+    if (!required.length || required.some((unit) => !cmd.expected[unit]) ||
+        Object.entries(cmd.expected).some(([unit, rev]) => fresh.unit_revs[unit] !== rev)) return false
+    const current = touchedUnitsForOps(fresh.image, cmd.wireOps)
+    if (current.length !== required.length || current.some((unit, i) => unit !== required[i])) return false
+    cmd.wireReader = 'adjustments-v1'
+    cmd.state = 'pending'
+    await this.checkpoint()
+    return true
   }
 
   // A conflict is a definitive rejection. Only then is it safe to replace
@@ -2059,13 +2092,16 @@ export class ImageSession {
         const op = first.ops[0]
         // Another tab may have inserted a layer while the copy was uploading.
         // Retry the same tree with a fresh order, never nest copies recursively.
+        // The current remote projection may no longer contain a local
+        // target. The last accepted gesture owns the complete candidate tree.
+        const last = this.queue.at(-1)!
         const layers = first.conflictCopy && this.queue.length === 1 && op?.op === 'add_layers'
-          ? structuredClone(op.layers) : conflictGroup(this.projected)
-        if (fresh.image.layers.length + layers.length > 512) {
+          ? structuredClone(op.layers) : conflictGroup(applyImageOps(last.beforeState, last.ops))
+        if (fresh.image.layers.length + layers.length > MAX_IMAGE_LAYERS) {
           throw new Error('另存后将超过 512 层。请先精简图层，本机编辑仍保留。')
         }
         layers[0]!.order = nextOrderInParent(fresh.image.layers, null)
-        this.enqueueConflictCopy(fresh, layers)
+        await this.enqueueConflictCopy(fresh, layers)
         this.setNotice(layers[0]?.kind === 'group'
           ? '本机图层已移入隐藏的「未合并的改动」，可在图层面板逐层比较'
           : '本机像素已移入「未合并的改动」图层')
@@ -2110,19 +2146,54 @@ export class ImageSession {
     }
   }
 
-  private enqueueConflictCopy(fresh: ImageDocument, layers: ImageLayer[]): void {
+  private async enqueueConflictCopy(fresh: ImageDocument, layers: ImageLayer[]): Promise<void> {
+    const ops: ImageOperation[] = [{ op: 'add_layers', layers }]
+    const expected = expectedMapForUnits(fresh.unit_revs, touchedUnitsForOps(fresh.image, ops))
+    const first = this.queue[0]!
+    const adjustments = first.beforeState.layers.some(l => l.kind === 'adjustment') ||
+      layers.some(l => l.kind === 'adjustment')
+    if (adjustments) {
+      // Older journals may first record the canvas on a later add_layers.
+      // Never infer it from the fresh head or cross a local crop.
+      const versions = new Set<string>()
+      for (const cmd of this.queue) {
+        if (cmd.copyCanvas) versions.add(cmd.copyCanvas)
+        if (cmd.expected.canvas) versions.add(cmd.expected.canvas)
+      }
+      if (versions.size !== 1 || !versions.has(fresh.unit_revs.canvas!) ||
+          this.queue.some(cmd => cmd.ops.some(op => op.op === 'resize_canvas'))) {
+        throw new Error('画布定位已变化，无法安全另存，本机草稿仍保留')
+      }
+    }
+    assertImageCapacity(applyImageOps(fresh.image, ops))
+    const queue: PendingImageCommand[] = [{
+      label: '另存冲突图层', operationID: crypto.randomUUID(), createdAt: new Date(this.clock.now()).toISOString(),
+      ops, state: 'pending', isPixel: true, local: true, conflictCopy: true,
+      expected, beforeState: cloneImageState(fresh.image),
+      ...(adjustments && { copyCanvas: fresh.unit_revs.canvas }),
+      recordUndo: true,
+    }]
+    // Commit the replacement journal before releasing the only reference to
+    // a local mask or its surrounding layers. No edit may race this handoff.
+    if (adjustments) {
+      if (!this.draftStore || this.draftReadFailed) throw new Error('无法保存冲突副本，本机草稿仍保留')
+      const previous = this.resolvingConflict
+      this.resolvingConflict = true
+      try {
+        await this.writing
+        if (this.disposed) throw new Error('会话已关闭')
+        await this.draftStore.write(this.tabSessionID, this.snapshotDraft(queue))
+      } finally {
+        this.resolvingConflict = previous
+      }
+    }
     this.releaseConflictRoots(layers)
     this.clearRetry()
     this.base = fresh
     this.replayBase = null
     this.localError = null
     this.localProgress = ''
-    this.queue = [{
-      label: '另存冲突图层', operationID: crypto.randomUUID(), createdAt: new Date(this.clock.now()).toISOString(),
-      ops: [{ op: 'add_layers', layers }], state: 'pending', isPixel: true, local: true, conflictCopy: true,
-      expected: expectedMapForUnits(fresh.unit_revs, ['layers']), beforeState: cloneImageState(fresh.image),
-      recordUndo: true,
-    }]
+    this.queue = queue
     this.revisionEpoch++
     this.recomputeProjected()
     void this.checkpoint()
@@ -2166,10 +2237,42 @@ export class ImageSession {
     // Preserve the old projection until all sealed work has entered it. If
     // the only unadmitted stroke is cancelled, strokeChanged reveals the head.
     this.strokeConflict = !!this.pendingStrokes
-    this.isolateStrokeBranch()
+    this.isolateLocalBranch()
   }
 
-  private isolateStrokeBranch() {
+  // A delayed ACK may arrive together with somebody else's deletion,
+  // clipping change, or update of a duplicate source. Projecting the queue
+  // over that tree would hide our candidate before the server can reject it.
+  private reconcileAdjustmentReceipt(): void {
+    const actual = this.base
+    if (!actual || !this.queue.length) return
+    const remoteAdjustment = actual.image.layers.some(l => l.kind === 'adjustment')
+    let isolate = false
+    this.queue = this.queue.filter(cmd => {
+      if (cmd.wireOps || cmd.versionConflict) return true
+      // A remote clip can make a previously plain pixel layer its base.
+      // Check the collection on both sides before replaying any reordering.
+      const dependent = (cmd.expected.layers && remoteAdjustment) ||
+        cmd.beforeState.layers.some(layer => layer.kind === 'adjustment' &&
+          (cmd.expected.layers || cmd.expected['layer:' + layer.id] || cmd.expected['layer:' + layer.id + ':mask'])) ||
+        cmd.ops.some(op => op.op === 'add_layers' && op.layers.some(l => l.kind === 'adjustment'))
+      if (!dependent || !Object.entries(cmd.expected).some(([unit, rev]) => actual.unit_revs[unit] !== rev)) return true
+      // Later local edits were made against this exact optimistic tree.
+      isolate = true
+      if (cmd.local) return true
+      // Without local journaling the caller still owns this unsent edit.
+      // Reject only its promise, never the preceding successful receipt.
+      this.pendingResolvers.get(cmd.operationID)?.reject(new Error('图层已在其他位置修改，请核对后重试'))
+      this.pendingResolvers.delete(cmd.operationID)
+      return false
+    })
+    if (isolate) {
+      const journal = this.queue.find(cmd => cmd.local)
+      if (journal) journal.versionConflict = true
+    }
+  }
+
+  private isolateLocalBranch() {
     const first = this.queue[0]
     if (!first) return
     first.versionConflict = true
@@ -2184,6 +2287,7 @@ export class ImageSession {
       if (receipt && dependent.undoMerge?.predecessor === cmd.operationID) {
         dependent.undoMerge = { from: String(BigInt(receipt.revision) - 1n) }
       }
+      if (dependent.copyCanvas && revisions.canvas) dependent.copyCanvas = revisions.canvas
       const units = new Set(touchedUnitsForOps(dependent.beforeState, dependent.ops))
       for (const unit of Object.keys(this.batches.get(dependent)?.after ?? {})) units.add(unit)
       for (const unit of units) {
@@ -2303,6 +2407,7 @@ export class ImageSession {
       this.undoStack.push({
         id: cmd.operationID, label: cmd.label, confirmedRevision: 0, localOnly: true,
         unitRevsBefore: before, unitRevsAfter: after, inverseOps: inverse.inverseOps,
+        readRevs: expectedMapForUnits(head, adjustmentReads(cmd.beforeState, cmd.ops)),
         forwardOps: cmd.ops, isPixelUndo: inverse.isPixelUndo || cmd.isPixel,
       })
     }
@@ -2311,6 +2416,7 @@ export class ImageSession {
     if (tail && (merge || cancel)) {
       this.replaceTail(tail)
       cmd.beforeState = tail.beforeState
+      cmd.copyCanvas = tail.copyCanvas ?? cmd.copyCanvas
       cmd.expected = { ...cmd.expected, ...tail.expected }
       // A batch containing a normal edit is still user work on conflict.
       if (!tail.undoOrRedo) cmd.undoOrRedo = undefined
@@ -2360,6 +2466,17 @@ export class ImageSession {
       }) }
     }
     const beforeState = cloneImageState(this.projected)
+    const only = args.ops.length === 1 ? args.ops[0] : undefined
+    if (only?.op === 'update_layers') {
+      for (const patch of only.layers) {
+        if (!('adjustment' in patch)) continue
+        const layer = beforeState.layers.find((l) => l.id === patch.id)
+        if (!layer?.adjustment || layer.locked_all || !isAdjustment(patch.adjustment) ||
+            layer.adjustment.type !== patch.adjustment.type) return Promise.reject(new Error('调整参数或图层目标无效'))
+        if (only.layers.length === 1 && Object.keys(patch).length === 2 &&
+            sameAdjustment(layer.adjustment, patch.adjustment)) return Promise.resolve(null)
+      }
+    }
     const touched = touchedUnitsForOps(beforeState, args.ops)
     const expected = args.explicitExpected ?? expectedMapForUnits(this.base.unit_revs, touched)
     const operationID = args.operationID ?? crypto.randomUUID()
@@ -2371,7 +2488,10 @@ export class ImageSession {
       operationID,
       createdAt: args.clientCreatedAt ?? new Date(this.clock.now()).toISOString(),
       label: args.label,
-      ops: args.ops,
+      ops: structuredClone(args.ops),
+      // An adjustment may be appended while an ordinary edit is in flight.
+      // Keep the original coordinates separate from the wire preconditions.
+      copyCanvas: this.base.unit_revs.canvas,
       expected,
       state: 'pending',
       beforeState,
@@ -2391,6 +2511,13 @@ export class ImageSession {
     const patch = local && allowMerge ? compactPatch(cmd) : null
     if (patch && Object.keys(patch).length === 1) return Promise.resolve(null)
     if (patch) cmd.ops = [{ op: 'update_layers', layers: [patch] }]
+    let projected: ImageState
+    try {
+      projected = applyImageOps(this.projected, cmd.ops)
+      assertImageCapacity(projected)
+    } catch (error) {
+      return Promise.reject(error)
+    }
     const promise = local ? Promise.resolve(null) : new Promise<CommandReceipt | null>((resolve, reject) => {
       this.pendingResolvers.set(operationID, {
         resolve,
@@ -2399,7 +2526,6 @@ export class ImageSession {
       })
     })
 
-    const projected = applyImageOps(this.projected, cmd.ops)
     if (newRoots.size) this.thumbnails.prepare(projected, this.rasters, newRoots,
       stroke ? { state: beforeState, manifests: this.manifests } : undefined)
     if (local) {
@@ -2415,14 +2541,20 @@ export class ImageSession {
             }
           }
         }
-        if (this.strokeConflict) this.isolateStrokeBranch()
+        if (this.strokeConflict) this.isolateLocalBranch()
       }
       void this.checkpoint()
     } else this.queue.push(cmd)
     this.revisionEpoch += 1
     this.projected = projected
     this.updateStatus()
-    this.emit()
+    // Announce a structural gesture once, alongside its optimistic projection.
+    // Receipts and remote refreshes must never replay a local focus change.
+    const op = args.ops.find(o => o.op === 'add_layers' || o.op === 'duplicate_layers' ||
+      o.op === 'remove_layers' || o.op === 'merge_layers' ||
+      (o.op === 'set_layer_mask' && !!o.mask !== !!beforeState.layers.find(l => l.id === o.id)?.mask))
+    this.emit(op ? { step: args.historyEntry?.id ?? operationID, direction: args.undoOrRedo,
+      before: beforeState.layers, op } : undefined)
     void this.pump()
     return promise
   }
@@ -2503,6 +2635,7 @@ export class ImageSession {
         next.createdAt,
         payload,
         this.attachedCount === 0,
+        next.wireReader,
       )
 
       if (next.local) next.receipt = receipt
@@ -2524,7 +2657,9 @@ export class ImageSession {
       // revisions or authoritative document BEFORE advancing the sync cursor!
       const beforeReceipt = this.base
       if (this.base) {
-        if (next.local) this.replayBase ??= next.beforeState
+        // A catch-up read must not replay the queue over a newly clipped
+        // tree before the acknowledged command and its followers are split.
+        this.replayBase ??= next.beforeState
         await this.applyCommandReceipt(this.base, wireOps, receipt, next.local)
       }
 
@@ -2553,6 +2688,8 @@ export class ImageSession {
               id: next.operationID,
               label: next.label,
               unitRevsBefore: next.expected,
+              readRevs: expectedMapForUnits({ ...next.expected, ...(next.copyCanvas && { canvas: next.copyCanvas }) },
+                adjustmentReads(next.beforeState, wireOps)),
               confirmedRevision: confirmedRev,
               mergeFrom,
               unitRevsAfter,
@@ -2567,6 +2704,12 @@ export class ImageSession {
       this.queue = this.queue.filter((c) => c.operationID !== next.operationID)
       if (this.strokeCommands.has(next)) this.recordStroke(0, 'ack', Number(receipt.revision))
       if (beforeReceipt) this.reconcileStrokeReceipt(beforeReceipt, next, receipt)
+      if (beforeReceipt && (Number(receipt.revision) !== Number(beforeReceipt.revision) + 1 ||
+          receipt.reset_required || receipt.changed_units.includes('*'))) this.reconcileAdjustmentReceipt()
+      // A caller awaiting an earlier online edit must still get its receipt.
+      // Preserve the local projection until the journal reaches the front.
+      if (this.queue[0]?.versionConflict) this.isolateLocalBranch()
+      else if (!next.local && this.queue.some(cmd => cmd.versionConflict)) this.replayBase = this.queue[0]!.beforeState
       if (this.pendingStrokes && this.historyCursor() === next.operationID) this.strokeCursor = next.operationID
       if (this.rasters.size) this.trimPixels()
       if (next.local || this.intermediateRoots.size || this.queue.some((c) => c.local)) {
@@ -2584,6 +2727,7 @@ export class ImageSession {
       if (!next.local && this.draftStore && (isTransientImageError(err) || isDocumentVersionConflictError(err)) &&
           !next.undoOrRedo && !next.opfsOperationID) {
         next.wireOps = next.ops
+        next.wireReader = imageCommandReader({ operations: next.wireOps, expected: next.expected })
         for (const item of this.queue) {
           item.local = true
           this.pendingResolvers.get(item.operationID)?.resolve(null)
@@ -2598,12 +2742,15 @@ export class ImageSession {
           if (await this.splitConflictingPixels(next).catch(() => false)) return
           if (await this.rebaseIndependentPatch(next).catch(() => false)) return
         }
-        const needsRecovery = rejected || await this.targetChanged(next, err).catch(() => false)
+        const upgrade = !next.receipt && err instanceof ApiError && err.status === 426 &&
+          err.code === 'image_reader_upgrade'
+        if (upgrade && await this.retryWithCurrentReader(next).catch(() => false)) return
+        const needsRecovery = upgrade || rejected || await this.targetChanged(next, err).catch(() => false)
         if (!this.disposed && this.queue.includes(next)) {
           next.state = 'pending'
           if (needsRecovery) {
             next.versionConflict = true
-            this.localError = CONFLICT_MESSAGE
+            this.localError = upgrade ? '旧稿的图层或画布版本无法确认，已保留本机草稿' : CONFLICT_MESSAGE
             void this.checkpoint()
           } else {
             if (next.receipt) void this.checkpoint()
@@ -2691,6 +2838,16 @@ export class ImageSession {
           return () => resolver?.resolve(null)
         }
 
+        if (cmd.beforeState.layers.some((l) => l.kind === 'adjustment') ||
+            cmd.ops.some((op) => op.op === 'add_layers' && op.layers.some((l) => l.kind === 'adjustment'))) {
+          this.queue = this.queue.filter((item) => item !== cmd)
+          this.recomputeProjected()
+          this.updateStatus()
+          this.setNotice('调整图层已在其他位置修改，请核对后重试')
+          const resolver = this.pendingResolvers.get(cmd.operationID)
+          this.pendingResolvers.delete(cmd.operationID)
+          return () => resolver?.reject(err)
+        }
         if (!cmd.isPixel) {
           if (cmd.ops.some((op) => op.op === 'update_layers' && op.layers.some((p) =>
             p.clipped !== undefined || p.mask_properties !== undefined))) {
@@ -3077,24 +3234,22 @@ export class ImageSession {
       this.pendingSync = true
       return true
     }
+    const readFull = async (): Promise<'unchanged' | 'full'> => {
+      const fullDoc = await this.transport.readDocument(this.documentID)
+      if (this.disposed || !this.base || Number(fullDoc.revision) < Number(this.base.revision)) return 'unchanged'
+      await this.syncMissingManifests(fullDoc.image)
+      if (stale()) return 'unchanged'
+      this.base = fullDoc
+      this.revisionEpoch++
+      this.recomputeProjected()
+      this.updateStatus()
+      this.emit()
+      return 'full'
+    }
     const run = (async (): Promise<'unchanged' | 'incremental' | 'full'> => {
       this.syncing = true
       try {
-        if (options.forceFull) {
-          const fullDoc = await this.transport.readDocument(this.documentID)
-          if (this.disposed) return 'unchanged'
-          if (this.base && Number(fullDoc.revision) < Number(this.base.revision)) {
-            return 'unchanged'
-          }
-          await this.syncMissingManifests(fullDoc.image)
-          if (stale()) return 'unchanged'
-          this.base = fullDoc
-          this.revisionEpoch += 1
-          this.recomputeProjected()
-          this.updateStatus()
-          this.emit()
-          return 'full'
-        }
+        if (options.forceFull) return await readFull()
 
         const startBase = this.base!
         const localRevNum = Number(startBase.revision)
@@ -3128,20 +3283,8 @@ export class ImageSession {
         // Idle heartbeat: zero newer revisions -> preserve exact `base` object identity & skip emit!
         if (!resetRequired && newer.length === 0) {
           if (options.minRevision !== undefined && options.minRevision > currentRevNum) {
-            // Catch-up expected at least minRevision but revisions list was empty/incomplete -> full read!
-            const fullDoc = await this.transport.readDocument(this.documentID)
-            if (this.disposed) return 'unchanged'
-            if (this.base && Number(fullDoc.revision) < Number(this.base.revision)) {
-              return 'unchanged'
-            }
-            await this.syncMissingManifests(fullDoc.image)
-            if (stale()) return 'unchanged'
-            this.base = fullDoc
-            this.revisionEpoch += 1
-            this.recomputeProjected()
-            this.updateStatus()
-            this.emit()
-            return 'full'
+            // The history list did not include the expected receipt.
+            return await readFull()
           }
           return 'unchanged'
         }
@@ -3192,22 +3335,7 @@ export class ImageSession {
           needFull = true
         }
 
-        if (needFull) {
-          const fullDoc = await this.transport.readDocument(this.documentID)
-          if (this.disposed) return 'unchanged'
-          // Discard stale response older than current base.
-          if (this.base && Number(fullDoc.revision) < Number(this.base.revision)) {
-            return 'unchanged'
-          }
-          await this.syncMissingManifests(fullDoc.image)
-          if (stale()) return 'unchanged'
-          this.base = fullDoc
-          this.revisionEpoch += 1
-          this.recomputeProjected()
-          this.updateStatus()
-          this.emit()
-          return 'full'
-        }
+        if (needFull) return await readFull()
 
         // Incremental convergence: fetch units in chunks of <= 200 and root-hash diff manifests.
         const unitList = [...toFetch]
@@ -3244,7 +3372,16 @@ export class ImageSession {
           return 'unchanged'
         }
 
-        const patchedImage = applyUnitViewPatch(this.base.image, [...netRemoved], mergedUnits)
+        // Missing attribute units must not silently leave stale settings
+        // under a newer revision, or turn a new adjustment into a blank row.
+        if (this.base.image.layers.some((l) => l.kind === 'adjustment' &&
+            toFetch.has('layer:' + l.id) && !mergedUnits['layer:' + l.id])) return await readFull()
+        let patchedImage: ImageState
+        try {
+          patchedImage = applyUnitViewPatch(this.base.image, [...netRemoved], mergedUnits)
+        } catch {
+          return await readFull()
+        }
         await this.syncMissingManifests(patchedImage)
         if (stale()) return 'unchanged'
         this.base = {
