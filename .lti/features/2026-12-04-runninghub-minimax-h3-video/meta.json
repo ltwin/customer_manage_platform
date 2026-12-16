@@ -1,12 +1,12 @@
 {
   "uid": "fb491a98-575f-4995-b8b7-7a173f6309e6",
-  "revision": 8,
+  "revision": 12,
   "id": "runninghub-minimax-h3-video",
   "kind": "feature",
   "assurance": "governed",
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-04T04:22:24.167Z",
-  "updatedAt": "2026-12-16T11:26:36.347Z",
+  "updatedAt": "2026-12-16T11:30:19.420Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -358,6 +358,220 @@
         "version": 2,
         "digest": "e059b952a965392eb5d54f19996ded70e4cb69e37587c7b618ba13001a948583"
       }
+    },
+    {
+      "by": "Codex",
+      "at": "2026-12-16T11:30:07.656Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-be67fcff5f7e",
+            "status": "verified",
+            "evidence": "creativegeneration.Compose 与 VideoRegistrations 按策略投影一个 minimax-h3，TestComposeIndependentImageSuppliers、TestVideoGenerationDualModeAndFramesFlow 及 make generate-check 通过。"
+          },
+          {
+            "criterionId": "AC-7a66fbe80e29",
+            "status": "verified",
+            "evidence": "Compose 区分目录暴露与恢复装配，TestComposeWithoutFFProbeRetainsInFlightVideoRecovery 和 TestComposeIndependentImageSuppliers 覆盖凭证及 MP4 能力缺失。"
+          },
+          {
+            "criterionId": "AC-ba30b4655fe8",
+            "status": "verified",
+            "evidence": "creativegeneration.DraftParameters 与画布准入拒绝跨模态请求，TestVideoGenerationDualModeAndFramesFlow 覆盖在图片节点提交视频。"
+          },
+          {
+            "criterionId": "AC-6ed4732aa978",
+            "status": "verified",
+            "evidence": "policyRegistrations、prepareGenerationRoute、considerDeployment、generationRoute.add 与 Product.request 经 TestVideoMultiSupplierPriorityFailoverAndRouteConsistency、TestVideoRouteMixedBillingDuplicateDeploymentAndReplayEnsure、TestProductRequestTargetedEnsure 验证。"
+          },
+          {
+            "criterionId": "AC-2fc55e4f5144",
+            "status": "verified",
+            "evidence": "RunningHubVideos.requestBody、ExecutionOutputsInTx 经 TestRunningHubVideosThreeEndpointsAndWirePromptAlignment 和 TestVideoGenerationDualModeAndFramesFlow 验证建单、入库、显示及固定版本后二次生成。播放与下载沿用画布播放器。"
+          },
+          {
+            "criterionId": "AC-367765bae605",
+            "status": "verified",
+            "evidence": "RunningHubVideos.uploadReferences、alignRunningHubVideoPrompt 经 TestRunningHubVideosThreeEndpointsAndWirePromptAlignment、TestVideoGenerationDualModeAndFramesFlow 验证混合参考、顺序、清晰度与时长。"
+          },
+          {
+            "criterionId": "AC-4628fd28d464",
+            "status": "verified",
+            "evidence": "miniMaxMultimodalRules 与 precheckRunningHubVideoReferences 的数量、格式、字节、画幅等限制由 TestRunningHubVideoPoliciesCompileAndModeExclusivity 与 TestVideoGenerationDualModeAndFramesFlow 验证。"
+          },
+          {
+            "criterionId": "AC-3c66837fc95e",
+            "status": "verified",
+            "evidence": "miniMaxFrameRules 和 RunningHubVideos.requestBody 在 TestRunningHubVideosThreeEndpointsAndWirePromptAlignment 验证单首帧与双帧顺序、无比例参数。前端待确认顺序由 creative-canvas-sync-stabilize.test.ts 验证。"
+          },
+          {
+            "criterionId": "AC-2ae7351674bd",
+            "status": "verified",
+            "evidence": "miniMaxVideoMode 与 DraftParameters 经 TestRunningHubVideoPoliciesCompileAndModeExclusivity、TestVideoGenerationDualModeAndFramesFlow 验证错误参数和媒体被拒绝。"
+          },
+          {
+            "criterionId": "AC-1567da307b31",
+            "status": "verified",
+            "evidence": "creativecanvas 角色卡连线、展开与溯源经 TestCharacterConnectToVideoNodeAndGCRetention 与 TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal 验证。"
+          },
+          {
+            "criterionId": "AC-aea4073a02ee",
+            "status": "verified",
+            "evidence": "characterPolicyIssue 与 AgentRefusal 经 TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal、TestCharacterPolicyDiagnosticsUseFailedAttachmentAndRouteLimit 验证。"
+          },
+          {
+            "criterionId": "AC-25fb960aa924",
+            "status": "verified",
+            "evidence": "creativecanvas 和 assetPlacement.ts 的连线边界由 TestCharacterConnectToVideoNodeAndGCRetention 与 creative-generation.test.ts 验证。"
+          },
+          {
+            "criterionId": "AC-4f50f06bcb22",
+            "status": "verified",
+            "evidence": "GenerationParameters、NodeGenerationPanel、WorkspacePage 与 outbox 的 36 个定向用例通过。模拟 API 的 Chromium 实测切模式保留 8 秒、首帧文件选取建节点连线、画布选尾帧、三项菜单和顶部九候选列表，未访问供应商。保存回执先于 GET 的比例与删除首帧后追加的排序已回归。"
+          },
+          {
+            "criterionId": "AC-ba3bc20f9320",
+            "status": "verified",
+            "evidence": "creativeagent/canvas_tools.go 暴露参数、模式和 currently_displayed。TestVideoGenerationDualModeAndFramesFlow 核对固定主版本时已登记而未切换，TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal 验证助手拒绝。外部目录沿用既有模型投影。"
+          },
+          {
+            "criterionId": "AC-de8fb25ea71c",
+            "status": "verified",
+            "evidence": "parseRunningHubSubmitResponse、RunningHubVideos 与 referenceOpener 由 TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly 双候选容器回归、TestRunningHubFailureAndOutputValidation、TestRunningHubVideosErrorClassificationAndSecurity、TestVideoRealOpenerRevocationStopsRouteImmediately 验证，异常回包不重发，读取器只关闭一次。"
+          },
+          {
+            "criterionId": "AC-3fb87f43fd08",
+            "status": "verified",
+            "evidence": "沿用 12 月 7 日 TestLiveRunningHubVideos 四项 768P/5s 真机抽验记录，原始 COS 下载及 Verifier 通过。统一模型及生产 GenerationHTTPFetcher 版本本轮只做离线协议和集成验证，未再次创建付费任务。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "对照 develop 检查 H3 差异。四个 Go 包容器测试及修复后的双候选受理未知、固定主版本集成用例通过。前端 36 项定向用例、生产构建、模拟接口 Chromium 和生成物比对通过。gpt-6.3-astra high 独立评审发现的 6 项问题已修复，原评审复核无阻塞。另明确了助手的 applied 文案边界。线上协议沿用 12 月 7 日四项记录，本次没有重跑计费请求。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "3e7e2d84da69e9fe6cd5f039da421250ae2b8d718f39bc65a6b871484902ac59"
+      }
+    },
+    {
+      "by": "samson（本次对话授权评审通过后收尾合入，由 Codex 执行）",
+      "at": "2026-12-16T11:30:13.733Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-be67fcff5f7e",
+            "status": "verified",
+            "evidence": "creativegeneration.Compose 与 VideoRegistrations 按策略投影一个 minimax-h3，TestComposeIndependentImageSuppliers、TestVideoGenerationDualModeAndFramesFlow 及 make generate-check 通过。"
+          },
+          {
+            "criterionId": "AC-7a66fbe80e29",
+            "status": "verified",
+            "evidence": "Compose 区分目录暴露与恢复装配，TestComposeWithoutFFProbeRetainsInFlightVideoRecovery 和 TestComposeIndependentImageSuppliers 覆盖凭证及 MP4 能力缺失。"
+          },
+          {
+            "criterionId": "AC-ba30b4655fe8",
+            "status": "verified",
+            "evidence": "creativegeneration.DraftParameters 与画布准入拒绝跨模态请求，TestVideoGenerationDualModeAndFramesFlow 覆盖在图片节点提交视频。"
+          },
+          {
+            "criterionId": "AC-6ed4732aa978",
+            "status": "verified",
+            "evidence": "policyRegistrations、prepareGenerationRoute、considerDeployment、generationRoute.add 与 Product.request 经 TestVideoMultiSupplierPriorityFailoverAndRouteConsistency、TestVideoRouteMixedBillingDuplicateDeploymentAndReplayEnsure、TestProductRequestTargetedEnsure 验证。"
+          },
+          {
+            "criterionId": "AC-2fc55e4f5144",
+            "status": "verified",
+            "evidence": "RunningHubVideos.requestBody、ExecutionOutputsInTx 经 TestRunningHubVideosThreeEndpointsAndWirePromptAlignment 和 TestVideoGenerationDualModeAndFramesFlow 验证建单、入库、显示及固定版本后二次生成。播放与下载沿用画布播放器。"
+          },
+          {
+            "criterionId": "AC-367765bae605",
+            "status": "verified",
+            "evidence": "RunningHubVideos.uploadReferences、alignRunningHubVideoPrompt 经 TestRunningHubVideosThreeEndpointsAndWirePromptAlignment、TestVideoGenerationDualModeAndFramesFlow 验证混合参考、顺序、清晰度与时长。"
+          },
+          {
+            "criterionId": "AC-4628fd28d464",
+            "status": "verified",
+            "evidence": "miniMaxMultimodalRules 与 precheckRunningHubVideoReferences 的数量、格式、字节、画幅等限制由 TestRunningHubVideoPoliciesCompileAndModeExclusivity 与 TestVideoGenerationDualModeAndFramesFlow 验证。"
+          },
+          {
+            "criterionId": "AC-3c66837fc95e",
+            "status": "verified",
+            "evidence": "miniMaxFrameRules 和 RunningHubVideos.requestBody 在 TestRunningHubVideosThreeEndpointsAndWirePromptAlignment 验证单首帧与双帧顺序、无比例参数。前端待确认顺序由 creative-canvas-sync-stabilize.test.ts 验证。"
+          },
+          {
+            "criterionId": "AC-2ae7351674bd",
+            "status": "verified",
+            "evidence": "miniMaxVideoMode 与 DraftParameters 经 TestRunningHubVideoPoliciesCompileAndModeExclusivity、TestVideoGenerationDualModeAndFramesFlow 验证错误参数和媒体被拒绝。"
+          },
+          {
+            "criterionId": "AC-1567da307b31",
+            "status": "verified",
+            "evidence": "creativecanvas 角色卡连线、展开与溯源经 TestCharacterConnectToVideoNodeAndGCRetention 与 TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal 验证。"
+          },
+          {
+            "criterionId": "AC-aea4073a02ee",
+            "status": "verified",
+            "evidence": "characterPolicyIssue 与 AgentRefusal 经 TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal、TestCharacterPolicyDiagnosticsUseFailedAttachmentAndRouteLimit 验证。"
+          },
+          {
+            "criterionId": "AC-25fb960aa924",
+            "status": "verified",
+            "evidence": "creativecanvas 和 assetPlacement.ts 的连线边界由 TestCharacterConnectToVideoNodeAndGCRetention 与 creative-generation.test.ts 验证。"
+          },
+          {
+            "criterionId": "AC-4f50f06bcb22",
+            "status": "verified",
+            "evidence": "GenerationParameters、NodeGenerationPanel、WorkspacePage 与 outbox 的 36 个定向用例通过。模拟 API 的 Chromium 实测切模式保留 8 秒、首帧文件选取建节点连线、画布选尾帧、三项菜单和顶部九候选列表，未访问供应商。保存回执先于 GET 的比例与删除首帧后追加的排序已回归。"
+          },
+          {
+            "criterionId": "AC-ba3bc20f9320",
+            "status": "verified",
+            "evidence": "creativeagent/canvas_tools.go 暴露参数、模式和 currently_displayed。TestVideoGenerationDualModeAndFramesFlow 核对固定主版本时已登记而未切换，TestVideoCharacterCardExpansionDiagnosticsAndAgentRefusal 验证助手拒绝。外部目录沿用既有模型投影。"
+          },
+          {
+            "criterionId": "AC-de8fb25ea71c",
+            "status": "verified",
+            "evidence": "parseRunningHubSubmitResponse、RunningHubVideos 与 referenceOpener 由 TestRunningHubSubmitContradictoryStatusSubmitsOnceOnly 双候选容器回归、TestRunningHubFailureAndOutputValidation、TestRunningHubVideosErrorClassificationAndSecurity、TestVideoRealOpenerRevocationStopsRouteImmediately 验证，异常回包不重发，读取器只关闭一次。"
+          },
+          {
+            "criterionId": "AC-3fb87f43fd08",
+            "status": "verified",
+            "evidence": "沿用 12 月 7 日 TestLiveRunningHubVideos 四项 768P/5s 真机抽验记录，原始 COS 下载及 Verifier 通过。统一模型及生产 GenerationHTTPFetcher 版本本轮只做离线协议和集成验证，未再次创建付费任务。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "review",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "根据负责人本次明确授权，在独立评审无遗留阻塞后收尾并合入 develop。验收依据为技术验证、修复后复核与已记录的协议抽验，不代表负责人另行手测。合并前仍需在主检出执行 make check-merge。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "3e7e2d84da69e9fe6cd5f039da421250ae2b8d718f39bc65a6b871484902ac59"
+      }
     }
   ],
   "checkRuns": [
@@ -432,8 +646,48 @@
       "commit": "6c941c182304159fce7a897102928a7c272905e8",
       "codeDigest": "7e1aa19cf6d80e1bcc82822d1acd37bafb0906aae823ae3e031d034effa796b8",
       "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [320ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-16T11:28:17.335Z",
+      "commit": "ccf1f67667ec1337879ea8e21a8d2ad99dd9b490",
+      "codeDigest": "5c9b49ebf4654069e3b6e267e171a8846bf5ffc0bca29bc30673e84fb05931db",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-16T11:28:37.034Z",
+      "commit": "ccf1f67667ec1337879ea8e21a8d2ad99dd9b490",
+      "codeDigest": "5c9b49ebf4654069e3b6e267e171a8846bf5ffc0bca29bc30673e84fb05931db",
+      "tail": "…(truncated)\ns' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/creative-scene/panels/Properties.tsx:442:14: warning react(only-export-components): Fast refresh only works when a file only exports components. Move your React context(s) to a separate file.\nsrc/creative-scene/panels/Toolbar.tsx:41:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/ExportDialog.tsx:17:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-scene/panels/ExportDialog.tsx:21:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/EgressNotice.tsx:56:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/account/AccountCenterContext.tsx:116:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/account/AccountCenterContext.tsx:124:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-projects.e2e.mjs:129:7: warning eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-16T11:29:00.956Z",
+      "commit": "ccf1f67667ec1337879ea8e21a8d2ad99dd9b490",
+      "codeDigest": "5c9b49ebf4654069e3b6e267e171a8846bf5ffc0bca29bc30673e84fb05931db",
+      "tail": "…(truncated)\ntays bounded (1.45425ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (0.446792ms)\n(node:31779) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (36.649834ms)\n✔ reconnects resume from the caller cursor (1124.642667ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2245.899417ms)\n(node:31780) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (14.478917ms)\n✔ working windows count as active; idle hours around them collapse (8.81925ms)\n✔ overnight slots keep their hours active before the working window (14.4575ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (5.642417ms)\n✔ filtered-out slot types do not count as active (4.796708ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.166125ms)\n✔ idle runs shorter than two hours do not collapse (6.498333ms)\n✔ segments cover the timeline and honour expanded keys (0.204709ms)\n✔ weekCollapseBandKey is stable across weeks (0.066833ms)\n✔ scale maps minutes through collapsed bands (0.198708ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.056584ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.582834ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.751667ms)\n✔ dragged October range is the authoritative create date over stale September selection (2.847791ms)\n✔ cross-month week headings disclose the month of each date (1.688833ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.432333ms)\nℹ tests 1799\nℹ suites 0\nℹ pass 1799\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 22139.868834"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-16T11:29:04.153Z",
+      "commit": "ccf1f67667ec1337879ea8e21a8d2ad99dd9b490",
+      "codeDigest": "5c9b49ebf4654069e3b6e267e171a8846bf5ffc0bca29bc30673e84fb05931db",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [264.3ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
     }
   ],
+  "closed": {
+    "at": "2026-12-16T11:30:18.856Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "verify"
+  "stage": "closed"
 }
