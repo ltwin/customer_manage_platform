@@ -650,6 +650,28 @@ func TestRunningHubVideosThreeEndpointsAndWirePromptAlignment(t *testing.T) {
 	})
 }
 
+func TestRunningHubH3HongKongResult(t *testing.T) {
+	const location = "https://rh-hk-images.xiaoyaoyou.com/output/video.mp4"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/openapi/v2/query" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"taskId":"t1","status":"SUCCESS","results":[{"url":"`+location+`","outputType":"mp4"}]}`)
+	}))
+	defer server.Close()
+	a, err := gw.NewRunningHubVideos(server.Client(), server.URL, func() (string, bool) { return "k", true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := a.Observe(t.Context(), gw.GenerationCall{TaskID: "t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.Observation.State != gw.GenerationCompleted || len(ev.Observation.Outputs) != 1 || ev.Observation.Outputs[0].Media == nil || ev.Observation.Outputs[0].Media.FetchURL != location {
+		t.Fatal("missing completed mp4")
+	}
+}
+
 func TestRunningHubVideosErrorClassificationAndSecurity(t *testing.T) {
 	t.Run("tampered_digest_zero_egress_permanent_reject_and_cleanup", func(t *testing.T) {
 		refs := newVideoTestReferences(map[string][]byte{
@@ -805,7 +827,9 @@ func TestRunningHubVideosErrorClassificationAndSecurity(t *testing.T) {
 		}{
 			{"known_task_server_error", `{"taskId":"t1","status":"FAILED","errorCode":"1005"}`, "server_error", false},
 			{"known_task_timeout", `{"taskId":"t1","status":"FAILED","errorCode":"1006"}`, "execution_timeout", false},
-			{"untrusted_host", `{"taskId":"t1","status":"SUCCESS","results":[{"url":"https://evil.example/out.mp4","outputType":"mp4"}]}`, "", true},
+			{"upload_only_host", `{"taskId":"t1","status":"SUCCESS","results":[{"url":"https://rh-hk-images-switch.xiaoyaoyou.com/out.mp4","outputType":"mp4"}]}`, gw.GenerationResultBlocked, false},
+			{"result_host_suffix", `{"taskId":"t1","status":"SUCCESS","results":[{"url":"https://rh-hk-images.xiaoyaoyou.com.evil.invalid/out.mp4","outputType":"mp4"}]}`, gw.GenerationResultBlocked, false},
+			{"untrusted_host", `{"taskId":"t1","status":"SUCCESS","results":[{"url":"https://evil.example/private.mp4?signature=secret","outputType":"mp4"}]}`, gw.GenerationResultBlocked, false},
 			{"wrong_output_type", `{"taskId":"t1","status":"SUCCESS","results":[{"url":"https://rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com/out.mov","outputType":"mov"}]}`, "", true},
 			{"empty_results", `{"taskId":"t1","status":"SUCCESS","results":[]}`, "", true},
 		} {
@@ -821,6 +845,9 @@ func TestRunningHubVideosErrorClassificationAndSecurity(t *testing.T) {
 						t.Fatalf("want ErrProtocol, got ev=%+v err=%v", ev, err)
 					}
 					return
+				}
+				if tc.wantCode == gw.GenerationResultBlocked && (ev.Observation.TaskID != "t1" || len(ev.Observation.Outputs) != 0 || strings.Contains(ev.Diagnostic, ".mp4") || strings.Contains(ev.Diagnostic, "secret")) {
+					t.Fatalf("blocked result must retain only task identity and safe diagnostics: %+v", ev)
 				}
 				if err != nil || ev.Observation.State != gw.GenerationFailed || ev.Observation.ErrorCode != tc.wantCode {
 					t.Fatalf("want failed/%s, got ev=%+v err=%v", tc.wantCode, ev, err)

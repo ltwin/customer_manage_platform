@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { nodeLabelMeta } from '../src/creative-canvas/editor/labelMeta.ts'
+import { generationFailure, generationFailureText, nodeLabelMeta } from '../src/creative-canvas/editor/labelMeta.ts'
 import { defaultNodeSize } from '../src/creative-canvas/editor/outbox.ts'
 import { copyTitle } from '../src/creative-canvas/editor/structuralPreview.ts'
 import type { CanvasNode } from '../src/creative-canvas/editor/api.ts'
@@ -18,6 +18,13 @@ const node = (typeKey: string, over: Partial<CanvasNode> = {}, state = 'idle'): 
     data: { schema_version: 1, config: {}, content_id: null, content_revision_id: null, selected_version_id: null, document_id: null },
     ...over,
   }) as CanvasNode
+
+test('blocked result explains why the video cannot be downloaded', () => {
+  const status = node('core.video', {}, 'failed').status
+  const code = generationFailure({ ...status, latest_execution_id: 'e', apply_state: 'discarded', error: 'generation_result_blocked' })
+  assert.equal(code, 'generation_result_blocked')
+  assert.equal(generationFailureText(code), '结果地址未获允许，无法下载。请联系管理员')
+})
 
 test('label meta follows PRD CV-10', () => {
   const many = { version_summary: { count: 3, main_ordinal: 2, main_model_key: 'seedream' } }

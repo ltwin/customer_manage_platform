@@ -55,13 +55,17 @@ func (a *adapter) Cancel(context.Context, gw.GenerationCall) (gw.GenerationEvent
 }
 
 type fetcher struct {
-	data  []byte
-	fail  atomic.Bool
-	calls atomic.Int64
+	data    []byte
+	blocked bool
+	fail    atomic.Bool
+	calls   atomic.Int64
 }
 
 func (f *fetcher) Open(_ context.Context, location string) (io.ReadCloser, error) {
 	f.calls.Add(1)
+	if f.blocked {
+		return nil, creativemedia.ErrGenerationLocationBlocked
+	}
 	if f.fail.Load() && location == "https://assets.example/b" {
 		return nil, errors.New("injected fetch failure")
 	}
@@ -216,6 +220,18 @@ func TestGenerationTextHandoffVersionsAndReplay(t *testing.T) {
 		t.Fatal("not selected")
 	}
 }
+func TestGenerationDownloadPolicyDenialEndsNode(t *testing.T) {
+	f := setup(t, gw.GenerationImage)
+	f.f.blocked = true
+	f.admit(t)
+	f.step(t)
+	if count(t, f.db, `SELECT count(*) FROM creative_node_executions WHERE state='failed' AND error='generation_result_blocked'`) != 1 ||
+		count(t, f.db, `SELECT count(*) FROM creative_generation_bindings WHERE next_step_at IS NULL AND failures=0`) != 1 ||
+		f.f.calls.Load() != 1 || f.a.calls.Load() != 1 {
+		t.Fatal("download policy denial should stop the node immediately")
+	}
+}
+
 func TestGenerationMediaPartialFailureNeverResubmits(t *testing.T) {
 	f := setup(t, gw.GenerationImage)
 	f.f.fail.Store(true)

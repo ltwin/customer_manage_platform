@@ -25,6 +25,7 @@ const (
 	GenerationFailureInvalidInput    = "generation_invalid_input"
 	GenerationFailureTimeout         = "generation_timeout"
 	GenerationFailureUnverified      = "generation_unverified"
+	GenerationFailureResultBlocked   = "generation_result_blocked"
 )
 
 // GenerationSpec 是driver已预检的输入，不携带模型价格或供应商定位。

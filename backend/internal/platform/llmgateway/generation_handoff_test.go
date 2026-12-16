@@ -9,6 +9,35 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+func TestRefreshBlockedResultKeepsOriginalEvidence(t *testing.T) {
+	f := setupGateway(t, defaultBudget())
+	a := &generationAdapter{
+		submit: func(context.Context, gw.GenerationCall) (gw.GenerationEvent, error) {
+			return generationCompleted(f), nil
+		},
+		observe: func(_ context.Context, call gw.GenerationCall) (gw.GenerationEvent, error) {
+			return gw.GenerationEvent{EventKey: "result_blocked", Observation: gw.GenerationObservation{
+				State: gw.GenerationFailed, TaskID: call.TaskID, ErrorCode: gw.GenerationResultBlocked,
+			}}, nil
+		},
+	}
+	r, p, _ := generationRuntime(t, f, a)
+	v := admitRuntime(t, f, r, p)
+	if _, err := r.AdvanceGeneration(t.Context(), f.a, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.ImportableOutputs(t.Context(), f.a, v.ID, "creative_agent", "canvas:g3")
+	if err != nil || len(out) != 1 {
+		t.Fatal("missing output", err)
+	}
+	if _, err := r.RefreshImportLocation(t.Context(), f.a, out[0]); !errors.Is(err, gw.ErrGenerationResultBlocked) {
+		t.Fatalf("lost permanent denial on refresh: %v", err)
+	}
+	if a.submitCalls != 1 || a.observeCalls != 1 || queryCount(t, f.db, `SELECT count(*) FROM llm_generation_tasks WHERE state='completed'`) != 1 {
+		t.Fatal("refresh changed the original completed task")
+	}
+}
+
 func TestGenerationHandoffAllOutputsAndRollback(t *testing.T) {
 	f := setupGateway(t, defaultBudget())
 	a := &generationAdapter{submit: func(context.Context, gw.GenerationCall) (gw.GenerationEvent, error) {

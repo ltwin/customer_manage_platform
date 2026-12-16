@@ -36,7 +36,8 @@ AiCodeWith、Chat 和摄影师现有计费行为保持原样。混合路由里�
 - 文档中的GPT/Pro参考图上限10、Nano 2上限14；本产品保持最多9张。策略 `runninghub-capabilities-2` 对全部4个模型统一接受 JPEG/PNG/WebP 参考图：参考字节先与冻结摘要匹配，`gpt-image-2` 原样上传 `reference.webp`；Nano Banana Pro / 2 / 2.1（RunningHub 文档只声明 JPG/PNG）在校验冻结 WebP 摘要后、调用 `/openapi/v2/media/upload/binary` 前透明转码为无损 PNG（保留透明通道；若无损 PNG 超过 10MiB 则铺白底回退为 JPEG，仍超出模型上传上限时按未派发能力错误拒绝）。25MiB是本地保守上限，不宣称供应商硬上限已实测。
 - Nano Banana 2.1 独立注册为 `nano-banana-2.1`；14种比例、1K/2K/4K，产品默认2K。参考图受理 JPEG/PNG/WebP、每张10MiB（WebP 校验冻结摘要后透明转码为 PNG/JPEG，上传阶段同样执行 10MiB 上限），供应商最多14张，画布保持9张；非受支持格式或超限直接拒绝，不静默降质或删图。SKU宣传三档思考但输入配置未定义字段，因此不发送思考参数，也不接受GPT的quality。输出继续沿用现有受控取件域名，封面域名不作为生成结果域名的证据。
 - 首期单张输出，拒绝透明背景、显式不支持的参数和批量出图。清晰度在产品内用 `1K/2K/4K`，发送时映射为小写。Nano不注册GPT的quality参数。
-- 结果域名固定为官方示例中的 `rh-images-1252422369.cos.ap-beijing.myqcloud.com`、`rh-images-switch-1252422369.cos.ap-guangzhou.myqcloud.com`、`rh-images.xiaoyaoyou.com`，禁止任意域名或重定向。15分钟是本地重新查询定位的刷新窗口，不是供应商TTL保证。
+- 结果取件按 `RunningHubResultHosts()` 精确匹配 HTTPS 主机，禁止通配符或重定向。2026-12-16 实测 H3 多模态任务的 MP4 也会返回 `rh-hk-images.xiaoyaoyou.com`，该主机仅用于结果取件，`rh-hk-images-switch.xiaoyaoyou.com` 仅用于上传回执。15 分钟是本地重新查询地址的刷新窗口，不代表供应商保证的有效期。
+- 上游返回 `SUCCESS` 且结果地址被策略拒绝时，按已受理任务失败记录 `result_location_blocked`，保留任务身份，停止轮询，不重提或切换供应商。worker 日志中的 `result_origin` 仅含协议与主机。刷新地址或下载阶段遇到同类拒绝也直接收尾，未取得作品的节点显示 `generation_result_blocked`。网络故障仍按原策略重试。
 - [错误码参考](https://www.runninghub.ai/runninghub-api-doc-en/doc-8287467)。未知提交响应不能因HTTP 5xx或错误文字而推断未受理。标准模型取消/按客户端ID找回能力未确认，Adapter不声明支持。
 
 ## 恢复、迁移和验证

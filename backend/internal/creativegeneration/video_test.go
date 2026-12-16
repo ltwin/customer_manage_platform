@@ -926,6 +926,106 @@ func TestVideoRealOpenerRevocationStopsRouteImmediately(t *testing.T) {
 	}
 }
 
+func (e *videoEnv) requestH3(t *testing.T, product *creativegeneration.Product) creativecanvas.ExecutionTarget {
+	t.Helper()
+	r, err := creativecanvas.CreateProject(t.Context(), e.scope, cmd(creativecanvas.CreateProjectInput{Name: "在途恢复"}))
+	must(t, err)
+	var proj creativecanvas.ProjectResult
+	must(t, json.Unmarshal(r.Outcome.Response, &proj))
+	vidNode := "cwnode_" + uuid.NewString()
+	_, err = creativecanvas.AddNode(t.Context(), e.scope, cmd(creativecanvas.AddNodeInput{CanvasID: proj.CanvasID, NodeID: vidNode, TypeKey: "core.video", ExpectedTopologyRevision: 1}))
+	must(t, err)
+	canvas, err := creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
+	must(t, err)
+	_, err = creativecanvas.SaveNodePrompt(t.Context(), e.scope, cmd(creativecanvas.SavePromptInput{
+		CanvasID: proj.CanvasID, NodeID: vidNode, ExpectedTopologyRevision: canvas.TopologyRevision,
+		ReadSet: creativecanvas.ReadSetFor(canvas), ActionKey: creativecanvas.GenerationAction,
+		Text: "在途恢复检查", ModelKey: "minimax-h3", Parameters: json.RawMessage(`{}`),
+	}))
+	must(t, err)
+	canvas, err = creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
+	must(t, err)
+	c := cmd(nil)
+	c.Payload = creativegraph.Canonical(creativecanvas.RequestExecutionInput{
+		CanvasID: proj.CanvasID, NodeID: vidNode, ExpectedDataRevision: canvas.Nodes[0].DataRevision,
+		DraftRevision: canvas.Nodes[0].Prompt.Revision, ActionKey: creativecanvas.GenerationAction,
+		ReadSet: creativecanvas.ReadSetFor(canvas), ConfigurationRevision: gw.RunningHubMiniMaxH3PolicyVersion,
+	})
+	rec, err := product.Request(t.Context(), e.scope, c)
+	must(t, err)
+	var exec creativecanvas.NodeExecution
+	must(t, json.Unmarshal(rec.Outcome.Response, &exec))
+	return creativecanvas.ExecutionTarget{CanvasID: proj.CanvasID, ExecutionID: exec.ID}
+}
+
+func TestVideoBlockedResultEndsPolling(t *testing.T) {
+	e := setupVideoEnv(t)
+	var submits, queries atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/openapi/v2/minimax/hailuo-h3/text-to-video":
+			submits.Add(1)
+			_, _ = io.WriteString(w, `{"taskId":"h3","status":"QUEUED"}`)
+		case "/openapi/v2/query":
+			if queries.Add(1) == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			_, _ = io.WriteString(w, `{"taskId":"h3","status":"SUCCESS","results":[{"url":"https://unknown.invalid/private.mp4?signature=secret","outputType":"mp4"}]}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	policies, err := gw.RunningHubVideoPolicies("USD")
+	must(t, err)
+	adapter, err := gw.NewRunningHubVideos(server.Client(), server.URL, func() (string, bool) { return "key", true })
+	must(t, err)
+	fetch := &fetcher{data: e.mp4}
+	cfg := creativegeneration.Config{
+		Gateway: e.gateway, Media: e.media, ProtectionKey: bytes.Repeat([]byte{9}, 32),
+		Fetchers: map[string]creativemedia.GenerationFetcher{},
+	}
+	for _, p := range policies {
+		cfg.Adapters = append(cfg.Adapters, gw.GenerationAdapterRegistration{DeploymentID: p.Definition.DeploymentID, Version: p.Definition.AdapterVersion, Adapter: adapter})
+		cfg.Fetchers[p.Definition.DeploymentID] = fetch
+	}
+	svc, err := creativegeneration.New(cfg)
+	must(t, err)
+	q, err := e.st.NewJobRuntime(svc.Handlers(), nil)
+	must(t, err)
+	svc.SetRuntime(q)
+	product, err := creativegeneration.NewProduct(svc, creativegeneration.VideoRegistrations(svc, policies))
+	must(t, err)
+	target := e.requestH3(t, product)
+	e.advanceVideo(t, svc, target)
+	e.advanceVideo(t, svc, target)
+	cur, err := creativecanvas.GetNodeExecution(t.Context(), e.scope, target)
+	must(t, err)
+	if cur.State != "running" || queries.Load() != 1 {
+		t.Fatalf("temporary query error must remain retryable: %s, queries=%d", cur.State, queries.Load())
+	}
+	e.advanceVideo(t, svc, target)
+	cur, err = creativecanvas.GetNodeExecution(t.Context(), e.scope, target)
+	must(t, err)
+	if cur.State != "failed" || cur.ApplyState != "discarded" || cur.Error != "generation_result_blocked" {
+		t.Fatalf("blocked result must fail the node on this step: %+v", cur)
+	}
+	if count(t, e.db, `SELECT count(*) FROM creative_generation_bindings WHERE next_step_at IS NULL`) != 1 ||
+		count(t, e.db, `SELECT count(*) FROM llm_generation_requests WHERE next_advance_at IS NULL AND NOT verification_required`) != 1 ||
+		count(t, e.db, `SELECT count(*) FROM llm_generation_routes WHERE state='finished' AND next_advance_at IS NULL`) != 1 ||
+		count(t, e.db, `SELECT count(*) FROM llm_generation_outputs`) != 0 {
+		t.Fatal("blocked result left pending work or an output")
+	}
+	var root string
+	must(t, e.db.QueryRow(`SELECT request_id FROM creative_generation_bindings WHERE execution_id=$1`, target.ExecutionID).Scan(&root))
+	_, err = svc.GatewayRuntime().AdvanceGeneration(t.Context(), e.scope, root)
+	must(t, err)
+	if submits.Load() != 1 || queries.Load() != 2 || fetch.calls.Load() != 0 {
+		t.Fatalf("submits=%d queries=%d fetches=%d", submits.Load(), queries.Load(), fetch.calls.Load())
+	}
+}
+
 func TestComposeWithoutFFProbeRetainsInFlightVideoRecovery(t *testing.T) {
 	e := setupVideoEnv(t)
 
@@ -968,35 +1068,9 @@ func TestComposeWithoutFFProbeRetainsInFlightVideoRecovery(t *testing.T) {
 	must(t, err)
 	c1.Service.SetRuntime(q1)
 
-	r, err := creativecanvas.CreateProject(t.Context(), e.scope, cmd(creativecanvas.CreateProjectInput{Name: "在途恢复"}))
-	must(t, err)
-	var proj creativecanvas.ProjectResult
-	must(t, json.Unmarshal(r.Outcome.Response, &proj))
-	vidNode := "cwnode_" + uuid.NewString()
-	_, err = creativecanvas.AddNode(t.Context(), e.scope, cmd(creativecanvas.AddNodeInput{CanvasID: proj.CanvasID, NodeID: vidNode, TypeKey: "core.video", ExpectedTopologyRevision: 1}))
-	must(t, err)
-	canvas, err := creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
-	must(t, err)
-	_, err = creativecanvas.SaveNodePrompt(t.Context(), e.scope, cmd(creativecanvas.SavePromptInput{
-		CanvasID: proj.CanvasID, NodeID: vidNode, ExpectedTopologyRevision: canvas.TopologyRevision,
-		ReadSet: creativecanvas.ReadSetFor(canvas), ActionKey: creativecanvas.GenerationAction,
-		Text: "在途恢复检查", ModelKey: "minimax-h3", Parameters: json.RawMessage(`{}`),
-	}))
-	must(t, err)
-	canvas, err = creativecanvas.GetCanvas(t.Context(), e.scope, proj.CanvasID)
-	must(t, err)
-	c := cmd(nil)
-	c.Payload = creativegraph.Canonical(creativecanvas.RequestExecutionInput{
-		CanvasID: proj.CanvasID, NodeID: vidNode, ExpectedDataRevision: canvas.Nodes[0].DataRevision,
-		DraftRevision: canvas.Nodes[0].Prompt.Revision, ActionKey: creativecanvas.GenerationAction,
-		ReadSet: creativecanvas.ReadSetFor(canvas), ConfigurationRevision: gw.RunningHubMiniMaxH3PolicyVersion,
-	})
-	rec, err := c1.Product.Request(t.Context(), e.scope, c)
-	must(t, err)
-	var exec creativecanvas.NodeExecution
-	must(t, json.Unmarshal(rec.Outcome.Response, &exec))
+	target := e.requestH3(t, c1.Product)
 	var rootReqID string
-	must(t, e.db.QueryRow(`SELECT request_id FROM creative_generation_bindings WHERE execution_id=$1`, exec.ID).Scan(&rootReqID))
+	must(t, e.db.QueryRow(`SELECT request_id FROM creative_generation_bindings WHERE execution_id=$1`, target.ExecutionID).Scan(&rootReqID))
 	p1, err := c1.Service.GatewayRuntime().AdvanceGeneration(t.Context(), e.scope, rootReqID)
 	must(t, err)
 	if p1.Request.State != gw.StateStreaming || p1.VerificationRequired {

@@ -59,7 +59,17 @@ func NewRunningHubImages(client *http.Client, baseURL string, credential func() 
 
 // RunningHubResultHosts 是 RunningHub 生成结果（图像与视频）精确 HTTPS 取件主机的单一真源。
 func RunningHubResultHosts() []string {
-	return []string{"rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com", "rh-images-1252422369.cos.ap-beijing.myqcloud.com", "rh-images-switch-1252422369.cos.ap-guangzhou.myqcloud.com", "rh-images.xiaoyaoyou.com"}
+	// H3 多模态任务也会返回香港 CDN 地址，区别于上传接口的 switch 主机。
+	return append(runningHubSharedHosts(), "rh-hk-images.xiaoyaoyou.com")
+}
+
+func runningHubSharedHosts() []string {
+	return []string{
+		"rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com",
+		"rh-images-1252422369.cos.ap-beijing.myqcloud.com",
+		"rh-images-switch-1252422369.cos.ap-guangzhou.myqcloud.com",
+		"rh-images.xiaoyaoyou.com",
+	}
 }
 
 func RunningHubImageHosts() []string {
@@ -68,7 +78,7 @@ func RunningHubImageHosts() []string {
 
 func runningHubUploadHosts() []string {
 	// 香港区上传地址已实测；不据此扩展生成结果的取件白名单。
-	return append(RunningHubResultHosts(), "rh-hk-images-switch.xiaoyaoyou.com")
+	return append(runningHubSharedHosts(), "rh-hk-images-switch.xiaoyaoyou.com")
 }
 func runningHubURL(raw string, hosts []string) bool {
 	u, err := url.Parse(raw)
@@ -201,6 +211,19 @@ func (c *runningHubClient) queryTask(ctx context.Context, taskID string) (runnin
 func (a *RunningHubImages) Cancel(ctx context.Context, call GenerationCall) (GenerationEvent, error) {
 	return a.Observe(ctx, call)
 }
+
+// 上游已受理且完成，地址被本地策略拒绝时保留任务身份，停止查询和切换供应商。
+func blockedRunningHubResult(taskID, location string) (GenerationEvent, error) {
+	if location == "" {
+		return GenerationEvent{}, fmt.Errorf("%w: runninghub missing output location", ErrProtocol)
+	}
+	return GenerationEvent{
+		EventKey:    "result_blocked",
+		Observation: GenerationObservation{State: GenerationFailed, TaskID: taskID, ErrorCode: GenerationResultBlocked},
+		Diagnostic:  "result_origin=" + locationOrigin(location),
+	}, nil
+}
+
 func (a *RunningHubImages) event(t runningHubTask) (GenerationEvent, error) {
 	e := GenerationEvent{Observation: GenerationObservation{TaskID: t.TaskID}}
 	switch t.Status {
@@ -221,7 +244,7 @@ func (a *RunningHubImages) event(t runningHubTask) (GenerationEvent, error) {
 		e.Observation.State = GenerationCompleted
 		for i, out := range t.Results {
 			if !runningHubURL(out.URL, RunningHubImageHosts()) {
-				return GenerationEvent{}, fmt.Errorf("%w: runninghub output location", ErrProtocol)
+				return blockedRunningHubResult(t.TaskID, out.URL)
 			}
 			mime := map[string]string{"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}[strings.ToLower(out.OutputType)]
 			if mime == "" {

@@ -59,6 +59,8 @@ export function generationFailureText(code: string): string {
       return '生成超时，可以重试'
     case 'generation_unverified':
       return '没能确认生成结果，可以重试'
+    case 'generation_result_blocked':
+      return '结果地址未获允许，无法下载。请联系管理员'
     case 'generation_not_applied':
       return '生成期间节点或参考有变化，结果没有采用'
     default:

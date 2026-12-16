@@ -9,6 +9,11 @@ import (
 	"github.com/samson/customer-manage-platform/backend/internal/platform/store"
 )
 
+// GenerationResultBlocked 表示结果地址未通过取件策略，重试同一任务无效。
+const GenerationResultBlocked = "result_location_blocked"
+
+var ErrGenerationResultBlocked = errors.New("generation result location blocked")
+
 // GenerationImport 是账号绑定的内部取件能力，不可作为公开响应序列化。
 // 输出身份不含会过期的定位；媒体端仍须校验实际字节。
 type GenerationImport struct {
@@ -237,7 +242,13 @@ func (r *GenerationRuntime) RefreshImportLocation(ctx context.Context, scope sto
 	if err = event.Observation.Validate(prepared.Generation()); err != nil {
 		return item, err
 	}
-	if event.Observation.State != GenerationCompleted || event.Observation.TaskID != string(taskID) {
+	if event.Observation.TaskID != string(taskID) {
+		return item, ErrConflict
+	}
+	if event.Observation.State == GenerationFailed && event.Observation.ErrorCode == GenerationResultBlocked {
+		return item, ErrGenerationResultBlocked
+	}
+	if event.Observation.State != GenerationCompleted {
 		return item, ErrConflict
 	}
 	var refreshed *GenerationOutput

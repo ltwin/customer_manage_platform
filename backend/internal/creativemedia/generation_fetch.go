@@ -3,6 +3,7 @@ package creativemedia
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 )
 
 var ErrGenerationFetch = errors.New("generated media fetch refused or failed")
+var ErrGenerationLocationBlocked = fmt.Errorf("%w: location blocked by policy", ErrGenerationFetch)
 
 // GenerationFetcher 由组合根按部署绑定，不能接受账号自选的白名单或HTTP客户端。
 type GenerationFetcher interface {
@@ -42,7 +44,7 @@ func NewGenerationHTTPFetcher(hosts []string) (*GenerationHTTPFetcher, error) {
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil || port != "443" || !f.hosts[strings.ToLower(host)] {
-			return nil, ErrGenerationFetch
+			return nil, ErrGenerationLocationBlocked
 		}
 		dialer := net.Dialer{Timeout: 10 * time.Second}
 		return dialer.DialContext(ctx, network, address)
@@ -53,13 +55,16 @@ func NewGenerationHTTPFetcher(hosts []string) (*GenerationHTTPFetcher, error) {
 func (f *GenerationHTTPFetcher) Open(ctx context.Context, location string) (io.ReadCloser, error) {
 	u, err := url.Parse(location)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.Opaque != "" || !f.hosts[strings.ToLower(u.Hostname())] || u.Port() != "" && u.Port() != "443" {
-		return nil, ErrGenerationFetch
+		return nil, ErrGenerationLocationBlocked
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, ErrGenerationFetch
 	}
 	resp, err := f.client.Do(req)
+	if errors.Is(err, ErrGenerationLocationBlocked) {
+		return nil, ErrGenerationLocationBlocked
+	}
 	if err != nil {
 		return nil, ErrGenerationFetch
 	}

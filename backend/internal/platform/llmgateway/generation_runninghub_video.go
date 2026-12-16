@@ -119,7 +119,7 @@ func (a *RunningHubVideos) event(t runningHubTask) (GenerationEvent, error) {
 		e.Observation.State = GenerationCompleted
 		for i, out := range t.Results {
 			if !runningHubURL(out.URL, RunningHubResultHosts()) {
-				return GenerationEvent{}, fmt.Errorf("%w: runninghub video output location", ErrProtocol)
+				return blockedRunningHubResult(t.TaskID, out.URL)
 			}
 			if strings.ToLower(out.OutputType) != "mp4" {
 				return GenerationEvent{}, fmt.Errorf("%w: runninghub video output type %s", ErrProtocol, providerToken(out.OutputType))

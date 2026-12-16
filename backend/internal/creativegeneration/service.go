@@ -395,6 +395,10 @@ func (s *Service) step(ctx context.Context, scope store.AccountScope, target cre
 			}
 			return fetcher.Open(ctx, m.FetchURL)
 		})
+		if errors.Is(err, creativemedia.ErrGenerationLocationBlocked) || errors.Is(err, gw.ErrGenerationResultBlocked) {
+			s.logNodeFailure(ctx, target, b, progress, creativecanvas.GenerationFailureResultBlocked)
+			return true, s.complete(ctx, scope, target, b, true, creativecanvas.GenerationFailureResultBlocked)
+		}
 		if err != nil {
 			return false, err
 		}
@@ -516,6 +520,8 @@ func failureReason(class string) string {
 		return creativecanvas.GenerationFailureInvalidInput
 	case "execution_timeout", "generation_timeout":
 		return creativecanvas.GenerationFailureTimeout
+	case gw.GenerationResultBlocked:
+		return creativecanvas.GenerationFailureResultBlocked
 	default:
 		return creativecanvas.GenerationFailureGeneric
 	}

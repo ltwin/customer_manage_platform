@@ -339,10 +339,10 @@ func TestRunningHubFailureAndOutputValidation(t *testing.T) {
 		{"queued_is_accepted", `{"errorCode":"813"}`, 200, "", "", true},
 		{"ambiguous", `{"errorCode":"1005"}`, 503, "", "", true},
 		{"terminated", `{"taskId":"t","status":"FAILED","errorCode":"1006"}`, 200, gw.GenerationFailed, "execution_timeout", false},
-		{"upload_host_not_output", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://rh-hk-images-switch.xiaoyaoyou.com/result.png","outputType":"png"}]}`, 200, "", "", true},
-		{"unsafe_result", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://evil.invalid/x.png","outputType":"png"}]}`, 200, "", "", true},
-		{"hk_suffix_attack", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com.evil.invalid/x.png","outputType":"png"}]}`, 200, "", "", true},
-		{"upload_only_host", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://rh-hk-images-switch.xiaoyaoyou.com/x.png","outputType":"png"}]}`, 200, "", "", true},
+		{"upload_host_not_output", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://rh-hk-images-switch.xiaoyaoyou.com/result.png","outputType":"png"}]}`, 200, gw.GenerationFailed, gw.GenerationResultBlocked, false},
+		{"unsafe_result", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://evil.invalid/x.png","outputType":"png"}]}`, 200, gw.GenerationFailed, gw.GenerationResultBlocked, false},
+		{"hk_suffix_attack", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://rh-hk-images-1252422369.cos.ap-hongkong.myqcloud.com.evil.invalid/x.png","outputType":"png"}]}`, 200, gw.GenerationFailed, gw.GenerationResultBlocked, false},
+		{"upload_only_host", `{"taskId":"t","status":"SUCCESS","results":[{"url":"https://rh-hk-images-switch.xiaoyaoyou.com/x.png","outputType":"png"}]}`, 200, gw.GenerationFailed, gw.GenerationResultBlocked, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -481,6 +481,7 @@ func TestRunningHubUploadResponseValidation(t *testing.T) {
 		allow                      bool
 	}{
 		{"actual_success", `"code":0,`, validURL, "image", 200, true},
+		{"result_only_host", `"code":0,`, "https://rh-hk-images.xiaoyaoyou.com/ref.png", "image", 200, false},
 		{"legacy_host", `"code":0,`, "https://rh-images.xiaoyaoyou.com/ref.png", "image", 200, true},
 		{"missing_code", "", validURL, "image", 200, false},
 		{"null_code", `"code":null,`, validURL, "image", 200, false},
