@@ -1,6 +1,6 @@
 # 目标契约（scene-material-lookdev）
 
-<!-- 本文件定义 Epic `scene-material-lookdev` 全部 20 项独立增量 `ADD` 目标契约（2026-12-15 架构评审修订稿，proposed 状态，不代表项目当前已实现；标注「L0 后回填」的字段为候选值，L0 结论经 Epic 修订后定稿），严格不覆写 `scene-render-quality`、`creative-mcp-server`、`scene-agent-modeling`、`scene-assembly-and-grouping`、`scene-simulation-system` 等活动 Epic 持有的任何 `MODIFY` 条目；各子项按 `roadmap.md` 经 `lti epic bind --deliver` 逐项完整交付。 -->
+<!-- 本文件定义 Epic `scene-material-lookdev` 全部 23 项独立增量 `ADD` 目标契约（2026-12-16 材质模块修订草案，proposed 状态，不代表项目当前已实现；标注「L0 后回填」的字段为候选值，L0 结论经 Epic 修订后定稿），严格不覆写 `scene-render-quality`、`creative-mcp-server`、`scene-agent-modeling`、`scene-assembly-and-grouping`、`scene-simulation-system` 等活动 Epic 持有的任何 `MODIFY` 条目；各子项按 `roadmap.md` 经 `lti epic bind --deliver` 逐项完整交付。 -->
 
 ## glossary: ADD HDRI 环境贴图
 
@@ -278,8 +278,8 @@ Content-Type: application/json
 ### 职责与边界
 - **浏览器端烘焙与 LookDev 底座（`frontend/src/creative-scene/baking/`、`shadergraph/`、`decals/`，零 `panels/` 依赖）**：
   - `baking/`：封装烘焙 UV 布局的选择与生成、按冻结世界伸缩的 BVH 几何特征烘焙（WebGPU 加速 + CPU Worker 回退）、`MMAP` v1 编解码器、单持久化本地缓存（按账号与 `content_revision_id` 隔离）及遮罩调试预览模式；供交互视口与 `host/executor.ts` 共用；
-  - `materials/surface.ts`（L2 建立）：表面闭包 `SurfaceClosure` 与 `evalSurface(ctx)`，是基础 PBR、两档贴花、`layers[]` 与 L5 通道的唯一组合点，光栅与 `render/trace/hit.ts` 共用；
-  - `shadergraph/`（L3 交付，与 `scene-procedural-world` 共享的编译核）：维护 TSL 节点函数库、`shader_nodes.json` 节点规格同步副本、`ShaderGraphIR` 内部类型与校验内核、结构拓扑哈希缓存与纯 TSL 编译器；本 Epic 只用它下沉 `layers[]`；
+  - `materials/surface.ts`（L2 建立）：表面闭包 `SurfaceClosure` 与 `evalSurface(ctx)`，是基础 PBR（含 L5 通道）、两档贴花与材质图的唯一组合点，光栅与 `render/trace/hit.ts` 共用；
+  - `shadergraph/`（L3 交付，与 `scene-procedural-world` 共享的编译核）：维护 TSL 节点函数库、`shader_nodes.json` 节点规格同步副本、`ShaderGraphIR` 内部类型与校验内核、结构拓扑哈希缓存与纯 TSL 编译器；材质域通过独立模块从源图生成保持目标质量的设备执行计划；
   - `decals/`（L4 交付）：维护 `DecalTable`、按分辨率分桶的贴花 `Texture2DArray` 与经 `evalSurface()` 供光栅和 `render/trace/hit.ts` 共用的分析式投影贴花求值。
 - **服务端场景域（`backend/internal/creativescene`）**：
   - 维护权威目录（`hdris.json`、`materials.json`、`smart_materials.json`、`decals.json`）与共享节点表（`shader_nodes.json`）；
@@ -298,7 +298,7 @@ Content-Type: application/json
 - 物件级烘焙数据不得写入按模型共享的几何或追踪 BVH 缓存，只有与物件无关的烘焙 UV 布局可以进入几何变体；
 - 表面属性只经 `evalSurface()` 组合，光栅与 `render/trace/hit.ts` 不各写一份；
 - `TraceTables.node` 采用段目录头，各段登记 `(段 ID, 起始 vec4, 行宽, 行数)`，新特性以追加段的方式扩展，不改既有段行宽；段目录由本 Epic 维护，其他 Epic 需要新段时按目录追加；
-- 共享纹理数组按分辨率分桶，字节计入 `materials/images.ts` 的图片预算；
+- 共享纹理数组按分辨率分桶，字节计入 `materials/images.ts` 的图片预算； 设备预算只约束同时驻留量与单次派发，超出建议值应先调整调度。协议安全、账号配额与设备能力分开校验。
 - 所有暂存二进制产物均须复用 `creative_upload_candidates` + `creativestaging` 交接与 `creativemedia/gc.go` 回收，严禁造旁路无主存储；
 - 全部读写严格遵守 ADR-001 账号隔离与 Metal ≤ 16 纹理红线。
 
@@ -314,7 +314,7 @@ Content-Type: application/json
 
 ### 结构与身份
 #### 1. `scene.mesh_map_caches`（按物件 ID 存储，每键归独立单元 `mesh_map:<object_id>`）
-- 键须为场景中 `kind = "primitive"` 或 `kind = "model_instance"` 的有效物件 ID（`remove_objects` 与 `replace_objects` 删除/合并源物件时均同步清除对应 `mesh_map:<object_id>` 并列入 `removed_units`）；单场景最多 **128** 条有效绑定，合计绑定 `byte_size ≤ 268435456`（256 MiB，超出返回 413 `creative_size_limit`）；未烘焙场景省略该字段。
+- 键须为场景中 `kind = "primitive"` 或 `kind = "model_instance"` 的有效物件 ID（`remove_objects` 与 `replace_objects` 删除/合并源物件时均同步清除对应 `mesh_map:<object_id>` 并列入 `removed_units`）；单场景最多 **128** 条有效绑定，合计绑定 `byte_size ≤ 268435456`（256 MiB，超出返回 413 `creative_size_limit`）；这两项为独立的归档配额，不从设备显存推导。未烘焙场景省略该字段。
 - 单条 `MeshMapCacheBinding` 结构：
 
 | 字段 | 类型与表示 | 必须存在 | 缺省 / 约束 |
@@ -339,7 +339,7 @@ Content-Type: application/json
 
 - 只在任务有实际请求时计算质量匹配，读取场景不凭空推断新需求。提交失败或取消不改已绑定的产物。当前请求和已归档质量并排可见，助手也收到实际值和不匹配原因。
 - `lit` 出图前只检查当前可见且依赖对应遮罩的表面。缺失、过期或拓扑失配须重烘、修复或移除依赖。对未达到所选设置的有效产物，显示实际参数并要求重烘或显式选用实际质量。编辑器选择仅限本次出图，绑定到该修订与物件。`render_view` 允许预览并返回 `mesh_map_warnings`。不影响未使用此能力的旧场景。
-- 没有可用烘焙 UV 布局（无现成不重叠 UV0 / `TEXCOORD_1`，且超过 U2 标定的生成面数或内存上限）的物件不产生绑定，任务失败码为 `uv_layout_unavailable`，原有绑定保持不变。无人值守导出遇到依赖烘焙却缺失的物件时，出图前检查明确失败并列出物件和原因，不能沿用编辑器上一次出图的确认。
+- 没有可用烘焙 UV 布局（无现成不重叠 UV0 / `TEXCOORD_1`，且本执行器的等质布局生成路径均不可用，不能只凭估计耗时判定）的物件不产生绑定，任务失败码为 `uv_layout_unavailable`，原有绑定保持不变。无人值守导出遇到依赖烘焙却缺失的物件时，出图前检查明确失败并列出物件和原因，不能沿用编辑器上一次出图的确认。
 
 #### 2. `creative_content_revisions.payload`（`kind = 'mesh_map'`，worker 校验写入，`schema_version = 1`）
 
@@ -576,54 +576,220 @@ Content-Type: application/json
 
 ---
 
-## glossary: ADD 分层做旧材质栈
+## glossary: ADD 材质图与实例
 
-- **定义**：面向硬表面 LookDev 的非破坏性材质分层做旧栈（`material_slots.<slot>.layers[]`），在基础 PBR 之上叠加几何驱动的边缘磨损、缝隙积垢、顶面落灰、底面泥溅、糙度破面与清漆覆盖，存入个人 `material` 资产库后成为跨模型自适应的「智能材质」。分层栈由与 `scene-procedural-world` 共享的着色器编译核下沉为固定拓扑参数化函数。
-- **不是**：不是任意 JavaScript/GLSL/WGSL 字符串脚本；不是自由着色器节点图（`ShaderGraphIR` 在本 Epic 只是编译中间表示，不写入材质槽，持久化 schema 由程序化世界晋升时定稿）；不是可视化节点连线画布 UI；不是绑定死单个模型 ID 的静态烤死贴图。
-- **边界场景**：
-  - 拖动做旧强度、颜色、噪声尺度等滑块只更新 GPU Uniform 与光追 Storage Buffer，不触发着色器重编译；
-  - 将智能材质应用到尚未烘焙 `mesh_map` 的物件时，预览中的几何通道按中性常量安全回退（`curvature=0.5, cavity=1.0, ao=1.0, thickness=1.0, height=bbox_norm_y`）并提示一键烘焙。
-- **拼写**：槽位扩展字段 `layers`，智能材质内置目录 `smart_materials.json`，共享编译核 `shadergraph/`。
+- **定义**。材质图是从基础表面到最终 PBR 表面的有类型、可版本化制作配方。实例是某一物件槽对配方的绑定与稀疏覆写。图层是沿主表面输入可排序的一类节点。智能材质指能按目标的几何信号自适应的配方。
+- **边界**。源图可以脱离面板、渲染器和助手读取。无脚本、循环、运行期网络请求、物件间递归或任意 BRDF。编译器内部的 `ShaderGraphIR`、缓存图、编辑器布局和候选预览均为独立数据。
+- **例子**。一百个箱扣可共享同一图定义，分别指定磨损强度。单独重接其中一个箱扣的遮罩后只有该槽引用新定义。
 
-## patterns: ADD 共享着色器编译核与分层着色
+## patterns: ADD 共享着色器编译核与表面求值
 
-- **约定**：
-  - **共享编译核（`frontend/src/creative-scene/shadergraph/` + `backend/internal/creativescene/shadergraph.go`）**：
-    - `scene-material-lookdev` 与 `scene-procedural-world` 共用同一份 TSL 节点函数库、权威节点注册表（`shader_nodes.json` 经 `make generate` 同步，涵盖共享 `mapping` 等算子与 `world_sky` 域 `light_path`）、`ShaderGraphIR` 内部类型、Kahn 拓扑无环校验与强类型端口检查（Go + TS 共享测试向量），不另造第二套；
-    - 本 Epic 只用编译核把 `layers[]` 下沉为固定拓扑函数，不开放外部写入自由图；`ShaderGraphIR` 的持久化 schema 与对外校验由程序化世界晋升时以 `world_sky` 域定稿并启用；
-    - 编译产出的全部 TSL 节点严格遵守 `patterns: 场景着色写法`：全部 `.toVar()` 包裹在 `Fn(() => { ... })()` 内，禁止读取墙钟时间，禁止屏幕导数耦合（抗锯齿宽度由调用方注入 `widthFn`），使用 `tex.size()` 一律先强转 `ivec2(tex.size()).toConst()` 兼容 WebGL2，禁止在按像素分叉控制流内做隐式导数纹理采样。
-  - **拓扑缓存与每物件间接参数分离（零交互重编译且不按物件克隆材质）**：
-    - 面板化 `layers[]`（最多 6 层）由固定拓扑参数化 TSL 函数执行，全部层参数存入 Uniform 与 `TraceTables.node` 的层参数段（0 新增 StorageBuffer）；每物件差异量（`meshMapLayerIndex`、`localBBoxMinY/MaxY`）走每物件 Uniform/缓冲（WebGL2 为 Uniform 或 `DataTexture`）与所属分辨率桶的线性 `Texture2DArray` 传递，不写入 `instances.ts` 的 `keyOf`；分辨率桶进入材质键，只在烘焙分辨率变化时重编。
-  - **光栅与 `render/trace/hit.ts` 同源求值（追踪零新增绑定）**：
-    - `layers[]` 只经 `evalSurface()` 组合，光栅与 `hit.ts` 调用同一份纯 TSL 分层做旧函数；追踪侧按 L0b（U5）实测结论可降低噪波倍频，降精度规则与一致性容差写入 L3 设计，遮罩语义与通道写法不变。
-  - **Metal 16 纹理与 8 存储缓冲守卫**：
-    - 内置程序化 Grunge / 噪波 / Voronoi 零纹理绑定；单槽位全部 `layers[]` 合计至多引用 **1 张**可选自定义灰度破面图，光栅侧与 L2 `mesh_map` 合并入同一分辨率桶的线性 `Texture2DArray`，追踪端复用既有 `TraceMaps` `orm` 线性数组实现零新增绑定。
-- **为什么**：避免两个 Epic 维护两套平行节点编译器与着色器变体爆炸；只持久化追踪端能按同一语义求值的 `layers[]`，保证反射/GI 与主视图观感一致；滑块交互不重编译。
-- **不适用于**：需要任意循环迭代光线步进（Raymarching）或读写屏幕缓冲的后处理效果。
-- **例子**：L3 交付后补充 `frontend/src/creative-scene/shadergraph/compile.ts`、`materials/weathering.ts`、`materials/surface.ts` 与 `backend/internal/creativescene/shadergraph.go`。
+- **约定**。Go 维护版本化 `shader_nodes.json`，由 `make generate` 同步 TS，`make generate-check` 守卫。每项给出类型与版本、域、输入输出、参数类型/范围/单位、默认值、空间、读写通道、依赖、静态或动态、目标支持及成本。冻结已有版本。纯算子、类型校验、拓扑排序、内部 IR 和 TSL 生成供天空域复用。执行计划和输出按域隔离。
+- 先做输入尺寸与展开预算检查。按端口校验单一来源、显式类型转换、有限值、空间和域。按 ID 稳定打破拓扑排序平局，拒绝环、孤立节点、悬空边、重名 ID、非法版本与输出。图内引用只允许指向同图。前后端使用相同正反向向量验证规范化、错误路径、依赖与差量结果。
+- 以同一份表面语义生成光栅、追踪和离屏计划。遵守 `patterns: 场景着色写法`，TSL 的 `.toVar()` 位于 `Fn` 内，无墙钟随机与分支内隐式导数，尺寸显式转整数。用上下文提供足迹、坐标与纹理。受支持的 WebGPU 任意命中通过 `TraceTables.node` 段和既有三组 `TraceMaps` 读取数据，新增绑定为零。WebGL2 按光栅和屏幕空间能力单验。不可执行的路径给出诊断，不能隐藏昂贵节点。 超过快速路径容量时，先验证等质分段、分页或批处理。硬件缺少必需能力时保留完整图，仅阻止该执行器交付无法完成的目标。
+- **为什么**。按图生成任意多套追踪管线无法控制场景总成本。用有界模板执行动态部分，可证明独立的静态子图在本机烘焙并按质量重建。分辨率、基底、精度、接缝与误差纳入 U5。修改声明为实时的参数不重新编译或烘焙。结构或静态输入改变才失效相关部分。
+- **不适用**。带时序反馈的模拟、读屏后处理、通用脚本与光照积分。
+- **例子**。固定石纹可预计算，动态湿度与坡度留在实时段。材质派生纹理丢失后可由源图和冻结输入重建。
 
-## data: ADD 材质分层做旧栈
+## data: ADD 材质图与实例绑定
 
 ### 用途与存储角色
-- **用途**：扩展 `data: 场景文档` 中 `objects[].material_slots.<slot_id>`（以及 `data: 材质资产` 的 `material.slot`）的结构，新增非破坏性分层做旧栈 `layers`；同时定义内置智能做旧配方目录 `smart_materials.json` 与共享编译核使用的节点规格表 `shader_nodes.json`（代码生成物，不出现在快照中）。
-- **存储与所有权**：
-  - `layers` 随场景快照存于 PostgreSQL `creative_content_revisions.payload`（`object:<id>:content` 并发单元），存为材质资产时随 `material.slot` 存于 `material` 内容修订，不新增数据库表；
-  - `shader_nodes.json` 与 `smart_materials.json` 由 `backend/internal/creativescene` 静态维护（Go `embed`），经 `make generate` 同步前端并由 `make generate-check` 守卫零漂移。
-- **角色**：槽位 `layers` 为权威主数据；`smart_materials.json` 为平台静态权威目录；`shader_nodes.json` 为共享编译核的静态规格。
+
+场景快照和材质、模型内容修订持有配方。服务端生成场景内不可变字典，槽按值拥有配方的编辑权。共享定义没有独立可写的协作单元，避免为相同配方建立全局锁。全场景仍受 512 KiB 和图片引用上限约束。
 
 ### 结构与身份
-#### 1. `objects[].material_slots.<slot_id>` 扩展字段
-仅允许在 `preset = "principled@1"` 或 `kind = "textured"` 内置贴图材质上携带 `layers`（写在其他 `pattern` 预设上返回 400）；省略或空时持久化快照不写该键，保持与存量槽位逐字节一致。本 Epic 不定义材质槽上的 `graph` 字段，携带 `graph` 键返回 400 `validation_failed`，为日后引入保留该名称。
 
-| 路径 | 类型与表示 | 必须存在 | 缺省 / 约束 |
-|---|---|---|---|
-| `slot.layers` | `MaterialLayer[]` | 否 | 省略表示无分层；非空时 `1…6` 层，按数组下标自底向上混合；整槽位所有层中至多引用 **1 张**自定义灰度遮罩图 `content_revision_id` |
-| `layers[].id` | string | 是 | `^[a-z0-9_-]{1,32}$`，同槽位唯一 |
-| `layers[].type` | `"edge_wear"` \| `"cavity_dirt"` \| `"top_dust"` \| `"bottom_grime"` \| `"roughness_breakup"` \| `"coat_override"` \| `"custom"` | 是 | 语义层类型（决定默认几何信号与混合策略） |
-| `layers[].enabled` | boolean | 否 | 缺省 `true` |
-| `layers[].opacity` | number | 否 | 缺省 `1`，范围 `0…1` |
-| `layers[].mask` | `LayerMaskSpec` | 是 | 见下表 |
-| `layers[].override` | `LayerChannelOverride` | 是 | 见下表，至少启用一个通道 |
+| 路径 | 类型与必填性 | 约束 |
+|---|---|---|
+| `scene.material_graphs` | 可选，摘要到 MaterialGraph 的映射 | 无引用则省略，禁止客户端直接改字典。键为 `mg1:<sha256>`，服务端据规范化源图计算 |
+| `slot.graph_id` | 可选，摘要 | 指向同一快照字典。初期限定可混合的不透明 `principled@1` 和内置 `textured` 槽，旧 pattern 保持原行为 |
+| `slot.instance` | 可选，存在时须有图 | `values` 按公开参数 ID 保存类型匹配的覆写，缺省按图默认值求值。L3b 扩展 `local`。空映射省略 |
+| `MaterialGraph` | 必填 `version:1`、`domain:"material_surface"`、`nodes`、`output`，可选 `parameters` | 恰好一个 base，最终输出为含 base 的 Surface。内联图、`layers[]`、独立边表均不得另写入槽 |
+| `nodes` | 节点 ID 到节点的映射 | 必填版本化 `op`，可选 `inputs`（端口到引用）与 `params`（注册表规定的字面值）。ID 匹配 `^[a-z0-9_-]{1,32}$`，改名、排序不改 ID |
+| 引用 | `{node,port}` 或 `{parameter}` | 前者均为必填 ID，后者指已声明参数，互斥。output 只接受节点端口 |
+| `parameters` | 参数 ID 到规格的映射 | 必填 `type,default,label,unit`，数值另需 `min,max`。ID 同节点规则。首批为实数、颜色、布尔和种子。声明与实际端口范围一致，不允许覆盖纹理地址或任意字段路径 |
+
+首批节点包括 `base`、`surface`、`surface_mix`、按通道读取/写入、几何与坐标输入、图像采样、映射、种子噪声、数学、阈值、坡度、海拔、微观高度混合和夹取。端口区分标量、线性色、向量、带空间法线、遮罩和表面。细目在 L3a 注册表中冻结。额外 surface 只接受无图的基础槽字段，各自拥有映射与纹理。输入为已固定的内置版本或账号图片修订。可从可读配方复制子图并重编号，按展开结果估算压力，禁止远程链接和递归。48 节点、96 边、深度 16、24 个公开参数及单图 16 KiB 是实验规模。U5/U9 必须覆盖超过这些规模的合法图。节点数量和预计耗时不作为设备相关的写入限制。协议防滥用和快照字节限制单独核验。
+
+示例为喷涂钢底材上的可调露铝，槽内底材与图分开保存。下例是字典中的一份图定义。
+
+```json
+{
+  "version": 1, "domain": "material_surface",
+  "parameters": {"exposure":{"type":"float","label":"露铝比例","unit":"ratio","default":0.25,"min":0,"max":1}},
+  "nodes": {
+    "paint":{"op":"base@1"},
+    "metal":{"op":"surface@1","params":{"preset":"brushed_aluminium@1"}},
+    "wear":{"op":"surface_mix@1","inputs":{"a":{"node":"paint","port":"surface"},"b":{"node":"metal","port":"surface"},"weight":{"parameter":"exposure"}}}
+  },
+  "output":{"node":"wear","port":"surface"}
+}
+```
+
+### 访问模式与保证
+
+- 归一化固定版本默认值、数值与键序，拒绝重复 JSON 键和非有限值。摘要含节点、参数 ID 与语义版本，排除实例和布局。Go 计算权威值，TS 对拍。源图摘要不直接充当管线缓存键或渲染指纹。只对实际输出可达且启用的语义、实例值、图像与所读几何信号计入 `lit`。改显示名不影响画面。`clay`、`line` 和旧槽保持原指纹。
+- 修改图复制定义，仅目标槽换指向，参数微调只改实例。首次建图、引入新配方或写入种子等静态设置时报告所需重算。按 `object:<id>:content` 校验，写快照前从全部存活槽重建可达字典。不能因修改一份而清除其他对象或旧修订需要的定义。撤销需要同时带回其引用的图。增量读同步返回新指向涉及的定义，无法完整增量时要求重拉。
+- 服务端对每次命令、复制、资产应用、恢复、候选和读取统一遍历基础槽、节点、遮罩、禁用分支及扩展贴图。实际保留引用与出图使用集合分开。校验账号、可展示状态和助手本次 run 的读取权限。覆盖 `readableImages`、`textureReadableInTx`、`SaveMaterialToLibrary`、`SaveModelToLibrary` 与 `creativecontent.TextureImageIDs`。应用层验证，数据库事务原子持有 `creative_document_content_refs` 与 `creative_content_revision_refs(role='texture')`。
+- 材质资产在 `material.slot` 同级携带被引用的 `material_graphs` 子集，模型及组合也随其槽带齐定义。保存通用配方时将公开覆写吸收为默认值，剥离定位、重算图键后连同底材查重。成品保留实例和定位。应用时按内容合并字典，绑定目标几何，绝不凭来源场景中的 ID 远程取图。
+
+### 生命周期与演进
+
+旧槽缺图时不写任何新字段。先部署读端与版本保护，后开放写入。旧客户端可执行不触碰材质的局部操作，整槽、整对象替换或移除图须显式声明当前图身份和意图，缺失则拒绝，防止旧端抹图。未知版本只读保留并提示升级，禁止有损回存或正式输出。原始修订不批量重写，新版本迁移按显式命令创建新修订。派生缓存按账号、有效子图输入、空间、质量与算法版本隔离，可驱逐，不参与资产 GC。
+
+---
+## api: ADD 场景渲染压力预估
+
+### 用途与调用
+
+创作者在场景检查、材质候选和导出设置中查看同一份报告。内置助手通过只读工具 `estimate_scene_render` 查询，外部 MCP 按能力协商。复用文档读权限、账号隔离、素材可读范围与现有调用限流。浏览器和工具共用估算器和报告结构。接入 `scene-performance` P2 的 `render_load` 时，复用同一修订的结构量、贡献来源与规则版本。缺失或版本不匹配时标明数据缺口，不另建一套 draw 分档。查询只使用目标执行器已提供的数据，未连接时执行静态分析。同步无分页，不创建任务、场景修订或媒体，不派发正式渲染。实际试渲染另走获授权的预览任务。
+
+### 请求与成功响应
+
+| 请求字段 | 类型与必填性 | 约束 |
+|---|---|---|
+| `document_id, revision` | 必填字符串 ID 与正整数修订 | 与 read_scene 的版本语义一致 |
+| `target` | 必填枚举 `viewport / still / animation` | 分别为稳定视口、单帧导出、动画导出 |
+| `width, height` | 必填正整数，像素 | 与对应目标现有尺寸契约一致 |
+| `frames` | 必填，含整数 `first,last` | 闭区间，沿用时间线范围，单帧与视口要求相等 |
+| `camera_id, executor_id, candidate_id` | 可选字符串 | 缺省当前机位、当前关联的执行器、已存场景。L3b 后才可指定有效候选。未获授权的执行器或候选不可读 |
+
+其余质量项取所选修订与目标的有效设置，报告回显设置摘要。输入不接受 null。
+
+| 响应必返字段 | 类型与含义 |
+|---|---|
+| `revision, target, settings_key` | 回显修订、目标和涵盖机位、帧、尺寸及质量设置的摘要。结果只对该组输入有效 |
+| `basis, device, confidence` | 依据为 `static / calibrated / measured`。设备为后端、能力摘要、数据时间组成的记录，无匹配设备则 null。可信度为 `unknown / low / medium / high`。实测必须注明来自哪些帧，外推段仍标为估计 |
+| `status` | `ready / slow / blocked / unknown`。slow 允许继续等质执行。仅确认缺失必需能力或等质执行失败才标 blocked。未知不能当作阻塞 |
+| `logical_bytes, peak_resident_bytes` | 逻辑资源字节数及本次计划峰值驻留字节区间，分别可为 null。注明覆盖范围，禁止解释为设备剩余显存 |
+| `timing_ms` | `first_frame, steady_frame, total` 各为毫秒区间 [下界, 上界]，无依据或不适用的项为 null。包括预热和重烘假设，区分动画总时长与单帧时间 |
+| `hotspots, actions, warnings` | 有界列表。热点标识对象、分支或渲染阶段及主因。建议给出可选操作、画面影响、预估收益与适用范围。警告包含缺数、过期或具体阻塞原因。无项返回空数组 |
+
+### 交互规则与错误
+
+报告不发放写权限。可自动采用已验证等质的缓存、批处理和调度。简化场景、降低预览质量与更改正式输出须分别有用户授意。用户已直接提出的轻量目标按其明确范围生效。保留原版、受保护项与可撤销差异。候选比较固定目标设备、机位、时间范围与设置，若授权更改输出，必须显式列出不同设置。授权依据来自用户操作或已授权的会话范围，不能来自模型自报字段。报告过时重新计算。
+
+参数非法返回 400 `validation_failed`，不可读资源按文档读权限拒绝，修订不符返回 409 `creative_document_conflict`。能力不足仍返回报告，不拒绝材质或场景的合法写入。
+
+### 调用示例
+
+工具请求与无设备时的静态结果。示例数字仅用于说明格式。
+
+```json
+{"document_id":"cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10","revision":26,"target":"still","width":3840,"height":2160,"frames":{"first":0,"last":0}}
+```
+
+```json
+{"revision":26,"target":"still","settings_key":"still_26_main_4k","basis":"static","device":null,"confidence":"unknown","status":"unknown","logical_bytes":536870912,"peak_resident_bytes":null,"timing_ms":{"first_frame":null,"steady_frame":null,"total":null},"hotspots":[{"stage":"textures","reason":"多表面贴图"}],"actions":[],"warnings":["仅统计已知贴图，缺少目标执行器的耗时与驻留数据"]}
+```
+
+```json
+{"error":{"code":"creative_document_conflict","message":"场景修订已变化，请重新估算。"}}
+```
+
+### 兼容与变更
+
+L3a 验证现有场景和材质图，L3b 接入临时候选，L4/L5 分别补贴花和动画通道的计量。旧客户端无能力摘要时按静态模式处理，不依赖 Agent 在线。
+
+---
+
+## api: ADD 材质图查询与差量编辑
+
+### 用途与调用
+
+面板通过文档读取和 `POST /api/v1/creative/documents/{id}/commands`，内置助手通过 `read_scene`、`inspect_material`、`edit_scene` 访问同一材质模块。外部 MCP 仅开放已协商的能力。沿用文档身份、账号隔离、素材授权、幂等和限流规则。命令同步完成，GPU 预览独立。
+
+### 请求与成功响应
+
+| 入口 | 必填、可选及缺省 | 成功结果 |
+|---|---|---|
+| `read_scene` | 沿用现有请求 | 图槽摘要附图键、公开参数和诊断数量。仅按需展开，避免每次回复全场图 |
+| `inspect_material` | 必填字符串 `document_id, object_id, slot_id`。可选节点 ID `focus`、通道 `channel`、同修订不透明游标 `cursor`、候选 `edits`。缺省读取输出摘要 | 必返 `revision, graph_id, parameters, nodes, diagnostics, capabilities, next_cursor`。无图时图键为 null，末页游标为 null。节点摘要列 ID、类型、上下游、受影响通道及是否可编辑。参数列 ID、类型、单位、范围与当前值。可按 ID 读取注册规格，L4 补充相交的前后阶段贴花、目标及对应版本。传 edits 时额外给出静态差异、依赖、代价和失败原因，无写入 |
+| `edit_scene` | 必填 `document_id, based_on_revision, operations`。拓扑操作只用于基础场景，关键帧按 L5 | 复用场景写入回执、冲突结果及 `revert_run`。按回执修订重读，不回显整张图 |
+| `payload.operations[].op = "edit_material"` | 必填 `object_id, slot_id, expected_graph_id, edits`，原无图才显式传 null 图键。目标对象须在 `payload.expected`，助手由既有基线机制推导。可选 L3b 的 `candidate_id` | 返回通用文档命令结果，`changed_units` 含目标对象内容单元。其他对象只共享不可变定义，不获得新修订号 |
+
+除注明外不接受 null。`edits` 是有序非空操作数组。优先提供 `apply_recipe`（固定内置 ID 或可读资产修订）、`mix_surface`（第二表面、遮罩及命名权重）、`set_parameter`（参数 ID 与值）、`fork_branch`（指定消费者输入和共享起点）与 `detach_graph`（明确移除图）。结构编辑支持按 ID 添加/删除节点、设置已注册参数、重接输入和设置输出。新增 ID 显式提供或由操作与步骤稳定派生。一次批处理在临时副本上按序执行并校验终图，限制批量、展开后节点及字节，禁止原始 JSON 路径和运行代码。L3a 详细设计冻结各操作的 OpenAPI 判别联合、单页大小和批量上限。
+
+### 失败响应与交互规则
+
+| HTTP | 错误 | 处理 |
+|---|---|---|
+| 400 | `validation_failed`，含字段、节点/端口或依赖路径 | 修复类型、环、无效参数、缺失输出或非法跨域连接 |
+| 400 | `creative_image_unavailable` | 检查素材是否可用。跨账号、不可读均不泄露资源详情 |
+| 409 | `creative_document_conflict` | 基线、图键或读取依赖不符。重读受影响部分并重新决定 |
+| 413 | `creative_size_limit` | 只针对协议安全、快照或存储配额，明确指出原因。机器慢或估计显存不足不触发此错误 |
+
+助手仍按已有工具协议返回拒绝或冲突信息。文档写沿用 `Idempotency-Key`，助手按 run/step 优先重放回执。事务内锁定当前文档，核对对象内容版本、读取依赖与图键，解析素材权限，应用差量、校验、重建引用并生成一次撤销。共享消费者可能变化时要求显式选定联动范围或先分支复制。任一步失败全部回滚。普通参数修改无需渲染客户端。无图旧槽沿用原写法。
+
+### 调用示例
+
+同步检查（无图的基础槽）。
+
+```json
+{"document_id":"cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10","object_id":"sobj_M3cH9xQ2pL7vK1rN8wT4b","slot_id":"armor"}
+```
+
+```json
+{"revision":25,"graph_id":null,"parameters":[],"nodes":[],"diagnostics":[],"capabilities":["inspect","edit"],"next_cursor":null}
+```
+
+对该槽创建可调混合（本例 `mask:"uniform"` 时直接使用公开权重）。
+
+```http
+POST /api/v1/creative/documents/cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10/commands
+Authorization: Bearer <token>
+Idempotency-Key: 33445566-7788-4999-aaaa-bbccddeeff00
+Content-Type: application/json
+```
+```json
+{
+  "operation_id": "33445566-7788-4999-aaaa-bbccddeeff00",
+  "client_created_at": "2026-12-14T12:10:00Z",
+  "payload": {
+    "expected": {"object:sobj_M3cH9xQ2pL7vK1rN8wT4b:content": "5"},
+    "operations": [
+      {
+        "op": "edit_material",
+        "object_id": "sobj_M3cH9xQ2pL7vK1rN8wT4b",
+        "slot_id": "armor",
+        "expected_graph_id": null,
+        "edits": [{"op":"mix_surface","preset":"brushed_aluminium@1","mask":"uniform","parameter":"exposure","value":0.25}]
+      }
+    ]
+  }
+}
+```
+成功响应（200）：
+```json
+{
+  "revision": "26",
+  "changed_units": ["object:sobj_M3cH9xQ2pL7vK1rN8wT4b:content"],
+  "annotated_units": [],
+  "removed_units": [],
+  "reset_required": false
+}
+```
+失败响应（400）。
+
+```json
+{"error":{"code":"validation_failed","message":"混合权重应在 0 到 1 之间","details":{"field":"operations[0].edits[0].value"}}}
+```
+
+### 兼容与变更
+
+旧槽按现有协议操作，触及图时启用数据契约中的版本保护。生成 OpenAPI 与工具规格，同步通过 `make generate-check`。
+
+---
+
+## data: ADD 做旧节点与局部修正
+
+### 用途与存储角色
+
+向材质图注册 `layer@1`，把做旧意图、遮罩生成和通道覆写保留在配方中。局部位置与放置时方向归属于槽实例。沿用图与实例的存储、权限、版本及并发规则。
+
+### 结构与身份
+
+每个层节点以稳定节点 ID 标识，必填 `inputs.under` 引用下层表面，输出 `surface` 和 `mask`。必填 `params.type` 为 `edge_wear`、`cavity_dirt`、`top_dust`、`bottom_grime`、`roughness_breakup`、`coat_override` 或 `custom`。可选 `params.enabled` 默认 true。`inputs.opacity` 可绑定公开参数或标量，省略为 1，范围 0…1。必须在 `params.mask` 与 `inputs.mask` 中二选一，前者按下表生成，后者可复用其他分支。必填 `params.override` 指明通道。整套材料交界使用 `surface_mix`，可直接取层遮罩。
 
 **`LayerMaskSpec` 结构**：
 | 字段 | 类型 | 必须 | 缺省 / 约束 |
@@ -637,9 +803,14 @@ Content-Type: application/json
 | `noise_strength` | number | 否 | 缺省 `0.5`，范围 `0…1` |
 | `noise_seed` | integer | 否 | 缺省 `1`，范围 `0…2147483647` |
 | `noise_image_revision_id` | string（`ccrv_…`）或 null | `noise_kind = "image"` 时必填 | 本账号 `image`、`ready` 且可展示修订；非 `"image"` 时须省略或 `null` |
-| `regions` | `LocalRegion[]` | 否 | 缺省空，按数组顺序在生成遮罩后处理。每层上限由 U7 实测回填 |
-| `rest_up` | `[x,y,z]` | 条件 | `top_facing` 的场景实例须记录生成时的物件局部上方向，非零、有限且归一化。其他来源省略 |
 | `shelter` | number | 否 | 仅 `top_facing` 可用，`0…1`，默认 0。用自身短程敞开度衰减积尘，0 时不依赖烘焙 |
+
+以下两项只属于 `slot.instance.local.<layer_id>`，不写入遮罩定义。
+
+| 字段 | 类型 | 必须 | 约束 |
+|---|---|---|---|
+| `regions` | `LocalRegion[]` | 否 | 缺省空，按数组顺序在生成遮罩后处理。U7 校验跨批次局部修正顺序 |
+| `rest_up` | `[x,y,z]` | 条件 | `top_facing` 的场景实例须记录生成时的物件局部上方向，非零、有限且归一化。其他来源省略 |
 
 **局部修正与附着**。`LocalRegion` 包含槽内本层唯一的 `id`（同层 ID 格式）、`mode`（`add` 增强或 `exclude` 排除）、`center`（物件局部三维坐标）、`rotation`（单位四元数）、`size`（三个正的局部边长）、`feather`（0…1，默认 0，单位为各半边长的比例）和 `strength`（0…1，默认 1）。沿用场景变换的米制与数值边界。盒子随物件变换，按未扰动的表面位置计算。
 
@@ -656,181 +827,64 @@ Content-Type: application/json
 - `emissive?`：`{color: "#rrggbb", intensity: 0…100, weight: 0…1}`
 - `clearcoat?`：`{value: 0…1, roughness: 0…1, weight: 0…1}`
 
-#### 2. `ShaderGraphIR` 不在本条目内
-
-`ShaderGraphIR` 在本 Epic 只是共享编译核的内部表示，不写入场景快照或材质资产，因此不在此定义持久化结构；其起点见 `design.md`「关键机制 3」。持久化 schema 由 `scene-procedural-world` 晋升时以 `world_sky` 域在其自己的契约中定稿。
-
 ### 访问模式与保证
-- **保证方区分**：应用层（`creativescene`）保证 `layers` 数量/范围、局部盒与方向参数、以及图片引用可用性；数据库保证 `account_id` 隔离、`object:<id>:content` 并发修订检查、`creative_document_content_refs` 与 `creative_content_revision_refs(role='texture')` 事务原子性。
-- **材质与模型资产库双路径引用收集**：「材质存入资产库（`POST /api/v1/creative/assets/from-scene-material`）」与「模型存入资产库（`POST /api/v1/creative/assets/from-scene-model` + `creativecontent.TextureImageIDs`）」均保存 `layers` 生成规则并将其中全部 `noise_image_revision_id` 写入 `creative_content_revision_refs(role='texture')`；`creativescene/agent.go` 的 `readableImages` 与 `textureReadableInTx` 同步覆盖这些图片修订；通用材质去掉 `regions` 和 `rest_up` 后按规范化 `material.slot` 查重，应用到目标时重新取放置方向。保存成品模型和组合时保留两者，转移到不同局部坐标系须同步换算。
-- **智能做旧内置配方目录（`smart_materials.json`）**：首批内置 **≥ 12 套**开箱即用智能做旧材质配方（战损军绿漆、旧化机械铁、风化建筑石、油污铸铁、磨边阳极氧化铝、脱漆警示黄铁、焦灼高温排气金属、氧化铜绿、磨旧塑料外壳、泥溅工程装甲、划痕汽车烤漆、旧化工业混凝土等），通过 `search_assets(source="builtin", kind="material")` 检索并可直接一键写入 `material_slots`。
+
+层 ID 必须指向本图的层节点。重排只改变连接，不改变 ID。删除同步移除实例定位，未处理的下游端口或动画引用导致整批失败。保护区域按图依赖和可见证据分别核对。转移成品至新坐标系时同步换算定位。图输入按目标物件解析 `mesh_map`，不在配方硬编码烘焙修订。
+
+- **智能做旧内置配方目录（`smart_materials.json`）**：首批内置 **≥ 12 套**开箱即用智能做旧材质配方（战损军绿漆、旧化机械铁、风化建筑石、油污铸铁、磨边阳极氧化铝、脱漆警示黄铁、焦灼高温排气金属、氧化铜绿、磨旧塑料外壳、泥溅工程装甲、划痕汽车烤漆、旧化工业混凝土等），通过 `search_assets(source="builtin", kind="material")` 检索并通过 `apply_recipe` 一键套用。
 
 ### 生命周期与演进
-- 无数据库迁移；存量槽位不含 `layers` 时零指纹变化；前后端同版本上线，前向修复。
-- 样例（槽位上的 2 层硬表面做旧栈：棱角掉漆露钢 + 缝隙生锈积垢）：
+
+编辑、撤销、引用收集与查重沿用材质图规则。保存通用材质时去除 local，应用时重新捕获方向。成品模型及组合保留 local。节点示例如下，假定已有 paint 节点。
+
 ```json
-{
-  "preset": "matte_military_paint@1",
-  "params": {"color": "#4f5d48", "roughness": 0.65, "metalness": 0.05},
-  "layers": [
-    {
-      "id": "edge_steel",
-      "type": "edge_wear",
-      "enabled": true,
-      "opacity": 0.9,
-      "mask": {
-        "source": "curvature_convex",
-        "level_min": 0.56,
-        "level_max": 0.78,
-        "contrast": 2.4,
-        "invert": false,
-        "noise_kind": "grunge_scratches",
-        "noise_scale": 12,
-        "noise_strength": 0.65,
-        "noise_seed": 7,
-        "regions": [
-          {"id": "right_rim", "mode": "exclude", "center": [0.16, 0.12, 0.1], "rotation": [0, 0, 0, 1], "size": [0.009, 0.03, 0.02], "feather": 0.3, "strength": 0.45}
-        ]
-      },
-      "override": {
-        "albedo": {"color": "#b4bcc4", "blend": "mix", "weight": 1},
-        "metalness": {"value": 0.92, "weight": 1},
-        "roughness": {"value": 0.28, "mode": "replace", "weight": 1},
-        "clearcoat": {"value": 0, "roughness": 0.28, "weight": 1}
-      }
-    },
-    {
-      "id": "crevice_rust",
-      "type": "cavity_dirt",
-      "enabled": true,
-      "opacity": 0.75,
-      "mask": {
-        "source": "cavity",
-        "level_min": 0.08,
-        "level_max": 0.45,
-        "contrast": 1.8,
-        "invert": true,
-        "noise_kind": "fbm",
-        "noise_scale": 8,
-        "noise_strength": 0.5,
-        "noise_seed": 19
-      },
-      "override": {
-        "albedo": {"color": "#4a2716", "blend": "multiply", "weight": 0.85},
-        "roughness": {"value": 0.88, "mode": "replace", "weight": 1},
-        "metalness": {"value": 0, "weight": 1},
-        "clearcoat": {"value": 0, "roughness": 0.88, "weight": 1},
-        "ao": {"darken": 0.4, "weight": 0.8}
-      }
-    }
-  ]
-}
+{"op":"layer@1","inputs":{"under":{"node":"paint","port":"surface"}},"params":{"type":"edge_wear","mask":{"source":"curvature_convex","noise_seed":7},"override":{"roughness":{"value":0.28,"mode":"replace","weight":1}}}}
 ```
 
-## api: ADD 分层做旧材质命令与资产兼容
+---
+
+## api: ADD 材质候选预览与回看
 
 ### 用途与调用
-- **用途**：扩展 `POST /api/v1/creative/documents/{id}/commands`（`update_objects` 的 `material_slots`）、`POST /api/v1/creative/assets/from-scene-material` 及助手 `edit_scene` / `read_scene` / `search_assets`，支持写入与复用分层做旧材质栈。本条目不开放自由着色器图写入。
-- **消费者**：3D 场景编辑器材质图层面板、资产库与内置/外部 AI 助手。
-- **调用与权限**：沿用 `api: 提交场景命令` 与 `api: 材质存入资产库` 的路径、Bearer 鉴权、ADR-001 账号隔离与 `Idempotency-Key` 幂等规范。
+
+编辑器与有授权的助手通过场景客户端任务 `preview_material` 比较草案或核对已写入结果。复用 L2 客户端任务的提交、认领、租约、等待、取消、幂等与完成机制，沿用文档读权限、run 资源范围和账号隔离。操作只允许在临时副本求值。候选凭证不授予写权限。
 
 ### 请求与成功响应
-- **`update_objects` 增量**：`updates[].material_slots.<slot_id>` 在原有 `{preset, params, maps?, mapping?, alpha_mode?, alpha_cutoff?}` 基础上接受可选 `layers`（`MaterialLayer[]`）；涉及并发单元仍为 `object:<id>:content`；
-- `read_scene` 和 `edit_scene` 同步读取及写入层内 `regions`、`rest_up` 和 `shelter`。助手按层与局部盒 ID 定位后，保留其他层和同槽已有修正，提交与编辑器相同的完整槽位和并发版本。
-- **`GET /api/v1/creative/documents/{id}` 增量**：`images` 字典自动覆盖所有 `layers[].mask.noise_image_revision_id` 引用的账号图片摘要；`read_scene` 同步返回槽位 `layers`（省略默认空字段）并提示该物件是否存在未烘焙/过期的 `mesh_map`；
-- **`POST /api/v1/creative/assets/from-scene-material` 增量**：无新增请求字段，按通用配方规则剥离实例定位后持久化 `layers` 并收集内部图片至 `creative_content_revision_refs(role='texture')`；`search_assets(source="builtin", kind="material")` 同步包含 `smart_materials.json` 中的智能做旧配方（附 `smart: true` 与可直接写入的 `slot` 对象）。
 
-### 失败响应
-| 状态码 | 错误码 | 触发条件 | 调用方处理 |
-|---|---|---|---|
-| 400 | `validation_failed` | `layers` 超 6 层、层或盒 ID 重复、无效盒参数、缺少必需方向、未启用任何 `override` 通道、在非 `principled@1`/`textured` 预设上写分层、槽位携带 `graph` 键 | 按 `details.field` 与错误原因修正层配置 |
-| 400 | `creative_image_unavailable` | `noise_image_revision_id` 不存在、跨账号、非 `image` 或不可展示 | 换选可用图片 |
-| 409 | `creative_document_conflict` | `object:<id>:content` 并发冲突 | 重读后重试 |
-| 413 | `creative_size_limit` | 场景图片引用超上限或序列化快照超 `512 KiB` | 精简贴图、层数或局部盒 |
+| 位置 | 类型与必填性 | 约束 |
+|---|---|---|
+| 请求 | 必填 `document_id, object_id, slot_id` 字符串、`based_on_revision` 及 `views` 非空数组 | 每项为可用相机 ID、帧号及可选归一化裁切框。缺框表示全图 |
+| `variants` | 可选数组，省略为回看已提交版本 | 1–2 项，每项为唯一候选名与 L3a 的 edits。L3b 增加按节点 ID 插层、调整层、添加/移除具名局部修正和冻结积尘参考方向 |
+| `protect` | 可选数组，默认空 | 每项引用需保持的分支 ID、通道或可观测的局部区域 ID，随任务冻结。L0b 定容差，不能由助手放宽 |
+| 回执及终态 | 沿用场景任务 ID 和状态。成功必返 `revision, results` | 每项必返 `name, status, evidence, diagnostics`。证据为有权限的临时图引用、机位、帧、质量、可见覆盖、遮罩占比和差分。仅通过检查的候选返回 `candidate_id`。无修改的回看返回一项当前结果 |
 
-### 交互规则
-- 沿用通用文档命令单事务原子性、`Idempotency-Key` 幂等与每次写入全量收集 `creative_document_content_refs`；不适用分页与异步。
+不接受 null。无列表分页。任务超时、重试、限流、结果大小遵守场景任务协议。预计耗时超过单次任务窗口时按等质分段与检查点续作，恢复前核对基线和目标，不能通过减样本满足截止时间。只返回有界摘要与证据引用，媒体通过账号隔离的暂存、票据与 GC 回收，不在场景中写草案。任务种类、证据有效期、每批视角上限与包体预算在 L3b 设计冻结并更新迁移、触发器、OpenAPI 和工具声明。
+
+### 交互规则与失败响应
+
+- 服务器用不可变基线、规范化 edits、目标、授权主体、依赖摘要、保护范围、渲染设置和质量关联候选。核对执行器租约与完成代次，超时、取消或已被取代的结果不能晋升。证据画面由客户端提供，写端独立校验结构及权限。保护区不可见或无有效样本标为 `unverified`，越界为 `failed`，只在所有必验项通过时允许按候选应用。
+- 用户选定方案后通过 `edit_material` 同传原 edits 和候选 ID。事务重验读取集合（含贴花、几何绑定、变换、关键帧、镜头、灯光与媒体）、原操作和版本。首期采用整场景修订相等的保守条件，候选不自动合并。过期或依赖变化返回 409 `creative_document_conflict`。同一幂等键重放原回执。带保护要求的助手调用必须走候选应用，不能降格为无保护重试。回看核对回执修订，若已有新修订标明结果过时。
+- 无客户端或无预览能力显示“未执行”，允许继续只读检查。参数无效返回 400 `validation_failed`。资源不可读沿用同一拒绝语义。确认无等质执行路径、执行器丢失等以任务终态和原因返回。不得以创建任务成功代表已通过验证。
 
 ### 调用示例
-请求（助手或编辑器给硬表面机甲槽位写入分层做旧栈）：
-```http
-POST /api/v1/creative/documents/cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10/commands
-Authorization: Bearer <token>
-Idempotency-Key: 33445566-7788-4999-aaaa-bbccddeeff00
-Content-Type: application/json
-```
+
+内置助手提交预览，随后展示等待得到的成功结果和并发冲突示例。
+
 ```json
-{
-  "operation_id": "33445566-7788-4999-aaaa-bbccddeeff00",
-  "client_created_at": "2026-12-14T12:10:00Z",
-  "payload": {
-    "expected": {"object:sobj_M3cH9xQ2pL7vK1rN8wT4b:content": "5"},
-    "operations": [
-      {
-        "op": "update_objects",
-        "updates": [
-          {
-            "object_id": "sobj_M3cH9xQ2pL7vK1rN8wT4b",
-            "material_slots": {
-              "armor": {
-                "preset": "matte_military_paint@1",
-                "params": {"color": "#4f5d48", "roughness": 0.65, "metalness": 0.05},
-                "layers": [
-                  {
-                    "id": "edge_steel",
-                    "type": "edge_wear",
-                    "enabled": true,
-                    "opacity": 0.9,
-                    "mask": {
-                      "source": "curvature_convex",
-                      "level_min": 0.56,
-                      "level_max": 0.78,
-                      "contrast": 2.4,
-                      "invert": false,
-                      "noise_kind": "grunge_scratches",
-                      "noise_scale": 12,
-                      "noise_strength": 0.65,
-                      "noise_seed": 7
-                    },
-                    "override": {
-                      "albedo": {"color": "#b4bcc4", "blend": "mix", "weight": 1},
-                      "metalness": {"value": 0.92, "weight": 1},
-                      "roughness": {"value": 0.28, "mode": "replace", "weight": 1}
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        ]
-      }
-    ]
-  }
-}
+{"document_id":"cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10","object_id":"sobj_M3cH9xQ2pL7vK1rN8wT4b","slot_id":"armor","based_on_revision":26,"views":[{"camera_id":"cam_main","frame":0}],"variants":[{"name":"light","edits":[{"op":"set_parameter","id":"exposure","value":0.15}]}],"protect":[{"channel":"emissive"}]}
 ```
-成功响应（200）：
+
 ```json
-{
-  "revision": "26",
-  "changed_units": ["object:sobj_M3cH9xQ2pL7vK1rN8wT4b:content"],
-  "annotated_units": [],
-  "removed_units": [],
-  "reset_required": false
-}
+{"revision":26,"results":[{"name":"light","status":"passed","candidate_id":"candidate_light","evidence":[{"ref":"preview_light","camera_id":"cam_main","frame":0,"quality":"full","visible_fraction":0.92,"mask_mean":0.15,"max_protected_delta":0}],"diagnostics":[]}]}
 ```
-失败响应（400，同一层内局部盒 ID 重复）：
+
 ```json
-{
-  "error": {
-    "code": "validation_failed",
-    "message": "同一层内的局部修正 ID 不能重复",
-    "details": {"field": "updates[0].material_slots.armor.layers[0].mask.regions[1].id", "duplicate_id": "right_rim"}
-  }
-}
+{"error":{"code":"creative_document_conflict","message":"预览后场景已修改，请重新检查候选。"}}
 ```
 
 ### 兼容与变更
-- 严格向后兼容扩展；OpenAPI 更新 `CreativeSceneMaterialSlot` 后执行 `make generate` 同步类型。
+
+仅对协商支持该任务的客户端派发。旧端可继续使用已支持的任务。内置助手先验证全流程，外部 MCP 按实际具备的能力单独验收。
 
 ---
 
@@ -846,9 +900,9 @@ Content-Type: application/json
 ## patterns: ADD 表面投影贴花渲染与追踪一致
 
 - **约定**：
-  - **分阶段世界空间正交基底求值（L0b U3 确认定案）**：顺序为基础 PBR → `before_weathering` → 分层做旧栈（`layers[]`）输出 → `after_weathering` → 光照，全部在 `evalSurface()` 内按此顺序组合。分层栈只改写其层实际启用的通道，未写通道透传。投影角度以未扰动几何法线为准；因贴花 `scale` 通常非均匀，贴花外法线与切线基底统一经逆转置矩阵在**世界空间**正交化构建，法线贴花在世界空间执行 Reoriented Normal Mapping（RNM）叠加（光栅路径随后转换回 Three.js 视图空间供 `material.normalNode` 使用，`hit.ts` 直接保持世界空间），糙度/金属度/底色贴花按独立通道权重混合而不误覆未开启的底层做旧通道；
+  - **分阶段世界空间正交基底求值（L0b U3 确认定案）**：顺序为基础 PBR（含 L5 通道） → `before_weathering` → 材质图输出 → `after_weathering` → 光照，全部在 `evalSurface()` 内按此顺序组合。分层栈只改写其层实际启用的通道，未写通道透传。投影角度以未扰动几何法线为准；因贴花 `scale` 通常非均匀，贴花外法线与切线基底统一经逆转置矩阵在**世界空间**正交化构建，法线贴花在世界空间执行 Reoriented Normal Mapping（RNM）叠加（光栅路径随后转换回 Three.js 视图空间供 `material.normalNode` 使用，`hit.ts` 直接保持世界空间），糙度/金属度/底色贴花按独立通道权重混合而不误覆未开启的底层做旧通道；
   - **显式解析梯度与锐边钳制（严防 WGSL 分叉 NaN 与折角糊边）**：贴花循环内严禁调用隐式导数 `texture()`；光栅路径从 `dFdx(worldPos)` / `dFdy(worldPos)` 经 `decal.invWorldMatrix` 投影并做最大梯度幅度钳制后传给 `.grad(dUdx, dUdy)`，光追 `render/trace/hit.ts` 由光线锥微分传入 `(dUdx, dUdy)`，循环外 `.toVar()` 全部共用输入；L0b 实测验证 Three r186 WebGL2 对 `DataArrayTexture.grad()` 的 GLSL ES 3.00 兼容；
-  - **追踪零新增绑定与确定性排序**：光栅端使用每物件 `decalSlice` 间接索引与共享 `Texture2DArray`（保持材质实例共享不克隆；WebGL2 用 `RGBA32F` DataTexture + `DataArrayTexture`）；追踪端复用既有 `TraceMaps` 3 张数组（贴花层做边界 clamp/padding 防 `RepeatWrapping` 渗色）与合并入单块 `TraceTables.node` 的贴花元数据段，严守 `SSRTraceNode.SSR` 16/16 纹理与 `probe_rays` 7/8 存储缓冲红线；两阶段合计受同一贴花上限约束，每阶段内按 `(sort_order ASC, object_id ASC)` 确定性叠加；
+  - **追踪零新增绑定与确定性排序**：光栅端使用每物件 `decalSlice` 间接索引与共享 `Texture2DArray`（保持材质实例共享不克隆；WebGL2 用 `RGBA32F` DataTexture + `DataArrayTexture`）；追踪端复用既有 `TraceMaps` 3 张数组（贴花层做边界 clamp/padding 防 `RepeatWrapping` 渗色）与合并入单块 `TraceTables.node` 的贴花元数据段，严守 `SSRTraceNode.SSR` 16/16 纹理与 `probe_rays` 7/8 存储缓冲红线；两阶段允许跨批次，保留中间表面并维持全局排序，每阶段内按 `(sort_order ASC, object_id ASC)` 确定性叠加；
   - **严格渲染模式与透明背景隔离**：仅在 `lit`、材质预览与 `render_view(lit)` 生效；`clay`、`line` 与线框完全忽略贴花；开启 `transparent_background = true` 时空背景像素绝不被贴花着色，保持精确 `alpha = 0`；
   - **软引用韧性**：`target_object_ids` 仅在写入新 ID 时校验属于当前场景；后续删除目标物件不阻断删除，贴花渲染端平滑跳过缺失 ID。
 - **为什么**：在 Forward+ 管线下既规避 D-Buffer 突破 Metal 16 纹理红线，又原生支持纯法线/纯糙度叠加在指定阶段的表面上，同时让 `render/trace/hit.ts` 反射与 GI 自动看见贴花。
@@ -866,7 +920,7 @@ Content-Type: application/json
 
 ### 结构与身份
 #### 1. `objects[]` 当 `kind = "decal"` 时
-- 物件 ID `sobj_<21位 nanoid>`；支持挂接为任意无环物件的子级（沿用 `data: 场景任意父子层级与合并模型`；**蒙皮角色边界**：挂接在带骨架的 `model_instance` 下时仅随根变换随动，不随单根骨骼蒙皮变形）；不得携带 `primitive`、`model`、`material_slots`、`pose`、`light`、`camera`、`volume`、`physics`、`force_field`；单场景最多 **128 个**贴花物件（超出返回 413 `creative_size_limit`）；单物件两阶段合计有效叠加贴花上限初拟 **16 个**（L0 U3 最终定档）。
+- 物件 ID `sobj_<21位 nanoid>`；支持挂接为任意无环物件的子级（沿用 `data: 场景任意父子层级与合并模型`；**蒙皮角色边界**：挂接在带骨架的 `model_instance` 下时仅随根变换随动，不随单根骨骼蒙皮变形）；不得携带 `primitive`、`model`、`material_slots`、`pose`、`light`、`camera`、`volume`、`physics`、`force_field`；单场景 128 个、单物件两阶段合计 16 个为 L0 U3 压力测试点，须覆盖超出该规模的场景，保持场景通用物件和快照协议约束。
 - `transform` 决定投影盒世界位姿与尺寸（`scale = [宽m, 高m, 投影深m]`，局部 `-Z` 为投射方向，局部 `+Z` 朝外法线）。
 
 | 路径 | 类型与表示 | 必须存在 | 缺省 / 补齐值 | 约束与业务含义 |
@@ -901,7 +955,7 @@ Content-Type: application/json
 字段结构同 `data: 内置贴图库`（含 `id` 全局唯一 `builtin_id`、`label`、`category` ∈ `warning` / `numbering` / `fasteners` / `panel_details` / `damage` / `grime` / `emblem`、`tags`、`default_size_m: [w, h, d]`、`default_channels`、可选 `coverage`（仅清单内贴图键与通道）、`maps`、`files: [{name, url?, bytes}]`、`source: {site, asset, author, license: "CC0"}`），首批内置 **≥ 24 套**工业硬表面贴花（警示线、危险标识、编号数字、六角螺栓/沉头铆钉纯法线、散热百叶法线、焊道法线、弹孔战损、刮痕与油渍糙度贴花）。
 
 ### 访问模式与保证
-- **保证方区分**：数据库保证 `account_id` 隔离、`object:<id>` / `object:<id>:content` 并发修订与 `creative_document_content_refs` 原子写入；应用层保证 `decal` 数量上限、字段范围、图片可用性（同步扩展 `agent.go` `readableImages`）、内置 `builtin_id` 全局唯一及渲染指纹精确作用域。
+- **保证方区分**：数据库保证 `account_id` 隔离、`object:<id>` / `object:<id>:content` 并发修订与 `creative_document_content_refs` 原子写入；应用层保证 场景通用物件约束、字段范围、图片可用性（同步扩展 `agent.go` `readableImages`）、内置 `builtin_id` 全局唯一及渲染指纹精确作用域。
 - **渲染指纹规则**：`PassLit` 完整计入可见 `decal` 物件（遵循 `shown(o)`）；`PassClay` 与 `PassLine` 默认剔除 `decal`（若 `decal` 作为保留几何物件的祖先则按 `data: 场景任意父子层级与合并模型` 走 `keepAncestor` 规则保留位姿与可见性）；无贴花的存量场景指纹零变化。
 
 ### 生命周期与演进
@@ -974,7 +1028,7 @@ Content-Type: application/json
 | 400 | `creative_image_unavailable` | 自定义 `decal.source.maps.*` 或独立遮罩引用的图片不存在、跨账号或不可展示 | 换选可用图片 |
 | 404 | `not_found` | `GET /scene-decals/{file}` 文件非法或不在清单；场景或目标物件不存在或跨账号 | 不重试 / 重读场景 |
 | 409 | `creative_document_conflict` | `objects` / `object:<id>` / `object:<id>:content` 并发冲突 | 重读后重试 |
-| 413 | `creative_size_limit` | 单场景贴花超过 128 个或引用图片超上限 | 精简贴花数量 |
+| 413 | `creative_size_limit` | 超过场景通用物件、快照或图片引用限制 | 指出命中的协议约束，禁止按单批贴花容量拒绝 |
 | 503 | `creative_decal_unavailable` | 内置贴花文件未导入对象存储或读取失败 | 视口占位提示，离屏导出报错 |
 
 ### 交互规则
@@ -1069,7 +1123,7 @@ Content-Type: application/json
 - 标量通道键（接受可选 `channel: "r"|"g"|"b"|"a"`，缺省 `"r"`）：`clearcoat`、`clearcoat_roughness`、`sheen_roughness`、`specular_intensity`、`transmission`、`thickness`；
 - 颜色/矢量通道键（不接受 `channel`）：`clearcoat_normal`（切线空间 +Y OpenGL 约定）、`sheen_color`（sRGB）、`specular_color`（sRGB）、`anisotropy`（RG 切线方向 + B 强度，同 glTF `KHR_materials_anisotropy`）；
 - **第二套 UV（`TEXCOORD_1`）**：每个贴图条目新增可选 `uv_channel: 0 | 1`（缺省 `0`，为 `0` 时持久化省略）；仅在 `mapping.kind = "uv"` 时生效，若模型未携带 `TEXCOORD_1` 则安全回退 `TEXCOORD_0` 并提示。
-- **GPU 自动通道打包**：前端在上传/构建材质时将上述标量扩展图按需打包至最多 2 张线性 RGBA GPU 纹理（严守 Metal ≤ 16 纹理绑定红线，不因配置 6 个标量通道就多占 6 个纹理槽）。
+- **GPU 自动通道打包**：前端在上传/构建材质时将上述标量扩展图按需打包至最多 2 张线性 RGBA GPU 纹理（严守 Metal ≤ 16 纹理绑定红线，不因配置 6 个标量通道就多占 6 个纹理槽）。 仅在映射、分辨率和精度可保真时使用该快速路径，否则以等质分批方式保留所有扩展通道。
 
 ### 访问模式与保证
 - **保证方区分**：应用层保证参数范围、通道键白名单、扩展图片可用性（同步纳入 `creative_document_content_refs`、`SaveMaterialToLibrary` 与 `SaveModelToLibrary` + `creativecontent.TextureImageIDs` 的 `creative_content_revision_refs(role='texture')`、以及 `agent.go` 的 `readableImages` / `textureReadableInTx`）及外部 GLB 导入转换保留（同步扩展 `import/convert.ts` 对 `uv1` 应用 `KHR_texture_transform`，并结合 U4 评估 `creativescene/import.go` 单次导入图片上限）；数据库保证账号隔离与引用原子性。
@@ -1120,9 +1174,9 @@ Content-Type: application/json
      - `material.<slot_id>.emissive_intensity`（number，`0…100`，`sample: "number"`）
      - `material.<slot_id>.roughness`（number，`0…1`，`sample: "number"`）
      - `material.<slot_id>.color`（`#rrggbb`，`sample: "color"`）
-     - `material.<slot_id>.layer.<layer_id>.opacity`（number，`0…1`，`sample: "number"`，控制做旧/潮湿/积灰层随时间渐进显现）
+     - `material.<slot_id>.layer.<layer_id>.opacity`（number，`0…1`，`sample: "number"`，控制做旧/潮湿/积灰层随时间渐进显现）。其中 `layer_id` 是 `layer@1` 节点 ID，该层 opacity 必须独占一个公开参数，动画求值仅覆写该实例参数。
    - **无歧义路径解析与严格校验**：因外部导出 `slot_id` 允许含 `.`（如 `metal.001`），解析器按固定前缀 `material.` 与已知固定终结后缀（`.emissive_intensity` / `.roughness` / `.color` / `.layer.<layer_id>.opacity`，其中 `layer_id` 仅含 `[a-z0-9_-]` 不含 `.`）逆向精确切分，并规定带层动画通道的 `slot_id` 不可包含 `.layer.`；服务端在 `channels.go` 为新增材质通道实施专用数值/色值范围校验（不依赖 `validateSlots`）。
-   - **变更兼容与深拷贝语义**：当 `update_objects` 整表替换 `material_slots`、切换不具备对应参数的预设（如切为无 `emissive_intensity` 的 `emissive@1`）或删除某 `layer_id` 时，若该物件仍存在指向已失效槽位/层的材质动画通道，调用方须在同一次更新经 `animation.clear` 显式清理，否则返回 `400 validation_failed`（与现行 `channels.go` 通道失效语义一致）；Go 与 TS 两端 `EvaluateAt(scene, frame)` 写回求值结果前必须**深拷贝** `MaterialSlots` / `Params` / `Layers` 避免污染原始快照，随后自动进入 `PassLit` 渲染指纹与前端离屏归组键（`clay`/`line` 忽略材质通道）。
+   - **变更兼容与深拷贝语义**：当 `edit_material` 改图、`update_objects` 整表替换 `material_slots`、切换不具备对应参数的预设（如切为无 `emissive_intensity` 的 `emissive@1`）或删除某 `layer_id` 时，若该物件仍存在指向已失效槽位/层的材质动画通道，调用方须在同一次更新经 `animation.clear` 显式清理，否则返回 `400 validation_failed`（与现行 `channels.go` 通道失效语义一致）；Go 与 TS 两端 `EvaluateAt(scene, frame)` 写回求值结果前必须**深拷贝** `MaterialSlots` / `Params` / `instance.values`（只读共享图定义） 避免污染原始快照，随后自动进入 `PassLit` 渲染指纹与前端离屏归组键（`clay`/`line` 忽略材质通道）。
 
 ### 失败响应
 | 状态码 | 错误码 | 触发条件 | 调用方处理 |

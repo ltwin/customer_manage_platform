@@ -52,3 +52,7 @@
 | 头像 generation 模式沉淀 | `.codestable/compound/2026-07-13-avatar-immutable-generation-pattern.md` |
 | Go 编码规范 checklist | `docs/go-style-checklist.md`（决策：`.codestable/compound/2026-07-06-decision-go-uber-style-guide.md`） |
 | 前端编码规范 checklist | `docs/frontend-style-checklist.md`（决策：`.codestable/compound/2026-07-07-decision-frontend-toolchain-first-standard.md`） |
+
+## 3D 引擎架构约束
+
+[ADR-009](.codestable/requirements/adrs/009-scene-quality-and-device-capacity.md) 适用于全部 3D 设计、实现与评审。机器性能只影响调度与耗时。目标画质和内容由创作者决定，降低目标或简化场景须获对应授权。
