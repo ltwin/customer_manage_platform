@@ -1,0 +1,81 @@
+{
+  "uid": "f5f64a5a-3921-4600-a43d-78537fc97153",
+  "revision": 3,
+  "id": "image-agent-integration",
+  "kind": "feature",
+  "assurance": "governed",
+  "epic": "creative-image-editor",
+  "designBinding": {
+    "version": 12,
+    "uses": [
+      "design:设计上下文",
+      "design:领域模型与业务规则",
+      "design:架构设计",
+      "design:技术选型",
+      "design:关键机制",
+      "design:接口设计",
+      "design:数据与存储设计",
+      "design:验证与交付",
+      "design:未决事项",
+      "architecture:图像文档模块",
+      "data:图像文档",
+      "data:像素分块",
+      "api:图像文档命令",
+      "api:上传像素分块",
+      "api:导出图像文档",
+      "patterns:图像编辑器分块着色",
+      "data:导出图来源",
+      "patterns:客户端代码沙箱",
+      "data:助手耗时工具任务与完成通知",
+      "api:耗时工具的等待参数与结果",
+      "api:转后台与取消后台任务",
+      "api:读取运行的场景改动",
+      "data:图像文档客户端任务",
+      "api:图像助手工具",
+      "api:图像客户端任务"
+    ],
+    "delivers": [
+      "architecture:图像文档模块",
+      "patterns:客户端代码沙箱",
+      "data:图像文档",
+      "data:图像文档客户端任务",
+      "data:助手耗时工具任务与完成通知",
+      "api:图像文档命令",
+      "api:图像助手工具",
+      "api:图像客户端任务",
+      "api:耗时工具的等待参数与结果",
+      "api:转后台与取消后台任务",
+      "api:读取运行的场景改动"
+    ]
+  },
+  "state": "approved",
+  "createdAt": "2026-12-16T10:00:45.193Z",
+  "updatedAt": "2026-12-16T10:59:51.584Z",
+  "risk": {
+    "factors": [
+      "trust-boundary",
+      "data-migration",
+      "concurrency",
+      "perf-sensitive",
+      "broad-impact"
+    ]
+  },
+  "approvals": {
+    "proposal": {
+      "by": "samson",
+      "at": "2026-12-16T10:59:51.092Z",
+      "contentHash": "92484a9d6b23487b"
+    },
+    "design": {
+      "by": "samson",
+      "at": "2026-12-16T10:59:51.092Z",
+      "contentHash": "6a7593d4c90e7748"
+    }
+  },
+  "approvalHistory": [],
+  "revisions": [],
+  "verify": [],
+  "checkRuns": [],
+  "type": "feature",
+  "stage": "define"
+}
