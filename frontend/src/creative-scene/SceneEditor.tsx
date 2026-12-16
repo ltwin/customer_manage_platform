@@ -11,7 +11,9 @@ import { exportScene, readRevision, readScene, type EvaluatedScene, type Marker,
 import { builtins } from './builtins/catalog.ts'
 import { clearSceneContext, setSceneContext } from './context.ts'
 import { clearParent, dropRows, groupSelection, parentToActive, ungroupSelection, type DropPlace } from './grouping.ts'
-import { clearingFaces, clearOp, duplicate, groundBuiltin, lightLabels, localPose, newCamera, newEmpty, newLight, newModelInstance, newPrimitive, newVolume, objectsLabel, rowOffsets, transformOp, visibilityOp, volumeLabels } from './editing.ts'
+import { hdriGain } from './world/hdri.ts'
+import { inspectLighting, useInspection } from './state/inspectLighting.ts'
+import { clearingFaces, panoramaLight, clearOp, duplicate, groundBuiltin, lightLabels, localPose, newCamera, newEmpty, newLight, newModelInstance, newPrimitive, newVolume, objectsLabel, rowOffsets, transformOp, visibilityOp, volumeLabels } from './editing.ts'
 import { runManualExport, type ExportPlan, type Progress } from './host/exportShots.ts'
 import { cameraFraming } from './host/framing.ts'
 import { loadModels } from './host/loadModels.ts'
@@ -318,6 +320,7 @@ export default function SceneEditor({
   }, [])
   const s = useStore(session.store)
   const u = useStore(ui)
+  const [inspection, setInspection] = useInspection(documentID)
   const storedScene = useCallback(() => session.state.view?.scene, [session])
   const prevSceneRef = useRef<Scene | undefined>(undefined)
   const pendingCommitsRef = useRef(new Map<string, DraftCommit>())
@@ -869,6 +872,10 @@ export default function SceneEditor({
   }, [hasObject, active, activeModel, lockedOf, u.preview?.compare, ui])
   // Bakes waiting for their uploads show on their instances, in the viewport only.
   const drawn = useMemo(() => (shown && !u.preview ? withPreviews(shown, baking.previews) : shown), [shown, u.preview, baking.previews])
+  const inspectedView = useMemo(() => {
+    const view = drawn ?? shown
+    return view ? inspectLighting(view, inspection) : null
+  }, [drawn, shown, inspection])
   const activity = Object.values(baking.status).some((x) => x.state === 'baking')
     ? '正在生成模型…'
     : Object.values(baking.status).some((x) => x.state === 'uploading')
@@ -3491,10 +3498,20 @@ export default function SceneEditor({
                     )}
                     {u.propertiesTab === 'environment' && (
                       <EnvironmentPanel
+                        hdris={s.base?.hdris}
                         environment={shown.environment}
                         readOnly={readOnly}
                         display={display}
                         keys={sceneKeys}
+                        inspection={inspection}
+                        onInspect={setInspection}
+                        onPlace={(peak) => {
+                          const light = panoramaLight(objects, shown.environment, handle.current?.centrePoint() ?? [0, 0, 0], peak, hdriGain(shown.environment.sky))
+                          if (edit([{ op: 'add_objects', objects: [light] }], '按全景放置平行光')) {
+                            select([light.id])
+                            if (!light.light?.cast_shadow) notify('阴影贴图配额已满，已添加不投影的平行光')
+                          }
+                        }}
                         onEnvironment={(environment, text, merge) => edit([{ op: 'set_environment', environment }], text, merge ? { merge } : undefined)}
                       />
                     )}
@@ -3732,7 +3749,9 @@ export default function SceneEditor({
                 )}
                 <Viewport
                   capture={capture}
-                  scene={drawn ?? shown}
+                  inspecting={inspection !== null}
+                  hdris={s.base?.hdris}
+                  scene={inspectedView ?? shown}
                   sourceScene={stored}
                   models={models}
                   ghost={u.preview ? null : baking.ghost}

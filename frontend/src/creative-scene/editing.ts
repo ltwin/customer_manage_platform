@@ -3,7 +3,7 @@ import type { ObjectUpdate, Scene, SceneObject, SceneTransform } from './api.ts'
 import { builtinSpec, topologyChanged } from './builtins/catalog.ts'
 import { newObjectID } from './ids.ts'
 import { NEW_LIGHT_INTENSITY } from './render/litLook.ts'
-import { lockedIn } from './objects/shadowBudget.ts'
+import { lockedIn, selectShadowCasters } from './objects/shadowBudget.ts'
 import { sameValue, subtree, type WireOp } from './state/apply.ts'
 import { PRESETS, type PresetName } from './world/atmosphere/constants.ts'
 import { physicalSkyDefaults } from './world/physicalSky.ts'
@@ -300,6 +300,18 @@ export function newLight(
   }
 }
 
+/** A directional light points down its local -Z, towards the target. */
+export function panoramaLight(objects: SceneObject[], environment: Environment, target: number[], peak: {direction: number[]; luminance: number}, gain: number, makeID = newObjectID) {
+  const direction = new Vector3().fromArray(peak.direction)
+    .applyAxisAngle(new Vector3(0, 1, 0), (environment.sky.rotation_deg ?? 0) * Math.PI / 180)
+  const rotation = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), direction)
+  const o = newLight('directional', [0, 0, 0], rotation.toArray(), objects, makeID)
+  o.transform.position = new Vector3().fromArray(target).addScaledVector(direction, 10).toArray()
+  o.light = { type: 'directional', intensity: Math.min(1000, peak.luminance * gain), cast_shadow: true }
+  o.light.cast_shadow = selectShadowCasters({ environment, objects: [...objects, o] }).get(o.id) === 'on'
+  return o
+}
+
 type VolumeShape = NonNullable<NonNullable<SceneObject['volume']>['shape']>
 export const volumeLabels: Record<VolumeShape, string> = { box: '立方体', sphere: '球体' }
 
@@ -345,8 +357,9 @@ export function localDate(now = new Date()): string {
  * starts from the contract's defaults (Shanghai at noon, clear) on today's
  * date (W2 design「天空模式与太阳」).
  */
-export function withSkyKind(env: Environment, kind: 'procedural' | 'color' | 'physical', today = localDate()): Environment {
+export function withSkyKind(env: Environment, kind: 'procedural' | 'color' | 'physical' | 'hdri', today = localDate()): Environment {
   if (env.sky.kind === kind) return env
+  if (kind === 'hdri') return { ...env, sky: { kind, hdri: 'studio_softbox@1' } }
   if (kind === 'physical') return { ...env, sky: { kind, ...physicalSkyDefaults, date: today } }
   return { ...env, sky: kind === 'procedural' ? { ...proceduralSky } : { ...colorSky } }
 }

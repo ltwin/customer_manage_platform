@@ -85,6 +85,7 @@ type RouterDeps struct {
 	CreativeMedia             *creativemedia.Service
 	// SceneTextures reads the built-in textures; nil answers 503.
 	SceneTextures *creativescene.BuiltinTextures
+	SceneHDRIs    *creativescene.BuiltinTextures
 	// SceneModels reads the built-in models' files; nil answers 503.
 	SceneModels        SceneModelFiles
 	CreativeGeneration *creativegeneration.Product
@@ -143,6 +144,7 @@ func NewRouter(deps RouterDeps) *gin.Engine {
 		anonymousShare:      deps.AnonymousShare,
 		creativeMedia:       deps.CreativeMedia,
 		sceneTextures:       deps.SceneTextures,
+		sceneHDRIs:          deps.SceneHDRIs,
 		sceneModels:         deps.SceneModels,
 		creativeImageEdit:   deps.CreativeImageEdit,
 		creativeGeneration:  deps.CreativeGeneration,

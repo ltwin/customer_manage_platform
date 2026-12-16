@@ -2738,7 +2738,7 @@ type CreativePoseIncompatibleDetails struct {
 // CreativeRevision 正BIGINT十进制字符串，最大9223372036854775807；不可转为JS Number
 type CreativeRevision = string
 
-// CreativeSceneTextureDetails 读不到的内置贴图或内置模型文件名（creative_texture_unavailable、creative_model_file_unavailable）。
+// CreativeSceneTextureDetails 读不到的内置贴图、HDRI 或模型文件名（creative_texture_unavailable、creative_hdri_unavailable、creative_model_file_unavailable）。
 type CreativeSceneTextureDetails struct {
 	File string `json:"file"`
 }

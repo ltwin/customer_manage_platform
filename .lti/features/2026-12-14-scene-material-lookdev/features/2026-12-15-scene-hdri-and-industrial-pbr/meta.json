@@ -1,6 +1,6 @@
 {
   "uid": "851989f6-291b-45cf-a59a-d4149120312a",
-  "revision": 3,
+  "revision": 8,
   "id": "scene-hdri-and-industrial-pbr",
   "kind": "feature",
   "assurance": "governed",
@@ -29,9 +29,9 @@
       "api:读取内置 HDRI 与环境上传"
     ]
   },
-  "state": "approved",
+  "state": "closed",
   "createdAt": "2026-12-15T13:21:36.470Z",
-  "updatedAt": "2026-12-15T13:30:17.983Z",
+  "updatedAt": "2026-12-16T12:00:39.373Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -54,8 +54,225 @@
   },
   "approvalHistory": [],
   "revisions": [],
-  "verify": [],
-  "checkRuns": [],
+  "baseline": {
+    "commit": "5f3b046bc47f637a9ca330135417cdf08ac68d64",
+    "at": "2026-12-15T13:31:12.578Z",
+    "snapshotRef": {
+      "version": 2,
+      "digest": "246de27ef7a1007dfc135b5c1d6c8bc508ae5b81bbc325c722bfed0a44646b40"
+    },
+    "preExisting": [
+      ".lti/snapshots/246de27ef7a1007dfc135b5c1d6c8bc508ae5b81bbc325c722bfed0a44646b40.json"
+    ]
+  },
+  "verify": [
+    {
+      "by": "Codex",
+      "at": "2026-12-16T12:00:17.536Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-ffcec43b2d3b",
+            "status": "verified",
+            "evidence": "标定板 01/02 由 Owner 盲评通过。四种样件与三档光照见 progress.md 工业材质与盲评。L0a 的程序件联验只补几何与换光参照。"
+          },
+          {
+            "criterionId": "AC-1ad38bfb7a91",
+            "status": "verified",
+            "evidence": "TestAccountHDRISky、TestHDRIUpload、TestAssistantHDRI，scene-hdri-rotation、panel、account、export E2E。新增撤销可用性后卸载、恢复时重新取票。素材的 input_space 与 space_source 从修订读取。"
+          },
+          {
+            "criterionId": "AC-22cb8b7f9854",
+            "status": "verified",
+            "evidence": "scene-hdri-quality.e2e.mjs 的 8K 细线输入、独立重投影和实际绘制尺寸。4K/8K SSIM 0.999876 / 0.999878，高于 0.98。"
+          },
+          {
+            "criterionId": "AC-36fc0a5da41c",
+            "status": "verified",
+            "evidence": "scene-hdri-export.e2e.mjs --composite 用四种底色复核 06。空天空不变，实心平均差 0，边缘最大 0.83 级。"
+          },
+          {
+            "criterionId": "AC-d59f3d502fb6",
+            "status": "verified",
+            "evidence": "scene-hdri-quality.e2e.mjs 4096 --lights，WebGPU 和 WebGL2 对照。8 张阴影全部用于人工光，透明天空和金属反射通过。不含既有 17 槽透射组合。"
+          },
+          {
+            "criterionId": "AC-a18cba552e06",
+            "status": "verified",
+            "evidence": "scene-hdri-account.e2e.mjs 登录态退出、Esc、切换文档，比较场景修订与三个指纹。"
+          },
+          {
+            "criterionId": "AC-b054d36247bf",
+            "status": "verified",
+            "evidence": "scene-hdri-account.e2e.mjs 放灯和撤销，creative-scene-hdri.test.ts 满配额分支。撤销后恢复出图指纹。"
+          },
+          {
+            "criterionId": "AC-8a9f38ad1319",
+            "status": "verified",
+            "evidence": "TestHDRIUploadRefusal、TestReject、TestRejectMixedEXRChannels、TestUnavailableHDRIsAreRefused、TestAgentAccountHDRIScope，含跨账号、撤权、混合精度与配额。"
+          },
+          {
+            "criterionId": "AC-e1947f5c3220",
+            "status": "verified",
+            "evidence": "TestLegacyExportAfterHDRIUpgrade、TestHDRISkyDefaultsKeepAnchoredFingerprints、TestHDRIBackgroundColorCase。未启用新能力保持原三种指纹。"
+          },
+          {
+            "criterionId": "AC-22f7f58225e9",
+            "status": "verified",
+            "evidence": "TestAssistantHDRI、TestAgentHDRISelection、TestAgentAccountHDRIScope、TestIndustrialTags、creative-assets-builtin.test.ts，覆盖内置、账号读取边界和中英混搜。"
+          },
+          {
+            "criterionId": "AC-aa864881905e",
+            "status": "verified",
+            "evidence": "四套通过后扩至 20 套，按 Owner 授权再补两套。旧 44 条逐项相同，22 套工业材质 66 张贴图按 SHA-256 与长度核验。生成物校验通过。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "按 v1 核对全部 11 项与 4 组场景。HDRI 上传、读取与授权、定向检查灯、灯光和透明导出、旧指纹、22 套工业材质、迁移和部署演练见 progress.md。独立审查问题已修复，主检出合并门禁及双后端复测通过。未发布生产，渲染质量专项另管已有的 17 槽透射问题。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "631b722789d598180f345d82f262baacb06f33afb36fd5feb294d53a9523b424"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-16T12:00:31.165Z",
+      "assessment": {
+        "method": "checks",
+        "coverage": [
+          {
+            "criterionId": "AC-ffcec43b2d3b",
+            "status": "verified",
+            "evidence": "标定板 01/02 由 Owner 盲评通过。四种样件与三档光照见 progress.md 工业材质与盲评。L0a 的程序件联验只补几何与换光参照。"
+          },
+          {
+            "criterionId": "AC-1ad38bfb7a91",
+            "status": "verified",
+            "evidence": "TestAccountHDRISky、TestHDRIUpload、TestAssistantHDRI，scene-hdri-rotation、panel、account、export E2E。新增撤销可用性后卸载、恢复时重新取票。素材的 input_space 与 space_source 从修订读取。"
+          },
+          {
+            "criterionId": "AC-22cb8b7f9854",
+            "status": "verified",
+            "evidence": "scene-hdri-quality.e2e.mjs 的 8K 细线输入、独立重投影和实际绘制尺寸。4K/8K SSIM 0.999876 / 0.999878，高于 0.98。"
+          },
+          {
+            "criterionId": "AC-36fc0a5da41c",
+            "status": "verified",
+            "evidence": "scene-hdri-export.e2e.mjs --composite 用四种底色复核 06。空天空不变，实心平均差 0，边缘最大 0.83 级。"
+          },
+          {
+            "criterionId": "AC-d59f3d502fb6",
+            "status": "verified",
+            "evidence": "scene-hdri-quality.e2e.mjs 4096 --lights，WebGPU 和 WebGL2 对照。8 张阴影全部用于人工光，透明天空和金属反射通过。不含既有 17 槽透射组合。"
+          },
+          {
+            "criterionId": "AC-a18cba552e06",
+            "status": "verified",
+            "evidence": "scene-hdri-account.e2e.mjs 登录态退出、Esc、切换文档，比较场景修订与三个指纹。"
+          },
+          {
+            "criterionId": "AC-b054d36247bf",
+            "status": "verified",
+            "evidence": "scene-hdri-account.e2e.mjs 放灯和撤销，creative-scene-hdri.test.ts 满配额分支。撤销后恢复出图指纹。"
+          },
+          {
+            "criterionId": "AC-8a9f38ad1319",
+            "status": "verified",
+            "evidence": "TestHDRIUploadRefusal、TestReject、TestRejectMixedEXRChannels、TestUnavailableHDRIsAreRefused、TestAgentAccountHDRIScope，含跨账号、撤权、混合精度与配额。"
+          },
+          {
+            "criterionId": "AC-e1947f5c3220",
+            "status": "verified",
+            "evidence": "TestLegacyExportAfterHDRIUpgrade、TestHDRISkyDefaultsKeepAnchoredFingerprints、TestHDRIBackgroundColorCase。未启用新能力保持原三种指纹。"
+          },
+          {
+            "criterionId": "AC-22f7f58225e9",
+            "status": "verified",
+            "evidence": "TestAssistantHDRI、TestAgentHDRISelection、TestAgentAccountHDRIScope、TestIndustrialTags、creative-assets-builtin.test.ts，覆盖内置、账号读取边界和中英混搜。"
+          },
+          {
+            "criterionId": "AC-aa864881905e",
+            "status": "verified",
+            "evidence": "四套通过后扩至 20 套，按 Owner 授权再补两套。旧 44 条逐项相同，22 套工业材质 66 张贴图按 SHA-256 与长度核验。生成物校验通过。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "contracts",
+        "design",
+        "living-specs",
+        "migration",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "按负责人明确指示为 L1 收尾并合入 develop。负责人已通过四套标定板盲评，同意保留原清单并补齐拉丝不锈钢和黑色阳极氧化铝。技术检查和未测范围按 progress.md，未代录实物器材箱、生产环境或后续子项验收。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "631b722789d598180f345d82f262baacb06f33afb36fd5feb294d53a9523b424"
+      }
+    }
+  ],
+  "checkRuns": [
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-16T11:58:37.794Z",
+      "commit": "2e532af205dc83b4b69c98e9016b255e12f5ab2a",
+      "codeDigest": "bf19113734f2a1ff077eea1f74278d0c23c09ef8e5c24c1fb083e39b12cc1935",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-16T11:59:03.140Z",
+      "commit": "2e532af205dc83b4b69c98e9016b255e12f5ab2a",
+      "codeDigest": "bf19113734f2a1ff077eea1f74278d0c23c09ef8e5c24c1fb083e39b12cc1935",
+      "tail": "…(truncated)\nsx:48:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-scene-dope-sheet-playback.e2e.mjs:8:45: warning eslint(no-unused-vars): Identifier 'contentUnit' is imported but never used. help: Consider removing this import.\nscripts/agent-stop.e2e.mjs:320:22: warning eslint(no-unused-vars): Parameter 'path' is declared but never used. Unused parameters should start with a '_'. help: Consider removing this parameter.\nsrc/creative-canvas/assets/AssetDescriptionInput.tsx:4:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-projects.e2e.mjs:129:7: warning eslint(no-unused-vars): Variable 'cards' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:109:7: warning eslint(no-unused-vars): Variable 'meta' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:118:7: warning eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:120:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-create.e2e.mjs:97:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-16T11:59:25.604Z",
+      "commit": "2e532af205dc83b4b69c98e9016b255e12f5ab2a",
+      "codeDigest": "bf19113734f2a1ff077eea1f74278d0c23c09ef8e5c24c1fb083e39b12cc1935",
+      "tail": "…(truncated)\nays bounded (0.802917ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (1.414833ms)\n(node:9804) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (12.555292ms)\n✔ reconnects resume from the caller cursor (1194.126625ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2152.324792ms)\n(node:9805) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (103.96725ms)\n✔ working windows count as active; idle hours around them collapse (8.171125ms)\n✔ overnight slots keep their hours active before the working window (17.676959ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (6.129917ms)\n✔ filtered-out slot types do not count as active (36.333375ms)\n✔ cancelled shoots are ignored unless explicitly shown (6.890708ms)\n✔ idle runs shorter than two hours do not collapse (3.819292ms)\n✔ segments cover the timeline and honour expanded keys (0.170417ms)\n✔ weekCollapseBandKey is stable across weeks (0.070583ms)\n✔ scale maps minutes through collapsed bands (0.184708ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.053667ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.63275ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (1.445083ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.048125ms)\n✔ cross-month week headings disclose the month of each date (0.050833ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.33625ms)\nℹ tests 1726\nℹ suites 0\nℹ pass 1726\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 21252.544958"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-16T11:59:27.976Z",
+      "commit": "2e532af205dc83b4b69c98e9016b255e12f5ab2a",
+      "codeDigest": "bf19113734f2a1ff077eea1f74278d0c23c09ef8e5c24c1fb083e39b12cc1935",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [206.7ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin\ncp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri"
+    }
+  ],
+  "closed": {
+    "at": "2026-12-16T12:00:38.878Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "define"
+  "stage": "closed"
 }

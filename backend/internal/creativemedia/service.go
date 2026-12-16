@@ -181,6 +181,12 @@ func (s *Service) validateCreate(v CreateUploadInput) error {
 	if !ok || f.Kind != v.Kind {
 		return ErrUnsupported
 	}
+	if v.InputSpace != nil && (v.Kind != creativecontent.HDRIKind || *v.InputSpace != "linear_srgb") {
+		return &creativeops.FieldError{Err: creativeops.ErrValidation, Op: -1, Path: "input_space", Message: "仅 HDRI 支持指定输入空间 linear_srgb"}
+	}
+	if v.Kind == creativecontent.HDRIKind && v.Target.Kind != "asset" {
+		return creativeops.ErrValidation
+	}
 	// A model is only an input to a scene command, never a library asset or
 	// canvas node content.
 	if v.Kind == "model" && v.Target.Kind != "staged" {
@@ -241,6 +247,9 @@ func (s *Service) CreateUpload(ctx context.Context, scope store.AccountScope, c 
 			return creativeops.Outcome{}, err
 		}
 		if err := s.reserveQuota(ctx, tx, v.Size); err != nil {
+			if v.Kind == creativecontent.HDRIKind && errors.Is(err, ErrQuota) {
+				return creativeops.Outcome{}, ErrSizeLimit
+			}
 			return creativeops.Outcome{}, err
 		}
 		declaration := "ccrd_" + uuid.NewString()
@@ -254,7 +263,7 @@ func (s *Service) CreateUpload(ctx context.Context, scope store.AccountScope, c 
 		u := upload{ID: "ccup_" + uuid.NewString(), DeclarationID: declaration, PublishOperation: uuid.NewString(), State: "created", IOPhase: "none", Kind: v.Kind, Mime: v.Mime, Name: v.FileName, TargetKind: v.Target.Kind, Size: v.Size, Reserved: v.Size, Revision: 1, ExpiresAt: now.Add(s.cfg.SessionTTL), CreatedAt: now}
 		u.StagingKey = path.Join("creative-v2", tx.AccountID(), "staging", u.ID, "original")
 		u.Target = creativegraph.Canonical(v.Target)
-		if err := tx.Insert(ctx, "creative_uploads", []string{"id", "operation_id", "rights_declaration_id", "publish_operation_id", "state", "io_phase", "declared_kind", "declared_mime", "declared_size", "reserved_bytes", "original_name", "staging_key", "expires_at", "target_kind", "target_snapshot", "created_at", "updated_at"}, u.ID, c.OperationID, declaration, u.PublishOperation, "created", "none", v.Kind, v.Mime, v.Size, v.Size, v.FileName, u.StagingKey, u.ExpiresAt, v.Target.Kind, u.Target, now, now); err != nil {
+		if err := tx.Insert(ctx, "creative_uploads", []string{"id", "operation_id", "rights_declaration_id", "publish_operation_id", "state", "io_phase", "declared_kind", "declared_mime", "declared_input_space", "declared_size", "reserved_bytes", "original_name", "staging_key", "expires_at", "target_kind", "target_snapshot", "created_at", "updated_at"}, u.ID, c.OperationID, declaration, u.PublishOperation, "created", "none", v.Kind, v.Mime, v.InputSpace, v.Size, v.Size, v.FileName, u.StagingKey, u.ExpiresAt, v.Target.Kind, u.Target, now, now); err != nil {
 			return creativeops.Outcome{}, err
 		}
 		if err := s.enqueue(ctx, tx, jobInit, c.OperationID, now, u.ID); err != nil {
@@ -292,7 +301,7 @@ func (s *Service) reserveQuota(ctx context.Context, tx store.TxAccountScope, siz
 
 func scanUpload(row store.Row) (upload, error) {
 	var u upload
-	err := row.Scan(&u.ID, &u.DeclarationID, &u.PublishOperation, &u.State, &u.IOPhase, &u.Epoch, &u.Lease, &u.Revision, &u.Kind, &u.Mime, &u.Size, &u.Reserved, &u.QuotaSettled, &u.Name, &u.StagingKey, &u.StagingVersion, &u.MultipartID, &u.ExpiresAt, &u.TargetKind, &u.Target, &u.BlobID, &u.HandedOff, &u.PublishedBlob, &u.ResultKind, &u.ResultID, &u.ResultRevision, &u.ErrorCode, &u.CreatedAt)
+	err := row.Scan(&u.ID, &u.DeclarationID, &u.PublishOperation, &u.State, &u.IOPhase, &u.Epoch, &u.Lease, &u.Revision, &u.Kind, &u.Mime, &u.InputSpace, &u.Size, &u.Reserved, &u.QuotaSettled, &u.Name, &u.StagingKey, &u.StagingVersion, &u.MultipartID, &u.ExpiresAt, &u.TargetKind, &u.Target, &u.BlobID, &u.HandedOff, &u.PublishedBlob, &u.ResultKind, &u.ResultID, &u.ResultRevision, &u.ErrorCode, &u.CreatedAt)
 	if errors.Is(err, store.ErrNoRows) {
 		return u, ErrNotFound
 	}

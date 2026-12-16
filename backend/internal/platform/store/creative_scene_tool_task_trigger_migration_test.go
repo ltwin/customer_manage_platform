@@ -14,6 +14,7 @@ import (
 
 func rollbackSceneToolTaskTrigger(t *testing.T, url string) {
 	t.Helper()
+	rollbackCreativeHDRI(t, url)
 	if err := store.MigrateDownOneForTest(url); err != nil {
 		t.Fatal("rollback creative-image-document", err)
 	}

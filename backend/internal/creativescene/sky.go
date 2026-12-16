@@ -48,8 +48,10 @@ func (s Sky) physicalOnly() []string {
 // completeSky fills what a physical sky leaves out with the contract's
 // defaults: Shanghai at noon under a clear sky. The place comes whole or not
 // at all, and the date has no default: set_environment replaces the sky, so
-// a default would reset the date whenever it was left out.
+// a default would reset the date whenever it was left out. An HDRI sky's
+// defaults go the other way: normalizeHDRISky stores them as nil.
 func completeSky(s *Sky) error {
+	normalizeHDRISky(s)
 	if s.Kind != SkyPhysical {
 		return nil
 	}
@@ -242,4 +244,97 @@ func spelledAsStored(name string) bool {
 		return true
 	}
 	return true
+}
+
+// An HDRI sky's defaults (data: HDRI 环境配置与内置库). normalizeHDRISky
+// stores them as nil: a sky written with them reads, stores and fingerprints
+// the same as one that leaves them out.
+const (
+	defaultHDRIIntensity       = 1.0
+	defaultHDRIBackgroundColor = "#1a1a1a"
+	maxHDRIIntensity           = 20
+)
+
+// hdriOnly names the fields set on s that only an HDRI sky has.
+func (s Sky) hdriOnly() []string {
+	var names []string
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"content_revision_id", s.ContentRevisionID != nil}, {"rotation_deg", s.RotationDeg != nil}, {"intensity", s.Intensity != nil},
+		{"background_visible", s.BackgroundVisible != nil}, {"background_blur", s.BackgroundBlur != nil}, {"background_color", s.BackgroundColor != nil},
+	} {
+		if f.set {
+			names = append(names, f.name)
+		}
+	}
+	return names
+}
+
+// validateHDRISky checks an HDRI sky: exactly one source, the builtin one a
+// versioned ID (its presence in the catalog is the command's to check), the
+// account one a revision ID, and the optional fields in range. It names the
+// field it finds wrong.
+func validateHDRISky(s Sky) error {
+	const at = "environment.sky."
+	switch {
+	case s.HDRI == nil && s.ContentRevisionID == nil:
+		return invalidAt(at+"hdri", "HDRI 天空须写 hdri（内置 HDRI）或 content_revision_id（自己上传的 HDRI）之一")
+	case s.HDRI != nil && s.ContentRevisionID != nil:
+		return invalidAt(at+"content_revision_id", "HDRI 天空的 hdri 与 content_revision_id 只能写一个")
+	case s.HDRI != nil && !versionedID.MatchString(*s.HDRI):
+		return invalidAt(at+"hdri", "内置 HDRI 的 ID 须形如 studio_softbox@1")
+	case s.ContentRevisionID != nil && !revisionIDPattern.MatchString(*s.ContentRevisionID):
+		return invalidAt(at+"content_revision_id", "content_revision_id 须是内容修订 ID（ccrv_…）")
+	}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{{"color", s.Color != nil}, {"sun_elevation_deg", s.SunElevationDeg != nil}, {"sun_azimuth_deg", s.SunAzimuthDeg != nil}, {"turbidity", s.Turbidity != nil}} {
+		if f.set {
+			return invalidAt(at+f.name, "HDRI 天空不带 %s：天空只带自己类型的字段", f.name)
+		}
+	}
+	if s.RotationDeg != nil && !in(*s.RotationDeg, 0, 360) {
+		return invalidAt(at+"rotation_deg", "HDRI 旋转 rotation_deg 须在 0…360 度之间")
+	}
+	if s.Intensity != nil && !in(*s.Intensity, 0, maxHDRIIntensity) {
+		return invalidAt(at+"intensity", "HDRI 强度 intensity 须在 0…%d 之间", maxHDRIIntensity)
+	}
+	if s.BackgroundBlur != nil && !in(*s.BackgroundBlur, 0, 1) {
+		return invalidAt(at+"background_blur", "背景模糊 background_blur 须在 0…1 之间")
+	}
+	if s.BackgroundColor != nil && !colorPattern.MatchString(*s.BackgroundColor) {
+		return invalidAt(at+"background_color", "背景颜色 background_color 须为 #rrggbb")
+	}
+	return nil
+}
+
+// normalizeHDRISky stores an HDRI sky's defaults as nil; 360° is 0°. It
+// leaves values out of range alone for validateHDRISky to refuse, so it can
+// run first, inside completeSky. Other skies pass through.
+func normalizeHDRISky(s *Sky) {
+	if s.Kind != "hdri" {
+		return
+	}
+	if r := s.RotationDeg; r != nil && (*r == 0 || *r == 360) {
+		s.RotationDeg = nil
+	}
+	if s.Intensity != nil && *s.Intensity == defaultHDRIIntensity {
+		s.Intensity = nil
+	}
+	if s.BackgroundVisible != nil && *s.BackgroundVisible {
+		s.BackgroundVisible = nil
+	}
+	if s.BackgroundBlur != nil && *s.BackgroundBlur == 0 {
+		s.BackgroundBlur = nil
+	}
+	if c := s.BackgroundColor; c != nil {
+		color := strings.ToLower(*c)
+		s.BackgroundColor = &color
+		if color == defaultHDRIBackgroundColor {
+			s.BackgroundColor = nil
+		}
+	}
 }

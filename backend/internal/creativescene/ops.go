@@ -1070,6 +1070,12 @@ func (op *setEnvironmentOp) apply(_ *opEnv, s *Scene, c *changeSet) error {
 		if err := completeSky(&env.Sky); err != nil {
 			return err
 		}
+		if err := validateEnvironment(env); err != nil {
+			return err
+		}
+		if err := checkHDRISelection(env.Sky); err != nil {
+			return err
+		}
 		s.Environment = env
 	}
 	if op.Animation != nil {

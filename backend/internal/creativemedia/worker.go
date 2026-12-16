@@ -313,12 +313,15 @@ func (s *Service) workVerify(ctx context.Context, scope store.AccountScope, job 
 	if err != nil {
 		return s.fail(ctx, scope, u, "verify_failed", err)
 	}
-	verified, tmp, err := s.verifier.Verify(ctx, body, u.Kind, "", s.uploadMaxBytes(u.Kind, target))
+	verified, tmp, err := s.verifier.verifyUpload(ctx, body, u, s.uploadMaxBytes(u.Kind, target))
 	_ = body.Close()
 	if err != nil {
 		code := "verify_failed"
 		if errors.Is(err, ErrUnsupported) {
 			code = "media_unsupported"
+			if u.Kind == creativecontent.HDRIKind {
+				code = hdriFailure(err)
+			}
 		} else if errors.Is(err, ErrSizeLimit) {
 			code = "size_limit"
 		}
@@ -349,7 +352,11 @@ func (s *Service) workVerify(ctx context.Context, scope store.AccountScope, job 
 		}
 		if displayID != "" {
 			d := verified.Display
-			if err := tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height", "codec_metadata", "state"}, displayID, s.adapter.Driver(), s.adapter.Bucket(), key(displayID, "display"), d.SHA256, d.Size, d.Mime, d.Width, d.Height, creativegraph.Canonical(map[string]string{"derived_from": blobID, "recipe": "display-v1"}), "verifying"); err != nil {
+			recipe := "display-v1"
+			if verified.HDRI != nil {
+				recipe = "hdri-display-v1"
+			}
+			if err := tx.Insert(ctx, "creative_blobs", []string{"id", "storage_driver", "bucket", "object_key", "sha256", "byte_size", "mime", "width", "height", "codec_metadata", "state"}, displayID, s.adapter.Driver(), s.adapter.Bucket(), key(displayID, "display"), d.SHA256, d.Size, d.Mime, d.Width, d.Height, creativegraph.Canonical(map[string]string{"derived_from": blobID, "recipe": recipe}), "verifying"); err != nil {
 				return err
 			}
 		}
@@ -451,6 +458,7 @@ func (s *Service) publish(ctx context.Context, scope store.AccountScope, u uploa
 				return creativeops.Outcome{}, err
 			}
 			draft := creativecontent.Draft{Kind: current.Kind, DeclarationID: current.DeclarationID}
+			draft.Payload.HDRI = verified.HDRI
 			if verified.Manifest != nil {
 				// The staged form of a model carries the manifest the server
 				// computed; commit_model compares the client's against it.
@@ -596,7 +604,7 @@ func (s *Service) recoverPromote(ctx context.Context, scope store.AccountScope, 
 	if err != nil {
 		return failInterrupted()
 	}
-	verified, tmp, err := s.verifier.Verify(ctx, origBody, u.Kind, "", s.uploadMaxBytes(u.Kind, target))
+	verified, tmp, err := s.verifier.verifyUpload(ctx, origBody, u, s.uploadMaxBytes(u.Kind, target))
 	_ = origBody.Close()
 	if err != nil {
 		return failInterrupted()

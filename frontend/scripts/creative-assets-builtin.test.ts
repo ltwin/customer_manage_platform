@@ -1,5 +1,6 @@
 import { builtinPoses, filterBuiltinPoses } from '../src/creative-scene/pose/builtin.ts'
 import test from 'node:test'
+import { materialCatalog } from '../src/creative-scene/materials/catalog.ts'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -8,7 +9,7 @@ import { builtinCategories, builtinMaterial, builtinMaterials, builtinSlot, filt
 const ids = (items: readonly { id: string }[]) => items.map((m) => m.id)
 
 test('every built-in material is listed with its category, size and thumbnail', () => {
-  assert.equal(builtinMaterials.length, 24)
+  assert.equal(builtinMaterials.length, 46)
   const brick = builtinMaterial('red_brick@1')!
   assert.equal(brick.label, '红砖')
   assert.equal(brick.category, 'brick')
@@ -21,7 +22,7 @@ test('every built-in material is listed with its category, size and thumbnail', 
   assert.ok(!builtinMaterials.some((m) => m.id === 'ubc_female_body@1'))
   assert.equal(builtinMaterial('ubc_female_body@1')?.label, '女素体皮肤')
   assert.ok(!builtinCategories.some((c) => c.id === 'character'), 'no empty 角色 button')
-  assert.equal(builtinCategories.length, 10)
+  assert.equal(builtinCategories.length, 14)
 })
 
 test('the filter matches name, category and source asset, case aside, every word', () => {
@@ -30,7 +31,7 @@ test('the filter matches name, category and source asset, case aside, every word
   assert.deepEqual(ids(filterBuiltin('木地板')), ['wood_floor@1'])
   assert.deepEqual(ids(filterBuiltin('  metal   rust ')), ['rusty_metal_02@1'])
   assert.deepEqual(filterBuiltin('玻璃'), [])
-  assert.equal(filterBuiltin('').length, 24)
+  assert.equal(filterBuiltin('').length, 46)
 })
 
 test('groups follow the catalog’s category order and skip empty ones', () => {
@@ -42,7 +43,7 @@ test('groups follow the catalog’s category order and skip empty ones', () => {
       ['瓷砖', ['floor_tiles_06@1', 'terrazzo_tiles@1']],
     ],
   )
-  assert.deepEqual(groupBuiltin(builtinMaterials).map((g) => g.category), ['wood', 'stone', 'brick', 'concrete', 'metal', 'fabric', 'ground', 'tiles', 'roofing', 'leather'])
+  assert.deepEqual(groupBuiltin(builtinMaterials).map((g) => g.category), ['wood', 'stone', 'brick', 'concrete', 'metal', 'fabric', 'ground', 'tiles', 'roofing', 'leather', 'paint', 'plastic', 'rubber', 'composite'])
 })
 
 test('built-in poses group in category order and resolve all six static thumbnails', () => {
@@ -56,4 +57,17 @@ test('built-in poses group in category order and resolve all six static thumbnai
     assert.ok(path.endsWith(`/builtin/poses/${pose.id.replace('@', '_')}.webp`))
     assert.ok(existsSync(path))
   }
+})
+
+test('industrial categories are registered and mixed Chinese and English tags are searchable', () => {
+  assert.deepEqual(materialCatalog.categories.slice(-4).map((c) => c.id), ['paint','plastic','rubber','composite'])
+  assert.deepEqual(ids(filterBuiltin('brushed 拉丝')), ['brushed_aluminium@1', 'brushed_stainless@1'])
+  assert.deepEqual(ids(filterBuiltin('阳极氧化 anodized')), ['anodized_silver@1', 'anodized_blue@1', 'anodized_black@1'])
+  assert.deepEqual(ids(filterBuiltin('复合材料')), ['carbon_twill@1', 'kevlar_weave@1'])
+  for (const category of ['paint', 'plastic', 'rubber', 'composite']) {
+    assert.ok(builtinMaterials.filter((m) => m.category === category).length >= 2)
+  }
+  const tagged = { ...builtinMaterials[0]!, tags: ['brushed', '阳极氧化'] }
+  assert.deepEqual(filterBuiltin('BRUSHED 阳极', [tagged]), [tagged])
+  assert.deepEqual(filterBuiltin('brushed 橡胶', [tagged]), [])
 })

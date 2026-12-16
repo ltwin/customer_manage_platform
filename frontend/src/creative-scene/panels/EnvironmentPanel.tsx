@@ -1,4 +1,6 @@
-import type { Scene } from '../api.ts'
+import { HdriFields } from './HdriFields.tsx'
+import type { Brightest } from '../world/hdri.ts'
+import type { Scene, SceneDocument } from '../api.ts'
 import { DarkroomSelect } from '../components/DarkroomSelect.tsx'
 import { proceduralSky, withFog, withSkyKind } from '../editing.ts'
 import type { DisplayMode } from '../state/sceneStore.ts'
@@ -8,7 +10,7 @@ import { ColorField, Keyed, KeysContext, NumberField, rangeStyle, type FieldKeys
 
 type Environment = Scene['environment']
 
-const skyNames = { procedural: '程序化天空', physical: '物理天空', color: '纯色' } as const
+const skyNames = { hdri: 'HDRI 全景', procedural: '程序化天空', physical: '物理天空', color: '纯色' } as const
 
 /** A number with a slider beside it, for what is dragged to judge: the sun and the exposure. */
 export function Slider({ label, value, min, max, step, disabled, onCommit }: { label: string; value: number; min: number; max: number; step: number; disabled?: boolean; onCommit: (v: number) => void }) {
@@ -39,22 +41,33 @@ export function Slider({ label, value, min, max, step, disabled, onCommit }: { l
  * merge key while unsent. Only the rendered view and lit exports show it:
  * clay has the fixed studio light (render/studio.ts), and says so here.
  */
-export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvironment }: {
+export function EnvironmentPanel({ environment, hdris, readOnly, display, keys, onPlace, inspection, onInspect, onEnvironment }: {
   environment: Environment
+  hdris?: SceneDocument['hdris']
   readOnly: boolean
   display: DisplayMode
   keys?: FieldKeys
+  onPlace: (peak: Brightest) => void
+  inspection: number | null
+  onInspect: (value: number | null) => void
   onEnvironment: (env: Environment, label: string, merge?: string) => void
 }) {
   const { sky, ambient, fog } = environment
-  const ambientDisabled = readOnly || sky.kind === 'physical'
+  const ambientDisabled = inspection !== null || readOnly || sky.kind === 'physical'
   const set = (env: Environment, what: string, field?: string) => onEnvironment(env, `调整${what}`, field && `environment.${field}`)
   const setSky = (patch: Partial<Environment['sky']>, what: string, field: string) => set({ ...environment, sky: { ...sky, ...patch } }, what, field)
   return (
     <KeysContext.Provider value={keys ?? null}>
       <div className="cc-scene-props cc-scene-environment" aria-label="环境" role="tabpanel">
-        {display !== 'rendered' && <small className="cc-scene-note">环境在「最终渲染」里生效</small>}
-        <fieldset disabled={readOnly}>
+        {inspection === null && display !== 'rendered' && <small className="cc-scene-note">环境在「最终渲染」里生效</small>}
+        <button className="btn" type="button" aria-pressed={inspection !== null} onClick={() => onInspect(inspection === null ? 0 : null)}>
+          {inspection === null ? '检查灯光' : '退出检查灯光（Esc）'}
+        </button>
+        {inspection !== null && <>
+          <small className="cc-scene-note">仅视口使用标准柔光，不影响导出。</small>
+          <Slider label="检查光旋转（°）" value={inspection} min={0} max={360} step={1} onCommit={onInspect} />
+        </>}
+        <fieldset disabled={readOnly || inspection !== null}>
           <legend>天空</legend>
           <div className="cc-scene-field">
             <span>类型</span>
@@ -66,10 +79,10 @@ export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvir
                 { value: 'procedural', label: skyNames.procedural },
                 { value: 'physical', label: skyNames.physical },
                 { value: 'color', label: skyNames.color },
-                ...(sky.kind === 'hdri' ? [{ value: 'hdri' as const, label: 'HDRI（暂不支持）', disabled: true }] : []),
+                { value: 'hdri', label: skyNames.hdri },
               ]}
               onChange={(kind) => {
-                if (kind !== 'hdri') onEnvironment(withSkyKind(environment, kind), `天空改为${skyNames[kind]}`)
+                onEnvironment(withSkyKind(environment, kind), `天空改为${skyNames[kind]}`)
               }}
             />
           </div>
@@ -87,9 +100,9 @@ export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvir
           {sky.kind === 'color' && (
             <ColorField label="颜色" ariaLabel="天空颜色" value={sky.color ?? '#000000'} onChange={(color) => setSky({ color }, '天空颜色', 'sky_color')} />
           )}
-          {sky.kind === 'hdri' && <small>暂无内置 HDRI，请改用程序化天空或纯色</small>}
+          {sky.kind === 'hdri' && <HdriFields sky={sky} summary={sky.content_revision_id ? hdris?.[sky.content_revision_id] : undefined} disabled={readOnly || inspection !== null} change={setSky} place={onPlace} />}
         </fieldset>
-        {isPhysical(sky) && <PhysicalSkyFields environment={environment} sky={sky} readOnly={readOnly} onEnvironment={onEnvironment} />}
+        {isPhysical(sky) && <PhysicalSkyFields environment={environment} sky={sky} readOnly={readOnly || inspection !== null} onEnvironment={onEnvironment} />}
         <fieldset disabled={ambientDisabled}>
           <legend>环境光</legend>
           {sky.kind === 'physical' && <small>物理天空下天空光由大气算出，环境光不生效</small>}
@@ -100,7 +113,7 @@ export function EnvironmentPanel({ environment, readOnly, display, keys, onEnvir
             <NumberField label="强度" value={ambient.intensity} step={0.05} min={0} max={10} onCommit={(v) => set({ ...environment, ambient: { ...ambient, intensity: v } }, '环境光强度', 'ambient_intensity')} />
           </Keyed>
         </fieldset>
-        <fieldset disabled={readOnly}>
+        <fieldset disabled={readOnly || inspection !== null}>
           <legend>雾</legend>
           <label className="cc-scene-field is-toggle">
             <span>开启</span>

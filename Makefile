@@ -124,12 +124,14 @@ generate: frontend/node_modules
 	cd frontend && npm run generate
 	mkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json
 	cp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json
+	cp backend/internal/creativescene/hdris.json frontend/src/creative-scene/hdris.gen.json
 	cp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json
 	cp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json
 	mkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json
 	cp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json
 	mkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json
 	rm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin
+	cp -R backend/internal/creativescene/builtin_hdri_thumbnails frontend/src/creative-canvas/assets/builtin/hdri
 
 # 漂移检查：比较生成前后内容，允许 feature 在提交前验证已同步的生成物（CMD-002 / A11）
 generate-check: frontend/node_modules
@@ -140,6 +142,7 @@ generate-check: frontend/node_modules
 	cp frontend/src/api/schema.d.ts "$$tmp_dir/schema.d.ts"; \
 	cp backend/internal/creativecanvas/tool_schemas.gen.go "$$tmp_dir/tool_schemas.gen.go"; \
 	cp frontend/src/creative-scene/builtins.gen.json "$$tmp_dir/builtins.gen.json"; \
+	cp frontend/src/creative-scene/hdris.gen.json "$$tmp_dir/hdris.gen.json"; \
 	cp frontend/src/creative-scene/materials.gen.json "$$tmp_dir/materials.gen.json"; \
 	cp frontend/src/creative-scene/builtinModels.gen.json "$$tmp_dir/builtinModels.gen.json"; \
 	cp frontend/src/creative-scene/builtinPoses.gen.json "$$tmp_dir/builtinPoses.gen.json"; \
@@ -158,6 +161,8 @@ generate-check: frontend/node_modules
 		|| { echo "TypeScript OpenAPI 生成物存在漂移" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/builtins.gen.json" frontend/src/creative-scene/builtins.gen.json \
 		|| { echo "场景内置基础体清单存在漂移，运行 make generate" >&2; exit 1; }; \
+	cmp -s "$$tmp_dir/hdris.gen.json" frontend/src/creative-scene/hdris.gen.json \
+		|| { echo "HDRI 目录存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/materials.gen.json" frontend/src/creative-scene/materials.gen.json \
 		|| { echo "场景材质目录存在漂移，运行 make generate" >&2; exit 1; }; \
 	cmp -s "$$tmp_dir/builtinModels.gen.json" frontend/src/creative-scene/builtinModels.gen.json \

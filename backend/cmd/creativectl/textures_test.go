@@ -19,6 +19,18 @@ type fakeTextures struct {
 	err     error
 }
 
+func (f *fakeTextures) ForMaterials(ids []string) (*creativescene.BuiltinTextures, error) {
+	return creativescene.NewBuiltinTextures(nil).ForMaterials(ids)
+}
+
+func TestTextureSelection(t *testing.T) {
+	for _, args := range [][]string{{"textures", "import", "--only", ""}, {"textures", "import", "--only", "unknown@1"}, {"hdris", "import", "--only", "wood_floor@1"}, {"textures", "check", "--only", "wood_floor@1"}} {
+		if code, _ := runTexturesCommand(t, &fakeTextures{}, args...); code != exitInvalidInput {
+			t.Errorf("%v got %d", args, code)
+		}
+	}
+}
+
 func (f *fakeTextures) Import(context.Context, creativescene.FetchBuiltinTexture) creativescene.BuiltinImport {
 	return f.result
 }
@@ -33,6 +45,7 @@ func runTexturesCommand(t *testing.T, store *fakeTextures, args ...string) (int,
 	code := run(t.Context(), args, commandDeps{
 		stdout: &out, stderr: &out,
 		loadConfig:   func() (config.Config, error) { return config.Config{}, nil },
+		openHDRIs:    func(config.Config) (textureStore, error) { return store, nil },
 		openTextures: func(config.Config) (textureStore, error) { return store, nil },
 	})
 	var report map[string]any
@@ -97,5 +110,16 @@ func TestFetchFromDir(t *testing.T) {
 	}
 	if _, err := fetchFromDir("", fetch)(t.Context(), creativescene.BuiltinTextureFile{Name: "a.png", Bytes: 3}); err == nil {
 		t.Fatal("no link and no --dir")
+	}
+}
+
+func TestHDRICommands(t *testing.T) {
+	code, r := runTexturesCommand(t, &fakeTextures{missing: []creativescene.BuiltinTextureFile{{Name: "a.hdr", Material: "studio@1"}}}, "hdris", "check")
+	if code != 3 || r["operation"] != "hdris check" || r["remediation"] != "运行 creativectl hdris import" {
+		t.Fatal(code, r)
+	}
+	code, r = runTexturesCommand(t, &fakeTextures{result: creativescene.BuiltinImport{Imported: 1}}, "hdris", "import")
+	if code != 0 || r["operation"] != "hdris import" || r["imported"] != 1.0 {
+		t.Fatal(code, r)
 	}
 }

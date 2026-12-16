@@ -44,6 +44,8 @@ type Payload struct {
 	Material  json.RawMessage   `json:"material,omitempty"`
 	Character *CharacterPayload `json:"character,omitempty"`
 	Pose      *PosePayload      `json:"pose,omitempty"`
+	// HDRI is an account HDRI's measured facts (HDRIKind).
+	HDRI *HDRIPayload `json:"hdri,omitempty"`
 }
 
 // maxScenePayload matches the document snapshot limit; a model payload (code up
@@ -79,11 +81,13 @@ func IsMediaKind(kind string) bool { return kind == "image" || kind == "video" |
 
 // hasObjects reports which stored revisions load verified blob bindings.
 func hasObjects(kind string) bool {
-	return IsMediaKind(kind) || kind == "model" || kind == "material" || kind == PoseKind
+	return IsMediaKind(kind) || kind == "model" || kind == "material" || kind == PoseKind || kind == HDRIKind
 }
 
 // mediaPublishable is the allowlist for the generic verified-media publisher.
-func mediaPublishable(kind string) bool { return IsMediaKind(kind) || kind == "model" }
+func mediaPublishable(kind string) bool {
+	return IsMediaKind(kind) || kind == "model" || kind == HDRIKind
+}
 
 // RightsDeclarationInput exposes only the current display declaration fields.
 // Generation consent is intentionally absent from this namespace.
@@ -130,8 +134,9 @@ type Revision struct {
 // (WriteDocumentAndRetain) after checking the type's schema; models by the
 // media worker (WriteMediaAndRetain, staged form) and by scene commands
 // (WriteModelAndRetain, complete form); materials by saving a slot into the
-// library (WriteMaterialAndRetain); character cards and poses by their dedicated writers.
-var restrictedKinds = map[string]bool{"layered_image": true, "scene": true, "model": true, "material": true, "character": true, PoseKind: true}
+// library (WriteMaterialAndRetain); character cards and poses by their dedicated writers;
+// HDRIs by the media worker (WriteMediaAndRetain).
+var restrictedKinds = map[string]bool{"layered_image": true, "scene": true, "model": true, "material": true, "character": true, PoseKind: true, HDRIKind: true}
 
 // Validate checks content submitted directly; restricted kinds are refused.
 func Validate(d Draft) error {
@@ -144,7 +149,7 @@ func Validate(d Draft) error {
 func validate(d Draft) error {
 	if d.Kind != "layered_image" && len(d.Payload.LayeredImage) != 0 || d.Kind != "scene" && len(d.Payload.Scene) != 0 || d.Kind != "model" && len(d.Payload.Model) != 0 ||
 		d.Kind != "material" && len(d.Payload.Material) != 0 || d.Kind != "character" && d.Payload.Character != nil ||
-		d.Kind != PoseKind && d.Payload.Pose != nil {
+		d.Kind != PoseKind && d.Payload.Pose != nil || d.Kind != HDRIKind && d.Payload.HDRI != nil {
 		return creativeops.ErrValidation
 	}
 	switch d.Kind {
@@ -193,6 +198,11 @@ func validate(d Draft) error {
 		}
 	case PoseKind:
 		if !validPoseDraft(d.Payload) {
+			return creativeops.ErrValidation
+		}
+	case HDRIKind:
+		p := d.Payload
+		if p.Body != nil || p.URL != nil || p.Title != nil || p.Description != nil || p.Caption != nil || p.HDRI == nil || !p.HDRI.valid() {
 			return creativeops.ErrValidation
 		}
 	default:

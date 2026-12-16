@@ -150,6 +150,12 @@ func referenceMessage(id string, ref reference) (*schema.Message, error) {
 			return nil, err
 		}
 		message.Content += "\n" + string(facts)
+	case ref.hdri != nil:
+		facts, err := json.Marshal(map[string]any{"hdri": ref.hdri, "thumbnail_omitted": ref.thumbnailOmitted})
+		if err != nil {
+			return nil, err
+		}
+		message.Content += "\n" + string(facts)
 	case ref.pose != nil:
 		facts, err := json.Marshal(poseReference{Pose: ref.pose, ThumbnailOmitted: ref.thumbnailOmitted})
 		if err != nil {
@@ -172,6 +178,7 @@ type reference struct {
 	image            string
 	model            *creativecontent.ModelFacts
 	material         *creativecontent.MaterialFacts
+	hdri             *creativecontent.HDRIPayload
 	pose             *poseReferenceFacts
 	thumbnailOmitted string
 	character        *characterReference
@@ -212,7 +219,7 @@ func withoutThumbnail(content, reason string) (string, bool) {
 		label, body = "", content
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(body), &fields) != nil || fields["model"] == nil && fields["material"] == nil && fields["pose"] == nil {
+	if json.Unmarshal([]byte(body), &fields) != nil || fields["model"] == nil && fields["material"] == nil && fields["pose"] == nil && fields["hdri"] == nil {
 		return content, false
 	}
 	why, err := json.Marshal(reason)
@@ -289,6 +296,14 @@ func (s *Service) readReference(ctx context.Context, tx store.TxAccountScope, id
 			return reference{}, err
 		}
 		return s.withThumbnail(reference{material: &facts}, id, consent, imageCapable), nil
+	case creativecontent.HDRIKind:
+		if !consentHas(consent, "media_metadata") {
+			return reference{}, ErrEgressRequired
+		}
+		if rev.Payload.HDRI == nil {
+			return reference{}, ErrUnsupportedSegment
+		}
+		return s.withThumbnail(reference{hdri: rev.Payload.HDRI}, id, consent, imageCapable), nil
 	case creativecontent.PoseKind:
 		if !consentHas(consent, "media_metadata") {
 			return reference{}, ErrEgressRequired
@@ -894,6 +909,11 @@ func (s *Service) readAssetResult(ctx context.Context, scope store.AccountScope,
 			result["material"] = ref.material
 			return nil
 		}
+		if ref.hdri != nil {
+			result["hdri"] = ref.hdri
+			result["sky"] = map[string]string{"kind": "hdri", "content_revision_id": revisionID}
+			return nil
+		}
 		if ref.pose != nil {
 			result["pose"] = ref.pose
 			return nil
@@ -1162,7 +1182,7 @@ func contextToolInfo(name string) *schema.ToolInfo {
 	switch name {
 	case readAssetTool:
 		desc = "读取当前画布、本次引用、本对话出现过的内容或资产库素材。内容修订 ID 取自 read_canvas、list_conversation_assets、search_assets 或 <<<...>>> 引用。图片作为真实模型附件返回；文字按 UTF-8 字节分页。模型返回尺寸（米）、挂载方式、面数、材质槽与资产带的材质、部件、挂点、参数定义与当前值，并附缩略图；不能附图时 thumbnail_omitted 说明原因；超出单次结果上限时依次省略部件与挂点、参数定义，omitted 列出省略项。不返回生成代码。材质返回完整槽位 slot（原样写进 edit_scene 的 material_slots 即可使用）和贴图图片的宽高 images，并附缩略图；模型资产带的材质用到贴图时同样给 images。贴图只给图片 ID 和宽高，不附原图。" +
-			"角色卡返回完整 character 载荷与来源图片尺寸，按视角顺序附参考图；无法附上的图片列在 images_omitted。姿态返回完整 pose 载荷和骨骼覆盖摘要，可附缩略图。内置贴图材质、模型和姿态用 builtin_id（search_assets source:builtin 所得）读取，与 content_revision_id 二选一。内置材质返回 slot、品类、真实尺寸、参数缺省值 defaults 和来源；内置模型返回名称、品类、挂载方式、尺寸、面数、材质槽 slots、自带材质 materials 和来源；内置姿态包含名称、品类、描述和完整骨骼变换。所有内置项可附缩略图。"
+			"角色卡返回完整 character 载荷与来源图片尺寸，按视角顺序附参考图；无法附上的图片列在 images_omitted。姿态返回完整 pose 载荷和骨骼覆盖摘要，可附缩略图。HDRI 返回输入空间及来源，assumed 为无标记时的默认解释，declared 优先于文件标记。内置贴图材质、模型、姿态和 HDRI 用 builtin_id（search_assets source:builtin 所得）读取，与 content_revision_id 二选一。内置材质返回 slot、品类、真实尺寸、参数缺省值 defaults 和来源；内置模型返回名称、品类、挂载方式、尺寸、面数、材质槽 slots、自带材质 materials 和来源；内置姿态包含名称、品类、描述和完整骨骼变换。所有内置项可附缩略图。"
 		params["content_revision_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "内容修订 ID；与 builtin_id 二选一"}
 		params["builtin_id"] = &schema.ParameterInfo{Type: schema.String, Desc: "内置贴图材质、模型或姿态的 ID，如 wood_floor@1、body_female@1、natural_stand@1；与 content_revision_id 二选一"}
 		params["offset"] = integer("文字起始字节，初次读取填 0")

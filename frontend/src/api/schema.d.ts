@@ -1397,6 +1397,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/creative/scene-hdris/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 读取内置 HDRI 全景；支持 HEAD
+         * @description file 是材质目录里 hdrid 条目 files[].name 的值（内容的 sha256 加 .hdr 或 .exr）。不按账号区分内容， 需要 Bearer 认证与创意空间读取权限。成功时原样返回文件，ETag 为 sha256， Cache-Control 为 private, max-age=31536000, immutable；If-None-Match 相同时返回 304。 file 格式不对或不在目录里返回 404 not_found；在目录里但对象存储里没有（未导入）或读取失败返回 503 creative_hdri_unavailable。
+         */
+        get: operations["getCreativeSceneHDRI"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/creative/scene-models/{file}": {
         parameters: {
             query?: never;
@@ -3670,7 +3690,25 @@ export interface components {
             };
         };
         /** @description 响应里的内容载荷。资产列表与资产读取中的模型不含代码（CreativeModelPreviewPayload）；代码经 GET /creative/content-revisions/{id} 读取。 */
-        CreativeContentRevisionPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeModelPreviewPayload"] | components["schemas"]["CreativeMaterialPayload"] | components["schemas"]["CreativeCharacterContentPayload"] | components["schemas"]["CreativePoseContentPayload"];
+        CreativeContentRevisionPayload: components["schemas"]["CreativeTextPayload"] | components["schemas"]["CreativeLinkPayload"] | components["schemas"]["CreativeMediaPayload"] | components["schemas"]["CreativeModelPayload"] | components["schemas"]["CreativeModelPreviewPayload"] | components["schemas"]["CreativeMaterialPayload"] | components["schemas"]["CreativeCharacterContentPayload"] | components["schemas"]["CreativePoseContentPayload"] | components["schemas"]["CreativeHDRIContentPayload"];
+        CreativeHDRIContentPayload: {
+            hdri: {
+                /** @enum {string} */
+                format: "hdr" | "exr";
+                width: number;
+                height: number;
+                /** Format: int64 */
+                byte_size: number;
+                /** Format: double */
+                max_luminance: number;
+                clamped: boolean;
+                /** @enum {string} */
+                input_space: "linear_srgb";
+                /** @enum {string} */
+                space_source: "metadata" | "declared" | "assumed";
+                sha256: string;
+            };
+        };
         CreativePoseContentPayload: {
             pose: components["schemas"]["CreativePosePayload"];
         };
@@ -4035,7 +4073,7 @@ export interface components {
             id: string;
             content_id: string;
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri";
             sequence: components["schemas"]["CreativeRevision"];
             payload: components["schemas"]["CreativeContentRevisionPayload"];
             media?: components["schemas"]["CreativeMediaObject"][];
@@ -4051,7 +4089,7 @@ export interface components {
             }[];
             rating: components["schemas"]["CreativeAssetRating"];
             /** @enum {string} */
-            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose";
+            kind: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri";
             revision: components["schemas"]["CreativeRevision"];
             content_id: string;
             content_revision_id: string;
@@ -4165,6 +4203,8 @@ export interface components {
                 material: number;
                 /** Format: int64 */
                 character: number;
+                /** Format: int64 */
+                hdri: number;
                 /** Format: int64 */
                 pose: number;
             };
@@ -5471,7 +5511,7 @@ export interface components {
                 key: string;
             }[];
         };
-        /** @description 读不到的内置贴图或内置模型文件名（creative_texture_unavailable、creative_model_file_unavailable）。 */
+        /** @description 读不到的内置贴图、HDRI 或模型文件名（creative_texture_unavailable、creative_hdri_unavailable、creative_model_file_unavailable）。 */
         CreativeSceneTextureDetails: {
             file: string;
         };
@@ -8525,6 +8565,24 @@ export interface components {
             images: {
                 [key: string]: components["schemas"]["CreativeSceneImage"];
             };
+            /** @description 按账号 HDRI 修订 ID 索引，未引用时为空对象。不可用时除 usable 外的字段均为空。 */
+            hdris: {
+                [key: string]: components["schemas"]["CreativeSceneHDRISummary"];
+            };
+        };
+        CreativeSceneHDRISummary: {
+            usable: boolean;
+            /** @enum {string|null} */
+            format: "hdr" | "exr" | null;
+            width: number | null;
+            height: number | null;
+            /** Format: int64 */
+            byte_size: number | null;
+            clamped: boolean | null;
+            /** @enum {string|null} */
+            input_space: "linear_srgb" | null;
+            /** @enum {string|null} */
+            space_source: "metadata" | "declared" | "assumed" | null;
         };
         CreativeSceneImage: {
             /** @description false 时 width、height、mime 为 null，编辑器在槽位上显示「图片不可用」，渲染按没有这张贴图处理。 */
@@ -8623,7 +8681,7 @@ export interface components {
             ambient: components["schemas"]["CreativeSceneAmbient"];
             fog: components["schemas"]["CreativeSceneFog"] | null;
         };
-        /** @description 只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 带 hdri；color 带 color； physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。 physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。 */
+        /** @description 只带本类型的字段：procedural 带太阳高度、方位和浑浊度；hdri 在内置 hdri 和账号 content_revision_id 中二选一（修订不可用返回 400 creative_hdri_unavailable）；color 带 color； physical 带 date 和下列物理天空的字段（太阳高度、方位只在 sun_mode = manual 时生效），写其他类型的字段返回 400。 physical 除 kind、date 外都可省略，存储时补齐缺省值，响应里总是带齐。 */
         CreativeSceneSky: {
             /** @enum {string} */
             kind: "procedural" | "hdri" | "color" | "physical";
@@ -8633,6 +8691,16 @@ export interface components {
             sun_azimuth_deg?: number;
             turbidity?: number;
             hdri?: string;
+            content_revision_id?: string;
+            /** @description 缺省 0。 */
+            rotation_deg?: number;
+            /** @description 缺省 1。 */
+            intensity?: number;
+            /** @description 缺省 true。 */
+            background_visible?: boolean;
+            /** @description 缺省 0。 */
+            background_blur?: number;
+            background_color?: components["schemas"]["CreativeSceneColor"];
             color?: components["schemas"]["CreativeSceneColor"];
             /**
              * @description location 按地点、日期和当地时刻推算太阳；manual 用 sun_elevation_deg、sun_azimuth_deg。两套字段都保存。缺省 location。
@@ -9530,7 +9598,7 @@ export interface components {
         };
         CreativeMediaFormat: {
             /** @enum {string} */
-            kind: "image" | "video" | "audio";
+            kind: "image" | "video" | "audio" | "hdri";
             mime: string;
             extensions: string[];
             codecs?: string[];
@@ -9583,15 +9651,20 @@ export interface components {
         CreativeUploadCreatePayload: {
             file_name: string;
             /**
-             * @description model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表
+             * @description hdri 仅允许 asset 目标，限 64 MiB 的 image/vnd.radiance 或 image/x-exr。model（model/gltf-binary，≤ 200 MiB）只允许暂存目标，由场景编辑器上传，不出现在能力列表
              * @enum {string}
              */
-            kind: "image" | "video" | "audio" | "model";
+            kind: "image" | "video" | "audio" | "model" | "hdri";
             mime: string;
             /** Format: int64 */
             size: number;
             rights?: components["schemas"]["CreativeContentRights"];
             target: components["schemas"]["CreativeUploadTarget"];
+            /**
+             * @description 仅 hdri 允许，指定时覆盖文件原色标记。
+             * @enum {string}
+             */
+            input_space?: "linear_srgb";
         };
         CreateCreativeUploadRequest: {
             /** Format: uuid */
@@ -9668,7 +9741,7 @@ export interface components {
             io_phase: "none" | "initializing" | "completing" | "promoting";
             revision: components["schemas"]["CreativeRevision"];
             /** @enum {string} */
-            kind: "image" | "video" | "audio" | "model";
+            kind: "image" | "video" | "audio" | "model" | "hdri";
             mime: string;
             /** Format: int64 */
             size: number;
@@ -9696,7 +9769,7 @@ export interface components {
             revision: components["schemas"]["CreativeRevision"];
             reason: string;
             /** @enum {string} */
-            kind: "image" | "video" | "audio" | "model";
+            kind: "image" | "video" | "audio" | "model" | "hdri";
             file_name: string;
             content_revision_id: string | null;
             target: components["schemas"]["CreativeUploadTarget"];
@@ -9999,7 +10072,7 @@ export interface operations {
                 view?: "all" | "recent" | "favorites" | "unclassified" | "trash";
                 group_id?: string;
                 include_descendants?: boolean;
-                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose";
+                kind?: "text" | "link" | "image" | "video" | "audio" | "model" | "material" | "character" | "pose" | "hdri";
                 /** @description 按角色卡所属 IP 的目录 key、名称或别名筛选 */
                 character_ip?: string;
                 /** @description 按角色卡作品的名称或别名筛选。别名有歧义时返回候选 */
@@ -12911,6 +12984,47 @@ export interface operations {
                 content: {
                     "image/jpeg": string;
                     "image/png": string;
+                };
+            };
+            /** @description 与 If-None-Match 相同，未修改 */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    getCreativeSceneHDRI: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全景文件，媒体类型随扩展名 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/vnd.radiance": string;
+                    "image/x-exr": string;
                 };
             };
             /** @description 与 If-None-Match 相同，未修改 */

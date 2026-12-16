@@ -23,11 +23,13 @@ export const kindLabel: Record<string, string> = {
   model: '模型',
   material: '材质',
   pose: '姿态',
+  hdri: 'HDRI',
   character: '角色卡',
 }
 // 宽高比来自已核实的原图尺寸；文字与音频按固定比例排版，模型与材质的缩略图是方形。
 export function tileRatio(a: api.Asset): number {
   const m = a.content?.media?.find((x) => x.role === 'original') ?? a.content?.media?.[0]
+  if (a.kind === 'hdri') return 0.5
   if ((a.kind === 'image' || a.kind === 'video') && m?.width && m.height)
     return m.height / m.width
   if (a.kind === 'model' || a.kind === 'material' || a.kind === 'character' || a.kind === 'pose') return 1

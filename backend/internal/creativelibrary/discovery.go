@@ -126,6 +126,9 @@ func DiscoverAssets(ctx context.Context, sc store.AccountScope, query Search, bu
 				if b, ok := creativecontent.MaterialBriefOf(a.Content.Payload); ok {
 					item["material"] = b
 				}
+			case a.Content != nil && a.Kind == creativecontent.HDRIKind:
+				item["hdri"] = a.Content.Payload.HDRI
+				item["sky"] = map[string]string{"kind": "hdri", "content_revision_id": a.Content.ID}
 			case a.Content != nil && a.Kind == creativecontent.PoseKind:
 				if f, ok := creativecontent.PoseFactsOf(a.Content.Payload); ok {
 					item["pose"] = f

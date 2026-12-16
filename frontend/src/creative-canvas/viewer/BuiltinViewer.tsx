@@ -73,7 +73,7 @@ export default function BuiltinViewer({
               <dd title={m.source.author}>{m.source.author}</dd>
             </dl>
             <p className="v-note">
-              平台内置的真实照片贴图，可直接用到场景物件的材质槽；不能整理或删除。
+              {m.tags?.includes('本地合成') ? '使用原始粗糙度纹理合成，尺寸为设计值。' : '内置贴图材质，可直接用到场景物件的材质槽。'}
             </p>
           </div>
           {foot && <div className="v-foot">{foot(m)}</div>}

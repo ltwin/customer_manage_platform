@@ -19,7 +19,7 @@ export function ShotScene({ scene, models, look, onCommit, onError }: Props) {
   const display = look === 'lit' ? 'rendered' : 'solid'
   return (
     <Failed onError={onError}>
-      <Lighting environment={scene.environment} display={display} engine={effectiveEngine(engineOf(scene.render), look, true)} />
+      <Lighting full environment={scene.environment} display={display} engine={effectiveEngine(engineOf(scene.render), look, true)} />
       <SceneObjects scene={scene} models={models} selected={nothingSelected} active={null} helpers={false} interactive={false} display={display} />
       <Committed onCommit={onCommit} />
     </Failed>

@@ -13,7 +13,7 @@ export type NightSky = Required<NonNullable<Sky['night']>>
 export type AerialPerspective = Required<NonNullable<Sky['aerial_perspective']>>
 
 /** A physical sky with every field, as the server stores it. */
-export type PhysicalSky = Required<Omit<Sky, 'turbidity' | 'hdri' | 'color' | 'night' | 'aerial_perspective'>> & {
+export type PhysicalSky = Required<Omit<Sky, 'turbidity' | 'hdri' | 'content_revision_id' | 'rotation_deg' | 'intensity' | 'background_visible' | 'background_blur' | 'background_color' | 'color' | 'night' | 'aerial_perspective'>> & {
   kind: 'physical'
   night: NightSky
   aerial_perspective: AerialPerspective

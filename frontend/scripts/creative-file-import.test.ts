@@ -75,3 +75,15 @@ test('titles drop only the last extension', () => {
   assert.equal(fileTitle('.png'), '.png')
   assert.equal([...fileTitle(`${'长'.repeat(250)}.png`)].length, 200)
 })
+
+test('HDRI import uses the extension only for asset uploads and is never a canvas node', () => {
+  const formats: MediaCapabilities['formats'] = [
+    { kind: 'hdri', extensions: ['.hdr'], mime: 'image/vnd.radiance' },
+    { kind: 'hdri', extensions: ['.exr'], mime: 'image/x-exr' },
+  ]
+  const files = [file('Studio.HDR', ''), file('home.exr', 'application/octet-stream')]
+  const enabled = { ...caps, formats }
+  assert.deepEqual(importPlan(files, enabled).rejected.map((r) => r.message), ['HDRI 只能导入到资产库', 'HDRI 只能导入到资产库'])
+  assert.deepEqual(importPlan(files, enabled, { models: true }).accepted.map((a) => a.kind), ['hdri', 'hdri'])
+  assert.equal(importPlan(files, caps, { models: true }).accepted.length, 0)
+})

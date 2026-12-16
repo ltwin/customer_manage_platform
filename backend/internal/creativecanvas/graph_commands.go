@@ -592,6 +592,8 @@ func notGroup(n Node) error {
 // Model, material and pose assets are used in scenes.
 func kindMismatch(n Node, kind string) error {
 	switch kind {
+	case creativecontent.HDRIKind:
+		return creativeops.Explain(creativeops.ErrValidation, "HDRI 只能用于 3D 场景的环境天空")
 	case creativecontent.PoseKind:
 		return creativeops.Explain(creativeops.ErrValidation, "姿态只能用到 3D 场景里的带骨骼角色上")
 	case "model":
@@ -830,7 +832,7 @@ func (e *editGraph) setInputs(a Action) error {
 			if err != nil {
 				return err
 			}
-			if revision.Kind == creativecontent.PoseKind || revision.Kind == "model" || revision.Kind == "material" {
+			if revision.Kind == creativecontent.HDRIKind || revision.Kind == creativecontent.PoseKind || revision.Kind == "model" || revision.Kind == "material" {
 				return kindMismatch(n, revision.Kind)
 			}
 			if !acceptsCharacterReference(revision.Kind == creativecontent.CharacterKind, n.TypeKey) {

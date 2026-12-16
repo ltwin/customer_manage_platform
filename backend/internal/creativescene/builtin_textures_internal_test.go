@@ -124,12 +124,12 @@ func TestBuiltinCatalog(t *testing.T) {
 			textured++
 		}
 	}
-	// 24 listed, and the 5 the built-in bodies draw with (listed: false).
-	if textured != 29 {
+	// 46 listed, and the 5 the built-in bodies draw with (listed: false).
+	if textured != 51 {
 		t.Fatalf("%d textured materials", textured)
 	}
-	// Each file once, every one of the 84 a different image (the bodies' eyes share theirs).
-	if files := BuiltinTextureFiles(); len(files) != 84 {
+	// Each file once, every one of the 150 a different image (the bodies' eyes share theirs).
+	if files := BuiltinTextureFiles(); len(files) != 150 {
 		t.Fatalf("%d files", len(files))
 	}
 	if err := checkMaterial(MaterialSlot{Preset: "wood_floor@1", Params: map[string]any{"color": "#eeeeee", "ior": 1.4}}); err != nil {
@@ -153,7 +153,7 @@ func TestImportBuiltinTextures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &BuiltinTextures{store: store}
+	b := NewBuiltinTextures(store)
 	good, other, short, wrong, gone := builtinFile("good"), builtinFile("other"), builtinFile("short"), builtinFile("wrong"), builtinFile("gone")
 	files := []BuiltinTextureFile{good, other, short, wrong, gone}
 	served := map[string]string{good.URL: "good", other.URL: "other", short.URL: "sho", wrong.URL: "wronG"}
@@ -186,7 +186,7 @@ func TestImportBuiltinTextures(t *testing.T) {
 		t.Fatalf("reasons %v", reasons)
 	}
 	// Nothing that failed was written; what was is read back as it came.
-	if _, err := store.Stat(t.Context(), builtinTextureKey(wrong.Name)); !errors.Is(err, immutablefs.ErrNotFound) {
+	if _, err := store.Stat(t.Context(), b.key(wrong.Name)); !errors.Is(err, immutablefs.ErrNotFound) {
 		t.Fatalf("a file that did not match was written: %v", err)
 	}
 	rc, size, err := b.open(t.Context(), files, good.Name)
@@ -217,7 +217,7 @@ func TestImportBuiltinTextures(t *testing.T) {
 	if r := b.importFiles(t.Context(), []BuiltinTextureFile{png}, fetch); r.Imported != 1 {
 		t.Fatalf("png import %+v", r)
 	}
-	if meta, err := store.Stat(t.Context(), builtinTextureKey(png.Name)); err != nil || meta.MediaType != "image/png" {
+	if meta, err := store.Stat(t.Context(), b.key(png.Name)); err != nil || meta.MediaType != "image/png" {
 		t.Fatalf("png stored as %+v %v", meta, err)
 	}
 
@@ -240,17 +240,19 @@ func TestBuiltinMaterials(t *testing.T) {
 	}
 	for q, want := range map[string]string{
 		// Category, source asset name and label, case aside, in catalog order.
-		"BRICK":      "red_brick@1 brick_wall_001@1 medieval_blocks_03@1",
-		"砖墙":         "red_brick@1 brick_wall_001@1 medieval_blocks_03@1",
-		"木地板":        "wood_floor@1",
-		"metal rust": "rusty_metal_02@1",
-		"玻璃":         "",
+		"BRICK":         "red_brick@1 brick_wall_001@1 medieval_blocks_03@1",
+		"砖墙":            "red_brick@1 brick_wall_001@1 medieval_blocks_03@1",
+		"木地板":           "wood_floor@1",
+		"阳极氧化 anodized": "anodized_silver@1 anodized_blue@1 anodized_black@1",
+		"复合材料":          "carbon_twill@1 kevlar_weave@1",
+		"metal rust":    "rusty_metal_02@1",
+		"玻璃":            "",
 	} {
 		if got := strings.Join(ids(q), " "); got != want {
 			t.Errorf("%q: %q, want %q", q, got, want)
 		}
 	}
-	if n := len(BuiltinMaterials("")); n != 24 {
+	if n := len(BuiltinMaterials("")); n != 46 {
 		t.Fatalf("%d with no query", n)
 	}
 	m := BuiltinMaterials("木地板")[0]
@@ -269,7 +271,7 @@ func TestBuiltinMaterialFacts(t *testing.T) {
 			t.Errorf("%q is not a built-in material", id)
 		}
 	}
-	if ids := BuiltinMaterialIDs(); len(ids) != 29 || ids[0] != "wood_floor@1" {
+	if ids := BuiltinMaterialIDs(); len(ids) != 51 || ids[0] != "wood_floor@1" {
 		t.Fatalf("%v", ids)
 	}
 }
@@ -308,5 +310,23 @@ func TestBuiltinThumbnails(t *testing.T) {
 			}
 			loadThumbnails(fsys, list)
 		})
+	}
+}
+
+func TestScopedIndustrialImport(t *testing.T) {
+	all := NewBuiltinTextures(nil)
+	selected, err := all.ForMaterials([]string{"carbon_twill@1", "kevlar_weave@1", "carbon_twill@1"})
+	if err != nil || len(selected.files) != 6 || len(all.files) != len(BuiltinTextureFiles()) {
+		t.Fatalf("selection %v, error %v", selected, err)
+	}
+	for _, f := range selected.files {
+		if f.URL != "" || (f.Material != "carbon_twill@1" && f.Material != "kevlar_weave@1") {
+			t.Errorf("unexpected file: %+v", f)
+		}
+	}
+	for _, bad := range [][]string{nil, {""}, {"paint@1"}, {"carbon_twill@1", "unknown@1"}} {
+		if _, err := all.ForMaterials(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
 	}
 }

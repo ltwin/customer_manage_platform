@@ -3928,3 +3928,116 @@ Content-Type: application/json
 ## 导出图像文档
 
 冻结渲染修订、文档 ID、来源节点预期版本、来源当前内容及导出参数，按条合成并读回。普通图片 50 MiB；带已校验图像文档作用域的导出允许至 320 MiB（335,544,320 B）。客户端据已编码字节判断，后端独立校验 320 MiB + 1 B 触发 `ErrSizeLimit` 并清理失败预留。超限或整图编码器内存不足时销毁临时 Worker、纹理与暂存并保留当前修订与脏分块，可重试降低尺寸、显式铺底 JPEG 或受支持 WebP。JPEG 的透明背景须显式确认铺底颜色；编码器返回的 MIME 和魔数必须匹配（请求 WebP 若实际落回 PNG 须告知实际格式）。采用只接受同账号、同文档/画布/节点、未过期候选。写回前同事务重验来源与版本，冲突可保留候选改落新节点。成功写回刷新本页基线，支持连续二次写回。旧场景无作用域上传仅对场景兼容。
+
+## 读取内置 HDRI 与环境上传
+
+### 用途与调用
+- **用途**：① 读取平台内置 HDRI 文件原件供渲染端构建背景与 PMREM；② 扩展 `set_environment`、`GET /api/v1/creative/documents/{id}`、媒体上传（`declared_kind = "hdri"`）及内置/个人资产检索（`search_assets` / `read_asset`）完整支持 HDRI。
+- **消费者**：场景编辑器环境面板与 `world/hdri.ts`、资产库页面、离屏渲染与导出器、内置及外部 AI 助手。
+- **调用与权限**：
+  - `GET /api/v1/creative/scene-hdris/{file}`（同时支持 `HEAD`）：Bearer 认证，账号需具备创意空间读取权限（同 `api: 读取内置贴图`）；内置文件非账号私有数据，不走媒体票据；
+  - 账号上传 `.hdr` / `.exr`：复用既有 `creative_uploads` 流程，传 `declared_kind = "hdri"` 且**统一使用 `target.kind = "asset"`** 直接归档为不可变 `hdri` 内容修订并入个人资产库（消除悬空未消费的暂存候选分支），随后在场景中通过 `set_environment` 的 `sky.content_revision_id` 引用；严格执行 ADR-001 账号隔离与存储配额；
+  - 场景环境配置：复用 `POST /api/v1/creative/documents/{id}/commands` 的 `set_environment` 操作（涉及单元 `environment`）。
+  - `declared_kind = "hdri"` 时可附 `input_space`。预览、资产详情与 `read_asset` 返回 `input_space`、`space_source` 及假设/覆盖提示。其余上传种类不接收该字段。
+
+### 请求与成功响应
+
+#### 1. `GET /api/v1/creative/scene-hdris/{file}`
+| 字段 | 位置 | 类型 | 必传 | null / 缺省 | 约束 |
+|---|---|---|---|---|---|
+| `file` | path | string | 是 | 不可为 null | 须匹配 `^[0-9a-f]{64}\.(hdr\|exr)$` 且存在于 `hdris.json` 清单中 |
+| `If-None-Match` | header | string | 否 | 省略 | ETag 条件请求 |
+
+- **200 响应头**：`Content-Type` 为 `image/vnd.radiance`（`.hdr`）或 `image/x-exr`（`.exr`），`Content-Length`，`ETag: "<sha256>"`，`Cache-Control: private, max-age=31536000, immutable`，`X-Content-Type-Options: nosniff`。响应体为原始文件字节。
+- **304 响应**：命中 `If-None-Match` 无响应体。
+
+#### 2. `GET /api/v1/creative/documents/{id}` 响应增量
+在原有场景读取响应上新增必返字典 `hdris`（当前快照 `sky.content_revision_id` 未引用账号 HDRI 时为 `{}`）：
+
+| 字段 | 类型 | 必返 | 可为 null | 说明 |
+|---|---|---|---|---|
+| `hdris` | `Record<ContentRevisionID, CreativeSceneHDRISummary>` | 是 | 否 | 仅覆盖当前快照引用的账号 HDRI 修订 |
+| `hdris.*.usable` | boolean | 是 | 否 | `false` 时以下数值字段为 `null`，视口占位提示、离屏 `lit` 导出失败 |
+| `hdris.*.format` | `"hdr"` \| `"exr"` | 是 | 是 | 原始格式 |
+| `hdris.*.width` / `height` | integer | 是 | 是 | 像素宽高 |
+| `hdris.*.byte_size` | integer | 是 | 是 | 原始字节数 |
+| `hdris.*.clamped` | boolean | 是 | 是 | 是否含需钳制的高亮/异常像素 |
+| `hdris.*.input_space` / `hdris.*.space_source` | string | 是 | 是 | 同修订解释，素材不可用时均为 null |
+
+- 账号 HDRI 原件像素按修订调既有 `POST /api/v1/creative/media-access-tickets`（`role = "original"`, `purpose = "display"`）获取。
+- **助手与资产库扩展**：`search_assets(source="builtin")` 新增 `kind: "hdri"`（省略 `kind` 时与 `material`/`model`/`pose` 合并返回，列出 `builtin_id`、名称、品类、`tags` 与可直接写入 `set_environment` 的 `sky` 片段）；`read_asset(builtin_id=...)` 返回条目元数据与 512×256 色调映射缩略图附件（不附原始 HDR 字节）；个人资产库筛选与 `search_assets(source="account")` 支持 `kind: "hdri"`。
+
+### 失败响应
+| 状态码 | 错误码 | 触发条件 | 调用方处理 |
+|---|---|---|---|
+| 400 | `validation_failed` | `sky.kind = "hdri"` 同时缺省或同时传 `hdri` 与 `content_revision_id`；角度/强度/模糊越界；混写其他天空模式字段；未知内置 HDRI ID 或声明了不支持的空间 | 按 `details.field` 修正参数 |
+| 400 | `creative_hdri_unavailable` | `sky.content_revision_id` 不存在、跨账号、非 `hdri` 种类或不可展示 | 换选可用 HDRI 或重新上传 |
+| 404 | `not_found` | `GET /scene-hdris/{file}` 的 `file` 非法或不在清单中；场景文档不存在或跨账号 | 不重试 / 关闭视图 |
+| 409 | `creative_document_conflict` | `set_environment` 时 `expected.environment` 版本冲突 | 重读场景后重试 |
+| 413 | `creative_size_limit` | 上传 `.hdr`/`.exr` 超 `64 MiB` 或超账号媒体配额 | 压缩尺寸或清理配额 |
+| 503 | `creative_hdri_unavailable` | 内置 HDRI 文件在清单内但对象存储缺失或读取失败 | 视口占位提示，离屏导出报错 |
+
+### 交互规则
+- `GET /scene-hdris/{file}` 只读幂等（不适用分页、异步与幂等键）；
+- `set_environment` 沿用通用文档命令单事务原子性与 `Idempotency-Key` 幂等，每次写入全量收集 `creative_document_content_refs`（纳入 `sky.content_revision_id`）。
+
+### 调用示例
+请求（设置账号上传 HDRI 并隐藏背景只保留金属反射）：
+```http
+POST /api/v1/creative/documents/cwdoc_7b1d6c1e-2f0a-4c55-9a0e-3c1f5e2a9b10/commands
+Authorization: Bearer <token>
+Idempotency-Key: 11223344-5566-4777-8888-99aabbccddee
+Content-Type: application/json
+```
+```json
+{
+  "operation_id": "11223344-5566-4777-8888-99aabbccddee",
+  "client_created_at": "2026-12-14T10:00:00Z",
+  "payload": {
+    "expected": {"environment": "4"},
+    "operations": [
+      {
+        "op": "set_environment",
+        "environment": {
+          "sky": {
+            "kind": "hdri",
+            "content_revision_id": "ccrv_4d5e6f7a-8b9c-4d0e-9f1a-2b3c4d5e6f7a",
+            "rotation_deg": 120,
+            "intensity": 1.35,
+            "background_visible": false,
+            "background_blur": 0,
+            "background_color": "#14161a"
+          },
+          "ambient": {"color": "#ffffff", "intensity": 0},
+          "fog": null
+        }
+      }
+    ]
+  }
+}
+```
+成功响应（200）：
+```json
+{
+  "revision": "12",
+  "changed_units": ["environment"],
+  "annotated_units": [],
+  "removed_units": [],
+  "reset_required": false
+}
+```
+失败响应（400，混写物理天空字段）：
+```json
+{
+  "error": {
+    "code": "validation_failed",
+    "message": "HDRI 天空模式不允许携带 sun_elevation_deg 字段",
+    "details": {"field": "environment.sky.sun_elevation_deg"}
+  }
+}
+```
+
+### 兼容与变更
+- 新增路由 `GET /api/v1/creative/scene-hdris/{file}` 与错误码 `creative_hdri_unavailable`；`GET /documents/{id}` 新增必返 `hdris`（空时 `{}`），`set_environment` 解锁 `sky.kind = "hdri"`（同时解除 `creativeagent` 对 `hdri` 的临时拒绝文案）；OpenAPI 更新后运行 `make generate` 同步类型。
+
+---

@@ -14,6 +14,7 @@ export class PlacementError extends Error {}
 export function validatePlacementAssets(
   assets: Asset[],
 ): asserts assets is CanvasAsset[] {
+  if (assets.some((a) => a.kind === 'hdri')) throw new PlacementError('HDRI 只能用于 3D 场景的环境天空')
   if (hasPoseAsset(assets)) throw new PlacementError(posePlacementNotice)
   if (
     !assets.length ||

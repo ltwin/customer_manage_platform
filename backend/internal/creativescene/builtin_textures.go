@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/samson/customer-manage-platform/backend/internal/platform/config"
 	"github.com/samson/customer-manage-platform/backend/internal/platform/immutablefs"
@@ -69,7 +70,7 @@ type materialCategory struct {
 // hasTexturedFields says whether an entry sets any field only a textured
 // entry may have.
 func (m materialSpec) hasTexturedFields() bool {
-	return m.Category != "" || m.SizeM != 0 || m.Maps != nil || m.Defaults != nil || m.Files != nil || m.Source != nil || m.Listed != nil
+	return m.Tags != nil || m.Category != "" || m.SizeM != 0 || m.Maps != nil || m.Defaults != nil || m.Files != nil || m.Source != nil || m.Listed != nil
 }
 
 // listed says whether a textured entry shows in the material picker and the
@@ -79,9 +80,16 @@ func (m materialSpec) listed() bool {
 	return m.Listed == nil || *m.Listed
 }
 
+func (m materialSpec) validTags() bool {
+	return len(m.Tags) <= 12 && !slices.ContainsFunc(m.Tags, func(tag string) bool { return strings.TrimSpace(tag) == "" || utf8.RuneCountInString(tag) > 24 })
+}
+
 // completeTextured checks a textured entry and gives it its parameter
 // table: principled's, with the entry's defaults.
 func completeTextured(m materialSpec, principled materialSpec, categories []materialCategory) (materialSpec, error) {
+	if !m.validTags() {
+		return m, errors.New("标签限 12 项，每项 1 至 24 字符")
+	}
 	if m.Params != nil {
 		return m, errors.New("textured 条目不写 params，参数表取原理化")
 	}
@@ -170,16 +178,18 @@ const (
 	importWorkers        = 4
 )
 
-func builtinTextureKey(name string) string { return builtinTexturePrefix + name }
+func (b *BuiltinTextures) key(name string) string { return b.prefix + name }
 
 // BuiltinTextures reads and imports the built-in texture files in the
 // object store.
 type BuiltinTextures struct {
-	store immutablefs.ObjectStore
+	store  immutablefs.ObjectStore
+	prefix string
+	files  []BuiltinTextureFile
 }
 
 func NewBuiltinTextures(store immutablefs.ObjectStore) *BuiltinTextures {
-	return &BuiltinTextures{store: store}
+	return &BuiltinTextures{store: store, prefix: builtinTexturePrefix, files: materials.files}
 }
 
 // ComposeBuiltinTextures opens the store the files live in, by the same
@@ -209,21 +219,21 @@ func composeBuiltinStore(cfg config.Config, localRoot string) (immutablefs.Objec
 // when the catalog does not list the name, ErrBuiltinTextureMissing when it
 // was not imported.
 func (b *BuiltinTextures) Open(ctx context.Context, name string) (io.ReadCloser, int64, error) {
-	return b.open(ctx, materials.files, name)
+	return b.open(ctx, b.files, name)
 }
 
 func (b *BuiltinTextures) open(ctx context.Context, files []BuiltinTextureFile, name string) (io.ReadCloser, int64, error) {
 	if !slices.ContainsFunc(files, func(f BuiltinTextureFile) bool { return f.Name == name }) {
 		return nil, 0, ErrBuiltinTextureUnknown
 	}
-	meta, err := b.store.Stat(ctx, builtinTextureKey(name))
+	meta, err := b.store.Stat(ctx, b.key(name))
 	if errors.Is(err, immutablefs.ErrNotFound) {
 		return nil, 0, ErrBuiltinTextureMissing
 	}
 	if err != nil {
 		return nil, 0, err
 	}
-	rc, err := b.store.Open(ctx, builtinTextureKey(name))
+	rc, err := b.store.Open(ctx, b.key(name))
 	if errors.Is(err, immutablefs.ErrNotFound) {
 		return nil, 0, ErrBuiltinTextureMissing
 	}
@@ -232,13 +242,13 @@ func (b *BuiltinTextures) open(ctx context.Context, files []BuiltinTextureFile, 
 
 // Missing lists the catalog's files the store does not have.
 func (b *BuiltinTextures) Missing(ctx context.Context) ([]BuiltinTextureFile, error) {
-	return b.missing(ctx, materials.files)
+	return b.missing(ctx, b.files)
 }
 
 func (b *BuiltinTextures) missing(ctx context.Context, files []BuiltinTextureFile) ([]BuiltinTextureFile, error) {
 	var out []BuiltinTextureFile
 	for _, f := range files {
-		_, err := b.store.Stat(ctx, builtinTextureKey(f.Name))
+		_, err := b.store.Stat(ctx, b.key(f.Name))
 		switch {
 		case errors.Is(err, immutablefs.ErrNotFound):
 			out = append(out, f)
@@ -266,12 +276,38 @@ type BuiltinImportFailure struct {
 	Reason   string `json:"reason"`
 }
 
+// ForMaterials scopes an import to the selected presets. A file may be
+// shared by several entries, so select by file name, not by first owner.
+func (b *BuiltinTextures) ForMaterials(ids []string) (*BuiltinTextures, error) {
+	if b.prefix != builtinTexturePrefix || len(ids) == 0 {
+		return nil, ErrBuiltinTextureUnknown
+	}
+	names := make(map[string]bool)
+	for _, id := range ids {
+		m, ok := texturedMaterial(id)
+		if !ok {
+			return nil, fmt.Errorf("未知贴图材质 %q", id)
+		}
+		for _, f := range m.Files {
+			names[f.Name] = true
+		}
+	}
+	subset := *b
+	subset.files = nil
+	for _, f := range b.files {
+		if names[f.Name] {
+			subset.files = append(subset.files, f)
+		}
+	}
+	return &subset, nil
+}
+
 // Import writes every catalog file the store lacks, fetched and checked
 // against its size and sha256 first: a file that does not match is not
 // written. Files already there are not fetched, so running it again does
 // nothing more; one file failing leaves the rest to go on.
 func (b *BuiltinTextures) Import(ctx context.Context, fetch FetchBuiltinTexture) BuiltinImport {
-	return b.importFiles(ctx, materials.files, fetch)
+	return b.importFiles(ctx, b.files, fetch)
 }
 
 func (b *BuiltinTextures) importFiles(ctx context.Context, files []BuiltinTextureFile, fetch FetchBuiltinTexture) BuiltinImport {
@@ -309,7 +345,7 @@ func (b *BuiltinTextures) importFiles(ctx context.Context, files []BuiltinTextur
 // importFile writes one file unless it is there: "imported", "skipped", or
 // why it failed.
 func (b *BuiltinTextures) importFile(ctx context.Context, f BuiltinTextureFile, fetch FetchBuiltinTexture) string {
-	key := builtinTextureKey(f.Name)
+	key := b.key(f.Name)
 	if _, err := b.store.Stat(ctx, key); err == nil {
 		return "skipped"
 	} else if !errors.Is(err, immutablefs.ErrNotFound) {
@@ -339,7 +375,12 @@ func (b *BuiltinTextures) importFile(ctx context.Context, f BuiltinTextureFile, 
 // BuiltinTextureMediaType is a built-in texture file's media type, by its
 // extension.
 func BuiltinTextureMediaType(name string) string {
-	if path.Ext(name) == ".png" {
+	switch path.Ext(name) {
+	case ".hdr":
+		return "image/vnd.radiance"
+	case ".exr":
+		return "image/x-exr"
+	case ".png":
 		return "image/png"
 	}
 	return "image/jpeg"
@@ -411,7 +452,7 @@ func builtinMaterial(m materialSpec) BuiltinMaterial {
 
 // BuiltinMaterials lists the listed textured entries matching query, in
 // catalog order: each of its words, case aside, is part of the label, the
-// category (ID or label) or the source asset's name. An empty query lists them
+// category (ID or label), tags or the source asset's name. An empty query lists them
 // all.
 func BuiltinMaterials(query string) []BuiltinMaterial {
 	words := strings.Fields(strings.ToLower(query))
@@ -420,13 +461,16 @@ func BuiltinMaterials(query string) []BuiltinMaterial {
 		if m.Kind != MaterialTextured || !m.listed() {
 			continue
 		}
-		b := builtinMaterial(m)
-		text := strings.ToLower(strings.Join([]string{b.Title, b.Category, b.CategoryLabel, m.Source.Asset}, "\n"))
-		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
-			out = append(out, b)
+		if m.matches(words) {
+			out = append(out, builtinMaterial(m))
 		}
 	}
 	return out
+}
+func (m materialSpec) matches(words []string) bool {
+	b := builtinMaterial(m)
+	text := strings.ToLower(strings.Join([]string{b.Title, b.Category, b.CategoryLabel, m.Source.Asset, strings.Join(m.Tags, " ")}, "\n"))
+	return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) })
 }
 
 // BuiltinMaterialByID is the textured entry with this ID, if any.

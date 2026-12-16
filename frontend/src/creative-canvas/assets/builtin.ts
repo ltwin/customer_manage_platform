@@ -10,6 +10,7 @@ import { builtinModels, type BuiltinModel } from '../../creative-scene/models/ca
 type Slot = components['schemas']['CreativeSceneMaterialSlot']
 
 export type BuiltinMaterial = {
+  tags?: string[]
   id: string
   label: string
   category: string
@@ -29,6 +30,7 @@ export const builtinThumbnail = (id: string) => new URL(`./builtin/${id.replace(
 const everyBuiltin: BuiltinMaterial[] = texturedEntries.map((m) => ({
   id: m.id,
   label: m.label,
+  tags: m.tags,
   category: m.category ?? '',
   categoryLabel: categoryLabels.get(m.category ?? '') ?? '',
   sizeM: m.size_m ?? 1,
@@ -50,12 +52,12 @@ export const builtinSlot = (id: string): Slot => ({ preset: id, params: {} })
 
 /**
  * 按文字筛选：按空白拆成词，每个词（不分大小写）都要出现在名称、品类（ID 或中文名）
- * 或来源资产名里。空文字列出全部，顺序同目录。
+ * 、标签或来源资产名里。空文字列出全部，顺序同目录。
  */
 export function filterBuiltin(q: string, items: readonly BuiltinMaterial[] = builtinMaterials): BuiltinMaterial[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   return items.filter((m) => {
-    const text = [m.label, m.category, m.categoryLabel, m.source.asset].join('\n').toLowerCase()
+    const text = [m.label, m.category, m.categoryLabel, m.source.asset, ...(m.tags ?? [])].join('\n').toLowerCase()
     return words.every((w) => text.includes(w))
   })
 }

@@ -1871,3 +1871,129 @@ PostgreSQL `creative_agent_tool_tasks` 由 `creativeagent` 维护。每行代表
 ## 像素分块
 
 采用 A2 专表不可变分块清单。以账号、直通像素哈希、像素格式及实际宽高识别分块；RGBA8 或单通道蒙版，边长默认 512，边缘瓦片按实长，采用无损直通 `deflate` 编码（严禁经 Canvas2D 预乘 alpha）。清单为行优先不可变映射并保留逻辑边界。每版的账号/文档/修订/面到清单的边，与文档提交同事务建立。暂存过期前可重试；回收站保留全历史，purge 删除该文档的边。GC 从存活边、暂存与读 pin 复查实际持有，删除对象确认后仅释放一次配额。共享哈希的历史与文档不得重复入账，且严格遵守 ADR-001 账号隔离。
+
+## HDRI 环境配置与内置库
+
+### 用途与存储角色
+- **用途**：完整启用 `data: 场景文档` 中预留的 `scene.environment.sky.kind = "hdri"`，同时定义平台内置 HDRI 目录、对象存储布局及账号自有 HDRI 内容修订与资产结构。
+- **存储**：
+  - **场景配置**：位于 PostgreSQL `creative_content_revisions.payload`（`kind = 'scene'`）的 `environment` 单元内，不新建场景主表；
+  - **平台内置 HDRI**：清单置于 `backend/internal/creativescene/hdris.json`（Go `embed`，`make generate` 同步前端 `hdris.gen.json`）；原件按内容寻址存放在 `immutablefs.ObjectStore` 独立前缀 `scene-hdris/<sha256>.hdr|exr`（驱动开关同 `scene-textures/`，本地目录 `SCENE_HDRI_LOCAL_ROOT`，缺省为 `AVATAR_LOCAL_ROOT` 同级 `scene-hdris`）；色调映射后的 512×256 WebP 缩略图提交于 `backend/internal/creativescene/builtin_hdri_thumbnails/` 并随代码嵌入与打包；
+  - **账号自有 HDRI（PostgreSQL 增量迁移）**：同步扩展四处 CHECK 约束新增 `'hdri'`：① `creative_contents.kind`；② `creative_uploads.declared_kind`；③ `creative_upload_candidates.declared_kind`；④ `creative_assets.kind`（同步扩展 `creativelibrary/list.go` 的 `assetKinds`）。原件（`role = 'original'`）与 worker 生成的 512×256 色调映射 PNG/WebP 预览图（复用既有 `worker.go` 管线的 `role = 'display'`）存入对象存储；`creativecanvas/graph_commands.go` 通用画布放置/填充入口明确拒绝 `kind = 'hdri'`。
+- **角色**：场景 `sky` 字段、内置清单及账号 `hdri` 修订均为权威主数据；前端 PMREM 立方体贴图为纯 GPU 运行态派生数据。
+- **所有权**：场景 `sky` 由 `creativescene` 经 `set_environment` 写入；账号 `hdri` 修订由 `creative-worker` 校验后经 `WriteMediaAndRetain` 写入，入库由 `creativelibrary` 写入；内置清单随代码发布并由 `creativectl hdris import` 导入对象存储。
+
+### 结构与身份
+#### 1. `scene.environment.sky`（当 `kind = "hdri"` 时）
+以下字段仅在 `kind = "hdri"` 时允许，与 `procedural` / `physical` / `color` 专属字段互斥（混写返回 400 并指出字段）。`hdri` 与 `content_revision_id` **二选一必填**（同时缺省或同时提供返回 400）。除来源字段外，其余可选字段在取默认值时**持久化快照与 `Fingerprint` 阶段一律清零省略**（参照 `fingerprint.go` 对 `Camera` 的做法），仅在 `view.go` 场景读取响应层补齐默认值，确保最小 `{"kind":"hdri","hdri":"studio@1"}` 既有锚定指纹测试字节级兼容。
+
+| 路径 | 类型与表示 | 必须存在 | 缺省 / 补齐值 | 约束与业务含义 |
+|---|---|---|---|---|
+| `sky.kind` | `"hdri"` | 是 | — | HDRI 环境模式 |
+| `sky.hdri` | string（`^[a-z0-9_]+@[1-9][0-9]*$`） | 与 `content_revision_id` 二选一 | 省略 | 平台内置 HDRI 条目 ID：`model.go` 结构层校验版本化 ID 格式，`set_environment` 命令与助手层校验存在于 `hdris.json`（保留 `fingerprint_internal_test.go` 夹具零破坏） |
+| `sky.content_revision_id` | string（`ccrv_<uuid>`） | 与 `hdri` 二选一 | 省略 | 本账号 `kind = 'hdri'`、`ready` 且可展示的内容修订 ID，自动登记入 `creative_document_content_refs` |
+| `sky.rotation_deg` | number | 否 | `0` | 绕文档空间 Y 轴旋转角度（度），`0…360`（360 规范化为 0），同步作用于背景、`scene.environment` 与 `render/trace` |
+| `sky.intensity` | number | 否 | `1` | 环境光照与反射强度倍率，`0…20` |
+| `sky.background_visible` | boolean | 否 | `true` | 为 `true` 时背景显示 HDRI 全景；为 `false` 时背景显示 `background_color` 且保留完整 IBL 光照反射 |
+| `sky.background_blur` | number | 否 | `0` | 背景模糊度，`0…1`；`0` 时 4K/8K 导出直接采样等距圆柱原图，按同机位原图重投影验证无额外模糊，细节受源图与视场角限制，`> 0` 时按模糊度采样 PMREM 对应 mip 级别 |
+| `sky.background_color` | string（`#rrggbb`） | 否 | `"#1a1a1a"` | 当 `background_visible = false` 时显示的纯色背景（透明背景导出开启时仍输出 `alpha = 0`） |
+
+#### 2. 内置 HDRI 目录条目（`hdris.json` 中 `hdris[]` 单项）
+
+| 字段 | 类型与表示 | 必须存在 | 约束 |
+|---|---|---|---|
+| `id` | string | 是 | `^[a-z0-9_]+@[1-9][0-9]*$`，与内置材质/模型/姿态/贴花共享全局唯一 `builtin_id` 命名空间 |
+| `label` | string | 是 | 中文名称，≤ 60 字符 |
+| `category` | `"studio"` \| `"indoor"` \| `"outdoor"` \| `"night"` \| `"industrial"` | 是 | 面板与助手检索分组 |
+| `file` | `{name, url?, bytes, width, height, format}` | 是 | `name` 为 `<sha256>.hdr` 或 `<sha256>.exr`，`bytes ≤ 67108864`（64 MiB，初值见 `design.md` U6），`width ≤ 8192`、`height ≤ 4096`、`format` 为 `"hdr"` 或 `"exr"` |
+| `ev_offset` | number | 是 | 平台预标定亮度偏移（档，`-10…10`），确保 `intensity = 1` 且 `exposure_ev = 0` 时 18% 中灰球曝光自然 |
+| `input_space` | string | 是 | 入库时明确源色彩空间，首批支持范围按下文 |
+| `tags` | `string[]` | 否 | 检索标签（如 `["softbox","hard-surface","metal"]`），≤ 16 项 |
+| `source` | `{site, asset, author, license}` | 是 | `license` 固定 `"CC0"`，仅记录致谢 |
+
+#### 3. 账号 `hdri` 内容修订载荷（`creative_content_revisions.payload`，`kind = 'hdri'`，`schema_version = 1`）
+
+| 路径 | 类型与表示 | 必须存在 | 约束与说明 |
+|---|---|---|---|
+| `hdri.format` | `"hdr"` \| `"exr"` | 是 | `creative-worker` 从文件头实测判定 |
+| `hdri.width` / `hdri.height` | integer | 是 | 原图像素尺寸，`width ≤ 8192`、`height ≤ 4096`，宽高比建议 2:1（允许 `1.5…2.5`，超出拒绝） |
+| `hdri.byte_size` | integer | 是 | 原始文件字节数，`≤ 67108864`（64 MiB） |
+| `hdri.max_luminance` | number | 是 | 钳制前测得最大有限像素亮度（用于诊断提示） |
+| `hdri.clamped` | boolean | 是 | 是否含超过 `60000` 或低于零的有限分量，非有限输入拒绝（渲染前将安全钳制至 `[0, 60000]`） |
+| `hdri.input_space` | string | 是 | 解析后的源空间。首批至少支持 `linear_srgb`，额外空间需先定义并验证到工作空间的转换 |
+| `hdri.space_source` | `"metadata"` \| `"declared"` \| `"assumed"` | 是 | 依次标明采用文件标记、摄影师指定或无标记时采用默认解释 |
+| `hdri.sha256` | string（64位小写hex） | 是 | 完整原件 SHA-256 |
+
+### 访问模式与保证
+- **保证方区分**：
+  - **数据库保证**：四张表的 `'hdri'` CHECK 约束、`account_id` 隔离、`creative_document_content_refs` 引用原子性及资产行主键唯一；
+  - **应用与 worker 保证**：`creativemedia/verify.go` 新增 Radiance RGBE（`#?RADIANCE`/`#?RGBE`）与 OpenEXR（`0x762f3101`）自定义魔数嗅探；`creative-worker` 校验压缩子集（U6 锁定）、尺寸/字节上限、非 NaN/Inf 有限性并生成 512×256 色调映射 `role = 'display'` 预览图；`creativescene` 保证 `hdri` 与 `content_revision_id` 互斥、内置 ID 存在且全局唯一、全量引用收集（含 `type.go` 恢复校验与 `agent.go` 助手可读检查）及 `lit` 渲染指纹省略默认值后完整哈希 `environment.sky`。
+- **引用与 GC**：账号 `hdri` 修订登记入 `creative_document_content_refs`；`'hdri'` 加入 `creativemedia/gc.go` 的 `unheldMediaRevision` 白名单；内置 HDRI 不进账号表、不计账号配额、不占用单场景 64 张图片配额。
+- **阴影与曝光语义**：`sky.kind = "hdri"` 不自动创建平行太阳光（8 张阴影贴图全部留给场景灯光）；曝光沿用 `render.exposure_ev` 与 AgX 色彩管理（`tone_mapping_look` / `local_exposure` 照常生效）。
+- **色彩解释**。内置清单必须标注，账号上传允许显式声明。未声明时优先读可识别的文件标记，无标记按 `linear_srgb` 并在预览与助手回执提示。显式与标记冲突时提示并记录显式选择。无法支持的标记或声明明确拒绝并提示转换后上传，禁止静默猜测。保留原件，先把颜色转为线性 sRGB 工作空间，再作有限值检查和安全钳制。背景、PMREM、追踪和缩略图使用同一解释，内置 `ev_offset` 用于标定，`sky.intensity` 只调 IBL。色彩解释随内容修订固定，修改解释创建新修订。预览的显示变换不回写照明数据。
+- **检查灯光**。临时模式不写 `environment`、`render` 或相机，不改变指纹。支持退出还原，正式导出只读已保存场景。
+
+### 生命周期与演进
+- L1 上线顺序：先执行 SQL 迁移 + 升级 `creative-worker` 与 GC 白名单 + 跑 `creativectl hdris import`，再升级后端 API 与前端；已有 `'hdri'` 行时拒绝回滚迁移，前向修复。
+- 样例（内置棚拍 HDRI 场景环境片段）：
+```json
+{
+  "sky": {
+    "kind": "hdri",
+    "hdri": "studio_softbox_3point@1",
+    "rotation_deg": 45,
+    "intensity": 1.2,
+    "background_visible": false,
+    "background_blur": 0,
+    "background_color": "#181a1f"
+  },
+  "ambient": {"color": "#ffffff", "intensity": 0},
+  "fog": null
+}
+```
+
+## 工业硬表面内置材质扩展
+
+### 用途与存储角色
+- **用途**：扩展 `data: 内置贴图库`（`backend/internal/creativescene/materials.json`）的品类枚举与内置工业硬表面 2K CC0 PBR 材质集合，解决金属、烤漆、塑料、橡胶、碳纤维等硬表面素材极度匮乏问题。
+- **存储与所有权**：完全沿用 `data: 内置贴图库` 的 `materials.json`（Go `embed` + `make generate` 同步前端）、`scene-textures/<sha256>.jpg|png` 对象存储前缀、`builtin_thumbnails/` 256×256 WebP 缩略图及 `creativectl textures import/check` 流水线，不新增表、不执行数据库迁移。
+
+### 结构与身份
+- **新增品类枚举**（在 `materials.json` 既有 11 类基础上追加 4 类）：
+  - `"paint"`（汽车烤漆、工业哑光漆、军用涂层、锤纹漆）
+  - `"plastic"`（磨砂工程 ABS、尼龙玻纤、高光外壳塑料）
+  - `"rubber"`（防滑硫化橡胶、轮胎纹、密封胶条）
+  - `"composite"`（斜纹碳纤维、凯夫拉复合材料）
+- **首批工业硬表面扩展目录**：总计新增 **≥ 20 套** `kind = "textured"` CC0 2K 材质（涵盖 `metal` 扩充拉丝铝、拉丝不锈钢、阳极氧化黑/银、喷砂枪铁、铸铁、镀锌钢、防滑花纹钢板、铜/黄铜，以及上述 4 个新品类），全部严格遵守 `data: 内置贴图库` 的字段、SHA-256 校验、缩略图提交与全局唯一 `builtin_id` 约束。
+- **可选 `tags` 字段**：`materials.json` 的 `textured` 条目新增可选 `tags: string[]`（≤ 12 项，每项 ≤ 24 字符），用于 `search_assets(source="builtin", kind="material")` 精准匹配中英文工业材质关键词（如 `"hard-surface"`, `"brushed"`, `"anodized"`）。
+- **新品基准**。首批先验证拉丝铝、喷漆钢、黑色工程塑料和橡胶四套。沿用 `size_m`、映射旋转、清漆和各向异性参数，提供实际尺度、加工方向与适用映射说明。按样片 01、02 验收后再验总数。
+
+### 访问模式与保证
+- **保证方区分**：全部由应用层目录启动校验与单元测试保证（新增品类白名单、文件存在性、缩略图齐备、跨目录 `builtin_id` 全局唯一、`make generate-check` 零漂移）；无数据库保证变更。
+- **兼容性**：已发布的既有 24 套条目 ID、贴图与默认值严格不变；仅追加新条目与新品类，存量场景指纹零漂移。
+
+### 生命周期与演进
+- L1 上线前跑 `creativectl textures import` 导入新增工业贴图至对象存储，并提交全部新增 256×256 缩略图；回滚须连同目录一起回滚，前向修复。
+- 样例（新增工业烤漆条目）：
+```json
+{
+  "id": "matte_military_paint@1",
+  "kind": "textured",
+  "label": "军用哑光喷漆",
+  "category": "paint",
+  "tags": ["hard-surface", "military", "matte", "olive"],
+  "size_m": 0.5,
+  "maps": {
+    "base_color": {"file": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90.jpg"},
+    "normal": {"file": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1.png"},
+    "roughness": {"file": "c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2.jpg", "channel": "g"},
+    "metalness": {"file": "c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2.jpg", "channel": "b"},
+    "ao": {"file": "c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2.jpg", "channel": "r"}
+  },
+  "defaults": {"color": "#ffffff", "roughness": 1, "metalness": 1},
+  "files": [
+    {"name": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90.jpg", "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/...", "bytes": 2418912}
+  ],
+  "source": {"site": "polyhaven", "asset": "matte_military_paint", "author": "Poly Haven", "license": "CC0"}
+}
+```

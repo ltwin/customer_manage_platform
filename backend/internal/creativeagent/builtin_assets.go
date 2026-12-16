@@ -19,12 +19,13 @@ import (
 const (
 	builtinImagePrefix      = "builtin:"
 	builtinModelImagePrefix = "builtin-model:"
+	builtinHDRIImagePrefix  = "builtin-hdri:"
 	builtinPoseImagePrefix  = "builtin-pose:"
 )
 
 func builtinImage(id string) bool {
 	return strings.HasPrefix(id, builtinImagePrefix) || strings.HasPrefix(id, builtinModelImagePrefix) ||
-		strings.HasPrefix(id, builtinPoseImagePrefix)
+		strings.HasPrefix(id, builtinPoseImagePrefix) || strings.HasPrefix(id, builtinHDRIImagePrefix)
 }
 
 // agentImage is an image the model is sent: a built-in thumbnail from the
@@ -35,6 +36,8 @@ func (s *Service) agentImage(ctx context.Context, scope store.AccountScope, id s
 		var ok bool
 		if model, isModel := strings.CutPrefix(id, builtinModelImagePrefix); isModel {
 			thumb, ok = creativescene.BuiltinModelThumbnail(model)
+		} else if key, yes := strings.CutPrefix(id, builtinHDRIImagePrefix); yes {
+			thumb, ok = creativescene.BuiltinHDRIThumbnail(key)
 		} else if pose, isPose := strings.CutPrefix(id, builtinPoseImagePrefix); isPose {
 			thumb, ok = creativescene.BuiltinPoseThumbnail(pose)
 		} else {
@@ -62,10 +65,15 @@ func (s *Service) readBuiltinAsset(ctx context.Context, scope store.AccountScope
 		result["model"], image = facts, builtinModelImagePrefix+id
 	} else if facts, ok := creativescene.BuiltinPoseByID(id); ok {
 		result["pose"], image = facts, builtinPoseImagePrefix+id
+	} else if facts, ok := creativescene.BuiltinHDRIByID(id); ok {
+		result["hdri"], image = facts, builtinHDRIImagePrefix+id
 	} else {
 		ids := append(creativescene.BuiltinMaterialIDs(), creativescene.BuiltinModelIDs()...)
 		ids = append(ids, creativescene.BuiltinPoseIDs()...)
-		return nil, refuseTool("没有内置材质、模型或姿态 %q；可用的有：%s", id, strings.Join(ids, "、"))
+		for _, e := range creativescene.BuiltinHDRIs("") {
+			ids = append(ids, e.ID)
+		}
+		return nil, refuseTool("没有内置材质、模型、姿态或 HDRI %q；可用的有：%s", id, strings.Join(ids, "、"))
 	}
 	var consent Consent
 	if err := scope.WithTxScope(ctx, func(tx store.TxAccountScope) error {

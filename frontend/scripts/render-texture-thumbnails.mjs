@@ -7,7 +7,7 @@
 // frontend. Run again after the material build changes, and commit what it
 // writes.
 //
-//   node scripts/render-texture-thumbnails.mjs --files <dir> [--models] [--only <id>]
+//   node scripts/render-texture-thumbnails.mjs --files <dir> [--models] [--only <id,...>]
 //
 // <dir> holds the texture files: <sha256>.jpg or .png as downloaded or
 // converted, or an object store's local root after creativectl textures
@@ -24,7 +24,7 @@ import { chromium } from 'playwright'
 
 const { values } = parseArgs({ options: { files: { type: 'string' }, only: { type: 'string' }, models: { type: 'boolean', default: false } } })
 if (!values.files) {
-  console.error('usage: node scripts/render-texture-thumbnails.mjs --files <dir> [--models] [--only <id>]')
+  console.error('usage: node scripts/render-texture-thumbnails.mjs --files <dir> [--models] [--only <id,...>]')
   process.exit(2)
 }
 const out = fileURLToPath(new URL(values.models ? '../../backend/internal/creativescene/builtin_thumbnails/models/' : '../../backend/internal/creativescene/builtin_thumbnails/', import.meta.url))
@@ -62,7 +62,9 @@ try {
   })
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__thumbnails__`)
   await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 120_000 })
-  const ids = (await page.evaluate((models) => (models ? window.modelIDs : window.builtinIDs), values.models)).filter((id) => !values.only || id === values.only)
+  const available = await page.evaluate((models) => (models ? window.modelIDs : window.builtinIDs), values.models)
+  const ids = values.only?.split(',') ?? available
+  for (const id of ids) if (!available.includes(id)) throw new Error('Unknown thumbnail ID ' + id)
   for (const id of ids) {
     try {
       const b64 = await page.evaluate(([id, models]) => (models ? window.renderModel(id) : window.renderBuiltin(id)), [id, values.models])
