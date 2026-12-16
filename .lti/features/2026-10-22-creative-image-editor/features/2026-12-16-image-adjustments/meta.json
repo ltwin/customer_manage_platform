@@ -1,6 +1,6 @@
 {
   "uid": "e4505f2f-7c0d-42a5-91d3-94a060a926f6",
-  "revision": 10,
+  "revision": 14,
   "id": "image-adjustments",
   "kind": "feature",
   "assurance": "governed",
@@ -32,9 +32,9 @@
       "architecture:图像文档模块"
     ]
   },
-  "state": "in-progress",
+  "state": "closed",
   "createdAt": "2026-12-16T02:40:10.530Z",
-  "updatedAt": "2026-12-16T09:36:12.881Z",
+  "updatedAt": "2026-12-16T09:39:00.733Z",
   "risk": {
     "factors": [
       "trust-boundary",
@@ -255,6 +255,204 @@
         "version": 2,
         "digest": "308f151762453ce9a2530447382a0cc36239374f9da305703a503e4732a97e88"
       }
+    },
+    {
+      "by": "codex",
+      "at": "2026-12-16T09:38:42.843Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "A5 缺 Photoshop 2026 五组输出和独立哨兵复录。A6 本机 Chrome 三档基础五种调整约 60 FPS，帧间隔 P95 16.7–16.8 ms，GPU 完成 P95 2.1–5.5 ms，不等同于输入至可见帧。扩展调整未覆盖完整大图矩阵。使用本机隔离存储，未接入真实 OSS，未实测原生 Windows、Safari。",
+        "followUp": "图像编辑器维护者在样张齐备后按 I0 先校准三个哨兵，再对照五种调整。重复采集不一致先重录，超差修正后回归。发布前在可测设备上补输入至可见帧及扩展调整大图回放，超预算先定位再验。独立 OSS 和跨平台环境可用后补远端及键鼠实测。",
+        "coverage": [
+          {
+            "criterionId": "AC-292e53bd01d5",
+            "status": "verified",
+            "evidence": "ImageEditor.createAdjustment、LayerDock 与 insertLayer 共用建层入口。I4_EMPTY 覆盖空画布与组，I4_ADJUSTMENTS 覆盖有选区、无选区和三档布局，链顶与显式空选区由状态和建层路径核对。未穷举所有排列。"
+          },
+          {
+            "criterionId": "AC-af6b2c27ccad",
+            "status": "verified",
+            "evidence": "生产包 I4_ADJUSTMENTS 的 36 版跨标签回放、512 层上限拒绝、I4_EMPTY 全锁及默认白蒙版、三档视口与图标和蒙版切换均通过。 I4_EXTENDED 确认 18 项菜单、初始设置和重开。"
+          },
+          {
+            "criterionId": "AC-78f35e2ffe74",
+            "status": "verified",
+            "evidence": "CurveEditor、LevelsEditor 和 AdjustmentProperties 通过键鼠、色阶灰点回填后确认、失焦、取消、重置及对比。固定分色和色调向量另由 WebGPU 参考用例覆盖。 灰点水平按键与视觉方向一致，拖动期间按键不增加提交。"
+          },
+          {
+            "criterionId": "AC-087aa289f6c4",
+            "status": "verified",
+            "evidence": "readAdjustmentHistogram、ValueControl 与会话迟到回执回归通过。连续手势可分别撤销，锁定时预览候选可另建。确认参数 0 新像素上传。 同帧输入亮度 24 再拖回 52，撤销一次恢复 24。"
+          },
+          {
+            "criterionId": "AC-72207b8c730c",
+            "status": "verified",
+            "evidence": "creative-image-adjustment.e2e.mjs 在 Chrome 验证组、剪贴、半透明、笔迹、R8 和 27 模式。I2 蒙版和 I3 连画、撤销已回放。"
+          },
+          {
+            "criterionId": "AC-52f1805e204c",
+            "status": "verified",
+            "evidence": "compositeNodeList 叠层保留 alpha。TestAdjustmentClippingAndRestore 与前端非法改挂测试通过。I4_MERGE 验证偏移溶解合并前后一致。 已验证剪贴按钮和 Alt 分界线会提示先释放上方调整图层的剪贴蒙版。"
+          },
+          {
+            "criterionId": "AC-bf7976d8ea3c",
+            "status": "verified",
+            "evidence": "TestImageAdjustmentHTTP 按真实 PG17 核对 400、409、426、幂等、历史恢复、预览与导出。旧草稿、同尺寸裁切、复制基线、跨标签覆盖由会话和浏览器联合验证。 新增 v4/v6 离线追加和 v7 混存兼容、画布版本一致或变更时另存与拦截、无草稿存储和混合队列回归。 新增 TestAdjustmentExtendedReaders 与 TestAdjustmentSharpness，检查 v2 读取保护、快照往返及非法值。"
+          },
+          {
+            "criterionId": "AC-756dcfda34b5",
+            "status": "verified",
+            "evidence": "runOps、adjustmentReads、reconcileAdjustmentReceipt 与失效副本测试通过。旧稿先以冻结能力发出，明确拒绝且预期未变才切换。蒙版缺层和合并被远端隐藏均可恢复。 远端新增剪贴调整层时不再发出过期删除，前一条成功回执独立生效。"
+          },
+          {
+            "criterionId": "AC-1a17fab806a2",
+            "status": "verified",
+            "evidence": "内部五种 I0 向量、低中高 mip、透明边缘、重复分条读回和两次无损输出对照，见 tasks.md 的 PNG 摘要。TestAdjustmentShape 验证可见性与过时判断。"
+          },
+          {
+            "criterionId": "AC-bf720dc577bb",
+            "status": "deferred",
+            "evidence": "Photoshop 2026 五组外部参考与三个独立哨兵复录未提供，无法标定。内部对照与历史兼容已过。"
+          },
+          {
+            "criterionId": "AC-6de8800cd246",
+            "status": "verified",
+            "evidence": "实现 1b816b61 的 I0 60MP/67MP 三档及两次高清测试通过。30 组共 1800 帧，拖动合计 9 次分块读取、0 上传和 0 命令，GPU 完成 P95 为 2.1 至 5.5 ms。见 tasks.md 和 var/qa/i4-review/close/perf.json。"
+          },
+          {
+            "criterionId": "AC-b6ea3239a9e8",
+            "status": "deferred",
+            "evidence": "冷开 365.4 至 397.0 ms，热开 13.5 至 17.9 ms，高清收敛 P95 51.0 与 85.5 ms。59.994 至 60.006 FPS，帧间隔 P95 16.7 至 16.8 ms。输入至可见帧 P95 需要直接测量，不按 GPU 完成时间判定。"
+          },
+          {
+            "criterionId": "AC-28111bc20fe6",
+            "status": "verified",
+            "evidence": "I4_EXTENDED 两轮生产包各 77 版验证渐变双端、Alt 中途按下及松开、Esc、撤销重做、重置和整页重开。I4_MERGE 检查非底部调整、隐藏与合并可见。"
+          },
+          {
+            "criterionId": "AC-9a9626970bf5",
+            "status": "verified",
+            "evidence": "WebGPU 强弱边缘及分块对照、Go 非法输入、I4_EXTENDED 模拟 413 撤回和保存通过。会话用例覆盖有依赖时保留原始草稿。"
+          }
+        ]
+      },
+      "kind": "technical",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "I4 实现 1b816b61，按 Epic v11 核对三节契约和三组行为。项目四项检查、图像侧 254 项测试、Go 与 HTTP 回归、WebGPU 对照、两轮 77 版扩展交互及八组大图回放通过。两轮 Neon 审查后修复均有回归记录。A1–A4、A7 已验证，A5 外部像素标定与 A6 严格可见帧指标待补。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "c043c26e38c8e7dd08d30f33fbb1bce0fa5454dddcf10e6f27a3b30699824f05"
+      }
+    },
+    {
+      "by": "samson",
+      "at": "2026-12-16T09:38:53.561Z",
+      "assessment": {
+        "method": "deferred",
+        "limitations": "A5 缺 Photoshop 2026 五组输出和独立哨兵复录。A6 本机 Chrome 三档基础五种调整约 60 FPS，帧间隔 P95 16.7–16.8 ms，GPU 完成 P95 2.1–5.5 ms，不等同于输入至可见帧。扩展调整未覆盖完整大图矩阵。使用本机隔离存储，未接入真实 OSS，未实测原生 Windows、Safari。",
+        "followUp": "图像编辑器维护者在样张齐备后按 I0 先校准三个哨兵，再对照五种调整。重复采集不一致先重录，超差修正后回归。发布前在可测设备上补输入至可见帧及扩展调整大图回放，超预算先定位再验。独立 OSS 和跨平台环境可用后补远端及键鼠实测。",
+        "coverage": [
+          {
+            "criterionId": "AC-292e53bd01d5",
+            "status": "verified",
+            "evidence": "ImageEditor.createAdjustment、LayerDock 与 insertLayer 共用建层入口。I4_EMPTY 覆盖空画布与组，I4_ADJUSTMENTS 覆盖有选区、无选区和三档布局，链顶与显式空选区由状态和建层路径核对。未穷举所有排列。"
+          },
+          {
+            "criterionId": "AC-af6b2c27ccad",
+            "status": "verified",
+            "evidence": "生产包 I4_ADJUSTMENTS 的 36 版跨标签回放、512 层上限拒绝、I4_EMPTY 全锁及默认白蒙版、三档视口与图标和蒙版切换均通过。 I4_EXTENDED 确认 18 项菜单、初始设置和重开。"
+          },
+          {
+            "criterionId": "AC-78f35e2ffe74",
+            "status": "verified",
+            "evidence": "CurveEditor、LevelsEditor 和 AdjustmentProperties 通过键鼠、色阶灰点回填后确认、失焦、取消、重置及对比。固定分色和色调向量另由 WebGPU 参考用例覆盖。 灰点水平按键与视觉方向一致，拖动期间按键不增加提交。"
+          },
+          {
+            "criterionId": "AC-087aa289f6c4",
+            "status": "verified",
+            "evidence": "readAdjustmentHistogram、ValueControl 与会话迟到回执回归通过。连续手势可分别撤销，锁定时预览候选可另建。确认参数 0 新像素上传。 同帧输入亮度 24 再拖回 52，撤销一次恢复 24。"
+          },
+          {
+            "criterionId": "AC-72207b8c730c",
+            "status": "verified",
+            "evidence": "creative-image-adjustment.e2e.mjs 在 Chrome 验证组、剪贴、半透明、笔迹、R8 和 27 模式。I2 蒙版和 I3 连画、撤销已回放。"
+          },
+          {
+            "criterionId": "AC-52f1805e204c",
+            "status": "verified",
+            "evidence": "compositeNodeList 叠层保留 alpha。TestAdjustmentClippingAndRestore 与前端非法改挂测试通过。I4_MERGE 验证偏移溶解合并前后一致。 已验证剪贴按钮和 Alt 分界线会提示先释放上方调整图层的剪贴蒙版。"
+          },
+          {
+            "criterionId": "AC-bf7976d8ea3c",
+            "status": "verified",
+            "evidence": "TestImageAdjustmentHTTP 按真实 PG17 核对 400、409、426、幂等、历史恢复、预览与导出。旧草稿、同尺寸裁切、复制基线、跨标签覆盖由会话和浏览器联合验证。 新增 v4/v6 离线追加和 v7 混存兼容、画布版本一致或变更时另存与拦截、无草稿存储和混合队列回归。 新增 TestAdjustmentExtendedReaders 与 TestAdjustmentSharpness，检查 v2 读取保护、快照往返及非法值。"
+          },
+          {
+            "criterionId": "AC-756dcfda34b5",
+            "status": "verified",
+            "evidence": "runOps、adjustmentReads、reconcileAdjustmentReceipt 与失效副本测试通过。旧稿先以冻结能力发出，明确拒绝且预期未变才切换。蒙版缺层和合并被远端隐藏均可恢复。 远端新增剪贴调整层时不再发出过期删除，前一条成功回执独立生效。"
+          },
+          {
+            "criterionId": "AC-1a17fab806a2",
+            "status": "verified",
+            "evidence": "内部五种 I0 向量、低中高 mip、透明边缘、重复分条读回和两次无损输出对照，见 tasks.md 的 PNG 摘要。TestAdjustmentShape 验证可见性与过时判断。"
+          },
+          {
+            "criterionId": "AC-bf720dc577bb",
+            "status": "deferred",
+            "evidence": "Photoshop 2026 五组外部参考与三个独立哨兵复录未提供，无法标定。内部对照与历史兼容已过。"
+          },
+          {
+            "criterionId": "AC-6de8800cd246",
+            "status": "verified",
+            "evidence": "实现 1b816b61 的 I0 60MP/67MP 三档及两次高清测试通过。30 组共 1800 帧，拖动合计 9 次分块读取、0 上传和 0 命令，GPU 完成 P95 为 2.1 至 5.5 ms。见 tasks.md 和 var/qa/i4-review/close/perf.json。"
+          },
+          {
+            "criterionId": "AC-b6ea3239a9e8",
+            "status": "deferred",
+            "evidence": "冷开 365.4 至 397.0 ms，热开 13.5 至 17.9 ms，高清收敛 P95 51.0 与 85.5 ms。59.994 至 60.006 FPS，帧间隔 P95 16.7 至 16.8 ms。输入至可见帧 P95 需要直接测量，不按 GPU 完成时间判定。"
+          },
+          {
+            "criterionId": "AC-28111bc20fe6",
+            "status": "verified",
+            "evidence": "I4_EXTENDED 两轮生产包各 77 版验证渐变双端、Alt 中途按下及松开、Esc、撤销重做、重置和整页重开。I4_MERGE 检查非底部调整、隐藏与合并可见。"
+          },
+          {
+            "criterionId": "AC-9a9626970bf5",
+            "status": "verified",
+            "evidence": "WebGPU 强弱边缘及分块对照、Go 非法输入、I4_EXTENDED 模拟 413 撤回和保存通过。会话用例覆盖有依赖时保留原始草稿。"
+          }
+        ]
+      },
+      "kind": "owner",
+      "result": "pass",
+      "checks": [
+        "blast-radius",
+        "concurrency",
+        "contracts",
+        "design",
+        "living-specs",
+        "performance",
+        "spec",
+        "tests",
+        "trust"
+      ],
+      "summary": "负责人在多轮试用反馈及锐化蒙版交付后明确要求本子项收尾并合入 develop。记录当前 I4 范围的交付接受，外部样张和严格时延仍按待测项跟进，不代表发布验收。",
+      "snapshotRef": {
+        "version": 2,
+        "digest": "c043c26e38c8e7dd08d30f33fbb1bce0fa5454dddcf10e6f27a3b30699824f05"
+      }
     }
   ],
   "checkRuns": [
@@ -329,8 +527,48 @@
       "commit": "62158a4bb5f11d135ca9bf5c22bf818973eaad7e",
       "codeDigest": "a1c2a9b7954224cf767cb765c98fa156347a0e5610fbc087efcbd11eaeeebea9",
       "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [208.1ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
+    },
+    {
+      "id": "backend-check",
+      "command": "cd backend && go build ./... && golangci-lint run ./... && make -C .. lint-go-complexity PKG=./...",
+      "exitCode": 0,
+      "at": "2026-12-16T09:37:01.477Z",
+      "commit": "d2c7998b5ce5780310fe9aea40702676b81db2fa",
+      "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+      "tail": "0 issues.\ncd -P backend && golangci-lint run -c ../.golangci-complexity.yml --new-from-merge-base=origin/develop ./...\n0 issues."
+    },
+    {
+      "id": "frontend-check",
+      "command": "make frontend-install && cd frontend && npm run lint && npx tsc -b",
+      "exitCode": 0,
+      "at": "2026-12-16T09:37:15.008Z",
+      "commit": "d2c7998b5ce5780310fe9aea40702676b81db2fa",
+      "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+      "tail": "…(truncated)\n but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/creative-scene/components/DarkroomSelect.tsx:2:10: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-node-resize.e2e.mjs:109:7: warning eslint(no-unused-vars): Variable 'meta' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:118:7: warning eslint(no-unused-vars): Variable 'title' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nscripts/creative-node-resize.e2e.mjs:120:7: warning eslint(no-unused-vars): Variable 'waitNew' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/creative-canvas/editor/MediaView.tsx:15:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/MediaView.tsx:55:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/MediaView.tsx:119:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/creative-canvas/editor/MediaView.tsx:278:23: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nscripts/creative-scene.e2e.mjs:14707:7: warning eslint(no-unused-vars): Variable 'card' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration."
+    },
+    {
+      "id": "frontend-test",
+      "command": "make test-frontend",
+      "exitCode": 0,
+      "at": "2026-12-16T09:37:32.397Z",
+      "commit": "d2c7998b5ce5780310fe9aea40702676b81db2fa",
+      "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+      "tail": "…(truncated)\nys bounded (0.994833ms)\n✔ mobile shell keeps Customers and Calendar direct with safe-area and touch-size contracts (1.169083ms)\n(node:84964) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ frames keep their id, type and multi-line data (14.104708ms)\n✔ reconnects resume from the caller cursor (1011.301041ms)\n✔ a cursor the server cannot serve asks for a snapshot, then resumes from it (2110.34425ms)\n(node:84965) ExperimentalWarning: Transform Types is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n✔ empty week without availability stays fully expanded (21.04025ms)\n✔ working windows count as active; idle hours around them collapse (6.266833ms)\n✔ overnight slots keep their hours active before the working window (25.138334ms)\n✔ short slots extend visually to the 30-minute minimum and stay active (9.208208ms)\n✔ filtered-out slot types do not count as active (7.239417ms)\n✔ cancelled shoots are ignored unless explicitly shown (3.128583ms)\n✔ idle runs shorter than two hours do not collapse (6.828333ms)\n✔ segments cover the timeline and honour expanded keys (0.169042ms)\n✔ weekCollapseBandKey is stable across weeks (0.064666ms)\n✔ scale maps minutes through collapsed bands (0.187291ms)\n✔ snapDragMinute rounds to half hours within the timeline (0.053583ms)\n✔ dragRangeFromMinutes renders local times and rolls to next day at 24:00 (0.571167ms)\n✔ dragRangeFromMinutes follows the local clock across DST fall back (0.708333ms)\n✔ dragged October range is the authoritative create date over stale September selection (0.041709ms)\n✔ cross-month week headings disclose the month of each date (0.049667ms)\n✔ schedule dialog resets the draft before paint and tracks drag range changes (0.367167ms)\nℹ tests 1792\nℹ suites 0\nℹ pass 1792\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 16835.219083"
+    },
+    {
+      "id": "generate-check",
+      "command": "make generate-check",
+      "exitCode": 0,
+      "at": "2026-12-16T09:37:34.542Z",
+      "commit": "d2c7998b5ce5780310fe9aea40702676b81db2fa",
+      "codeDigest": "365289c2b73422f8c4138a0c64cc59e86511a7fa049e7fd8ab2d8b6a796392ef",
+      "tail": "cd backend && go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml\ncd backend/internal/shootplanning/httpcontract && go tool oapi-codegen -config oapi-codegen.yaml ../../../../api/openapi.yaml\ncd backend && go run ./cmd/creative-tool-schema-gen ../api/openapi.yaml internal/creativecanvas/tool_schemas.gen.go\ncd frontend && npm run generate\n\n> frontend@0.0.0 generate\n> openapi-typescript ../api/openapi.yaml -o src/api/schema.d.ts\n\n✨ openapi-typescript 7.13.0\n🚀 ../api/openapi.yaml → src/api/schema.d.ts [197.3ms]\nmkdir -p frontend/src/creative-scene && cp backend/internal/creativescene/builtins.json frontend/src/creative-scene/builtins.gen.json\ncp backend/internal/creativescene/materials.json frontend/src/creative-scene/materials.gen.json\ncp backend/internal/creativescene/models.json frontend/src/creative-scene/builtinModels.gen.json\ncp backend/internal/creativescene/poses.json frontend/src/creative-scene/builtinPoses.gen.json\nmkdir -p frontend/src/creative-scene/timeline && cp backend/internal/creativescene/testdata/keyframe_eval.json frontend/src/creative-scene/timeline/keyframe_eval.gen.json\ncp backend/internal/creativescene/channels.json frontend/src/creative-scene/timeline/channels.gen.json\nmkdir -p frontend/src/creative-scene/rig && cp backend/internal/creativescene/testdata/humanoid_rig.json frontend/src/creative-scene/rig/humanoid_rig.gen.json\nrm -rf frontend/src/creative-canvas/assets/builtin && cp -R backend/internal/creativescene/builtin_thumbnails frontend/src/creative-canvas/assets/builtin"
     }
   ],
+  "closed": {
+    "at": "2026-12-16T09:39:00.299Z",
+    "incomplete": false
+  },
   "type": "feature",
-  "stage": "verify"
+  "stage": "closed"
 }
